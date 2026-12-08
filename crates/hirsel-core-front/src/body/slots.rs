@@ -429,14 +429,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         index: ValueId,
         n: NodeId,
     ) -> Option<(AddressId, PlaceTy)> {
-        let edge = self.edge_field(item, n)?;
-        let storage_ty = self.e.storage_ptr(FieldTy::Seq(Box::new(edge)));
-        let data = self.read_sequence_word(header, 0, storage_ty, n);
+        let data = self.read_sequence_word(header, 0, Ty::Ptr, n);
         let stride = self.layout_size(item, false, n)?;
         let (offset, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, index, stride, n);
         let place = self.place_ty(item, n)?;
-        let at = self.element_address(item, data, offset, place, n)?;
-        Some((at, place))
+        let base = self.element_base(item, data, place, n)?;
+        Some((
+            self.address(AddressBase::Value(base), &[Step::Byte(offset)], place, n),
+            place,
+        ))
     }
 
     fn slots_count(&mut self, header: ValueId, add: bool, by: ValueId, n: NodeId) -> Option<()> {
@@ -448,12 +449,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
 
     fn slots_free(&mut self, item: TyId, header: ValueId, n: NodeId) -> Option<()> {
-        let edge = self.edge_field(item, n)?;
-        let storage_ty = self.e.storage_ptr(FieldTy::Seq(Box::new(edge)));
-        let data = self.read_sequence_word(header, 0, storage_ty, n);
+        let data = self.read_sequence_word(header, 0, Ty::Ptr, n);
         let capacity = self.read_sequence_word(header, 16, Ty::Scalar(Scalar::U64), n);
         let plan = self.list_plan(item, capacity, None, n)?;
-        let null = self.konst(storage_ty, 0, n)?;
+        let null = self.konst(Ty::Ptr, 0, n)?;
         let nonnull = self.value(Ty::Scalar(Scalar::Bool));
         self.inst(
             Inst::Compare {

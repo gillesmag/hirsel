@@ -140,18 +140,6 @@ fn derived_budgets() -> Result[(), String] {
     Ok(())
 }
 
-fn shortage_part(kind: store.Kind, share: u64, o: store.Settings, name: String) -> u64 {
-    let Error(short) = store.planned(kind, share, o) else {
-        fail("L60: no shortage below the floor")
-    }
-    for part in short.parts {
-        if part.0 == name {
-            return part.1
-        }
-    }
-    fail("L60: missing shortage part")
-}
-
 fn plan_parts(kind: store.Kind, o: store.Settings) -> List[(String, u64)] {
     let need = result.unwrap(store.place_need(kind, o))
     let Error(short) = store.planned(kind, need - 1, o) else {

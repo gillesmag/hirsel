@@ -175,6 +175,7 @@ pub fn backing_kind(backing: Backing) -> store.Kind {
 }
 
 type ManagedHead[G: send, H: shareable + inert + send, S: send, A: send]: send {
+    places: Option[(Socket, Socket)],
     recorder: Option[FlightRecorder],
     backing: Backing,
     options: store.Opening,
@@ -223,6 +224,7 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](
         Ok(
             Some(
                 ServingHead(
+                    places: take places,
                     head: take hd,
                     publishing: take publishing,
                     inbox: take inbox,
@@ -250,6 +252,7 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](
                 tasks,
                 take drain,
                 take generations,
+                take places,
             )
             let ended = finish_started_head(
                 take head,
@@ -435,6 +438,7 @@ fn open_selected_for(
 }
 
 type ServingHead[G: send, H: shareable + inert + send, A: send] {
+    places: Option[(Socket, Socket)],
     head: Head[G, H],
     publishing: Task[()],
     inbox: Receiver[HeadInput],
@@ -461,6 +465,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
     take job: ManagedHead[G, H, S, A],
 ) -> Result[Option[ServingHead[G, H, A]], StartError] waits {
     let ManagedHead(
+        places: take places,
         backing: take backing,
         options: take options,
         follower_plan: take follower_plan,
@@ -832,6 +837,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
             }
             end_wake(take wake, migrated, true)
             Ok(Some(ServingHead(
+                places: take places,
                 head: take hd,
                 publishing: take publishing,
                 inbox: take inbox,
@@ -1036,7 +1042,15 @@ fn serve_started_head[G: send, H: shareable + inert + send](
 ) -> Result[Option[u64], OpenError] waits {
     let mut hd = take head
     let generations: Option[Generations[G, H, ()]] = None
-    let exit = drive_started_head(mut hd, take inbox, orders, tasks, take drain, take generations)
+    let exit = drive_started_head(
+        mut hd,
+        take inbox,
+        orders,
+        tasks,
+        take drain,
+        take generations,
+        None,
+    )
     finish_started_head(take hd, take publisher_task, take exit, order_parks(orders))
 }
 
@@ -1053,6 +1067,7 @@ fn drive_started_head[G: send, H: shareable + inert + send, A: send](
     tasks: Tasks,
     take drain: Option[HeadDrain],
     take generations: Option[Generations[G, H, A]],
+    take places: Option[(Socket, Socket)],
 ) -> HeadExit waits {
     let mut tables: Option[triggers.Tables] = None
     let (
@@ -1064,7 +1079,12 @@ fn drive_started_head[G: send, H: shareable + inert + send, A: send](
     if let Some(control) = view drain {
         if let Some(
             take hub_places,
-        ) = start_hub_places_task(tasks, channel.sender(control.head_to), control.fields.classes) {
+        ) = start_hub_places_task(
+            tasks,
+            channel.sender(control.head_to),
+            control.fields.classes,
+            take places,
+        ) {
             list.push(mut helpers, take hub_places)
         }
     }

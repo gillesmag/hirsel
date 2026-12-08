@@ -209,6 +209,12 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
                 prefix(object)
             )
         );
+        let common = build(arm64, "__asm__(\".comm _counter,4,2\");\n");
+        let error = admit(common).unwrap_err();
+        assert!(
+            error.contains("defines counter") && error.contains("-fno-common"),
+            "{error}"
+        );
         // ABI text in a section other than __TEXT,__hirsel_abi is no ABI text.
         let built = compile(
             arm64,

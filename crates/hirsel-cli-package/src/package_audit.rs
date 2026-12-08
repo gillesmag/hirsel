@@ -361,9 +361,11 @@ fn member_cards(
     directory: &Path,
     mode: Mode,
     store: PackageSources,
+    libraries: Option<&Path>,
 ) -> Result<(BTreeMap<Id, Card>, Vec<String>), Failure> {
-    let workspace =
-        Workspace::discover_for(directory, false)?.ok_or("audit requires a package manifest")?;
+    let workspace = Workspace::discover_for(directory, false)?
+        .ok_or("audit requires a package manifest")?
+        .with_library_root(libraries);
     let resolution = Resolution::resolve(workspace, store, mode.offline)?;
     if mode.locked {
         Lock::compare(&resolution, mode)?;
@@ -387,11 +389,22 @@ fn since(
     json: bool,
     mode: Mode,
     store: impl Fn() -> Result<PackageSources, Failure>,
+    libraries: Option<&Path>,
 ) -> Result<i32, Failure> {
     let package = directory.canonicalize()?;
-    let (head, exceeded) = member_cards(compiler, &package, mode, store()?)?;
+    let (head, exceeded) = member_cards(compiler, &package, mode, store()?, libraries)?;
     let captured = crate::revision::Captured::of(&package, revision)
         .map_err(|error| format!("cannot read revision {revision}: {error}"))?;
+    let base_libraries = if let Some(root) = libraries {
+        let root = root.canonicalize()?;
+        Some(if captured.holds(&root) {
+            captured.place(&root)?
+        } else {
+            root
+        })
+    } else {
+        None
+    };
     let (base, _) = member_cards(
         compiler,
         &captured.place(&package)?,
@@ -401,6 +414,7 @@ fn since(
             ..mode
         },
         store()?,
+        base_libraries.as_deref(),
     )
     .map_err(|error| format!("cannot audit revision {revision}: {error}"))?;
     let gone = Card::default();
@@ -548,8 +562,17 @@ pub fn run(
         })
         .last();
     let json = request.options.contains(&AuditOption::Json);
-    let workspace =
-        Workspace::discover_for(directory, false)?.ok_or("audit requires a package manifest")?;
+    let libraries = request
+        .options
+        .iter()
+        .filter_map(|option| match option {
+            AuditOption::Libraries(root) => Some(Path::new(root)),
+            _ => None,
+        })
+        .last();
+    let workspace = Workspace::discover_for(directory, false)?
+        .ok_or("audit requires a package manifest")?
+        .with_library_root(libraries);
     let mode = mode(&request.options);
     let open = || -> Result<PackageSources, Failure> {
         let mut settings = hirsel_config_schema::launch::Assignments::default();
@@ -567,7 +590,7 @@ pub fn run(
         AuditOption::AuditSince(revision) => Some(revision),
         _ => None,
     }) {
-        return since(compiler, directory, revision, json, mode, open);
+        return since(compiler, directory, revision, json, mode, open, libraries);
     }
     let store = open()?;
     let mut registry = hirsel_pkg_registry::registry_select::Registry::new(&store)?;

@@ -426,6 +426,27 @@ fn claim_reclaims_expired_front(c: Clock) -> Result[(), Error] waits {
     Ok(())
 }
 
+// The caller resubmits after losing the durable reply. The original effect's
+// version must survive the duplicate admission.
+fn claim_law_retry(
+    mut db: Db,
+    key: ClaimKey,
+    digest: RequestDigest,
+    args: Bytes,
+    take policy: KeyedPolicy,
+    expected: Bytes,
+) -> Result[(), Error] waits {
+    let before = version(snapshot(db))
+    match admit_claim(mut db, key, digest, args, Some(take policy))? {
+        Duplicate(saved) if saved == expected => (),
+        _ => fail("retry did not return the durable reply"),
+    }
+    if version(snapshot(db)) != before {
+        fail("retry committed a second effect")
+    }
+    Ok(())
+}
+
 @test
 fn claim_served_body_and_reply_reopen(
     d: Dir,
@@ -510,19 +531,26 @@ fn claim_served_body_and_reply_reopen(
         || get(read, base, recovered, 3u64)? != None {
         fail("keyed replay changed the successful effect or kept an aborted effect")
     }
-    match admit_claim(mut reopened, first, digest, b"args", Some(clone(policy)))? {
-        Duplicate(saved) if saved == b"done" => (),
-        _ => fail("keyed success reply lost"),
-    }
-    match admit_claim(mut reopened, second, digest, b"args", Some(clone(policy)))? {
-        Duplicate(saved) if saved == b"denied" => (),
-        _ => fail("keyed error reply lost"),
-    }
-    match admit_claim(mut reopened, third, digest, b"args", Some(take policy))? {
-        Duplicate(saved) if saved == b"failed" => (),
-        _ => fail("keyed fault reply lost"),
-    }
+    claim_law_retry(mut reopened, first, digest, b"args", clone(policy), b"done")?
+    claim_law_retry(mut reopened, second, digest, b"args", clone(policy), b"denied")?
+    claim_law_retry(mut reopened, third, digest, b"args", take policy, b"failed")?
     close(take reopened)
+}
+
+fn claim_law_reopen_after_rollback(
+    take db: Db,
+    tasks: Tasks,
+    dir: Dir,
+    time: Clock,
+    r: Random,
+    mut options: OpenPlan,
+    mut wall: ClockHand,
+    earlier: u64,
+) -> Result[Db, Error] waits {
+    close(take db)?
+    clock.set_wall(mut wall, earlier)
+    options.create = false
+    open_funded(tasks, dir, time, r, options)
 }
 
 @test
@@ -568,10 +596,16 @@ fn dropped_claim_time_survives_reopen_before_sweep(
     if let Some(_) = check_dropped_claim_ops(mut db, is_bound)? {
         fail("an open exactly at expiry rejected an orphan")
     }
-    close(take db)?
-    clock.set_wall(mut wall, 149)
-    options.create = false
-    let mut reopened = open_funded(tasks, directory, time, r, options)?
+    let mut reopened = claim_law_reopen_after_rollback(
+        take db,
+        tasks,
+        directory,
+        time,
+        r,
+        mut options,
+        mut wall,
+        149,
+    )?
     let none_policy: Option[KeyedPolicy] = None
     let MissingClaim = admit_claim(
         mut reopened,
@@ -1262,11 +1296,17 @@ fn claim_dropped_op_clock_floor_and_skip(
     if db.frame_seq != seq_after || file_end(db) != end_after {
         fail("L91 E4: check_dropped_claim_ops wrote a frame when at <= head.at")
     }
-    close(take db)?
     // Reopen with clock stepped backward to 5000: clock floor must survive.
-    clock.set_wall(mut wall, 5000)
-    options.create = false
-    let mut reopened = open_funded(tasks, dir, time, r, options)?
+    let mut reopened = claim_law_reopen_after_rollback(
+        take db,
+        tasks,
+        dir,
+        time,
+        r,
+        mut options,
+        mut wall,
+        5000,
+    )?
     if keyed_time(reopened) != 12000 {
         fail("L91 E4: clock floor lost on reopen; expired claim could resurrect")
     }
@@ -1278,6 +1318,15 @@ fn claim_dropped_op_clock_floor_and_skip(
     )?
     if let Some(_) = after_reopen {
         fail("L91 E4: expired claim resurrected after backward-clock reopen")
+    }
+    let MissingClaim = admit_claim(
+        mut reopened,
+        claim_law_key(b"one"),
+        digest,
+        b"args",
+        None,
+    )? else {
+        fail("L91 E4: a retry recovered an expired reply after rollback")
     }
     close(take reopened)
 }

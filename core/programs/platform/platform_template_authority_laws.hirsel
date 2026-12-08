@@ -1,0 +1,180 @@
+// Laws of an open class's template authority over its registry (9443 #10): the Catalog admits
+// a Hub's `ensure` only under a template the class holds, and a publication never evicts a
+// template a registered child that never woke still names.
+
+// An `ensure` of `key` naming the template of recipe `recipe`.
+fn ensure_naming(key: String, recipe: u8) -> Bytes {
+    let mut b: Bytes = list.new()
+    list.push(mut b, 1u8)
+    frame_field(mut b, key)
+    frame_field(mut b, "seed")
+    list.put_word_le(mut b, 0u64)
+    list.put_word_le(mut b, 0u64)
+    list.put_word_le(mut b, 1u64)
+    list.put_word_le(mut b, 32u64)
+    list.fill(mut b, 32u64, recipe)
+    b
+}
+
+fn answered_tag(r: Rig, hub: launcher.Child, n: u64, tag: u8) -> bool {
+    open_place_answer(r, hub, n) == Some(bytes_of(1u64, tag))
+}
+
+// The Hub's runner asks the Catalog to admit each `ensure`: one naming no template, or one
+// the class does not hold, is refused and registers nothing, and one asked while a
+// publication may evict a template asks again. With one template slot, a child registered
+// on the held template that never woke keeps it: the next publication answers
+// `Full(Templates(1))` and the child still starts.
+@test
+fn open_registry_follows_the_template_authority(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let hub = open_publish_hub(mut r, 1u32)
+    answer_opened(mut r, "hub", 1u64)
+    open_place_ask(mut r, hub, 1u64, ensure_request("plain", "seed", list.new()))
+    expect(answered_tag(r, hub, 1u64, 4u8), "#10: an open ensure naming no template was admitted")
+    open_place_ask(mut r, hub, 2u64, ensure_naming("unheld", 81u8))
+    expect(answered_tag(r, hub, 2u64, 6u8), "#10: an ensure naming an unheld template was admitted")
+    open_place_ask(mut r, hub, 3u64, open_publish_request("one"))
+    open_place_ask(mut r, hub, 4u64, ensure_naming("racing", 81u8))
+    expect(
+        answered_tag(r, hub, 4u64, 5u8),
+        "#10: an ensure during a publication of its class was admitted",
+    )
+    finish_open_publish(mut r, 81u8, 20u64)
+    expect(are_publish_bytes(open_place_answer(r, hub, 3u64), 81u8), "#10: publish one")
+    open_place_ask(mut r, hub, 5u64, ensure_naming("never woke", 81u8))
+    expect(answered_tag(r, hub, 5u64, 0u8), "#10: an ensure naming the held template was refused")
+    let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
+    let class_limit = runner.place_class(0u32, repos_tag(), 1u32)
+    let RegistryCreated(
+        take child,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        class_limit,
+        b"never woke",
+        b"seed",
+        Some(bytes_of(32u64, 81u8)),
+        256u64,
+        65536u64,
+    )) else {
+        fail("#10: did not register the admitted child")
+    }
+    expect(!has_group(r, child), "#10: the child woke before publication")
+    let held = result.unwrap(runner.place_registry_templates(hub_db, class_limit))
+    let charged = catalog_version(r)
+    open_place_ask(mut r, hub, 6u64, open_publish_held("two", list.new(), take held))
+    finish_open_publish(mut r, 82u8, 20u64)
+    let mut full: Bytes = list.new()
+    list.push(mut full, 1u8)
+    list.push(mut full, 4u8)
+    list.put_word_le(mut full, 1u64)
+    expect(
+        open_place_answer(r, hub, 6u64) == Some(take full) && catalog_version(r) == charged,
+        "#10: a publication evicted the template of a child that never woke",
+    )
+    let _ = seek_via_hub(mut r, mut hub_db, hub, child)
+    expect(has_group(r, child), "#10: the child that never woke lost its template")
+    answer_opened(mut r, child, 1u64)
+    expect(is_dirty(r, child, 1u64), "#10: the child did not reach serving")
+    Ok(())
+}
+
+fn open_publish_request(source: String) -> Bytes {
+    open_publish_tree(source, list.new())
+}
+
+fn open_publish_tree(source: String, grants: List[String]) -> Bytes {
+    open_publish_held(source, grants, list.new())
+}
+
+// A publish of `source` as the Hub's runner relays it, naming `held` as the templates the
+// Hub's registered children hold.
+fn open_publish_held(source: String, grants: List[String], held: List[Bytes]) -> Bytes {
+    let mut tree: Bytes = list.new()
+    frame_field(mut tree, ".")
+    list.put_word_le(mut tree, list.len(grants))
+    for grant in grants {
+        frame_field(mut tree, grant)
+    }
+    list.put_word_le(mut tree, 2u64)
+    frame_field(mut tree, "hirsel.hcfg")
+    frame_field(mut tree, source)
+    frame_field(mut tree, "hirsel.lock")
+    frame_field(mut tree, "pkg_v1.Lock(packages: [])\n")
+    let mut request: Bytes = list.new()
+    list.push(mut request, 5u8)
+    list.put_word_le(mut request, list.len(tree))
+    list.append(mut request, tree)
+    let mut relayed = place_request(take request, list.new())
+    list.put_word_le(mut relayed, list.len(held))
+    for template in held {
+        list.put_word_le(mut relayed, list.len(template))
+        list.append(mut relayed, template)
+    }
+    take relayed
+}
+
+fn open_upgrade_request(key: String, recipe: u8, all: u8) -> Bytes {
+    open_upgrade_held(key, recipe, all, b"")
+}
+
+fn open_upgrade_held(key: String, recipe: u8, all: u8, previous: Bytes) -> Bytes {
+    let mut body: Bytes = list.new()
+    list.push(mut body, 6u8)
+    frame_field(mut body, key)
+    list.put_word_le(mut body, 9u64)
+    list.push(mut body, all)
+    list.put_word_le(mut body, 0u64)
+    list.put_word_le(mut body, 0u64)
+    list.put_word_le(mut body, 0u64)
+    list.put_word_le(mut body, 1u64)
+    list.put_word_le(mut body, 32u64)
+    list.append(mut body, bytes_of(32u64, recipe))
+    put_place_bytes(mut body, previous)
+    body
+}
+
+@test
+fn registered_child_upgrade_is_busy_before_genesis(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let hub = open_publish_hub(mut r, 2u32)
+    open_place_ask(mut r, hub, 1u64, open_publish_request("old"))
+    finish_open_publish(mut r, 81u8, 20u64)
+    open_place_ask(mut r, hub, 2u64, open_publish_request("new"))
+    finish_open_publish(mut r, 82u8, 20u64)
+    expect(are_publish_bytes(open_place_answer(r, hub, 1u64), 81u8), "#11: publish OLD")
+    expect(are_publish_bytes(open_place_answer(r, hub, 2u64), 82u8), "#11: publish target")
+    let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
+    let class_limit = runner.place_class(0u32, repos_tag(), 1u32)
+    let previous = bytes_of(32u64, 81u8)
+    let RegistryCreated(
+        take child,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        class_limit,
+        b"r-1",
+        b"seed",
+        Some(clone(previous)),
+        256u64,
+        65536u64,
+    )) else {
+        fail("#11: did not register the child")
+    }
+    let Some(
+        (rewritten, Some(registered_recipe)),
+    ) = result.unwrap(runner.place_registry_lookup_key(hub_db, class_limit, b"r-1")) else {
+        fail("#11: the Hub could not resolve the child's application key")
+    }
+    expect(rewritten == child && registered_recipe == previous, "#11: wrong Hub row")
+    let started = list.len(r.starts)
+    open_place_ask(mut r, hub, 3u64, open_upgrade_held(rewritten, 82u8, 0u8, registered_recipe))
+    expect(
+        open_place_answer(r, hub, 3u64) == Some(bytes_of(1u64, 10u8))
+            && !has_group(r, child)
+            && list.len(r.starts) == started,
+        "#11: a registered child before genesis must answer Busy without starting or seating it",
+    )
+    Ok(())
+}

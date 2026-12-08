@@ -1584,6 +1584,7 @@ def «a_join_keeps_its_places_through_pointer_and_through_another_join».«laund
     | 2 => [⟨1, [], false⟩]
     | 3 => [⟨1, [], false⟩]
     | 4 => [⟨1, [], false⟩]
+    | 5 => [⟨0, [], false⟩]
     | _ => []
   base := fun
     | 1 => some (1, ⟨[], false⟩)
@@ -1610,6 +1611,7 @@ def «a_join_keeps_its_places_through_pointer_and_through_another_join».«laund
     ⟨[
     ], .other [] [⟨3, [(4, .at ⟨1, [], false⟩)]⟩]⟩,
     ⟨[
+      ⟨[.use 5], none, false⟩,
     ], .other [] [⟨3, [(4, .none)]⟩]⟩,
     ⟨[
     ], .other [] [⟨4, [(6, .ptr 4 ⟨[], false⟩)]⟩]⟩,
@@ -1654,6 +1656,7 @@ def «a_join_keeps_its_places_through_pointer_and_through_another_join».«forwa
     | 2 => [⟨1, [], false⟩]
     | 3 => [⟨0, [], false⟩]
     | 4 => [⟨1, [], false⟩, ⟨0, [], false⟩]
+    | 5 => [⟨0, [], false⟩]
     | _ => []
   base := fun
     | 1 => some (1, ⟨[], false⟩)
@@ -2686,12 +2689,12 @@ def «ownership_drops_a_field_handed_on_through_a_second_join_alone».«beside»
   slots := 1
   roots := 3
   views := [false, false]
-  joins := [5]
+  joins := [5, 7]
   under := fun
     | 0 => [⟨1, [], false⟩]
     | 1 => [⟨2, [], false⟩]
     | 5 => [⟨0, [], false⟩]
-    | 7 => [⟨0, [(0, 0, 0)], false⟩]
+    | 7 => [⟨0, [], false⟩]
     | _ => []
   names := fun
     | 0 => [⟨0, [], false⟩]
@@ -2699,7 +2702,7 @@ def «ownership_drops_a_field_handed_on_through_a_second_join_alone».«beside»
     | 2 => [⟨0, [], false⟩]
     | 3 => [⟨0, [(0, 0, 0)], false⟩]
     | 4 => [⟨0, [(0, 0, 0)], false⟩]
-    | 5 => [⟨0, [(0, 0, 0)], false⟩]
+    | 5 => [⟨0, [], false⟩]
     | 6 => [⟨0, [(0, 1, 0)], false⟩]
     | _ => []
   base := fun
@@ -2709,14 +2712,17 @@ def «ownership_drops_a_field_handed_on_through_a_second_join_alone».«beside»
     | 5 => some (7, ⟨[], false⟩)
     | _ => none
   sole := fun _ => false
-  tracked := [⟨0, [(0, 1, 0)], false⟩, ⟨0, [], false⟩, ⟨3, [], false⟩, ⟨3, [(0, 0, 0)], false⟩]
+  tracked := [⟨0, [(0, 1, 0)], false⟩, ⟨0, [], false⟩, ⟨3, [], false⟩, ⟨3, [(0, 0, 0)], false⟩, ⟨4, [], false⟩]
   cells := [.pair ⟨0, [(0, 1, 0)], false⟩ none,
     .pair ⟨0, [], false⟩ none,
     .pair ⟨3, [], false⟩ none,
     .pair ⟨3, [(0, 0, 0)], false⟩ none,
+    .pair ⟨4, [], false⟩ none,
     .bind ⟨0, [(0, 1, 0)], false⟩ ⟨3, [], false⟩ 0 none,
+    .bind ⟨0, [(0, 1, 0)], false⟩ ⟨4, [], false⟩ 0 none,
     .bind ⟨0, [], false⟩ ⟨3, [], false⟩ 1 none,
-    .bind ⟨0, [], false⟩ ⟨3, [(0, 0, 0)], false⟩ 1 none]
+    .bind ⟨0, [], false⟩ ⟨3, [(0, 0, 0)], false⟩ 1 none,
+    .bind ⟨0, [], false⟩ ⟨4, [], false⟩ 1 none]
   borrows := []
   reads := []
   blocks := [
@@ -2730,7 +2736,7 @@ def «ownership_drops_a_field_handed_on_through_a_second_join_alone».«beside»
     ], .other [] [⟨3, [(5, .none)]⟩]⟩,
     ⟨[
       ⟨[.drop 6], none, true⟩,
-    ], .other [] [⟨4, [(7, .at ⟨0, [(0, 0, 0)], false⟩)]⟩]⟩,
+    ], .other [] [⟨4, [(7, .param 5)]⟩]⟩,
     ⟨[
       ⟨[.drop 2], none, true⟩,
     ], .other [] []⟩,
@@ -2738,11 +2744,11 @@ def «ownership_drops_a_field_handed_on_through_a_second_join_alone».«beside»
 
 /-- `solve`'s block start states. -/
 def «ownership_drops_a_field_handed_on_through_a_second_join_alone».«beside».start : Nat → Option AState := table «ownership_drops_a_field_handed_on_through_a_second_join_alone».«beside» [
-    some ⟨[3, 3, 3, 3, 3, 3, 3], [], [], [false, false, false, false]⟩,
-    some ⟨[3, 3, 3, 3, 3, 3, 3], [], [], [false, false, false, false]⟩,
-    some ⟨[3, 3, 3, 3, 3, 3, 3], [], [], [false, false, false, false]⟩,
-    some ⟨[3, 3, 3, 3, 15, 15, 15], [], [], [false, false, false, false]⟩,
-    some ⟨[12, 3, 15, 3, 15, 15, 15], [], [], [false, false, false, false]⟩,
+    some ⟨[3, 3, 3, 3, 3, 3, 3, 3, 3, 3], [], [], [false, false, false, false, false]⟩,
+    some ⟨[3, 3, 3, 3, 3, 3, 3, 3, 3, 3], [], [], [false, false, false, false, false]⟩,
+    some ⟨[3, 3, 3, 3, 3, 3, 3, 3, 3, 3], [], [], [false, false, false, false, false]⟩,
+    some ⟨[3, 3, 3, 3, 3, 15, 3, 15, 15, 3], [], [], [false, false, false, false, false]⟩,
+    some ⟨[12, 3, 15, 3, 15, 15, 15, 15, 15, 15], [], [], [false, false, false, false, false]⟩,
   ]
 
 set_option maxRecDepth 100000 in
@@ -2763,17 +2769,16 @@ def «ownership_drops_a_field_handed_on_through_a_second_join_alone».«either»
     | 0 => [⟨1, [], false⟩]
     | 1 => [⟨2, [], false⟩]
     | 2 => [⟨3, [], false⟩]
-    | 5 => [⟨0, [(0, 0, 0)], false⟩, ⟨0, [(0, 1, 0)], false⟩]
+    | 5 => [⟨0, [(0, 0, 0)], false⟩, ⟨0, [], false⟩]
     | _ => []
   names := fun
     | 0 => [⟨0, [], false⟩]
     | 1 => [⟨1, [], false⟩]
     | 2 => [⟨0, [(0, 0, 0)], false⟩]
     | 3 => [⟨0, [(0, 0, 0), (0, 1, 0)], false⟩]
-    | 4 => [⟨0, [(0, 0, 0)], false⟩, ⟨0, [(0, 1, 0)], false⟩]
-    | 5 => [⟨0, [(0, 0, 0), (0, 1, 0)], false⟩, ⟨0, [(0, 1, 0), (0, 1, 0)], false⟩]
+    | 4 => [⟨0, [(0, 0, 0)], false⟩, ⟨0, [], false⟩]
+    | 5 => [⟨0, [(0, 0, 0), (0, 1, 0)], false⟩, ⟨0, [(0, 1, 0)], false⟩]
     | 6 => [⟨3, [], false⟩]
-    | 7 => [⟨0, [(0, 1, 0)], false⟩]
     | _ => []
   base := fun
     | 1 => some (0, ⟨[], false⟩)
@@ -2782,15 +2787,18 @@ def «ownership_drops_a_field_handed_on_through_a_second_join_alone».«either»
     | 6 => some (2, ⟨[], false⟩)
     | _ => none
   sole := fun _ => false
-  tracked := [⟨0, [(0, 0, 0), (0, 1, 0)], false⟩, ⟨0, [(0, 0, 0)], false⟩, ⟨4, [], false⟩, ⟨4, [(0, 1, 0)], false⟩]
+  tracked := [⟨0, [(0, 0, 0), (0, 1, 0)], false⟩, ⟨0, [(0, 0, 0)], false⟩, ⟨0, [], false⟩, ⟨4, [], false⟩, ⟨4, [(0, 1, 0)], false⟩]
   cells := [.pair ⟨0, [(0, 0, 0), (0, 1, 0)], false⟩ none,
     .pair ⟨0, [(0, 0, 0)], false⟩ none,
+    .pair ⟨0, [], false⟩ none,
     .pair ⟨4, [], false⟩ none,
     .pair ⟨4, [(0, 1, 0)], false⟩ none,
     .bind ⟨0, [(0, 0, 0), (0, 1, 0)], false⟩ ⟨4, [], false⟩ 0 none,
     .bind ⟨0, [(0, 0, 0), (0, 1, 0)], false⟩ ⟨4, [(0, 1, 0)], false⟩ 0 none,
     .bind ⟨0, [(0, 0, 0)], false⟩ ⟨4, [], false⟩ 1 none,
-    .bind ⟨0, [(0, 0, 0)], false⟩ ⟨4, [(0, 1, 0)], false⟩ 1 none]
+    .bind ⟨0, [(0, 0, 0)], false⟩ ⟨4, [(0, 1, 0)], false⟩ 1 none,
+    .bind ⟨0, [], false⟩ ⟨4, [], false⟩ 2 none,
+    .bind ⟨0, [], false⟩ ⟨4, [(0, 1, 0)], false⟩ 2 none]
   borrows := []
   reads := []
   blocks := [
@@ -2801,20 +2809,20 @@ def «ownership_drops_a_field_handed_on_through_a_second_join_alone».«either»
     ⟨[
     ], .other [] [⟨3, [(5, .at ⟨0, [(0, 0, 0)], false⟩)]⟩]⟩,
     ⟨[
-    ], .other [] [⟨3, [(5, .at ⟨0, [(0, 1, 0)], false⟩)]⟩]⟩,
+    ], .other [] [⟨3, [(5, .at ⟨0, [], false⟩)]⟩]⟩,
     ⟨[
       ⟨[.drop 3], none, true⟩,
       ⟨[.use 6, .write 5], none, false⟩,
-      ⟨[.drop 2], none, true⟩,
+      ⟨[.drop 4], none, true⟩,
     ], .other [] []⟩,
   ]
 
 /-- `solve`'s block start states. -/
 def «ownership_drops_a_field_handed_on_through_a_second_join_alone».«either».start : Nat → Option AState := table «ownership_drops_a_field_handed_on_through_a_second_join_alone».«either» [
-    some ⟨[3, 3, 3, 3, 3, 3, 3, 3], [], [], [false, false, false, false]⟩,
-    some ⟨[3, 3, 3, 3, 3, 3, 3, 3], [], [], [false, false, false, false]⟩,
-    some ⟨[3, 3, 3, 3, 3, 3, 3, 3], [], [], [false, false, false, false]⟩,
-    some ⟨[3, 3, 3, 3, 15, 15, 15, 15], [], [], [false, false, false, false]⟩,
+    some ⟨[3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3], [], [], [false, false, false, false, false]⟩,
+    some ⟨[3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3], [], [], [false, false, false, false, false]⟩,
+    some ⟨[3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3], [], [], [false, false, false, false, false]⟩,
+    some ⟨[3, 3, 3, 3, 3, 12, 15, 12, 15, 12, 12], [], [], [false, false, false, false, false]⟩,
   ]
 
 set_option maxRecDepth 100000 in

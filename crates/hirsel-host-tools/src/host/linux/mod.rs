@@ -524,36 +524,3 @@ pub(super) fn compiler_path_is_named(executable: &Path) -> io::Result<bool> {
 pub fn compiler_executable_metadata(_executable: &Path) -> io::Result<std::fs::Metadata> {
     std::fs::metadata("/proc/self/exe")
 }
-
-/// Rename `from` to `to` unless `to` exists, answering `AlreadyExists` then.
-pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
-    let nul = |path: &Path| {
-        std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL byte"))
-    };
-    let (from, to) = (nul(from)?, nul(to)?);
-    // SAFETY: both pointers name NUL-terminated strings that outlive the call.
-    let rc = unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            from.as_ptr(),
-            libc::AT_FDCWD,
-            to.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if rc == 0 {
-        return Ok(());
-    }
-    let error = io::Error::last_os_error();
-    if error.raw_os_error() == Some(libc::EINVAL) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!(
-                "renameat2(RENAME_NOREPLACE) answered EINVAL: this filesystem has no no-replace rename, or the target lies inside the staged tree ({})",
-                to.to_string_lossy()
-            ),
-        ));
-    }
-    Err(error)
-}

@@ -12,8 +12,7 @@ impl<T: TyRead> Shapes<'_, T> {
             result: true,
             indirect: true,
         };
-        let env_pt = self.intern_pointee(Pointee::Token(TokenKind::Env));
-        ir_params.push(Param::Value(Ty::Ptr(env_pt)));
+        ir_params.push(Param::Value(Ty::Ptr));
         abi.params.push(false);
         for &(mode, pty) in params {
             let c = self.shape_carried(pty)?;
@@ -156,7 +155,7 @@ impl<T: TyRead> Shapes<'_, T> {
                     crate::body::scalar_abi::SignatureAbi::default(),
                 );
                 if let Some(map) = self.code_param_sigs.as_deref_mut() {
-                    map.insert(id, ParamSigKind::Pack(param_row));
+                    map.insert(id, param_row);
                 }
                 Some(SigRef(id.0))
             }

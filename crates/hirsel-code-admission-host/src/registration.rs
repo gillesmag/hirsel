@@ -227,7 +227,7 @@ impl Registration {
         serde_json::to_writer_pretty(&mut temp, &file).map_err(io::Error::other)?;
         temp.write_all(b"\n")?;
         let (_, staged) = temp.into_parts();
-        hirsel_host_tools::durable_publish(&staged, &root.join(FILE))?;
+        hirsel_durable_publish::durable_publish(&staged, &root.join(FILE))?;
         staged.keep()?;
         Ok(())
     }

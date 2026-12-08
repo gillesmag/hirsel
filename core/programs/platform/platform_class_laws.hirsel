@@ -1316,6 +1316,9 @@ fn hub_bounds_now(r: Rig) -> List[runner.PlaceClassBound] waits {
                 tag: clone(b.tag),
                 bound: b.bound,
                 fence: clone(b.fence),
+                key_bytes: b.key_bytes,
+                seed_bytes: b.seed_bytes,
+                front_origin: clone(b.front_origin),
             ),
         )
     }

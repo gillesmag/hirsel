@@ -462,6 +462,9 @@ Compute the member's root as follows.
 
 `pack` refuses a member whose `min_hirsel` is below that of a package in its tested
 closure, or below the first Hirsel that reads the encoding it writes (MIN-6).
+A native archive row may declare a system library only if the package's minimum
+covers the library's first admitting release (`since`), regardless of the host or
+selected target. The release belongs to the library, not to individual symbols.
 
 Each binding keeps its alias. Offline `pack` writes exact pins.
 Registry publication may encode an authenticated tested dependency as a floor before
@@ -675,8 +678,16 @@ in §7.
 The archive reader names a missing or extra root, a digest mismatch or a malformed
 entry. A stored size, expanded size or package count over its bound reports that
 bound. A verification refusal publishes no file and leaves an existing output
-intact. Give the prepared file's bytes to `compiler.closure` as
-described in [PACK-3](packing.md#guest-source).
+intact.
+
+On success the command exits 0 without printing a receipt. It verifies every
+packaged root and writes an exact copy of the input archive. Use `cmp ARCHIVE FILE`
+to confirm the two files match. A transport SHA-256 identifies the archive bytes;
+a package root identifies canonical package content. `hirsel inspect ARCHIVE --interface`
+prints public declarations rather than the roots. Give the prepared file's bytes
+to `compiler.closure` as described in [PACK-3](packing.md#guest-source). To export
+and import packages pinned by a workspace lock instead, use the separate
+[`hirsel vendor` flow](cli.md#vendoring-a-workspace).
 
 ### Git sources
 
@@ -1694,7 +1705,9 @@ selected roots and versions, lock rows, export differences, and SHA-256 hashes o
 the edit would write. The receipt also records any fetched input and applicable registry
 evidence. Preview and apply use the same plan. The preview has effect `none`, even if the
 package store admitted verified content. A partial publication names committed and pending
-files.
+files. Before replacing any of them, `add`, `update` and `remove` durably record the complete
+edit at the workspace root. The next invocation of any of those commands finishes an interrupted
+edit under the workspace lock before planning its own request, even when that request is a preview.
 
 **PKG-UX-1. Member dependency delta.** Both `add` and `update` compare the identities
 reachable from the selected member through effective bindings before and after the
@@ -1801,7 +1814,7 @@ Remove uses the same operator receipt and exit codes as add.
 
 ### Auditing dependencies
 
-`hirsel audit [DIR] [--json]` resolves the workspace as `check` does
+`hirsel audit [DIR] [--libraries ROOT] [--json]` resolves the workspace as `check` does
 and prints, for every package reached without following toolchain bindings, its identity,
 version, root and source; the row that binds it and that row's `authority`; every edge whose
 recorded root differs from the effective one, as `tested` in the lock shows it (section 8);
@@ -1816,10 +1829,11 @@ With `--json`, a card has `carried`, `reached` and `verdict`, and a `witness` ob
 each kind the package reaches to its witness path. Each export under `reached` has a `witness`
 object of the same form for the kinds that export reaches.
 
-`hirsel audit [DIR] --since REV [--json]` compares the workspace's own packages, not their
+`hirsel audit [DIR] --since REV [--libraries ROOT] [--json]` compares the workspace's own packages, not their
 dependencies, with themselves at the Git revision REV. It resolves and checks the working tree,
 extracts REV's tree to a temporary directory without touching the checkout, resolves and checks
-the same package directory there with the same package store and input mode, and prints the
+the same package directory there with the same package store and input mode. If the library
+root is in the repository, the comparison uses its copy at REV. The audit prints the
 per-export diff (section 11) of every member package whose card differs: the kinds each export
 newly reaches, each with its witness path, the kinds it no longer reaches, the changes in
 carried authority, changes to public `noalloc` promises, and a changed verdict.

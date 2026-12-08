@@ -12,21 +12,21 @@ pub(super) fn mutable_call_compares_byte_windows_of_one_record() {
     let body = |at: u64| {
         format!(
             r#"core v1
-sig g0 = (ptr(storage seq u8)) -> ()
-sig g1 = (ptr(place u64), &mut u64) -> ()
+sig g0 = (ptr) -> ()
+sig g1 = (ptr, &mut u64) -> ()
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/park [] []
 fn f0 = n0 g0 {{
   addr a0 = v0 byte v1 : u64
-  addr a1 = v0 byte v3 : u64
+  addr a1 = v0 byte v3 : u8
   addr a2 = v4 : u64
-b0(v0: ptr(storage seq u8)):
+b0(v0: ptr):
   v1: u64 = const 8
   address a0
-  v2: ptr(place u64) = pointer a0
+  v2: ptr = pointer a0
   v3: u64 = const {at}
   address a1
-  v4: ptr(place u64) = pointer a1
+  v4: ptr = pointer a1
   address a2
   call f1 g1 (v2, &a2)
   return
@@ -57,23 +57,23 @@ pub(super) fn mutable_call_keeps_a_field_inside_its_byte_window() {
         format!(
             r#"core v1
 type t0 = own "p@0/m/Pair" {{ a: u64, b: u64 }}
-sig g0 = (ptr(storage seq u8)) -> ()
+sig g0 = (ptr) -> ()
 sig g1 = (&mut u64, &view u64) -> ()
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/observe [] []
 fn f0 = n0 g0 {{
-  addr a0 = v0 byte v1 : t0
+  addr a0 = v0 byte v1 : u8
   addr a1 = v2 : t0
   addr a2 = a1 field 1 : u64
-  addr a3 = v0 byte v3 : u64
+  addr a3 = v0 byte v3 : u8
   addr a4 = v4 : u64
-b0(v0: ptr(storage seq u8)):
+b0(v0: ptr):
   v1: u64 = const 16
   address a0
-  v2: ptr(place t0) = pointer a0
+  v2: ptr = pointer a0
   v3: u64 = const {at}
   address a3
-  v4: ptr(place u64) = pointer a3
+  v4: ptr = pointer a3
   address a1
   address a2
   address a4
@@ -101,33 +101,33 @@ pub(super) fn mutable_call_follows_byte_windows_through_a_join() {
     let body = |at: u64| {
         format!(
             r#"core v1
-sig g0 = (ptr(storage seq u8)) -> ()
+sig g0 = (ptr) -> ()
 sig g1 = (&mut u64, &view u64) -> ()
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/observe [] []
 fn f0 = n0 g0 {{
-  addr a0 = v0 byte v1 : u64
-  addr a1 = v0 byte v3 : u64
-  addr a2 = v0 byte v5 : u64
+  addr a0 = v0 byte v1 : u8
+  addr a1 = v0 byte v3 : u8
+  addr a2 = v0 byte v5 : u8
   addr a3 = v6 : u64
   addr a4 = v8 : u64
-b0(v0: ptr(storage seq u8)):
+b0(v0: ptr):
   v1: u64 = const 32
   address a0
-  v2: ptr(place u64) = pointer a0
+  v2: ptr = pointer a0
   v3: u64 = const 48
   address a1
-  v4: ptr(place u64) = pointer a1
+  v4: ptr = pointer a1
   v5: u64 = const {at}
   address a2
-  v6: ptr(place u64) = pointer a2
+  v6: ptr = pointer a2
   v7: bool = const true
   branch v7, b1, b2
 b1:
   jump b3(v2)
 b2:
   jump b3(v4)
-b3(v8: ptr(place u64)):
+b3(v8: ptr):
   address a3
   address a4
   call f1 g1 (&a3, &a4)
@@ -155,7 +155,7 @@ pub(super) fn a_dangling_view_spoils_only_its_byte_window() {
         format!(
             r#"core v1
 type t0 = own "p@0/m/Pair" {{ a: u64, b: u64 }}
-sig g0 = (&mut t0, ptr(storage seq u8)) -> ()
+sig g0 = (&mut t0, ptr) -> ()
 sig g1 = (&view t0) -> () dest view t0 in (0)
 sig g2 = (&mut t0) -> ()
 inst n0 = p@0/m/f [] []
@@ -163,17 +163,17 @@ inst n1 = p@0/m/lend [] []
 inst n2 = p@0/m/poke [] []
 fn f0 = n0 g0 {{
   addr a0 = v0 : t0
-  addr a1 = v1 byte v2 : t0
+  addr a1 = v1 byte v2 : u8
   addr a2 = v3 : t0
-  addr a3 = v1 byte v4 : u64
+  addr a3 = v1 byte v4 : u8
   addr a4 = v5 : u64
-b0(v0: ptr(place t0), v1: ptr(storage seq u8)):
+b0(v0: ptr, v1: ptr):
   v2: u64 = const 16
   address a1
-  v3: ptr(place t0) = pointer a1
+  v3: ptr = pointer a1
   v4: u64 = const {at}
   address a3
-  v5: ptr(place u64) = pointer a3
+  v5: ptr = pointer a3
   address a0
   address a2
   call f1 g1 (&a2, &a0)
@@ -208,19 +208,19 @@ pub(super) fn mutable_call_tells_fields_of_one_homed_record_apart() {
         format!(
             r#"core v1
 type t0 = own "p@0/m/Pair" {{ a: u64, b: u64 }}
-sig g0 = (ptr(storage seq u8)) -> ()
+sig g0 = (ptr) -> ()
 sig g1 = (&mut u64, &mut u64) -> ()
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/swap [] []
 fn f0 = n0 g0 {{
-  addr a0 = v0 byte v1 : t0
+  addr a0 = v0 byte v1 : u8
   addr a1 = v2 : t0
   addr a2 = a1 field 0 : u64
   addr a3 = {other} : u64
-b0(v0: ptr(storage seq u8)):
+b0(v0: ptr):
   v1: u64 = const 16
   address a0
-  v2: ptr(place t0) = pointer a0
+  v2: ptr = pointer a0
   address a1
   address a2
   address a3
@@ -232,7 +232,7 @@ fn f1 = n1 g1 extern
         )
     };
     wf::module(&load("apart", &body("a1 field 1"))).expect("two fields");
-    let err = wf::module(&load("shared", &body("v0 byte v1"))).unwrap_err();
+    let err = wf::module(&load("shared", &body("v2"))).unwrap_err();
     assert!(err.contains("a2: a mut place overlaps"), "{err}");
 }
 
@@ -244,7 +244,7 @@ pub(super) fn replacing_a_frame_view_ends_its_old_borrow() {
         format!(
             r#"core v1
 type t0 = own "p@0/m/Row" {{ a: u64, b: u64, c: u64 }}
-sig g0 = (&mut t0, &view t0, ptr(storage seq u8)) -> ()
+sig g0 = (&mut t0, &view t0, ptr) -> ()
 sig g1 = (&view t0) -> () dest view t0 in (0)
 sig g2 = (&mut t0) -> ()
 inst n0 = p@0/m/resume [] []
@@ -253,14 +253,14 @@ inst n2 = p@0/m/update [] []
 fn f0 = n0 g0 {{
   addr a0 = v0 : t0
   addr a1 = v1 : t0
-  addr a2 = v2 byte v3 : t0
+  addr a2 = v2 byte v3 : u8
   addr a3 = v4 : t0
   addr a4 = a3 field 0 : u64
   addr a5 = v2 byte v6 : t0
-b0(v0: ptr(place t0), v1: ptr(place t0), v2: ptr(storage seq u8)):
+b0(v0: ptr, v1: ptr, v2: ptr):
   v3: u64 = const 2304
   address a2
-  v4: ptr(place t0) = pointer a2
+  v4: ptr = pointer a2
   v6: u64 = const 2312
   address a0
   address a1

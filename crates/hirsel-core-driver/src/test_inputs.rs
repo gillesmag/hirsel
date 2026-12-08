@@ -59,7 +59,7 @@ impl PassFacts {
                     Callee::Direct(id) => hirsel_core_ir::law::callee(
                         &module.instances[module.functions[id.index()].instance.index()].definition,
                     ),
-                    Callee::Indirect(_) | Callee::Closure(_) | Callee::PackExport(_) => {
+                    Callee::Indirect(_) | Callee::PackExport(_) => {
                         indirect_law_callee(module, &module.signatures[call.signature.index()])
                     }
                     Callee::Runtime(_) => None,
@@ -123,7 +123,7 @@ fn outside(callee: Callee) -> Option<&'static str> {
         Callee::Runtime(RtOp::Returnable(wait)) => wait.row(),
         Callee::Runtime(op) => op,
         Callee::PackExport(_) => return Some("loaded code"),
-        Callee::Direct(_) | Callee::Indirect(_) | Callee::Closure(_) => return None,
+        Callee::Direct(_) | Callee::Indirect(_) => return None,
     };
     match op {
         RtOp::SpawnUnit { .. } => Some("helper unit"),

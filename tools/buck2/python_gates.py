@@ -231,7 +231,8 @@ def python_gates(out, reads, root):
          + ["core/tools/" + name + ".py" for name in ("bench_cpus", "case_progress", "contract_exec", "langarena",
                                                      "measure", "measurement_artifacts", "scratch_xdg",
                                                      "std_contracts", "std_native", "timing_shield")]
-         + ["bench/structures/structures_bench.py", "tools/perf_board/nightly.py", "tools/perf_board/output.py",
+         + ["bench/structures/structures_bench.py", "tools/perf_board/controller.py",
+            "tools/perf_board/nightly.py", "tools/perf_board/output.py",
             "tools/perf_board/planner.py", "tools/perf_board/wire.py", tools_lib_map["tools/lib/__init__.py"],
             tools_lib_map["tools/lib/atomic.py"],
             "tools/loopback_peer.py", "tools/perf_producer.py", "tools/perf_board_guest.py",
@@ -281,10 +282,17 @@ def python_gates(out, reads, root):
          + ["crates/hirsel-core-driver/src/test_eval.rs"]),
     ]
     for target, script, inputs in python_units:
-        out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))
+        files_env = perf_test_git if target == "test-perf-nightly" else exporter if product[0] in inputs else {}
+        out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=files_env))
     out.append("\n" + call("hirsel_script_test", name="test-ci-cadence", script="tools/ci/test_cadence.py", needs_llvm=False,
                            data=["tools/ci/cadence.py", "tools/ci/tiers.py"],
                            files_env={"HIRSEL_TEST_GIT": "//tools/buck2/native-toolchain:git"}))
+    out.append("\n" + call("hirsel_script_test", name="test-darwin-sdk-symbols", script="tools/tests/darwin_symbol_laws.py", needs_llvm=False,
+                           data=["//tools/buck2/native-toolchain:darwin_symbols.py", "//tools/buck2/native-toolchain:link-kit-source",
+                                 "tools/native-toolchain/apple-targets.json", "tools/native-toolchain/system-libraries.json", "tools/native-toolchain/native.lock.json",
+                                 "tools/native-toolchain/darwin/libSystem.symbols", "tools/native-toolchain/darwin/Security.symbols"],
+                           files_env={"HIRSEL_ZIG_TBD": "//tools/buck2/native-toolchain:link-kit-libSystem-tbd",
+                                      "HIRSEL_YAML_WHEEL": "//tools/buck2/native-toolchain:sdk-yaml"}))
     out.append("\n" + call("hirsel_script_test", name="test-install-cargo-toolchain",
                            script="tools/tests/install_cargo_toolchain.py", needs_llvm=False,
                            files_env=exporter,
@@ -294,7 +302,7 @@ def python_gates(out, reads, root):
                                "//tools/toolchain-dist:darwin_host.py", "//tools/toolchain-dist:darwin_foreign.py",
                                "//tools/buck2:apple_records.py", "//tools/buck2:generated.py",
                                "//tools/buck2/native-toolchain:link-kit-source",
-                               "tools/native-toolchain/apple-targets.json", "tools/native-toolchain/llvm-23.lock",
+                               "tools/native-toolchain/system-libraries.json", "tools/native-toolchain/apple-targets.json", "tools/native-toolchain/llvm-23.lock",
                                *product,
                            ]))))
     out.append("\n" + call("hirsel_script_test", name="test-doc-constants-self-test",
@@ -308,6 +316,9 @@ def python_gates(out, reads, root):
                                   "//tools/toolchain-dist:release_record.py", "//tools/toolchain-dist:release_version.py",
                                   "//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py",
                                   "deploy/toolchain-canary/hirsel-canary.service", "deploy/toolchain-canary/hirsel-canary.timer"]))
+    out.append("\n" + call("hirsel_script_test", name="test-verified-figments-kit",
+                            script="//tools/toolchain-dist:test_verified_kit.py", needs_llvm=False,
+                            data=["//tools/toolchain-dist:verified_kit.py"]))
     out.append("\n" + call("hirsel_script_test", name="test-release-catalog",
                             script="//tools/toolchain-dist:test_catalog.py",
                             data=product + ["//tools/toolchain-dist:catalog", "//tools/toolchain-dist:sign-release",

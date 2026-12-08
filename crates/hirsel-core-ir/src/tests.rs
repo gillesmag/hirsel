@@ -101,9 +101,8 @@ fn load(name: &str, text: &str) -> Module {
 /// only a later begin can take the bytes; elsewhere the return ends the slot.
 #[test]
 fn slot_markers_follow_liveness_round_loops_joins_and_failure_edges() {
-    let begin = |v: u32| {
-        format!("  live s0\n  address a0\n  store a0, v0\n  v{v}: ptr(place i32) = pointer a0\n")
-    };
+    let begin =
+        |v: u32| format!("  live s0\n  address a0\n  store a0, v0\n  v{v}: ptr = pointer a0\n");
     /// A case's name, body, whether the slot is scoped, and its ends.
     type Case = (
         &'static str,
@@ -142,7 +141,7 @@ fn slot_markers_follow_liveness_round_loops_joins_and_failure_edges() {
         (
             "begun round a loop whose failure edge reaches a use",
             format!(
-                "fn f0 = n0 g0 {{\nb0(v0: i32, v1: i32):\n  jump b1\nb1:\n  v2: bool = lt v0, v1\n  branch v2, b2, b3\nb2:\n{}  v4: i32 = add v0, v1 fail b4\n  jump b1\nb3:\n  return v0\nb4:\n  address a0\n  v5: ptr(place i32) = pointer a0\n  propagate\n",
+                "fn f0 = n0 g0 {{\nb0(v0: i32, v1: i32):\n  jump b1\nb1:\n  v2: bool = lt v0, v1\n  branch v2, b2, b3\nb2:\n{}  v4: i32 = add v0, v1 fail b4\n  jump b1\nb3:\n  return v0\nb4:\n  address a0\n  v5: ptr = pointer a0\n  propagate\n",
                 begin(3)
             ),
             true,
@@ -151,7 +150,7 @@ fn slot_markers_follow_liveness_round_loops_joins_and_failure_edges() {
         (
             "used after a join with one unbegun path",
             format!(
-                "fn f0 = n0 g0 {{\nb0(v0: i32, v1: i32):\n  v2: bool = lt v0, v1\n  branch v2, b1, b2\nb1:\n{}  jump b3\nb2:\n  jump b3\nb3:\n  address a0\n  v4: ptr(place i32) = pointer a0\n  return v0\n",
+                "fn f0 = n0 g0 {{\nb0(v0: i32, v1: i32):\n  v2: bool = lt v0, v1\n  branch v2, b1, b2\nb1:\n{}  jump b3\nb2:\n  jump b3\nb3:\n  address a0\n  v4: ptr = pointer a0\n  return v0\n",
                 begin(3)
             ),
             false,
@@ -160,7 +159,7 @@ fn slot_markers_follow_liveness_round_loops_joins_and_failure_edges() {
         (
             "used where a failure before the begin lands",
             format!(
-                "fn f0 = n0 g0 {{\nb0(v0: i32, v1: i32):\n  v2: i32 = add v0, v1 fail b1\n{}  return v2\nb1:\n  address a0\n  v4: ptr(place i32) = pointer a0\n  propagate\n",
+                "fn f0 = n0 g0 {{\nb0(v0: i32, v1: i32):\n  v2: i32 = add v0, v1 fail b1\n{}  return v2\nb1:\n  address a0\n  v4: ptr = pointer a0\n  propagate\n",
                 begin(3)
             ),
             false,
@@ -168,32 +167,32 @@ fn slot_markers_follow_liveness_round_loops_joins_and_failure_edges() {
         ),
         (
             "received into",
-            "fn f0 = n0 g3 {\nb0(v0: i32, v1: i32, v2: ptr(token receiver)):\n  live s0\n  address a0\n  v3: bool = call rt.receive[t0] g2 (v2, &a0)\n  address a0\n  v4: ptr(place i32) = pointer a0\n  return v0\n".into(),
+            "fn f0 = n0 g3 {\nb0(v0: i32, v1: i32, v2: ptr):\n  live s0\n  address a0\n  v3: bool = call rt.receive[t0] g2 (v2, &a0)\n  address a0\n  v4: ptr = pointer a0\n  return v0\n".into(),
             true,
             &[],
         ),
         (
             "lent mut to a direct call with a result",
-            "fn f0 = n0 g0 {\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  v2: i32 = call f1 g1 (v0, &a0)\n  address a0\n  v3: ptr(place i32) = pointer a0\n  return v0\n".into(),
+            "fn f0 = n0 g0 {\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  v2: i32 = call f1 g1 (v0, &a0)\n  address a0\n  v3: ptr = pointer a0\n  return v0\n".into(),
             false,
             &[],
         ),
         (
             "needed on one arm only, begun again after the join",
-            "fn f0 = n0 g0 {\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  store a0, v0\n  v2: bool = lt v0, v1\n  branch v2, b1, b2\nb1:\n  v3: ptr(place i32) = pointer a0\n  dead s0\n  jump b3\nb2:\n  jump b3\nb3:\n  live s0\n  dead s0\n  return v0\n".into(),
+            "fn f0 = n0 g0 {\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  store a0, v0\n  v2: bool = lt v0, v1\n  branch v2, b1, b2\nb1:\n  v3: ptr = pointer a0\n  dead s0\n  jump b3\nb2:\n  jump b3\nb3:\n  live s0\n  dead s0\n  return v0\n".into(),
             true,
             &[(1, Some(0)), (2, None)],
         ),
         (
             "lent view to a call with a pointer result",
-            "fn f0 = n0 g0 {\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  store a0, v0\n  v2: ptr(place i32) = call f2 g4 (&a0)\n  v3: i32 = add v0, v1\n  dead s0\n  return v0\n".into(),
+            "fn f0 = n0 g0 {\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  store a0, v0\n  v2: ptr = call f2 g4 (&a0)\n  v3: i32 = add v0, v1\n  dead s0\n  return v0\n".into(),
             true,
             &[],
         ),
     ];
     for (case, body, scoped, ends) in cases {
         let text = format!(
-            "core v1\nsig g0 = (i32, i32) -> (i32)\nsig g1 = (i32, &mut i32) -> (i32)\nsig g2 = (ptr(token receiver), &mut i32) -> (bool)\nsig g3 = (i32, i32, ptr(token receiver)) -> (i32)\nsig g4 = (&view i32) -> (ptr(place i32))\ninst n0 = p@0/m/f [] []\n{}}}\nfn f1 = n0 g1 {{\nb0(v0: i32, v1: ptr(place i32)):\n  return v0\n}}\nfn f2 = n0 g4 {{\nb0(v0: ptr(place i32)):\n  return v0\n}}\n",
+            "core v1\nsig g0 = (i32, i32) -> (i32)\nsig g1 = (i32, &mut i32) -> (i32)\nsig g2 = (ptr, &mut i32) -> (bool)\nsig g3 = (i32, i32, ptr) -> (i32)\nsig g4 = (&view i32) -> (ptr)\ninst n0 = p@0/m/f [] []\n{}}}\nfn f1 = n0 g1 {{\nb0(v0: i32, v1: ptr):\n  return v0\n}}\nfn f2 = n0 g4 {{\nb0(v0: ptr):\n  return v0\n}}\n",
             body.replacen("{\n", "{\n  slot s0 = i32\n  addr a0 = s0 : i32\n", 1)
         );
         let m = parse(&text).unwrap_or_else(|e| panic!("{case}: {e:?}"));
@@ -333,13 +332,13 @@ b4:
 
 #[test]
 fn well_formedness_rejects_producer_mistakes() {
-    let head = "core v1\ntype t0 = own \"Chain\" | End { } | Link { next: box t0 }\ntype t1 = own \"Holder\" { root: box t0 }\nsig g0 = (i32, i32) -> (i32)\nsig g1 = (u64) -> (ptr(token sender))\nsig g2 = (u64) -> never\nsig g3 = () -> (ptr(token causes))\nsig g4 = (&mut t0, &mut t0) -> ()\nsig g5 = (ptr(place u64)) -> ()\ninst n0 = p@0/m/f [] []\ninst n1 = p@0/m/stop [] []\ninst n2 = p@0/m/both [] []\ninst n3 = p@0/m/take_u64 [] []\nfn f0 = n0 g0 {\n";
-    let tail = "fn f1 = n1 g2 extern\nfn f2 = n2 g4 extern\nfn f3 = n3 g5 extern\n";
+    let head = "core v1\ntype t0 = own \"Chain\" | End { } | Link { next: box t0 }\ntype t1 = own \"Holder\" { root: box t0 }\nsig g0 = (i32, i32) -> (i32)\nsig g1 = (u64) -> (ptr)\nsig g2 = (u64) -> never\nsig g3 = () -> (ptr)\nsig g4 = (&mut t0, &mut t0) -> ()\ninst n0 = p@0/m/f [] []\ninst n1 = p@0/m/stop [] []\ninst n2 = p@0/m/both [] []\nfn f0 = n0 g0 {\n";
+    let tail = "fn f1 = n1 g2 extern\nfn f2 = n2 g4 extern\n";
     // s0 holds a box of a one-word Chain, allocated `size` bytes; `then` runs
     // while it is set.
     let boxed = |size: u64, then: &str| {
         format!(
-            "slot s0 = t1\naddr a0 = s0 field 0 : ptr(node box t0)\naddr a1 = s0 field 0 deref : t0\naddr a2 = s0 field 0 deref : t0\naddr a3 = s0 : t1\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  address a3\n  v2: u64 = const {size}\n  v7: u64 = const 16\n  v3: ptr(node box t0), v4: u64 = alloc for box t0 v2 align 8 charge v7\n  v5: ptr(node box t0) = const 0x0\n  v6: bool = ne v3, v5\n  branch v6, b1, b2\nb1:\n  store a0, v3\n  address a1\n  address a2\n  set_case a1, 0\n{then}  drop a3 t1\n  dead s0\n  return v0\nb2:\n  dead s0\n  return v0\n}}\n"
+            "slot s0 = t1\naddr a0 = s0 field 0 : ptr\naddr a1 = s0 field 0 deref : t0\naddr a2 = s0 field 0 deref : t0\naddr a3 = s0 : t1\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  address a3\n  v2: u64 = const {size}\n  v7: u64 = const 16\n  v3: ptr, v4: u64 = alloc for box t0 v2 align 8 charge v7\n  v5: ptr = const 0x0\n  v6: bool = ne v3, v5\n  branch v6, b1, b2\nb1:\n  store a0, v3\n  address a1\n  address a2\n  set_case a1, 0\n{then}  drop a3 t1\n  dead s0\n  return v0\nb2:\n  dead s0\n  return v0\n}}\n"
         )
     };
     wf::module(&parse(&format!("{head}{}{tail}", boxed(8, ""))).unwrap())
@@ -349,7 +348,7 @@ fn well_formedness_rejects_producer_mistakes() {
     // field stores and finalizer then write past.
     let resource = |size: u64| {
         format!(
-            "core v1\ntype t0 = resource \"Res\" {{ id: u64 }}\nsig g0 = (u64) -> (ptr(node t0))\ninst n0 = p@0/m/mk [] []\nfn f0 = n0 g0 {{\n  addr a0 = v2 : t0\n  addr a1 = a0 field 0 : u64\nb0(v0: u64):\n  v1: u64 = const 40\n  v4: u64 = const {size}\n  v2: ptr(node t0), v3: u64 = alloc resource t0 grant 0 v4 align 8 charge v1\n  v5: ptr(node t0) = const 0x0\n  v6: bool = ne v2, v5\n  branch v6, b1, b2\nb1:\n  address a0\n  address a1\n  store a1, v0\n  return v2\nb2:\n  raise unwrap\n}}\n"
+            "core v1\ntype t0 = resource \"Res\" {{ id: u64 }}\nsig g0 = (u64) -> (ptr)\ninst n0 = p@0/m/mk [] []\nfn f0 = n0 g0 {{\n  addr a0 = v2 : t0\n  addr a1 = a0 field 0 : u64\nb0(v0: u64):\n  v1: u64 = const 40\n  v4: u64 = const {size}\n  v2: ptr, v3: u64 = alloc resource t0 grant 0 v4 align 8 charge v1\n  v5: ptr = const 0x0\n  v6: bool = ne v2, v5\n  branch v6, b1, b2\nb1:\n  address a0\n  address a1\n  store a1, v0\n  return v2\nb2:\n  raise unwrap\n}}\n"
         )
     };
     wf::module(&parse(&resource(8)).unwrap())
@@ -360,7 +359,7 @@ fn well_formedness_rejects_producer_mistakes() {
     // or a byte step over it; a bare field step names the whole 24-byte carrier.
     let carrier = |step: &str| {
         format!(
-            "core v1\ntype t0 = own \"String\" {{ bytes: seq u8 }}\nsig g0 = () -> ()\ninst n0 = p@0/m/s [] []\nfn f0 = n0 g0 {{\n  slot s0 = t0\n  addr a0 = s0 field 0{step} : ptr(storage seq u8)\nb0:\n  live s0\n  v0: u64 = const 0\n  v1: ptr(storage seq u8) = const 0x0\n  address a0\n  store a0, v1\n  dead s0\n  return\n}}\n"
+            "core v1\ntype t0 = own \"String\" {{ bytes: seq u8 }}\nsig g0 = () -> ()\ninst n0 = p@0/m/s [] []\nfn f0 = n0 g0 {{\n  slot s0 = t0\n  addr a0 = s0 field 0{step} : ptr\nb0:\n  live s0\n  v0: u64 = const 0\n  v1: ptr = const 0x0\n  address a0\n  store a0, v1\n  dead s0\n  return\n}}\n"
         )
     };
     for step in [" seq data", " byte v0"] {
@@ -370,7 +369,7 @@ fn well_formedness_rejects_producer_mistakes() {
     // Bug (VCMP-01, producer): the data pointer stored over the carrier itself.
     let whole = wf::module(&parse(&carrier("")).unwrap()).unwrap_err();
     assert!(
-        whole.contains("where its place is Field(Seq(Scalar(U8)))"),
+        whole.contains("Ptr) where its place is Field(Seq(Scalar(U8)))"),
         "{whole}"
     );
     let aliased_mut = boxed(8, "  call f2 g4 (&a1, &a2)\n");
@@ -400,7 +399,7 @@ fn well_formedness_rejects_producer_mistakes() {
         ),
         // an engine operation called through a signature other than its row
         (
-            "b0(v0: i32, v1: i32):\n  v2: u64 = const 4\n  v3: ptr(token sender) = call rt.channel_sender g1 (v2)\n  return v0\n}\n",
+            "b0(v0: i32, v1: i32):\n  v2: u64 = const 4\n  v3: ptr = call rt.channel_sender g1 (v2)\n  return v0\n}\n",
             "through another signature",
         ),
         // an edge passes the wrong number of arguments
@@ -422,32 +421,32 @@ fn well_formedness_rejects_producer_mistakes() {
         // stable gets no prefix or cleanup, region storage named for an edge gets a
         // prefix and an edge's cleanup the region never runs
         (
-            "b0(v0: i32, v1: i32):\n  v2: u64 = const 8\n  v3: ptr(storage seq u8), v4: u64 = alloc region v2 align 8 charge v2\n  free v3 charge v2\n  return v0\n}\n",
+            "b0(v0: i32, v1: i32):\n  v2: u64 = const 8\n  v3: ptr, v4: u64 = alloc region v2 align 8 charge v2\n  free v3 charge v2\n  return v0\n}\n",
             "stable storage",
         ),
         (
-            "b0(v0: i32, v1: i32):\n  v2: ptr(token region) = region_open\n  v3: u64 = const 8\n  v4: ptr(storage seq u8), v5: u64, v6: u64 = alloc for seq u8 capacity v3 align 8 charge v3 in v2\n  region_close v2\n  return v0\n}\n",
+            "b0(v0: i32, v1: i32):\n  v2: ptr = region_open\n  v3: u64 = const 8\n  v4: ptr, v5: u64, v6: u64 = alloc for seq u8 capacity v3 align 8 charge v3 in v2\n  region_close v2\n  return v0\n}\n",
             "stable storage",
         ),
         // an alloc names an edge no block is owned through, so no class derives
         (
-            "b0(v0: i32, v1: i32):\n  v2: u64 = const 8\n  v3: ptr(node u64), v4: u64 = alloc for u64 v2 align 8 charge v2\n  free v3 charge v2\n  return v0\n}\n",
-            "invalid node pointee edge",
+            "b0(v0: i32, v1: i32):\n  v2: u64 = const 8\n  v3: ptr, v4: u64 = alloc for u64 v2 align 8 charge v2\n  free v3 charge v2\n  return v0\n}\n",
+            "not an own block's edge",
         ),
         // a catch past a block's first instruction runs after normal code there, so a
         // block entered by a normal edge would catch nothing (FAIL-16)
         (
-            "b0(v0: i32, v1: i32):\n  v2: i32 = add v0, v1 fail b1\n  return v2\nb1:\n  v3: u64 = const 0\n  v4: ptr(token causes) = call rt.isolate_catch g3 ()\n  return v0\n}\n",
+            "b0(v0: i32, v1: i32):\n  v2: i32 = add v0, v1 fail b1\n  return v2\nb1:\n  v3: u64 = const 0\n  v4: ptr = call rt.isolate_catch g3 ()\n  return v0\n}\n",
             "not the block's first instruction",
         ),
         // a handler reached by a normal edge would catch with no failure in the chain
         (
-            "b0(v0: i32, v1: i32):\n  v2: i32 = add v0, v1 fail b1\n  jump b1\nb1:\n  v3: ptr(token causes) = call rt.isolate_catch g3 ()\n  return v0\n}\n",
+            "b0(v0: i32, v1: i32):\n  v2: i32 = add v0, v1 fail b1\n  jump b1\nb1:\n  v3: ptr = call rt.isolate_catch g3 ()\n  return v0\n}\n",
             "a handler entered by an edge",
         ),
         // the entry block is reached by the call, never by a failure
         (
-            "b0(v0: i32, v1: i32):\n  v2: ptr(token causes) = call rt.isolate_catch g3 ()\n  return v0\n}\n",
+            "b0(v0: i32, v1: i32):\n  v2: ptr = call rt.isolate_catch g3 ()\n  return v0\n}\n",
             "the entry block is a handler",
         ),
         // entry parameters must be the signature's
@@ -509,7 +508,7 @@ fn well_formedness_rejects_producer_mistakes() {
         // Bug (VCMP-02, producer): a counted node sized by a run-time value, which
         // admission cannot hold to its row
         (
-            "slot s0 = u64\naddr a0 = s0 : u64\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  v2: u64 = const 64\n  store a0, v2\n  v3: u64 = read a0\n  v4: ptr(node rc t0), v5: u64 = alloc for rc t0 v3 align 8 charge v2\n  release v4 rc t0\n  dead s0\n  return v0\n}\n",
+            "slot s0 = u64\naddr a0 = s0 : u64\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  v2: u64 = const 64\n  store a0, v2\n  v3: u64 = read a0\n  v4: ptr, v5: u64 = alloc for rc t0 v3 align 8 charge v2\n  release v4 rc t0\n  dead s0\n  return v0\n}\n",
             "size v3 (not a constant)",
         ),
         // Bug (VCMP-04): `deref` of a u64 slot reads a stored integer as a pointer
@@ -522,33 +521,13 @@ fn well_formedness_rejects_producer_mistakes() {
         // Bug (provenance 1a): an integer constant typed `ptr` is any address, and a
         // store through it writes there
         (
-            "addr a0 = v2 : u64\nb0(v0: i32, v1: i32):\n  v2: ptr(place u64) = const 0x4141\n  address a0\n  v3: u64 = const 7\n  store a0, v3\n  return v0\n}\n",
+            "addr a0 = v2 : u64\nb0(v0: i32, v1: i32):\n  v2: ptr = const 0x4141\n  address a0\n  v3: u64 = const 7\n  store a0, v3\n  return v0\n}\n",
             "v2: a pointer constant is null",
         ),
         // Bug (provenance 1a): a conversion makes a pointer of an integer
         (
-            "b0(v0: i32, v1: i32):\n  v2: u64 = const 16705\n  v3: ptr(place u64) = widen v2\n  return v0\n}\n",
+            "b0(v0: i32, v1: i32):\n  v2: u64 = const 16705\n  v3: ptr = widen v2\n  return v0\n}\n",
             "Widen from Scalar(U64) to Ptr",
-        ),
-        // Bug (provenance 1b): reinterpret via `pointer` + `Value` address
-        (
-            "slot s0 = u64\naddr a0 = s0 : u64\naddr a1 = v2 : ptr(place u64)\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  v3: u64 = const 7\n  store a0, v3\n  v2: ptr(place u64) = pointer a0\n  address a1\n  v4: ptr(place u64) = read a1\n  dead s0\n  return v0\n}\n",
-            "a1: the address states",
-        ),
-        // Bug (provenance 1c): passing a `ptr(place u8)` where `ptr(place u64)` is expected
-        (
-            "slot s0 = u8\naddr a0 = s0 : u8\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  v2: u8 = const 1\n  store a0, v2\n  v3: ptr(place u8) = pointer a0\n  call f3 g5 (v3)\n  dead s0\n  return v0\n}\n",
-            "call argument differs from the signature",
-        ),
-        // Bug (provenance item 3): storing a storage pointer into a box word
-        (
-            "slot s0 = t1\naddr a0 = s0 field 0 : ptr(storage seq u8)\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  v2: u64 = const 8\n  v3: ptr(storage seq u8), v4: u64 = alloc for seq u8 capacity v2 align 1 charge v2\n  store a0, v3\n  free v3 charge v2\n  dead s0\n  return v0\n}\n",
-            "a0: the address states",
-        ),
-        // Bug (provenance item 4): indirect call with wrong signature
-        (
-            "b0(v0: i32, v1: i32):\n  v2: ptr(fn g0) = fnref f0\n  v3: u64 = const 1\n  call v2 g2 (v3)\n  unreachable\n}\n",
-            "indirect call needs a function of its signature",
         ),
         // Byte step into a scalar or pointer word is refused.
         (
@@ -588,81 +567,9 @@ fn well_formedness_rejects_producer_mistakes() {
     let err = wf::module(&parse(dup_sigs).unwrap()).expect_err("duplicate signature rows");
     assert!(err.contains("duplicate signature rows"), "{err}");
     // Bug (provenance 3b): a row names a signature that is not there.
-    let oob_sig = "core v1\ntype t0 = own \"F\" { f: fn g9 }\nsig g0 = (ptr(token env)) -> ()\n";
+    let oob_sig = "core v1\ntype t0 = own \"F\" { f: fn g9 }\nsig g0 = (ptr) -> ()\n";
     let err = wf::module(&parse(oob_sig).unwrap()).expect_err("out-of-range signature ref");
     assert!(err.contains("unknown signature"), "{err}");
-    // Bug (provenance 3c): duplicate pointee rows.
-    let dup_pts = "core v1\npointee p0 = token env\npointee p1 = token env\n";
-    let err = wf::module(&parse(dup_pts).unwrap()).expect_err("duplicate pointee rows");
-    assert!(err.contains("duplicate pointee rows"), "{err}");
-    // Bug (provenance 3c): pointee/signature cycle.
-    let pt_cycle = "core v1\nsig g0 = (ptr p0) -> ()\npointee p0 = fn g0\n";
-    let err = wf::module(&parse(pt_cycle).unwrap()).expect_err("pointee/signature cycle");
-    assert!(err.contains("cycle"), "{err}");
-    // Bug (provenance 3c): Static pointee in a signature.
-    let static_sig =
-        "core v1\nstatic d0 = align 1 hex 01\nsig g0 = (ptr p0) -> ()\npointee p0 = static d0\n";
-    let err = wf::module(&parse(static_sig).unwrap()).expect_err("static pointee in sig");
-    assert!(err.contains("static pointee"), "{err}");
-    // Bug (provenance 3c): FieldTy::Ptr in a non-scoped row.
-    let own_ptr = "core v1\ntype t0 = own \"Bad\" { p: ptr p0 }\npointee p0 = place u64\n";
-    let err = wf::module(&parse(own_ptr).unwrap()).expect_err("FieldTy::Ptr in own row");
-    assert!(err.contains("scoped"), "{err}");
-    // Bug (provenance 3c): closure with mismatched env row, and OwnFn given stack Place.
-    let bad_closure_env = "core v1
-type t0 = own \"EnvA\" { x: u64 }
-type t1 = own \"EnvB\" { y: u64 }
-type t2 = own \"Cl\" { f: ownfn g0 }
-sig g0 = (ptr(token env)) -> ()
-sig g1 = (ptr(env t0)) -> ()
-sig g2 = () -> ()
-inst n0 = p@0/m/main [] []
-inst n1 = p@0/m/body [] []
-fn f0 = n0 g2 {
-  slot s0 = t2
-  addr a0 = s0 : t2
-b0:
-  live s0
-  address a0
-  v0: ptr(fn g1) = fnref f1
-  v1: ptr(env t1) = const 0x0
-  closure a0, v0, v1
-  dead s0
-  return
-}
-fn f1 = n1 g1 extern
-";
-    let err = wf::module(&parse(bad_closure_env).unwrap()).expect_err("mismatched closure env");
-    assert!(err.contains("closure env type"), "{err}");
-    let bad_ownfn_place = "core v1
-type t0 = scoped \"EnvS\" { x: u64 }
-type t1 = own \"Cl\" { f: ownfn g0 }
-sig g0 = (ptr(token env)) -> ()
-sig g1 = (ptr(place t0)) -> ()
-sig g2 = () -> ()
-inst n0 = p@0/m/main [] []
-inst n1 = p@0/m/body [] []
-fn f0 = n0 g2 {
-  slot s0 = t1
-  slot s1 = t0
-  addr a0 = s0 : t1
-  addr a1 = s1 : t0
-b0:
-  live s0
-  live s1
-  address a0
-  address a1
-  v0: ptr(fn g1) = fnref f1
-  v1: ptr(place t0) = pointer a1
-  closure a0, v0, v1
-  dead s1
-  dead s0
-  return
-}
-fn f1 = n1 g1 extern
-";
-    let err = wf::module(&parse(bad_ownfn_place).unwrap()).expect_err("ownfn given stack place");
-    assert!(err.contains("incompatible with ownfn"), "{err}");
 }
 
 /// Bug: a constant silently truncated to its type (300 read as 44 in a u8).
@@ -907,7 +814,7 @@ inst n0 = p@0/m/f [] []
 fn f0 = n0 g0 {
   addr a0 = v1 : u64
 b0(v0: u64):
-  v1: ptr(place u64) = pointer a0
+  v1: ptr = pointer a0
   store a0, v0
   return v0
 }
@@ -926,17 +833,15 @@ b0(v0: u64):
     let two_cycle = load(
         "two-cycle",
         "core v1
-type t0 = own \"B\" { x: u64 }
 sig g0 = (u64) -> (u64)
 inst n0 = p@0/m/f [] []
 fn f0 = n0 g0 {
-  addr a0 = v1 byte v0 : t0
-  addr a1 = v2 : t0
-  addr a2 = a0 field 0 : u64
+  addr a0 = v1 byte v0 : u64
+  addr a1 = v2 : u64
 b0(v0: u64):
-  v1: ptr(place t0) = pointer a1
-  v2: ptr(place t0) = pointer a0
-  store a2, v0
+  v1: ptr = pointer a1
+  v2: ptr = pointer a0
+  store a0, v0
   return v0
 }
 ",
@@ -961,7 +866,7 @@ b0(v0: u64):
     text.push_str("b0(v0: u64):\n  live s0\n  address a0\n");
     for i in 1..=chain_len {
         text.push_str(&format!(
-            "  v{i}: ptr(place u64) = pointer a{}\n  address a{i}\n",
+            "  v{i}: ptr = pointer a{}\n  address a{i}\n",
             i - 1
         ));
     }
@@ -983,15 +888,15 @@ b0(v0: u64):
 fn injected_native_entry_failure_reaches_direct_callers() {
     let mut module = text::parse(
         "core v1
-sig g0 = (ptr(token env)) -> ()
+sig g0 = (ptr) -> ()
 inst n0 = store@1/store/teardown_hook [] []
 inst n1 = test@0/status/call_hook [] []
 fn f0 = n0 g0 {
-b0(v0: ptr(token env)):
+b0(v0: ptr):
   return
 }
 fn f1 = n1 g0 {
-b0(v0: ptr(token env)):
+b0(v0: ptr):
   call f0 g0 (v0)
   return
 }
@@ -1018,13 +923,12 @@ type t1 = own "Aggregate" { list: t0, more: array 2 t0 }
 type t2 = resource "Finalized" drop f0 { id: u64 }
 type t3 = own "FinalizedSequence" { items: seq t2 }
 type t4 = own "HeldValue" { handle: held }
-type t5 = own "UnknownClosure" { callback: ownfn g1 }
+type t5 = own "UnknownClosure" { callback: ownfn g0 }
 type t6 = own "store@1/store/Db" { items: seq u8 }
-sig g0 = (ptr(node t2)) -> ()
-sig g1 = (ptr(token env)) -> ()
+sig g0 = (ptr) -> ()
 inst n0 = test@0/status/finalize [] []
 fn f0 = n0 g0 {
-b0(v0: ptr(node t2)):
+b0(v0: ptr):
   step
   return
 }
@@ -1053,7 +957,7 @@ fn residue_admits_byte_step_into_vector_places() {
         let last_offset = (v.lanes() - 1) * v.lane().size();
         // Indirect vector loan read lane-by-lane at byte offsets (codec_glue::encode_lanes).
         let loan = format!(
-            "core v1\nsig g0 = (&view {vec_ty}) -> ({lane_ty})\ninst n0 = sample@1/vec/lane [] []\nfn f0 = n0 g0 {{\n  addr a0 = v0 : {vec_ty}\n  addr a1 = a0 byte v1 : {lane_ty}\nb0(v0: ptr(place {vec_ty})):\n  address a0\n  v1: u64 = const {last_offset}\n  address a1\n  v2: {lane_ty} = read a1\n  return v2\n}}\n"
+            "core v1\nsig g0 = (&view {vec_ty}) -> ({lane_ty})\ninst n0 = sample@1/vec/lane [] []\nfn f0 = n0 g0 {{\n  addr a0 = v0 : {vec_ty}\n  addr a1 = a0 byte v1 : {lane_ty}\nb0(v0: ptr):\n  address a0\n  v1: u64 = const {last_offset}\n  address a1\n  v2: {lane_ty} = read a1\n  return v2\n}}\n"
         );
         let mut unit = load("vector loan byte step", &loan);
         residue::specialize_unit(&mut unit, &imports);
@@ -1061,7 +965,7 @@ fn residue_admits_byte_step_into_vector_places() {
         residue::specialize(&mut closed, None);
         // Typed stack slot of every vector shape accepts lane byte steps too.
         let slot = format!(
-            "core v1\nsig g0 = (&view {vec_ty}) -> ({lane_ty})\ninst n0 = sample@1/vec/slot_lane [] []\nfn f0 = n0 g0 {{\n  slot s0 = {vec_ty}\n  addr a0 = v0 : {vec_ty}\n  addr a1 = s0 : {vec_ty}\n  addr a2 = s0 byte v2 : {lane_ty}\nb0(v0: ptr(place {vec_ty})):\n  live s0\n  address a0\n  address a1\n  v1: {vec_ty} = read a0\n  store a1, v1\n  v2: u64 = const {last_offset}\n  address a2\n  v3: {lane_ty} = read a2\n  dead s0\n  return v3\n}}\n"
+            "core v1\nsig g0 = (&view {vec_ty}) -> ({lane_ty})\ninst n0 = sample@1/vec/slot_lane [] []\nfn f0 = n0 g0 {{\n  slot s0 = {vec_ty}\n  addr a0 = v0 : {vec_ty}\n  addr a1 = s0 : {vec_ty}\n  addr a2 = s0 byte v2 : {lane_ty}\nb0(v0: ptr):\n  live s0\n  address a0\n  address a1\n  v1: {vec_ty} = read a0\n  store a1, v1\n  v2: u64 = const {last_offset}\n  address a2\n  v3: {lane_ty} = read a2\n  dead s0\n  return v3\n}}\n"
         );
         let mut unit = load("vector slot byte step", &slot);
         residue::specialize_unit(&mut unit, &imports);
@@ -1071,7 +975,7 @@ fn residue_admits_byte_step_into_vector_places() {
     // A second byte step into the extracted scalar lane is still a byte step into a word.
     let nested = load(
         "nested scalar byte step",
-        "core v1\nsig g0 = (&view v4xf32) -> (u8)\ninst n0 = sample@1/vec/bad [] []\nfn f0 = n0 g0 {\n  addr a0 = v0 : v4xf32\n  addr a1 = a0 byte v1 : f32\n  addr a2 = a1 byte v1 : u8\nb0(v0: ptr(place v4xf32)):\n  address a0\n  v1: u64 = const 0\n  address a1\n  address a2\n  v2: u8 = read a2\n  return v2\n}\n",
+        "core v1\nsig g0 = (&view v4xf32) -> (u8)\ninst n0 = sample@1/vec/bad [] []\nfn f0 = n0 g0 {\n  addr a0 = v0 : v4xf32\n  addr a1 = a0 byte v1 : f32\n  addr a2 = a1 byte v1 : u8\nb0(v0: ptr):\n  address a0\n  v1: u64 = const 0\n  address a1\n  address a2\n  v2: u8 = read a2\n  return v2\n}\n",
     );
     let err = wf::module(&nested).expect_err("byte step into scalar lane must be refused");
     assert!(err.contains("a2: byte step into a word"), "{err}");

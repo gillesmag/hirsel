@@ -303,7 +303,6 @@ impl Function<'_, '_, '_> {
                 let v = self.b.ins().bitcast(target, MemFlags::new(), v);
                 (v, None)
             }
-            ConvertMode::PtrToInt => (v, None),
             ConvertMode::FloatToInt => {
                 let (signed, width) = to.int().unwrap();
                 let x = if ty(from) == types::F32 {

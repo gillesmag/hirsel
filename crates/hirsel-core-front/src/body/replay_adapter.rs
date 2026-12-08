@@ -22,11 +22,7 @@ impl Emitter {
         let (_, signature) = c.instance_row(helper, &args, n).ok()?;
         let mut sig = c.e.module.signatures[signature.index()].clone();
         let word = Param::Value(Ty::Scalar(Scalar::U64));
-        if sig.params.len() != 5
-            || !matches!(sig.params[0], Param::Value(Ty::Ptr(_)))
-            || sig.params[1..] != [word; 4]
-            || !sig.results.is_empty()
-        {
+        if sig.params.as_slice() != [word; 5] || !sig.results.is_empty() {
             return None;
         }
         let dest = sig.dest?;
@@ -47,16 +43,13 @@ impl Emitter {
         generated.body = None;
         c.fd = std::borrow::Cow::Owned(generated);
         let scalar = Ty::Scalar(Scalar::U64);
-        let dest_ptr = c.e.ptr(Pointee::Place(PlaceTy::Declared(dest)));
-        let first = c.new_block(&[dest_ptr, scalar, scalar, scalar, scalar]);
+        let first = c.new_block(&[Ty::Ptr, scalar, scalar, scalar, scalar]);
         c.start(first);
         let incoming = c.block_params(first);
         let callable = c.item_descriptor_adapter(raw, item, &[], factory.callable, n, false)?;
         let identity = c.code_identity_recipe(item, raw, &[])?.render(&[])?;
         let data = c.e.static_bytes(&identity);
-        let desc_sig = c.e.module.functions[callable.index()].signature;
-        let desc_ty = c.e.ptr(Pointee::Descriptor(desc_sig));
-        let descriptor = c.value(desc_ty);
+        let descriptor = c.value(Ty::Ptr);
         c.inst(
             Inst::DescriptorRef {
                 result: descriptor,
@@ -66,8 +59,9 @@ impl Emitter {
             },
             n,
         );
+        let factory_word = c.reinterpret(descriptor, Ty::Ptr, scalar, n)?;
         let values = [
-            Some(descriptor),
+            Some(factory_word),
             Some(incoming[1]),
             Some(incoming[2]),
             Some(incoming[3]),

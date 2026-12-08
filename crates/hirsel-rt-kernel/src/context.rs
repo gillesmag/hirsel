@@ -86,7 +86,7 @@ pub struct Context {
     /// The cause in `causes` that the root limit refused, if any (PROG-3).
     pub root_refusal: *const crate::cause::Cause,
     /// FAIL-17's fallible glue worklist.
-    pub(crate) glue: Vec<crate::glue::GlueEntry>,
+    pub(crate) glue: Vec<[u64; 4]>,
     pub(crate) make_heap: fn() -> std::sync::Arc<crate::task_heap::Heap>,
     /// Type-erased task scratch: `Context::drop` invokes `TaskScratch::teardown`
     /// through the stored callback so images that never use isolates or

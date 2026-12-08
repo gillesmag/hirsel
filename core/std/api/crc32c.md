@@ -13,7 +13,7 @@ is `0x82F63B78`. The check value for `"123456789"` is `0xE3069283`.
 Use `list.slice` to checksum a checked range without copying it.
 
 The operation admits no memory and takes linear work. It charges the call step
-and one step before each nonempty 16 KiB chunk. Chunk boundaries and results are
+and one step per started 4 KiB, before processing the input. Chunk boundaries and results are
 the same on every engine and CPU. Native programs select the implementation on
 the first nonempty call and reuse it for the process. x86-64 uses SSE4.2 CRC
 instructions and folds long inputs with PCLMULQDQ when available. AArch64 uses

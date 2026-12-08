@@ -649,12 +649,10 @@ pub(super) fn mechanical_count(
         }
         FieldTy::Array(e, n) => mechanical_count(module, recipes, e)? * n,
         FieldTy::Handle(hirsel_core_layout::Handle::Capability) => 0,
-        FieldTy::Handle(_) | FieldTy::Code(_) | FieldTy::CodeSlot(_) | FieldTy::OwnFn(_) => 1,
+        FieldTy::Handle(_) | FieldTy::Code(_) | FieldTy::OwnFn(_) => 1,
         FieldTy::Scalar(_)
         | FieldTy::Vector(_)
         | FieldTy::Fn(_)
-        | FieldTy::Ptr(_)
-        | FieldTy::Descriptor(_)
         | FieldTy::RegionRef(_)
         | FieldTy::ScopedFn(_)
         | FieldTy::Dest

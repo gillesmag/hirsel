@@ -160,7 +160,6 @@ impl Emitter {
         }
         self.source_signatures.clear();
         self.code_param_sigs.clear();
-        self.pointees.clear();
         self.generic_rows.clear();
         self.items.clear();
         self.rows.clear();

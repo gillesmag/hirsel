@@ -1,6 +1,7 @@
 // Laws of the Hub's class-child exchanges (9424 §11.3, 9443 #6): a lookup the Hub's Store
 // refuses is a failed exchange, never an absent key, and a `remove` whose retire ask never
-// reached the Catalog is not a completed withdrawal.
+// reached the Catalog is not a completed withdrawal; the Catalog admits each `ensure` and
+// sees each relayed publication with the templates the registry holds (9443 #10).
 
 // A Hub Store whose values are limited to `small_place_limits`, staged with the registry of
 // the class `hub`/`repos` (bound 2) holding the child of application key `r-1`.
@@ -196,4 +197,557 @@ fn unreceived_retire_is_not_a_completed_withdrawal(
     }
     result.unwrap(task.join(take running))
     Ok(())
+}
+
+fn exchange_socket_pair(n: Net) -> (Socket, Socket) waits {
+    let (take listening, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 1u16))
+    let mut listener = take listening
+    let take client = result.unwrap(host.connect(n, address, Never))
+    let (take server, _) = result.unwrap(host.accept(mut listener, Never))
+    (take client, take server)
+}
+
+// Sends each of `requests` through the Hub's Places handler in turn, with a Catalog that
+// answers the handler's upstream asks with `answers` in order. Gives the handler's replies and
+// the asks the Catalog received.
+fn exchange_with_catalog(
+    n: Net,
+    tasks: Tasks,
+    head: Sender[HeadInput],
+    classes: List[PlaceClassBound],
+    requests: List[Bytes],
+    answers: List[Bytes],
+) -> (List[Bytes], List[Bytes]) waits {
+    let (take caller, take local) = exchange_socket_pair(n)
+    let (take upstream, take catalog) = exchange_socket_pair(n)
+    let take runner_task = task.spawn(
+        tasks,
+        bytes HUB_PLACES_BYTES,
+        HubPlacesTask(
+            local: take local,
+            upstream: take upstream,
+            head: channel.sender(head),
+            classes: clone(classes),
+        ),
+        serve_hub_places,
+    )
+    let take catalog_task = task.spawn(
+        tasks,
+        bytes 262144u64,
+        (take catalog, clone(answers)),
+        fn(take job: (Socket, List[Bytes])) -> List[Bytes] waits {
+            let (take socket, take bodies) = take job
+            let (take reader, take writer) = net.split(take socket)
+            let mut input = take reader
+            let mut output = take writer
+            let mut asked: List[Bytes] = list.new()
+            for body in bodies {
+                let Some(frame) = hub_read_u64_frame(mut input) else {
+                    break
+                }
+                list.push(mut asked, take frame)
+                if list.len(body) == 0u64 {
+                    break
+                }
+                assert(hub_write_u64_frame(mut output, body))
+            }
+            take asked
+        },
+    )
+    let (take reader, take writer) = net.split(take caller)
+    let mut input = take reader
+    let mut output = take writer
+    let mut replies: List[Bytes] = list.new()
+    for request in requests {
+        assert(hub_write_u64_frame(mut output, request))
+        let Some(take reply) = hub_read_u64_frame(mut input) else {
+            fail("the serving Places stream closed before replying")
+        }
+        list.push(mut replies, take reply)
+    }
+    let _ = take output
+    let _ = take input
+    if let Error(Failed(causes)) = task.join(take runner_task) {
+        fail(std.task.causes_text(causes))
+    }
+    let asked = match task.join(take catalog_task) {
+        Ok(take frames) => take frames,
+        Error(Failed(causes)) => fail(std.task.causes_text(causes)),
+        Error(_) => fail("Catalog task cancelled"),
+    }
+    (take replies, take asked)
+}
+
+// An `ensure` of `key` with parameter 0, no prefixes and template `template`.
+fn exchange_ensure(key: Bytes, template: Bytes) -> Bytes {
+    let mut out: Bytes = b"\x01"
+    hub_put_bytes(mut out, key)
+    hub_put_bytes(mut out, b"seed")
+    list.put_word_le(mut out, 0u64)
+    list.put_word_le(mut out, 0u64)
+    list.put_word_le(mut out, 1u64)
+    hub_put_bytes(mut out, template)
+    take out
+}
+
+fn exchange_template_law(
+    n: Net,
+    tasks: Tasks,
+    head: Sender[HeadInput],
+    classes: List[PlaceClassBound],
+) waits {
+    let template = exchange_bytes(32u64, 31u8)
+    let mut publication: Bytes = b"\x05"
+    hub_put_bytes(mut publication, b"tree")
+    list.put_word_le(mut publication, 0u64)
+    list.put_word_le(mut publication, 0u64)
+    list.put_word_le(mut publication, 0u64)
+    let mut full: Bytes = b"\x01\x04"
+    list.put_word_le(mut full, 1u64)
+    let mut requests: List[Bytes] = list.new()
+    list.push(mut requests, exchange_ensure(b"r-a", template))
+    list.push(mut requests, exchange_ensure(b"r-b", template))
+    list.push(mut requests, exchange_ensure(b"r-2", template))
+    list.push(mut requests, clone(publication))
+    let mut answers: List[Bytes] = list.new()
+    list.push(mut answers, b"\x04")
+    list.push(mut answers, b"\x06")
+    list.push(mut answers, b"\x00")
+    list.push(mut answers, clone(full))
+    let (replies, asked) = exchange_with_catalog(n, tasks, head, classes, requests, answers)
+    if replies[0u64] != b"\x04" || replies[1u64] != b"\x06" {
+        fail("#10: an ensure the Catalog refused must answer the Catalog's refusal")
+    }
+    // The class is bounded at 2 and holds r-1: the refused ensures took no slot.
+    if list.len(replies[2u64]) < 2u64 || replies[2u64][0u64] != 0u8 || replies[2u64][1u64] != 1u8 {
+        fail("#10: the admitted ensure did not create its child")
+    }
+    if list.len(asked) != 4u64 || asked[0u64] != exchange_ensure(b"r-a", template) {
+        fail("#10: the Catalog was not asked to admit the ensure")
+    }
+    // The relayed publish names the template of r-2, which never woke.
+    let mut relayed = clone(publication)
+    list.put_word_le(mut relayed, 1u64)
+    hub_put_bytes(mut relayed, template)
+    if asked[3u64] != relayed || replies[3u64] != full {
+        fail("#10: the relayed publish did not name the template a registered child holds")
+    }
+}
+
+// G-96 #10: on the Hub's `Places` stream, an `ensure` the Catalog refuses under the class's
+// template authority (`Denied`, `Unpublished`) answers that refusal and registers nothing, so
+// no class slot is taken; and a `publish` relayed to the Catalog carries the templates the
+// registry's children hold, woken or not.
+@test
+fn hub_registry_follows_the_template_authority(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let (take hub, take class, _) = exchange_hub(c, r)
+    let mut db = take hub
+    let mut classes: List[PlaceClassBound] = list.new()
+    list.push(mut classes, take class)
+    let (take head, take inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let take running = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (n, tasks, take head, take classes),
+        fn(take job: (Net, Tasks, Sender[HeadInput], List[PlaceClassBound])) waits {
+            let (net, spawner, take to_head, take bounds) = take job
+            exchange_template_law(net, spawner, to_head, bounds)
+        },
+    )
+    while let Ok(take input) = channel.receive(inbox) {
+        let PlaceRegistryCommand(take command) = take input else {
+            fail("the template law sent the head a non-registry command")
+        }
+        result.unwrap(handle_place_registry(mut db, box.unbox(take command)))
+    }
+    match task.join(take running) {
+        Ok(()) => (),
+        Error(Failed(causes)) => fail(std.task.causes_text(causes)),
+        Error(_) => fail("Places stream task cancelled"),
+    }
+    Ok(())
+}
+
+fn exchange_registry_turn(
+    mut db: store.Db,
+    n: Net,
+    tasks: Tasks,
+    class_bound: PlaceClassBound,
+    requests: List[Bytes],
+    answers: List[Bytes],
+) -> (List[Bytes], List[Bytes]) waits {
+    exchange_registry_turn_with_read_failure(mut db, n, tasks, class_bound, requests, answers, None)
+}
+
+fn exchange_registry_turn_with_read_failure(
+    mut db: store.Db,
+    n: Net,
+    tasks: Tasks,
+    class_bound: PlaceClassBound,
+    requests: List[Bytes],
+    answers: List[Bytes],
+    take failure: Option[store.Error],
+) -> (List[Bytes], List[Bytes]) waits {
+    let (take head, take inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let take running = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (n, tasks, take head, clone(class_bound), clone(requests), clone(answers)),
+        fn(
+            take job: (Net, Tasks, Sender[HeadInput], PlaceClassBound, List[Bytes], List[Bytes]),
+        ) -> (List[Bytes], List[Bytes]) waits {
+            let (net, spawner, take to_head, take class_limit, take calls, take replies) = take job
+            exchange_with_catalog(net, spawner, to_head, [take class_limit], calls, replies)
+        },
+    )
+    let mut next_read = take failure
+    while let Ok(take input) = channel.receive(inbox) {
+        let PlaceRegistryCommand(take command) = take input else {
+            fail("the Places stream sent the head a non-registry command")
+        }
+        match box.unbox(take command) {
+            RegistryListOp(_, _, _, _, _, take reply) if option.is_some(next_read) => {
+                let problem = option.unwrap(replace(mut next_read, None))
+                result.unwrap(channel.send(reply, Error(take problem)))
+            },
+            take live => result.unwrap(handle_place_registry(mut db, take live)),
+        }
+    }
+    if option.is_some(next_read) {
+        fail("the Places stream never attempted the authoritative read")
+    }
+    match task.join(take running) {
+        Ok(take observed) => take observed,
+        Error(Failed(causes)) => fail(std.task.causes_text(causes)),
+        Error(_) => fail("Places stream task cancelled"),
+    }
+}
+
+fn exchange_upgrade(key: Bytes, template: Bytes) -> Bytes {
+    let mut request: Bytes = b"\x06"
+    hub_put_bytes(mut request, key)
+    hub_put_bytes(mut request, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 1u64)
+    hub_put_bytes(mut request, template)
+    take request
+}
+
+fn exchange_list_template(template: Bytes) -> Bytes {
+    let mut request: Bytes = b"\x03\x00"
+    list.put_word_le(mut request, 2u64)
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 1u64)
+    hub_put_bytes(mut request, template)
+    take request
+}
+
+@test
+fn current_upgrade_repairs_the_reopened_hub_registry(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+    dir: Dir,
+) -> Result[(), store.Error] waits {
+    let opening = store.writer_opening(Directory, 268435456u64, store.default_settings())
+    let mut db = store.open(tasks, dir, c, r, opening)?
+    let declared = store.declare(db, Migrate)?
+    let mut stage = store.finish_migration(db, take declared)?
+    stage_place_registry(mut stage)?
+    store.install_activation(mut db, take stage)?
+    let class_limit = place_class(0u32, place_class_tag("hub", "repos"), 2u32)
+    reconcile_place_registry(mut db, r, [clone(class_limit)])?
+    let previous = exchange_bytes(32u64, 31u8)
+    let target_recipe = exchange_bytes(32u64, 32u8)
+    let RegistryCreated(
+        take place,
+    ) = place_registry_ensure(
+        mut db,
+        class_limit,
+        b"r-1",
+        b"seed",
+        Some(clone(previous)),
+        256u64,
+        65536u64,
+    )? else {
+        fail("#11: did not register the child on OLD")
+    }
+    let upgrade_request = exchange_upgrade(b"r-1", target_recipe)
+    let mut one_child: Bytes = b"\x00"
+    list.put_word_le(mut one_child, 1u64)
+    hub_put_bytes(mut one_child, b"r-1")
+    hub_put_bytes(mut one_child, string.as_bytes(place))
+    hub_put_bytes(mut one_child, string.as_bytes("/place/\(place)/hirsel"))
+    // The Catalog installed and closed its connection before sending Moved.
+    let (
+        lost,
+        asks,
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        class_limit,
+        [exchange_list_template(previous), clone(upgrade_request)],
+        [b""],
+    )
+    if lost != [clone(one_child), b"\x05"] || list.len(asks) != 1u64 {
+        fail("#11: losing Moved did not leave a retryable caller")
+    }
+    store.close(take db)?
+    let mut reopened = store.open(tasks, dir, c, r, opening)?
+    let target_list = exchange_list_template(target_recipe)
+    let (
+        replies,
+        retried,
+    ) = exchange_registry_turn_with_read_failure(
+        mut reopened,
+        n,
+        tasks,
+        class_limit,
+        [
+            take upgrade_request,
+            clone(target_list),
+            exchange_list_template(previous),
+            take target_list,
+        ],
+        [b"\x00\x01"],
+        Some(Io(Other(5u32))),
+    )
+    let mut old_list: Bytes = b"\x00"
+    list.put_word_le(mut old_list, 0u64)
+    if retried != asks || replies != [b"\x00\x01", b"\x05", take old_list, take one_child] {
+        fail("#11: Current did not repair the filtered list")
+    }
+    store.close(take reopened)?
+    let verified = store.open(tasks, dir, c, r, opening)?
+    let saved = place_registry_lookup_key(verified, class_limit, b"r-1")?
+    if saved != Some((take place, Some(take target_recipe))) {
+        fail("#11: the Hub's repaired template did not survive reopen")
+    }
+    store.close(take verified)
+}
+
+fn exchange_bounded_ensure(key: Bytes, seed: Bytes) -> Bytes {
+    let mut request: Bytes = b"\x01"
+    hub_put_bytes(mut request, key)
+    hub_put_bytes(mut request, seed)
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 0u64)
+    take request
+}
+
+@test
+fn serving_places_enforce_host_key_and_seed_limits(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let (take owned, take class_limit, _) = exchange_hub(c, r)
+    let mut db = take owned
+    let mut limits = take class_limit
+    limits.key_bytes = 4u64
+    limits.seed_bytes = 6u64
+    let at_limit = exchange_bounded_ensure(b"test", b"123456")
+    let (
+        replies,
+        asked,
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        limits,
+        [
+            exchange_bounded_ensure(b"extra", b"123456"),
+            exchange_bounded_ensure(b"over", b"1234567"),
+            clone(at_limit),
+        ],
+        [b"\x00", b"\x00", b"\x00"],
+    )
+    if replies[0u64] != b"\x01\x02\x04\x00\x00\x00\x00\x00\x00\x00"
+        || replies[1u64] != b"\x01\x03\x06\x00\x00\x00\x00\x00\x00\x00" {
+        fail("#13: a frame one byte over its configured limit must return that limit")
+    }
+    if asked != [take at_limit]
+        || list.len(replies[2u64]) < 2u64
+        || replies[2u64][0u64] != 0u8
+        || replies[2u64][1u64] != 1u8 {
+        fail("#13: refused frames reached the Catalog or consumed the last slot")
+    }
+    let (classes, _) = place_registry(db)?
+    let reader = store.reader(db)?
+    let active = store.get(reader, store.snapshot(db), classes, place_class_number(limits.tag))?
+    if option.unwrap(take active).live != 2u32
+        || place_registry_lookup_key(db, limits, b"extra")? != None
+        || place_registry_lookup_key(db, limits, b"over")? != None
+        || option.is_none(place_registry_lookup_key(db, limits, b"test")?) {
+        fail("#13: registry rows or the live count did not reflect the exact boundary")
+    }
+    store.close(take db)
+}
+
+fn exchange_reach(reply: Bytes, mut at: u64) -> (String, String) {
+    let place = result.unwrap(string.from_utf8(option.unwrap(hub_places_field(reply, mut at))))
+    let base = result.unwrap(string.from_utf8(option.unwrap(hub_places_field(reply, mut at))))
+    (take place, take base)
+}
+
+fn exchange_public_call(
+    native_net: Net,
+    r: Random,
+    tasks: Tasks,
+    place: String,
+    base: String,
+) waits {
+    let uri = result.unwrap(std.uri.parse(base))
+    let Some(std.uri.Name(name)) = uri.host else {
+        fail("#14: Reach.base did not carry a DNS name")
+    }
+    let hostname = string.from(string.slice(base, name.start, name.end))
+    let target = string.from(string.slice(base, uri.path.start, uri.path.end))
+    let (clock, _clock_hand) = provide.clock(1000000u64, 1700000000000u64)
+    let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
+    let (take e, roots) = edge_law_setup(r)
+    let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
+    let mut hub_front = route_law_place(
+        native_net,
+        clock,
+        tasks,
+        directory,
+        1u64,
+        Some(b"web"),
+        HolderRoute,
+    )
+    let mut child_front = route_law_place(
+        native_net,
+        clock,
+        tasks,
+        directory,
+        2u64,
+        Some(clone(string.as_bytes(place))),
+        HolderRoute,
+    )
+    let control = option.unwrap(replace(mut hub_front.control, None))
+    let (
+        take handoff,
+        take arrivals,
+    ): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(4u64)
+    let edge_dispatch = task.spawn(
+        tasks,
+        bytes 65536u64,
+        H2EdgeDispatchJob(arrivals: take arrivals, control: take control),
+        h2_edge_dispatch_loop,
+    )
+    let limits = EdgeLimits(connections_max: 4u64, handshakes_max: 4u64)
+    let (take listening, addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 4u16))
+    let server = task.spawn(
+        tasks,
+        bytes option.unwrap(edge_https_task_bytes(limits)),
+        EdgeLawHttpsJob(
+            listener: take listening,
+            edge: take e,
+            directory: share_directory(directory),
+            handoff: take handoff,
+            limits,
+            stop: None,
+            n,
+            r,
+            clock,
+            tasks,
+        ),
+        run_edge_law_https,
+    )
+    let take socket = result.unwrap(host.connect(n, addr, Never))
+    let (
+        take read_half,
+        take write_half,
+        _,
+    ) = result
+        .unwrap(tls.connect(n, take socket, hostname, Roots(clone(roots)), ["http/1.1"], Never))
+    let mut reader = take read_half
+    let mut writer = take write_half
+    let request = "GET \(target)/status HTTP/1.1\r\nHost: \(hostname)\r\n\r\n"
+    assert(edge_law_send_all(mut writer, string.as_bytes(request), Never))
+    let Open(
+        session,
+        uri: child_target,
+        route_key: Some(1u64),
+        ..,
+    ) = swap_law_receive(mut child_front.input) else {
+        fail("#14: Reach.base did not open the child's route")
+    }
+    assert(child_target == b"/hirsel/status")
+    route_law_write(mut child_front, session, route_law_ok())
+    assert(route_law_got(mut reader, route_law_ok()))
+    swap_law_send(mut child_front.output, Close(session, 0u16))
+    let _ = (take reader, take writer)
+    let _ = task.cancel_join(take server)
+    let _ = task.cancel_join(take edge_dispatch)
+    route_law_crash(take child_front)
+    route_law_crash(take hub_front)
+    let _ = task.cancel_join(take dir_task)
+    let _ = task.cancel_join(take sim_driver)
+}
+
+@test
+fn places_reach_uses_the_named_front(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let (take opened, take class_limit, _) = exchange_hub(c, r)
+    let mut db = take opened
+    let mut binding = take class_limit
+    binding.front_origin = "https://web.test"
+    let ensure = exchange_bounded_ensure(b"r-2", b"seed")
+    let mut list_request: Bytes = b"\x03\x00"
+    list.put_word_le(mut list_request, 2u64)
+    list.put_word_le(mut list_request, 0u64)
+    list.put_word_le(mut list_request, 0u64)
+    list.put_word_le(mut list_request, 0u64)
+    let (
+        replies,
+        asked,
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        binding,
+        [clone(ensure), take ensure, take list_request],
+        [b"\x00", b"\x00"],
+    )
+    assert(list.len(asked) == 2u64 && list.len(replies) == 3u64)
+    let mut at = 2u64
+    let (place, base) = exchange_reach(replies[0u64], mut at)
+    at = 2u64
+    let exists = exchange_reach(replies[1u64], mut at)
+    if base != "https://web.test/place/\(place)/hirsel"
+        || exists != (string.from(place), string.from(base))
+        || list.slice(replies[0u64], 0u64, 2u64) != b"\x00\x01"
+        || list.slice(replies[1u64], 0u64, 2u64) != b"\x00\x00" {
+        fail("#14: Created and Exists must carry the same absolute Reach.base")
+    }
+    at = 1u64
+    assert(replies[2u64][0u64] == 0u8 && hub_places_word(replies[2u64], mut at) == Some(2u64))
+    let mut listed = false
+    for _ in 0u64 .. 2u64 {
+        let key = option.unwrap(hub_places_field(replies[2u64], mut at))
+        let entry = exchange_reach(replies[2u64], mut at)
+        if key == b"r-2" {
+            listed = entry == (string.from(place), string.from(base))
+        }
+    }
+    assert(listed)
+    exchange_public_call(n, r, tasks, place, base)
+    store.close(take db)
 }

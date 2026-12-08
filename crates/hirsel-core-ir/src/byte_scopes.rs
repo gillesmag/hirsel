@@ -357,13 +357,12 @@ b6:
     #[test]
     fn native_calls_require_a_closed_transparent_body() {
         let caller = "core v1
-sig g0 = (ptr(storage seq u8), u64) -> ()
-sig g1 = (ptr(fn g0), u64) -> ()
+sig g0 = (ptr, u64) -> ()
 inst n0 = app@1/scope/main [] []
 inst n1 = app@1/scope/outer [] []
 inst n2 = app@1/scope/inner [] []
 fn f0 = n0 g0 {
-b0(v0: ptr(storage seq u8), v1: u64):
+b0(v0: ptr, v1: u64):
   v2: bool, v3: u64 = limit_enter v1
   branch v2, b1, b2
 b1:
@@ -374,12 +373,12 @@ b2:
   return
 }
 fn f1 = n1 g0 {
-b0(v0: ptr(storage seq u8), v1: u64):
+b0(v0: ptr, v1: u64):
   call f2 g0 (v0, v1)
   return
 }
 ";
-        let inner = "fn f2 = n2 g0 {\nb0(v0: ptr(storage seq u8), v1: u64):\n  return\n}\n";
+        let inner = "fn f2 = n2 g0 {\nb0(v0: ptr, v1: u64):\n  return\n}\n";
         let valid = format!("{caller}{inner}");
         let m = crate::text::parse(&valid).unwrap();
         crate::wf::module(&m).unwrap();

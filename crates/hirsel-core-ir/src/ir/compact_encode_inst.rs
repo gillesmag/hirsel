@@ -530,67 +530,6 @@ impl FastVec<'_> {
                 self.u8_u(52);
                 self.opt_u32_u(fail.map(|b| b.0));
             }
-            Inst::Closure { to, code, env } => {
-                self.u8_u(53);
-                self.var_u32_u(to.0);
-                self.var_u32_u(code.0);
-                self.var_u32_u(env.0);
-            }
-            Inst::Carrier { to, kind } => {
-                self.u8_u(54);
-                self.var_u32_u(to.0);
-                match *kind {
-                    CarrierKind::Empty => self.u8_u(0),
-                    CarrierKind::Block {
-                        block,
-                        len,
-                        capacity,
-                    } => {
-                        self.u8_u(1);
-                        self.var_u32_u(block.0);
-                        self.var_u32_u(len.0);
-                        self.var_u32_u(capacity.0);
-                    }
-                    CarrierKind::Slice { from, lo, hi } => {
-                        self.u8_u(2);
-                        self.var_u32_u(from.0);
-                        self.var_u32_u(lo.0);
-                        self.var_u32_u(hi.0);
-                    }
-                    CarrierKind::Column { from, field } => {
-                        self.u8_u(3);
-                        self.var_u32_u(from.0);
-                        self.var_u32_u(field);
-                    }
-                    CarrierKind::Static { data, len } => {
-                        self.u8_u(4);
-                        self.var_u32_u(data.0);
-                        self.var_u64_u(len);
-                    }
-                    CarrierKind::StaticComputed { data } => {
-                        self.u8_u(5);
-                        self.var_u32_u(data.0);
-                    }
-                    CarrierKind::DescriptorIdentity { descriptor } => {
-                        self.u8_u(6);
-                        self.var_u32_u(descriptor.0);
-                    }
-                    CarrierKind::DescriptorRevision { descriptor } => {
-                        self.u8_u(7);
-                        self.var_u32_u(descriptor.0);
-                    }
-                    CarrierKind::Frame {
-                        storage,
-                        len,
-                        capacity,
-                    } => {
-                        self.u8_u(8);
-                        self.var_u32_u(storage.0);
-                        self.var_u32_u(len.0);
-                        self.var_u32_u(capacity.0);
-                    }
-                }
-            }
         }
     }
 }

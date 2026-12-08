@@ -5,7 +5,7 @@ use cranelift_codegen::ir::{StackSlot, StackSlotData, StackSlotKind, Value, cond
 use hirsel_core_ir::contain::{Operand, Plan};
 use std::collections::HashMap;
 
-const P: Ty = RAW_PTR;
+const P: Ty = Ty::Ptr;
 const U: Ty = Ty::Scalar(Scalar::U64);
 
 /// One function's fused scope rows and what lowering them has made so far.

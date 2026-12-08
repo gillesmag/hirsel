@@ -473,11 +473,10 @@ fn anchored(b: &Body, signatures: &[Signature], from: &[Vec<u32>]) -> Vec<bool> 
             continue;
         };
         let dest = usize::from(g.dest.is_some());
-        let skip = usize::from(matches!(site.callee, Callee::Closure(_)));
         let args = site.args.get(&b.pools.args).unwrap_or_default();
         for (i, (arg, param)) in args[dest.min(args.len())..]
             .iter()
-            .zip(g.params.get(skip..).unwrap_or_default())
+            .zip(&g.params)
             .enumerate()
         {
             if let (
@@ -486,8 +485,7 @@ fn anchored(b: &Body, signatures: &[Signature], from: &[Vec<u32>]) -> Vec<bool> 
                     loan: Loan::View, ..
                 },
             ) = (*arg, param)
-                && (g.results.iter().any(|t| matches!(t, Ty::Ptr(_)))
-                    || g.anchors.contains(&((i + skip) as u32)))
+                && (g.results.contains(&Ty::Ptr) || g.anchors.contains(&(i as u32)))
             {
                 for &s in &from[b.values.len() + x.index()] {
                     out[s as usize] = true;
@@ -572,7 +570,6 @@ fn accesses(
                     let site = &b.calls[call.index()];
                     let sig = m.signatures.get(site.signature.index());
                     let dest = usize::from(sig.is_some_and(|g| g.dest.is_some()));
-                    let skip = usize::from(matches!(site.callee, Callee::Closure(_)));
                     let args = site.args.get(&b.pools.args).unwrap_or_default();
                     let views: Vec<usize> = args
                         .iter()
@@ -581,7 +578,7 @@ fn accesses(
                             Arg::Address(x)
                                 if i >= dest
                                     && matches!(
-                                        sig.and_then(|g| g.params.get(i - dest + skip)),
+                                        sig.and_then(|g| g.params.get(i - dest)),
                                         Some(Param::Address {
                                             loan: Loan::View,
                                             ..

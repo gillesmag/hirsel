@@ -96,9 +96,9 @@ fn projected_call_result_keeps_anchor_homed_over_join() {
 type t0 = own "Row" { first: u64, rest: array 511 u64 }
 type t1 = own "Page" { row: t0 }
 type t2 = own "Reply" { n: u64 }
-sig g0 = (ptr(token task), u64) -> (u64)
-sig g1 = (&view t1) -> (ptr(place t0))
-sig g2 = (ptr(token task), &mut t2) -> (u8, ptr(token causes))
+sig g0 = (ptr, u64) -> (u64)
+sig g1 = (&view t1) -> (ptr)
+sig g2 = (ptr, &mut t2) -> (u8, ptr)
 inst n0 = p@0/m/read [] []
 inst n1 = p@0/m/row [] []
 fn f0 = n0 g0 {
@@ -110,16 +110,16 @@ fn f0 = n0 g0 {
   addr a3 = s1 : t2
   addr a4 = v2 : t0
   addr a5 = a4 field 0 : u64
-b0(v0: ptr(token task), v1: u64):
+b0(v0: ptr, v1: u64):
   live s0
   address a0
   address a1
   address a2
   store a2, v1
-  v2: ptr(place t0) = call f1 g1 (&a0)
+  v2: ptr = call f1 g1 (&a0)
   live s1
   address a3
-  v3: u8, v4: ptr(token causes) = call rt.join[t2] g2 (v0, &a3)
+  v3: u8, v4: ptr = call rt.join[t2] g2 (v0, &a3)
   address a4
   address a5
   v5: u64 = read a5
@@ -130,10 +130,10 @@ b0(v0: ptr(token task), v1: u64):
 fn f1 = n1 g1 {
   addr a0 = v0 : t1
   addr a1 = a0 field 0 : t0
-b0(v0: ptr(place t1)):
+b0(v0: ptr):
   address a0
   address a1
-  v1: ptr(place t0) = pointer a1
+  v1: ptr = pointer a1
   return v1
 }
 "#;
@@ -167,12 +167,12 @@ b0(v0: ptr(place t1)):
     );
     // Suppose the field address is formed before joining and read after it.
     let early = source.replace(
-        "  v3: u8, v4: ptr(token causes) = call rt.join[t2] g2 (v0, &a3)\n  address a4\n  address a5",
-        "  address a4\n  address a5\n  v3: u8, v4: ptr(token causes) = call rt.join[t2] g2 (v0, &a3)",
+        "  v3: u8, v4: ptr = call rt.join[t2] g2 (v0, &a3)\n  address a4\n  address a5",
+        "  address a4\n  address a5\n  v3: u8, v4: ptr = call rt.join[t2] g2 (v0, &a3)",
     );
     let value = early
         .replace(
-            "sig g1 = (&view t1) -> (ptr(place t0))",
+            "sig g1 = (&view t1) -> (ptr)",
             "sig g1 = (&view t1) -> () dest view t0 in (0)",
         )
         .replace("  slot s1 = t2", "  slot s1 = t2\n  slot s2 = t0")
@@ -181,19 +181,16 @@ b0(v0: ptr(place t1)):
             "  addr a5 = a4 field 0 : u64\n  addr a6 = s2 : t0",
         )
         .replace(
-            "  v2: ptr(place t0) = call f1 g1 (&a0)",
-            "  live s2\n  address a6\n  call f1 g1 (&a6, &a0)\n  v2: ptr(place t0) = pointer a6",
+            "  v2: ptr = call f1 g1 (&a0)",
+            "  live s2\n  address a6\n  call f1 g1 (&a6, &a0)\n  v2: ptr = pointer a6",
         )
         .replace(
             "addr a1 = a0 field 0 : t0\nb0",
             "addr a1 = a0 field 0 : t0\n  addr a2 = v2 : t0\nb0",
         )
+        .replace("b0(v0: ptr):", "b0(v2: ptr, v0: ptr):")
         .replace(
-            "b0(v0: ptr(place t1)):",
-            "b0(v2: ptr(place t0), v0: ptr(place t1)):",
-        )
-        .replace(
-            "  v1: ptr(place t0) = pointer a1\n  return v1",
+            "  v1: ptr = pointer a1\n  return v1",
             "  address a2\n  v1: u64 = held_size t0\n  copy a2, a1, v1\n  return",
         );
     for (label, source) in [("value", value), ("address", early)] {
@@ -228,9 +225,9 @@ fn joined_row_has_two_live_anchor_candidates() {
 type t0 = own "Row" { first: u64, rest: array 511 u64 }
 type t1 = own "Page" { row: t0 }
 type t2 = own "Reply" { n: u64 }
-sig g0 = (ptr(token task), u64, bool) -> (u64)
-sig g1 = (&view t1) -> (ptr(place t0))
-sig g2 = (ptr(token task), &mut t2) -> (u8, ptr(token causes))
+sig g0 = (ptr, u64, bool) -> (u64)
+sig g1 = (&view t1) -> (ptr)
+sig g2 = (ptr, &mut t2) -> (u8, ptr)
 inst n0 = p@0/m/read [] []
 inst n1 = p@0/m/row [] []
 fn f0 = n0 g0 {
@@ -246,7 +243,7 @@ fn f0 = n0 g0 {
   addr a6 = s2 : t2
   addr a7 = v6 : t0
   addr a8 = a7 field 0 : u64
-b0(v0: ptr(token task), v1: u64, v2: bool):
+b0(v0: ptr, v1: u64, v2: bool):
   live s0
   address a0
   address a1
@@ -260,17 +257,17 @@ b0(v0: ptr(token task), v1: u64, v2: bool):
   store a5, v3
   branch v2, b1, b2
 b1:
-  v4: ptr(place t0) = call f1 g1 (&a0)
+  v4: ptr = call f1 g1 (&a0)
   jump b3(v4)
 b2:
-  v5: ptr(place t0) = call f1 g1 (&a3)
+  v5: ptr = call f1 g1 (&a3)
   jump b3(v5)
-b3(v6: ptr(place t0)):
+b3(v6: ptr):
   address a7
   address a8
   live s2
   address a6
-  v7: u8, v8: ptr(token causes) = call rt.join[t2] g2 (v0, &a6)
+  v7: u8, v8: ptr = call rt.join[t2] g2 (v0, &a6)
   v9: u64 = read a8
   dead s2
   dead s1
@@ -280,10 +277,10 @@ b3(v6: ptr(place t0)):
 fn f1 = n1 g1 {
   addr a0 = v0 : t1
   addr a1 = a0 field 0 : t0
-b0(v0: ptr(place t1)):
+b0(v0: ptr):
   address a0
   address a1
-  v1: ptr(place t0) = pointer a1
+  v1: ptr = pointer a1
   return v1
 }
 "#,
@@ -340,10 +337,10 @@ fn child_reads_row_homed_by_its_returnable_caller() {
 type t0 = own "Row" { first: u64, rest: array 511 u64 }
 type t1 = own "Page" { row: t0 }
 type t2 = own "Reply" { n: u64 }
-sig g0 = (ptr(token task), u64) -> (u64)
-sig g1 = (&view t1, ptr(token task)) -> (u64)
-sig g2 = (&view t1) -> (ptr(place t0))
-sig g3 = (ptr(token task), &mut t2) -> (u8, ptr(token causes))
+sig g0 = (ptr, u64) -> (u64)
+sig g1 = (&view t1, ptr) -> (u64)
+sig g2 = (&view t1) -> (ptr)
+sig g3 = (ptr, &mut t2) -> (u8, ptr)
 inst n0 = p@0/m/parent [] []
 inst n1 = p@0/m/child [] []
 inst n2 = p@0/m/row [] []
@@ -352,7 +349,7 @@ fn f0 = n0 g0 {
   addr a0 = s0 : t1
   addr a1 = a0 field 0 : t0
   addr a2 = a1 field 0 : u64
-b0(v0: ptr(token task), v1: u64):
+b0(v0: ptr, v1: u64):
   live s0
   address a0
   address a1
@@ -368,12 +365,12 @@ fn f1 = n1 g1 {
   addr a1 = s0 : t2
   addr a2 = v2 : t0
   addr a3 = a2 field 0 : u64
-b0(v0: ptr(place t1), v1: ptr(token task)):
+b0(v0: ptr, v1: ptr):
   address a0
-  v2: ptr(place t0) = call f2 g2 (&a0)
+  v2: ptr = call f2 g2 (&a0)
   live s0
   address a1
-  v3: u8, v4: ptr(token causes) = call rt.join[t2] g3 (v1, &a1)
+  v3: u8, v4: ptr = call rt.join[t2] g3 (v1, &a1)
   address a2
   address a3
   v5: u64 = read a3
@@ -383,10 +380,10 @@ b0(v0: ptr(place t1), v1: ptr(token task)):
 fn f2 = n2 g2 {
   addr a0 = v0 : t1
   addr a1 = a0 field 0 : t0
-b0(v0: ptr(place t1)):
+b0(v0: ptr):
   address a0
   address a1
-  v1: ptr(place t0) = pointer a1
+  v1: ptr = pointer a1
   return v1
 }
 "#,
@@ -473,9 +470,9 @@ type t0 = own "Row" { a: u64, b: u64, c: u64 }
 type t1 = own "Page" { row: t0 }
 type t2 = own "Reply" { n: u64 }
 static d0 = aggregate t1 [[1, 2, 3]]
-sig g0 = (ptr(token task), ptr(place t1), bool) -> (u64)
-sig g1 = (&view t1) -> (ptr(place t0))
-sig g2 = (ptr(token task), &mut t2) -> (u8, ptr(token causes))
+sig g0 = (ptr, ptr, bool) -> (u64)
+sig g1 = (&view t1) -> (ptr)
+sig g2 = (ptr, &mut t2) -> (u8, ptr)
 inst n0 = p@0/m/read [] []
 inst n1 = p@0/m/row [] []
 fn f0 = n0 g0 {
@@ -485,22 +482,22 @@ fn f0 = n0 g0 {
   addr a2 = s0 : t2
   addr a3 = v7 : t0
   addr a4 = a3 field 0 : u64
-b0(v0: ptr(token task), v1: ptr(place t1), v2: bool):
+b0(v0: ptr, v1: ptr, v2: bool):
   branch v2, b1, b2
 b1:
-  v3: ptr(static d0) = static d0
+  v3: ptr = static d0
   address a0
-  v4: ptr(place t0) = call f1 g1 (&a0)
+  v4: ptr = call f1 g1 (&a0)
   jump b3(v4)
 b2:
-  v5: ptr(static d0) = static d0
+  v5: ptr = static d0
   address a1
-  v6: ptr(place t0) = call f1 g1 (&a1)
+  v6: ptr = call f1 g1 (&a1)
   jump b3(v6)
-b3(v7: ptr(place t0)):
+b3(v7: ptr):
   live s0
   address a2
-  v8: u8, v9: ptr(token causes) = call rt.join[t2] g2 (v0, &a2)
+  v8: u8, v9: ptr = call rt.join[t2] g2 (v0, &a2)
   address a3
   address a4
   v10: u64 = read a4
@@ -510,10 +507,10 @@ b3(v7: ptr(place t0)):
 fn f1 = n1 g1 {
   addr a0 = v0 : t1
   addr a1 = a0 field 0 : t0
-b0(v0: ptr(place t1)):
+b0(v0: ptr):
   address a0
   address a1
-  v1: ptr(place t0) = pointer a1
+  v1: ptr = pointer a1
   return v1
 }
 "#;

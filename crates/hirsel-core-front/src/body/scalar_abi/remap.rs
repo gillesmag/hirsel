@@ -159,6 +159,7 @@ pub(super) fn values(inst: &mut Inst, definitions: bool, f: &mut impl FnMut(&mut
             match place {
                 AllocPlace::Like(v)
                 | AllocPlace::Region(v)
+                | AllocPlace::LentFrame(v)
                 | AllocPlace::ByteTail(v)
                 | AllocPlace::FilePartner(v) => f(v),
                 _ => {}
@@ -261,35 +262,6 @@ pub(super) fn values(inst: &mut Inst, definitions: bool, f: &mut impl FnMut(&mut
         | Inst::LimitExit
         | Inst::Drop { .. } => {}
         Inst::Mark { count, .. } | Inst::Unmark { count, .. } => f(count),
-        Inst::Closure { code, env, .. } => {
-            f(code);
-            f(env);
-        }
-        Inst::Carrier { kind, .. } => match kind {
-            hirsel_core_ir::CarrierKind::Empty
-            | hirsel_core_ir::CarrierKind::Column { .. }
-            | hirsel_core_ir::CarrierKind::Static { .. }
-            | hirsel_core_ir::CarrierKind::StaticComputed { .. } => {}
-            hirsel_core_ir::CarrierKind::Block {
-                block,
-                len,
-                capacity,
-            } => {
-                f(block);
-                f(len);
-                f(capacity);
-            }
-            hirsel_core_ir::CarrierKind::Slice { lo, hi, .. } => {
-                f(lo);
-                f(hi);
-            }
-            hirsel_core_ir::CarrierKind::DescriptorIdentity { descriptor }
-            | hirsel_core_ir::CarrierKind::DescriptorRevision { descriptor } => f(descriptor),
-            hirsel_core_ir::CarrierKind::Frame { len, capacity, .. } => {
-                f(len);
-                f(capacity);
-            }
-        },
     }
 }
 pub(super) fn addresses(inst: &mut Inst, f: &mut impl FnMut(&mut AddressId)) {
@@ -297,21 +269,7 @@ pub(super) fn addresses(inst: &mut Inst, f: &mut impl FnMut(&mut AddressId)) {
         Inst::FrameAdmit { storage, .. }
         | Inst::FrameActive { storage, .. }
         | Inst::FrameRefund { storage }
-        | Inst::PromoteFrame { carrier: storage }
-        | Inst::Alloc {
-            place: AllocPlace::LentFrame(storage),
-            ..
-        }
-        | Inst::Closure { to: storage, .. } => f(storage),
-        Inst::Carrier { to, kind } => {
-            f(to);
-            match kind {
-                hirsel_core_ir::CarrierKind::Slice { from, .. }
-                | hirsel_core_ir::CarrierKind::Column { from, .. }
-                | hirsel_core_ir::CarrierKind::Frame { storage: from, .. } => f(from),
-                _ => {}
-            }
-        }
+        | Inst::PromoteFrame { carrier: storage } => f(storage),
         Inst::Address { address, .. }
         | Inst::Read { address, .. }
         | Inst::Store { address, .. }
@@ -541,9 +499,6 @@ pub(super) fn compact(
         }
     }
     for call in &body.calls {
-        if let Callee::Closure(a) = call.callee {
-            root(a)
-        }
         for &arg in call.args.get(&body.pools.args).unwrap() {
             if let Arg::Address(a) = arg {
                 root(a)
@@ -585,11 +540,6 @@ pub(super) fn compact(
     for a in &mut body.addresses {
         if let AddressBase::Address(parent) = &mut a.base {
             *parent = address_map[parent.index()]
-        }
-    }
-    for call in &mut body.calls {
-        if let Callee::Closure(a) = &mut call.callee {
-            *a = address_map[a.index()];
         }
     }
     for a in &mut body.pools.args {

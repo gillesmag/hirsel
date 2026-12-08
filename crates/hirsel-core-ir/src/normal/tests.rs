@@ -17,15 +17,15 @@ const ORIGINAL: &str = "core v1
         type t1 = own \"u32\" value u32 { 0: u32 }
         static d0 = align 1 hex 01
         static d1 = align 2 hex 02
-        sig g0 = (ptr(token env)) -> (u64)
+        sig g0 = (ptr) -> (u64)
         sig g1 = () -> ()
         inst n0 = app@1/main/ident [t0] []
         inst n1 = app@1/main/clean [] []
         inst n2 = app@1/main/dead [] []
         fn f0 = n0 g0 {
             callable v0
-        b0(v0: ptr(token env)):
-            v1: ptr(static d0) = static d0
+        b0(v0: ptr):
+            v1: ptr = static d0
             step fail b2
             jump b1
         b1:
@@ -48,7 +48,7 @@ const PERMUTED: &str = "core v1
         static d0 = align 2 hex 02
         static d1 = align 1 hex 01
         sig g0 = () -> ()
-        sig g1 = (ptr(token env)) -> (u64)
+        sig g1 = (ptr) -> (u64)
         inst n0 = app@1/main/dead [] []
         inst n1 = app@1/main/clean [] []
         inst n2 = app@1/main/ident [t1] []
@@ -56,8 +56,8 @@ const PERMUTED: &str = "core v1
         fn f1 = n1 g0 extern
         fn f2 = n2 g1 {
             callable v0
-        b0(v0: ptr(token env)):
-            v1: ptr(static d1) = static d1
+        b0(v0: ptr):
+            v1: ptr = static d1
             step fail b1
             jump b3
         b1:
@@ -141,11 +141,11 @@ fn row_numbering_ignores_producer_order_and_keeps_failure_targets() {
         "core v1
         type t0 = own \"T\" { f: fn g0 }
         type t1 = own \"Pad\" { x: u64 }
-        sig g0 = (ptr(token env), &view t0) -> () dest t0
-        sig g1 = (ptr(token env)) -> ()
+        sig g0 = (ptr, &view t0) -> () dest t0
+        sig g1 = (ptr) -> ()
         inst n0 = app@1/m/use [t0] []
         fn f0 = n0 g1 {
-        b0(v0: ptr(token env)):
+        b0(v0: ptr):
             return
         }
         ",
@@ -154,11 +154,11 @@ fn row_numbering_ignores_producer_order_and_keeps_failure_targets() {
         "core v1
         type t0 = own \"Pad\" { x: u64 }
         type t1 = own \"T\" { f: fn g1 }
-        sig g0 = (ptr(token env)) -> ()
-        sig g1 = (ptr(token env), &view t1) -> () dest t1
+        sig g0 = (ptr) -> ()
+        sig g1 = (ptr, &view t1) -> () dest t1
         inst n0 = app@1/m/use [t1] []
         fn f0 = n0 g0 {
-        b0(v0: ptr(token env)):
+        b0(v0: ptr):
             return
         }
         ",
@@ -166,11 +166,11 @@ fn row_numbering_ignores_producer_order_and_keeps_failure_targets() {
     let rec_c = checked(
         "core v1
         type t0 = own \"T\" { f: fn g0 }
-        sig g0 = (ptr(token env), &view t0) -> (u64)
-        sig g1 = (ptr(token env)) -> ()
+        sig g0 = (ptr, &view t0) -> (u64)
+        sig g1 = (ptr) -> ()
         inst n0 = app@1/m/use [t0] []
         fn f0 = n0 g1 {
-        b0(v0: ptr(token env)):
+        b0(v0: ptr):
             return
         }
         ",
@@ -337,11 +337,11 @@ fn f0 = n0 g0 {
 ",
     );
     let encoded = encode(&module, FuncId(0));
-    // Literal v8 wire fields and hashes derived independently from PROG-10.
+    // Literal v7 wire fields and hashes derived independently from PROG-10.
     // SHA-256 frames the domain and payload with u64le lengths.
     let body = hex(concat!(
-        "484952424f4459000800",               // HIRBODY, NUL, u16le version 8
-        "00010001000900000000",               // types, () -> u64 signature, pointees, statics
+        "484952424f4459000700",               // HIRBODY, NUL, u16le version 7
+        "000100010009000000",                 // types, () -> u64 signature, statics
         "010c61707040312f6d61696e2f66000000", // instance app@1/main/f
         "01000000010100010000",               // one function and block, const v0
         "0700000000000000",                   // u64le 7
@@ -351,7 +351,7 @@ fn f0 = n0 g0 {
     let hash = encoded.hash();
     assert_eq!(
         hash.0.as_slice(),
-        hex("33775cae0f7540f6270fc66d561f3ba3aca8dcfe5f944d3123f6ee9c59eebebe")
+        hex("514a57d0f6878ad4310209b29ce4d1b154596daf010c62f52ec75dc8eff92982")
     );
     let identity = module.identity(module.functions[0].instance);
     let addresses = crate::address::code_groups(
@@ -366,7 +366,7 @@ fn f0 = n0 g0 {
         |group, _| {
             assert_eq!(
                 group.0.as_slice(),
-                hex("aa1cb89e90ecd4a64a8744ef984c5f234ee634b1cb8e89e93c6000d2ea5631df"),
+                hex("ca9481e1aad3342181652f33fb847bc396bb6b315ef3ac453bc75fb9ea5b4a67"),
             )
         },
     )
@@ -374,11 +374,11 @@ fn f0 = n0 g0 {
     let address = addresses[&identity];
     assert_eq!(
         address.0.as_slice(),
-        hex("d0777e1fe98960f8ec96e91c3f746d468b400c638cc24359fe8d0ca70102033a")
+        hex("01f945a78a829e778b58e5f4cdb93bcac0839b8299b4321f7b316533cad53562")
     );
     assert_eq!(
         crate::code_revision(address).0.as_slice(),
-        hex("95d954d5e5e17691fdfbfffd7d43a1a29201b100baf3891c529a88cc02eb70e3")
+        hex("32ed7fd49906d8cf120578128bd2656272c644fa663ba15b65d74f5e0fe8fb9f")
     );
     let widen = Identity::plain(DefPath::core("float.widen"));
     assert_eq!(
@@ -394,34 +394,28 @@ fn explicit_closure_tuples_preserve_published_identity() {
     let closure = module.closure(TypeId(0));
     // PROG-10's fixed-width v1 tuple for Temp, with a finalizer and no codecs.
     let expected = hex(concat!(
-        "0100000000000000",                         // one row
-        "040000000000000054656d70",                 // Temp
-        "010000000000000000000000",                 // resource, address, record
-        "0100000000000000",                         // one field
-        "020000000000000069640000000009000000",     // id: scalar u64
-        "00000000000000000000000000",               // no shape hooks, grant, send, held
-        "01",                                       // finalizer hook present
-        "070000000000000073616d706c6573",           // samples
-        "010000000000000030",                       // package version 0
-        "0100000000000000",                         // one module component
-        "07000000000000006661696c757265",           // failure
-        "090000000000000054656d702e64726f70",       // Temp.drop
-        "00000000000000000000000000000000",         // no dictionaries or type arguments
-        "0100000000000000000000000100000000000000", // one value parameter, ptr p0
-        "00000000000000000000",                     // no results, dest, or never
-        "0000",                                     // no clone or codec hooks
-        "0000000000000000",                         // zero referenced signatures
-        "0100000000000000010000000100000000000000", // one referenced pointee: node t0
+        "0100000000000000",                     // one row
+        "040000000000000054656d70",             // Temp
+        "010000000000000000000000",             // resource, address, record
+        "0100000000000000",                     // one field
+        "020000000000000069640000000009000000", // id: scalar u64
+        "00000000000000000000000000",           // no shape hooks, grant, send, held
+        "01",                                   // finalizer hook present
+        "070000000000000073616d706c6573",       // samples
+        "010000000000000030",                   // package version 0
+        "0100000000000000",                     // one module component
+        "07000000000000006661696c757265",       // failure
+        "090000000000000054656d702e64726f70",   // Temp.drop
+        "00000000000000000000000000000000",     // no dictionaries or type arguments
+        "01000000000000000000000001000000",     // one value parameter, ptr
+        "00000000000000000000",                 // no results, dest, or never
+        "0000",                                 // no clone or codec hooks
+        "0000000000000000",                     // zero referenced signatures
     ));
     let empty = Module::default();
     let mut order = ModuleOrder::new(&empty);
     let mut out = Write::module(&mut order);
-    wire::encode_closure(
-        &closure.rows,
-        &closure.signatures,
-        &closure.pointees,
-        &mut out,
-    );
+    wire::encode_closure(&closure.rows, &closure.signatures, &mut out);
     assert_eq!(out.bytes, expected);
 
     // SHA-256 over the length-framed domain and tuple above.
@@ -443,6 +437,10 @@ fn explicit_closure_tuples_preserve_published_identity() {
 fn retained_layouts_bind_finalizers_but_codec_metadata_does_not() {
     let original = NESTED_FINALIZERS;
     let a = checked(original);
+    for index in 0..a.types.len() {
+        let row = TypeId(index as u32);
+        assert_eq!(a.abi_closure_hash(row), a.abi_closure(row).hash);
+    }
     let mut codec_edit = checked(&original.replace("const 7", "const 8"));
     codec_edit.functions[3].versioned = true;
     assert_eq!(
@@ -456,13 +454,6 @@ fn retained_layouts_bind_finalizers_but_codec_metadata_does_not() {
     for shape in &mut b.types {
         if let Some(finalizer) = &mut std::sync::Arc::make_mut(shape).finalizer {
             finalizer.0 = 3 - finalizer.0;
-        }
-    }
-    for pointee in &mut b.pointees {
-        if let Pointee::Node(FieldTy::Inline(t)) = pointee
-            && t.0 <= 1
-        {
-            t.0 = 1 - t.0;
         }
     }
     let hirsel_core_layout::Body::Record(fields) =

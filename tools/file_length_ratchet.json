@@ -5,7 +5,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/fleet/move_laws.hirsel": {
-    "lines": 2496,
+    "lines": 2511,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -15,14 +15,14 @@
     "reason": "30474: a StreamPlan names its lane pool"
   },
   "core/programs/platform/platform_laws.hirsel": {
-    "lines": 2216,
+    "lines": 2220,
     "raise_revision": 2,
     "reason": "9387: VC-04 GroupRow.assets records the served asset generation"
   },
   "core/programs/platform/platform_preview_laws.hirsel": {
-    "lines": 2538,
-    "raise_revision": 2,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 2515,
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/admission-laws.hirsel": {
     "lines": 2154,
@@ -76,8 +76,8 @@
   },
   "core/programs/runner/runner-front-write.hirsel": {
     "lines": 2107,
-    "raise_revision": 2,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner-reader-relay-law.hirsel": {
     "lines": 2158,
@@ -85,17 +85,17 @@
     "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/runner/runner-wire-listener.hirsel": {
-    "lines": 2637,
+    "lines": 2638,
     "raise_revision": 7,
     "reason": "30494: service transactions add PlaceHttp.services and the worker front holds"
   },
   "core/programs/runner/runner-wire-owner.hirsel": {
-    "lines": 2367,
+    "lines": 2385,
     "raise_revision": 3,
     "reason": "30387 sweep B: a try_send drop marker that cannot share its statement's line"
   },
   "core/programs/runner/runner-wire-service.hirsel": {
-    "lines": 2296,
+    "lines": 2307,
     "raise_revision": 2,
     "reason": "30494: service transactions add PlaceHttp.services and the worker front holds"
   },
@@ -125,7 +125,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store_crash_sim_laws.hirsel": {
-    "lines": 2180,
+    "lines": 2190,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -136,11 +136,11 @@
   },
   "core/programs/store/store_schema_laws.hirsel": {
     "lines": 2416,
-    "raise_revision": 2,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "raise_revision": 1,
+    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store_scrub_laws.hirsel": {
-    "lines": 2074,
+    "lines": 2084,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -180,7 +180,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/std/tests/http_connection.hirsel": {
-    "lines": 3063,
+    "lines": 3065,
     "raise_revision": 8,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -213,199 +213,110 @@
     "lines": 1263
   },
   "crates/hirsel-cli/src/request.rs": {
-    "lines": 1094,
-    "raise_revision": 19,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-driver/src/callable_variants.rs": {
-    "lines": 1047,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1102,
+    "raise_revision": 18,
+    "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-driver/src/tests.rs": {
     "lines": 2533,
     "raise_revision": 4,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
-  "crates/hirsel-core-eval/src/lib.rs": {
-    "lines": 1010,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-eval/src/tests.rs": {
-    "lines": 1082,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
   "crates/hirsel-core-front/src/body/calls.rs": {
-    "lines": 1649,
-    "raise_revision": 10,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-front/src/body/clone_glue.rs": {
-    "lines": 1088,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1651,
+    "raise_revision": 9,
+    "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/body/closures.rs": {
-    "lines": 2911,
-    "raise_revision": 2,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-front/src/body/codec_glue.rs": {
-    "lines": 1029,
+    "lines": 2742,
     "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-front/src/body/columns.rs": {
-    "lines": 1005,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/body/control.rs": {
-    "lines": 1083,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1080
   },
   "crates/hirsel-core-front/src/body/core_ops.rs": {
-    "lines": 2521,
-    "raise_revision": 15,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 2443,
+    "raise_revision": 14,
+    "reason": "tls9-mtls-build-9086"
   },
   "crates/hirsel-core-front/src/body/key_glue.rs": {
-    "lines": 2912,
-    "raise_revision": 8,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 2683,
+    "raise_revision": 7,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-front/src/body/lists.rs": {
-    "lines": 1878,
-    "raise_revision": 2,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1891,
+    "raise_revision": 1,
+    "reason": "crypto-sha512-2121"
   },
   "crates/hirsel-core-front/src/body/maps.rs": {
-    "lines": 1345,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1312
   },
   "crates/hirsel-core-front/src/body/mod.rs": {
-    "lines": 2756,
-    "raise_revision": 16,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 2508,
+    "raise_revision": 15,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-front/src/body/patterns.rs": {
-    "lines": 1709,
-    "raise_revision": 3,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1708,
+    "raise_revision": 2,
+    "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/body/places.rs": {
-    "lines": 1699,
-    "raise_revision": 3,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-front/src/body/templates.rs": {
-    "lines": 1043,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1713,
+    "raise_revision": 2,
+    "reason": "dod-columns-soa-2533"
   },
   "crates/hirsel-core-front/src/body/writers.rs": {
-    "lines": 2480,
-    "raise_revision": 3,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 2379,
+    "raise_revision": 2,
+    "reason": "law-signature-scope-2443"
   },
   "crates/hirsel-core-front/src/decls.rs": {
     "lines": 2733,
-    "raise_revision": 9,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-front/src/layout.rs": {
-    "lines": 1232,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "raise_revision": 8,
+    "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-core-front/src/tests.rs": {
-    "lines": 1199,
-    "raise_revision": 4,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-ir/src/ir/compact_encode.rs": {
-    "lines": 1031,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-ir/src/ir/runtime_types.rs": {
-    "lines": 1690,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1197,
+    "raise_revision": 3,
+    "reason": "runner-place-provenance-2819"
   },
   "crates/hirsel-core-ir/src/lib.rs": {
     "lines": 1174,
-    "raise_revision": 12,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-ir/src/normal.rs": {
-    "lines": 1027,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-ir/src/normal/fast_reach.rs": {
-    "lines": 1019,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-ir/src/normal/packed.rs": {
-    "lines": 1252,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "raise_revision": 11,
+    "reason": "s2cnull-g100: the FAIL-15 Null guard (provenance slice 2c) in every engine"
   },
   "crates/hirsel-core-ir/src/returnable.rs": {
-    "lines": 2350,
-    "raise_revision": 6,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-ir/src/roles.rs": {
-    "lines": 1027,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-ir/src/tests.rs": {
-    "lines": 1078,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-ir/src/tests/metering.rs": {
-    "lines": 1007,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 2178,
+    "raise_revision": 5,
+    "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-ir/src/text.rs": {
-    "lines": 2325,
-    "raise_revision": 18,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 2115,
+    "raise_revision": 17,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-ir/src/wf.rs": {
-    "lines": 1881,
-    "raise_revision": 5,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-ir/src/wf/own.rs": {
-    "lines": 1022,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1348,
+    "raise_revision": 4,
+    "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-layout/src/recipe.rs": {
-    "lines": 1444,
-    "raise_revision": 4,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1434,
+    "raise_revision": 3,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-layout/src/tests.rs": {
-    "lines": 1426,
-    "raise_revision": 3,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1435,
+    "raise_revision": 2,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-program-tests/src/cases.rs": {
-    "lines": 2411,
-    "raise_revision": 8,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 2410,
+    "raise_revision": 7,
+    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-program-tests/tests/llvm_source.rs": {
     "lines": 4531,
@@ -464,7 +375,7 @@
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-core-syntax/src/parser.rs": {
-    "lines": 1232,
+    "lines": 1237,
     "raise_revision": 5,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
@@ -473,18 +384,13 @@
     "raise_revision": 1,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
-  "crates/hirsel-cranelift/src/core/function.rs": {
-    "lines": 1160,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
   "crates/hirsel-cranelift/tests/core_native.rs": {
-    "lines": 1516,
-    "raise_revision": 3,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1490,
+    "raise_revision": 2,
+    "reason": "provenance S2: a carrier alloc states its capacity as an operand, and the zeroed-storage sample joins the whole-v1a list"
   },
   "crates/hirsel-cranelift/tests/support/native.rs": {
-    "lines": 1106,
+    "lines": 1115,
     "raise_revision": 1,
     "reason": "macos-s2-target-2570"
   },
@@ -497,19 +403,14 @@
     "lines": 1896
   },
   "crates/hirsel-llvm/src/core/cleanup.rs": {
-    "lines": 1343,
-    "raise_revision": 8,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-llvm/src/core/compute/dform.rs": {
-    "lines": 1138,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1360,
+    "raise_revision": 7,
+    "reason": "s2cnull-g100: the FAIL-15 Null guard (provenance slice 2c) in every engine"
   },
   "crates/hirsel-llvm/src/core/mod.rs": {
-    "lines": 2043,
-    "raise_revision": 12,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1894,
+    "raise_revision": 11,
+    "reason": "s2cnull-g100: the FAIL-15 Null guard (provenance slice 2c) in every engine"
   },
   "crates/hirsel-llvm/src/core/sink.rs": {
     "lines": 1064,
@@ -517,12 +418,12 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-llvm/src/core/storage.rs": {
-    "lines": 1122,
-    "raise_revision": 4,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
+    "lines": 1042,
+    "raise_revision": 3,
+    "reason": "s2cnull-g100: the FAIL-15 Null guard (provenance slice 2c) in every engine"
   },
   "crates/hirsel-llvm/src/core/tests.rs": {
-    "lines": 2615,
+    "lines": 2664,
     "raise_revision": 2,
     "reason": "comptime-eval-split-2612"
   },

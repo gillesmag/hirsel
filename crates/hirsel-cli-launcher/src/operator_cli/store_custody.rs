@@ -147,7 +147,7 @@ fn durable_write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
         .tempfile_in(parent)?;
     serde_json::to_writer(&mut staged, value)?;
     staged.write_all(b"\n")?;
-    hirsel_host_tools::durable_publish(&staged.into_temp_path(), path)
+    hirsel_durable_publish::durable_publish(&staged.into_temp_path(), path)
 }
 
 pub(crate) fn read_custody_record(custody: &Path) -> io::Result<CustodyRecord> {

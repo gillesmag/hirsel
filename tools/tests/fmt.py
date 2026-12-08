@@ -359,7 +359,7 @@ class ChangedCases(Fixture):
 
     def test_unrelated_sources_skip_darwin_import_law(self):
         for path in ('crates/hirsel-cli/src/args.rs', 'bench/store-transfer/costs.c',
-                     'tools/buck2/native-toolchain/apple_sysroot.c', 'tools/native-toolchain/wasm32/crc.cpp'):
+                     'tools/buck2/native-toolchain/apple_sysroot.c', 'tools/native-toolchain/wasm32/verify.cpp'):
             with self.subTest(path=path):
                 changed = self.write(path, 'changed\n')
                 try:

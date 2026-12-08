@@ -126,7 +126,7 @@ fn every_emitted_function_probes_its_frame_within_the_guard() {
 type t0 = own "Probe" { value: u64 }
 type t1 = own "Node" { children: seq rc t1 }
 sig g0 = (u64) -> (u64)
-sig g1 = (ptr(node rc t1)) -> ()
+sig g1 = (ptr) -> ()
 inst n0 = tests@0/probes/core [] []
 inst n1 = tests@0/probes/infallible [] []
 inst n2 = tests@0/probes/collections [] []
@@ -148,7 +148,7 @@ b0(v0: u64):
   return v0
 }
 fn f2 = n2 g1 {
-b0(v0: ptr(node rc t1)):
+b0(v0: ptr):
   release v0 rc t1
   return
 }

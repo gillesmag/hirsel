@@ -34,20 +34,6 @@ fn law_pair[K1, V1, K2, V2](
     Ok((take a, take b))
 }
 
-// Laws: a `hirsel.` table, staged the way activation stages the runner's
-// system tables, in one schema commit.
-fn law_system_table[K, V](
-    mut db: Db,
-    name: String,
-    take key: std.codec.Key[K],
-    take value: std.codec.Codec[V],
-) -> Result[Table[K, V], Error] waits {
-    let mut plan = schema_plan(db)
-    let t = stage_system_table(mut plan, name, key, value)?
-    let _ = publish_schema_plan(mut db, take plan)?
-    Ok(take t)
-}
-
 // Laws: declare `name` with the one Many index `index_name` as the store's
 // whole application schema, in one schema commit.
 fn law_indexed[J, K, V](

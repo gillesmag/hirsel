@@ -1,4 +1,4 @@
-// MEM-29: a Cell's element and `cell.with`'s argument meet LANG-14's capture mask; the
+// MEM-29: a Cell's element and `cell.with`'s argument meet the element condition; the
 // callback is a capture-free plain fn whose result anchors nothing; the cell is re-entered
 // through no argument of its own call; and it is never shared, sent or cloned.
 // expect: refuse MEM-29 at 38:17

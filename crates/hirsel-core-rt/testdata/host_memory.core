@@ -5,9 +5,7 @@
 core v1
 type t0 = own "Payload" { bytes: array 1152921504606846968 u8 }
 type t1 = own "Bytes" { bytes: seq u8 }
-sig g0 = (ptr(storage seq u8), u64) -> ()
-sig g1 = (ptr(token region), u64) -> ()
-sig g2 = (ptr(place t1), u64) -> ()
+sig g0 = (ptr, u64) -> ()
 inst n0 = test@0/host_memory/plain [] []
 inst n1 = test@0/host_memory/growth [] []
 inst n2 = test@0/host_memory/region [] []
@@ -17,55 +15,55 @@ inst n5 = test@0/host_memory/aligned64 [] []
 inst n6 = test@0/host_memory/aligned4096 [] []
 inst n7 = test@0/host_memory/consume [] []
 fn f0 = n0 g0 {
-b0(v0: ptr(storage seq u8), v1: u64):
-  v2: ptr(storage seq u8), v3: u64 = alloc for seq u8 capacity v1 align 8 charge v1
+b0(v0: ptr, v1: u64):
+  v2: ptr, v3: u64 = alloc for seq u8 capacity v1 align 8 charge v1
   free v2 charge v1
   return
 }
 fn f1 = n1 g0 {
-b0(v0: ptr(storage seq u8), v1: u64):
-  v2: ptr(storage seq u8), v3: u64 = alloc for seq u8 capacity v1 align 8 charge v1 like v0
+b0(v0: ptr, v1: u64):
+  v2: ptr, v3: u64 = alloc for seq u8 capacity v1 align 8 charge v1 like v0
   free v2 charge v1
   return
 }
-fn f2 = n2 g1 {
-b0(v0: ptr(token region), v1: u64):
-  v2: ptr(storage seq u8), v3: u64, v4: u64 = alloc region v1 align 8 charge v1 in v0
+fn f2 = n2 g0 {
+b0(v0: ptr, v1: u64):
+  v2: ptr, v3: u64, v4: u64 = alloc region v1 align 8 charge v1 in v0
   return
 }
 fn f3 = n3 g0 {
-b0(v0: ptr(storage seq u8), v1: u64):
+b0(v0: ptr, v1: u64):
   v4: u64 = const 1152921504606846976
-  v2: ptr(node rc t0), v3: u64 = alloc for rc t0 v4 align 8 charge v1
+  v2: ptr, v3: u64 = alloc for rc t0 v4 align 8 charge v1
   release v2 rc t0
   return
 }
 fn f4 = n4 g0 {
-b0(v0: ptr(storage seq u8), v1: u64):
+b0(v0: ptr, v1: u64):
   v4: u64 = const 1152921504606846976
-  v2: ptr(node arc t0), v3: u64 = alloc for arc t0 v4 align 8 charge v1
+  v2: ptr, v3: u64 = alloc for arc t0 v4 align 8 charge v1
   release v2 arc t0
   return
 }
 fn f5 = n5 g0 {
-b0(v0: ptr(storage seq u8), v1: u64):
-  v2: ptr(storage seq u8), v3: u64 = alloc for seq u8 capacity v1 align 64 charge v1
+b0(v0: ptr, v1: u64):
+  v2: ptr, v3: u64 = alloc for seq u8 capacity v1 align 64 charge v1
   free v2 charge v1
   return
 }
 fn f6 = n6 g0 {
-b0(v0: ptr(storage seq u8), v1: u64):
-  v2: ptr(storage seq u8), v3: u64 = alloc for seq u8 capacity v1 align 4096 charge v1
+b0(v0: ptr, v1: u64):
+  v2: ptr, v3: u64 = alloc for seq u8 capacity v1 align 4096 charge v1
   free v2 charge v1
   return
 }
 
-fn f7 = n7 g2 {
+fn f7 = n7 g0 {
   addr a0 = v0 : t1
-b0(v0: ptr(place t1), v1: u64):
+b0(v0: ptr, v1: u64):
   v2: u64 = const 1
   v3: u64 = const 16384
   address a0
-  v4: ptr(storage seq u8), v5: u64 = grow a0 align 8 charge v1 capacity v1 moved v2 refund v3
+  v4: ptr, v5: u64 = grow a0 align 8 charge v1 capacity v1 moved v2 refund v3
   return
 }

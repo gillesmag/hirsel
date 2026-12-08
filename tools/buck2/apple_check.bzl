@@ -56,6 +56,7 @@ def apple_metadata_checks(targets):
         "crates/hirsel-sdk/client/http-subscribe.d.ts",
         "crates/hirsel-sdk/client/dist/**",
         "crates/hirsel-sdk/client/protocol/**",
+        "tools/native-toolchain/system-libraries.json",
         "tools/native-toolchain/darwin/*.symbols",
         "tools/native-toolchain/ios/libSystem.symbols",
         "tools/native-toolchain/linux/*.symbols",

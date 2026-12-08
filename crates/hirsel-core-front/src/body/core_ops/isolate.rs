@@ -129,8 +129,7 @@ impl Cx<'_, '_, '_> {
         if let Some(at) =
             self.runtime_field(inside, &[Step::CaseField { case: 1, field: 0 }], causes, n)
         {
-            let caught_ty = self.b.values[caught.index()];
-            self.runtime_store(at, &[Step::Field(0)], caught_ty, caught, n);
+            self.runtime_store(at, &[Step::Field(0)], Ty::Ptr, caught, n);
         }
         self.jump(join, &[], n);
 

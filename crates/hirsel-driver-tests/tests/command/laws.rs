@@ -313,6 +313,9 @@ fn refusal_cases_keep_their_corpus_rules() {
     let law = PackageLaw::new();
     let libraries = library_tree(&law, &["claim_rule", "store", "runner"]);
     let cases = [
+        ("refusals/configure-grants.hirsel", "LANG-9", "3:5"),
+        ("refusals/configure-triggers.hirsel", "LANG-9", "3:5"),
+        ("refusals/configure-wire.hirsel", "LANG-9", "3:5"),
         ("refusals/ctx-escape.hirsel", "OWN-20", "3:49"),
         ("refusals/ctx-send.hirsel", "CONC-2", "6:46"),
         ("refusals/ctx-store.hirsel", "OWN-19", "4:13"),

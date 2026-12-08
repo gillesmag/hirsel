@@ -64,15 +64,7 @@ fn direct_compact_encoding_matches_serde_byte_for_byte() {
             },
             Field {
                 name: "slot".into(),
-                ty: FieldTy::CodeSlot(hirsel_core_layout::SigRef(0)),
-            },
-            Field {
-                name: "desc".into(),
-                ty: FieldTy::Descriptor(hirsel_core_layout::SigRef(0)),
-            },
-            Field {
-                name: "ptr".into(),
-                ty: FieldTy::Ptr(PtRef(0)),
+                ty: FieldTy::Handle(Handle::CodeSlot),
             },
             Field {
                 name: "held".into(),
@@ -95,13 +87,6 @@ fn direct_compact_encoding_matches_serde_byte_for_byte() {
         ty: FieldTy::Scalar(Scalar::U64),
         constant: DefPath::core("consts.x"),
     });
-    module.pointees.push(Pointee::Token(TokenKind::Env));
-    module
-        .pointees
-        .push(Pointee::Place(PlaceTy::Declared(TypeId(0))));
-    module.pointees.push(Pointee::Descriptor(SigId(0)));
-    module.pointees.push(Pointee::PackSlot(SigId(0)));
-    module.pointees.push(Pointee::PackEntry(SigId(0)));
     module.signatures.push(Signature {
         params: vec![
             Param::Value(Ty::Scalar(Scalar::U64)),
@@ -110,7 +95,7 @@ fn direct_compact_encoding_matches_serde_byte_for_byte() {
                 loan: Loan::Mut,
             },
         ],
-        results: vec![Ty::Ptr(PtRef(0)), Ty::Vector(Vector::U8x16)],
+        results: vec![Ty::Ptr, Ty::Vector(Vector::U8x16)],
         dest: Some(TypeId(0)),
         anchors: vec![0, 300],
         never: false,
@@ -122,15 +107,8 @@ fn direct_compact_encoding_matches_serde_byte_for_byte() {
     });
     let body = Body {
         callable_parameters: vec![ValueId(0)],
-        values: vec![
-            Ty::Scalar(Scalar::U64),
-            Ty::Ptr(PtRef(0)),
-            Ty::Vector(Vector::I32x4),
-        ],
-        slots: vec![
-            PlaceTy::Value(Ty::Ptr(PtRef(0))),
-            PlaceTy::Declared(TypeId(0)),
-        ],
+        values: vec![Ty::Scalar(Scalar::U64), Ty::Ptr, Ty::Vector(Vector::I32x4)],
+        slots: vec![PlaceTy::Value(Ty::Ptr), PlaceTy::Declared(TypeId(0))],
         addresses: vec![AddressInfo {
             base: AddressBase::Slot(SlotId(0)),
             steps: PoolRange::new(0, 2),
@@ -208,23 +186,6 @@ fn direct_compact_encoding_matches_serde_byte_for_byte() {
             Inst::StackCheck {
                 fail: Some(BlockId(0)),
             },
-            Inst::Closure {
-                to: AddressId(0),
-                code: ValueId(1),
-                env: ValueId(1),
-            },
-            Inst::Carrier {
-                to: AddressId(0),
-                kind: CarrierKind::Block {
-                    block: ValueId(1),
-                    len: ValueId(0),
-                    capacity: ValueId(0),
-                },
-            },
-            Inst::Carrier {
-                to: AddressId(0),
-                kind: CarrierKind::Empty,
-            },
         ],
         inst_anchors: vec![
             None,
@@ -233,9 +194,6 @@ fn direct_compact_encoding_matches_serde_byte_for_byte() {
                 start: 1,
                 end: 300,
             }),
-            None,
-            None,
-            None,
             None,
             None,
             None,
@@ -249,14 +207,6 @@ fn direct_compact_encoding_matches_serde_byte_for_byte() {
                 results: PoolRange::new(0, 1),
                 fail: None,
                 cold: true,
-            },
-            CallSite {
-                callee: Callee::Closure(AddressId(0)),
-                signature: SigId(0),
-                args: PoolRange::EMPTY,
-                results: PoolRange::EMPTY,
-                fail: None,
-                cold: false,
             },
             CallSite {
                 callee: Callee::Runtime(RtOp::Cancel),

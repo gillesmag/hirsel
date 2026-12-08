@@ -461,11 +461,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             && self.e.is_resource(id)
             && self.live()
         {
-            let node_ty = self.e.node_ptr(hirsel_core_layout::FieldTy::Inline(
-                hirsel_core_layout::TypeRef(id.0),
-            ));
-            let holder = self.address(AddressBase::Value(value), &[], PlaceTy::Value(node_ty), n);
-            let block = self.read_bits(holder, node_ty, n);
+            let holder = self.address(AddressBase::Value(value), &[], PlaceTy::Value(Ty::Ptr), n);
+            let block = self.read_bits(holder, Ty::Ptr, n);
             if let Some(charge) = self.e.resource_charge(id)
                 && let Some(charge) = self.konst(Ty::Scalar(Scalar::U64), charge, n)
             {

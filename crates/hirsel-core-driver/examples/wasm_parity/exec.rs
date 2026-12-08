@@ -276,7 +276,7 @@ pub fn run_eval(module: &IrModule, calls: &[CallSpec]) -> Vec<Outcome> {
 
 fn ctype(t: Ty) -> &'static str {
     match t {
-        Ty::Ptr(_) => "void*",
+        Ty::Ptr => "void*",
         Ty::Scalar(Scalar::Bool | Scalar::U8) => "uint8_t",
         Ty::Scalar(Scalar::I8) => "int8_t",
         Ty::Scalar(Scalar::U16) => "uint16_t",
@@ -297,7 +297,7 @@ fn result_layout(s: &ir::Signature) -> (bool, Vec<u32>, u32) {
     let mut offsets = Vec::with_capacity(s.results.len() + 1);
     for t in s.results.iter().copied().chain([Ty::Scalar(Scalar::U8)]) {
         let size = match t {
-            Ty::Ptr(_) => 8,
+            Ty::Ptr => 8,
             Ty::Scalar(sc) => sc.size() as u32,
             Ty::Vector(v) => v.size() as u32,
         };
@@ -533,7 +533,7 @@ pub fn run_native(
             writeln!(source, "uint64_t out{i}_{j} = 0;")?;
             if indirect {
                 let sz = match t {
-                    Ty::Ptr(_) => 8,
+                    Ty::Ptr => 8,
                     Ty::Scalar(sc) => sc.size(),
                     Ty::Vector(_) => unreachable!(),
                 };
@@ -549,7 +549,7 @@ pub fn run_native(
                 )?;
             } else {
                 let mask: u64 = match match t {
-                    Ty::Ptr(_) => 64,
+                    Ty::Ptr => 64,
                     Ty::Scalar(sc) => sc.size() as u32 * 8,
                     Ty::Vector(_) => unreachable!(),
                 } {

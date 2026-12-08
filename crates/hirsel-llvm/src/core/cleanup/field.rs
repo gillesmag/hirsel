@@ -118,8 +118,6 @@ impl FunctionEmitter<'_> {
             }
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
-            | FieldTy::Ptr(_)
-            | FieldTy::Descriptor(_)
             | FieldTy::RegionRef(_)
             | FieldTy::Fn(_)
             | FieldTy::ScopedFn(_)
@@ -196,7 +194,7 @@ impl FunctionEmitter<'_> {
                 self.runtime_void(hirsel_core_code_drop, &[ptr(handle)]);
                 None
             }
-            FieldTy::CodeSlot(_) => {
+            FieldTy::Handle(hirsel_core_layout::Handle::CodeSlot) => {
                 let handle = self.load(&Type::Ptr, p, 1);
                 self.runtime_void(hirsel_core_code_slot_drop, &[ptr(handle)]);
                 None

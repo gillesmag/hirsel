@@ -616,13 +616,6 @@ fn disk_load(d: Dir, ceiling: u64) -> Result[manifest.DiskLoaded, Error] waits {
     Ok(take loaded)
 }
 
-fn cut_lease(lease: Option[Arc[manifest.ExportLease]]) -> Option[Arc[manifest.ExportLease]] {
-    match lease {
-        Some(kept) => Some(arc.share(kept)),
-        None => None
-    }
-}
-
 @test
 fn disk_test_removal_spans() -> Result[(), ()] {
     // L28(c). After the first cut, both 7 and 8 are leased. After the

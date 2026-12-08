@@ -155,6 +155,7 @@ pub(super) fn parse_member(
                 member.symbols.push(Symbol {
                     name,
                     strong_function,
+                    macho_common: false,
                 });
             }
         }

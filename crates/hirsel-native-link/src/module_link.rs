@@ -540,16 +540,13 @@ where
             let Some(band) = at.band_of(part) else {
                 continue;
             };
-            let align = section.align.max(1);
+            let align = u64::from(offset32(section.align.max(1), "section alignment")?);
             let len = section.band_len(band);
+            let len_in_buffer = offset32(len, "section length")? as usize;
             let key = match (band, section.dedup_digest, definers.get(&part)) {
                 (Band::Data, Some(digest), _) => ContentHash::of_parts(
                     "hirsel.link.cell.constant",
-                    [
-                        &align.to_le_bytes()[..],
-                        &(len as u64).to_le_bytes(),
-                        &digest.0,
-                    ],
+                    [&align.to_le_bytes()[..], &len.to_le_bytes(), &digest.0],
                 ),
                 (_, _, Some(name)) => ContentHash::of_parts("hirsel.link.cell.global", [*name]),
                 _ => ContentHash::of_parts(
@@ -558,15 +555,11 @@ where
                 ),
             };
             part_keys.insert(part, key);
-            let item = cells::Item {
-                key,
-                align,
-                len: len as u64,
-            };
+            let item = cells::Item { key, align, len };
             match band {
                 Band::Text => {
                     text_align = text_align.max(align);
-                    text_cells.push((part, len));
+                    text_cells.push((part, len_in_buffer));
                     text_items.push(item);
                 }
                 Band::Data => {
@@ -586,7 +579,7 @@ where
                         consts.insert(key, data_cells.len());
                     }
                     data_align = data_align.max(align);
-                    data_cells.push(DataCell::Section(part, len));
+                    data_cells.push(DataCell::Section(part, len_in_buffer));
                     data_items.push(item);
                 }
             }
@@ -628,10 +621,13 @@ where
     let text_placed = cells::place(&text_items, density, 16)?;
     let data_placed = cells::place(&data_items, density, 8)?;
     let text_base = (16 * u64::from(at.row_count)).next_multiple_of(PAGE.max(text_align));
-    let data_base = slots.next_multiple_of(PAGE.max(data_align)) - slots;
+    let data_start = slots.next_multiple_of(PAGE.max(data_align));
+    let new_text_len = offset32(text_base.saturating_add(text_placed.len), "text")? as usize;
+    let new_data_len =
+        (offset32(data_start.saturating_add(data_placed.len), "data")? as u64 - slots) as usize;
     let mut kept_sections: Vec<KeptSectionSpec> =
         Vec::with_capacity(text_cells.len() + data_cells.len());
-    let mut spans: Vec<(u64, u64, &str)> = Vec::new();
+    let mut spans: Vec<(u32, u32, &str)> = Vec::new();
     for (&(part, len), &offset) in text_cells.iter().zip(&text_placed.offsets) {
         let start = text_base + offset;
         at.set_start(part, start);
@@ -644,16 +640,24 @@ where
         let file = headers.get(part.0);
         for function in &*file.section_at(part.1).functions {
             if function.size != 0 {
+                let size = offset32(function.size, "function symbol size")?;
+                if function.address > len as u64 || function.size > len as u64 - function.address {
+                    return refuse("function symbol extends past its text section");
+                }
                 let name = std::str::from_utf8(file.symbol_name(file.symbol(function.name)?))
                     .map_err(|e| e.to_string())?;
-                spans.push((start + function.address, function.size, name));
+                spans.push((
+                    offset32(start + function.address, "function span start")?,
+                    size,
+                    name,
+                ));
             }
         }
     }
     let cell_starts: Vec<u64> = data_placed
         .offsets
         .iter()
-        .map(|&offset| slots + data_base + offset)
+        .map(|&offset| data_start + offset)
         .collect();
     for (cell, &start) in data_cells.iter().zip(&cell_starts) {
         if let DataCell::Section(part, len) = *cell {
@@ -686,8 +690,6 @@ where
 
     // Pass 2: reuse unchanged relocated sections from `prior` when possible, or
     // allocate bands once, then emit stubs + pointer cells.
-    let new_text_len = usize::try_from(text_base + text_placed.len).map_err(|e| e.to_string())?;
-    let new_data_len = usize::try_from(data_base + data_placed.len).map_err(|e| e.to_string())?;
     let stub_fixups = match arch {
         Arch::X86_64 => ordered_row_stubs.len(),
         Arch::Aarch64 => 2 * ordered_row_stubs.len(),
@@ -827,10 +829,9 @@ where
         text,
         data,
     };
-    offset32(image.text.len() as u64, "text")?;
-    offset32(slots + image.data.len() as u64, "data")?;
     if let Some((object, symbol)) = activation {
         let (band, address) = resolved.at.place(resolved.resolve(object, symbol, 0)?)?;
+        let address = offset32(address, "activation text")?;
         let idx = spans
             .binary_search_by_key(&address, |&(start, _, _)| start)
             .map_err(|_| "activation has no function span")?;
@@ -843,8 +844,8 @@ where
     for (start, size, name) in spans {
         if start >= free {
             image.spans.push(Span {
-                start: start as u32,
-                length: size as u32,
+                start,
+                length: size,
             });
             image.names.push(name.to_owned());
             free = start + size;
@@ -865,7 +866,8 @@ where
         let descriptor_key = PrehashedName::from_bytes(descriptor.as_bytes());
         let descriptor = match resolved.globals.get(&descriptor_key) {
             Some(&(object, symbol, _)) => {
-                resolved.at.place(resolved.resolve(object, symbol, 0)?)?.1 as u32
+                let (_, offset) = resolved.at.place(resolved.resolve(object, symbol, 0)?)?;
+                offset32(offset, "entry descriptor")?
             }
             None => NO_DESCRIPTOR,
         };

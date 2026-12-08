@@ -39,7 +39,7 @@ impl Glues {
                     .declare_function(
                         &format!("hirsel.{kind}.entry.{}.{}", x.0, r.0),
                         Linkage::Local,
-                        &abi::Signature::c(object, c_abi, &[RAW_PTR; 3], &[Ty::Scalar(Scalar::U8)])
+                        &abi::Signature::c(object, c_abi, &[Ty::Ptr; 3], &[Ty::Scalar(Scalar::U8)])
                             .clif,
                     )
                     .map_err(error)?;
@@ -151,7 +151,7 @@ impl Glues {
             context.func.signature = abi::Signature::c(
                 object,
                 tables.c_abi,
-                &[RAW_PTR; 3],
+                &[Ty::Ptr; 3],
                 &[Ty::Scalar(Scalar::U8)],
             )
             .clif;
@@ -199,7 +199,7 @@ impl Glues {
             // A spawned task's code takes an environment first; a root a
             // transfer enters is a function's own, with none.
             if environment {
-                sig.params.insert(0, Param::Value(RAW_PTR));
+                sig.params.insert(0, Param::Value(Ty::Ptr));
             }
             let job = usize::from(environment);
             let abi = abi::Signature::new(&sig, object, tables.call_layouts, tables.c_abi);

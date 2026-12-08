@@ -579,11 +579,14 @@ pub(super) fn spawn_child(
             for bound in &serve.classes {
                 if bound.tag.len() == 5 {
                     command.arg(format!(
-                        "--hirsel-class={}:{}:{}:{}",
+                        "--hirsel-class={}:{}:{}:{}:{}:{}:{}",
                         bound.param,
                         hex::encode(&bound.tag),
                         bound.bound,
-                        hex::encode(&bound.fence)
+                        hex::encode(&bound.fence),
+                        bound.key_bytes,
+                        bound.seed_bytes,
+                        hex::encode(bound.front_origin.as_bytes())
                     ));
                 }
             }

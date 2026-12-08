@@ -70,7 +70,7 @@ inst n0 = sample@1/count/fill [] []
 fn f0 = n0 g0 {
   addr a0 = v0 : t0
   addr a1 = a0 field 0 element v7 : u64
-b0(v0: ptr(place t0)):
+b0(v0: ptr):
   address a0
   v1: u64 = const 4104
   v2: u64 = const 12
@@ -282,12 +282,12 @@ fn sum_to_requires_its_user_loop_charge() {
 #[test]
 fn strict_accepts_a_byte_fill_bounded_by_the_prepaid_ssa_count() {
     let source = r#"core v1
-sig g0 = (ptr(storage seq u8), u64, u8) -> ()
+sig g0 = (ptr, u64, u8) -> ()
 sig g1 = (u64, u64, u64) -> ()
 inst n0 = sample@1/count/bytes [] []
 fn f0 = n0 g0 {
   addr a0 = v0 byte v8 : u8
-b0(v0: ptr(storage seq u8), v1: u64, v2: u8):
+b0(v0: ptr, v1: u64, v2: u8):
   v3: u64 = const 0
   v4: u64 = const 12
   v5: u64 = const 1
@@ -362,14 +362,14 @@ fn aggregate_repeat_pays_for_the_logical_size_of_each_copied_element() {
     let source = r#"core v1
 type t0 = own "sample@1/count/Pair" { x: u64, y: u64 }
 type t1 = own "sample@1/count/Pairs" { items: array 513 t0 }
-sig g0 = (ptr(place t1), ptr(place t0)) -> ()
+sig g0 = (ptr, ptr) -> ()
 sig g1 = (u64, u64, u64) -> ()
 inst n0 = sample@1/count/fill [] []
 fn f0 = n0 g0 {
   addr a0 = v0 : t1
   addr a1 = a0 field 0 element v7 : t0
   addr a2 = v1 : t0
-b0(v0: ptr(place t1), v1: ptr(place t0)):
+b0(v0: ptr, v1: ptr):
   address a0
   v2: u64 = const 8208
   v3: u64 = const 12
@@ -409,13 +409,13 @@ b3:
 fn a_dynamic_fill_is_paid_by_a_saturating_charge_on_its_count() {
     let source = r#"core v1
 type t0 = own "sample@1/count/Pair" { x: u64, y: u64 }
-sig g0 = (ptr(storage seq u8), ptr(place t0), u64) -> ()
+sig g0 = (ptr, ptr, u64) -> ()
 sig g1 = (u64, u64, u64) -> ()
 inst n0 = sample@1/count/fill [] []
 fn f0 = n0 g0 {
   addr a0 = v0 byte v10 : t0
   addr a1 = v1 : t0
-b0(v0: ptr(storage seq u8), v1: ptr(place t0), v2: u64):
+b0(v0: ptr, v1: ptr, v2: u64):
   v3: u64 = const 16
   v4: u64 = saturating_mul v2, v3
   v5: u64 = const 12
@@ -506,22 +506,16 @@ b3:
 #[test]
 fn a_clear_consumes_one_successful_copy_precharge() {
     let source = r#"core v1
-sig g0 = (ptr(storage seq u8), u64) -> ()
+sig g0 = (ptr, u64) -> ()
 sig g1 = (u64, u64, u64) -> ()
-sig g2 = (ptr(storage seq u8), ptr(place u8), u64) -> ()
+sig g2 = (ptr, ptr, u64) -> ()
 inst n0 = sample@1/count/clear [] []
 fn f0 = n0 g0 {
-  slot s0 = u8
-  addr a0 = s0 : u8
-b0(v0: ptr(storage seq u8), v1: u64):
-  live s0
-  address a0
-  v4: ptr(place u8) = pointer a0
+b0(v0: ptr, v1: u64):
   v2: u64 = const 0
   v3: u64 = const 12
   call rt.work_steps g1 (v1, v3, v2)
-  call rt.zero_bytes g2 (v0, v4, v1)
-  dead s0
+  call rt.zero_bytes g2 (v0, v0, v1)
   return
 }
 "#;
@@ -533,10 +527,7 @@ b0(v0: ptr(storage seq u8), v1: u64):
         .unwrap();
         for bad in [
             source.replace("  call rt.work_steps g1 (v1, v3, v2)\n", ""),
-            source.replace(
-                "  dead s0\n  return",
-                "  call rt.zero_bytes g2 (v0, v4, v1)\n  dead s0\n  return",
-            ),
+            source.replace("  return", "  call rt.zero_bytes g2 (v0, v0, v1)\n  return"),
             source.replace("(v1, v3, v2)", "(v2, v3, v2)"),
         ] {
             assert!(matches!(
@@ -585,13 +576,12 @@ b0(v0: bool):
 #[test]
 fn strict_checks_sha_block_bytes_even_in_a_stepped_body() {
     let source = r#"core v1
-type t0 = own "H" { w: array 5 u32 }
-sig g0 = (ptr(place t0), ptr(storage seq u8)) -> ()
+sig g0 = (ptr, ptr) -> ()
 sig g1 = (u64, u64, u64) -> ()
-sig g2 = (ptr(place t0), ptr(storage seq u8), u64) -> ()
+sig g2 = (ptr, ptr, u64) -> ()
 inst n0 = sample@1/count/kernel [] []
 fn f0 = n0 g0 {
-b0(v0: ptr(place t0), v1: ptr(storage seq u8)):
+b0(v0: ptr, v1: ptr):
   step
   v2: u64 = const 5
   v3: u64 = const 320
@@ -721,7 +711,7 @@ b3:
 fn failure_drain_uses_the_initialized_allocation_and_its_paid_count() {
     let source = r#"core v1
 type t0 = own "sample@1/count/Element" { x: u64 }
-sig g0 = (u64, ptr(storage seq t0)) -> ()
+sig g0 = (u64, ptr) -> ()
 sig g1 = (u64, u64, u64) -> ()
 inst n0 = sample@1/count/drain [] []
 fn f0 = n0 g0 {
@@ -730,17 +720,17 @@ fn f0 = n0 g0 {
   addr a1 = v7 : t0
   addr a2 = v1 : t0
   addr a3 = v7 index v10 : t0
-b0(v0: u64, v1: ptr(storage seq t0)):
+b0(v0: u64, v1: ptr):
   live s0
   address a0
   v2: u64 = const 0
   store a0, v2
   v3: u64 = const 12
-  v4: ptr(storage seq t0) = const 0x0
+  v4: ptr = const 0x0
   v5: u64 = held_size t0
   v6: u64 = mul v0, v5
   call rt.work_steps g1 (v6, v3, v2)
-  v7: ptr(storage seq t0), v8: u64 = alloc for seq t0 capacity v0 align 8 charge v6
+  v7: ptr, v8: u64 = alloc for seq t0 capacity v0 align 8 charge v6
   v9: bool = ne v7, v4
   branch v9, b1, b7
 b1:
@@ -804,14 +794,14 @@ b7:
 #[test]
 fn prepaid_phases_share_one_nonwrapping_cursor() {
     let source = r#"core v1
-sig g0 = (u64, ptr(place u64)) -> ()
+sig g0 = (u64, ptr) -> ()
 sig g1 = (u64, u64, u64) -> ()
 inst n0 = sample@1/count/phases [] []
 fn f0 = n0 g0 {
   slot s0 = u64
   addr a0 = s0 : u64
   addr a1 = v14 : u64
-b0(v0: u64, v14: ptr(place u64)):
+b0(v0: u64, v14: ptr):
   v1: u64 = const 0
   v2: u64 = const 3
   v3: u64 = const 2
@@ -979,7 +969,7 @@ fn f0 = n0 g0 {
   addr a0 = v0 : t1
   addr a1 = a0 case 1 0 : t0
   addr a2 = a1 field 0 element v1 : u64
-b0(v0: ptr(place t1)):
+b0(v0: ptr):
   address a0
   address a1
   v1: u64 = const 1

@@ -12,6 +12,7 @@ hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compil
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-ir = { path = "../hirsel-core-ir" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
+hirsel-durable-publish = { path = "../hirsel-durable-publish" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 serde = { version = "1", features = ["derive"] }

@@ -269,7 +269,7 @@ type t0 = own "runner@1/runner/ReplayEntry[(), ()]" { bytes: u64 }
 sig g0 = () -> () dest t0
 inst n0 = app@1/main/factory [] []
 fn f0 = n0 g0 {
-b0(v0: ptr(place t0)):
+b0(v0: ptr):
   return
 }
 "#,

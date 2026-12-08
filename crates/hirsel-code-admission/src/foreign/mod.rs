@@ -217,6 +217,7 @@ pub struct Member {
 struct Symbol {
     name: Vec<u8>,
     strong_function: bool,
+    macho_common: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -549,11 +550,16 @@ impl SealedArchive {
                 .iter()
                 .find(|s| !s.name.starts_with(prefix.as_bytes()))
             {
+                let hint = if symbol.macho_common {
+                    "; recompile tentative C definitions with -fno-common before localizing symbols"
+                } else {
+                    ""
+                };
                 let symbol = c_name(&symbol.name, self.macho);
                 return Err(refuse(
                     &context,
                     format!(
-                        ": member {} defines {symbol}, which does not start with the prefix {}",
+                        ": member {} defines {symbol}, which does not start with the prefix {}{hint}",
                         member.name, leaf.symbols,
                     ),
                 ));

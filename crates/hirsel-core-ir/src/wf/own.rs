@@ -564,28 +564,6 @@ pub(super) fn prepare<'a>(
             }
         }
     }
-    for i in &b.insts {
-        if let Inst::Carrier {
-            to,
-            kind: CarrierKind::Slice { .. },
-        } = *i
-        {
-            let target_drops = match b.addresses[to.index()].ty {
-                PlaceTy::Declared(t) => layouts.rows()?.get(t.index()).is_some_and(|r| r.drops),
-                PlaceTy::Value(_) => false,
-            };
-            if target_drops {
-                let is_dropped = n.addrs[to.index()]
-                    .iter()
-                    .chain(&j.addrs[to.index()])
-                    .any(|p| tracked.iter().any(|t| overlap(p, t)));
-                need(!is_dropped, || {
-                    format!("a{}: carrier slice targets a dropping place", to.0)
-                })
-                .map_err(Error::Invalid)?;
-            }
-        }
-    }
     let dropping = !tracked.is_empty();
     // A call whose signature marks its dest a view (OWN-20) makes the dest's places
     // borrow its anchor arguments' places.
@@ -786,17 +764,12 @@ pub(super) fn prepare<'a>(
         let site = &b.calls[call];
         let sig = &m.signatures[site.signature.index()];
         let args = site.args.get(&b.pools.args).unwrap_or_default();
-        let skip = usize::from(matches!(site.callee, Callee::Closure(_)));
-        let n_ref = &n;
         let from = || {
-            sig.anchors.iter().flat_map(move |&k| {
-                let idx = usize::from(sig.dest.is_some()) + (k as usize - skip);
-                let Arg::Address(a) = args[idx] else {
+            sig.anchors.iter().flat_map(|&k| {
+                let Arg::Address(a) = args[usize::from(sig.dest.is_some()) + k as usize] else {
                     unreachable!("checked view anchor")
                 };
-                n_ref.addrs[a.index()]
-                    .iter()
-                    .chain(&n_ref.derefs[a.index()])
+                n.addrs[a.index()].iter().chain(&n.derefs[a.index()])
             })
         };
         let mut from_local = false;

@@ -52,34 +52,20 @@ type t3 = own "JoinError" | Failed { c: causes } | Cancelled { c: causes }
 type t4 = own "Handle" { t: task }
 type t5 = own "Ends" { s: sender, r: receiver }
 type t6 = own "String" { bytes: seq u8 }
-type t7 = own "Cause" { msg: seq u8 }
 static d0 = align 1 hex 626f6f6d          ; boom, copied before ownership moves to Fail
-sig g0 = (u64) -> (ptr p0)
-sig g1 = (ptr p1, &take t1) -> () dest t2
-sig g2 = (u64, &take t1, ptr p2, u64) -> (ptr p3, u64)
-sig g3 = (ptr p3, &mut t2) -> (u8, ptr p4)
+sig g0 = (u64) -> (ptr)
+sig g1 = (ptr, &take t1) -> () dest t2
+sig g2 = (u64, &take t1, ptr, u64) -> (ptr, u64)
+sig g3 = (ptr, &mut t2) -> (u8, ptr)
 sig g4 = () -> ()
 sig g5 = (u64, u64) -> (u8, u64, u64)
 sig g6 = (u64) -> ()
-sig g7 = (u64) -> (ptr p5, ptr p6, u64)
-sig g8 = (ptr p5, &take t0) -> (bool)
-sig g9 = (ptr p5, &take t0) -> (u8)
+sig g7 = (u64) -> (ptr, ptr, u64)
+sig g8 = (ptr, &take t0) -> (bool)
+sig g9 = (ptr, &take t0) -> (u8)
 sig g10 = (u64, u64) -> ()
 sig g11 = () -> (u8, u64, u64, u64)
-sig g12 = (ptr p4) -> (ptr p7)
-sig g13 = (ptr p4) -> (ptr p4)
-pointee p0 = node t0
-pointee p1 = token env
-pointee p2 = fn g1
-pointee p3 = token task
-pointee p4 = token causes
-pointee p5 = token sender
-pointee p6 = token receiver
-pointee p7 = place t7
-pointee p8 = place t2
-pointee p9 = place t1
-pointee p10 = storage seq u8
-pointee p11 = static d0
+sig g12 = (ptr) -> (ptr)
 inst n0 = samples@0/custody/mk [] []
 inst n1 = samples@0/custody/work [] []
 inst n2 = samples@0/custody/run [] []
@@ -94,8 +80,8 @@ fn f0 = n0 g0 {
 b0(v0: u64):
   v1: u64 = const 40
   v4: u64 = const 8
-  v2: ptr p0, v3: u64 = alloc resource t0 grant 0 v4 align 8 charge v1
-  v5: ptr p0 = const 0x0
+  v2: ptr, v3: u64 = alloc resource t0 grant 0 v4 align 8 charge v1
+  v5: ptr = const 0x0
   v6: bool = ne v2, v5
   branch v6, b1, b2
 b1:
@@ -111,7 +97,7 @@ fn f1 = n1 g1 {
   addr a1 = a0 field 0 deref field 0 : u64
   addr a2 = v0 : t2                    ; the destination
   addr a3 = a2 field 0 : u64
-b0(v0: ptr p8, v1: ptr p1, v2: ptr p9):
+b0(v0: ptr, v1: ptr, v2: ptr):
   address a0
   address a1
   address a2
@@ -137,11 +123,11 @@ fn f2 = n2 g5 {
   slot s0 = t1                         ; x
   slot s1 = t2                         ; the joined result
   slot s2 = t3                         ; the JoinError
-  addr a0 = s0 field 0 : ptr p0
+  addr a0 = s0 field 0 : ptr
   addr a1 = s0 : t1
   addr a2 = s1 : t2
   addr a3 = s1 field 0 : u64
-  addr a4 = s2 case 0 0 : ptr p4       ; Failed.c, where Cancelled.c also is
+  addr a4 = s2 case 0 0 : ptr          ; Failed.c, where Cancelled.c also is
   addr a5 = s2 : t3
 b0(v0: u64, v1: u64):
   live s0
@@ -153,11 +139,11 @@ b0(v0: u64, v1: u64):
   address a3
   address a4
   address a5
-  v2: ptr p0 = call f0 g0 (v0)
+  v2: ptr = call f0 g0 (v0)
   store a0, v2
-  v3: ptr p2 = fnref f1
-  v4: ptr p3, v5: u64 = call rt.spawn[t1, t2] g2 (v1, &a1, v3, v1)
-  v6: ptr p3 = const 0x0
+  v3: ptr = fnref f1
+  v4: ptr, v5: u64 = call rt.spawn[t1, t2] g2 (v1, &a1, v3, v1)
+  v6: ptr = const 0x0
   v7: bool = eq v4, v6
   branch v7, b1, b2
 b1:
@@ -166,7 +152,7 @@ b1:
   v9: u64 = const 0
   return v8, v9, v5
 b2:
-  v10: u8, v11: ptr p4 = call rt.join[t2] g3 (v4, &a2)
+  v10: u8, v11: ptr = call rt.join[t2] g3 (v4, &a2)
   switch v10 [0 -> b3, 1 -> b4] else b5
 b3:
   v12: u64 = read a3
@@ -186,9 +172,9 @@ b6:
 fn f3 = n3 g6 {
   slot s0 = t1                         ; x
   slot s1 = t4                         ; h
-  addr a0 = s0 field 0 : ptr p0
+  addr a0 = s0 field 0 : ptr
   addr a1 = s0 : t1
-  addr a2 = s1 field 0 : ptr p3
+  addr a2 = s1 field 0 : ptr
   addr a3 = s1 : t4
 b0(v0: u64):
   live s0
@@ -197,12 +183,12 @@ b0(v0: u64):
   address a1
   address a2
   address a3
-  v1: ptr p0 = call f0 g0 (v0)
+  v1: ptr = call f0 g0 (v0)
   store a0, v1
-  v2: ptr p2 = fnref f1
+  v2: ptr = fnref f1
   v3: u64 = const 64
-  v4: ptr p3, v5: u64 = call rt.spawn[t1, t2] g2 (v3, &a1, v2, v3)
-  v6: ptr p3 = const 0x0
+  v4: ptr, v5: u64 = call rt.spawn[t1, t2] g2 (v3, &a1, v2, v3)
+  v6: ptr = const 0x0
   v7: bool = eq v4, v6
   branch v7, b1, b2
 b1:
@@ -219,12 +205,12 @@ fn f4 = n4 g10 {
   slot s0 = t0                         ; item a
   slot s1 = t0                         ; item b
   slot s2 = t5                         ; the two ends
-  addr a0 = s0 : ptr p0
+  addr a0 = s0 : ptr
   addr a1 = s0 : t0
-  addr a2 = s1 : ptr p0
+  addr a2 = s1 : ptr
   addr a3 = s1 : t0
-  addr a4 = s2 field 0 : ptr p5
-  addr a5 = s2 field 1 : ptr p6
+  addr a4 = s2 field 0 : ptr
+  addr a5 = s2 field 1 : ptr
   addr a6 = s2 : t5
 b0(v0: u64, v1: u64):
   live s0
@@ -238,14 +224,14 @@ b0(v0: u64, v1: u64):
   address a5
   address a6
   v2: u64 = const 1
-  v3: ptr p5, v4: ptr p6, v5: u64 = call rt.channel_new[t0] g7 (v2)
-  v6: ptr p5 = const 0x0
+  v3: ptr, v4: ptr, v5: u64 = call rt.channel_new[t0] g7 (v2)
+  v6: ptr = const 0x0
   v7: bool = eq v3, v6
   branch v7, b8, b1
 b1:
   store a4, v3
   store a5, v4
-  v8: ptr p0 = call f0 g0 (v0) fail b6
+  v8: ptr = call f0 g0 (v0) fail b6
   store a0, v8
   v9: bool = call rt.send[t0] g8 (v3, &a1) fail b7
   branch v9, b3, b2
@@ -253,7 +239,7 @@ b2:
   drop a1 t0                           ; closed: a is still the caller's
   jump b3
 b3:
-  v10: ptr p0 = call f0 g0 (v1) fail b6
+  v10: ptr = call f0 g0 (v1) fail b6
   store a2, v10
   v11: u8 = call rt.try_send[t0] g9 (v3, &a3)   ; try_send cannot fail
   v12: u8 = const 0
@@ -278,16 +264,16 @@ b8:
 }
 fn f5 = n5 g6 {
   slot s0 = t5
-  addr a0 = s0 field 0 : ptr p5
-  addr a1 = s0 field 1 : ptr p6
+  addr a0 = s0 field 0 : ptr
+  addr a1 = s0 field 1 : ptr
   addr a2 = s0 : t5
 b0(v0: u64):
   live s0
   address a0
   address a1
   address a2
-  v1: ptr p5, v2: ptr p6, v3: u64 = call rt.channel_new[t0] g7 (v0)
-  v4: ptr p5 = const 0x0
+  v1: ptr, v2: ptr, v3: u64 = call rt.channel_new[t0] g7 (v0)
+  v4: ptr = const 0x0
   v5: bool = eq v1, v4
   branch v5, b1, b2
 b1:
@@ -303,10 +289,10 @@ fn f6 = n6 g11 {
   slot s0 = t1                         ; x
   slot s1 = t2                         ; the result slot (the child fails)
   slot s2 = t3                         ; the JoinError that cleans the Causes
-  addr a0 = s0 field 0 : ptr p0
+  addr a0 = s0 field 0 : ptr
   addr a1 = s0 : t1
   addr a2 = s1 : t2
-  addr a3 = s2 case 0 0 : ptr p4
+  addr a3 = s2 case 0 0 : ptr
   addr a4 = s2 : t3
   addr a5 = v13 byte v14 : u64         ; the Cause's CauseKind niche word (capacity)
   addr a6 = v13 byte v29 : u64         ; its Fail message's length
@@ -320,24 +306,24 @@ b0:
   address a3
   address a4
   v0: u64 = const 7
-  v1: ptr p0 = call f0 g0 (v0)
+  v1: ptr = call f0 g0 (v0)
   store a0, v1
-  v2: ptr p2 = fnref f7
+  v2: ptr = fnref f7
   v3: u64 = const 100
-  v4: ptr p3, v5: u64 = call rt.spawn[t1, t2] g2 (v3, &a1, v2, v3)
-  v27: ptr p3 = const 0x0
+  v4: ptr, v5: u64 = call rt.spawn[t1, t2] g2 (v3, &a1, v2, v3)
+  v27: ptr = const 0x0
   v28: bool = ne v4, v27
   branch v28, b1, b8
 b1:
-  v6: u8, v7: ptr p4 = call rt.join[t2] g3 (v4, &a2)
+  v6: u8, v7: ptr = call rt.join[t2] g3 (v4, &a2)
   v8: u64 = const 0
   jump b2(v7, v8, v8, v8)
-b2(v9: ptr p4, v10: u64, v11: u64, v12: u64):   ; cell, count, kinds, lengths
-  v15: ptr p4 = const 0x0
+b2(v9: ptr, v10: u64, v11: u64, v12: u64):   ; cell, count, kinds, lengths
+  v15: ptr = const 0x0
   v16: bool = eq v9, v15
   branch v16, b7, b3
 b3:
-  v13: ptr p7 = call rt.cause_value g12 (v9)
+  v13: ptr = call rt.cause_value g12 (v9)
   v14: u64 = const 16
   v29: u64 = const 8
   address a5
@@ -360,7 +346,7 @@ b6(v18: u64):                          ; the cause's kind
   v23: u64 = mul v11, v22
   v24: u64 = add v23, v18
   v25: u64 = add v12, v19
-  v26: ptr p4 = call rt.cause_next g13 (v9)
+  v26: ptr = call rt.cause_next g12 (v9)
   jump b2(v26, v21, v24, v25)
 b7:
   set_case a4, 0
@@ -374,13 +360,13 @@ b8:
 fn f7 = n7 g1 {
   slot s0 = t6                         ; the message
   addr a0 = v2 : t1                    ; x, taken
-  addr a1 = s0 field 0 byte v3 : ptr p10 ; its data
+  addr a1 = s0 field 0 byte v3 : ptr   ; its data
   addr a2 = s0 field 0 byte v4 : u64   ; its length
   addr a3 = s0 field 0 byte v5 : u64   ; its capacity
   addr a4 = s0 : t6
   addr a5 = v6 : u8
-  addr a6 = v11 byte v3 : u8
-b0(v0: ptr p8, v1: ptr p1, v2: ptr p9):
+  addr a6 = v11 : u8
+b0(v0: ptr, v1: ptr, v2: ptr):
   live s0
   address a0
   drop a0 t1
@@ -391,13 +377,13 @@ b0(v0: ptr p8, v1: ptr p1, v2: ptr p9):
   address a2
   address a3
   address a4
-  v6: ptr p10, v7: u64 = alloc for seq u8 capacity v4 align 1 charge v4
-  v9: ptr p10 = const 0x0
+  v6: ptr, v7: u64 = alloc for seq u8 capacity v4 align 1 charge v4
+  v9: ptr = const 0x0
   v10: bool = ne v6, v9
   branch v10, b1, b2
 b1:
   v8: u64 = const 4
-  v11: ptr p11 = static d0
+  v11: ptr = static d0
   address a5
   address a6
   copy a5, a6, v8

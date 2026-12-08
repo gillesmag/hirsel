@@ -19,7 +19,7 @@ and leaves `a` unchanged. The operation accepts the full `u64` length range and
 uses one step.
 
 Neither operation allocates. Updating takes linear work and charges the call
-step plus one step before each nonempty 16 KiB chunk. Native programs select
+step plus one step per started 2 KiB, before processing the input. Native programs select
 the update implementation on the first nonempty call. x86-64 folds input with
 VPCLMULQDQ or PCLMULQDQ when available. AArch64 uses PMULL when available.
 The fallback is portable slicing-by-8. Set `HIRSEL_CRC=portable` before starting

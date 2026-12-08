@@ -683,7 +683,7 @@ fn publish(directory: &Path, path: &Path, value: &impl Serialize) -> io::Result<
     let temporary = tempfile::NamedTempFile::new_in(directory)?;
     serde_json::to_writer(&temporary, value).map_err(io::Error::other)?;
     let (_, staged) = temporary.into_parts();
-    hirsel_host_tools::durable_publish(&staged, path)?;
+    hirsel_durable_publish::durable_publish(&staged, path)?;
     staged.keep()?;
     Ok(())
 }

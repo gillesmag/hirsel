@@ -24,32 +24,34 @@ struct ObjectRange {
 class ObjectStream : public llvm::raw_pwrite_stream {
 public:
     explicit ObjectStream(std::shared_ptr<PartFile> file)
-        : raw_pwrite_stream(true), file(std::move(file)) {}
+        : file(std::move(file)) { SetBuffer(buffer, sizeof buffer); }
 
-    size_t size() const { return static_cast<size_t>(pos); }
+    size_t size() const { return static_cast<size_t>(tell()); }
 
     template <typename Patch>
     ObjectRange finish(bool patch_elf, Patch patch, std::string &io_error, std::string &backend_error) {
-        flush();
         size_t length = size();
         ObjectRange result{file, {base, length, 0}};
-        if (failed.empty() && (backend_error.empty() || patch_elf)) {
-            if (length == 0) {
-                result.range.check = llvm::xxh3_64bits(llvm::StringRef());
-            } else {
+        auto seal = [&](llvm::MutableArrayRef<char> bytes) {
+            if (patch_elf && !bytes.empty())
+                if (llvm::Error error = patch(bytes)) backend_error = llvm::toString(std::move(error));
+            if (backend_error.empty())
+                result.range.check = llvm::xxh3_64bits(llvm::StringRef(bytes.data(), bytes.size()));
+        };
+        // Most parts fit entirely in the worker's buffer. Patch and checksum
+        // those bytes before flushing rather than mapping them back from disk.
+        if (pos == 0) {
+            if (failed.empty() && (backend_error.empty() || patch_elf)) seal({buffer, length});
+            flush();
+        } else {
+            flush();
+            if (failed.empty() && (backend_error.empty() || patch_elf)) {
                 using Map = llvm::sys::fs::mapped_file_region;
                 const auto prefix = static_cast<size_t>(base % Map::alignment());
                 std::error_code error;
                 Map map(file->fd(), Map::readwrite, prefix + length, base - prefix, error);
-                if (error) {
-                    failed = error.message();
-                } else {
-                    llvm::MutableArrayRef<char> bytes(map.data() + prefix, length);
-                    if (patch_elf)
-                        if (llvm::Error error = patch(bytes)) backend_error = llvm::toString(std::move(error));
-                    if (backend_error.empty())
-                        result.range.check = llvm::xxh3_64bits(llvm::StringRef(bytes.data(), bytes.size()));
-                }
+                if (error) failed = error.message();
+                else seal({map.data() + prefix, length});
             }
         }
         // An unsuccessful record owns no range. The next output may reuse
@@ -73,15 +75,26 @@ private:
     off_t base = 0;
     uint64_t pos = 0;
     std::string failed;
+    char buffer[16 << 10];
 
     uint64_t current_pos() const override { return pos; }
 
     void write_impl(const char *data, size_t size) override {
-        pwrite_impl(data, size, pos);
+        write_at(data, size, pos);
         pos += size;
     }
 
     void pwrite_impl(const char *data, size_t size, uint64_t offset) override {
+        if (offset >= pos && offset <= tell() && size <= tell() - offset) {
+            std::memcpy(buffer + (offset - pos), data, size);
+            return;
+        }
+        // A patch may straddle the flushed prefix and the buffered tail.
+        flush();
+        write_at(data, size, offset);
+    }
+
+    void write_at(const char *data, size_t size, uint64_t offset) {
         if (!failed.empty()) return;
         const auto room = static_cast<uint64_t>(std::numeric_limits<off_t>::max() - base);
         if (offset > room || size > room - offset) {

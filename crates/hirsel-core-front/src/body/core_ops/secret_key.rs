@@ -8,22 +8,11 @@ impl Cx<'_, '_, '_> {
     /// adapter reads only the operands of the case it is given.
     fn aead_nonce(&mut self, ty: TyId, at: AddressId, n: NodeId) -> Option<[ValueId; 4]> {
         let (k, u) = (Ty::Scalar(Scalar::U8), Ty::Scalar(Scalar::U64));
-        let carrier_ty = {
-            let TyKind::Adt(d, _) = self.t.kind(ty) else {
-                return None;
-            };
-            let DeclBody::Variant(cases) = &self.p.decls[d.index()].body else {
-                return None;
-            };
-            let child = cases[0].fields[0].ty;
-            let row = self.runtime_type(child, n)?;
-            self.e.decl_ptr(row)
-        };
         let tag = self.net_case(at, n);
         let public = self.runtime_compare(Ty::Scalar(Scalar::U32), tag, 0, n)?;
         let yes = self.new_block(&[]);
         let no = self.new_block(&[]);
-        let join = self.new_block(&[k, carrier_ty, u, u]);
+        let join = self.new_block(&[k, Ty::Ptr, u, u]);
         self.runtime_branch(public, yes, no, n);
         self.start(yes);
         let zero = self.konst(k, 0, n)?;
@@ -32,7 +21,7 @@ impl Cx<'_, '_, '_> {
         self.jump(join, &[zero, carrier, none, none], n);
         self.start(no);
         let one = self.konst(k, 1, n)?;
-        let unused = self.konst(carrier_ty, 0, n)?;
+        let unused = self.pointer(at, n);
         let secret = self.net_read_case(ty, at, 1, 0, n)?;
         let secret = self.runtime_key(secret, n);
         let seq = self.net_read_case(ty, at, 1, 1, n)?;

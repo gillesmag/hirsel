@@ -46,53 +46,33 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         let to = self.new_slot(PlaceTy::Declared(list_id), n);
         let u64t = Ty::Scalar(Scalar::U64);
-        let storage_ty = self.e.byte_storage_ptr();
         let len = bytes.len() as u64;
-        let Some(length) = self.konst(u64t, len, n) else {
+        let (Some(length), Some(null)) = (self.konst(u64t, len, n), self.konst(Ty::Ptr, 0, n))
+        else {
             return (ty, None);
         };
-        if bytes.is_empty() {
-            if frozen {
-                let Some(null_storage) = self.konst(storage_ty, 0, n) else {
-                    return (ty, None);
+        // Both carriers have the same capacity and occupy three words.
+        let ok = |cx: &mut Self, data: ValueId, payer: Option<ValueId>| {
+            let fields = [
+                (data, Ty::Ptr),
+                payer.map_or((length, u64t), |payer| (payer, Ty::Ptr)),
+                (length, u64t),
+            ];
+            for (k, (value, word_ty)) in fields.into_iter().enumerate() {
+                let Some(at) = cx.byte_word(AddressBase::Address(to), k as u64, word_ty, n) else {
+                    return;
                 };
-                let Some(zero) = self.konst(u64t, 0, n) else {
-                    return (ty, None);
-                };
-                for (k, (value, word_ty)) in
-                    [(null_storage, storage_ty), (zero, u64t), (zero, u64t)]
-                        .into_iter()
-                        .enumerate()
-                {
-                    let Some(at) = self.byte_word(AddressBase::Address(to), k as u64, word_ty, n)
-                    else {
-                        return (ty, None);
-                    };
-                    self.inst(Inst::Store { address: at, value }, n);
-                }
-            } else {
-                self.inst(
-                    Inst::Carrier {
-                        to,
-                        kind: hirsel_core_ir::CarrierKind::Empty,
-                    },
-                    n,
-                );
+                cx.inst(Inst::Store { address: at, value }, n);
             }
+        };
+        if bytes.is_empty() {
+            ok(self, null, None);
         } else {
             let Some(charge) = self.konst(u64t, len.next_multiple_of(8), n) else {
                 return (ty, None);
             };
             // MEM-24 gives the reference charge for both carriers.
-            let block_ty = if frozen || borrowed {
-                self.e.token_ptr(IrTokenKind::NoStorage)
-            } else {
-                storage_ty
-            };
-            let block = self.value(block_ty);
-            let Some(null_block) = self.konst(block_ty, 0, n) else {
-                return (ty, None);
-            };
+            let block = self.value(Ty::Ptr);
             let Some(size) = (if frozen || borrowed {
                 self.konst(u64t, 0, n)
             } else {
@@ -133,104 +113,41 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     result: admitted,
                     op: CompareOp::Ne,
                     left: block,
-                    right: null_block,
+                    right: null,
                 },
                 n,
             );
             self.raise_unless(admitted, charge, available, n);
-            let data_id = self.e.static_bytes(&bytes);
+            let source = self.byte_literal_source(&bytes, n);
             if frozen {
-                let static_ty = self.e.static_ptr(data_id);
-                let source = self.value(static_ty);
-                self.inst(
-                    Inst::ReadStatic {
-                        result: source,
-                        data: data_id,
-                    },
-                    n,
-                );
                 let Some((data, meta)) = self.static_frozen_literal(source, block, length, n)
                 else {
                     return (ty, None);
                 };
-                for (k, (value, word_ty)) in [(data, storage_ty), (meta, u64t), (length, u64t)]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let Some(at) = self.byte_word(AddressBase::Address(to), k as u64, word_ty, n)
-                    else {
-                        return (ty, None);
-                    };
-                    self.inst(Inst::Store { address: at, value }, n);
-                }
+                ok(self, data, Some(meta));
             } else if borrowed {
                 // The caller owns only the constant evaluator's charge receipt.
+                // The callee observes the length and capacity of an owned literal.
                 self.owners.push(cleanup::Owner::Free {
                     block,
                     charge,
                     constant_only: Some(available),
                 });
                 self.changed();
-                let Some(zero) = self.konst(u64t, 0, n) else {
-                    return (ty, None);
-                };
-                let tmp = self.new_slot(PlaceTy::Declared(list_id), n);
-                self.inst(
-                    Inst::Carrier {
-                        to: tmp,
-                        kind: hirsel_core_ir::CarrierKind::Static {
-                            data: data_id,
-                            len: bytes.len() as u64,
-                        },
-                    },
-                    n,
-                );
-                self.inst(
-                    Inst::Carrier {
-                        to,
-                        kind: hirsel_core_ir::CarrierKind::Slice {
-                            from: tmp,
-                            lo: zero,
-                            hi: length,
-                        },
-                    },
-                    n,
-                );
+                ok(self, source, None);
             } else {
-                let source_ty = self.e.static_ptr(data_id);
-                let source = self.value(source_ty);
-                self.inst(
-                    Inst::ReadStatic {
-                        result: source,
-                        data: data_id,
-                    },
-                    n,
-                );
                 let byte = PlaceTy::Value(Ty::Scalar(Scalar::U8));
-                let Some(zero) = self.konst(u64t, 0, n) else {
-                    return (ty, None);
-                };
-                let from = self.address(AddressBase::Value(source), &[Step::Byte(zero)], byte, n);
-                let dst = self.address(AddressBase::Value(block), &[], byte, n);
+                let from = self.address(AddressBase::Value(source), &[], byte, n);
+                let to = self.address(AddressBase::Value(block), &[], byte, n);
                 self.inst(
                     Inst::Copy {
-                        to: dst,
+                        to,
                         from,
                         bytes: length,
                     },
                     n,
                 );
-                self.inst(
-                    Inst::Carrier {
-                        to,
-                        kind: hirsel_core_ir::CarrierKind::Block {
-                            block,
-                            len: length,
-                            capacity: length,
-                        },
-                    },
-                    n,
-                );
+                ok(self, block, None);
             }
         }
         let v = self.pointer(to, n);
@@ -260,6 +177,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(next);
     }
 
+    fn byte_literal_source(&mut self, bytes: &[u8], n: NodeId) -> ValueId {
+        let data = self.e.static_bytes(bytes);
+        let result = self.value(Ty::Ptr);
+        self.inst(Inst::ReadStatic { result, data }, n);
+        result
+    }
+
     pub(super) fn byte_word(
         &mut self,
         base: AddressBase,
@@ -271,54 +195,26 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.address(base, &[Step::Byte(offset)], PlaceTy::Value(ty), n))
     }
 
-    /// A static computed constant's value (LANG-20, PROG-10), read from `static_id`.
+    /// A static computed constant's value (LANG-20, PROG-10), read from `slot`,
+    /// which holds the length, 64-bit little-endian, then the bytes: the carrier
+    /// the literal of those bytes has. A String's is `{data, length, 0}`; a
+    /// FrozenBytes' is the byte-string literal's `{data, payer, length}`, charged
+    /// as the literal is. Empty, either is the empty literal's, with null data.
     pub(super) fn computed_bytes(
         &mut self,
-        static_id: hirsel_core_ir::StaticId,
+        slot: ValueId,
         ty: TyId,
         frozen: bool,
-        _owned: bool,
+        owned: bool,
         n: NodeId,
     ) -> Option<ValueId> {
         let id = self.runtime_type(ty, n)?;
         let to = self.new_slot(PlaceTy::Declared(id), n);
-        if !frozen {
-            self.inst(
-                Inst::Carrier {
-                    to,
-                    kind: hirsel_core_ir::CarrierKind::StaticComputed { data: static_id },
-                },
-                n,
-            );
-            return Some(self.pointer(to, n));
-        }
-        let bytes_ty = self.byte_literal_ty()?;
-        let bytes_row = self.runtime_type(bytes_ty, n)?;
-        let tmp = self.new_slot(PlaceTy::Declared(bytes_row), n);
-        self.inst(
-            Inst::Carrier {
-                to: tmp,
-                kind: hirsel_core_ir::CarrierKind::StaticComputed { data: static_id },
-            },
-            n,
-        );
         let (uint, u) = (scalar(Scalar::U64), Ty::Scalar(Scalar::U64));
-        let storage_ty = self.e.byte_storage_ptr();
-        let src_at = self.address(
-            AddressBase::Address(tmp),
-            &[Step::Seq(SeqWord::Data)],
-            PlaceTy::Value(storage_ty),
-            n,
-        );
-        let src = self.read_bits(src_at, storage_ty, n);
-        let len_at = self.address(
-            AddressBase::Address(tmp),
-            &[Step::Seq(SeqWord::Len)],
-            PlaceTy::Value(u),
-            n,
-        );
-        let length = self.read_bits(len_at, u, n);
-        let (zero, null) = (self.konst(u, 0, n)?, self.konst(storage_ty, 0, n)?);
+        let base = AddressBase::Value(slot);
+        let at = self.byte_word(base, 0, u, n)?;
+        let length = self.read_bits(at, u, n);
+        let (zero, null) = (self.konst(u, 0, n)?, self.konst(Ty::Ptr, 0, n)?);
         let some = self.value(Ty::Scalar(Scalar::Bool));
         self.inst(
             Inst::Compare {
@@ -330,74 +226,75 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             n,
         );
         let (full, empty) = (self.new_block(&[]), self.new_block(&[]));
-        let join = self.new_block(&[storage_ty, u]);
+        let meta_ty = if frozen { Ty::Ptr } else { u };
+        let empty_meta = if frozen { null } else { zero };
+        let join = self.new_block(&[Ty::Ptr, meta_ty]);
         self.runtime_branch(some, full, empty, n);
         self.start(empty);
-        self.jump(join, &[null, zero], n);
+        self.jump(join, &[null, empty_meta], n);
         self.start(full);
-        let (seven, mask) = (self.konst(u, 7, n)?, self.konst(u, !7, n)?);
-        let up = self.arith("+", uint, Some(length), Some(seven), n)?;
-        let charge = self.arith("&", uint, Some(up), Some(mask), n)?;
-        let (block, available) = (self.value(storage_ty), self.value(u));
-        self.inst(
-            Inst::Alloc {
-                result: block,
-                available,
-                region_entry: None,
-                kind: AllocKind::own(FieldTy::Seq(Box::new(FieldTy::Scalar(Scalar::U8)))),
-                place: AllocPlace::Current,
-                charge,
-                overflow: None,
-                size: AllocSize::Capacity(length),
-                align: 8,
-            },
-            n,
-        );
-        let admitted = self.value(Ty::Scalar(Scalar::Bool));
-        self.inst(
-            Inst::Compare {
-                result: admitted,
-                op: CompareOp::Ne,
-                left: block,
-                right: null,
-            },
-            n,
-        );
-        self.raise_unless(admitted, charge, available, n);
-        let byte = PlaceTy::Value(Ty::Scalar(Scalar::U8));
-        let from = self.address(AddressBase::Value(src), &[], byte, n);
-        let dst = self.address(AddressBase::Value(block), &[], byte, n);
-        self.inst(
-            Inst::Copy {
-                to: dst,
-                from,
-                bytes: length,
-            },
-            n,
-        );
-        let doubled = self.value(u);
-        self.inst(
-            Inst::IntArith {
-                result: doubled,
-                flag: None,
-                op: ArithOp::Add,
-                mode: ArithMode::Wrapping,
-                left: length,
-                right: length,
-            },
-            n,
-        );
-        self.jump(join, &[block, doubled], n);
+        let data = self.byte_word(base, 1, Ty::Scalar(Scalar::U8), n)?;
+        let data = self.pointer(data, n);
+        let (data, payer) = if frozen {
+            // MEM-24's reference charge, as the literal's.
+            let (seven, mask) = (self.konst(u, 7, n)?, self.konst(u, !7, n)?);
+            let up = self.arith("+", uint, Some(length), Some(seven), n)?;
+            let charge = self.arith("&", uint, Some(up), Some(mask), n)?;
+            let (block, available) = (self.value(Ty::Ptr), self.value(u));
+            self.inst(
+                Inst::Alloc {
+                    result: block,
+                    available,
+                    region_entry: None,
+                    kind: AllocKind::own(FieldTy::FrozenBytes),
+                    place: AllocPlace::Current,
+                    charge,
+                    overflow: None,
+                    size: AllocSize::Bytes(zero),
+                    align: 8,
+                },
+                n,
+            );
+            let admitted = self.value(Ty::Scalar(Scalar::Bool));
+            self.inst(
+                Inst::Compare {
+                    result: admitted,
+                    op: CompareOp::Ne,
+                    left: block,
+                    right: null,
+                },
+                n,
+            );
+            self.raise_unless(admitted, charge, available, n);
+            let [data, meta, ..] = self.runtime_row(
+                hirsel_core_ir::RtOp::StaticFrozen,
+                &[Arg::Value(data), Arg::Value(block), Arg::Value(length)],
+                n,
+            )?;
+            (data, meta)
+        } else if owned {
+            let [data, capacity, ..] = self.runtime_row(
+                hirsel_core_ir::RtOp::StaticString,
+                &[Arg::Value(data), Arg::Value(length)],
+                n,
+            )?;
+            (data, capacity)
+        } else {
+            (data, zero)
+        };
+        self.jump(join, &[data, payer], n);
         self.start(join);
         let params = self.b.blocks[join.index()]
             .params
             .get(&self.b.pools.values)?;
-        let (data, meta) = (*params.first()?, *params.get(1)?);
-        for (index, (value, word_ty)) in [(data, storage_ty), (meta, u), (length, u)]
-            .into_iter()
-            .enumerate()
-        {
-            let at = self.byte_word(AddressBase::Address(to), index as u64, word_ty, n)?;
+        let (data, payer) = (*params.first()?, *params.get(1)?);
+        let words = if frozen {
+            [(data, Ty::Ptr), (payer, Ty::Ptr), (length, u)]
+        } else {
+            [(data, Ty::Ptr), (length, u), (payer, u)]
+        };
+        for (index, (value, ty)) in words.into_iter().enumerate() {
+            let at = self.byte_word(AddressBase::Address(to), index as u64, ty, n)?;
             self.inst(Inst::Store { address: at, value }, n);
         }
         Some(self.pointer(to, n))
@@ -412,8 +309,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let id = self.runtime_type(result, n)?;
         let to = self.result_slot(PlaceTy::Declared(id), n);
         let u = Ty::Scalar(Scalar::U64);
-        let storage_ty = self.e.byte_storage_ptr();
-        for (index, ty) in [(0, storage_ty), (1, u), (2, u)] {
+        for (index, ty) in [(0, Ty::Ptr), (1, u), (2, u)] {
             let from = self.byte_word(AddressBase::Value(from), index, ty, n)?;
             let at = self.byte_word(AddressBase::Address(to), index, ty, n)?;
             let mut value = self.read_bits(from, ty, n);
@@ -452,10 +348,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let to = self.result_slot(PlaceTy::Declared(id), n);
         let uint = scalar(Scalar::U64);
         let u = Ty::Scalar(Scalar::U64);
-        let storage_ty = self.e.byte_storage_ptr();
         let p = AddressBase::Value(from);
-        let data = self.byte_word(p, 0, storage_ty, n)?;
-        let data = self.read_bits(data, storage_ty, n);
+        let data = self.byte_word(p, 0, Ty::Ptr, n)?;
+        let data = self.read_bits(data, Ty::Ptr, n);
         let metadata = self.byte_word(p, 1, u, n)?;
         let metadata = self.read_bits(metadata, u, n);
         let capacity = self.byte_word(p, 2, u, n)?;
@@ -486,17 +381,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let length = self.b.blocks[join.index()]
             .params
             .get(&self.b.pools.values)?[0];
-        self.inst(
-            Inst::Carrier {
-                to,
-                kind: hirsel_core_ir::CarrierKind::Block {
-                    block: data,
-                    len: length,
-                    capacity,
-                },
-            },
-            n,
-        );
+        for (index, (value, ty)) in [(data, Ty::Ptr), (length, u), (capacity, u)]
+            .into_iter()
+            .enumerate()
+        {
+            let at = self.byte_word(AddressBase::Address(to), index as u64, ty, n)?;
+            self.inst(Inst::Store { address: at, value }, n);
+        }
         Some(self.pointer(to, n))
     }
 

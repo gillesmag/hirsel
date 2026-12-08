@@ -6,24 +6,23 @@ pub(super) const NESTED_FINALIZERS: &str = r#"core v1
             type t2 = own "Pair" codec f3 { a: t0, b: t1 }
             type t3 = own "Codec[Pair]" { x: u64 }
             sig g0 = (&take t2) -> ()
-            sig g1 = (ptr(node t0)) -> ()
-            sig g2 = (ptr(node t1)) -> ()
-            sig g3 = () -> () dest t3
+            sig g1 = (ptr) -> ()
+            sig g2 = () -> () dest t3
             inst n0 = app@1/main/dispose [] []
             inst n1 = app@1/main/Alpha [] []
             inst n2 = app@1/main/Beta [] []
             inst n3 = app@1/main/maker [] []
             fn f0 = n0 g0 {
                 addr a0 = v0 : t2
-            b0(v0: ptr(place t2)):
+            b0(v0: ptr):
                 address a0
                 drop a0 t2
                 return
             }
             fn f1 = n1 g1 extern
-            fn f2 = n2 g2 extern
-            fn f3 = n3 g3 {
-            b0(v0: ptr(place t3)):
+            fn f2 = n2 g1 extern
+            fn f3 = n3 g2 {
+            b0(v0: ptr):
                 v1: u64 = const 7
                 return
             }

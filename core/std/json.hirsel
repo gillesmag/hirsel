@@ -443,12 +443,7 @@ pub opaque type ObjectIndex[in a] {
 /// Cost: O(m log m) key comparisons, each O(key length).
 /// Ex: `match doc { Obj(ms) => { let x = std.json.index(ms)?; .. }, _ => .. }`
 pub fn index[in a](ms: IndexedSpan[Member] in a) -> ObjectIndex[in a] {
-    let n = seq.len(ms)
-    let mut ordinals: List[u32] = list.with_capacity(n)
-    for i in 0 .. n {
-        // The capacity is exactly n, so no push here admits anything.
-        list.push(mut ordinals, int.narrow(i))
-    }
+    let mut ordinals = member_ordinals(ms)
     list.sort(
         mut ordinals,
         fn(x: u32, y: u32) -> Order {
@@ -456,6 +451,15 @@ pub fn index[in a](ms: IndexedSpan[Member] in a) -> ObjectIndex[in a] {
         },
     )
     ObjectIndex(members: ms, ordinals: take ordinals)
+}
+
+fn member_ordinals(ms: IndexedSpan[Member]) -> List[u32] {
+    let n = seq.len(ms)
+    let mut ordinals: List[u32] = list.with_capacity(n)
+    for i in 0 .. n {
+        list.push(mut ordinals, int.narrow(i))
+    }
+    take ordinals
 }
 
 /// Reports whether any decoded key occurs more than once in the indexed object.

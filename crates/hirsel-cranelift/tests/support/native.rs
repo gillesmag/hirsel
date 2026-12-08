@@ -50,7 +50,7 @@ fn result_layout(s: &c::Signature) -> (bool, Vec<u32>, u32) {
     let mut offsets = Vec::with_capacity(s.results.len() + 1);
     for t in s.results.iter().copied().chain([Ty::Scalar(Scalar::U8)]) {
         let size = match t {
-            Ty::Ptr(_) => 8,
+            Ty::Ptr => 8,
             Ty::Scalar(s) => s.size() as u32,
             Ty::Vector(v) => v.size() as u32,
         };
@@ -72,7 +72,7 @@ fn result_layout(s: &c::Signature) -> (bool, Vec<u32>, u32) {
 
 fn ctype(t: Ty) -> &'static str {
     match t {
-        Ty::Ptr(_) => "void*",
+        Ty::Ptr => "void*",
         Ty::Scalar(Scalar::Bool | Scalar::U8) => "uint8_t",
         Ty::Scalar(Scalar::I8) => "int8_t",
         Ty::Scalar(Scalar::U16) => "uint16_t",
@@ -540,7 +540,7 @@ static void diagnostic(void *s,const uint8_t *p,size_t n) { __builtin_abort(); }
                     source,
                     "out{i}_{j} = (uint64_t)({expr}) & UINT64_C({});",
                     match match t {
-                        Ty::Ptr(_) => 64,
+                        Ty::Ptr => 64,
                         Ty::Scalar(s) => s.size() as u32 * 8,
                         Ty::Vector(_) => unreachable!("native test entry results are scalars"),
                     } {
@@ -816,7 +816,7 @@ b0(v0: u64):
   v1: u64, v2: u64, v3: u64 = call f0 g0 (v0)
   v4: u32 = truncate v2
   v5: f32 = int_to_float v3
-  v6: ptr(fn g2) = fnref f2
+  v6: ptr = fnref f2
   v7: u32, v8: f32 = call v6 g2 (v4, v5)
   return v7, v8
 }

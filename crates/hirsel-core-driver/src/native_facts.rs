@@ -90,7 +90,7 @@ mod tests {
             format!(
                 r#"fn f{i} = n{i} g0 {{
    addr a0 = v0 : t0
- b0(v0: ptr(place t0)):
+ b0(v0: ptr):
    address a0
    {body}
    return

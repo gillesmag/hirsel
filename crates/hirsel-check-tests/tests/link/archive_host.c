@@ -78,9 +78,21 @@ static void check_child_exit(void (*terminate)(int)) {
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 23);
 }
 
+char *__real_getenv(const char *name);
+char *__wrap_getenv(const char *name) {
+    assert(strcmp(name, "OPENSSL_ia32cap") != 0);
+    assert(strcmp(name, "OPENSSL_armcap") != 0);
+    return __real_getenv(name);
+}
+
+/* This reference keeps the capability word and its ELF initializer live. */
+extern const uint32_t CPU_CAPS[4];
+
 int main(int argc, char **argv) {
     host_pid = getpid();
     REQUIRE_ANCHOR();
+    /* The loader ran the runtime's CPU probe before main, without getenv. */
+    assert(CPU_CAPS[0] != 0);
     assert(adjacent_value() == 71);
     if (argc == 1) {
         hirsel_bytes manifest = hirsel_embed_v3_manifest();

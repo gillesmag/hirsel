@@ -490,12 +490,11 @@ pub(super) fn emit_public_entry(
 
 pub(super) fn op_signature(op: HostOp) -> Vec<Ty> {
     hirsel_core_ir::RtOp::Host(op)
-        .descriptor()
+        .signature()
         .params
         .into_iter()
         .map(|p| match p {
-            hirsel_core_ir::RtParam::Value(hirsel_core_ir::RtTy::Scalar(s)) => Ty::Scalar(s),
-            hirsel_core_ir::RtParam::Value(hirsel_core_ir::RtTy::Ptr(_)) => RAW_PTR,
+            hirsel_core_ir::Param::Value(t) => t,
             _ => unreachable!(),
         })
         .collect()

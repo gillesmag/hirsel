@@ -30,29 +30,16 @@ impl SigRef {
     }
 }
 
-/// Index of a pointee in the module's pointee table.
-#[derive(
-    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd,
-)]
-pub struct PtRef(pub u32);
-impl PtRef {
-    pub const fn index(self) -> usize {
-        self.0 as usize
-    }
-}
-
 /// Visitor over the table indexes a [`Shape`] or [`FieldTy`] holds.
 pub trait RefVisit {
     fn ty(&mut self, ty: TypeRef);
     fn sig(&mut self, sig: SigRef);
-    fn pointee(&mut self, pt: PtRef);
 }
 
 /// Mapper over the table indexes a [`Shape`] or [`FieldTy`] holds.
 pub trait RefMap {
     fn ty(&mut self, ty: TypeRef) -> TypeRef;
     fn sig(&mut self, sig: SigRef) -> SigRef;
-    fn pointee(&mut self, pt: PtRef) -> PtRef;
 }
 
 /// A scalar as the language sees it (SEM-1, SEM-2): its logical width is its
@@ -248,7 +235,7 @@ impl Vector {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Ty {
     Scalar(Scalar),
-    Ptr(PtRef),
+    Ptr,
     Vector(Vector),
 }
 impl Ty {
@@ -263,17 +250,11 @@ impl Ty {
                 }
                 _ => None,
             },
-            Ty::Ptr(_) | Ty::Vector(_) => None,
+            Ty::Ptr | Ty::Vector(_) => None,
         }
     }
     pub fn is_float(self) -> bool {
         matches!(self, Ty::Scalar(Scalar::F32 | Scalar::F64))
-    }
-    pub const fn pointee(self) -> Option<PtRef> {
-        match self {
-            Ty::Ptr(pt) => Some(pt),
-            _ => None,
-        }
     }
 }
 
@@ -353,6 +334,8 @@ pub enum Handle {
     Secret,
     /// A move-only media resource (TLS-8).
     Media,
+    /// A versioned activation slot (`CodeSlot[F]`, PACK-14).
+    CodeSlot,
     /// A move-only erased payload (PACK-16).
     Held,
 }
@@ -442,13 +425,6 @@ pub enum FieldTy {
     Writer,
     /// A counted handle to one typed entry of a code image (`Code[F]`, PACK-14).
     Code(SigRef),
-    /// A typed pointer word, allowed only in `Repr::Scoped` rows (e.g. scoped
-    /// closure environments, recursive glue worklist frames, flow operand records).
-    Ptr(PtRef),
-    /// A static function descriptor pointer (`StaticFn[F]`), carrying its callable signature.
-    Descriptor(SigRef),
-    /// A versioned activation slot (`CodeSlot[F]`, PACK-14), carrying its pack adapter signature.
-    CodeSlot(SigRef),
 }
 
 impl FieldTy {
@@ -491,9 +467,6 @@ impl FieldTy {
             | FieldTy::Dest
             | FieldTy::Writer
             | FieldTy::Code(_)
-            | FieldTy::Ptr(_)
-            | FieldTy::Descriptor(_)
-            | FieldTy::CodeSlot(_)
             | FieldTy::Handle(_)
             | FieldTy::Text
             | FieldTy::FrozenBytes => false,
@@ -502,12 +475,7 @@ impl FieldTy {
     /// Whether this field names a signature.
     pub fn names_sig(&self) -> bool {
         match self {
-            FieldTy::Fn(_)
-            | FieldTy::OwnFn(_)
-            | FieldTy::ScopedFn(_)
-            | FieldTy::Code(_)
-            | FieldTy::Descriptor(_)
-            | FieldTy::CodeSlot(_) => true,
+            FieldTy::Fn(_) | FieldTy::OwnFn(_) | FieldTy::ScopedFn(_) | FieldTy::Code(_) => true,
             FieldTy::Seq(ty)
             | FieldTy::Columns(ty)
             | FieldTy::Array(ty, _)
@@ -528,42 +496,6 @@ impl FieldTy {
             | FieldTy::Link(_)
             | FieldTy::Dest
             | FieldTy::Writer
-            | FieldTy::Ptr(_)
-            | FieldTy::Handle(_)
-            | FieldTy::Text
-            | FieldTy::FrozenBytes => false,
-        }
-    }
-    /// Whether this field names a pointee.
-    pub fn names_pointee(&self) -> bool {
-        match self {
-            FieldTy::Ptr(_) => true,
-            FieldTy::Seq(ty)
-            | FieldTy::Columns(ty)
-            | FieldTy::Array(ty, _)
-            | FieldTy::View(ty)
-            | FieldTy::Locator(ty)
-            | FieldTy::FixedSpan(ty)
-            | FieldTy::SeqSpan(ty)
-            | FieldTy::IndexedSpan(ty) => ty.names_pointee(),
-            FieldTy::Map(k, v) => k.names_pointee() || v.names_pointee(),
-            FieldTy::Scalar(_)
-            | FieldTy::Vector(_)
-            | FieldTy::Inline(_)
-            | FieldTy::Box(_)
-            | FieldTy::Rc(_)
-            | FieldTy::Arc(_)
-            | FieldTy::Shared(_)
-            | FieldTy::RegionRef(_)
-            | FieldTy::Link(_)
-            | FieldTy::Fn(_)
-            | FieldTy::OwnFn(_)
-            | FieldTy::ScopedFn(_)
-            | FieldTy::Dest
-            | FieldTy::Writer
-            | FieldTy::Code(_)
-            | FieldTy::Descriptor(_)
-            | FieldTy::CodeSlot(_)
             | FieldTy::Handle(_)
             | FieldTy::Text
             | FieldTy::FrozenBytes => false,
@@ -582,10 +514,7 @@ impl FieldTy {
             FieldTy::Fn(sig)
             | FieldTy::OwnFn(sig)
             | FieldTy::ScopedFn(sig)
-            | FieldTy::Code(sig)
-            | FieldTy::Descriptor(sig)
-            | FieldTy::CodeSlot(sig) => f.sig(*sig),
-            FieldTy::Ptr(pt) => f.pointee(*pt),
+            | FieldTy::Code(sig) => f.sig(*sig),
             FieldTy::Seq(ty)
             | FieldTy::Columns(ty)
             | FieldTy::Array(ty, _)
@@ -620,10 +549,7 @@ impl FieldTy {
             FieldTy::Fn(sig)
             | FieldTy::OwnFn(sig)
             | FieldTy::ScopedFn(sig)
-            | FieldTy::Code(sig)
-            | FieldTy::Descriptor(sig)
-            | FieldTy::CodeSlot(sig) => *sig = f.sig(*sig),
-            FieldTy::Ptr(pt) => *pt = f.pointee(*pt),
+            | FieldTy::Code(sig) => *sig = f.sig(*sig),
             FieldTy::Seq(ty)
             | FieldTy::Columns(ty)
             | FieldTy::Array(ty, _)
@@ -710,12 +636,11 @@ pub struct Shape {
 pub type Row = std::sync::Arc<Shape>;
 
 impl Shape {
-    /// Whether the row names another row, a signature, a pointee or a function:
-    /// renumbering a table leaves a row that names none as it is.
+    /// Whether the row names another row, a signature or a function: renumbering a
+    /// table leaves a row that names none as it is.
     pub fn numbered(&self) -> bool {
-        let names = |ty: &FieldTy| ty.names_row() || ty.names_sig() || ty.names_pointee();
-        matches!(self.carried, Carried::Value(Ty::Ptr(_)))
-            || self.finalizer.is_some()
+        let names = |ty: &FieldTy| ty.names_row() || ty.names_sig();
+        self.finalizer.is_some()
             || self.clone.is_some()
             || self.codec.is_some()
             || self.key_codec.is_some()
@@ -735,23 +660,8 @@ impl Shape {
                     .any(|c| c.fields.iter().any(|x| x.ty.names_sig())),
             }
     }
-    /// Whether the row names a pointee in `carried`, its fields or `held`.
-    pub fn names_pointee(&self) -> bool {
-        matches!(self.carried, Carried::Value(Ty::Ptr(_)))
-            || self.held.as_ref().is_some_and(FieldTy::names_pointee)
-            || match &self.body {
-                Body::Record(fields) => fields.iter().any(|x| x.ty.names_pointee()),
-                Body::Variant(cases) => cases
-                    .iter()
-                    .any(|c| c.fields.iter().any(|x| x.ty.names_pointee())),
-            }
-    }
-    /// Visit `carried`'s pointee first, then every index the body names in field
-    /// order, then the indexes `held` names.
+    /// Visit every index the body names, in field order, then the indexes `held` names.
     pub fn for_each_ref(&self, f: &mut impl RefVisit) {
-        if let Carried::Value(Ty::Ptr(pt)) = self.carried {
-            f.pointee(pt);
-        }
         match &self.body {
             Body::Record(fields) => fields.iter().for_each(|x| x.ty.for_each_ref(f)),
             Body::Variant(cases) => cases
@@ -763,12 +673,8 @@ impl Shape {
             held.for_each_ref(f);
         }
     }
-    /// Rewrite `carried`'s pointee first, then every index the body names in field
-    /// order, then the indexes `held` names.
+    /// Rewrite every index the body names, in field order, then the indexes `held` names.
     pub fn map_refs(&mut self, f: &mut impl RefMap) {
-        if let Carried::Value(Ty::Ptr(pt)) = &mut self.carried {
-            *pt = f.pointee(*pt);
-        }
         match &mut self.body {
             Body::Record(fields) => fields.iter_mut().for_each(|x| x.ty.map_refs(f)),
             Body::Variant(cases) => cases

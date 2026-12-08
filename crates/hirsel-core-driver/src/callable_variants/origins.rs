@@ -222,10 +222,7 @@ impl<'a> Origins<'a> {
                 } => defs[result.index()] = Def::Read(address),
                 Inst::Call { call } => {
                     let c = &body.calls[call.index()];
-                    if matches!(
-                        c.callee,
-                        Callee::Direct(_) | Callee::Indirect(_) | Callee::Closure(_)
-                    ) {
+                    if matches!(c.callee, Callee::Direct(_) | Callee::Indirect(_)) {
                         for (k, &res) in c
                             .results
                             .get(&body.pools.values)
@@ -347,37 +344,13 @@ impl<'a> Origins<'a> {
                                 offset: Some(_),
                                 ..
                             }) => {
-                                if matches!(body.values[value.index()], Ty::Ptr(_)) {
+                                if body.values[value.index()] == Ty::Ptr {
                                     s.contents.push((slot, ValueOrigin::Local(value)));
                                     followed.insert(value.index());
                                 }
                             }
                             _ => {}
                         }
-                    }
-                }
-                Inst::Closure { to, code, env } => {
-                    followed.insert(values + to.index());
-                    if let Some(&p) = s.callables.get(&code) {
-                        s.used.insert(p);
-                    }
-                    if let Some(&p) = s.callables.get(&env) {
-                        s.used.insert(p);
-                    }
-                    let ptr_bytes = physical.pointer_bytes();
-                    s.write_at(to, 0, Some(ptr_bytes), Source::Value(code));
-                    s.write_at(to, ptr_bytes, Some(ptr_bytes), Source::Value(env));
-                    if aliases
-                        && let Some(Location {
-                            root: Root::Slot(slot),
-                            offset: Some(_),
-                            ..
-                        }) = s.addresses[to.index()]
-                    {
-                        s.contents.push((slot, ValueOrigin::Local(code)));
-                        s.contents.push((slot, ValueOrigin::Local(env)));
-                        followed.insert(code.index());
-                        followed.insert(env.index());
                     }
                 }
                 Inst::Copy { to, from, bytes } | Inst::Move { to, from, bytes } => {
@@ -429,25 +402,10 @@ impl<'a> Origins<'a> {
                 }
                 Inst::Call { call } => {
                     let c = &body.calls[call.index()];
-                    let is_user_call = matches!(
-                        c.callee,
-                        Callee::Direct(_) | Callee::Indirect(_) | Callee::Closure(_)
-                    );
-                    let env_shift = usize::from(matches!(c.callee, Callee::Closure(_)));
                     if aliases && let Callee::Indirect(value) = c.callee {
                         // This use consumes a proved code pointer, with no
                         // way to publish it as an address to mutable data.
                         followed.insert(value.index());
-                    }
-                    if let Callee::Closure(addr) = c.callee {
-                        followed.insert(values + addr.index());
-                        if let Some(Location {
-                            root: Root::Parameter(p),
-                            ..
-                        }) = s.addresses[addr.index()]
-                        {
-                            s.used.insert(p);
-                        }
                     }
                     let sig = &module.signatures[c.signature.index()];
                     let dest = usize::from(sig.dest.is_some());
@@ -470,7 +428,7 @@ impl<'a> Origins<'a> {
                         }
                         if i == 0
                             && let Some(dest_ty) = sig.dest
-                            && is_user_call
+                            && matches!(c.callee, Callee::Direct(_) | Callee::Indirect(_))
                             && let Some(Layout::Fixed(layout)) =
                                 recipes.get(dest_ty.index()).map(|r| &r.layout)
                         {
@@ -483,13 +441,12 @@ impl<'a> Origins<'a> {
                             }
                             continue;
                         }
-                        let param_idx = i.checked_sub(dest).map(|k| k + env_shift);
                         if aliases
-                            && is_user_call
+                            && matches!(c.callee, Callee::Direct(_) | Callee::Indirect(_))
                             && let Some(Param::Address {
                                 place,
                                 loan: Loan::Mut,
-                            }) = param_idx.and_then(|k| sig.params.get(k))
+                            }) = i.checked_sub(dest).and_then(|k| sig.params.get(k))
                         {
                             let mut_len = match *place {
                                 PlaceTy::Declared(t) => {
@@ -506,29 +463,29 @@ impl<'a> Origins<'a> {
                                     Arg::Value(v) => v.index(),
                                 });
                                 if let Some(loc) = loc {
-                                    s.write_loc(
-                                        loc,
-                                        Some(len),
-                                        Source::MutCall(call, i + env_shift),
-                                    );
+                                    s.write_loc(loc, Some(len), Source::MutCall(call, i));
                                 }
                                 continue;
                             }
                         }
                         let frozen = matches!(
-                            param_idx.and_then(|k| sig.params.get(k)),
+                            i.checked_sub(dest).and_then(|i| sig.params.get(i)),
                             Some(Param::Address {
                                 loan: Loan::View | Loan::Take,
                                 ..
                             })
                         );
                         let pointer_arg = aliases
-                            && is_user_call
+                            && matches!(c.callee, Callee::Direct(_) | Callee::Indirect(_))
                             && matches!(
-                                param_idx.and_then(|k| sig.params.get(k)),
-                                Some(Param::Value(Ty::Ptr(_)))
+                                i.checked_sub(dest).and_then(|i| sig.params.get(i)),
+                                Some(Param::Value(Ty::Ptr))
                             );
-                        if (frozen && (!aliases || is_user_call)) || pointer_arg {
+                        if (frozen
+                            && (!aliases
+                                || matches!(c.callee, Callee::Direct(_) | Callee::Indirect(_))))
+                            || pointer_arg
+                        {
                             followed.insert(match *arg {
                                 Arg::Address(a) => values + a.index(),
                                 Arg::Value(v) => v.index(),
@@ -554,17 +511,6 @@ impl<'a> Origins<'a> {
                                 Some(ValueOrigin::Cell(slot, off))
                             })
                         }
-                        Inst::Closure { to, code, env } if code.index() == name => s.addresses
-                            [to.index()]
-                        .and_then(|loc| {
-                            if let Root::Slot(slot) = loc.root {
-                                let off = loc.offset?.checked_add(physical.pointer_bytes())?;
-                                Some(ValueOrigin::Cell(slot, off))
-                            } else {
-                                s.value_origins(env)
-                            }
-                        })
-                        .or_else(|| s.value_origins(env)),
                         _ => None,
                     };
                     s.environments.push((function, environment));
@@ -595,7 +541,7 @@ impl<'a> Origins<'a> {
         if self.aliases {
             if let Some(origin) = loc.and_then(place_origin) {
                 self.effects.insert(origin);
-            } else if name < values && matches!(self.body.values[name], Ty::Ptr(_)) {
+            } else if name < values && self.body.values[name] == Ty::Ptr {
                 self.effects
                     .insert(ValueOrigin::Local(ValueId(name as u32)));
             }

@@ -1259,8 +1259,8 @@ for the dev profile's root allowance.
 | Option | Meaning | Default |
 |---|---|---|
 | `--store DIR` | use this existing or new store directory; dev never deletes it | the current dev-owned generation |
-| `--fresh`<!-- doc-ref: planned --> | start a new dev-owned store generation; refused with `--store` | off |
-| `--json` | one JSON object per line on stdout and nothing else there | off |
+| `--fresh` | start a new dev-owned store generation; refused with `--store` | off |
+| `--json` | one v2 [`StreamRecord`](cli.md#machine-output) per line on stdout, and nothing else there | off |
 
 At a workspace root, [`Workspace.dev`](hcfg.md#workspace-dev) declares
 which members to serve.
@@ -1421,7 +1421,7 @@ during a build yields the receipt of the bytes compiled.
 Rules:
 
 1. **Start.** Take `dev.lock`. The store is `--store DIR`, else the generation `stores/current`
-   names, else a new generation; with `--fresh`<!-- doc-ref: planned -->, always a new one (rule 11). Take the per-store
+   names, else a new generation; with `--fresh`, always a new one (rule 11). Take the per-store
    supervisor lock, bind the listener, build and describe. Then start the candidate with a
    plain reopen (no selection) through the launcher's child path with the host channel. On an
    empty store that is genesis. A `PlaceOpened` reply proves the store holds this identity and
@@ -1520,7 +1520,7 @@ Rules:
     or `Broken(migration)` with no place), a dev worker accepts and closes each connection so
     that clients back off instead of hanging; dev stops and joins that worker before a child
     takes the listener.
-11. **Fresh.** `--fresh`<!-- doc-ref: planned --> creates `stores/<G+1>/` with its marker, writes `stores/current` and
+11. **Fresh.** `--fresh` creates `stores/<G+1>/` with its marker, writes `stores/current` and
     starts there. It deletes nothing at start. A later start removes an old generation only if
     all of these hold: it is under `.hirsel-dev/stores/`; it was opened with `O_NOFOLLOW` and is
     not a symlink; it carries the marker; it is not `stores/current`; its `LOCK` can be taken
@@ -1623,7 +1623,7 @@ location without source text or paths. An install refusal reports its typed reas
 | another loop holds `dev.lock` | "hirsel dev is already running for <dir> (pid N)" |
 | another dev holds the store's supervisor lock | "hirsel dev is already supervising store <dir> (pid N)" |
 | another process holds the store | the store's own `Held` refusal |
-| `--fresh`<!-- doc-ref: planned --> with `--store` | `--fresh starts a dev-owned store; it cannot be combined with --store`<!-- doc-ref: planned --> |
+| `--fresh` with `--store` | `--fresh starts a dev-owned store; it cannot be combined with --store` |
 | `--store` or `--sdk`<!-- doc-ref: planned --> overlaps sources, the dev directory, the compiler store or each other | `<dir> overlaps <other>` |
 | `--sdk DIR`<!-- doc-ref: planned --> is not absent, empty or owned | `<dir> is not an SDK directory hirsel generated; it holds <first unknown entry>` |
 | the exchange is unsupported | `<dir>: directory exchange is not supported on this filesystem` |
@@ -1640,7 +1640,7 @@ location without source text or paths. An install refusal reports its typed reas
 - a refused migration keeps OLD serving on OLD's data;
 - the three-way gate: an unchanged executable keeps the child PID, and a backend-only change
   gets a new PID at the same activation version with no install;
-- destructive ownership (release gate): `--fresh --store X`<!-- doc-ref: planned --> refuses; a supplied store, an old
+- destructive ownership (release gate): `--fresh --store X` refuses; a supplied store, an old
   generation that is a symlink, lacks the marker, holds a live `LOCK` or overlaps sources is
   never removed; a held `LOCK` inode is never unlinked;
 - the allowance and identity match the runner-emitted vectors, and a nondefault `place.n_place`
@@ -2879,11 +2879,10 @@ without padding, so a `PlaceKey` is 41 ASCII bytes (`c`, 8 bytes for the class t
 the MAC). The `PlaceKey` is the child's group name in the catalog, its Store and its Front route
 key. The tag is public and routes an uncached arrival inside one Catalog to the child's Hub
 without carrying a Hub incarnation; a class whose tag collides with another class on the same
-host is refused at approval. On a host outside a Fleet bucket its Store is the group directory
-`groups/<PlaceKey>/`, by the rule for any group. On an enrolled bucket host the child has no
-Catalog row and no Store until its first arrival asks the Hub (`HostChild`), fills the Catalog's
-cache row, asks the Fleet for a Place, and the answering order seats it (fleet.md FLT-10 "A class
-child asks for its Place"). The Hub's program never sees `S` and cannot compute a `PlaceKey`; it
+host is refused at approval. On an enrolled host, a class child has no Catalog row or Store
+until its first arrival asks the Hub through `HostChild`. The Catalog caches the answer and
+asks Fleet to assign the Place. The signed order seats it (fleet.md FLT-10 "A class child
+asks for its Place"). The Hub's program never sees `S` and cannot compute a `PlaceKey`; it
 receives one in `Reach`. A `PlaceKey` reveals nothing about its application key, so the Front
 cannot be used to test which keys exist.
 

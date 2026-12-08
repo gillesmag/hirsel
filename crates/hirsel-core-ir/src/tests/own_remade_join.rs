@@ -11,9 +11,9 @@ pub(super) fn a_pointer_remade_from_a_join_keeps_the_joins_state() {
         format!(
             r#"core v1
 type t0 = resource "p@0/m/R" drop f1 {{ id: u64 }}
-sig g0 = (u64, ptr(place t0)) -> (u64)
-sig g1 = (ptr(node t0)) -> ()
-sig g2 = () -> (ptr(place t0))
+sig g0 = (u64, ptr) -> (u64)
+sig g1 = (ptr) -> ()
+sig g2 = () -> (ptr)
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/R [] []
 inst n2 = p@0/m/spare [] []
@@ -23,7 +23,7 @@ fn f0 = n0 g0 {{
   addr a1 = v1 : t0
   addr a2 = v4 : t0
   addr a3 = v6 : t0
-b0(v0: u64, v1: ptr(place t0)):
+b0(v0: u64, v1: ptr):
   v8: u64 = const 0
   v2: bool = eq v0, v8
   v7: u64 = held_size t0
@@ -34,17 +34,17 @@ b0(v0: u64, v1: ptr(place t0)):
   drop a0 t0
   branch v2, b1, b2
 b1:
-{relive}  v3: ptr(place t0) = pointer a0
+{relive}  v3: ptr = pointer a0
   jump b3(v3)
 b2:
-  v5: ptr(place t0) = call f2 g2 ()
+  v5: ptr = call f2 g2 ()
   jump b3(v5)
-b3(v4: ptr(place t0)):
+b3(v4: ptr):
   address a2
   copy a2, a1, v7
-{mid_drop}  v9: ptr(place t0) = pointer a2
+{mid_drop}  v9: ptr = pointer a2
   jump b4(v9)
-b4(v6: ptr(place t0)):
+b4(v6: ptr):
   address a3
 {tail}  return v0
 }}
@@ -83,9 +83,9 @@ fn f2 = n2 g2 extern
             r#"core v1
 type t0 = resource "p@0/m/R" drop f1 {{ id: u64 }}
 type t1 = own "p@0/m/Pair" {{ a: t0, b: t0 }}
-sig g0 = (u64, ptr(place t1)) -> (u64)
-sig g1 = (ptr(node t0)) -> ()
-sig g2 = () -> (ptr(place t1))
+sig g0 = (u64, ptr) -> (u64)
+sig g1 = (ptr) -> ()
+sig g2 = () -> (ptr)
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/R [] []
 inst n2 = p@0/m/spare [] []
@@ -97,7 +97,7 @@ fn f0 = n0 g0 {{
   addr a3 = v4 : t1
   addr a4 = a3 field 0 : t0
   addr a5 = v6 : t0
-b0(v0: u64, v1: ptr(place t1)):
+b0(v0: u64, v1: ptr):
   v8: u64 = const 0
   v2: bool = eq v0, v8
   v7: u64 = held_size t1
@@ -109,17 +109,17 @@ b0(v0: u64, v1: ptr(place t1)):
   drop a2 t0
   branch v2, b1, b2
 b1:
-{relive}  v3: ptr(place t1) = pointer a0
+{relive}  v3: ptr = pointer a0
   jump b3(v3)
 b2:
-  v5: ptr(place t1) = call f2 g2 ()
+  v5: ptr = call f2 g2 ()
   jump b3(v5)
-b3(v4: ptr(place t1)):
+b3(v4: ptr):
   address a3
   address a4
-{mid_drop}  v9: ptr(place t0) = pointer a4
+{mid_drop}  v9: ptr = pointer a4
   jump b4(v9)
-b4(v6: ptr(place t0)):
+b4(v6: ptr):
   address a5
 {tail}  return v0
 }}
@@ -160,9 +160,9 @@ pub(super) fn ownership_drops_a_field_handed_on_through_a_second_join_alone() {
             r#"core v1
 type t0 = resource "p@0/m/R" drop f1 {{ id: u64 }}
 type t1 = own "p@0/m/P" {{ a: t0, b: t0 }}
-sig g0 = (ptr(place t1), bool) -> ()
-sig g1 = (ptr(node t0)) -> ()
-sig g2 = () -> (ptr(place t1))
+sig g0 = (ptr, bool) -> ()
+sig g1 = (ptr) -> ()
+sig g2 = () -> (ptr)
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/R [] []
 inst n2 = p@0/m/spare [] []
@@ -175,7 +175,7 @@ fn f0 = n0 g0 {{
   addr a4 = {a4} : t0
   addr a5 = v7 : t0
   addr a6 = a0 field 1 : t0
-b0(v0: ptr(place t1), v1: bool):
+b0(v0: ptr, v1: bool):
   v2: u64 = held_size t1
   live s0
   address a0
@@ -183,15 +183,15 @@ b0(v0: ptr(place t1), v1: bool):
   copy a0, a1, v2
   branch v1, b1, b2
 b1:
-  v3: ptr(place t1) = pointer a0
+  v3: ptr = pointer a0
   jump b3(v3)
 b2:
-  v4: ptr(place t1) = call f2 g2 ()
+  v4: ptr = call f2 g2 ()
   jump b3(v4)
-b3(v5: ptr(place t1)):
+b3(v5: ptr):
   address a2
   address a3
-{b3}b4(v7: ptr(place t0)):
+{b3}b4(v7: ptr):
   address a5
 {tail}  return
 }}
@@ -202,7 +202,7 @@ fn f2 = n2 g2 extern
     };
     let (field, on) = (
         "a2 field 1",
-        "  address a4\n  v6: ptr(place t0) = pointer a4\n  jump b4(v6)\n",
+        "  address a4\n  v6: ptr = pointer a4\n  jump b4(v6)\n",
     );
     let tail = "  drop a5 t0\n  drop a3 t0\n";
     wf::module(&load("sibling", &module(field, on, tail)))
@@ -214,20 +214,20 @@ fn f2 = n2 g2 extern
         let err = wf::module(&load(name, &module(field, on, tail))).unwrap_err();
         assert!(err.contains("may be dropped already"), "{name}: {err}");
     }
-    let beside = "  address a4\n  v6: ptr(place t0) = pointer a4\n  address a6\n  drop a6 t0\n  jump b4(v6)\n";
+    let beside = "  v6: u64 = const 0\n  address a6\n  drop a6 t0\n  jump b4(v5)\n";
     let unnamed = module("a0 field 0", beside, "  drop a2 t1\n");
     let err = wf::module(&load("beside", &unnamed)).unwrap_err();
     assert!(err.contains("may be dropped already"), "{err}");
     // The finer join place must lie over the dropped place from every place the join
-    // may be. Here `*v5` is `s0.x` or `s0.y`: `*v5.b` lies over `s0.x.b` from the
-    // first only, so from `s0.y` the field write revives `s0.y.b`, not `s0.x.b`, and
-    // dropping `s0.x` drops `s0.x.b` twice.
+    // may be. Here `*v5` is `s0.x` or all of `s0`: `*v5.b` lies over `s0.x.b` from the
+    // first only, so from `s0` the field write revives `s0.b`, not `s0.x.b`, and the
+    // whole drop through `*v5` drops `s0.x.b` twice.
     let either = r#"core v1
 type t0 = resource "p@0/m/R" drop f1 { id: u64 }
 type t1 = own "p@0/m/P" { a: t0, b: t0 }
 type t2 = own "p@0/m/Q" { x: t1, y: t1 }
-sig g0 = (ptr(place t2), bool, ptr(place t0)) -> ()
-sig g1 = (ptr(node t0)) -> ()
+sig g0 = (ptr, bool, ptr) -> ()
+sig g1 = (ptr) -> ()
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/R [] []
 fn f0 = n0 g0 {
@@ -239,8 +239,7 @@ fn f0 = n0 g0 {
   addr a4 = v5 : t1
   addr a5 = a4 field 1 : t0
   addr a6 = v2 : t0
-  addr a7 = a0 field 1 : t1
-b0(v0: ptr(place t2), v1: bool, v2: ptr(place t0)):
+b0(v0: ptr, v1: bool, v2: ptr):
   v3: u64 = held_size t2
   live s0
   address a0
@@ -249,21 +248,20 @@ b0(v0: ptr(place t2), v1: bool, v2: ptr(place t0)):
   address a2
   address a3
   address a6
-  address a7
   branch v1, b1, b2
 b1:
-  v4: ptr(place t1) = pointer a2
+  v4: ptr = pointer a2
   jump b3(v4)
 b2:
-  v6: ptr(place t1) = pointer a7
+  v6: ptr = pointer a0
   jump b3(v6)
-b3(v5: ptr(place t1)):
+b3(v5: ptr):
   address a4
   address a5
   drop a3 t0
   v7: u64 = held_size t0
   copy a5, a6, v7
-  drop a2 t1
+  drop a4 t1
   return
 }
 fn f1 = n1 g1 extern

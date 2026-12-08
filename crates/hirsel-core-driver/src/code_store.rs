@@ -11,7 +11,7 @@
 use crate::store::{hpack, packs};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::ObjectRef;
-use hirsel_host_tools::{durable_publish_new, sync_dir};
+use hirsel_durable_publish::{durable_publish_new, sync_dir};
 use std::{
     fs::{self, File, OpenOptions, Permissions},
     io::{self, Read, Write},

@@ -497,9 +497,10 @@ impl Drop for Remote {
         if self.owns_uploads
             && let Some(uploads) = &self.uploads
         {
-            match crate::working_sets::serving() {
-                true => uploads.release(true),
-                false => uploads.drain(self.policy.drain),
+            if crate::working_sets::serving() {
+                uploads.release(true);
+            } else {
+                uploads.drain(self.policy.drain);
             }
         }
     }

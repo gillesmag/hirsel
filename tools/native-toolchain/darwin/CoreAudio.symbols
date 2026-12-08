@@ -2,11 +2,1880 @@
   "install_name": "/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio",
   "floor": "26.0",
   "symbols": {
-    "_AudioObjectAddPropertyListener": {"kind":"function"},
-    "_AudioObjectGetPropertyData": {"kind":"function"},
-    "_AudioObjectGetPropertyDataSize": {"kind":"function"},
-    "_AudioObjectHasProperty": {"kind":"function"},
-    "_AudioObjectRemovePropertyListener": {"kind":"function"},
-    "_AudioObjectSetPropertyData": {"kind":"function"}
+    "_AudioConvertHostTimeToNanos": {
+      "kind": null
+    },
+    "_AudioConvertNanosToHostTime": {
+      "kind": null
+    },
+    "_AudioDeviceAddIOProc": {
+      "kind": null
+    },
+    "_AudioDeviceAddPropertyListener": {
+      "kind": null
+    },
+    "_AudioDeviceCreateIOProcID": {
+      "kind": null
+    },
+    "_AudioDeviceCreateIOProcIDWithBlock": {
+      "kind": null
+    },
+    "_AudioDeviceCreateIOProcIDWithClockedBlock": {
+      "kind": null
+    },
+    "_AudioDeviceCreateIOProcIDWithClockedProc": {
+      "kind": null
+    },
+    "_AudioDeviceDestroyIOProcID": {
+      "kind": null
+    },
+    "_AudioDeviceDuck": {
+      "kind": null
+    },
+    "_AudioDeviceEnterMode": {
+      "kind": null
+    },
+    "_AudioDeviceExitMode": {
+      "kind": null
+    },
+    "_AudioDeviceGetCurrentTime": {
+      "kind": null
+    },
+    "_AudioDeviceGetNearestStartTime": {
+      "kind": null
+    },
+    "_AudioDeviceGetProperty": {
+      "kind": null
+    },
+    "_AudioDeviceGetPropertyInfo": {
+      "kind": null
+    },
+    "_AudioDeviceRead": {
+      "kind": null
+    },
+    "_AudioDeviceRemoveIOProc": {
+      "kind": null
+    },
+    "_AudioDeviceRemovePropertyListener": {
+      "kind": null
+    },
+    "_AudioDeviceRun": {
+      "kind": null
+    },
+    "_AudioDeviceSetProperty": {
+      "kind": null
+    },
+    "_AudioDeviceStart": {
+      "kind": null
+    },
+    "_AudioDeviceStartAtTime": {
+      "kind": null
+    },
+    "_AudioDeviceStop": {
+      "kind": null
+    },
+    "_AudioDeviceTranslateTime": {
+      "kind": null
+    },
+    "_AudioDeviceWrite": {
+      "kind": null
+    },
+    "_AudioDriverPlugInClose": {
+      "kind": null
+    },
+    "_AudioDriverPlugInDeviceGetProperty": {
+      "kind": null
+    },
+    "_AudioDriverPlugInDeviceGetPropertyInfo": {
+      "kind": null
+    },
+    "_AudioDriverPlugInDeviceSetProperty": {
+      "kind": null
+    },
+    "_AudioDriverPlugInOpen": {
+      "kind": null
+    },
+    "_AudioDriverPlugInStreamGetProperty": {
+      "kind": null
+    },
+    "_AudioDriverPlugInStreamGetPropertyInfo": {
+      "kind": null
+    },
+    "_AudioDriverPlugInStreamSetProperty": {
+      "kind": null
+    },
+    "_AudioGetCurrentHostTime": {
+      "kind": null
+    },
+    "_AudioGetHostClockFrequency": {
+      "kind": null
+    },
+    "_AudioGetHostClockMinimumTimeDelta": {
+      "kind": null
+    },
+    "_AudioHardwareAddPropertyListener": {
+      "kind": null
+    },
+    "_AudioHardwareAddRunLoopSource": {
+      "kind": null
+    },
+    "_AudioHardwareBeMaster": {
+      "kind": null
+    },
+    "_AudioHardwareCreateAggregateDevice": {
+      "kind": null
+    },
+    "_AudioHardwareCreateProcessTap": {
+      "kind": null
+    },
+    "_AudioHardwareDestroyAggregateDevice": {
+      "kind": null
+    },
+    "_AudioHardwareDestroyProcessTap": {
+      "kind": null
+    },
+    "_AudioHardwareDisposeForTesting": {
+      "kind": null
+    },
+    "_AudioHardwareGetProperty": {
+      "kind": null
+    },
+    "_AudioHardwareGetPropertyInfo": {
+      "kind": null
+    },
+    "_AudioHardwareInitializeForTesting": {
+      "kind": null
+    },
+    "_AudioHardwareReloadServerSettings": {
+      "kind": null
+    },
+    "_AudioHardwareRemovePropertyListener": {
+      "kind": null
+    },
+    "_AudioHardwareRemoveRunLoopSource": {
+      "kind": null
+    },
+    "_AudioHardwareSetProperty": {
+      "kind": null
+    },
+    "_AudioHardwareStartServer": {
+      "kind": null
+    },
+    "_AudioHardwareUnload": {
+      "kind": null
+    },
+    "_AudioObjectAddPropertyListener": {
+      "kind": null
+    },
+    "_AudioObjectAddPropertyListenerBlock": {
+      "kind": null
+    },
+    "_AudioObjectAddPropertyListenerInternal": {
+      "kind": null
+    },
+    "_AudioObjectExists": {
+      "kind": null
+    },
+    "_AudioObjectGetPropertyData": {
+      "kind": null
+    },
+    "_AudioObjectGetPropertyDataSize": {
+      "kind": null
+    },
+    "_AudioObjectHasProperty": {
+      "kind": null
+    },
+    "_AudioObjectIsOnListenerThread": {
+      "kind": null
+    },
+    "_AudioObjectIsPropertySettable": {
+      "kind": null
+    },
+    "_AudioObjectRemovePropertyListener": {
+      "kind": null
+    },
+    "_AudioObjectRemovePropertyListenerBlock": {
+      "kind": null
+    },
+    "_AudioObjectSetPropertyData": {
+      "kind": null
+    },
+    "_AudioObjectShow": {
+      "kind": null
+    },
+    "_AudioServerPlugInMain": {
+      "kind": null
+    },
+    "_AudioServerPlugInRegisterRemote": {
+      "kind": null
+    },
+    "_AudioStreamAddPropertyListener": {
+      "kind": null
+    },
+    "_AudioStreamGetProperty": {
+      "kind": null
+    },
+    "_AudioStreamGetPropertyInfo": {
+      "kind": null
+    },
+    "_AudioStreamRemovePropertyListener": {
+      "kind": null
+    },
+    "_AudioStreamSetProperty": {
+      "kind": null
+    },
+    "_OBJC_CLASS_$_CATapDescription": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_CATapDescription": {
+      "kind": "object"
+    },
+    "__ZN4AMCP11Null_DriverC1ERNS_14System_ContextE": {
+      "kind": null
+    },
+    "__ZN4AMCP11Null_DriverC2ERNS_14System_ContextE": {
+      "kind": null
+    },
+    "__ZN4AMCP11Null_DriverD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP11Null_DriverD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP11Null_DriverD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags11run_new_halEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags12host_asp_oopEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags14run_hybrid_halEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags15set_run_new_halEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags16set_host_asp_oopEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags17event_link_oop_ioEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags18set_run_hybrid_halEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags19collect_io_perfdataEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags19force_mock_dsp_typeEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags20internal_drivers_oopEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags21allow_adm_dsp_spatialEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags21set_event_link_oop_ioEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags22allow_mcp_and_hal_coexEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags23set_collect_io_perfdataEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags23set_force_mock_dsp_typeEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags24set_internal_drivers_oopEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags24use_ahal_dsp_hosting_libEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags25allow_smart_routing_macosEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags25set_allow_adm_dsp_spatialEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags26set_allow_mcp_and_hal_coexEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags28set_use_ahal_dsp_hosting_libEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags28use_graph_based_io_processorEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags29allow_client_io_timeout_macosEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags29init_use_ahal_dsp_hosting_libENS0_23RuntimeConfigurableFlagE": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags29set_allow_smart_routing_macosEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags31allow_ring_buffer_capture_traceEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags32set_use_graph_based_io_processorEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags33init_use_graph_based_io_processorENS0_23RuntimeConfigurableFlagE": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags33set_allow_client_io_timeout_macosEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags34allow_high_quality_local_recordingEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags35use_isolated_muted_talker_detectionEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags36allow_unified_device_engine_replacerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags37report_real_system_health_to_watchdogEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags37va_read_only_vocal_isolation_all_appsEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags39set_use_isolated_muted_talker_detectionEb": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags39va_read_only_ios_high_quality_recordingEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags40auacc_read_only_airpods_studio_voice_micEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Feature_Flags48dsp_read_only_macos_high_quality_local_recordingEv": {
+      "kind": null
+    },
+    "__ZN4AMCP13Level_Control16set_scalar_valueEf": {
+      "kind": null
+    },
+    "__ZN4AMCP13Level_Control17set_decibel_valueEf": {
+      "kind": null
+    },
+    "__ZN4AMCP13Level_Control25set_scalar_value_and_waitEf": {
+      "kind": null
+    },
+    "__ZN4AMCP13Level_Control26set_decibel_value_and_waitEf": {
+      "kind": null
+    },
+    "__ZN4AMCP13Level_ControlC1ERKNS_6DeviceEjjj": {
+      "kind": null
+    },
+    "__ZN4AMCP13Level_ControlC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP13Level_ControlC2ERKNS_6DeviceEjjj": {
+      "kind": null
+    },
+    "__ZN4AMCP13Level_ControlC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP13Level_ControlD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP13Level_ControlD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP13Level_ControlD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP14Implementation20generate_type_markerERKSt9type_info": {
+      "kind": null
+    },
+    "__ZN4AMCP14Slider_Control18set_value_and_waitEj": {
+      "kind": null
+    },
+    "__ZN4AMCP14Slider_Control9set_valueEj": {
+      "kind": null
+    },
+    "__ZN4AMCP14Slider_ControlC1ERKNS_6DeviceEjjj": {
+      "kind": null
+    },
+    "__ZN4AMCP14Slider_ControlC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP14Slider_ControlC2ERKNS_6DeviceEjjj": {
+      "kind": null
+    },
+    "__ZN4AMCP14Slider_ControlC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP14Slider_ControlD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP14Slider_ControlD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP14Slider_ControlD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_Context20System_Context_StateD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_Context20System_Context_StateD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC1ENS0_15Load_No_DriversE": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC1ENS0_16Load_All_DriversE": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC1ENS0_21Load_Null_Driver_OnlyE": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC1ENS0_26Load_Null_And_Meta_DriversE": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC1ENS0_28Load_AudioServerPlugIns_OnlyE": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC1ENS0_30Load_Multi_Client_Drivers_OnlyE": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC1ERKNSt3__16vectorIN10applesauce2CF9StringRefENS1_9allocatorIS5_EEEESA_": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC2ENS0_15Load_No_DriversE": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC2ENS0_16Load_All_DriversE": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC2ENS0_21Load_Null_Driver_OnlyE": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC2ENS0_26Load_Null_And_Meta_DriversE": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC2ENS0_28Load_AudioServerPlugIns_OnlyE": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC2ENS0_30Load_Multi_Client_Drivers_OnlyE": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextC2ERKNSt3__16vectorIN10applesauce2CF9StringRefENS1_9allocatorIS5_EEEESA_": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP14System_ContextD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP15Boolean_Control18set_value_and_waitEb": {
+      "kind": null
+    },
+    "__ZN4AMCP15Boolean_Control9set_valueEb": {
+      "kind": null
+    },
+    "__ZN4AMCP15Boolean_ControlC1ERKNS_6DeviceEjjj": {
+      "kind": null
+    },
+    "__ZN4AMCP15Boolean_ControlC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP15Boolean_ControlC2ERKNS_6DeviceEjjj": {
+      "kind": null
+    },
+    "__ZN4AMCP15Boolean_ControlC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP15Boolean_ControlD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP15Boolean_ControlD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP15Boolean_ControlD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP16Selector_Control15set_multi_valueERKNSt3__16vectorIjNS1_9allocatorIjEEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP16Selector_Control18set_value_and_waitEj": {
+      "kind": null
+    },
+    "__ZN4AMCP16Selector_Control24set_multi_value_and_waitERKNSt3__16vectorIjNS1_9allocatorIjEEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP16Selector_Control9set_valueEj": {
+      "kind": null
+    },
+    "__ZN4AMCP16Selector_ControlC1ERKNS_6DeviceEjjj": {
+      "kind": null
+    },
+    "__ZN4AMCP16Selector_ControlC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP16Selector_ControlC2ERKNS_6DeviceEjjj": {
+      "kind": null
+    },
+    "__ZN4AMCP16Selector_ControlC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP16Selector_ControlD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP16Selector_ControlD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP16Selector_ControlD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP18Stereo_Pan_Control18set_value_and_waitEf": {
+      "kind": null
+    },
+    "__ZN4AMCP18Stereo_Pan_Control9set_valueEf": {
+      "kind": null
+    },
+    "__ZN4AMCP18Stereo_Pan_ControlC1ERKNS_6DeviceEjjj": {
+      "kind": null
+    },
+    "__ZN4AMCP18Stereo_Pan_ControlC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP18Stereo_Pan_ControlC2ERKNS_6DeviceEjjj": {
+      "kind": null
+    },
+    "__ZN4AMCP18Stereo_Pan_ControlC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP18Stereo_Pan_ControlD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP18Stereo_Pan_ControlD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP18Stereo_Pan_ControlD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP19get_property_traitsEj": {
+      "kind": null
+    },
+    "__ZN4AMCP20add_available_formatERNSt3__16vectorINS0_5tupleIJN2CA14ValueRangeListENS3_17StreamDescriptionEEEENS0_9allocatorIS6_EEEERKNS3_23RangedStreamDescriptionE": {
+      "kind": null
+    },
+    "__ZN4AMCP23Null_Object_Description12create_clockERKN10applesauce2CF9StringRefES5_jj": {
+      "kind": null
+    },
+    "__ZN4AMCP23Null_Object_Description13create_deviceERKN10applesauce2CF9StringRefES5_jjjjj": {
+      "kind": null
+    },
+    "__ZN4AMCP23Null_Object_Description13create_streamERKN10applesauce2CF9StringRefENS_9DirectionEjjRKN2CA17StreamDescriptionERKNSt3__16vectorINSB_5tupleIJNS7_14ValueRangeListES8_EEENSB_9allocatorISF_EEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP23Null_Object_Description18attach_stream_listERKN10applesauce2CF13DictionaryRefENS_9DirectionERKNS2_8ArrayRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP23Null_Object_Description19attach_control_listERKN10applesauce2CF13DictionaryRefERKNS2_8ArrayRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP23Null_Object_Description20create_level_controlEjjjbRKN2CA10ValueRangeEf": {
+      "kind": null
+    },
+    "__ZN4AMCP23Null_Object_Description21create_slider_controlEjjjbRKNSt3__15tupleIJjjEEEj": {
+      "kind": null
+    },
+    "__ZN4AMCP23Null_Object_Description22create_boolean_controlEjjjbb": {
+      "kind": null
+    },
+    "__ZN4AMCP23Null_Object_Description23create_selector_controlEjjjbRKNSt3__16vectorINS1_5tupleIJjjN10applesauce2CF9StringRefEEEENS1_9allocatorIS7_EEEEj": {
+      "kind": null
+    },
+    "__ZN4AMCP23Null_Object_Description25create_stereo_pan_controlEjjjbRKNSt3__15tupleIJjjEEEf": {
+      "kind": null
+    },
+    "__ZN4AMCP23Null_Object_Description29create_multi_selector_controlEjjjbRKNSt3__16vectorINS1_5tupleIJjjN10applesauce2CF9StringRefEEEENS1_9allocatorIS7_EEEENS2_IjNS8_IjEEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP23Null_Object_Description6createERKNS_6ObjectE": {
+      "kind": null
+    },
+    "__ZN4AMCP24make_string_for_class_idEj": {
+      "kind": null
+    },
+    "__ZN4AMCP25graph_description_to_jsonERKNS_17Graph_DescriptionE": {
+      "kind": null
+    },
+    "__ZN4AMCP26is_stock_property_selectorEj": {
+      "kind": null
+    },
+    "__ZN4AMCP26is_stock_property_selectorEjj": {
+      "kind": null
+    },
+    "__ZN4AMCP26make_available_format_listERKNSt3__16vectorIN2CA17StreamDescriptionENS0_9allocatorIS3_EEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP26make_available_format_listERKNSt3__16vectorIN2CA23RangedStreamDescriptionENS0_9allocatorIS3_EEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP27get_stock_class_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP27graph_description_from_jsonERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP28get_box_property_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP29get_property_traits_for_classEj": {
+      "kind": null
+    },
+    "__ZN4AMCP29is_required_property_selectorEj": {
+      "kind": null
+    },
+    "__ZN4AMCP30get_clock_property_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP30is_invariant_property_selectorEj": {
+      "kind": null
+    },
+    "__ZN4AMCP30make_string_for_transport_typeEj": {
+      "kind": null
+    },
+    "__ZN4AMCP31get_device_property_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP31get_driver_property_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP31get_object_property_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP31get_stream_property_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP31get_system_property_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP32get_control_property_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP33modify_graph_destroy_list_to_jsonERKNS_25Modify_Graph_Destroy_ListE": {
+      "kind": null
+    },
+    "__ZN4AMCP33property_selector_may_be_settableEj": {
+      "kind": null
+    },
+    "__ZN4AMCP34extended_graph_description_to_jsonERKNS_26Extended_Graph_DescriptionE": {
+      "kind": null
+    },
+    "__ZN4AMCP36extended_graph_description_from_jsonERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP36get_property_traits_for_hal_selectorEj": {
+      "kind": null
+    },
+    "__ZN4AMCP38get_level_control_property_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP39get_slider_control_property_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP3Box12set_acquiredEb": {
+      "kind": null
+    },
+    "__ZN4AMCP3BoxC1ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP3BoxC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP3BoxC2ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP3BoxC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP3BoxD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP3BoxD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP3BoxD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP3HAL25get_hal_type_code_for_mcpENS_18Property_Type_CodeE": {
+      "kind": null
+    },
+    "__ZN4AMCP3HAL31hal_property_value_is_object_idEj": {
+      "kind": null
+    },
+    "__ZN4AMCP3HAL32get_hal_property_value_type_codeEj": {
+      "kind": null
+    },
+    "__ZN4AMCP3HAL34translate_hal_value_to_mcp_by_typeERKN10applesauce2CF7DataRefENS0_22HAL_Property_Type_CodeENS_18Property_Type_CodeE": {
+      "kind": null
+    },
+    "__ZN4AMCP3HAL34translate_mcp_value_to_hal_by_typeERKNS_5ThingENS_18Property_Type_CodeENS0_22HAL_Property_Type_CodeE": {
+      "kind": null
+    },
+    "__ZN4AMCP3HAL35type_code_from_custom_property_typeEj": {
+      "kind": null
+    },
+    "__ZN4AMCP3HAL36get_hal_property_qualifier_type_codeEj": {
+      "kind": null
+    },
+    "__ZN4AMCP3HAL39translate_hal_control_address_to_deviceEjjjRK26AudioObjectPropertyAddress": {
+      "kind": null
+    },
+    "__ZN4AMCP40get_boolean_control_property_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP41get_selector_control_property_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP43get_stereo_pan_control_property_traits_listEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node19get_latency_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node19set_latency_handlerERKNSt3__18functionIFxvEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node21get_client_io_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node21get_end_cycle_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node21get_tail_time_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node21set_client_io_handlerERKNSt3__18functionIFvjRKNS_15Proc_Cycle_InfoEmPNS_11Proc_StreamEmS7_EEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node21set_end_cycle_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node21set_end_cycle_handlerERKNSt3__18functionIFvjRKNS_15Proc_Cycle_InfoEEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node21set_tail_time_handlerERKNSt3__18functionIFxvEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node23get_begin_cycle_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node23get_io_overload_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node23set_begin_cycle_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node23set_begin_cycle_handlerERKNSt3__18functionIFvjRKNS_15Proc_Cycle_InfoEEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node23set_io_overload_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node26get_end_processing_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node26set_end_processing_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node27get_io_thread_error_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node27get_register_client_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node27set_io_thread_error_handlerERKNSt3__18functionIFvvEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node27set_register_client_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node28get_begin_processing_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node28set_begin_processing_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node29get_unregister_client_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node29set_unregister_client_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node31get_connections_changed_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node31set_connections_changed_handlerERKNSt3__18functionIFvmmEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node53get_expected_output_samples_for_input_samples_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node53get_required_input_samples_for_output_samples_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node53set_expected_output_samples_for_input_samples_handlerERKNSt3__18functionIFyyRyEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4Node53set_required_input_samples_for_output_samples_handlerERKNSt3__18functionIFyyEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP4NodeC1ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP4NodeC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP4NodeC2ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP4NodeC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP4NodeD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP4NodeD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP4NodeD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP52create_device_node_uid_from_device_uid_and_directionERKN10applesauce2CF9StringRefENS_9DirectionE": {
+      "kind": null
+    },
+    "__ZN4AMCP5ClockC1ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP5ClockC1ERNS_14System_ContextENSt3__110shared_ptrINS_4Core4CoreEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP5ClockC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP5ClockC2ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP5ClockC2ERNS_14System_ContextENSt3__110shared_ptrINS_4Core4CoreEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP5ClockC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP5ClockD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP5ClockD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP5ClockD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6DeviceC1ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP6DeviceC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP6DeviceC2ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP6DeviceC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP6DeviceD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6DeviceD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6DeviceD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6DriverC1ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP6DriverC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP6DriverC2ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP6DriverC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP6DriverD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6DriverD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6DriverD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6Object25constructed_correct_classEj": {
+      "kind": null
+    },
+    "__ZN4AMCP6ObjectC1ERNS_14System_ContextERKNSt3__110shared_ptrINS_4Core4CoreEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP6ObjectC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP6ObjectC2ERNS_14System_ContextERKNSt3__110shared_ptrINS_4Core4CoreEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP6ObjectC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP6ObjectD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6ObjectD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6ObjectD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6Stream20make_string_for_asbdERKN2CA17StreamDescriptionEbb": {
+      "kind": null
+    },
+    "__ZN4AMCP6StreamC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP6StreamC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP6StreamD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6StreamD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6StreamD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6System11get_node_idERKN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP6System12modify_graphERKNS_17Graph_DescriptionERKNS_25Modify_Graph_Destroy_ListE": {
+      "kind": null
+    },
+    "__ZN4AMCP6System18get_wires_for_nodeEj": {
+      "kind": null
+    },
+    "__ZN4AMCP6System18node_uid_is_uniqueERKN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP6System18update_power_stateENS_11Power_StateE": {
+      "kind": null
+    },
+    "__ZN4AMCP6System19set_volume_for_wireERKNS_15Wire_IdentifierEfN2CA9TimeStampE": {
+      "kind": null
+    },
+    "__ZN4AMCP6System22Config_Change_Observer5resetEv": {
+      "kind": null
+    },
+    "__ZN4AMCP6System22Config_Change_ObserverC1ERNS_14System_ContextEy": {
+      "kind": null
+    },
+    "__ZN4AMCP6System22Config_Change_ObserverC1ERNS_14System_ContextEyb": {
+      "kind": null
+    },
+    "__ZN4AMCP6System22Config_Change_ObserverC2ERNS_14System_ContextEy": {
+      "kind": null
+    },
+    "__ZN4AMCP6System22Config_Change_ObserverC2ERNS_14System_ContextEyb": {
+      "kind": null
+    },
+    "__ZN4AMCP6System22Config_Change_ObserverD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6System22Config_Change_ObserverD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6System24set_volume_ramp_for_wireERKNS_15Wire_IdentifierEfN2CA9TimeStampES5_": {
+      "kind": null
+    },
+    "__ZN4AMCP6System26All_Control_Value_Observer5resetEv": {
+      "kind": null
+    },
+    "__ZN4AMCP6System26All_Control_Value_ObserverC1ERNS_14System_ContextEy": {
+      "kind": null
+    },
+    "__ZN4AMCP6System26All_Control_Value_ObserverC2ERNS_14System_ContextEy": {
+      "kind": null
+    },
+    "__ZN4AMCP6System26All_Control_Value_ObserverD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6System26All_Control_Value_ObserverD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6System30get_wire_connection_propertiesERKNS_15Wire_IdentifierE": {
+      "kind": null
+    },
+    "__ZN4AMCP6System33create_all_control_value_observerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP6System9get_wiresEv": {
+      "kind": null
+    },
+    "__ZN4AMCP6SystemC1ERNS_14System_ContextE": {
+      "kind": null
+    },
+    "__ZN4AMCP6SystemC2ERNS_14System_ContextE": {
+      "kind": null
+    },
+    "__ZN4AMCP6SystemD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6SystemD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP6SystemD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP7Address21make_string_for_scopeEj": {
+      "kind": null
+    },
+    "__ZN4AMCP7Control14Value_Observer5resetEv": {
+      "kind": null
+    },
+    "__ZN4AMCP7Control14Value_ObserverC1ERNS_14System_ContextEy": {
+      "kind": null
+    },
+    "__ZN4AMCP7Control14Value_ObserverC2ERNS_14System_ContextEy": {
+      "kind": null
+    },
+    "__ZN4AMCP7Control14Value_ObserverD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP7Control14Value_ObserverD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP7Control21create_value_observerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP7ControlC1ERKNS_6DeviceEjjjj": {
+      "kind": null
+    },
+    "__ZN4AMCP7ControlC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP7ControlC2ERKNS_6DeviceEjjjj": {
+      "kind": null
+    },
+    "__ZN4AMCP7ControlC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP7ControlD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP7ControlD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP7ControlD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node14get_io_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node14set_io_handlerERKNSt3__18functionIFvjRKNS_15Proc_Cycle_InfoEmPNS_11Proc_StreamEmS7_EEE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node19get_latency_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node19set_latency_handlerERKNSt3__18functionIFxvEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node21get_end_cycle_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node21get_tail_time_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node21set_end_cycle_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node21set_end_cycle_handlerERKNSt3__18functionIFvjRKNS_15Proc_Cycle_InfoEEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node21set_tail_time_handlerERKNSt3__18functionIFxvEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node23get_begin_cycle_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node23set_begin_cycle_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node23set_begin_cycle_handlerERKNSt3__18functionIFvjRKNS_15Proc_Cycle_InfoEEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node26get_end_processing_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node26set_end_processing_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node27get_register_client_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node27set_register_client_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node28get_begin_processing_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node28set_begin_processing_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node29get_unregister_client_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node29set_unregister_client_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node53get_expected_output_samples_for_input_samples_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node53get_required_input_samples_for_output_samples_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node53set_expected_output_samples_for_input_samples_handlerERKNSt3__18functionIFyyRyEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_Node53set_required_input_samples_for_output_samples_handlerERKNSt3__18functionIFyyEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_NodeC1ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_NodeC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_NodeC2ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_NodeC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_NodeD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_NodeD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP8DSP_NodeD2Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext12stop_runningEv": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext13start_at_timeEy": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext13start_runningEb": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext13start_runningEv": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext15stop_prewarmingEv": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext16start_prewarmingEb": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext16start_prewarmingEv": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext18set_io_cycle_usageEf": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext19sleeping_is_allowedEv": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext21get_client_io_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext21set_buffer_frame_sizeEj": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext21set_client_io_handlerERKNSt3__18functionIFvjRKNS_15Proc_Cycle_InfoEmPNS_11Proc_StreamEmS7_EEE": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext23get_io_overload_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext23get_os_workgroup_handleEv": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext23set_io_overload_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext23set_os_workgroup_handleERKN5caulk4mach29os_workgroup_interval_managedE": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext23set_sleeping_is_allowedEb": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext25can_play_during_dark_wakeEv": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext26get_end_processing_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext26set_end_processing_handlerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext27get_io_thread_error_handlerEv": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext27set_io_thread_error_handlerERKNSt3__18functionIFvvEEE": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext29set_can_play_during_dark_wakeEb": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext33can_play_during_notification_wakeEv": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext33handle_overload_with_catchup_modeEb": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext37get_should_resume_after_config_changeEv": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext37set_can_play_during_notification_wakeEb": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContext37set_should_resume_after_config_changeEb": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContextC1ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContextC1ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContextC2ERNS_14System_ContextEN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContextC2ERNS_14System_ContextEj": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContextD0Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContextD1Ev": {
+      "kind": null
+    },
+    "__ZN4AMCP9IOContextD2Ev": {
+      "kind": null
+    },
+    "__ZNK4AMCP11Null_Driver14create_objectsERKN10applesauce2CF8ArrayRefE": {
+      "kind": null
+    },
+    "__ZNK4AMCP11Null_Driver15destroy_objectsERKNSt3__16vectorIjNS1_9allocatorIjEEEE": {
+      "kind": null
+    },
+    "__ZNK4AMCP13Level_Control16get_scalar_valueEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP13Level_Control17get_decibel_rangeEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP13Level_Control17get_decibel_valueEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP13Level_Control31convert_decibel_value_to_scalarEf": {
+      "kind": null
+    },
+    "__ZNK4AMCP13Level_Control32convert_scalar_value_to_decibelsEf": {
+      "kind": null
+    },
+    "__ZNK4AMCP14Slider_Control9get_rangeEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP14Slider_Control9get_valueEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP15Boolean_Control9get_valueEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP16Selector_Control13get_item_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP16Selector_Control14is_multi_valueEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP16Selector_Control15get_multi_valueEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP16Selector_Control9get_valueEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP18Stereo_Pan_Control12get_channelsEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP18Stereo_Pan_Control9get_valueEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP3Box11get_box_uidEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP3Box12is_protectedEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP3Box14get_clock_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP3Box15get_device_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP3Box18get_transport_typeEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP3Box21get_acquisition_errorEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP3Box8acquiredEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP3Box8has_midiEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP3Box9has_audioEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP3Box9has_videoEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP4Node12is_connectedEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP4Node14translate_timeEN2CA9TimeStampE": {
+      "kind": null
+    },
+    "__ZNK4AMCP4Node15get_descriptionEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP4Node16get_current_timeEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP4Node7get_uidEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP4Node8get_typeEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP4Node9get_clockEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP5Clock13get_model_uidERKN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZNK4AMCP5Clock13get_model_uidEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP5Clock14get_device_uidEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP5Clock15get_sample_rateEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP5Clock15set_sample_rateEd": {
+      "kind": null
+    },
+    "__ZNK4AMCP5Clock16get_clock_domainEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP5Clock17get_input_latencyEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP5Clock18get_output_latencyEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP5Clock18get_transport_typeEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP5Clock24set_sample_rate_and_waitEd": {
+      "kind": null
+    },
+    "__ZNK4AMCP5Clock30get_available_sample_rate_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP5Clock9is_hiddenEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Device10get_streamENS_9DirectionEj": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Device14count_channelsEj": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Device15get_stream_listEj": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Device18get_channel_layoutEj": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Device18get_channel_layoutEjRKN2CA13ChannelLayoutE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Device21wants_display_routingEb": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Device21wants_display_routingEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Device23get_input_safety_offsetEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Device24get_output_safety_offsetEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Device27can_be_default_input_deviceEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Device28can_be_default_output_deviceEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Device35can_be_default_system_output_deviceEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Driver12get_box_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Driver13get_bundle_idEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Driver14get_clock_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Driver15get_device_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object11get_controlEjjj": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object11get_creatorEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object12get_class_idEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object12has_propertyERKNS_7AddressE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object14get_model_nameERKN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object14get_model_nameEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object16get_control_listEj": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object16get_element_nameERKNS_7AddressE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object16get_element_nameERKNS_7AddressERKN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object17get_serial_numberERKN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object17get_serial_numberEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object18get_property_valueERKNS_7AddressE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object18get_property_valueERKNS_7AddressERKNS_5ThingE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object18get_stock_class_idEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object18set_property_valueERKNS_7AddressERKNS_5ThingE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object20get_firmware_versionERKN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object20get_firmware_versionEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object20get_localized_stringERKN10applesauce2CF9StringRefES5_S5_S5_": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object20is_property_settableERKNS_7AddressE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object21get_configuration_appERKN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object21get_configuration_appEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object21get_manufacturer_nameERKN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object21get_manufacturer_nameEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object21get_owned_object_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object22get_property_type_hintERKNS_7AddressE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object23get_element_number_nameERKNS_7AddressE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object23get_element_number_nameERKNS_7AddressERKN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object23get_resource_bundle_urlERKN10applesauce2CF6URLRefE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object23get_resource_bundle_urlEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object25get_element_category_nameERKNS_7AddressE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object25get_element_category_nameERKNS_7AddressERKN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object27set_property_value_and_waitERKNS_7AddressERKNS_5ThingE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object33get_property_value_with_qualifierERKNS_7AddressERKNS_5ThingE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object33get_property_value_with_qualifierERKNS_7AddressERKNS_5ThingES6_": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object33set_property_value_with_qualifierERKNS_7AddressERKNS_5ThingES6_": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object42set_property_value_with_qualifier_and_waitERKNS_7AddressERKNS_5ThingES6_": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object7expiredEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object8get_iconERKN10applesauce2CF6URLRefE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object8get_iconEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object8get_nameERKN10applesauce2CF9StringRefE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object8get_nameEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Object9get_ownerEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Stream11get_latencyEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Stream13get_directionEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Stream17get_terminal_typeEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Stream18get_current_formatEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Stream18set_current_formatERKN2CA17StreamDescriptionE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Stream19is_reference_streamEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Stream20get_starting_channelEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Stream25get_available_format_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6Stream27set_current_format_and_waitERKN2CA17StreamDescriptionE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System12get_box_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System13get_node_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System14get_clock_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System15get_device_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System15get_driver_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System19get_io_context_listEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System31wait_for_notification_quiesenceEd": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System32create_ioc_graph_update_observerERKNSt3__14pairINS1_8functionIFNS2_INS_17Graph_DescriptionENS_25Modify_Graph_Destroy_ListEEEvEEENS3_IFvRKS4_EEEEE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System33create_end_config_change_observerERKNSt3__18functionIFvjRKNS1_5tupleIJNS1_6vectorIjNS1_9allocatorIjEEEES7_N5boost9container8flat_mapIjNS3_IJNSA_INS_7AddressENS_5ThingENSB_15Is_Exact_BeforeEvEESE_SE_EEENS1_4lessIjEEvEEEEEEEE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System33create_end_config_change_observerERKNSt3__18functionIFvjbRKNS1_5tupleIJNS1_6vectorIjNS1_9allocatorIjEEEES7_N5boost9container8flat_mapIjNS3_IJNSA_INS_7AddressENS_5ThingENSB_15Is_Exact_BeforeEvEESE_SE_EEENS1_4lessIjEEvEEEEEEEE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System35create_begin_config_change_observerERKNSt3__18functionIFvjEEE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System35create_begin_config_change_observerERKNSt3__18functionIFvjbRKNS1_5tupleIJNS1_6vectorIjNS1_9allocatorIjEEEES7_N5boost9container8flat_mapIjNS3_IJNSA_INS_7AddressENS_5ThingENSB_15Is_Exact_BeforeEvEESE_SE_EEENS1_4lessIjEEvEEEEEEEE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System35execute_task_against_config_changesERKNSt3__18functionIFvvEEE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System38find_devices_to_stop_for_config_changeEj": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System40create_continuing_config_change_observerERKNSt3__18functionIFvjbRKNS1_5tupleIJNS1_6vectorIjNS1_9allocatorIjEEEES7_N5boost9container8flat_mapIjNS3_IJNSA_INS_7AddressENS_5ThingENSB_15Is_Exact_BeforeEvEESE_SE_EEENS1_4lessIjEEvEEEEEEEE": {
+      "kind": null
+    },
+    "__ZNK4AMCP6System41execute_task_against_config_changes_asyncERKNSt3__18functionIFvvEEE": {
+      "kind": null
+    },
+    "__ZNK4AMCP7Control11get_elementEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP7Control12is_read_onlyEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP7Control9get_scopeEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext11get_latencyEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext12stop_runningEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext13get_tail_timeEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext13start_runningEb": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext13start_runningEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext15stop_prewarmingEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext16start_prewarmingEb": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext16start_prewarmingEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext18get_io_cycle_usageEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext19get_transport_stateEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext21get_buffer_frame_sizeEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext22get_actual_sample_rateEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext33get_min_and_max_buffer_frame_sizeEv": {
+      "kind": null
+    },
+    "__ZNK4AMCP9IOContext38will_handle_overload_with_catchup_modeEv": {
+      "kind": null
+    },
+    "__ZTIN4AMCP11Null_DriverE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP13Level_ControlE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP14Slider_ControlE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP15Boolean_ControlE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP16Selector_ControlE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP18Stereo_Pan_ControlE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP3BoxE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP4NodeE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP5ClockE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP6DeviceE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP6DriverE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP6ObjectE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP6StreamE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP6SystemE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP7ControlE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP8DSP_NodeE": {
+      "kind": null
+    },
+    "__ZTIN4AMCP9IOContextE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP11Null_DriverE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP13Level_ControlE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP14Slider_ControlE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP15Boolean_ControlE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP16Selector_ControlE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP18Stereo_Pan_ControlE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP3BoxE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP4NodeE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP5ClockE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP6DeviceE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP6DriverE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP6ObjectE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP6StreamE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP6SystemE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP7ControlE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP8DSP_NodeE": {
+      "kind": null
+    },
+    "__ZTSN4AMCP9IOContextE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP11Null_DriverE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP13Level_ControlE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP14Slider_ControlE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP15Boolean_ControlE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP16Selector_ControlE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP18Stereo_Pan_ControlE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP3BoxE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP4NodeE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP5ClockE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP6DeviceE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP6DriverE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP6ObjectE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP6StreamE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP6SystemE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP7ControlE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP8DSP_NodeE": {
+      "kind": null
+    },
+    "__ZTVN4AMCP9IOContextE": {
+      "kind": null
+    }
   }
 }

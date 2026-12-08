@@ -71,15 +71,27 @@ pub type PlaceRegistry = (store.Table[u32, ClassRecord], store.Table[String, Chi
 // One `Places` parameter's launch-supplied class routing facts: its parameter position (the
 // launch slot a frame names), 5-byte class tag (the class's identity), child bound, and the
 // Catalog's drop fence for the tag (empty when the class was never dropped) (9424 §11.3).
+// The key and seed byte limits are the host's resolved policy.
 pub type PlaceClassBound: codec + shareable + send {
     param: u32,
     tag: Bytes,
     bound: u32,
-    fence: Bytes
+    fence: Bytes,
+    key_bytes: u64,
+    seed_bytes: u64,
+    front_origin: String
 }
 
 pub fn place_class(param: u32, tag: Bytes, bound: u32) -> PlaceClassBound {
-    PlaceClassBound(param, tag: clone(tag), bound, fence: list.new())
+    PlaceClassBound(
+        param,
+        tag: clone(tag),
+        bound,
+        fence: list.new(),
+        key_bytes: PLACE_KEY_BYTES_MAX,
+        seed_bytes: PLACE_SEED_BYTES_MAX,
+        front_origin: "",
+    )
 }
 
 // The key of a class's record: the first four bytes of its tag, little-endian. A slot names
@@ -726,6 +738,35 @@ pub fn place_registry_list(
     Ok(take out)
 }
 
+// The distinct templates the registered children of `class` name: every child not `Gone`,
+// woken or not. A publication relayed to the Catalog carries them, so the Catalog never
+// evicts a template a registered child still needs (9443 #10).
+pub fn place_registry_templates(
+    db: store.Db,
+    class: PlaceClassBound,
+) -> Result[List[Bytes], store.Error] waits {
+    let (_, child_table) = place_registry(db)?
+    let reader = store.reader(db)?
+    let snap = store.snapshot(db)
+    let n = place_class_number(class.tag)
+    let mut rows = store.scan(reader, snap, child_table, Unbounded, Unbounded)?
+    let mut out: List[Bytes] = list.new()
+    while let Some((_, child)) = store.next(reader, mut rows)? {
+        if child.class != n {
+            continue
+        }
+        if let Gone(_) = view child.fate {
+            continue
+        }
+        if let Some(template) = view child.template {
+            if !list.contains(out, template) {
+                list.push(mut out, clone(template))
+            }
+        }
+    }
+    Ok(take out)
+}
+
 type HostChildAbort: send = HostChildDone(ChildAnswer) | HostChildStore(store.Error)
 
 // Answers HostChild(PlaceKey, catalog_instance) in one Hub Store transaction (9424 §11.3).
@@ -825,23 +866,29 @@ pub fn place_registry_set_template(
         mut db,
         None,
         (store.copy_env(child_table), string.from(place), store.copy_env(template)),
-        fn(mut tx, env) -> Result[bool, store.Error] {
+        fn(mut tx, env) -> Result[(), store.Error] {
             let Some(existing) = store.fetch(tx, env.0, env.1)? else {
-                return Ok(false)
+                return Error(Conflict("upgraded child is missing"))
             }
             let mut child = existing
             let Live(_) = view child.fate else {
-                return Ok(false)
+                return Error(Conflict("upgraded child is not live"))
             }
-            child.template = Some(clone(env.2))
-            store.put(mut tx, env.0, env.1, child)?
-            Ok(true)
+            if child.template != Some(clone(env.2)) {
+                child.template = Some(clone(env.2))
+                store.put(mut tx, env.0, env.1, child)?
+            }
+            Ok(())
         },
     )?
-    if let Committed(store.Done(value: true, ticket: ticket, ..)) = outcome {
-        store.durable(mut db, ticket)?
+    match take outcome {
+        Committed(store.Done(ticket: ticket, ..)) => store.durable(mut db, ticket),
+        Aborted(store.Undone(value: take why, ..)) => Error(take why),
+        Refused(cap) => Error(Full(cap)),
+        Failed(Conflict(take name)) => Error(Conflict(take name)),
+        Failed(Drift(take name)) => Error(Drift(take name)),
+        _ => Error(Conflict("place registry set template")),
     }
-    Ok(())
 }
 
 // Head-serialized place registry operations (run on the Head task against `head.db`).
@@ -871,6 +918,7 @@ pub type PlaceRegistryOp: send =
         Sender[Result[Option[(String, Option[Bytes])], store.Error]],
     )
     | RegistrySetTemplateOp(String, Bytes, Sender[Result[(), store.Error]])
+    | RegistryTemplatesOp(PlaceClassBound, Sender[Result[List[Bytes], store.Error]])
 
 fn handle_place_registry(
     mut db: store.Db,
@@ -895,8 +943,8 @@ fn handle_place_registry(
                 take key,
                 take seed,
                 take template,
-                PLACE_KEY_BYTES_MAX,
-                PLACE_SEED_BYTES_MAX,
+                class.key_bytes,
+                class.seed_bytes,
             )
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
@@ -938,6 +986,11 @@ fn handle_place_registry(
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
         },
+        RegistryTemplatesOp(take class, take reply) => {
+            let res = place_registry_templates(db, class)
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
+            let _ = channel.try_send(reply, take res)
+        },
     }
     Ok(())
 }
@@ -966,9 +1019,9 @@ fn hub_put_bytes(mut out: Bytes, b: Bytes) {
     list.append(mut out, b)
 }
 
-fn hub_put_reach(mut out: Bytes, place: String) {
+fn hub_put_reach(mut out: Bytes, place: String, front_origin: String) {
     hub_put_bytes(mut out, string.as_bytes(place))
-    hub_put_bytes(mut out, string.as_bytes("/place/\(place)/hirsel"))
+    hub_put_bytes(mut out, string.as_bytes("\(front_origin)/place/\(place)/hirsel"))
 }
 
 fn hub_place_tag_reply(tag: u8) -> Bytes {
@@ -1097,15 +1150,22 @@ fn start_hub_places_task(
     tasks: Tasks,
     take to_head: Sender[HeadInput],
     classes: List[PlaceClassBound],
+    take supplied: Option[(Socket, Socket)],
 ) -> Option[Task[()]] {
     if list.len(classes) == 0u64 {
         return None
     }
-    let Some(take local) = hub_places_session(0u64) else {
-        return None
-    }
-    let Some(take upstream) = hub_places_session(1u64) else {
-        return None
+    let (take local, take upstream) = match take supplied {
+        Some((take local, take upstream)) => (take local, take upstream),
+        None => {
+            let Some(take local) = hub_places_session(0u64) else {
+                return None
+            }
+            let Some(take upstream) = hub_places_session(1u64) else {
+                return None
+            }
+            (take local, take upstream)
+        },
     }
     let job = HubPlacesTask(
         local: take local,
@@ -1234,6 +1294,20 @@ fn hub_handle_frame(
         let Some(bound) = hub_find_class(classes, param) else {
             return hub_place_tag_reply(PLACE_REPLY_DENIED)
         }
+        if list.len(key) > bound.key_bytes {
+            return hub_place_full(2u8, bound.key_bytes)
+        }
+        if list.len(seed) > bound.seed_bytes {
+            return hub_place_full(3u8, bound.seed_bytes)
+        }
+        // The Catalog holds the class's template authority: it admits the ensure first, and
+        // a refusal (`Denied`, `Unpublished`, `Gone`) registers nothing (9443 #10).
+        let Some(take admission) = hub_exchange_upstream(mut up_w, mut up_r, frame) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        if admission != hub_place_tag_reply(PLACE_REPLY_OK) {
+            return take admission
+        }
         let mut key_arg = Some(take key)
         let mut seed_arg = Some(take seed)
         let mut tpl_arg = Some(take template)
@@ -1256,13 +1330,13 @@ fn hub_handle_frame(
             Some(Ok(RegistryCreated(take place))) => {
                 let mut body = hub_place_tag_reply(PLACE_REPLY_OK)
                 list.push(mut body, 1u8)
-                hub_put_reach(mut body, place)
+                hub_put_reach(mut body, place, bound.front_origin)
                 take body
             },
             Some(Ok(RegistryExists(take place))) => {
                 let mut body = hub_place_tag_reply(PLACE_REPLY_OK)
                 list.push(mut body, 0u8)
-                hub_put_reach(mut body, place)
+                hub_put_reach(mut body, place, bound.front_origin)
                 take body
             },
             Some(Ok(RegistryConflict)) => hub_place_tag_reply(PLACE_REPLY_CONFLICT),
@@ -1375,7 +1449,7 @@ fn hub_handle_frame(
                 list.put_word_le(mut body, list.len(items))
                 for item in items {
                     hub_put_bytes(mut body, item.key)
-                    hub_put_reach(mut body, item.place)
+                    hub_put_reach(mut body, item.place, bound.front_origin)
                 }
                 take body
             },
@@ -1383,7 +1457,35 @@ fn hub_handle_frame(
         }
     }
     if tag == 5u8 {
-        return match hub_exchange_upstream(mut up_w, mut up_r, frame) {
+        if option.is_none(hub_places_field(frame, mut at)) {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let Some((param, _, _)) = hub_parse_tail(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let Some(bound) = hub_find_class(classes, param) else {
+            return hub_place_tag_reply(PLACE_REPLY_DENIED)
+        }
+        // The relayed publish carries the templates the registry's children hold. This task
+        // answers one frame at a time, so no `ensure` registers a child between this read
+        // and the Catalog's answer (9443 #10).
+        let held = host_head(
+            head,
+            scoped fn(
+                take done: Sender[Result[List[Bytes], store.Error]],
+            ) -> Result[HeadInput, Capacity] {
+                Ok(PlaceRegistryCommand(box.new(RegistryTemplatesOp(clone(bound), take done))))
+            },
+        )
+        let Some(Ok(templates)) = take held else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let mut relayed = clone(frame)
+        list.put_word_le(mut relayed, list.len(templates))
+        for template in templates {
+            hub_put_bytes(mut relayed, template)
+        }
+        return match hub_exchange_upstream(mut up_w, mut up_r, relayed) {
             Some(take reply) => take reply,
             None => hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
         }
@@ -1421,15 +1523,14 @@ fn hub_handle_frame(
                 ))))
             },
         )
-        let place: Option[String] = match take looked {
-            Some(Ok(Some((take place, _)))) => Some(take place),
-            _ => None,
+        let Some(Ok(take registered)) = take looked else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
         }
         let mut upstream_req: Bytes = list.new()
         list.push(mut upstream_req, 6u8)
         // The Catalog checks the class before answering for a missing child.
-        match view place {
-            Some(name) => hub_put_bytes(mut upstream_req, string.as_bytes(name)),
+        match view registered {
+            Some((name, _)) => hub_put_bytes(mut upstream_req, string.as_bytes(name)),
             None => hub_put_bytes(mut upstream_req, b""),
         }
         hub_put_bytes(mut upstream_req, fates)
@@ -1437,15 +1538,19 @@ fn hub_handle_frame(
         list.put_word_le(mut upstream_req, 0u64)
         list.put_word_le(mut upstream_req, 1u64)
         hub_put_bytes(mut upstream_req, target_template)
+        match view registered {
+            Some((_, Some(previous))) => hub_put_bytes(mut upstream_req, previous),
+            _ => hub_put_bytes(mut upstream_req, b""),
+        }
         let Some(take reply) = hub_exchange_upstream(mut up_w, mut up_r, upstream_req) else {
             return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
         }
-        if list.len(reply) == 2u64 && reply[0u64] == PLACE_REPLY_OK && reply[1u64] == 0u8 {
-            let Some(name) = view place else {
+        if list.len(reply) == 2u64 && reply[0u64] == PLACE_REPLY_OK && reply[1u64] <= 1u8 {
+            let Some((name, _)) = view registered else {
                 return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
             }
             let mut tpl_set = Some(clone(target_template))
-            let _ = host_head(
+            let saved = host_head(
                 head,
                 scoped fn(
                     take done: Sender[Result[(), store.Error]],
@@ -1458,6 +1563,9 @@ fn hub_handle_frame(
                     ))))
                 },
             )
+            if let Some(Ok(())) = saved {} else {
+                return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+            }
         }
         return take reply
     }

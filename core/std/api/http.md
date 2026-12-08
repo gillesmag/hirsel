@@ -207,6 +207,7 @@ zero-based index in receipt order. Repeated fields retain their own positions.
 
 ```
 pub fn http.transport_peer(r: Request) -> TransportPeer
+pub fn http.source_ip(r: Request) -> Option[Ip]
 pub fn http.relay_fields(r: Request, mut out: List[(Bytes, Bytes)])
 ```
 
@@ -217,8 +218,14 @@ write is blocked. The returned connection owns that head and its response body.
 An unfinished request ends reuse. Errors identify the incoming body, upstream
 exchange or resource reservation that failed.
 
-`transport_peer` returns `IpPeer(ip)` or `UnixPeer` before source attribution. `relay_fields` appends end-to-end request fields
-in receipt order and preserves repetitions. It removes hop-by-hop fields,
+`transport_peer` returns the immediate `IpPeer(ip)` or `UnixPeer`, regardless
+of source attribution. For each request head, ingress alone sets `source_ip`
+to the address charged for admission: the configured source policy's result,
+or the immediate IP peer without a policy. IPv4-mapped addresses are reported
+as IPv4. If ingress has no IP to attribute, it returns `None`. Handlers can read
+this value but cannot set it; without a policy, forwarding headers do not affect it.
+
+`relay_fields` appends end-to-end request fields in receipt order and preserves repetitions. It removes hop-by-hop fields,
 names nominated by any `Connection` field and fields owned by the upstream
 request writer, including `Host`, `Content-Length` and `Expect`.
 

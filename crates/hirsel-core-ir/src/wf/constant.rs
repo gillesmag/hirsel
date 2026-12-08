@@ -15,7 +15,7 @@ pub(super) fn constant(c: &mut Ctx, result: ValueId, bits: u64) -> R {
         format!("const v{} does not fit its type", result.0)
     })?;
     // No integer becomes a pointer: the only `ptr` constant is null.
-    need(!matches!(c.ty(result)?, Ty::Ptr(_)) || bits == 0, || {
+    need(c.ty(result)? != Ty::Ptr || bits == 0, || {
         format!("v{}: a pointer constant is null", result.0)
     })?;
     // One spelling per constant, whatever NaN the producer's host computed (#97).

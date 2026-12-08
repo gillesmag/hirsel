@@ -222,13 +222,10 @@ fn request_relay_reply(
     list.push(mut expected, (b"X-Forwarded-For", b"192.0.2.1"))
     list.push(mut expected, (b"x-repeat", b"two"))
     list.push(mut expected, (b"Content-Type", b"application/octet-stream"))
-    let status: u16 = if http.transport_peer(req) == IpPeer(net.LOCALHOST_V4)
-        && fields == expected {
-        204
-    } else {
-        500
-    }
-    http.empty_reply(status, false)
+    assert(http.transport_peer(req) == IpPeer(net.LOCALHOST_V4))
+    assert(http.source_ip(req) == Some(net.LOCALHOST_V4))
+    assert(fields == expected)
+    http.empty_reply(204, false)
 }
 
 // expect: run http_peer_and_relay_fields(tasks) = true

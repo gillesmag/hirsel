@@ -251,7 +251,7 @@ fn seeded_member_edits_match_lld_across_decline_retry_and_recovery() {
 /// function names; the function returns `value`.
 fn cranelift_unit(name: &str, byte: u8, value: u8) -> Vec<u8> {
     let text = format!(
-        "core v1\nstatic d0 = align 1 hex {byte:02x}\nsig g0 = () -> (u64)\ninst n0 = app@1/main/{name} [] []\nfn f0 = n0 g0 {{\nb0():\n  v0: ptr(static d0) = static d0\n  v1: u64 = const {value}\n  return v1\n}}\n"
+        "core v1\nstatic d0 = align 1 hex {byte:02x}\nsig g0 = () -> (u64)\ninst n0 = app@1/main/{name} [] []\nfn f0 = n0 g0 {{\nb0():\n  v0: ptr = static d0\n  v1: u64 = const {value}\n  return v1\n}}\n"
     );
     let module = hirsel_core_ir::text::parse(&text).unwrap();
     let options = hirsel_cranelift::core::Options {

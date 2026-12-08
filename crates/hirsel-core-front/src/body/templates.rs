@@ -100,16 +100,7 @@ pub fn materialize(
             FuncId(module.functions.len() as u32 - 1)
         }
     };
-    let mut scoped_envs = HashMap::default();
-    fill(
-        &mut module,
-        &mut names,
-        function,
-        target,
-        template,
-        &roots,
-        &mut scoped_envs,
-    )?;
+    fill(&mut module, &mut names, function, target, template, &roots)?;
     fn retire(module: &mut Module, source: FuncId, template: &GenericTemplate) {
         module.functions[source.index()].body = None;
         for (&nested, template) in &template.nested {
@@ -299,59 +290,13 @@ struct Substitution<'a> {
     key_codecs: &'a BTreeMap<TypeId, (DefPath, codec_glue::Rows)>,
     error: Option<String>,
     types: HashMap<TypeId, TypeId>,
-    scoped_envs: &'a mut HashMap<TypeId, TypeId>,
     functions: HashMap<FuncId, FuncId>,
     signatures: HashMap<SigId, SigId>,
-    pointees: HashMap<PtId, PtId>,
     signature_abis: &'a BTreeMap<SigId, scalar_abi::SignatureAbi>,
-    code_param_sigs: &'a BTreeMap<SigId, crate::layout::ParamSigKind>,
+    code_param_sigs: &'a BTreeMap<SigId, TypeId>,
     plans: HashMap<SigId, scalar_abi::Plan>,
 }
 impl Substitution<'_> {
-    fn pt(&mut self, old: PtId) -> PtId {
-        if let Some(&pt) = self.pointees.get(&old) {
-            return pt;
-        }
-        let orig = self.module.pointees[old.index()].clone();
-        let mapped = match orig {
-            Pointee::Place(mut p) => {
-                self.place(&mut p);
-                Pointee::Place(p)
-            }
-            Pointee::Node(f) => Pointee::Node(self.field(&f, false)),
-            Pointee::Storage(f) => Pointee::Storage(self.field(&f, false)),
-            Pointee::Env(t) => Pointee::Env(self.ty(t)),
-            Pointee::Function(g) => Pointee::Function(self.signature(g)),
-            Pointee::Descriptor(g) => Pointee::Descriptor(SigId(
-                self.descriptor_sig_ref(hirsel_core_layout::SigRef(g.0)).0,
-            )),
-            Pointee::Pack(g) => {
-                Pointee::Pack(SigId(self.code_sig_ref(hirsel_core_layout::SigRef(g.0)).0))
-            }
-            Pointee::PackSlot(g) => {
-                Pointee::PackSlot(SigId(self.code_sig_ref(hirsel_core_layout::SigRef(g.0)).0))
-            }
-            Pointee::PackEntry(g) => {
-                Pointee::PackEntry(SigId(self.code_sig_ref(hirsel_core_layout::SigRef(g.0)).0))
-            }
-            other @ (Pointee::Token(_) | Pointee::Static(_)) => other,
-        };
-        let id = match self.module.pointees.iter().position(|p| *p == mapped) {
-            Some(i) => hirsel_core_layout::PtRef(i as u32),
-            None => {
-                let i = hirsel_core_layout::PtRef(self.module.pointees.len() as u32);
-                self.module.pointees.push(mapped);
-                i
-            }
-        };
-        self.pointees.insert(old, id);
-        id
-    }
-    fn ty_val(&mut self, ty: &mut Ty) {
-        if let Ty::Ptr(pt) = ty {
-            *pt = self.pt(*pt);
-        }
-    }
     fn ty(&mut self, old: TypeId) -> TypeId {
         if let Some(&ty) = self.types.get(&old) {
             return ty;
@@ -360,46 +305,6 @@ impl Substitution<'_> {
             return self.arguments[i];
         }
         let Some(recipe) = self.type_names.get(&old) else {
-            if let Some(&mapped) = self.scoped_envs.get(&old) {
-                self.types.insert(old, mapped);
-                return mapped;
-            }
-            let old_shape = &self.module.types[old.index()];
-            if old_shape.repr == hirsel_core_layout::Repr::Scoped && old_shape.name.starts_with('$')
-            {
-                let mut shape = hirsel_core_layout::Shape::clone(old_shape);
-                let mut changed = false;
-                match &mut shape.body {
-                    ShapeBody::Record(fields) => {
-                        for f in fields {
-                            let mapped = self.field(&f.ty, false);
-                            if mapped != f.ty {
-                                f.ty = mapped;
-                                changed = true;
-                            }
-                        }
-                    }
-                    ShapeBody::Variant(cases) => {
-                        for c in cases {
-                            for f in &mut c.fields {
-                                let mapped = self.field(&f.ty, false);
-                                if mapped != f.ty {
-                                    f.ty = mapped;
-                                    changed = true;
-                                }
-                            }
-                        }
-                    }
-                }
-                if changed {
-                    shape.name = format!("{}$inst{}", shape.name, self.module.types.len());
-                    let new_row = TypeId(self.module.types.len() as u32);
-                    self.module.types.push(std::sync::Arc::new(shape));
-                    self.types.insert(old, new_row);
-                    self.scoped_envs.insert(old, new_row);
-                    return new_row;
-                }
-            }
             return old;
         };
         if let Some(target) = crate::layout::view_target(&self.module.types[old.index()]) {
@@ -418,15 +323,6 @@ impl Substitution<'_> {
             return row;
         }
         self.substitute_shape_fields(old, row, &mut shape);
-        if let Carried::Value(Ty::Ptr(pt)) = &mut shape.carried {
-            *pt = self.pt(*pt);
-        }
-        // Compute word_carriage before resolving hooks (`codec`, `key_codec`,
-        // `clone`, `finalizer`) so any hook signature or `Codec[T]` descriptor
-        // built for `row` sees its final scalar carriage (FORM #78).
-        self.module.types[row.index()] = hirsel_core_layout::Row::new(shape.clone());
-        crate::layout::word_carriage(&mut self.module.types, row.index());
-        shape.carried = self.module.types[row.index()].carried;
         // A generic row's finalizer, clone body and codec maker are the instances at
         // the substituted arguments.
         shape.finalizer = shape
@@ -450,6 +346,7 @@ impl Substitution<'_> {
                 .map(|f| FuncRef(f.0));
         }
         self.module.types[row.index()] = hirsel_core_layout::Row::new(shape);
+        crate::layout::word_carriage(&mut self.module.types, row.index());
         row
     }
     fn codec(&mut self, recipe: CodecRecipe) -> Option<FuncId> {
@@ -558,27 +455,8 @@ impl Substitution<'_> {
                 FieldTy::ScopedFn(hirsel_core_layout::SigRef(self.signature(SigId(s.0)).0))
             }
             FieldTy::Code(s) => FieldTy::Code(self.code_sig_ref(*s)),
-            FieldTy::CodeSlot(s) => FieldTy::CodeSlot(self.code_sig_ref(*s)),
-            FieldTy::Descriptor(s) => FieldTy::Descriptor(self.descriptor_sig_ref(*s)),
-            FieldTy::Ptr(pt) => FieldTy::Ptr(self.pt(*pt)),
             other => other.clone(),
         }
-    }
-
-    fn descriptor_sig_ref(
-        &mut self,
-        old: hirsel_core_layout::SigRef,
-    ) -> hirsel_core_layout::SigRef {
-        let old_id = SigId(old.0);
-        if let Some(&crate::layout::ParamSigKind::Callable(param_row)) =
-            self.code_param_sigs.get(&old_id)
-        {
-            let concrete_f = self.ty(param_row);
-            if let Some(FieldTy::Fn(g)) = self.module.types[concrete_f.index()].held.clone() {
-                return g;
-            }
-        }
-        hirsel_core_layout::SigRef(self.signature(old_id).0)
     }
 
     fn scalar_row(&mut self, ty: Ty) -> TypeId {
@@ -588,17 +466,7 @@ impl Substitution<'_> {
                 format!("core@1/simd/Vec[{}, {}]", v.lane().name(), v.lanes()),
                 FieldTy::Vector(v),
             ),
-            Ty::Ptr(pt) => match self.module.pointees[pt.index()] {
-                Pointee::Function(g) => (
-                    format!("fn#{}", g.0),
-                    FieldTy::Fn(hirsel_core_layout::SigRef(g.0)),
-                ),
-                Pointee::Descriptor(g) => (
-                    format!("descriptor#{}", g.0),
-                    FieldTy::Descriptor(hirsel_core_layout::SigRef(g.0)),
-                ),
-                _ => unreachable!("pack export result is never a bare pointer"),
-            },
+            Ty::Ptr => unreachable!("pack export result is never a bare pointer"),
         };
         if let Some(&r) = self.rows.get(&name) {
             return TypeId(r.0);
@@ -626,9 +494,7 @@ impl Substitution<'_> {
 
     fn code_sig_ref(&mut self, old: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
         let old_id = SigId(old.0);
-        if let Some(&crate::layout::ParamSigKind::Pack(param_row)) =
-            self.code_param_sigs.get(&old_id)
-        {
+        if let Some(&param_row) = self.code_param_sigs.get(&old_id) {
             let concrete_f = self.ty(param_row);
             if let Some(FieldTy::Fn(g)) = self.module.types[concrete_f.index()].held.clone() {
                 let gsig = self.module.signatures[g.0 as usize].clone();
@@ -686,9 +552,8 @@ impl Substitution<'_> {
     }
 
     fn place(&mut self, ty: &mut PlaceTy) {
-        match ty {
-            PlaceTy::Declared(id) => *id = self.ty(*id),
-            PlaceTy::Value(v) => self.ty_val(v),
+        if let PlaceTy::Declared(id) = ty {
+            *id = self.ty(*id);
         }
     }
     fn call_key(&mut self, mut key: InstanceKey, call: &GenericCall) -> InstanceKey {
@@ -740,15 +605,7 @@ impl Substitution<'_> {
                 body: None,
             });
             self.functions.insert(old, row);
-            if let Err(error) = fill(
-                self.module,
-                self.rows,
-                old,
-                row,
-                template,
-                self.arguments,
-                self.scoped_envs,
-            ) {
+            if let Err(error) = fill(self.module, self.rows, old, row, template, self.arguments) {
                 self.error = Some(error);
             }
             return row;
@@ -822,7 +679,6 @@ fn fill(
     target: FuncId,
     template: &GenericTemplate,
     arguments: &[TypeId],
-    scoped_envs: &mut HashMap<TypeId, TypeId>,
 ) -> Result<(), String> {
     let mut body = module.functions[source.index()]
         .body
@@ -847,10 +703,8 @@ fn fill(
         key_codecs: &template.key_codecs,
         error: None,
         types: HashMap::default(),
-        scoped_envs,
         functions: [(source, target)].into_iter().collect(),
         signatures: HashMap::default(),
-        pointees: HashMap::default(),
         signature_abis: &template.signatures,
         code_param_sigs: &template.code_param_sigs,
         plans: HashMap::default(),
@@ -863,9 +717,6 @@ fn fill(
         arms.substitute(|ty| s.ty(ty));
     }
     patterns::erase_arms(&s.module.types, &mut body, &matches);
-    for v in &mut body.values {
-        s.ty_val(v);
-    }
     for ty in &mut body.slots {
         s.place(ty);
     }
@@ -876,7 +727,15 @@ fn fill(
     for call in &mut body.calls {
         if let Callee::Runtime(op) = &mut call.callee {
             op.map_types(|ty| s.ty(ty));
-            let id = s.raw_signature(call.signature);
+            let signature = op.signature();
+            let id = match s.module.signatures.iter().position(|old| *old == signature) {
+                Some(row) => SigId(row as u32),
+                None => {
+                    let row = SigId(s.module.signatures.len() as u32);
+                    s.module.signatures.push(signature);
+                    row
+                }
+            };
             call.signature = id;
             old_calls.push(scalar_abi::CallPlan::fixed(s.module, id));
         } else {
@@ -893,11 +752,7 @@ fn fill(
     }
     for inst in &mut body.insts {
         match inst {
-            Inst::Carrier {
-                kind: hirsel_core_ir::CarrierKind::Static { .. },
-                ..
-            }
-            | Inst::Const { .. } => s.type_text(inst, template)?,
+            Inst::ReadStatic { .. } | Inst::Const { .. } => s.type_text(inst, template)?,
             Inst::LayoutConst { query, .. } => {
                 struct MapQuery<'a, 'b>(&'a mut Substitution<'b>);
                 impl hirsel_core_layout::RefMap for MapQuery<'_, '_> {
@@ -906,12 +761,6 @@ fn fill(
                     }
                     fn sig(&mut self, s: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
                         hirsel_core_layout::SigRef(self.0.signature(SigId(s.0)).0)
-                    }
-                    fn pointee(
-                        &mut self,
-                        pt: hirsel_core_layout::PtRef,
-                    ) -> hirsel_core_layout::PtRef {
-                        self.0.pt(pt)
                     }
                 }
                 query.map_refs(&mut MapQuery(&mut s));

@@ -77,9 +77,7 @@ pub(super) fn results<'a>(inst: &'a Inst, body: &'a Body) -> impl Iterator<Item 
         | Inst::StackCheck { .. }
         | Inst::PromoteFrame { .. }
         | Inst::PutLanes { .. }
-        | Inst::Prefetch { .. }
-        | Inst::Closure { .. }
-        | Inst::Carrier { .. } => ([None; 3], &[]),
+        | Inst::Prefetch { .. } => ([None; 3], &[]),
     };
     fixed.into_iter().flatten().chain(variable.iter().copied())
 }

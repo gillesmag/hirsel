@@ -744,31 +744,18 @@ fn private(b: &Body, blocks: &BTreeSet<usize>) -> bool {
 }
 
 fn add_call(m: &mut Module, b: &mut Body, op: RtOp, arguments: &[ValueId], returns: &[ValueId]) {
-    let desc = op.descriptor();
-    let params = desc
-        .params
-        .into_iter()
-        .map(|p| match p {
-            RtParam::Value(RtTy::Scalar(s)) => Param::Value(Ty::Scalar(s)),
-            RtParam::Value(RtTy::Vector(v)) => Param::Value(Ty::Vector(v)),
-            RtParam::Address { place, loan } => Param::Address { place, loan },
-            RtParam::Value(RtTy::Ptr(_)) => unreachable!("loop residue ops take no pointers"),
-        })
-        .collect();
-    let results = desc
-        .results
-        .into_iter()
-        .map(|r| match r {
-            RtTy::Scalar(s) => Ty::Scalar(s),
-            RtTy::Vector(v) => Ty::Vector(v),
-            RtTy::Ptr(_) => unreachable!("loop residue ops return no pointers"),
-        })
-        .collect();
-    let signature = Signature::new(params, results, None);
-    let id = m.intern_signature(signature);
+    let signature = op.signature();
+    let id = m
+        .signatures
+        .iter()
+        .position(|s| *s == signature)
+        .unwrap_or_else(|| {
+            m.signatures.push(signature);
+            m.signatures.len() - 1
+        });
     b.calls.push(CallSite {
         callee: Callee::Runtime(op),
-        signature: id,
+        signature: SigId(id as u32),
         args: PoolRange::push(&mut b.pools.args, arguments.iter().copied().map(Arg::Value)),
         results: PoolRange::push(&mut b.pools.values, returns.iter().copied()),
         fail: None,

@@ -17,7 +17,8 @@ pub use derive::{
 };
 #[cfg(feature = "formatter")]
 pub use format::{
-    FormatAnchor, Formatted, format, format_anchored, format_generated, format_verified,
+    FormatAnchor, Formatted, format, format_anchored, format_generated, format_group_anchored,
+    format_verified, verify_format,
 };
 #[cfg(all(test, not(feature = "formatter")))]
 use format::{format, format_anchored, format_generated, format_verified};

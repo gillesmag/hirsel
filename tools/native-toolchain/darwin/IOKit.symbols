@@ -2,22 +2,7106 @@
   "install_name": "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
   "floor": "26.0",
   "symbols": {
-    "_IOHIDDeviceClose": {"kind":"function"},
-    "_IOHIDDeviceCopyMatchingElements": {"kind":"function"},
-    "_IOHIDDeviceGetProperty": {"kind":"function"},
-    "_IOHIDDeviceGetValue": {"kind":"function"},
-    "_IOHIDDeviceOpen": {"kind":"function"},
-    "_IOHIDManagerClose": {"kind":"function"},
-    "_IOHIDManagerCopyDevices": {"kind":"function"},
-    "_IOHIDManagerCreate": {"kind":"function"},
-    "_IOHIDManagerOpen": {"kind":"function"},
-    "_IOHIDManagerRegisterDeviceMatchingCallback": {"kind":"function"},
-    "_IOHIDManagerRegisterDeviceRemovalCallback": {"kind":"function"},
-    "_IOHIDManagerScheduleWithRunLoop": {"kind":"function"},
-    "_IOHIDManagerSetDeviceMatchingMultiple": {"kind":"function"},
-    "_IOHIDManagerUnscheduleFromRunLoop": {"kind":"function"},
-    "_IOObjectRelease": {"kind":"function"},
-    "_IOPMAssertionCreateWithName": {"kind":"function"},
-    "_IOPMAssertionRelease": {"kind":"function"}
+    "_IOAVAudioFormatString": {
+      "kind": null
+    },
+    "_IOAVAudioGetChannelAllocation": {
+      "kind": null
+    },
+    "_IOAVAudioGetChannelAllocationDefault": {
+      "kind": null
+    },
+    "_IOAVAudioGetChannelLayoutData": {
+      "kind": null
+    },
+    "_IOAVAudioGetSpeakerAllocationMask": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceCopyChannelLayoutElements": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceCopyDiagnosticsString": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceCopyElements": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceCopyProperties": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceCopyProperty": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceCreate": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceCreateWithService": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceGetLinkData": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceGetLinkDataWithSource": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceGetLocation": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceGetService": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceGetTypeID": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceSetLogLevel": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceSetLogLevelMask": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceSetProperty": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceStartLink": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceStartLinkWithSource": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceStopLink": {
+      "kind": null
+    },
+    "_IOAVAudioInterfaceStopLinkWithSource": {
+      "kind": null
+    },
+    "_IOAVAudioLinkGetBitRate": {
+      "kind": null
+    },
+    "_IOAVAudioLinkGetHDMIAudioPacketType": {
+      "kind": null
+    },
+    "_IOAVAudioLinkGetMaxStreamChannelCount": {
+      "kind": null
+    },
+    "_IOAVAudioLinkGetMaxStreamSampleRate": {
+      "kind": null
+    },
+    "_IOAVAudioLinkIsIEC61937": {
+      "kind": null
+    },
+    "_IOAVAudioLinkSampleRateForFormat": {
+      "kind": null
+    },
+    "_IOAVAudioSampleRateEnum": {
+      "kind": null
+    },
+    "_IOAVAudioSampleRateScalar": {
+      "kind": null
+    },
+    "_IOAVAudioSampleSizeEnum": {
+      "kind": null
+    },
+    "_IOAVAudioSampleSizeScalar": {
+      "kind": null
+    },
+    "_IOAVAudioSpeakerString": {
+      "kind": null
+    },
+    "_IOAVCommandString": {
+      "kind": null
+    },
+    "_IOAVConnectCallCopyMethod": {
+      "kind": null
+    },
+    "_IOAVConnectCallSetMethod": {
+      "kind": null
+    },
+    "_IOAVContentProtectionProtocolString": {
+      "kind": null
+    },
+    "_IOAVContentProtectionTypeString": {
+      "kind": null
+    },
+    "_IOAVControlInterfaceCopyDiagnosticsString": {
+      "kind": null
+    },
+    "_IOAVControlInterfaceCopyProperties": {
+      "kind": null
+    },
+    "_IOAVControlInterfaceCopyProperty": {
+      "kind": null
+    },
+    "_IOAVControlInterfaceCreate": {
+      "kind": null
+    },
+    "_IOAVControlInterfaceCreateWithService": {
+      "kind": null
+    },
+    "_IOAVControlInterfaceGetLocation": {
+      "kind": null
+    },
+    "_IOAVControlInterfaceGetService": {
+      "kind": null
+    },
+    "_IOAVControlInterfaceGetTypeID": {
+      "kind": null
+    },
+    "_IOAVControlInterfaceSetLogLevel": {
+      "kind": null
+    },
+    "_IOAVControlInterfaceSetLogLevelMask": {
+      "kind": null
+    },
+    "_IOAVControlInterfaceSetProperty": {
+      "kind": null
+    },
+    "_IOAVControllerClearEventLog": {
+      "kind": null
+    },
+    "_IOAVControllerCopyDiagnosticsString": {
+      "kind": null
+    },
+    "_IOAVControllerCopyProperties": {
+      "kind": null
+    },
+    "_IOAVControllerCopyProperty": {
+      "kind": null
+    },
+    "_IOAVControllerCreate": {
+      "kind": null
+    },
+    "_IOAVControllerCreateWithLocation": {
+      "kind": null
+    },
+    "_IOAVControllerCreateWithService": {
+      "kind": null
+    },
+    "_IOAVControllerForceHotPlugDetect": {
+      "kind": null
+    },
+    "_IOAVControllerGetCRCData": {
+      "kind": null
+    },
+    "_IOAVControllerGetLocation": {
+      "kind": null
+    },
+    "_IOAVControllerGetPower": {
+      "kind": null
+    },
+    "_IOAVControllerGetTypeID": {
+      "kind": null
+    },
+    "_IOAVControllerSetEventLogCommandMask": {
+      "kind": null
+    },
+    "_IOAVControllerSetEventLogEventMask": {
+      "kind": null
+    },
+    "_IOAVControllerSetEventLogSize": {
+      "kind": null
+    },
+    "_IOAVControllerSetLogLevel": {
+      "kind": null
+    },
+    "_IOAVControllerSetLogLevelMask": {
+      "kind": null
+    },
+    "_IOAVControllerSetPower": {
+      "kind": null
+    },
+    "_IOAVControllerSetProperty": {
+      "kind": null
+    },
+    "_IOAVControllerSetProtectionType": {
+      "kind": null
+    },
+    "_IOAVControllerSetVirtualDeviceMode": {
+      "kind": null
+    },
+    "_IOAVControllerSleepDisplay": {
+      "kind": null
+    },
+    "_IOAVControllerWakeDisplay": {
+      "kind": null
+    },
+    "_IOAVCreateDiagnosticsReference": {
+      "kind": null
+    },
+    "_IOAVCreateDiagnosticsReferenceWithLocation": {
+      "kind": null
+    },
+    "_IOAVCreateDiagnosticsString": {
+      "kind": null
+    },
+    "_IOAVCreateDiagnosticsStringWithLocation": {
+      "kind": null
+    },
+    "_IOAVCreateStringWithAudioChannelLayoutData": {
+      "kind": null
+    },
+    "_IOAVCreateStringWithAudioLinkData": {
+      "kind": null
+    },
+    "_IOAVCreateStringWithData": {
+      "kind": null
+    },
+    "_IOAVCreateStringWithElement": {
+      "kind": null
+    },
+    "_IOAVCreateStringWithElements": {
+      "kind": null
+    },
+    "_IOAVCreateStringWithVideoColorData": {
+      "kind": null
+    },
+    "_IOAVCreateStringWithVideoLinkData": {
+      "kind": null
+    },
+    "_IOAVCreateStringWithVideoTimingData": {
+      "kind": null
+    },
+    "_IOAVDSCCapabilitiesGetMaxSlicesPerLine": {
+      "kind": null
+    },
+    "_IOAVDSCCapabilitiesGetPeakPixelRateForMode": {
+      "kind": null
+    },
+    "_IOAVDSCModeForPixelEncoding": {
+      "kind": null
+    },
+    "_IOAVDSCSlicesPerLineScalar": {
+      "kind": null
+    },
+    "_IOAVDeviceClearEventLog": {
+      "kind": null
+    },
+    "_IOAVDeviceCopyDiagnosticsString": {
+      "kind": null
+    },
+    "_IOAVDeviceCopyProperties": {
+      "kind": null
+    },
+    "_IOAVDeviceCopyProperty": {
+      "kind": null
+    },
+    "_IOAVDeviceCreate": {
+      "kind": null
+    },
+    "_IOAVDeviceCreateWithLocation": {
+      "kind": null
+    },
+    "_IOAVDeviceCreateWithService": {
+      "kind": null
+    },
+    "_IOAVDeviceGetController": {
+      "kind": null
+    },
+    "_IOAVDeviceGetLinkData": {
+      "kind": null
+    },
+    "_IOAVDeviceGetLocation": {
+      "kind": null
+    },
+    "_IOAVDeviceGetProtectionStatus": {
+      "kind": null
+    },
+    "_IOAVDeviceGetTypeID": {
+      "kind": null
+    },
+    "_IOAVDeviceReadI2C": {
+      "kind": null
+    },
+    "_IOAVDeviceSetEventLogCommandMask": {
+      "kind": null
+    },
+    "_IOAVDeviceSetEventLogEventMask": {
+      "kind": null
+    },
+    "_IOAVDeviceSetEventLogSize": {
+      "kind": null
+    },
+    "_IOAVDeviceSetLogLevel": {
+      "kind": null
+    },
+    "_IOAVDeviceSetLogLevelMask": {
+      "kind": null
+    },
+    "_IOAVDeviceSetProperty": {
+      "kind": null
+    },
+    "_IOAVDeviceWriteI2C": {
+      "kind": null
+    },
+    "_IOAVDisplayMemoryCreateWithName": {
+      "kind": null
+    },
+    "_IOAVDisplayMemoryCreateWithService": {
+      "kind": null
+    },
+    "_IOAVDisplayMemoryGetTypeID": {
+      "kind": null
+    },
+    "_IOAVDisplayMemoryRead": {
+      "kind": null
+    },
+    "_IOAVDisplayMemoryRead64": {
+      "kind": null
+    },
+    "_IOAVDisplayMemoryWrite": {
+      "kind": null
+    },
+    "_IOAVDisplayMemoryWrite64": {
+      "kind": null
+    },
+    "_IOAVEDIDIsStandard": {
+      "kind": null
+    },
+    "_IOAVElementTypeString": {
+      "kind": null
+    },
+    "_IOAVEncryptionStatusString": {
+      "kind": null
+    },
+    "_IOAVEventLogEventTypeString": {
+      "kind": null
+    },
+    "_IOAVGetCEAVideoShortID": {
+      "kind": null
+    },
+    "_IOAVGetCEAVideoShortIDWithData": {
+      "kind": null
+    },
+    "_IOAVGetCEAVideoShortIDWithDataActive": {
+      "kind": null
+    },
+    "_IOAVGetCEAVideoTimingData": {
+      "kind": null
+    },
+    "_IOAVGetCEAVideoTimingDataWithShortID": {
+      "kind": null
+    },
+    "_IOAVGetCVTVideoTimingData": {
+      "kind": null
+    },
+    "_IOAVGetDMTVideoTimingData": {
+      "kind": null
+    },
+    "_IOAVGetGTFVideoTimingData": {
+      "kind": null
+    },
+    "_IOAVGetSPDInfoFrame": {
+      "kind": null
+    },
+    "_IOAVGetVideoTimingData": {
+      "kind": null
+    },
+    "_IOAVGetVideoTimingDataByID": {
+      "kind": null
+    },
+    "_IOAVGetVideoTimingTable": {
+      "kind": null
+    },
+    "_IOAVHDMIAudioClockRegenerationDataForLink": {
+      "kind": null
+    },
+    "_IOAVHDMICharacterRate": {
+      "kind": null
+    },
+    "_IOAVHDMIClockRate": {
+      "kind": null
+    },
+    "_IOAVHDMIFRLBandwidth": {
+      "kind": null
+    },
+    "_IOAVHDMIFRLBitRateScalar": {
+      "kind": null
+    },
+    "_IOAVHDMIFRLCharacterRate": {
+      "kind": null
+    },
+    "_IOAVHDMIFRLRateString": {
+      "kind": null
+    },
+    "_IOAVInfoFrameGetChecksum": {
+      "kind": null
+    },
+    "_IOAVInfoFrameTypeString": {
+      "kind": null
+    },
+    "_IOAVLinkSourceString": {
+      "kind": null
+    },
+    "_IOAVLinkTypeString": {
+      "kind": null
+    },
+    "_IOAVLocationString": {
+      "kind": null
+    },
+    "_IOAVObjectConformsTo": {
+      "kind": null
+    },
+    "_IOAVPropertyListCreateWithCFProperties": {
+      "kind": null
+    },
+    "_IOAVProtectionStatusString": {
+      "kind": null
+    },
+    "_IOAVRecoverableError": {
+      "kind": null
+    },
+    "_IOAVServiceClearEventLog": {
+      "kind": null
+    },
+    "_IOAVServiceCopyDiagnosticsString": {
+      "kind": null
+    },
+    "_IOAVServiceCopyEDID": {
+      "kind": null
+    },
+    "_IOAVServiceCopyPhysicalAddress": {
+      "kind": null
+    },
+    "_IOAVServiceCopyProperties": {
+      "kind": null
+    },
+    "_IOAVServiceCopyProperty": {
+      "kind": null
+    },
+    "_IOAVServiceCreate": {
+      "kind": null
+    },
+    "_IOAVServiceCreateWithLocation": {
+      "kind": null
+    },
+    "_IOAVServiceCreateWithService": {
+      "kind": null
+    },
+    "_IOAVServiceGetChosenContentProtection": {
+      "kind": null
+    },
+    "_IOAVServiceGetContentProtectionCapabilities": {
+      "kind": null
+    },
+    "_IOAVServiceGetDevice": {
+      "kind": null
+    },
+    "_IOAVServiceGetEncryptionStatus": {
+      "kind": null
+    },
+    "_IOAVServiceGetFRLCharacterErrorCounts": {
+      "kind": null
+    },
+    "_IOAVServiceGetFRLLinkData": {
+      "kind": null
+    },
+    "_IOAVServiceGetFRLMaxRate": {
+      "kind": null
+    },
+    "_IOAVServiceGetFRLMinRate": {
+      "kind": null
+    },
+    "_IOAVServiceGetHDCPAuthenticatedContentType": {
+      "kind": null
+    },
+    "_IOAVServiceGetLinkData": {
+      "kind": null
+    },
+    "_IOAVServiceGetLinkDataWithSource": {
+      "kind": null
+    },
+    "_IOAVServiceGetLocation": {
+      "kind": null
+    },
+    "_IOAVServiceGetPower": {
+      "kind": null
+    },
+    "_IOAVServiceGetProtectionStatus": {
+      "kind": null
+    },
+    "_IOAVServiceGetTypeID": {
+      "kind": null
+    },
+    "_IOAVServiceReadI2C": {
+      "kind": null
+    },
+    "_IOAVServiceRetrainFRL": {
+      "kind": null
+    },
+    "_IOAVServiceSetContentProtectionCapabilities": {
+      "kind": null
+    },
+    "_IOAVServiceSetContentProtectionPolicyOptions": {
+      "kind": null
+    },
+    "_IOAVServiceSetContentProtectionSupportEnabled": {
+      "kind": null
+    },
+    "_IOAVServiceSetEventLogCommandMask": {
+      "kind": null
+    },
+    "_IOAVServiceSetEventLogEventMask": {
+      "kind": null
+    },
+    "_IOAVServiceSetEventLogSize": {
+      "kind": null
+    },
+    "_IOAVServiceSetFRLMaxRate": {
+      "kind": null
+    },
+    "_IOAVServiceSetFRLMinRate": {
+      "kind": null
+    },
+    "_IOAVServiceSetFRLRecovery": {
+      "kind": null
+    },
+    "_IOAVServiceSetHDRStaticMetadata": {
+      "kind": null
+    },
+    "_IOAVServiceSetLogLevel": {
+      "kind": null
+    },
+    "_IOAVServiceSetLogLevelMask": {
+      "kind": null
+    },
+    "_IOAVServiceSetProperty": {
+      "kind": null
+    },
+    "_IOAVServiceSetVirtualEDIDMode": {
+      "kind": null
+    },
+    "_IOAVServiceStartInfoFrame": {
+      "kind": null
+    },
+    "_IOAVServiceStartInfoFrameWithSource": {
+      "kind": null
+    },
+    "_IOAVServiceStartLink": {
+      "kind": null
+    },
+    "_IOAVServiceStartLinkWithSource": {
+      "kind": null
+    },
+    "_IOAVServiceStopInfoFrame": {
+      "kind": null
+    },
+    "_IOAVServiceStopInfoFrameWithSource": {
+      "kind": null
+    },
+    "_IOAVServiceStopLink": {
+      "kind": null
+    },
+    "_IOAVServiceStopLinkWithSource": {
+      "kind": null
+    },
+    "_IOAVServiceWriteI2C": {
+      "kind": null
+    },
+    "_IOAVStandardTypeString": {
+      "kind": null
+    },
+    "_IOAVTransportString": {
+      "kind": null
+    },
+    "_IOAVTransportSupportsCEA": {
+      "kind": null
+    },
+    "_IOAVTransportSupportsRGBOnly": {
+      "kind": null
+    },
+    "_IOAVVideoActiveFormatAspectRatio": {
+      "kind": null
+    },
+    "_IOAVVideoAspectRatioString": {
+      "kind": null
+    },
+    "_IOAVVideoAxisString": {
+      "kind": null
+    },
+    "_IOAVVideoColorBitDepth": {
+      "kind": null
+    },
+    "_IOAVVideoColorBitDepthIsSupported": {
+      "kind": null
+    },
+    "_IOAVVideoColorBitDepthMinimumForEOTF": {
+      "kind": null
+    },
+    "_IOAVVideoColorBitDepthScalar": {
+      "kind": null
+    },
+    "_IOAVVideoColorBitsPerPixel": {
+      "kind": null
+    },
+    "_IOAVVideoColorCoefficientString": {
+      "kind": null
+    },
+    "_IOAVVideoColorDynamicRangeString": {
+      "kind": null
+    },
+    "_IOAVVideoColorEOTFString": {
+      "kind": null
+    },
+    "_IOAVVideoColorMinimumBitsPerPixelDSC": {
+      "kind": null
+    },
+    "_IOAVVideoColorSpaceString": {
+      "kind": null
+    },
+    "_IOAVVideoColorimetryIsValid": {
+      "kind": null
+    },
+    "_IOAVVideoColorimetryString": {
+      "kind": null
+    },
+    "_IOAVVideoGetPixelClockTolerance": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceCopyColorElements": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceCopyDiagnosticsString": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceCopyDisplayAttributes": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceCopyProperties": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceCopyProperty": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceCopyTimingElements": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceCreate": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceCreateWithLocation": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceCreateWithService": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceGetLinkData": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceGetLinkDataWithSource": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceGetLocation": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceGetService": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceGetTypeID": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceSetBounds": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceSetColorDitherRemoval": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceSetLogLevel": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceSetLogLevelMask": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceSetProperty": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceSetRotation": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceSetScreenVirtualTemperature": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceStartLink": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceStartLinkWithModes": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceStartLinkWithSource": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceStopLink": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceStopLinkWithSource": {
+      "kind": null
+    },
+    "_IOAVVideoInterfaceUpdateLinkWithSource": {
+      "kind": null
+    },
+    "_IOAVVideoLinkBandwidth": {
+      "kind": null
+    },
+    "_IOAVVideoLinkIsDolbyVision": {
+      "kind": null
+    },
+    "_IOAVVideoLinkModeString": {
+      "kind": null
+    },
+    "_IOAVVideoLinkRequiresHDMIScrambling": {
+      "kind": null
+    },
+    "_IOAVVideoPixelEncodingIsDolbyVision": {
+      "kind": null
+    },
+    "_IOAVVideoPixelEncodingIsLLDolbyVision": {
+      "kind": null
+    },
+    "_IOAVVideoPixelEncodingString": {
+      "kind": null
+    },
+    "_IOAVVideoScanInformationString": {
+      "kind": null
+    },
+    "_IOAVVideoTimingGetActivePixelClock": {
+      "kind": null
+    },
+    "_IOAVVideoTimingGetBlankingStyle": {
+      "kind": null
+    },
+    "_IOAVVideoTimingGetITSource": {
+      "kind": null
+    },
+    "_IOAVVideoTimingGetPixelClock": {
+      "kind": null
+    },
+    "_IOAVVideoTimingGetSyncRateRounded": {
+      "kind": null
+    },
+    "_IOAVVideoTimingIsVideoOptimized": {
+      "kind": null
+    },
+    "_IOAVVideoTimingStandardString": {
+      "kind": null
+    },
+    "_IOAVVideoTimingTypeString": {
+      "kind": null
+    },
+    "_IOAVVideoTimingVideoOptimizedDelta": {
+      "kind": null
+    },
+    "_IOAccelCreateAccelID": {
+      "kind": null
+    },
+    "_IOAccelCreateSurface": {
+      "kind": null
+    },
+    "_IOAccelDestroyAccelID": {
+      "kind": null
+    },
+    "_IOAccelDestroySurface": {
+      "kind": null
+    },
+    "_IOAccelFindAccelerator": {
+      "kind": null
+    },
+    "_IOAccelFlushSurfaceOnFramebuffers": {
+      "kind": null
+    },
+    "_IOAccelQueryLockSurface": {
+      "kind": null
+    },
+    "_IOAccelReadLockSurface": {
+      "kind": null
+    },
+    "_IOAccelReadLockSurfaceWithOptions": {
+      "kind": null
+    },
+    "_IOAccelReadSurface": {
+      "kind": null
+    },
+    "_IOAccelReadUnlockSurface": {
+      "kind": null
+    },
+    "_IOAccelReadUnlockSurfaceWithOptions": {
+      "kind": null
+    },
+    "_IOAccelSetSurfaceFramebufferShape": {
+      "kind": null
+    },
+    "_IOAccelSetSurfaceFramebufferShapeWithBacking": {
+      "kind": null
+    },
+    "_IOAccelSetSurfaceFramebufferShapeWithBackingAndLength": {
+      "kind": null
+    },
+    "_IOAccelSetSurfaceScale": {
+      "kind": null
+    },
+    "_IOAccelSurfaceControl": {
+      "kind": null
+    },
+    "_IOAccelWaitForSurface": {
+      "kind": null
+    },
+    "_IOAccelWriteLockSurface": {
+      "kind": null
+    },
+    "_IOAccelWriteLockSurfaceWithOptions": {
+      "kind": null
+    },
+    "_IOAccelWriteUnlockSurface": {
+      "kind": null
+    },
+    "_IOAccelWriteUnlockSurfaceWithOptions": {
+      "kind": null
+    },
+    "_IOAllowPowerChange": {
+      "kind": null
+    },
+    "_IOAuthenticatedRestartSupported": {
+      "kind": null
+    },
+    "_IOBSDNameMatching": {
+      "kind": null
+    },
+    "_IOCFSerialize": {
+      "kind": null
+    },
+    "_IOCFURLWriteDataAndPropertiesToResource": {
+      "kind": null
+    },
+    "_IOCFUnserialize": {
+      "kind": null
+    },
+    "_IOCFUnserializeBinary": {
+      "kind": null
+    },
+    "_IOCFUnserializeWithSize": {
+      "kind": null
+    },
+    "_IOCFUnserializeparse": {
+      "kind": null
+    },
+    "_IOCancelPowerChange": {
+      "kind": null
+    },
+    "_IOCatalogueGetData": {
+      "kind": null
+    },
+    "_IOCatalogueModuleLoaded": {
+      "kind": null
+    },
+    "_IOCatalogueReset": {
+      "kind": null
+    },
+    "_IOCatalogueSendData": {
+      "kind": null
+    },
+    "_IOCatalogueTerminate": {
+      "kind": null
+    },
+    "_IOCatlogueGetGenCount": {
+      "kind": null
+    },
+    "_IOCircularDataQueueCopyCurrent": {
+      "kind": null
+    },
+    "_IOCircularDataQueueCopyLatest": {
+      "kind": null
+    },
+    "_IOCircularDataQueueCopyNext": {
+      "kind": null
+    },
+    "_IOCircularDataQueueCopyPrevious": {
+      "kind": null
+    },
+    "_IOCircularDataQueueCreateWithConnection": {
+      "kind": null
+    },
+    "_IOCircularDataQueueDestroy": {
+      "kind": null
+    },
+    "_IOCircularDataQueueEnqueue": {
+      "kind": null
+    },
+    "_IOCircularDataQueueGetCurrent": {
+      "kind": null
+    },
+    "_IOCircularDataQueueGetLatest": {
+      "kind": null
+    },
+    "_IOCircularDataQueueGetNext": {
+      "kind": null
+    },
+    "_IOCircularDataQueueGetPrevious": {
+      "kind": null
+    },
+    "_IOCircularDataQueueIsCurrentDataValid": {
+      "kind": null
+    },
+    "_IOCircularDataQueueSetCursorLatest": {
+      "kind": null
+    },
+    "_IOCloseConnection": {
+      "kind": null
+    },
+    "_IOCompatibiltyNumber": {
+      "kind": null
+    },
+    "_IOConnectAddClient": {
+      "kind": null
+    },
+    "_IOConnectAddRef": {
+      "kind": null
+    },
+    "_IOConnectCallAsyncMethod": {
+      "kind": null
+    },
+    "_IOConnectCallAsyncScalarMethod": {
+      "kind": null
+    },
+    "_IOConnectCallAsyncStructMethod": {
+      "kind": null
+    },
+    "_IOConnectCallMethod": {
+      "kind": null
+    },
+    "_IOConnectCallScalarMethod": {
+      "kind": null
+    },
+    "_IOConnectCallStructMethod": {
+      "kind": null
+    },
+    "_IOConnectGetService": {
+      "kind": null
+    },
+    "_IOConnectMapMemory": {
+      "kind": null
+    },
+    "_IOConnectMapMemory64": {
+      "kind": null
+    },
+    "_IOConnectRelease": {
+      "kind": null
+    },
+    "_IOConnectSetCFProperties": {
+      "kind": null
+    },
+    "_IOConnectSetCFProperty": {
+      "kind": null
+    },
+    "_IOConnectSetNotificationPort": {
+      "kind": null
+    },
+    "_IOConnectTrap0": {
+      "kind": null
+    },
+    "_IOConnectTrap1": {
+      "kind": null
+    },
+    "_IOConnectTrap2": {
+      "kind": null
+    },
+    "_IOConnectTrap3": {
+      "kind": null
+    },
+    "_IOConnectTrap4": {
+      "kind": null
+    },
+    "_IOConnectTrap5": {
+      "kind": null
+    },
+    "_IOConnectTrap6": {
+      "kind": null
+    },
+    "_IOConnectUnmapMemory": {
+      "kind": null
+    },
+    "_IOConnectUnmapMemory64": {
+      "kind": null
+    },
+    "_IOCopyModel": {
+      "kind": null
+    },
+    "_IOCopySystemLoadAdvisoryDetailed": {
+      "kind": null
+    },
+    "_IOCreateDisplayInfoDictionary": {
+      "kind": null
+    },
+    "_IOCreatePlugInInterfaceForService": {
+      "kind": null
+    },
+    "_IOCreateReceivePort": {
+      "kind": null
+    },
+    "_IODPAudioCodingType": {
+      "kind": null
+    },
+    "_IODPCalculateM": {
+      "kind": null
+    },
+    "_IODPCommandString": {
+      "kind": null
+    },
+    "_IODPCompareLinkTrainingData": {
+      "kind": null
+    },
+    "_IODPConstrainDriveSettings": {
+      "kind": null
+    },
+    "_IODPConstrainedDriveSettings": {
+      "kind": null
+    },
+    "_IODPControllerCreate": {
+      "kind": null
+    },
+    "_IODPControllerCreateWithLocation": {
+      "kind": null
+    },
+    "_IODPControllerCreateWithService": {
+      "kind": null
+    },
+    "_IODPControllerGetAVController": {
+      "kind": null
+    },
+    "_IODPControllerGetMaxLaneCount": {
+      "kind": null
+    },
+    "_IODPControllerGetMaxLinkRate": {
+      "kind": null
+    },
+    "_IODPControllerGetMinLaneCount": {
+      "kind": null
+    },
+    "_IODPControllerGetMinLinkRate": {
+      "kind": null
+    },
+    "_IODPControllerGetTypeID": {
+      "kind": null
+    },
+    "_IODPControllerSetDriveSettings": {
+      "kind": null
+    },
+    "_IODPControllerSetLaneCount": {
+      "kind": null
+    },
+    "_IODPControllerSetLinkRate": {
+      "kind": null
+    },
+    "_IODPControllerSetMaxLaneCount": {
+      "kind": null
+    },
+    "_IODPControllerSetMaxLinkRate": {
+      "kind": null
+    },
+    "_IODPControllerSetMinLaneCount": {
+      "kind": null
+    },
+    "_IODPControllerSetMinLinkRate": {
+      "kind": null
+    },
+    "_IODPControllerSetQualityPattern": {
+      "kind": null
+    },
+    "_IODPControllerSetScramblingInhibited": {
+      "kind": null
+    },
+    "_IODPControllerSetSecureAuxFilter": {
+      "kind": null
+    },
+    "_IODPControllerSetSupportsDownspread": {
+      "kind": null
+    },
+    "_IODPControllerSetSupportsEnhancedMode": {
+      "kind": null
+    },
+    "_IODPCreateStringWithLinkTrainingData": {
+      "kind": null
+    },
+    "_IODPDeviceCreate": {
+      "kind": null
+    },
+    "_IODPDeviceCreateWithLocation": {
+      "kind": null
+    },
+    "_IODPDeviceCreateWithService": {
+      "kind": null
+    },
+    "_IODPDeviceGetAVDevice": {
+      "kind": null
+    },
+    "_IODPDeviceGetController": {
+      "kind": null
+    },
+    "_IODPDeviceGetLinkTrainingData": {
+      "kind": null
+    },
+    "_IODPDeviceGetMaxLaneCount": {
+      "kind": null
+    },
+    "_IODPDeviceGetMaxLinkRate": {
+      "kind": null
+    },
+    "_IODPDeviceGetRevisionMajor": {
+      "kind": null
+    },
+    "_IODPDeviceGetRevisionMinor": {
+      "kind": null
+    },
+    "_IODPDeviceGetSupportsDownspread": {
+      "kind": null
+    },
+    "_IODPDeviceGetSupportsEnhancedMode": {
+      "kind": null
+    },
+    "_IODPDeviceGetSymbolErrorCount": {
+      "kind": null
+    },
+    "_IODPDeviceGetTypeID": {
+      "kind": null
+    },
+    "_IODPDeviceReadDPCD": {
+      "kind": null
+    },
+    "_IODPDeviceSetUpdateMode": {
+      "kind": null
+    },
+    "_IODPDeviceSetUpdated": {
+      "kind": null
+    },
+    "_IODPDeviceTypeString": {
+      "kind": null
+    },
+    "_IODPDeviceWriteDPCD": {
+      "kind": null
+    },
+    "_IODPDriveSettingsAreValid": {
+      "kind": null
+    },
+    "_IODPDriveSettingsEqual": {
+      "kind": null
+    },
+    "_IODPEventLogEventTypeString": {
+      "kind": null
+    },
+    "_IODPHDMIControllerGetPCONStatus": {
+      "kind": null
+    },
+    "_IODPHDMIControllerPortCreate": {
+      "kind": null
+    },
+    "_IODPHDMIControllerPortCreateWithService": {
+      "kind": null
+    },
+    "_IODPHDMIControllerPortDisablePCON": {
+      "kind": null
+    },
+    "_IODPHDMIControllerPortEnablePCON": {
+      "kind": null
+    },
+    "_IODPHDMIControllerPortGetAddress": {
+      "kind": null
+    },
+    "_IODPHDMIControllerPortGetTypeID": {
+      "kind": null
+    },
+    "_IODPHDMIControllerPortSetHDMIHPD": {
+      "kind": null
+    },
+    "_IODPHDMIControllerPortSetPortEnable": {
+      "kind": null
+    },
+    "_IODPInfoFrameSDP": {
+      "kind": null
+    },
+    "_IODPLinkBandwidth": {
+      "kind": null
+    },
+    "_IODPLinkBitRateForLinkSymbolClock": {
+      "kind": null
+    },
+    "_IODPLinkBitRateIsUHBR": {
+      "kind": null
+    },
+    "_IODPLinkRateEnum": {
+      "kind": null
+    },
+    "_IODPLinkRateIsStandard": {
+      "kind": null
+    },
+    "_IODPLinkRateIsUHBR": {
+      "kind": null
+    },
+    "_IODPLinkRateRequiredForVideoBandwidth": {
+      "kind": null
+    },
+    "_IODPLinkRateScalar": {
+      "kind": null
+    },
+    "_IODPLinkSymbolClockForLinkBitRate": {
+      "kind": null
+    },
+    "_IODPLinkSymbolRate": {
+      "kind": null
+    },
+    "_IODPPortCreate": {
+      "kind": null
+    },
+    "_IODPPortCreateWithService": {
+      "kind": null
+    },
+    "_IODPPortGetAVRoot": {
+      "kind": null
+    },
+    "_IODPPortGetAddress": {
+      "kind": null
+    },
+    "_IODPPortGetTypeID": {
+      "kind": null
+    },
+    "_IODPPortGetVirtual": {
+      "kind": null
+    },
+    "_IODPPortSetPortEvent": {
+      "kind": null
+    },
+    "_IODPPortSetVirtual": {
+      "kind": null
+    },
+    "_IODPPortSetVirtualDPCD": {
+      "kind": null
+    },
+    "_IODPPortSetVirtualEDID": {
+      "kind": null
+    },
+    "_IODPQualityPatternName": {
+      "kind": null
+    },
+    "_IODPServiceCreate": {
+      "kind": null
+    },
+    "_IODPServiceCreateWithLocation": {
+      "kind": null
+    },
+    "_IODPServiceCreateWithService": {
+      "kind": null
+    },
+    "_IODPServiceGetAVService": {
+      "kind": null
+    },
+    "_IODPServiceGetDevice": {
+      "kind": null
+    },
+    "_IODPServiceGetSinkCount": {
+      "kind": null
+    },
+    "_IODPServiceGetSymbolErrorCount": {
+      "kind": null
+    },
+    "_IODPServiceGetTypeID": {
+      "kind": null
+    },
+    "_IODPServiceRetrainLink": {
+      "kind": null
+    },
+    "_IODPStreamClockHz": {
+      "kind": null
+    },
+    "_IODPTrainingPatternLength": {
+      "kind": null
+    },
+    "_IODPTrainingPatternName": {
+      "kind": null
+    },
+    "_IODPUnifiedDriveSettings": {
+      "kind": null
+    },
+    "_IODPVideoBandwidth": {
+      "kind": null
+    },
+    "_IODPVideoLinkMainStreamAttributeData": {
+      "kind": null
+    },
+    "_IODPVideoLinkVideoStreamConfigurationSDP": {
+      "kind": null
+    },
+    "_IODataQueueAllocateNotificationPort": {
+      "kind": null
+    },
+    "_IODataQueueDataAvailable": {
+      "kind": null
+    },
+    "_IODataQueueDequeue": {
+      "kind": null
+    },
+    "_IODataQueueEnqueue": {
+      "kind": null
+    },
+    "_IODataQueuePeek": {
+      "kind": null
+    },
+    "_IODataQueueSetNotificationPort": {
+      "kind": null
+    },
+    "_IODataQueueWaitForAvailableData": {
+      "kind": null
+    },
+    "_IODeregisterApp": {
+      "kind": null
+    },
+    "_IODeregisterForRemoteSystemPower": {
+      "kind": null
+    },
+    "_IODeregisterForSystemPower": {
+      "kind": null
+    },
+    "_IODestroyPlugInInterface": {
+      "kind": null
+    },
+    "_IODispatchCalloutFromCFMessage": {
+      "kind": null
+    },
+    "_IODispatchCalloutFromMessage": {
+      "kind": null
+    },
+    "_IODisplayCommitParameters": {
+      "kind": null
+    },
+    "_IODisplayCopyFloatParameters": {
+      "kind": null
+    },
+    "_IODisplayCopyParameters": {
+      "kind": null
+    },
+    "_IODisplayCreateInfoDictionary": {
+      "kind": null
+    },
+    "_IODisplayForFramebuffer": {
+      "kind": null
+    },
+    "_IODisplayGetFloatParameter": {
+      "kind": null
+    },
+    "_IODisplayGetIntegerRangeParameter": {
+      "kind": null
+    },
+    "_IODisplayMatchDictionaries": {
+      "kind": null
+    },
+    "_IODisplaySetFloatParameter": {
+      "kind": null
+    },
+    "_IODisplaySetIntegerParameter": {
+      "kind": null
+    },
+    "_IODisplaySetParameters": {
+      "kind": null
+    },
+    "_IOEthernetControllerCreate": {
+      "kind": null
+    },
+    "_IOEthernetControllerGetBSDSocket": {
+      "kind": null
+    },
+    "_IOEthernetControllerGetIONetworkInterfaceObject": {
+      "kind": null
+    },
+    "_IOEthernetControllerGetTypeID": {
+      "kind": null
+    },
+    "_IOEthernetControllerReadPacket": {
+      "kind": null
+    },
+    "_IOEthernetControllerRegisterBSDAttachCallback": {
+      "kind": null
+    },
+    "_IOEthernetControllerRegisterDisableCallback": {
+      "kind": null
+    },
+    "_IOEthernetControllerRegisterEnableCallback": {
+      "kind": null
+    },
+    "_IOEthernetControllerRegisterPacketAvailableCallback": {
+      "kind": null
+    },
+    "_IOEthernetControllerScheduleWithRunLoop": {
+      "kind": null
+    },
+    "_IOEthernetControllerSetDispatchQueue": {
+      "kind": null
+    },
+    "_IOEthernetControllerSetLinkStatus": {
+      "kind": null
+    },
+    "_IOEthernetControllerSetPowerSavings": {
+      "kind": null
+    },
+    "_IOEthernetControllerUnscheduleFromRunLoop": {
+      "kind": null
+    },
+    "_IOEthernetControllerWritePacket": {
+      "kind": null
+    },
+    "_IOFBCopyI2CInterfaceForBus": {
+      "kind": null
+    },
+    "_IOFBGetI2CInterfaceCount": {
+      "kind": null
+    },
+    "_IOFramebufferOpen": {
+      "kind": null
+    },
+    "_IOGetSystemLoadAdvisory": {
+      "kind": null
+    },
+    "_IOHIDAccessCheckAuditToken": {
+      "kind": null
+    },
+    "_IOHIDAnalyticsEventActivate": {
+      "kind": null
+    },
+    "_IOHIDAnalyticsEventAddField": {
+      "kind": null
+    },
+    "_IOHIDAnalyticsEventAddHistogramField": {
+      "kind": null
+    },
+    "_IOHIDAnalyticsEventCancel": {
+      "kind": null
+    },
+    "_IOHIDAnalyticsEventCreate": {
+      "kind": null
+    },
+    "_IOHIDAnalyticsEventSetIntegerValueForField": {
+      "kind": null
+    },
+    "_IOHIDAnalyticsEventSetStringValueForField": {
+      "kind": null
+    },
+    "_IOHIDAnalyticsHistogramEventCreate": {
+      "kind": null
+    },
+    "_IOHIDAnalyticsHistogramEventSetIntegerValue": {
+      "kind": null
+    },
+    "_IOHIDCheckAccess": {
+      "kind": null
+    },
+    "_IOHIDConnectionFilterActivate": {
+      "kind": null
+    },
+    "_IOHIDConnectionFilterCancel": {
+      "kind": null
+    },
+    "_IOHIDConnectionFilterCopyProperty": {
+      "kind": null
+    },
+    "_IOHIDConnectionFilterCreate": {
+      "kind": null
+    },
+    "_IOHIDConnectionFilterFilterEvent": {
+      "kind": null
+    },
+    "_IOHIDConnectionFilterGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDConnectionFilterSetCancelHandler": {
+      "kind": null
+    },
+    "_IOHIDConnectionFilterSetDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDConnectionFilterSetProperty": {
+      "kind": null
+    },
+    "_IOHIDCopyCFTypeParameter": {
+      "kind": null
+    },
+    "_IOHIDCopyHIDParameterFromEventSystem": {
+      "kind": null
+    },
+    "_IOHIDCreateSharedMemory": {
+      "kind": null
+    },
+    "_IOHIDDeviceActivate": {
+      "kind": null
+    },
+    "_IOHIDDeviceCancel": {
+      "kind": null
+    },
+    "_IOHIDDeviceClose": {
+      "kind": null
+    },
+    "_IOHIDDeviceConformsTo": {
+      "kind": null
+    },
+    "_IOHIDDeviceCopyDescription": {
+      "kind": null
+    },
+    "_IOHIDDeviceCopyMatchingElements": {
+      "kind": null
+    },
+    "_IOHIDDeviceCopyValueMultiple": {
+      "kind": null
+    },
+    "_IOHIDDeviceCopyValueMultipleWithCallback": {
+      "kind": null
+    },
+    "_IOHIDDeviceCreate": {
+      "kind": null
+    },
+    "_IOHIDDeviceGetProperty": {
+      "kind": null
+    },
+    "_IOHIDDeviceGetRegistryEntryID": {
+      "kind": null
+    },
+    "_IOHIDDeviceGetReport": {
+      "kind": null
+    },
+    "_IOHIDDeviceGetReportWithCallback": {
+      "kind": null
+    },
+    "_IOHIDDeviceGetService": {
+      "kind": null
+    },
+    "_IOHIDDeviceGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDDeviceGetValue": {
+      "kind": null
+    },
+    "_IOHIDDeviceGetValueWithCallback": {
+      "kind": null
+    },
+    "_IOHIDDeviceGetValueWithOptions": {
+      "kind": null
+    },
+    "_IOHIDDeviceOpen": {
+      "kind": null
+    },
+    "_IOHIDDeviceRegisterInputReportCallback": {
+      "kind": null
+    },
+    "_IOHIDDeviceRegisterInputReportWithTimeStampCallback": {
+      "kind": null
+    },
+    "_IOHIDDeviceRegisterInputValueCallback": {
+      "kind": null
+    },
+    "_IOHIDDeviceRegisterRemovalCallback": {
+      "kind": null
+    },
+    "_IOHIDDeviceScheduleWithRunLoop": {
+      "kind": null
+    },
+    "_IOHIDDeviceSetCancelHandler": {
+      "kind": null
+    },
+    "_IOHIDDeviceSetDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDDeviceSetInputValueMatching": {
+      "kind": null
+    },
+    "_IOHIDDeviceSetInputValueMatchingMultiple": {
+      "kind": null
+    },
+    "_IOHIDDeviceSetProperty": {
+      "kind": null
+    },
+    "_IOHIDDeviceSetReport": {
+      "kind": null
+    },
+    "_IOHIDDeviceSetReportWithCallback": {
+      "kind": null
+    },
+    "_IOHIDDeviceSetValue": {
+      "kind": null
+    },
+    "_IOHIDDeviceSetValueMultiple": {
+      "kind": null
+    },
+    "_IOHIDDeviceSetValueMultipleWithCallback": {
+      "kind": null
+    },
+    "_IOHIDDeviceSetValueWithCallback": {
+      "kind": null
+    },
+    "_IOHIDDeviceUnscheduleFromRunLoop": {
+      "kind": null
+    },
+    "_IOHIDElementAttach": {
+      "kind": null
+    },
+    "_IOHIDElementCopyAttached": {
+      "kind": null
+    },
+    "_IOHIDElementCreateWithDictionary": {
+      "kind": null
+    },
+    "_IOHIDElementDetach": {
+      "kind": null
+    },
+    "_IOHIDElementGetChildren": {
+      "kind": null
+    },
+    "_IOHIDElementGetCollectionType": {
+      "kind": null
+    },
+    "_IOHIDElementGetCookie": {
+      "kind": null
+    },
+    "_IOHIDElementGetDevice": {
+      "kind": null
+    },
+    "_IOHIDElementGetDuplicateIndex": {
+      "kind": null
+    },
+    "_IOHIDElementGetLogicalMax": {
+      "kind": null
+    },
+    "_IOHIDElementGetLogicalMin": {
+      "kind": null
+    },
+    "_IOHIDElementGetName": {
+      "kind": null
+    },
+    "_IOHIDElementGetParent": {
+      "kind": null
+    },
+    "_IOHIDElementGetPhysicalMax": {
+      "kind": null
+    },
+    "_IOHIDElementGetPhysicalMin": {
+      "kind": null
+    },
+    "_IOHIDElementGetProperty": {
+      "kind": null
+    },
+    "_IOHIDElementGetReportCount": {
+      "kind": null
+    },
+    "_IOHIDElementGetReportID": {
+      "kind": null
+    },
+    "_IOHIDElementGetReportSize": {
+      "kind": null
+    },
+    "_IOHIDElementGetType": {
+      "kind": null
+    },
+    "_IOHIDElementGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDElementGetUnit": {
+      "kind": null
+    },
+    "_IOHIDElementGetUnitExponent": {
+      "kind": null
+    },
+    "_IOHIDElementGetUsage": {
+      "kind": null
+    },
+    "_IOHIDElementGetUsagePage": {
+      "kind": null
+    },
+    "_IOHIDElementHasNullState": {
+      "kind": null
+    },
+    "_IOHIDElementHasPreferredState": {
+      "kind": null
+    },
+    "_IOHIDElementIsArray": {
+      "kind": null
+    },
+    "_IOHIDElementIsNonLinear": {
+      "kind": null
+    },
+    "_IOHIDElementIsRelative": {
+      "kind": null
+    },
+    "_IOHIDElementIsVirtual": {
+      "kind": null
+    },
+    "_IOHIDElementIsWrapping": {
+      "kind": null
+    },
+    "_IOHIDElementSetProperty": {
+      "kind": null
+    },
+    "_IOHIDEventAppendEvent": {
+      "kind": null
+    },
+    "_IOHIDEventConformsTo": {
+      "kind": null
+    },
+    "_IOHIDEventConformsToWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventCopyDescription": {
+      "kind": null
+    },
+    "_IOHIDEventCreate": {
+      "kind": null
+    },
+    "_IOHIDEventCreateAccelerometerEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateAccelerometerEventWithType": {
+      "kind": null
+    },
+    "_IOHIDEventCreateAmbientLightSensorEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateArrayOfEventsWithType": {
+      "kind": null
+    },
+    "_IOHIDEventCreateAtmosphericPressureEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateBiometricEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateBoundaryScrollEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateBrightnessEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateButtonEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateButtonEventWithPressure": {
+      "kind": null
+    },
+    "_IOHIDEventCreateCollectionEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateCollectionEventWithUsage": {
+      "kind": null
+    },
+    "_IOHIDEventCreateCompassEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateCompassEventWithType": {
+      "kind": null
+    },
+    "_IOHIDEventCreateCopy": {
+      "kind": null
+    },
+    "_IOHIDEventCreateData": {
+      "kind": null
+    },
+    "_IOHIDEventCreateDataInternal": {
+      "kind": null
+    },
+    "_IOHIDEventCreateDeviceOrientationEventWithUsage": {
+      "kind": null
+    },
+    "_IOHIDEventCreateDigitizerEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateDigitizerFingerEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateDigitizerFingerEventWithQuality": {
+      "kind": null
+    },
+    "_IOHIDEventCreateDigitizerStylusEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateDigitizerStylusEventWithPolarOrientation": {
+      "kind": null
+    },
+    "_IOHIDEventCreateDockSwipeEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateFluidTouchGestureEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateForceEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateForceStageEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateGameControllerEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateGenericGestureEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateGyroEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateGyroEventWithType": {
+      "kind": null
+    },
+    "_IOHIDEventCreateHeartRateEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateKeyboardEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateLEDEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateMotionActivtyEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateMotionGestureEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateMouseEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateNavigationSwipeEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateOrientationEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreatePolarOrientationEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateProgressEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateProximtyEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateProximtyLevelEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateProximtyProbabilityEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateQuaternionOrientationEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateRelativePointerEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateRotationEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateScaleEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateScrollEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateSwipeEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateSymbolicHotKeyEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateTouchSensitiveButtonEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateTouchSensitiveButtonEventWithRadius": {
+      "kind": null
+    },
+    "_IOHIDEventCreateTranslationEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateUnicodeEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateUnicodeEventWithQuality": {
+      "kind": null
+    },
+    "_IOHIDEventCreateVelocityEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateVendorDefinedEvent": {
+      "kind": null
+    },
+    "_IOHIDEventCreateWithBytes": {
+      "kind": null
+    },
+    "_IOHIDEventCreateWithBytesInternal": {
+      "kind": null
+    },
+    "_IOHIDEventCreateWithData": {
+      "kind": null
+    },
+    "_IOHIDEventCreateWithDataInternal": {
+      "kind": null
+    },
+    "_IOHIDEventCreateZoomToggleEvent": {
+      "kind": null
+    },
+    "_IOHIDEventGetAttributeData": {
+      "kind": null
+    },
+    "_IOHIDEventGetAttributeDataLength": {
+      "kind": null
+    },
+    "_IOHIDEventGetAttributeDataPtr": {
+      "kind": null
+    },
+    "_IOHIDEventGetChildren": {
+      "kind": null
+    },
+    "_IOHIDEventGetDataLength": {
+      "kind": null
+    },
+    "_IOHIDEventGetDataLengthInternal": {
+      "kind": null
+    },
+    "_IOHIDEventGetDataValue": {
+      "kind": null
+    },
+    "_IOHIDEventGetDataValueWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventGetDoubleValue": {
+      "kind": null
+    },
+    "_IOHIDEventGetDoubleValueWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventGetEvent": {
+      "kind": null
+    },
+    "_IOHIDEventGetEventFlags": {
+      "kind": null
+    },
+    "_IOHIDEventGetEventWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventGetFloatMultiple": {
+      "kind": null
+    },
+    "_IOHIDEventGetFloatMultipleWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventGetFloatValue": {
+      "kind": null
+    },
+    "_IOHIDEventGetFloatValueWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventGetIntegerMultiple": {
+      "kind": null
+    },
+    "_IOHIDEventGetIntegerMultipleWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventGetIntegerValue": {
+      "kind": null
+    },
+    "_IOHIDEventGetIntegerValueWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventGetLatency": {
+      "kind": null
+    },
+    "_IOHIDEventGetParent": {
+      "kind": null
+    },
+    "_IOHIDEventGetPhase": {
+      "kind": null
+    },
+    "_IOHIDEventGetPolicy": {
+      "kind": null
+    },
+    "_IOHIDEventGetPosition": {
+      "kind": null
+    },
+    "_IOHIDEventGetPositionWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventGetScrollMomentum": {
+      "kind": null
+    },
+    "_IOHIDEventGetSenderID": {
+      "kind": null
+    },
+    "_IOHIDEventGetTimeStamp": {
+      "kind": null
+    },
+    "_IOHIDEventGetTimeStampOfType": {
+      "kind": null
+    },
+    "_IOHIDEventGetTimeStampType": {
+      "kind": null
+    },
+    "_IOHIDEventGetType": {
+      "kind": null
+    },
+    "_IOHIDEventGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDEventGetTypeString": {
+      "kind": null
+    },
+    "_IOHIDEventGetUInt64Multiple": {
+      "kind": null
+    },
+    "_IOHIDEventGetUInt64MultipleWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventGetUInt64Value": {
+      "kind": null
+    },
+    "_IOHIDEventGetUInt64ValueWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventGetVendorDefinedData": {
+      "kind": null
+    },
+    "_IOHIDEventIsAbsolute": {
+      "kind": null
+    },
+    "_IOHIDEventIsRepeat": {
+      "kind": null
+    },
+    "_IOHIDEventNeedsUngroupForLegacy": {
+      "kind": null
+    },
+    "_IOHIDEventQueueCreate": {
+      "kind": null
+    },
+    "_IOHIDEventQueueCreateWithVM": {
+      "kind": null
+    },
+    "_IOHIDEventQueueDequeueCopy": {
+      "kind": null
+    },
+    "_IOHIDEventQueueEnqueue": {
+      "kind": null
+    },
+    "_IOHIDEventQueueGetMemoryHandle": {
+      "kind": null
+    },
+    "_IOHIDEventQueueGetNotificationPort": {
+      "kind": null
+    },
+    "_IOHIDEventQueueGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDEventQueueIsActive": {
+      "kind": null
+    },
+    "_IOHIDEventQueueNotify": {
+      "kind": null
+    },
+    "_IOHIDEventQueueResume": {
+      "kind": null
+    },
+    "_IOHIDEventQueueSetNotificationPort": {
+      "kind": null
+    },
+    "_IOHIDEventQueueStart": {
+      "kind": null
+    },
+    "_IOHIDEventQueueStop": {
+      "kind": null
+    },
+    "_IOHIDEventQueueSuspend": {
+      "kind": null
+    },
+    "_IOHIDEventReadBytes": {
+      "kind": null
+    },
+    "_IOHIDEventReadBytesInternal": {
+      "kind": null
+    },
+    "_IOHIDEventRemoveEvent": {
+      "kind": null
+    },
+    "_IOHIDEventServerCreate": {
+      "kind": null
+    },
+    "_IOHIDEventServerGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDEventServerScheduleWithDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDEventServerUnscheduleFromDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDEventSetAttributeData": {
+      "kind": null
+    },
+    "_IOHIDEventSetDoubleMultiple": {
+      "kind": null
+    },
+    "_IOHIDEventSetDoubleMultipleWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventSetDoubleValue": {
+      "kind": null
+    },
+    "_IOHIDEventSetDoubleValueWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventSetEventFlags": {
+      "kind": null
+    },
+    "_IOHIDEventSetFloatMultiple": {
+      "kind": null
+    },
+    "_IOHIDEventSetFloatMultipleWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventSetFloatValue": {
+      "kind": null
+    },
+    "_IOHIDEventSetFloatValueWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventSetIntegerMultiple": {
+      "kind": null
+    },
+    "_IOHIDEventSetIntegerMultipleWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventSetIntegerValue": {
+      "kind": null
+    },
+    "_IOHIDEventSetIntegerValueWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventSetPhase": {
+      "kind": null
+    },
+    "_IOHIDEventSetPosition": {
+      "kind": null
+    },
+    "_IOHIDEventSetPositionWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventSetRepeat": {
+      "kind": null
+    },
+    "_IOHIDEventSetScrollMomentum": {
+      "kind": null
+    },
+    "_IOHIDEventSetSenderID": {
+      "kind": null
+    },
+    "_IOHIDEventSetTimeStamp": {
+      "kind": null
+    },
+    "_IOHIDEventSetTimeStampOfType": {
+      "kind": null
+    },
+    "_IOHIDEventSetUInt64Multiple": {
+      "kind": null
+    },
+    "_IOHIDEventSetUInt64MultipleWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventSetUInt64Value": {
+      "kind": null
+    },
+    "_IOHIDEventSetUInt64ValueWithOptions": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClient": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientActivate": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientCancel": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientCopyProperty": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientCopyServiceForRegistryID": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientCopyServices": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientCreate": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientCreateSimpleClient": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientCreateWithType": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientDispatchEvent": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientGetTypeString": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientRegisterDeviceMatchingBlock": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientRegisterDeviceMatchingCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientRegisterEventBlock": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientRegisterEventCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientRegisterEventFilterBlock": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientRegisterEventFilterBlockWithPriority": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientRegisterEventFilterCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientRegisterEventFilterCallbackWithPriority": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientRegisterPropertyChangedCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientRegisterResetCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientRegistryIDConformsTo": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientScheduleWithDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientScheduleWithRunLoop": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientSetCancelHandler": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientSetDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientSetMatching": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientSetMatchingMultiple": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientSetProperty": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientUnregisterDeviceMatchingBlock": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientUnregisterDeviceMatchingCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientUnregisterEventBlock": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientUnregisterEventCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientUnregisterEventFilterBlock": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientUnregisterEventFilterCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientUnregisterPropertyChangedCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientUnregisterResetCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientUnscheduleFromDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClientUnscheduleWithRunLoop": {
+      "kind": null
+    },
+    "_IOHIDEventSystemClose": {
+      "kind": null
+    },
+    "_IOHIDEventSystemConnectionCopyDescription": {
+      "kind": null
+    },
+    "_IOHIDEventSystemConnectionDispatchEvent": {
+      "kind": null
+    },
+    "_IOHIDEventSystemConnectionGetAttribute": {
+      "kind": null
+    },
+    "_IOHIDEventSystemConnectionGetAuditToken": {
+      "kind": null
+    },
+    "_IOHIDEventSystemConnectionGetEntitlements": {
+      "kind": null
+    },
+    "_IOHIDEventSystemConnectionGetProcName": {
+      "kind": null
+    },
+    "_IOHIDEventSystemConnectionGetTaskNamePort": {
+      "kind": null
+    },
+    "_IOHIDEventSystemConnectionGetType": {
+      "kind": null
+    },
+    "_IOHIDEventSystemConnectionGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDEventSystemConnectionGetTypeString": {
+      "kind": null
+    },
+    "_IOHIDEventSystemConnectionGetUUID": {
+      "kind": null
+    },
+    "_IOHIDEventSystemConnectionHasEntitlement": {
+      "kind": null
+    },
+    "_IOHIDEventSystemCopyConnections": {
+      "kind": null
+    },
+    "_IOHIDEventSystemCopyEvent": {
+      "kind": null
+    },
+    "_IOHIDEventSystemCopyMatchingServices": {
+      "kind": null
+    },
+    "_IOHIDEventSystemCopyService": {
+      "kind": null
+    },
+    "_IOHIDEventSystemCopyServices": {
+      "kind": null
+    },
+    "_IOHIDEventSystemCreate": {
+      "kind": null
+    },
+    "_IOHIDEventSystemGetProperty": {
+      "kind": null
+    },
+    "_IOHIDEventSystemGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDEventSystemOpen": {
+      "kind": null
+    },
+    "_IOHIDEventSystemRegisterConnectionAdditionCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemRegisterConnectionRemovalCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemRegisterPropertyChangedNotification": {
+      "kind": null
+    },
+    "_IOHIDEventSystemRegisterServicesCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemRematchServices": {
+      "kind": null
+    },
+    "_IOHIDEventSystemSetCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemSetProperty": {
+      "kind": null
+    },
+    "_IOHIDEventSystemUnregisterConnectionAdditionCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemUnregisterConnectionRemovalCallback": {
+      "kind": null
+    },
+    "_IOHIDEventSystemUnregisterPropertyChangedNotification": {
+      "kind": null
+    },
+    "_IOHIDEventSystemUnregisterServicesCallback": {
+      "kind": null
+    },
+    "_IOHIDEventTypeGetName": {
+      "kind": null
+    },
+    "_IOHIDGetAccelerationWithKey": {
+      "kind": null
+    },
+    "_IOHIDGetActivityState": {
+      "kind": null
+    },
+    "_IOHIDGetButtonEventNum": {
+      "kind": null
+    },
+    "_IOHIDGetModifierLockState": {
+      "kind": null
+    },
+    "_IOHIDGetMouseAcceleration": {
+      "kind": null
+    },
+    "_IOHIDGetMouseButtonMode": {
+      "kind": null
+    },
+    "_IOHIDGetParameter": {
+      "kind": null
+    },
+    "_IOHIDGetScrollAcceleration": {
+      "kind": null
+    },
+    "_IOHIDGetStateForSelector": {
+      "kind": null
+    },
+    "_IOHIDManagerActivate": {
+      "kind": null
+    },
+    "_IOHIDManagerCancel": {
+      "kind": null
+    },
+    "_IOHIDManagerClose": {
+      "kind": null
+    },
+    "_IOHIDManagerCopyDevices": {
+      "kind": null
+    },
+    "_IOHIDManagerCreate": {
+      "kind": null
+    },
+    "_IOHIDManagerGetProperty": {
+      "kind": null
+    },
+    "_IOHIDManagerGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDManagerOpen": {
+      "kind": null
+    },
+    "_IOHIDManagerRegisterDeviceMatchingCallback": {
+      "kind": null
+    },
+    "_IOHIDManagerRegisterDeviceRemovalCallback": {
+      "kind": null
+    },
+    "_IOHIDManagerRegisterInputReportCallback": {
+      "kind": null
+    },
+    "_IOHIDManagerRegisterInputReportWithTimeStampCallback": {
+      "kind": null
+    },
+    "_IOHIDManagerRegisterInputValueCallback": {
+      "kind": null
+    },
+    "_IOHIDManagerSaveToPropertyDomain": {
+      "kind": null
+    },
+    "_IOHIDManagerScheduleWithRunLoop": {
+      "kind": null
+    },
+    "_IOHIDManagerSetCancelHandler": {
+      "kind": null
+    },
+    "_IOHIDManagerSetDeviceMatching": {
+      "kind": null
+    },
+    "_IOHIDManagerSetDeviceMatchingMultiple": {
+      "kind": null
+    },
+    "_IOHIDManagerSetDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDManagerSetInputValueMatching": {
+      "kind": null
+    },
+    "_IOHIDManagerSetInputValueMatchingMultiple": {
+      "kind": null
+    },
+    "_IOHIDManagerSetProperty": {
+      "kind": null
+    },
+    "_IOHIDManagerUnscheduleFromRunLoop": {
+      "kind": null
+    },
+    "_IOHIDNotificationCreate": {
+      "kind": null
+    },
+    "_IOHIDNotificationGetClientCallback": {
+      "kind": null
+    },
+    "_IOHIDNotificationGetClientRefcon": {
+      "kind": null
+    },
+    "_IOHIDNotificationGetClientTarget": {
+      "kind": null
+    },
+    "_IOHIDNotificationGetOwnerCallback": {
+      "kind": null
+    },
+    "_IOHIDNotificationGetOwnerRefcon": {
+      "kind": null
+    },
+    "_IOHIDNotificationGetOwnerTarget": {
+      "kind": null
+    },
+    "_IOHIDNotificationGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDNotificationInvalidate": {
+      "kind": null
+    },
+    "_IOHIDNotificationSignalWithBlock": {
+      "kind": null
+    },
+    "_IOHIDPostEvent": {
+      "kind": null
+    },
+    "_IOHIDPreferencesCopy": {
+      "kind": null
+    },
+    "_IOHIDPreferencesCopyDomain": {
+      "kind": null
+    },
+    "_IOHIDPreferencesCopyDomainForInstance": {
+      "kind": null
+    },
+    "_IOHIDPreferencesCopyForInstance": {
+      "kind": null
+    },
+    "_IOHIDPreferencesCopyMultiple": {
+      "kind": null
+    },
+    "_IOHIDPreferencesCopyMultipleForInstance": {
+      "kind": null
+    },
+    "_IOHIDPreferencesCreateInstance": {
+      "kind": null
+    },
+    "_IOHIDPreferencesSet": {
+      "kind": null
+    },
+    "_IOHIDPreferencesSetDomain": {
+      "kind": null
+    },
+    "_IOHIDPreferencesSetDomainForInstance": {
+      "kind": null
+    },
+    "_IOHIDPreferencesSetForInstance": {
+      "kind": null
+    },
+    "_IOHIDPreferencesSetMultiple": {
+      "kind": null
+    },
+    "_IOHIDPreferencesSetMultipleForInstance": {
+      "kind": null
+    },
+    "_IOHIDPreferencesSynchronize": {
+      "kind": null
+    },
+    "_IOHIDPreferencesSynchronizeForInstance": {
+      "kind": null
+    },
+    "_IOHIDQueueActivate": {
+      "kind": null
+    },
+    "_IOHIDQueueAddElement": {
+      "kind": null
+    },
+    "_IOHIDQueueCancel": {
+      "kind": null
+    },
+    "_IOHIDQueueContainsElement": {
+      "kind": null
+    },
+    "_IOHIDQueueCopyNextValue": {
+      "kind": null
+    },
+    "_IOHIDQueueCopyNextValueWithTimeout": {
+      "kind": null
+    },
+    "_IOHIDQueueCreate": {
+      "kind": null
+    },
+    "_IOHIDQueueGetDepth": {
+      "kind": null
+    },
+    "_IOHIDQueueGetDevice": {
+      "kind": null
+    },
+    "_IOHIDQueueGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDQueueRegisterValueAvailableCallback": {
+      "kind": null
+    },
+    "_IOHIDQueueRemoveElement": {
+      "kind": null
+    },
+    "_IOHIDQueueScheduleWithRunLoop": {
+      "kind": null
+    },
+    "_IOHIDQueueSetCancelHandler": {
+      "kind": null
+    },
+    "_IOHIDQueueSetDepth": {
+      "kind": null
+    },
+    "_IOHIDQueueSetDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDQueueStart": {
+      "kind": null
+    },
+    "_IOHIDQueueStop": {
+      "kind": null
+    },
+    "_IOHIDQueueUnscheduleFromRunLoop": {
+      "kind": null
+    },
+    "_IOHIDRegisterVirtualDisplay": {
+      "kind": null
+    },
+    "_IOHIDRequestAccess": {
+      "kind": null
+    },
+    "_IOHIDServiceCheckEntitlements": {
+      "kind": null
+    },
+    "_IOHIDServiceClientConformsTo": {
+      "kind": null
+    },
+    "_IOHIDServiceClientCopyDescription": {
+      "kind": null
+    },
+    "_IOHIDServiceClientCopyEvent": {
+      "kind": null
+    },
+    "_IOHIDServiceClientCopyMatchingEvent": {
+      "kind": null
+    },
+    "_IOHIDServiceClientCopyProperties": {
+      "kind": null
+    },
+    "_IOHIDServiceClientCopyProperty": {
+      "kind": null
+    },
+    "_IOHIDServiceClientFastPathCopyEvent": {
+      "kind": null
+    },
+    "_IOHIDServiceClientFastPathCopyEventWithStatus": {
+      "kind": null
+    },
+    "_IOHIDServiceClientFastPathCopyProperty": {
+      "kind": null
+    },
+    "_IOHIDServiceClientFastPathInit": {
+      "kind": null
+    },
+    "_IOHIDServiceClientFastPathInvalidate": {
+      "kind": null
+    },
+    "_IOHIDServiceClientFastPathSetProperty": {
+      "kind": null
+    },
+    "_IOHIDServiceClientGetRegistryID": {
+      "kind": null
+    },
+    "_IOHIDServiceClientGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDServiceClientRegisterRemovalBlock": {
+      "kind": null
+    },
+    "_IOHIDServiceClientRegisterRemovalCallback": {
+      "kind": null
+    },
+    "_IOHIDServiceClientSetElementValue": {
+      "kind": null
+    },
+    "_IOHIDServiceClientSetProperty": {
+      "kind": null
+    },
+    "_IOHIDServiceConformsTo": {
+      "kind": null
+    },
+    "_IOHIDServiceConnectionCacheContainsKey": {
+      "kind": null
+    },
+    "_IOHIDServiceConnectionCacheCopyDebugInfo": {
+      "kind": null
+    },
+    "_IOHIDServiceConnectionCacheCopyValueForKey": {
+      "kind": null
+    },
+    "_IOHIDServiceConnectionCacheCreate": {
+      "kind": null
+    },
+    "_IOHIDServiceConnectionCacheGetReportDeadline": {
+      "kind": null
+    },
+    "_IOHIDServiceConnectionCacheGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDServiceConnectionCacheSetReportDeadline": {
+      "kind": null
+    },
+    "_IOHIDServiceConnectionCacheSetValueForKey": {
+      "kind": null
+    },
+    "_IOHIDServiceCopyDescription": {
+      "kind": null
+    },
+    "_IOHIDServiceCopyEvent": {
+      "kind": null
+    },
+    "_IOHIDServiceCopyEventForClient": {
+      "kind": null
+    },
+    "_IOHIDServiceCopyMatchingEvent": {
+      "kind": null
+    },
+    "_IOHIDServiceCopyProperty": {
+      "kind": null
+    },
+    "_IOHIDServiceCreatePropertyChangedNotification": {
+      "kind": null
+    },
+    "_IOHIDServiceCreateRemovalNotification": {
+      "kind": null
+    },
+    "_IOHIDServiceCreateRequestTerminationNotification": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterClientNotification": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterClose": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterCompare": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterCopyPropertyForClient": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterCreate": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterCreateWithClass": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterFilterCopyEvent": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterFilterCopyMatchingEvent": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterFilterEvent": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterFilterEventForClient": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterFilterSetPropertyForClient": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterGetMatchScore": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterGetStateMask": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterGetType": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterMatch": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterOpen": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterSchedule": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterSetCancelHandler": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterSetEventCallback": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterSetOutputEvent": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterSetPropertyForClient": {
+      "kind": null
+    },
+    "_IOHIDServiceFilterUnschedule": {
+      "kind": null
+    },
+    "_IOHIDServiceGetProperty": {
+      "kind": null
+    },
+    "_IOHIDServiceGetRegistryID": {
+      "kind": null
+    },
+    "_IOHIDServiceGetService": {
+      "kind": null
+    },
+    "_IOHIDServiceGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDServiceMatchPropertyTable": {
+      "kind": null
+    },
+    "_IOHIDServiceRegister": {
+      "kind": null
+    },
+    "_IOHIDServiceRequestTerminate": {
+      "kind": null
+    },
+    "_IOHIDServiceSetElementValue": {
+      "kind": null
+    },
+    "_IOHIDServiceSetOutputEvent": {
+      "kind": null
+    },
+    "_IOHIDServiceSetProperty": {
+      "kind": null
+    },
+    "_IOHIDServiceWorkIntervalCancel": {
+      "kind": null
+    },
+    "_IOHIDServiceWorkIntervalFinish": {
+      "kind": null
+    },
+    "_IOHIDServiceWorkIntervalStart": {
+      "kind": null
+    },
+    "_IOHIDServiceWorkIntervalUpdate": {
+      "kind": null
+    },
+    "_IOHIDSessionAddService": {
+      "kind": null
+    },
+    "_IOHIDSessionClose": {
+      "kind": null
+    },
+    "_IOHIDSessionCopyEvent": {
+      "kind": null
+    },
+    "_IOHIDSessionCreate": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterClose": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterCopyEvent": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterCreate": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterCreateWithClass": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterFilterCopyEvent": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterFilterEvent": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterFilterEventToConnection": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterGetPropertyForClient": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterGetType": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterOpen": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterRegisterService": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterScheduleWithDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterSetPropertyForClient": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterUnregisterService": {
+      "kind": null
+    },
+    "_IOHIDSessionFilterUnscheduleFromDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDSessionGetEventSystem": {
+      "kind": null
+    },
+    "_IOHIDSessionGetFilters": {
+      "kind": null
+    },
+    "_IOHIDSessionGetProperty": {
+      "kind": null
+    },
+    "_IOHIDSessionGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDSessionOpen": {
+      "kind": null
+    },
+    "_IOHIDSessionRemoveService": {
+      "kind": null
+    },
+    "_IOHIDSessionSetProperty": {
+      "kind": null
+    },
+    "_IOHIDSetAccelerationWithKey": {
+      "kind": null
+    },
+    "_IOHIDSetCFTypeParameter": {
+      "kind": null
+    },
+    "_IOHIDSetCursorBounds": {
+      "kind": null
+    },
+    "_IOHIDSetCursorEnable": {
+      "kind": null
+    },
+    "_IOHIDSetEventsEnable": {
+      "kind": null
+    },
+    "_IOHIDSetFixedMouseLocation": {
+      "kind": null
+    },
+    "_IOHIDSetFixedMouseLocationWithTimeStamp": {
+      "kind": null
+    },
+    "_IOHIDSetHIDParameterToEventSystem": {
+      "kind": null
+    },
+    "_IOHIDSetModifierLockState": {
+      "kind": null
+    },
+    "_IOHIDSetMouseAcceleration": {
+      "kind": null
+    },
+    "_IOHIDSetMouseButtonMode": {
+      "kind": null
+    },
+    "_IOHIDSetMouseLocation": {
+      "kind": null
+    },
+    "_IOHIDSetOnScreenCursorBounds": {
+      "kind": null
+    },
+    "_IOHIDSetParameter": {
+      "kind": null
+    },
+    "_IOHIDSetScrollAcceleration": {
+      "kind": null
+    },
+    "_IOHIDSetStateForSelector": {
+      "kind": null
+    },
+    "_IOHIDSetVirtualDisplayBounds": {
+      "kind": null
+    },
+    "_IOHIDTransactionAddElement": {
+      "kind": null
+    },
+    "_IOHIDTransactionClear": {
+      "kind": null
+    },
+    "_IOHIDTransactionCommit": {
+      "kind": null
+    },
+    "_IOHIDTransactionCommitWithCallback": {
+      "kind": null
+    },
+    "_IOHIDTransactionContainsElement": {
+      "kind": null
+    },
+    "_IOHIDTransactionCreate": {
+      "kind": null
+    },
+    "_IOHIDTransactionGetDevice": {
+      "kind": null
+    },
+    "_IOHIDTransactionGetDirection": {
+      "kind": null
+    },
+    "_IOHIDTransactionGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDTransactionGetValue": {
+      "kind": null
+    },
+    "_IOHIDTransactionRemoveElement": {
+      "kind": null
+    },
+    "_IOHIDTransactionScheduleWithRunLoop": {
+      "kind": null
+    },
+    "_IOHIDTransactionSetDirection": {
+      "kind": null
+    },
+    "_IOHIDTransactionSetValue": {
+      "kind": null
+    },
+    "_IOHIDTransactionUnscheduleFromRunLoop": {
+      "kind": null
+    },
+    "_IOHIDUnregisterVirtualDisplay": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceActivate": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceCancel": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceCopyProperty": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceCopyService": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceCreate": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceCreateWithOptions": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceCreateWithProperties": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceHandleReport": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceHandleReportAsync": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceHandleReportAsyncWithTimeStamp": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceHandleReportWithTimeStamp": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceRegisterGetReportBlock": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceRegisterGetReportCallback": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceRegisterGetReportWithReturnLengthCallback": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceRegisterSetReportBlock": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceRegisterSetReportCallback": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceScheduleWithDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceScheduleWithRunLoop": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceSetCancelHandler": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceSetDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceSetProperty": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceUnscheduleFromDispatchQueue": {
+      "kind": null
+    },
+    "_IOHIDUserDeviceUnscheduleFromRunLoop": {
+      "kind": null
+    },
+    "_IOHIDValueCreateWithBytes": {
+      "kind": null
+    },
+    "_IOHIDValueCreateWithBytesNoCopy": {
+      "kind": null
+    },
+    "_IOHIDValueCreateWithIntegerValue": {
+      "kind": null
+    },
+    "_IOHIDValueGetBytePtr": {
+      "kind": null
+    },
+    "_IOHIDValueGetElement": {
+      "kind": null
+    },
+    "_IOHIDValueGetIntegerValue": {
+      "kind": null
+    },
+    "_IOHIDValueGetLength": {
+      "kind": null
+    },
+    "_IOHIDValueGetScaledValue": {
+      "kind": null
+    },
+    "_IOHIDValueGetTimeStamp": {
+      "kind": null
+    },
+    "_IOHIDValueGetTypeID": {
+      "kind": null
+    },
+    "_IOHIDVirtualServiceClientCreate": {
+      "kind": null
+    },
+    "_IOHIDVirtualServiceClientCreateWithCallbacks": {
+      "kind": null
+    },
+    "_IOHIDVirtualServiceClientDispatchEvent": {
+      "kind": null
+    },
+    "_IOHIDVirtualServiceClientRemove": {
+      "kind": null
+    },
+    "_IOI2CCopyInterfaceForID": {
+      "kind": null
+    },
+    "_IOI2CInterfaceClose": {
+      "kind": null
+    },
+    "_IOI2CInterfaceOpen": {
+      "kind": null
+    },
+    "_IOI2CSendRequest": {
+      "kind": null
+    },
+    "_IOInitContainerClasses": {
+      "kind": null
+    },
+    "_IOIteratorIsValid": {
+      "kind": null
+    },
+    "_IOIteratorNext": {
+      "kind": null
+    },
+    "_IOIteratorReset": {
+      "kind": null
+    },
+    "_IOKitGetBusyState": {
+      "kind": null
+    },
+    "_IOKitWaitQuiet": {
+      "kind": null
+    },
+    "_IOKitWaitQuietWithOptions": {
+      "kind": null
+    },
+    "_IOLoadPEFsFromURL": {
+      "kind": null
+    },
+    "_IOMIGMachPortCacheAdd": {
+      "kind": null
+    },
+    "_IOMIGMachPortCacheCopy": {
+      "kind": null
+    },
+    "_IOMIGMachPortCacheRemove": {
+      "kind": null
+    },
+    "_IOMIGMachPortCreate": {
+      "kind": null
+    },
+    "_IOMIGMachPortGetPort": {
+      "kind": null
+    },
+    "_IOMIGMachPortGetTypeID": {
+      "kind": null
+    },
+    "_IOMIGMachPortRegisterDemuxCallback": {
+      "kind": null
+    },
+    "_IOMIGMachPortRegisterTerminationCallback": {
+      "kind": null
+    },
+    "_IOMIGMachPortScheduleWithDispatchQueue": {
+      "kind": null
+    },
+    "_IOMIGMachPortScheduleWithRunLoop": {
+      "kind": null
+    },
+    "_IOMIGMachPortUnscheduleFromDispatchQueue": {
+      "kind": null
+    },
+    "_IOMIGMachPortUnscheduleFromRunLoop": {
+      "kind": null
+    },
+    "_IOMainPort": {
+      "kind": null
+    },
+    "_IOMasterPort": {
+      "kind": null
+    },
+    "_IONetworkClose": {
+      "kind": null
+    },
+    "_IONetworkGetDataCapacity": {
+      "kind": null
+    },
+    "_IONetworkGetDataHandle": {
+      "kind": null
+    },
+    "_IONetworkGetPacketFiltersMask": {
+      "kind": null
+    },
+    "_IONetworkOpen": {
+      "kind": null
+    },
+    "_IONetworkReadData": {
+      "kind": null
+    },
+    "_IONetworkResetData": {
+      "kind": null
+    },
+    "_IONetworkSetPacketFiltersMask": {
+      "kind": null
+    },
+    "_IONetworkWriteData": {
+      "kind": null
+    },
+    "_IONoteToSelfSupported": {
+      "kind": null
+    },
+    "_IONotificationPortCreate": {
+      "kind": null
+    },
+    "_IONotificationPortDestroy": {
+      "kind": null
+    },
+    "_IONotificationPortGetMachPort": {
+      "kind": null
+    },
+    "_IONotificationPortGetRunLoopSource": {
+      "kind": null
+    },
+    "_IONotificationPortSetDispatchQueue": {
+      "kind": null
+    },
+    "_IONotificationPortSetImportanceReceiver": {
+      "kind": null
+    },
+    "_IOObjectConformsTo": {
+      "kind": null
+    },
+    "_IOObjectCopyBundleIdentifierForClass": {
+      "kind": null
+    },
+    "_IOObjectCopyClass": {
+      "kind": null
+    },
+    "_IOObjectCopySuperclassForClass": {
+      "kind": null
+    },
+    "_IOObjectGetClass": {
+      "kind": null
+    },
+    "_IOObjectGetKernelRetainCount": {
+      "kind": null
+    },
+    "_IOObjectGetRetainCount": {
+      "kind": null
+    },
+    "_IOObjectGetUserRetainCount": {
+      "kind": null
+    },
+    "_IOObjectIsEqualTo": {
+      "kind": null
+    },
+    "_IOObjectRelease": {
+      "kind": null
+    },
+    "_IOObjectRetain": {
+      "kind": null
+    },
+    "_IOOpenConnection": {
+      "kind": null
+    },
+    "_IOOpenFirmwarePathMatching": {
+      "kind": null
+    },
+    "_IOPMActivateSystemPowerSettings": {
+      "kind": null
+    },
+    "_IOPMAllowRemotePowerChange": {
+      "kind": null
+    },
+    "_IOPMAllowsBackgroundTask": {
+      "kind": null
+    },
+    "_IOPMAllowsPushServiceTask": {
+      "kind": null
+    },
+    "_IOPMAssertionCopyProperties": {
+      "kind": null
+    },
+    "_IOPMAssertionCreate": {
+      "kind": null
+    },
+    "_IOPMAssertionCreateWithAutoTimeout": {
+      "kind": null
+    },
+    "_IOPMAssertionCreateWithDescription": {
+      "kind": null
+    },
+    "_IOPMAssertionCreateWithName": {
+      "kind": null
+    },
+    "_IOPMAssertionCreateWithProperties": {
+      "kind": null
+    },
+    "_IOPMAssertionCreateWithResourceList": {
+      "kind": null
+    },
+    "_IOPMAssertionDeclareNotificationEvent": {
+      "kind": null
+    },
+    "_IOPMAssertionDeclareSystemActivity": {
+      "kind": null
+    },
+    "_IOPMAssertionDeclareSystemActivityWithProperties": {
+      "kind": null
+    },
+    "_IOPMAssertionDeclareUserActivity": {
+      "kind": null
+    },
+    "_IOPMAssertionNotify": {
+      "kind": null
+    },
+    "_IOPMAssertionRelease": {
+      "kind": null
+    },
+    "_IOPMAssertionRetain": {
+      "kind": null
+    },
+    "_IOPMAssertionSetBTCollection": {
+      "kind": null
+    },
+    "_IOPMAssertionSetProcessState": {
+      "kind": null
+    },
+    "_IOPMAssertionSetProperty": {
+      "kind": null
+    },
+    "_IOPMAssertionSetTimeout": {
+      "kind": null
+    },
+    "_IOPMCancelAllRepeatingPowerEvents": {
+      "kind": null
+    },
+    "_IOPMCancelAllScheduledPowerEvents": {
+      "kind": null
+    },
+    "_IOPMCancelScheduledPowerEvent": {
+      "kind": null
+    },
+    "_IOPMChangeSystemActivityAssertionBehavior": {
+      "kind": null
+    },
+    "_IOPMClaimSystemWakeEvent": {
+      "kind": null
+    },
+    "_IOPMConnectionAcknowledgeEvent": {
+      "kind": null
+    },
+    "_IOPMConnectionAcknowledgeEventWithOptions": {
+      "kind": null
+    },
+    "_IOPMConnectionCreate": {
+      "kind": null
+    },
+    "_IOPMConnectionGetSystemCapabilities": {
+      "kind": null
+    },
+    "_IOPMConnectionRelease": {
+      "kind": null
+    },
+    "_IOPMConnectionScheduleWithRunLoop": {
+      "kind": null
+    },
+    "_IOPMConnectionSetDispatchQueue": {
+      "kind": null
+    },
+    "_IOPMConnectionSetNotification": {
+      "kind": null
+    },
+    "_IOPMConnectionUnscheduleFromRunLoop": {
+      "kind": null
+    },
+    "_IOPMCopyActiveAsyncAssertionsByProcess": {
+      "kind": null
+    },
+    "_IOPMCopyActivePMPreferences": {
+      "kind": null
+    },
+    "_IOPMCopyAssertionActivityAggregate": {
+      "kind": null
+    },
+    "_IOPMCopyAssertionActivityAggregateWithAllocator": {
+      "kind": null
+    },
+    "_IOPMCopyAssertionActivityLog": {
+      "kind": null
+    },
+    "_IOPMCopyAssertionActivityLogWithAllocator": {
+      "kind": null
+    },
+    "_IOPMCopyAssertionActivityUpdate": {
+      "kind": null
+    },
+    "_IOPMCopyAssertionActivityUpdateWithAllocator": {
+      "kind": null
+    },
+    "_IOPMCopyAssertionActivityUpdateWithCallback": {
+      "kind": null
+    },
+    "_IOPMCopyAssertionsByProcess": {
+      "kind": null
+    },
+    "_IOPMCopyAssertionsByProcessWithAllocator": {
+      "kind": null
+    },
+    "_IOPMCopyAssertionsByType": {
+      "kind": null
+    },
+    "_IOPMCopyAssertionsStatus": {
+      "kind": null
+    },
+    "_IOPMCopyBatteryHeatMap": {
+      "kind": null
+    },
+    "_IOPMCopyBatteryInfo": {
+      "kind": null
+    },
+    "_IOPMCopyCPUPowerStatus": {
+      "kind": null
+    },
+    "_IOPMCopyConnectionStatus": {
+      "kind": null
+    },
+    "_IOPMCopyCurrentScheduledWake": {
+      "kind": null
+    },
+    "_IOPMCopyCycleCountData": {
+      "kind": null
+    },
+    "_IOPMCopyDefaultPreferences": {
+      "kind": null
+    },
+    "_IOPMCopyDeviceRestartPreventers": {
+      "kind": null
+    },
+    "_IOPMCopyFromPrefs": {
+      "kind": null
+    },
+    "_IOPMCopyHIDPostEventHistory": {
+      "kind": null
+    },
+    "_IOPMCopyInactiveAssertionsByProcess": {
+      "kind": null
+    },
+    "_IOPMCopyKioskModeData": {
+      "kind": null
+    },
+    "_IOPMCopyPMPreferences": {
+      "kind": null
+    },
+    "_IOPMCopyPMSetting": {
+      "kind": null
+    },
+    "_IOPMCopyPowerHistory": {
+      "kind": null
+    },
+    "_IOPMCopyPowerHistoryDetailed": {
+      "kind": null
+    },
+    "_IOPMCopyPowerStateInfo": {
+      "kind": null
+    },
+    "_IOPMCopyPreferencesOnFile": {
+      "kind": null
+    },
+    "_IOPMCopyRepeatingPowerEvents": {
+      "kind": null
+    },
+    "_IOPMCopyScheduledPowerEvents": {
+      "kind": null
+    },
+    "_IOPMCopySleepPreventersList": {
+      "kind": null
+    },
+    "_IOPMCopySleepPreventersListWithID": {
+      "kind": null
+    },
+    "_IOPMCopySleepWakeFailure": {
+      "kind": null
+    },
+    "_IOPMCopySystemPowerSettings": {
+      "kind": null
+    },
+    "_IOPMCopyUPSShutdownLevels": {
+      "kind": null
+    },
+    "_IOPMCopyUserActivityLevelDescription": {
+      "kind": null
+    },
+    "_IOPMCtlAssertionType": {
+      "kind": null
+    },
+    "_IOPMDeclareNetworkClientActivity": {
+      "kind": null
+    },
+    "_IOPMDisableAsyncAssertions": {
+      "kind": null
+    },
+    "_IOPMEnableAsyncAssertions": {
+      "kind": null
+    },
+    "_IOPMFeatureIsAvailable": {
+      "kind": null
+    },
+    "_IOPMFeatureIsAvailableWithSupportedTable": {
+      "kind": null
+    },
+    "_IOPMFindPowerManagement": {
+      "kind": null
+    },
+    "_IOPMGetActivePushConnectionState": {
+      "kind": null
+    },
+    "_IOPMGetAggressiveness": {
+      "kind": null
+    },
+    "_IOPMGetCapabilitiesDescription": {
+      "kind": null
+    },
+    "_IOPMGetCurrentAsycnRemoteAssertion": {
+      "kind": null
+    },
+    "_IOPMGetCurrentAsyncActiveAssertions": {
+      "kind": null
+    },
+    "_IOPMGetCurrentAsyncInactiveAssertions": {
+      "kind": null
+    },
+    "_IOPMGetCurrentAsyncReleasedAssertions": {
+      "kind": null
+    },
+    "_IOPMGetCurrentAsyncTimedAssertions": {
+      "kind": null
+    },
+    "_IOPMGetDarkWakeThermalEmergencyCount": {
+      "kind": null
+    },
+    "_IOPMGetLastWakeTime": {
+      "kind": null
+    },
+    "_IOPMGetPerformanceWarningLevel": {
+      "kind": null
+    },
+    "_IOPMGetSleepServicesActive": {
+      "kind": null
+    },
+    "_IOPMGetThermalWarningLevel": {
+      "kind": null
+    },
+    "_IOPMGetUUID": {
+      "kind": null
+    },
+    "_IOPMGetUserActivityLevel": {
+      "kind": null
+    },
+    "_IOPMGetValueInt": {
+      "kind": null
+    },
+    "_IOPMIsADarkWake": {
+      "kind": null
+    },
+    "_IOPMIsASilentWake": {
+      "kind": null
+    },
+    "_IOPMIsASleep": {
+      "kind": null
+    },
+    "_IOPMIsAUserWake": {
+      "kind": null
+    },
+    "_IOPMLogWakeProgress": {
+      "kind": null
+    },
+    "_IOPMPerformBlockWithAssertion": {
+      "kind": null
+    },
+    "_IOPMRegisterForRemoteSystemPower": {
+      "kind": null
+    },
+    "_IOPMRegisterPrefsChangeNotification": {
+      "kind": null
+    },
+    "_IOPMRemoveIrrelevantProperties": {
+      "kind": null
+    },
+    "_IOPMRequestSysWake": {
+      "kind": null
+    },
+    "_IOPMRevertPMPreferences": {
+      "kind": null
+    },
+    "_IOPMScheduleAssertionExceptionNotification": {
+      "kind": null
+    },
+    "_IOPMSchedulePowerEvent": {
+      "kind": null
+    },
+    "_IOPMScheduleRepeatingPowerEvent": {
+      "kind": null
+    },
+    "_IOPMScheduleUserActiveChangedNotification": {
+      "kind": null
+    },
+    "_IOPMScheduleUserActivityLevelNotification": {
+      "kind": null
+    },
+    "_IOPMScheduleUserActivityLevelNotificationWithTimeout": {
+      "kind": null
+    },
+    "_IOPMSetActivePushConnectionState": {
+      "kind": null
+    },
+    "_IOPMSetAggressiveness": {
+      "kind": null
+    },
+    "_IOPMSetAssertionActivityAggregate": {
+      "kind": null
+    },
+    "_IOPMSetAssertionActivityLog": {
+      "kind": null
+    },
+    "_IOPMSetAssertionExceptionLimits": {
+      "kind": null
+    },
+    "_IOPMSetBTWakeInterval": {
+      "kind": null
+    },
+    "_IOPMSetDWLingerInterval": {
+      "kind": null
+    },
+    "_IOPMSetDebugFlags": {
+      "kind": null
+    },
+    "_IOPMSetDesktopMode": {
+      "kind": null
+    },
+    "_IOPMSetDesktopModeWithOptions": {
+      "kind": null
+    },
+    "_IOPMSetEnergyModePreference": {
+      "kind": null
+    },
+    "_IOPMSetGamingEnergyModePreference": {
+      "kind": null
+    },
+    "_IOPMSetPMPreference": {
+      "kind": null
+    },
+    "_IOPMSetPMPreferences": {
+      "kind": null
+    },
+    "_IOPMSetReservePowerMode": {
+      "kind": null
+    },
+    "_IOPMSetSleepServicesWakeTimeCap": {
+      "kind": null
+    },
+    "_IOPMSetSystemAssertionTimeout": {
+      "kind": null
+    },
+    "_IOPMSetSystemPowerSetting": {
+      "kind": null
+    },
+    "_IOPMSetUPSShutdownLevels": {
+      "kind": null
+    },
+    "_IOPMSetUserActivityIdleTimeout": {
+      "kind": null
+    },
+    "_IOPMSetValueInt": {
+      "kind": null
+    },
+    "_IOPMSkylightCheckIn": {
+      "kind": null
+    },
+    "_IOPMSkylightCheckInWithCapability": {
+      "kind": null
+    },
+    "_IOPMSleepEnabled": {
+      "kind": null
+    },
+    "_IOPMSleepSystem": {
+      "kind": null
+    },
+    "_IOPMSleepSystemWithOptions": {
+      "kind": null
+    },
+    "_IOPMSleepWakeCopyUUID": {
+      "kind": null
+    },
+    "_IOPMSleepWakeSetUUID": {
+      "kind": null
+    },
+    "_IOPMUnregisterExceptionNotification": {
+      "kind": null
+    },
+    "_IOPMUnregisterNotification": {
+      "kind": null
+    },
+    "_IOPMUnregisterPrefsChangeNotification": {
+      "kind": null
+    },
+    "_IOPMUpdateDominoState": {
+      "kind": null
+    },
+    "_IOPMUpdateGamingSessionState": {
+      "kind": null
+    },
+    "_IOPMUpdateOnenessState": {
+      "kind": null
+    },
+    "_IOPMUserIsActive": {
+      "kind": null
+    },
+    "_IOPMUsingDefaultPreferences": {
+      "kind": null
+    },
+    "_IOPMWriteToPrefs": {
+      "kind": null
+    },
+    "_IOPSAccCreateAttachNotification": {
+      "kind": null
+    },
+    "_IOPSAccCreateLimitedPowerNotification": {
+      "kind": null
+    },
+    "_IOPSAccNotificationCreateRunLoopSource": {
+      "kind": null
+    },
+    "_IOPSCopyBatteryLevelLimits": {
+      "kind": null
+    },
+    "_IOPSCopyChargeStatus": {
+      "kind": null
+    },
+    "_IOPSCopyExternalPowerAdapterDetails": {
+      "kind": null
+    },
+    "_IOPSCopyInternalBatteriesArray": {
+      "kind": null
+    },
+    "_IOPSCopyPowerSourcesByType": {
+      "kind": null
+    },
+    "_IOPSCopyPowerSourcesByTypePrecise": {
+      "kind": null
+    },
+    "_IOPSCopyPowerSourcesInfo": {
+      "kind": null
+    },
+    "_IOPSCopyPowerSourcesInfoPrecise": {
+      "kind": null
+    },
+    "_IOPSCopyPowerSourcesList": {
+      "kind": null
+    },
+    "_IOPSCopyUPSArray": {
+      "kind": null
+    },
+    "_IOPSCreateLimitedPowerNotification": {
+      "kind": null
+    },
+    "_IOPSCreatePowerSource": {
+      "kind": null
+    },
+    "_IOPSDrawingUnlimitedPower": {
+      "kind": null
+    },
+    "_IOPSGaugingMitigationGetState": {
+      "kind": null
+    },
+    "_IOPSGetActiveBattery": {
+      "kind": null
+    },
+    "_IOPSGetActiveUPS": {
+      "kind": null
+    },
+    "_IOPSGetBatteryHealthState": {
+      "kind": null
+    },
+    "_IOPSGetBatteryWarningLevel": {
+      "kind": null
+    },
+    "_IOPSGetPercentRemaining": {
+      "kind": null
+    },
+    "_IOPSGetPowerSourceDescription": {
+      "kind": null
+    },
+    "_IOPSGetProvidingPowerSourceType": {
+      "kind": null
+    },
+    "_IOPSGetSupportedPowerSources": {
+      "kind": null
+    },
+    "_IOPSGetTimeRemainingEstimate": {
+      "kind": null
+    },
+    "_IOPSGetYearAndWeekOfManufactureFromBatterySerial": {
+      "kind": null
+    },
+    "_IOPSLimitBatteryLevel": {
+      "kind": null
+    },
+    "_IOPSLimitBatteryLevelCancel": {
+      "kind": null
+    },
+    "_IOPSLimitBatteryLevelRegister": {
+      "kind": null
+    },
+    "_IOPSNotificationCreateRunLoopSource": {
+      "kind": null
+    },
+    "_IOPSPowerSourceSupported": {
+      "kind": null
+    },
+    "_IOPSReleasePowerSource": {
+      "kind": null
+    },
+    "_IOPSRequestBatteryUpdate": {
+      "kind": null
+    },
+    "_IOPSSetBatteryDateOfFirstUse": {
+      "kind": null
+    },
+    "_IOPSSetPowerSourceDetails": {
+      "kind": null
+    },
+    "_IOPlatformCopyFeatureActive": {
+      "kind": null
+    },
+    "_IOPlatformCopyFeatureDefault": {
+      "kind": null
+    },
+    "_IOPlatformGetDeviceColor": {
+      "kind": null
+    },
+    "_IORegisterApp": {
+      "kind": null
+    },
+    "_IORegisterClient": {
+      "kind": null
+    },
+    "_IORegisterForSystemPower": {
+      "kind": null
+    },
+    "_IORegistryCreateEnumerator": {
+      "kind": null
+    },
+    "_IORegistryCreateIterator": {
+      "kind": null
+    },
+    "_IORegistryDisposeEnumerator": {
+      "kind": null
+    },
+    "_IORegistryEntryCopyFromPath": {
+      "kind": null
+    },
+    "_IORegistryEntryCopyPath": {
+      "kind": null
+    },
+    "_IORegistryEntryCreateCFProperties": {
+      "kind": null
+    },
+    "_IORegistryEntryCreateCFProperty": {
+      "kind": null
+    },
+    "_IORegistryEntryCreateIterator": {
+      "kind": null
+    },
+    "_IORegistryEntryFromPath": {
+      "kind": null
+    },
+    "_IORegistryEntryGetChildEntry": {
+      "kind": null
+    },
+    "_IORegistryEntryGetChildIterator": {
+      "kind": null
+    },
+    "_IORegistryEntryGetLocationInPlane": {
+      "kind": null
+    },
+    "_IORegistryEntryGetName": {
+      "kind": null
+    },
+    "_IORegistryEntryGetNameInPlane": {
+      "kind": null
+    },
+    "_IORegistryEntryGetParentEntry": {
+      "kind": null
+    },
+    "_IORegistryEntryGetParentIterator": {
+      "kind": null
+    },
+    "_IORegistryEntryGetPath": {
+      "kind": null
+    },
+    "_IORegistryEntryGetProperty": {
+      "kind": null
+    },
+    "_IORegistryEntryGetRegistryEntryID": {
+      "kind": null
+    },
+    "_IORegistryEntryIDMatching": {
+      "kind": null
+    },
+    "_IORegistryEntryInPlane": {
+      "kind": null
+    },
+    "_IORegistryEntrySearchCFProperty": {
+      "kind": null
+    },
+    "_IORegistryEntrySetCFProperties": {
+      "kind": null
+    },
+    "_IORegistryEntrySetCFProperty": {
+      "kind": null
+    },
+    "_IORegistryEnumeratorNextConforming": {
+      "kind": null
+    },
+    "_IORegistryEnumeratorReset": {
+      "kind": null
+    },
+    "_IORegistryGetRootEntry": {
+      "kind": null
+    },
+    "_IORegistryIteratorEnterEntry": {
+      "kind": null
+    },
+    "_IORegistryIteratorExitEntry": {
+      "kind": null
+    },
+    "_IOSMCKeyProxyPresent": {
+      "kind": null
+    },
+    "_IOServiceAddInterestNotification": {
+      "kind": null
+    },
+    "_IOServiceAddMatchingNotification": {
+      "kind": null
+    },
+    "_IOServiceAddNotification": {
+      "kind": null
+    },
+    "_IOServiceAuthorize": {
+      "kind": null
+    },
+    "_IOServiceClose": {
+      "kind": null
+    },
+    "_IOServiceCopySystemStateNotificationService": {
+      "kind": null
+    },
+    "_IOServiceGetBusyState": {
+      "kind": null
+    },
+    "_IOServiceGetBusyStateAndTime": {
+      "kind": null
+    },
+    "_IOServiceGetMatchingService": {
+      "kind": null
+    },
+    "_IOServiceGetMatchingServices": {
+      "kind": null
+    },
+    "_IOServiceGetState": {
+      "kind": null
+    },
+    "_IOServiceMatchPropertyTable": {
+      "kind": null
+    },
+    "_IOServiceMatching": {
+      "kind": null
+    },
+    "_IOServiceNameMatching": {
+      "kind": null
+    },
+    "_IOServiceOFPathToBSDName": {
+      "kind": null
+    },
+    "_IOServiceOpen": {
+      "kind": null
+    },
+    "_IOServiceOpenAsFileDescriptor": {
+      "kind": null
+    },
+    "_IOServiceRequestProbe": {
+      "kind": null
+    },
+    "_IOServiceStateNotificationItemCopy": {
+      "kind": null
+    },
+    "_IOServiceStateNotificationItemCreate": {
+      "kind": null
+    },
+    "_IOServiceStateNotificationItemSet": {
+      "kind": null
+    },
+    "_IOServiceWaitQuiet": {
+      "kind": null
+    },
+    "_IOSetNotificationPort": {
+      "kind": null
+    },
+    "_IOURLCreateDataAndPropertiesFromResource": {
+      "kind": null
+    },
+    "_IOURLCreatePropertyFromResource": {
+      "kind": null
+    },
+    "_IOUSBDevicDeviceDescriptionGetTypeID": {
+      "kind": null
+    },
+    "_IOUSBDeviceControllerCreate": {
+      "kind": null
+    },
+    "_IOUSBDeviceControllerCreateDefaultDescription": {
+      "kind": null
+    },
+    "_IOUSBDeviceControllerCreateWithService": {
+      "kind": null
+    },
+    "_IOUSBDeviceControllerForceOffBus": {
+      "kind": null
+    },
+    "_IOUSBDeviceControllerGetService": {
+      "kind": null
+    },
+    "_IOUSBDeviceControllerGetTypeID": {
+      "kind": null
+    },
+    "_IOUSBDeviceControllerGoOffAndOnBus": {
+      "kind": null
+    },
+    "_IOUSBDeviceControllerRegisterArrivalCallback": {
+      "kind": null
+    },
+    "_IOUSBDeviceControllerRemoveArrivalCallback": {
+      "kind": null
+    },
+    "_IOUSBDeviceControllerSendCommand": {
+      "kind": null
+    },
+    "_IOUSBDeviceControllerSetDescription": {
+      "kind": null
+    },
+    "_IOUSBDeviceControllerSetPreferredConfiguration": {
+      "kind": null
+    },
+    "_IOUSBDeviceDataCreate": {
+      "kind": null
+    },
+    "_IOUSBDeviceDataGetBytePtr": {
+      "kind": null
+    },
+    "_IOUSBDeviceDataGetCapacity": {
+      "kind": null
+    },
+    "_IOUSBDeviceDataGetMapToken": {
+      "kind": null
+    },
+    "_IOUSBDeviceDataGetTypeID": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionAppendConfiguration": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionAppendConfigurationWithInterface": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionAppendConfigurationWithInterfaces": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionAppendConfigurationWithoutAttributes": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionAppendInterfaceToConfiguration": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionAppendInterfacesToConfiguration": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionCopyInterfaces": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionCreate": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionCreateFromController": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionCreateFromControllerWithType": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionCreateFromDefaults": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionCreateFromDefaultsAndController": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionCreateWithConfigurationInterfaces": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionCreateWithType": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionGetAllowOverride": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionGetClass": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionGetManufacturerString": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionGetMatchingConfiguration": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionGetProductID": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionGetProductString": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionGetProtocol": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionGetSerialString": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionGetSubClass": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionGetVendorID": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionGetVersion": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionRemoveAllConfigurations": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionSetAllowOverride": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionSetClass": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionSetProductID": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionSetProtocol": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionSetSerialString": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionSetSubClass": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionSetUDIDString": {
+      "kind": null
+    },
+    "_IOUSBDeviceDescriptionSetVendorID": {
+      "kind": null
+    },
+    "_IsNotificationEvent": {
+      "kind": null
+    },
+    "_KextManagerCopyLoadedKextInfo": {
+      "kind": null
+    },
+    "_KextManagerCreateURLForBundleIdentifier": {
+      "kind": null
+    },
+    "_KextManagerLoadKextWithIdentifier": {
+      "kind": null
+    },
+    "_KextManagerLoadKextWithURL": {
+      "kind": null
+    },
+    "_KextManagerUnloadKextWithIdentifier": {
+      "kind": null
+    },
+    "_NXClickTime": {
+      "kind": null
+    },
+    "_NXCloseEventStatus": {
+      "kind": null
+    },
+    "_NXEventSystemInfo": {
+      "kind": null
+    },
+    "_NXGetClickSpace": {
+      "kind": null
+    },
+    "_NXGetKeyMapping": {
+      "kind": null
+    },
+    "_NXKeyMappingLength": {
+      "kind": null
+    },
+    "_NXKeyRepeatInterval": {
+      "kind": null
+    },
+    "_NXKeyRepeatThreshold": {
+      "kind": null
+    },
+    "_NXOpenEventStatus": {
+      "kind": null
+    },
+    "_NXResetKeyboard": {
+      "kind": null
+    },
+    "_NXResetMouse": {
+      "kind": null
+    },
+    "_NXSetClickSpace": {
+      "kind": null
+    },
+    "_NXSetClickTime": {
+      "kind": null
+    },
+    "_NXSetKeyMapping": {
+      "kind": null
+    },
+    "_NXSetKeyRepeatInterval": {
+      "kind": null
+    },
+    "_NXSetKeyRepeatThreshold": {
+      "kind": null
+    },
+    "_OBJC_CLASS_$_HIDConnection": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_HIDDevice": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_HIDElement": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_HIDEvent": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_HIDEventService": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_HIDServiceClient": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_HIDSession": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_HIDConnection._connection": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_HIDDevice._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_HIDElement._element": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_HIDEvent._event": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_HIDEventService._service": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_HIDServiceClient._client": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_HIDSession._session": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_HIDConnection": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_HIDDevice": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_HIDElement": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_HIDEvent": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_HIDEventService": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_HIDServiceClient": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_HIDSession": {
+      "kind": "object"
+    },
+    "_OSGetNotificationFromMessage": {
+      "kind": null
+    },
+    "_OSKEXT_BUILD_DATE": {
+      "kind": null
+    },
+    "_OSKextAuthenticate": {
+      "kind": null
+    },
+    "_OSKextAuthenticateDependencies": {
+      "kind": null
+    },
+    "_OSKextCopyAllDependencies": {
+      "kind": null
+    },
+    "_OSKextCopyAllRequestedIdentifiers": {
+      "kind": null
+    },
+    "_OSKextCopyArchitectures": {
+      "kind": null
+    },
+    "_OSKextCopyContainerForPluginKext": {
+      "kind": null
+    },
+    "_OSKextCopyDeclaredDependencies": {
+      "kind": null
+    },
+    "_OSKextCopyDependents": {
+      "kind": null
+    },
+    "_OSKextCopyDiagnostics": {
+      "kind": null
+    },
+    "_OSKextCopyExecutableForArchitecture": {
+      "kind": null
+    },
+    "_OSKextCopyExecutableName": {
+      "kind": null
+    },
+    "_OSKextCopyIndirectDependencies": {
+      "kind": null
+    },
+    "_OSKextCopyInfoDictionary": {
+      "kind": null
+    },
+    "_OSKextCopyKextsWithIdentifier": {
+      "kind": null
+    },
+    "_OSKextCopyKextsWithIdentifiers": {
+      "kind": null
+    },
+    "_OSKextCopyLinkDependencies": {
+      "kind": null
+    },
+    "_OSKextCopyLoadList": {
+      "kind": null
+    },
+    "_OSKextCopyLoadListForKexts": {
+      "kind": null
+    },
+    "_OSKextCopyLoadedKextInfo": {
+      "kind": null
+    },
+    "_OSKextCopyLoadedKextInfoByUUID": {
+      "kind": null
+    },
+    "_OSKextCopyPersonalitiesArray": {
+      "kind": null
+    },
+    "_OSKextCopyPersonalitiesOfKexts": {
+      "kind": null
+    },
+    "_OSKextCopyPlugins": {
+      "kind": null
+    },
+    "_OSKextCopyResource": {
+      "kind": null
+    },
+    "_OSKextCopySymbolReferences": {
+      "kind": null
+    },
+    "_OSKextCopyUUIDForAddress": {
+      "kind": null
+    },
+    "_OSKextCopyUUIDForArchitecture": {
+      "kind": null
+    },
+    "_OSKextCreate": {
+      "kind": null
+    },
+    "_OSKextCreateKextsFromMkextData": {
+      "kind": null
+    },
+    "_OSKextCreateKextsFromMkextFile": {
+      "kind": null
+    },
+    "_OSKextCreateKextsFromURL": {
+      "kind": null
+    },
+    "_OSKextCreateKextsFromURLs": {
+      "kind": null
+    },
+    "_OSKextCreateLoadedKextInfo": {
+      "kind": null
+    },
+    "_OSKextCreateMkext": {
+      "kind": null
+    },
+    "_OSKextCreatePrelinkedKernel": {
+      "kind": null
+    },
+    "_OSKextCreateWithIdentifier": {
+      "kind": null
+    },
+    "_OSKextDeclaresExecutable": {
+      "kind": null
+    },
+    "_OSKextDeclaresUserExecutable": {
+      "kind": null
+    },
+    "_OSKextDependenciesAreLoadableInSafeBoot": {
+      "kind": null
+    },
+    "_OSKextDependsOnKext": {
+      "kind": null
+    },
+    "_OSKextExecutableVariant": {
+      "kind": null
+    },
+    "_OSKextFilterRequiredKexts": {
+      "kind": null
+    },
+    "_OSKextFindLinkDependencies": {
+      "kind": null
+    },
+    "_OSKextFlushDependencies": {
+      "kind": null
+    },
+    "_OSKextFlushDiagnostics": {
+      "kind": null
+    },
+    "_OSKextFlushInfoDictionary": {
+      "kind": null
+    },
+    "_OSKextFlushLoadInfo": {
+      "kind": null
+    },
+    "_OSKextGenerateDebugSymbols": {
+      "kind": null
+    },
+    "_OSKextGetActualSafeBoot": {
+      "kind": null
+    },
+    "_OSKextGetAllKexts": {
+      "kind": null
+    },
+    "_OSKextGetArchitecture": {
+      "kind": null
+    },
+    "_OSKextGetCompatibleKextWithIdentifier": {
+      "kind": null
+    },
+    "_OSKextGetCompatibleVersion": {
+      "kind": null
+    },
+    "_OSKextGetExecutableURL": {
+      "kind": null
+    },
+    "_OSKextGetIdentifier": {
+      "kind": null
+    },
+    "_OSKextGetKernelExecutableURL": {
+      "kind": null
+    },
+    "_OSKextGetKextWithIdentifier": {
+      "kind": null
+    },
+    "_OSKextGetKextWithIdentifierAndVersion": {
+      "kind": null
+    },
+    "_OSKextGetKextWithURL": {
+      "kind": null
+    },
+    "_OSKextGetLoadAddress": {
+      "kind": null
+    },
+    "_OSKextGetLoadTag": {
+      "kind": null
+    },
+    "_OSKextGetLoadedKextWithIdentifier": {
+      "kind": null
+    },
+    "_OSKextGetLogFilter": {
+      "kind": null
+    },
+    "_OSKextGetRecordsDiagnostics": {
+      "kind": null
+    },
+    "_OSKextGetRunningKernelArchitecture": {
+      "kind": null
+    },
+    "_OSKextGetSimulatedSafeBoot": {
+      "kind": null
+    },
+    "_OSKextGetSystemExtensionsFolderURLs": {
+      "kind": null
+    },
+    "_OSKextGetTargetString": {
+      "kind": null
+    },
+    "_OSKextGetTypeID": {
+      "kind": null
+    },
+    "_OSKextGetURL": {
+      "kind": null
+    },
+    "_OSKextGetUserExecutableURL": {
+      "kind": null
+    },
+    "_OSKextGetUsesCaches": {
+      "kind": null
+    },
+    "_OSKextGetValueForInfoDictionaryKey": {
+      "kind": null
+    },
+    "_OSKextGetVersion": {
+      "kind": null
+    },
+    "_OSKextHasLogOrDebugFlags": {
+      "kind": null
+    },
+    "_OSKextIsAuthentic": {
+      "kind": null
+    },
+    "_OSKextIsCompatibleWithVersion": {
+      "kind": null
+    },
+    "_OSKextIsFromMkext": {
+      "kind": null
+    },
+    "_OSKextIsInExcludeList": {
+      "kind": null
+    },
+    "_OSKextIsInterface": {
+      "kind": null
+    },
+    "_OSKextIsKernelComponent": {
+      "kind": null
+    },
+    "_OSKextIsLibrary": {
+      "kind": null
+    },
+    "_OSKextIsLoadable": {
+      "kind": null
+    },
+    "_OSKextIsLoadableInSafeBoot": {
+      "kind": null
+    },
+    "_OSKextIsLoaded": {
+      "kind": null
+    },
+    "_OSKextIsLoggingEnabled": {
+      "kind": null
+    },
+    "_OSKextIsPlugin": {
+      "kind": null
+    },
+    "_OSKextIsSigned": {
+      "kind": null
+    },
+    "_OSKextIsStarted": {
+      "kind": null
+    },
+    "_OSKextIsValid": {
+      "kind": null
+    },
+    "_OSKextLoad": {
+      "kind": null
+    },
+    "_OSKextLoadWithOptions": {
+      "kind": null
+    },
+    "_OSKextLog": {
+      "kind": null
+    },
+    "_OSKextLogCFString": {
+      "kind": null
+    },
+    "_OSKextLogDependencyGraph": {
+      "kind": null
+    },
+    "_OSKextLogDiagnostics": {
+      "kind": null
+    },
+    "_OSKextMatchesRequiredFlags": {
+      "kind": null
+    },
+    "_OSKextNeedsLoadAddressForDebugSymbols": {
+      "kind": null
+    },
+    "_OSKextOtherVersionIsLoaded": {
+      "kind": null
+    },
+    "_OSKextParseVersionCFString": {
+      "kind": null
+    },
+    "_OSKextParseVersionString": {
+      "kind": null
+    },
+    "_OSKextReadLoadedKextInfo": {
+      "kind": null
+    },
+    "_OSKextRemoveKextPersonalitiesFromKernel": {
+      "kind": null
+    },
+    "_OSKextRemovePersonalitiesForIdentifierFromKernel": {
+      "kind": null
+    },
+    "_OSKextResolveDependencies": {
+      "kind": null
+    },
+    "_OSKextSendKextPersonalitiesToKernel": {
+      "kind": null
+    },
+    "_OSKextSendPersonalitiesOfKextsToKernel": {
+      "kind": null
+    },
+    "_OSKextSendPersonalitiesToKernel": {
+      "kind": null
+    },
+    "_OSKextSetArchitecture": {
+      "kind": null
+    },
+    "_OSKextSetExecutableSuffix": {
+      "kind": null
+    },
+    "_OSKextSetLoadAddress": {
+      "kind": null
+    },
+    "_OSKextSetLogFilter": {
+      "kind": null
+    },
+    "_OSKextSetLogOutputFunction": {
+      "kind": null
+    },
+    "_OSKextSetLoggingEnabled": {
+      "kind": null
+    },
+    "_OSKextSetRecordsDiagnostics": {
+      "kind": null
+    },
+    "_OSKextSetSimulatedSafeBoot": {
+      "kind": null
+    },
+    "_OSKextSetTargetString": {
+      "kind": null
+    },
+    "_OSKextSetUsesCaches": {
+      "kind": null
+    },
+    "_OSKextStart": {
+      "kind": null
+    },
+    "_OSKextStop": {
+      "kind": null
+    },
+    "_OSKextSupportsArchitecture": {
+      "kind": null
+    },
+    "_OSKextUnload": {
+      "kind": null
+    },
+    "_OSKextUnloadKextWithIdentifier": {
+      "kind": null
+    },
+    "_OSKextVLog": {
+      "kind": null
+    },
+    "_OSKextVLogCFString": {
+      "kind": null
+    },
+    "_OSKextValidate": {
+      "kind": null
+    },
+    "_OSKextValidateDependencies": {
+      "kind": null
+    },
+    "_OSKextVersionGetString": {
+      "kind": null
+    },
+    "_SCDynamicStoreAddWatchedKey": {
+      "kind": null
+    },
+    "_SCDynamicStoreCopyMultiple": {
+      "kind": null
+    },
+    "_SCDynamicStoreCopyValue": {
+      "kind": null
+    },
+    "_SCDynamicStoreCreate": {
+      "kind": null
+    },
+    "_SCDynamicStoreCreateRunLoopSource": {
+      "kind": null
+    },
+    "_SCDynamicStoreKeyCreate": {
+      "kind": null
+    },
+    "_SCDynamicStoreKeyCreatePreferences": {
+      "kind": null
+    },
+    "_SCDynamicStoreNotifyValue": {
+      "kind": null
+    },
+    "_SCDynamicStoreSetNotificationKeys": {
+      "kind": null
+    },
+    "_SCDynamicStoreSetValue": {
+      "kind": null
+    },
+    "_SCError": {
+      "kind": null
+    },
+    "_SCPreferencesApplyChanges": {
+      "kind": null
+    },
+    "_SCPreferencesCommitChanges": {
+      "kind": null
+    },
+    "_SCPreferencesCreate": {
+      "kind": null
+    },
+    "_SCPreferencesCreateWithAuthorization": {
+      "kind": null
+    },
+    "_SCPreferencesGetValue": {
+      "kind": null
+    },
+    "_SCPreferencesLock": {
+      "kind": null
+    },
+    "_SCPreferencesRemoveValue": {
+      "kind": null
+    },
+    "_SCPreferencesSetValue": {
+      "kind": null
+    },
+    "_SCPreferencesUnlock": {
+      "kind": null
+    },
+    "__CFURLCopyAbsolutePath": {
+      "kind": null
+    },
+    "__IOAVCreateStringOfColorIDs": {
+      "kind": null
+    },
+    "__IOAVElementListGetElementIDAtIndex": {
+      "kind": null
+    },
+    "__IOAVStringAppendIndendationAndFormat": {
+      "kind": null
+    },
+    "__IODataQueueDequeue": {
+      "kind": null
+    },
+    "__IODataQueueEnqueueWithReadCallback": {
+      "kind": null
+    },
+    "__IODataQueueEnqueueWithReadCallbackOptions": {
+      "kind": null
+    },
+    "__IODataQueuePeek": {
+      "kind": null
+    },
+    "__IODataQueueSendDataAvailableNotification": {
+      "kind": null
+    },
+    "__IODispatchCalloutWithDispatch": {
+      "kind": null
+    },
+    "__IOHIDArrayAppendSInt64": {
+      "kind": null
+    },
+    "__IOHIDCFArrayApplyBlock": {
+      "kind": null
+    },
+    "__IOHIDCFDictionaryApplyBlock": {
+      "kind": null
+    },
+    "__IOHIDCFSetApplyBlock": {
+      "kind": null
+    },
+    "__IOHIDCallbackApplier": {
+      "kind": null
+    },
+    "__IOHIDCopyServiceClientInfo": {
+      "kind": null
+    },
+    "__IOHIDCreateBinaryData": {
+      "kind": null
+    },
+    "__IOHIDCreateTimeString": {
+      "kind": null
+    },
+    "__IOHIDDebugEventAddPerfData": {
+      "kind": null
+    },
+    "__IOHIDDebugTrace": {
+      "kind": null
+    },
+    "__IOHIDDeviceCreatePrivate": {
+      "kind": null
+    },
+    "__IOHIDDeviceGetIOCFPlugInInterface": {
+      "kind": null
+    },
+    "__IOHIDDeviceReleasePrivate": {
+      "kind": null
+    },
+    "__IOHIDDictionaryAddCStr": {
+      "kind": null
+    },
+    "__IOHIDDictionaryAddSInt32": {
+      "kind": null
+    },
+    "__IOHIDDictionaryAddSInt64": {
+      "kind": null
+    },
+    "__IOHIDElementCreatePrivate": {
+      "kind": null
+    },
+    "__IOHIDElementCreateWithElement": {
+      "kind": null
+    },
+    "__IOHIDElementCreateWithParentAndData": {
+      "kind": null
+    },
+    "__IOHIDElementGetCalibrationInfo": {
+      "kind": null
+    },
+    "__IOHIDElementGetFlags": {
+      "kind": null
+    },
+    "__IOHIDElementGetLength": {
+      "kind": null
+    },
+    "__IOHIDElementGetValue": {
+      "kind": null
+    },
+    "__IOHIDElementReleasePrivate": {
+      "kind": null
+    },
+    "__IOHIDElementSetDevice": {
+      "kind": null
+    },
+    "__IOHIDElementSetDeviceInterface": {
+      "kind": null
+    },
+    "__IOHIDElementSetValue": {
+      "kind": null
+    },
+    "__IOHIDEventCopyAttachment": {
+      "kind": null
+    },
+    "__IOHIDEventCreate": {
+      "kind": null
+    },
+    "__IOHIDEventDebugInfo": {
+      "kind": null
+    },
+    "__IOHIDEventEqual": {
+      "kind": null
+    },
+    "__IOHIDEventGetContext": {
+      "kind": null
+    },
+    "__IOHIDEventQueueSerializeState": {
+      "kind": null
+    },
+    "__IOHIDEventRemoveAttachment": {
+      "kind": null
+    },
+    "__IOHIDEventSetAttachment": {
+      "kind": null
+    },
+    "__IOHIDEventSetContext": {
+      "kind": null
+    },
+    "__IOHIDEventSystemAddConnection": {
+      "kind": null
+    },
+    "__IOHIDEventSystemAddService": {
+      "kind": null
+    },
+    "__IOHIDEventSystemAddServiceForConnection": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientCopyEventForService": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientCopyMatchingEventForService": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientCopyPropertiesForService": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientCopyPropertyForService": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientDispatchEventFilter": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientDispatchPropertiesChanged": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientRegisterClientRecordsChangedBlock": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientRegisterClientRecordsChangedCallback": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientRegisterServiceRecordsChangedBlock": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientRegisterServiceRecordsChangedCallback": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientServiceConformsTo": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientSetElementValueForService": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientSetPropertyForService": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientUngroupAndDispatchEventFilter": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientUnregisterClientRecordsChangedBlock": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientUnregisterClientRecordsChangedCallback": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientUnregisterServiceRecordsChangedBlock": {
+      "kind": null
+    },
+    "__IOHIDEventSystemClientUnregisterServiceRecordsChangedCallback": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionAddNotification": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionAddServices": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionContainsService": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionCopyEventCounts": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionCopyEventLog": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionCopyNotification": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionCopyProperty": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionCopyQueue": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionCopyRecord": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionCopyServices": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionCreate": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionCreatePrivate": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionCreateVirtualService": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionDispatchEvent": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionDispatchEventForVirtualService": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionEventFilterCompare": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionFilterEvent": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionGetDispatchQueue": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionGetEventFilterPriority": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionGetPID": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionGetPort": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionGetReplyPort": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionGetSystem": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionInvalidate": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionIsResponsive": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionIsValid": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionLogEvent": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionPropertyChanged": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionQueueStart": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionQueueStop": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionRecordClientChanged": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionRecordServiceChanged": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionRegisterDemuxCallback": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionRegisterEventFilter": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionRegisterPropertyChangedNotification": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionRegisterRecordClientChanged": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionRegisterRecordServiceChanged": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionRegisterTerminationCallback": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionReleasePrivate": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionRemoveAllServices": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionRemoveNotification": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionRemoveService": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionRemoveVirtualService": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionScheduleAsync": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionSetProperty": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionSetQueue": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionUnregisterEventFilter": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionUnregisterPropertyChangedNotification": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionUnregisterRecordClientChanged": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionUnregisterRecordServiceChanged": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionUnscheduleAsync": {
+      "kind": null
+    },
+    "__IOHIDEventSystemConnectionVirtualServiceNotify": {
+      "kind": null
+    },
+    "__IOHIDEventSystemCopyPropertyForConnection": {
+      "kind": null
+    },
+    "__IOHIDEventSystemCopyRecord": {
+      "kind": null
+    },
+    "__IOHIDEventSystemDispatchEvent": {
+      "kind": null
+    },
+    "__IOHIDEventSystemGetEnumerationQueue": {
+      "kind": null
+    },
+    "__IOHIDEventSystemGetSession": {
+      "kind": null
+    },
+    "__IOHIDEventSystemPropertyChanged": {
+      "kind": null
+    },
+    "__IOHIDEventSystemRegisterEventFilter": {
+      "kind": null
+    },
+    "__IOHIDEventSystemRegisterRecordClientChanged": {
+      "kind": null
+    },
+    "__IOHIDEventSystemRegisterRecordServiceChanged": {
+      "kind": null
+    },
+    "__IOHIDEventSystemRemoveConnection": {
+      "kind": null
+    },
+    "__IOHIDEventSystemRemoveNotificationForConnection": {
+      "kind": null
+    },
+    "__IOHIDEventSystemRemoveService": {
+      "kind": null
+    },
+    "__IOHIDEventSystemRemoveServicesForConnection": {
+      "kind": null
+    },
+    "__IOHIDEventSystemSetPropertyForConnection": {
+      "kind": null
+    },
+    "__IOHIDEventSystemUnregisterEventFilter": {
+      "kind": null
+    },
+    "__IOHIDEventSystemUnregisterRecordClientChanged": {
+      "kind": null
+    },
+    "__IOHIDEventSystemUnregisterRecordServiceChanged": {
+      "kind": null
+    },
+    "__IOHIDGetMonotonicTime": {
+      "kind": null
+    },
+    "__IOHIDGetTimestampDelta": {
+      "kind": null
+    },
+    "__IOHIDIsAlphaNumericKey": {
+      "kind": null
+    },
+    "__IOHIDIsRestrictedRemappingProperty": {
+      "kind": null
+    },
+    "__IOHIDIsSerializable": {
+      "kind": null
+    },
+    "__IOHIDLoadBundles": {
+      "kind": null
+    },
+    "__IOHIDLoadConnectionPluginBundles": {
+      "kind": null
+    },
+    "__IOHIDLoadServiceFilterBundles": {
+      "kind": null
+    },
+    "__IOHIDLoadServicePluginBundles": {
+      "kind": null
+    },
+    "__IOHIDLoadSessionFilterBundles": {
+      "kind": null
+    },
+    "__IOHIDLog": {
+      "kind": null
+    },
+    "__IOHIDLogCategory": {
+      "kind": null
+    },
+    "__IOHIDObjectCreateInstance": {
+      "kind": null
+    },
+    "__IOHIDObjectExtRetainCount": {
+      "kind": null
+    },
+    "__IOHIDObjectIntRetainCount": {
+      "kind": null
+    },
+    "__IOHIDObjectInternalRelease": {
+      "kind": null
+    },
+    "__IOHIDObjectInternalReleaseCallback": {
+      "kind": null
+    },
+    "__IOHIDObjectInternalRetain": {
+      "kind": null
+    },
+    "__IOHIDObjectInternalRetainCallback": {
+      "kind": null
+    },
+    "__IOHIDObjectRetainCount": {
+      "kind": null
+    },
+    "__IOHIDPlugInInstanceCacheAdd": {
+      "kind": null
+    },
+    "__IOHIDPlugInInstanceCacheClear": {
+      "kind": null
+    },
+    "__IOHIDPlugInInstanceCacheIsEmpty": {
+      "kind": null
+    },
+    "__IOHIDQueueCopyElements": {
+      "kind": null
+    },
+    "__IOHIDSerialize": {
+      "kind": null
+    },
+    "__IOHIDServiceAddConnection": {
+      "kind": null
+    },
+    "__IOHIDServiceClientCacheProperties": {
+      "kind": null
+    },
+    "__IOHIDServiceClientCopyUsageProp": {
+      "kind": null
+    },
+    "__IOHIDServiceClientCreate": {
+      "kind": null
+    },
+    "__IOHIDServiceClientCreatePrivate": {
+      "kind": null
+    },
+    "__IOHIDServiceClientCreateVirtual": {
+      "kind": null
+    },
+    "__IOHIDServiceClientDispatchServiceRemoval": {
+      "kind": null
+    },
+    "__IOHIDServiceClientRefresh": {
+      "kind": null
+    },
+    "__IOHIDServiceClientReleasePrivate": {
+      "kind": null
+    },
+    "__IOHIDServiceClose": {
+      "kind": null
+    },
+    "__IOHIDServiceContainsReportInterval": {
+      "kind": null
+    },
+    "__IOHIDServiceContainsReportIntervalForClient": {
+      "kind": null
+    },
+    "__IOHIDServiceCopyConnectionCache": {
+      "kind": null
+    },
+    "__IOHIDServiceCopyConnectionIntervals": {
+      "kind": null
+    },
+    "__IOHIDServiceCopyConnections": {
+      "kind": null
+    },
+    "__IOHIDServiceCopyDispatchQueue": {
+      "kind": null
+    },
+    "__IOHIDServiceCopyEventCounts": {
+      "kind": null
+    },
+    "__IOHIDServiceCopyEventLog": {
+      "kind": null
+    },
+    "__IOHIDServiceCopyFilterDebugInfoForClient": {
+      "kind": null
+    },
+    "__IOHIDServiceCopyPropertiesForClient": {
+      "kind": null
+    },
+    "__IOHIDServiceCopyPropertyForClient": {
+      "kind": null
+    },
+    "__IOHIDServiceCopyProperyFromPlugin": {
+      "kind": null
+    },
+    "__IOHIDServiceCopyServiceInfoForClient": {
+      "kind": null
+    },
+    "__IOHIDServiceCopyServiceRecordForClient": {
+      "kind": null
+    },
+    "__IOHIDServiceCreate": {
+      "kind": null
+    },
+    "__IOHIDServiceCreatePrivate": {
+      "kind": null
+    },
+    "__IOHIDServiceCreateVirtual": {
+      "kind": null
+    },
+    "__IOHIDServiceCreateVirtualForConnection": {
+      "kind": null
+    },
+    "__IOHIDServiceCurrentBatchInterval": {
+      "kind": null
+    },
+    "__IOHIDServiceDispatchEvent": {
+      "kind": null
+    },
+    "__IOHIDServiceGetEventDeadlineForClient": {
+      "kind": null
+    },
+    "__IOHIDServiceGetOwner": {
+      "kind": null
+    },
+    "__IOHIDServiceGetReportInterval": {
+      "kind": null
+    },
+    "__IOHIDServiceGetReportIntervalForClient": {
+      "kind": null
+    },
+    "__IOHIDServiceGetSenderID": {
+      "kind": null
+    },
+    "__IOHIDServiceHidden": {
+      "kind": null
+    },
+    "__IOHIDServiceInitVirtual": {
+      "kind": null
+    },
+    "__IOHIDServiceIsInactive": {
+      "kind": null
+    },
+    "__IOHIDServiceIsProtected": {
+      "kind": null
+    },
+    "__IOHIDServiceOpen": {
+      "kind": null
+    },
+    "__IOHIDServiceReleasePrivate": {
+      "kind": null
+    },
+    "__IOHIDServiceRemoveConnection": {
+      "kind": null
+    },
+    "__IOHIDServiceRemovePropertiesForClient": {
+      "kind": null
+    },
+    "__IOHIDServiceScheduleAsync": {
+      "kind": null
+    },
+    "__IOHIDServiceSetBatchIntervalForClient": {
+      "kind": null
+    },
+    "__IOHIDServiceSetEventCallback": {
+      "kind": null
+    },
+    "__IOHIDServiceSetEventDeadlineForClient": {
+      "kind": null
+    },
+    "__IOHIDServiceSetMiscDebugDebugInfo": {
+      "kind": null
+    },
+    "__IOHIDServiceSetPropertyForClient": {
+      "kind": null
+    },
+    "__IOHIDServiceSetReportIntervalForClient": {
+      "kind": null
+    },
+    "__IOHIDServiceTerminate": {
+      "kind": null
+    },
+    "__IOHIDServiceUnscheduleAsync": {
+      "kind": null
+    },
+    "__IOHIDSessionCopyPropertyForClient": {
+      "kind": null
+    },
+    "__IOHIDSessionCreateActivityNotification": {
+      "kind": null
+    },
+    "__IOHIDSessionCreatePrivate": {
+      "kind": null
+    },
+    "__IOHIDSessionDispatchEvent": {
+      "kind": null
+    },
+    "__IOHIDSessionReleasePrivate": {
+      "kind": null
+    },
+    "__IOHIDSessionSetPropertyForClient": {
+      "kind": null
+    },
+    "__IOHIDSetFixedMouseLocation": {
+      "kind": null
+    },
+    "__IOHIDSimpleQueueApplyBlock": {
+      "kind": null
+    },
+    "__IOHIDSimpleQueueCreate": {
+      "kind": null
+    },
+    "__IOHIDSimpleQueueDequeue": {
+      "kind": null
+    },
+    "__IOHIDSimpleQueueEnqueue": {
+      "kind": null
+    },
+    "__IOHIDSimpleQueuePeek": {
+      "kind": null
+    },
+    "__IOHIDStringAppendIndendationAndFormat": {
+      "kind": null
+    },
+    "__IOHIDUnserializeAndVMDealloc": {
+      "kind": null
+    },
+    "__IOHIDUnserializeAndVMDeallocWithTypeID": {
+      "kind": null
+    },
+    "__IOHIDValueCopyToElementValueHeader": {
+      "kind": null
+    },
+    "__IOHIDValueCopyToElementValuePtr": {
+      "kind": null
+    },
+    "__IOHIDValueCreateWithElementValuePtr": {
+      "kind": null
+    },
+    "__IOHIDValueCreateWithStruct": {
+      "kind": null
+    },
+    "__IOHIDValueCreateWithValue": {
+      "kind": null
+    },
+    "__IOHIDValueGetFlags": {
+      "kind": null
+    },
+    "__IOHIDVirtuaServiceClientGetEventSystemClient": {
+      "kind": null
+    },
+    "__IOHIDVirtualServiceClientCopyEvent": {
+      "kind": null
+    },
+    "__IOHIDVirtualServiceClientCopyMatchingEvent": {
+      "kind": null
+    },
+    "__IOHIDVirtualServiceClientCopyProperty": {
+      "kind": null
+    },
+    "__IOHIDVirtualServiceClientNotification": {
+      "kind": null
+    },
+    "__IOHIDVirtualServiceClientSetOputputEvent": {
+      "kind": null
+    },
+    "__IOHIDVirtualServiceClientSetProperty": {
+      "kind": null
+    },
+    "__IOObjectCFRelease": {
+      "kind": null
+    },
+    "__IOObjectCFRetain": {
+      "kind": null
+    },
+    "__IOObjectConformsTo": {
+      "kind": null
+    },
+    "__IOObjectCopyClass": {
+      "kind": null
+    },
+    "__IOObjectGetClass": {
+      "kind": null
+    },
+    "__IOReadBytesFromFile": {
+      "kind": null
+    },
+    "__IOServiceGetAuthorizationID": {
+      "kind": null
+    },
+    "__IOServiceSetAuthorizationID": {
+      "kind": null
+    },
+    "__IOUSBDeviceDescriptionGetInfo": {
+      "kind": null
+    },
+    "__IOWriteBytesToFile": {
+      "kind": null
+    },
+    "__KextManagerCreatePropertyValueArray": {
+      "kind": null
+    },
+    "__KextManagerStopExtension": {
+      "kind": null
+    },
+    "__KextManagerUpdateExtension": {
+      "kind": null
+    },
+    "__KextManagerValidateExtension": {
+      "kind": null
+    },
+    "__OSKextBasicFilesystemAuthentication": {
+      "kind": null
+    },
+    "__OSKextCopyKernelRequests": {
+      "kind": null
+    },
+    "__OSKextCreateFolderForCacheURL": {
+      "kind": null
+    },
+    "__OSKextIdentifierHasApplePrefix": {
+      "kind": null
+    },
+    "__OSKextReadCache": {
+      "kind": null
+    },
+    "__OSKextReadFromIdentifierCacheForFolder": {
+      "kind": null
+    },
+    "__OSKextSendResource": {
+      "kind": null
+    },
+    "__OSKextSetAuthenticationFunction": {
+      "kind": null
+    },
+    "__OSKextSetLoadAuditFunction": {
+      "kind": null
+    },
+    "__OSKextSetPersonalityPatcherFunction": {
+      "kind": null
+    },
+    "__OSKextSetStrictAuthentication": {
+      "kind": null
+    },
+    "__OSKextSetStrictRecordingByLastOpened": {
+      "kind": null
+    },
+    "__OSKextWriteCache": {
+      "kind": null
+    },
+    "__OSKextWriteIdentifierCacheForKextsInDirectory": {
+      "kind": null
+    },
+    "__ZN5kcgen26adjustKextSegmentLocationsE8ArchPairPhRKNSt3__16vectorIyNS2_9allocatorIyEEEES8_S8_S8_RNS3_IPvNS4_IS9_EEEE": {
+      "kind": null
+    },
+    "__ZN9DisplayID8checksumEPKvm": {
+      "kind": null
+    },
+    "___ConnectionFunctionPickBatchInterval": {
+      "kind": null
+    },
+    "___CopyRecordForCientFunction": {
+      "kind": null
+    },
+    "___FunctionApplierForParameters": {
+      "kind": null
+    },
+    "___GDBIOHIDEventSystemDump": {
+      "kind": null
+    },
+    "___IOAVClassMatching": {
+      "kind": null
+    },
+    "___IOAVCopyFirstMatchingIOAVObjectOfType": {
+      "kind": null
+    },
+    "___IOAVLogHandleDefault": {
+      "kind": null
+    },
+    "___IOAVLogHandleEvent": {
+      "kind": null
+    },
+    "___IOCFPlugInLog": {
+      "kind": null
+    },
+    "___IODPCopyFirstMatchingPort": {
+      "kind": null
+    },
+    "___IODPPortMatching": {
+      "kind": null
+    },
+    "___IODataQueueDequeue": {
+      "kind": null
+    },
+    "___IODataQueuePeek": {
+      "kind": null
+    },
+    "___IOHIDApplyPropertiesToDeviceFromDictionary": {
+      "kind": null
+    },
+    "___IOHIDApplyPropertyToDeviceSet": {
+      "kind": null
+    },
+    "___IOHIDDeviceGetRootKey": {
+      "kind": null
+    },
+    "___IOHIDDeviceGetUUIDKey": {
+      "kind": null
+    },
+    "___IOHIDDeviceGetUUIDString": {
+      "kind": null
+    },
+    "___IOHIDDeviceLoadProperties": {
+      "kind": null
+    },
+    "___IOHIDDeviceSaveProperties": {
+      "kind": null
+    },
+    "___IOHIDElementGetRootKey": {
+      "kind": null
+    },
+    "___IOHIDElementLoadProperties": {
+      "kind": null
+    },
+    "___IOHIDElementSaveProperties": {
+      "kind": null
+    },
+    "___IOHIDEventDataAppendFromLegacyEvent": {
+      "kind": null
+    },
+    "___IOHIDEventHasLegacyEventData": {
+      "kind": null
+    },
+    "___IOHIDEventPopulateCurrentEventData": {
+      "kind": null
+    },
+    "___IOHIDEventPopulateDigitizerCurrentData": {
+      "kind": null
+    },
+    "___IOHIDEventPopulateDigitizerLegacyData": {
+      "kind": null
+    },
+    "___IOHIDEventPopulatePointerCurrentData": {
+      "kind": null
+    },
+    "___IOHIDEventPopulatePointerLegacyData": {
+      "kind": null
+    },
+    "___IOHIDEventPopulateTranslationCurrentData": {
+      "kind": null
+    },
+    "___IOHIDEventPopulateTranslationLegacyData": {
+      "kind": null
+    },
+    "___IOHIDEventRegister": {
+      "kind": null
+    },
+    "___IOHIDEventSystemClientFinalizeStateHandler": {
+      "kind": null
+    },
+    "___IOHIDEventSystemClientInitReplyPort": {
+      "kind": null
+    },
+    "___IOHIDEventSystemClientRefreshServiceCallback": {
+      "kind": null
+    },
+    "___IOHIDEventSystemClientServiceRefreshRemovedServiceCallback": {
+      "kind": null
+    },
+    "___IOHIDEventSystemClientServiceReplaceCallback": {
+      "kind": null
+    },
+    "___IOHIDEventSystemConnectionActivityNotification": {
+      "kind": null
+    },
+    "___IOHIDEventSystemConnectionCheckServerStatus": {
+      "kind": null
+    },
+    "___IOHIDEventSystemConnectionUpdateActivityState": {
+      "kind": null
+    },
+    "___IOHIDEventSystem_debug": {
+      "kind": null
+    },
+    "___IOHIDLoadElementSet": {
+      "kind": null
+    },
+    "___IOHIDManagerGetRootKey": {
+      "kind": null
+    },
+    "___IOHIDManagerLoadProperties": {
+      "kind": null
+    },
+    "___IOHIDManagerRegister": {
+      "kind": null
+    },
+    "___IOHIDManagerSaveProperties": {
+      "kind": null
+    },
+    "___IOHIDNotificationIntFinalize": {
+      "kind": null
+    },
+    "___IOHIDNotificationInvalidateCompletion": {
+      "kind": null
+    },
+    "___IOHIDNotificationRegister": {
+      "kind": null
+    },
+    "___IOHIDPlugInInstanceCacheApplier": {
+      "kind": null
+    },
+    "___IOHIDPropertyLoadDictionaryFromKey": {
+      "kind": null
+    },
+    "___IOHIDPropertyLoadFromKeyWithSpecialKeys": {
+      "kind": null
+    },
+    "___IOHIDPropertySaveToKeyWithSpecialKeys": {
+      "kind": null
+    },
+    "___IOHIDPropertySaveWithContext": {
+      "kind": null
+    },
+    "___IOHIDQueueRegister": {
+      "kind": null
+    },
+    "___IOHIDSaveDeviceSet": {
+      "kind": null
+    },
+    "___IOHIDSaveElementSet": {
+      "kind": null
+    },
+    "___IOHIDServiceClientCopyDebugDescription": {
+      "kind": null
+    },
+    "___IOHIDServiceCompleteInProgressEvents": {
+      "kind": null
+    },
+    "___IOHIDServiceCreateAndCopyConnectionCache": {
+      "kind": null
+    },
+    "___IOHIDServiceCreateVirtualNoInit": {
+      "kind": null
+    },
+    "___IOHIDServiceFilterEventForClient": {
+      "kind": null
+    },
+    "___IOHIDServiceHandleCancelTimerTimeout": {
+      "kind": null
+    },
+    "___IOHIDServiceOpenedByEventSystem": {
+      "kind": null
+    },
+    "___IOHIDServicePassiveMatchToFilterPlugin": {
+      "kind": null
+    },
+    "___IOHIDServicePickBatchInterval": {
+      "kind": null
+    },
+    "___IOHIDServiceRequestTerminaitonNotificationRelease": {
+      "kind": null
+    },
+    "___IOHIDSessionActivityNotificationRelease": {
+      "kind": null
+    },
+    "___IOHIDSystemEnumerationQueueDidExecute": {
+      "kind": null
+    },
+    "___IOHIDSystemEnumerationQueueWillExecute": {
+      "kind": null
+    },
+    "___IOHIDTransactionRegister": {
+      "kind": null
+    },
+    "___IOHIDUserDeviceFinalizeStateHandler": {
+      "kind": null
+    },
+    "___IOHIDUserDeviceSerializeState": {
+      "kind": null
+    },
+    "___IOHIDUserDeviceStateHandler": {
+      "kind": null
+    },
+    "___IOHIDValueRegister": {
+      "kind": null
+    },
+    "___IOUSBDeviceDescriptionRegister": {
+      "kind": null
+    },
+    "___KextManagerSendLoadKextRequest": {
+      "kind": null
+    },
+    "___NotificationApplier": {
+      "kind": null
+    },
+    "___OSKextBundleIDCompare": {
+      "kind": null
+    },
+    "___OSKextCacheNeedsUpdate": {
+      "kind": null
+    },
+    "___OSKextCheckURL": {
+      "kind": null
+    },
+    "___OSKextClearHasAllDependenciesOnKext": {
+      "kind": null
+    },
+    "___OSKextCompareIdentifiers": {
+      "kind": null
+    },
+    "___OSKextCopyExecutableRelativePath": {
+      "kind": null
+    },
+    "___OSKextCopyStrippedExecutable": {
+      "kind": null
+    },
+    "___OSKextCreateCacheFileURL": {
+      "kind": null
+    },
+    "___OSKextCreateCompositeKey": {
+      "kind": null
+    },
+    "___OSKextCreateFromIdentifierCacheDict": {
+      "kind": null
+    },
+    "___OSKextCreateIdentifierCacheDict": {
+      "kind": null
+    },
+    "___OSKextCreateKextRequest": {
+      "kind": null
+    },
+    "___OSKextDeallocateMmapBuffer": {
+      "kind": null
+    },
+    "___OSKextExtractDebugSymbols": {
+      "kind": null
+    },
+    "___OSKextGetBleedthroughFlag": {
+      "kind": null
+    },
+    "___OSKextInitKXLDDependency": {
+      "kind": null
+    },
+    "___OSKextLogDependencyGraphApplierFunction": {
+      "kind": null
+    },
+    "___OSKextLogKernelMessages": {
+      "kind": null
+    },
+    "___OSKextMapExecutable": {
+      "kind": null
+    },
+    "___OSKextProcessKextRequestResults": {
+      "kind": null
+    },
+    "___OSKextReadRegistryNumberProperty": {
+      "kind": null
+    },
+    "___OSKextRealize": {
+      "kind": null
+    },
+    "___OSKextRealizeKextsWithIdentifier": {
+      "kind": null
+    },
+    "___OSKextRemoveIdentifierCacheForKext": {
+      "kind": null
+    },
+    "___OSKextRemovePersonalities": {
+      "kind": null
+    },
+    "___OSKextSendKextRequest": {
+      "kind": null
+    },
+    "___OSKextSetLoadAddress": {
+      "kind": null
+    },
+    "___OSKextStatURL": {
+      "kind": null
+    },
+    "___OSKextStatURLsOrURL": {
+      "kind": null
+    },
+    "___OSKextURLIsSystemFolder": {
+      "kind": null
+    },
+    "___OSKextUUIDCallback": {
+      "kind": null
+    },
+    "___OSKextUnload": {
+      "kind": null
+    },
+    "___RegisterServiceWithSessionFunction": {
+      "kind": null
+    },
+    "___SetNumPropertyForService": {
+      "kind": null
+    },
+    "___VirtualServiceNotifier": {
+      "kind": null
+    },
+    "___VirtualServicesApplier": {
+      "kind": null
+    },
+    "___absPathOnVolume": {
+      "kind": null
+    },
+    "___hid_dispatch_queue_context_destructor": {
+      "kind": null
+    },
+    "___kOSKextDiagnosticsFlagAllImplemented": {
+      "kind": null
+    },
+    "___sOSKextDefaultLogFunction": {
+      "kind": null
+    },
+    "___sOSKextLogOutputFunction": {
+      "kind": null
+    },
+    "___uuid_callback": {
+      "kind": null
+    },
+    "__copySleepPreventersList": {
+      "kind": null
+    },
+    "__getPSDispatchQueue": {
+      "kind": null
+    },
+    "__io_hideventsystem_clear_service_cache": {
+      "kind": null
+    },
+    "__io_hideventsystem_copy_event_for_service": {
+      "kind": null
+    },
+    "__io_hideventsystem_copy_matching_event_for_service": {
+      "kind": null
+    },
+    "__io_hideventsystem_copy_matching_services": {
+      "kind": null
+    },
+    "__io_hideventsystem_copy_properties_for_service": {
+      "kind": null
+    },
+    "__io_hideventsystem_copy_property": {
+      "kind": null
+    },
+    "__io_hideventsystem_copy_property_for_service": {
+      "kind": null
+    },
+    "__io_hideventsystem_create_virtual_service": {
+      "kind": null
+    },
+    "__io_hideventsystem_dispatch_event": {
+      "kind": null
+    },
+    "__io_hideventsystem_dispatch_event_for_virtual_service": {
+      "kind": null
+    },
+    "__io_hideventsystem_do_client_refresh": {
+      "kind": null
+    },
+    "__io_hideventsystem_open": {
+      "kind": null
+    },
+    "__io_hideventsystem_queue_create": {
+      "kind": null
+    },
+    "__io_hideventsystem_queue_start": {
+      "kind": null
+    },
+    "__io_hideventsystem_queue_stop": {
+      "kind": null
+    },
+    "__io_hideventsystem_register_event_filter": {
+      "kind": null
+    },
+    "__io_hideventsystem_register_property_changed_notification": {
+      "kind": null
+    },
+    "__io_hideventsystem_register_record_client_changed_notification": {
+      "kind": null
+    },
+    "__io_hideventsystem_register_record_service_changed_notification": {
+      "kind": null
+    },
+    "__io_hideventsystem_release_notification": {
+      "kind": null
+    },
+    "__io_hideventsystem_remove_virtual_service": {
+      "kind": null
+    },
+    "__io_hideventsystem_service_conforms_to": {
+      "kind": null
+    },
+    "__io_hideventsystem_set_element_value_for_service": {
+      "kind": null
+    },
+    "__io_hideventsystem_set_properties": {
+      "kind": null
+    },
+    "__io_hideventsystem_set_properties_for_service": {
+      "kind": null
+    },
+    "__io_hideventsystem_unregister_event_filter": {
+      "kind": null
+    },
+    "__io_hideventsystem_unregister_property_changed_notification": {
+      "kind": null
+    },
+    "__io_hideventsystem_unregister_record_client_changed_notification": {
+      "kind": null
+    },
+    "__io_hideventsystem_unregister_record_service_changed_notification": {
+      "kind": null
+    },
+    "__io_kSCCompAnyRegex": {
+      "kind": null
+    },
+    "__io_kSCDynamicStoreDomainState": {
+      "kind": null
+    },
+    "__iohideventsystem_client_dispatch_client_records_changed": {
+      "kind": null
+    },
+    "__iohideventsystem_client_dispatch_event_filter": {
+      "kind": null
+    },
+    "__iohideventsystem_client_dispatch_notification_results": {
+      "kind": null
+    },
+    "__iohideventsystem_client_dispatch_properties_changed": {
+      "kind": null
+    },
+    "__iohideventsystem_client_dispatch_service_records_changed": {
+      "kind": null
+    },
+    "__iohideventsystem_client_dispatch_service_removal": {
+      "kind": null
+    },
+    "__iohideventsystem_client_dispatch_virtual_service_copy_property": {
+      "kind": null
+    },
+    "__iohideventsystem_client_dispatch_virtual_service_notification": {
+      "kind": null
+    },
+    "__iohideventsystem_client_dispatch_virtual_service_set_property": {
+      "kind": null
+    },
+    "__iohideventsystem_client_refresh": {
+      "kind": null
+    },
+    "__iohideventsystem_client_subsystem": {
+      "kind": null
+    },
+    "__iohideventsystem_copy_event_from_virtual_service": {
+      "kind": null
+    },
+    "__iohideventsystem_copy_matching_event_from_virtual_service": {
+      "kind": null
+    },
+    "__iohideventsystem_output_event_to_virtual_service": {
+      "kind": null
+    },
+    "__iohideventsystem_subsystem": {
+      "kind": null
+    },
+    "__isArray": {
+      "kind": null
+    },
+    "__isDictionary": {
+      "kind": null
+    },
+    "__isString": {
+      "kind": null
+    },
+    "__kcgen_log": {
+      "kind": null
+    },
+    "__kcgen_terminate": {
+      "kind": null
+    },
+    "__kcgen_verboseLog": {
+      "kind": null
+    },
+    "__kcgen_warning": {
+      "kind": null
+    },
+    "__pm_connect": {
+      "kind": null
+    },
+    "__pm_disconnect": {
+      "kind": null
+    },
+    "__releaseAsycnAssertion": {
+      "kind": null
+    },
+    "__removePrivateKextInfo": {
+      "kind": null
+    },
+    "__servicePropertyCacheKeys": {
+      "kind": null
+    },
+    "__servicePropertyCacheKeysCount": {
+      "kind": null
+    },
+    "__systemPowerCallback": {
+      "kind": null
+    },
+    "_activateAsyncAssertion": {
+      "kind": null
+    },
+    "_activeAssertions": {
+      "kind": null
+    },
+    "_assertion_timer_suspended": {
+      "kind": null
+    },
+    "_checkFeatureEnabled": {
+      "kind": null
+    },
+    "_clearAssertionLogBuffer": {
+      "kind": null
+    },
+    "_comparePrefsToDefaults": {
+      "kind": null
+    },
+    "_convertCFNumberToCFStringRef": {
+      "kind": null
+    },
+    "_copyPreferencesForSrc": {
+      "kind": null
+    },
+    "_createAsyncAssertion": {
+      "kind": null
+    },
+    "_createCFStringForData": {
+      "kind": null
+    },
+    "_createCFStringForPlist_new": {
+      "kind": null
+    },
+    "_createUTF8CStringForCFString": {
+      "kind": null
+    },
+    "_decodeIOPMUserIsActive": {
+      "kind": null
+    },
+    "_defaultPropertyKeyValue": {
+      "kind": null
+    },
+    "_defaultSettings": {
+      "kind": null
+    },
+    "_ev_try_lock": {
+      "kind": null
+    },
+    "_ev_unlock": {
+      "kind": null
+    },
+    "_evaluateAssertionCategoryPolicies": {
+      "kind": null
+    },
+    "_fat_iterator_close": {
+      "kind": null
+    },
+    "_fat_iterator_file_end": {
+      "kind": null
+    },
+    "_fat_iterator_file_start": {
+      "kind": null
+    },
+    "_fat_iterator_find_arch": {
+      "kind": null
+    },
+    "_fat_iterator_find_fat_arch": {
+      "kind": null
+    },
+    "_fat_iterator_find_host_arch": {
+      "kind": null
+    },
+    "_fat_iterator_for_data": {
+      "kind": null
+    },
+    "_fat_iterator_is_iterable": {
+      "kind": null
+    },
+    "_fat_iterator_next_arch": {
+      "kind": null
+    },
+    "_fat_iterator_num_arches": {
+      "kind": null
+    },
+    "_fat_iterator_open": {
+      "kind": null
+    },
+    "_fat_iterator_reset": {
+      "kind": null
+    },
+    "_fetchAssertionCategoryPolicies": {
+      "kind": null
+    },
+    "_gAssertionPolicyActive": {
+      "kind": null
+    },
+    "_gAsyncMode": {
+      "kind": null
+    },
+    "_gAsyncModeDisableOverride": {
+      "kind": null
+    },
+    "_gAsyncModeSetupDone": {
+      "kind": null
+    },
+    "_gCurrentRemoteAssertionIsCoalesced": {
+      "kind": null
+    },
+    "_gIOCFPlugInInterfaceID": {
+      "kind": null
+    },
+    "_gIOHIDDebugConfig": {
+      "kind": null
+    },
+    "_gIOKitLibSerializeOptions": {
+      "kind": null
+    },
+    "_gIOKitLibServerVersion": {
+      "kind": null
+    },
+    "_gIOPMUserIsActive": {
+      "kind": null
+    },
+    "_getEffectivePageSize": {
+      "kind": null
+    },
+    "_getGenericPrefsPath": {
+      "kind": null
+    },
+    "_getHostPrefsPath": {
+      "kind": null
+    },
+    "_getMonotonicTime": {
+      "kind": null
+    },
+    "_getPMQueue": {
+      "kind": null
+    },
+    "_getPolicyTimeout": {
+      "kind": null
+    },
+    "_getPortProperty": {
+      "kind": null
+    },
+    "_getTimeoutForAssertionCategory": {
+      "kind": null
+    },
+    "_getUserActiveValidDict": {
+      "kind": null
+    },
+    "_handleAssertionLevel": {
+      "kind": null
+    },
+    "_handleAssertionTimeout": {
+      "kind": null
+    },
+    "_handleAsyncAssertionDisableOverride": {
+      "kind": null
+    },
+    "_hid_dispatch_pthread_root_queue_create": {
+      "kind": null
+    },
+    "_hid_dispatch_queue_create": {
+      "kind": null
+    },
+    "_hid_dispatch_queue_create_with_context_destructor": {
+      "kind": null
+    },
+    "_hid_dispatch_queue_release": {
+      "kind": null
+    },
+    "_hid_pthread_attr_init": {
+      "kind": null
+    },
+    "_hid_workloop_create": {
+      "kind": null
+    },
+    "_initialSetup": {
+      "kind": null
+    },
+    "_insertIntoTimedList": {
+      "kind": null
+    },
+    "_io_hideventsystem_clear_service_cache": {
+      "kind": null
+    },
+    "_io_hideventsystem_copy_event_for_service": {
+      "kind": null
+    },
+    "_io_hideventsystem_copy_matching_event_for_service": {
+      "kind": null
+    },
+    "_io_hideventsystem_copy_matching_services": {
+      "kind": null
+    },
+    "_io_hideventsystem_copy_properties_for_service": {
+      "kind": null
+    },
+    "_io_hideventsystem_copy_property": {
+      "kind": null
+    },
+    "_io_hideventsystem_copy_property_for_service": {
+      "kind": null
+    },
+    "_io_hideventsystem_create_virtual_service": {
+      "kind": null
+    },
+    "_io_hideventsystem_dispatch_event": {
+      "kind": null
+    },
+    "_io_hideventsystem_dispatch_event_for_virtual_service": {
+      "kind": null
+    },
+    "_io_hideventsystem_do_client_refresh": {
+      "kind": null
+    },
+    "_io_hideventsystem_open": {
+      "kind": null
+    },
+    "_io_hideventsystem_queue_create": {
+      "kind": null
+    },
+    "_io_hideventsystem_queue_start": {
+      "kind": null
+    },
+    "_io_hideventsystem_queue_stop": {
+      "kind": null
+    },
+    "_io_hideventsystem_register_event_filter": {
+      "kind": null
+    },
+    "_io_hideventsystem_register_property_changed_notification": {
+      "kind": null
+    },
+    "_io_hideventsystem_register_record_client_changed_notification": {
+      "kind": null
+    },
+    "_io_hideventsystem_register_record_service_changed_notification": {
+      "kind": null
+    },
+    "_io_hideventsystem_release_notification": {
+      "kind": null
+    },
+    "_io_hideventsystem_remove_virtual_service": {
+      "kind": null
+    },
+    "_io_hideventsystem_service_conforms_to": {
+      "kind": null
+    },
+    "_io_hideventsystem_set_element_value_for_service": {
+      "kind": null
+    },
+    "_io_hideventsystem_set_properties": {
+      "kind": null
+    },
+    "_io_hideventsystem_set_properties_for_service": {
+      "kind": null
+    },
+    "_io_hideventsystem_unregister_event_filter": {
+      "kind": null
+    },
+    "_io_hideventsystem_unregister_property_changed_notification": {
+      "kind": null
+    },
+    "_io_hideventsystem_unregister_record_client_changed_notification": {
+      "kind": null
+    },
+    "_io_hideventsystem_unregister_record_service_changed_notification": {
+      "kind": null
+    },
+    "_io_pm_assertion_activity_aggregate": {
+      "kind": null
+    },
+    "_io_pm_assertion_activity_log": {
+      "kind": null
+    },
+    "_io_pm_assertion_copy_details": {
+      "kind": null
+    },
+    "_io_pm_assertion_create": {
+      "kind": null
+    },
+    "_io_pm_assertion_notify": {
+      "kind": null
+    },
+    "_io_pm_assertion_retain_release": {
+      "kind": null
+    },
+    "_io_pm_assertion_set_properties": {
+      "kind": null
+    },
+    "_io_pm_cancel_repeat_events": {
+      "kind": null
+    },
+    "_io_pm_change_sa_assertion_behavior": {
+      "kind": null
+    },
+    "_io_pm_connection_acknowledge_event": {
+      "kind": null
+    },
+    "_io_pm_connection_create": {
+      "kind": null
+    },
+    "_io_pm_connection_release": {
+      "kind": null
+    },
+    "_io_pm_connection_schedule_notification": {
+      "kind": null
+    },
+    "_io_pm_ctl_assertion_type": {
+      "kind": null
+    },
+    "_io_pm_declare_network_client_active": {
+      "kind": null
+    },
+    "_io_pm_declare_system_active": {
+      "kind": null
+    },
+    "_io_pm_declare_user_active": {
+      "kind": null
+    },
+    "_io_pm_force_active_settings": {
+      "kind": null
+    },
+    "_io_pm_get_capability_bits": {
+      "kind": null
+    },
+    "_io_pm_get_uuid": {
+      "kind": null
+    },
+    "_io_pm_get_value_int": {
+      "kind": null
+    },
+    "_io_pm_hid_event_copy_history": {
+      "kind": null
+    },
+    "_io_pm_hid_event_report_activity": {
+      "kind": null
+    },
+    "_io_pm_last_wake_time": {
+      "kind": null
+    },
+    "_io_pm_schedule_power_event": {
+      "kind": null
+    },
+    "_io_pm_schedule_repeat_event": {
+      "kind": null
+    },
+    "_io_pm_set_bt_wake_interval": {
+      "kind": null
+    },
+    "_io_pm_set_debug_flags": {
+      "kind": null
+    },
+    "_io_pm_set_dw_linger_interval": {
+      "kind": null
+    },
+    "_io_pm_set_exception_limits": {
+      "kind": null
+    },
+    "_io_pm_set_sleepservice_wake_time_cap": {
+      "kind": null
+    },
+    "_io_pm_set_value_int": {
+      "kind": null
+    },
+    "_io_ps_copy_powersources_info": {
+      "kind": null
+    },
+    "_io_ps_new_pspowersource": {
+      "kind": null
+    },
+    "_io_ps_release_pspowersource": {
+      "kind": null
+    },
+    "_io_ps_update_pspowersource": {
+      "kind": null
+    },
+    "_iohideventsystem_client_dispatch_client_records_changed": {
+      "kind": null
+    },
+    "_iohideventsystem_client_dispatch_event_filter": {
+      "kind": null
+    },
+    "_iohideventsystem_client_dispatch_notification_results": {
+      "kind": null
+    },
+    "_iohideventsystem_client_dispatch_properties_changed": {
+      "kind": null
+    },
+    "_iohideventsystem_client_dispatch_service_records_changed": {
+      "kind": null
+    },
+    "_iohideventsystem_client_dispatch_service_removal": {
+      "kind": null
+    },
+    "_iohideventsystem_client_dispatch_virtual_service_copy_property": {
+      "kind": null
+    },
+    "_iohideventsystem_client_dispatch_virtual_service_notification": {
+      "kind": null
+    },
+    "_iohideventsystem_client_dispatch_virtual_service_set_property": {
+      "kind": null
+    },
+    "_iohideventsystem_client_refresh": {
+      "kind": null
+    },
+    "_iohideventsystem_client_server": {
+      "kind": null
+    },
+    "_iohideventsystem_client_server_routine": {
+      "kind": null
+    },
+    "_iohideventsystem_copy_event_from_virtual_service": {
+      "kind": null
+    },
+    "_iohideventsystem_copy_matching_event_from_virtual_service": {
+      "kind": null
+    },
+    "_iohideventsystem_output_event_to_virtual_service": {
+      "kind": null
+    },
+    "_iohideventsystem_server": {
+      "kind": null
+    },
+    "_iohideventsystem_server_routine": {
+      "kind": null
+    },
+    "_iokit_user_client_trap": {
+      "kind": null
+    },
+    "_isA_GenericPref": {
+      "kind": null
+    },
+    "_isCrossLinking": {
+      "kind": null
+    },
+    "_kIOAVCPCapabilitiesAll": {
+      "kind": null
+    },
+    "_kIOAVCPCapabilitiesNone": {
+      "kind": null
+    },
+    "_kIOAVCPConfigDefault": {
+      "kind": null
+    },
+    "_kIOAVContentProtectionHDCP1": {
+      "kind": null
+    },
+    "_kIOAVContentProtectionHDCP2": {
+      "kind": null
+    },
+    "_kIOAVContentProtectionNone": {
+      "kind": null
+    },
+    "_kIOAVDSCCapabilitiesNone": {
+      "kind": null
+    },
+    "_kIOAVDSCHintsNone": {
+      "kind": null
+    },
+    "_kIOAVDSCParametersNone": {
+      "kind": null
+    },
+    "_kIOEthernetHardwareAddress": {
+      "kind": null
+    },
+    "_kIOHIDEventAttachmentSender": {
+      "kind": null
+    },
+    "_kIOHIDEventSystemConnectionDispatchFilterWaitTimeoutMS": {
+      "kind": null
+    },
+    "_kIOHIDFilterPluginArrayCallBacks": {
+      "kind": null
+    },
+    "_kIOHIDServerConnectionRootQueue": {
+      "kind": null
+    },
+    "_kIOHIDServiceCapsLockLEDKey": {
+      "kind": null
+    },
+    "_kIOHIDServiceCapsLockLEDKey_Auto": {
+      "kind": null
+    },
+    "_kIOHIDServiceCapsLockLEDKey_Inhibit": {
+      "kind": null
+    },
+    "_kIOHIDServiceCapsLockLEDKey_Off": {
+      "kind": null
+    },
+    "_kIOHIDServiceCapsLockLEDKey_On": {
+      "kind": null
+    },
+    "_kIOHIDServiceCapsLockLEDOnKey": {
+      "kind": null
+    },
+    "_kIOHIDServiceHiddenKey": {
+      "kind": null
+    },
+    "_kIOHIDServiceInterruptWorkloop": {
+      "kind": null
+    },
+    "_kIOHIDServiceRequestTerminateKey": {
+      "kind": null
+    },
+    "_kIOHIDServiceUnregisteredKey": {
+      "kind": null
+    },
+    "_kIOHIDServiceWorkgroupInterval": {
+      "kind": null
+    },
+    "_kIOMainPortDefault": {
+      "kind": null
+    },
+    "_kIOMasterPortDefault": {
+      "kind": null
+    },
+    "_kIOUserEthernetInterfaceMergeProperties": {
+      "kind": null
+    },
+    "_kIOUserEthernetInterfaceRole": {
+      "kind": null
+    },
+    "_kOSKextDependencyCircularReference": {
+      "kind": null
+    },
+    "_kOSKextDependencyCompatibleVersionUndeclared": {
+      "kind": null
+    },
+    "_kOSKextDependencyInauthentic": {
+      "kind": null
+    },
+    "_kOSKextDependencyIndirectDependencyUnresolvable": {
+      "kind": null
+    },
+    "_kOSKextDependencyIneligibleInSafeBoot": {
+      "kind": null
+    },
+    "_kOSKextDependencyInvalid": {
+      "kind": null
+    },
+    "_kOSKextDependencyLoadedCompatibleVersionUndeclared": {
+      "kind": null
+    },
+    "_kOSKextDependencyLoadedIsIncompatible": {
+      "kind": null
+    },
+    "_kOSKextDependencyMultipleVersionsDetected": {
+      "kind": null
+    },
+    "_kOSKextDependencyNoCompatibleVersion": {
+      "kind": null
+    },
+    "_kOSKextDependencyRawAndComponentKernel": {
+      "kind": null
+    },
+    "_kOSKextDependencyUnavailable": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticBadPropertyListXMLKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticBadSystemPropertyKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticBundleIdentifierMismatchKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticBundleVersionMismatchKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticCodelessWithLibrariesKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticCompatibleVersionLaterThanVersionKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticDeclaresBothKernelAndKPIDependenciesKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticDeclaresNoKPIsWarningKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticDeclaresNonKPIDependenciesKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticDeprecatedPropertyKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticExecutableArchNotFoundKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticExecutableBadKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticExecutableMissingKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticFileAccessKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticFileNotFoundKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticIdentifierOrVersionTooLongKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticIneligibleInSafeBoot": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticInfoKeyIneligibleForDriverKit": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticInvalidSymlinkKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticKernelComponentNotInterfaceKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticKextIneligibleForDriverKit": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticMissingDesignatedKernelClass": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticMissingPropertyKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticNoExplicitKernelDependencyKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticNoFileKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticNonAppleKextDeclaresPrivateKPIDependencyKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticNonuniqueIOResourcesMatchKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticNotABundleKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticNotSignedKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticOSBundleRequiredValueIneligibleForDriverKit": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticOwnerPermissionKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticPersonalityHasDifferentBundleIdentifierKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticPersonalityHasNoBundleIdentifierKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticPersonalityNamesKextWithNoExecutableKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticPersonalityNamesNonloadableKextKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticPersonalityNamesUnknownKextKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticPropertyIsIllegalTypeKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticPropertyIsIllegalValueKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticRawKernelDependency": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticSharedExecutableAndExecutableKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticSharedExecutableKextMissingKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticStatFailureKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticSymlinkKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticThirdPartiesIneligibleForDriverKitOSBundleRequired": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticTypeWarningKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticURLConversionKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticUserExecutableAndExecutableKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticsAuthenticationKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticsBootLevelKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticsDependenciesKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticsDependencyNotOSBundleRequired": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticsInterfaceDependencyCount": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticsValidationKey": {
+      "kind": null
+    },
+    "_kOSKextDiagnosticsWarningsKey": {
+      "kind": null
+    },
+    "_kOSKextLoadNotification": {
+      "kind": null
+    },
+    "_kOSKextUnloadNotification": {
+      "kind": null
+    },
+    "_kcgen_adjustKextSegmentLocations": {
+      "kind": null
+    },
+    "_kernelmanagement_load_kext_identifier": {
+      "kind": null
+    },
+    "_kernelmanagement_load_kext_url": {
+      "kind": null
+    },
+    "_kernelmanagement_path_for_bundle_id": {
+      "kind": null
+    },
+    "_kernelmanagement_unload_kext_identifier": {
+      "kind": null
+    },
+    "_kextmanager_create_property_value_array": {
+      "kind": null
+    },
+    "_kextmanager_load_kext": {
+      "kind": null
+    },
+    "_kextmanager_lock_kextload": {
+      "kind": null
+    },
+    "_kextmanager_lock_reboot": {
+      "kind": null
+    },
+    "_kextmanager_lock_volume": {
+      "kind": null
+    },
+    "_kextmanager_path_for_bundle_id": {
+      "kind": null
+    },
+    "_kextmanager_stop_ext": {
+      "kind": null
+    },
+    "_kextmanager_unlock_kextload": {
+      "kind": null
+    },
+    "_kextmanager_unlock_volume": {
+      "kind": null
+    },
+    "_kextmanager_update_ext": {
+      "kind": null
+    },
+    "_kextmanager_validate_ext": {
+      "kind": null
+    },
+    "_logAsyncAssertionActivity": {
+      "kind": null
+    },
+    "_macho_find_dysymtab": {
+      "kind": null
+    },
+    "_macho_find_section_numbered": {
+      "kind": null
+    },
+    "_macho_find_source_version": {
+      "kind": null
+    },
+    "_macho_find_symbol": {
+      "kind": null
+    },
+    "_macho_find_symtab": {
+      "kind": null
+    },
+    "_macho_find_uuid": {
+      "kind": null
+    },
+    "_macho_get_section_by_name": {
+      "kind": null
+    },
+    "_macho_get_section_by_name_64": {
+      "kind": null
+    },
+    "_macho_get_segment_by_name": {
+      "kind": null
+    },
+    "_macho_get_segment_by_name_64": {
+      "kind": null
+    },
+    "_macho_remove_linkedit": {
+      "kind": null
+    },
+    "_macho_scan_load_commands": {
+      "kind": null
+    },
+    "_macho_swap": {
+      "kind": null
+    },
+    "_macho_trim_linkedit": {
+      "kind": null
+    },
+    "_macho_unswap": {
+      "kind": null
+    },
+    "_multipleActiveAssertionsExist": {
+      "kind": null
+    },
+    "_offloadAssertions": {
+      "kind": null
+    },
+    "_pathsForURLs": {
+      "kind": null
+    },
+    "_platformDefaults": {
+      "kind": null
+    },
+    "_previouslySerialized": {
+      "kind": null
+    },
+    "_printPList_new": {
+      "kind": null
+    },
+    "_processAssertionTimeout": {
+      "kind": null
+    },
+    "_processAssertionUpdateActivity": {
+      "kind": null
+    },
+    "_processCheckAssertionsMsg": {
+      "kind": null
+    },
+    "_processCurrentActiveAssertions": {
+      "kind": null
+    },
+    "_processRemoteMsg": {
+      "kind": null
+    },
+    "_processUserActivityMsg": {
+      "kind": null
+    },
+    "_recordObjectInIDRefDictionary": {
+      "kind": null
+    },
+    "_registerForAssertionPolicy": {
+      "kind": null
+    },
+    "_releaseAsyncAssertion": {
+      "kind": null
+    },
+    "_removeFromTimedList": {
+      "kind": null
+    },
+    "_roundPageCrossSafe": {
+      "kind": null
+    },
+    "_roundPageCrossSafeFixedWidth": {
+      "kind": null
+    },
+    "_sendAsyncAssertionMsg": {
+      "kind": null
+    },
+    "_sendAsyncReleaseMsg": {
+      "kind": null
+    },
+    "_sendUserActivityMsg": {
+      "kind": null
+    },
+    "_setAsyncAssertionProperties": {
+      "kind": null
+    },
+    "_setCrossLinkPageSize": {
+      "kind": null
+    },
+    "_setDispatchQueue": {
+      "kind": null
+    },
+    "_setPreferencesForSrc": {
+      "kind": null
+    },
+    "_setupLogging": {
+      "kind": null
+    },
+    "_shimmingEnabled": {
+      "kind": null
+    },
+    "_showPList_new": {
+      "kind": null
+    },
+    "_smcSupportsHPM": {
+      "kind": null
+    },
+    "_smcSupportsSilentRunning": {
+      "kind": null
+    },
+    "_undoCategoryPolicyTimers": {
+      "kind": null
+    }
   }
 }

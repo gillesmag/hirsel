@@ -68,6 +68,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-core-resolve"
                     | "hirsel-core-syntax"
                     | "hirsel-envelope"
+                    | "hirsel-durable-publish"
                     | "hirsel-guard"
                     | "hirsel-host-tools"
                     | "hirsel-launch"
@@ -203,6 +204,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                         | "hirsel-core-syntax"
                         | "hirsel-data"
                         | "hirsel-distribution"
+                        | "hirsel-durable-publish"
                         | "hirsel-envelope"
                         | "hirsel-guard"
                         | "hirsel-host-tools"
@@ -239,6 +241,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                         | "hirsel-core-ids"
                         | "hirsel-core-ir"
                         | "hirsel-distribution"
+                        | "hirsel-durable-publish"
                         | "hirsel-envelope"
                         | "hirsel-host-tools"
                         | "hirsel-guard"
@@ -269,6 +272,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                         | "hirsel-core-rt"
                         | "hirsel-dirs"
                         | "hirsel-distribution"
+                        | "hirsel-durable-publish"
                         | "hirsel-envelope"
                         | "hirsel-guard"
                         | "hirsel-host-tools"
@@ -305,6 +309,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                         | "hirsel-core-resolve"
                         | "hirsel-core-syntax"
                         | "hirsel-distribution"
+                        | "hirsel-durable-publish"
                         | "hirsel-envelope"
                         | "hirsel-guard"
                         | "hirsel-host-tools"
@@ -411,6 +416,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-core-eval"
                     | "hirsel-core-ids"
                     | "hirsel-core-ir"
+                    | "hirsel-core-layout"
                     | "hirsel-core-net"
                     | "hirsel-core-resolve"
                     | "hirsel-core-syntax"
@@ -436,15 +442,11 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         _ if to == "hirsel-distribution" => {
             from == "hirsel-core-driver" && kind == Kind::Production
         }
-        // `durable_publish` (invariant D) lives in hirsel-host-tools: the profiler's
-        // reports and the SDK's published trees go through it.
         _ if to == "hirsel-host-tools" => {
             matches!(
                 from,
                 "hirsel-core-driver"
                     | "hirsel-llvm-lazy"
-                    | "hirsel-prof"
-                    | "hirsel-sdk"
                     | "hirsel-meter"
                     | "hirsel-store"
                     | "hirsel-code-admission"
@@ -541,7 +543,10 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         _ if from == "hirsel-sdk" => {
             matches!(
                 to,
-                "hirsel-core-ids" | "hirsel-core-layout" | "hirsel-core-syntax"
+                "hirsel-core-ids"
+                    | "hirsel-core-layout"
+                    | "hirsel-core-syntax"
+                    | "hirsel-durable-publish"
             ) && kind == Kind::Production
         }
         _ if to == "hirsel-rt-crash-model" => from == "hirsel-core-rt" && kind == Kind::Production,
@@ -590,6 +595,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-core-ids"
                     | "hirsel-core-ir"
                     | "hirsel-core-layout"
+                    | "hirsel-durable-publish"
             ) && kind == Kind::Production
         }
         _ if from == "hirsel-compute" => {
@@ -645,6 +651,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-config-schema"
                     | "hirsel-data"
                     | "hirsel-dirs"
+                    | "hirsel-durable-publish"
                     | "hirsel-zstd"
                     | "hirsel-meter"
                     | "hirsel-store"
@@ -959,6 +966,9 @@ fn layering_controls() {
         ("hirsel-resolver", "hirsel-core-net"),
         ("hirsel-tls", "hirsel-core-ids"),
         ("hirsel-prof", "hirsel-launch"),
+        ("hirsel-prof", "hirsel-host-tools"),
+        ("hirsel-sdk", "hirsel-host-tools"),
+        ("hirsel-durable-publish", "hirsel-host-tools"),
     ] {
         assert!(check_edge(from, to, Kind::Production).is_err());
     }

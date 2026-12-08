@@ -434,6 +434,7 @@ mod tests {
         write("crates/b/Cargo.toml", "");
         write("crates/b/build.rs", "b");
         write("crates/hirsel-llvm/bridge/pass.cpp", "pass");
+        write("tools/native-toolchain/darwin/Foundation.symbols", "base");
         let digest = || super::digest(root, "crates/hirsel-core-driver").unwrap().0;
         let first = digest();
         let mut seen = vec![first];
@@ -443,6 +444,10 @@ mod tests {
             ("crates/a/src/lib.rs", "a2"),
             ("crates/b/build.rs", "b2"),
             ("crates/hirsel-llvm/bridge/pass.cpp", "pass2"),
+            (
+                "tools/native-toolchain/darwin/Foundation.symbols",
+                "SDK exports",
+            ),
             ("crates/a/src/new.rs", "new"),
         ] {
             write(path, text);

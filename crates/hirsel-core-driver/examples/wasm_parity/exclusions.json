@@ -81,7 +81,7 @@
       "owner": "Compiler"
     },
     "cred_rotate:credential_refresh_settings_refuse_bad_timing_and_schedule_from_expiry": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "secret_kdf:kd4_child_policy": {
@@ -277,43 +277,43 @@
       "owner": "Compiler"
     },
     "data_validate:allocating_rule": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_validate:comparison_prices": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_validate:issue_overflow": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_validate:looping_rule": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_validate:nested_occurrences": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_validate:no_invalid_escape": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_validate:recursive_rule": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_validate:refusals_refund": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_validate:transfer_prices": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_validate:trap_is_a_fault": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "http_writer:http_cached_date_capacity": {
@@ -361,27 +361,27 @@
       "owner": "Compiler"
     },
     "data_decode:duplicate_spans": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_decode:explicit_limits": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_decode:fixture_errors": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_decode:guest_refunds": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_decode:proposal_roots": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "data_decode:zero_sized_list": {
-      "reason": "uses runtime operation DataDecode, which compute does not provide (not pure)",
+      "reason": "reaches RtOp::DataDecode. The freestanding runtime has no witness decoder",
       "owner": "Compiler"
     },
     "http:http_router_literal_precedence": {

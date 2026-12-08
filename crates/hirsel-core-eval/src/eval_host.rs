@@ -108,7 +108,7 @@ impl EvalHostCall<'_> {
                 let word = self.args.get(index).copied().unwrap_or(0);
                 (show, 0, EvalArgMemory::Word(word.to_le_bytes()))
             }
-            Param::Value(Ty::Ptr(_)) => (
+            Param::Value(Ty::Ptr) => (
                 Show {
                     nodes: vec![Node::Text("<ptr>".into())],
                     root: 0,
@@ -121,7 +121,7 @@ impl EvalHostCall<'_> {
                 let field_ty = match place {
                     PlaceTy::Value(Ty::Scalar(s)) => FieldTy::Scalar(s),
                     PlaceTy::Value(Ty::Vector(v)) => FieldTy::Vector(v),
-                    PlaceTy::Value(Ty::Ptr(_)) => {
+                    PlaceTy::Value(Ty::Ptr) => {
                         return (
                             Show {
                                 nodes: vec![Node::Text("<ptr>".into())],

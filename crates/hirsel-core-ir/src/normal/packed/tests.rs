@@ -6,17 +6,16 @@ use std::fmt::Write as _;
 fn unpack_refuses_repeated_pool_rows_before_allocating_output() {
     const REPEATS: usize = 256;
     const CAP: usize = 128;
-    // A signature has four one-byte tags/counts plus three bytes per pointer parameter.
+    // A signature has four one-byte tags/counts plus two tags per pointer parameter.
     // An instance has five one-byte counts, an 11-byte path and a 64-byte dictionary.
-    for (sig_count, inst_count, row_bytes) in [(REPEATS, 0, 100), (0, REPEATS, 80)] {
+    for (sig_count, inst_count, row_bytes) in [(REPEATS, 0, 68), (0, REPEATS, 80)] {
         let pack = PackedClosure {
             types: vec![],
             signatures: vec![Signature::new(
-                vec![Param::Value(Ty::Ptr(PtRef(0))); 32],
+                vec![Param::Value(Ty::Ptr); 32],
                 vec![],
                 None,
             )],
-            pointees: vec![Pointee::Token(TokenKind::Env)],
             instances: vec![(
                 InstanceKey {
                     definition: DefPath::core("main"),
@@ -30,14 +29,13 @@ fn unpack_refuses_repeated_pool_rows_before_allocating_output() {
                 type_indices: vec![],
                 type_hooks: vec![],
                 sig_indices: vec![0; sig_count],
-                pointee_indices: vec![0],
                 inst_indices: vec![0; inst_count],
                 statics_bytes: vec![0],
                 functions_bytes: vec![0],
                 annex_bytes: vec![],
             }],
         };
-        let expanded_len = BODY_MAGIC.len() + 9 + REPEATS * row_bytes;
+        let expanded_len = BODY_MAGIC.len() + 6 + REPEATS * row_bytes;
         let budget = DecodeBudget::new(DecodeLimits {
             bytes: CAP,
             members: usize::MAX,
@@ -97,10 +95,10 @@ fn packed_closure_round_trips_cyclic_hooks_and_dedups_shared_type_graph() {
         let src = format!(
             "core v1\n{type_defs}\
              sig g0 = (&view t47) -> ()\n\
-             sig g1 = (ptr(node t1)) -> ()\n\
+             sig g1 = (ptr) -> ()\n\
              inst n0 = app@1/main/fn_{i} [t47] []\n\
              inst n1 = app@1/main/drop_res [] []\n\
-             fn f0 = n0 g0 {{\nb0(v0: ptr(place t47)):\n  return\n}}\n\
+             fn f0 = n0 g0 {{\nb0(v0: ptr):\n  return\n}}\n\
              fn f1 = n1 g1 extern\n"
         );
         let module = crate::text::parse(&src).unwrap();

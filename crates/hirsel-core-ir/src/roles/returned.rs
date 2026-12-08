@@ -7,10 +7,7 @@ impl Facts {
     pub fn returned_carrier(&self, m: &Module, function: FuncId, body: &Body) -> Option<usize> {
         let f = &m.functions[function.index()];
         let sig = &m.signatures[f.signature.index()];
-        if !matches!(sig.results.as_slice(), [Ty::Ptr(_)])
-            || sig.anchors.is_empty()
-            || sig.dest.is_some()
-        {
+        if sig.results != [Ty::Ptr] || sig.anchors.is_empty() || sig.dest.is_some() {
             return None;
         }
         let s = body_shape(m, f, body);

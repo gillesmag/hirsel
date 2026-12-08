@@ -1,5 +1,5 @@
 //! Rewrite a module's rows into another table's numbering: every index a
-//! signature, shape, pointee, static or body holds into the module's tables. Body-local
+//! signature, shape, static or body holds into the module's tables. Body-local
 //! values, blocks, slots, addresses and pool ranges keep their numbering.
 use crate::*;
 
@@ -7,7 +7,6 @@ use crate::*;
 pub trait Renumber {
     fn ty(&mut self, ty: TypeId) -> TypeId;
     fn signature(&mut self, signature: SigId) -> SigId;
-    fn pointee(&mut self, pointee: PtId) -> PtId;
     fn function(&mut self, function: FuncId) -> FuncId;
     fn data(&mut self, data: StaticId) -> StaticId;
     fn item(&mut self, item: ItemId) -> ItemId;
@@ -17,37 +16,19 @@ pub trait Renumber {
     }
 }
 
-pub fn ty(map: &mut impl Renumber, ty: &mut Ty) {
-    if let Ty::Ptr(pt) = ty {
-        *pt = map.pointee(*pt);
-    }
-}
-
-pub fn place(map: &mut impl Renumber, place: &mut PlaceTy) {
-    match place {
-        PlaceTy::Declared(t) => *t = map.ty(*t),
-        PlaceTy::Value(v) => ty(map, v),
+pub fn place(map: &mut impl Renumber, ty: &mut PlaceTy) {
+    if let PlaceTy::Declared(t) = ty {
+        *t = map.ty(*t);
     }
 }
 
 pub fn signature(map: &mut impl Renumber, signature: &mut Signature) {
     for p in &mut signature.params {
-        match p {
-            Param::Value(v) => ty(map, v),
-            Param::Address { place: p, .. } => place(map, p),
+        if let Param::Address { place: ty, .. } = p {
+            place(map, ty);
         }
     }
-    for r in &mut signature.results {
-        ty(map, r);
-    }
     signature.dest = signature.dest.map(|t| map.ty(t));
-}
-
-pub fn pointee(map: &mut impl Renumber, pt: &mut Pointee) {
-    match pt {
-        Pointee::Static(d) => *d = map.data(*d),
-        other => other.map_refs(&mut RenumberRefs(map)),
-    }
 }
 
 struct RenumberRefs<'a, M>(&'a mut M);
@@ -57,9 +38,6 @@ impl<M: Renumber> hirsel_core_layout::RefMap for RenumberRefs<'_, M> {
     }
     fn sig(&mut self, sig: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
         hirsel_core_layout::SigRef(self.0.signature(SigId(sig.0)).0)
-    }
-    fn pointee(&mut self, pt: hirsel_core_layout::PtRef) -> hirsel_core_layout::PtRef {
-        self.0.pointee(pt)
     }
 }
 
@@ -97,11 +75,8 @@ fn anchor(map: &mut impl Renumber, anchor: &mut Option<Anchor>) {
 }
 
 pub fn body(map: &mut impl Renumber, body: &mut Body) {
-    for v in &mut body.values {
-        ty(map, v);
-    }
-    for s in &mut body.slots {
-        place(map, s);
+    for ty in &mut body.slots {
+        place(map, ty);
     }
     for address in &mut body.addresses {
         place(map, &mut address.ty);
@@ -145,10 +120,6 @@ pub fn body(map: &mut impl Renumber, body: &mut Body) {
                 kind: AllocKind::Environment { ty } | AllocKind::Resource { ty, .. },
                 ..
             } => *ty = map.row(*ty),
-            Inst::Carrier {
-                kind: CarrierKind::Static { data, .. } | CarrierKind::StaticComputed { data },
-                ..
-            } => *data = map.data(*data),
             _ => {}
         }
     }
@@ -160,7 +131,7 @@ pub fn body(map: &mut impl Renumber, body: &mut Body) {
         match &mut call.callee {
             Callee::Direct(f) => *f = map.function(*f),
             Callee::Runtime(op) => op.map_types(|ty| map.ty(ty)),
-            Callee::Indirect(_) | Callee::PackExport(_) | Callee::Closure(_) => {}
+            Callee::Indirect(_) | Callee::PackExport(_) => {}
         }
     }
 }

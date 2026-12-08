@@ -4,6 +4,36 @@
 
 use super::*;
 
+/// Holds bits (OWN-2). LANG-14 distinguishes communication handles from
+/// other resources; rules about resources in general read both bits.
+pub(crate) const H_OTHER_RESOURCE: u8 = 1;
+pub(crate) const H_COMMUNICATION_HANDLE: u8 = 64;
+pub const H_RESOURCE: u8 = H_OTHER_RESOURCE | H_COMMUNICATION_HANDLE;
+pub const H_CAPABILITY: u8 = 2;
+pub const H_SCOPED: u8 = 4;
+pub const H_REGION: u8 = 8;
+/// An owner without a copy contract (OWN-2).
+pub const H_OPAQUE: u8 = 16;
+/// A foreign handle outside its owning resource (OWN-2 and FFI-6).
+pub const H_RAW_HANDLE: u8 = 32;
+
+/// What a rigid type parameter may hold (OWN-2): every category its bounds do not
+/// exclude. `plain` and `shareable` exclude resources, scoped values and region
+/// references, and `shareable` also excludes raw handles. `inert` and `codec` exclude
+/// every held category.
+pub fn param_holds(bounds: u16) -> u8 {
+    let all = H_RESOURCE | H_CAPABILITY | H_SCOPED | H_REGION | H_OPAQUE | H_RAW_HANDLE;
+    if bounds & (CODEC | INERT) != 0 {
+        0
+    } else if bounds & SHAREABLE != 0 {
+        H_CAPABILITY
+    } else if bounds & (PLAIN | SHAREABLE) != 0 {
+        all & !(H_RESOURCE | H_SCOPED | H_REGION | H_OPAQUE)
+    } else {
+        all
+    }
+}
+
 /// Type-parameter positions. Words past the last set bit are never stored, so two sets
 /// with the same positions are equal.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -96,7 +126,9 @@ pub(crate) fn holds_of(
         TyKind::View(x) => holds_of(decls, t, *x, read) | H_SCOPED,
         TyKind::Region(_) => H_SCOPED,
         TyKind::Fn(_, _, _, Callable::Scoped | Callable::ScopedView) => H_SCOPED,
-        TyKind::Fn(_, _, _, Callable::Own | Callable::OwnSend) => H_OPAQUE,
+        // The environment is erased from the callable type. Its capture mask
+        // permits communication handles but no other resource or authority.
+        TyKind::Fn(_, _, _, Callable::Own | Callable::OwnSend) => H_OPAQUE | H_COMMUNICATION_HANDLE,
         TyKind::Adt(d, xs) => {
             let decl = &decls[d.index()];
             let mut h = read.decl(decl, *d);
@@ -177,7 +209,7 @@ impl Program<'_> {
             let mut h = match decl.role {
                 Some(role) => role.holds(),
                 None => match decl.repr {
-                    Repr::Resource => H_RESOURCE,
+                    Repr::Resource => H_OTHER_RESOURCE,
                     Repr::Scoped => H_SCOPED,
                     Repr::Region => H_REGION,
                     Repr::Own => 0,
@@ -185,7 +217,7 @@ impl Program<'_> {
             };
             if decl.role.is_some() {
                 // A built-in holds what its arguments hold: `List[T]` holds a resource
-                // when `T` does (MEM-17 never clones it, LANG-14 never captures it).
+                // when `T` does, so MEM-17 and LANG-14 also check `T`.
                 if decl.role != Some(Role::FlowEndpoint) {
                     params = ParamSet::first(decl.generics.len());
                 }

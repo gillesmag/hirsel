@@ -199,6 +199,9 @@ with the JSON audit record. The review names the target, archive and link closur
 arrays for direct loads, transitive loads, indirect loads and executable allocations.
 Contained WebAssembly has no native archive row.
 
+These checks apply to the package's archive inputs, including when the output is a
+Hirsel [embed archive](embed.md#emb-1-output-kinds) that a host will link.
+
 A build whose checked reach (FFI-8) holds a foreign function of module `M` needs `M`'s
 archive for the build's target. With zero reached functions in `M`, the build selects no
 archive for it, even if it grants `Foreign` for `M`'s interface. Before the linker runs, and before any object is written
@@ -290,36 +293,30 @@ link for a foreign archive. For each target Hirsel owns a closed set of them, an
 one a **list**: the audited symbols an archive may import from it. The lists are files of
 the toolchain and part of its identity. The rule is the same on every target.
 
-- A list entry is a symbol's name, its kind, and its symbol version where the library
-  versions its symbols. The kind is a function or a data object, and a data object's entry
-  gives its size on an ELF target. An Objective-C class is the data entry
+- A list entry is a symbol's name, its kind where the ABI records one, and its symbol
+  version where the library versions its symbols. A TBD v4 ordinary export has no kind;
+  it cannot establish a function/data mismatch. An ELF data object's entry
+  gives its size. An Objective-C class is the data entry
   `OBJC_CLASS_$_NAME`.
 - A list records the library's identity as the host loader knows it, its install name on
   Darwin and its soname on Linux, and a floor version. It holds only symbols that the floor
   version exports.
-- A list holds the symbols its install name defines, together with those it re-exports from a private library: one the SDK does not ship as a public framework or library. A symbol that a public library defines is listed only under that library, never under a library that re-exports it.
+- A list holds the symbols its install name defines and those it re-exports from a private
+  library or from a subframework under its own `Frameworks/` directory. Re-exporting a
+  separate public library does not grant its symbols. If two libraries independently
+  export the same weak definition, a row may import it through either library.
 - Each target has a **base list**, its C library, which every archive may import from and
   no row declares: libSystem on Darwin, and on the Linux targets the glibc libraries that
   every image links. The Darwin base list holds the blocks runtime, the dispatch queues,
   `os_unfair_lock` and the Mach time entries along with the C library, because libSystem
   is the library that exports them.
 
-The initial lists are these. A manifest row names a library by the first column.
+The [toolchain registry](../../tools/native-toolchain/system-libraries.json) names the
+admitted Darwin libraries, their install names and their first admitting releases.
+A manifest uses the registry key, not a framework path. The Linux names are:
 
 | target | name | library | covers |
 |---|---|---|---|
-| `aarch64-apple-darwin` | `objc` | `/usr/lib/libobjc.A.dylib` | message sending, selector and class lookup, class creation, autorelease pools |
-| | `CoreFoundation` | `CoreFoundation.framework` | constant strings, run loops, the reference-counted base types |
-| | `Foundation` | `Foundation.framework` | the Foundation classes and constants |
-| | `AppKit` | `AppKit.framework` | the application, windows, views and events |
-| | `CoreGraphics` | `CoreGraphics.framework` | geometry, displays and colour spaces |
-| | `QuartzCore` | `QuartzCore.framework` | `CAMetalLayer` and `CAMetalDisplayLink` |
-| | `Metal` | `Metal.framework` | the system default device and the Metal classes |
-| | `CoreVideo` | `CoreVideo.framework` | display timing and pixel buffers |
-| | `CoreAudio` | `CoreAudio.framework` | audio devices and their properties |
-| | `AudioToolbox` | `AudioToolbox.framework` | audio units and their render callbacks |
-| | `IOKit` | `IOKit.framework` | HID devices and power assertions |
-| | `GameController` | `GameController.framework` | game controllers |
 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | `vulkan` | `libvulkan.so.1` | the Vulkan loader's instance bootstrap and its two `vkGet*ProcAddr` lookups |
 | | `wayland-client` | `libwayland-client.so.0` | the display connection, proxies, and the core protocol's `wl_*_interface` data objects |
 | | `xkbcommon` | `libxkbcommon.so.0` | keymaps and key state, with the library's symbol versions |

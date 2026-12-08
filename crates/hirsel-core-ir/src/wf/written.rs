@@ -87,25 +87,8 @@ fn touch(m: &Module, b: &Body, i: &Inst) -> Touch {
         }
         Inst::Store { address, .. }
         | Inst::SetCase { address, .. }
-        | Inst::PutLanes { to: address, .. }
-        | Inst::Closure { to: address, .. } => {
+        | Inst::PutLanes { to: address, .. } => {
             let p = read(&mut t, address);
-            t.writes.extend(p);
-        }
-        Inst::Carrier { to, kind } => {
-            match kind {
-                CarrierKind::Slice { from, .. } | CarrierKind::Column { from, .. } => {
-                    let p = read(&mut t, from);
-                    t.reads.extend(bytes(from, p));
-                }
-                CarrierKind::Frame { storage, .. } => {
-                    if let Some((s, _)) = read(&mut t, storage) {
-                        t.writes.push((s, vec![]));
-                    }
-                }
-                _ => {}
-            }
-            let p = read(&mut t, to);
             t.writes.extend(p);
         }
         Inst::Copy { to, from, .. } | Inst::Move { to, from, .. } => {
@@ -132,13 +115,8 @@ fn touch(m: &Module, b: &Body, i: &Inst) -> Touch {
             let Some(sig) = m.signatures.get(site.signature.index()) else {
                 return t;
             };
-            if let Callee::Closure(a) = site.callee {
-                let p = read(&mut t, a);
-                t.reads.extend(bytes(a, p));
-            }
             let args = site.args.get(&b.pools.args).unwrap_or_default();
             let dest = usize::from(sig.dest.is_some());
-            let skip = usize::from(matches!(site.callee, Callee::Closure(_)));
             for (k, arg) in args.iter().enumerate() {
                 let Arg::Address(a) = *arg else { continue };
                 let p = read(&mut t, a);
@@ -146,7 +124,7 @@ fn touch(m: &Module, b: &Body, i: &Inst) -> Touch {
                     t.writes.extend(p);
                     continue;
                 }
-                match sig.params.get(k - dest + skip) {
+                match sig.params.get(k - dest) {
                     Some(Param::Address {
                         loan: Loan::Mut, ..
                     }) => t.writes.extend(p),

@@ -86,7 +86,7 @@ pub(super) fn verify(
     }
     for (&k, site) in &layout.sites {
         for v in &layout.kept[&k] {
-            if matches!(body.values[v.index()], Ty::Ptr(_)) {
+            if body.values[v.index()] == Ty::Ptr {
                 require(v.index(), None)?;
             }
         }

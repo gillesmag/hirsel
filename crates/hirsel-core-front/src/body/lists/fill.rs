@@ -70,21 +70,20 @@ impl Cx<'_, '_, '_> {
                 self.jump(commit, &[], n);
                 self.start(stores);
             }
-            let (end, _) = self.list_arith(ArithOp::Add, ArithMode::Wrapping, old_len, count, n);
             let one = self.konst(Ty::Scalar(Scalar::U64), 1, n)?;
             let test = self.new_block(&[Ty::Scalar(Scalar::U64)]);
             let store = self.new_block(&[]);
-            self.jump(test, &[old_len], n);
+            self.jump(test, &[zero], n);
             self.start(test);
             let index = self.b.blocks[test.index()]
                 .params
                 .get(&self.b.pools.values)
                 .unwrap()[0];
-            let more = self.list_compare(CompareOp::Lt, index, end, n);
+            let more = self.list_compare(CompareOp::Lt, index, count, n);
             self.list_branch(more, store, commit, n);
             self.start(store);
             let (offset, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, index, stride, n);
-            let target = self.address(AddressBase::Value(data), &[Step::Byte(offset)], place, n);
+            let target = self.address(AddressBase::Value(base), &[Step::Byte(offset)], place, n);
             self.install(target, rep, value, n);
             let (next, _) = self.list_arith(ArithOp::Add, ArithMode::Wrapping, index, one, n);
             self.jump(test, &[next], n);

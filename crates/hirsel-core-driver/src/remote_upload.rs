@@ -81,7 +81,46 @@ pub(super) struct Uploads {
 struct Queue {
     offers: Vec<Offer>,
     offered: HashSet<(u8, ContentHash)>,
-    running: bool,
+    writer: WriterState,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum WriterState {
+    #[default]
+    Idle,
+    Running,
+    Interrupted,
+}
+
+/// Owns the running state from claim through thread shutdown, including unwind.
+struct Writer {
+    uploads: Arc<Uploads>,
+    active: bool,
+}
+
+impl Writer {
+    fn batch(&mut self) -> Vec<Offer> {
+        let mut queue = self.uploads.queue.lock().unwrap();
+        let batch = std::mem::take(&mut queue.offers);
+        if batch.is_empty() {
+            // Retire while holding the same lock as send/release. An offer
+            // arriving after this can start a new writer immediately.
+            queue.writer = WriterState::Idle;
+            self.active = false;
+            self.uploads.idle.notify_all();
+        }
+        batch
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        if self.active {
+            let mut queue = self.uploads.queue.lock().unwrap_or_else(|e| e.into_inner());
+            queue.writer = WriterState::Interrupted;
+            self.uploads.idle.notify_all();
+        }
+    }
 }
 
 impl Uploads {
@@ -102,52 +141,68 @@ impl Uploads {
 
     /// Start the writer for the queued offers, unless it runs.
     pub(super) fn release(self: &Arc<Self>, background: bool) {
-        let mut queue = self.queue.lock().unwrap();
-        if !queue.running && !queue.offers.is_empty() {
-            queue.running = true;
-            let uploads = Arc::clone(self);
-            let trace = (background && crate::store::commit_work_enabled())
-                .then(|| io::stderr().as_fd().try_clone_to_owned().ok())
-                .flatten()
-                .map(std::fs::File::from);
-            std::thread::spawn(move || uploads.work(trace));
-        }
+        drop(self.release_with(background, Remote::publish));
     }
 
-    fn work(&self, mut trace: Option<std::fs::File>) {
+    fn release_with(
+        self: &Arc<Self>,
+        background: bool,
+        publish: impl FnMut(&Remote, Vec<Offer>) + Send + 'static,
+    ) -> Option<std::thread::JoinHandle<()>> {
+        let writer = {
+            let mut queue = self.queue.lock().unwrap();
+            if queue.writer == WriterState::Running || queue.offers.is_empty() {
+                return None;
+            }
+            queue.writer = WriterState::Running;
+            Writer {
+                uploads: Arc::clone(self),
+                active: true,
+            }
+        };
+        let trace = (background && crate::store::commit_work_enabled())
+            .then(|| io::stderr().as_fd().try_clone_to_owned().ok())
+            .flatten()
+            .map(std::fs::File::from);
+        // On a failed spawn the closure is dropped, returning the writer token.
+        std::thread::Builder::new()
+            .spawn(move || Self::work(writer, trace, publish))
+            .ok()
+    }
+
+    fn work(
+        mut writer: Writer,
+        mut trace: Option<std::fs::File>,
+        mut publish: impl FnMut(&Remote, Vec<Offer>),
+    ) {
         let start = trace.as_ref().map(|_| std::time::Instant::now());
         let mut attempted = 0;
         loop {
-            let offers = {
-                let mut queue = self.queue.lock().unwrap();
-                let offers = std::mem::take(&mut queue.offers);
-                if offers.is_empty() {
-                    queue.running = false;
-                    self.idle.notify_all();
-                    drop(queue);
-                    if let Some((trace, start)) = trace.as_mut().zip(start) {
-                        let _ = writeln!(
-                            trace,
-                            "hirsel-remote-background {}",
-                            serde_json::json!({"drain_ns": start.elapsed().as_nanos(), "offers": attempted}),
-                        );
-                    }
-                    return;
+            let offers = writer.batch();
+            if offers.is_empty() {
+                if let Some((trace, start)) = trace.as_mut().zip(start) {
+                    let _ = writeln!(
+                        trace,
+                        "hirsel-remote-background {}",
+                        serde_json::json!({"drain_ns": start.elapsed().as_nanos(), "offers": attempted}),
+                    );
                 }
-                offers
-            };
+                return;
+            }
             attempted += offers.len();
-            self.remote.publish(offers);
+            publish(&writer.uploads.remote, offers);
         }
     }
 
-    /// Release the offers and wait for the writer, up to `bound`.
-    pub(super) fn drain(self: &Arc<Self>, bound: Duration) {
+    /// Start the writer and report whether it drained within `bound`.
+    pub(super) fn drain(self: &Arc<Self>, bound: Duration) -> bool {
         self.release(false);
         let queue = self.queue.lock().unwrap();
-        let _ = self
+        let (queue, _) = self
             .idle
-            .wait_timeout_while(queue, bound, |queue| queue.running);
+            .wait_timeout_while(queue, bound, |queue| queue.writer == WriterState::Running)
+            .unwrap();
+        queue.writer == WriterState::Idle && queue.offers.is_empty()
     }
 }
 
@@ -203,11 +258,12 @@ impl Remote {
         self.send(Offer::Side(side.clone(), key));
     }
 
-    /// Write this session's offers, waiting up to `host.remote.drain_s`.
-    pub fn finish_uploads(&self) {
-        if let Some(uploads) = &self.uploads {
-            uploads.drain(self.policy.drain);
-        }
+    /// Drain this session's queue within `host.remote.drain_s`. False means
+    /// the writer timed out or stopped before reaching an empty queue.
+    pub fn finish_uploads(&self) -> bool {
+        self.uploads
+            .as_ref()
+            .is_none_or(|uploads| uploads.drain(self.policy.drain))
     }
 
     pub(super) fn send(&self, offer: Offer) {
@@ -395,5 +451,68 @@ impl Remote {
         self.policy
             .allows(sizes)
             .then_some(Unit { whole: true, puts })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_upload_resumes_after_publish_panics() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = key_wrap::ed25519_generate();
+        let key_path = dir.path().join("builder.pk8");
+        std::fs::write(&key_path, &key).unwrap();
+        let trusted = hirsel_core_ids::hex::encode(&key_wrap::ed25519_public(&key).unwrap());
+        let endpoint = format!("file://{}", dir.path().join("depot").display());
+        let session = |name: &str, signer: Option<&std::path::Path>| {
+            let signer = signer.map_or_else(|| "None".into(), |path| format!("Some({path:?})"));
+            let config = hirsel_config_schema::user_config::decode(format!(
+                "user_v1.Config(routes: [], cache: Some(Remote(url: {endpoint:?}, trusted: [{trusted:?}], trusted_checkers: [], trusted_testers: [], verdict_epochs: [], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(1048576), blob_bytes: Some(1048576), work_bytes: Some(1048576))))))"
+            ).as_bytes()).unwrap().cache.unwrap();
+            Remote::new(
+                config,
+                &hirsel_pkg::package_store::Transport::online(),
+                Default::default(),
+                hirsel_compiler_id::IDENTITY,
+                &dir.path().join(name),
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let uploader = session("write", Some(&key_path));
+        let uploads = uploader.uploads.as_ref().unwrap();
+        let source = Store::cas(&dir.path().join("source")).unwrap();
+        let first = ContentHash::of_bytes(b"first");
+        uploader.offer_side(&source.side(first), first);
+
+        let (entered, wait_for_publish) = std::sync::mpsc::channel();
+        let (interrupt, wait_for_interrupt) = std::sync::mpsc::channel();
+        let writer = uploads
+            .release_with(false, move |_, _| {
+                entered.send(()).unwrap();
+                wait_for_interrupt.recv().unwrap();
+                panic!("publish interrupted");
+            })
+            .unwrap();
+        wait_for_publish.recv().unwrap();
+        assert!(
+            !uploads.drain(Duration::ZERO),
+            "an active writer did not drain"
+        );
+        interrupt.send(()).unwrap();
+        assert!(writer.join().is_err());
+        assert!(!uploads.drain(Duration::ZERO), "unwinding is not a drain");
+
+        let second = ContentHash::of_bytes(b"second");
+        let side = source.side(second);
+        side.put_keyed(second, b"the next upload").unwrap();
+        uploader.offer_side(&side, second);
+        assert!(uploader.finish_uploads());
+        let reader = session("read", None);
+        let cache = Store::cas(&dir.path().join("read")).unwrap();
+        let received = reader.std_side(&cache, second).unwrap().unwrap();
+        assert_eq!(received.get(second).unwrap().unwrap(), b"the next upload");
     }
 }

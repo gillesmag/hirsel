@@ -148,7 +148,7 @@ fn residue_rewrites_are_sound_at_wide_boundaries() {
         let range = Interval::of(t).unwrap();
         let edges = edges(range, t);
         // An end is a boundary value, nudged by a small offset half the time.
-        let end = |rng: &mut Rng| {
+        let mut end = |rng: &mut Rng| {
             let e = edges[rng.next() as usize % edges.len()];
             let nudged = if rng.next() % 2 == 0 {
                 e + rng.within(-3, 3)
@@ -158,7 +158,7 @@ fn residue_rewrites_are_sound_at_wide_boundaries() {
             nudged.clamp(range.lo, range.hi)
         };
         for _ in 0..20_000 {
-            let side = |rng: &mut Rng| {
+            let mut side = |rng: &mut Rng| {
                 let (p, q) = (end(rng), end(rng));
                 interval(p.min(q), p.max(q))
             };

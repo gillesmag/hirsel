@@ -157,9 +157,10 @@ impl ForeignDefinitions<'_> {
     ) -> Option<(&'a str, &'a SystemSymbol, bool)> {
         let name = std::str::from_utf8(name).ok()?;
         let base = std::str::from_utf8(base).ok()?;
+        let mut undeclared = None;
         self.system_lists(recipe)
             .enumerate()
-            .find_map(|(index, (library, symbols))| {
+            .filter_map(|(index, (library, symbols))| {
                 // Resolve the recorded spelling first. A known symbol carrying
                 // another version still gets the recorded-mismatch diagnostic.
                 let entry = symbols.get(name).or_else(|| {
@@ -176,6 +177,15 @@ impl ForeignDefinitions<'_> {
                         .is_ok();
                 Some((library, entry, declared))
             })
+            // Shared weak exports can have several real owners. Prefer the base,
+            // then a declared owner, before reporting an undeclared library.
+            .find(|row| {
+                if !row.2 {
+                    undeclared.get_or_insert(*row);
+                }
+                row.2
+            })
+            .or(undeclared)
     }
 }
 
@@ -184,10 +194,10 @@ fn mismatch<'a>(
     version: Option<&'a [u8]>,
     entry: &'a SystemSymbol,
 ) -> Option<(std::borrow::Cow<'a, str>, &'a str)> {
-    if let Some(kind) = &import.kind
-        && kind != &entry.kind
+    if let (Some(kind), Some(expected)) = (&import.kind, &entry.kind)
+        && kind != expected
     {
-        return Some((kind_name(kind).into(), kind_name(&entry.kind)));
+        return Some((kind_name(kind).into(), kind_name(expected)));
     }
     if let Some(version) = version {
         let expected = entry.version.as_deref().unwrap_or("unversioned");

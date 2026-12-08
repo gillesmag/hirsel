@@ -518,7 +518,7 @@ fn slot(
             Argument::Scalar(s) => Param::Value(Ty::Scalar(s)),
             Argument::Handle { .. } | Argument::Dir => Param::Value(Ty::Scalar(Scalar::U64)),
             Argument::List { mutable, .. } => Param::Address {
-                place: PlaceTy::Value(Ty::Ptr(hirsel_core_layout::PtRef(0))),
+                place: PlaceTy::Value(Ty::Ptr),
                 loan: if mutable { Loan::Mut } else { Loan::View },
             },
         }))

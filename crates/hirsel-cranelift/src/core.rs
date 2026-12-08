@@ -111,7 +111,7 @@ fn codegen(e: cranelift_codegen::CodegenError) -> Error {
 
 fn ty(t: Ty) -> ir::Type {
     match t {
-        Ty::Ptr(_) | Ty::Scalar(Scalar::I64 | Scalar::U64) => types::I64,
+        Ty::Ptr | Ty::Scalar(Scalar::I64 | Scalar::U64) => types::I64,
         Ty::Scalar(Scalar::Bool | Scalar::I8 | Scalar::U8) => types::I8,
         Ty::Scalar(Scalar::I16 | Scalar::U16) => types::I16,
         Ty::Scalar(Scalar::Char | Scalar::I32 | Scalar::U32) => types::I32,
@@ -120,8 +120,6 @@ fn ty(t: Ty) -> ir::Type {
         Ty::Vector(_) => types::I8X16,
     }
 }
-
-const RAW_PTR: Ty = Ty::Ptr(hirsel_core_layout::PtRef(0));
 
 pub(super) struct Compilation {
     codegen: cranelift_codegen::Context,

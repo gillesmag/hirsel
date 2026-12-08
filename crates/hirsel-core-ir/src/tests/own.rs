@@ -10,13 +10,13 @@ pub(super) fn ownership_rejects_a_drop_repeated_on_its_failure_edge() {
         format!(
             r#"core v1
 type t0 = resource "p@0/m/R" drop f1 {{ id: u64 }}
-sig g0 = (u64, ptr(place t0)) -> (u64)
-sig g1 = (ptr(node t0)) -> ()
+sig g0 = (u64, ptr) -> (u64)
+sig g1 = (ptr) -> ()
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/R [] []
 fn f0 = n0 g0 {{
   addr a0 = v1 : t0
-b0(v0: u64, v1: ptr(place t0)):
+b0(v0: u64, v1: ptr):
   address a0
   drop a0 t0 fail b1
   return v0
@@ -45,8 +45,8 @@ pub(super) fn ownership_follows_a_joined_pointer_along_its_edge() {
         format!(
             r#"core v1
 type t0 = resource "p@0/m/R" drop f1 {{ id: u64 }}
-sig g0 = (u64, ptr(place t0)) -> (u64)
-sig g1 = (ptr(node t0)) -> ()
+sig g0 = (u64, ptr) -> (u64)
+sig g1 = (ptr) -> ()
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/R [] []
 fn f0 = n0 g0 {{
@@ -56,7 +56,7 @@ fn f0 = n0 g0 {{
   addr a1 = v1 : t0
   addr a2 = s1 : t0
   addr a3 = v4 : t0
-b0(v0: u64, v1: ptr(place t0)):
+b0(v0: u64, v1: ptr):
   v6: u64 = const 0
   v2: bool = eq v0, v6
   v7: u64 = held_size t0
@@ -68,16 +68,16 @@ b2:
   address a0
   address a1
   copy a0, a1, v7
-  v3: ptr(place t0) = pointer a0
+  v3: ptr = pointer a0
   jump b4(v3)
 b3:
   live s1
   address a2
   address a1
   copy a2, a1, v7
-  v5: ptr(place t0) = pointer a2
+  v5: ptr = pointer a2
   jump b4(v5)
-b4(v4: ptr(place t0)):
+b4(v4: ptr):
 {join}
 b5:
   return v0
@@ -113,7 +113,7 @@ pub(super) fn ownership_rejects_a_view_used_after_its_anchor_is_dropped() {
 item i0 = app@1/main/g
 type t0 = resource "app@1/main/Mark" drop f4 {{ id: u64 }}
 sig g0 = () -> (u64)
-sig g1 = (ptr(node t0)) -> ()
+sig g1 = (ptr) -> ()
 sig g2 = (u64) -> () dest t0
 sig g3 = (&view t0) -> () dest {mark}
 sig g4 = (&view t0) -> (u64)
@@ -139,13 +139,13 @@ b1:
   live s0
   address a0
   call f1 g2 (&a0, v0)
-  v1: ptr(place t0) = pointer a0
+  v1: ptr = pointer a0
   step fail b2
   live s1
   address a1
   address a2
   call f2 g3 (&a1, &a2) fail b2
-  v2: ptr(place t0) = pointer a1
+  v2: ptr = pointer a1
   address a3
   drop a3 t0 fail b4
   jump b5(v2)
@@ -157,7 +157,7 @@ b3:
   propagate
 b4:
   propagate
-b5(v3: ptr(place t0)):
+b5(v3: ptr):
   step
   address a5
   v4: u64 = call f3 g4 (&a5)
@@ -179,15 +179,15 @@ fn f4 = n1 g1 extern
     let pointer = module("t0")
         .replace(
             "sig g3 = (&view t0) -> () dest t0",
-            "sig g3 = (&view t0) -> (ptr(place t0))",
+            "sig g3 = (&view t0) -> (ptr)",
         )
         .replace(
-            "call f2 g3 (&a1, &a2) fail b2\n  v2: ptr(place t0) = pointer a1",
-            "v2: ptr(place t0) = call f2 g3 (&a2) fail b2",
+            "call f2 g3 (&a1, &a2) fail b2\n  v2: ptr = pointer a1",
+            "v2: ptr = call f2 g3 (&a2) fail b2",
         )
         .replace(
             "fn f2 = n3 g3 extern",
-            "fn f2 = n3 g3 {\nb0(v0: ptr(place t0)):\n  return v0\n}",
+            "fn f2 = n3 g3 {\nb0(v0: ptr):\n  return v0\n}",
         );
     for drop_owner in [false, true] {
         let text = if drop_owner {
@@ -219,8 +219,8 @@ pub(super) fn ownership_drops_a_joined_place_only_where_the_join_is_bound() {
         format!(
             r#"core v1
 type t0 = resource "p@0/m/R" drop f1 {{ id: u64 }}
-sig g0 = (u64, ptr(place t0)) -> (u64)
-sig g1 = (ptr(node t0)) -> ()
+sig g0 = (u64, ptr) -> (u64)
+sig g1 = (ptr) -> ()
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/R [] []
 fn f0 = n0 g0 {{
@@ -232,7 +232,7 @@ fn f0 = n0 g0 {{
   addr a2 = s1 : t0
   addr a3 = v4 : t0
   addr a4 = s2 : bool
-b0(v0: u64, v1: ptr(place t0)):
+b0(v0: u64, v1: ptr):
   v6: u64 = const 0
   v2: bool = eq v0, v6
   v7: u64 = held_size t0
@@ -240,7 +240,7 @@ b0(v0: u64, v1: ptr(place t0)):
   address a2
   address a1
   copy a2, a1, v7
-  v5: ptr(place t0) = pointer a2
+  v5: ptr = pointer a2
   live s2
   address a4
   v8: bool = const true
@@ -251,11 +251,11 @@ b1:
   address a0
   address a1
   copy a0, a1, v7
-  v3: ptr(place t0) = pointer a0
+  v3: ptr = pointer a0
   jump b3(v3)
 b2:
 {clear}  jump b3(v5)
-b3(v4: ptr(place t0)):
+b3(v4: ptr):
   address a3
 {before}  address a4
   v10: bool = read a4
@@ -294,9 +294,8 @@ pub(super) fn ownership_rejects_entry_backedge_stale_flag_nonstore_flag_and_part
     let head = r#"core v1
 type t0 = resource "p@0/m/R" drop f1 { id: u64 }
 type t1 = own "p@0/m/P" { a: t0, b: t0 }
-sig g0 = (u64, ptr(place t0)) -> (u64)
-sig g1 = (ptr(node t0)) -> ()
-sig g2 = (u64, ptr(place t1)) -> (u64)
+sig g0 = (u64, ptr) -> (u64)
+sig g1 = (ptr) -> ()
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/R [] []
 "#;
@@ -310,7 +309,7 @@ inst n1 = p@0/m/R [] []
     let err = check(
         "entry_edge",
         r#"  addr a0 = v1 : t0
-b0(v0: u64, v1: ptr(place t0)):
+b0(v0: u64, v1: ptr):
   v2: u64 = const 0
   v3: bool = eq v0, v2
   address a0
@@ -334,7 +333,7 @@ b2:
   addr a1 = v1 : t0
   addr a2 = s1 : bool
   addr a3 = s2 : bool
-b0(v0: u64, v1: ptr(place t0)):
+b0(v0: u64, v1: ptr):
   v2: u64 = held_size t0
   v3: bool = const true
   v4: bool = const false
@@ -395,10 +394,31 @@ b3:
     assert!(err.contains("may be dropped already"), "{err}");
 
     // 4. Partial write to `s0.0` must not re-begin the dropped parent `s0`.
-    let partial_text = format!(
-        "{head}fn f0 = n0 g2 {{\n  slot s0 = t1\n  addr a0 = s0 : t1\n  addr a1 = v1 : t1\n  addr a2 = s0 field 0 : t0\n  addr a3 = s0 field 1 : t0\n  addr a4 = a1 field 0 : t0\nb0(v0: u64, v1: ptr(place t1)):\n  v2: u64 = held_size t1\n  v3: u64 = held_size t0\n  live s0\n  address a0\n  address a1\n  copy a0, a1, v2\n  drop a0 t1\n  address a2\n  address a4\n  copy a2, a4, v3\n  address a3\n  drop a3 t0\n  return v0\n}}\n{tail}"
-    );
-    let err = wf::module(&load("partial_write", &partial_text)).unwrap_err();
+    let err = check(
+        "partial_write",
+        r#"  slot s0 = t1
+  addr a0 = s0 : t1
+  addr a1 = v1 : t1
+  addr a2 = s0 field 0 : t0
+  addr a3 = s0 field 1 : t0
+  addr a4 = a1 field 0 : t0
+b0(v0: u64, v1: ptr):
+  v2: u64 = held_size t1
+  v3: u64 = held_size t0
+  live s0
+  address a0
+  address a1
+  copy a0, a1, v2
+  drop a0 t1
+  address a2
+  address a4
+  copy a2, a4, v3
+  address a3
+  drop a3 t0
+  return v0
+"#,
+    )
+    .unwrap_err();
     assert!(err.contains("may be dropped already"), "{err}");
 }
 
@@ -411,7 +431,7 @@ pub(super) fn ownership_rejects_dead_anchor_and_escaping_local_returns() {
 item i0 = app@1/main/g
 type t0 = resource "app@1/main/Mark" drop f4 { id: u64 }
 sig g0 = () -> (u64)
-sig g1 = (ptr(node t0)) -> ()
+sig g1 = (ptr) -> ()
 sig g2 = (u64) -> () dest t0
 sig g3 = (&view t0) -> () dest view t0 in (0)
 sig g4 = (&view t0) -> (u64)
@@ -432,15 +452,15 @@ b0:
   live s0
   address a0
   call f1 g2 (&a0, v0)
-  v1: ptr(place t0) = pointer a0
+  v1: ptr = pointer a0
   live s1
   address a1
   address a2
   call f2 g3 (&a1, &a2)
-  v2: ptr(place t0) = pointer a1
+  v2: ptr = pointer a1
   dead s0
   jump b1(v2)
-b1(v3: ptr(place t0)):
+b1(v3: ptr):
   address a3
   v4: u64 = call f3 g4 (&a3)
   return v4
@@ -454,7 +474,7 @@ fn f4 = n1 g1 extern
     assert!(err.contains("s1 is used where it may be dropped"), "{err}");
 
     let escape_ptr = r#"core v1
-sig g0 = () -> (ptr(place u64))
+sig g0 = () -> (ptr)
 inst n0 = p@0/m/leak [] []
 fn f0 = n0 g0 {
   slot s0 = u64
@@ -464,7 +484,7 @@ b0:
   address a0
   v0: u64 = const 1
   store a0, v0
-  v1: ptr(place u64) = pointer a0
+  v1: ptr = pointer a0
   return v1
 }
 "#;
@@ -476,7 +496,7 @@ type t0 = resource "p@0/m/R" drop f3 { id: u64 }
 sig g0 = () -> () dest t0
 sig g1 = (u64) -> () dest t0
 sig g2 = (&view t0) -> () dest view t0 in (0)
-sig g3 = (ptr(node t0)) -> ()
+sig g3 = (ptr) -> ()
 inst n0 = p@0/m/leak [] []
 inst n1 = p@0/m/mk [] []
 inst n2 = p@0/m/me [] []
@@ -485,7 +505,7 @@ fn f0 = n0 g0 {
   slot s0 = t0
   addr a0 = v0 : t0
   addr a1 = s0 : t0
-b0(v0: ptr(place t0)):
+b0(v0: ptr):
   v1: u64 = const 1
   live s0
   address a1
@@ -514,15 +534,15 @@ pub(super) fn wf_module_with_budget_bounds_scratch_and_deadline() {
         "budgeted",
         r#"core v1
 type t0 = resource "p@0/m/R" drop f1 { id: u64 }
-sig g0 = (u64, ptr(place t0)) -> (u64)
-sig g1 = (ptr(node t0)) -> ()
+sig g0 = (u64, ptr) -> (u64)
+sig g1 = (ptr) -> ()
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/R [] []
 fn f0 = n0 g0 {
   slot s0 = t0
   addr a0 = s0 : t0
   addr a1 = v1 : t0
-b0(v0: u64, v1: ptr(place t0)):
+b0(v0: u64, v1: ptr):
   v2: u64 = held_size t0
   live s0
   address a0
@@ -571,12 +591,12 @@ pub(super) fn memmove_requires_plain_operands_and_preserves_plain_sources() {
         format!(
             r#"core v1
 type t0 = {repr} "p@0/m/Row" {{ n: u64 }}
-sig g0 = (ptr(place {to}), ptr(place {from})) -> ()
+sig g0 = (ptr, ptr) -> ()
 inst n0 = p@0/m/f [] []
 fn f0 = n0 g0 {{
   addr a0 = v0 : {to}
   addr a1 = v1 : {from}
-b0(v0: ptr(place {to}), v1: ptr(place {from})):
+b0(v0: ptr, v1: ptr):
   v2: u64 = const 0
   address a0
   address a1
@@ -588,7 +608,7 @@ b0(v0: ptr(place {to}), v1: ptr(place {from})):
         )
     };
     wf::module(&load("plain", &body("own", "t0", "t0"))).unwrap();
-    for (to, from) in [("u64", "t0"), ("t0", "u64"), ("ptr(place u64)", "u64")] {
+    for (to, from) in [("u64", "t0"), ("t0", "u64"), ("ptr", "u64")] {
         let err = wf::module(&load("resource", &body("resource", to, from))).unwrap_err();
         assert!(err.contains("move requires plain operands"), "{err}");
     }
@@ -600,7 +620,7 @@ pub(super) fn mutable_call_checks_the_places_carried_by_block_parameters() {
         format!(
             r#"core v1
 type t0 = own "p@0/m/Pair" {{ a: u64, b: u64 }}
-sig g0 = (ptr(place t0)) -> ()
+sig g0 = (ptr) -> ()
 sig g1 = (&mut u64, &view u64) -> ()
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/observe [] []
@@ -609,12 +629,12 @@ fn f0 = n0 g0 {{
   addr a1 = a0 field {field} : u64
   addr a2 = v2 : u64
   addr a3 = a0 field 0 : u64
-b0(v0: ptr(place t0)):
+b0(v0: ptr):
   address a0
   address a1
-  v1: ptr(place u64) = pointer a1
+  v1: ptr = pointer a1
   jump b1(v1)
-b1(v2: ptr(place u64)):
+b1(v2: ptr):
   address a3
   address a2
   call f1 g1 (&a3, &a2)
@@ -635,13 +655,13 @@ pub(super) fn storage_dead_leaves_a_dropped_place_dropped() {
         format!(
             r#"core v1
 type t0 = own "p@0/m/Empty" {{ }}
-sig g0 = (ptr(place t0), bool) -> ()
+sig g0 = (ptr, bool) -> ()
 inst n0 = p@0/m/f [] []
 fn f0 = n0 g0 {{
   slot s0 = t0
   addr a0 = s0 : t0
   addr a1 = v0 : t0
-b0(v0: ptr(place t0), v1: bool):
+b0(v0: ptr, v1: bool):
   v2: u64 = held_size t0
   jump b1
 b1:
@@ -669,7 +689,7 @@ pub(super) fn rewriting_an_anchor_ends_the_view_at_the_write() {
         format!(
             r#"core v1
 type t0 = own "p@0/m/Row" {{ n: u64 }}
-sig g0 = (ptr(place t0)) -> ()
+sig g0 = (ptr) -> ()
 sig g1 = (&view t0) -> () dest view t0 in (0)
 sig g2 = (&view t0) -> ()
 inst n0 = p@0/m/f [] []
@@ -680,7 +700,7 @@ fn f0 = n0 g0 {{
   addr a0 = v0 : t0
   addr a1 = s0 : t0
   addr a2 = a0 field 0 : u64
-b0(v0: ptr(place t0)):
+b0(v0: ptr):
   v1: u64 = const 1
   live s0
   address a0
@@ -710,8 +730,8 @@ pub(super) fn a_parameter_that_may_be_a_slot_or_a_heap_pointer_is_a_join() {
         format!(
             r#"core v1
 type t0 = own "p@0/m/Row" {{ n: u64, k: u64 }}
-sig g0 = (ptr(place t0), bool) -> ()
-sig g1 = () -> (ptr(place t0))
+sig g0 = (ptr, bool) -> ()
+sig g1 = () -> (ptr)
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/spare [] []
 fn f0 = n0 g0 {{
@@ -721,7 +741,7 @@ fn f0 = n0 g0 {{
   addr a2 = v5 : t0
   addr a3 = a2 field 0 : u64
   addr a4 = a2 field 1 : u64
-b0(v0: ptr(place t0), v1: bool):
+b0(v0: ptr, v1: bool):
   v2: u64 = held_size t0
   v6: u64 = const 1
   live s0
@@ -731,12 +751,12 @@ b0(v0: ptr(place t0), v1: bool):
   drop a0 t0
   branch v1, b1, b2
 b1:
-{relive}  v3: ptr(place t0) = pointer a0
+{relive}  v3: ptr = pointer a0
   jump b3(v3)
 b2:
-  v4: ptr(place t0) = call f1 g1 ()
+  v4: ptr = call f1 g1 ()
   jump b3(v4)
-b3(v5: ptr(place t0)):
+b3(v5: ptr):
   address a2
   address a3
   address a4
@@ -765,9 +785,9 @@ pub(super) fn an_edge_into_the_entry_block_keeps_each_pointer_parameter() {
         format!(
             r#"core v1
 type t0 = resource "p@0/m/R" drop f1 {{ id: u64 }}
-sig g0 = (u64, ptr(place t0), ptr(place t0), ptr(place t0)) -> (u64)
-sig g1 = (ptr(node t0)) -> ()
-sig g2 = () -> (ptr(place t0))
+sig g0 = (u64, ptr, ptr, ptr) -> (u64)
+sig g1 = (ptr) -> ()
+sig g2 = () -> (ptr)
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/R [] []
 inst n2 = p@0/m/spare [] []
@@ -775,7 +795,7 @@ fn f0 = n0 g0 {{
   addr a0 = v1 : t0
   addr a1 = v2 : t0
   addr a2 = v3 : t0
-b0(v0: u64, v1: ptr(place t0), v2: ptr(place t0), v3: ptr(place t0)):
+b0(v0: u64, v1: ptr, v2: ptr, v3: ptr):
   v4: u64 = const 0
   v5: bool = eq v0, v4
   v6: u64 = held_size t0
@@ -785,7 +805,7 @@ b0(v0: u64, v1: ptr(place t0), v2: ptr(place t0), v3: ptr(place t0)):
   branch v5, b1, b2
 b1:
   drop a0 t0
-  v7: ptr(place t0) = call f2 g2 ()
+  v7: ptr = call f2 g2 ()
   jump b0({back})
 b2:
   address a1
@@ -815,12 +835,10 @@ pub(super) fn a_join_keeps_its_places_through_pointer_and_through_another_join()
         format!(
             r#"core v1
 type t0 = resource "p@0/m/R" drop f1 {{ id: u64 }}
-sig g0 = (u64, ptr(place t0)) -> (u64)
-sig g1 = (ptr(node t0)) -> ()
-sig g2 = () -> (ptr(place t0))
+sig g0 = (u64, ptr) -> (u64)
+sig g1 = (ptr) -> ()
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/R [] []
-inst n2 = p@0/m/spare [] []
 fn f0 = n0 g0 {{
   slot s0 = t0
   slot s1 = t0
@@ -829,7 +847,8 @@ fn f0 = n0 g0 {{
   addr a2 = s1 : t0
   addr a3 = {a3}
   addr a4 = v6 : t0
-b0(v0: u64, v1: ptr(place t0)):
+  addr a5 = s0 : ptr
+b0(v0: u64, v1: ptr):
   v8: u64 = const 0
   v2: bool = eq v0, v8
   v7: u64 = held_size t0
@@ -840,26 +859,26 @@ b0(v0: u64, v1: ptr(place t0)):
   live s1
   address a2
   copy a2, a1, v7
+  address a5
   drop a2 t0
   branch v2, b1, b2
 b1:
-  v3: ptr(place t0) = pointer a2
+  v3: ptr = pointer a2
   jump b3(v3)
 b2:
 {other}  jump b3(v5)
-b3(v4: ptr(place t0)):
+b3(v4: ptr):
 {mid}  jump b4({fwd})
-b4(v6: ptr(place t0)):
+b4(v6: ptr):
   address a4
 {tail}  return v0
 }}
 fn f1 = n1 g1 extern
-fn f2 = n2 g2 extern
 "#
         )
     };
-    let heap = "  v5: ptr(place t0) = call f2 g2 ()\n";
-    let remade = "  address a3\n  v9: ptr(place t0) = pointer a3\n";
+    let heap = "  v5: ptr = read a5\n";
+    let remade = "  address a3\n  v9: ptr = pointer a3\n";
     let revive = "  copy a4, a1, v7\n  drop a2 t0\n";
     let laundered = body("v4 : t0", heap, remade, "v9", revive);
     let err = wf::module(&load("laundered", &laundered)).unwrap_err();
@@ -867,8 +886,8 @@ fn f2 = n2 g2 extern
         err.contains("drops s1 where it may be dropped already"),
         "{err}"
     );
-    let slot = "  v5: ptr(place t0) = pointer a0\n";
-    let forwarded = body("s0 : t0", slot, "", "v4", "  copy a1, a4, v7\n");
+    let slot = "  v5: ptr = pointer a0\n";
+    let forwarded = body("s0 : ptr", slot, "", "v4", "  copy a1, a4, v7\n");
     let err = wf::module(&load("forwarded", &forwarded)).unwrap_err();
     assert!(err.contains("is used where it may be dropped"), "{err}");
 }
@@ -881,8 +900,8 @@ pub(super) fn a_view_reached_through_a_join_ends_with_its_anchor() {
         format!(
             r#"core v1
 type t0 = resource "p@0/m/R" drop f1 {{ id: u64 }}
-sig g0 = (u64, ptr(place t0)) -> (u64)
-sig g1 = (ptr(node t0)) -> ()
+sig g0 = (u64, ptr) -> (u64)
+sig g1 = (ptr) -> ()
 sig g2 = (&view t0) -> () dest view t0 in (0)
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/R [] []
@@ -896,7 +915,7 @@ fn f0 = n0 g0 {{
   addr a2 = s1 : t0
   addr a3 = s2 : t0
   addr a4 = v4 : t0
-b0(v0: u64, v1: ptr(place t0)):
+b0(v0: u64, v1: ptr):
   v6: u64 = const 0
   v2: bool = eq v0, v6
   v7: u64 = held_size t0
@@ -912,12 +931,12 @@ b0(v0: u64, v1: ptr(place t0)):
   copy a3, a1, v7
   branch v2, b1, b2
 b1:
-  v3: ptr(place t0) = pointer a2
+  v3: ptr = pointer a2
   jump b3(v3)
 b2:
-  v5: ptr(place t0) = pointer a3
+  v5: ptr = pointer a3
   jump b3(v5)
-b3(v4: ptr(place t0)):
+b3(v4: ptr):
   address a4
 {before}  drop a0 t0
 {after}  return v0

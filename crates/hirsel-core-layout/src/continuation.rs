@@ -197,9 +197,7 @@ fn plan_field(shapes: &[Row], recipes: &[RecipeRow], ty: &FieldTy, at: u64) -> N
             live: vec![(at, 8)],
             yields: Some(false),
         },
-        FieldTy::Handle(_) | FieldTy::Code(_) | FieldTy::CodeSlot(_) | FieldTy::Shared(_) => {
-            whole(8)
-        }
+        FieldTy::Handle(_) | FieldTy::Code(_) | FieldTy::Shared(_) => whole(8),
         // An owned closure hands its environment, when it has one, to the drain
         // under the descriptor the environment names; only that pointer is read.
         FieldTy::OwnFn(_) => Node::Leaf {
@@ -211,11 +209,9 @@ fn plan_field(shapes: &[Row], recipes: &[RecipeRow], ty: &FieldTy, at: u64) -> N
         | FieldTy::Vector(_)
         | FieldTy::RegionRef(_)
         | FieldTy::Fn(_)
-        | FieldTy::Descriptor(_)
         | FieldTy::ScopedFn(_)
         | FieldTy::Dest
         | FieldTy::Writer
-        | FieldTy::Ptr(_)
         | FieldTy::View(_)
         | FieldTy::Locator(_) => Node::Empty,
         // Compact data is plain bytes inside its blob: nothing to clean (MEM-9).

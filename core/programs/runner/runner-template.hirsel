@@ -182,16 +182,12 @@ type RegistrationState[
 // `bound_adapter` closes the named function into its private native adapter;
 // `descriptor_word` is that adapter's descriptor address and `capture_word` the address of
 // a capture in place.
-type BoundAdapter[F] {
-    word: u64,
+fn bound_adapter[F](f: StaticFn[F]) -> StaticFn[F] {
+    f
 }
 
-fn bound_adapter[F](_f: StaticFn[F]) -> BoundAdapter[F] {
-    BoundAdapter(word: 0u64)
-}
-
-fn descriptor_word[F](f: BoundAdapter[F]) -> u64 {
-    f.word
+fn descriptor_word[F](_f: StaticFn[F]) -> u64 {
+    0u64
 }
 
 fn capture_word[C](_capture: C) -> u64 {
@@ -232,9 +228,9 @@ fn bound_place[G: send, H: shareable + inert + send](
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     n_place: u64,
 ) -> BoundTable[G, H] {
-    let fact: BoundAdapter[fn(BoundTable[G, H], u64, u64) -> u64] = bound_adapter(bound_fact)
-    let key: BoundAdapter[fn(BoundTable[G, H], u64, u64) -> u64] = bound_adapter(bound_key)
-    let release: BoundAdapter[fn(take BoundTable[G, H])] = bound_adapter(bound_release)
+    let fact: StaticFn[fn(BoundTable[G, H], u64, u64) -> u64] = bound_adapter(bound_fact)
+    let key: StaticFn[fn(BoundTable[G, H], u64, u64) -> u64] = bound_adapter(bound_key)
+    let release: StaticFn[fn(take BoundTable[G, H])] = bound_adapter(bound_release)
     let registered: RegistrationState[G, H] = match placed(place, n_place) {
         Ok(take r) => Registered(take r),
         Error(take e) => RefusedRegistration(take e),
@@ -934,7 +930,7 @@ fn register_granted[G: send, H: shareable + inert + send, A: codec, R: codec](
             },
         )
     }
-    let adapter: BoundAdapter[
+    let adapter: StaticFn[
         fn(BoundGranted[G, A, R], take PackedGrant[G]) -> Outcome waits,
     ] = bound_adapter(bound_granted)
     let row = packed_row(

@@ -21,6 +21,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 mod graph_delta;
+pub(crate) mod intent;
 pub(crate) mod plan;
 #[path = "package_remove.rs"]
 pub mod remove;
@@ -336,7 +337,8 @@ pub(crate) fn execute(
         locked: false,
         offline,
     };
-    let store = PackageSources::with_transport(path, mode.transport())?.bind_registry(settings)?;
+    let transport = crate::progress::transport("update", mode, receipt.machine());
+    let store = PackageSources::with_transport(path, transport)?.bind_registry(settings)?;
     let scope = lock_scope(cwd)?;
     let workspace = current_scope(cwd, &scope, "update")?.with_library_root(libraries.as_deref());
     receipt.target(
@@ -567,10 +569,10 @@ pub(crate) fn execute(
                     compiler,
                     &mut refresh.registry,
                     id,
-                    *root,
+                    (*root, young.library(*root)?),
                     origin,
                     *mask,
-                    young.library(*root)?,
+                    trial.workspace.library_root(),
                 )?;
                 findings.extend(unused);
                 checked.authority.extend(unbound.authority);
@@ -662,7 +664,7 @@ pub(crate) fn execute(
     if !receipt.authorize(expansion)? {
         return Ok(());
     }
-    if let Some(error) = transaction::commit(
+    transaction::commit(
         "update",
         cwd,
         &scope,
@@ -670,20 +672,9 @@ pub(crate) fn execute(
         edits
             .iter()
             .filter(|e| e.changed())
-            .map(|e| (&e.dir, &e.before, &e.after)),
-        before_lock.as_ref(),
-        &lock,
-    )? {
-        receipt.apply(&error.committed, &error.pending);
-        return Err(EditFailure::negative(
-            hirsel_envelope::RefusalCode::PartialPublication,
-            &error.detail,
-        )
-        .into());
-    }
-    receipt.apply(
-        &plan.paths().map(Path::to_path_buf).collect::<Vec<_>>(),
-        &[],
-    );
-    Ok(())
+            .map(|e| (&e.dir, e.relative.as_path(), &e.after)),
+        (before_lock.as_ref(), &lock),
+        receipt,
+        &mut |_| {},
+    )
 }

@@ -255,6 +255,7 @@ pub(crate) struct NativeImage {
 /// never walks `links/`. Nothing is synced (`crate::store`).
 pub(crate) mod slots {
     use super::NativeImage;
+    use crate::store::Store;
     use hirsel_core_ids::ContentHash;
     use std::fs::{self, File};
     use std::io::{self, Read as _};
@@ -267,8 +268,18 @@ pub(crate) mod slots {
     const RECORD: &str = "record";
     const IMAGE: &str = "image";
     const DEBUG: &str = "debug";
-    /// The prefix of a slot being written or removed, which no read names.
-    const TEMPORARY: &str = ".";
+    #[cfg(test)]
+    thread_local! {
+        pub(in crate::native_debug) static STEP: std::cell::Cell<Option<fn(&str, &Path)>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    #[cfg(test)]
+    fn step(name: &str, staged: &Path) {
+        if let Some(run) = STEP.get() {
+            run(name, staged);
+        }
+    }
 
     /// The link slots of the content store at `cas`.
     pub fn root(cas: &Path) -> PathBuf {
@@ -333,19 +344,17 @@ pub(crate) mod slots {
     /// slot past the newest [`CAPACITY`]. Without a store (a test's image),
     /// keep nothing.
     pub(crate) fn keep(
-        cas: Option<&Path>,
+        store: Option<&Store>,
         key: ContentHash,
         image: &mut NativeImage,
     ) -> io::Result<()> {
-        let Some(cas) = cas else {
+        let Some(store) = store else {
             return Ok(());
         };
         let _phase = crate::meter::trace::span("link slot write");
-        let links = root(cas);
+        let links = root(store.root());
         fs::create_dir_all(&links)?;
-        let staged = tempfile::Builder::new()
-            .prefix(TEMPORARY)
-            .tempdir_in(&links)?;
+        let staged = store.scratch()?;
         let replacement = staged.path().join("new");
         fs::create_dir(&replacement)?;
         let record = (
@@ -360,75 +369,60 @@ pub(crate) mod slots {
         ] {
             let mut file = File::create(replacement.join(name))?;
             crate::store::write_bounded(&mut file, &[bytes])?;
+            #[cfg(test)]
+            step(name, staged.path());
         }
         let blobs = [
             File::open(replacement.join(IMAGE))?,
             File::open(replacement.join(DEBUG))?,
         ];
+        // Reserve room before publishing so a killed writer cannot leave
+        // more than CAPACITY slots. Only the namespace changes are serialized.
+        let directory = File::open(&links)?;
+        directory.lock()?;
         let target = links.join(key.to_string());
-        // A miss may leave a damaged directory at the key. Move the old slot
-        // aside whole. Readers with open descriptors keep their snapshot.
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "retires the old slot before its replacement; publishes nothing a reader trusts after a crash"
-        )]
-        present(fs::rename(&target, staged.path().join("old")))?;
+        retire(&target, &staged.path().join("old"))?;
+        #[cfg(test)]
+        step("retired", staged.path());
+        evict(&links, staged.path())?;
         #[expect(
             clippy::disallowed_methods,
             reason = "link slot: the reader checks the recorded checksums, so a torn slot is a miss"
         )]
-        match fs::rename(&replacement, &target) {
-            Ok(()) => {}
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::AlreadyExists
-                ) =>
-            {
-                // A concurrent link published a complete slot for this key.
-            }
-            Err(e) => return Err(e),
-        }
+        fs::rename(&replacement, &target)?;
+        #[cfg(test)]
+        step("published", staged.path());
         touch(&target);
         image.blobs = Some(blobs);
-        evict(&links)
+        Ok(())
     }
 
-    /// Remove every slot past the newest [`CAPACITY`]. A slot is renamed
-    /// aside before its removal, so no read finds part of one; a reader
-    /// that opened its files keeps reading them.
-    fn evict(links: &Path) -> io::Result<()> {
+    /// Make room for one slot. Move the oldest names into locked scratch;
+    /// readers with open files keep their snapshot and deletion is off-lock.
+    fn evict(links: &Path, staged: &Path) -> io::Result<()> {
         let mut kept = Vec::new();
         for entry in fs::read_dir(links)? {
             let entry = entry?;
-            let name = entry.file_name();
-            if name.to_string_lossy().starts_with(TEMPORARY) {
-                continue;
-            }
-            // A slot another request removed meanwhile is gone already.
-            let Some(metadata) = present(entry.metadata())? else {
-                continue;
-            };
-            kept.push((metadata.modified()?, entry.path()));
+            kept.push((entry.metadata()?.modified()?, entry));
         }
-        if kept.len() <= CAPACITY {
+        if kept.len() < CAPACITY {
             return Ok(());
         }
         kept.sort_by(|a, b| b.0.cmp(&a.0));
-        for (_, path) in kept.drain(CAPACITY..) {
-            let aside = tempfile::Builder::new()
-                .prefix(TEMPORARY)
-                .tempdir_in(links)?;
-            let removed = aside.path().join("slot");
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "retires a name before deleting it; publishes nothing a reader trusts after a crash"
-            )]
-            if present(fs::rename(&path, &removed))?.is_some() {
-                fs::remove_dir_all(&removed)?;
-            }
+        for (_, entry) in kept.drain(CAPACITY - 1..) {
+            retire(&entry.path(), &staged.join(entry.file_name()))?;
+            #[cfg(test)]
+            step("evicted", staged);
         }
         Ok(())
+    }
+
+    fn retire(slot: &Path, aside: &Path) -> io::Result<()> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "retires a cache name before deleting it; publishes nothing a reader trusts after a crash"
+        )]
+        present(fs::rename(slot, aside)).map(|_| ())
     }
 }
 

@@ -713,12 +713,6 @@ type WaitForStop: send {
     c: Clock
 }
 
-fn collect_captured(take captured: sim.io.Captured) -> Bytes waits {
-    let mut out: Bytes = list.new()
-    sim.io.collect(take captured, mut out)
-    out
-}
-
 fn at_stop(take watch: WaitForStop) -> u64 waits {
     let WaitForStop(p, c) = take watch
     host.stopped(p)
@@ -739,11 +733,12 @@ fn sim_captured_stop_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let wake = sim.io.stop_at(tasks, c, 42 + offset, take trigger)
     let watch = task.spawn(tasks, bytes 0, WaitForStop(p: p, c: c), at_stop)
     let driver = task.spawn(tasks, bytes 65536, take world, drive_sim_clock)
-    let (out, output) = sim.io.capture(bytes 128, None)
-    let (err, errors) = sim.io.capture_stderr(bytes 128, Some(TermSize(cols: 80, rows: 24)))
+    let (out, out_task) = sim.io.start_capture(tasks, bytes 65536, 128, None)
+    let (
+        err,
+        err_task,
+    ) = sim.io.start_capture_stderr(tasks, bytes 65536, 128, Some(TermSize(cols: 80, rows: 24)))
     let terminals = !stdout.is_terminal(out) && stderr.is_terminal(err)
-    let out_task = task.spawn(tasks, bytes 65536, take output, collect_captured)
-    let err_task = task.spawn(tasks, bytes 65536, take errors, collect_captured)
     result.unwrap(stdout.write(out, "alpha\n"))
     host.sleep_until(c, 21 + offset)
     let before = host.mono_ns(c)

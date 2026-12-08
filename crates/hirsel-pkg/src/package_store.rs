@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Once, OnceLock};
 
 #[derive(Clone)]
 pub struct PackageStore {
@@ -389,6 +389,20 @@ pub struct Transport(Option<Arc<HttpPools>>);
 struct HttpPools {
     url: OnceLock<Pool>,
     registry: OnceLock<Pool>,
+    notice: Option<NetworkNotice>,
+}
+
+struct NetworkNotice {
+    once: Once,
+    start: Box<dyn Fn() + Send + Sync>,
+}
+
+impl HttpPools {
+    fn notice(&self) {
+        if let Some(notice) = &self.notice {
+            notice.once.call_once(&notice.start);
+        }
+    }
 }
 
 type Pool = Result<ureq::Agent, hirsel_http::NoTrustRoots>;
@@ -402,10 +416,22 @@ impl Transport {
         Self(Some(Arc::default()))
     }
 
+    /// Run `start` before the first network request, shared by all clones and both HTTP pools.
+    pub fn online_with_notice(start: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(Some(Arc::new(HttpPools {
+            notice: Some(NetworkNotice {
+                once: Once::new(),
+                start: Box::new(start),
+            }),
+            ..HttpPools::default()
+        })))
+    }
+
     pub fn with_agent(agent: ureq::Agent) -> Self {
         Self(Some(Arc::new(HttpPools {
             url: OnceLock::from(Ok(agent.clone())),
             registry: OnceLock::from(Ok(agent)),
+            notice: None,
         })))
     }
 
@@ -419,7 +445,10 @@ impl Transport {
             return Ok(None);
         };
         match pools.url.get_or_init(|| http_agent(None)) {
-            Ok(agent) => Ok(Some(agent)),
+            Ok(agent) => {
+                pools.notice();
+                Ok(Some(agent))
+            }
             Err(error) => Err(error.clone()),
         }
     }
@@ -432,7 +461,10 @@ impl Transport {
             return Ok(None);
         };
         match pools.registry.get_or_init(|| http_agent(Some(workers))) {
-            Ok(agent) => Ok(Some(agent)),
+            Ok(agent) => {
+                pools.notice();
+                Ok(Some(agent))
+            }
             Err(error) => Err(error.clone()),
         }
     }

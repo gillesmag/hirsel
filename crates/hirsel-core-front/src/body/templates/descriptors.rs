@@ -87,23 +87,19 @@ impl Substitution<'_> {
         Ok(self.static_row(bytes))
     }
 
-    /// A `CarrierKind::Static` or constant of a `code.type_text` site: this instance's
+    /// A static read or constant of a `code.type_text` site: this instance's
     /// text, or its length.
     pub(super) fn type_text(
         &mut self,
         inst: &mut Inst,
         template: &GenericTemplate,
     ) -> Result<(), String> {
-        let sites = &template.descriptors.type_texts;
-        let site = match inst {
-            Inst::Carrier {
-                to,
-                kind: hirsel_core_ir::CarrierKind::Static { .. },
-            } => sites.iter().find(|s| s.carrier == *to),
-            Inst::Const { result, .. } => sites.iter().find(|s| s.length == *result),
-            _ => return Ok(()),
+        let (Inst::ReadStatic { result, .. } | Inst::Const { result, .. }) = inst else {
+            unreachable!("a static read or a constant")
         };
-        let Some(site) = site else {
+        let at = *result;
+        let sites = &template.descriptors.type_texts;
+        let Some(site) = sites.iter().find(|s| s.data == at || s.length == at) else {
             return Ok(());
         };
         let text = site
@@ -111,10 +107,7 @@ impl Substitution<'_> {
             .render_text(&self.names)
             .ok_or("a type text's type argument names a region")?;
         match inst {
-            Inst::Carrier {
-                kind: hirsel_core_ir::CarrierKind::Static { data, .. },
-                ..
-            } => *data = self.static_row(text.into_bytes()),
+            Inst::ReadStatic { data, .. } => *data = self.static_row(text.into_bytes()),
             Inst::Const { bits, .. } => *bits = text.len() as u64,
             _ => unreachable!(),
         }
@@ -216,11 +209,7 @@ impl Substitution<'_> {
 
 fn scoped_field(field: &FieldTy, module: &Module) -> bool {
     match field {
-        FieldTy::ScopedFn(_)
-        | FieldTy::Dest
-        | FieldTy::Writer
-        | FieldTy::View(_)
-        | FieldTy::Ptr(_) => true,
+        FieldTy::ScopedFn(_) | FieldTy::Dest | FieldTy::Writer | FieldTy::View(_) => true,
         FieldTy::Inline(row) => module.types[row.index()].repr == hirsel_core_layout::Repr::Scoped,
         FieldTy::Array(element, _) => scoped_field(element, module),
         _ => false,

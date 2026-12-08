@@ -310,6 +310,73 @@ fn package_l66_update_keeps_the_toolchain_member_binding() {
     PackageLaw::pass(law.run(&["check", "tw/programs/app", "--libraries", "tw", "--frozen"]));
 }
 
+#[test]
+fn package_add_and_audit_use_the_library_root() {
+    let law = PackageLaw::new();
+    toolchain_workspace(&law);
+    let manifest = || manifest_text(&law, "tw/programs/app");
+    let before = manifest();
+    let (status, out, err) = invoke(&law, "tw/programs/app", &["std@1"]);
+    assert_eq!(status, Some(2), "{out}\n{err}");
+    assert!(
+        err.contains("replay@1 is bound both to the toolchain"),
+        "{err}"
+    );
+    assert_eq!(manifest(), before);
+
+    let plan = PackageLaw::pass(invoke(
+        &law,
+        "tw/programs/app",
+        &["std@1", "--libraries", "../..", "--plan", "--json"],
+    ));
+    let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+    let args = plan["result"]["intent"]["arguments"].as_array().unwrap();
+    assert!(args.windows(2).any(|pair| pair == ["--libraries", "../.."]));
+    assert_eq!(manifest(), before);
+    PackageLaw::pass(invoke(
+        &law,
+        "tw/programs/app",
+        &["std@1", "--libraries", "../.."],
+    ));
+    assert!(compact(&manifest()).contains("Toolchain(package:\"std\",major:1,authority:[])"));
+
+    let (status, out, err) = law.run(&["audit", "tw/programs/app"]);
+    assert_eq!(status, Some(2), "{out}\n{err}");
+    assert!(
+        err.contains("replay@1 is bound both to the toolchain"),
+        "{err}"
+    );
+    let audit = PackageLaw::pass(law.run(&[
+        "audit",
+        "tw/programs/app",
+        "--libraries",
+        "tw",
+        "--frozen",
+        "--json",
+    ]));
+    let audit: serde_json::Value = serde_json::from_str(&audit).unwrap();
+    assert!(
+        audit["result"]["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|pkg| pkg["id"] == "fixture.test/user@1")
+    );
+    audit_base(&law, &["tw/core", "tw/std", "tw/programs"]);
+    assert_eq!(
+        PackageLaw::pass(law.run(&[
+            "audit",
+            "tw/programs/app",
+            "--since",
+            "base",
+            "--libraries",
+            "tw",
+            "--offline",
+        ])),
+        "hirsel: authority unchanged since base\n",
+    );
+}
+
 /// L62: outside the toolchain workspace an id bound both to the toolchain and to a member is
 /// refused by name.
 /// bug: a user workspace's `replay` member shadows the toolchain's `replay` for a published

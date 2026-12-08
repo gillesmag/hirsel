@@ -85,11 +85,7 @@ impl Dfn<'_, '_> {
         };
         match (kind, place, region_entry) {
             (AllocKind::Own { .. }, AllocPlace::LentFrame(frame), None) => {
-                let frame_addr = self.addr(frame);
-                let frame = (
-                    self.code.coerce(&frame_addr, &Type::I64, &Type::I32),
-                    Type::I32,
-                );
+                let frame = self.typed(frame);
                 let size = self.alloc_bytes(kind, size);
                 let charge = self.typed(charge);
                 let overflow = self.flag(overflow);
@@ -279,10 +275,6 @@ impl Dfn<'_, '_> {
                 RtOp::Sha512Blocks => "hirsel_rt_sha512_blocks",
                 RtOp::Sha1Blocks => "hirsel_rt_sha1_blocks",
                 RtOp::Sha1Compress => "hirsel_rt_sha1_compress",
-                RtOp::Crc32c => "hirsel_rt_crc32c",
-                RtOp::Crc64Nvme => "hirsel_rt_crc64nvme",
-                RtOp::Crc32cCombine => "hirsel_rt_crc32c_combine",
-                RtOp::Crc64NvmeCombine => "hirsel_rt_crc64nvme_combine",
                 RtOp::Xxh3Short => "hirsel_rt_xxh3_short",
                 RtOp::Xxh3Stripes => "hirsel_rt_xxh3_stripes",
                 RtOp::Ed25519Verify => "hirsel_rt_ed25519_verify",
@@ -422,54 +414,12 @@ impl Dfn<'_, '_> {
                 let r = self.rt("hirsel_rt_glue_mark", &[]).unwrap();
                 result(self, 0, r, Type::I64);
             }
-            RtOp::GluePush { frame } => {
-                let Layout::Fixed(fx) = &self.input.recipes[frame.index()].layout else {
-                    return Err(Lowering("glue worklist frame is not fixed".into()));
-                };
-                let size = fx.size as u32;
-                let hash = self.module().abi_closure(frame).hash.0;
-                let mut h = [0u64; 4];
-                for (dst, chunk) in h.iter_mut().zip(hash.chunks_exact(8)) {
-                    *dst = u64::from_le_bytes(chunk.try_into().unwrap());
-                }
-                self.rt(
-                    "hirsel_rt_glue_push",
-                    &[
-                        a[0].clone(),
-                        (int(u64::from(size)), Type::I32),
-                        (int(h[0]), Type::I64),
-                        (int(h[1]), Type::I64),
-                        (int(h[2]), Type::I64),
-                        (int(h[3]), Type::I64),
-                    ],
-                );
+            RtOp::GluePush => {
+                self.rt("hirsel_rt_glue_push", &a[..4]);
                 self.stop_test();
             }
-            RtOp::GluePop { frame } => {
-                let Layout::Fixed(fx) = &self.input.recipes[frame.index()].layout else {
-                    return Err(Lowering("glue worklist frame is not fixed".into()));
-                };
-                let size = fx.size as u32;
-                let hash = self.module().abi_closure(frame).hash.0;
-                let mut h = [0u64; 4];
-                for (dst, chunk) in h.iter_mut().zip(hash.chunks_exact(8)) {
-                    *dst = u64::from_le_bytes(chunk.try_into().unwrap());
-                }
-                let r = self
-                    .rt(
-                        "hirsel_rt_glue_pop",
-                        &[
-                            a[0].clone(),
-                            a[1].clone(),
-                            (int(u64::from(size)), Type::I32),
-                            (int(h[0]), Type::I64),
-                            (int(h[1]), Type::I64),
-                            (int(h[2]), Type::I64),
-                            (int(h[3]), Type::I64),
-                        ],
-                    )
-                    .unwrap();
-                self.stop_test();
+            RtOp::GluePop => {
+                let r = self.rt("hirsel_rt_glue_pop", &[a[0].clone()]).unwrap();
                 result(self, 0, r, Type::I32);
             }
             RtOp::GlueCut => {
@@ -484,8 +434,7 @@ impl Dfn<'_, '_> {
                 let (x, t) = a[0].clone();
                 result(self, 0, x, t);
                 let (x, t) = a[1].clone();
-                let x = self.code.coerce(&x, &t, &Type::I64);
-                result(self, 1, x, Type::I64);
+                result(self, 1, x, t);
             }
             RtOp::ShareStaticFrozen => {
                 let (x, t) = a[0].clone();

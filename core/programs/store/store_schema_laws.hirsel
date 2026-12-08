@@ -768,12 +768,6 @@ fn old_balance(_k: u64, v: OldAccount) -> Result[List[u64], Capacity] {
     Ok(take keys)
 }
 
-fn new_bonus(_k: u64, v: NewAccount) -> Result[List[u64], Capacity] {
-    let mut keys: List[u64] = list.new()
-    list.push(mut keys, v.bonus)
-    Ok(take keys)
-}
-
 // Initial ids and epochs are input validity rules, not B-tree invariants.
 pub fn law_catalog_invalid(c: Clock) -> bool waits {
     let mut db = test_db(c, 1073741824)

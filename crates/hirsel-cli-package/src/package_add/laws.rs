@@ -27,8 +27,7 @@ fn compact(text: &str) -> String {
     out
 }
 
-/// What `hirsel fmt --data` writes for `text`: the oracle for every manifest `add` and `update`
-/// write.
+/// What `hirsel fmt --data` writes for `text`, the oracle for new dependency rows.
 fn fmt_data(text: &str) -> String {
     use hirsel_core_syntax::{ParseMode, Symbols, format_verified, parse_bytes};
     let mut symbols = Symbols::default();
@@ -484,29 +483,7 @@ fn url_capture_pins_and_caps() {
     );
 }
 
-const CRASH_SELECT: &str = "HIRSEL_S6_ADD_CRASH_ARCHIVE";
 const RSS_SELECT: &str = "HIRSEL_S6_ADD_RSS_ARCHIVE";
-
-#[test]
-fn s6_add_interrupted_child() {
-    let Ok(source) = std::env::var(CRASH_SELECT) else {
-        return;
-    };
-    let cwd = std::env::current_dir().unwrap();
-    let args = ["add", &source, "--package-store", "../packages"].map(str::to_owned);
-    let hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Add(invocation)) =
-        hirsel_cli_args::parse(args.into_iter()).unwrap()
-    else {
-        panic!("expected an add invocation")
-    };
-    run_at(hirsel_compiler_id::IDENTITY, invocation, &cwd, |point| {
-        if point == Checkpoint::ManifestCommitted {
-            std::process::exit(44);
-        }
-    })
-    .unwrap();
-    panic!("the test child did not reach the manifest publication point");
-}
 
 #[test]
 fn s6_add_memory_child() {
@@ -656,42 +633,11 @@ fn archive_memory_limits() {
     }
 }
 
-fn crash_repair_and_concurrent_adds() {
+fn concurrent_adds() {
     let law = PackageLaw::new();
     law.fixture_json();
     wrap(&law, "app/wrap.hpkg");
     copy(&law, "vendor/jx.hpkg", "app/jx.hpkg");
-    law.app("app", "");
-    PackageLaw::pass(law.run(&["lock", "app"]));
-    let before = fs::read(law.path("app/hirsel.lock")).unwrap();
-    let crash = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "native::tests::package_add_laws::s6_add_interrupted_child",
-        ])
-        .env(CRASH_SELECT, "jx.hpkg")
-        .current_dir(law.path("app"))
-        .output()
-        .unwrap();
-    assert_eq!(crash.status.code(), Some(44), "{crash:?}");
-    assert_eq!(fs::read(law.path("app/hirsel.lock")).unwrap(), before);
-    assert!(
-        fs::read_to_string(law.path("app/hirsel.hcfg"))
-            .unwrap()
-            .contains(PACKAGE_X)
-    );
-    let stale = law.run(&["lock", "app", "--locked"]);
-    assert_eq!(stale.0, Some(2), "{stale:?}");
-    assert!(stale.2.contains("stale under --locked"));
-    let repair = PackageLaw::pass(invoke(&law, "app", &["jx.hpkg", "--json"]));
-    let repair: serde_json::Value = serde_json::from_str(&repair).unwrap();
-    assert_eq!(repair["result"]["change"], "unchanged");
-    assert_eq!(
-        repair["result"]["committed"],
-        serde_json::json!(["hirsel.lock"])
-    );
-    PackageLaw::pass(law.run(&["lock", "app", "--locked"]));
-
     law.app("app", "");
     let mut first = add(&law, "app", &["jx.hpkg"]);
     let mut second = add(&law, "app", &["wrap.hpkg"]);
@@ -737,7 +683,7 @@ fn store_source_and_post_commit_failure() {
             direct(&law, PACKAGE_X),
             &law.path("app"),
             |point| {
-                if point == Checkpoint::ManifestCommitted {
+                if point == Checkpoint::TargetPublished {
                     fs::create_dir(law.path("app/hirsel.lock")).unwrap();
                 }
             }
@@ -760,6 +706,7 @@ fn store_source_and_post_commit_failure() {
     let repair: serde_json::Value = serde_json::from_str(&repair).unwrap();
     assert_eq!(repair["result"]["evidence"]["source"], "store");
     assert_eq!(repair["result"]["change"], "unchanged");
+    assert_eq!(repair["result"]["committed"], serde_json::json!([]));
     PackageLaw::pass(law.run(&["lock", "app", "--locked"]));
 }
 
@@ -914,7 +861,7 @@ fn s6_add_protocol() {
     refusal_keeps_workspace_and_checks_full_closure();
     archive_capture_and_offline_build();
     url_capture_pins_and_caps();
-    crash_repair_and_concurrent_adds();
+    concurrent_adds();
     store_source_and_post_commit_failure();
     archive_memory_limits();
 }

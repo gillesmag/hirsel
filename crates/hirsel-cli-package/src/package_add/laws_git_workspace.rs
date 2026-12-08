@@ -46,8 +46,7 @@ fn manifest_text(law: &PackageLaw, dir: &str) -> String {
     fs::read_to_string(law.path(&format!("{dir}/hirsel.hcfg"))).unwrap()
 }
 
-/// Whether `manifest` holds `binding` as written. `add` writes `hirsel fmt --data`'s layout of
-/// the edited file, and the formatter changes only whitespace between tokens.
+/// Whether `manifest` holds `binding`, ignoring layout between tokens.
 fn holds(manifest: &str, binding: &str) -> bool {
     compact(manifest).contains(&compact(binding))
 }

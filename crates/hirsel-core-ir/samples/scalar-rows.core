@@ -22,7 +22,6 @@ type t2 = own "()" nothing { }
 sig g0 = (u64, u64) -> (bool)
 sig g1 = (&view t1, &view t1) -> (bool)
 sig g2 = () -> (bool, bool)
-pointee p0 = place t1
 inst n0 = samples@0/rows/less [t0] []
 inst n1 = samples@0/rows/less [t1] []
 inst n2 = samples@0/rows/two [] []
@@ -36,7 +35,7 @@ fn f1 = n1 g1 {
   addr a1 = a0 field 0 : u64
   addr a2 = v1 : t1
   addr a3 = a2 field 0 : u64
-b0(v0: ptr p0, v1: ptr p0):
+b0(v0: ptr, v1: ptr):
   address a0
   address a1
   address a2

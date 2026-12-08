@@ -411,9 +411,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         let to = self.result_slot(PlaceTy::Declared(list_id), n);
         let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
-        let edge = FieldTy::Seq(Box::new(self.edge_field(item, n)?));
-        let storage_ty = self.e.storage_ptr(edge);
-        let null = self.konst(storage_ty, 0, n)?;
+        let null = self.konst(Ty::Ptr, 0, n)?;
         let storage = self.list_storage(item, n)?;
         if matches!(storage, ListStorage::Empty) {
             let max = self.konst(Ty::Scalar(Scalar::U64), u64::MAX, n)?;
@@ -830,8 +828,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let owned = self.list_compare(CompareOp::Ne, old_cap, zero, n);
         let current = self.new_block(&[]);
         let like = self.new_block(&[]);
-        let storage_ty = self.e.storage_ptr(plan.edge.clone());
-        let null = self.konst(storage_ty, 0, n)?;
+        let null = self.konst(Ty::Ptr, 0, n)?;
         let (moved, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, len, plan.stride, n);
         match self.frame_list(header) {
             Some(f) => self.frame_growth(
@@ -943,8 +940,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             },
             n,
         );
-        let storage_ty = self.e.storage_ptr(plan.edge.clone());
-        let block = self.value(storage_ty);
+        let block = self.value(Ty::Ptr);
         let available = self.value(Ty::Scalar(Scalar::U64));
         self.inst(
             Inst::Grow {
@@ -1009,8 +1005,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<AddressId> {
         let local = self.new_block(&[]);
         let spare = self.new_block(&[]);
-        let decl_ty = self.e.decl_ptr(ty);
-        let chosen = self.new_block(&[decl_ty]);
+        let chosen = self.new_block(&[Ty::Ptr]);
         self.list_branch(full, local, spare, n);
         let place = PlaceTy::Declared(ty);
         self.start(local);
@@ -1241,9 +1236,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Some(len) => (input, len),
             None => {
                 let carrier = self.list_carrier(scalar(Scalar::U8), n)?;
-                let byte_storage = self.e.byte_storage_ptr();
                 (
-                    self.read_sequence_word(input, 0, byte_storage, n),
+                    self.read_sequence_word(input, 0, Ty::Ptr, n),
                     self.carrier_word(input, carrier, SeqWord::Len, n),
                 )
             }
@@ -1315,8 +1309,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let (last, _) = self.list_arith(ArithOp::Sub, ArithMode::Wrapping, count, one, n);
         let (advance, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, last, eight, n);
         self.require_copy_range(offset, advance, key_end, n);
-        let byte_storage = self.e.byte_storage_ptr();
-        let data = self.read_sequence_word(header, 0, byte_storage, n);
+        let data = self.read_sequence_word(header, 0, Ty::Ptr, n);
         self.xxh3_stripe_row(acc, data, secret, offset, count, n)?;
         self.jump(done, &[], n);
         self.start(done);
@@ -1395,8 +1388,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Some(n),
         );
         self.start(update);
-        let byte_storage = self.e.byte_storage_ptr();
-        let data = self.read_sequence_word(header, 0, byte_storage, n);
+        let data = self.read_sequence_word(header, 0, Ty::Ptr, n);
         let next =
             self.runtime_row(op, &[Arg::Value(crc), Arg::Value(data), Arg::Value(len)], n)?[0];
         self.jump(done, &[next], n);
@@ -1411,8 +1403,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         n: NodeId,
     ) -> Option<ValueId> {
         let carrier = self.list_carrier(scalar(Scalar::U8), n)?;
-        let byte_storage = self.e.byte_storage_ptr();
-        let data = self.read_sequence_word(header, 0, byte_storage, n);
+        let data = self.read_sequence_word(header, 0, Ty::Ptr, n);
         let len = self.carrier_word(header, carrier, SeqWord::Len, n);
         self.charge_work(table::SHA1, len, n)?;
         self.runtime_row(
@@ -1463,8 +1454,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let done = self.new_block(&[]);
         self.list_branch(compressing, compress, done, n);
         self.start(compress);
-        let byte_storage = self.e.byte_storage_ptr();
-        let data = self.read_sequence_word(header, 0, byte_storage, n);
+        let data = self.read_sequence_word(header, 0, Ty::Ptr, n);
         let byte = PlaceTy::Value(Ty::Scalar(Scalar::U8));
         let from = self.address(AddressBase::Value(data), &[Step::Byte(at)], byte, n);
         let from = self.pointer(from, n);
@@ -1696,8 +1686,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let saved = self.new_slot(place, n);
         let valid = self.new_block(&[]);
         let invalid = self.new_block(&[]);
-        let decl_ty = self.e.decl_ptr(ty);
-        let chosen = self.new_block(&[decl_ty]);
+        let chosen = self.new_block(&[Ty::Ptr]);
         self.list_branch(present, valid, invalid, n);
         self.start(valid);
         let pointer = self.list_element(item, header, index, n)?;

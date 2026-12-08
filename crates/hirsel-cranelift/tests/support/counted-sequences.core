@@ -5,14 +5,14 @@ type t0 = own "Node" { kids: seq seq rc t0 }
 sig g0 = (u64) -> (u64)
 inst n0 = test@0/counted_sequences/run [] []
 fn f0 = n0 g0 {
-  addr a0 = v5 byte v2 : ptr(storage seq seq rc t0)
+  addr a0 = v5 byte v2 : ptr
   addr a1 = v5 byte v3 : u64
   addr a2 = v5 byte v4 : u64
-  addr a3 = v14 : ptr(node rc t0)
-  addr a4 = v17 : ptr(storage seq rc t0)
+  addr a3 = v14 : ptr
+  addr a4 = v17 : ptr
   addr a5 = v17 byte v2 : u64
   addr a6 = v17 byte v3 : u64
-  addr a7 = v20 byte v2 : ptr(storage seq seq rc t0)
+  addr a7 = v20 byte v2 : ptr
   addr a8 = v20 byte v3 : u64
   addr a9 = v20 byte v4 : u64
 b0(v0: u64):
@@ -20,10 +20,8 @@ b0(v0: u64):
   v2: u64 = const 8
   v3: u64 = const 16
   v4: u64 = const 24
-  v5: ptr(node rc t0), v6: u64 = alloc for rc t0 v1 align 8 charge v1
-  v7: ptr(node rc t0) = const 0x0
-  v24: ptr(storage seq seq rc t0) = const 0x0
-  v25: ptr(storage seq rc t0) = const 0x0
+  v5: ptr, v6: u64 = alloc for rc t0 v1 align 8 charge v1
+  v7: ptr = const 0x0
   v8: u64 = const 0
   v9: u64 = const 1
   v10: bool = ne v5, v7
@@ -32,22 +30,22 @@ b1:
   address a0
   address a1
   address a2
-  store a0, v24
+  store a0, v7
   store a1, v8
   store a2, v8
   jump b2(v8, v5)
-b2(v11: u64, v12: ptr(node rc t0)):
+b2(v11: u64, v12: ptr):
   v13: bool = lt v11, v0
   branch v13, b3, b7
 b3:
-  v14: ptr(storage seq rc t0), v15: u64 = alloc for seq rc t0 capacity v9 align 8 charge v2
-  v16: bool = ne v14, v25
+  v14: ptr, v15: u64 = alloc for seq rc t0 capacity v9 align 8 charge v2
+  v16: bool = ne v14, v7
   branch v16, b4, b7
 b4:
   address a3
   store a3, v12
-  v17: ptr(storage seq seq rc t0), v18: u64 = alloc for seq seq rc t0 capacity v9 align 8 charge v4
-  v19: bool = ne v17, v24
+  v17: ptr, v18: u64 = alloc for seq seq rc t0 capacity v9 align 8 charge v4
+  v19: bool = ne v17, v7
   branch v19, b5, b9
 b5:
   address a4
@@ -56,7 +54,7 @@ b5:
   store a4, v14
   store a5, v9
   store a6, v9
-  v20: ptr(node rc t0), v21: u64 = alloc for rc t0 v1 align 8 charge v1
+  v20: ptr, v21: u64 = alloc for rc t0 v1 align 8 charge v1
   v22: bool = ne v20, v7
   branch v22, b6, b10
 b6:

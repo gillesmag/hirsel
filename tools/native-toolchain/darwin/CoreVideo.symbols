@@ -2,13 +2,3818 @@
   "install_name": "/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo",
   "floor": "26.0",
   "symbols": {
-    "_CVDisplayLinkCreateWithCGDisplay": {"kind":"function"},
-    "_CVDisplayLinkGetNominalOutputVideoRefreshPeriod": {"kind":"function"},
-    "_CVDisplayLinkRelease": {"kind":"function"},
-    "_CVDisplayLinkSetOutputCallback": {"kind":"function"},
-    "_CVDisplayLinkStart": {"kind":"function"},
-    "_CVDisplayLinkStop": {"kind":"function"},
-    "_CVGetCurrentHostTime": {"kind":"function"},
-    "_CVGetHostClockFrequency": {"kind":"function"}
+    "_$s6Buffer9CoreVideo21CVBufferRepresentablePTl": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV2eeoiySbAC_ACtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV4hash4intoys6HasherVz_tF": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV4zeroACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV4zeroACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV5width6heightACSi_SitcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV5widthSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV5widthSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV5widthSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV5widthSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV6heightSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV6heightSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV6heightSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV6heightSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV9hashValueSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV9hashValueSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeVSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo11CVImageSizeV_7roundedACSo6CGSizeV_s25FloatingPointRoundingRuleOtcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo17CVPixelFormatTypeV22isCompressionAvailableSbvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo17CVPixelFormatTypeV22isCompressionAvailableSbvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo17CVPixelFormatTypeV8rawValueACs6UInt32V_tcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo17CVPixelFormatTypeV8rawValues6UInt32VvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo17CVPixelFormatTypeV8rawValues6UInt32Vvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo17CVPixelFormatTypeV8rawValues6UInt32VvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo17CVPixelFormatTypeV8rawValues6UInt32Vvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo17CVPixelFormatTypeVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo17CVPixelFormatTypeVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo17CVPixelFormatTypeVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo17CVPixelFormatTypeVSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo17CVPixelFormatTypeVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo17CVPixelFormatTypeVSYAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV010withUnsafeE0yxxSo11CVBufferRefaKYTXEKRi_zlF": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV010withUnsafeE0yxxSo11CVBufferRefaKYTXEKlF": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV06unsafeE0ACSo11CVBufferRefan_tcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV13unsafeBacking8matchingACSo9IOSurfaceC_AA07CVPixelE18CreationAttributesVtKcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV18fillExtendedPixelsSbyF": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV32accessUnsafeMutableRawPlaneBytesyxxSayAA07CVPixeleJ10PropertiesV10properties_Sw5bytestGKYTXEKlF": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC011makeMutabledE0yAcE20AllocationAttributesVKF": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC05pixelE10Attributes13configurationAeA07CVPixele8CreationH0V_AE13ConfigurationVtKcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC05pixelE10Attributes13configurationAeA07CVPixele8CreationH0V_AE13ConfigurationVtKcfCTj": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC05pixelE10Attributes13configurationAeA07CVPixele8CreationH0V_AE13ConfigurationVtKcfCTq": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC05pixelE10Attributes13configurationAeA07CVPixele8CreationH0V_AE13ConfigurationVtKcfc": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC05pixelE10AttributesAA07CVPixele8CreationH0Vvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC05pixelE10AttributesAA07CVPixele8CreationH0VvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC06unsafeF0AESo07CVPixeleF3Refan_tcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC06unsafeF0AESo07CVPixeleF3Refan_tcfCTj": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC06unsafeF0AESo07CVPixeleF3Refan_tcfCTq": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC06unsafeF0AESo07CVPixeleF3Refan_tcfc": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC07minimumE5CountSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC07minimumE5CountSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC07minimumE5CountSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC07minimumE5CountSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC11preallocate20allowMultipleThreadsySb_tKF": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV07minimumE5CountSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV07minimumE5CountSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV07minimumE5CountSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV07minimumE5CountSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV14ageOutDuration07minimumE5CountAGSd_SitcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV14ageOutDurationSdvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV14ageOutDurationSdvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV14ageOutDurationSdvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV14ageOutDurationSdvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV20prefetchOnAllocationSbvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV20prefetchOnAllocationSbvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV20prefetchOnAllocationSbvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV20prefetchOnAllocationSbvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV2eeoiySbAG_AGtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV4nameSSSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV4nameSSSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV4nameSSSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationV4nameSSSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13ConfigurationVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC13prefetchPagesyyKF": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC14ageOutDurationSdvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC14ageOutDurationSdvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC14ageOutDurationSdvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC14ageOutDurationSdvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC14scanIOSurfaces11includeFree0I4Used_S2b_SbySo9IOSurfaceCXEtF": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV19allocationThresholdAGSiSg_tcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV19allocationThresholdSiSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV19allocationThresholdSiSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV19allocationThresholdSiSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV19allocationThresholdSiSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV2eeoiySbAG_AGtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV34preferIOSurfaceWithWiringAssertionSbvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV34preferIOSurfaceWithWiringAssertionSbvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV34preferIOSurfaceWithWiringAssertionSbvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV34preferIOSurfaceWithWiringAssertionSbvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV41requireIOSurfaceWithoutWiringAssertionYetSbvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV41requireIOSurfaceWithoutWiringAssertionYetSbvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV41requireIOSurfaceWithoutWiringAssertionYetSbvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesV41requireIOSurfaceWithoutWiringAssertionYetSbvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC20AllocationAttributesVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolC5flush11agedOutOnlyySb_tF": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolCMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolCMm": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolCMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolCMo": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolCMu": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolCN": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolCfD": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferV4PoolCfd": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferVAA07CVImageE13RepresentableAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferVAA07CVImageE13RepresentableAAWP": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferVAA07CVPixelE13RepresentableAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferVAA07CVPixelE13RepresentableAAWP": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferVAA21CVBufferRepresentableAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferVAA21CVBufferRepresentableAAWP": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVMutablePixelBufferVyAcA07CVPixelE18CreationAttributesVKcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV2eeoiySbAC_ACtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV3topSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV3topSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV3topSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV3topSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV4hash4intoys6HasherVz_tF": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV4left5right3top6bottomACSi_S3itcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV4leftSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV4leftSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV4leftSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV4leftSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV4zeroACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV4zeroACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV5rightSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV5rightSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV5rightSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV5rightSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV6bottomSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV6bottomSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV6bottomSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV6bottomSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV9hashValueSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingV9hashValueSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingVSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo20CVPixelBufferPaddingVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVBufferRepresentableMp": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVBufferRepresentableP16withUnsafeBufferyqd__qd__0G0QzKYTXEKRi_d__lFTj": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVBufferRepresentableP16withUnsafeBufferyqd__qd__0G0QzKYTXEKRi_d__lFTq": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVBufferRepresentablePAARi_zrlE12unsafeBuffer0F0Qzvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVBufferRepresentablePAARi_zrlE12unsafeBuffer0F0QzvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVBufferRepresentableTL": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferC010withUnsafeF0yxxSo11CVBufferRefaKYTXEKRi_zlF": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferC010withUnsafeF0yxxSo11CVBufferRefaKYTXEKlF": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferC06unsafeF0ACSo11CVBufferRefan_tcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferC06unsafeF0ACSo11CVBufferRefan_tcfCTj": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferC06unsafeF0ACSo11CVBufferRefan_tcfCTq": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferC06unsafeF0ACSo11CVBufferRefan_tcfc": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCAA07CVImageF13RepresentableAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCAA07CVImageF13RepresentableAAWP": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCAA07CVPixelF13RepresentableAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCAA07CVPixelF13RepresentableAAWP": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCAA21CVBufferRepresentableAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCAA21CVBufferRepresentableAAWP": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCMm": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCMo": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCMu": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCN": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCfD": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCfd": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCyAcA09CVMutableeF0VcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCyAcA09CVMutableeF0VcfCTj": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCyAcA09CVMutableeF0VcfCTq": {
+      "kind": null
+    },
+    "_$s9CoreVideo21CVReadOnlyPixelBufferCyAcA09CVMutableeF0Vcfc": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV03rawE0ACSDySSs8Sendable_pG_tcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV03rawE0SDySSs8Sendable_pGvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV03rawE0SDySSs8Sendable_pGvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0C10FormatTypeVSgs15WritableKeyPathCyAA0cd8CreationE0VAFG_tciM": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0C10FormatTypeVSgs15WritableKeyPathCyAA0cd8CreationE0VAFG_tcig": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0C10FormatTypeVSgs15WritableKeyPathCyAA0cd8CreationE0VAFG_tcipMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0C10FormatTypeVSgs15WritableKeyPathCyAA0cd8CreationE0VAFG_tcis": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0C17FormatDescriptionV13CompatibilityVs15WritableKeyPathCyAA0cd8CreationE0VAHG_tciM": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0C17FormatDescriptionV13CompatibilityVs15WritableKeyPathCyAA0cd8CreationE0VAHG_tcig": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0C17FormatDescriptionV13CompatibilityVs15WritableKeyPathCyAA0cd8CreationE0VAHG_tcipMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0C17FormatDescriptionV13CompatibilityVs15WritableKeyPathCyAA0cd8CreationE0VAHG_tcis": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0C17FormatDescriptionVSgs15WritableKeyPathCyAA0cd8CreationE0VAGG_tciM": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0C17FormatDescriptionVSgs15WritableKeyPathCyAA0cd8CreationE0VAGG_tcig": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0C17FormatDescriptionVSgs15WritableKeyPathCyAA0cd8CreationE0VAGG_tcipMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0C17FormatDescriptionVSgs15WritableKeyPathCyAA0cd8CreationE0VAGG_tcis": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0cD7PaddingVSgs15WritableKeyPathCyAA0cd8CreationE0VAGG_tciM": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0cD7PaddingVSgs15WritableKeyPathCyAA0cd8CreationE0VAGG_tcig": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0cD7PaddingVSgs15WritableKeyPathCyAA0cd8CreationE0VAGG_tcipMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0cD7PaddingVSgs15WritableKeyPathCyAA0cd8CreationE0VAGG_tcis": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0cd8CreationE0V7BackingOs15WritableKeyPathCyAfHG_tciM": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0cd8CreationE0V7BackingOs15WritableKeyPathCyAfHG_tcig": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0cd8CreationE0V7BackingOs15WritableKeyPathCyAfHG_tcipMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA0cd8CreationE0V7BackingOs15WritableKeyPathCyAfHG_tcis": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA11CVImageSizeVSgs15WritableKeyPathCyAA0cd8CreationE0VAFG_tciM": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA11CVImageSizeVSgs15WritableKeyPathCyAA0cd8CreationE0VAFG_tcig": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA11CVImageSizeVSgs15WritableKeyPathCyAA0cd8CreationE0VAFG_tcipMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberAA11CVImageSizeVSgs15WritableKeyPathCyAA0cd8CreationE0VAFG_tcis": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberSbSgs15WritableKeyPathCyAA0cd8CreationE0VSbG_tciM": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberSbSgs15WritableKeyPathCyAA0cd8CreationE0VSbG_tcig": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberSbSgs15WritableKeyPathCyAA0cd8CreationE0VSbG_tcipMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberSbSgs15WritableKeyPathCyAA0cd8CreationE0VSbG_tcis": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberSiSgs15WritableKeyPathCyAA0cd8CreationE0VAEG_tciM": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberSiSgs15WritableKeyPathCyAA0cd8CreationE0VAEG_tcig": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberSiSgs15WritableKeyPathCyAA0cd8CreationE0VAEG_tcipMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV13dynamicMemberSiSgs15WritableKeyPathCyAA0cd8CreationE0VAEG_tcis": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV16pixelFormatTypes4size13compatibility20bytesPerRowAlignment05planeN014extendedPixelsACSayAA0cG4TypeVGSg_AA11CVImageSizeVSgAA0cG11DescriptionV13CompatibilityVSiSgAuA0cD7PaddingVSgtcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV16pixelFormatTypesSayAA0cG4TypeVGSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV16pixelFormatTypesSayAA0cG4TypeVGSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV16pixelFormatTypesSayAA0cG4TypeVGSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV16pixelFormatTypesSayAA0cG4TypeVGSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV24dictionaryRepresentationACSo15CFDictionaryRefa_tcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV24dictionaryRepresentationSo15CFDictionaryRefavg": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV24dictionaryRepresentationSo15CFDictionaryRefavpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesV7mergingACSgSayACG_tcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo23CVPixelBufferAttributesVyAcA0cd8CreationE0VcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV05pixelD4Type4name10components14componentRange18planeConfigurationAcA0cdG0V_SSAC10ComponentsVAC09ComponentK0OSgAC05PlaneM0OtcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV05pixelD4TypeAA0cdG0VvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV05pixelD4TypeAA0cdG0Vvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV05pixelD4TypeAA0cdG0VvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV05pixelD4TypeAA0cdG0Vvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV11senselArrayAEvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV11senselArrayAEvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV3rgbAEvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV3rgbAEvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV5alphaAEvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV5alphaAEvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV5yCbCrAEvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV5yCbCrAEvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV8rawValueAESi_tcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV8rawValueSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV8rawValueSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV8rawValueSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV8rawValueSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV9grayscaleAEvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsV9grayscaleAEvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsVSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsVSYAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsVs10SetAlgebraAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsVs25ExpressibleByArrayLiteralAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10ComponentsVs9OptionSetAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsV10horizontal8verticalAESi_SitcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsV10horizontalSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsV10horizontalSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsV10horizontalSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsV10horizontalSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsV2eeoiySbAE_AEtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsV4hash4intoys6HasherVz_tF": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsV8verticalSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsV8verticalSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsV8verticalSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsV8verticalSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsV9hashValueSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsV9hashValueSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsVSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10DimensionsVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10componentsAC10ComponentsVvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10componentsAC10ComponentsVvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10componentsAC10ComponentsVvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV10componentsAC10ComponentsVvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0O011interchangeG0yA2GmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0O5tiledyA2GmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0O6linearyA2GmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0O8indirectyA2GmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0O8rawValueAGSgs6UInt32V_tcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0O8rawValues6UInt32Vvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0O8rawValues6UInt32VvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0O8twiddledyA2GmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0O9referenceyA2GmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0OMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0OMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0ON": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0OSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0OSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012TiledAddressD0OSYAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012tiledAddressD0AE05TiledhD0OvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012tiledAddressD0AE05TiledhD0Ovg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012tiledAddressD0AE05TiledhD0OvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV012tiledAddressD0AE05TiledhD0Ovs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataV18signallingConstants5UInt8VvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataV18signallingConstants5UInt8Vvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataV18signallingConstants5UInt8VvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataV18signallingConstants5UInt8Vvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataV2eeoiySbAG_AGtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataV4hash4intoys6HasherVz_tF": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataV7pattern10Foundation4DataVvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataV7pattern10Foundation4DataVvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataV7pattern10Foundation4DataVvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataV7pattern10Foundation4DataVvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataV7pattern18signallingConstantAG10Foundation4DataV_s5UInt8VtcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataV9hashValueSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataV9hashValueSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataVSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20UncompressedMetadataVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20uncompressedMetadataAE012UncompressedH0VSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20uncompressedMetadataAE012UncompressedH0VSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20uncompressedMetadataAE012UncompressedH0VSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV20uncompressedMetadataAE012UncompressedH0VSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV2eeoiySbAE_AEtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV4hash4intoys6HasherVz_tF": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV8tileSizeAA07CVImageH0VvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV8tileSizeAA07CVImageH0Vvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV8tileSizeAA07CVImageH0VvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV8tileSizeAA07CVImageH0Vvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO11interchangeyAGSb_tcAGmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO16interchangeLossyyAGSb_AG9FootprintOtcAGmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO2eeoiySbAG_AGtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO3agxyA2GmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO4hash4intoys6HasherVz_tF": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO4htpcyAgA0cD4TypeV_SitcAGmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9FootprintO7lossy50yA2ImFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9FootprintO7lossy75yA2ImFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9FootprintO8losslessyA2ImFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9FootprintO8rawValueAISgs6UInt32V_tcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9FootprintO8rawValues6UInt32Vvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9FootprintO8rawValues6UInt32VvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9FootprintO9lossy62_5yA2ImFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9FootprintOMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9FootprintOMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9FootprintON": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9FootprintOSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9FootprintOSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9FootprintOSYAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9hashValueSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmO9hashValueSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmOMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmOMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmON": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmOSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9AlgorithmOSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9algorithm012tiledAddressD08tileSize20uncompressedMetadataA2E9AlgorithmO_AE05TilediD0OAA07CVImageK0VAE012UncompressedM0VSgtcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9algorithmAE9AlgorithmOvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9algorithmAE9AlgorithmOvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9algorithmAE9AlgorithmOvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9algorithmAE9AlgorithmOvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9hashValueSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionV9hashValueSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionVSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11CompressionVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV10blackBlock10Foundation4DataVSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV10blackBlock10Foundation4DataVSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV10blackBlock10Foundation4DataVSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV10blackBlock10Foundation4DataVSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV11compressionAC11CompressionVSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV11compressionAC11CompressionVSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV11compressionAC11CompressionVSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV11compressionAC11CompressionVSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV11subsamplingAC10DimensionsVvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV11subsamplingAC10DimensionsVvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV11subsamplingAC10DimensionsVvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV11subsamplingAC10DimensionsVvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV12bitsPerBlockSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV12bitsPerBlockSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV12bitsPerBlockSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV12bitsPerBlockSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV12cgBitmapInfoSo08CGBitmapJ0VSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV12cgBitmapInfoSo08CGBitmapJ0VSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV12cgBitmapInfoSo08CGBitmapJ0VSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV12cgBitmapInfoSo08CGBitmapJ0VSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV14blockAlignmentAC10DimensionsVvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV14blockAlignmentAC10DimensionsVvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV14blockAlignmentAC10DimensionsVvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV14blockAlignmentAC10DimensionsVvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV16bitsPerComponentSiSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV16bitsPerComponentSiSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV16bitsPerComponentSiSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV16bitsPerComponentSiSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV18fillExtendedPixelsyAA09CVMutableF6BufferVzYbcSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV18fillExtendedPixelsyAA09CVMutableF6BufferVzYbcSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV18fillExtendedPixelsyAA09CVMutableF6BufferVzYbcSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV2eeoiySbAE_AEtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV9blockSize12bitsPerBlock0jK9Component0H9Alignment11subsampling05blackL018fillExtendedPixels12cgBitmapInfoAeA07CVImageI0V_S2iSgAC10DimensionsVAR10Foundation4DataVSgyAA09CVMutableF6BufferVzYbcSgSo08CGBitmapV0VSgtcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV9blockSizeAA07CVImageI0VvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV9blockSizeAA07CVImageI0Vvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV9blockSizeAA07CVImageI0VvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutV9blockSizeAA07CVImageI0Vvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV11PixelLayoutVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityV09ioSurfaceA9AnimationAEvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityV09ioSurfaceA9AnimationAEvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityV12metalTextureAEvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityV12metalTextureAEvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityV15cgBitmapContextAEvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityV15cgBitmapContextAEvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityV7cgImageAEvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityV7cgImageAEvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityV8rawValueAESi_tcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityV8rawValueSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityV8rawValueSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityV8rawValueSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityV8rawValueSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityVSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityVSYAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityVs10SetAlgebraAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityVs25ExpressibleByArrayLiteralAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV13CompatibilityVs9OptionSetAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14ComponentRangeO2eeoiySbAE_AEtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14ComponentRangeO4fullyA2EmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14ComponentRangeO4hash4intoys6HasherVz_tF": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14ComponentRangeO4wideyA2EmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14ComponentRangeO5videoyA2EmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14ComponentRangeO9hashValueSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14ComponentRangeO9hashValueSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14ComponentRangeOMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14ComponentRangeOMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14ComponentRangeON": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14ComponentRangeOSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14ComponentRangeOSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14componentRangeAC09ComponentG0OSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14componentRangeAC09ComponentG0OSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14componentRangeAC09ComponentG0OSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV14componentRangeAC09ComponentG0OSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV18PlaneConfigurationO2eeoiySbAE_AEtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV18PlaneConfigurationO6planaryAESayAC11PixelLayoutVGcAEmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV18PlaneConfigurationO9nonPlanaryAeC11PixelLayoutVcAEmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV18PlaneConfigurationOMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV18PlaneConfigurationOMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV18PlaneConfigurationON": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV18PlaneConfigurationOSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV18planeConfigurationAC05PlaneG0OvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV18planeConfigurationAC05PlaneG0Ovg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV18planeConfigurationAC05PlaneG0OvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV18planeConfigurationAC05PlaneG0Ovs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV2eeoiySbAC_ACtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV36exactRatioBetweenBytesPerRowOfPlanesSiSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV36exactRatioBetweenBytesPerRowOfPlanesSiSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV36exactRatioBetweenBytesPerRowOfPlanesSiSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV36exactRatioBetweenBytesPerRowOfPlanesSiSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV4nameSSvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV4nameSSvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV4nameSSvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV4nameSSvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryC18formatDescriptionsSayACGvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryC18formatDescriptionsSayACGvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryC6sharedAEvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryC6sharedAEvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryC8registeryyACF": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryCMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryCMm": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryCMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryCMo": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryCMu": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryCN": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryCfD": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryCfd": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryCyACSgAA0cD4TypeVcig": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionV8RegistryCyACSgAA0cD4TypeVcipMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo24CVPixelFormatDescriptionVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVImageBufferRepresentableMp": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVImageBufferRepresentablePAA08CVBufferE0Tb": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVImageBufferRepresentablePAARi_zrlE10colorSpaceSo07CGColorG3RefaSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVImageBufferRepresentablePAARi_zrlE10colorSpaceSo07CGColorG3RefaSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVImageBufferRepresentablePAARi_zrlE11displaySizeSo6CGSizeVvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVImageBufferRepresentablePAARi_zrlE11displaySizeSo6CGSizeVvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVImageBufferRepresentablePAARi_zrlE11encodedSizeSo6CGSizeVvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVImageBufferRepresentablePAARi_zrlE11encodedSizeSo6CGSizeVvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVImageBufferRepresentablePAARi_zrlE14originPositionAA0cd6OriginG0Ovg": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVImageBufferRepresentablePAARi_zrlE14originPositionAA0cd6OriginG0OvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVImageBufferRepresentablePAARi_zrlE9cleanRectSo6CGRectVvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVImageBufferRepresentablePAARi_zrlE9cleanRectSo6CGRectVvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVImageBufferRepresentableTL": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentableMp": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAA07CVImagedE0Tb": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE10planeCountSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE10planeCountSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE14extendedPixelsAA0cD7PaddingVvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE14extendedPixelsAA0cD7PaddingVvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE15pixelFormatTypeAA0cgH0Vvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE15pixelFormatTypeAA0cgH0VvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE15planePropertiesSayAA0cd5PlaneG0VGvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE15planePropertiesSayAA0cd5PlaneG0VGvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE16isCompatibleWithySbAA0cD10AttributesVF": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE16isCompatibleWithySbAA0cD18CreationAttributesVF": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE18creationAttributesAA0cd8CreationG0Vvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE18creationAttributesAA0cd8CreationG0VvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE25accessUnsafeRawPlaneBytesyqd__qd__SayAA0cdI10PropertiesV10properties_SW5bytestGKYTXEKlF": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE35withUnsafeBackingIOSurfaceIfPresentyqd__Sgqd__So0I0CKYTXEKlF": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE4sizeAA11CVImageSizeVvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE4sizeAA11CVImageSizeVvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE8isPlanarSbvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentablePAARi_zrlE8isPlanarSbvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo26CVPixelBufferRepresentableTL": {
+      "kind": null
+    },
+    "_$s9CoreVideo27CVImageBufferOriginPositionO10bottomLeftyA2CmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo27CVImageBufferOriginPositionO2eeoiySbAC_ACtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo27CVImageBufferOriginPositionO4hash4intoys6HasherVz_tF": {
+      "kind": null
+    },
+    "_$s9CoreVideo27CVImageBufferOriginPositionO7topLeftyA2CmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo27CVImageBufferOriginPositionO9hashValueSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo27CVImageBufferOriginPositionO9hashValueSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo27CVImageBufferOriginPositionOMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo27CVImageBufferOriginPositionOMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo27CVImageBufferOriginPositionON": {
+      "kind": null
+    },
+    "_$s9CoreVideo27CVImageBufferOriginPositionOSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo27CVImageBufferOriginPositionOSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesV11bytesPerRowSivM": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesV11bytesPerRowSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesV11bytesPerRowSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesV11bytesPerRowSivs": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesV2eeoiySbAC_ACtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesV4hash4intoys6HasherVz_tF": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesV4size11bytesPerRowAcA11CVImageSizeV_SitcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesV4sizeAA11CVImageSizeVvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesV4sizeAA11CVImageSizeVvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesV4sizeAA11CVImageSizeVvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesV4sizeAA11CVImageSizeVvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesV9hashValueSivg": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesV9hashValueSivpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesVSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo28CVPixelBufferPlanePropertiesVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV13compatibilityAA0C17FormatDescriptionV13CompatibilityVvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV13compatibilityAA0C17FormatDescriptionV13CompatibilityVvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV13compatibilityAA0C17FormatDescriptionV13CompatibilityVvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV13compatibilityAA0C17FormatDescriptionV13CompatibilityVvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV14extendedPixelsAA0cD7PaddingVSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV14extendedPixelsAA0cD7PaddingVSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV14extendedPixelsAA0cD7PaddingVSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV14extendedPixelsAA0cD7PaddingVSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV14planeAlignmentSiSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV14planeAlignmentSiSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV14planeAlignmentSiSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV14planeAlignmentSiSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV15pixelFormatType4size13compatibility20bytesPerRowAlignment05planeO014extendedPixelsAcA0chI0V_AA11CVImageSizeVAA0cH11DescriptionV13CompatibilityVSiSgArA0cD7PaddingVSgtcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV15pixelFormatTypeAA0chI0VvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV15pixelFormatTypeAA0chI0Vvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV15pixelFormatTypeAA0chI0VvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV15pixelFormatTypeAA0chI0Vvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV17formatDescriptionAA0c6FormatH0VSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV17formatDescriptionAA0c6FormatH0VSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV17formatDescriptionAA0c6FormatH0VSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV17formatDescriptionAA0c6FormatH0VSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV20bytesPerRowAlignmentSiSgvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV20bytesPerRowAlignmentSiSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV20bytesPerRowAlignmentSiSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV20bytesPerRowAlignmentSiSgvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV22makeIOSurfacePurgeableSbvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV22makeIOSurfacePurgeableSbvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV22makeIOSurfacePurgeableSbvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV22makeIOSurfacePurgeableSbvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV23preferRealTimeCacheModeSbvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV23preferRealTimeCacheModeSbvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV23preferRealTimeCacheModeSbvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV23preferRealTimeCacheModeSbvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV24dictionaryRepresentationSo15CFDictionaryRefavg": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV24dictionaryRepresentationSo15CFDictionaryRefavpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV28takeIOSurfaceWiringAssertionSbvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV28takeIOSurfaceWiringAssertionSbvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV28takeIOSurfaceWiringAssertionSbvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV28takeIOSurfaceWiringAssertionSbvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV2eeoiySbAC_ACtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV4sizeAA11CVImageSizeVvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV4sizeAA11CVImageSizeVvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV4sizeAA11CVImageSizeVvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV4sizeAA11CVImageSizeVvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV7BackingO23ioSurfaceWithPropertiesyAESDySSs8Sendable_pGcAEmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV7BackingO2eeoiySbAE_AEtFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV7BackingO6memoryyA2EmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV7BackingO9ioSurfaceyA2EmFWC": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV7BackingOMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV7BackingOMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV7BackingON": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV7BackingOSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV7backingAC7BackingOvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV7backingAC7BackingOvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV7backingAC7BackingOvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesV7backingAC7BackingOvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo31CVPixelBufferCreationAttributesVyACSgAA0cdF0VcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV11descriptionSSvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV11descriptionSSvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV11invalidSizeACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV11invalidSizeACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV11unsupportedACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV11unsupportedACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV13internalErrorACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV13internalErrorACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV15invalidArgumentACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV15invalidArgumentACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV16allocationFailedACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV16allocationFailedACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV16errorDescriptionSSSgvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV16errorDescriptionSSSgvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV18invalidPixelFormatACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV18invalidPixelFormatACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV20poolAllocationFailedACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV20poolAllocationFailedACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV21invalidPoolAttributesACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV21invalidPoolAttributesACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV28invalidPixelBufferAttributesACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV28invalidPixelBufferAttributesACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV29pixelBufferNotMetalCompatibleACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV29pixelBufferNotMetalCompatibleACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV30wouldExceedAllocationThresholdACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV30wouldExceedAllocationThresholdACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV5checkyys5Int32VACYKFZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV5retryACvgZ": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV5retryACvpZMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV8rawValueACSgs5Int32V_tcfC": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV8rawValues5Int32VvM": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV8rawValues5Int32Vvg": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV8rawValues5Int32VvpMV": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorV8rawValues5Int32Vvs": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorVMa": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorVMn": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorVN": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorVSHAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorVSQAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorVSYAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorVs23CustomStringConvertibleAAMc": {
+      "kind": null
+    },
+    "_$s9CoreVideo7CVErrorVs5ErrorAAMc": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV03rawE0AESDySSs8Sendable_pG_tcfC": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV03rawE0SDySSs8Sendable_pGvg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV03rawE0SDySSs8Sendable_pGvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC11CVImageSizeVSgs15WritableKeyPathCyAbCE08CreationE0VAHG_tciM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC11CVImageSizeVSgs15WritableKeyPathCyAbCE08CreationE0VAHG_tcig": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC11CVImageSizeVSgs15WritableKeyPathCyAbCE08CreationE0VAHG_tcipMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC11CVImageSizeVSgs15WritableKeyPathCyAbCE08CreationE0VAHG_tcis": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC17CVPixelFormatTypeVSgs15WritableKeyPathCyAbCE08CreationE0VAHG_tciM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC17CVPixelFormatTypeVSgs15WritableKeyPathCyAbCE08CreationE0VAHG_tcig": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC17CVPixelFormatTypeVSgs15WritableKeyPathCyAbCE08CreationE0VAHG_tcipMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC17CVPixelFormatTypeVSgs15WritableKeyPathCyAbCE08CreationE0VAHG_tcis": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC20CVPixelBufferPaddingVSgs15WritableKeyPathCyAbCE08CreationE0VAIG_tciM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC20CVPixelBufferPaddingVSgs15WritableKeyPathCyAbCE08CreationE0VAIG_tcig": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC20CVPixelBufferPaddingVSgs15WritableKeyPathCyAbCE08CreationE0VAIG_tcipMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC20CVPixelBufferPaddingVSgs15WritableKeyPathCyAbCE08CreationE0VAIG_tcis": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC24CVPixelFormatDescriptionV13CompatibilityVs15WritableKeyPathCyAbCE08CreationE0VAJG_tciM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC24CVPixelFormatDescriptionV13CompatibilityVs15WritableKeyPathCyAbCE08CreationE0VAJG_tcig": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC24CVPixelFormatDescriptionV13CompatibilityVs15WritableKeyPathCyAbCE08CreationE0VAJG_tcipMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC24CVPixelFormatDescriptionV13CompatibilityVs15WritableKeyPathCyAbCE08CreationE0VAJG_tcis": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC24CVPixelFormatDescriptionVSgs15WritableKeyPathCyAbCE08CreationE0VAIG_tciM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC24CVPixelFormatDescriptionVSgs15WritableKeyPathCyAbCE08CreationE0VAIG_tcig": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC24CVPixelFormatDescriptionVSgs15WritableKeyPathCyAbCE08CreationE0VAIG_tcipMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAC24CVPixelFormatDescriptionVSgs15WritableKeyPathCyAbCE08CreationE0VAIG_tcis": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAbCE08CreationE0V7BackingOs15WritableKeyPathCyAhJG_tciM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAbCE08CreationE0V7BackingOs15WritableKeyPathCyAhJG_tcig": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAbCE08CreationE0V7BackingOs15WritableKeyPathCyAhJG_tcipMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberAbCE08CreationE0V7BackingOs15WritableKeyPathCyAhJG_tcis": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberSbSgs15WritableKeyPathCyAbCE08CreationE0VSbG_tciM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberSbSgs15WritableKeyPathCyAbCE08CreationE0VSbG_tcig": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberSbSgs15WritableKeyPathCyAbCE08CreationE0VSbG_tcipMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberSbSgs15WritableKeyPathCyAbCE08CreationE0VSbG_tcis": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberSiSgs15WritableKeyPathCyAbCE08CreationE0VAGG_tciM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberSiSgs15WritableKeyPathCyAbCE08CreationE0VAGG_tcig": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberSiSgs15WritableKeyPathCyAbCE08CreationE0VAGG_tcipMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV13dynamicMemberSiSgs15WritableKeyPathCyAbCE08CreationE0VAGG_tcis": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV16pixelFormatTypes4size13compatibility20bytesPerRowAlignment05planeN014extendedPixelsAESayAC07CVPixelG4TypeVGSg_AC11CVImageSizeVSgAC0rG11DescriptionV13CompatibilityVSiSgAwC0R13BufferPaddingVSgtcfC": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV16pixelFormatTypesSayAC07CVPixelG4TypeVGSgvM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV16pixelFormatTypesSayAC07CVPixelG4TypeVGSgvg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV16pixelFormatTypesSayAC07CVPixelG4TypeVGSgvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV16pixelFormatTypesSayAC07CVPixelG4TypeVGSgvs": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV24dictionaryRepresentationAESo012CFDictionaryB0a_tcfC": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV24dictionaryRepresentationSo012CFDictionaryB0avg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV24dictionaryRepresentationSo012CFDictionaryB0avpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesV7mergingAESgSayAEG_tcfC": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesVMa": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesVMn": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesVN": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE10AttributesVyAebCE08CreationE0VcfC": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV13compatibilityAC24CVPixelFormatDescriptionV13CompatibilityVvM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV13compatibilityAC24CVPixelFormatDescriptionV13CompatibilityVvg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV13compatibilityAC24CVPixelFormatDescriptionV13CompatibilityVvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV13compatibilityAC24CVPixelFormatDescriptionV13CompatibilityVvs": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV14extendedPixelsAC20CVPixelBufferPaddingVSgvM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV14extendedPixelsAC20CVPixelBufferPaddingVSgvg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV14extendedPixelsAC20CVPixelBufferPaddingVSgvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV14extendedPixelsAC20CVPixelBufferPaddingVSgvs": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV14planeAlignmentSiSgvM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV14planeAlignmentSiSgvg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV14planeAlignmentSiSgvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV14planeAlignmentSiSgvs": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV15pixelFormatType4size13compatibility20bytesPerRowAlignment05planeO014extendedPixelsAeC07CVPixelhI0V_AC11CVImageSizeVAC0sH11DescriptionV13CompatibilityVSiSgAtC0S13BufferPaddingVSgtcfC": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV15pixelFormatTypeAC07CVPixelhI0VvM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV15pixelFormatTypeAC07CVPixelhI0Vvg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV15pixelFormatTypeAC07CVPixelhI0VvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV15pixelFormatTypeAC07CVPixelhI0Vvs": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV17formatDescriptionAC013CVPixelFormatH0VSgvM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV17formatDescriptionAC013CVPixelFormatH0VSgvg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV17formatDescriptionAC013CVPixelFormatH0VSgvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV17formatDescriptionAC013CVPixelFormatH0VSgvs": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV20bytesPerRowAlignmentSiSgvM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV20bytesPerRowAlignmentSiSgvg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV20bytesPerRowAlignmentSiSgvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV20bytesPerRowAlignmentSiSgvs": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV22makeIOSurfacePurgeableSbvM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV22makeIOSurfacePurgeableSbvg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV22makeIOSurfacePurgeableSbvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV22makeIOSurfacePurgeableSbvs": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV23preferRealTimeCacheModeSbvM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV23preferRealTimeCacheModeSbvg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV23preferRealTimeCacheModeSbvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV23preferRealTimeCacheModeSbvs": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV24dictionaryRepresentationSo012CFDictionaryB0avg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV24dictionaryRepresentationSo012CFDictionaryB0avpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV28takeIOSurfaceWiringAssertionSbvM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV28takeIOSurfaceWiringAssertionSbvg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV28takeIOSurfaceWiringAssertionSbvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV28takeIOSurfaceWiringAssertionSbvs": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV2eeoiySbAE_AEtFZ": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV4sizeAC11CVImageSizeVvM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV4sizeAC11CVImageSizeVvg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV4sizeAC11CVImageSizeVvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV4sizeAC11CVImageSizeVvs": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV7BackingO23ioSurfaceWithPropertiesyAGSDySSs8Sendable_pGcAGmFWC": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV7BackingO2eeoiySbAG_AGtFZ": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV7BackingO6memoryyA2GmFWC": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV7BackingO9ioSurfaceyA2GmFWC": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV7BackingOMa": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV7BackingOMn": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV7BackingON": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV7BackingOSQACMc": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV7backingAE7BackingOvM": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV7backingAE7BackingOvg": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV7backingAE7BackingOvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesV7backingAE7BackingOvs": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesVMa": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesVMn": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesVN": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesVSQACMc": {
+      "kind": null
+    },
+    "_$sSo11CVBufferRefa9CoreVideoE18CreationAttributesVyAESgAbCE0F0VcfC": {
+      "kind": null
+    },
+    "_$sSo11CVSMPTETimeV9CoreVideoE11flagOptionsSo0A5FlagsVvM": {
+      "kind": null
+    },
+    "_$sSo11CVSMPTETimeV9CoreVideoE11flagOptionsSo0A5FlagsVvg": {
+      "kind": null
+    },
+    "_$sSo11CVSMPTETimeV9CoreVideoE11flagOptionsSo0A5FlagsVvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVSMPTETimeV9CoreVideoE11flagOptionsSo0A5FlagsVvs": {
+      "kind": null
+    },
+    "_$sSo11CVSMPTETimeV9CoreVideoE11typeOptionsSo0A4TypeVvM": {
+      "kind": null
+    },
+    "_$sSo11CVSMPTETimeV9CoreVideoE11typeOptionsSo0A4TypeVvg": {
+      "kind": null
+    },
+    "_$sSo11CVSMPTETimeV9CoreVideoE11typeOptionsSo0A4TypeVvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVSMPTETimeV9CoreVideoE11typeOptionsSo0A4TypeVvs": {
+      "kind": null
+    },
+    "_$sSo11CVSMPTETimeV9CoreVideoE9subframes15subframeDivisor7counter4type5flags5hours7minutes7seconds6framesABs5Int16V_ANs6UInt32VSo0A4TypeVSo0A5FlagsVA4NtcfC": {
+      "kind": null
+    },
+    "_$sSo11CVTimeStampa9CoreVideoE11flagOptionsSo0aB5FlagsVvM": {
+      "kind": null
+    },
+    "_$sSo11CVTimeStampa9CoreVideoE11flagOptionsSo0aB5FlagsVvg": {
+      "kind": null
+    },
+    "_$sSo11CVTimeStampa9CoreVideoE11flagOptionsSo0aB5FlagsVvpMV": {
+      "kind": null
+    },
+    "_$sSo11CVTimeStampa9CoreVideoE11flagOptionsSo0aB5FlagsVvs": {
+      "kind": null
+    },
+    "_$sSo11CVTimeStampa9CoreVideoE9videoTime04hostF010rateScaler0E13RefreshPeriod05smpteF08topField06bottomN0ABSo0A0aSg_s6UInt64VSgSdSgs5Int64VSgSo11CVSMPTETimeVSgS2btcfC": {
+      "kind": null
+    },
+    "_$sSo6CGSizeV9CoreVideoEyAbC11CVImageSizeVcfC": {
+      "kind": null
+    },
+    "_$sSo6CVTimea9CoreVideoE10indefiniteABvgZ": {
+      "kind": null
+    },
+    "_$sSo6CVTimea9CoreVideoE10indefiniteABvpZMV": {
+      "kind": null
+    },
+    "_$sSo6CVTimea9CoreVideoE11flagOptionsSo0A5FlagsVvM": {
+      "kind": null
+    },
+    "_$sSo6CVTimea9CoreVideoE11flagOptionsSo0A5FlagsVvg": {
+      "kind": null
+    },
+    "_$sSo6CVTimea9CoreVideoE11flagOptionsSo0A5FlagsVvpMV": {
+      "kind": null
+    },
+    "_$sSo6CVTimea9CoreVideoE11flagOptionsSo0A5FlagsVvs": {
+      "kind": null
+    },
+    "_$sSo6CVTimea9CoreVideoE4zeroABvgZ": {
+      "kind": null
+    },
+    "_$sSo6CVTimea9CoreVideoE4zeroABvpZMV": {
+      "kind": null
+    },
+    "_$sSo6CVTimea9CoreVideoE9timeValue0D5ScaleABs5Int64V_s5Int32VtcfC": {
+      "kind": null
+    },
+    "_CVBufferCopyAttachment": {
+      "kind": null
+    },
+    "_CVBufferCopyAttachments": {
+      "kind": null
+    },
+    "_CVBufferDumpToQTES": {
+      "kind": null
+    },
+    "_CVBufferGetAttachment": {
+      "kind": null
+    },
+    "_CVBufferGetAttachments": {
+      "kind": null
+    },
+    "_CVBufferHasAttachment": {
+      "kind": null
+    },
+    "_CVBufferPropagateAttachments": {
+      "kind": null
+    },
+    "_CVBufferRelease": {
+      "kind": null
+    },
+    "_CVBufferRemoveAllAttachments": {
+      "kind": null
+    },
+    "_CVBufferRemoveAttachment": {
+      "kind": null
+    },
+    "_CVBufferRetain": {
+      "kind": null
+    },
+    "_CVBufferSetAttachment": {
+      "kind": null
+    },
+    "_CVBufferSetAttachments": {
+      "kind": null
+    },
+    "_CVColorPrimariesGetIntegerCodePointForString": {
+      "kind": null
+    },
+    "_CVColorPrimariesGetStringForIntegerCodePoint": {
+      "kind": null
+    },
+    "_CVDEBUGPixelBufferGlobalCacheGetColorSpace": {
+      "kind": null
+    },
+    "_CVDEBUGPixelBufferGlobalCacheGetPropertyList": {
+      "kind": null
+    },
+    "_CVDataBufferCreateWithIOSurface": {
+      "kind": null
+    },
+    "_CVDataBufferDecrementUseCountForCategory": {
+      "kind": null
+    },
+    "_CVDataBufferGetDataFormatType": {
+      "kind": null
+    },
+    "_CVDataBufferGetDataSize": {
+      "kind": null
+    },
+    "_CVDataBufferGetIOSurface": {
+      "kind": null
+    },
+    "_CVDataBufferGetPixelFormatType": {
+      "kind": null
+    },
+    "_CVDataBufferGetTypeID": {
+      "kind": null
+    },
+    "_CVDataBufferIncrementUseCountForCategory": {
+      "kind": null
+    },
+    "_CVDataBufferPoolCreate": {
+      "kind": null
+    },
+    "_CVDataBufferPoolCreateDataBuffer": {
+      "kind": null
+    },
+    "_CVDataBufferPoolCreateDataBufferWithAuxAttributes": {
+      "kind": null
+    },
+    "_CVDataBufferPoolFlush": {
+      "kind": null
+    },
+    "_CVDataBufferPoolGetAttributes": {
+      "kind": null
+    },
+    "_CVDataBufferPoolGetDataBufferAttributes": {
+      "kind": null
+    },
+    "_CVDataBufferPoolGetMinBufferCount": {
+      "kind": null
+    },
+    "_CVDataBufferPoolGetTypeID": {
+      "kind": null
+    },
+    "_CVDataBufferPoolPrefetchPages": {
+      "kind": null
+    },
+    "_CVDataBufferPoolScanIOSurfaces": {
+      "kind": null
+    },
+    "_CVDataBufferPoolScanIOSurfacesWithOptions": {
+      "kind": null
+    },
+    "_CVDataBufferPoolSetMinBufferCount": {
+      "kind": null
+    },
+    "_CVDataBufferPoolTakeOwnershipOfIOSurface": {
+      "kind": null
+    },
+    "_CVDisplayLinkCreateWithActiveCGDisplays": {
+      "kind": null
+    },
+    "_CVDisplayLinkCreateWithCGDisplay": {
+      "kind": null
+    },
+    "_CVDisplayLinkCreateWithCGDisplays": {
+      "kind": null
+    },
+    "_CVDisplayLinkCreateWithDisplay": {
+      "kind": null
+    },
+    "_CVDisplayLinkCreateWithDisplays": {
+      "kind": null
+    },
+    "_CVDisplayLinkCreateWithOpenGLDisplayMask": {
+      "kind": null
+    },
+    "_CVDisplayLinkGetActualOutputVideoRefreshPeriod": {
+      "kind": null
+    },
+    "_CVDisplayLinkGetCurrentCGDisplay": {
+      "kind": null
+    },
+    "_CVDisplayLinkGetCurrentDisplay": {
+      "kind": null
+    },
+    "_CVDisplayLinkGetCurrentTime": {
+      "kind": null
+    },
+    "_CVDisplayLinkGetNominalOutputVideoRefreshPeriod": {
+      "kind": null
+    },
+    "_CVDisplayLinkGetOutputVideoLatency": {
+      "kind": null
+    },
+    "_CVDisplayLinkGetTypeID": {
+      "kind": null
+    },
+    "_CVDisplayLinkIsRunning": {
+      "kind": null
+    },
+    "_CVDisplayLinkRelease": {
+      "kind": null
+    },
+    "_CVDisplayLinkRetain": {
+      "kind": null
+    },
+    "_CVDisplayLinkSetCurrentCGDisplay": {
+      "kind": null
+    },
+    "_CVDisplayLinkSetCurrentCGDisplayFromOpenGLContext": {
+      "kind": null
+    },
+    "_CVDisplayLinkSetCurrentDisplay": {
+      "kind": null
+    },
+    "_CVDisplayLinkSetDisplayCallback": {
+      "kind": null
+    },
+    "_CVDisplayLinkSetOutputCallback": {
+      "kind": null
+    },
+    "_CVDisplayLinkSetOutputHandler": {
+      "kind": null
+    },
+    "_CVDisplayLinkSetPaused": {
+      "kind": null
+    },
+    "_CVDisplayLinkSetRenderCallback": {
+      "kind": null
+    },
+    "_CVDisplayLinkStart": {
+      "kind": null
+    },
+    "_CVDisplayLinkStop": {
+      "kind": null
+    },
+    "_CVDisplayLinkTranslateTime": {
+      "kind": null
+    },
+    "_CVGetCurrentHostTime": {
+      "kind": null
+    },
+    "_CVGetHostClockFrequency": {
+      "kind": null
+    },
+    "_CVGetHostClockMinimumTimeDelta": {
+      "kind": null
+    },
+    "_CVGetTotalPixelBufferBackingSize": {
+      "kind": null
+    },
+    "_CVImageBufferCreateColorSpaceFromAttachments": {
+      "kind": null
+    },
+    "_CVImageBufferDeleteImageTexture": {
+      "kind": null
+    },
+    "_CVImageBufferGetBufferBackingSize": {
+      "kind": null
+    },
+    "_CVImageBufferGetCleanRect": {
+      "kind": null
+    },
+    "_CVImageBufferGetColorSpace": {
+      "kind": null
+    },
+    "_CVImageBufferGetDisplaySize": {
+      "kind": null
+    },
+    "_CVImageBufferGetEncodedSize": {
+      "kind": null
+    },
+    "_CVImageBufferGetPixelFormatType": {
+      "kind": null
+    },
+    "_CVImageBufferHasCleanRect": {
+      "kind": null
+    },
+    "_CVImageBufferIsFlipped": {
+      "kind": null
+    },
+    "_CVImageBufferProvideImageData": {
+      "kind": null
+    },
+    "_CVImageBufferProvideImageTexture": {
+      "kind": null
+    },
+    "_CVImageBufferSetCleanAperture": {
+      "kind": null
+    },
+    "_CVImageBufferSetColorSpace": {
+      "kind": null
+    },
+    "_CVImageBufferSetDisplayDimensions": {
+      "kind": null
+    },
+    "_CVImageBufferSetFieldCount": {
+      "kind": null
+    },
+    "_CVImageBufferSetPixelAspectRatio": {
+      "kind": null
+    },
+    "_CVIsCompressedPixelFormatAvailable": {
+      "kind": null
+    },
+    "_CVMetalBufferCacheCreate": {
+      "kind": null
+    },
+    "_CVMetalBufferCacheCreateBufferFromImage": {
+      "kind": null
+    },
+    "_CVMetalBufferCacheFlush": {
+      "kind": null
+    },
+    "_CVMetalBufferCacheGetFreeBackings": {
+      "kind": null
+    },
+    "_CVMetalBufferCacheGetTypeID": {
+      "kind": null
+    },
+    "_CVMetalBufferCacheGetUsedBackings": {
+      "kind": null
+    },
+    "_CVMetalBufferGetBuffer": {
+      "kind": null
+    },
+    "_CVMetalBufferGetTypeID": {
+      "kind": null
+    },
+    "_CVMetalTextureCacheCreate": {
+      "kind": null
+    },
+    "_CVMetalTextureCacheCreateTextureFromImage": {
+      "kind": null
+    },
+    "_CVMetalTextureCacheCreateTextureFromSliceOfImage": {
+      "kind": null
+    },
+    "_CVMetalTextureCacheFlush": {
+      "kind": null
+    },
+    "_CVMetalTextureCacheGetTypeID": {
+      "kind": null
+    },
+    "_CVMetalTextureGetCleanTexCoords": {
+      "kind": null
+    },
+    "_CVMetalTextureGetTexture": {
+      "kind": null
+    },
+    "_CVMetalTextureGetTypeID": {
+      "kind": null
+    },
+    "_CVMetalTextureIsFlipped": {
+      "kind": null
+    },
+    "_CVOpenGLBufferAttach": {
+      "kind": null
+    },
+    "_CVOpenGLBufferCreate": {
+      "kind": null
+    },
+    "_CVOpenGLBufferGetAttributes": {
+      "kind": null
+    },
+    "_CVOpenGLBufferGetDisplayMask": {
+      "kind": null
+    },
+    "_CVOpenGLBufferGetPBuffer": {
+      "kind": null
+    },
+    "_CVOpenGLBufferGetSurfaceID": {
+      "kind": null
+    },
+    "_CVOpenGLBufferGetTypeID": {
+      "kind": null
+    },
+    "_CVOpenGLBufferPoolCreate": {
+      "kind": null
+    },
+    "_CVOpenGLBufferPoolCreateOpenGLBuffer": {
+      "kind": null
+    },
+    "_CVOpenGLBufferPoolGetAttributes": {
+      "kind": null
+    },
+    "_CVOpenGLBufferPoolGetOpenGLBufferAttributes": {
+      "kind": null
+    },
+    "_CVOpenGLBufferPoolGetTypeID": {
+      "kind": null
+    },
+    "_CVOpenGLBufferPoolRelease": {
+      "kind": null
+    },
+    "_CVOpenGLBufferPoolRetain": {
+      "kind": null
+    },
+    "_CVOpenGLBufferRelease": {
+      "kind": null
+    },
+    "_CVOpenGLBufferRetain": {
+      "kind": null
+    },
+    "_CVOpenGLTextureBackingImage": {
+      "kind": null
+    },
+    "_CVOpenGLTextureBufferBackingImage": {
+      "kind": null
+    },
+    "_CVOpenGLTextureCacheCreate": {
+      "kind": null
+    },
+    "_CVOpenGLTextureCacheCreateCGLS": {
+      "kind": null
+    },
+    "_CVOpenGLTextureCacheCreateTextureFromImage": {
+      "kind": null
+    },
+    "_CVOpenGLTextureCacheFlush": {
+      "kind": null
+    },
+    "_CVOpenGLTextureCacheGetTypeID": {
+      "kind": null
+    },
+    "_CVOpenGLTextureCacheRelease": {
+      "kind": null
+    },
+    "_CVOpenGLTextureCacheRetain": {
+      "kind": null
+    },
+    "_CVOpenGLTextureCopyBacking": {
+      "kind": null
+    },
+    "_CVOpenGLTextureGetBounds": {
+      "kind": null
+    },
+    "_CVOpenGLTextureGetCGLContextObj": {
+      "kind": null
+    },
+    "_CVOpenGLTextureGetCleanRect": {
+      "kind": null
+    },
+    "_CVOpenGLTextureGetCleanTexCoords": {
+      "kind": null
+    },
+    "_CVOpenGLTextureGetName": {
+      "kind": null
+    },
+    "_CVOpenGLTextureGetSize": {
+      "kind": null
+    },
+    "_CVOpenGLTextureGetTarget": {
+      "kind": null
+    },
+    "_CVOpenGLTextureGetTypeID": {
+      "kind": null
+    },
+    "_CVOpenGLTextureIsFlipped": {
+      "kind": null
+    },
+    "_CVOpenGLTextureRelease": {
+      "kind": null
+    },
+    "_CVOpenGLTextureRetain": {
+      "kind": null
+    },
+    "_CVPixelBufferCalculateCompressedTileDataRegionMemoryUsedOfPlane": {
+      "kind": null
+    },
+    "_CVPixelBufferCalculateSparseHistogramOfCompressedTileDataUsageOfPlane": {
+      "kind": null
+    },
+    "_CVPixelBufferCopyCreationAttributes": {
+      "kind": null
+    },
+    "_CVPixelBufferCreate": {
+      "kind": null
+    },
+    "_CVPixelBufferCreateFromCVImageBufferRef": {
+      "kind": null
+    },
+    "_CVPixelBufferCreateResolvedAttributesDictionary": {
+      "kind": null
+    },
+    "_CVPixelBufferCreateWithBufferBacking": {
+      "kind": null
+    },
+    "_CVPixelBufferCreateWithBytes": {
+      "kind": null
+    },
+    "_CVPixelBufferCreateWithIOSurface": {
+      "kind": null
+    },
+    "_CVPixelBufferCreateWithParentIOSurface": {
+      "kind": null
+    },
+    "_CVPixelBufferCreateWithParentPixelBuffer": {
+      "kind": null
+    },
+    "_CVPixelBufferCreateWithPlanarBytes": {
+      "kind": null
+    },
+    "_CVPixelBufferDecrementUseCountForCategory": {
+      "kind": null
+    },
+    "_CVPixelBufferDrawColorBars": {
+      "kind": null
+    },
+    "_CVPixelBufferFillExtendedPixels": {
+      "kind": null
+    },
+    "_CVPixelBufferGetAttributes": {
+      "kind": null
+    },
+    "_CVPixelBufferGetBaseAddress": {
+      "kind": null
+    },
+    "_CVPixelBufferGetBaseAddressOfPlane": {
+      "kind": null
+    },
+    "_CVPixelBufferGetBufferBacking": {
+      "kind": null
+    },
+    "_CVPixelBufferGetBytesPerRow": {
+      "kind": null
+    },
+    "_CVPixelBufferGetBytesPerRowOfPlane": {
+      "kind": null
+    },
+    "_CVPixelBufferGetDataSize": {
+      "kind": null
+    },
+    "_CVPixelBufferGetExtendedPixels": {
+      "kind": null
+    },
+    "_CVPixelBufferGetFixedPointFractionalBits": {
+      "kind": null
+    },
+    "_CVPixelBufferGetFixedPointIntegerBits": {
+      "kind": null
+    },
+    "_CVPixelBufferGetFixedPointPaddingBits": {
+      "kind": null
+    },
+    "_CVPixelBufferGetFixedPointSignBits": {
+      "kind": null
+    },
+    "_CVPixelBufferGetHeight": {
+      "kind": null
+    },
+    "_CVPixelBufferGetHeightOfPlane": {
+      "kind": null
+    },
+    "_CVPixelBufferGetIOSurface": {
+      "kind": null
+    },
+    "_CVPixelBufferGetPixelFormatType": {
+      "kind": null
+    },
+    "_CVPixelBufferGetPlaneCount": {
+      "kind": null
+    },
+    "_CVPixelBufferGetTypeID": {
+      "kind": null
+    },
+    "_CVPixelBufferGetWidth": {
+      "kind": null
+    },
+    "_CVPixelBufferGetWidthOfPlane": {
+      "kind": null
+    },
+    "_CVPixelBufferIncrementUseCountForCategory": {
+      "kind": null
+    },
+    "_CVPixelBufferIsCompatibleWithAttributes": {
+      "kind": null
+    },
+    "_CVPixelBufferIsPlanar": {
+      "kind": null
+    },
+    "_CVPixelBufferLockBaseAddress": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolCopyArrayOfCVPixelBuffers": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolCopyIOSurfaceCreationProperties": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolCreate": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolCreatePixelBuffer": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolCreatePixelBufferWithAuxAttributes": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolFlush": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolGetAttributes": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolGetMaxBufferAge": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolGetMinBufferCount": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolGetPixelBufferAttributes": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolGetTypeID": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolPreAllocate": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolPrefetchPages": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolRelease": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolRetain": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolScanIOSurfaces": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolScanIOSurfacesUsingBlock": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolScanIOSurfacesWithOptions": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolSetMaxBufferAge": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolSetMinBufferCount": {
+      "kind": null
+    },
+    "_CVPixelBufferPoolTakeOwnershipOfIOSurface": {
+      "kind": null
+    },
+    "_CVPixelBufferRelease": {
+      "kind": null
+    },
+    "_CVPixelBufferRetain": {
+      "kind": null
+    },
+    "_CVPixelBufferUnlockBaseAddress": {
+      "kind": null
+    },
+    "_CVPixelBufferWasAllocatedFromPool": {
+      "kind": null
+    },
+    "_CVPixelFormatDescriptionArrayCreateWithAllPixelFormatTypes": {
+      "kind": null
+    },
+    "_CVPixelFormatDescriptionCreateWithPixelFormatType": {
+      "kind": null
+    },
+    "_CVPixelFormatDescriptionGetDescriptionWithPixelFormatType": {
+      "kind": null
+    },
+    "_CVPixelFormatDescriptionGetPixelFormatTypes": {
+      "kind": null
+    },
+    "_CVPixelFormatDescriptionRegisterDescriptionWithPixelFormatType": {
+      "kind": null
+    },
+    "_CVPixelFormatTypeCopyFourCharCodeString": {
+      "kind": null
+    },
+    "_CVPixelFormatTypeIsSubsampled": {
+      "kind": null
+    },
+    "_CVSetRestrictions": {
+      "kind": null
+    },
+    "_CVTransferFunctionGetIntegerCodePointForString": {
+      "kind": null
+    },
+    "_CVTransferFunctionGetStringForIntegerCodePoint": {
+      "kind": null
+    },
+    "_CVYCbCrMatrixGetIntegerCodePointForString": {
+      "kind": null
+    },
+    "_CVYCbCrMatrixGetStringForIntegerCodePoint": {
+      "kind": null
+    },
+    "_kCICVImageTextureCache": {
+      "kind": null
+    },
+    "_kCICVImageTextureMaxHeight": {
+      "kind": null
+    },
+    "_kCICVImageTextureMaxWidth": {
+      "kind": null
+    },
+    "_kCVBufferBackingWillDeallocate": {
+      "kind": null
+    },
+    "_kCVBufferMovieTimeKey": {
+      "kind": null
+    },
+    "_kCVBufferNonPropagatedAttachmentsKey": {
+      "kind": null
+    },
+    "_kCVBufferPropagatedAttachmentsKey": {
+      "kind": null
+    },
+    "_kCVBufferTimeScaleKey": {
+      "kind": null
+    },
+    "_kCVBufferTimeValueKey": {
+      "kind": null
+    },
+    "_kCVDataBufferDoNotIncrementUseCountKey": {
+      "kind": null
+    },
+    "_kCVDataBufferIOSurfacePropertiesKey": {
+      "kind": null
+    },
+    "_kCVDataBufferIOSurfacePurgeableKey": {
+      "kind": null
+    },
+    "_kCVDataBufferIOSurfaceWiringAssertion": {
+      "kind": null
+    },
+    "_kCVDataBufferIOSurfaceWiringAssertionKey": {
+      "kind": null
+    },
+    "_kCVDataBufferPoolAllocationThresholdKey": {
+      "kind": null
+    },
+    "_kCVDataBufferPoolMaximumBufferAgeKey": {
+      "kind": null
+    },
+    "_kCVDataBufferPoolMinimumBufferCountKey": {
+      "kind": null
+    },
+    "_kCVDataBufferPoolNameKey": {
+      "kind": null
+    },
+    "_kCVDataBufferPoolScanFreeIOSurfaces": {
+      "kind": null
+    },
+    "_kCVDataBufferPoolScanUsedIOSurfaces": {
+      "kind": null
+    },
+    "_kCVImageBufferAlphaChannelIsOpaque": {
+      "kind": null
+    },
+    "_kCVImageBufferAlphaChannelModeKey": {
+      "kind": null
+    },
+    "_kCVImageBufferAlphaChannelMode_PremultipliedAlpha": {
+      "kind": null
+    },
+    "_kCVImageBufferAlphaChannelMode_StraightAlpha": {
+      "kind": null
+    },
+    "_kCVImageBufferAmbientViewingEnvironmentKey": {
+      "kind": null
+    },
+    "_kCVImageBufferBlankieTransportIdentifierKey": {
+      "kind": null
+    },
+    "_kCVImageBufferCGColorSpaceKey": {
+      "kind": null
+    },
+    "_kCVImageBufferChromaLocationBottomFieldKey": {
+      "kind": null
+    },
+    "_kCVImageBufferChromaLocationTopFieldKey": {
+      "kind": null
+    },
+    "_kCVImageBufferChromaLocation_Bottom": {
+      "kind": null
+    },
+    "_kCVImageBufferChromaLocation_BottomLeft": {
+      "kind": null
+    },
+    "_kCVImageBufferChromaLocation_Center": {
+      "kind": null
+    },
+    "_kCVImageBufferChromaLocation_DV420": {
+      "kind": null
+    },
+    "_kCVImageBufferChromaLocation_Left": {
+      "kind": null
+    },
+    "_kCVImageBufferChromaLocation_Top": {
+      "kind": null
+    },
+    "_kCVImageBufferChromaLocation_TopLeft": {
+      "kind": null
+    },
+    "_kCVImageBufferChromaSubsamplingKey": {
+      "kind": null
+    },
+    "_kCVImageBufferChromaSubsampling_411": {
+      "kind": null
+    },
+    "_kCVImageBufferChromaSubsampling_420": {
+      "kind": null
+    },
+    "_kCVImageBufferChromaSubsampling_422": {
+      "kind": null
+    },
+    "_kCVImageBufferCleanApertureHeightKey": {
+      "kind": null
+    },
+    "_kCVImageBufferCleanApertureHorizontalOffsetKey": {
+      "kind": null
+    },
+    "_kCVImageBufferCleanApertureKey": {
+      "kind": null
+    },
+    "_kCVImageBufferCleanApertureVerticalOffsetKey": {
+      "kind": null
+    },
+    "_kCVImageBufferCleanApertureWidthKey": {
+      "kind": null
+    },
+    "_kCVImageBufferColorInfoGuessedByKey": {
+      "kind": null
+    },
+    "_kCVImageBufferColorPrimariesKey": {
+      "kind": null
+    },
+    "_kCVImageBufferColorPrimaries_DCI_P3": {
+      "kind": null
+    },
+    "_kCVImageBufferColorPrimaries_EBU_3213": {
+      "kind": null
+    },
+    "_kCVImageBufferColorPrimaries_ITU_R_2020": {
+      "kind": null
+    },
+    "_kCVImageBufferColorPrimaries_ITU_R_709_2": {
+      "kind": null
+    },
+    "_kCVImageBufferColorPrimaries_P22": {
+      "kind": null
+    },
+    "_kCVImageBufferColorPrimaries_P3_D65": {
+      "kind": null
+    },
+    "_kCVImageBufferColorPrimaries_SMPTE_C": {
+      "kind": null
+    },
+    "_kCVImageBufferContentLightLevelInfoKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayDimensionsKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayHeightKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayImmediatelyKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayMaskRectangleKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayMaskRectangleStereoLeftKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayMaskRectangleStereoRightKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayMaskRectangle_LeftEdgePointsKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayMaskRectangle_RectangleHeightKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayMaskRectangle_RectangleLeftKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayMaskRectangle_RectangleTopKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayMaskRectangle_RectangleWidthKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayMaskRectangle_ReferenceRasterHeightKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayMaskRectangle_ReferenceRasterWidthKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayMaskRectangle_RightEdgePointsKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDisplayWidthKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDolbyCompatibilityIDKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDolbyDMVersionKey": {
+      "kind": null
+    },
+    "_kCVImageBufferDolbyVisionRPUDataKey": {
+      "kind": null
+    },
+    "_kCVImageBufferFieldCountKey": {
+      "kind": null
+    },
+    "_kCVImageBufferFieldDetailKey": {
+      "kind": null
+    },
+    "_kCVImageBufferFieldDetailSpatialFirstLineEarly": {
+      "kind": null
+    },
+    "_kCVImageBufferFieldDetailSpatialFirstLineLate": {
+      "kind": null
+    },
+    "_kCVImageBufferFieldDetailTemporalBottomFirst": {
+      "kind": null
+    },
+    "_kCVImageBufferFieldDetailTemporalTopFirst": {
+      "kind": null
+    },
+    "_kCVImageBufferGammaLevelKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHDR10PlusDataKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHDRImageStatisticsInfoFilteredKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHDRImageStatisticsInfoRawKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHDRImageStatisticsInfoTransferFunctionKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHDRImageStatisticsInfo_AnchorPQKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHDRImageStatisticsInfo_AnchorPowerKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHDRImageStatisticsInfo_AverageKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHDRImageStatisticsInfo_AverageOffsetKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHDRImageStatisticsInfo_DolbyMetadataVersionKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHDRImageStatisticsInfo_MaximumKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHDRImageStatisticsInfo_MaximumOffsetKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHDRImageStatisticsInfo_MinimumKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHDRImageStatisticsInfo_MinimumOffsetKey": {
+      "kind": null
+    },
+    "_kCVImageBufferHorizontalDisparityAdjustmentKey": {
+      "kind": null
+    },
+    "_kCVImageBufferICCProfileKey": {
+      "kind": null
+    },
+    "_kCVImageBufferLogTransferFunctionKey": {
+      "kind": null
+    },
+    "_kCVImageBufferLogTransferFunction_AppleLog": {
+      "kind": null
+    },
+    "_kCVImageBufferLogTransferFunction_AppleLog2": {
+      "kind": null
+    },
+    "_kCVImageBufferMasteringDisplayColorVolumeKey": {
+      "kind": null
+    },
+    "_kCVImageBufferPixelAspectRatioHorizontalSpacingKey": {
+      "kind": null
+    },
+    "_kCVImageBufferPixelAspectRatioKey": {
+      "kind": null
+    },
+    "_kCVImageBufferPixelAspectRatioVerticalSpacingKey": {
+      "kind": null
+    },
+    "_kCVImageBufferPostDecodeProcessingFrameMetadataKey": {
+      "kind": null
+    },
+    "_kCVImageBufferPostDecodeProcessingSequenceMetadataKey": {
+      "kind": null
+    },
+    "_kCVImageBufferPreferredCleanApertureKey": {
+      "kind": null
+    },
+    "_kCVImageBufferRegionOfInterestKey": {
+      "kind": null
+    },
+    "_kCVImageBufferSceneIlluminationKey": {
+      "kind": null
+    },
+    "_kCVImageBufferSceneReferredExtendedLinearKey": {
+      "kind": null
+    },
+    "_kCVImageBufferSidebandVideoPropertiesLookupIDKey": {
+      "kind": null
+    },
+    "_kCVImageBufferTransferFunctionKey": {
+      "kind": null
+    },
+    "_kCVImageBufferTransferFunction_EBU_3213": {
+      "kind": null
+    },
+    "_kCVImageBufferTransferFunction_ITU_R_2020": {
+      "kind": null
+    },
+    "_kCVImageBufferTransferFunction_ITU_R_2100_HLG": {
+      "kind": null
+    },
+    "_kCVImageBufferTransferFunction_ITU_R_709_2": {
+      "kind": null
+    },
+    "_kCVImageBufferTransferFunction_Linear": {
+      "kind": null
+    },
+    "_kCVImageBufferTransferFunction_SMPTE_240M_1995": {
+      "kind": null
+    },
+    "_kCVImageBufferTransferFunction_SMPTE_C": {
+      "kind": null
+    },
+    "_kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ": {
+      "kind": null
+    },
+    "_kCVImageBufferTransferFunction_SMPTE_ST_428_1": {
+      "kind": null
+    },
+    "_kCVImageBufferTransferFunction_UseGamma": {
+      "kind": null
+    },
+    "_kCVImageBufferTransferFunction_aYCC": {
+      "kind": null
+    },
+    "_kCVImageBufferTransferFunction_sRGB": {
+      "kind": null
+    },
+    "_kCVImageBufferYCbCrMatrixKey": {
+      "kind": null
+    },
+    "_kCVImageBufferYCbCrMatrix_DCI_P3": {
+      "kind": null
+    },
+    "_kCVImageBufferYCbCrMatrix_IPT": {
+      "kind": null
+    },
+    "_kCVImageBufferYCbCrMatrix_IPT_C2": {
+      "kind": null
+    },
+    "_kCVImageBufferYCbCrMatrix_ITU_R_2020": {
+      "kind": null
+    },
+    "_kCVImageBufferYCbCrMatrix_ITU_R_2100_ICtCp": {
+      "kind": null
+    },
+    "_kCVImageBufferYCbCrMatrix_ITU_R_601_4": {
+      "kind": null
+    },
+    "_kCVImageBufferYCbCrMatrix_ITU_R_709_2": {
+      "kind": null
+    },
+    "_kCVImageBufferYCbCrMatrix_Identity": {
+      "kind": null
+    },
+    "_kCVImageBufferYCbCrMatrix_P3_D65": {
+      "kind": null
+    },
+    "_kCVImageBufferYCbCrMatrix_SMPTE_240M_1995": {
+      "kind": null
+    },
+    "_kCVIndefiniteTime": {
+      "kind": null
+    },
+    "_kCVMetalBufferCacheMaximumBufferAgeKey": {
+      "kind": null
+    },
+    "_kCVMetalTextureCacheDoNotIncrementUseCountKey": {
+      "kind": null
+    },
+    "_kCVMetalTextureCacheMaximumTextureAgeKey": {
+      "kind": null
+    },
+    "_kCVMetalTextureStorageMode": {
+      "kind": null
+    },
+    "_kCVMetalTextureUsage": {
+      "kind": null
+    },
+    "_kCVOpenGLBufferFlipped": {
+      "kind": null
+    },
+    "_kCVOpenGLBufferHeight": {
+      "kind": null
+    },
+    "_kCVOpenGLBufferInternalFormat": {
+      "kind": null
+    },
+    "_kCVOpenGLBufferMaximumMipmapLevel": {
+      "kind": null
+    },
+    "_kCVOpenGLBufferPoolMaximumBufferAgeKey": {
+      "kind": null
+    },
+    "_kCVOpenGLBufferPoolMinimumBufferCountKey": {
+      "kind": null
+    },
+    "_kCVOpenGLBufferTarget": {
+      "kind": null
+    },
+    "_kCVOpenGLBufferWidth": {
+      "kind": null
+    },
+    "_kCVOpenGLTextureBottomField": {
+      "kind": null
+    },
+    "_kCVOpenGLTextureBottomHalf": {
+      "kind": null
+    },
+    "_kCVOpenGLTextureCacheChromaSamplingModeAutomatic": {
+      "kind": null
+    },
+    "_kCVOpenGLTextureCacheChromaSamplingModeBestPerformance": {
+      "kind": null
+    },
+    "_kCVOpenGLTextureCacheChromaSamplingModeHighestQuality": {
+      "kind": null
+    },
+    "_kCVOpenGLTextureCacheChromaSamplingModeKey": {
+      "kind": null
+    },
+    "_kCVOpenGLTextureFieldKey": {
+      "kind": null
+    },
+    "_kCVOpenGLTextureTopField": {
+      "kind": null
+    },
+    "_kCVOpenGLTextureTopHalf": {
+      "kind": null
+    },
+    "_kCVPixelBufferBaseAddressAdjustmentKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferBytesPerRowAlignmentKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferBytesPerRowKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferCGBitmapContextCompatibilityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferCGImageCompatibilityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferCacheModeKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferCompressedDataRegionAlignmentKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferCompressedTileHeaderGroupBytesPerRowAlignmentKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferCustomMemoryLayoutCallbacksKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferDoNotIncrementUseCountKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferExactBytesPerRowKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferExactHeightKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferExtendedPixelsBottomKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferExtendedPixelsFilledKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferExtendedPixelsLeftKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferExtendedPixelsRightKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferExtendedPixelsTopKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferFixedPointInvalidValueKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferFixedPointOffsetKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferHeightKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferIOSurfaceCoreAnimationCompatibilityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferIOSurfaceOpenGLESFBOCompatibilityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferIOSurfaceOpenGLESTextureCompatibilityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferIOSurfaceOpenGLFBOCompatibilityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferIOSurfacePropertiesKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferIOSurfacePurgeableKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferIOSurfaceWiringAssertion": {
+      "kind": null
+    },
+    "_kCVPixelBufferIOSurfaceWiringAssertionKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferMemoryAllocatorKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferMetalCompatibilityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferNumberOfSlicesKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferOpenGLCompatibilityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferOpenGLESCompatibilityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferOpenGLESTextureCacheCompatibilityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferOpenGLTextureCacheCompatibilityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferPixelFormatDescriptionKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferPixelFormatTypeKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferPlaneAlignmentKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferPoolAdjustableBaseAddressGranularityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferPoolAllocationThresholdKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferPoolFreeBufferNotification": {
+      "kind": null
+    },
+    "_kCVPixelBufferPoolMaximumBufferAgeKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferPoolMinimumBufferCountKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferPoolNameKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferPoolPreferIOSurfaceWithWiringAssertionKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferPoolPrefetchOnAllocation": {
+      "kind": null
+    },
+    "_kCVPixelBufferPoolRequireIOSurfaceWithoutWiringAssertionYetKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferPoolScanFreeIOSurfaces": {
+      "kind": null
+    },
+    "_kCVPixelBufferPoolScanUsedIOSurfaces": {
+      "kind": null
+    },
+    "_kCVPixelBufferPoolWorstCaseBytesPerRowKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferPreferRealTimeCacheModeIfEveryoneDoesKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferProResRAWKey_BlackLevel": {
+      "kind": null
+    },
+    "_kCVPixelBufferProResRAWKey_ColorMatrix": {
+      "kind": null
+    },
+    "_kCVPixelBufferProResRAWKey_GainFactor": {
+      "kind": null
+    },
+    "_kCVPixelBufferProResRAWKey_LargestDCQSS": {
+      "kind": null
+    },
+    "_kCVPixelBufferProResRAWKey_MetadataExtension": {
+      "kind": null
+    },
+    "_kCVPixelBufferProResRAWKey_RecommendedCrop": {
+      "kind": null
+    },
+    "_kCVPixelBufferProResRAWKey_SenselSitingOffsets": {
+      "kind": null
+    },
+    "_kCVPixelBufferProResRAWKey_WhiteBalanceBlueFactor": {
+      "kind": null
+    },
+    "_kCVPixelBufferProResRAWKey_WhiteBalanceCCT": {
+      "kind": null
+    },
+    "_kCVPixelBufferProResRAWKey_WhiteBalanceRedFactor": {
+      "kind": null
+    },
+    "_kCVPixelBufferProResRAWKey_WhiteLevel": {
+      "kind": null
+    },
+    "_kCVPixelBufferQDCompatibilityKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferRotationKey": {
+      "kind": null
+    },
+    "_kCVPixelBufferVersatileBayerKey_BayerPattern": {
+      "kind": null
+    },
+    "_kCVPixelBufferWidthKey": {
+      "kind": null
+    },
+    "_kCVPixelFormatBitsPerBlock": {
+      "kind": null
+    },
+    "_kCVPixelFormatBitsPerComponent": {
+      "kind": null
+    },
+    "_kCVPixelFormatBlackBlock": {
+      "kind": null
+    },
+    "_kCVPixelFormatBlockHeight": {
+      "kind": null
+    },
+    "_kCVPixelFormatBlockHorizontalAlignment": {
+      "kind": null
+    },
+    "_kCVPixelFormatBlockVerticalAlignment": {
+      "kind": null
+    },
+    "_kCVPixelFormatBlockWidth": {
+      "kind": null
+    },
+    "_kCVPixelFormatBytesPerCompressedTileHeader": {
+      "kind": null
+    },
+    "_kCVPixelFormatCGBitmapContextCompatibility": {
+      "kind": null
+    },
+    "_kCVPixelFormatCGBitmapInfo": {
+      "kind": null
+    },
+    "_kCVPixelFormatCGImageCompatibility": {
+      "kind": null
+    },
+    "_kCVPixelFormatCodecType": {
+      "kind": null
+    },
+    "_kCVPixelFormatComponentRange": {
+      "kind": null
+    },
+    "_kCVPixelFormatComponentRange_FullRange": {
+      "kind": null
+    },
+    "_kCVPixelFormatComponentRange_VideoRange": {
+      "kind": null
+    },
+    "_kCVPixelFormatComponentRange_WideRange": {
+      "kind": null
+    },
+    "_kCVPixelFormatComponents": {
+      "kind": null
+    },
+    "_kCVPixelFormatCompressedTileHeight": {
+      "kind": null
+    },
+    "_kCVPixelFormatCompressedTileWidth": {
+      "kind": null
+    },
+    "_kCVPixelFormatCompressionFootprint": {
+      "kind": null
+    },
+    "_kCVPixelFormatCompressionMetadataPatternSignallingConstant": {
+      "kind": null
+    },
+    "_kCVPixelFormatCompressionMetadataPatternSignallingUncompressed": {
+      "kind": null
+    },
+    "_kCVPixelFormatCompressionType": {
+      "kind": null
+    },
+    "_kCVPixelFormatConstant": {
+      "kind": null
+    },
+    "_kCVPixelFormatContainsAlpha": {
+      "kind": null
+    },
+    "_kCVPixelFormatContainsBayer": {
+      "kind": null
+    },
+    "_kCVPixelFormatContainsGrayscale": {
+      "kind": null
+    },
+    "_kCVPixelFormatContainsRGB": {
+      "kind": null
+    },
+    "_kCVPixelFormatContainsRegroupedSenselArray": {
+      "kind": null
+    },
+    "_kCVPixelFormatContainsSenselArray": {
+      "kind": null
+    },
+    "_kCVPixelFormatContainsVersatileSenselArray": {
+      "kind": null
+    },
+    "_kCVPixelFormatContainsYCbCr": {
+      "kind": null
+    },
+    "_kCVPixelFormatEquivalentUncompressedPixelFormat": {
+      "kind": null
+    },
+    "_kCVPixelFormatExactRatioBetweenBytesPerRowOfPlanes": {
+      "kind": null
+    },
+    "_kCVPixelFormatFillExtendedPixelsBlock": {
+      "kind": null
+    },
+    "_kCVPixelFormatFillExtendedPixelsCallback": {
+      "kind": null
+    },
+    "_kCVPixelFormatFourCC": {
+      "kind": null
+    },
+    "_kCVPixelFormatHorizontalSubsampling": {
+      "kind": null
+    },
+    "_kCVPixelFormatMultiSlice": {
+      "kind": null
+    },
+    "_kCVPixelFormatName": {
+      "kind": null
+    },
+    "_kCVPixelFormatOpenGLCompatibility": {
+      "kind": null
+    },
+    "_kCVPixelFormatOpenGLESCompatibility": {
+      "kind": null
+    },
+    "_kCVPixelFormatOpenGLFormat": {
+      "kind": null
+    },
+    "_kCVPixelFormatOpenGLInternalFormat": {
+      "kind": null
+    },
+    "_kCVPixelFormatOpenGLType": {
+      "kind": null
+    },
+    "_kCVPixelFormatPlanes": {
+      "kind": null
+    },
+    "_kCVPixelFormatQDCompatibility": {
+      "kind": null
+    },
+    "_kCVPixelFormatTiledAddressFormat": {
+      "kind": null
+    },
+    "_kCVPixelFormatVerticalSubsampling": {
+      "kind": null
+    },
+    "_kCVZeroTime": {
+      "kind": null
+    }
   }
 }

@@ -400,16 +400,74 @@ pub(crate) fn load_instance(store: &Store, key: ContentHash) -> io::Result<Optio
 }
 
 /// The instance record `payload` holds, local or a listed builder's
-/// (`crate::remote`), when it decodes and every closure's hash checks.
+/// (`crate::remote`), when it decodes and every closure's hash checks. Its
+/// identical closures share storage across records ([`shared_closure`]).
 pub(crate) fn instance(payload: &[u8]) -> Option<Instance> {
-    let record = decode::<Instance>(payload)?;
-    let sound = record.schema == INSTANCE_SCHEMA
-        && record.closures.iter().all(|c| {
-            hirsel_core_ir::Closure::new(c.rows.clone(), c.signatures.clone(), c.pointees.clone())
-                .hash
-                == c.hash
+    let mut record = decode::<Instance>(payload)?;
+    if record.schema != INSTANCE_SCHEMA {
+        return None;
+    }
+    for closure in &mut record.closures {
+        *closure = shared_closure(closure)?;
+    }
+    Some(record)
+}
+
+/// Every closure a decoded instance record holds, by hash, while any holds it:
+/// a walk loads every instance's record and most name the same closures.
+static CLOSURES: std::sync::LazyLock<std::sync::Mutex<SharedClosures>> =
+    std::sync::LazyLock::new(Default::default);
+
+#[derive(Default)]
+struct SharedClosures {
+    closures: rustc_hash::FxHashMap<ContentHash, std::sync::Weak<hirsel_core_ir::Closure>>,
+    /// Entries when dead ones were last dropped.
+    pruned: usize,
+}
+
+/// Reuse an identical closure. Presentation hints are outside the closure
+/// hash, so a valid record can need its own copy even on a hash hit.
+fn shared_closure(
+    decoded: &std::sync::Arc<hirsel_core_ir::Closure>,
+) -> Option<std::sync::Arc<hirsel_core_ir::Closure>> {
+    let lock = || {
+        CLOSURES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let held = |shared: &SharedClosures| {
+        shared
+            .closures
+            .get(&decoded.hash)
+            .and_then(std::sync::Weak::upgrade)
+    };
+    let existing = held(&lock());
+    if let Some(existing) = existing
+        && *existing == **decoded
+    {
+        return Some(existing);
+    }
+    let (rows, signatures) = (decoded.rows.clone(), decoded.signatures.clone());
+    if hirsel_core_ir::Closure::new(rows, signatures).hash != decoded.hash {
+        return None;
+    }
+    let mut shared = lock();
+    if let Some(existing) = held(&shared) {
+        drop(shared);
+        return Some(if *existing == **decoded {
+            existing
+        } else {
+            decoded.clone()
         });
-    sound.then_some(record)
+    }
+    if shared.closures.len() >= 2 * shared.pruned.max(1024) {
+        shared.closures.retain(|_, weak| weak.strong_count() > 0);
+        shared.pruned = shared.closures.len();
+    }
+    shared
+        .closures
+        .insert(decoded.hash, std::sync::Arc::downgrade(decoded));
+    Some(std::sync::Arc::clone(decoded))
 }
 
 /// The blobs a part record's (`instance` false) or an instance record's
@@ -619,5 +677,76 @@ mod tests {
             publish(&store, key, &object).unwrap();
             assert_eq!(load(&store, key).unwrap().unwrap().1, object);
         }
+    }
+
+    /// Law: decoded instance records that name one closure hold one copy of
+    /// it, and a record whose closure's rows are not the ones its hash names
+    /// is a miss even while the sound copy is held. A walk loads every
+    /// instance's record. Bug (Figments `packages/mcp`, 3.9 to 6.3 GB peak
+    /// at `-j1`): each record decoded its own copy of every closure, which
+    /// since closures state their signatures is most of a record.
+    #[test]
+    fn decoded_records_share_one_copy_of_each_closure() {
+        use hirsel_core_layout::{Body, Carried, Field, FieldTy, Repr, Scalar, Shape};
+        let row = |name: &str| hirsel_core_ir::ClosureRow {
+            shape: Shape {
+                presentation: Default::default(),
+                name: name.into(),
+                repr: Repr::Scoped,
+                carried: Carried::Address,
+                body: Body::Record(vec![Field {
+                    name: "word".into(),
+                    ty: FieldTy::Scalar(Scalar::U64),
+                }]),
+                finalizer: None,
+                clone: None,
+                codec: None,
+                key_codec: None,
+                grant: 0,
+                send: false,
+                held: None,
+            },
+            hooks: [const { None }; 4],
+        };
+        let closure = hirsel_core_ir::Closure::new(vec![row("shared.root")], vec![]);
+        let payload = |name: &str, closure: &hirsel_core_ir::Closure| {
+            encode(&Instance {
+                schema: INSTANCE_SCHEMA,
+                identity: hirsel_core_ir::Identity::plain(hirsel_core_ids::DefPath::core(name)),
+                own: None,
+                body: ContentHash::of_bytes(name.as_bytes()),
+                pass: std::sync::Arc::new(crate::test_inputs::PassFacts::of(
+                    &hirsel_core_ir::Module::default(),
+                )),
+                env: ContentHash::of_bytes(b"env"),
+                object: Default::default(),
+                debug: None,
+                definitions: vec![],
+                children: vec![],
+                slots: vec![],
+                signatures: Default::default(),
+                adapters: vec![],
+                described: vec![],
+                items: vec![],
+                closures: vec![std::sync::Arc::new(closure.clone())],
+            })
+            .unwrap()
+        };
+        let a = instance(&payload("a", &closure)).unwrap();
+        let b = instance(&payload("b", &closure)).unwrap();
+        assert!(
+            std::sync::Arc::ptr_eq(&a.closures[0], &b.closures[0]),
+            "two decoded records hold one closure twice"
+        );
+        let mut distinct = closure.clone();
+        distinct.rows[0].shape.presentation.value = hirsel_core_layout::show::Hint::String;
+        let c = instance(&payload("distinct", &distinct)).unwrap();
+        assert_eq!(*c.closures[0], distinct);
+        let mut forged = closure.clone();
+        forged.rows[0].shape.name = "forged.root".into();
+        assert!(
+            instance(&payload("forged", &forged)).is_none(),
+            "a forged closure under a held closure's hash decoded"
+        );
     }
 }

@@ -340,7 +340,7 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
             );
             writeln!(
                 src,
-                "fn f0 = n0 g0 {{\nb0:\n  v0: ptr(static d0) = static d0\n  return\n}}"
+                "fn f0 = n0 g0 {{\nb0:\n  v0: ptr = static d0\n  return\n}}"
             )
             .unwrap();
             vec![]

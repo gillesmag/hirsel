@@ -137,9 +137,6 @@ impl Plan {
         Some(match field {
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
-            | FieldTy::Ptr(_)
-            | FieldTy::Descriptor(_)
-            | FieldTy::CodeSlot(_)
             | FieldTy::Fn(_)
             | FieldTy::RegionRef(_)
             | FieldTy::Locator(_)

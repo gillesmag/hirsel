@@ -76,35 +76,6 @@ pub(super) fn scalar_copies(module: &Module, recipes: &[RecipeRow], body: &mut B
                     c.store(address, value);
                 }
                 Inst::Drop { ty, .. } if recipes[ty.index()].drop.is_none() => removed_drop = true,
-                Inst::Drop { address, ty, fail }
-                    if let Some(t) = place_scalar(module, PlaceTy::Declared(ty))
-                        && (c.body.addresses[address.index()].ty == PlaceTy::Value(t)
-                            || matches!(
-                                c.body.addresses[address.index()].base,
-                                AddressBase::Value(v)
-                                    if matches!(
-                                        c.body.values[v.index()],
-                                        Ty::Ptr(pt)
-                                            if module.pointees.get(pt.index())
-                                                == Some(&Pointee::Place(PlaceTy::Value(t)))
-                                    )
-                            )) =>
-                {
-                    let value = c.load(address, t);
-                    let slot = SlotId(c.body.slots.len() as u32);
-                    c.body.slots.push(PlaceTy::Declared(ty));
-                    c.emit(Inst::StorageLive { slot });
-                    let tmp = c.address(AddressBase::Slot(slot), &[], PlaceTy::Declared(ty));
-                    c.store(tmp, value);
-                    c.emit(Inst::Drop {
-                        address: tmp,
-                        ty,
-                        fail,
-                    });
-                    c.emit(Inst::StorageDead { slot });
-                }
-                Inst::PromoteFrame { carrier }
-                    if place_scalar(module, c.body.addresses[carrier.index()].ty).is_some() => {}
                 _ => c.emit(old[i].clone()),
             }
         }
@@ -150,80 +121,16 @@ pub(super) fn scalar_views(module: &Module, body: &mut Body, aliases: &mut Vec<V
         parents: (0..body.values.len()).collect(),
         ranks: vec![0; body.values.len()],
     };
-    let mut reachable = vec![false; body.blocks.len()];
-    if !body.blocks.is_empty() {
-        let mut work = vec![0usize];
-        reachable[0] = true;
-        while let Some(bi) = work.pop() {
-            for inst in body.blocks[bi].insts.get(&body.insts).unwrap() {
-                if let Some(fail) = inst.fail(body)
-                    && !std::mem::replace(&mut reachable[fail.index()], true)
-                {
-                    work.push(fail.index());
-                }
-            }
-            let mut visit = |target: BlockId| {
-                if !std::mem::replace(&mut reachable[target.index()], true) {
-                    work.push(target.index());
-                }
-            };
-            match body.terminators[bi] {
-                Terminator::Jump(e) => visit(body.edges[e.index()].target),
-                Terminator::Branch { yes, no, .. } => {
-                    visit(body.edges[yes.index()].target);
-                    visit(body.edges[no.index()].target);
-                }
-                Terminator::Switch {
-                    arms, otherwise, ..
-                } => {
-                    for arm in arms.get(&body.pools.arms).unwrap() {
-                        visit(body.edges[arm.edge.index()].target);
-                    }
-                    visit(body.edges[otherwise.index()].target);
-                }
-                Terminator::Raise {
-                    cleanup: Some(target),
-                    ..
-                } => visit(target),
-                _ => {}
-            }
-        }
-    }
-    let mut union_edge = |e: EdgeId| {
-        let edge = &body.edges[e.index()];
+    for edge in &body.edges {
         for (&arg, &param) in edge.args.get(&body.pools.values).unwrap().iter().zip(
             body.blocks[edge.target.index()]
                 .params
                 .get(&body.pools.values)
                 .unwrap(),
         ) {
-            if matches!(body.values[arg.index()], Ty::Ptr(_))
-                && matches!(body.values[param.index()], Ty::Ptr(_))
-            {
+            if body.values[arg.index()] == Ty::Ptr && body.values[param.index()] == Ty::Ptr {
                 groups.union(param.index(), arg.index())
             }
-        }
-    };
-    for (bi, term) in body.terminators.iter_mut().enumerate() {
-        if !reachable[bi] {
-            *term = Terminator::Unreachable;
-            continue;
-        }
-        match *term {
-            Terminator::Jump(e) => union_edge(e),
-            Terminator::Branch { yes, no, .. } => {
-                union_edge(yes);
-                union_edge(no);
-            }
-            Terminator::Switch {
-                arms, otherwise, ..
-            } => {
-                for arm in arms.get(&body.pools.arms).unwrap() {
-                    union_edge(arm.edge);
-                }
-                union_edge(otherwise);
-            }
-            _ => {}
         }
     }
     let mut carried_pointer = vec![false; body.values.len()];
@@ -300,88 +207,49 @@ pub(super) fn scalar_views(module: &Module, body: &mut Body, aliases: &mut Vec<V
             of_address[i] = Some(v);
         }
     }
-    for inst in &body.insts {
-        if let Inst::Pointer { result, address } = *inst
-            && let Some(v) = of_address[address.index()]
-        {
-            groups.union(result.index(), v.index());
-        }
-    }
-    let mut types = vec![None; body.values.len()];
     let mut escaped = vec![false; body.values.len()];
-    for i in &body.insts {
-        if let Inst::Pointer { result, address } = i
-            && let Some(t) = place_scalar(module, body.addresses[address.index()].ty)
-        {
-            let r = groups.root(result.index());
-            if let Some(prev) = types[r]
-                && prev != t
-            {
-                escaped[r] = true;
-            }
-            types[r] = Some(t);
-        }
-    }
     let mut escape = |v: ValueId| {
         escaped[groups.root(v.index())] = true;
     };
     // Entry pointer parameters already have their fixed convention: notably mut T.
     for &v in body.blocks[0].params.get(&body.pools.values).unwrap() {
-        if matches!(body.values[v.index()], Ty::Ptr(_)) {
+        if body.values[v.index()] == Ty::Ptr {
             escape(v)
         }
     }
-    for inst in &body.insts {
-        if !matches!(inst, Inst::Pointer { .. }) {
-            let (_, defs) = hirsel_core_ir::extent::operands(body, inst);
-            for d in defs {
-                if d < body.values.len() && matches!(body.values[d], Ty::Ptr(_)) {
-                    escape(ValueId(d as u32));
-                }
-            }
-        }
-    }
     for (i, a) in body.addresses.iter().enumerate() {
-        if of_address[i].is_none() {
-            match a.base {
-                AddressBase::Value(v) => escape(v),
-                AddressBase::Address(parent) => {
-                    if let Some(v) = of_address[parent.index()] {
-                        escape(v);
-                    }
-                }
-                AddressBase::Slot(_) => {}
-            }
+        if let AddressBase::Value(v) = a.base
+            && of_address[i].is_none()
+        {
+            escape(v)
         }
     }
-    let mut read_through = vec![false; body.values.len()];
     for inst in &mut body.insts {
         values(inst, false, &mut |v| escape(*v));
         match inst {
-            Inst::Address { .. } | Inst::Pointer { .. } => {}
-            Inst::Read { address, .. } => {
+            Inst::Store { address, .. }
+            | Inst::Case { address, .. }
+            | Inst::SetCase { address, .. }
+            | Inst::Mark { address, .. }
+            | Inst::Unmark { address, .. }
+            | Inst::Drop { address, .. } => {
                 if let Some(v) = of_address[address.index()] {
-                    read_through[groups.root(v.index())] = true;
+                    escape(v)
                 }
             }
-            _ => {
-                remap::addresses(inst, &mut |a| {
+            Inst::Copy { to, from, .. } | Inst::Move { to, from, .. } => {
+                for a in [to, from] {
                     if let Some(v) = of_address[a.index()] {
-                        escape(v);
+                        escape(v)
                     }
-                });
+                }
             }
+            _ => {}
         }
     }
     for call in &body.calls {
-        match call.callee {
-            Callee::Indirect(v) | Callee::PackExport(v) => escape(v),
-            Callee::Closure(a) => {
-                if let Some(v) = of_address[a.index()] {
-                    escape(v);
-                }
-            }
-            Callee::Direct(_) | Callee::Runtime(_) => {}
+        if let Callee::Indirect(v) | Callee::PackExport(v) = call.callee {
+            escape(v)
         }
         for &a in call.args.get(&body.pools.args).unwrap() {
             match a {
@@ -395,26 +263,12 @@ pub(super) fn scalar_views(module: &Module, body: &mut Body, aliases: &mut Vec<V
         }
     }
     for term in &body.terminators {
-        match term {
-            Terminator::Raise { cause, .. } => {
-                for address in cause.addresses() {
-                    if let Some(value) = of_address[address.index()] {
-                        escape(value);
-                    }
+        if let Terminator::Raise { cause, .. } = term {
+            for address in cause.addresses() {
+                if let Some(value) = of_address[address.index()] {
+                    escape(value);
                 }
             }
-            Terminator::Return(vals) => {
-                for &v in vals.get(&body.pools.values).unwrap() {
-                    escape(v);
-                }
-            }
-            _ => {}
-        }
-    }
-    for i in 0..body.values.len() {
-        let root = groups.root(i);
-        if !read_through[root] {
-            escaped[root] = true;
         }
     }
     let old = std::mem::take(&mut body.insts);

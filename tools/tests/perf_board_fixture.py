@@ -10,9 +10,6 @@ HOST = {"class": "boat", "id": "vm-a", "cpu_model": "EPYC", "core_kind": "physic
         "cpus": {"measure": [2]}, "kernel": "6.18", "environment": "e" * 64}
 INSTRUCTIONS = {"unit": "instructions:u", "direction": "cost", "aggregation": "single", "integer": True, "zero": False}
 OWNER = "verification"
-LAWS = {"owner": OWNER, "shards": {
-    package: {"kind": "check", "hosts": ["boat"], "subjects": [package]} for package in ("std", "store")
-}}
 
 
 def suite(rows):
@@ -58,23 +55,3 @@ class Feed:
         fields = {"reason": reason} if reason else {}
         self.submit(self.event(ticket, "finish", finished_at=self.now, disposition=disposition,
                                sample_event_ids=[sample["event_id"] for sample in samples], **fields))
-
-    def record_vopr(self, at, *, seeds, outcome):
-        complete = outcome == "ok"
-        self.store.import_vopr({
-            "event_id": str(uuid4()), "attempt_id": str(uuid4()), "commit": "d" * 40, "subject": "nightly",
-            "observed_at": at, "started_at": at if complete else None, "finished_at": at,
-            "checked": seeds, "expected": 1200, "outcome": outcome, "complete": complete,
-            "first_error": None if complete else "Boat capacity", "evidence": f"vopr/{outcome}.json",
-        })
-
-    def record_laws(self, timed_out, result):
-        passed = self.ticket("laws", timed_out["commit"], 1, shard="std")
-        for ticket, outcome, checked, error in ((passed, "ok", 2, None),
-                                                (timed_out, result.outcome, 1, result.reason)):
-            package = ticket["shard"]
-            self.submit(self.event(
-                ticket, "check", subject=package, observed_at=self.now, started_at=self.now, finished_at=self.now,
-                checked=checked, expected=2, outcome=outcome, complete=outcome == "ok",
-                first_error=error, evidence=f"laws/{package}.json",
-            ))

@@ -87,22 +87,6 @@ fn slots_loops_calls_and_c_struct_returns_match_evaluator() {
 #[test]
 fn integer_modes_and_float_conversion_boundaries_match_evaluator() {
     let mut declarations = String::from("core v1\n");
-    let mut sigs = std::collections::BTreeMap::<String, usize>::new();
-    let mut sig_decls = String::new();
-    let mut inst_decls = String::new();
-    fn intern_sig(
-        sigs: &mut std::collections::BTreeMap<String, usize>,
-        sig_decls: &mut String,
-        sig: String,
-    ) -> usize {
-        if let Some(&g) = sigs.get(&sig) {
-            return g;
-        }
-        let g = sigs.len();
-        writeln!(sig_decls, "sig g{g} = {sig}").unwrap();
-        sigs.insert(sig, g);
-        g
-    }
     let mut bodies = String::new();
     let mut runs = Vec::new();
     let mut id = 0;
@@ -128,15 +112,10 @@ fn integer_modes_and_float_conversion_boundaries_match_evaluator() {
                 } else {
                     kind.into()
                 };
-                let g = intern_sig(
-                    &mut sigs,
-                    &mut sig_decls,
-                    format!("({kind}, {kind}) -> ({results})"),
-                );
-                writeln!(inst_decls, "inst n{id} = test@0/numeric/f{id} [] []").unwrap();
+                writeln!(declarations,"sig g{id} = ({kind}, {kind}) -> ({results})\ninst n{id} = test@0/numeric/f{id} [] []").unwrap();
                 let flags = if checked { ", v3: bool" } else { "" };
                 let returned = if checked { ", v3" } else { "" };
-                writeln!(bodies,"fn f{id} = n{id} g{g} {{\nb0(v0: {kind}, v1: {kind}):\n  v2: {kind}{flags} = {mode}_{op} v0, v1\n  return v2{returned}\n}}").unwrap();
+                writeln!(bodies,"fn f{id} = n{id} g{id} {{\nb0(v0: {kind}, v1: {kind}):\n  v2: {kind}{flags} = {mode}_{op} v0, v1\n  return v2{returned}\n}}").unwrap();
                 for args in [[0, 0], [max, 1], [max, 2], [min, mask], [mask, 2], [min, 0]] {
                     runs.push((FuncId(id), args.into()));
                 }
@@ -146,13 +125,12 @@ fn integer_modes_and_float_conversion_boundaries_match_evaluator() {
         // A rotate that drops the wrapped bits, rotates right, or reads the count
         // signed or unreduced would place Map keys in other buckets without changing
         // any program output; Rust's `rotate_left` is the oracle for the evaluator.
-        let g = intern_sig(
-            &mut sigs,
-            &mut sig_decls,
-            format!("({kind}, {kind}) -> ({kind})"),
-        );
-        writeln!(inst_decls, "inst n{id} = test@0/numeric/f{id} [] []").unwrap();
-        writeln!(bodies,"fn f{id} = n{id} g{g} {{\nb0(v0: {kind}, v1: {kind}):\n  v2: {kind} = rotl v0, v1\n  return v2\n}}").unwrap();
+        writeln!(
+            declarations,
+            "sig g{id} = ({kind}, {kind}) -> ({kind})\ninst n{id} = test@0/numeric/f{id} [] []"
+        )
+        .unwrap();
+        writeln!(bodies,"fn f{id} = n{id} g{id} {{\nb0(v0: {kind}, v1: {kind}):\n  v2: {kind} = rotl v0, v1\n  return v2\n}}").unwrap();
         for x in [min | 1, 0xa5c3_0f96_5a3c_f069 & mask] {
             for count in [
                 0,
@@ -169,8 +147,7 @@ fn integer_modes_and_float_conversion_boundaries_match_evaluator() {
                     _ => x.rotate_left(count as u32),
                 };
                 let eval::Outcome::Returned(got) = eval::run(
-                    &text::parse(&format!("{declarations}{sig_decls}{inst_decls}{bodies}"))
-                        .unwrap(),
+                    &text::parse(&format!("{declarations}{bodies}")).unwrap(),
                     FuncId(id),
                     &[x, count],
                     u64::MAX,
@@ -184,9 +161,12 @@ fn integer_modes_and_float_conversion_boundaries_match_evaluator() {
             }
         }
         id += 1;
-        let g = intern_sig(&mut sigs, &mut sig_decls, format!("(f64) -> ({kind}, u8)"));
-        writeln!(inst_decls, "inst n{id} = test@0/numeric/f{id} [] []").unwrap();
-        writeln!(bodies,"fn f{id} = n{id} g{g} {{\nb0(v0: f64):\n  v1: {kind}, v2: u8 = float_to_int v0\n  return v1, v2\n}}").unwrap();
+        writeln!(
+            declarations,
+            "sig g{id} = (f64) -> ({kind}, u8)\ninst n{id} = test@0/numeric/f{id} [] []"
+        )
+        .unwrap();
+        writeln!(bodies,"fn f{id} = n{id} g{id} {{\nb0(v0: f64):\n  v1: {kind}, v2: u8 = float_to_int v0\n  return v1, v2\n}}").unwrap();
         let upper = (2f64).powi(width as i32 - i32::from(signed));
         let lower = if signed { -upper } else { 0.0 };
         for value in [
@@ -207,8 +187,6 @@ fn integer_modes_and_float_conversion_boundaries_match_evaluator() {
         }
         id += 1;
     }
-    declarations.push_str(&sig_decls);
-    declarations.push_str(&inst_decls);
     declarations.push_str(&bodies);
     let m = text::parse(&declarations).unwrap();
     wf::module(&m).unwrap();
@@ -229,13 +207,13 @@ fn f0 = n0 g0 {
 b0(v0: u64):
   v1: u64 = const 8
   v14: u64 = const 1
-  v2: ptr(storage seq u64), v3: u64 = alloc for seq u64 capacity v14 align 8 charge v1
+  v2: ptr, v3: u64 = alloc for seq u64 capacity v14 align 8 charge v1
   address a0
   store a0, v0
   v4: u64 = const 16
   v5: bool, v6: u64 = limit_enter v4
   v13: u64 = const 2
-  v7: ptr(storage seq u64), v8: u64 = alloc for seq u64 capacity v13 align 8 charge v4 like v2
+  v7: ptr, v8: u64 = alloc for seq u64 capacity v13 align 8 charge v4 like v2
   address a1
   copy a1, a0, v1
   free v2 charge v1
@@ -249,9 +227,9 @@ b0(v0: u64):
 fn f1 = n1 g0 {
   addr a0 = v3 : u64
 b0(v0: u64):
-  v1: ptr(token region) = region_open
+  v1: ptr = region_open
   v2: u64 = const 8
-  v3: ptr(storage seq u8), v4: u64 = alloc region v2 align 8 charge v2 in v1
+  v3: ptr, v4: u64 = alloc region v2 align 8 charge v2 in v1
   address a0
   store a0, v0
   v5: u64 = const 128
@@ -264,8 +242,8 @@ fn f2 = n2 g1 {
 b0:
   v0: u64 = const 200
   v5: u64 = const 8
-  v1: ptr(storage seq u8), v2: u64 = alloc for seq u8 capacity v5 align 8 charge v0
-  v3: ptr(storage seq u8) = const 0x0
+  v1: ptr, v2: u64 = alloc for seq u8 capacity v5 align 8 charge v0
+  v3: ptr = const 0x0
   v4: bool = ne v1, v3
   return v4, v2
 }
@@ -341,7 +319,7 @@ fn f1 = n1 g1 {
   addr a0 = v0 : t0
   addr a1 = a0 field 0 : u8
   addr a2 = a0 field 1 : u64
-b0(v0: ptr(place t0), v1: u64):
+b0(v0: ptr, v1: u64):
   address a0
   address a1
   address a2
@@ -607,7 +585,6 @@ fn string_literals_grow_and_clean_in_dev_and_speed() {
     for counted in ["rc", "arc"] {
         let source = source
             .replace("for rc t1", &format!("for {counted} t1"))
-            .replace("node rc t1", &format!("node {counted} t1"))
             .replace("release v12 rc", &format!("release v12 {counted}"));
         let module = text::parse(&source).unwrap();
         wf::module(&module).unwrap();
@@ -837,26 +814,25 @@ type t0 = resource "R" drop f2 { id: u64 }
 type t1 = own "Resources" { entries: map t0 t0 }
 type t2 = own "Leaf" { value: u64 }
 type t3 = own "CountedMap" { entries: map rc t2 arc t2 }
-sig g0 = (ptr(place t1)) -> ()
-sig g1 = (ptr(node rc t3)) -> ()
-sig g2 = (ptr(node t0)) -> ()
+sig g0 = (ptr) -> ()
+sig g1 = (ptr) -> ()
 inst n0 = test@0/maps/ordinary [] []
 inst n1 = test@0/maps/counted [] []
 inst n2 = test@0/maps/finalizer [] []
 fn f0 = n0 g0 {
   addr a0 = v0 : t1
-b0(v0: ptr(place t1)):
+b0(v0: ptr):
   address a0
   drop a0 t1
   return
 }
-fn f1 = n1 g1 {
-b0(v0: ptr(node rc t3)):
+fn f1 = n1 g0 {
+b0(v0: ptr):
   release v0 rc t3
   return
 }
-fn f2 = n2 g2 {
-b0(v0: ptr(node t0)):
+fn f2 = n2 g1 {
+b0(v0: ptr):
   raise unwrap
 }
 "#,
@@ -1010,35 +986,35 @@ int main(void) {{
 fn cancelled_child_inside_isolate_passes_through_and_refunds_cell() {
     let mut source = include_str!("../../hirsel-core-ir/samples/custody.core").to_owned();
     source = source.replace(
-        "sig g13 = (ptr p4) -> (ptr p4)",
-        "sig g13 = (ptr p4) -> (ptr p4)\nsig g14 = () -> (bool, u64)\nsig g15 = () -> ()\nsig g16 = () -> (ptr p4)\nsig g17 = (ptr p3) -> ()",
+        "sig g12 = (ptr) -> (ptr)",
+        "sig g12 = (ptr) -> (ptr)\nsig g13 = () -> (bool, u64)\nsig g14 = () -> ()\nsig g15 = () -> (ptr)\nsig g16 = (ptr) -> ()",
     );
     let child_start = source.find("fn f1 = n1 g1 {").unwrap();
     let child_end = source[child_start..].find("fn f2 = n2 g5 {").unwrap() + child_start;
     let child = r#"fn f1 = n1 g1 {
   addr a0 = v2 : t1
-b0(v0: ptr p8, v1: ptr p1, v2: ptr p9):
+b0(v0: ptr, v1: ptr, v2: ptr):
   address a0
-  v3: bool, v4: u64 = call rt.isolate_enter g14 ()
+  v3: bool, v4: u64 = call rt.isolate_enter g13 ()
   branch v3, b1, b2
 b1:
   call rt.check_cancel g4 () fail b3
-  call rt.isolate_leave g15 ()
+  call rt.isolate_leave g14 ()
   drop a0 t1
   return
 b2:
   drop a0 t1
   return
 b3:
-  v5: ptr p4 = call rt.isolate_catch g16 ()
+  v5: ptr = call rt.isolate_catch g15 ()
   drop a0 t1
   propagate
 }
 "#;
     source.replace_range(child_start..child_end, child);
     source = source.replace(
-        "  v4: ptr p3, v5: u64 = call rt.spawn[t1, t2] g2 (v1, &a1, v3, v1)",
-        "  v4: ptr p3, v5: u64 = call rt.spawn[t1, t2] g2 (v1, &a1, v3, v1)\n  call rt.cancel g17 (v4)",
+        "  v4: ptr, v5: u64 = call rt.spawn[t1, t2] g2 (v1, &a1, v3, v1)",
+        "  v4: ptr, v5: u64 = call rt.spawn[t1, t2] g2 (v1, &a1, v3, v1)\n  call rt.cancel g16 (v4)",
     );
     let module = text::parse(&source).unwrap();
     let scratch = NativeArtifacts::new();
@@ -1163,8 +1139,8 @@ fn inlined_arc_updates_keep_the_provider_event_order() {
  b0:
    v0: u64 = const 16
    v1: u64 = const 8
-   v2: ptr(node arc t0), v3: u64 = alloc for arc t0 v0 align 8 charge v0
-   v4: ptr(node arc t0) = const 0x0
+   v2: ptr, v3: u64 = alloc for arc t0 v0 align 8 charge v0
+   v4: ptr = const 0x0
    v5: bool = ne v2, v4
    branch v5, b1, b2
  b1:
@@ -1229,12 +1205,10 @@ int main(void) {{
 #[test]
 fn inlined_count_increment_overflow_is_the_runtime_stop() {
     for kind in ["rc", "arc"] {
-        let module = text::parse(&format!("core v1\ntype t0 = own \"N\" {{ x: u64 }}\nsig g0 = (ptr(node {kind} t0)) -> ()\ninst n0 = test@0/count/overflow [] []\nfn f0 = n0 g0 {{\nb0(v0: ptr(node {kind} t0)):\n  share v0 {kind}\n  return\n}}\n")).unwrap();
+        let module = text::parse(&format!("core v1\nsig g0 = (ptr) -> ()\ninst n0 = test@0/count/overflow [] []\nfn f0 = n0 g0 {{\nb0(v0: ptr):\n  share v0 {kind}\n  return\n}}\n")).unwrap();
         let scratch = NativeArtifacts::new();
-        let layouts = hirsel_core_layout::compute(&module.types).unwrap();
-        let object = emit_object_with_layouts(
+        let object = emit_object(
             &module,
-            &layouts,
             &Options {
                 target: "x86_64-unknown-linux-gnu",
                 optimize: false,
@@ -1398,8 +1372,8 @@ fn ordinary_allocator_charge_edges_and_alignment_match_evaluator() {
             "fn f{f} = n{f} g0 {{
 b0(v0: u64):
   v1: u64 = const 16
-  v2: ptr(storage seq u8), v3: u64 = alloc for seq u8 capacity v1 align {align} charge v0
-  v4: ptr(storage seq u8) = const 0x0
+  v2: ptr, v3: u64 = alloc for seq u8 capacity v1 align {align} charge v0
+  v4: ptr = const 0x0
   v5: bool = ne v2, v4
   branch v5, b1, b2
 b1:

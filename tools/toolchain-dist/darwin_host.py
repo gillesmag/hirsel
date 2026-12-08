@@ -46,7 +46,9 @@ APPLE = AppleRecords((ROOT / SOURCE).read_text()).rows['macos']
 TARGET = APPLE['triple']
 FLOOR = APPLE['floor']
 PRODUCT = hcfg.product(Path(__file__).with_name('product.hcfg'))
-SYSTEM = {name: link_kit.DARWIN_LIBRARIES[name] for name in link_kit.APPLE_RUNTIME_LIBRARIES}
+REGISTRY = json.loads((ROOT / 'tools/native-toolchain/system-libraries.json').read_text())
+DARWIN = link_kit.darwin_libraries(REGISTRY)
+SYSTEM = {name: DARWIN[name] for name in REGISTRY['apple_runtime']}
 LIBSYSTEM = SYSTEM['libSystem']
 LIBCXX = '/usr/lib/libc++.1.dylib'
 LIBZ = '/usr/lib/libz.1.dylib'
@@ -296,8 +298,8 @@ def link_kit_tree(work):
         shutil.rmtree(kit)
     kit.mkdir(parents=True)
     allowlists = {library: ROOT / f'tools/native-toolchain/darwin/{library}.symbols'
-                  for library in link_kit.DARWIN_LIBRARIES}
-    row = link_kit.darwin_kit(kit, allowlists, zig_libsystem(work), APPLE)
+                  for library in DARWIN}
+    row = link_kit.darwin_kit(kit, allowlists, zig_libsystem(work), APPLE, REGISTRY)
     link_kit.write_manifest(kit, {'targets': {TARGET: row}})
     return kit
 

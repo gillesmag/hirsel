@@ -313,9 +313,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         match ty {
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
-            | FieldTy::Ptr(_)
-            | FieldTy::Descriptor(_)
-            | FieldTy::CodeSlot(_)
             | FieldTy::Fn(_)
             | FieldTy::RegionRef(_)
             | FieldTy::Locator(_)

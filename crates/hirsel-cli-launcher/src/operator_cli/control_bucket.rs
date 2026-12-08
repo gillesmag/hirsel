@@ -109,7 +109,7 @@ impl Bootstrap {
     fn save(&self, state: &Path) -> Result<(), Error> {
         let mut temp = tempfile::NamedTempFile::new_in(state)?;
         serde_json::to_writer(&mut temp, self)?;
-        hirsel_host_tools::durable_publish(temp.path(), &state.join("store"))?;
+        hirsel_durable_publish::durable_publish(temp.path(), &state.join("store"))?;
         Ok(())
     }
 

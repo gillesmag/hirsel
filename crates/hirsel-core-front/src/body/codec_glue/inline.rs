@@ -4,14 +4,71 @@ impl Derive<'_> {
     /// The element and count of an `Inline[T, n]`, or of a `Simd[T, n]`, whose codec is
     /// `Inline[T, n]`'s (SEM-11): n lanes of T in index order.
     pub(super) fn inline_array(&self) -> Option<(FieldTy, u64)> {
-        if self.rows.format != Format::Value {
-            return None;
-        }
         match &self.module.types[self.rows.tuple.index()].held {
             Some(FieldTy::Array(item, count)) => Some(((**item).clone(), *count)),
             Some(FieldTy::Vector(v)) => Some((FieldTy::Scalar(v.lane()), v.lanes())),
             _ => None,
         }
+    }
+
+    pub(super) fn encode_inline(
+        &mut self,
+        c: &mut Code,
+        tuple: AddressId,
+        out: AddressId,
+        outcome: Option<(BlockId, AddressId)>,
+        item: FieldTy,
+        count: u64,
+    ) -> Result<(), String> {
+        if let Some((_, result)) = outcome {
+            c.inst(Inst::SetCase {
+                address: result,
+                case: 0,
+            });
+        }
+        if count == 0 {
+            Self::returns(c);
+            if let Some((failed, _)) = outcome {
+                c.start(failed);
+                Self::returns(c);
+            }
+            return Ok(());
+        }
+        let array = c.project_field_pointer(tuple, None, 0);
+        let count = c.constant(count);
+        let stride = c.field_size(&item);
+        for_elements(c, count, |c, index| {
+            let part = self.rows.parts[0].ty;
+            let mut args = Vec::new();
+            if let Some((_, result)) = outcome {
+                args.push(Arg::Address(result));
+            }
+            let carried = self.module.types[part.index()].carried;
+            if carried != Carried::Nothing {
+                let offset = c.mul(index, stride);
+                let ptr = c.offset_value(array, offset);
+                // A vector part stays by address, as the codec ABI is indirect.
+                args.push(match carried {
+                    Carried::Value(ty @ Ty::Vector(_)) => {
+                        Arg::Address(c.address(ptr, PlaceTy::Value(ty)))
+                    }
+                    Carried::Value(ty) => Arg::Value(c.read(ptr, ty)),
+                    _ => Arg::Address(c.address(ptr, PlaceTy::Declared(part))),
+                });
+            }
+            args.push(Arg::Address(out));
+            self.call_part(c, 0, CodecOp::Encode, args)?;
+            if let Some((failed, result)) = outcome {
+                Self::unless_failed(c, result, failed);
+            }
+            Ok(())
+        })?;
+        Self::returns(c);
+        if let Some((failed, _)) = outcome {
+            c.start(failed);
+            Self::returns(c);
+        }
+        Ok(())
     }
 
     /// Encode a vector's lanes from its place in index order, as `Inline[T, n]` writes
@@ -55,66 +112,6 @@ impl Derive<'_> {
         Ok(())
     }
 
-    /// Decode a vector's lanes into `result`'s `Ok` payload in index order (SEM-11),
-    /// mirroring `encode_lanes`.
-    pub(super) fn decode_lanes(
-        &mut self,
-        c: &mut Code,
-        v: hirsel_core_layout::Vector,
-        result: AddressId,
-        input: AddressId,
-        position: AddressId,
-        error: TypeId,
-    ) -> Result<(), String> {
-        c.inst(Inst::SetCase {
-            address: result,
-            case: 0,
-        });
-        let part = self.rows.parts[0];
-        let slot = Self::slot(c, part.decoded);
-        let lane_ty = Ty::Scalar(v.lane());
-        let lane_place = PlaceTy::Value(lane_ty);
-        for index in 0..v.lanes() {
-            self.call_part(
-                c,
-                0,
-                CodecOp::Decode,
-                vec![
-                    Arg::Address(slot),
-                    Arg::Address(input),
-                    Arg::Address(position),
-                ],
-            )?;
-            let failed = c.block(&[]);
-            Self::unless_failed(c, slot, failed);
-            let next = c.current();
-            c.start(failed);
-            Self::decode_error(c, slot, result, error);
-            Self::returns(c);
-            c.start(next);
-            let from = Self::address(
-                c,
-                AddressBase::Address(slot),
-                &[Step::CaseField { case: 0, field: 0 }],
-                lane_place,
-            );
-            let offset = c.constant(index * v.lane().size());
-            let to = Self::address(
-                c,
-                AddressBase::Address(result),
-                &[Step::CaseField { case: 0, field: 0 }, Step::Byte(offset)],
-                lane_place,
-            );
-            let lane = c.read_at(from, lane_ty);
-            c.inst(Inst::Store {
-                address: to,
-                value: lane,
-            });
-        }
-        Self::returns(c);
-        Ok(())
-    }
-
     /// Decode into the result in order, dropping the initialized prefix on refusal.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn decode_inline(
@@ -135,11 +132,7 @@ impl Derive<'_> {
             Self::returns(c);
             return Ok(());
         }
-        let wrapped = matches!(
-            &self.module.types[self.rows.decoded.index()].body,
-            ShapeBody::Variant(cs)
-                if matches!(cs.first().and_then(|c| c.fields.first()).map(|f| &f.ty), Some(FieldTy::Inline(_)))
-        );
+        let array = c.project_field_pointer(result, Some(0), 0);
         let part = self.rows.parts[0];
         let slot = Self::slot(c, part.decoded);
         let count = c.constant(count);
@@ -167,21 +160,9 @@ impl Derive<'_> {
                 for_elements(c, index, |c, i| {
                     let remaining = c.binary(BinaryOp::Sub, index, i);
                     let earlier = c.binary(BinaryOp::Sub, remaining, one);
-                    let steps: &[Step] = if wrapped {
-                        &[
-                            Step::CaseField { case: 0, field: 0 },
-                            Step::Field(0),
-                            Step::Index(earlier),
-                        ]
-                    } else {
-                        &[Step::CaseField { case: 0, field: 0 }, Step::Index(earlier)]
-                    };
-                    let address = Self::address(
-                        c,
-                        AddressBase::Address(result),
-                        steps,
-                        PlaceTy::Declared(part.ty),
-                    );
+                    let offset = c.mul(earlier, stride);
+                    let ptr = c.offset_value(array, offset);
+                    let address = c.address(ptr, PlaceTy::Declared(part.ty));
                     c.inst(Inst::Drop {
                         address,
                         ty: part.ty,
@@ -201,16 +182,9 @@ impl Derive<'_> {
                     &[Step::CaseField { case: 0, field: 0 }],
                     place,
                 );
-                let steps: &[Step] = if wrapped {
-                    &[
-                        Step::CaseField { case: 0, field: 0 },
-                        Step::Field(0),
-                        Step::Index(index),
-                    ]
-                } else {
-                    &[Step::CaseField { case: 0, field: 0 }, Step::Index(index)]
-                };
-                let to = Self::address(c, AddressBase::Address(result), steps, place);
+                let offset = c.mul(index, stride);
+                let ptr = c.offset_value(array, offset);
+                let to = c.address(ptr, place);
                 c.inst(Inst::Copy {
                     to,
                     from,

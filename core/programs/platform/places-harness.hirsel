@@ -427,14 +427,22 @@ fn answer(
             return platform.place_unavailable()
         }
         let Some(
-            (class, _),
+            (class, tag),
         ) = class_at(mut h, mut hub_db, rnd, mut approved, open_params, param) else {
             return platform.place_unavailable()
         }
         if option.is_some(template) || list.len(prefixes) > 0u64 {
             return denied_text("the grant is narrowed")
         }
-        return platform.harness_publish(mut h, class, tree)
+        let Ok(
+            claimed,
+        ) = runner.place_registry_templates(
+            hub_db,
+            runner.place_class(int.narrow(param), tag, 0u32),
+        ) else {
+            return platform.place_unavailable()
+        }
+        return platform.harness_publish(mut h, class, tree, claimed)
     }
     if kind == 6u8 {
         let Some(take key) = harness_field(frame, mut at) else {
@@ -473,8 +481,12 @@ fn answer(
             clone(target_template),
             fates,
         )
-        if list.len(reply) == 2u64 && reply[0u64] == 0u8 && reply[1u64] == 0u8 {
-            let _ = runner.place_registry_set_template(mut hub_db, place, take target_template)
+        if list.len(reply) == 2u64 && reply[0u64] == 0u8 && reply[1u64] <= 1u8 {
+            if let Error(
+                _,
+            ) = runner.place_registry_set_template(mut hub_db, place, take target_template) {
+                return platform.place_unavailable()
+            }
         }
         return take reply
     }

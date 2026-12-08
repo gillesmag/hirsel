@@ -72,8 +72,8 @@ pub use recipe::{
     word,
 };
 pub use shape::{
-    Body, Carried, Case, Field, FieldTy, FuncRef, Handle, PtRef, RefMap, RefVisit, Repr, Row,
-    Scalar, Shape, SigRef, Ty, TypeRef, Vector, Width,
+    Body, Carried, Case, Field, FieldTy, FuncRef, Handle, RefMap, RefVisit, Repr, Row, Scalar,
+    Shape, SigRef, Ty, TypeRef, Vector, Width,
 };
 
 #[cfg(test)]

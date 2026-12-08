@@ -1,4 +1,4 @@
-// LANG-14: resources cannot enter an owning environment at any depth.
+// LANG-14: a user resource cannot enter an owning environment at any depth.
 // expect: refuse LANG-14 at 5:25
 resource type R { value: u64 }
 fn bad(take r: R) {

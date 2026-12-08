@@ -52,12 +52,7 @@ impl Piece {
 }
 
 pub(super) fn document(file: &SyntaxFile) -> (Arena<'_>, Doc) {
-    let mut lower = Lower {
-        arena: Arena::new(&file.source),
-        tree: &file.tree,
-        source: &file.source,
-        nodes: vec![None; file.tree.nodes.len()],
-    };
+    let mut lower = Lower::new(file);
     let eof = (file.tree.tokens.len() - 1) as u32;
     let mut docs = Vec::new();
     let mut previous = None;
@@ -106,6 +101,45 @@ pub(super) fn document(file: &SyntaxFile) -> (Arena<'_>, Doc) {
     (lower.arena, root)
 }
 
+// Find the innermost delimited group whose full syntax contains the selection.
+#[cfg(feature = "formatter")]
+pub(super) fn group(file: &SyntaxFile, selection: Span) -> Option<super::Formatted> {
+    let item = file
+        .items
+        .iter()
+        .find(|item| item.owned.start <= selection.start && selection.end <= item.owned.end)?;
+    let tree = &file.tree;
+    let mut pending = vec![item.root];
+    let mut group: Option<(NodeId, Span)> = None;
+    while let Some(id) = pending.pop() {
+        let node = tree.node(id);
+        let tokens = &node.origin.tokens;
+        let span = Span {
+            start: tree.tokens[tokens.start as usize].span.start,
+            end: tree.tokens[tokens.end as usize - 1].span.end,
+        };
+        if span.start > selection.start
+            || span.end < selection.end
+            || selection.start == span.end
+            || node.kind == NodeKind::Interpolation
+        {
+            continue;
+        }
+        if id != item.root
+            && delimiters(tree, id).is_some()
+            && group.is_none_or(|(_, prior)| span.end - span.start <= prior.end - prior.start)
+        {
+            group = Some((id, span));
+        }
+        pending.extend(tree.children(id));
+    }
+    let (id, span) = group?;
+    let mut lower = Lower::new(file);
+    lower.lower(item.root);
+    let piece = lower.nodes[id.0 as usize].unwrap();
+    Some(lower.arena.render_range(piece.doc, span))
+}
+
 struct Lower<'a> {
     tree: &'a Tree,
     source: &'a str,
@@ -113,7 +147,16 @@ struct Lower<'a> {
     nodes: Vec<Option<Piece>>,
 }
 
-impl Lower<'_> {
+impl<'a> Lower<'a> {
+    fn new(file: &'a SyntaxFile) -> Self {
+        Self {
+            arena: Arena::new(&file.source),
+            tree: &file.tree,
+            source: &file.source,
+            nodes: vec![None; file.tree.nodes.len()],
+        }
+    }
+
     fn lower(&mut self, root: NodeId) -> Piece {
         let mut pending = vec![(root, None, false)];
         while let Some((id, parent, ready)) = pending.pop() {

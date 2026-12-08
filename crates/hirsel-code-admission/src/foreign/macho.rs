@@ -243,6 +243,8 @@ pub(super) fn parse_member(
         member.symbols.push(Symbol {
             name: symbol.name.to_vec(),
             strong_function,
+            // An external N_UNDF that defines rather than imports is common (has a size).
+            macho_common: symbol.kind & N_TYPE == object::macho::N_UNDF.0,
         });
     }
     member.bad_feature = member.bad_feature.or(first_bad_symbol);

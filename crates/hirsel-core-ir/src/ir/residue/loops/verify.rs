@@ -67,10 +67,7 @@ fn settles(b: &Body, row: &Inst) -> bool {
                 | RtOp::IsolateCatch,
             ) => true,
             Callee::Runtime(op) => op.fails(),
-            Callee::Direct(_)
-            | Callee::Indirect(_)
-            | Callee::PackExport(_)
-            | Callee::Closure(_) => true,
+            Callee::Direct(_) | Callee::Indirect(_) | Callee::PackExport(_) => true,
         },
         _ => false,
     }

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn failure(kind: &str, site: Option<&str>, detail: Option<String>) -> Value {
     json!({"kind": kind, "site": site, "detail": detail})
@@ -124,11 +124,31 @@ fn of_run(outcome: &TestOutcome) -> Value {
             }
             _ => failure("exit", None, Some(format!("status {code}"))),
         },
-        None => failure(
-            "signal",
-            None,
-            status.signal().map(|signal| format!("signal {signal}")),
-        ),
+        None => match status.signal() {
+            Some(signal) => {
+                let mut row = failure("signal", None, Some(status.to_string()));
+                row["signal"] = signal.into();
+                row
+            }
+            None => failure("exit", None, Some(hirsel_launch::outcome_text(status))),
+        },
+    }
+}
+
+/// The stream is reported only after the requested output write succeeded.
+pub(super) fn attach_stderr_path(row: &mut Value, path: Option<PathBuf>, json: bool) {
+    let Some(path) = path else { return };
+    let failure = &row["failure"];
+    let run = if failure["kind"] == "nondeterministic" {
+        &failure["run"]["failure"]
+    } else {
+        failure
+    };
+    if matches!(run["kind"].as_str(), Some("signal" | "exit")) {
+        if !json {
+            println!("  stderr: {}", path.display());
+        }
+        row["stderr_path"] = path.display().to_string().into();
     }
 }
 
@@ -202,11 +222,10 @@ pub fn write_failure_groups(out: &mut impl Write, rows: &[Value]) -> io::Result<
         if let Some(engine) = engine {
             write!(out, " ({engine})")?;
         }
-        write!(out, ": {kind}")?;
+        let detail = detail.and_then(|detail| detail.lines().next());
+        write!(out, ": {}", describe(kind, detail))?;
         if let Some(site) = site {
             write!(out, " at {site}")?;
-        } else if let Some(detail) = detail.and_then(|detail| detail.lines().next()) {
-            write!(out, ": {detail}")?;
         }
         let unit = if group.count == 1 { "run" } else { "runs" };
         write!(out, " ({} {unit}", group.count)?;
@@ -269,10 +288,10 @@ pub fn diagnostics_from_rows(rows: &[Value]) -> Vec<Diagnostic> {
             | "OutOfTime" | "Stack" | "failure" => RefusalCode::RuntimeFailure,
             _ => RefusalCode::TestFailed,
         };
-        let message = match detail {
-            Some(detail) if !detail.is_empty() => format!("{definition}: {kind_str}: {detail}"),
-            _ => format!("{definition}: {kind_str}"),
-        };
+        let mut message = format!("{definition}: {}", describe(kind_str, detail));
+        if let Some(path) = row["stderr_path"].as_str() {
+            message.push_str(&format!("; stderr saved to {path}"));
+        }
         let mut diag = Diagnostic::error(DiagnosticKind::Runtime, code, message);
         diag.primary = failure_val["site"].as_str().and_then(parse_source_site);
         if let Some(link) = cause_link_from_value(failure_val) {
@@ -288,6 +307,14 @@ pub fn diagnostics_from_rows(rows: &[Value]) -> Vec<Diagnostic> {
         out.push(diag);
     }
     out
+}
+
+fn describe<'a>(kind: &'a str, detail: Option<&'a str>) -> std::borrow::Cow<'a, str> {
+    match detail.filter(|detail| !detail.is_empty()) {
+        Some(detail) if kind == "signal" => detail.into(),
+        Some(detail) => format!("{kind}: {detail}").into(),
+        None => kind.into(),
+    }
 }
 
 fn parse_source_site(site: &str) -> Option<SourceSite> {

@@ -37,12 +37,12 @@ sig g0 = (&view t0) -> ()
 inst n0 = tests@0/partition_attrs/stop0 [] []
 inst n1 = tests@0/partition_attrs/caller0 [] []
 fn f0 = n0 g0 cold {
-b0(v0: ptr(place t0)):
+b0(v0: ptr):
   unreachable
 }
 fn f1 = n1 g0 {
   addr a0 = v0 : t0
-b0(v0: ptr(place t0)):
+b0(v0: ptr):
   v1: u64 = const 0
   address a0
   call f0 g0 (&a0)

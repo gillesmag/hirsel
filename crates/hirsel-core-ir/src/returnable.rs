@@ -622,7 +622,7 @@ pub(crate) fn place_layout(
 ) -> Option<(u64, u64)> {
     match t {
         PlaceTy::Value(Ty::Scalar(s)) => Some((s.size(), s.size())),
-        PlaceTy::Value(Ty::Ptr(_)) => Some((8, 8)),
+        PlaceTy::Value(Ty::Ptr) => Some((8, 8)),
         PlaceTy::Value(Ty::Vector(_)) => None,
         PlaceTy::Declared(t)
             if matches!(
@@ -674,22 +674,19 @@ impl Build<'_> {
         self.n.addresses.push(AddressInfo { base, steps, ty });
         AddressId(self.n.addresses.len() as u32 - 1)
     }
-    /// A pointer `offset` bytes into the record at `rec`, typed as `place`, made in the prologue.
-    fn at_place(
-        &mut self,
-        pointees: &mut Vec<Pointee>,
-        rec: ValueId,
-        offset: u64,
-        place: PlaceTy,
-    ) -> ValueId {
+    /// A pointer `offset` bytes into the record at `rec`, made in the prologue.
+    fn at(&mut self, rec: ValueId, offset: u64) -> ValueId {
         let off = self.konst(Ty::Scalar(Scalar::U64), offset);
-        let a = self.address(AddressBase::Value(rec), &[Step::Byte(off)], place);
+        let a = self.address(
+            AddressBase::Value(rec),
+            &[Step::Byte(off)],
+            PlaceTy::Value(Ty::Scalar(Scalar::U8)),
+        );
         self.emit(Inst::Address {
             address: a,
             fail: None,
         });
-        let ptr_ty = intern_pt(pointees, Pointee::Place(place));
-        let result = self.value(ptr_ty);
+        let result = self.value(Ty::Ptr);
         self.emit(Inst::Pointer { result, address: a });
         result
     }
@@ -775,33 +772,21 @@ impl Build<'_> {
     }
 }
 
-fn intern_pt(pointees: &mut Vec<Pointee>, pt: Pointee) -> Ty {
-    if let Some(i) = pointees.iter().position(|p| *p == pt) {
-        return Ty::Ptr(PtRef(i as u32));
-    }
-    let id = PtRef(pointees.len() as u32);
-    pointees.push(pt);
-    Ty::Ptr(id)
-}
-
 /// How a variant gets its record and calls its sites.
 struct Calls<'a> {
     /// The variant and its signature for a represented callee.
     variant: &'a dyn Fn(FuncId) -> (FuncId, SigId),
-    returnable: &'a dyn Fn(RtOp, SigId) -> SigId,
+    returnable: &'a dyn Fn(RtOp) -> SigId,
     frame_record: SigId,
-    frame_ptr: Ty,
-    frame_slice_row: TypeId,
-    /// A transfer target's root, the transfer op, its signature, its function pointer type,
-    /// and whether the root's job is dead once it parks ([`Sizes::job_dead`]).
-    transfer: &'a dyn Fn(FuncId) -> (FuncId, RtOp, SigId, Ty, bool),
+    /// A transfer target's root, the transfer op and its signature, and
+    /// whether the root's job is dead once it parks ([`Sizes::job_dead`]).
+    transfer: &'a dyn Fn(FuncId) -> (FuncId, RtOp, SigId, bool),
 }
 
 /// The variant of `old` with shape `s`, and for each block of `old` the
 /// block that ends it ([`crate::coverage::Moved`]). A root makes its record
 /// with `FrameRecord`; any other variant takes it as a trailing parameter.
 fn build(
-    pointees: &mut Vec<Pointee>,
     old: &Body,
     s: &Shape,
     root: bool,
@@ -845,7 +830,7 @@ fn build(
     }
     let rec = if root {
         let size = b.konst(u64_, s.area);
-        let rec = b.value(calls.frame_ptr);
+        let rec = b.value(Ty::Ptr);
         let args = PoolRange::push(&mut b.n.pools.args, [Arg::Value(size)]);
         let results = PoolRange::push(&mut b.n.pools.values, [rec]);
         b.n.calls.push(CallSite {
@@ -861,7 +846,7 @@ fn build(
         });
         rec
     } else {
-        let rec = b.value(calls.frame_ptr);
+        let rec = b.value(Ty::Ptr);
         entry.push(rec);
         rec
     };
@@ -875,83 +860,23 @@ fn build(
         a
     };
     let own = word(&mut b, rec);
-    let child_u64 = b.at_place(pointees, rec, CHILD, PlaceTy::Value(u64_));
-    let child_word = word(&mut b, child_u64);
-    let child_storage = if s.sites.values().any(|site| matches!(site, Site::Callee(_))) {
-        let slice_ty = PlaceTy::Declared(calls.frame_slice_row);
-        b.n.slots.push(slice_ty);
-        let parent_slot = SlotId(b.n.slots.len() as u32 - 1);
-        b.n.slots.push(slice_ty);
-        let child_slot = SlotId(b.n.slots.len() as u32 - 1);
-        let parent_addr = b.address(AddressBase::Slot(parent_slot), &[], slice_ty);
-        let child_addr = b.address(AddressBase::Slot(child_slot), &[], slice_ty);
-        b.emit(Inst::Address {
-            address: parent_addr,
-            fail: None,
-        });
-        b.emit(Inst::Address {
-            address: child_addr,
-            fail: None,
-        });
-        let area = b.konst(u64_, s.area);
-        let off = b.konst(u64_, CHILD);
-        b.emit(Inst::Carrier {
-            to: parent_addr,
-            kind: CarrierKind::Block {
-                block: rec,
-                len: area,
-                capacity: area,
-            },
-        });
-        b.emit(Inst::Carrier {
-            to: child_addr,
-            kind: CarrierKind::Slice {
-                from: parent_addr,
-                lo: off,
-                hi: area,
-            },
-        });
-        let data_addr = b.address(
-            AddressBase::Address(child_addr),
-            &[Step::Seq(SeqWord::Data)],
-            PlaceTy::Value(calls.frame_ptr),
-        );
-        b.emit(Inst::Address {
-            address: data_addr,
-            fail: None,
-        });
-        let ptr = b.value(calls.frame_ptr);
-        b.emit(Inst::Read {
-            result: ptr,
-            address: data_addr,
-            mode: ReadMode::Bits,
-        });
-        Some(ptr)
-    } else {
-        None
-    };
+    let child = b.at(rec, CHILD);
+    let child_word = word(&mut b, child);
     let zero = b.konst(u64_, 0);
     // A homed slot is a place in the record; the others stay slots of the frame.
     let mut slot_base = Vec::with_capacity(s.slot_at.len());
     for (k, off) in s.slot_at.iter().enumerate() {
         slot_base.push(match *off {
-            Some(off) => AddressBase::Value(b.at_place(pointees, rec, off, old.slots[k])),
+            Some(off) => AddressBase::Value(b.at(rec, off)),
             None => {
                 b.n.slots.push(old.slots[k]);
                 AddressBase::Slot(SlotId(b.n.slots.len() as u32 - 1))
             }
         });
     }
-    let dest = s.dest.map(|(d, t, off, size)| {
-        (
-            d,
-            t,
-            b.at_place(pointees, rec, off, PlaceTy::Declared(t)),
-            size,
-        )
-    });
+    let dest = s.dest.map(|(d, t, off, size)| (d, t, b.at(rec, off), size));
     // Slots and the result place live in the record.
-    for info in &mut b.n.addresses[..old.addresses.len()] {
+    for info in &mut b.n.addresses {
         match info.base {
             AddressBase::Slot(slot) => info.base = slot_base[slot.index()],
             AddressBase::Value(v) => {
@@ -966,19 +891,18 @@ fn build(
     }
     let mut saved = BTreeMap::new();
     for (&address, &off) in &s.saved_addresses {
-        let original = b.n.addresses[address.index()].clone();
-        let saved_ptr_ty = intern_pt(pointees, Pointee::Place(original.ty));
-        let p = b.at_place(pointees, rec, off, PlaceTy::Value(saved_ptr_ty));
-        let cell = b.address(AddressBase::Value(p), &[], PlaceTy::Value(saved_ptr_ty));
+        let p = b.at(rec, off);
+        let cell = b.address(AddressBase::Value(p), &[], PlaceTy::Value(Ty::Ptr));
         b.emit(Inst::Address {
             address: cell,
             fail: None,
         });
+        let original = b.n.addresses[address.index()].clone();
         let evaluated = AddressId(b.n.addresses.len() as u32);
         b.n.addresses.push(original);
         b.n.addresses[address.index()].base = AddressBase::Value(p);
         b.n.addresses[address.index()].steps = PoolRange::push(&mut b.n.pools.steps, [Step::Deref]);
-        saved.insert(address, (evaluated, cell, saved_ptr_ty));
+        saved.insert(address, (evaluated, cell));
     }
     // A return copies the result out of the record.
     let dest_out = dest.map(|(d, t, home, size)| {
@@ -1018,8 +942,8 @@ fn build(
     let mut kept_at: HashMap<(usize, ValueId), AddressId> = HashMap::new();
     for (&k, values) in &s.kept {
         for (i, &v) in values.iter().enumerate() {
+            let p = b.at(rec, s.kept_at + 8 * i as u64);
             let ty = PlaceTy::Value(old.values[v.index()]);
-            let p = b.at_place(pointees, rec, s.kept_at + 8 * i as u64, ty);
             let in_record = b.address(AddressBase::Value(p), &[], ty);
             b.emit(Inst::Address {
                 address: in_record,
@@ -1102,11 +1026,11 @@ fn build(
             .collect();
         let (callee, signature) = match site {
             Site::Leaf(op) => {
-                args.insert(0, Arg::Value(child_u64));
-                (Callee::Runtime(op), (calls.returnable)(op, call.signature))
+                args.insert(0, Arg::Value(child));
+                (Callee::Runtime(op), (calls.returnable)(op))
             }
             Site::Callee(g) => {
-                args.push(Arg::Value(child_storage.expect("callee child storage")));
+                args.push(Arg::Value(child));
                 let (v, sig) = (calls.variant)(g);
                 (Callee::Direct(v), sig)
             }
@@ -1178,12 +1102,12 @@ fn build(
                     // Hand the job to `g`'s root, then return at once; nothing
                     // resumes this site, since the task's body is now that root.
                     // Declined, the call is made as written.
-                    let (target, op, signature, fn_ty, dead) = (calls.transfer)(g);
+                    let (target, op, signature, dead) = (calls.transfer)(g);
                     let old_args = old_call.args.get(&old.pools.args).unwrap_or_default();
                     let Some(&Arg::Address(job)) = old_args.get(1) else {
                         unreachable!("a transfer target takes one job")
                     };
-                    let code = b.value(fn_ty);
+                    let code = b.value(Ty::Ptr);
                     b.emit(Inst::FunctionRef {
                         result: code,
                         function: target,
@@ -1391,12 +1315,12 @@ fn build(
                         })
                         .collect();
                     info.steps = PoolRange::push(&mut b.n.pools.steps, steps);
-                    let evaluated = saved.get(&address).map_or(address, |&(a, _, _)| a);
+                    let evaluated = saved.get(&address).map_or(address, |&(a, _)| a);
                     b.n.addresses[evaluated.index()] = info;
                 }
             }
             if let Inst::Address { address, fail } = *inst
-                && let Some(&(evaluated, cell, saved_ptr_ty)) = saved.get(&address)
+                && let Some(&(evaluated, cell)) = saved.get(&address)
             {
                 b.cur.push((
                     Inst::Address {
@@ -1405,7 +1329,7 @@ fn build(
                     },
                     anchor,
                 ));
-                let value = b.value(saved_ptr_ty);
+                let value = b.value(Ty::Ptr);
                 b.emit(Inst::Pointer {
                     result: value,
                     address: evaluated,
@@ -1959,57 +1883,37 @@ pub fn apply(module: &mut Module) -> Applied {
     if roots.is_empty() {
         return applied;
     }
-    let frame_ptr = Ty::Ptr(module.intern_pointee(Pointee::Storage(
-        hirsel_core_layout::FieldTy::Seq(Box::new(hirsel_core_layout::FieldTy::Scalar(Scalar::U8))),
-    )));
-    let u64_place_ptr =
-        Ty::Ptr(module.intern_pointee(Pointee::Place(PlaceTy::Value(Ty::Scalar(Scalar::U64)))));
-    let frame_record = sig_id(
-        module,
-        Signature::new(
-            vec![Param::Value(Ty::Scalar(Scalar::U64))],
-            vec![frame_ptr],
-            None,
-        ),
-    );
+    let frame_record = sig_id(module, RtOp::FrameRecord.signature());
     // In a fixed order, so the signature table is a function of the module.
-    let leaves: Vec<(RtOp, SigId)> = shapes
+    let leaves: Vec<RtOp> = shapes
         .iter()
         .filter(|(f, _)| needed[**f] || targets.contains(*f))
-        .map(|(&f, s)| (forms[f].as_ref().expect("represented body"), s))
+        .map(|(_, s)| s)
         .chain(
             roots
                 .iter()
                 .flat_map(|(_, checked, free)| [Some(checked), free.as_ref()])
                 .flatten()
-                .map(|form| (&form.body, &form.shape)),
+                .map(|form| &form.shape),
         )
-        .flat_map(|(body, s)| {
-            s.sites.iter().filter_map(move |(&k, site)| match *site {
-                Site::Leaf(op) => {
-                    let Inst::Call { call } = body.insts[k] else {
-                        unreachable!()
-                    };
-                    Some((op, body.calls[call.index()].signature))
-                }
-                Site::Callee(_) | Site::Transfer(_) => None,
-            })
+        .flat_map(|s| s.sites.values())
+        .filter_map(|site| match *site {
+            Site::Leaf(op) => Some(op),
+            Site::Callee(_) | Site::Transfer(_) => None,
         })
         .collect();
-    let mut returnable: HashMap<(RtOp, SigId), SigId> = HashMap::new();
-    for (op, old_sig) in leaves {
-        if !returnable.contains_key(&(op, old_sig)) {
-            let mut sig = module.signatures[old_sig.index()].clone();
-            sig.params.insert(0, Param::Value(u64_place_ptr));
-            let sig = sig_id(module, sig);
-            returnable.insert((op, old_sig), sig);
+    let mut returnable: HashMap<RtOp, SigId> = HashMap::new();
+    for op in leaves {
+        if !returnable.contains_key(&op) {
+            let sig = sig_id(module, op.signature());
+            returnable.insert(op, sig);
         }
     }
     let mut variant: BTreeMap<usize, (FuncId, SigId)> = BTreeMap::new();
     for f in (0..n).filter(|&f| needed[f]) {
         let canonical = &module.functions[f];
         let mut sig = module.signatures[canonical.signature.index()].clone();
-        sig.params.push(Param::Value(frame_ptr));
+        sig.params.push(Param::Value(Ty::Ptr));
         let instance = canonical.instance;
         let versioned = canonical.versioned;
         let cold = canonical.cold;
@@ -2034,7 +1938,7 @@ pub fn apply(module: &mut Module) -> Applied {
     }
     // A transfer target's root: `g`'s body as a root, with `g`'s signature,
     // entered through the transfer's glue with no step window of its own.
-    let mut transfer_root: BTreeMap<usize, (FuncId, RtOp, SigId, Ty, bool)> = BTreeMap::new();
+    let mut transfer_root: BTreeMap<usize, (FuncId, RtOp, SigId, bool)> = BTreeMap::new();
     for &g in &targets {
         let canonical = &module.functions[g];
         let sig = &module.signatures[canonical.signature.index()];
@@ -2071,66 +1975,17 @@ pub fn apply(module: &mut Module) -> Applied {
             id,
             ContentHash::of_parts("hirsel.returnable.transfer.v1", [identity.0.as_slice()]),
         );
-        let fn_ty = Ty::Ptr(module.intern_pointee(Pointee::Function(signature)));
-        let transfer_sig = sig_id(
-            module,
-            Signature::new(
-                vec![
-                    Param::Address {
-                        place: PlaceTy::Declared(x),
-                        loan: Loan::Take,
-                    },
-                    Param::Value(fn_ty),
-                    Param::Value(Ty::Scalar(Scalar::U8)),
-                ],
-                vec![Ty::Scalar(Scalar::Bool)],
-                None,
-            ),
-        );
-        transfer_root.insert(g, (id, op, transfer_sig, fn_ty, shapes[&g].sizes.job_dead));
+        let transfer_sig = sig_id(module, op.signature());
+        transfer_root.insert(g, (id, op, transfer_sig, shapes[&g].sizes.job_dead));
         applied.transfers.push((FuncId(g as u32), shapes[&g].sizes));
     }
-    let frame_slice_row = module
-        .types
-        .iter()
-        .position(|r| r.name == "core.returnable$FrameBytes")
-        .map(|i| TypeId(i as u32))
-        .unwrap_or_else(|| {
-            let id = TypeId(module.types.len() as u32);
-            module
-                .types
-                .push(std::sync::Arc::new(hirsel_core_layout::Shape {
-                    name: "core.returnable$FrameBytes".into(),
-                    presentation: Default::default(),
-                    repr: hirsel_core_layout::Repr::Scoped,
-                    body: hirsel_core_layout::Body::Record(vec![hirsel_core_layout::Field {
-                        name: "bytes".into(),
-                        ty: hirsel_core_layout::FieldTy::View(Box::new(
-                            hirsel_core_layout::FieldTy::Seq(Box::new(
-                                hirsel_core_layout::FieldTy::Scalar(Scalar::U8),
-                            )),
-                        )),
-                    }]),
-                    carried: hirsel_core_layout::Carried::Address,
-                    grant: 0,
-                    send: false,
-                    finalizer: None,
-                    clone: None,
-                    codec: None,
-                    key_codec: None,
-                    held: None,
-                }));
-            id
-        });
     let lookup = |g: FuncId| variant[&g.index()];
-    let ret = |op: RtOp, old_sig: SigId| returnable[&(op, old_sig)];
+    let ret = |op: RtOp| returnable[&op];
     let target = |g: FuncId| transfer_root[&g.index()];
     let calls = Calls {
         variant: &lookup,
         returnable: &ret,
         frame_record,
-        frame_ptr,
-        frame_slice_row,
         transfer: &target,
     };
     // Each rebuilt body's source block ends, for coverage (`coverage::Moved`).
@@ -2142,39 +1997,21 @@ pub fn apply(module: &mut Module) -> Applied {
     let mut bodies = vec![];
     for (&f, &(id, _)) in &variant {
         let old = forms[f].as_ref().unwrap();
-        let results = module.signatures[module.functions[f].signature.index()]
-            .results
-            .clone();
+        let results = &module.signatures[module.functions[f].signature.index()].results;
         let body = built(
             &mut moved,
             id,
-            build(
-                &mut module.pointees,
-                old,
-                &shapes[&f],
-                false,
-                &results,
-                &calls,
-            ),
+            build(old, &shapes[&f], false, results, &calls),
         );
         bodies.push((id, body));
     }
     for (&g, &(id, ..)) in &transfer_root {
         let old = forms[g].as_ref().unwrap();
-        let results = module.signatures[module.functions[g].signature.index()]
-            .results
-            .clone();
+        let results = &module.signatures[module.functions[g].signature.index()].results;
         let body = built(
             &mut moved,
             id,
-            build(
-                &mut module.pointees,
-                old,
-                &shapes[&g],
-                true,
-                &results,
-                &calls,
-            ),
+            build(old, &shapes[&g], true, results, &calls),
         );
         bodies.push((id, body));
     }
@@ -2191,36 +2028,27 @@ pub fn apply(module: &mut Module) -> Applied {
                 let mut ids = vec![];
                 for form in [Some(checked), free.as_ref()].into_iter().flatten() {
                     let canonical = &module.functions[form.entry.index()];
-                    let (instance, signature, versioned, cold, pack_export) = (
-                        canonical.instance,
-                        canonical.signature,
-                        canonical.versioned,
-                        canonical.cold,
-                        canonical.pack_export,
-                    );
                     let id = FuncId((module.functions.len() + root_bodies.len()) as u32);
                     let identity = module.code_identity(form.entry);
                     let callee = module.code_identity(form.callee);
-                    let results = module.signatures[signature.index()].results.clone();
                     root_bodies.push((
                         Function {
-                            instance,
-                            signature,
+                            instance: canonical.instance,
+                            signature: canonical.signature,
                             body: Some(built(
                                 &mut moved,
                                 id,
                                 build(
-                                    &mut module.pointees,
                                     &form.body,
                                     &form.shape,
                                     true,
-                                    &results,
+                                    &module.signatures[canonical.signature.index()].results,
                                     &calls,
                                 ),
                             )),
-                            versioned,
-                            cold,
-                            pack_export,
+                            versioned: canonical.versioned,
+                            cold: canonical.cold,
+                            pack_export: canonical.pack_export,
                         },
                         ContentHash::of_parts(
                             "hirsel.returnable.root.v1",

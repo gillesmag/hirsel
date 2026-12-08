@@ -74,6 +74,7 @@ pub(super) fn map_uses(inst: &Inst, f: &mut impl FnMut(ValueId) -> ValueId) -> I
         } => {
             if let AllocPlace::Like(x)
             | AllocPlace::Region(x)
+            | AllocPlace::LentFrame(x)
             | AllocPlace::ByteTail(x)
             | AllocPlace::FilePartner(x) = place
             {
@@ -135,35 +136,6 @@ pub(super) fn map_uses(inst: &Inst, f: &mut impl FnMut(ValueId) -> ValueId) -> I
             *node = f(*node)
         }
         Inst::Mark { count, .. } | Inst::Unmark { count, .. } => *count = f(*count),
-        Inst::Closure { code, env, .. } => {
-            *code = f(*code);
-            *env = f(*env);
-        }
-        Inst::Carrier { kind, .. } => match kind {
-            CarrierKind::Empty
-            | CarrierKind::Column { .. }
-            | CarrierKind::Static { .. }
-            | CarrierKind::StaticComputed { .. } => {}
-            CarrierKind::Block {
-                block,
-                len,
-                capacity,
-            } => {
-                *block = f(*block);
-                *len = f(*len);
-                *capacity = f(*capacity);
-            }
-            CarrierKind::Slice { lo, hi, .. } => {
-                *lo = f(*lo);
-                *hi = f(*hi);
-            }
-            CarrierKind::DescriptorIdentity { descriptor }
-            | CarrierKind::DescriptorRevision { descriptor } => *descriptor = f(*descriptor),
-            CarrierKind::Frame { len, capacity, .. } => {
-                *len = f(*len);
-                *capacity = f(*capacity);
-            }
-        },
     }
     i
 }

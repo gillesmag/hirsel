@@ -10,13 +10,6 @@
 
 use super::*;
 
-#[derive(Clone)]
-pub(super) enum WalkTy {
-    Field(FieldTy),
-    Node(TypeRef),
-    Env(TypeRef),
-}
-
 /// What a run's address is an offset from.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Root {
@@ -99,32 +92,23 @@ impl Dfn<'_, '_> {
         let body = self.body;
         let info = &body.addresses[id.index()];
         let steps = info.steps.get(&body.pools.steps).unwrap();
-        let mut ty = self.base_walk_ty(info, steps.is_empty())?;
+        let mut ty = match info.base {
+            AddressBase::Slot(slot) => Self::declared(body.slots[slot.index()]),
+            AddressBase::Address(parent) => self.projected_type(parent).ok()?,
+            AddressBase::Value(_) if steps.is_empty() => Self::declared(info.ty),
+            AddressBase::Value(_) => None,
+        };
         let mut offset = 0u64;
         for step in steps {
             let by = match *step {
                 Step::Seq(w) => w.offset(),
-                Step::Field(field) => match &ty {
-                    Some(WalkTy::Node(_)) => match field {
-                        0 => 0,
-                        1 => 8,
-                        _ => return None,
-                    },
-                    Some(WalkTy::Env(_)) => match field {
-                        1 => 8,
-                        _ => return None,
-                    },
-                    Some(WalkTy::Field(FieldTy::Inline(row))) => {
-                        let Layout::Fixed(layout) = &self.input.recipes[row.index()].layout else {
-                            return None;
-                        };
-                        layout.offsets[0][field as usize]
-                    }
-                    _ => return None,
-                },
-                Step::CaseField { case, field } => {
-                    let Some(WalkTy::Field(FieldTy::Inline(row))) = &ty else {
+                Step::Field(field) | Step::CaseField { field, .. } => {
+                    let Some(FieldTy::Inline(row)) = &ty else {
                         return None;
+                    };
+                    let case = match *step {
+                        Step::CaseField { case, .. } => case,
+                        _ => 0,
                     };
                     let Layout::Fixed(layout) = &self.input.recipes[row.index()].layout else {
                         return None;
@@ -323,73 +307,25 @@ impl Dfn<'_, '_> {
             },
         })
     }
-    fn base_walk_ty(&self, info: &AddressInfo, empty_steps: bool) -> Option<Option<WalkTy>> {
-        Some(match info.base {
-            AddressBase::Slot(slot) => Self::place_walk(self.body.slots[slot.index()]),
-            AddressBase::Address(parent) => self.projected_type(parent).ok()?,
-            AddressBase::Value(v) => match self.body.values[v.index()] {
-                Ty::Ptr(pt) => match self.module().pointees[pt.index()] {
-                    Pointee::Storage(_) => {
-                        if empty_steps {
-                            Self::place_walk(info.ty)
-                        } else {
-                            None
-                        }
-                    }
-                    _ => self.pointee_walk(pt),
-                },
-                _ => None,
-            },
-        })
-    }
-    fn pointee_walk(&self, pt: PtId) -> Option<WalkTy> {
-        match &self.module().pointees[pt.index()] {
-            Pointee::Place(p) => Self::place_walk(*p),
-            Pointee::Node(FieldTy::Inline(t)) => Some(WalkTy::Field(FieldTy::Inline(*t))),
-            Pointee::Node(FieldTy::Box(t)) => Some(WalkTy::Field(FieldTy::Inline(*t))),
-            Pointee::Node(FieldTy::Rc(t) | FieldTy::Arc(t) | FieldTy::Shared(t)) => {
-                Some(WalkTy::Node(*t))
-            }
-            Pointee::Env(t) => Some(WalkTy::Env(TypeRef(t.0))),
-            Pointee::Static(d) => match &self.module().statics[d.index()] {
-                Static::Aggregate { ty, .. } => Some(WalkTy::Field(FieldTy::Inline(TypeRef(ty.0)))),
-                Static::Computed {
-                    ty: FieldTy::Inline(t),
-                    ..
-                } => Some(WalkTy::Field(FieldTy::Inline(*t))),
-                _ => None,
-            },
+    pub(super) fn declared(place: PlaceTy) -> Option<FieldTy> {
+        match place {
+            PlaceTy::Declared(t) => Some(FieldTy::Inline(TypeRef(t.0))),
             _ => None,
         }
     }
-    fn place_walk(place: PlaceTy) -> Option<WalkTy> {
-        match place {
-            PlaceTy::Declared(t) => Some(WalkTy::Field(FieldTy::Inline(TypeRef(t.0)))),
-            PlaceTy::Value(Ty::Ptr(pt)) => Some(WalkTy::Field(FieldTy::Ptr(pt))),
-            PlaceTy::Value(_) => None,
-        }
-    }
-    pub(super) fn projected_type(&self, mut id: AddressId) -> Lower<Option<WalkTy>> {
+    pub(super) fn projected_type(&self, mut id: AddressId) -> Lower<Option<FieldTy>> {
         let body = self.body;
         let mut chain = Vec::new();
         let mut ty = loop {
             let info = &body.addresses[id.index()];
             chain.push(id);
             match info.base {
-                AddressBase::Slot(slot) => break Self::place_walk(body.slots[slot.index()]),
-                AddressBase::Value(v) => {
-                    break match body.values[v.index()] {
-                        Ty::Ptr(pt) => match self.module().pointees[pt.index()] {
-                            Pointee::Storage(_) => {
-                                if info.steps.len == 0 {
-                                    Self::place_walk(info.ty)
-                                } else {
-                                    None
-                                }
-                            }
-                            _ => self.pointee_walk(pt),
-                        },
-                        _ => None,
+                AddressBase::Slot(slot) => break Self::declared(body.slots[slot.index()]),
+                AddressBase::Value(_) => {
+                    break if info.steps.len == 0 {
+                        Self::declared(info.ty)
+                    } else {
+                        None
                     };
                 }
                 AddressBase::Address(parent) => id = parent,
@@ -405,60 +341,43 @@ impl Dfn<'_, '_> {
     }
     pub(super) fn project(
         &self,
-        ty: Option<WalkTy>,
+        ty: Option<FieldTy>,
         step: Step,
         result: PlaceTy,
-    ) -> Lower<Option<WalkTy>> {
+    ) -> Lower<Option<FieldTy>> {
         let types = &self.module().types;
         Ok(match step {
             Step::Seq(_) => None,
-            Step::Byte(_) | Step::Index(_) => Self::place_walk(result),
+            Step::Byte(_) | Step::Index(_) => Self::declared(result),
             Step::Element(_) => match ty {
-                Some(WalkTy::Field(FieldTy::Array(item, _))) => {
-                    Some(WalkTy::Field(item.projection_type(types).clone()))
-                }
+                Some(FieldTy::Array(item, _)) => Some(item.projection_type(types).clone()),
                 _ => return Err(Lowering("missing inline array layout".into())),
             },
             Step::Deref => match ty {
-                Some(WalkTy::Field(
+                Some(
                     FieldTy::Box(t)
                     | FieldTy::Rc(t)
                     | FieldTy::Arc(t)
                     | FieldTy::Shared(t)
                     | FieldTy::RegionRef(t)
                     | FieldTy::Inline(t),
-                )) => Some(WalkTy::Field(FieldTy::Inline(t))),
-                Some(WalkTy::Field(FieldTy::Ptr(pt))) => self.pointee_walk(pt),
+                ) => Some(FieldTy::Inline(t)),
                 _ => None,
             },
-            Step::Field(field) => match ty {
-                Some(WalkTy::Node(t)) => match field {
-                    0 => None,
-                    1 => Some(WalkTy::Field(FieldTy::Inline(t))),
-                    _ => return Err(Lowering("counted node field out of range".into())),
-                },
-                Some(WalkTy::Env(t)) => match field {
-                    1 => Some(WalkTy::Field(FieldTy::Inline(t))),
-                    _ => return Err(Lowering("env field out of range".into())),
-                },
-                Some(WalkTy::Field(FieldTy::Inline(row))) => Some(WalkTy::Field(
-                    types[row.index()].fields(None).unwrap()[field as usize]
-                        .ty
-                        .projection_type(types)
-                        .clone(),
-                )),
-                _ => return Err(Lowering("missing projected row".into())),
-            },
-            Step::CaseField { case, field } => {
-                let Some(WalkTy::Field(FieldTy::Inline(row))) = ty else {
+            Step::Field(field) | Step::CaseField { field, .. } => {
+                let Some(FieldTy::Inline(row)) = ty else {
                     return Err(Lowering("missing projected row".into()));
                 };
-                Some(WalkTy::Field(
-                    types[row.index()].fields(Some(case)).unwrap()[field as usize]
+                let case = match step {
+                    Step::CaseField { case, .. } => Some(case),
+                    _ => None,
+                };
+                Some(
+                    types[row.index()].fields(case).unwrap()[field as usize]
                         .ty
                         .projection_type(types)
                         .clone(),
-                ))
+                )
             }
         })
     }
@@ -473,7 +392,7 @@ impl Dfn<'_, '_> {
                 let home: Value = Local::Slot(slot.index()).into();
                 (
                     self.code.coerce(&home, &Type::Ptr, &Type::I64),
-                    Self::place_walk(body.slots[slot.index()]),
+                    Self::declared(body.slots[slot.index()]),
                 )
             }
             AddressBase::Address(parent) => (self.addr(parent), self.projected_type(parent)?),
@@ -482,20 +401,14 @@ impl Dfn<'_, '_> {
                 if self.null_guard.base(id) {
                     self.null_check(&p);
                 }
-                let w = match body.values[v.index()] {
-                    Ty::Ptr(pt) => match self.module().pointees[pt.index()] {
-                        Pointee::Storage(_) => {
-                            if steps.is_empty() {
-                                Self::place_walk(info.ty)
-                            } else {
-                                None
-                            }
-                        }
-                        _ => self.pointee_walk(pt),
+                (
+                    p,
+                    if steps.is_empty() {
+                        Self::declared(info.ty)
+                    } else {
+                        None
                     },
-                    _ => None,
-                };
-                (p, w)
+                )
             }
         };
         let max = int(u32::MAX);
@@ -505,9 +418,7 @@ impl Dfn<'_, '_> {
                 Step::Deref => {
                     let counted = matches!(
                         ty,
-                        Some(WalkTy::Field(
-                            FieldTy::Rc(_) | FieldTy::Arc(_) | FieldTy::Shared(_)
-                        ))
+                        Some(FieldTy::Rc(_) | FieldTy::Arc(_) | FieldTy::Shared(_))
                     );
                     let target = self.load_at(&Type::I32, &p, 4);
                     p = self.zext(&Type::I32, &target, &Type::I64);
@@ -521,7 +432,7 @@ impl Dfn<'_, '_> {
                         Step::Index(_) => self.place(info.ty)?.0,
                         Step::Byte(_) => 1,
                         _ => {
-                            let Some(WalkTy::Field(FieldTy::Array(item, n))) = &ty else {
+                            let Some(FieldTy::Array(item, n)) = &ty else {
                                 return Err(Lowering("missing inline array layout".into()));
                             };
                             let (item, n) = (item.clone(), *n);
@@ -552,28 +463,13 @@ impl Dfn<'_, '_> {
                         p = self.bin(Binary::Add, &Type::I64, &p, &by);
                     }
                 }
-                Step::Field(field) => match &ty {
-                    Some(WalkTy::Node(_)) => match field {
-                        0 => {}
-                        1 => p = self.offset_word(&p, 8),
-                        _ => return Err(Lowering("counted node field out of range".into())),
-                    },
-                    Some(WalkTy::Env(_)) => match field {
-                        1 => p = self.offset_word(&p, 8),
-                        _ => return Err(Lowering("env field out of range".into())),
-                    },
-                    Some(WalkTy::Field(FieldTy::Inline(row))) => {
-                        let Layout::Fixed(layout) = &self.input.recipes[row.index()].layout else {
-                            return refuse("a field of a compact row");
-                        };
-                        let at = layout.offsets[0][field as usize];
-                        p = self.offset_word(&p, at);
-                    }
-                    _ => return Err(Lowering("missing projected row".into())),
-                },
-                Step::CaseField { case, field } => {
-                    let Some(WalkTy::Field(FieldTy::Inline(row))) = &ty else {
+                Step::Field(field) | Step::CaseField { field, .. } => {
+                    let Some(FieldTy::Inline(row)) = &ty else {
                         return Err(Lowering("missing projected row".into()));
+                    };
+                    let case = match *step {
+                        Step::CaseField { case, .. } => case,
+                        _ => 0,
                     };
                     let Layout::Fixed(layout) = &self.input.recipes[row.index()].layout else {
                         return refuse("a field of a compact row");

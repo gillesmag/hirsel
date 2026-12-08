@@ -185,9 +185,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     return None;
                 }
             };
-            let fn_sig = self.e.module.functions[function.index()].signature;
-            let fn_ty = self.e.fn_ptr(fn_sig);
-            let result = self.value(fn_ty);
+            let result = self.value(Ty::Ptr);
             self.inst(Inst::FunctionRef { result, function }, n);
         }
         if result == NEVER {

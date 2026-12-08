@@ -54,14 +54,10 @@ pub(super) fn refuse_factory(module: &mut Module, row: usize, helper: Helper) {
         body.values.push(ty);
         v
     };
-    let static_pt = module.intern_pointee(hirsel_core_ir::Pointee::Static(data));
-    let storage_pt = module.intern_pointee(hirsel_core_ir::Pointee::Storage(FieldTy::Seq(
-        Box::new(FieldTy::Scalar(Scalar::U8)),
-    )));
-    let literal = value(hirsel_core_ir::Ty::Ptr(static_pt));
-    let len = value(SeqWord::Len.ty(storage_pt));
-    let data_ptr = value(SeqWord::Data.ty(storage_pt));
-    let cap = value(SeqWord::Cap.ty(storage_pt));
+    let literal = value(SeqWord::Data.ty());
+    let len = value(SeqWord::Len.ty());
+    let data_ptr = value(SeqWord::Data.ty());
+    let cap = value(SeqWord::Cap.ty());
     body.insts.push(Inst::ReadStatic {
         result: literal,
         data,
@@ -71,19 +67,8 @@ pub(super) fn refuse_factory(module: &mut Module, row: usize, helper: Helper) {
         bits: text.len() as u64,
     });
     let op = hirsel_core_ir::RtOp::StaticString;
-    let signature = module.intern_signature(hirsel_core_ir::Signature {
-        params: vec![
-            hirsel_core_ir::Param::Value(hirsel_core_ir::Ty::Ptr(static_pt)),
-            hirsel_core_ir::Param::Value(hirsel_core_ir::Ty::Scalar(Scalar::U64)),
-        ],
-        results: vec![
-            hirsel_core_ir::Ty::Ptr(storage_pt),
-            hirsel_core_ir::Ty::Scalar(Scalar::U64),
-        ],
-        dest: None,
-        anchors: Vec::new(),
-        never: false,
-    });
+    let signature = hirsel_core_ir::SigId(module.signatures.len() as u32);
+    module.signatures.push(op.signature());
     body.calls.push(hirsel_core_ir::CallSite {
         callee: Callee::Runtime(op),
         signature,
@@ -110,7 +95,7 @@ pub(super) fn refuse_factory(module: &mut Module, row: usize, helper: Helper) {
         body.addresses.push(AddressInfo {
             base: AddressBase::Slot(slot),
             steps: PoolRange::push(&mut body.pools.steps, [Step::Field(0), Step::Seq(word)]),
-            ty: PlaceTy::Value(word.ty(storage_pt)),
+            ty: PlaceTy::Value(word.ty()),
         });
         body.insts.push(Inst::Address {
             address,

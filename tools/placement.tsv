@@ -97,7 +97,6 @@ prepared_frame	store-activation.hirsel	transfer	transfer	L13
 prepared_payload	store-activation.hirsel	transfer	transfer	L13
 read_rewrite_frame	store-activation.hirsel	transfer	transfer	L13
 validate_rewrite_base	store-activation.hirsel	store	store	-
-apply_import_rewrites	store-activation.hirsel	transfer	transfer	L13
 prepared_rewrites	store-activation.hirsel	store	store	-
 ImportSettlement	store-activation.hirsel	store	store	-
 import_settlement	store-activation.hirsel	store	store	-
@@ -1122,7 +1121,6 @@ validate_page_manifest	store-manifest.hirsel	manifest	store	-	root Cold walk and
 validate_directory_graph	store-manifest.hirsel	manifest	store	-	root Cold walk and validation order (3261 ruling)
 walk_directory_graph	store-manifest.hirsel	manifest	store	-	root Cold walk and validation order (3261 ruling)
 parse_pack_filename	store-manifest.hirsel	manifest	manifest	L4
-cleanup_dead_packs	store-manifest.hirsel	manifest	manifest	L4
 cleanup_page_manifest	store-manifest.hirsel	manifest	manifest	L4
 validate_store_manifest	store-manifest.hirsel	manifest	store	-	root Cold walk and validation order (3261 ruling)
 select_page_manifest	store-manifest.hirsel	manifest	store	-	root Cold walk and validation order (3261 ruling)
@@ -1685,7 +1683,6 @@ shipped_ranges	store-rounds.hirsel	transfer	transfer	L13
 rebase_kept_delta	store-rounds.hirsel	transfer	transfer	L13
 kept_ranges	store-rounds.hirsel	transfer	transfer	L13
 Touch	store-rounds.hirsel	transfer	transfer	L13
-note_touch	store-rounds.hirsel	transfer	transfer	L13
 round_ops	store-rounds.hirsel	transfer	transfer	L13
 bytes_order	store-rounds.hirsel	transfer	transfer	L13
 write_round	store-rounds.hirsel	transfer	transfer	L13
@@ -2314,7 +2311,6 @@ lineage_origin	store-tiered-lineage.hirsel	manifest	manifest	L4
 add_lineage_holder	store-tiered-lineage.hirsel	manifest	manifest	L4
 lineage_holders	store-tiered-lineage.hirsel	manifest	manifest	L4
 lineage_interval	store-tiered-lineage.hirsel	manifest	manifest	L4
-lineage_cell_valid	store-tiered-lineage.hirsel	manifest	manifest	L4
 lineage_kill_cell	store-tiered-lineage.hirsel	manifest	manifest	L4
 drop_lineage_cell	store-tiered-lineage.hirsel	manifest	manifest	L4
 add_lineage_cell	store-tiered-lineage.hirsel	manifest	manifest	L4
@@ -2888,7 +2884,7 @@ disk_blob	store.hirsel	format	format	L1
 disk_io	store-manifest-support.hirsel	journal	manifest	L4	pull-down journal -> manifest (used by check_list_pack)
 disk_path	store-manifest-support.hirsel	journal	manifest	L4	pull-down journal -> manifest (used by check_list_pack)
 disk_write_synced	store-manifest-support.hirsel	journal	manifest	L4	pull-down journal -> manifest (used by disk_publish_manifest)
-disk_remove_optional	store-manifest-support.hirsel	journal	manifest	L4	pull-down journal -> manifest (used by cleanup_dead_packs)
+disk_remove_optional	store-manifest-support.hirsel	journal	manifest	L4	pull-down journal -> manifest
 DiskLoaded	store-manifest-support.hirsel	manifest	manifest	L4
 disk_loaded	store.hirsel	manifest	history	L7	push-up manifest -> history (refs at layer 6)
 disk_publish_manifest	store-manifest-support.hirsel	manifest	manifest	L4
@@ -3143,7 +3139,6 @@ DeferredIndexBuild	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer mod
 export_source_map	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer module
 collect_base_descriptors	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer module
 base_descriptors_from_tree	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer module
-read_disk_file_bounded	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer module
 put_collection_with_residency	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer module
 define_empty_tiered_collection	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer module
 tiered_tree_hot_bytes	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer module
@@ -3207,8 +3202,6 @@ blob_span	store-blobs.hirsel	store	store	L15	Format 15
 blob_read	store-blobs.hirsel	store	store	L15	Format 15
 blob_ref	store-blobs.hirsel	store	store	L15	Format 15
 blob_resolve	store-blobs.hirsel	store	store	L15	Format 15
-RestoreIntent	restore-origin.hirsel	manifest	manifest	L15	Format 15
-PreviewHoldRep	archive-format.hirsel	format	format	L15	Format 15
 Witness	store-witness.hirsel	store	store	L15	Format 15
 SliceVerdict	store-witness.hirsel	store	store	L15	Format 15
 declare_witness	store-witness.hirsel	store	store	L15	Format 15

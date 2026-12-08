@@ -187,7 +187,7 @@ impl Publication {
         mut release: VerifiedRelease,
         entry_index: usize,
     ) -> Self {
-        let export = release.project(entry_index, |body| body.into_module());
+        let export = release.project(entry_index, false, |body| body.into_module());
         let units = export
             .units
             .into_iter()

@@ -33,14 +33,8 @@ impl Own<'_> {
                     ));
                 }
             }
-            Inst::SetCase { address, .. }
-            | Inst::PutLanes { to: address, .. }
-            | Inst::Closure { to: address, .. } => out.push(Act::Write(address)),
-            Inst::Carrier { to, kind } => {
-                if let CarrierKind::Slice { from, .. } | CarrierKind::Column { from, .. } = kind {
-                    out.push(Act::Use(from));
-                }
-                out.push(Act::Write(to));
+            Inst::SetCase { address, .. } | Inst::PutLanes { to: address, .. } => {
+                out.push(Act::Write(address))
             }
             Inst::Copy { to, from, .. } | Inst::Move { to, from, .. } => {
                 out.push(Act::Use(from));
@@ -75,15 +69,11 @@ impl Own<'_> {
             Inst::Call { call } => {
                 let site = &self.b.calls[call.index()];
                 let sig = &m.signatures[site.signature.index()];
-                if let Callee::Closure(a) = site.callee {
-                    out.push(Act::Use(a));
-                }
                 let args = site.args.get(&self.b.pools.args).unwrap_or_default();
                 let dest = usize::from(sig.dest.is_some());
-                let skip = usize::from(matches!(site.callee, Callee::Closure(_)));
                 for (k, arg) in args.iter().enumerate() {
                     let Arg::Address(a) = *arg else { continue };
-                    match k.checked_sub(dest).map(|k| sig.params.get(k + skip)) {
+                    match k.checked_sub(dest).map(|k| sig.params.get(k)) {
                         None => out.push(Act::ResultWrite(a)),
                         Some(Some(Param::Address {
                             loan: Loan::Mut, ..

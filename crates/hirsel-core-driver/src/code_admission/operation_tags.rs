@@ -28,8 +28,8 @@ fn runtime_probes() -> Module {
         RtOp::ReceiveUntil { item: ITEM },
         RtOp::LatestNew { item: ITEM },
         RtOp::LatestHandle,
-        RtOp::LatestPublish { item: ITEM },
-        RtOp::LatestRead { item: ITEM },
+        RtOp::LatestPublish,
+        RtOp::LatestRead,
         RtOp::DestId,
         RtOp::CompareBytes,
         RtOp::Sha256Blocks,
@@ -141,8 +141,8 @@ fn runtime_probes() -> Module {
         RtOp::Returnable(Wait::Host(HostOp::SendPair)),
         RtOp::ZeroBytes,
         RtOp::GlueMark,
-        RtOp::GluePush { frame: TypeId(2) },
-        RtOp::GluePop { frame: TypeId(2) },
+        RtOp::GluePush,
+        RtOp::GluePop,
         RtOp::GlueCut,
         RtOp::MapPlaceWord,
         RtOp::MapPlaceBytes,
@@ -153,8 +153,6 @@ fn runtime_probes() -> Module {
         RtOp::Crc32c,
         RtOp::SecretShare,
         RtOp::Crc64Nvme,
-        RtOp::Crc32cCombine,
-        RtOp::Crc64NvmeCombine,
         RtOp::TelemetryEmit,
         RtOp::TelemetryOpen,
         RtOp::TelemetryClose,
@@ -163,7 +161,7 @@ fn runtime_probes() -> Module {
         RtOp::TelemetryCell,
         RtOp::Transfer { x: ITEM, r: ITEM },
         RtOp::SharedNew { item: ITEM },
-        RtOp::SharedShare { item: ITEM },
+        RtOp::SharedShare,
         RtOp::SharedRelease { item: ITEM },
         RtOp::P384Verify,
         RtOp::P384VerifyDer,
@@ -201,7 +199,7 @@ fn runtime_probes() -> Module {
     .collect::<Vec<_>>();
 
     let mut source = String::from(
-        "core v1\ntype t0 = own \"Payload\" { a: u64, b: u64, c: u64 }\ntype t1 = resource \"Res\" { id: u64 }\ntype t2 = scoped \"Frame\" { a: u64 }\nsig g0 = () -> ()\n",
+        "core v1\ntype t0 = own \"Payload\" { a: u64, b: u64, c: u64 }\ntype t1 = resource \"Res\" { id: u64 }\nsig g0 = () -> ()\n",
     );
     let operation_count = operations.len();
     for i in 0..operation_count {
@@ -217,31 +215,8 @@ fn runtime_probes() -> Module {
     )
     .unwrap();
     let mut module = text::parse(&source).unwrap();
-    let probe_pt = hirsel_core_layout::PtRef(module.pointees.len() as u32);
-    module.pointees.push(hirsel_core_ir::Pointee::Token(
-        hirsel_core_ir::TokenKind::Env,
-    ));
-    let probe_ptr = Ty::Ptr(probe_pt);
-    let materialize_ty = |ty: hirsel_core_ir::RtTy| match ty {
-        hirsel_core_ir::RtTy::Scalar(s) => Ty::Scalar(s),
-        hirsel_core_ir::RtTy::Vector(v) => Ty::Vector(v),
-        hirsel_core_ir::RtTy::Ptr(_) => probe_ptr,
-    };
     for (function, op) in module.functions.iter_mut().zip(operations) {
-        let desc = op.descriptor();
-        let sig = hirsel_core_ir::Signature::new(
-            desc.params
-                .into_iter()
-                .map(|p| match p {
-                    hirsel_core_ir::RtParam::Value(t) => Param::Value(materialize_ty(t)),
-                    hirsel_core_ir::RtParam::Address { place, loan } => {
-                        Param::Address { place, loan }
-                    }
-                })
-                .collect(),
-            desc.results.into_iter().map(materialize_ty).collect(),
-            None,
-        );
+        let sig = op.signature();
         let signature = SigId(module.signatures.len() as u32);
         let mut body = Body::default();
         let args = sig.params.iter().enumerate().map(|(index, param)| {
@@ -258,7 +233,7 @@ fn runtime_probes() -> Module {
                     Arg::Value(value)
                 }
                 Param::Address { place, .. } => {
-                    body.values.push(probe_ptr);
+                    body.values.push(Ty::Ptr);
                     let address = AddressId(body.addresses.len() as u32);
                     body.addresses.push(AddressInfo {
                         base: AddressBase::Value(value),

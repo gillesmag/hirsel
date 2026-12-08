@@ -76,10 +76,7 @@ pub(super) fn provenance(
         let Inst::Call { call } = i else { continue };
         let site = &b.calls[call.index()];
         let sig = &signatures[site.signature.index()];
-        if sig.dest.is_some()
-            || !matches!(sig.results.as_slice(), [Ty::Ptr(_)])
-            || sig.anchors.is_empty()
-        {
+        if sig.dest.is_some() || sig.results != [Ty::Ptr] || sig.anchors.is_empty() {
             continue;
         }
         let args = site.args.get(&b.pools.args).unwrap();

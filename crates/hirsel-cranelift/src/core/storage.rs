@@ -98,11 +98,7 @@ impl Function<'_, '_, '_> {
             self.b.switch_to_block(pages);
             self.c_call(
                 native_import::hirsel_core_zero_bytes,
-                &[
-                    Ty::Ptr(hirsel_core_layout::PtRef(0)),
-                    Ty::Ptr(hirsel_core_layout::PtRef(0)),
-                    Ty::Scalar(Scalar::U64),
-                ],
+                &[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)],
                 &[],
                 &[at, to, bytes],
             )?;
@@ -137,8 +133,8 @@ impl Function<'_, '_, '_> {
         let byte = self.b.ins().iconst(types::I32, 0);
         self.c_call(
             native_import::memset,
-            &[RAW_PTR, Ty::Scalar(Scalar::U32), Ty::Scalar(Scalar::U64)],
-            &[RAW_PTR],
+            &[Ty::Ptr, Ty::Scalar(Scalar::U32), Ty::Scalar(Scalar::U64)],
+            &[Ty::Ptr],
             &[at, byte, bytes],
         )?;
         Ok(())

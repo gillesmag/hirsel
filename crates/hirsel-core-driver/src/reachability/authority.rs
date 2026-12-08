@@ -94,10 +94,10 @@ impl Node {
             | RtOp::ConnReceive { .. }
             | RtOp::ConnTryReceive { .. }
             | RtOp::ConnReceiveUntil { .. }
-            | RtOp::LatestPublish { .. }
-            | RtOp::LatestRead { .. }
+            | RtOp::LatestPublish
+            | RtOp::LatestRead
             | RtOp::SharedNew { .. }
-            | RtOp::SharedShare { .. }
+            | RtOp::SharedShare
             | RtOp::SharedRelease { .. }
             | RtOp::DestId
             | RtOp::CompareBytes
@@ -158,8 +158,6 @@ impl Node {
             | RtOp::StartupScratch
             | RtOp::Crc32c
             | RtOp::Crc64Nvme
-            | RtOp::Crc32cCombine
-            | RtOp::Crc64NvmeCombine
             | RtOp::Ed25519Verify
             | RtOp::P256Verify
             | RtOp::P256VerifyDer
@@ -174,8 +172,8 @@ impl Node {
             | RtOp::Transfer { .. }
             | RtOp::Sha1Compress
             | RtOp::GlueMark
-            | RtOp::GluePush { .. }
-            | RtOp::GluePop { .. }
+            | RtOp::GluePush
+            | RtOp::GluePop
             | RtOp::GlueCut
             | RtOp::DataDecode { .. }
             | RtOp::HeldNew { .. }

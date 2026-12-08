@@ -5,27 +5,16 @@ use super::*;
 impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn tls_trust(&mut self, ty: TyId, at: AddressId, n: NodeId) -> Option<[ValueId; 2]> {
         let k = Ty::Scalar(Scalar::U8);
-        let roots_ty = {
-            let TyKind::Adt(d, _) = self.t.kind(ty) else {
-                return None;
-            };
-            let DeclBody::Variant(cases) = &self.p.decls[d.index()].body else {
-                return None;
-            };
-            let child = cases[1].fields[0].ty;
-            let row = self.runtime_type(child, n)?;
-            self.e.decl_ptr(row)
-        };
         let tag = self.net_case(at, n);
         let system = self.runtime_compare(Ty::Scalar(Scalar::U32), tag, 0, n)?;
         let yes = self.new_block(&[]);
         let no = self.new_block(&[]);
-        let join = self.new_block(&[k, roots_ty]);
+        let join = self.new_block(&[k, Ty::Ptr]);
         self.runtime_branch(system, yes, no, n);
         self.start(yes);
         let zero = self.konst(k, 0, n)?;
         // The adapter ignores the roots carrier for System.
-        let unused = self.konst(roots_ty, 0, n)?;
+        let unused = self.pointer(at, n);
         self.jump(join, &[zero, unused], n);
         self.start(no);
         let one = self.konst(k, 1, n)?;

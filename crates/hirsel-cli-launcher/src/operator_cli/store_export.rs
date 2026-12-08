@@ -194,7 +194,7 @@ impl Sink {
         } else {
             None
         };
-        hirsel_host_tools::durable_publish_new(self.stage.path(), &self.export.out)?;
+        hirsel_durable_publish::durable_publish_new(self.stage.path(), &self.export.out)?;
         if let Some(result) = manifest {
             return Ok(super::super::helper_output::exported(result));
         }

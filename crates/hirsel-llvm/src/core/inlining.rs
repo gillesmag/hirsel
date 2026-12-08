@@ -44,10 +44,7 @@ impl CallbackSites {
                         && specialized(module, step_variants, FuncId(i as u32));
                     let output_loop = !f.cold
                         && sig.dest.is_some()
-                        && sig
-                            .params
-                            .iter()
-                            .any(|p| matches!(p, Param::Value(Ty::Ptr(_))))
+                        && sig.params.contains(&Param::Value(Ty::Ptr))
                         && sig.params.iter().any(|p| {
                             matches!(
                                 p,

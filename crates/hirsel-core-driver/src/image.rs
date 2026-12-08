@@ -679,58 +679,6 @@ fn miss() -> io::Error {
     io::Error::other("core image cache miss: damaged or missing external bytes; rebuild the image")
 }
 
-/// Withhold the payload pack from a fresh reader. The parts needed for an
-/// authority walk must still resolve, but neither source nor IR may be there.
-#[test]
-fn image_interface_and_body_heads_are_packed_apart_from_source_and_ir() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = dir.path().join("core");
-    std::fs::create_dir(&core).unwrap();
-    const SOURCE: &str = "pub fn answer() -> u64 { 41 }";
-    std::fs::write(core.join("core.hirsel"), SOURCE).unwrap();
-    let compiler = hirsel_compiler_id::IDENTITY;
-    let product = PackageProduct::sources(
-        compiler,
-        CorpusManifest {
-            core: package("core"),
-            packages: vec![PackageManifest::directory(&core, package("core"), true).unwrap()],
-        },
-        &dir.path().join("products"),
-        &mut Meter::new(false),
-    )
-    .unwrap();
-    let packs = product.image.store_root().join("packs");
-    let isolated = dir.path().join("interface-only");
-    let (mut kept, mut withheld) = (0, 0);
-    for generation in std::fs::read_dir(packs).unwrap().flatten() {
-        let target = isolated.join("packs").join(generation.file_name());
-        for pack in std::fs::read_dir(generation.path()).unwrap().flatten() {
-            if pack.path().extension().is_none_or(|ext| ext != "hpack") {
-                continue;
-            }
-            let bytes = std::fs::read(pack.path()).unwrap();
-            if bytes.windows(SOURCE.len()).any(|s| s == SOURCE.as_bytes()) {
-                withheld += 1;
-            } else {
-                std::fs::create_dir_all(&target).unwrap();
-                std::fs::hard_link(pack.path(), target.join(pack.file_name())).unwrap();
-                kept += 1;
-            }
-        }
-    }
-    assert!(
-        withheld > 0 && kept > 0,
-        "source and interface share a pack"
-    );
-    let image = CoreImage::open(compiler, &isolated).unwrap().unwrap();
-    let path = DefPath::from_full("core@1/core/answer").unwrap();
-    assert!(product.image.demand(&path).unwrap().ir().is_ok());
-    assert!(image.demand_declaration(&path).unwrap());
-    let head = image.demand(&path).unwrap();
-    assert!(head.ir().is_err());
-    assert!(image.file(0).is_err());
-}
-
 #[test]
 fn source_package_image_uses_the_captured_text_and_name() {
     use hirsel_core_resolve::{CapturedSource, ModuleSource};

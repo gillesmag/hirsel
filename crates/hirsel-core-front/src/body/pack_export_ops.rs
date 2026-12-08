@@ -190,7 +190,7 @@ impl Cx<'_, '_, '_> {
         result: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        let Some((adapter_sig, sig_hash, waits)) =
+        let Some((_adapter_sig, sig_hash, waits)) =
             self.e.pack_export_signature(self.p, &mut self.t, callable)
         else {
             self.refuse(
@@ -211,8 +211,7 @@ impl Cx<'_, '_, '_> {
         let bytes32_ty = self.t.mk(TyKind::Array(scalar(Scalar::U8), 32));
         let bytes32_id = self.runtime_type(bytes32_ty, n)?;
         let sig_static = self.e.static_bytes(&sig_hash.0);
-        let sig_ty = self.e.static_ptr(sig_static);
-        let sig_ptr = self.value(sig_ty);
+        let sig_ptr = self.value(Ty::Ptr);
         self.inst(
             Inst::ReadStatic {
                 result: sig_ptr,
@@ -221,9 +220,7 @@ impl Cx<'_, '_, '_> {
             n,
         );
         let waits_byte = self.konst(Ty::Scalar(Scalar::U8), u64::from(waits), n)?;
-        let sig_id = self.e.pack_sig_row(adapter_sig);
-        let pack_ty = self.e.pack_ptr(sig_id);
-        let out_code_slot = self.new_slot(PlaceTy::Value(pack_ty), n);
+        let out_code_slot = self.new_slot(PlaceTy::Value(Ty::Ptr), n);
         let out_code_ptr = self.pointer(out_code_slot, n);
         let out_word_slot = self.new_slot(PlaceTy::Value(Ty::Scalar(Scalar::U64)), n);
         let out_word_ptr = self.pointer(out_word_slot, n);
@@ -273,7 +270,7 @@ impl Cx<'_, '_, '_> {
 
         // Ok(Code[F])
         self.start(ok_block);
-        let handle = self.read_bits(out_code_slot, pack_ty, n);
+        let handle = self.read_bits(out_code_slot, Ty::Ptr, n);
         self.inst(
             Inst::SetCase {
                 address: to,
@@ -284,7 +281,7 @@ impl Cx<'_, '_, '_> {
         if let Some(ok_field) =
             self.runtime_field(to, &[Step::CaseField { case: 0, field: 0 }], ok_ty, n)
         {
-            self.runtime_store(ok_field, &[Step::Field(0)], pack_ty, handle, n);
+            self.runtime_store(ok_field, &[Step::Field(0)], Ty::Ptr, handle, n);
         }
         self.jump(join, &[], n);
 
@@ -431,12 +428,40 @@ impl Cx<'_, '_, '_> {
                 }
             }
             // Word 0 at `(handle & !1)` is the distance from there to the entry, for a
-            // static descriptor and a dynamic handle alike (`ReadMode::PackEntry`).
-            let handle = self.runtime_handle(callee_val, n);
-            let entry_ty = self.e.pack_entry_ptr(sig_id);
-            let entry_addr =
-                self.address(AddressBase::Value(handle), &[], PlaceTy::Value(entry_ty), n);
-            let entry_ptr = self.callable_pointer(entry_addr, ReadMode::PackEntry, entry_ty, n);
+            // static descriptor and a dynamic handle alike.
+            let handle_addr = self.address(
+                AddressBase::Value(callee_val),
+                &[],
+                PlaceTy::Value(Ty::Scalar(Scalar::U64)),
+                n,
+            );
+            let raw_bits = self.read_bits(handle_addr, Ty::Scalar(Scalar::U64), n);
+            let Some(mask) = self.konst(Ty::Scalar(Scalar::U64), !1u64, n) else {
+                return (out_ty, None);
+            };
+            let aligned_bits = self.value(Ty::Scalar(Scalar::U64));
+            self.inst(
+                Inst::Binary {
+                    result: aligned_bits,
+                    op: BinaryOp::BitAnd,
+                    left: raw_bits,
+                    right: mask,
+                    fail: None,
+                },
+                n,
+            );
+            let Some(aligned_ptr) =
+                self.reinterpret(aligned_bits, Ty::Scalar(Scalar::U64), Ty::Ptr, n)
+            else {
+                return (out_ty, None);
+            };
+            let entry_addr = self.address(
+                AddressBase::Value(aligned_ptr),
+                &[],
+                PlaceTy::Value(Ty::Ptr),
+                n,
+            );
+            let entry_ptr = self.callable_pointer(entry_addr, ReadMode::DescriptorCode, n);
 
             let dest = adapter_sig
                 .dest
@@ -498,8 +523,7 @@ impl Cx<'_, '_, '_> {
         ) else {
             return (out_ty, None);
         };
-        let entry_ty = self.b.values[entry_ptr.index()];
-        let Some(is_empty) = self.runtime_compare(entry_ty, entry_ptr, 0, n) else {
+        let Some(is_empty) = self.runtime_compare(Ty::Ptr, entry_ptr, 0, n) else {
             return (out_ty, None);
         };
         let empty_block = self.new_block(&[]);

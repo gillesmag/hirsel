@@ -840,22 +840,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 };
                 self.arg_ty_rooted(pt, t, e, found, roots);
                 if t.0 > HOLE.0
-                    && let Some(expected) = self.known_rooted(pt, found, roots)
-                {
-                    if matches!(
+                    && matches!(
                         self.t.kind(self.bare(t)),
                         TyKind::Fn(_, _, _, Callable::Plain)
-                    ) && self.plain_callable_fit(t, expected)
-                    {
-                        *val = self.fit_plain_callable(*val, expected, e);
-                    } else if self.scoped_callable_view(t, expected) {
-                        self.fit_scoped_descriptor(t, *val, e);
-                        if let Some(from) = *val
-                            && let Ok(Rep::Place(id)) = self.rep(expected)
-                        {
-                            *val = Some(self.snapshot(from, id, e));
-                        }
-                    }
+                    )
+                    && let Some(expected) = self.known_rooted(pt, found, roots)
+                    && self.plain_callable_fit(t, expected)
+                {
+                    *val = self.fit_plain_callable(*val, expected, e);
                 }
                 true
             }
@@ -929,22 +921,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
                 self.arg_ty_rooted(pt, t, e, found, roots);
                 if t.0 > HOLE.0
-                    && let Some(expected) = self.known_rooted(pt, found, roots)
-                {
-                    if matches!(
+                    && matches!(
                         self.t.kind(self.bare(t)),
                         TyKind::Fn(_, _, _, Callable::Plain)
-                    ) && self.plain_callable_fit(t, expected)
-                    {
-                        *val = self.fit_plain_callable(*val, expected, e);
-                    } else if self.scoped_callable_view(t, expected) {
-                        self.fit_scoped_descriptor(t, *val, e);
-                        if let Some(from) = *val
-                            && let Ok(Rep::Place(id)) = self.rep(expected)
-                        {
-                            *val = Some(self.snapshot(from, id, e));
-                        }
-                    }
+                    )
+                    && let Some(expected) = self.known_rooted(pt, found, roots)
+                    && self.plain_callable_fit(t, expected)
+                {
+                    *val = self.fit_plain_callable(*val, expected, e);
                 }
                 true
             }

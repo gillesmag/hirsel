@@ -105,28 +105,6 @@ pub fn base_descriptors_from_tree(
     Ok(take out)
 }
 
-fn read_disk_file_bounded(
-    mut file: HostFile,
-    name: String,
-    limit: u64,
-) -> Result[Bytes, types.Failure] waits {
-    let mut out: Bytes = list.new()
-    let mut chunk: Bytes = list.with_capacity(16384)
-    // Unbounded: reads a file to its end in chunks.
-    loop forever {
-        list.clear(mut chunk)
-        let n = manifest.disk_io(host.read(mut file, mut chunk))?
-        if n == 0 {
-            return Ok(take out)
-        }
-        if list.len(out) + n > limit {
-            return Error(format.disk_fault(name, list.len(out), Malformed))
-        }
-        types.capacity(list.try_reserve(mut out, n))?
-        list.append(mut out, list.slice(chunk, 0, n))
-    }
-}
-
 // Installs a collection entry with an explicit residency and rebuilt
 // descriptor into `tree` (supports both HotPage and ColdPage roots).
 pub fn put_collection_with_residency(

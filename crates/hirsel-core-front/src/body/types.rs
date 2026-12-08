@@ -35,6 +35,21 @@ fn mentions_parameter(types: &impl TyRead, ty: TyId, index: u32) -> bool {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
+    pub(super) fn capture_holds(&self, ty: TyId) -> u8 {
+        // MEM-17: a clone body runs only for a value whose clone passed this check,
+        // so its parameters hold no resource, scoped value or opaque value.
+        let cloned = if self.fd.clone_of.is_some() {
+            !(crate::H_RESOURCE | crate::H_SCOPED | crate::H_OPAQUE)
+        } else {
+            !0
+        };
+        let params = &self.params;
+        let mut read = crate::decls::Params(|i: u32| {
+            crate::param_holds(params.get(i as usize).copied().unwrap_or(0)) & cloned
+        });
+        crate::decls::holds_of(&self.p.decls, &self.t, ty, &mut read)
+    }
+
     /// LANG-12: the constructor `n` of `decl` leaves type parameters open.
     pub(super) fn refuse_open_constructor(
         &mut self,
@@ -246,7 +261,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .then_some((literal, negative))
     }
 
-    /// MEM-29: an element outside core's element modules meets LANG-14's capture mask,
+    /// MEM-29: an element outside core's element module meets the element condition,
     /// with rigid parameters read from their bounds. Refuses at `at` when it does not.
     pub(super) fn element_refused(&mut self, at: NodeId, t: TyId) -> bool {
         let p = self.p;

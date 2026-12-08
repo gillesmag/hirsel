@@ -19,23 +19,20 @@ fn f0 = n0 g0 {
   addr a1 = v20 : u8
   addr a2 = v6 byte v7 : u8
   addr a3 = v6 byte v26 : u8
-  addr a4 = s0 field 0 seq data : ptr(storage seq u8)
-  addr a5 = s0 field 0 seq len : u64
-  addr a6 = s0 field 0 seq cap : u64
+  addr a4 = s0 field 0 byte v3 : ptr
+  addr a5 = s0 field 0 byte v5 : u64
+  addr a6 = s0 field 0 byte v31 : u64
   addr a7 = s0 : t0
 b0(v0: u64):
   live s0
-  address a7
-  carrier a7 static d0 len 5
-  address a4
-  v1: ptr(storage seq u8) = read a4
+  v1: ptr = static d0
   v2: u64 = const 5
   v3: u64 = const 0
   v4: u64 = const 1
   v5: u64 = const 8
   v31: u64 = const 16
   jump b1(v1, v2, v3, v3)
-b1(v6: ptr(storage seq u8), v7: u64, v8: u64, v9: u64):
+b1(v6: ptr, v7: u64, v8: u64, v9: u64):
   v10: bool = lt v9, v0
   branch v10, b2, b12
 b2:
@@ -51,13 +48,13 @@ b4(v16: u64):
   v17: bool = eq v8, v3
   branch v17, b5, b6
 b5:
-  v18: ptr(storage seq u8), v19: u64 = alloc for seq u8 capacity v16 align 1 charge v16
+  v18: ptr, v19: u64 = alloc for seq u8 capacity v16 align 1 charge v16
   jump b7(v18)
 b6:
-  v32: ptr(storage seq u8), v33: u64 = alloc for seq u8 capacity v16 align 1 charge v16 like v6
+  v32: ptr, v33: u64 = alloc for seq u8 capacity v16 align 1 charge v16 like v6
   jump b7(v32)
-b7(v20: ptr(storage seq u8)):
-  v21: ptr(storage seq u8) = const 0x0
+b7(v20: ptr):
+  v21: ptr = const 0x0
   v22: bool = ne v20, v21
   branch v22, b8, b16
 b8:
@@ -90,28 +87,38 @@ b14:
   v35: u64 = wrapping_add v26, v4
   jump b13(v35, v34)
 b15:
+  address a4
+  address a5
+  address a6
   address a7
-  carrier a7 block v6, v7, v8
+  store a4, v6
+  store a5, v7
+  store a6, v8
   drop a7 t0
   dead s0
   return v7, v27
 b16:
+  address a4
+  address a5
+  address a6
   address a7
-  carrier a7 block v6, v7, v8
+  store a4, v6
+  store a5, v7
+  store a6, v8
   drop a7 t0
   dead s0
   raise unwrap
 }
 fn f1 = n1 g1 {
   slot s0 = t1
-  addr a0 = s0 byte v1 : ptr(static d0)
+  addr a0 = s0 byte v1 : ptr
   addr a1 = s0 byte v2 : u64
   addr a2 = s0 byte v3 : u64
-  addr a3 = s0 byte v4 : ptr(static d1)
+  addr a3 = s0 byte v4 : ptr
   addr a4 = s0 byte v5 : u64
   addr a5 = s0 byte v6 : u64
   addr a6 = s0 : t1
-  addr a7 = v12 field 1 : t1
+  addr a7 = v12 byte v2 : t1
 b0(v0: bool):
   live s0
   v1: u64 = const 0
@@ -120,8 +127,8 @@ b0(v0: bool):
   v4: u64 = const 24
   v5: u64 = const 32
   v6: u64 = const 40
-  v7: ptr(static d0) = static d0
-  v8: ptr(static d1) = static d1
+  v7: ptr = static d0
+  v8: ptr = static d1
   v9: u64 = const 5
   v10: u64 = const 1
   address a0
@@ -140,8 +147,8 @@ b0(v0: bool):
   branch v0, b1, b3
 b1:
   v11: u64 = const 56
-  v12: ptr(node rc t1), v13: u64 = alloc for rc t1 v11 align 8 charge v11
-  v14: ptr(node rc t1) = const 0x0
+  v12: ptr, v13: u64 = alloc for rc t1 v11 align 8 charge v11
+  v14: ptr = const 0x0
   v15: bool = ne v12, v14
   branch v15, b2, b4
 b2:

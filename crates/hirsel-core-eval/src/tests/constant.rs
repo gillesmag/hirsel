@@ -133,49 +133,42 @@ type t0 = own "Bytes" {{ data: seq u8 }}
 static d0 = align 1 hex 776964656e
 static d1 = align 1 hex {expected}
 sig g0 = () -> (i8)
-sig g1 = (ptr(pack g3), ptr(place t0)) -> (u8)
-sig g2 = (ptr(storage seq u8), u64, ptr(storage seq u8), u64) -> (i8)
+sig g1 = (ptr, ptr) -> (u8)
+sig g2 = (ptr, u64, ptr, u64) -> (i8)
 sig g3 = (f32) -> (f64)
 sig g4 = () -> ()
-sig g5 = (ptr(descriptor g3)) -> (ptr(pack g3))
 inst n0 = app@1/main/read [] []
 inst n1 = core@1/float/widen [] []
 inst n2 = app@1/main/indirect [] []
 inst n3 = core@1/code/revision [] []
 fn f0 = n0 g0 {{
   slot s0 = t0
-  slot s1 = t0
   addr a0 = s0 : t0
-  addr a1 = s0 field 0 seq data : ptr(storage seq u8)
-  addr a2 = s0 field 0 seq len : u64
-  addr a3 = s1 : t0
-  addr a4 = s1 field 0 seq data : ptr(storage seq u8)
+  addr a1 = s0 field 0 byte v0 : ptr
+  addr a2 = s0 field 0 byte v1 : u64
 b0:
   live s0
-  live s1
+  v0: u64 = const 0
+  v1: u64 = const 8
   address a0
-  v0: ptr(descriptor g3) = descriptor f1, d0
-  v1: ptr(pack g3) = call rt.code_bind g5 (v0)
-  v2: ptr(place t0) = pointer a0
-  v3: u8 = call rt.code_revision g1 (v1, v2)
-  v4: u8 = const 0
-  v5: bool = eq v3, v4
-  branch v5, b1, b2
+  v2: ptr = descriptor f1, d0
+  v3: ptr = pointer a0
+  v4: u8 = call rt.code_revision g1 (v2, v3)
+  v5: u8 = const 0
+  v6: bool = eq v4, v5
+  branch v6, b1, b2
 b1:
-  v6: i8 = const 2
-  return v6
+  v7: i8 = const 2
+  return v7
 b2:
   address a1
   address a2
-  address a3
-  address a4
-  carrier a3 static d1 len 32
-  v7: ptr(storage seq u8) = read a1
-  v8: u64 = read a2
-  v9: ptr(storage seq u8) = read a4
-  v10: u64 = const 32
-  v11: i8 = call rt.compare_bytes g2 (v7, v8, v9, v10)
-  return v11
+  v8: ptr = read a1
+  v9: u64 = read a2
+  v10: ptr = static d1
+  v11: u64 = const 32
+  v12: i8 = call rt.compare_bytes g2 (v8, v9, v10, v11)
+  return v12
 }}
 fn f1 = n1 g3 {{
 b0(v0: f32):
@@ -184,7 +177,7 @@ b0(v0: f32):
 }}
 fn f2 = n2 g4 {{
 b0:
-  v0: ptr(fn g4) = fnref f3
+  v0: ptr = fnref f3
   call v0 g4 ()
   return
 }}

@@ -692,7 +692,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     match r {
                         Rep::None => None,
                         Rep::Scalar(_) => {
-                            let t = r.ty(self.e).unwrap();
+                            let t = r.ty().unwrap();
                             let a = self.address(base, &[step], PlaceTy::Value(t), n);
                             address = Some(a);
                             let result = self.value(t);
@@ -1573,8 +1573,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         let ty = self.t.mk(TyKind::Adt(d, vec![]));
         let region = if self.live() {
-            let region_ty = self.e.token_ptr(IrTokenKind::Region);
-            let result = self.value(region_ty);
+            let result = self.value(Ty::Ptr);
             self.inst(Inst::RegionOpen { result }, n);
             Some(result)
         } else {

@@ -56,30 +56,23 @@ pub(crate) fn convention(
             .entry(t)
             .or_insert_with(|| module.abi_closure(t).hash)
     };
-    let fmt_ty = |t: Ty| match t {
-        Ty::Ptr(_) => "ptr".to_owned(),
-        other => format!("{other:?}"),
-    };
     let mut text = String::new();
     if let Some(d) = s.dest {
         text += &format!("d{:?};", name(d));
     }
     for p in &s.params {
         match *p {
-            Param::Value(t) => text += &format!("v{};", fmt_ty(t)),
+            Param::Value(t) => text += &format!("v{t:?};"),
             Param::Address { place, loan } => {
                 let place = match place {
-                    PlaceTy::Value(t) => fmt_ty(t),
+                    PlaceTy::Value(t) => format!("{t:?}"),
                     PlaceTy::Declared(t) => format!("{:?}", name(t)),
                 };
                 text += &format!("a{loan:?}{place};");
             }
         }
     }
-    text.push('r');
-    for &r in &s.results {
-        text += &format!("{};", fmt_ty(r));
-    }
+    text += &format!("r{:?}", s.results);
     ContentHash::of_parts("hirsel.step-convention.v1", [text.as_bytes()])
 }
 
@@ -124,10 +117,7 @@ pub fn self_contained_over(module: &Module, external: &BTreeMap<ContentHash, Sum
                     }
                     Inst::Call { call } => match body.calls[call.index()].callee {
                         Callee::Direct(function) => defined(function),
-                        Callee::Indirect(_)
-                        | Callee::PackExport(_)
-                        | Callee::Closure(_)
-                        | Callee::Runtime(_) => true,
+                        Callee::Indirect(_) | Callee::PackExport(_) | Callee::Runtime(_) => true,
                     },
                     _ => true,
                 })
@@ -297,18 +287,16 @@ fn contexts(
                         new_bits |= s.calls_values;
                     }
                 }
-                Callee::Indirect(_) | Callee::Closure(_) | Callee::PackExport(_) => {
-                    match spawned.get(&f) {
-                        Some(callees) => pending.extend(callees.iter().map(|&g| (g, context))),
-                        None if context == CHECKED => {
-                            let key = convention_of(site.signature);
-                            if hot.insert(key) {
-                                new_keys.push(key);
-                            }
+                Callee::Indirect(_) | Callee::PackExport(_) => match spawned.get(&f) {
+                    Some(callees) => pending.extend(callees.iter().map(|&g| (g, context))),
+                    None if context == CHECKED => {
+                        let key = convention_of(site.signature);
+                        if hot.insert(key) {
+                            new_keys.push(key);
                         }
-                        None => {}
                     }
-                }
+                    None => {}
+                },
                 // The task inherits the current bound.
                 Callee::Runtime(RtOp::Spawn { .. } | RtOp::SpawnUnit { .. })
                     if context == CHECKED =>
@@ -436,7 +424,7 @@ pub fn specialize_library(module: &mut Module, roots: &[FuncId]) -> Vec<Summary>
     let values = reach(&|b| {
         b.calls
             .iter()
-            .filter(|c| matches!(c.callee, Callee::Indirect(_) | Callee::Closure(_)))
+            .filter(|c| matches!(c.callee, Callee::Indirect(_)))
             .fold(0, |bits, c| {
                 bits | convention_bit(convention(module, c.signature, &mut closures.borrow_mut()))
             })

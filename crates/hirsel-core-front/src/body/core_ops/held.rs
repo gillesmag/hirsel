@@ -19,11 +19,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             &[Arg::Address(input), Arg::Value(hash), Arg::Value(requested)],
             n,
         )?;
-        let ok = self.runtime_nonzero(self.b.values[node.index()], node, n)?;
+        let ok = self.runtime_nonzero(Ty::Ptr, node, n)?;
         self.runtime_admitted(result, ok, [requested, available], n, |cx, to| {
             cx.consume(value, n);
-            let node_ty = cx.b.values[node.index()];
-            cx.runtime_store(to, &[Step::Field(0)], node_ty, node, n);
+            cx.runtime_store(to, &[Step::Field(0)], Ty::Ptr, node, n);
         })
     }
 
@@ -71,8 +70,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let held = cx
                     .runtime_field(pair, &[Step::Field(1)], parts[1], n)
                     .unwrap();
-                let handle_ty = cx.b.values[handle.index()];
-                cx.runtime_store(held, &[Step::Field(0)], handle_ty, handle, n);
+                cx.runtime_store(held, &[Step::Field(0)], Ty::Ptr, handle, n);
             },
         )
     }
@@ -90,33 +88,40 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let id = self.runtime_type(ty, n)?;
         let to = self.new_slot(PlaceTy::Declared(id), n);
         let u64t = Ty::Scalar(Scalar::U64);
-        let kind = if data.is_empty() {
-            hirsel_core_ir::CarrierKind::Empty
+        let length = self.konst(u64t, data.len() as u64, n)?;
+        let zero = self.konst(u64t, 0, n)?;
+        let (start, capacity) = if data.is_empty() {
+            (self.konst(Ty::Ptr, 0, n)?, zero)
         } else {
-            let length = self.konst(u64t, data.len() as u64, n)?;
             let d = self.e.static_bytes(data);
+            let v = self.value(Ty::Ptr);
+            self.inst(Inst::ReadStatic { result: v, data: d }, n);
             if owned {
-                let v_ty = self.e.static_ptr(d);
-                let v = self.value(v_ty);
-                self.inst(Inst::ReadStatic { result: v, data: d }, n);
                 let [ptr, capacity, ..] = self.runtime_row(
                     hirsel_core_ir::RtOp::StaticString,
                     &[Arg::Value(v), Arg::Value(length)],
                     n,
                 )?;
-                hirsel_core_ir::CarrierKind::Block {
-                    block: ptr,
-                    len: length,
-                    capacity,
-                }
+                (ptr, capacity)
             } else {
-                hirsel_core_ir::CarrierKind::Static {
-                    data: d,
-                    len: data.len() as u64,
-                }
+                (v, zero)
             }
         };
-        self.inst(Inst::Carrier { to, kind }, n);
+        for (k, (value, t)) in [(start, Ty::Ptr), (length, u64t), (capacity, u64t)]
+            .into_iter()
+            .enumerate()
+        {
+            let Some(offset) = self.konst(u64t, 8 * k as u64, n) else {
+                return None;
+            };
+            let at = self.address(
+                AddressBase::Address(to),
+                &[Step::Byte(offset)],
+                PlaceTy::Value(t),
+                n,
+            );
+            self.inst(Inst::Store { address: at, value }, n);
+        }
         Some(self.pointer(to, n))
     }
 

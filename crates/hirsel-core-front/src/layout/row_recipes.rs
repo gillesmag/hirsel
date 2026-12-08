@@ -173,9 +173,6 @@ impl<'p, T: TyRead> Shapes<'p, T> {
         carried: Carried,
         demands: Vec<Demand>,
     ) -> Option<ShapeRecipe> {
-        if matches!(carried, Carried::Value(Ty::Ptr(_))) {
-            return None;
-        }
         let (_, len) = self.recipes?;
         for (i, demand) in demands.iter().enumerate() {
             match &demand.step {
@@ -227,10 +224,6 @@ impl<'p, T: TyRead> Shapes<'p, T> {
                         .position(|d| d.observed == Observed::Sig(sig));
                     self.complete &= found.is_some();
                     SigRef(found.unwrap_or_default() as u32)
-                }
-                fn pointee(&mut self, _: hirsel_core_layout::PtRef) -> hirsel_core_layout::PtRef {
-                    self.complete = false;
-                    hirsel_core_layout::PtRef(0)
                 }
             }
             let mut shape = Shape::clone(shape);
@@ -285,9 +278,6 @@ impl<'p, T: TyRead> Shapes<'p, T> {
                         Observed::Sig(id) => id,
                         _ => panic!("recipe sig operand"),
                     }
-                }
-                fn pointee(&mut self, _: hirsel_core_layout::PtRef) -> hirsel_core_layout::PtRef {
-                    unreachable!("pointee recipes are not cached")
                 }
             }
             let mut shape = Shape::clone(&recipe.shape);

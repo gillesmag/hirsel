@@ -176,10 +176,7 @@ pub(super) fn app_functions(
             "forest_page",
         ] {
             let f = &test.functions[functions[name].index()];
-            if !matches!(
-                test.signatures[f.signature.index()].results.as_slice(),
-                [hirsel_core_ir::Ty::Ptr(_)]
-            ) {
+            if test.signatures[f.signature.index()].results != [hirsel_core_ir::Ty::Ptr] {
                 let printed = hirsel_core_ir::text::print(module);
                 let marker = format!("fn f{} =", functions[name].0);
                 let body = printed

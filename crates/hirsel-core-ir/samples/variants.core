@@ -41,11 +41,10 @@ type t1 = own "Cell" { r: t0 }
 type t2 = own "Maybe" | None { } | Some { r: t0 }
 type t3 = own "Row" { cells: array 3 t1 }
 type t4 = own "Words" { items: array 3 u64 }
-sig g0 = (u64) -> (ptr p0)
+sig g0 = (u64) -> (ptr)
 sig g1 = (u64) -> (u32)
 sig g2 = (u64) -> (u64)
 sig g3 = (u64) -> never
-pointee p0 = node t0
 inst n0 = samples@0/variants/mk [] []
 inst n1 = samples@0/variants/maybe [] []
 inst n2 = samples@0/variants/row [] []
@@ -58,8 +57,8 @@ fn f0 = n0 g0 {
 b0(v0: u64):
   v1: u64 = const 40
   v4: u64 = const 8
-  v2: ptr p0, v3: u64 = alloc resource t0 grant 0 v4 align 8 charge v1
-  v5: ptr p0 = const 0x0
+  v2: ptr, v3: u64 = alloc resource t0 grant 0 v4 align 8 charge v1
+  v5: ptr = const 0x0
   v6: bool = ne v2, v5
   branch v6, b1, b2
 b1:
@@ -73,7 +72,7 @@ b2:
 fn f1 = n1 g1 {
   slot s0 = t2                         ; m
   addr a0 = s0 : t2
-  addr a1 = s0 case 1 0 : ptr p0       ; Some.r
+  addr a1 = s0 case 1 0 : ptr          ; Some.r
 b0(v0: u64):
   live s0
   address a0
@@ -85,7 +84,7 @@ b1:
   set_case a0, 0
   jump b3
 b2:
-  v3: ptr p0 = call f0 g0 (v0)         ; nothing is live yet: no successor
+  v3: ptr = call f0 g0 (v0)            ; nothing is live yet: no successor
   set_case a0, 1
   store a1, v3
   jump b3
@@ -98,9 +97,9 @@ b3:
 fn f2 = n2 g2 {
   slot s0 = t3                         ; row
   addr a0 = s0 : t3
-  addr a1 = s0 field 0 element v1 field 0 : ptr p0       ; cells[0].r
-  addr a2 = s0 field 0 element v3 field 0 : ptr p0       ; cells[1].r
-  addr a3 = s0 field 0 element v5 field 0 : ptr p0       ; cells[2].r
+  addr a1 = s0 field 0 element v1 field 0 : ptr          ; cells[0].r
+  addr a2 = s0 field 0 element v3 field 0 : ptr          ; cells[1].r
+  addr a3 = s0 field 0 element v5 field 0 : ptr          ; cells[2].r
   addr a4 = s0 field 0 element v1 : t1                   ; cells[0]
   addr a5 = s0 field 0 element v3 : t1                   ; cells[1]
   addr a6 = s0 field 0 element v0 field 0 deref field 0 : u64   ; cells[i].r.id
@@ -116,12 +115,12 @@ b0(v0: u64):
   address a3
   address a4
   address a5
-  v6: ptr p0 = call f0 g0 (v2)
+  v6: ptr = call f0 g0 (v2)
   store a1, v6
   v7: u64 = const 2
-  v8: ptr p0 = call f0 g0 (v7) fail b2
+  v8: ptr = call f0 g0 (v7) fail b2
   store a2, v8
-  v9: ptr p0 = call f0 g0 (v4) fail b3
+  v9: ptr = call f0 g0 (v4) fail b3
   store a3, v9
   address a0
   address a6 fail b1

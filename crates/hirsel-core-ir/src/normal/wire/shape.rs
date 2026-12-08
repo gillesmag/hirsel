@@ -235,7 +235,6 @@ pub(super) fn write_codecs<T: Wire>(
 pub(in crate::normal) fn encode_closure(
     rows: &[ClosureRow],
     signatures: &[Signature],
-    pointees: &[Pointee],
     out: &mut Write<'_, '_, '_>,
 ) {
     out.closure = true;
@@ -250,10 +249,6 @@ pub(in crate::normal) fn encode_closure(
     out.count(signatures.len());
     for sig in signatures {
         sig.write(out);
-    }
-    out.count(pointees.len());
-    for pt in pointees {
-        pt.write(out);
     }
 }
 

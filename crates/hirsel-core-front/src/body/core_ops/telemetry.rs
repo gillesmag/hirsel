@@ -67,7 +67,7 @@ impl Cx<'_, '_, '_> {
         let bytes = match self.rep(ty) {
             Ok(Rep::Scalar(Ty::Scalar(s))) => s.size(),
             Ok(Rep::Scalar(Ty::Vector(v))) => v.size(),
-            Ok(Rep::Scalar(Ty::Ptr(_))) => hirsel_core_layout::POINTER,
+            Ok(Rep::Scalar(Ty::Ptr)) => hirsel_core_layout::POINTER,
             Ok(Rep::Place(id)) => self.e.size(id),
             // An empty record holds nothing; a type with no layout is reported where
             // its size is read.

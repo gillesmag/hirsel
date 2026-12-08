@@ -571,7 +571,7 @@ impl Unit {
             drop(exit);
             let status = wait_pid(process.pid())?;
             if status.success() && part.is_file() {
-                hirsel_host_tools::durable_publish(&part, &self.image)?;
+                hirsel_durable_publish::durable_publish(&part, &self.image)?;
                 self.due = Some(Instant::now());
             } else {
                 eprintln!(

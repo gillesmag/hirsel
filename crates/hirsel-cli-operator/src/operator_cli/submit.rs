@@ -686,7 +686,7 @@ fn write_plan_out(path: &Path, env: &Envelope) -> Result<(), Failure> {
     bytes.push(b'\n');
     file.write_all(&bytes).map_err(Failure::io)?;
     let (_, staged) = file.into_parts();
-    hirsel_host_tools::durable_publish(&staged, path).map_err(Failure::io)?;
+    hirsel_durable_publish::durable_publish(&staged, path).map_err(Failure::io)?;
     staged.keep().map(drop).map_err(|e| Failure::io(e.error))
 }
 

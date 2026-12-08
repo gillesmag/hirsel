@@ -13,6 +13,9 @@ impl FunctionEmitter<'_> {
         has_status: bool,
     ) {
         self.debug_location = debug.map(|(_, location)| location);
+        // The private body owns the law observation. Forwarding its raised
+        // status through the public ABI must not leave that call a second time.
+        self.law = None;
         self.view_invariants.clear();
         // The wrapper has no slots of its own.
         self.scoped = hirsel_core_ir::extent::ScopedSlots::none(0);

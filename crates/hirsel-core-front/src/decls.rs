@@ -103,33 +103,6 @@ pub(crate) fn declared_bound_names(b: u16) -> impl Iterator<Item = &'static str>
         .filter(move |(bit, _)| b & bit != 0)
         .map(|(_, name)| name)
 }
-/// Holds bits (OWN-2).
-pub const H_RESOURCE: u8 = 1;
-pub const H_CAPABILITY: u8 = 2;
-pub const H_SCOPED: u8 = 4;
-pub const H_REGION: u8 = 8;
-/// An owner without a copy contract (OWN-2).
-pub const H_OPAQUE: u8 = 16;
-/// A foreign handle outside its owning resource (OWN-2 and FFI-6).
-pub const H_RAW_HANDLE: u8 = 32;
-
-/// What a rigid type parameter may hold (OWN-2): every category its bounds do not
-/// exclude. `plain` and `shareable` exclude resources, scoped values and region
-/// references, and `shareable` also excludes raw handles. `inert` and `codec` exclude
-/// every held category.
-pub fn param_holds(bounds: u16) -> u8 {
-    let all = H_RESOURCE | H_CAPABILITY | H_SCOPED | H_REGION | H_OPAQUE | H_RAW_HANDLE;
-    if bounds & (CODEC | INERT) != 0 {
-        0
-    } else if bounds & SHAREABLE != 0 {
-        H_CAPABILITY
-    } else if bounds & (PLAIN | SHAREABLE) != 0 {
-        all & !(H_RESOURCE | H_SCOPED | H_REGION | H_OPAQUE)
-    } else {
-        all
-    }
-}
-
 /// A kind (OWN-3). `Generic` is a rigid type parameter without the `plain` bound.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
@@ -171,8 +144,13 @@ mod holds;
 mod roles;
 mod type_queries;
 mod validation;
-pub use holds::ParamSet;
-pub(crate) use holds::{Params, bounded, close_facts, holds_components, holds_nothing, holds_of};
+pub use holds::{
+    H_CAPABILITY, H_OPAQUE, H_RAW_HANDLE, H_REGION, H_RESOURCE, H_SCOPED, ParamSet, param_holds,
+};
+pub(crate) use holds::{
+    H_COMMUNICATION_HANDLE, H_OTHER_RESOURCE, Params, bounded, close_facts, holds_components,
+    holds_nothing, holds_of,
+};
 pub use roles::Role;
 pub(crate) use roles::{is_core_prelude, is_grant_type, nominal_bounds};
 pub(crate) use type_queries::LayoutKinds;
@@ -377,7 +355,7 @@ pub(crate) enum Pending {
         rule: &'static str,
     },
     /// A type argument of a generic other than Option and Result is not scoped (OWN-19);
-    /// a `Cell`'s element meets LANG-14's capture mask with these rigid bounds (MEM-29).
+    /// A `Cell`'s element meets the element condition with these rigid bounds (MEM-29).
     NotScoped {
         ty: TyId,
         site: Site,

@@ -1,0 +1,14 @@
+[package]
+name = "hirsel-durable-publish"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+libc = { version = "0.2", default-features = false }
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }
+tempfile = "3"

@@ -209,10 +209,7 @@ fn check(module: &Module, budget: &Debit<'_>, checks: Checks) -> Result<(), Erro
                         Callee::Direct(f) if module.functions[f.index()].body.is_some() => {
                             connect(node, entries[f.index()])?;
                         }
-                        Callee::Direct(_)
-                        | Callee::Indirect(_)
-                        | Callee::PackExport(_)
-                        | Callee::Closure(_) => {
+                        Callee::Direct(_) | Callee::Indirect(_) | Callee::PackExport(_) => {
                             if reentrant {
                                 connect(node, external)?;
                             }

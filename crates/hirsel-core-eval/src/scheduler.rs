@@ -596,6 +596,7 @@ impl<'m> Machine<'m> {
             trace: Some(Vec::new()),
             dests: 0,
             glue: Vec::new(),
+            glue_entry: 0,
             admissions: 0,
             instructions: 0,
             wall_deadline: None,

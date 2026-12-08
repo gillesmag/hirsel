@@ -118,9 +118,6 @@ impl Recipe {
                 fn sig(&mut self, sig: crate::SigRef) -> crate::SigRef {
                     sig
                 }
-                fn pointee(&mut self, pt: crate::PtRef) -> crate::PtRef {
-                    pt
-                }
             }
             let mut mapper = OnlyRows(map);
             for field in drop.fields.iter_mut().flatten() {
@@ -700,7 +697,6 @@ impl Sendable {
             | FieldTy::ScopedFn(_)
             | FieldTy::Dest
             | FieldTy::Writer
-            | FieldTy::Ptr(_)
             | FieldTy::View(_)
             | FieldTy::RegionRef(_) => false,
             FieldTy::Text
@@ -712,12 +708,10 @@ impl Sendable {
             | FieldTy::Scalar(_)
             | FieldTy::Vector(_)
             | FieldTy::Fn(_)
-            | FieldTy::Descriptor(_)
             | FieldTy::OwnFn(_)
             | FieldTy::Arc(_)
             | FieldTy::Shared(_)
             | FieldTy::Code(_)
-            | FieldTy::CodeSlot(_)
             | FieldTy::Handle(_)
             | FieldTy::FrozenBytes => true,
         }
@@ -746,11 +740,9 @@ fn owned_rows(shapes: &[Row], send: &mut Sendable, ty: &FieldTy, rows: &mut Vec<
         FieldTy::Scalar(_)
         | FieldTy::Vector(_)
         | FieldTy::Fn(_)
-        | FieldTy::Descriptor(_)
         | FieldTy::ScopedFn(_)
         | FieldTy::Dest
         | FieldTy::Writer
-        | FieldTy::Ptr(_)
         | FieldTy::View(_)
         | FieldTy::Text
         | FieldTy::Link(_)
@@ -765,7 +757,6 @@ fn owned_rows(shapes: &[Row], send: &mut Sendable, ty: &FieldTy, rows: &mut Vec<
         | FieldTy::RegionRef(_)
         | FieldTy::OwnFn(_)
         | FieldTy::Code(_)
-        | FieldTy::CodeSlot(_)
         | FieldTy::Handle(_) => false,
     }
 }
@@ -1177,7 +1168,6 @@ fn drops(
         | FieldTy::Map(..)
         | FieldTy::OwnFn(_)
         | FieldTy::Code(_)
-        | FieldTy::CodeSlot(_)
         | FieldTy::Handle(_) => true,
         FieldTy::Array(e, n) => *n > 0 && drops(shapes, e, drop, zero),
         _ => false,

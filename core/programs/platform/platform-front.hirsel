@@ -86,6 +86,20 @@ fn lower_front_name(name: String) -> String {
     take lower
 }
 
+// The Hub's first named HTTP Front supplies the origin for the children it registers.
+fn place_front_origin(fronts: List[operator.Front]) -> String {
+    for front in fronts {
+        if let Http(_) = view front.forward {
+            for named in front.names {
+                if !string.starts_with(named.name, "*.") {
+                    return "https://\(lower_front_name(named.name))"
+                }
+            }
+        }
+    }
+    ""
+}
+
 fn front_challenge(named: operator.FrontName) -> operator.FrontChallenge {
     match named.challenge {
         Some(method) => method,

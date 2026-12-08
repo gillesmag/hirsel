@@ -12,7 +12,7 @@ typedef union {
     int64_t i64[4];  uint64_t u64[4]; double f64[4];
 } VectorBytes;
 typedef struct { word lanes[4], bytes; } MapHash;
-typedef struct { word hash[4]; uint32_t size; uint8_t bytes[32]; } GlueEntry;
+typedef struct { word w[4]; } GlueEntry;
 // The words before `glue_items` are the fixed word `hirsel_invocation`: the
 // lowering reads and writes them at the offsets of layout.h. The rest is the
 // runtime's own.
@@ -25,6 +25,7 @@ typedef struct {
     word next_dest_id;
     GlueEntry *glue_items;
     size_t glue_len, glue_cap;
+    GlueEntry glue_pop_buf;
     MapHash map_hash;
     MapHash map_strong;
     word map_fast[2];
@@ -82,10 +83,6 @@ extern void hirsel_core_sha256_blocks(uint32_t *, const uint8_t *, uint64_t);
 extern void hirsel_core_sha512_blocks(uint64_t *, const uint8_t *, uint64_t);
 extern void hirsel_core_sha1_blocks(uint32_t *, const uint8_t *, uint64_t);
 extern void hirsel_core_sha1_compress(uint32_t *, const uint8_t *, uint64_t);
-extern uint32_t hirsel_core_crc32c(uint32_t, const uint8_t *, uint64_t);
-extern uint64_t hirsel_core_crc64nvme(uint64_t, const uint8_t *, uint64_t);
-extern uint32_t hirsel_core_crc32c_combine(uint32_t, uint32_t, uint64_t);
-extern uint64_t hirsel_core_crc64nvme_combine(uint64_t, uint64_t, uint64_t);
 extern uint64_t hirsel_core_xxh3_short(const uint8_t *, uint64_t);
 extern void hirsel_core_xxh3_stripes(uint64_t *, const uint8_t *, const uint8_t *, uint64_t);
 extern void hirsel_core_argon2id_raw(

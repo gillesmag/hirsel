@@ -29,7 +29,7 @@ b0(v0: u64):
   v4: u64 = const 130
   v5: u64 = const 131
   v6: u8 = const 0
-  v7: ptr(static d0) = static d0
+  v7: ptr = static d0
   v24: u64 = const 12
   call rt.work_steps g1 (v5, v24, v2)
   jump b1(v2)
@@ -113,7 +113,7 @@ fn f0 = n0 g0 {
   slot s0 = t0
   addr a0 = s0 : t0
   addr a1 = v0 : t0
-b0(v0: ptr(place t0)):
+b0(v0: ptr):
   live s0
   address a0
   address a1
@@ -132,7 +132,7 @@ fn f1 = n1 g1 {
   addr a4 = a0 field 0 : u64
   addr a5 = a0 field 1 : u64
   addr a6 = a0 field 2 : u64
-b0(v0: ptr(place t1), v1: u64, v2: u64):
+b0(v0: ptr, v1: u64, v2: u64):
   live s0
   address a0
   address a1

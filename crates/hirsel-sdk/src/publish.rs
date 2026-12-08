@@ -1,7 +1,7 @@
 //! Publish a complete Place binding while preserving unrelated user files, and the
 //! content-named kernels Place bindings share (invariant D).
 use super::Error;
-use hirsel_host_tools::{durable_publish, sync_dir};
+use hirsel_durable_publish::{durable_publish, sync_dir};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::{
     collections::BTreeMap,

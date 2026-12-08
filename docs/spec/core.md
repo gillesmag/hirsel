@@ -113,8 +113,8 @@ the format's u32 field. Fixed-width scalar and key writers return unit.
 | `SpanBuilder[T, in r]`, `Builder[T, in r]` | own, affine | none | 16 | region reference, opaque owner |
 | `Unique` | plain | `shareable`, `send`, `key` | 8 | nothing |
 | `Task[R]` | resource, mechanical | none | 8 | resource, and R's |
-| `Sender[T]`, `Receiver[T]` | resource, mechanical | `send` | 24 | resource |
-| `Latest[T]` | resource, mechanical | `send` | 8 | resource |
+| `Sender[T]`, `Receiver[T]` | resource, mechanical | `send` | 24 | communication resource (LANG-14), and T's |
+| `Latest[T]` | resource, mechanical | `send` | 8 | communication resource (LANG-14), and T's |
 | `Client[T]`, `Inbox[T]` | resource, mechanical | `send` | 8 | resource |
 | `Flow` | resource, mechanical | none | 8 | resource |
 | `Sink[T]`, `Into[T]`, `Port[T]` | plain | `shareable`, `send` | 8 | nothing |
@@ -391,7 +391,8 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   | Argon2id | Admitted. |
   | Map hashing and placement | Admitted. Reachable Map hashing sets `mapKey` and uses the key delivered through the [compute ABI](sdk.md#compute-call-abi-v2). |
   | `net.class` | Admitted. |
-  | ML-DSA-65 verification and Data decode (`RtOp::DataDecode`) | Refused at compile time. |
+  | ML-DSA-65 verification | Refused at compile time. |
+  | `std.data.decode` | Refused at compile time when an export reaches `RtOp::DataDecode`. The freestanding runtime has no witness decoder. |
 - **SHA-1 blocks.** `sha1.blocks(mut h, b)` applies RFC 3174 compression to the
   64-byte blocks of `b` and its RFC 3174 padding, updating the five state words
   `h`. This call is `noalloc` and takes one step plus the work steps of `b`

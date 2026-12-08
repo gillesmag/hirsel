@@ -116,14 +116,13 @@ fn holds_names(h: u8) -> String {
 }
 
 fn concrete_rows_reaching_rigid(module: &Module) -> Vec<(String, String)> {
-    use hirsel_core_layout::{PtRef, RefVisit, SigRef, TypeRef};
+    use hirsel_core_layout::{RefVisit, SigRef, TypeRef};
     struct Types(Vec<u32>);
     impl RefVisit for Types {
         fn ty(&mut self, r: TypeRef) {
             self.0.push(r.0);
         }
         fn sig(&mut self, _: SigRef) {}
-        fn pointee(&mut self, _: PtRef) {}
     }
     let mut found = vec![];
     for shape in module.types.iter().filter(|s| !s.name.contains('$')) {

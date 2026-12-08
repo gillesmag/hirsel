@@ -192,7 +192,7 @@ impl PlatformPack {
             index_bytes,
             signature: detached.into_inner().expect("writer sealed the pack"),
         };
-        hirsel_host_tools::durable_publish(staged.path(), &Self::path(directory, &selection))?;
+        hirsel_durable_publish::durable_publish(staged.path(), &Self::path(directory, &selection))?;
         Ok(selection)
     }
     pub fn path(directory: &Path, selection: &PlatformSelection) -> PathBuf {

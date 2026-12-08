@@ -460,12 +460,8 @@ static word glue_mark(void) {
     return (word)invocation.glue_len;
 }
 
-static void glue_push(addr src, uint32_t size, word h0, word h1, word h2, word h3) {
+static void glue_push(word a, word b, word c, word d) {
     if (stopped()) return;
-    if (size > 32 || (size && !fits(src, size))) {
-        invocation.status = HIRSEL_STATUS_ENGINE;
-        return;
-    }
     if (invocation.glue_len == invocation.glue_cap) {
         size_t next_cap = invocation.glue_cap ? invocation.glue_cap * 2 : 32;
         GlueEntry *next = physical_alloc((word)next_cap * sizeof(GlueEntry), _Alignof(GlueEntry), 0);
@@ -477,26 +473,13 @@ static void glue_push(addr src, uint32_t size, word h0, word h1, word h2, word h
         invocation.glue_items = next;
         invocation.glue_cap = next_cap;
     }
-    GlueEntry entry = {{h0, h1, h2, h3}, size, {0}};
-    if (size) __builtin_memcpy(entry.bytes, (const uint8_t *)(uintptr_t)src, size);
-    invocation.glue_items[invocation.glue_len++] = entry;
+    invocation.glue_items[invocation.glue_len++] = (GlueEntry){{a, b, c, d}};
 }
 
-static uint32_t glue_pop(word mark, addr dst, uint32_t size, word h0, word h1, word h2, word h3) {
+static addr glue_pop(word mark) {
     if ((word)invocation.glue_len <= mark) return 0;
-    GlueEntry entry = invocation.glue_items[--invocation.glue_len];
-    if (size > 32
-        || entry.size != size
-        || entry.hash[0] != h0
-        || entry.hash[1] != h1
-        || entry.hash[2] != h2
-        || entry.hash[3] != h3
-        || (size && !fits(dst, size))) {
-        invocation.status = HIRSEL_STATUS_ENGINE;
-        return 0;
-    }
-    if (size) __builtin_memcpy((uint8_t *)(uintptr_t)dst, entry.bytes, size);
-    return 1;
+    invocation.glue_pop_buf = invocation.glue_items[--invocation.glue_len];
+    return (addr)(uintptr_t)&invocation.glue_pop_buf;
 }
 
 static void glue_cut(word mark) {

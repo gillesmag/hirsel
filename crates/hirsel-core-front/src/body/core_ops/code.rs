@@ -1,8 +1,23 @@
 //! `code.identity`, `code.revision` and `code.type_text`: reads of PROG-9 texts.
 use super::*;
-use hirsel_core_ir::CarrierKind;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
+    /// The address the word at `offset` in `descriptor` names. A descriptor
+    /// holds its code and its revision carrier as their distances from itself,
+    /// so its bytes are the same wherever the program is loaded.
+    pub(super) fn descriptor_target(
+        &mut self,
+        descriptor: ValueId,
+        offset: u64,
+        n: NodeId,
+    ) -> Option<ValueId> {
+        let word = Ty::Scalar(Scalar::U64);
+        let distance = self.descriptor_word(descriptor, offset, word, n)?;
+        let base = self.reinterpret(descriptor, Ty::Ptr, word, n)?;
+        let (address, _) = self.list_arith(ArithOp::Add, ArithMode::Wrapping, base, distance, n);
+        self.reinterpret(address, word, Ty::Ptr, n)
+    }
+
     /// `code.revision(s)`: the descriptor's third word names the function's
     /// revision carrier, a length word then the revision's 32 bytes, which
     /// the link defines from the program's reach; a unit linked without it
@@ -13,8 +28,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        let descriptor = self.code_descriptor(value, n)?;
+        let (descriptor, _) = self.code_descriptor(value, n)?;
+        let carrier = self.descriptor_target(descriptor, 16, n)?;
         let word = Ty::Scalar(Scalar::U64);
+        let length = self.descriptor_word(carrier, 0, word, n)?;
         let TyKind::Adt(_, arguments) = self.t.kind(result).clone() else {
             self.gap(
                 n,
@@ -23,22 +40,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return None;
         };
         let payload = arguments[0];
-        let payload_id = self.runtime_type(self.bare(payload), n)?;
-        let rev = self.new_slot(PlaceTy::Declared(payload_id), n);
-        self.inst(
-            Inst::Carrier {
-                to: rev,
-                kind: CarrierKind::DescriptorRevision { descriptor },
-            },
-            n,
-        );
-        let len_at = self.address(
-            AddressBase::Address(rev),
-            &[Step::Seq(SeqWord::Len)],
-            PlaceTy::Value(word),
-            n,
-        );
-        let length = self.read_bits(len_at, word, n);
         let id = self.runtime_type(result, n)?;
         let to = self.new_slot(PlaceTy::Declared(id), n);
         let none = self.runtime_compare(word, length, 0, n)?;
@@ -55,15 +56,20 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             n,
         );
         let at = self.runtime_field(to, &[Step::CaseField { case: 1, field: 0 }], payload, n)?;
-        let bytes = self.konst(word, 24, n)?;
-        self.inst(
-            Inst::Copy {
-                to: at,
-                from: rev,
-                bytes,
-            },
+        // A non-owning `Bytes` `{bytes, length, 0}` over the static carrier.
+        let eight = self.konst(word, 8, n)?;
+        let bytes = self.address(
+            AddressBase::Value(carrier),
+            &[Step::Byte(eight)],
+            PlaceTy::Value(Ty::Scalar(Scalar::U8)),
             n,
         );
+        let bytes = self.pointer(bytes, n);
+        let zero = self.konst(word, 0, n)?;
+        let view = self.pointer(at, n);
+        self.sequence_word(view, 0, Ty::Ptr, bytes, n);
+        self.sequence_word(view, 8, word, length, n);
+        self.sequence_word(view, 16, word, zero, n);
         self.jump(join, &[], n);
         self.start(no);
         self.inst(
@@ -98,13 +104,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
             return None;
         };
-        let to = self.identity_carrier_slot(result, n)?;
+        let bytes = self.value(Ty::Ptr);
         let length = self.value(Ty::Scalar(Scalar::U64));
         let (data, bits) = if crate::types::has_param(&self.t, ty) {
             self.descriptor_recipes
                 .type_texts
                 .push(crate::body::templates::TypeTextSite {
-                    carrier: to,
+                    data: bytes,
                     length,
                     recipe,
                 });
@@ -114,20 +120,20 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             (self.e.static_bytes(text.as_bytes()), text.len() as u64)
         };
         self.inst(
+            Inst::ReadStatic {
+                result: bytes,
+                data,
+            },
+            n,
+        );
+        self.inst(
             Inst::Const {
                 result: length,
                 bits,
             },
             n,
         );
-        self.inst(
-            Inst::Carrier {
-                to,
-                kind: CarrierKind::Static { data, len: bits },
-            },
-            n,
-        );
-        let value = self.pointer(to, n);
+        let value = self.identity_carrier(bytes, length, result, n)?;
         self.temp(result, Some(value));
         Some(value)
     }
@@ -140,26 +146,33 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        let descriptor = self.code_descriptor(value, n)?;
-        let Some(to) = self.identity_carrier_slot(result, n) else {
+        let (descriptor, length) = self.code_descriptor(value, n)?;
+        let offset = self.konst(Ty::Scalar(Scalar::U64), 24, n)?;
+        let at = self.address(
+            AddressBase::Value(descriptor),
+            &[Step::Byte(offset)],
+            PlaceTy::Value(Ty::Scalar(Scalar::U8)),
+            n,
+        );
+        let bytes = self.pointer(at, n);
+        let Some(value) = self.identity_carrier(bytes, length, result, n) else {
             self.gap(n, "StaticFn identity carrier is not built");
             return None;
         };
-        self.inst(
-            Inst::Carrier {
-                to,
-                kind: CarrierKind::DescriptorIdentity { descriptor },
-            },
-            n,
-        );
-        let value = self.pointer(to, n);
         self.temp(result, Some(value));
         Some(value)
     }
 
-    fn identity_carrier_slot(&mut self, result: TyId, n: NodeId) -> Option<AddressId> {
+    /// A `Bytes` view `{bytes, length, 0}` of static identity bytes.
+    pub(super) fn identity_carrier(
+        &mut self,
+        bytes: ValueId,
+        length: ValueId,
+        result: TyId,
+        n: NodeId,
+    ) -> Option<ValueId> {
         // A generic `identity[F]` result keeps its anchor on the StaticFn
-        // parameter. The carrier layout is still the ordinary Bytes row, so
+        // parameter.  The carrier layout is still the ordinary Bytes row, so
         // erase only that semantic anchor when asking the emitter for storage.
         let bare = self.bare(result);
         let id = self
@@ -170,6 +183,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.gap(n, "runtime operand layout is not built");
             return None;
         };
-        Some(self.new_slot(PlaceTy::Declared(id), n))
+        let to = self.new_slot(PlaceTy::Declared(id), n);
+        let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
+        let carrier = self.pointer(to, n);
+        self.sequence_word(carrier, 0, Ty::Ptr, bytes, n);
+        self.sequence_word(carrier, 8, Ty::Scalar(Scalar::U64), length, n);
+        self.sequence_word(carrier, 16, Ty::Scalar(Scalar::U64), zero, n);
+        Some(self.pointer(to, n))
     }
 }

@@ -290,7 +290,8 @@ impl Images<'_> {
         let path = resting(self.stores.produced, &offer.builders).join(key.to_string());
         let open = || PackageImage::open(self.compiler, &path, key, offer.builders.clone());
         let mut image = open()?;
-        if image.is_none() && remote.receive_image(&store, &offer, &path)? {
+        if image.is_none() {
+            remote.receive_image(&store, &offer, &path)?;
             image = open()?;
         }
         Ok(image.filter(|image| image.identity == offer.root))

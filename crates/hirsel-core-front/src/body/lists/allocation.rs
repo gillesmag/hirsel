@@ -24,8 +24,7 @@ impl Cx<'_, '_, '_> {
         let cap = self.carrier_word(head, carrier, SeqWord::Cap, n);
         let data = self.carrier_word(head, carrier, SeqWord::Data, n);
         let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
-        let storage_ty = self.b.values[data.index()];
-        let null = self.konst(storage_ty, 0, n)?;
+        let null = self.konst(Ty::Ptr, 0, n)?;
         let owns = self.list_compare(CompareOp::Ne, cap, zero, n);
         let key = self.list_choose(owns, data, null, n);
         let (place, align) = if file {
@@ -52,10 +51,9 @@ impl Cx<'_, '_, '_> {
         align: u64,
         n: NodeId,
     ) -> (ValueId, ValueId) {
-        let kind = AllocKind::own(plan.edge.clone());
-        let alloc_ty = self.e.alloc_ptr(&kind, None);
-        let block = self.value(alloc_ty);
+        let block = self.value(Ty::Ptr);
         let available = self.value(Ty::Scalar(Scalar::U64));
+        let kind = AllocKind::own(plan.edge.clone());
         self.inst(
             Inst::Alloc {
                 result: block,

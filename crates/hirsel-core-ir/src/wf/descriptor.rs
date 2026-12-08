@@ -17,21 +17,14 @@ pub(super) fn descriptor_ref(c: &mut Ctx, inst: &Inst) -> R {
         spawn.is_none_or(|s| s.x.index().max(s.r.index()) < c.m.types.len()),
         || "unknown type".into(),
     )?;
-    let sig =
-        c.m.functions
-            .get(function.index())
-            .map(|f| f.signature)
-            .ok_or_else(|| "bad descriptor reference".to_string())?;
-    let pt_ok = match c.ty(result)? {
-        Ty::Ptr(pt) => c.m.pointees.get(pt.index()) == Some(&Pointee::Descriptor(sig)),
-        _ => false,
-    };
     need(
-        c.m.statics
-            .get(identity.index())
-            .and_then(Static::literal_bytes)
-            .is_some()
-            && pt_ok,
+        function.index() < c.m.functions.len()
+            && c.m
+                .statics
+                .get(identity.index())
+                .and_then(Static::literal_bytes)
+                .is_some()
+            && c.ty(result)? == Ty::Ptr,
         || "bad descriptor reference".into(),
     )
 }

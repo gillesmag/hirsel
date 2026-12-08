@@ -159,13 +159,13 @@ pub(super) fn publications(
     Some(returns)
 }
 
-fn pointer(b: &mut Body, ty: Ty) -> ValueId {
+fn pointer(b: &mut Body) -> ValueId {
     let v = ValueId(b.values.len() as u32);
-    b.values.push(ty);
+    b.values.push(Ty::Ptr);
     v
 }
 
-fn lower_returns(b: &mut Body, returns: &[Return], ptr_ty: Ty) {
+fn lower_returns(b: &mut Body, returns: &[Return]) {
     let entry = b.blocks[0].params.get(&b.pools.values).unwrap().to_vec();
     let dest = entry[0];
     b.blocks[0].params = PoolRange::push(&mut b.pools.values, entry[1..].iter().copied());
@@ -177,7 +177,7 @@ fn lower_returns(b: &mut Body, returns: &[Return], ptr_ty: Ty) {
         .collect();
     // The former destination SSA name can now define the first returned pointer.
     for (i, ret) in returns.iter().enumerate() {
-        let out = if i == 0 { dest } else { pointer(b, ptr_ty) };
+        let out = if i == 0 { dest } else { pointer(b) };
         b.insts[ret.publish] = Inst::Pointer {
             result: out,
             address: ret.source,
@@ -294,8 +294,7 @@ fn lower_calls(b: &mut Body, signatures: &[Signature], changes: &[Option<SigId>]
                     ty,
                     borrowed,
                 } => {
-                    let ptr_ty = signatures[signature.index()].results[0];
-                    let out = borrowed.unwrap_or_else(|| pointer(b, ptr_ty));
+                    let out = borrowed.unwrap_or_else(|| pointer(b));
                     let args = old.args.get(&b.pools.args).unwrap()[1..].to_vec();
                     old.args = PoolRange::push(&mut b.pools.args, args);
                     old.results = PoolRange::push(&mut b.pools.values, [out]);
@@ -349,7 +348,6 @@ enum CallEdit {
 
 fn select_signatures(
     signatures: &mut Vec<Signature>,
-    pointees: &mut Vec<Pointee>,
     functions: &[Function],
     plans: &[Option<Vec<Return>>],
     imported: &ViewImports,
@@ -362,13 +360,8 @@ fn select_signatures(
                 return None;
             }
             let mut sig = signatures[function.signature.index()].clone();
-            let dest = sig.dest.take().expect("projected view result has dest");
-            let pt = Pointee::Place(PlaceTy::Declared(dest));
-            let pt_id = pointees.iter().position(|p| *p == pt).unwrap_or_else(|| {
-                pointees.push(pt);
-                pointees.len() - 1
-            });
-            sig.results.push(Ty::Ptr(PtRef(pt_id as u32)));
+            sig.dest = None;
+            sig.results.push(Ty::Ptr);
             let index = signatures
                 .iter()
                 .position(|row| *row == sig)
@@ -389,36 +382,17 @@ fn changes_calls(body: &Body, changes: &[Option<SigId>]) -> bool {
 
 /// Select and lower each known projecting function and its direct calls.
 fn apply(m: &mut Module, plans: &[Option<Vec<Return>>], imported: &ViewImports) {
-    let changes = select_signatures(
-        &mut m.signatures,
-        &mut m.pointees,
-        &m.functions,
-        plans,
-        imported,
-    );
+    let changes = select_signatures(&mut m.signatures, &m.functions, plans, imported);
     for (i, function) in m.functions.iter_mut().enumerate() {
         if let Some(signature) = changes[i] {
             function.signature = signature;
         }
         if let Some(body) = &mut function.body {
             if let Some(returns) = &plans[i] {
-                let ptr_ty = m.signatures[function.signature.index()].results[0];
-                lower_returns(body, returns, ptr_ty);
+                lower_returns(body, returns);
             }
             if changes_calls(body, &changes) {
                 lower_calls(body, &m.signatures, &changes);
-            }
-            for inst in &body.insts {
-                if let Inst::FunctionRef { result, function } = *inst
-                    && let Some(new_sig) = changes[function.index()]
-                {
-                    let pt = Pointee::Function(new_sig);
-                    let pt_id = m.pointees.iter().position(|p| *p == pt).unwrap_or_else(|| {
-                        m.pointees.push(pt);
-                        m.pointees.len() - 1
-                    });
-                    body.values[result.index()] = Ty::Ptr(PtRef(pt_id as u32));
-                }
             }
         }
     }
@@ -441,8 +415,7 @@ impl Trial<'_> {
         }
         let mut body = source.clone();
         if let Some(returns) = returns {
-            let ptr_ty = self.signatures[self.changes[i].unwrap().index()].results[0];
-            lower_returns(&mut body, returns, ptr_ty);
+            lower_returns(&mut body, returns);
         }
         if calls {
             lower_calls(&mut body, &self.signatures, &self.changes);
@@ -685,58 +658,12 @@ pub fn specialize_unit(
 }
 
 fn specialize_views(m: &mut Module, recipes: &[RecipeRow], imported: &ViewImports) {
-    let mut address_taken = HashSet::new();
-    for f in &m.functions {
-        if let Some(body) = &f.body {
-            for inst in &body.insts {
-                if let Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } =
-                    *inst
-                {
-                    address_taken.insert(function);
-                }
-            }
-        }
-    }
-    let is_callable_code = |f: &Function| {
-        matches!(
-            m.signatures[f.signature.index()].params.first(),
-            Some(Param::Value(Ty::Ptr(pt)))
-                if matches!(
-                    m.pointees.get(pt.index()),
-                    Some(Pointee::Env(_) | Pointee::Token(TokenKind::Env))
-                ) || matches!(
-                    m.pointees.get(pt.index()),
-                    Some(Pointee::Place(PlaceTy::Declared(t)))
-                        if m.types.get(t.index()).is_some_and(|r| {
-                            r.repr == Repr::Scoped && r.name.starts_with("$scoped_env_")
-                        })
-                )
-        )
-    };
-    let mut plans: Vec<_> = m
-        .functions
-        .iter()
-        .enumerate()
-        .map(|(i, f)| {
-            if address_taken.contains(&FuncId(i as u32)) || is_callable_code(f) {
-                None
-            } else {
-                returns(m, recipes, f)
-            }
-        })
-        .collect();
+    let mut plans: Vec<_> = m.functions.iter().map(|f| returns(m, recipes, f)).collect();
     if imported.views.is_empty() && plans.iter().all(Option::is_none) {
         return;
     }
     let mut signatures = m.signatures.clone();
-    let mut pointees = m.pointees.clone();
-    let changes = select_signatures(
-        &mut signatures,
-        &mut pointees,
-        &m.functions,
-        &plans,
-        imported,
-    );
+    let changes = select_signatures(&mut signatures, &m.functions, &plans, imported);
     let trial = Trial {
         plans: &plans,
         signatures,

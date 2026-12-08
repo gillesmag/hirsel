@@ -282,6 +282,7 @@ fn trigger_scan_last_entry(
         (),
         (),
     ] = ManagedHead(
+        places: None,
         recorder: None,
         backing: disk_backing(dir),
         options: clone(options),

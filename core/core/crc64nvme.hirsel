@@ -1,8 +1,31 @@
-// Module `crc64nvme`: CRC-64/NVME.
+// CRC-64/NVME.
+const POLYNOMIAL: u64 = 0x9a6c9329ac4bc9b5
+
+const ONE: u64 = 1 << 63
+
+const MASK: u64 = 0xffffffffffffffff
+
+const TABLE: Inline[u64, 2048] = crc32c.table(POLYNOMIAL)
+
+const POWERS: Inline[u64, 64] = crc32c.byte_powers(POLYNOMIAL, ONE)
+
 /// Extend a finalized CRC-64/NVME over input. Pass zero to start a checksum.
-/// Empty input returns crc. Alloc: none. Steps: one per started 16 KiB, plus the call.
-pub fn update(crc: u64, input: Bytes) -> u64 noalloc
+/// Empty input returns crc. Alloc: none. Steps: one per started 2 KiB, plus the call.
+pub fn update(crc: u64, input: Bytes) -> u64 noalloc {
+    if target.arch != (Wasm32 : target.Arch) {
+        return native_update(crc, input)
+    }
+    let n = list.len(input)
+    work_steps(9, n)
+    crc32c.update_reflected(crc, input, n, MASK, TABLE)
+}
 
 /// Combine the finalized CRC-64/NVME checksums of two adjacent byte ranges.
 /// len_b is the byte length of the second range. Alloc: none. Steps: one.
-pub fn combine(a: u64, b: u64, len_b: u64) -> u64 noalloc
+pub fn combine(a: u64, b: u64, len_b: u64) -> u64 noalloc {
+    crc32c.combine_reflected(a, b, len_b, POLYNOMIAL, ONE, MASK, POWERS)
+}
+
+fn work_steps(code: u64, units: u64) noalloc
+
+fn native_update(crc: u64, input: Bytes) -> u64 noalloc

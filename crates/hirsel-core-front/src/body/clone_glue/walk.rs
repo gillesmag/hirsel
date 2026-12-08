@@ -23,10 +23,7 @@ struct Machine {
     members: Vec<TypeId>,
     starts: Vec<BlockId>,
     resumes: Vec<BlockId>,
-    cases: Vec<PtId>,
     undos: Vec<Undo>,
-    frame_ty: TypeId,
-    frame_addr: AddressId,
     dispatch: BlockId,
     unwind: BlockId,
 }
@@ -41,12 +38,7 @@ enum Undo {
         at: (u32, FieldTy),
     },
     /// The item at the entry's index in progress in a new List block (or an array).
-    Items {
-        field: FieldTy,
-        item: FieldTy,
-        array: Option<u64>,
-        wrap: TypeId,
-    },
+    Items { item: FieldTy, array: Option<u64> },
 }
 
 /// The owned edges of `ty`: types it holds inline, in a `Box`, or as sequence items. A
@@ -112,31 +104,16 @@ impl Derive<'_> {
         to: ValueId,
     ) -> Result<(), &'static str> {
         let members = owned_component(self.module, ty);
-        let frame_ty = self.reserve_glue_frame(ty, "clone");
-        let frame_slot = SlotId(c.body.slots.len() as u32);
-        c.body.slots.push(PlaceTy::Declared(frame_ty));
-        c.inst(Inst::StorageLive { slot: frame_slot });
-        let frame_addr = c.addr_at(
-            AddressBase::Slot(frame_slot),
-            &[],
-            PlaceTy::Declared(frame_ty),
-        );
         let mark = self.runtime(c, RtOp::GlueMark, &[]).unwrap();
         let starts = members
             .iter()
-            .map(|&u| {
-                let pty = decl_ptr(self.module, u);
-                c.block(&[pty, pty])
-            })
+            .map(|_| c.block(&[Ty::Ptr, Ty::Ptr]))
             .collect();
         let mut m = Machine {
             members,
             starts,
             resumes: vec![],
-            cases: vec![],
             undos: vec![],
-            frame_ty,
-            frame_addr,
             dispatch: c.block(&[]),
             unwind: c.block(&[]),
         };
@@ -148,30 +125,18 @@ impl Derive<'_> {
             let u = m.members[i];
             self.clone_node(c, &mut m, u, a, b)?;
         }
-        self.finish_glue_frame(m.frame_ty, &m.cases)?;
         let finish = c.block(&[]);
         c.start(m.dispatch);
         let resumes = m.resumes.clone();
-        self.pop_glue_frame(
-            c,
-            m.frame_ty,
-            m.frame_addr,
-            &m.cases,
-            mark,
-            &resumes,
-            finish,
-        );
+        self.pop_to(c, mark, &resumes, finish);
         c.start(m.unwind);
         let fail = c.block(&[]);
         let arms: Vec<BlockId> = m
-            .cases
+            .undos
             .iter()
-            .map(|&pt| {
-                let pty = Ty::Ptr(pt);
-                c.block(&[pty, pty, Ty::Scalar(Scalar::U64)])
-            })
+            .map(|_| c.block(&[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)]))
             .collect();
-        self.pop_glue_frame(c, m.frame_ty, m.frame_addr, &m.cases, mark, &arms, fail);
+        self.pop_to(c, mark, &arms, fail);
         let undos = std::mem::take(&mut m.undos);
         for (undo, &arm) in undos.iter().zip(&arms) {
             c.start(arm);
@@ -189,6 +154,50 @@ impl Derive<'_> {
         c.start(finish);
         ret(c, &[]);
         Ok(())
+    }
+
+    /// Pop the next frame above `mark` and switch on its resume number into `arms`;
+    /// an empty worklist goes to `empty`.
+    fn pop_to(&mut self, c: &mut Code, mark: ValueId, arms: &[BlockId], empty: BlockId) {
+        if arms.is_empty() {
+            c.jump(empty, &[]);
+            return;
+        }
+        let e = self.runtime(c, RtOp::GluePop, &[mark]).unwrap();
+        let null = c.value(Ty::Ptr);
+        c.inst(Inst::Const {
+            result: null,
+            bits: 0,
+        });
+        let none = c.compare(CompareOp::Eq, e, null);
+        let popped = c.block(&[]);
+        c.branch(none, empty, popped);
+        c.start(popped);
+        let w0 = c.read(e, Ty::Ptr);
+        let at = c.offset(e, 8);
+        let w1 = c.read(at, Ty::Ptr);
+        let at = c.offset(e, 16);
+        let k = c.read(at, Ty::Scalar(Scalar::U64));
+        let at = c.offset(e, 24);
+        let w3 = c.read(at, Ty::Scalar(Scalar::U64));
+        let edges: Vec<_> = arms
+            .iter()
+            .enumerate()
+            .map(|(i, &r)| hirsel_core_ir::SwitchArm {
+                value: i as u64,
+                edge: c.edge(r, &[w0, w1, w3]),
+            })
+            .collect();
+        let otherwise = edges.last().unwrap().edge;
+        let range = PoolRange::push(
+            &mut c.body.pools.arms,
+            edges[..edges.len() - 1].iter().copied(),
+        );
+        c.end(Terminator::Switch {
+            value: k,
+            arms: range,
+            otherwise,
+        });
     }
 
     /// The node of member `u` from `a` into `b`: its bytes, then its own parts. Every
@@ -252,17 +261,9 @@ impl Derive<'_> {
         }
     }
 
-    fn field_place(
-        &mut self,
-        c: &mut Code,
-        u: TypeId,
-        case: Option<u32>,
-        p: ValueId,
-        j: u32,
-        field: &FieldTy,
-    ) -> Result<AddressId, &'static str> {
+    fn field_place(c: &mut Code, u: TypeId, case: Option<u32>, p: ValueId, j: u32) -> ValueId {
         let base = c.address(p, PlaceTy::Declared(u));
-        c.project_field_addr(self.module, &mut self.recipes, base, case, j, field)
+        c.project_field_pointer(base, case, j)
     }
 
     /// The own parts of one record or case of `u` in order, then `dispatch`.
@@ -283,8 +284,8 @@ impl Derive<'_> {
             if !self.owns(field, &mut vec![]) {
                 continue;
             }
-            let x = self.field_place(c, u, case, a, j, field)?;
-            let y = self.field_place(c, u, case, b, j, field)?;
+            let x = Self::field_place(c, u, case, a, j);
+            let y = Self::field_place(c, u, case, b, j);
             if !self.descends(m, field) {
                 // A refusal inside drops this node's complete parts, then unwinds.
                 let fail = c.block(&[]);
@@ -321,24 +322,11 @@ impl Derive<'_> {
         words: [ValueId; 3],
         undo: Undo,
     ) -> BlockId {
-        let pty = c.body.values[words[0].index()];
-        let Ty::Ptr(pt) = pty else {
-            unreachable!("clone glue frame holds pointers");
-        };
-        let case_idx = m.cases.len() as u32;
-        m.cases.push(pt);
-        let r = c.block(&[pty, pty, Ty::Scalar(Scalar::U64)]);
+        let r = c.block(&[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)]);
+        let k = c.constant(m.resumes.len() as u64);
         m.resumes.push(r);
         m.undos.push(undo);
-        self.push_glue_frame(
-            c,
-            m.frame_ty,
-            m.frame_addr,
-            case_idx,
-            words[0],
-            words[1],
-            words[2],
-        );
+        self.runtime(c, RtOp::GluePush, &[words[0], words[1], k, words[2]]);
         r
     }
 
@@ -348,17 +336,13 @@ impl Derive<'_> {
         c: &mut Code,
         m: &mut Machine,
         field: &FieldTy,
-        x: AddressId,
-        y: AddressId,
+        x: ValueId,
+        y: ValueId,
     ) -> Result<(), &'static str> {
         let start =
             |m: &Machine, t: &TypeRef| m.starts[m.members.iter().position(|u| u.0 == t.0).unwrap()];
         match field {
-            FieldTy::Inline(t) => {
-                let px = c.pointer_of(self.module, x);
-                let py = c.pointer_of(self.module, y);
-                c.jump(start(m, t), &[px, py]);
-            }
+            FieldTy::Inline(t) => c.jump(start(m, t), &[x, y]),
             FieldTy::Box(t) => {
                 // MEM-30 work steps: a node is one clone item, charged alone.
                 let one = c.constant(1);
@@ -366,25 +350,13 @@ impl Derive<'_> {
                 let charge = c.constant(self.box_charge(TypeId(t.0)));
                 let size = c.field_size(&FieldTy::Inline(*t));
                 let kind = AllocKind::own(field.clone());
-                let block = alloc_kind(
-                    self.module,
-                    c,
-                    kind,
-                    charge,
-                    AllocSize::Bytes(size),
-                    m.unwind,
-                );
-                let nty = node_ptr(self.module, field.clone());
-                let old = c.read_at(x, nty);
-                c.store_at(y, block);
-                let old_at = c.address(old, PlaceTy::Declared(TypeId(t.0)));
-                let new_at = c.address(block, PlaceTy::Declared(TypeId(t.0)));
-                let old_p = c.pointer_of(self.module, old_at);
-                let new_p = c.pointer_of(self.module, new_at);
-                c.jump(start(m, t), &[old_p, new_p]);
+                let block = alloc_kind(c, kind, charge, AllocSize::Bytes(size), m.unwind);
+                let old = c.read(x, Ty::Ptr);
+                store(c, y, block);
+                c.jump(start(m, t), &[old, block]);
             }
-            FieldTy::Seq(item) => self.clone_items(c, m, field, item, None, x, y)?,
-            FieldTy::Array(item, n) => self.clone_items(c, m, field, item, Some(*n), x, y)?,
+            FieldTy::Seq(item) => self.clone_items(c, m, item, None, x, y)?,
+            FieldTy::Array(item, n) => self.clone_items(c, m, item, Some(*n), x, y)?,
             _ => unreachable!("only inline, box and sequence parts descend"),
         }
         Ok(())
@@ -396,33 +368,29 @@ impl Derive<'_> {
         &mut self,
         c: &mut Code,
         m: &mut Machine,
-        field: &FieldTy,
         item: &FieldTy,
         array: Option<u64>,
-        x: AddressId,
-        y: AddressId,
+        x: ValueId,
+        y: ValueId,
     ) -> Result<(), &'static str> {
         let u = Ty::Scalar(Scalar::U64);
-        let wrap = seq_wrapper_row(self.module, &mut self.recipes, field)?;
-        let wrap_ty = decl_ptr(self.module, wrap);
         if array.is_none() {
-            let data_ty = storage_ptr(self.module, field.clone());
-            let len = c.read_seq_word(x, SeqWord::Len, u);
+            let at = c.offset(x, 8);
+            let len = c.read(at, u);
             let zero = c.constant(0);
             let empty = c.compare(CompareOp::Eq, len, zero);
             let (none, some) = (c.block(&[]), c.block(&[]));
             c.branch(empty, none, some);
             // An empty copy allocates nothing (budgets.md).
             c.start(none);
-            let null = c.value(data_ty);
+            let null = c.value(Ty::Ptr);
             c.inst(Inst::Const {
                 result: null,
                 bits: 0,
             });
-            let yd = c.seq_word(y, SeqWord::Data, data_ty);
-            c.store_at(yd, null);
-            let cap = c.seq_word(y, SeqWord::Cap, u);
-            c.store_at(cap, zero);
+            store(c, y, null);
+            let cap = c.offset(y, 16);
+            store(c, cap, zero);
             c.jump(m.dispatch, &[]);
             c.start(some);
             // As a List's clone: work steps for its logical bytes and one per item,
@@ -436,44 +404,29 @@ impl Derive<'_> {
             let bytes = c.mul(len, stride);
             let charge = self.seq_charge(c, item, len);
             let kind = AllocKind::own(FieldTy::Seq(Box::new(item.clone())));
-            let block = alloc_kind(
-                self.module,
-                c,
-                kind,
-                charge,
-                AllocSize::Capacity(len),
-                m.unwind,
-            );
-            let old = c.read_seq_word(x, SeqWord::Data, data_ty);
+            let block = alloc_kind(c, kind, charge, AllocSize::Capacity(len), m.unwind);
+            let old = c.read(x, Ty::Ptr);
             copy_value(c, block, old, bytes);
-            let yd = c.seq_word(y, SeqWord::Data, data_ty);
-            c.store_at(yd, block);
-            let cap = c.seq_word(y, SeqWord::Cap, u);
-            c.store_at(cap, len);
+            store(c, y, block);
+            let cap = c.offset(y, 16);
+            store(c, cap, len);
         }
-        let xw = c.sub_addr(x, &[], PlaceTy::Declared(wrap));
-        let yw = c.sub_addr(y, &[], PlaceTy::Declared(wrap));
-        let hx_init = c.pointer_of(self.module, xw);
-        let hy_init = c.pointer_of(self.module, yw);
-        let head = c.block(&[wrap_ty, wrap_ty, u]);
+        let head = c.block(&[Ty::Ptr, Ty::Ptr, u]);
         let body = c.block(&[]);
         let zero = c.constant(0);
-        c.jump(head, &[hx_init, hy_init, zero]);
+        c.jump(head, &[x, y, zero]);
         let [hx, hy, i] = resume(c, head);
-        let (dx, dy, len) = self.items_base(c, field, array, wrap, hx, hy);
+        let (dx, dy, len) = items(c, array, hx, hy);
         let more = c.compare(CompareOp::Lt, i, len);
         c.branch(more, body, m.dispatch);
         c.start(body);
         let stride = c.field_size(item);
         let offset = c.mul(i, stride);
-        let place = field_place_ty(self.module, &mut self.recipes, item)?;
-        let px = c.byte_addr(dx, offset, place);
-        let py = c.byte_addr(dy, offset, place);
+        let px = c.offset_value(dx, offset);
+        let py = c.offset_value(dy, offset);
         let undo = Undo::Items {
-            field: field.clone(),
             item: item.clone(),
             array,
-            wrap,
         };
         let r = self.push_frame(c, m, [hx, hy, i], undo);
         self.clone_descend(c, m, item, px, py)?;
@@ -494,7 +447,7 @@ impl Derive<'_> {
         b: ValueId,
     ) -> Result<(), &'static str> {
         for (j, field) in done.iter().rev() {
-            let y = self.field_place(c, u, case, b, *j, field)?;
+            let y = Self::field_place(c, u, case, b, *j);
             self.drop_field(c, field, y)?;
         }
         Ok(())
@@ -523,75 +476,54 @@ impl Derive<'_> {
         match undo {
             Undo::Node { u, case, done, at } => {
                 if let FieldTy::Box(t) = &at.1 {
-                    let x = self.field_place(c, *u, *case, w0, at.0, &at.1)?;
-                    let y = self.field_place(c, *u, *case, w1, at.0, &at.1)?;
-                    let nty = node_ptr(self.module, at.1.clone());
-                    let old = c.read_at(x, nty);
-                    let block = c.read_at(y, nty);
+                    let x = Self::field_place(c, *u, *case, w0, at.0);
+                    let y = Self::field_place(c, *u, *case, w1, at.0);
+                    let old = c.read(x, Ty::Ptr);
+                    let block = c.read(y, Ty::Ptr);
                     let charge = c.constant(self.box_charge(TypeId(t.0)));
                     Self::free_replaced(c, old, block, charge);
                 }
                 self.drop_done(c, *u, *case, done, w1)
             }
-            Undo::Items {
-                field,
-                item,
-                array,
-                wrap,
-            } => {
-                let (dx, dy, _) = self.items_base(c, field, *array, *wrap, w0, w1);
+            Undo::Items { item, array } => {
+                let (dx, dy, _) = items(c, *array, w0, w1);
                 if let FieldTy::Box(t) = item {
                     let stride = c.field_size(item);
                     let offset = c.mul(i, stride);
-                    let place = field_place_ty(self.module, &mut self.recipes, item)?;
-                    let px = c.byte_addr(dx, offset, place);
-                    let py = c.byte_addr(dy, offset, place);
-                    let nty = node_ptr(self.module, item.clone());
-                    let old = c.read_at(px, nty);
-                    let block = c.read_at(py, nty);
+                    let px = c.offset_value(dx, offset);
+                    let py = c.offset_value(dy, offset);
+                    let old = c.read(px, Ty::Ptr);
+                    let block = c.read(py, Ty::Ptr);
                     let charge = c.constant(self.box_charge(TypeId(t.0)));
                     Self::free_replaced(c, old, block, charge);
                 }
                 self.drop_items(c, item, dy, i)?;
                 if array.is_none() {
-                    let wy = c.address(w1, PlaceTy::Declared(*wrap));
-                    let cap = c.read_seq_word(wy, SeqWord::Cap, Ty::Scalar(Scalar::U64));
+                    let at = c.offset(w1, 16);
+                    let cap = c.read(at, Ty::Scalar(Scalar::U64));
                     let charge = self.seq_charge(c, item, cap);
-                    let AddressBase::Value(block) = dy else {
-                        unreachable!("seq data base is a storage pointer");
-                    };
-                    c.inst(Inst::Free { block, charge });
+                    c.inst(Inst::Free { block: dy, charge });
                 }
                 Ok(())
             }
         }
     }
+}
 
-    /// The data of the two headers and the length (a List's from the original's header).
-    fn items_base(
-        &mut self,
-        c: &mut Code,
-        field: &FieldTy,
-        array: Option<u64>,
-        wrap: TypeId,
-        hx: ValueId,
-        hy: ValueId,
-    ) -> (AddressBase, AddressBase, ValueId) {
-        let ax = c.address(hx, PlaceTy::Declared(wrap));
-        let ay = c.address(hy, PlaceTy::Declared(wrap));
-        match array {
-            Some(n) => (
-                AddressBase::Address(ax),
-                AddressBase::Address(ay),
-                c.constant(n),
-            ),
-            None => {
-                let data_ty = storage_ptr(self.module, field.clone());
-                let dx = c.read_seq_word(ax, SeqWord::Data, data_ty);
-                let dy = c.read_seq_word(ay, SeqWord::Data, data_ty);
-                let len = c.read_seq_word(ax, SeqWord::Len, Ty::Scalar(Scalar::U64));
-                (AddressBase::Value(dx), AddressBase::Value(dy), len)
-            }
+/// The data of the two headers and the length (a List's from the original's header).
+fn items(
+    c: &mut Code,
+    array: Option<u64>,
+    hx: ValueId,
+    hy: ValueId,
+) -> (ValueId, ValueId, ValueId) {
+    match array {
+        Some(n) => (hx, hy, c.constant(n)),
+        None => {
+            let dx = c.read(hx, Ty::Ptr);
+            let dy = c.read(hy, Ty::Ptr);
+            let at = c.offset(hx, 8);
+            (dx, dy, c.read(at, Ty::Scalar(Scalar::U64)))
         }
     }
 }

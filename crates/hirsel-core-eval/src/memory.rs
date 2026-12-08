@@ -28,6 +28,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             trace: Some(Vec::new()),
             dests: 0,
             glue: Vec::new(),
+            glue_entry: 0,
             admissions: 0,
             instructions: input.instructions,
             wall_deadline: input.wall_deadline,
@@ -514,38 +515,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             At::Decl(t)
         }
     }
-    pub(super) fn at_place(&self, p: PlaceTy) -> At {
-        match p {
-            PlaceTy::Declared(t) => self.at_of(TypeRef(t.0)),
-            PlaceTy::Value(Ty::Ptr(pt)) => At::PtrVal(pt),
-            PlaceTy::Value(_) => At::Other,
-        }
-    }
-    pub(super) fn at_pointee(&self, pt: PtId) -> At {
-        match &self.m.pointees[pt.index()] {
-            Pointee::Place(p) => self.at_place(*p),
-            Pointee::Node(FieldTy::Inline(t)) => At::Decl(*t),
-            Pointee::Node(FieldTy::Box(t)) => self.at_of(*t),
-            Pointee::Node(FieldTy::Rc(t) | FieldTy::Arc(t) | FieldTy::Shared(t)) => At::Node(*t),
-            Pointee::Env(t) => At::Env(TypeRef(t.0)),
-            Pointee::Static(d) => match &self.m.statics[d.index()] {
-                Static::Aggregate { ty, .. } => self.at_of(TypeRef(ty.0)),
-                Static::Computed {
-                    ty: FieldTy::Inline(t),
-                    ..
-                } => self.at_of(*t),
-                _ => At::Other,
-            },
-            _ => At::Other,
-        }
-    }
     /// What a place of field type `f` holds, for the steps that follow it.
     pub(super) fn at_field(&self, f: &FieldTy) -> At {
         match f.projection_type(&self.m.types) {
             FieldTy::Inline(x) => self.at_of(*x),
-            FieldTy::Box(x) => At::Box(*x),
+            FieldTy::Box(x) => At::Ptr(*x),
             FieldTy::Rc(x) | FieldTy::Arc(x) | FieldTy::Shared(x) => At::Counted(*x),
-            FieldTy::Ptr(pt) => At::PtrVal(*pt),
             FieldTy::Array(e, n) => At::Array(
                 self.arrays
                     .iter()
@@ -555,27 +530,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             FieldTy::Seq(e) => At::Seq(field_size(&self.m.types, &self.recipes, e).2),
             _ => At::Other,
         }
-    }
-    pub(super) fn unwrap_seq(&self, mut at: At) -> Option<Option<u64>> {
-        for _ in 0..=self.m.types.len() {
-            match at {
-                At::Seq(size) => return Some(Some(size)),
-                At::Other => return Some(None),
-                At::Decl(t) => {
-                    let shape = self.shape(t);
-                    if matches!(shape.repr, Repr::Own | Repr::Scoped)
-                        && let Shaped::Record(fields) = &shape.body
-                        && fields.len() == 1
-                    {
-                        at = self.at_field(&fields[0].ty);
-                        continue;
-                    }
-                    return None;
-                }
-                _ => return None,
-            }
-        }
-        None
     }
     /// FORM #113: an own `List` or `String` carrier reached through a typed word
     /// holds `len <= capacity <= charge::seq_len_bound(size)` for its element's
@@ -588,15 +542,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             return;
         };
         let (len, cap) = (self.load(carrier + 8, 8), self.load(carrier + 16, 8));
-        if cap == 0 || hirsel_core_layout::is_string_literal_capacity(cap) {
-            if !matches!(stored, Some(SeqWord::Data | SeqWord::Cap)) {
-                assert!(
-                    len <= bound,
-                    "FORM #113: a size-{size} static carrier holds len {len}, bound {bound}"
-                );
-            }
-            return;
-        }
         match stored {
             Some(SeqWord::Data) => {}
             Some(SeqWord::Cap) => assert!(

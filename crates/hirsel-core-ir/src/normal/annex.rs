@@ -181,8 +181,7 @@ impl Annex {
                             && annex.cold_edges.len() == body.edges.len()
                             && annex.callable_parameters.windows(2).all(|v| v[0] < v[1])
                             && annex.callable_parameters.iter().all(|&v| {
-                                params.contains(&ValueId(v))
-                                    && matches!(body.values[v as usize], Ty::Ptr(_))
+                                params.contains(&ValueId(v)) && body.values[v as usize] == Ty::Ptr
                             })
                             && annex
                                 .instructions

@@ -207,11 +207,11 @@ inst n0 = tests@0/region/main [] []
 fn f0 = n0 g0 {
   addr a0 = v10 : u64
 b0(v0: u64, v1: bool):
-  v2: ptr(token region) = region_open
+  v2: ptr = region_open
   v3: u64 = const 0
   v4: u64 = const 1
   v5: u64 = const 16
-  v6: ptr(storage seq u8) = const 0x0
+  v6: ptr = const 0x0
   jump b1(v3, v3)
 b1(v7: u64, v8: u64):
   v9: bool = lt v7, v0
@@ -220,7 +220,7 @@ b2:
   v15: bool, v16: u64 = limit_enter v5
   branch v15, b3, b8
 b3:
-  v10: ptr(storage seq u8), v11: u64, v12: u64 = alloc region v5 align 8 charge v5 in v2
+  v10: ptr, v11: u64, v12: u64 = alloc region v5 align 8 charge v5 in v2
   v13: bool = ne v10, v6
   branch v13, b4, b7
 b4:
@@ -296,19 +296,19 @@ fn own_fast_paths_and_zero_charge_and_large_alignment_fallbacks_agree() {
     let mut source = String::from(
         "core v1\ntype t0 = own \"Captures\" { x: u64 }\nsig g0 = (u64) -> (bool, u64)\n",
     );
-    for (i, (kind, pt, align)) in [
-        ("for seq u8 capacity", "ptr(storage seq u8)", 8),
-        ("env t0", "ptr(env t0)", 8),
-        ("for seq u8 capacity", "ptr(storage seq u8)", 16),
-        ("env t0", "ptr(env t0)", 16),
-        ("for seq u8 capacity", "ptr(storage seq u8)", 512),
-        ("env t0", "ptr(env t0)", 512),
-        ("for seq u8 capacity", "ptr(storage seq u8)", 1024),
+    for (i, (kind, align)) in [
+        ("for seq u8 capacity", 8),
+        ("env t0", 8),
+        ("for seq u8 capacity", 16),
+        ("env t0", 16),
+        ("for seq u8 capacity", 512),
+        ("env t0", 512),
+        ("for seq u8 capacity", 1024),
     ]
     .into_iter()
     .enumerate()
     {
-        writeln!(source, "inst n{i} = tests@0/own/f{i} [] []\nfn f{i} = n{i} g0 {{\nb0(v0: u64):\n v1: u64 = const 16\n v2: {pt}, v3: u64 = alloc {kind} v1 align {align} charge v0\n v4: {pt} = const 0x0\n v5: bool = ne v2, v4\n branch v5, b1, b2\nb1:\n free v2 charge v0\n jump b2\nb2:\n return v5, v3\n}}").unwrap();
+        writeln!(source, "inst n{i} = tests@0/own/f{i} [] []\nfn f{i} = n{i} g0 {{\nb0(v0: u64):\n v1: u64 = const 16\n v2: ptr, v3: u64 = alloc {kind} v1 align {align} charge v0\n v4: ptr = const 0x0\n v5: bool = ne v2, v4\n branch v5, b1, b2\nb1:\n free v2 charge v0\n jump b2\nb2:\n return v5, v3\n}}").unwrap();
     }
     let module = text::parse(&source).unwrap();
     wf::module(&module).unwrap();
@@ -383,12 +383,12 @@ fn counted_hot_paths_are_inline_and_last_release_is_cold() {
 fn list_push_without_growth_uses_only_compare_store_and_increment() {
     let module = text::parse(
         r#"core v1
-sig g0 = (ptr(storage seq u64), u64, u64, u64) -> (u64)
+sig g0 = (ptr, u64, u64, u64) -> (u64)
 inst n0 = tests@0/push/main [] []
 inst n1 = tests@0/push/grow [] []
 fn f0 = n0 g0 {
   addr a0 = v0 index v1 : u64
-b0(v0: ptr(storage seq u64), v1: u64, v2: u64, v3: u64):
+b0(v0: ptr, v1: u64, v2: u64, v3: u64):
   v5: u64 = const 1
   v6: u64 = wrapping_add v1, v5
   v4: bool = le v6, v2
@@ -448,8 +448,7 @@ fn arc_initialization_share_release_and_unwrap_preserve_provider_events() {
     assert_eq!(reports[0].used, 0);
     // Reuse the same ownership/unwrapping program with Arc carriers and operations.
     let source = source.replace(" rc", " arc");
-    let mut module = text::parse(&source).unwrap();
-    module.intern();
+    let module = text::parse(&source).unwrap();
     wf::module(&module).unwrap();
     let reports = execute(
         &module,
@@ -486,7 +485,7 @@ fn inlined_count_increment_overflow_is_the_runtime_stop() {
             std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").expect("CoreIR native runtime test input"),
         );
     for kind in ["rc", "arc"] {
-        let module = text::parse(&format!("core v1\ntype t0 = own \"N\" {{ x: u64 }}\nsig g0 = (ptr(node {kind} t0)) -> ()\ninst n0 = test@0/count/overflow [] []\nfn f0 = n0 g0 {{\nb0(v0: ptr(node {kind} t0)):\n  share v0 {kind}\n  return\n}}\n")).unwrap();
+        let module = text::parse(&format!("core v1\nsig g0 = (ptr) -> ()\ninst n0 = test@0/count/overflow [] []\nfn f0 = n0 g0 {{\nb0(v0: ptr):\n  share v0 {kind}\n  return\n}}\n")).unwrap();
         wf::module(&module).unwrap();
         fs::write(
             dir.join("core.o"),
@@ -548,7 +547,7 @@ b0(v0: u64):
   v2: u64 = const 3
   v3: u64 = const 1
   v4: u64 = const 16
-  v5: ptr(storage seq u8) = const 0x0
+  v5: ptr = const 0x0
   v6: bool = const true
   jump b1(v1, v6, v1)
 b1(v7: u64, v8: bool, v9: u64):
@@ -558,7 +557,7 @@ b2:
   v11: bool, v12: u64 = limit_enter v0
   branch v11, b3, b7
 b3:
-  v13: ptr(storage seq u8), v14: u64 = alloc for seq u8 capacity v4 align 8 charge v4
+  v13: ptr, v14: u64 = alloc for seq u8 capacity v4 align 8 charge v4
   v15: bool = ne v13, v5
   branch v15, b4, b5
 b4:

@@ -15,11 +15,10 @@ use crate::{Def, Gap, ItemRef, Program, refusal};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::{
     AddressBase, AddressId, AddressInfo, AllocKind, AllocPlace, AllocSize, Anchor, Arg, ArithMode,
-    ArithOp, BinaryOp, Block, BlockId, Body, CallId, CallSite, Callee, CarrierKind, CompareOp,
-    ConvertMode, Edge, EdgeId, FuncId, Function, Inst, InstanceId, InstanceKey, ItemId,
-    LayoutQuery, Loan, Module, Param, PlaceTy, Pointee, PoolRange, PtId, ReadMode, SeqWord, SigId,
-    Signature, SimdOp, SimdTernaryOp, SlotId, Step, Terminator, TokenKind as IrTokenKind, Ty,
-    TypeId, UnaryOp, ValueId, Vector,
+    ArithOp, BinaryOp, Block, BlockId, Body, CallId, CallSite, Callee, CompareOp, ConvertMode,
+    Edge, EdgeId, FuncId, Function, Inst, InstanceId, InstanceKey, ItemId, LayoutQuery, Loan,
+    Module, Param, PlaceTy, PoolRange, ReadMode, SeqWord, SigId, Signature, SimdOp, SimdTernaryOp,
+    SlotId, Step, Terminator, Ty, TypeId, UnaryOp, ValueId, Vector,
 };
 use hirsel_core_layout::{
     Carried, FieldTy, Layout, Recipe, RecipeRow, Repr as LRepr, Scalar, TypeRef,
@@ -120,10 +119,8 @@ pub struct Emitter {
     #[cfg(test)]
     pub(crate) callable_signature_builds: usize,
     source_signatures: SourceSignatures,
-    /// Placeholder `Code[F]` / `CodeSlot[F]` / `StaticFn[F]` signatures whose `F` is a bare type parameter row.
-    code_param_sigs: std::collections::BTreeMap<SigId, crate::layout::ParamSigKind>,
-    /// Per-module pointee interner backing `module.pointees`.
-    pointees: crate::layout::PointeeMap,
+    /// Placeholder `Code[F]` signatures whose `F` is a bare type parameter row.
+    code_param_sigs: std::collections::BTreeMap<SigId, TypeId>,
     /// Rows of generic templates (nested ones included): [`Emitter::seal`] leaves them
     /// to the instances that fill them.
     generic_rows: std::collections::BTreeSet<FuncId>,
@@ -170,18 +167,11 @@ pub(crate) enum Rep {
 }
 impl Rep {
     /// The CoreIR type of the value: a place travels as its pointer.
-    fn ty(self, e: &mut Emitter) -> Option<Ty> {
+    fn ty(self) -> Option<Ty> {
         match self {
             Rep::None => None,
             Rep::Scalar(t) => Some(t),
-            Rep::Place(id) => Some(e.decl_ptr(id)),
-        }
-    }
-    /// The CoreIR scalar/pointer type if carried by value (not as a place).
-    fn scalar_ty(self) -> Option<Ty> {
-        match self {
-            Rep::Scalar(t) => Some(t),
-            _ => None,
+            Rep::Place(_) => Some(Ty::Ptr),
         }
     }
     /// The place a value of this representation is stored in.
@@ -208,17 +198,6 @@ fn generic_arg(fd: &crate::decls::FnDecl, i: usize) -> TyKind {
         TyKind::Param(i as u32)
     }
 }
-pub(super) fn value_ty(t: &impl TyRead, mut ty: TyId) -> Result<Option<Ty>, &'static str> {
-    while let TyKind::Anchored(x, _) = *t.kind(ty) {
-        ty = x;
-    }
-    match *t.kind(ty) {
-        TyKind::Scalar(s) => Ok(Some(Ty::Scalar(s))),
-        TyKind::Vector(v) => Ok(Some(Ty::Vector(v))),
-        _ => Ok(None),
-    }
-}
-
 impl Emitter {
     pub fn new() -> Self {
         Self::default()
@@ -401,13 +380,12 @@ impl Emitter {
     fn glue_function(
         &mut self,
         key: InstanceKey,
-        sealed: impl FnOnce(&mut Module) -> Signature,
+        sealed: impl FnOnce(&Module) -> Signature,
     ) -> FuncId {
         if let Some(f) = self.find_func(&key) {
             return f;
         }
-        let sig = sealed(&mut self.module);
-        let signature = self.sig(sig);
+        let signature = self.sig(sealed(&self.module));
         let instance = InstanceId(self.module.instances.len() as u32);
         self.module.instances.push(key);
         let f = FuncId(self.module.functions.len() as u32);
@@ -491,233 +469,6 @@ impl Emitter {
         }
         Some(edge)
     }
-    pub(super) fn pt(&mut self, pt: Pointee) -> PtId {
-        crate::layout::intern_pointee(&mut self.module.pointees, &mut self.pointees, pt)
-    }
-    pub(super) fn ptr(&mut self, pt: Pointee) -> Ty {
-        Ty::Ptr(self.pt(pt))
-    }
-    pub(super) fn place_ptr(&mut self, place: PlaceTy) -> Ty {
-        self.ptr(Pointee::Place(place))
-    }
-    pub(super) fn decl_ptr(&mut self, id: TypeId) -> Ty {
-        self.place_ptr(PlaceTy::Declared(id))
-    }
-    pub(super) fn token_ptr(&mut self, kind: IrTokenKind) -> Ty {
-        self.ptr(Pointee::Token(kind))
-    }
-    pub(super) fn handle_ptr(&mut self, handle: hirsel_core_layout::Handle) -> Ty {
-        self.token_ptr(IrTokenKind::Handle(handle))
-    }
-    pub(super) fn fn_ptr(&mut self, sig: SigId) -> Ty {
-        self.ptr(Pointee::Function(sig))
-    }
-    pub(super) fn desc_ptr(&mut self, sig: SigId) -> Ty {
-        self.ptr(Pointee::Descriptor(sig))
-    }
-    pub(super) fn env_ptr(&mut self, row: TypeId) -> Ty {
-        self.ptr(Pointee::Env(row))
-    }
-    pub(super) fn storage_ptr(&mut self, field: FieldTy) -> Ty {
-        self.ptr(Pointee::Storage(field))
-    }
-    pub(super) fn byte_storage_ptr(&mut self) -> Ty {
-        self.storage_ptr(FieldTy::Seq(Box::new(FieldTy::Scalar(Scalar::U8))))
-    }
-    pub(super) fn writer_state_row(&mut self, words: u64) -> TypeId {
-        crate::layout::writer_state_row(
-            &mut self.module.types,
-            &mut self.types,
-            &mut self.module.pointees,
-            &mut self.pointees,
-            words,
-        )
-    }
-    pub(super) fn writer_frame_row(&mut self) -> TypeId {
-        crate::layout::writer_frame_row(
-            &mut self.module.types,
-            &mut self.types,
-            &mut self.module.pointees,
-            &mut self.pointees,
-        )
-    }
-    pub(super) fn node_ptr(&mut self, field: FieldTy) -> Ty {
-        self.ptr(Pointee::Node(field))
-    }
-    pub(super) fn alloc_ptr(&mut self, kind: &AllocKind, _row: Option<TypeId>) -> Ty {
-        match kind {
-            AllocKind::Environment { ty } => self.env_ptr(TypeId(ty.0)),
-            AllocKind::Resource { ty, .. } => self.node_ptr(FieldTy::Inline(*ty)),
-            AllocKind::Region => self.byte_storage_ptr(),
-            AllocKind::Own { edge } => match edge.as_ref() {
-                FieldTy::Seq(_) | FieldTy::Map(_, _) | FieldTy::Columns(_) => {
-                    self.storage_ptr((**edge).clone())
-                }
-                other => self.node_ptr(other.clone()),
-            },
-        }
-    }
-    pub(super) fn static_ptr(&mut self, data: hirsel_core_ir::StaticId) -> Ty {
-        self.ptr(Pointee::Static(data))
-    }
-    pub(super) fn pack_ptr(&mut self, sig: SigId) -> Ty {
-        self.ptr(Pointee::Pack(sig))
-    }
-    pub(super) fn pack_slot_ptr(&mut self, sig: SigId) -> Ty {
-        self.ptr(Pointee::PackSlot(sig))
-    }
-    pub(super) fn pack_entry_ptr(&mut self, sig: SigId) -> Ty {
-        self.ptr(Pointee::PackEntry(sig))
-    }
-    pub(super) fn pointee_of(&self, ty: Ty) -> Option<&Pointee> {
-        match ty {
-            Ty::Ptr(pt) => self.module.pointees.get(pt.index()),
-            _ => None,
-        }
-    }
-    pub(super) fn holder_field_ty(&mut self, row: TypeId) -> Option<Ty> {
-        let field = match &self.module.types.get(row.index())?.body {
-            hirsel_core_layout::Body::Record(fields) => fields.first()?.ty.clone(),
-            _ => return None,
-        };
-        match field {
-            FieldTy::Handle(h) => Some(self.handle_ptr(h)),
-            FieldTy::Box(t) => Some(self.node_ptr(FieldTy::Box(t))),
-            FieldTy::Rc(t) => Some(self.node_ptr(FieldTy::Rc(t))),
-            FieldTy::Arc(t) => Some(self.node_ptr(FieldTy::Arc(t))),
-            FieldTy::Shared(t) => Some(self.node_ptr(FieldTy::Shared(t))),
-            FieldTy::Code(g) => Some(self.pack_ptr(SigId(g.0))),
-            FieldTy::CodeSlot(g) => Some(self.pack_slot_ptr(SigId(g.0))),
-            FieldTy::Descriptor(g) => Some(self.desc_ptr(SigId(g.0))),
-            FieldTy::Ptr(p) => Some(Ty::Ptr(p)),
-            FieldTy::Scalar(s) => Some(Ty::Scalar(s)),
-            _ => None,
-        }
-    }
-    /// Build a concrete `Signature` for an `RtOp` call site from its `RtSig` descriptor,
-    /// actual argument types, and an optional caller-supplied return pointee (`ret_pt`) or
-    /// pack signature (`ret_sig`) for ops whose result pointee is not implied by the args.
-    pub(super) fn rt_call_signature(
-        &mut self,
-        op: hirsel_core_ir::RtOp,
-        arg_tys: &[Option<Ty>],
-        ret_pt: Option<PtId>,
-        ret_sig: Option<SigId>,
-    ) -> SigId {
-        use hirsel_core_ir::{RtParam, RtPtr, RtTy};
-        let desc = op.descriptor();
-        let mut pack_sig = ret_sig;
-        let mut params = Vec::with_capacity(desc.params.len());
-        for (i, p) in desc.params.iter().enumerate() {
-            match *p {
-                RtParam::Address { place, loan } => {
-                    params.push(Param::Address { place, loan });
-                }
-                RtParam::Value(RtTy::Scalar(s)) => params.push(Param::Value(Ty::Scalar(s))),
-                RtParam::Value(RtTy::Vector(v)) => params.push(Param::Value(Ty::Vector(v))),
-                RtParam::Value(RtTy::Ptr(rt_ptr)) => {
-                    let actual = arg_tys
-                        .get(i)
-                        .copied()
-                        .flatten()
-                        .unwrap_or_else(|| self.default_rt_ptr(rt_ptr, pack_sig));
-                    if let Ty::Ptr(pt) = actual
-                        && let Some(pointee) = self.module.pointees.get(pt.index())
-                    {
-                        match *pointee {
-                            Pointee::Descriptor(g)
-                            | Pointee::Pack(g)
-                            | Pointee::PackSlot(g)
-                            | Pointee::PackEntry(g) => {
-                                if pack_sig.is_none() {
-                                    pack_sig = Some(g);
-                                }
-                            }
-                            Pointee::Place(PlaceTy::Value(Ty::Ptr(inner))) => {
-                                if let Some(Pointee::Pack(g)) =
-                                    self.module.pointees.get(inner.index())
-                                    && pack_sig.is_none()
-                                {
-                                    pack_sig = Some(*g);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    params.push(Param::Value(actual));
-                }
-            }
-        }
-        let mut results = Vec::with_capacity(desc.results.len());
-        for r in &desc.results {
-            match *r {
-                RtTy::Scalar(s) => results.push(Ty::Scalar(s)),
-                RtTy::Vector(v) => results.push(Ty::Vector(v)),
-                RtTy::Ptr(rt_ptr) => {
-                    let ty = match rt_ptr {
-                        RtPtr::ByteCarrier
-                        | RtPtr::CarrierOfByteCarriers
-                        | RtPtr::CarrierOfPlain
-                        | RtPtr::CarrierOfSecrets
-                        | RtPtr::CauseRow => Ty::Ptr(
-                            ret_pt.expect("rt_call_signature requires ret_pt for carrier/CauseRow"),
-                        ),
-                        _ => self.default_rt_ptr(rt_ptr, pack_sig),
-                    };
-                    results.push(ty);
-                }
-            }
-        }
-        self.sig(Signature::new(params, results, None))
-    }
-    fn default_rt_ptr(&mut self, rt_ptr: hirsel_core_ir::RtPtr, pack_sig: Option<SigId>) -> Ty {
-        use hirsel_core_ir::RtPtr;
-        match rt_ptr {
-            RtPtr::Place(place) => self.place_ptr(place),
-            RtPtr::SharedNode(item) => {
-                self.node_ptr(FieldTy::Shared(hirsel_core_layout::TypeRef(item.0)))
-            }
-            RtPtr::LatestArcNode(arc_row) => {
-                let inner = match &self.module.types[arc_row.index()].body {
-                    hirsel_core_layout::Body::Record(fields) => match fields.as_slice() {
-                        [f] => match f.ty {
-                            FieldTy::Arc(inner) => inner,
-                            _ => hirsel_core_layout::TypeRef(arc_row.0),
-                        },
-                        _ => hirsel_core_layout::TypeRef(arc_row.0),
-                    },
-                    _ => hirsel_core_layout::TypeRef(arc_row.0),
-                };
-                self.node_ptr(FieldTy::Arc(inner))
-            }
-            RtPtr::ResourceNode(item) => {
-                self.node_ptr(FieldTy::Inline(hirsel_core_layout::TypeRef(item.0)))
-            }
-            RtPtr::Token(kind) => self.token_ptr(kind),
-            RtPtr::ByteStorage => self.byte_storage_ptr(),
-            RtPtr::PackHandle => self.pack_ptr(pack_sig.expect("PackHandle requires pack_sig")),
-            RtPtr::PackSlot => self.pack_slot_ptr(pack_sig.expect("PackSlot requires pack_sig")),
-            RtPtr::PackEntry => self.pack_entry_ptr(pack_sig.expect("PackEntry requires pack_sig")),
-            RtPtr::PackDescriptor => {
-                self.desc_ptr(pack_sig.expect("PackDescriptor requires pack_sig"))
-            }
-            other => {
-                panic!("default_rt_ptr cannot synthesize {other:?} without argument or ret_pt")
-            }
-        }
-    }
-    pub(super) fn carried_of(
-        &mut self,
-        p: &Program,
-        t: &mut impl TyRead,
-        ty: TyId,
-    ) -> Option<Carried> {
-        let carried = self.shaped(p, t, |s| s.shape_carried(ty))?;
-        if has_param(t, ty) {
-            self.remember_generic_types(p, t, ty);
-        }
-        Some(carried)
-    }
     /// Run `f` over the module's shapes, taking back the rows it added when it is
     /// refused, and bind the finalizer and clone hooks of the rows it added.
     fn shaped<R, T: TyRead>(
@@ -729,15 +480,12 @@ impl Emitter {
         crate::cost_scope!("phase", "layout/drop recipes");
         let mark = self.module.types.len();
         let sig_mark = self.module.signatures.len();
-        let pt_mark = self.module.pointees.len();
         let mut s = crate::layout::Shapes {
             decls: &p.decls,
             types: t,
             shapes: &mut self.module.types,
             of: &mut self.types,
             signatures: &mut self.module.signatures,
-            pointees: &mut self.module.pointees,
-            pointee_map: &mut self.pointees,
             source_signatures: &mut self.source_signatures,
             code_param_sigs: Some(&mut self.code_param_sigs),
             module: true,
@@ -748,7 +496,7 @@ impl Emitter {
         };
         let r = f(&mut s);
         if r.is_none() {
-            s.truncate(mark, sig_mark, pt_mark);
+            s.truncate(mark, sig_mark);
             self.program_type_rows.retain(|_, row| row.index() < mark);
         }
         let hooks = std::mem::take(&mut s.hooks);
@@ -756,7 +504,7 @@ impl Emitter {
             // A generic row's finalizer or clone body is its template's instance at the
             // row's arguments, materialized as any other generic callee.
             let func = if arguments.is_empty() {
-                self.hook_row(p, f as usize, TypeId(row.0))
+                self.hook_row(p, f as usize)
             } else {
                 match self.instance(p, t, f as usize, &arguments) {
                     Ok((func, _)) => func,
@@ -774,14 +522,14 @@ impl Emitter {
     }
     /// The function row of the program's finalizer or clone body `f`, at its hook
     /// signature (FAIL-11, MEM-17, FORM).
-    fn hook_row(&mut self, p: &Program, f: usize, row: TypeId) -> FuncId {
+    fn hook_row(&mut self, p: &Program, f: usize) -> FuncId {
         if let Some(func) = self.rows.get(&f) {
             return *func;
         }
         let sig = if p.fns[f].clone_of.is_some() {
-            clone_body_signature(self, row)
+            clone_body_signature()
         } else {
-            finalizer_signature(self, row)
+            finalizer_signature()
         };
         let func = self.function(&p.fns[f].path, sig);
         self.rows.insert(f, func);
@@ -833,20 +581,10 @@ impl Emitter {
             _ => {}
         }
         // The one rule every signature follows, also published on the row (FORM #64).
-        match crate::layout::carried_shape(&p.decls, t, ty) {
-            Some(crate::layout::CarriedShape::Scalar(s)) => return Ok(Rep::Scalar(Ty::Scalar(s))),
-            Some(crate::layout::CarriedShape::Vector(v)) => return Ok(Rep::Scalar(Ty::Vector(v))),
-            Some(crate::layout::CarriedShape::Pointer) => {
-                let Carried::Value(v) = self
-                    .carried_of(p, t, ty)
-                    .ok_or("values of this type are not built")?
-                else {
-                    return Err("values of this type are not built");
-                };
-                return Ok(Rep::Scalar(v));
-            }
-            Some(crate::layout::CarriedShape::Nothing) => return Ok(Rep::None),
-            Some(crate::layout::CarriedShape::Address) => {}
+        match crate::layout::carried(&p.decls, t, ty) {
+            Some(Carried::Value(v)) => return Ok(Rep::Scalar(v)),
+            Some(Carried::Nothing) => return Ok(Rep::None),
+            Some(Carried::Address) => {}
             None => return Err("values of this type are not built"),
         }
         self.fixed_row(p, t, ty).map(Rep::Place)
@@ -955,19 +693,29 @@ impl Emitter {
     }
 }
 
-/// A clone body's: `(ptr(place row) from, ptr(place row) to)`, failing with `Capacity` (MEM-17).
-fn clone_body_signature(e: &mut Emitter, row: TypeId) -> Signature {
-    let p = e.decl_ptr(row);
-    Signature::new(vec![Param::Value(p), Param::Value(p)], vec![], None)
+/// A clone body's: `(ptr from, ptr to)`, failing with `Capacity` (MEM-17).
+fn clone_body_signature() -> Signature {
+    Signature::new(
+        vec![Param::Value(Ty::Ptr), Param::Value(Ty::Ptr)],
+        vec![],
+        None,
+    )
 }
 
-fn finalizer_signature(e: &mut Emitter, row: TypeId) -> Signature {
-    let p = if e.module.types[row.index()].repr == LRepr::Resource {
-        e.node_ptr(FieldTy::Inline(TypeRef(row.0)))
-    } else {
-        e.decl_ptr(row)
-    };
-    Signature::new(vec![Param::Value(p)], vec![], None)
+fn finalizer_signature() -> Signature {
+    Signature::new(vec![Param::Value(Ty::Ptr)], vec![], None)
+}
+
+/// The CoreIR type of a scalar value of `ty`, nothing for unit and Never; an error for
+/// a type carried as a place or not built (see [`Rep`]).
+fn value_ty(t: &impl TyRead, ty: TyId) -> Result<Option<Ty>, &'static str> {
+    match t.kind(ty) {
+        TyKind::Scalar(s) => Ok(Some(Ty::Scalar(*s))),
+        TyKind::Vector(v) => Ok(Some(Ty::Vector(*v))),
+        TyKind::Fn(_, _, _, Callable::Plain) => Ok(Some(Ty::Ptr)),
+        TyKind::Unit | TyKind::Never | TyKind::Error => Ok(None),
+        _ => Err("values of this type are not built"),
+    }
 }
 
 fn int_of(ty: TyId) -> Option<(bool, u32)> {
@@ -1824,7 +1572,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     }
     /// The CoreIR type of a value of `ty`; None for unit, Never and types not built.
     fn ir_ty(&mut self, ty: TyId) -> Option<Ty> {
-        self.rep(ty).ok().and_then(|r| r.ty(self.e))
+        self.rep(ty).ok().and_then(Rep::ty)
     }
     /// An address. A resource row's place is the holder of its block pointer, except
     /// that a pointer value typed by the row, with steps after it, is the block
@@ -1862,13 +1610,17 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         if !self.e.by_block(id) {
             return self.address(base, &[], PlaceTy::Declared(id), n);
         }
-        if let AddressBase::Value(v) = base
-            && let Ty::Ptr(pt) = self.b.values[v.index()]
-            && self.e.module.pointees[pt.index()] == Pointee::Node(FieldTy::Inline(TypeRef(id.0)))
-        {
-            return self.address(base, &[], PlaceTy::Declared(id), n);
-        }
-        self.address(base, &[Step::Deref], PlaceTy::Declared(id), n)
+        let at = self.address(base, &[], PlaceTy::Value(Ty::Ptr), n);
+        let block = self.value(Ty::Ptr);
+        self.inst(
+            Inst::Read {
+                result: block,
+                address: at,
+                mode: ReadMode::Bits,
+            },
+            n,
+        );
+        self.address(AddressBase::Value(block), &[], PlaceTy::Declared(id), n)
     }
     /// A new slot of `ty`, begun here, and its address.
     fn new_slot(&mut self, ty: PlaceTy, n: NodeId) -> AddressId {
@@ -1878,19 +1630,8 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         self.inst(Inst::StorageLive { slot }, n);
         self.address(AddressBase::Slot(slot), &[], ty, n)
     }
-    pub(super) fn carrier_storage_ptr(&mut self, header: ValueId) -> Ty {
-        let header_ty = self.b.values[header.index()];
-        let Some(Pointee::Place(place)) = self.e.pointee_of(header_ty).cloned() else {
-            panic!("carrier_storage_ptr expected place pointer, got {header_ty:?}");
-        };
-        let edge = hirsel_core_ir::carrier_edge(&self.e.module.types, place)
-            .expect("carrier_storage_ptr expected carrier row")
-            .clone();
-        self.e.storage_ptr(edge)
-    }
     fn pointer(&mut self, address: AddressId, n: NodeId) -> ValueId {
-        let ty = self.e.place_ptr(self.b.addresses[address.index()].ty);
-        let result = self.value(ty);
+        let result = self.value(Ty::Ptr);
         self.inst(Inst::Pointer { result, address }, n);
         self.note_pointer(result, address);
         result
@@ -1909,11 +1650,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         if self.pointer_address(from) == Some(to) {
             return;
         }
-        let from_place = match self.e.pointee_of(self.b.values[from.index()]) {
-            Some(Pointee::Place(p)) => *p,
-            _ => PlaceTy::Declared(id),
-        };
-        let from = self.address(AddressBase::Value(from), &[], from_place, n);
+        let from = self.address(AddressBase::Value(from), &[], PlaceTy::Declared(id), n);
         let bytes = self.native_size(id, n);
         self.inst(Inst::Copy { to, from, bytes }, n);
     }
@@ -2030,20 +1767,18 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             Ok((func, sig)) => {
                 self.func = Some(func);
                 self.emitted = Some(sig);
-                let dest = self.e.module.signatures[sig.index()].dest;
-                let sig_params = self.e.module.signatures[sig.index()].params.clone();
+                let s = &self.e.module.signatures[sig.index()];
                 // The destination first, then the parameters; an address arrives as a
                 // pointer (Body: block 0's parameters).
-                let mut tys = Vec::with_capacity(usize::from(dest.is_some()) + sig_params.len());
-                if let Some(id) = dest {
-                    tys.push(self.e.decl_ptr(id));
-                }
-                for p in sig_params {
-                    tys.push(match p {
-                        Param::Value(t) => t,
-                        Param::Address { place, .. } => self.e.place_ptr(place),
-                    });
-                }
+                let dest = s.dest;
+                let tys: Vec<Ty> = dest
+                    .map(|_| Ty::Ptr)
+                    .into_iter()
+                    .chain(s.params.iter().map(|p| match p {
+                        Param::Value(t) => *t,
+                        Param::Address { .. } => Ty::Ptr,
+                    }))
+                    .collect();
                 let entry = self.new_block(&tys);
                 self.start(entry);
                 if let Some(id) = dest {
@@ -2132,11 +1867,10 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                         let holder = match self.rep(pd.ty) {
                             Ok(Rep::Place(id)) => {
                                 let h = self.new_slot(PlaceTy::Declared(id), body);
-                                let node_ty = self.e.node_ptr(FieldTy::Inline(TypeRef(id.0)));
                                 let at = self.address(
                                     AddressBase::Address(h),
                                     &[],
-                                    PlaceTy::Value(node_ty),
+                                    PlaceTy::Value(Ty::Ptr),
                                     body,
                                 );
                                 self.inst(
@@ -2674,14 +2408,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                     self.use_place(at, Use::View(Hold::View(Extent::Temp)), n);
                     let value = self.place_ptr(at, n);
                     self.fit_scoped_descriptor(at.ty, value, n);
-                    let value = value.and_then(|from| match self.rep(w.ty) {
-                        Ok(Rep::Place(id)) => Some(self.snapshot(from, id, n)),
-                        Err(what) => {
-                            self.gap(n, what);
-                            None
-                        }
-                        _ => unreachable!("a scoped callable has a carrier"),
-                    });
                     return (w.ty, value);
                 }
                 if let Some(w) = want.filter(|w| w.payload == 0)

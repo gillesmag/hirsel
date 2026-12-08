@@ -28,7 +28,6 @@ def darwin_symbols(clang, lld, kit, work):
 
     for library, symbol in (
         ("QuartzCore", "_OBJC_CLASS_$_CAMetalLayer"),
-        ("Foundation", "_OBJC_CLASS_$_NSMutableData"),
         ("Foundation", "_OBJC_CLASS_$_NSOperationQueue"),
         ("AudioToolbox", "_AudioUnitRender"),
         ("CoreFoundation", "_NSRunLoopCommonModes"),
@@ -37,12 +36,16 @@ def darwin_symbols(clang, lld, kit, work):
         if outcome.returncode:
             raise SystemExit(outcome.stderr)
     for library, symbol in (
-        ("QuartzCore", "_OBJC_METACLASS_$_CAMetalLayer"),
+        ("QuartzCore", "_OBJC_CLASS_$_HirselMissingClass"),
         ("Foundation", "_NSRunLoopCommonModes"),
     ):
         outcome = link(library, symbol)
         if not outcome.returncode or f"undefined symbol: {symbol}" not in outcome.stderr:
             raise SystemExit(f"{library}: expected a refused reference to {symbol}: {outcome.stderr}")
+    mutable_data = "_OBJC_CLASS_$_NSMutableData"
+    owners = [lib for lib in ("Foundation", "CoreFoundation") if not link(lib, mutable_data).returncode]
+    if len(owners) != 1:
+        raise SystemExit(f"{mutable_data}: expected one linkable owner, found {owners}")
     print("Mach-O: literal class, private audio reexport, and public ownership links passed")
 
 

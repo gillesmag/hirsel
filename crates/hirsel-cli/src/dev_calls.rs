@@ -200,7 +200,7 @@ fn write_owner_only(path: &Path, bytes: &[u8]) -> io::Result<()> {
     staged.as_file_mut().write_all(bytes)?;
     staged.as_file().sync_all()?;
     let temp = staged.into_temp_path();
-    hirsel_host_tools::durable_publish(&temp, path)?;
+    hirsel_durable_publish::durable_publish(&temp, path)?;
     let _ = temp.keep();
     Ok(())
 }

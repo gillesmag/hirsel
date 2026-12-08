@@ -12,7 +12,7 @@ pub(crate) use hirsel_code_admission::foreign::SymbolKind;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct SystemSymbol {
-    pub(crate) kind: SymbolKind,
+    pub(crate) kind: Option<SymbolKind>,
     pub(crate) version: Option<String>,
 }
 
@@ -53,7 +53,7 @@ fn symbols(
             result.insert(
                 name,
                 SystemSymbol {
-                    kind: entry.kind,
+                    kind: Some(entry.kind),
                     version: None,
                 },
             );
@@ -61,7 +61,7 @@ fn symbols(
         };
         let version_name = version.trim_start_matches('@');
         let symbol = SystemSymbol {
-            kind: entry.kind,
+            kind: Some(entry.kind),
             version: Some(version_name.to_owned()),
         };
         result.insert(format!("{base}@{version_name}"), symbol.clone());
@@ -78,7 +78,7 @@ fn libraries(lists: &[(&str, &str)]) -> Arc<BTreeMap<String, SystemLibrary>> {
             .iter()
             .map(|(name, list)| {
                 let list: List = serde_json::from_str(list).expect("checked system list");
-                let stub = list.soname.unwrap_or_else(|| format!("{name}.tbd"));
+                let stub = list.soname.expect("Linux library soname");
                 (
                     (*name).to_owned(),
                     SystemLibrary {
@@ -106,74 +106,11 @@ impl SystemInputs {
                         .expect("checked Darwin base list")
                         .symbols,
                     )),
-                    libraries: libraries(&[
-                        (
-                            "AppKit",
-                            include_str!(
-                                "../../../../tools/native-toolchain/darwin/AppKit.symbols"
-                            ),
-                        ),
-                        (
-                            "AudioToolbox",
-                            include_str!(
-                                "../../../../tools/native-toolchain/darwin/AudioToolbox.symbols"
-                            ),
-                        ),
-                        (
-                            "CoreAudio",
-                            include_str!(
-                                "../../../../tools/native-toolchain/darwin/CoreAudio.symbols"
-                            ),
-                        ),
-                        (
-                            "CoreFoundation",
-                            include_str!(
-                                "../../../../tools/native-toolchain/darwin/CoreFoundation.symbols"
-                            ),
-                        ),
-                        (
-                            "CoreGraphics",
-                            include_str!(
-                                "../../../../tools/native-toolchain/darwin/CoreGraphics.symbols"
-                            ),
-                        ),
-                        (
-                            "CoreVideo",
-                            include_str!(
-                                "../../../../tools/native-toolchain/darwin/CoreVideo.symbols"
-                            ),
-                        ),
-                        (
-                            "Foundation",
-                            include_str!(
-                                "../../../../tools/native-toolchain/darwin/Foundation.symbols"
-                            ),
-                        ),
-                        (
-                            "GameController",
-                            include_str!(
-                                "../../../../tools/native-toolchain/darwin/GameController.symbols"
-                            ),
-                        ),
-                        (
-                            "IOKit",
-                            include_str!("../../../../tools/native-toolchain/darwin/IOKit.symbols"),
-                        ),
-                        (
-                            "Metal",
-                            include_str!("../../../../tools/native-toolchain/darwin/Metal.symbols"),
-                        ),
-                        (
-                            "QuartzCore",
-                            include_str!(
-                                "../../../../tools/native-toolchain/darwin/QuartzCore.symbols"
-                            ),
-                        ),
-                        (
-                            "objc",
-                            include_str!("../../../../tools/native-toolchain/darwin/objc.symbols"),
-                        ),
-                    ]),
+                    libraries: serde_json::from_slice(include_bytes!(concat!(
+                        env!("OUT_DIR"),
+                        "/darwin-libraries.json"
+                    )))
+                    .expect("registered Darwin libraries"),
                 })
                 .clone(),
             Some(Target::X86_64Linux | Target::Aarch64Linux) => LINUX.get_or_init(|| {

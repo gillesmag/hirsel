@@ -99,7 +99,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let holder = cx.address(
                     AddressBase::Address(to),
                     &[Step::CaseField { case: 0, field: 0 }],
-                    PlaceTy::Value(cx.b.values[block.index()]),
+                    PlaceTy::Value(Ty::Ptr),
                     n,
                 );
                 cx.inst(

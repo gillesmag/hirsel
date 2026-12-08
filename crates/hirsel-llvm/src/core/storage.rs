@@ -52,7 +52,7 @@ pub(super) fn pointer_origins(body: &Body, sig: &Signature) -> Box<[Option<Point
             }
             Inst::Read {
                 result, address, ..
-            } if matches!(body.values[result.index()], Ty::Ptr(_)) => {
+            } if body.values[result.index()] == Ty::Ptr => {
                 origins[result.index()] = Some(PointerOrigin::Read(address));
             }
             _ => {}
@@ -64,12 +64,8 @@ pub(super) fn pointer_origins(body: &Body, sig: &Signature) -> Box<[Option<Point
 #[derive(Clone)]
 pub(super) enum At {
     Declared(TypeId),
-    Box(TypeId),
     Pointer(TypeId),
     Counted(TypeId),
-    Node(TypeId),
-    Env(TypeId),
-    PtrVal(PtId),
     Array(Box<FieldTy>, u64),
     /// The `seq` field of a carrier row, with its element.
     Seq(Box<FieldTy>),
@@ -96,39 +92,11 @@ impl FunctionEmitter<'_> {
             At::Declared(t)
         }
     }
-    fn place_kind(&self, p: PlaceTy) -> At {
-        match p {
-            PlaceTy::Declared(t) => self.kind_of(t),
-            PlaceTy::Value(Ty::Ptr(pt)) => At::PtrVal(pt),
-            PlaceTy::Value(_) => At::Other,
-        }
-    }
-    fn pointee_kind(&self, pt: PtId) -> At {
-        match &self.module.pointees[pt.index()] {
-            Pointee::Place(p) => self.place_kind(*p),
-            Pointee::Node(FieldTy::Inline(t)) => At::Declared(TypeId(t.0)),
-            Pointee::Node(FieldTy::Box(t)) => self.kind_of(TypeId(t.0)),
-            Pointee::Node(FieldTy::Rc(t) | FieldTy::Arc(t) | FieldTy::Shared(t)) => {
-                At::Node(TypeId(t.0))
-            }
-            Pointee::Env(t) => At::Env(*t),
-            Pointee::Static(d) => match &self.module.statics[d.index()] {
-                Static::Aggregate { ty, .. } => self.kind_of(*ty),
-                Static::Computed {
-                    ty: FieldTy::Inline(t),
-                    ..
-                } => self.kind_of(TypeId(t.0)),
-                _ => At::Other,
-            },
-            _ => At::Other,
-        }
-    }
     fn field_kind(&self, t: &FieldTy) -> At {
         match t.projection_type(&self.module.types) {
             FieldTy::Inline(t) => self.kind_of(TypeId(t.0)),
-            FieldTy::Box(t) => At::Box(TypeId(t.0)),
+            FieldTy::Box(t) => At::Pointer(TypeId(t.0)),
             FieldTy::Rc(t) | FieldTy::Arc(t) | FieldTy::Shared(t) => At::Counted(TypeId(t.0)),
-            FieldTy::Ptr(pt) => At::PtrVal(*pt),
             FieldTy::Array(e, n) => At::Array(e.clone(), *n),
             FieldTy::Seq(e) => At::Seq(e.clone()),
             _ => At::Other,
@@ -152,20 +120,8 @@ impl FunctionEmitter<'_> {
         let (Step::Seq(SeqWord::Len | SeqWord::Cap), before) = steps.split_last()? else {
             return None;
         };
-        let mut at = self.walk(address, before.len());
-        while let At::Declared(t) = at {
-            match &self.module.types[t.index()] {
-                r if matches!(r.repr, Repr::Own | Repr::Scoped) => match &r.body {
-                    hirsel_core_layout::Body::Record(fs) if fs.len() == 1 => {
-                        at = self.field_kind(&fs[0].ty);
-                    }
-                    _ => break,
-                },
-                _ => break,
-            }
-        }
-        let At::Seq(element) = at else {
-            return None;
+        let At::Seq(element) = self.walk(address, before.len()) else {
+            unreachable!("a seq word is addressed through its carrier's seq field")
         };
         let size = field_size(&self.module.types, self.recipes, &element).2;
         Some(hirsel_core_layout::charge::seq_len_bound(size)? + 1)
@@ -404,17 +360,14 @@ impl FunctionEmitter<'_> {
             chain.push(address);
             match info.base {
                 AddressBase::Slot(slot) => {
-                    break self.place_kind(self.body.slots[slot.index()]);
+                    break match self.body.slots[slot.index()] {
+                        PlaceTy::Declared(t) => self.kind_of(t),
+                        _ => At::Other,
+                    };
                 }
-                AddressBase::Value(v) => {
-                    break match self.body.values[v.index()] {
-                        Ty::Ptr(pt) => match self.module.pointees[pt.index()] {
-                            Pointee::Storage(_) => match info.ty {
-                                PlaceTy::Declared(t) if info.steps.len == 0 => self.kind_of(t),
-                                _ => At::Other,
-                            },
-                            _ => self.pointee_kind(pt),
-                        },
+                AddressBase::Value(_) => {
+                    break match info.ty {
+                        PlaceTy::Declared(t) if info.steps.len == 0 => At::Declared(t),
                         _ => At::Other,
                     };
                 }
@@ -433,12 +386,13 @@ impl FunctionEmitter<'_> {
                 at = match *step {
                     Step::Deref => match at {
                         At::Pointer(t) => At::Declared(t),
-                        At::Box(t) => self.kind_of(t),
                         At::Counted(t) => self.kind_of(t),
-                        At::PtrVal(pt) => self.pointee_kind(pt),
                         _ => At::Other,
                     },
-                    Step::Index(_) | Step::Byte(_) => self.place_kind(info.ty),
+                    Step::Index(_) | Step::Byte(_) => match info.ty {
+                        PlaceTy::Declared(t) => self.kind_of(t),
+                        _ => At::Other,
+                    },
                     Step::Seq(_) => At::Other,
                     Step::Element(_) => {
                         let At::Array(element, _) = at else {
@@ -446,27 +400,14 @@ impl FunctionEmitter<'_> {
                         };
                         self.field_kind(&element)
                     }
-                    Step::Field(field) => match at {
-                        At::Node(t) => match field {
-                            0 => At::Other,
-                            1 => self.kind_of(t),
-                            _ => unreachable!(),
-                        },
-                        At::Env(t) => match field {
-                            1 => At::Declared(t),
-                            _ => unreachable!(),
-                        },
-                        At::Declared(t) => self.field_kind(
-                            &self.module.types[t.index()].fields(None).unwrap()[field as usize].ty,
-                        ),
-                        _ => unreachable!(),
-                    },
-                    Step::CaseField { case, field } => {
+                    Step::Field(field) | Step::CaseField { case: _, field } => {
+                        let case = match *step {
+                            Step::CaseField { case, .. } => Some(case),
+                            _ => None,
+                        };
                         let At::Declared(t) = at else { unreachable!() };
                         self.field_kind(
-                            &self.module.types[t.index()].fields(Some(case)).unwrap()
-                                [field as usize]
-                                .ty,
+                            &self.module.types[t.index()].fields(case).unwrap()[field as usize].ty,
                         )
                     }
                 };
@@ -479,18 +420,15 @@ impl FunctionEmitter<'_> {
         let (mut p, mut at) = match info.base {
             AddressBase::Slot(s) => (
                 Value::from(Local::Slot(s.index())),
-                self.place_kind(self.body.slots[s.index()]),
+                match self.body.slots[s.index()] {
+                    PlaceTy::Declared(t) => self.kind_of(t),
+                    _ => At::Other,
+                },
             ),
             AddressBase::Value(v) => (
                 self.numeric(v),
-                match self.body.values[v.index()] {
-                    Ty::Ptr(pt) => match self.module.pointees[pt.index()] {
-                        Pointee::Storage(_) => match info.ty {
-                            PlaceTy::Declared(t) if info.steps.len == 0 => self.kind_of(t),
-                            _ => At::Other,
-                        },
-                        _ => self.pointee_kind(pt),
-                    },
+                match info.ty {
+                    PlaceTy::Declared(t) if info.steps.len == 0 => At::Declared(t),
                     _ => At::Other,
                 },
             ),
@@ -507,12 +445,10 @@ impl FunctionEmitter<'_> {
                     self.null_check(&p);
                     at = match at {
                         At::Pointer(t) => At::Declared(t),
-                        At::Box(t) => self.kind_of(t),
                         At::Counted(t) => {
                             p = self.offset(&p, 8);
                             self.kind_of(t)
                         }
-                        At::PtrVal(pt) => self.pointee_kind(pt),
                         _ => At::Other,
                     };
                 }
@@ -525,13 +461,19 @@ impl FunctionEmitter<'_> {
                 Step::Byte(v) => {
                     let offset = self.numeric(v);
                     p = self.offset_by(&p, &offset);
-                    at = self.place_kind(info.ty);
+                    at = match info.ty {
+                        PlaceTy::Declared(t) => self.kind_of(t),
+                        _ => At::Other,
+                    };
                 }
                 Step::Index(v) => {
                     let stride = self.place_layout(info.ty).0;
                     let i = self.index_word(v);
                     p = self.gep(&Type::bytes(stride), &p, &i, false);
-                    at = self.place_kind(info.ty);
+                    at = match info.ty {
+                        PlaceTy::Declared(t) => self.kind_of(t),
+                        _ => At::Other,
+                    };
                 }
                 Step::Element(v) => {
                     let At::Array(e, n) = at else {
@@ -547,42 +489,20 @@ impl FunctionEmitter<'_> {
                     p = self.gep(&Type::bytes(stride), &p, &i, in_place && stride != 0);
                     at = self.field_kind(&e);
                 }
-                Step::Field(field) => match at {
-                    At::Node(t) => match field {
-                        0 => at = At::Other,
-                        1 => {
-                            p = self.offset_with_bounds(&p, 8, in_place);
-                            at = self.kind_of(t);
-                        }
-                        _ => panic!("counted node field"),
-                    },
-                    At::Env(t) => match field {
-                        1 => {
-                            p = self.offset_with_bounds(&p, 8, in_place);
-                            at = At::Declared(t);
-                        }
-                        _ => panic!("env payload field"),
-                    },
-                    At::Declared(t) => {
-                        let offset = self.fixed(t).offsets[0][field as usize];
-                        p = self.offset_with_bounds(&p, offset, in_place);
-                        at = self.field_kind(
-                            &self.module.types[t.index()].fields(None).unwrap()[field as usize].ty,
-                        );
-                    }
-                    _ => panic!("producer declared projection"),
-                },
-                Step::CaseField { case, field } => {
+                Step::Field(field) | Step::CaseField { case: _, field } => {
+                    let case = match *step {
+                        Step::CaseField { case, .. } => Some(case),
+                        _ => None,
+                    };
                     let At::Declared(t) = at else {
                         panic!("producer declared projection")
                     };
-                    let offset = self.fixed(t).offsets[case as usize][field as usize];
+                    let offset = self.fixed(t).offsets[case.unwrap_or(0) as usize][field as usize];
                     // The fixed recipe places this field within the typed value;
                     // the producer has selected the case before projecting it.
                     p = self.offset_with_bounds(&p, offset, in_place);
                     at = self.field_kind(
-                        &self.module.types[t.index()].fields(Some(case)).unwrap()[field as usize]
-                            .ty,
+                        &self.module.types[t.index()].fields(case).unwrap()[field as usize].ty,
                     );
                 }
             }
@@ -810,7 +730,7 @@ impl FunctionEmitter<'_> {
                 };
                 let (charge, size) = (self.numeric(charge), self.alloc_bytes(kind, extent));
                 let (block, room) = if let AllocPlace::LentFrame(frame) = place {
-                    let frame = self.address(frame);
+                    let frame = self.numeric(frame);
                     let overflow = overflow.map_or(FALSE, |v| {
                         let flag = self.numeric(v);
                         self.cmp(Predicate::Ne, &Type::I8, &flag, &int(0))

@@ -153,7 +153,7 @@ impl<'a, 'p> Proof<'a, 'p> {
         if let Some(reason) = hirsel_core_ir::unsupported_reason(module, made.function) {
             return Err(format!("target.unsupported: {reason}").into());
         }
-        inspect(self.program, module, self.packet_fixture)?;
+        inspect(self.program, module, target, self.packet_fixture)?;
         self.calls
             .collect(module, chain, target.physical_layout())?;
         self.resolver.add(&made.children);
@@ -215,11 +215,16 @@ impl<'a, 'p> Proof<'a, 'p> {
     }
 }
 
-fn inspect(program: &Program<'_>, module: &Module, packet_fixture: bool) -> Result<(), Refused> {
+fn inspect(
+    program: &Program<'_>,
+    module: &Module,
+    target: BuildTarget,
+    packet_fixture: bool,
+) -> Result<(), Refused> {
     for fun in &module.functions {
         let Some(body) = &fun.body else { continue };
         for (i, inst) in body.insts.iter().enumerate() {
-            let mut checked = operations::instruction(inst, body, packet_fixture);
+            let mut checked = operations::instruction(inst, body, target, packet_fixture);
             if let hirsel_core_ir::Inst::Call { call } = inst
                 && let hirsel_core_ir::Callee::Direct(target) = body.calls[call.index()].callee
             {

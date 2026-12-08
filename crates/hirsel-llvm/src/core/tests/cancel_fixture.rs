@@ -3,8 +3,8 @@ use super::*;
 pub(super) fn cancelled_child_inside_isolate_fixture(target: Target) {
     let mut source = include_str!("../../../../hirsel-core-ir/samples/custody.core").to_owned();
     source = source.replace(
-        "sig g13 = (ptr p4) -> (ptr p4)",
-        "sig g13 = (ptr p4) -> (ptr p4)\nsig g14 = () -> (bool, u64)\nsig g15 = () -> (ptr p4)\nsig g16 = (ptr p3) -> ()",
+        "sig g12 = (ptr) -> (ptr)",
+        "sig g12 = (ptr) -> (ptr)\nsig g13 = () -> (bool, u64)\nsig g14 = () -> (ptr)\nsig g15 = (ptr) -> ()",
     );
     let child_start = source.find("fn f1 = n1 g1 {").unwrap();
     let child_end = source[child_start..].find("fn f2 = n2 g5 {").unwrap() + child_start;
@@ -12,9 +12,9 @@ pub(super) fn cancelled_child_inside_isolate_fixture(target: Target) {
         child_start..child_end,
         r#"fn f1 = n1 g1 {
   addr a0 = v2 : t1
-b0(v0: ptr p8, v1: ptr p1, v2: ptr p9):
+b0(v0: ptr, v1: ptr, v2: ptr):
   address a0
-  v3: bool, v4: u64 = call rt.isolate_enter g14 ()
+  v3: bool, v4: u64 = call rt.isolate_enter g13 ()
   branch v3, b1, b2
 b1:
   call rt.check_cancel g4 () fail b3
@@ -25,15 +25,15 @@ b2:
   drop a0 t1
   return
 b3:
-  v5: ptr p4 = call rt.isolate_catch g15 ()
+  v5: ptr = call rt.isolate_catch g14 ()
   drop a0 t1
   propagate
 }
 "#,
     );
     source = source.replace(
-        "  v4: ptr p3, v5: u64 = call rt.spawn[t1, t2] g2 (v1, &a1, v3, v1)",
-        "  v4: ptr p3, v5: u64 = call rt.spawn[t1, t2] g2 (v1, &a1, v3, v1)\n  call rt.cancel g16 (v4)",
+        "  v4: ptr, v5: u64 = call rt.spawn[t1, t2] g2 (v1, &a1, v3)   ; spawn cannot fail",
+        "  v4: ptr, v5: u64 = call rt.spawn[t1, t2] g2 (v1, &a1, v3)   ; spawn cannot fail\n  call rt.cancel g15 (v4)",
     );
     let module = text::parse(&source).unwrap();
     wf::module(&module).unwrap();

@@ -2,21 +2,20 @@ use crate::package_update::plan::Plan;
 use crate::receipt::EditReceipt;
 use hirsel_cli_args::{AddOption, Request};
 use hirsel_cli_output::Failure as EditFailure;
-use hirsel_host_tools::fd_path;
 use hirsel_pkg::package_content::{ARCHIVE_LIMIT, Library, PackageArchive, Root, toolchain_major};
 use hirsel_pkg::package_dir::MANIFEST;
-use hirsel_pkg::package_files::{Captured, open_directory, walk};
-use hirsel_pkg::package_lock::{Mode, NAME as LOCK, parse_rows};
+use hirsel_pkg::package_files::{Captured, walk};
+use hirsel_pkg::package_lock::{Mode, parse_rows};
 use hirsel_pkg::package_manifest::{Dependency, Manifest, SourceLocation};
 use hirsel_pkg::package_store::{Entry, fetch_https};
-use hirsel_pkg::package_workspace::{Edge, Workspace, archive_path, identity, read_manifest};
+use hirsel_pkg::package_workspace::{Edge, Workspace, archive_path, identity};
 use hirsel_pkg_registry::package_git::Budget;
 use hirsel_pkg_registry::package_git::pack_listed;
 use hirsel_pkg_registry::package_lock::Lock;
 use hirsel_pkg_registry::package_resolve::Resolution;
 use hirsel_pkg_registry::package_sources::PackageSources;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 mod batch;
@@ -32,9 +31,8 @@ mod report;
 use hirsel_pkg_registry::registry_select;
 
 use options::{Options, Source};
-pub(crate) use paths::stage;
 use paths::{find_member, lock_scope_for, relative_to, root_relative};
-use report::{ClosureRow, Report};
+use report::ClosureRow;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -222,21 +220,6 @@ fn read_archive(file: File, path: &str) -> Result<Vec<u8>, Failure> {
     Ok(bytes)
 }
 
-fn publish(
-    temp: tempfile::NamedTempFile,
-    directory: &File,
-    name: &str,
-    path: PathBuf,
-    report: &mut Report,
-) -> Result<File, Failure> {
-    // A failed publication may already have renamed: report the path as written.
-    report.pending.retain(|pending| *pending != path);
-    if !report.committed.contains(&path) {
-        report.committed.push(path);
-    }
-    Ok(paths::publish_staged(temp, directory, name)?)
-}
-
 pub(crate) fn current_scope(cwd: &Path, scope: &File, command: &str) -> Result<Workspace, Failure> {
     current_scope_for(cwd, scope, command, false)
 }
@@ -260,7 +243,7 @@ pub(crate) fn current_scope_for(
 }
 
 /// One manifest operation: the bytes captured before the edit and the bytes
-/// to publish. Each operation leaves a valid workspace by itself.
+/// to publish with the rest of the workspace edit.
 struct ManifestWrite {
     directory: File,
     relative: PathBuf,
@@ -276,152 +259,13 @@ impl ManifestWrite {
     fn changes(&self) -> bool {
         self.before.bytes != self.proposed.bytes
     }
-
-    /// Whether the directory and manifest on disk are still the captured ones.
-    fn current(&self, workspace: &Path) -> bool {
-        let at = workspace.join(&self.relative);
-        open_directory(&at)
-            .ok()
-            .and_then(|dir| identity(&dir).ok())
-            .is_some_and(|dir| identity(&self.directory).ok() == Some(dir))
-            && read_manifest(&self.directory, &at).ok().flatten().as_ref() == Some(&self.before)
-    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Checkpoint {
     ArchiveCaptured,
-    ManifestCommitted,
-}
-
-/// Derives `hirsel.lock` from the committed manifests and commits it.
-#[allow(clippy::too_many_arguments)]
-fn settle(
-    cwd: &Path,
-    scope: &File,
-    published: Option<(&File, &Captured, &Path)>,
-    store: PackageSources,
-    libraries: BTreeMap<Root, Library>,
-    report: &mut Report,
-    planned_lock: Option<&[u8]>,
-    tolerant: bool,
-) -> Result<(PackageSources, BTreeMap<Root, Library>), Failure> {
-    let actual = current_scope_for(cwd, scope, "add", tolerant)?;
-    if let Some((target, published, path)) = published
-        && actual.captured_manifest(target)? != Some(published)
-    {
-        return Err(format!("{} changed while hirsel add ran", path.display()).into());
-    }
-    if actual.incomplete {
-        report.pending.retain(|path| path != Path::new(LOCK));
-        return Ok((store, libraries));
-    }
-    let resolved =
-        Resolution::resolve_cached(actual, store, false, libraries, &mut report.fetched)?;
-    let prior = Lock::capture(&resolved.workspace)?;
-    let lock = Lock::compare_captured(&resolved, Mode::UPDATE, prior.as_ref())?;
-    if let Some(planned) = planned_lock
-        && lock
-            .pending()
-            .map(|(bytes, _)| bytes.as_bytes())
-            .or_else(|| prior.as_ref().map(|file| file.bytes.as_ref()))
-            != Some(planned)
-    {
-        return Err("resolved hirsel.lock differs from the planned lock".into());
-    }
-    match lock.pending() {
-        None => {
-            report.pending.retain(|path| path != Path::new(LOCK));
-        }
-        Some((bytes, _)) => {
-            let staged = stage(scope, LOCK, bytes.as_bytes())?;
-            if Lock::capture(&resolved.workspace)? != prior {
-                return Err("hirsel.lock changed while hirsel add ran".into());
-            }
-            publish(staged, scope, LOCK, LOCK.into(), report)?;
-        }
-    };
-    Ok((resolved.store, resolved.libraries))
-}
-
-/// Publishes each changed manifest in order, deriving the lock after each.
-#[allow(clippy::too_many_arguments)]
-fn commit(
-    cwd: &Path,
-    scope: &File,
-    writes: &[ManifestWrite],
-    trial: Resolution,
-    before: &Workspace,
-    previous_lock: Option<&Captured>,
-    planned_lock: &Lock,
-    report: &mut Report,
-    checkpoint: &mut dyn FnMut(Checkpoint),
-) -> Result<(), Failure> {
-    let workspace_path = trial.workspace.directory.clone();
-    let tolerant = before.incomplete;
-    let current = current_scope_for(cwd, scope, "add", tolerant)?;
-    if !before.same_manifests(&current) || Lock::capture(&current)?.as_ref() != previous_lock {
-        return Err(
-            "a manifest or hirsel.lock changed while hirsel add ran; nothing was written".into(),
-        );
-    }
-    let final_lock = planned_lock
-        .pending()
-        .map(|(bytes, _)| bytes.as_bytes())
-        .or_else(|| previous_lock.map(|file| file.bytes.as_ref()));
-    for write in writes {
-        if !write.current(&workspace_path) {
-            return Err(format!(
-                "{} changed while hirsel add ran; nothing was written",
-                write.path().display()
-            )
-            .into());
-        }
-    }
-    let (mut store, mut libraries) = (trial.store, trial.libraries);
-    let changing: Vec<_> = writes.iter().filter(|write| write.changes()).collect();
-    if changing.is_empty() {
-        settle(
-            cwd, scope, None, store, libraries, report, final_lock, tolerant,
-        )?;
-        return Ok(());
-    }
-    for (index, write) in changing.iter().enumerate() {
-        let path = write.path();
-        let staged = stage(&write.directory, MANIFEST, &write.proposed.bytes)?;
-        if !write.current(&workspace_path)
-            || !fs::symlink_metadata(fd_path(&write.directory)?.join(MANIFEST))
-                .is_ok_and(|metadata| metadata.is_file())
-        {
-            let written = if report.committed.is_empty() {
-                "; nothing was written"
-            } else {
-                ""
-            };
-            return Err(format!("{} changed while hirsel add ran{written}", path.display()).into());
-        }
-        let file = publish(staged, &write.directory, MANIFEST, path.clone(), report)?;
-        checkpoint(Checkpoint::ManifestCommitted);
-        let published = Captured {
-            bytes: write.proposed.bytes.clone(),
-            identity: identity(&file)?,
-        };
-        let last = index + 1 == changing.len();
-        (store, libraries) = settle(
-            cwd,
-            scope,
-            Some((&write.directory, &published, &path)),
-            store,
-            libraries,
-            report,
-            final_lock.filter(|_| last),
-            tolerant,
-        )?;
-        if !last && !report.pending.iter().any(|p| p == Path::new(LOCK)) {
-            report.pending.push(LOCK.into());
-        }
-    }
-    Ok(())
+    IntentRecorded,
+    TargetPublished,
 }
 
 pub fn run(
@@ -462,9 +306,11 @@ pub(crate) fn execute(
     receipt: &mut EditReceipt,
 ) -> Result<(), Failure> {
     receipt.add_intent(cwd, &invocation);
-    let options = Options::read(invocation)?;
+    let options = Options::read(invocation, receipt.machine())?;
     let scope = lock_scope_for(cwd, options.workspace)?;
-    let workspace = current_scope_for(cwd, &scope, "add", options.workspace)?;
+    let libraries = options.libraries.as_ref().map(|root| cwd.join(root));
+    let workspace = current_scope_for(cwd, &scope, "add", options.workspace)?
+        .with_library_root(libraries.as_deref());
     receipt.target(
         &workspace.directory,
         workspace.member.as_ref().map(ToString::to_string),
@@ -685,50 +531,25 @@ fn add(
     if options.plan {
         return Ok(Attempt::Complete);
     }
-    let mut pending: Vec<_> = plan.paths().map(Path::to_path_buf).collect();
-    if matches!(source, Source::Registry(_)) {
-        if let Some(failure) = crate::package_update::transaction::commit(
-            "add",
-            cwd,
-            scope,
-            workspace,
-            writes
-                .iter()
-                .filter(|w| w.changes())
-                .map(|w| (&w.directory, &w.before, &w.proposed)),
-            old_lock.as_ref(),
-            &lock,
-        )? {
-            receipt.apply(&failure.committed, &failure.pending);
-            return Err(EditFailure::negative(
-                hirsel_envelope::RefusalCode::PartialPublication,
-                &failure.detail,
-            )
-            .into());
-        }
-        receipt.apply(&pending, &[]);
-        return Ok(Attempt::Complete);
-    }
-    report.pending.append(&mut pending);
-    let result = commit(
+    crate::package_update::transaction::commit(
+        "add",
         cwd,
         scope,
-        &writes,
-        trial,
         workspace,
-        old_lock.as_ref(),
-        &lock,
-        &mut report,
+        writes
+            .iter()
+            .filter(|w| w.changes())
+            .map(|w| (&w.directory, w.relative.as_path(), &w.proposed)),
+        (old_lock.as_ref(), &lock),
+        receipt,
         checkpoint,
-    );
-    receipt.apply(&report.committed, &report.pending);
-    match result {
-        Ok(()) => Ok(Attempt::Complete),
-        Err(error) if report.committed.is_empty() => Err(report.with_fetches(error)),
-        Err(error) => Err(EditFailure::negative(
-            hirsel_envelope::RefusalCode::PartialPublication,
-            &report.with_fetches(error).to_string(),
-        )
-        .into()),
-    }
+    )
+    .map_err(|error| {
+        if error.is::<EditFailure>() {
+            error
+        } else {
+            report.with_fetches(error)
+        }
+    })?;
+    Ok(Attempt::Complete)
 }

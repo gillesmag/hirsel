@@ -48,7 +48,7 @@ pub(crate) fn write_with(
     mode: u32,
     fill: impl FnOnce(&mut File) -> io::Result<()> + Send,
 ) -> io::Result<()> {
-    publish(path, mode, fill, hirsel_host_tools::durable_publish)
+    publish(path, mode, fill, hirsel_durable_publish::durable_publish)
 }
 
 /// `write`, unless `path` already names a file, which it keeps: false then.
@@ -59,7 +59,7 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: u32) -> io::Result<bool
         path,
         mode,
         |file| fill(file, bytes, None),
-        hirsel_host_tools::durable_publish_new,
+        hirsel_durable_publish::durable_publish_new,
     ) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
         written => written.map(|()| true),

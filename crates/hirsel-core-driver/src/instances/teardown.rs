@@ -73,22 +73,15 @@ pub(super) fn pin_verifier(
         arguments: vec![],
         dictionaries: vec![],
     });
-    let sig = Signature::new(
+    let signature = SigId(module.signatures.len() as u32);
+    module.signatures.push(Signature::new(
         vec![Param::Address {
             place: PlaceTy::Declared(db),
             loan: Loan::View,
         }],
         vec![],
         None,
-    );
-    let signature = match module.signatures.iter().position(|s| s == &sig) {
-        Some(i) => SigId(i as u32),
-        None => {
-            let id = SigId(module.signatures.len() as u32);
-            module.signatures.push(sig);
-            id
-        }
-    };
+    ));
     let function = FuncId(module.functions.len() as u32);
     module.functions.push(Function {
         instance,
@@ -98,21 +91,12 @@ pub(super) fn pin_verifier(
         versioned: false,
         pack_export: false,
     });
-    let want_pt = hirsel_core_ir::Pointee::Function(signature);
-    let fn_pt = match module.pointees.iter().position(|p| p == &want_pt) {
-        Some(i) => hirsel_core_layout::PtRef(i as u32),
-        None => {
-            let pt = hirsel_core_layout::PtRef(module.pointees.len() as u32);
-            module.pointees.push(want_pt);
-            pt
-        }
-    };
     let body = module.functions[constructor.index()]
         .body
         .as_mut()
         .expect("checked constructor");
     let result = ValueId(body.values.len() as u32);
-    body.values.push(hirsel_core_layout::Ty::Ptr(fn_pt));
+    body.values.push(hirsel_core_layout::Ty::Ptr);
     let at = body.blocks[0].insts.start;
     body.insts
         .insert(at as usize, Inst::FunctionRef { result, function });

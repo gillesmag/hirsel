@@ -59,7 +59,6 @@ impl Work<'_, '_> {
                     .iter()
                     .filter_map(|c| match c.callee {
                         Callee::Indirect(v) => o.value(v),
-                        Callee::Closure(a) => o.word(hirsel_core_ir::Arg::Address(a), 0),
                         _ => None,
                     })
                     .collect();
@@ -125,28 +124,6 @@ impl Work<'_, '_> {
                     let dest = usize::from(signature.dest.is_some());
                     if args.iter().enumerate().any(|(i, &arg)| {
                         let place = i.checked_sub(dest).and_then(|i| signature.params.get(i));
-                        let Some(Param::Address {
-                            place: PlaceTy::Declared(ty),
-                            loan: Loan::View,
-                        }) = place
-                        else {
-                            return false;
-                        };
-                        origins::code_words(&m.types, recipes, TypeRef(ty.0))
-                            .into_iter()
-                            .any(|k| o.word(arg, k).is_some())
-                    }) {
-                        routes.push(Carry::Local);
-                        break;
-                    }
-                }
-                Callee::Closure(a) if o.word(hirsel_core_ir::Arg::Address(a), 0) == Some(this) => {
-                    let signature = &m.signatures[call.signature.index()];
-                    let dest = usize::from(signature.dest.is_some());
-                    if args.iter().enumerate().any(|(i, &arg)| {
-                        let place = i
-                            .checked_sub(dest)
-                            .and_then(|k| signature.params.get(k + 1));
                         let Some(Param::Address {
                             place: PlaceTy::Declared(ty),
                             loan: Loan::View,

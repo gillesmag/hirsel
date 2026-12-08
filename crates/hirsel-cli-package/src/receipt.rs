@@ -132,6 +132,7 @@ impl EditReceipt {
             AddOption::AddRoot(value) => pair(args, "--root", value),
             AddOption::Setting(value) => pair(args, "--set", value),
             AddOption::PackageStore(value) => pair(args, "--package-store", value),
+            AddOption::Libraries(value) => pair(args, "--libraries", value),
             AddOption::AddWorkspace => args.push("--workspace".into()),
             AddOption::Locked => args.push("--locked".into()),
             AddOption::Offline => args.push("--offline".into()),

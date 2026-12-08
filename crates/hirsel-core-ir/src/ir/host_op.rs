@@ -279,6 +279,33 @@ impl HostOp {
         )
     }
 
+    pub(super) fn address_signature(self) -> (Vec<super::Param>, Vec<super::Ty>) {
+        use super::{Param::Value as V, Scalar, Ty};
+        let byte = Ty::Scalar(Scalar::U8);
+        let short = Ty::Scalar(Scalar::U16);
+        let word = Ty::Scalar(Scalar::U32);
+        let long = Ty::Scalar(Scalar::U64);
+        let mut args = vec![V(long)];
+        match self {
+            Self::Listen | Self::UdpBind | Self::UdpBindGroup => {
+                args.extend([V(byte), V(long), V(long), V(short)]);
+                if self == Self::Listen {
+                    args.push(V(short));
+                } else {
+                    args.extend([V(word), V(word), V(word), V(word)]);
+                    if self == Self::UdpBindGroup {
+                        args.extend([V(short), V(word), V(Ty::Ptr)]);
+                    }
+                }
+            }
+            Self::NetDenials => args.push(V(Ty::Ptr)),
+            Self::Accept => args.extend([V(byte), V(long), V(long)]),
+            Self::LocalAddr | Self::PeerAddr | Self::UdpLocalAddr => {}
+            _ => unreachable!(),
+        }
+        (args, vec![long, byte, word, long, byte, long, long, short])
+    }
+
     /// Native entry for rows that use the common operand signature.
     pub fn io_symbol(self) -> native_import::Symbol {
         match self {

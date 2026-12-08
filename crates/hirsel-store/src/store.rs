@@ -70,7 +70,7 @@ const SELECTION: &str = "hirsel.store-selection.v1";
 const IR: &str = "hirsel.core-ir.v1";
 /// The format of what the store's entries hold, which a depot's catalogs are
 /// scoped by (`remote`).
-pub const VERSION: u32 = 51;
+pub const VERSION: u32 = 50;
 /// A store's packs, beside its blobs and temporaries.
 const PACKS: &str = "packs";
 

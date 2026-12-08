@@ -143,7 +143,7 @@ impl Function<'_, '_, '_> {
         let u = Ty::Scalar(Scalar::U64);
         self.c_call(
             hirsel_core_raise_unwrap,
-            &[RAW_PTR, u, RAW_PTR, RAW_PTR, u],
+            &[Ty::Ptr, u, Ty::Ptr, Ty::Ptr, u],
             &[],
             &[self.context, site, value, program, len],
         )?;
@@ -179,7 +179,7 @@ impl Function<'_, '_, '_> {
         let u = Ty::Scalar(Scalar::U64);
         self.c_call(
             hirsel_core_raise_assert,
-            &[RAW_PTR, u, RAW_PTR, RAW_PTR, RAW_PTR, u, u],
+            &[Ty::Ptr, u, Ty::Ptr, Ty::Ptr, Ty::Ptr, u, u],
             &[],
             &[self.context, site, left, right, program, len, op],
         )?;
@@ -204,7 +204,7 @@ impl Function<'_, '_, '_> {
         let u = Ty::Scalar(Scalar::U64);
         self.c_call(
             hirsel_core_raise_string,
-            &[RAW_PTR, u, RAW_PTR, u, u],
+            &[Ty::Ptr, u, Ty::Ptr, u, u],
             &[],
             &[self.context, site, data, len, capacity],
         )?;
@@ -216,7 +216,7 @@ impl Function<'_, '_, '_> {
         let u = Ty::Scalar(Scalar::U64);
         self.c_call(
             hirsel_core_raise_capacity,
-            &[RAW_PTR, u, u, u],
+            &[Ty::Ptr, u, u, u],
             &[],
             &[self.context, site, requested, available],
         )?;

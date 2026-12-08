@@ -228,8 +228,7 @@ impl Cx<'_, '_, '_> {
                         (text, Render::Text)
                     } else {
                         let data = self.e.static_bytes(&bytes);
-                        let data_ty = self.e.static_ptr(data);
-                        let pointer = self.value(data_ty);
+                        let pointer = self.value(Ty::Ptr);
                         self.inst(
                             Inst::ReadStatic {
                                 result: pointer,

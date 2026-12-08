@@ -7,7 +7,6 @@ pub(super) fn result_cleanup(source: &Module, result: TypeId, entry: &DefPath) -
     let mut module = Module {
         types: source.types.clone(),
         signatures: source.signatures.clone(),
-        pointees: source.pointees.clone(),
         instances: source.instances.clone(),
         functions: source
             .functions
@@ -39,10 +38,6 @@ pub(super) fn result_cleanup(source: &Module, result: TypeId, entry: &DefPath) -
     module
         .signatures
         .push(Signature::new(vec![taken], vec![], None));
-    let result_pt = hirsel_core_layout::PtRef(module.pointees.len() as u32);
-    module
-        .pointees
-        .push(Pointee::Place(PlaceTy::Declared(result)));
     module.functions.push(Function {
         versioned: false,
         cold: false,
@@ -50,7 +45,7 @@ pub(super) fn result_cleanup(source: &Module, result: TypeId, entry: &DefPath) -
         instance,
         signature,
         body: Some(Body {
-            values: vec![Ty::Ptr(result_pt)],
+            values: vec![Ty::Ptr],
             addresses: vec![AddressInfo {
                 base: AddressBase::Value(ValueId(0)),
                 steps: PoolRange::EMPTY,

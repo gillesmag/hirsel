@@ -127,20 +127,3 @@ pub fn encode_rewrite_frame(
     std.codec.encode(codec, mut raw, rows) ?=> |_| Scratch(Limit(Triggers))
     Ok(Some(take raw))
 }
-
-fn apply_import_rewrites(
-    mut plan: catalog.SchemaPlan,
-    rewrites: List[ActivationRewrite],
-) -> Result[(), DeployFailure] {
-    for row in rewrites {
-        let key = deploy_result(catalog.logical_key(row.id, row.key))?
-        let raw = deploy_result(types.copied(row.value))?
-        let _ = deploy_result(catalog.insert_row(
-            mut plan.next_node,
-            mut plan.roots,
-            take key,
-            take raw,
-        ))?
-    }
-    Ok(())
-}

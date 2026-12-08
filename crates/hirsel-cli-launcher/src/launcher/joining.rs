@@ -4,7 +4,7 @@
 //! receipt.
 use super::session::Wire;
 use crate::operator::{self, Answer, Ask};
-use hirsel_host_tools::{durable_publish_new, sync_dir};
+use hirsel_durable_publish::{durable_publish_new, sync_dir};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};

@@ -1,4 +1,4 @@
-use super::{AddressId, PlaceTy, TypeId, ValueId};
+use super::{PlaceTy, TypeId, ValueId};
 use hirsel_core_ids::native_import;
 use hirsel_core_layout::{Cleanup, FieldTy, RecipeRow, Row, TypeRef, cleanup_class};
 use std::sync::Arc;
@@ -105,24 +105,6 @@ pub fn sequence_edge(shapes: &[Row], place: PlaceTy) -> Option<&FieldTy> {
     }
 }
 
-/// The underlying `Seq` or `Columns` edge of a carrier place, unwrapping `View`.
-pub fn carrier_edge(shapes: &[Row], place: PlaceTy) -> Option<&FieldTy> {
-    let PlaceTy::Declared(t) = place else {
-        return None;
-    };
-    let hirsel_core_layout::Body::Record(fields) = &shapes.get(t.index())?.body else {
-        return None;
-    };
-    let [f] = fields.as_slice() else {
-        return None;
-    };
-    let mut ty = &f.ty;
-    while let FieldTy::View(inner) = ty {
-        ty = inner;
-    }
-    matches!(ty, FieldTy::Seq(_) | FieldTy::Columns(_) | FieldTy::Map(..)).then_some(ty)
-}
-
 /// Whether `carrier` is the row of a `String` or `List[u8]`, the only carriers
 /// whose capacity word can hold a loaded literal's owner tag.
 pub fn byte_carrier(shapes: &[Row], carrier: TypeId) -> bool {
@@ -143,7 +125,7 @@ pub enum AllocPlace {
     Region(ValueId),
     /// Frame storage with a live allocation record understood by lent callees.
     /// The aligned slot includes FRAME_LIST_LINK_BYTES after its payload.
-    LentFrame(AddressId),
+    LentFrame(ValueId),
     /// The current limit. A short byte buffer may reserve disjoint tail backing.
     ByteHead,
     /// The current limit. A nonnull pointer is data exclusively lent from a

@@ -283,14 +283,10 @@ fn dev_host_options_precede_the_store_boundary() {
     );
 }
 
-/// Recording stays explicit (tape debugger S4): a dev start without `--record` drops the
-/// recording variables it inherited, and a recorded start hands the child only its tape.
-/// Every other toolchain name the session holds is dropped too: a leaked asset-tree
-/// descriptor (`HIRSEL_ASSETS`) would refuse the child's startup or hand it a descriptor
-/// it does not own, and activation names would hand it sockets. The runtime's network
-/// settings still pass.
+/// A dev start strips recording variables and inherited launch rights. The runtime's
+/// network settings still pass.
 #[test]
-fn dev_start_records_only_when_asked() {
+fn dev_start_drops_inherited_recording_and_launch_rights() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path();
     let program = work.join("place");
@@ -304,35 +300,24 @@ fn dev_start_records_only_when_asked() {
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let timing = crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap();
-    let tape = work.join("tapes/1.tape");
-    for (recorded, expected) in [
-        (None, "unset unset unset unset unset /n".to_owned()),
-        (
-            Some(tape.as_path()),
-            format!("{} unset unset unset unset /n", tape.display()),
-        ),
-    ] {
-        let _ = fs::remove_file(work.join("env"));
-        let mut command = super::dev::plain(&program, &[]);
-        command
-            .env("HIRSEL_RECORD", work.join("inherited.tape"))
-            .env("HIRSEL_RECORD_ID", "00112233445566778899aabbccddeeff")
-            .env(hirsel_core_ids::launch::ASSETS_ENV, "12")
-            .env("HIRSEL_LAW_UNLISTED", "secret")
-            .env("LISTEN_FDNAMES", "front")
-            .env("HIRSEL_NETWORK_SETTINGS", "/n");
-        let mut child =
-            super::dev::start_plain(command, work, &listener, timing, recorded, None).unwrap();
-        let end = Instant::now() + Duration::from_secs(10);
-        while child.exited().unwrap().is_none() {
-            assert!(Instant::now() < end, "dev child did not exit");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(
-            fs::read_to_string(work.join("env")).unwrap().trim_end(),
-            expected
-        );
+    let mut command = super::dev::plain(&program, &[]);
+    command
+        .env("HIRSEL_RECORD", work.join("inherited.tape"))
+        .env("HIRSEL_RECORD_ID", "00112233445566778899aabbccddeeff")
+        .env(hirsel_core_ids::launch::ASSETS_ENV, "12")
+        .env("HIRSEL_LAW_UNLISTED", "secret")
+        .env("LISTEN_FDNAMES", "front")
+        .env("HIRSEL_NETWORK_SETTINGS", "/n");
+    let mut child = super::dev::start_plain(command, work, &listener, timing, None).unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while child.exited().unwrap().is_none() {
+        assert!(Instant::now() < end, "dev child did not exit");
+        std::thread::sleep(Duration::from_millis(10));
     }
+    assert_eq!(
+        fs::read_to_string(work.join("env")).unwrap().trim_end(),
+        "unset unset unset unset unset /n"
+    );
 }
 
 /// A development slab Hirsel starts sees the caller's environment and working
@@ -382,7 +367,7 @@ fn dev_slab_keeps_the_callers_environment() {
         .env("A.B", "1");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let timing = crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap();
-    let mut child = super::dev::start_plain(command, &work, &listener, timing, None, None).unwrap();
+    let mut child = super::dev::start_plain(command, &work, &listener, timing, None).unwrap();
     let end = Instant::now() + Duration::from_secs(30);
     while child.exited().unwrap().is_none() {
         assert!(Instant::now() < end, "dev slab did not exit");

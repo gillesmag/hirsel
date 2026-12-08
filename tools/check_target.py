@@ -38,6 +38,7 @@ HOST_SEAMS = (
     'crates/hirsel-cli-launcher/src/host/',
     'crates/hirsel-distribution/src/host/',
     'crates/hirsel-host-tools/src/host/',
+    'crates/hirsel-durable-publish/src/host/',
     'crates/hirsel-test-platform/src/host/',
     'crates/hirsel-guard/src/host/',
     'crates/hirsel-compiler/src/host/',

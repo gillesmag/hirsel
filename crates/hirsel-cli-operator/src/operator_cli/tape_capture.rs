@@ -86,7 +86,8 @@ fn capture(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
                         hirsel_core_ids::hex::encode(&id)
                     ));
                     let (_, staged) = staged.into_parts();
-                    hirsel_host_tools::durable_publish_new(&staged, &path).map_err(Failure::io)?;
+                    hirsel_durable_publish::durable_publish_new(&staged, &path)
+                        .map_err(Failure::io)?;
                     staged.keep().map_err(|e| Failure::io(e.error))?;
                     env.set_result(json!({"path":path, "bytes":offset.to_string()}));
                     env.set_outcome("Sealed", super::finite::Effect::Committed);

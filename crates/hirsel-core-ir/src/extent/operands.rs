@@ -159,10 +159,8 @@ pub(crate) fn visit_operands(
         }
         Inst::Call { call } => {
             if let Some(site) = b.calls.get(call.index()) {
-                match site.callee {
-                    Callee::Indirect(x) | Callee::PackExport(x) => uses.push(v(x)),
-                    Callee::Closure(x) => uses.push(a(x)),
-                    Callee::Direct(_) | Callee::Runtime(_) => {}
+                if let Callee::Indirect(x) | Callee::PackExport(x) = site.callee {
+                    uses.push(v(x));
                 }
                 for arg in site.args.get(&b.pools.args).unwrap_or_default() {
                     uses.push(match *arg {
@@ -189,16 +187,13 @@ pub(crate) fn visit_operands(
             size,
             ..
         } => {
-            match place {
-                AllocPlace::Like(x)
-                | AllocPlace::Region(x)
-                | AllocPlace::ByteTail(x)
-                | AllocPlace::FilePartner(x) => uses.push(v(x)),
-                AllocPlace::LentFrame(x) => uses.push(a(x)),
-                AllocPlace::Current
-                | AllocPlace::ByteHead
-                | AllocPlace::FileBuffer
-                | AllocPlace::ConstantCharge => {}
+            if let AllocPlace::Like(x)
+            | AllocPlace::Region(x)
+            | AllocPlace::LentFrame(x)
+            | AllocPlace::ByteTail(x)
+            | AllocPlace::FilePartner(x) = place
+            {
+                uses.push(v(x));
             }
             uses.extend([charge, size.value()].into_iter().chain(overflow).map(v));
             defs.extend([result, available].into_iter().chain(region_entry).map(v));
@@ -270,29 +265,6 @@ pub(crate) fn visit_operands(
         }
         Inst::Mark { address, count, .. } | Inst::Unmark { address, count, .. } => {
             uses.extend([a(address), v(count)])
-        }
-        Inst::Closure { to, code, env } => uses.extend([a(to), v(code), v(env)]),
-        Inst::Carrier { to, kind } => {
-            uses.push(a(to));
-            match kind {
-                CarrierKind::Empty
-                | CarrierKind::Static { .. }
-                | CarrierKind::StaticComputed { .. } => {}
-                CarrierKind::Block {
-                    block,
-                    len,
-                    capacity,
-                } => uses.extend([v(block), v(len), v(capacity)]),
-                CarrierKind::Slice { from, lo, hi } => uses.extend([a(from), v(lo), v(hi)]),
-                CarrierKind::Column { from, .. } => uses.push(a(from)),
-                CarrierKind::DescriptorIdentity { descriptor }
-                | CarrierKind::DescriptorRevision { descriptor } => uses.push(v(descriptor)),
-                CarrierKind::Frame {
-                    storage,
-                    len,
-                    capacity,
-                } => uses.extend([a(storage), v(len), v(capacity)]),
-            }
         }
     }
 }

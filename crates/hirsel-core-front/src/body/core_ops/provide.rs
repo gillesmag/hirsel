@@ -55,7 +55,7 @@ impl Cx<'_, '_, '_> {
                         op,
                         HostOp::PortReply | HostOp::PortFill | HostOp::UdpFillPackets
                     ));
-            let by_place = resource && matches!(self.b.values[v.index()], Ty::Ptr(_));
+            let by_place = resource && self.b.values[v.index()] == Ty::Ptr;
             args.push(Arg::Value(if by_place {
                 self.runtime_key(v, n)
             } else {

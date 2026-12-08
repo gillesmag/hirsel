@@ -47,7 +47,9 @@ behind a TLS-terminating load balancer or ingress. Passing `--fleet-listen IP:PO
 installs a managed founder controller unit (`hirsel-fleet-control.service`) running
 `hirsel fleet control --state DIR --listen IP:PORT --founder` and starts
 `hirsel host run` with `--external-controller` so `hirsel.service` waits on its
-`fleet.sock`. Passing `--invitation FILE` creates a mode-0600 pairing invitation once
+`fleet.sock`. An external founder with `--fleet-listen` requires the bucket coordinates and
+sealed credentials in [Fleet founding](fleet.md#flt-3-control-place-fleet1-and-controller-takeover).
+Passing `--invitation FILE` creates a mode-0600 pairing invitation once
 the service is ready. The invoking user owns the file (root under `sudo`). Use a
 directory that other users cannot write. This requires `host.operator_listen` in
 `/etc/hirsel/host.hcfg`. Repeating `hirsel up` preserves an unchanged running
@@ -69,12 +71,11 @@ To stop an installed host and all its public sockets, run
 To join an existing Fleet, run `sudo hirsel up --join <hj1_…>` on a fresh host.
 Use the single-use token printed by `hirsel fleet invite` on the controller. The
 host generates its link key locally, pins the controller from the token, and
-installs the assigned node identity before starting the service. When the Fleet
-uses a Bucket, the controller encrypts the worker credential to the joining
-host. Before it first contacts the controller, the host makes its keys and listen
-address durable under `/var/lib/hirsel-credentials`, so every attempt with the
-token presents the same binding. When the controller's answer does not arrive, the
-command exits 75, and repeating it with the same token finishes the same
+installs the assigned node identity before starting the service. The controller encrypts
+the bucket worker credential to the joining host. Before it first contacts the controller,
+the host makes its keys and listen address durable under `/var/lib/hirsel-credentials`, so
+every attempt with the token presents the same binding. When the controller's answer does
+not arrive, the command exits 75, and repeating it with the same token finishes the same
 enrollment, including after a kill or a failure at any later step. Repeating the
 command with the same token on the installed host preserves the running service
 and its keys. An expired token, or one spent on another host, cannot install
@@ -490,12 +491,13 @@ If the target group is already active at the exact submitted recipe and desired 
 
 For `hirsel deploy --wait`, the observer defaults to a ten-minute idle deadline. Use `--wait=DURATION` to set the idle window. Matching progress replies renew the window. An idle deadline detaches the observer and leaves the operation on the host.
 
-The host binds a loopback listener on an available port. Each group runs in, and keeps its
-local store in, its group directory `STATE/groups/LEAF`, which the launcher derives from the
-group's name ([launch.md "Group directories"](launch.md)), and a recorded group's tapes in its
-`recordings`. Operator settings `deploy.listen` and `deploy.arguments` select these local
-bindings globally or per member (`deploy.<field>.MEMBER`). No setting chooses a group's
-directory, moves its local store out of it or sends its tapes elsewhere.
+The host binds a loopback listener on an available port. The launcher derives
+`STATE/groups/LEAF` from the group's name and keeps local runtime files and recordings there
+([launch.md "Group directories"](launch.md#group-directories)). A Fleet Place opens its Store
+through its seated bucket and journal. Operator settings `deploy.listen` and
+`deploy.arguments` select these local bindings globally or per member
+(`deploy.<field>.MEMBER`). No setting chooses a group's directory, moves its local store out
+of it or sends its tapes elsewhere.
 Use `--set deploy.memory_bytes.MEMBER=BYTES` to set the release allowance for a stack member or a
 standalone package's full name. Dev uses the same setting and checked declaration. `deploy.target` selects an explicit
 target triple. `deploy.arguments` takes a JSON array of additional host-local arguments.
@@ -754,7 +756,9 @@ outcome comparison.
 `hirsel check [package-dir]` checks a package and its tests and prints its
 diagnostics ([PROG-7](diagnostics.md#prog-7-one-rule-one-site)). It exits 0
 when the package is accepted, 1 when it has diagnostics, and 2 when the request
-is invalid or the compiler could not finish the check.
+is invalid or the compiler could not finish the check. See the
+[first-day test grant example](../FIRST-DAY.md#grant-a-capability-to-a-test) for
+suite grants and per-test overrides.
 
 At a workspace root, `hirsel check` checks every member in one session, including
 the root package if present. `hirsel check --workspace [DIR]` requires a workspace
@@ -861,6 +865,9 @@ build: the build accepts exactly the sources `check` accepts, apart from the
 package's tests, which only `check` and `test` read. `run`, `dev` and every
 other command that builds follow the same rule. It exits as `check` does, and
 2 when the build stopped after an accepted check.
+
+To build a target-specific C archive, generate the header with `hirsel inspect . --foreign-header MODULE`.
+See [One program, several platforms](../building.md#one-program-several-platforms) for the recipe.
 
 With `--json` it writes the [v2 envelope](#machine-output), with contract `execute`. The outcome kind is
 `Built`, with effect `committed` when the build delivered its output and `none`
@@ -1489,8 +1496,8 @@ sessions. A failed compile leaves the last activated edit serving.
 
 | Form | Does |
 |---|---|
-| `hirsel dev [DIR] [--member NAME] [--port PORT] [--store DIR] [--fresh] [--link] [--record] [--set place.n_place=BYTES] [--json] [-- ARGS...]` | Runs the package or the workspace's declared dev Places. Repeat `--member` to select members. JSON edit receipts name the Place and its attempted, active and superseded identities. |
-| `hirsel dev [DIR] --record` | Starts each dev Place from the recording build and writes one tape for each serving start in `DIR/.hirsel-dev/tapes/`, named by its start time in fixed-width nanoseconds so the last name in sort order is the newest. Dev prints `hirsel dev: tape PATH` when that serving start ends. Accepts every other `hirsel dev` option. Without `--record` dev removes inherited recording variables and records nothing. [Where a tape comes from](../recording.md#where-a-tape-comes-from) |
+| `hirsel dev [DIR] [--member NAME] [--port PORT] [--store DIR] [--fresh] [--link] [--set place.n_place=BYTES] [--json] [-- ARGS...]` | Runs the package or the workspace's declared dev Places. Repeat `--member` to select members. JSON edit receipts name the Place and its attempted, active and superseded identities. |
+| `hirsel dev [DIR] --record` | Refuses the request before starting a session. Use `hirsel run --record PATH` for a local recording. [Where a tape comes from](../recording.md#where-a-tape-comes-from) |
 | `hirsel dev token [DIR] [--subject ID] [--lifetime SECONDS]` | Prints a signed local Place starter token. |
 | `hirsel dev link hold in\|out\|both [DIR] [--json]` | Holds relayed bytes travelling toward the client, toward the Place, or both. |
 | `hirsel dev link open [DIR] [--json]` | Releases every held byte in order. |
@@ -1519,7 +1526,12 @@ indents child spans and events under their parent when the parent is present.
 `--link` is off by default. When present it binds a second loopback listener on an OS-assigned port, which dev reports like its other addresses ([dev addresses](launch.md#the-dev-loop)), and runs a protocol-blind byte relay between that listener and the Place's ordinary listener. The relay copies bytes only; it never parses, rewrites, injects or drops an individual frame. `--link` is accepted only on `hirsel dev`. Clients under test connect to the link address; tools that must stay healthy keep using the ordinary public address. A session started without `--link` refuses the `link` verbs as unavailable. With `--json`, each verb returns only after the relay has applied the requested state. Because the relay never parses the wire, client outcomes such as `InDoubt`, `Gap` and `Reset` remain Runner-produced states rather than test doubles.
 
 `hirsel dev token` reads the owner-only `.dev-issuer.jwk` in `DIR`, which
-defaults to the current directory. It works without a running dev session. Paste
+defaults to the current directory. The key must belong to the effective user and have
+no group or other permissions. Use `chmod 600 .dev-issuer.jwk`. To rotate the key,
+generate a fresh key with `hirsel new DIR --place` in a scratch directory. Replace
+the project's `.dev-issuer.jwk` and the `x` public key in `auth.hirsel`'s `LOCAL_KEYS`
+together. Run the Place with the new verifier, which rejects tokens signed by the
+previous key. The command works without a running dev session. Paste
 the token into the starter's sign-in form. The token expires after 600 seconds
 by default. Use `--lifetime` to set a whole number from 1 to 3600 seconds.
 `--subject` selects a nonempty UTF-8 subject of at most 64 bytes. It defaults
@@ -1663,7 +1675,6 @@ tape needs `HIRSEL_TAPE_KEY_FILE`. `MOMENT` is `UNIT@N+K` or `TAPE-ID:UNIT@N+K`
 | Form | Does |
 |---|---|
 | `hirsel debug TAPE [--unit NAME] [--at MOMENT] [--state DIR] [--bundle PATH] [--anchors DIR]`<!-- doc-ref: planned --> | Opens an interactive session at the last failure before the [exactness bound](../recording.md#what-a-session-shows), or at the earlier of the bound and the verdict position when there is none. `--at`<!-- doc-ref: planned --> opens at a moment. `--state DIR` names the release store desk replay uses and `--bundle PATH`<!-- doc-ref: planned --> a [debug bundle](../recording.md#the-debug-bundle). `--anchors DIR`<!-- doc-ref: planned --> reads anchors written earlier. |
-| `hirsel debug --last [DIR]`<!-- doc-ref: planned --> | Opens the newest tape that `hirsel dev --record` wrote in the dev state directory of the package at `DIR`, which defaults to the current directory. Exits 1 when the directory holds no tape. |
 | `hirsel debug dap`<!-- doc-ref: planned --> | Serves the Debug Adapter Protocol on standard input and output. `launch` is the only start request. |
 | `hirsel debug show TAPE [MOMENT] --json`<!-- doc-ref: planned --> | Prints the moment, its stack, the bindings in scope and the Store head as `version:BRANCH,V`. Without `MOMENT` it shows the moment a session would open at. |
 | `hirsel debug step TAPE MOMENT in|over|out|continue [--back] [--break LOC]... --json`<!-- doc-ref: planned --> | Moves one step from `MOMENT` and prints the resulting moment. `--back`<!-- doc-ref: planned --> moves backwards. `continue` stops at a `--break`<!-- doc-ref: planned --> location `FILE:LINE`, a failure, the exactness bound or the verdict position. |
@@ -1970,7 +1981,9 @@ Every unsuccessful run carries the same two facts on both outputs:
   `site` and `detail` (the `fail` text, the unwrap detail or the capacity request), and
   `causes` lists any further causes in the same shape. Otherwise `kind` is `error`
   (the program's `error: TEXT`, TEXT in `detail`), `exit` (another status, `status N`),
-  `run_stop` (the stop's name), `not_started` (the reason), `signal` (`signal N`),
+  `run_stop` (the stop's name), `not_started` (the reason), `signal` (the signal
+  number and its name when known, such as `signal: 11 (SIGSEGV)`, in `detail`;
+  the numeric `signal` is also a field of `failure`),
   `timed_out`, `stopped` (the runner stopped the run; `site` names a recording refusal
   site), `unobserved` (the run ended successfully but the law rows `--laws` asked for
   could not be observed; the cause in `detail`) or `failure` (a failure with no cause
@@ -1994,7 +2007,9 @@ Every unsuccessful run carries the same two facts on both outputs:
   reported as `timed_out`, since a deadline is no evidence that the result changed.
 
 A test's stderr never enters the JSON report outside a `nondeterministic` failure; the
-terminal row still shows it.
+terminal row still shows it. For a run that ends with `signal` or `exit`,
+`--test-outputs DIR` also names the saved stderr file on the terminal and in the
+JSON row's `stderr_path` (including when that run contradicts a recorded pass).
 
 The terminal summary groups failures of the same test and engine by the kind
 and full site of the first cause with a site. When the cause chain has no site,
@@ -2309,7 +2324,7 @@ missing file, 65 for an archive it refuses and 2 for other errors, and a refusal
 
 ## Adding a dependency
 
-`hirsel add SOURCE [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--package-store DIR] [--json]`<!-- doc-ref: planned -->
+`hirsel add SOURCE [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--package-store DIR] [--libraries ROOT] [--json]`<!-- doc-ref: planned -->
 binds one dependency in the nearest package manifest and updates `hirsel.lock`. The row's key
 is the alias, the last component of the package name unless `--as`<!-- doc-ref: planned --> gives another; the row
 holds the package's scoped name, major, root and source. `SOURCE` is an
@@ -2321,9 +2336,10 @@ default branch's tip), a repository on this machine at a full commit id,
 package directory), a `.hpkg` path (inside the workspace bound by its path, outside it put in
 the package store and bound to the store), a `sha256:` root already in the package store, a toolchain
 `NAME@MAJOR` (a bare name), a listed member's directory, or a scoped registry name with optional major or exact version.
-`hirsel add --help` and every refused `SOURCE` list these forms with one example each. The
-edited manifest is written in `hirsel fmt --data` layout with its comments kept
-([HCFG editing](hcfg.md#editing)). `add` never moves a root already
+`hirsel add --help` and every refused `SOURCE` list these forms with one example each.
+New dependency rows use the `hirsel fmt --data` layout. Rebinding an existing row
+preserves the bytes outside the edited values ([HCFG editing](hcfg.md#editing)).
+`add` never moves a root already
 bound to the same source; that is `hirsel update`<!-- doc-ref: planned -->. `--workspace` declares it in the root's
 workspace's dependency table and binds the member with `Inherit`. It verifies any archive and
 resolves the workspace before publishing the manifest. `--plan` reports the proposed bindings,
@@ -2357,17 +2373,20 @@ Update refuses `--locked` and `--frozen`, takes `--offline`, and its exit status
 
 ## Auditing dependencies
 
-`hirsel audit [DIR] [--json]` prints, for every package of the
+`hirsel audit [DIR] [--libraries ROOT] [--json]` prints, for every package of the
 workspace's closure but the toolchain's, its version, root, source and binding row, every edge
 whose effective root differs from the one its publisher tested, and its authority card:
 carried authority, reached kinds and verdict. It exits 2 when a row's `authority` does not
 cover what its package reaches. For registry roots it checks both logs and reports retirement,
 takedown and active OSV advisories. Failure to verify a fresh complete status prefix refuses
-the audit. With `--json`, each card maps every reached kind to one witness call path, for the
+the audit. Toolchain bindings, including bundled `std`, contribute no dependency rows. An empty
+successful report is expected when the project only uses toolchain packages.
+
+With `--json`, each card maps every reached kind to one witness call path, for the
 package and for each export; the package's paths are the ones the `authority exceeded` refusal
 prints. [Registry verification](registry.md#3-the-two-logs) [Packages](packages.md#auditing-dependencies)
 
-`hirsel audit [DIR] --since REV [--json]` compares the workspace's own
+`hirsel audit [DIR] --since REV [--libraries ROOT] [--json]` compares the workspace's own
 packages with themselves at the Git revision REV, without touching the checkout. For each
 export it lists the kinds newly reached, each with its witness path, and the kinds no longer
 reached. Kinds are coarse, so a wider directory or address range under a kind already reached
@@ -2485,9 +2504,12 @@ release tarballs, managed toolchain generations, and Homebrew keg installations
 
 ```sh
 hirsel docs search "OWN-7" --limit 10 --json
-hirsel docs show guide/primer#ownership
+hirsel docs show guide/primer
 hirsel docs dump ./hirsel-docs --json
 ```
+
+For a subsection, pass its `ID#anchor` from `hirsel docs search` to `hirsel docs show`.
+On earlier releases without `hirsel docs`, run `hirsel explain primer` offline.
 
 Before reading or decompressing any `.zst` bundle, `hirsel docs` verifies
 `share/hirsel/docs/manifest.v1` against the compiled-in release trust anchor
@@ -2515,8 +2537,8 @@ overlay public Hirsel declarations (`pub fn`, `pub type`, `pub const`) from dire
 dependencies read-only and offline: `hirsel.lock` is never modified and no network request
 is made. Missing local dependency bytes produce a non-fatal warning diagnostic while
 built-in documentation stays usable. Third-party prose files (`README.md`, `USAGE.md`,
-`AGENTS.md`) are never auto-loaded, and every overlaid dependency entry is labeled
-`untrusted_third_party` with its alias, package identity, version, and content root.
+`AGENTS.md`) are excluded from `search`, `show` and `dump`. Every overlaid dependency entry
+is labeled `untrusted_third_party` with its alias, package identity, version, and content root.
 
 With `--json`, all three commands emit the canonical `v: 2` envelope (`docs search` and
 `docs show` use contract `read`; `docs dump` uses contract `execute` with effect

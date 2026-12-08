@@ -513,15 +513,14 @@ pub(super) trait Scalars: Build {
             ConvertMode::Reinterpret => {
                 if from == to {
                     x.clone()
-                } else if matches!(from, Ty::Ptr(_)) {
+                } else if from == Ty::Ptr {
                     self.cast(Cast::PtrToInt, &ft, &x, &tt)
-                } else if matches!(to, Ty::Ptr(_)) {
+                } else if to == Ty::Ptr {
                     self.cast(Cast::IntToPtr, &ft, &x, &tt)
                 } else {
                     self.cast(Cast::Bitcast, &ft, &x, &tt)
                 }
             }
-            ConvertMode::PtrToInt => self.cast(Cast::PtrToInt, &ft, &x, &tt),
             ConvertMode::Widen => {
                 if size(from) == size(to) {
                     x.clone()

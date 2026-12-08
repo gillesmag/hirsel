@@ -318,7 +318,7 @@ fn write(
 /// The value hash domain (PROG-10).
 pub const VALUE_HASH_DOMAIN: &str = "hirsel.code-value.v1";
 /// The closure hash domain of a constant type that reaches no row: a scalar or `()`.
-pub const SCALAR_CLOSURE_DOMAIN: &str = "hirsel.core-closure.v3";
+pub const SCALAR_CLOSURE_DOMAIN: &str = "hirsel.core-closure.v2";
 /// The hash domain of a value object, the code-store object that carries a
 /// computed constant's value to a host assembling from a release recipe.
 pub const VALUE_OBJECT_DOMAIN: &str = "hirsel.code-value-object.v1";

@@ -1,8 +1,145 @@
-// Module `crc32c`: CRC-32C (Castagnoli).
+// CRC-32C (Castagnoli).
+const POLYNOMIAL: u64 = 0x82f63b78
+
+const ONE: u64 = 1 << 31
+
+const MASK: u64 = 0xffffffff
+
+const TABLE: Inline[u32, 2048] = table(POLYNOMIAL)
+
+const POWERS: Inline[u64, 64] = byte_powers(POLYNOMIAL, ONE)
+
 /// Extend a finalized CRC-32C over input. Pass zero to start a checksum.
-/// Empty input returns crc. Alloc: none. Steps: one per started 16 KiB, plus the call.
-pub fn update(crc: u32, input: Bytes) -> u32 noalloc
+/// Empty input returns crc. Alloc: none. Steps: one per started 4 KiB, plus the call.
+pub fn update(crc: u32, input: Bytes) -> u32 noalloc {
+    if target.arch != (Wasm32 : target.Arch) {
+        return native_update(crc, input)
+    }
+    let n = list.len(input)
+    work_steps(8, n)
+    int.truncate(update_reflected(int.widen(crc), input, n, MASK, TABLE))
+}
 
 /// Combine the finalized CRC-32C checksums of two adjacent byte ranges.
 /// len_b is the byte length of the second range. Alloc: none. Steps: one.
-pub fn combine(a: u32, b: u32, len_b: u64) -> u32 noalloc
+pub fn combine(a: u32, b: u32, len_b: u64) -> u32 noalloc {
+    int
+        .truncate(combine_reflected(
+        int.widen(a),
+        int.widen(b),
+        len_b,
+        POLYNOMIAL,
+        ONE,
+        MASK,
+        POWERS,
+    ))
+}
+
+// The base row advances eight reflected bits. Each subsequent row advances
+// one more zero byte, so the update can reduce eight bytes in parallel.
+pkg fn table[T: integer](poly: u64) -> Inline[T, 2048] noalloc {
+    let mut t: Inline[T, 2048] = [0; 2048]
+    let mut byte: u64 = 0
+    while byte < 256 {
+        let mut c = byte
+        let mut row: u64 = 0
+        while row < 2048 {
+            let mut bit: u64 = 0
+            while bit < 8 {
+                c = zero_bit(c, poly)
+                bit += 1
+            }
+            t[row + byte] = int.truncate(c)
+            row += 256
+        }
+        byte += 1
+    }
+    t
+}
+
+pkg fn update_reflected[T: integer](
+    crc: u64,
+    input: Bytes,
+    n: u64,
+    mask: u64,
+    t: Inline[T, 2048],
+) -> u64 noalloc {
+    let mut value = crc ^ mask
+    let mut at: u64 = 0
+    while n - at >= 8 {
+        let word: u64 = list.word_le(input, at)
+        let x = value ^ word
+        let next = t[1792 + (x & 255)]
+            ^ t[1536 + ((x >> 8) & 255)]
+            ^ t[1280 + ((x >> 16) & 255)]
+            ^ t[1024 + ((x >> 24) & 255)]
+            ^ t[768 + ((x >> 32) & 255)]
+            ^ t[512 + ((x >> 40) & 255)]
+            ^ t[256 + ((x >> 48) & 255)]
+            ^ t[x >> 56]
+        value = int.narrow(next)
+        at += 8
+    }
+    while at < n {
+        let byte: u64 = int.widen(input[at])
+        let entry: u64 = int.narrow(t[(value ^ byte) & 255])
+        value = entry ^ (value >> 8)
+        at += 1
+    }
+    value ^ mask
+}
+
+fn zero_bit(crc: u64, poly: u64) -> u64 noalloc {
+    (crc >> 1) ^ (poly & int.wrapping_sub(0, crc & 1))
+}
+
+// In reflected order the top bit represents the constant coefficient.
+fn multiply(lhs: u64, rhs: u64, poly: u64, one: u64, mask: u64) -> u64 noalloc {
+    let mut value = lhs
+    let mut factor = rhs
+    let mut product: u64 = 0
+    while factor != 0 {
+        if factor & one != 0 {
+            product = product ^ value
+        }
+        factor = (factor << 1) & mask
+        value = zero_bit(value, poly)
+    }
+    product
+}
+
+pkg fn byte_powers(poly: u64, one: u64) -> Inline[u64, 64] noalloc {
+    let mask = one | (one - 1)
+    let mut values: Inline[u64, 64] = [0; 64]
+    let mut power = one >> 8
+    let mut i: u64 = 0
+    while i < 64 {
+        values[i] = power
+        power = multiply(power, power, poly, one, mask)
+        i += 1
+    }
+    values
+}
+
+pkg fn combine_reflected(
+    a: u64,
+    b: u64,
+    len_b: u64,
+    poly: u64,
+    one: u64,
+    mask: u64,
+    powers: Inline[u64, 64],
+) -> u64 noalloc {
+    let mut crc = a
+    let mut remaining = len_b
+    while remaining != 0 {
+        let bit: u64 = int.widen(int.trailing_zeros(remaining))
+        crc = multiply(crc, powers[bit], poly, one, mask)
+        remaining = remaining & (remaining - 1)
+    }
+    crc ^ b
+}
+
+fn work_steps(code: u64, units: u64) noalloc
+
+fn native_update(crc: u32, input: Bytes) -> u32 noalloc

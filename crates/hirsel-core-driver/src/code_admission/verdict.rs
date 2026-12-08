@@ -268,10 +268,11 @@ impl VerifiedRelease {
     pub(crate) fn project<M>(
         &mut self,
         export: usize,
+        lazy_annexes: bool,
         module: impl FnMut(AdmittedModule) -> M,
     ) -> ExportClosure<M> {
         let groups = std::mem::take(&mut self.export_groups[export]);
-        self.project_groups(groups, module, false)
+        self.project_groups(groups, module, lazy_annexes)
     }
 
     pub(crate) fn serve_body(&self) -> (&DecodedBody, &Annex) {

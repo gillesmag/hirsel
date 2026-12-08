@@ -159,14 +159,6 @@ fn csim_draw_soak(mut src: std.prop.Source) -> CsimPlan {
     csim_draw_with(mut src, None, true)
 }
 
-fn csim_draw_profile_fault(mut src: std.prop.Source) -> CsimPlan {
-    csim_draw_with(mut src, Some(FaultProfile), true)
-}
-
-fn csim_draw_profile_soak(mut src: std.prop.Source) -> CsimPlan {
-    csim_draw_with(mut src, Some(SoakProfile), false)
-}
-
 fn csim_draw_with(
     mut src: std.prop.Source,
     profile_override: Option[std.sim.world.SwarmProfile],

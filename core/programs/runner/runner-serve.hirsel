@@ -238,11 +238,11 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     publish_phase(status, watch, observer, mut current, Starting(Recovering))?
     let (to, inbox): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(12u64)
     let (head_to, inbox_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(65u64)
-    let (take stream, take lifecycle) = match take startup {
+    let (take stream, take lifecycle, take places) = match take startup {
         InstalledStartup(
-            ServingStartup(front: take front, lifecycle: take control, ..),
-        ) => (Some(take front), Some(take control)),
-        LocalStartup(take control) => (None, take control),
+            ServingStartup(front: take front, lifecycle: take control, places: take supplied, ..),
+        ) => (Some(take front), Some(take control), take supplied),
+        LocalStartup(take control) => (None, take control, None),
     }
     let routes_to_readers = option.is_some(stream)
     let (
@@ -373,6 +373,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     // The head takes the app HTTP front's rebind once it has prepared it.
     let rebind: Option[HttpRebind[G, H, A]] = None
     let head_job = ManagedHead(
+        places: take places,
         recorder: take recorder,
         backing: take backing,
         options: take options,
