@@ -680,6 +680,17 @@ pub struct Block {
     pub decision: bool,
 }
 
+// Bodies hold these rows in dense pools. Larger alignment can add padding even
+// when adding a field does not grow the row on the current host.
+const _: () = {
+    assert!(std::mem::size_of::<Inst>() <= 72);
+    assert!(std::mem::size_of::<AddressInfo>() <= 24);
+    assert!(std::mem::size_of::<Block>() <= 36);
+    assert!(std::mem::align_of::<Inst>() <= 8);
+    assert!(std::mem::align_of::<AddressInfo>() <= 4);
+    assert!(std::mem::align_of::<Block>() <= 4);
+};
+
 /// Where code came from: a byte range relative to the start of an item, so an
 /// item moved in its file keeps its body; the driver rebinds items to files at
 /// link time (as `hirsel-lir/src/debug.rs` already persists).

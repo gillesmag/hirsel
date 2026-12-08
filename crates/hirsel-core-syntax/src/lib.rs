@@ -243,6 +243,15 @@ pub struct Node {
     pub origin: Origin,
     pub children: Range<u32>,
 }
+// Every parsed file stores dense arrays of tokens, nodes and item ranges.
+const _: () = {
+    assert!(std::mem::size_of::<Token>() <= 16);
+    assert!(std::mem::size_of::<Node>() <= 36);
+    assert!(std::mem::size_of::<ItemRange>() <= 72);
+    assert!(std::mem::align_of::<Token>() <= 4);
+    assert!(std::mem::align_of::<Node>() <= 4);
+    assert!(std::mem::align_of::<ItemRange>() <= 4);
+};
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Tree {
     pub tokens: Vec<Token>,

@@ -128,6 +128,12 @@ struct TypeEntry {
     kind: TyKind,
     flags: TypeFlags,
 }
+
+// Type tables keep one entry per interned type, including every body-local type.
+const _: () = {
+    assert!(std::mem::size_of::<TypeEntry>() <= 40);
+    assert!(std::mem::align_of::<TypeEntry>() <= 8);
+};
 impl TypeEntry {
     fn new(t: &impl TyRead, kind: TyKind) -> Self {
         let flags = TypeFlags::of(t, &kind);
