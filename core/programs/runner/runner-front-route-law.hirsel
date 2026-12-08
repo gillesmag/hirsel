@@ -1132,9 +1132,21 @@ fn front_place_route_asks_the_host_for_a_key_with_no_live_place(
         return Error(4u64)
     }
     // While it serves, the key resolves without the host.
-    let _live = swap_law_request(n, lobby.address, b"/place/cold/hirsel/status")
-    let Open(route_key: Some(1u64), ..) = swap_law_receive(mut cold.input) else {
+    let mut live = swap_law_request(n, lobby.address, b"/place/cold/hirsel/status")
+    let Open(session, route_key: Some(1u64), ..) = swap_law_receive(mut cold.input) else {
         return Error(5u64)
+    }
+    let live_request = b"GET /hirsel/status HTTP/1.1\r\nHost: test\r\n\r\n"
+    if route_law_read(mut cold, session, list.len(live_request)) != live_request {
+        return Error(10u64)
+    }
+    let live_reply = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlive"
+    route_law_write(mut cold, session, live_reply)
+    if !route_law_got(mut live, live_reply) {
+        return Error(11u64)
+    }
+    if let Error(Empty) = channel.try_receive(asked) {} else {
+        return Error(12u64)
     }
     // Retiring, then gone: the Place's group ends and the directory forgets the key, so
     // the host is asked again and answers that no Place is registered under it.

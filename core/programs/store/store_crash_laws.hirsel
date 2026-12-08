@@ -390,7 +390,7 @@ fn export_refuses_a_second_lease(
     let mut db = deploy_result(open_funded(tasks, directory, c, r, disk_crash_options("install")))?
     let first = install_fixture_bytes(16, 7)
     let second = install_fixture_bytes(16, 8)
-    let _ = begin_export_copy(
+    let copying = begin_export_copy(
         mut db,
         scratch,
         deploy_result(failure_result_from_rep(types.copied(first)))?,
@@ -407,8 +407,19 @@ fn export_refuses_a_second_lease(
         fail("a second export replaced the current lease")
     }
     release_export(mut db, second)
-    if !export_leased(db) {
-        fail("the refused attempt could release the first export")
+    if let Error(
+        AttemptBusy,
+    ) = begin_export_copy(
+        mut db,
+        scratch,
+        deploy_result(failure_result_from_rep(types.copied(second)))?,
+        0,
+    ) {} else {
+        fail("the refused attempt released the first export")
+    }
+    let copied = export_copy(take copying)?
+    if read_export_stamp(copied.dir)?.attempt != first {
+        fail("the published export belongs to another attempt")
     }
     release_export(mut db, first)
     let _ = begin_export_copy(
