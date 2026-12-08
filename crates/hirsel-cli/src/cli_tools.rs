@@ -385,15 +385,7 @@ pub(crate) fn new_package(target: &str, template: Scaffold) -> io::Result<()> {
     let version = name::Version::parse(version).unwrap();
     let destination = Path::new(directory);
     scaffold(destination, template, package, &version)?;
-    let dependencies: &[_] = if template == Scaffold::Place {
-        &["jwtbind", "runner", "std", "store"]
-    } else {
-        &["std"]
-    };
-    hirsel_pkg::fs::atomic_write(
-        &destination.join(hirsel_pkg::package_lock::NAME),
-        hirsel_pkg_registry::package_lock::scaffold(package, version, dependencies).as_bytes(),
-    )?;
+    hirsel_pkg_registry::package_lock::scaffold(destination)?;
     print_scaffold_summary(directory, template);
     Ok(())
 }

@@ -397,7 +397,7 @@ jobs:
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               'core/programs/runner/runner-front-*.hirsel' core/programs/runner/hirsel.hcfg \
               core/programs/hirsel.lock core/vendor core/programs/wire/edge_latency.hirsel \
-              core/programs/wire/qns_h3.hirsel 'core/std/http*.hirsel' core/std/assets.hirsel \
+              core/programs/wire/qns_h3.hirsel core/programs/wire/hirsel.hcfg 'core/std/http*.hirsel' \
               core/tools/http_assets*.py tools/qns tools/tests/qns_gate.py \
               tools/tests/edge_latency_*.py tools/buck2/BUCK | grep -q .; then
             echo run=true >> "$GITHUB_OUTPUT"

@@ -324,4 +324,4 @@ def runner_gates(out):
                             args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-edge-latency-prep/hirsel", "--mode", "prep"],
                             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
-                            data=Raw('glob(["core/core/**", "core/std/**", ' + WORKSPACE + '], exclude = ["core/std/tests/**"]) + ["core/tools/http_assets.py", "core/tools/http_assets_js.py", "tools/tests/edge_latency_fixture.py", "tools/tests/edge_latency_gate.py", "tools/tests/wire_process.py", "tools/loopback_peer.py"]')))
+                            data=Raw('glob(["core/core/**", "core/std/**", "core/vendor/**", ' + WORKSPACE + '], exclude = ["core/std/tests/**"]) + ["core/tools/http_assets.py", "core/tools/http_assets_js.py", "tools/tests/edge_latency_fixture.py", "tools/tests/edge_latency_gate.py", "tools/tests/wire_process.py", "tools/loopback_peer.py"]')))

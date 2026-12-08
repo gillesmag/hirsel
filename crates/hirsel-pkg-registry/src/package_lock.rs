@@ -6,10 +6,10 @@ use crate::package_workspace::Workspace;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::package_manifest::name::Version;
+use crate::package_sources::{PackageSources, Transport};
 use hirsel_pkg::package_lock::{
-    LEGACY_TOML_REFUSAL, LockSource, Mode, NAME, Row, RowKind, Rows, TEST_NAME, TestedOverride,
-    differences, encode, encode_named, is_legacy_toml,
+    LEGACY_TOML_REFUSAL, Mode, NAME, Row, RowKind, Rows, TEST_NAME, TestedOverride, differences,
+    encode, encode_named, is_legacy_toml,
 };
 
 fn std_row(rows: &mut Rows) {
@@ -119,78 +119,17 @@ pub fn make_rows(resolution: &Resolution) -> Rows {
     rows
 }
 
-/// The lock of a fresh package binding `dependencies`, each a toolchain package: the rows
-/// `make_rows` derives for it, with the published packages the toolchain pins read from the
-/// toolchain's vendored store.
-pub fn scaffold(name: &str, version: Version, dependencies: &[&str]) -> String {
-    use crate::package_content::{toolchain_bindings, toolchain_supply};
-    let edges: BTreeSet<_> = dependencies
-        .iter()
-        .map(|&name| Id {
-            name: name.into(),
-            major: 1,
-        })
-        .collect();
-    let (toolchain, libraries) = toolchain_supply(edges.iter().cloned().collect())
-        .expect("the toolchain build checked its vendored store");
-    let mut rows = BTreeMap::from([(
-        Id {
-            name: name.into(),
-            major: version.major,
-        },
-        Row {
-            kind: RowKind::Member {
-                version,
-                dir: ".".into(),
-                exact_root: None,
-            },
-            edges,
-        },
-    )]);
-    let published: BTreeMap<_, _> = libraries
-        .iter()
-        .map(|(root, library)| (library.content.id.clone(), *root))
-        .collect();
-    for (id, root) in &published {
-        let content = &libraries[root].content;
-        let edges = content.edges();
-        let tested = edges
-            .iter()
-            .filter_map(|(edge, recorded)| {
-                let recorded = (*recorded)?;
-                (published.get(edge) != Some(&recorded)).then(|| TestedOverride {
-                    edge: edge.clone(),
-                    root: recorded,
-                })
-            })
-            .collect();
-        let binder = crate::package_resolve::via(&libraries, &toolchain, *root)
-            .expect("a vendored package is pinned or bound");
-        rows.insert(
-            id.clone(),
-            Row {
-                kind: RowKind::Published {
-                    version: content.version.clone(),
-                    root: *root,
-                    source: LockSource::Via(binder.clone()),
-                    tested,
-                },
-                edges: edges.into_keys().collect(),
-            },
-        );
-    }
-    for id in toolchain {
-        let edges = toolchain_bindings(&id).unwrap().into_keys().collect();
-        rows.insert(
-            id,
-            Row {
-                kind: RowKind::Toolchain,
-                edges,
-            },
-        );
-    }
-    std_row(&mut rows);
-    encode(&rows)
+/// Lock the exact manifest written by `hirsel new`, without fetching dependencies.
+pub fn scaffold(directory: &Path) -> std::io::Result<()> {
+    let workspace = Workspace::discover_standalone(directory)
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    let store =
+        PackageSources::with_transport(Some(directory.join("vendor")), Transport::offline())
+            .map_err(std::io::Error::other)?;
+    let resolved = Resolution::resolve(workspace, store, true)
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    let root = hirsel_host_tools::fd_path(&resolved.workspace.root)?;
+    atomic_write(&root.join(NAME), encode(&make_rows(&resolved)).as_bytes())
 }
 
 pub struct Lock {

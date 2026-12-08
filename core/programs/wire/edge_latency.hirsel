@@ -1,7 +1,7 @@
 // Edge Front HTTPS (H2 + optional H3) static-asset server for tools/tests/edge_latency_gate.py.
 // Runs runner.serve_edge_https (TLS 1.3, ALPN ["h2", "http/1.1"]) and, when invoked with
 // protocol `h3`, mounts runner.serve_edge_h3 (1189b64c) on the exact same IP:port over UDP,
-// sharing one Edge, FrontDirectory, and std.assets.from_dir Place router.
+// sharing one Edge, FrontDirectory, and assets.from_dir Place router.
 //
 // Usage: edge-latency-serve [BIND_IP [h2|h3]]
 // Directory grants, in order: assets_dir, meta_dir.
@@ -20,16 +20,16 @@ fn serve_asset(
     req: std.http.Request,
     _scratch: Region,
     mut _out: std.http.Responder,
-    files: std.assets.Manifest,
+    files: assets.Manifest,
 ) -> Result[std.http.Outcome, std.http.HandlerError] waits {
-    Ok(Reply(std.assets.respond(req, files)?))
+    Ok(Reply(assets.respond(req, files)?))
 }
 
 fn serve_root(
     _req: std.http.Request,
     _scratch: Region,
     mut _out: std.http.Responder,
-    _files: std.assets.Manifest,
+    _files: assets.Manifest,
 ) -> Result[std.http.Outcome, std.http.HandlerError] {
     let mut reply = std.http.response(302, b"", false)?
     std.http.header(mut reply, b"location", b"/index.html")?
@@ -184,8 +184,8 @@ fn run_place(
         Tasks,
         Stderr,
         std.http.Config,
-        std.router.Router[std.assets.Manifest],
-        std.assets.Manifest,
+        std.router.Router[assets.Manifest],
+        assets.Manifest,
     ),
 ) -> Result[(), std.http.ServeError] waits {
     let (take front, clock, tasks, err, take cfg, take routes, take manifest) = take job
@@ -233,7 +233,7 @@ pub fn serve(
         return Error(())
     }
     let enable_h3 = want_h3(a)
-    let Ok(take manifest) = std.assets.from_dir(assets_dir, list.new()) else {
+    let Ok(take manifest) = assets.from_dir(assets_dir, list.new()) else {
         return Error(())
     }
     let Some(take e) = edge_for_localhost(r, clock, meta_dir) else {
@@ -261,7 +261,7 @@ pub fn serve(
     ) = runner.local_edge_front_routed(tasks, clock, cfg, funding, take routing) else {
         return Error(())
     }
-    let mut built: std.router.Builder[std.assets.Manifest] = std.router.builder()
+    let mut built: std.router.Builder[assets.Manifest] = std.router.builder()
     if let Error(_) = std.router.add(mut built, "GET", "/", std.router.raw(serve_root)) {
         return Error(())
     }

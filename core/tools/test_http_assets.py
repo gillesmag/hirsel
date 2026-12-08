@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Laws for core/tools/http_assets.py directory preparation for std.assets.from_dir."""
+"""Laws for the static HTTP asset directory preparation tool."""
 
 import gzip
 import hashlib
@@ -281,7 +281,7 @@ class HttpAssetsModuleGraphLaws(unittest.TestCase):
     def test_inline_module_implicit_head_mount_gzip_and_std_path_parity(self):
         """Bug caught: implicit-head HTML5, inline module scripts, --mount prefixes,
         deterministic --gzip sidecars, or std.path fingerprint edge cases diverge from from_dir."""
-        # Parity with std.path.name_parts + std.assets.fingerprint edge cases.
+        # Fingerprint edge cases shared with the hirsel.ai/assets package.
         digest = '2cf24dba' + '0' * 56
         for raw, expected in [
             ('app.js', 'app-2cf24dba.js'),

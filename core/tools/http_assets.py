@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare a static HTTP asset directory for std.assets.from_dir."""
+"""Prepare a static HTTP asset directory for hirsel.ai/assets."""
 
 import argparse
 from dataclasses import dataclass
@@ -33,7 +33,7 @@ _HTML_SUFFIXES = frozenset({'.html', '.htm'})
 _HEAD_TAGS = frozenset({
     'html', 'head', 'title', 'base', 'link', 'meta', 'style', 'script', 'noscript', 'template',
 })
-# Exact compressible extensions listed by file_type() in core/std/assets.hirsel.
+# Exact compressible extensions listed by file_type() in the hirsel.ai/assets package.
 COMPRESSIBLE_EXTENSIONS = frozenset({
     'html', 'htm', 'css', 'js', 'mjs', 'json', 'map', 'wasm', 'svg', 'txt',
 })
@@ -90,13 +90,13 @@ def _name_parts(base):
 
 
 def is_compressible(path):
-    """Match the compressible flag of file_type() in core/std/assets.hirsel."""
+    """Match the compressible flag of file_type() in the hirsel.ai/assets package."""
     _, ext = _name_parts(path.name)
     return ext is not None and ext.lower() in COMPRESSIBLE_EXTENSIONS
 
 
 def fingerprint(path, digest):
-    """Match fingerprint(name, tag) in core/std/assets.hirsel."""
+    """Use the same alias naming as the hirsel.ai/assets package."""
     stem, ext = _name_parts(path.name)
     suffix = '-' + digest[:8]
     if stem.endswith(suffix):
@@ -691,7 +691,7 @@ def _rewrite_module_graph(raw_files, mount_segments):
 
 
 def _split_input_sidecars(all_files):
-    """Separate compressible .gz sidecars matching gzip_sidecar() in core/std/assets.hirsel."""
+    """Separate compressible .gz sidecars matching gzip_sidecar() in the hirsel.ai/assets package."""
     assets = {}
     sidecars = {}
     for path, data in sorted(all_files.items()):
@@ -706,7 +706,7 @@ def _split_input_sidecars(all_files):
 
 
 def prepare_directory(src_dir, out_dir, *, mount='/', gzip_sidecars=False):
-    """Rewrite ES module graphs from src_dir into out_dir for std.assets.from_dir."""
+    """Rewrite ES module graphs from src_dir into out_dir for the hirsel.ai/assets package's assets.from_dir."""
     if not src_dir.is_dir():
         raise ValueError(f'source asset directory does not exist: {src_dir}')
     src_resolved = src_dir.resolve()

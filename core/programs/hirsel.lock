@@ -332,7 +332,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "wire",
             ),
-            edges: ["hirsel.ai/runner_fixtures@1", "platform@1", "runner@1", "std@1", "store@1"],
+            edges: ["hirsel.ai/assets@1", "hirsel.ai/runner_fixtures@1", "platform@1", "runner@1", "std@1", "store@1"],
         )),
         ("jwtbind@1", LockRow(
             kind: Member(

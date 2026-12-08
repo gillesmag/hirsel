@@ -313,9 +313,13 @@ def test_data(binary: str, package: str, package_dir: pathlib.Path, src: pathlib
     """What a test binary reads at run time: its crate's RUNTIME_DATA, its own
     TEST_DATA, and the non-Rust files of its own directory. A single-file
     `tests/<name>.rs` has no directory of its own: `tests/` holds its siblings.
-    The package manifest keeps the directory the test runs from in its inputs."""
+    The package manifest keeps the directory the test runs from in its inputs.
+    Inputs in a nested Buck package are export_file labels, not root globs."""
     paths = RUNTIME_DATA.get(package, []) + TEST_DATA.get(binary, []) + [relative(package_dir / "Cargo.toml")]
-    expression = f"glob({starlark(paths, 4)})"
+    labels = [path for path in paths if path.startswith("//")]
+    expression = f"glob({starlark([path for path in paths if path not in labels], 4)})"
+    if labels:
+        expression += f" + {starlark(labels, 4)}"
     if binary == DOC_CHECK_HARNESS:
         docs = gated_doc_inputs(READS.text(ROOT / DOC_REGISTRY))
         expression += f" + {starlark(docs, 4)}"

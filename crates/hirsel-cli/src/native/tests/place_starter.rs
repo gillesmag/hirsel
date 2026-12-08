@@ -163,7 +163,7 @@ fn generated_place_builds_a_checked_serving_factory() {
     run(&[
         "build",
         "app",
-        "--locked",
+        "--frozen",
         "--backend",
         "cranelift",
         "--emit",

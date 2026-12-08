@@ -1,9 +1,28 @@
 //! Capture the files named by a member manifest under the workspace's budget.
 use super::{
     ARCHIVE_LIMIT, BTreeMap, BTreeSet, Content, Edge, File, FileId, ForeignCode, Id, Member,
-    Package, Path, PathBuf, RefusalCase, Serialize, Source, WalkError, walk,
+    Package, Path, PathBuf, RefusalCase, Serialize, Source, WalkError, Workspace, identity,
+    open_directory, walk,
 };
 use crate::package_content::{ArchiveRow, ForeignModule};
+
+impl Workspace {
+    /// Resolve a new package without enrolling it in an ancestor workspace.
+    pub fn discover_standalone(dir: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        let boundary = identity(&open_directory(dir)?)?;
+        Self::discover_with_budget(
+            dir,
+            true,
+            false,
+            BTreeMap::new(),
+            None,
+            Some(boundary),
+            &mut CaptureBudget::default(),
+            false,
+        )?
+        .ok_or_else(|| format!("{} has no package manifest", dir.display()).into())
+    }
+}
 
 #[derive(Clone, Debug, Serialize)]
 pub struct WorkspaceRootRefusal {

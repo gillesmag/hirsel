@@ -3,7 +3,7 @@
 [HTTP](http.md). [Declarations](../http_range.hirsel). [Specification](../../../docs/spec/http.md#http-10-outcomes).
 
 `std.http_range` holds the byte-range rules of RFC 9110 §14.
-[`std.assets`](assets.md) and the [`hirsel.ai/s3`](https://github.com/hirsel-lang/s3) package both use it.
+The [`hirsel.ai/assets`](https://github.com/hirsel-lang/assets) and [`hirsel.ai/s3`](https://github.com/hirsel-lang/s3) packages both use it.
 
 ```hirsel
 pub type Want: key + send = Whole | From(u64) | Span(u64, u64) | Last(u64)

@@ -508,12 +508,7 @@ fn http_stream_allowance_message() {
     );
 }
 
-#[test]
-fn http_dir_asset_ranges() {
-    run_std_contract("http_assets:http_dir_asset_ranges", "30");
-}
-
-// Bug: http_assets.py predicts a different alias than std.assets.from_dir serves,
+// Bug: http_assets.py predicts a different alias than the assets package serves,
 // or writes alias-named copies that collide in from_dir, causing preloaded modules to 404.
 #[test]
 fn http_assets_module_graph_agrees_with_from_dir() {
@@ -522,8 +517,16 @@ fn http_assets_module_graph_agrees_with_from_dir() {
     use std::net::TcpStream;
     use std::process::{Command, Stdio};
 
+    use hirsel_driver_fixtures::package_entry;
+
+    const ASSETS_ROOT: &str =
+        "sha256:cb6f312e2d1ffaefb419324127476341d75efd70ac179eb285b44f50313e8d3a";
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let law = PackageLaw::new();
+    law.write(
+        &package_entry("packages", ASSETS_ROOT),
+        std::fs::read(law.libraries.join(package_entry("vendor", ASSETS_ROOT))).unwrap(),
+    );
 
     let http_get = |port: u16,
                     path: &str,
@@ -665,9 +668,12 @@ fn http_assets_module_graph_agrees_with_from_dir() {
         let app_dir = format!("app_{case_name}");
         law.app(
             &app_dir,
-            "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], \
-             build: Some(Build(root_limit: Some(67108864))), \
-             program: Some(Program(module: Some(\"main\"), function: Some(\"main\"))),",
+            &format!(
+                "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: [])), \
+                 (\"assets\", Published(package: \"hirsel.ai/assets\", major: 1, root: \"{ASSETS_ROOT}\", locator: Store, authority: [Dir, Stderr]))], \
+                 build: Some(Build(root_limit: Some(67108864))), \
+                 program: Some(Program(module: Some(\"main\"), function: Some(\"main\"))),",
+            ),
         );
         let mut mount_pushes = String::new();
         for seg in mount_segments {
@@ -679,14 +685,14 @@ fn http_assets_module_graph_agrees_with_from_dir() {
             &format!("{app_dir}/main.hirsel"),
             format!(
                 "fn serve_asset(req: std.http.Request, scratch: Region, mut out: std.http.Responder,\n\
-                 \x20   files: std.assets.Manifest) -> Result[std.http.Outcome, std.http.HandlerError] waits {{\n\
-                 \x20   Ok(Reply(std.assets.respond(req, files)?))\n\
+                 \x20   files: assets.Manifest) -> Result[std.http.Outcome, std.http.HandlerError] waits {{\n\
+                 \x20   Ok(Reply(assets.respond(req, files)?))\n\
                  }}\n\n\
                  pub fn main(web: Dir, n: Net, c: Clock, tasks: Tasks, err: Stderr, out: Stdout) -> Result[(), Exit] waits {{\n\
                  \x20   let mut mount: List[String] = list.new()\n\
                  {mount_pushes}\
-                 \x20   let files = result.unwrap(std.assets.from_dir(web, take mount))\n\
-                 \x20   let mut b: std.router.Builder[std.assets.Manifest] = std.router.builder()\n\
+                 \x20   let files = result.unwrap(assets.from_dir(web, take mount))\n\
+                 \x20   let mut b: std.router.Builder[assets.Manifest] = std.router.builder()\n\
                  \x20   result.unwrap(std.router.add(mut b, \"GET\", \"/{{path...}}\", std.router.raw(serve_asset)))\n\
                  \x20   let routes = result.unwrap(std.router.build(take b))\n\
                  \x20   let (listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 16))\n\
@@ -773,8 +779,20 @@ fn http_assets_module_graph_agrees_with_from_dir() {
         let (st, _, _) = http_get(port, &format!("{prefix}/leaf-00000000.js"), None);
         assert_eq!(st, 404);
         if !mount_segments.is_empty() {
-            let (st, _, _) = http_get(port, "/index.html", None);
-            assert_eq!(st, 404);
+            for (path, expected) in [
+                ("/index.html", 404),
+                ("/vm/assets/r10/index.html", 404),
+                ("/vm/assets/r1/../index.html", 400),
+                ("/vm/assets/r1/%2e%2E/index.html", 400),
+                ("/vm/assets/r1/.%2e/index.html", 400),
+                ("/vm/assets/r1/..%2findex.html", 404),
+            ] {
+                let (status, _, body) = http_get(port, path, None);
+                assert_eq!(status, expected, "{path}");
+                if expected == 404 {
+                    assert!(body.is_empty(), "{path}: unexpected response body");
+                }
+            }
         }
 
         let _ = child.kill();
@@ -788,8 +806,8 @@ fn http_file_changed_mid_send() {
 }
 
 #[test]
-fn http_disk_asset_budget() {
-    run_std_contract("http_connection_request:http_disk_asset_budget", "30");
+fn http_disk_file_budget() {
+    run_std_contract("http_connection_request:http_disk_file_budget", "30");
 }
 
 #[test]

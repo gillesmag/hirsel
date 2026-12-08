@@ -14,6 +14,7 @@ TEST_NATIVE_FILES = {
 TEST_FILES_ENV = {
     "hirsel-check-tests-test-link": {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
     "hirsel-driver-tests-test-command": {
+        "HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export",
         "HIRSEL_PANIC_FIXTURE": "//:panic-fixture",
         "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
         "HIRSEL_PROF_HELPER": "//:hirsel-prof-bin-hirsel-prof",
@@ -196,10 +197,11 @@ TEST_DATA = {
         "core/front/fixtures/numeric-generics/oracle/**",
     ],
     "hirsel-driver-tests-test-command": [
-        "core/core/**", "core/std/**", "core/tools/http_assets.py", "core/tools/http_assets_js.py",
+        "core/core/**", "core/std/**", "core/vendor/**", "core/tools/http_assets.py", "core/tools/http_assets_js.py",
         "core/tools/std_native.py", "core/tools/std_native_owners.json",
         "core/tools/std_contracts.py", "core/tools/case_progress.py", "core/tools/contract_exec.py",
-        "tools/loopback_peer.py", "core/programs/runner/**", "core/programs/store/**", "core/programs/claim_rule/**",
+        "//tools/lib:__init__.py", "//tools/lib:hcfg.py", "tools/loopback_peer.py",
+        "core/programs/runner/**", "core/programs/store/**", "core/programs/claim_rule/**",
     ],
     "hirsel-driver-tests-test-record": ["core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"],
     "hirsel-sdk-unittest": [

@@ -501,16 +501,32 @@ fn http_client_refused_segments_close(tasks: Tasks) -> bool waits {
     coalesced_wire(tasks, refused_segments_close)
 }
 
-fn disk_asset_handler(
+fn disk_file_handler(
     req: http.Request,
-    scratch: Region,
-    mut out: http.Responder,
-    manifest: assets.Manifest,
-) -> Result[http.Outcome, http.HandlerError] waits {
-    Ok(Reply(assets.respond(req, manifest)?))
+    _scratch: Region,
+    mut _out: http.Responder,
+    indexed: (Dir, u64, i64),
+) -> Result[http.Outcome, http.HandlerError] {
+    let (root, size, modified_ns) = indexed
+    let mut span = http_writer.FileSpan(
+        root,
+        path: string.from("film.mp4"),
+        size,
+        modified_ns,
+        offset: 0u64,
+        length: size,
+    )
+    if http.field(req, b"range") != None {
+        span.offset = 32773u64
+        span.length = 59228u64
+        let mut reply = http.response_file(206, take span)?
+        http.header(mut reply, b"Content-Range", b"bytes 32773-92000/2056192")?
+        return Ok(Reply(take reply))
+    }
+    Ok(Reply(http.response_file(200, take span)?))
 }
 
-fn receive_asset(n: Net, c: Clock, address: Addr, ranged: bool) -> bool waits {
+fn receive_file(n: Net, c: Clock, address: Addr, ranged: bool) -> bool waits {
     let mut headers: List[http_client.Header] = list.new()
     list.push(mut headers, http_client.Header(name: "Connection", value: Public(b"close")))
     if ranged {
@@ -521,7 +537,7 @@ fn receive_asset(n: Net, c: Clock, address: Addr, ranged: bool) -> bool waits {
     }
     let req = http_client.Request(
         method: "GET",
-        target: "/vm/assets/r1/film.mp4",
+        target: "/film.mp4",
         headers: take headers,
         body: Fixed(0),
     )
@@ -565,52 +581,10 @@ fn receive_asset(n: Net, c: Clock, address: Addr, ranged: bool) -> bool waits {
         )
 }
 
-fn asset_request(n: Net, c: Clock, addr: Addr, target: Bytes) -> (u16, Bytes) waits {
-    let mut request = b"GET "
-    list.append(mut request, target)
-    list.append(mut request, b" HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
-    let wire = exchange(n, c, addr, request, b"")
-    let mut reply = http1.head()
-    assert(http1.response(wire, mut reply) == Complete)
-    (reply.status, clone(list.slice(wire, reply.end, list.len(wire))))
-}
-
-fn asset_mount_wire(n: Net, c: Clock, addr: Addr) -> bool waits {
-    let (mounted, body) = asset_request(n, c, addr, b"/vm/assets/r1/x")
-    let (outside, outside_body) = asset_request(n, c, addr, b"/other/x")
-    let (parent, _) = asset_request(n, c, addr, b"/vm/assets/r1/../x")
-    let (encoded, _) = asset_request(n, c, addr, b"/vm/assets/r1/%2e%2E/x")
-    let (mixed, _) = asset_request(n, c, addr, b"/vm/assets/r1/.%2e/x")
-    let (slash, _) = asset_request(n, c, addr, b"/vm/assets/r1/..%2fx")
-    assert(parent == 400)
-    assert(encoded == 400)
-    assert(mixed == 400)
-    assert(slash == 404)
-    if mounted != 200 || outside != 404 {
-        let mut detail = string.from("mounted asset returned HTTP ")
-        string.push_u64(mut detail, int.widen(mounted))
-        string.push(mut detail, ", outside asset returned HTTP ")
-        string.push_u64(mut detail, int.widen(outside))
-        fail(take detail)
-    }
-    body == b"mounted"
-        && outside_body == b""
-        && asset_request(n, c, addr, b"/vm/assets/r10/x") == (404u16, b"")
-        && asset_request(n, c, addr, b"/vm/assets/r1/missing") == (404u16, b"")
-}
-
 fn serve_disk_fixture(d: Dir, n: Net, c: Clock, tasks: Tasks) -> bool waits {
-    let mut mount: List[String] = list.with_capacity(3)
-    list.push(mut mount, "vm")
-    list.push(mut mount, "assets")
-    list.push(mut mount, "r1")
-    let manifest = result.unwrap(
-        bound bytes 65536 {
-            result.unwrap(assets.from_dir(d, take mount))
-        },
-    )
-    let mut routes: router.Builder[assets.Manifest] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/{path...}", router.raw(disk_asset_handler)))
+    let stat = result.unwrap(dir.stat(d, "film.mp4"))
+    let mut routes: router.Builder[(Dir, u64, i64)] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/film.mp4", router.raw(disk_file_handler)))
     let (
         _server,
         address,
@@ -621,21 +595,15 @@ fn serve_disk_fixture(d: Dir, n: Net, c: Clock, tasks: Tasks) -> bool waits {
         discard_diagnostics(),
         request_config(),
         take routes,
-        take manifest,
+        (host.read_only(d), stat.size, stat.modified_ns),
     )
-    asset_mount_wire(n, c, address)
-        && receive_asset(n, c, address, false)
-        && receive_asset(n, c, address, true)
+    receive_file(n, c, address, false) && receive_file(n, c, address, true)
 }
 
-// The file is 502 times the 4096-byte handler budget. The 64 KiB startup budget also rules
-// out preloading. The client verifies every byte of the full response and an unaligned range.
-// The mount law checks that only the requested URL subtree reaches directory-relative assets.
-// expect: run http_disk_asset_budget(dir, tasks) = true
-fn http_disk_asset_budget(d: Dir, tasks: Tasks) -> bool waits {
-    result.unwrap(file.write(d, "x", b"mounted"))
-    result.unwrap(dir.create_dir(d, "other"))
-    result.unwrap(file.write(d, "other/x", b"outside"))
+// The file is 502 times the 4096-byte handler budget. The client verifies every byte
+// of the full file response and an unaligned span.
+// expect: run http_disk_file_budget(dir, tasks) = true
+fn http_disk_file_budget(d: Dir, tasks: Tasks) -> bool waits {
     let mut chunk: Bytes = list.with_capacity(8032)
     for i in 0u64 .. 8032 {
         list.push(mut chunk, int.narrow(i % 251))
