@@ -1004,9 +1004,8 @@ fn run_compiler_request(
                         let mut report = release::Report::new(&product, reached, key, json);
                         let counters = reached.counters;
                         let library = product.image.as_ref().map(|image| image.store_root());
-                        // Taken back below when the build stops.
                         drop(reach);
-                        bundle.write(&product, entry, options)?;
+                        let staged = bundle.stage(&product, entry, options)?;
                         drop(product);
                         let output = report.assemble(
                             publication,
@@ -1020,10 +1019,8 @@ fn run_compiler_request(
                             place_timeout,
                             &mut meter,
                         );
-                        if !matches!(&output, Ok(output) if output.stopped.is_none()) {
-                            bundle.clear();
-                        }
-                        let output = output?;
+                        let output = output.inspect_err(|_| bundle.clear())?;
+                        bundle.finish(staged, output.native.as_ref())?;
                         return finish_build(&output, &mut meter, metrics);
                     }
                     let library = product.image.as_ref().map(|image| image.store_root());
@@ -1043,9 +1040,10 @@ fn run_compiler_request(
             product.build_objects(entry, reached, options)
         };
         match assembled.inspect_err(|_| bundle.clear()) {
-            Ok(native) => bundle
-                .write(&product, entry, options)
-                .map(|()| Some(native))?,
+            Ok(native) => {
+                bundle.finish(bundle.stage(&product, entry, options)?, Some(&native))?;
+                Some(native)
+            }
             Err(hirsel_core_driver::NativeStop::Output { product, error }) => {
                 stopped = Some(hirsel_core_driver::executable::output_stop(&error));
                 undelivered = Some(*product);

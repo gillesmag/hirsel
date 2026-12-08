@@ -214,6 +214,31 @@ fn has_dwarf(file: &object::File<'_>) -> bool {
     })
 }
 
+/// A release build bundle carries the linker's DWARF as its own section.
+/// Seek past the checked program and its sources, which a native PC cannot use.
+fn read_symbols(path: &Path) -> io::Result<Vec<u8>> {
+    use hirsel_core_ir::debug_bundle::{self, MAGIC, NATIVE_DWARF};
+    use io::{BufRead as _, Read as _, Seek as _};
+    let mut file = io::BufReader::new(std::fs::File::open(path)?);
+    let mut bytes = Vec::new();
+    if file.fill_buf()?.starts_with(MAGIC) {
+        let length = file.get_ref().metadata()?.len();
+        let table = debug_bundle::section_table(&mut file, length).map_err(io::Error::other)?;
+        let (_, range) = table
+            .into_iter()
+            .find(|(name, _)| name == NATIVE_DWARF)
+            .ok_or_else(|| io::Error::other("debug bundle contains no linked native DWARF"))?;
+        file.seek(io::SeekFrom::Start(range.start))?;
+        let len = range.end - range.start;
+        if file.take(len).read_to_end(&mut bytes)? as u64 != len {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+    } else {
+        file.read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
+}
+
 /// Resolve standard ELF DWARF by GNU build ID or the exact image digest.
 /// `image` is the sampled mapping's ELF file, even if its path has been replaced.
 /// A supplied `debug_path` takes the place of the default detached-file search.
@@ -237,7 +262,7 @@ pub fn resolve_symbols(
         paths
     };
     for path in candidates {
-        let bytes = match std::fs::read(path) {
+        let bytes = match read_symbols(&path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e),

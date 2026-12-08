@@ -50,15 +50,40 @@ impl Beside {
         Self(writes.then(|| debug_bundle::beside(&options.output)))
     }
 
-    pub(super) fn write(
+    pub(super) fn stage(
         &self,
         product: &CheckProduct,
         entry: &DefPath,
         options: &NativeOptions,
-    ) -> std::io::Result<()> {
-        let Some(path) = &self.0 else { return Ok(()) };
+    ) -> std::io::Result<Option<debug_bundle::Staged>> {
+        let Some(path) = &self.0 else { return Ok(None) };
         let bundle = product.debug_bundle(entry, options.instance_limit, &options.target)?;
-        debug_bundle::write(path, &bundle)
+        if options.optimize {
+            debug_bundle::Staged::new(path, &bundle).map(Some)
+        } else {
+            debug_bundle::write(path, &bundle)?;
+            Ok(None)
+        }
+    }
+
+    pub(super) fn finish(
+        &self,
+        staged: Option<debug_bundle::Staged>,
+        build: Option<&hirsel_core_driver::BuildProduct>,
+    ) -> std::io::Result<()> {
+        let Some(build) = build else {
+            self.clear();
+            return Ok(());
+        };
+        if let Some(staged) = staged {
+            build
+                .debug_file
+                .as_deref()
+                .ok_or_else(|| std::io::Error::other("release executable has no detached DWARF"))
+                .and_then(|debug| staged.publish(debug))
+                .inspect_err(|_| self.clear())?;
+        }
+        Ok(())
     }
 
     /// Leave no bundle beside an output the build did not deliver.

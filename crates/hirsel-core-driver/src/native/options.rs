@@ -365,6 +365,9 @@ pub struct BuildProduct {
     /// Native implementation copies, never semantic type instances.
     pub private_variants: usize,
     pub executable: PathBuf,
+    /// The detached symbols delivered by this native link, if any.
+    #[serde(skip)]
+    pub debug_file: Option<PathBuf>,
     /// The executable's key: its objects' identities, the entry plan, the
     /// sources digest and the link inputs. Its record is stored under it.
     pub identity: ContentHash,

@@ -296,50 +296,64 @@ const ENTRY: &str = "entry";
 const COREIR: &str = "coreir";
 const DEBUG_MAP: &str = "debug-map";
 const SOURCE: &str = "source";
+/// The linked image's identity-checked detached DWARF, in a native build bundle.
+pub const NATIVE_DWARF: &str = "native-dwarf";
 
-/// The named sections of bundle bytes, in file order, without reading any.
-pub fn sections(bytes: &[u8]) -> Result<Vec<(&str, &[u8])>, BundleError> {
+/// The named sections of bundle bytes, in file order, without decoding any.
+pub fn sections(bytes: &[u8]) -> Result<Vec<(String, &[u8])>, BundleError> {
+    Ok(section_table(&mut &*bytes, bytes.len() as u64)?
+        .into_iter()
+        .map(|(name, range)| (name, &bytes[range.start as usize..range.end as usize]))
+        .collect())
+}
+
+/// Read only the table, validating every extent against the whole file. An
+/// attach needs no CoreIR, source text or matching compiler to find native DWARF.
+pub fn section_table(
+    input: &mut impl std::io::Read,
+    length: u64,
+) -> Result<Vec<(String, std::ops::Range<u64>)>, BundleError> {
     let cut = BundleError::Malformed("the file ends inside its header");
-    if bytes.get(..8) != Some(&MAGIC[..]) {
+    let mut header = [0u8; 16];
+    input.read_exact(&mut header).map_err(|_| cut.clone())?;
+    if &header[..8] != MAGIC {
         return Err(BundleError::Malformed(
             "the file does not start with HIRSELDB",
         ));
     }
-    let word = |at: usize| -> Option<u32> {
-        Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-    };
-    let format = word(8).ok_or(cut.clone())?;
+    let format = u32::from_le_bytes(header[8..12].try_into().unwrap());
     if format != FORMAT {
         return Err(BundleError::Format(format));
     }
-    let count = word(12).ok_or(cut.clone())?;
-    let mut at = 16usize;
+    let count = u32::from_le_bytes(header[12..].try_into().unwrap());
+    let mut at = 16u64;
     let mut table = Vec::new();
     for _ in 0..count {
-        let name_len = *bytes.get(at).ok_or(cut.clone())? as usize;
-        let name = bytes.get(at + 1..at + 1 + name_len).ok_or(cut.clone())?;
-        let name = std::str::from_utf8(name)
+        let mut size = [0; 1];
+        input.read_exact(&mut size).map_err(|_| cut.clone())?;
+        let mut name = vec![0; usize::from(size[0])];
+        input.read_exact(&mut name).map_err(|_| cut.clone())?;
+        let name = String::from_utf8(name)
             .map_err(|_| BundleError::Malformed("a section name is not UTF-8"))?;
-        at += 1 + name_len;
-        let len = bytes.get(at..at + 8).ok_or(cut.clone())?;
-        let len = u64::from_le_bytes(len.try_into().expect("eight bytes"));
-        at += 8;
-        if table.iter().any(|&(other, _)| other == name) {
+        let mut len = [0; 8];
+        input.read_exact(&mut len).map_err(|_| cut.clone())?;
+        let len = u64::from_le_bytes(len);
+        at += 9 + u64::from(size[0]);
+        if table.iter().any(|(other, _)| other == &name) {
             return Err(BundleError::Malformed("a section name is repeated"));
         }
         table.push((name, len));
     }
     let mut out = Vec::with_capacity(table.len());
     for (name, len) in table {
-        let end = usize::try_from(len)
-            .ok()
-            .and_then(|len| at.checked_add(len))
-            .filter(|&end| end <= bytes.len())
+        let end = at
+            .checked_add(len)
+            .filter(|&end| end <= length)
             .ok_or(BundleError::Malformed("the file ends inside a section"))?;
-        out.push((name, &bytes[at..end]));
+        out.push((name, at..end));
         at = end;
     }
-    if at != bytes.len() {
+    if at != length {
         return Err(BundleError::Malformed("bytes follow the last section"));
     }
     Ok(out)
@@ -350,6 +364,17 @@ impl DebugBundle {
     /// holds no section and no second copy of the bundle. Each section's
     /// length is counted first, for the table that precedes them.
     pub fn write_to(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        self.write_sections(out, false).map(|_| ())
+    }
+
+    /// Stage the checked program before linking frees it. The returned file
+    /// offset holds the length of the final native-dwarf section, whose bytes
+    /// the linker supplies once it knows the executable's addresses.
+    pub fn stage_native(&self, out: &mut impl std::io::Write) -> std::io::Result<u64> {
+        self.write_sections(out, true)
+    }
+
+    fn write_sections(&self, out: &mut impl std::io::Write, native: bool) -> std::io::Result<u64> {
         let coreir = (&self.module, self.function);
         let raw = [
             (COMPILER, &self.compiler.0[..]),
@@ -364,20 +389,27 @@ impl DebugBundle {
         ];
         out.write_all(MAGIC)?;
         out.write_all(&FORMAT.to_le_bytes())?;
-        out.write_all(&((raw.len() + encoded.len()) as u32).to_le_bytes())?;
+        out.write_all(&((raw.len() + encoded.len() + usize::from(native)) as u32).to_le_bytes())?;
         let lengths = raw.iter().map(|(name, bytes)| (*name, bytes.len() as u64));
-        for (name, length) in lengths.chain(encoded) {
-            out.write_all(&[name.len() as u8])?;
-            out.write_all(name.as_bytes())?;
-            out.write_all(&length.to_le_bytes())?;
+        let mut table = Vec::new();
+        for (name, length) in lengths
+            .chain(encoded)
+            .chain(native.then_some((NATIVE_DWARF, 0)))
+        {
+            table.push(name.len() as u8);
+            table.extend_from_slice(name.as_bytes());
+            table.extend_from_slice(&length.to_le_bytes());
         }
+        let last_length = 16 + table.len() as u64 - 8;
+        out.write_all(&table)?;
         for (_, bytes) in raw {
             out.write_all(bytes)?;
         }
         encoding::write_fixed(out, &self.entry)?;
         encoding::write_fixed(out, &coreir)?;
         encoding::write_fixed(out, &self.map)?;
-        encoding::write_fixed(out, &self.sources)
+        encoding::write_fixed(out, &self.sources)?;
+        Ok(last_length)
     }
 
     pub fn encode(&self) -> std::io::Result<Vec<u8>> {
@@ -413,7 +445,10 @@ impl DebugBundle {
     }
 }
 
-fn section<'a>(sections: &[(&str, &'a [u8])], name: &'static str) -> Result<&'a [u8], BundleError> {
+fn section<'a>(
+    sections: &[(String, &'a [u8])],
+    name: &'static str,
+) -> Result<&'a [u8], BundleError> {
     sections
         .iter()
         .find(|(other, _)| *other == name)
@@ -421,7 +456,7 @@ fn section<'a>(sections: &[(&str, &'a [u8])], name: &'static str) -> Result<&'a 
         .ok_or(BundleError::Missing(name))
 }
 
-fn hash(sections: &[(&str, &[u8])], name: &'static str) -> Result<ContentHash, BundleError> {
+fn hash(sections: &[(String, &[u8])], name: &'static str) -> Result<ContentHash, BundleError> {
     section(sections, name)?
         .try_into()
         .map(ContentHash)
@@ -429,7 +464,7 @@ fn hash(sections: &[(&str, &[u8])], name: &'static str) -> Result<ContentHash, B
 }
 
 fn read<T: serde::de::DeserializeOwned>(
-    sections: &[(&str, &[u8])],
+    sections: &[(String, &[u8])],
     name: &'static str,
 ) -> Result<T, BundleError> {
     encoding::read_fixed(section(sections, name)?)

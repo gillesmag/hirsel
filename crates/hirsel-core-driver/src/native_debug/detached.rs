@@ -199,7 +199,12 @@ fn write_dsym(target: &Path, image: &[u8], debug: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn deliver(path: &Path, image: &[u8], debug: &[u8], source: Option<&File>) -> io::Result<()> {
+fn deliver(
+    path: &Path,
+    image: &[u8],
+    debug: &[u8],
+    source: Option<&File>,
+) -> io::Result<std::path::PathBuf> {
     // The debug object records the image's identity; hashing the image again
     // would only find it.
     let recorded = object::File::parse(debug).map_err(io::Error::other)?;
@@ -212,7 +217,8 @@ fn deliver(path: &Path, image: &[u8], debug: &[u8], source: Option<&File>) -> io
     };
     let target = identity.path(path);
     if let Identity::Uuid(_) = identity {
-        return write_dsym(&target, image, debug);
+        write_dsym(&target, image, debug)?;
+        return Ok(target);
     }
     let parent = target.parent().unwrap();
     std::fs::create_dir_all(parent)?;
@@ -221,7 +227,7 @@ fn deliver(path: &Path, image: &[u8], debug: &[u8], source: Option<&File>) -> io
     let (_, staged) = staged.into_parts();
     crate::executable::publish_output(&staged, &target)?;
     staged.keep()?;
-    Ok(())
+    Ok(target)
 }
 
 /// A linked executable and its detached debug file.
@@ -437,17 +443,18 @@ impl NativeImage {
         }
     }
 
-    pub fn deliver(&self, path: &Path) -> io::Result<()> {
+    pub fn deliver(&self, path: &Path) -> io::Result<Option<std::path::PathBuf>> {
         let _phase = crate::meter::trace::span("output delivery");
         let [image, detached] = match &self.blobs {
             Some([image, detached]) => [Some(image), Some(detached)],
             None => [None, None],
         };
         // A slab script (crate::slab) has no debug file.
-        if !self.debug.is_empty() {
-            deliver(path, &self.bytes, &self.debug, detached)?;
-        }
-        crate::executable::deliver(path, &self.bytes, image)
+        let debug = (!self.debug.is_empty())
+            .then(|| deliver(path, &self.bytes, &self.debug, detached))
+            .transpose()?;
+        crate::executable::deliver(path, &self.bytes, image)?;
+        Ok(debug)
     }
 }
 

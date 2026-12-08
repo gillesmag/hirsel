@@ -54,7 +54,8 @@ pub(super) fn deliver(
     assembly: Option<AssemblyIdentity>,
     work: Work,
 ) -> Result<BuildProduct, NativeStop> {
-    let product = BuildProduct {
+    let mut product = BuildProduct {
+        debug_file: None,
         private_variants: binary.private_variants,
         executable: options.output.clone(),
         identity,
@@ -86,7 +87,10 @@ pub(super) fn deliver(
     };
     // Copy from integrity-checked bytes even on a hit.
     match binary.deliver(&options.output) {
-        Ok(()) => Ok(product),
+        Ok(debug) => {
+            product.debug_file = debug;
+            Ok(product)
+        }
         Err(error) => Err(NativeStop::Output {
             product: Box::new(product),
             error,

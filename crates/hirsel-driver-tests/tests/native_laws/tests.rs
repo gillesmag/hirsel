@@ -18,6 +18,7 @@ use hirsel_native_fixtures::{
 };
 
 include!("prof_native.rs");
+include!("prof_release_bundle.rs");
 include!("foreign_thunk_native.rs");
 include!("provider_m3_native.rs");
 include!("instance_ir_native.rs");

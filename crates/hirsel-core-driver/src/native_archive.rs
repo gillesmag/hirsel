@@ -623,6 +623,7 @@ pub(super) fn pack(
         }
     };
     let product = BuildProduct {
+        debug_file: None,
         private_variants: objects.iter().map(|o| o.private_variants).sum(),
         executable: options.output.clone(),
         identity: key,

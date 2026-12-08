@@ -752,15 +752,19 @@ impl Hit {
     }
     pub fn deliver(&self, output: &Path) -> Option<io::Result<BuildProduct>> {
         let image = self.executable.as_ref()?;
-        let build = self
+        let mut build = self
             .build(output)
             .expect("a stored executable has its build");
-        Some(image.deliver(output).map(|()| build))
+        Some(image.deliver(output).map(|debug| {
+            build.debug_file = debug;
+            build
+        }))
     }
 
     /// The build this hit answers, its executable at `output`.
     pub fn build(&self, output: &Path) -> Option<BuildProduct> {
         self.value.native.as_ref().map(|n| BuildProduct {
+            debug_file: None,
             private_variants: n.private_variants,
             executable: output.to_owned(),
             identity: n.identity,

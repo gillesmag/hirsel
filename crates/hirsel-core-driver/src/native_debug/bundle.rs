@@ -7,7 +7,8 @@ use crate::instances::{InstanceSet, Units};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::Identity;
 use hirsel_core_ir::debug_bundle::{DebugBundle, DebugMap};
-use std::io;
+use std::io::{self, Seek as _, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 /// What a file name gains to name the bundle written beside it.
@@ -57,6 +58,41 @@ impl CheckProduct {
             function,
             sources,
         })
+    }
+}
+
+/// The portable program is staged before assembly, which needs neither the
+/// checked program nor its debug map in memory. Publish only the complete pair.
+pub struct Staged {
+    file: tempfile::NamedTempFile,
+    path: PathBuf,
+    length_at: u64,
+}
+
+impl Staged {
+    pub fn new(path: &Path, bundle: &DebugBundle) -> io::Result<Self> {
+        let mut file = tempfile::NamedTempFile::new_in(crate::executable::output_directory(path)?)?;
+        let mut out = io::BufWriter::new(file.as_file_mut());
+        let length_at = bundle.stage_native(&mut out)?;
+        out.flush()?;
+        drop(out);
+        Ok(Self {
+            file,
+            path: path.to_owned(),
+            length_at,
+        })
+    }
+
+    pub fn publish(mut self, debug: &Path) -> io::Result<()> {
+        let file = self.file.as_file_mut();
+        let length = io::copy(&mut std::fs::File::open(debug)?, file)?;
+        file.seek(io::SeekFrom::Start(self.length_at))?;
+        file.write_all(&length.to_le_bytes())?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o644))?;
+        let (_, staged) = self.file.into_parts();
+        crate::executable::publish_output(&staged, &self.path)?;
+        staged.keep()?;
+        Ok(())
     }
 }
 

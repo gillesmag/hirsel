@@ -51,7 +51,9 @@ builds nothing. On success it prints one line, the code revision as 64 hex digit
 and `FILE`, and exits 0. A refused package is reported as `hirsel check` reports it and no
 file is written.
 
-Both commands write the same bytes for the same source, entry, target and compiler.
+Both commands write the same CoreIR, debug map and source for the same input. A release
+executable's bundle also carries its detached native DWARF: only the link knows which
+machine addresses implement those source positions. `hirsel debug bundle` does not link.
 
 ## File layout
 
@@ -79,6 +81,9 @@ file, or bytes after the last section.
 | `coreir` | The CoreIR module of everything the entry reaches, and the entry's function in it. |
 | `debug-map` | The debug map of that module. |
 | `source` | The source files of the module's items, each whole, with its path and digest, and where each item starts in its file. |
+
+The optional `native-dwarf` section holds the release link's detached debug file,
+including its image identity. A native profiler reads it without decoding CoreIR.
 
 `compiler`, `revision` and `target` are raw bytes, so any reader can match a bundle to an
 executable without reading the rest. The other sections are in the writing compiler's own

@@ -940,6 +940,7 @@ fn assemble_place_closure(
     counters.source_map_rebased = 0;
     members.reads.report();
     let product = BuildProduct {
+        debug_file: None,
         private_variants: 0,
         executable: options.output.clone(),
         identity,

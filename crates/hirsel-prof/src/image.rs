@@ -426,7 +426,26 @@ impl Image {
                             hirsel_unit,
                         )
                     });
-                let file = loc.as_ref().and_then(|loc| loc.file).map(|file| {
+                // A generated ABI forwarding call can have an inline stack but
+                // no source statement. Attribute that frame to its own DWARF
+                // declaration, never to a neighbouring PC or another frame.
+                let decl = match (hirsel_unit, unit, frame.dw_die_offset) {
+                    (true, Some(unit), Some(offset))
+                        if loc.as_ref().and_then(|l| l.line).is_none() =>
+                    {
+                        dwarf_origin(unit, offset, declaration)?
+                    }
+                    _ => None,
+                };
+                let (file, line, col) = match decl.as_ref() {
+                    Some((path, line, col)) => (Some(path.as_str()), Some(*line), *col),
+                    None => (
+                        loc.as_ref().and_then(|l| l.file),
+                        loc.as_ref().and_then(|l| l.line),
+                        loc.and_then(|l| l.column),
+                    ),
+                };
+                let file = file.map(|file| {
                     file.strip_prefix(hirsel_core_ids::source::COMP_DIR)
                         .and_then(|path| path.strip_prefix('/'))
                         .unwrap_or(file)
@@ -435,8 +454,8 @@ impl Image {
                     function,
                     file: file.map(str::to_owned),
                     source_digest: file.and_then(|file| self.source_digests.get(file)).copied(),
-                    line: loc.as_ref().and_then(|loc| loc.line),
-                    col: loc.as_ref().and_then(|loc| loc.column),
+                    line,
+                    col,
                     inlined: true,
                 });
             }
@@ -507,12 +526,61 @@ fn is_hirsel_unit(unit: UnitRef<'_, Reader>) -> Result<bool> {
     Ok(unit.attr_string(producer)?.to_string_lossy()? == "Hirsel")
 }
 
+/// Hirsel writes the source-root-relative path in the line table's file name.
+fn declaration(
+    unit: UnitRef<'_, Reader>,
+    entry: &gimli::DebuggingInformationEntry<Reader>,
+) -> Result<Option<(String, u32, Option<u32>)>> {
+    use gimli::Reader as _;
+    let number = |attr| {
+        u32::try_from(entry.attr_value(attr)?.udata_value()?)
+            .ok()
+            .filter(|&n| n != 0)
+    };
+    let (Some(AttributeValue::FileIndex(index)), Some(line)) = (
+        entry.attr_value(gimli::DW_AT_decl_file),
+        number(gimli::DW_AT_decl_line),
+    ) else {
+        return Ok(None);
+    };
+    let Some(file) = unit
+        .line_program
+        .as_ref()
+        .and_then(|p| p.header().file(index))
+    else {
+        return Ok(None);
+    };
+    let path = unit
+        .attr_string(file.path_name())?
+        .to_string_lossy()?
+        .into_owned();
+    Ok(Some((path, line, number(gimli::DW_AT_decl_column))))
+}
+
 fn dwarf_name(
-    original: UnitRef<'_, Reader>,
-    mut offset: UnitOffset<usize>,
+    unit: UnitRef<'_, Reader>,
+    offset: UnitOffset<usize>,
     attributes: &[gimli::DwAt],
 ) -> Result<Option<String>> {
     use gimli::Reader as _;
+    dwarf_origin(unit, offset, |unit, entry| {
+        for &attribute in attributes {
+            if let Some(name) = entry.attr_value(attribute) {
+                let name = unit.attr_string(name)?.to_string_lossy()?.into_owned();
+                if !name.is_empty() {
+                    return Ok(Some(name));
+                }
+            }
+        }
+        Ok(None)
+    })
+}
+
+fn dwarf_origin<T>(
+    original: UnitRef<'_, Reader>,
+    mut offset: UnitOffset<usize>,
+    read: impl Fn(UnitRef<'_, Reader>, &gimli::DebuggingInformationEntry<Reader>) -> Result<Option<T>>,
+) -> Result<Option<T>> {
     let mut visited = HashSet::new();
     let mut other = None;
     loop {
@@ -523,13 +591,8 @@ fn dwarf_name(
             return Err("DWARF definition origin contains a cycle".into());
         }
         let entry = unit.entry(offset)?;
-        for &attribute in attributes {
-            if let Some(name) = entry.attr_value(attribute) {
-                let name = unit.attr_string(name)?.to_string_lossy()?.into_owned();
-                if !name.is_empty() {
-                    return Ok(Some(name));
-                }
-            }
+        if let Some(value) = read(unit, &entry)? {
+            return Ok(Some(value));
         }
         match entry
             .attr_value(gimli::DW_AT_abstract_origin)
