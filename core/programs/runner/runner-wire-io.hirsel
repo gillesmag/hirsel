@@ -13,16 +13,22 @@ pub const WIRE_POOL_BYTES: u64 = 384u64 * 1024u64 * 1024u64
 // pool's small inbox.
 const CREDIT_RETURN_BATCH: u64 = 64u64
 
-pub type AssetLookup = fn(Bytes) -> Option[std.wsock.Asset]
+/// Answers a non-Wire request with the mount's directory and path.
+pub type SiteResponder = fn(
+    Bytes,
+    Bytes,
+    Dir,
+    String,
+    Option[Stderr],
+) -> Result[std.http.Response, std.http.HandlerError] waits
 
-pub type SiteLookup: send = FixedLookup(AssetLookup) | RegisteredLookup
+pub type SiteHandler: send = FixedResponder(SiteResponder) | RegisteredResponder
 
-/// The serving factory grants the directory. A registered lookup follows the active Registry.
+/// The serving factory grants the directory. A registered responder follows the active Registry.
 pub type SiteMount: send {
     dir: Dir,
     path: String,
-    sdk: bool,
-    lookup: SiteLookup,
+    handler: SiteHandler,
 }
 
 pub type WireConfig: send {
@@ -490,7 +496,7 @@ type SessionAllocator[C: send]: send {
     allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
     generation: u64,
     retired: u64,
-    site_lookup: Option[AssetLookup],
+    site_responder: Option[SiteResponder],
 }
 
 // Where the head leaves an activated generation's allocator for the Place's session
@@ -513,14 +519,14 @@ fn regenerate_sessions[C: send](
     take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
     generation: u64,
     retired: u64,
-    site_lookup: Option[AssetLookup],
+    site_responder: Option[SiteResponder],
     take applied: Sender[()],
 ) waits {
     if let Ok(
         (),
     ) = channel.send(
         pool.to,
-        SessionAllocator(allocate: take allocate, generation, retired, site_lookup),
+        SessionAllocator(allocate: take allocate, generation, retired, site_responder),
     ) {
         if let Ok(()) = channel.send(pool.wake, Regenerated(take applied)) {
             return
@@ -619,14 +625,14 @@ fn cut_reached(take wait: CutWait, mut drain_cut: bool, mut effects: Deque[Serve
 fn shared_regenerate[C: send](
     mut shared: WireShared[C],
     from: Receiver[SessionAllocator[C]],
-) -> Option[(u64, u64, Option[AssetLookup])] {
+) -> Option[(u64, u64, Option[SiteResponder])] {
     let Ok(
-        SessionAllocator(allocate: take next, generation, retired, site_lookup),
+        SessionAllocator(allocate: take next, generation, retired, site_responder),
     ) = channel.try_receive(from) else {
         return None
     }
     shared.allocate = take next
-    Some((generation, retired, site_lookup))
+    Some((generation, retired, site_responder))
 }
 
 resource type CreditEpoch: send {

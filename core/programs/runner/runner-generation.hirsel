@@ -14,7 +14,7 @@ type SessionGeneration[G: send]: send {
     pool: SessionPool[WireSession[G]],
     allocate: own[send] fn(mut WireSession[G], take ServiceAllocation) -> Result[ServicePlan, u16],
     generation: u64,
-    site_lookup: Option[AssetLookup],
+    site_responder: Option[SiteResponder],
 }
 
 // Asks the serving task to stop the installed workers and waits until it has; a serving
@@ -87,13 +87,13 @@ fn retire_generation[G: send](take retire: GenerationRetire[G]) waits {
     let GenerationRetire(handle, sessions: take serving, applied: take applied) = take retire
     match take serving {
         Some(
-            SessionGeneration(pool: take pool, allocate: take allocate, generation, site_lookup),
+            SessionGeneration(pool: take pool, allocate: take allocate, generation, site_responder),
         ) => regenerate_sessions(
             pool,
             take allocate,
             generation,
             handle,
-            site_lookup,
+            site_responder,
             take applied,
         ),
         None => release_bindings(handle),
@@ -500,13 +500,13 @@ fn submit_candidate[G: send, H: shareable + inert + send](
         return Error(PlaceRefused("StageBusy"))
     }
     // Activation versions only grow, so each switched generation gets its own stamp.
-    let site_lookup = serving.site_lookup
+    let site_responder = serving.site_responder
     let seed = http_seed(serving)
     let sessions = SessionGeneration(
         pool: take pool,
         allocate: wire_allocator_at(take serving, n_place, version + 1u64, Some(take launch)),
         generation: version + 1u64,
-        site_lookup,
+        site_responder,
     )
     let (
         answer,

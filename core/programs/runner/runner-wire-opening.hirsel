@@ -24,7 +24,9 @@ type SiteExchange: send {
     exchange: std.http.Exchange,
     pending: std.wsock.Pending,
     config: std.wsock.Config,
-    site: std.wsock.Site,
+    dir: Dir,
+    path: String,
+    respond: Option[SiteResponder],
     clock: Clock,
     control: Option[OwnerControl],
     report: Option[Stderr],
@@ -65,31 +67,57 @@ fn serve_site_exchange(take job: SiteExchange) waits {
         exchange: take exchange,
         pending: take pending,
         config,
-        site: take site,
+        dir,
+        path: take site_path,
+        respond,
         clock,
         control: take control,
         report,
         completion: take completion,
     ) = take job
     let std.http.Exchange(stream: take stream, accepted_ns, peer, ..) = take exchange
-    let _ = std.wsock.server_with_site_report(
+    let _ = std.wsock.server_with_http(
         take stream,
         take pending,
         peer.ip,
         config,
         clock,
         accepted_ns,
-        Some(take site),
-        scoped fn(path: Bytes) -> Result[Option[(bool, String)], Capacity] {
-            if let Some(life) = control {
-                return opening_document(path, life.status)
+        scoped fn(
+            input: Bytes,
+            head: std.http1.Head,
+        ) -> Result[Option[std.http.Response], std.http.HandlerError] waits {
+            let target = list.slice(input, head.target.start, head.target.end)
+            let path = list.slice(target, 0u64, uri_path_end(target))
+            if path == b"/hirsel" {
+                return Ok(None)
             }
-            Ok(None)
+            let method = list.slice(input, head.method.start, head.method.end)
+            if let Some(life) = control {
+                if method == b"GET" || method == b"HEAD" {
+                    if let Some(
+                        (ready, take body),
+                    ) = opening_document(path, life.status) ?=> Allocation {
+                        let code = if ready {
+                            200u16
+                        } else {
+                            503u16
+                        }
+                        let mut reply = std.http.response(code, string.into_bytes(take body), true)?
+                        std.http.content_type(mut reply, ApplicationJson)?
+                        std.http.header(mut reply, b"Cache-Control", b"no-store")?
+                        return Ok(Some(take reply))
+                    }
+                }
+            }
+            if let Some(handler) = respond {
+                return Ok(Some(handler(method, target, dir, site_path, report)?))
+            }
+            Ok(Some(std.http.response(404u16, b"", true)?))
         },
         scoped fn(_ip: Ip) -> bool {
             false
         },
-        report,
     )
     let _ = take completion
 }
@@ -183,13 +211,23 @@ fn opening_reply(
                 return (None, b"")
             }
             if let Some((ready, take body)) = served {
-                let mut reply: Bytes = list.new()
-                std.wsock_site.static_head(
+                let mut reply: Bytes = list.with_capacity(128u64)
+                let status = if ready {
+                    "HTTP/1.1 200 OK"
+                } else {
+                    "HTTP/1.1 503 Service Unavailable"
+                }
+                list.append(mut reply, string.as_bytes(status))
+                list.append(
                     mut reply,
-                    ready,
-                    "application/json",
-                    list.len(string.as_bytes(body)),
+                    b"\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/json\r\n",
                 )
+                result
+                    .unwrap(std.http_writer.content_length(
+                    mut reply,
+                    list.len(string.as_bytes(body)),
+                ))
+                list.append(mut reply, b"\r\n")
                 if method == b"GET" {
                     list.append(mut reply, string.as_bytes(body))
                 }

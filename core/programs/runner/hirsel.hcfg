@@ -565,6 +565,10 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(1342177280)),
             ),
             (
+                "runner@1/runner/pre_upgrade_http_serves_place_documents_and_custom_response",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
                 "runner@1/runner/app_http_serves_routes_and_stops",
                 TestRun(root_limit: Some(1342177280)),
             ),

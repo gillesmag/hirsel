@@ -1,7 +1,13 @@
 // L58 exercises the first bytes sent by a real accept owner. Its Hello and
 // expected responses are literal wire bytes, independent of the frame codec.
-fn protocol_asset(_path: Bytes) -> Option[std.wsock.Asset] {
-    None
+fn protocol_http(
+    _method: Bytes,
+    _target: Bytes,
+    _dir: Dir,
+    _path: String,
+    _report: Option[Stderr],
+) -> Result[std.http.Response, std.http.HandlerError] waits {
+    std.http.response(404u16, b"", true)
 }
 
 @test
@@ -178,13 +184,7 @@ fn protocol_exchange(
     let current = answer == Current || option.is_some(bookmark)
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     if routed {
-        config
-            .site = Some(SiteMount(
-            dir: d,
-            path: "site",
-            sdk: false,
-            lookup: FixedLookup(protocol_asset),
-        ))
+        config.site = Some(SiteMount(dir: d, path: "site", handler: FixedResponder(protocol_http)))
     }
     // One session's work fits a pool far below the Place default.
     config.n_pool = order.min(config.n_pool, 3145728u64)

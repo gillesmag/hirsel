@@ -382,7 +382,7 @@ fn dev_serves_new_mapped_asset_after_edit() {
 
     let source = law.path("app/main.hirsel");
     let text = fs::read_to_string(&source).unwrap();
-    let routes = "    let assets =";
+    let routes = "    let files =";
     assert_eq!(text.matches(routes).count(), 1);
     let request = |path: &str, code: &str, expected: Option<&[u8]>| {
         let mut client = TcpStream::connect(public).unwrap();
@@ -419,7 +419,7 @@ fn dev_serves_new_mapped_asset_after_edit() {
                 &format!(
                     concat!(
                         "    if path == b\"/mapped.txt\" {{\n",
-                        "        return Some(std.wsock.Asset(name: \"{}\", content_type: \"text/plain\"))\n",
+                        "        return Some(assets.SiteAsset(name: \"{}\", content_type: \"text/plain\"))\n",
                         "    }}\n{}",
                     ),
                     file, routes,
@@ -676,12 +676,12 @@ fn old_sdk_places_entries_after_contract_update() {
     let command = starter(&law);
     let source = law.path("app/main.hirsel");
     let starter = fs::read_to_string(&source).unwrap();
-    let registration = "    runner.site_assets(mut entries, asset)";
+    let registration = "    runner.site_http(mut entries, respond_site)";
     assert_eq!(starter.matches(registration).count(), 1);
     let common = starter.replace(
         registration,
         concat!(
-            "    runner.site_assets(mut entries, asset)\n",
+            "    runner.site_http(mut entries, respond_site)\n",
             "    runner.compute(mut entries, code.describe(compat_argument), 65536u64, runner.DEFAULT_STEPS)?\n",
             "    runner.compute(mut entries, code.describe(compat_result), 65536u64, runner.DEFAULT_STEPS)?\n",
             "    runner.compute(mut entries, code.describe(compat_sibling), 65536u64, runner.DEFAULT_STEPS)?"

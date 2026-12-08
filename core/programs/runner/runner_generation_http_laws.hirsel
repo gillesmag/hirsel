@@ -1249,7 +1249,7 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
             pool: take pool,
             allocate: take next,
             generation: 1u64,
-            site_lookup: None,
+            site_responder: None,
         )),
         applied: take ignored_ack,
     ))
@@ -1269,7 +1269,7 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
                 pool: take pool_again,
                 allocate: take last,
                 generation: 2u64,
-                site_lookup: None,
+                site_responder: None,
             )),
             applied: take second_ack,
         ))

@@ -89,7 +89,7 @@ pub fn serve_reader_wire[G: send, H: shareable + inert + send](
         to: take to,
         only: None,
     )
-    let site_lookup = entries.site_lookup
+    let site_responder = entries.site_responder
     serve_rows(
         take transport,
         None,
@@ -97,7 +97,7 @@ pub fn serve_reader_wire[G: send, H: shareable + inert + send](
         wire_allocator(take entries, n_place),
         None,
         None,
-        site_lookup,
+        site_responder,
         fn(mut _row: WireRow[WireSession[G]]) -> () {},
         fn(mut _row: WireRow[WireSession[G]], take _stored: ()) {},
         fn(take _asked: FrontStep) -> bool {

@@ -664,14 +664,38 @@ pub fn refusal_head(code: u16) -> String noalloc {
     }
 }
 
+/// Writes two byte slices in order before a WebSocket upgrade or HTTP close.
+pub fn send_response(
+    mut w: WriteHalf,
+    head: Bytes,
+    body: Bytes,
+    deadline: Until,
+) -> Result[(), Error] waits {
+    let mut at: u64 = 0
+    let split = list.len(head)
+    while at != split + list.len(body) {
+        let expired = match deadline {
+            At(clock, end) => host.mono_ns(clock) >= end,
+            Never => false
+        }
+        if expired {
+            return Error(Network(TimedOut))
+        }
+        let prefix = list.slice(head, order.min(at, split), split)
+        let tail = list.slice(body, int.saturating_sub(at, split), list.len(body))
+        match host.send_pair(mut w, prefix, tail, deadline) {
+            Ok(n) => {
+                at += n
+            },
+            Error(e) => return Error(Network(e))
+        }
+    }
+    Ok(())
+}
+
 /// Bounded HTTP refusal. It is sent before releasing the socket halves.
 pub fn refuse(mut w: WriteHalf, code: u16, deadline: Until) -> Result[(), Error] waits {
-    wsock_site.send_response(
-        mut w,
-        string.as_bytes(refusal_head(code)),
-        string.as_bytes(""),
-        deadline,
-    )
+    send_response(mut w, string.as_bytes(refusal_head(code)), string.as_bytes(""), deadline)
 }
 
 /// Refuses an accepted socket without exposing its halves to a transport caller.
@@ -719,28 +743,12 @@ pub fn server_with(
     upgrade_request(take request, take slot, peer, config, clock, admit)
 }
 
-pub type Asset {
-    name: String,
-    content_type: String
-}
-
-/// The route selects a file below path, resolved on each request against dir.
-/// Grant dir a stable parent containing only public files. With sdk enabled,
-/// the /sdk/ mount selects generated files from their module manifests.
-pub type Site: send {
-    dir: Dir,
-    path: String,
-    find: fn(Bytes) -> Option[Asset],
-    sdk: bool,
-}
-
 type Request {
     reader: ReadHalf,
     writer: WriteHalf,
     input: Bytes,
     head: http1.Head,
-    path_end: u64,
-    deadline: Until,
+    deadline_ns: u64,
 }
 
 fn route_end(input: Bytes, target: http1.Span) -> u64 noalloc {
@@ -764,7 +772,8 @@ fn receive_request(
     let (r, w) = net.split(take socket)
     let mut reader = take r
     let mut writer = take w
-    let deadline = At(clock, after(accepted_ns, config.upgrade_ms))
+    let deadline_ns = after(accepted_ns, config.upgrade_ms)
+    let deadline = At(clock, deadline_ns)
     let mut input = buffer(http1.HEAD_MAX)?
     let mut head = http1.head()
     let mut cursor = http1.cursor()
@@ -774,14 +783,12 @@ fn receive_request(
         }
         let status: u16 = match http1.resume(input, mut head, mut cursor) {
             Complete => {
-                let path_end = route_end(input, head.target)
                 return Ok(Request(
                     reader: take reader,
                     writer: take writer,
                     input: take input,
                     head: take head,
-                    path_end,
-                    deadline,
+                    deadline_ns,
                 ))
             },
             Partial => 0,
@@ -801,110 +808,51 @@ fn receive_request(
     }
 }
 
-/// Serve one request. The raw GET and HEAD handler runs before the upgrade's admission check.
-/// Raw and static responses close the connection.
-pub fn server_with_site(
+/// Offers the complete HTTP head to a responder before checking upgrade admission.
+/// Some writes a final response and closes. None leaves the request for the WebSocket handshake.
+/// The callback receives only the head bytes, including the original target and fields.
+/// Both paths use the accept-to-upgrade deadline. HEAD responses omit the body.
+pub fn server_with_http(
     take socket: Socket,
     take slot: Pending,
     peer: Ip,
     config: Config,
     clock: Clock,
     accepted_ns: u64,
-    site: Option[Site],
-    raw: scoped fn(Bytes) -> Result[Option[(bool, String)], Capacity],
+    respond: scoped fn(Bytes, http1.Head) -> Result[Option[http.Response], http.HandlerError] waits,
     admit: scoped fn(Ip) -> bool waits,
 ) -> Result[Option[Upgraded], Error] waits {
-    server_with_site_report(
-        take socket,
-        take slot,
-        peer,
-        config,
-        clock,
-        accepted_ns,
-        site,
-        raw,
-        admit,
-        None,
-    )
-}
-
-/// As server_with_site, with optional stderr authority for static response failures.
-pub fn server_with_site_report(
-    take socket: Socket,
-    take slot: Pending,
-    peer: Ip,
-    config: Config,
-    clock: Clock,
-    accepted_ns: u64,
-    site: Option[Site],
-    raw: scoped fn(Bytes) -> Result[Option[(bool, String)], Capacity],
-    admit: scoped fn(Ip) -> bool waits,
-    report: Option[Stderr],
-) -> Result[Option[Upgraded], Error] waits {
-    let request = receive_request(take socket, config, clock, accepted_ns)?
-    let (head_only, fetch) = {
-        let method = list.slice(request.input, request.head.method.start, request.head.method.end)
-        let head_only = method == string.as_bytes("HEAD")
-        (head_only, head_only || method == string.as_bytes("GET"))
+    let mut request = receive_request(take socket, config, clock, accepted_ns)?
+    let reply = match respond(list.slice(request.input, 0u64, request.head.end), request.head) {
+        Ok(take response) => take response,
+        Error(Allocation(c)) => return Error(Allocation(c)),
+        Error(_) => {
+            let _ = refuse(mut request.writer, 500u16, At(clock, request.deadline_ns))
+            return Error(Http(500u16))
+        },
     }
-    if fetch {
-        let response = match raw(list.slice(
+    if let Some(take response) = take reply {
+        let head_only = list.slice(
             request.input,
-            request.head.target.start,
-            request.head.target.end,
-        )) {
-            Ok(take value) => take value,
-            Error(c) => return Error(Allocation(c)),
-        }
-        if let Some((ready, take body)) = take response {
-            let mut header: Bytes = list.new()
-            wsock_site.static_head(
-                mut header,
-                ready,
-                "application/json",
-                list.len(string.as_bytes(body)),
-            )
-            let Request(writer: take output, deadline, ..) = take request
-            let mut writer = take output
-            wsock_site.send_response(
-                mut writer,
-                header,
-                if head_only {
-                    string.as_bytes("")
-                } else {
-                    string.as_bytes(body)
-                },
-                deadline,
-            )?
-            return Ok(None)
-        }
+            request.head.method.start,
+            request.head.method.end,
+        )
+            == b"HEAD"
+        let mut scratch: Bytes = list.with_capacity(RECEIVE_LOAN_BYTES)
+        http.write_stream_response(
+            mut request.writer,
+            mut scratch,
+            response,
+            request.head.version,
+            head_only,
+            clock,
+            request.deadline_ns,
+            None,
+        )
+            ?=> Network
+        return Ok(None)
     }
-    if let Some(files) = view site {
-        if list.slice(request.input, request.head.target.start, request.path_end) != b"/hirsel" {
-            let Request(
-                writer: take output,
-                input: take input,
-                head: take head,
-                path_end,
-                deadline,
-                ..,
-            ) = take request
-            let mut writer = take output
-            wsock_site.serve(
-                mut writer,
-                deadline,
-                files,
-                list.slice(input, head.target.start, path_end),
-                fetch,
-                head_only,
-                order.min(RECEIVE_LOAN_BYTES, config.max_frame),
-                report,
-            )?
-            return Ok(None)
-        }
-    }
-    let upgraded = upgrade_request(take request, take slot, peer, config, clock, admit)?
-    Ok(Some(take upgraded))
+    Ok(Some(upgrade_request(take request, take slot, peer, config, clock, admit)?))
 }
 
 /// Checks a complete request head before its owner commits a response. A revision-neutral
@@ -941,9 +889,9 @@ fn upgrade_request(
         writer: take output,
         input: take input,
         head: take parsed,
-        deadline,
-        ..,
+        deadline_ns,
     ) = take request
+    let deadline = At(clock, deadline_ns)
     let mut writer = take output
     let end = parsed.end
     let (current, take response) = match upgrade_head(input, clone(parsed), config.origin) {
@@ -962,12 +910,7 @@ fn upgrade_request(
         // An older client offered the revision-neutral entry: it learns the revision
         // changed from Close 4405 `WireRevision`, which follows the 101 with no Welcome.
         // The stream then ends as a refusal's does.
-        let _ = wsock_site.send_response(
-            mut writer,
-            response,
-            b"\x88\x0e\x11\x35WireRevision",
-            deadline,
-        )
+        let _ = send_response(mut writer, response, b"\x88\x0e\x11\x35WireRevision", deadline)
         return Error(Protocol(4405))
     }
     let credential = match websocket.upgrade_credential(input, parsed) {
@@ -977,7 +920,7 @@ fn upgrade_request(
             return Error(Http(code))
         },
     }
-    wsock_site.send_response(mut writer, response, string.as_bytes(""), deadline)?
+    send_response(mut writer, response, string.as_bytes(""), deadline)?
     let kept = unread(input, end)?
     Ok(Upgraded(
         credential: take credential,

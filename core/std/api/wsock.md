@@ -39,29 +39,19 @@ head to validate the offer, origin and forwarded source. It returns the selected
 revision flag, source IP and 101 response, or an HTTP status. `refusal_head`
 returns the corresponding response bytes as a string.
 
-`Config.origin` applies to socket upgrades, including `server_with_site`.
+`Config.origin` applies to socket upgrades, including `server_with_http`.
 An origin refusal sends 403 before 101 and returns `Http(403)` without an
 `Upgraded` socket. Native-only listeners can pass `http_origin.native_origin()`.
 A `Revision` upgrade passes the same origin and source checks, then writes the 101
 and Close 4405 `WireRevision`, releases the stream as a refusal does and returns
 `Protocol(4405)` without an `Upgraded` socket.
 
-`server_with_site` serves GET and HEAD on the listener before upgrading.
-It passes the path without query or fragment to the site selector and uses the
-same path for upgrade routing. It streams regular files with one buffer of at
-most 8192 bytes, capped by `Config.max_frame`. HEAD sends the GET headers with
-no body. `server_with_site_report` accepts stderr authority for one diagnostic
-per asset failure. Runner supplies it through `operate_report`.
-
-Set `Site.dir` to a stable directory grant containing only public files and
-`Site.path` to the build directory's relative path under that grant. Each
-request resolves its files against that path, so replacing the build directory
-changes what the next request serves.
-
-With `Site.sdk: true`, the site also serves `/sdk/<name>/<module>` from that path.
-The generated `sdk/<name>/modules.json` allowlist must name the requested module.
-Place-specific bindings occupy their own named directories. Sibling Places
-import a single copy of the browser runtime from `/sdk/client/`.
+`server_with_http` calls a scoped responder with the complete HTTP head bytes
+and the parsed `http1.Head`. The responder can return a fixed-length
+`http.Response`, including a file response. A reply closes the connection and
+HEAD sends the same headers without a body. Returning `None` hands the original
+request and any read-ahead to the normal origin and admission checks. Both
+paths write under the original accept deadline.
 
 `read` drives the pure decoder over the ReadHalf. An idle reader holds no
 receive buffer: `refill` returns its input, waits with `host.recv_ready`

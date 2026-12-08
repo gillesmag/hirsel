@@ -396,13 +396,7 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
     config.socket.max_frame = 65536u64
     config.socket.pending_max = 4u64
     config.n_pool = 8388608u64
-    config
-        .site = Some(SiteMount(
-        dir: d,
-        path: "site",
-        sdk: false,
-        lookup: FixedLookup(no_site_asset),
-    ))
+    config.site = Some(SiteMount(dir: d, path: "site", handler: FixedResponder(protocol_http)))
     let limit = 4u64
     let front_slots = limit + SERVE_REFUSALS + 8u64
     let expired = std.clock.deadline_after_ms(0u64, config.socket.upgrade_ms) + 1u64
@@ -651,5 +645,87 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
     let _ = task.cancel_join(take server)
     let _ = task.cancel_join(take reader)
     let _ = task.cancel_join(take keepalive)
+    Ok(())
+}
+
+fn opening_law_http(
+    method: Bytes,
+    target: Bytes,
+    _dir: Dir,
+    path: String,
+    _report: Option[Stderr],
+) -> Result[std.http.Response, std.http.HandlerError] waits {
+    if method == b"GET" && target == b"/custom?probe=1" {
+        return std.http.response(202u16, clone(string.as_bytes(path)), false)
+    }
+    std.http.response(404u16, b"", true)
+}
+
+@test
+fn pre_upgrade_http_serves_place_documents_and_custom_response(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    let mut setup = app_http_law_config(
+        c,
+        r,
+        tasks,
+        n,
+        app_http_law_app(app_http_law_http()),
+        trace_sink,
+    )
+    setup.http = None
+    setup
+        .session
+        .site = Some(SiteMount(
+        dir: d,
+        path: "custom response",
+        handler: FixedResponder(opening_law_http),
+    ))
+    let served = result.unwrap(fixture.start(take setup, 5000u64))
+    let addr = app_http_law_addr(served)
+    let status = http_law_exchange(
+        n,
+        c,
+        addr,
+        b"GET /hirsel/status?probe=1 HTTP/1.1\r\nHost: a\r\n\r\n",
+    )
+    let manifest = http_law_exchange(
+        n,
+        c,
+        addr,
+        b"GET /hirsel/manifest.json?probe=1 HTTP/1.1\r\nHost: a\r\n\r\n",
+    )
+    let manifest_head = http_law_exchange(
+        n,
+        c,
+        addr,
+        b"HEAD /hirsel/manifest.json HTTP/1.1\r\nHost: a\r\n\r\n",
+    )
+    let custom = http_law_exchange(n, c, addr, b"GET /custom?probe=1 HTTP/1.1\r\nHost: a\r\n\r\n")
+    if status.status != 200u16
+        || !string.contains(
+            result.unwrap(string.from_utf8(clone(status.body))),
+            "\"phase\":\"ready\"",
+        ) {
+        fail("the socket did not serve the Place readiness document")
+    }
+    if manifest.status != 200u16
+        || !string.starts_with(
+            result.unwrap(string.from_utf8(clone(manifest.body))),
+            "{\"entries\":[",
+        )
+        || manifest_head.status != 200u16
+        || manifest_head.body != b"" {
+        fail("the socket did not serve the SDK manifest with GET and HEAD semantics")
+    }
+    if custom.status != 202u16 || custom.body != b"custom response" {
+        fail("the socket did not dispatch to the configured HTTP responder")
+    }
+    app_http_law_end(take served)
     Ok(())
 }

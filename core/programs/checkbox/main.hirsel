@@ -102,7 +102,7 @@ fn parse_decimal(
 }
 
 fn place(mut registry: Registry) -> Result[(), runner.RegisterError] {
-    runner.site_assets(mut registry, asset)
+    runner.site_http(mut registry, respond_site)
     runner.transact_emitting_recovered(
         mut registry,
         code.describe(toggle),
@@ -118,9 +118,24 @@ pub fn replay() -> runner.ReplayEntry[(), Handles] {
     runner.replay_entry(code.describe(place), code.describe(schema), N_PLACE)
 }
 
-fn asset(path: Bytes) -> Option[std.wsock.Asset] {
+fn respond_site(
+    method: Bytes,
+    target: Bytes,
+    dir: Dir,
+    path: String,
+    report: Option[Stderr],
+) -> Result[std.http.Response, std.http.HandlerError] waits {
+    assets.respond_site(
+        method,
+        target,
+        assets.Site(dir, path: string.from(path), find: asset, sdk: true),
+        report,
+    )
+}
+
+fn asset(path: Bytes) -> Option[assets.SiteAsset] {
     if path == b"/" {
-        return Some(std.wsock.Asset(
+        return Some(assets.SiteAsset(
             name: string.from("index.html"),
             content_type: string.from("text/html; charset=utf-8"),
         ))
@@ -246,8 +261,7 @@ fn config(
     trace_sink: Telemetry,
 ) -> runner.PlaceSetup[(), Handles, ()] {
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
-    session
-        .site = Some(runner.SiteMount(dir: web, path: "dist", sdk: true, lookup: RegisteredLookup))
+    session.site = Some(runner.SiteMount(dir: web, path: "dist", handler: RegisteredResponder))
     runner.PlaceSetup(
         startup: None,
         backing: runner.disk_backing(directory),

@@ -798,7 +798,7 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
         Some(sink) => Some(ServeWakePhase(sink, note: note_wake_phase)),
         None => None,
     }
-    let site_lookup = registered.site_lookup
+    let site_responder = registered.site_responder
     let front_holds: scoped fn(
         take FrontStep,
     ) -> bool waits = fn(take asked: FrontStep) -> bool waits {
@@ -824,7 +824,7 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
         wire_allocator(take registered, n_place),
         take sessions,
         take announce,
-        site_lookup,
+        site_responder,
         wire_park_service,
         resume,
         front_holds,

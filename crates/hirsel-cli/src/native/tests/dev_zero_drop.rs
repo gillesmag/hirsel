@@ -100,13 +100,13 @@ fn dev_channel_css_error_overlay_loopback_token_and_no_reload() {
     let css_path = law.path("app/web/dist/theme.css");
     fs::write(&css_path, "body { color: #111; }\n").unwrap();
     let main_path = law.path("app/main.hirsel");
-    let routes = "    let assets =";
+    let routes = "    let files =";
     let mapped = fs::read_to_string(&main_path).unwrap().replacen(
         routes,
         concat!(
             "    if path == b\"/theme.css\" {\n",
-            "        return Some(std.wsock.Asset(name: \"theme.css\", content_type: \"text/css\"))\n",
-            "    }\n    let assets =",
+            "        return Some(assets.SiteAsset(name: \"theme.css\", content_type: \"text/css\"))\n",
+            "    }\n    let files =",
         ),
         1,
     );
@@ -312,10 +312,10 @@ fn dev_leaf_edit_and_signature_change_zero_drop_laws() {
     let starter_src = fs::read_to_string(&main_path).unwrap();
 
     // Add a live Query (`greeting`) and a presence Room (`lobby`) to the starter Place.
-    let register_anchor = "    runner.site_assets(mut entries, asset)";
+    let register_anchor = "    runner.site_http(mut entries, respond_site)";
     assert_eq!(starter_src.matches(register_anchor).count(), 1);
     let extra_reg = concat!(
-        "    runner.site_assets(mut entries, asset)\n",
+        "    runner.site_http(mut entries, respond_site)\n",
         "    runner.query(mut entries, code.describe(greeting), runner.slots(), 65536u64, runner.DEFAULT_STEPS)?\n",
         "    let cursor: std.codec.Codec[Cursor] = std.codec.of()\n",
         "    let ping: std.codec.Codec[Bytes] = std.codec.of_bytes()\n",

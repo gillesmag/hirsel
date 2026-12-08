@@ -19,8 +19,8 @@ Generate into a separate tree from Node-enabled output. This option does not app
 to freestanding Wasm exports, which use `--package NAME` to add package metadata.
 The output contains `manifest.json` from the same Describe response.
 Each generated directory has a `modules.json` array of its public asset paths.
-Paths are relative to that directory. `std.wsock.Site` with `sdk: true` serves
-those paths from the `sdk/` directory under `Site.path`.
+Paths are relative to that directory. A `hirsel.ai/assets` site with `sdk: true`
+serves those paths from the `sdk/` directory under `Site.path`.
 [Embedding](embed.md#emb-5-swift-bindings-and-the-xcframework) specifies the Swift bindings
 from the same manifest, over the C embed ABI instead of WebSocket.
 

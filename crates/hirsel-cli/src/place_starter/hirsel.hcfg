@@ -5,6 +5,21 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [("main.hirsel", "main"), ("auth.hirsel", "auth")],
     dependencies: [
+        (
+            "assets",
+            Published(
+                package: "hirsel.ai/assets",
+                major: 1,
+                root: "sha256:cb6f312e2d1ffaefb419324127476341d75efd70ac179eb285b44f50313e8d3a",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/assets",
+                    rev: "ebd21ed028b96f62a4a738f1d2c220feb329d722",
+                    reference: None,
+                    dir: None,
+                ),
+                authority: [Dir, Stderr],
+            ),
+        ),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),

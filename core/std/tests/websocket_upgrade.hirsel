@@ -1078,7 +1078,7 @@ pub fn websocket_over_tls(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] wa
             return Error(Exit(status: 3))
         }
     }
-    result.unwrap(wsock_site.send_response(mut writer, response, b"", until))
+    result.unwrap(wsock.send_response(mut writer, response, b"", until))
     let mut cfg = wsock.defaults(http_origin.native_origin())
     cfg.max_frame = 64
     let pool = result.unwrap(wsock.pending(cfg))

@@ -2075,7 +2075,7 @@ fn tls_peer(take job: TlsPeer) waits {
             _ => None,
         }
         let _ = channel.send(server.seen, take offered)
-        result.unwrap(std.wsock_site.send_response(mut writer, head, b"", until))
+        result.unwrap(std.wsock.send_response(mut writer, head, b"", until))
         let std.wsock.Upgraded(
             reader: take sr,
             writer: take sw,

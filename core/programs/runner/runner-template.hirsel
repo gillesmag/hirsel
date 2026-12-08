@@ -131,7 +131,7 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     takeover: Option[TakeoverRun[H]],
     lifecycle: Option[Arc[SessionHooks[H]]],
     sizing: Option[SizingDeclaration],
-    site_lookup: Option[AssetLookup],
+    site_responder: Option[SiteResponder],
     // The handle of the generation a head serves with this Registry; 0 outside a generation.
     activation: u64,
 }
@@ -403,14 +403,17 @@ pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
         takeover: None,
         lifecycle: None,
         sizing: None,
-        site_lookup: None,
+        site_responder: None,
         activation: 0u64,
     )
 }
 
-/// Select the files a site mount can serve for this activation.
-pub fn site_assets[G: send, H: shareable + inert + send](mut r: Registry[G, H], find: AssetLookup) {
-    r.site_lookup = Some(find)
+/// Registers the site responder for this activation.
+pub fn site_http[G: send, H: shareable + inert + send](
+    mut r: Registry[G, H],
+    respond: SiteResponder,
+) {
+    r.site_responder = Some(respond)
 }
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry

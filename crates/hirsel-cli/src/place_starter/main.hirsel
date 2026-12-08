@@ -85,7 +85,7 @@ fn write_note(
 fn register(
     mut entries: runner.Registry[jwtbind.PublicGrant, Tables],
 ) -> Result[(), runner.RegisterError] {
-    runner.site_assets(mut entries, asset)
+    runner.site_http(mut entries, respond_site)
     runner.transact_emitting_recovered(
         mut entries,
         code.describe(write_note),
@@ -133,16 +133,31 @@ fn grants(
     runner.Grants(attempt: None, call: None, claim: None, bind: Some(take for_bind))
 }
 
-fn asset(path: Bytes) -> Option[std.wsock.Asset] {
+fn respond_site(
+    method: Bytes,
+    target: Bytes,
+    dir: Dir,
+    path: String,
+    report: Option[Stderr],
+) -> Result[std.http.Response, std.http.HandlerError] waits {
+    assets.respond_site(
+        method,
+        target,
+        assets.Site(dir, path: string.from(path), find: asset, sdk: true),
+        report,
+    )
+}
+
+fn asset(path: Bytes) -> Option[assets.SiteAsset] {
     if path == b"/" {
-        return Some(std.wsock.Asset(name: "index.html", content_type: "text/html; charset=utf-8"))
+        return Some(assets.SiteAsset(name: "index.html", content_type: "text/html; charset=utf-8"))
     }
-    let assets = ["app.js", "session.js"]
-    for name in assets {
+    let files = ["app.js", "session.js"]
+    for name in files {
         let mut route = string.from("/")
         string.push(mut route, name)
         if path == string.as_bytes(route) {
-            return Some(std.wsock.Asset(
+            return Some(assets.SiteAsset(
                 name: string.from(name),
                 content_type: "text/javascript; charset=utf-8",
             ))
@@ -289,8 +304,7 @@ fn configuration(
 ) -> Result[runner.PlaceSetup[jwtbind.PublicGrant, Tables, ()], runner.MainError] {
     let selected = runner.launch_selection(args) ?=> Usage
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
-    session
-        .site = Some(runner.SiteMount(dir: web, path: "dist", sdk: true, lookup: RegisteredLookup))
+    session.site = Some(runner.SiteMount(dir: web, path: "dist", handler: RegisteredResponder))
     Ok(runner.PlaceSetup(
         startup: None,
         backing: runner.group_store_target(directory),

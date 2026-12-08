@@ -1,30 +1,16 @@
-// One static response on the WebSocket listener before any protocol upgrade.
-pub fn send_response(
-    mut w: WriteHalf,
-    head: Bytes,
-    body: Bytes,
-    deadline: Until,
-) -> Result[(), wsock.Error] waits {
-    let mut at: u64 = 0
-    let split = list.len(head)
-    while at != split + list.len(body) {
-        let expired = match deadline {
-            At(clock, end) => host.mono_ns(clock) >= end,
-            Never => false
-        }
-        if expired {
-            return Error(Network(TimedOut))
-        }
-        let prefix = list.slice(head, order.min(at, split), split)
-        let tail = list.slice(body, int.saturating_sub(at, split), list.len(body))
-        match host.send_pair(mut w, prefix, tail, deadline) {
-            Ok(n) => {
-                at += n
-            },
-            Error(e) => return Error(Network(e))
-        }
-    }
-    Ok(())
+pub type Asset {
+    name: String,
+    content_type: String
+}
+
+/// The route selects a file below path, resolved on each request against dir.
+/// Grant dir a stable parent containing only public files. With sdk enabled,
+/// the /sdk/ mount selects generated files from their module manifests.
+pub type Site: send {
+    dir: Dir,
+    path: String,
+    find: fn(Bytes) -> Option[Asset],
+    sdk: bool,
 }
 
 const HEAD_READY: String = "HTTP/1.1 200 OK"
@@ -67,7 +53,7 @@ pub fn static_head(mut out: Bytes, ready: bool, content_type: String, size: u64)
 pub fn serve(
     mut writer: WriteHalf,
     deadline: Until,
-    site: wsock.Site,
+    site: Site,
     path: Bytes,
     fetch: bool,
     head_only: bool,
@@ -78,7 +64,7 @@ pub fn serve(
         return wsock.refuse(mut writer, 404u16, deadline)
     }
     let found = isolate(
-        scoped fn() -> Option[wsock.Asset] {
+        scoped fn() -> Option[Asset] {
             (site.find)(path)
         },
     )
@@ -164,7 +150,7 @@ fn read_modules(text: String, mut cursor: json.Cursor) -> Result[List[String], j
     Ok(take modules)
 }
 
-fn sdk_asset(site: wsock.Site, path: Bytes) -> Result[Option[wsock.Asset], ()] waits {
+fn sdk_asset(site: Site, path: Bytes) -> Result[Option[Asset], ()] waits {
     if list.len(path) <= 5u64 || list.slice(path, 0u64, 5u64) != b"/sdk/" {
         return Ok(None)
     }
@@ -206,7 +192,7 @@ fn sdk_asset(site: wsock.Site, path: Bytes) -> Result[Option[wsock.Asset], ()] w
     for name in modules {
         if name == module {
             string.push(mut base, module)
-            return Ok(Some(wsock.Asset(name: take base, content_type: content_type)))
+            return Ok(Some(Asset(name: take base, content_type: content_type)))
         }
     }
     Ok(None)
@@ -233,8 +219,8 @@ fn asset_failed(
 fn serve_asset(
     mut writer: WriteHalf,
     deadline: Until,
-    site: wsock.Site,
-    asset: wsock.Asset,
+    site: Site,
+    asset: Asset,
     chunk: u64,
     head_only: bool,
     report: Option[Stderr],
@@ -283,7 +269,7 @@ fn serve_asset(
         if let Error(_) = file.close(take input_file) {
             return asset_failed(mut writer, deadline, report, "wsock: could not close site asset\n")
         }
-        let sent = send_response(mut writer, header, string.as_bytes(""), deadline)
+        let sent = wsock.send_response(mut writer, header, string.as_bytes(""), deadline)
         if let Error(_) = sent {
             asset_diagnostic(report, "wsock: could not send site response\n")
         }
@@ -327,7 +313,12 @@ fn serve_asset(
         )
         if let Error(
             problem,
-        ) = send_response(mut writer, prefix, list.slice(chunk_bytes, 0u64, count), deadline) {
+        ) = wsock.send_response(
+            mut writer,
+            prefix,
+            list.slice(chunk_bytes, 0u64, count),
+            deadline,
+        ) {
             asset_diagnostic(report, "wsock: could not send site response\n")
             return Error(problem)
         }
