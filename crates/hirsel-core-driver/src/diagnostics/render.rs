@@ -34,6 +34,48 @@ pub fn render_frame(site: &SourceSite) -> Option<String> {
     Some(format!("\n    {line}\n    {indent}^"))
 }
 
+// Source columns count Unicode scalars. Expand tabs relative to the source
+// text so the numbered gutter does not affect the underline.
+fn write_excerpt(out: &mut String, site: &SourceSite) {
+    use std::fmt::Write;
+    let (Some(line), Some(text)) = (site.line, site.line_text.as_deref()) else {
+        return;
+    };
+    let text = text.trim_end_matches(['\r', '\n']);
+    if text.trim().is_empty() {
+        return;
+    }
+    let start = site.column.unwrap_or(1).saturating_sub(1);
+    let end = if site.end_line == Some(line) {
+        site.end_column.unwrap_or(1).saturating_sub(1)
+    } else {
+        usize::MAX
+    };
+    write!(out, "\n  {line} | ").unwrap();
+    let (mut width, mut marker, mut marked_end) = (0, 0, 0);
+    for (index, ch) in text.chars().enumerate() {
+        if ch == '\t' {
+            let spaces = 4 - width % 4;
+            write!(out, "{:spaces$}", "").unwrap();
+            width += spaces;
+        } else {
+            out.push(ch);
+            width += 1;
+        }
+        if index < start {
+            marker = width;
+        }
+        if index < end {
+            marked_end = width;
+        }
+    }
+    let indent = line.max(1).ilog10() as usize + 1;
+    write!(out, "\n  {:indent$} | {:marker$}^", "", "").unwrap();
+    for _ in 0..marked_end.saturating_sub(marker + 1) {
+        out.push('~');
+    }
+}
+
 pub fn render_suggestions(
     fixes: &[Fix],
     members: &[AvailableMember],
@@ -86,10 +128,8 @@ pub fn render_diagnostic_text(sources: &SourceFiles, d: &Diagnostic) -> String {
             out.push_str(&d.message);
         }
     }
-    if let Some(primary) = &d.primary
-        && let Some(frame) = render_frame(primary)
-    {
-        out.push_str(&frame);
+    if let Some(primary) = &d.primary {
+        write_excerpt(&mut out, primary);
     }
     for sec in &d.secondary {
         let site = sources.render(&sec.site);
@@ -97,6 +137,10 @@ pub fn render_diagnostic_text(sources: &SourceFiles, d: &Diagnostic) -> String {
             Some(label) => write!(out, "\n  {}: {site}  {label}", sec.role.label()).unwrap(),
             None => write!(out, "\n  {}: {site}", sec.role.label()).unwrap(),
         }
+        write_excerpt(&mut out, &sec.site);
+    }
+    if let (Some(declared), Some(required)) = (&d.declared, &d.required) {
+        write!(out, "\n  declared: {declared}\n  required: {required}").unwrap();
     }
     for suggestion in render_suggestions(&d.fixes, &d.available_members, |edit| {
         sources.render_edit(edit)

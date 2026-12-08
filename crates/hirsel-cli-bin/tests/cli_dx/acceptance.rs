@@ -142,3 +142,48 @@ fn first_day_errors_name_the_correction() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn terminal_diagnostics_show_primary_and_causal_source_excerpts() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "fn port(value: u16) -> u16 { value }\nfn wrong() -> u16 {\n\tlet _ = \"é\"; port(true)\n}\n";
+    std::fs::write(dir.path().join("main.hirsel"), source).unwrap();
+    let check = |args: &[&str]| {
+        Command::new(hirsel_bin())
+            .current_dir(dir.path())
+            .env("HIRSEL_NO_RESIDENT", "1")
+            .args(["check", "--store", "store"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let terminal = check(&[]);
+    let text = stderr(&terminal);
+    assert_eq!(terminal.status.code(), Some(1), "{text}");
+    assert!(text.contains("3 |     let _ = \"é\"; port(true)"), "{text}");
+    assert!(
+        text.contains(&format!("    | {}^~~~", " ".repeat(22))),
+        "{text}"
+    );
+    assert!(text.contains("declared here:"), "{text}");
+    assert!(
+        text.contains("1 | fn port(value: u16) -> u16 { value }"),
+        "{text}"
+    );
+    assert!(text.contains("  declared: bool\n  required: u16"), "{text}");
+
+    let machine = check(&["--json"]);
+    assert_eq!(machine.status.code(), Some(1));
+    let envelope: Value = serde_json::from_slice(&machine.stdout).unwrap();
+    let diagnostic = envelope["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| diagnostic["rule"] == "LANG-11")
+        .unwrap();
+    assert_eq!(diagnostic["primary"]["line"], 3);
+    assert_eq!(diagnostic["secondary"][0]["role"], "declared_here");
+    assert_eq!(diagnostic["secondary"][0]["site"]["line"], 1);
+    assert_eq!(diagnostic["declared"], "bool");
+    assert_eq!(diagnostic["required"], "u16");
+}
