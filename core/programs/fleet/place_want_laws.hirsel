@@ -71,6 +71,8 @@ fn capture1(
             | FenceGenesis(..)
             | HorizonTimesAnswer(..)
             | HorizonOrder(..)
+            | Reserved(..)
+            | Aborted(..)
             | ForkSourceReply(..)
             | HorizonReleaseReply(..) => list.push(mut wires, take wire),
         _ => (),

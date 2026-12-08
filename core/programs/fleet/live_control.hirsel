@@ -352,7 +352,12 @@ fn charge(mut load: Map[u64, NodeLoad], row: PlaceRow, up: bool) {
 
 /// What one transaction does to a Place's row in `fleet.places`. `Ended` keeps the row and
 /// writes the `removals` row that ends the Place's life; `Untouched` writes no Place row.
-type PlaceWrite = Put(PlaceRow) | Deleted | Ended | Untouched
+type PlaceWrite =
+    Put(PlaceRow)
+    | Deleted
+    | Ended
+    | Untouched
+    | ReserveFork(platform.operator.ForkReservation)
 
 /// The one function that commits a `fleet.places` row, or the `removals` row that ends a
 /// Place's life. It reads the row the Store holds for `place` in the same transaction, makes
@@ -368,7 +373,11 @@ fn commit_place[E: inert, R](
     env: E,
     also: fn(mut store.Tx, E) -> Result[R, store.Error],
 ) -> Result[(store.Ticket, R), MoveError] waits {
-    let tables = (store.copy_env(c.tables.places), store.copy_env(c.tables.removals))
+    let tables = (
+        store.copy_env(c.tables.places),
+        store.copy_env(c.tables.removals),
+        store.copy_env(c.tables.fork_holds),
+    )
     let ran = store.run(
         mut db,
         None,
@@ -385,6 +394,7 @@ fn commit_place[E: inert, R](
             }
             match e.3 {
                 Put(row) => store.put(mut tx, e.1.0, e.2, clone(row))?,
+                ReserveFork(q) => store.put(mut tx, e.1.2, e.2, clone(q))?,
                 Deleted => {
                     let _ = store.delete(mut tx, e.1.0, e.2)?
                 },
@@ -400,6 +410,9 @@ fn commit_place[E: inert, R](
     }
     if let Some(was) = old {
         charge(mut c.load, was, false)
+    }
+    if let ReserveFork(q) = write {
+        shift(mut c.load, q.node, NodeLoad(held: 0, incoming: 0, reserved: 1), true)
     }
     if let Put(row) = write {
         if !ended {
@@ -507,6 +520,7 @@ pub type ControlTables {
     class_removal_requests: store.Table[u64, platform.operator.SignedClassSeat],
     registrations: store.Table[Bytes, RegisteredRow],
     host_requested: store.Table[u64, HostRequest],
+    fork_holds: store.Table[u64, platform.operator.ForkReservation],
     host_request_counts: store.Table[u64, u64],
     host_retained_counts: store.Table[u64, u64],
     removal_due: store.Table[(u64, u64), u8],
@@ -590,6 +604,13 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         std.codec.key_u64(),
         take request_row,
     )?
+    let fork_codec: std.codec.Codec[platform.operator.ForkReservation] = std.codec.of()
+    let fork_holds = store.declare_table(
+        mut d,
+        "fleet.fork_holds",
+        std.codec.key_u64(),
+        take fork_codec,
+    )?
     let host_request_counts = store.declare_table(
         mut d,
         "fleet.host_request_counts",
@@ -639,6 +660,7 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         class_removal_requests: store.finish(mut d, take class_removal_requests)?,
         registrations: store.finish(mut d, take reg)?,
         host_requested: store.finish(mut d, take host_requested)?,
+        fork_holds: store.finish(mut d, take fork_holds)?,
         host_request_counts: store.finish(mut d, take host_request_counts)?,
         host_retained_counts: store.finish(mut d, take host_retained_counts)?,
         removal_due: store.finish(mut d, take removal_due)?,
@@ -798,6 +820,11 @@ pub fn places_open(mut c: Control, mut d: Deliveries, db: store.Db) -> Result[()
     d.moved_at = map.new()
     let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
+    let mut holds = store.scan(reader, snap, c.tables.fork_holds, Unbounded, Unbounded)
+        ?=> |_| Storage
+    while let Some((_, q)) = store.next(reader, mut holds) ?=> |_| Storage {
+        shift(mut c.load, q.node, NodeLoad(held: 0, incoming: 0, reserved: 1), true)
+    }
     let mut places_cur = store.scan(reader, snap, c.tables.places, Unbounded, Unbounded)
         ?=> |_| Storage
     let mut orders_cur = store.scan(reader, snap, d.tables.orders, Unbounded, Unbounded)
@@ -1064,7 +1091,10 @@ pub fn assign(
     ) = store.get(reader, store.snapshot(db), c.tables.removals, place) ?=> |_| Storage {
         return Error(Busy)
     }
-    if load_place(mut c, mut d, db, place)? {
+    if option.is_some(
+        store.get(reader, store.snapshot(db), c.tables.fork_holds, place) ?=> |_| Storage,
+    )
+        || load_place(mut c, mut d, db, place)? {
         return Error(Busy)
     }
     let unread = fleet_kernel.move_kernel.HeadView(

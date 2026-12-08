@@ -91,6 +91,10 @@ pub type Wire: codec + key + send =
     | HorizonReleaseReply(Bytes, platform.operator.HorizonReleaseResult)
     | ForkSourceAsk(platform.operator.ForkSourceQuery, Bytes)
     | ForkSourceReply(platform.operator.ForkSourceQuery, platform.operator.ForkSourceState, Bytes)
+    | ReserveForkWant(platform.operator.ForkReservation, Bytes)
+    | Reserved(platform.operator.ForkReservation, platform.operator.ForkReserveResult, Bytes)
+    | AbortFork(platform.operator.ForkReservation, Bytes, Bytes)
+    | Aborted(platform.operator.ForkReservation, u64, Bytes)
 
 /// Where a host opens Places' Stores: `bucket` is the Fleet's bucket at its root prefix, and
 /// Place P's Store is `platform.fleet_place_bucket(bucket, P)`.

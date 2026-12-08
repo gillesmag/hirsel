@@ -1254,6 +1254,25 @@ incarnation, stream, signature }`, signed by the host's enrolled catalog key, an
 as `PlaceAsk` on the host's stream link. The controller's own node hands its wants over
 the local catalog exchange (`PlaceNeedAsk`), as many as `fleet.place.batch` per turn.
 
+For a class fork the enrolled Catalog sends `ReserveForkWant` on its authenticated link.
+Its v1 signed body binds the Fleet, node and incarnation, group and incarnation,
+class scope, stream, candidate and derived request and Place number, attempt, generation,
+pinned plan digest, expected child StoreId and release binding. Fleet checks both
+host caps and the node's placement capacity. Before replying with a signed `Reserved`,
+Fleet persists the exclusive hold and charges one host request and one reserved node slot.
+The hold issues no stream grant or genesis Order. A matching retry can recover it at
+capacity. A different intent or ordinary want for that number receives `Taken`.
+Controller startup rebuilds reserved load for holds whose terminal head has yet to pin.
+
+The Catalog signs `AbortFork` over the same reservation in its own domain and
+returns Fleet's reservation signature. Fleet signs
+`Aborted` over the reservation and the durable removal generation. An issued hold
+follows the terminal-head path even when founding never wrote a head. A bound head must
+match the child's StoreId and release binding. The pin transfers the live charge to
+retained and deletes the hold. The reservation signature authenticates a later abort
+retry against the removal record. Even when the retention end equals the
+pin time, the retained charge lasts through stream clearance and verified `Removed`.
+
 - **The number.** `request` is the first 16 bytes of SHA-256 over
   `"hirsel.place.request.v1"`, the Fleet public key, the node, the group name (u32
   length, then bytes), the group incarnation and an attempt (u32). `place` is the first

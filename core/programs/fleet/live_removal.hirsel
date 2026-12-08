@@ -227,6 +227,12 @@ pub fn stream_message(
     data: Bytes,
 ) -> Result[(), MoveError] waits {
     let decoded = stream_frame(mut d.frames, from, incarnation, data)
+    if let Some(AbortFork(q, proof, sig)) = decoded {
+        return abort_fork(mut c, mut d, mut db, mut hub, from, incarnation, q, proof, sig)
+    }
+    if let Some(ReserveForkWant(q, sig)) = decoded {
+        return reserve_fork(mut c, d, mut db, mut hub, from, incarnation, q, sig)
+    }
     if let Some(ForkSourceAsk(q, sig)) = decoded {
         return answer_fork_source(c, d, db, mut hub, from, incarnation, q, sig)
     }
@@ -615,9 +621,13 @@ pub fn record_removal(
     }
     let active = store.get(reader, snap, control.places, place) ?=> |_| Storage
     let order = store.get(reader, snap, orders.orders, place) ?=> |_| Storage
-    let mut highest = 0u64
+    let reservation = store.get(reader, snap, control.fork_holds, place) ?=> |_| Storage
+    let mut highest = match reservation {
+        Some(q) => q.generation,
+        None => 0u64
+    }
     if let Some(row) = active {
-        highest = row.kernel.desired_generation
+        highest = std.order.max(highest, row.kernel.desired_generation)
     }
     if let Some(row) = order {
         highest = std.order.max(highest, row.order.generation)
@@ -641,7 +651,7 @@ pub fn record_removal(
     // Only a complete history with no issued assignment proves the number unused. Every
     // issued assignment, observed genesis or not, takes the tombstone path: no recipient's
     // receipt is waited for.
-    let phase: RemovalPhase = if count > 0u64 {
+    let phase: RemovalPhase = if count > 0u64 || option.is_some(reservation) {
         ReadyToErase
     } else if active != None || order != None {
         return Ok(HistoryUnavailable)
@@ -1130,13 +1140,27 @@ fn record_erase_order(
         return Ok(None)
     }
     let reader = store.reader(db) ?=> |_| Storage
-    let Some(last) = store.get(reader, snap, d.tables.orders, place) ?=> |_| Storage else {
-        return Ok(None)
+    let reservation = store.get(reader, snap, c.tables.fork_holds, place) ?=> |_| Storage
+    let last = match store.get(reader, snap, d.tables.orders, place) ?=> |_| Storage {
+        Some(sent) => clone(sent.order),
+        None => {
+            let Some(q) = view reservation else {
+                return Ok(None)
+            }
+            Order(
+                group: clone(q.group),
+                place,
+                node: q.node,
+                incarnation: q.incarnation,
+                generation: q.generation,
+                scope: clone(q.scope),
+            )
+        },
     }
     let active = store.get(reader, snap, c.tables.places, place) ?=> |_| Storage
     let holder = match active {
         Some(row) => row.kernel.incumbent_node,
-        None => last.order.node
+        None => last.node
     }
     let Some((node, incarnation)) = eraser_node(c, d, db, hub, holder)? else {
         return Ok(None)
@@ -1161,10 +1185,18 @@ fn record_erase_order(
         Option[store.format.SignedRetirement],
     ) = match current {
         Ok(take seen) => {
+            if let Some(q) = view reservation {
+                if seen.store != q.child || seen.binding != bytebuf.view_inline(q.binding, 0, 32) {
+                    return Ok(None)
+                }
+            }
             let signed = sign_place_retirement(
                 c,
                 d,
-                place_scope(active),
+                match reservation {
+                    Some(q) => clone(q.scope),
+                    None => place_scope(active)
+                },
                 seen,
                 removal.generation,
                 now_ms,
@@ -1195,12 +1227,12 @@ fn record_erase_order(
     let mut raw: Bytes = list.new()
     std.codec.encode(codec, mut raw, claim) ?=> |_| Storage
     let order = Order(
-        group: clone(last.order.group),
+        group: clone(last.group),
         place,
         node,
         incarnation,
         generation: removal.generation,
-        scope: clone(last.order.scope),
+        scope: clone(last.scope),
     )
     let Some(take signature) = sign_remove(d.signer, order, raw) else {
         return Error(Storage)
@@ -1356,6 +1388,16 @@ fn refresh_erase_predecessor(
             }
         }
     }
+    let scope = match store.get(reader, store.snapshot(db), c.tables.fork_holds, place)
+        ?=> |_| Storage {
+        Some(q) => {
+            if seen.store != q.child || seen.binding != bytebuf.view_inline(q.binding, 0, 32) {
+                return Ok(Some(clone(prior)))
+            }
+            clone(q.scope)
+        },
+        None => place_scope(active),
+    }
     let signed = if let Some(expected) = view claim.auth.expect {
         let Some(signed) = view claim.retirement else {
             return Ok(Some(clone(prior)))
@@ -1369,7 +1411,7 @@ fn refresh_erase_predecessor(
         }
         clone(signed)
     } else {
-        sign_place_retirement(c, d, place_scope(active), seen, prior.order.generation, now_ms)?
+        sign_place_retirement(c, d, scope, seen, prior.order.generation, now_ms)?
     }
     let mut bound: platform.EraseClaim = clone(claim)
     bound.designation = int.checked_add(bound.designation, 1u64) ?=> |_| Storage

@@ -1,0 +1,246 @@
+fn send_fork_reserve(
+    mut cl: MoveCluster,
+    c: Clock,
+    r: Random,
+    signer: Secret,
+    q: platform.operator.ForkReservation,
+) -> platform.operator.ForkReserveResult waits {
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(signer, Ed25519, r, platform.operator.reserve_fork_message(q), mut sig))
+    let first = list.len(cl.wires1)
+    live.send_stream(mut cl.b.hub, 0, ReserveForkWant(clone(q), take sig))
+    let start = host.mono_ns(c)
+    loop {
+        move_step(mut cl, c, r)
+        for i in first .. list.len(cl.wires1) {
+            if let Reserved(echo, answer, signature) = cl.wires1[i] {
+                if echo == q
+                    && ed25519.verify(
+                        unhex(FLEET_PUBLIC),
+                        platform.operator.reserved_fork_message(q, answer),
+                        signature,
+                    ) {
+                    return clone(answer)
+                }
+            }
+        }
+        check_time(c, start, "no signed fork reservation decision")
+    }
+}
+
+@test
+fn fleet_reserves_a_fork_before_issuing_any_order(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let key = want_key(mut cl, random)
+    let a = signed_want(key, random, "kid-a", KID_A, KID_A_PLACE)
+    let q = platform.operator.ForkReservation(
+        fleet: unhex(FLEET_PUBLIC),
+        request: clone(a.request),
+        place: a.place,
+        group: clone(a.group),
+        group_incarnation: a.group_incarnation,
+        candidate: 0,
+        node: a.node,
+        incarnation: a.incarnation,
+        scope: clone(a.scope),
+        stream: clone(a.stream),
+        attempt: [23; 16],
+        generation: 1,
+        plan: [43; 32],
+        binding: [71; 32],
+        child: store.StoreId(hi: 72, lo: 91),
+    )
+    assert(send_fork_reserve(mut cl, clock, random, key, q) == ForkHeld)
+    assert(held_count(cl) == 1 && issued_rows(cl, q.place) == (false, true))
+    reopen_controller(mut cl, random)
+    cl.control.place_host_max = 1
+    assert(send_fork_reserve(mut cl, clock, random, key, q) == ForkHeld)
+    let mut other = clone(q)
+    other.attempt = [42; 16]
+    assert(send_fork_reserve(mut cl, clock, random, key, other) == ForkReserveRefused(Taken))
+    send_want(mut cl, a)
+    assert(await_refusal(mut cl, clock, random, KID_A, 0) == Taken)
+    let b = signed_want(key, random, "kid-b", KID_B, KID_B_PLACE)
+    send_want(mut cl, b)
+    assert(await_refusal(mut cl, clock, random, KID_B, 0) == Full)
+    assert(held_count(cl) == 1 && list.len(grants_for(cl, q.place)) == 0)
+    assert(orders_for(cl, q.group, q.place) == 0 && !status_lists(mut cl, q.place))
+    let mut reservation_proof: Bytes = list.new()
+    for msg in cl.wires1 {
+        if let Reserved(echo, ForkHeld, proof) = msg {
+            if echo == q {
+                reservation_proof = clone(proof)
+            }
+        }
+    }
+    let mut second_pub: Bytes = list.with_capacity(32)
+    let other_key = law_attestation(random, mut second_pub)
+    law_enroll_catalog(mut cl, 2, take second_pub)
+    let mut wrong_sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(
+        other_key,
+        Ed25519,
+        random,
+        platform.operator.abort_fork_message(q),
+        mut wrong_sig,
+    ))
+    live.send_stream(mut cl.b.hub, 0, AbortFork(clone(q), clone(reservation_proof), take wrong_sig))
+    assert(send_fork_reserve(mut cl, clock, random, key, q) == ForkHeld)
+    assert(!removing(cl, q.place))
+    let mut abort_sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(
+        key,
+        Ed25519,
+        random,
+        platform.operator.abort_fork_message(q),
+        mut abort_sig,
+    ))
+    for _ in 0u64 .. 2 {
+        let start = host.mono_ns(clock)
+        let first = list.len(cl.wires1)
+        live.send_stream(
+            mut cl.b.hub,
+            0,
+            AbortFork(clone(q), clone(reservation_proof), clone(abort_sig)),
+        )
+        let mut ack = false
+        while !ack {
+            move_step(mut cl, clock, random)
+            for i in first .. list.len(cl.wires1) {
+                if let Aborted(echo, generation, proof) = cl.wires1[i] {
+                    if echo == q
+                        && generation == q.generation + 1
+                        && ed25519.verify(
+                            unhex(FLEET_PUBLIC),
+                            platform.operator.aborted_fork_message(q, generation),
+                            proof,
+                        ) {
+                        ack = true
+                    }
+                }
+            }
+            check_time(clock, start, "no signed fork abortion receipt")
+        }
+        assert(removing(cl, q.place) && held_count(cl) == 1)
+    }
+    assert(send_fork_reserve(mut cl, clock, random, key, q) == ForkReserveRefused(Taken))
+    let (_, detach, _, _) = erase_order_for(mut cl, clock, random, q.place, 1, 1)
+    assert(detach.step == Detach && detach.store == None && held_count(cl) == 1)
+    let target = place_bucket(network, cl.port, cl.key, q.place)
+    let installer = result.unwrap(live.place_client(target, tasks, clock, random))
+    let terminal = law_retiring_removal(installer, detach, None)
+    let TerminalInstalled(
+        pair,
+    ) = result
+        .unwrap(store.prepare_place_tombstone(
+        take installer,
+        random,
+        terminal,
+        ["bucket"],
+        15000,
+    )) else {
+        fail("missing unbound fork tombstone")
+    }
+    let retired_at = option.unwrap(live.wall_now_opt(clock)) + 60000
+    cl.fleet_ms = Some(retired_at)
+    let (order, erase, payload, _) = erase_order_for(mut cl, clock, random, q.place, 1, 2)
+    assert(erase.step == FinishErase && erase.pinned == Some(clone(pair)))
+    assert(held_count(cl) == 0 && retained_count(cl) == 1)
+    let RemovalRecorded(
+        _,
+        Retained(until_ms),
+        false,
+    ) = operator_ask(mut cl, RemovePlace(q.place)) else {
+        fail("unbound fork did not enter retention")
+    }
+    assert(until_ms == retired_at)
+    reopen_controller(mut cl, random)
+    cl.control.place_host_retained_max = 1
+    let mut next = clone(q)
+    next.place = b.place
+    next.request = clone(b.request)
+    next.group = clone(b.group)
+    next.attempt = [75; 16]
+    assert(send_fork_reserve(mut cl, clock, random, key, next) == ForkReserveRefused(Full))
+    let mut eraser = result
+        .unwrap(live.place_client(
+        place_bucket(network, cl.port, cl.key, q.place),
+        tasks,
+        clock,
+        random,
+    ))
+    let request = law_retiring_removal(eraser, erase, Some(clone(pair)))
+    let _ = result.unwrap(store.sweep_place_tombstone(mut eraser, request, 15000))
+    let who = live.GenesisRecipient(
+        place: order.place,
+        node: order.node,
+        incarnation: order.incarnation,
+    )
+    let assignment = platform.Assignment(
+        group: clone(order.group),
+        place: order.place,
+        node: order.node,
+        incarnation: order.incarnation,
+        generation: order.generation,
+        scope: clone(order.scope),
+    )
+    let signed = law_deleted_message(
+        who,
+        order.generation,
+        platform.remove_receipt_message(assignment, payload),
+        key,
+        random,
+    )
+    for _ in 0u64 .. 2 {
+        relay_deleted(mut cl, clock, random, signed)
+        let RemovalRecorded(_, Removed, _) = operator_ask(mut cl, RemovePlace(q.place)) else {
+            fail("verified fork erase did not free the retained slot")
+        }
+        assert(held_count(cl) == 0 && retained_count(cl) == 0)
+    }
+    assert(option
+        .is_none(result
+        .unwrap(store.get(
+        result.unwrap(store.reader(cl.db)),
+        store.snapshot(cl.db),
+        cl.control.tables.fork_holds,
+        q.place,
+    ))))
+    list.clear(mut cl.wires1)
+    live.send_stream(
+        mut cl.b.hub,
+        0,
+        AbortFork(clone(q), clone(reservation_proof), clone(abort_sig)),
+    )
+    let replay_start = host.mono_ns(clock)
+    loop {
+        move_step(mut cl, clock, random)
+        let mut replayed = false
+        for message in cl.wires1 {
+            if let Aborted(echo, gen, proof) = message {
+                if echo == q
+                    && gen == order.generation
+                    && ed25519.verify(
+                        q.fleet,
+                        platform.operator.aborted_fork_message(q, gen),
+                        proof,
+                    ) {
+                    replayed = true
+                }
+            }
+        }
+        if replayed {
+            break
+        }
+        check_time(clock, replay_start, "abort replay after removal lost its receipt")
+    }
+    move_done(take cl)
+}

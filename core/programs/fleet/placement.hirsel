@@ -114,6 +114,11 @@ fn plan_placement(
     ) = store.get(reader, store.snapshot(db), c.tables.removals, command.place) ?=> |_| Storage {
         return Error(Busy)
     }
+    if option.is_some(
+        store.get(reader, store.snapshot(db), c.tables.fork_holds, command.place) ?=> |_| Storage,
+    ) {
+        return Error(Busy)
+    }
     let exists = load_place(mut c, mut d, db, command.place)?
     if command.move_existing {
         if !exists {
@@ -661,7 +666,8 @@ fn want_decision(
     let place = queued.want.place
     let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
-    if let Some(_) = store.get(reader, snap, c.tables.removals, place) ?=> |_| Storage {
+    if option.is_some(store.get(reader, snap, c.tables.fork_holds, place) ?=> |_| Storage)
+        || option.is_some(store.get(reader, snap, c.tables.removals, place) ?=> |_| Storage) {
         return Ok(Some(Refused(Taken)))
     }
     if let Some(_) = store.get(reader, snap, c.tables.places, place) ?=> |_| Storage {
@@ -680,20 +686,28 @@ fn want_decision(
     if c.unprotected != None {
         return Ok(Some(Refused(Unprotected)))
     }
-    let held = match store.get(reader, snap, c.tables.host_request_counts, queued.from)
-        ?=> |_| Storage {
-        Some(n) => n,
-        None => 0u64,
-    }
-    let retained = match store.get(reader, snap, c.tables.host_retained_counts, queued.from)
-        ?=> |_| Storage {
-        Some(n) => n,
-        None => 0u64,
-    }
-    if held >= c.place_host_max || retained >= c.place_host_retained_max {
+    if host_place_full(c, reader, snap, queued.from)? {
         return Ok(Some(Refused(Full)))
     }
     Ok(None)
+}
+
+fn host_place_full(
+    c: Control,
+    reader: store.Reader,
+    snap: store.Snapshot,
+    node: u64,
+) -> Result[bool, MoveError] waits {
+    let held = match store.get(reader, snap, c.tables.host_request_counts, node) ?=> |_| Storage {
+        Some(n) => n,
+        None => 0u64,
+    }
+    let retained = match store.get(reader, snap, c.tables.host_retained_counts, node)
+        ?=> |_| Storage {
+        Some(n) => n,
+        None => 0u64,
+    }
+    Ok(held >= c.place_host_max || retained >= c.place_host_retained_max)
 }
 
 fn want_answer(

@@ -1,0 +1,176 @@
+fn reserve_fork(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    from: u64,
+    incarnation: u64,
+    q: platform.operator.ForkReservation,
+    signature: Bytes,
+) -> Result[(), MoveError] waits {
+    if !host_links.can_configure(hub)
+        || q.node != from
+        || q.incarnation != incarnation
+        || incarnation == 0
+        || q.fleet != d.signer.public
+        || q.place == 0
+        || (q.generation == 0 || q.generation == 18446744073709551615u64)
+        || q.group_incarnation == 0
+        || (q.child.hi == 0 && q.child.lo == 0)
+        || q.candidate >= platform.operator.PLACE_ATTEMPT_SPAN
+        || list.len(signature) != 64
+        || string.byte_len(q.group) == 0
+        || string.byte_len(q.group) > GROUP_BYTES
+        || q.stream.0 != store.host_stream.stream_root_dir(q.stream.0) {
+        return Ok(())
+    }
+    let Some(
+        HorizonClassScope(name, hub_inc, param, class_inc),
+    ) = platform.operator.decode_horizon_scope(q.scope) else {
+        return Ok(())
+    }
+    if hub_inc == 0
+        || class_inc == 0
+        || string.byte_len(name) == 0
+        || string.byte_len(name) > GROUP_BYTES
+        || string.byte_len(param) == 0
+        || q.request
+            != platform.operator.place_request(
+                q.fleet,
+                from,
+                q.group,
+                q.group_incarnation,
+                q.candidate,
+            )
+        || q.place != platform.operator.place_number(q.request) {
+        return Ok(())
+    }
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let Some(key) = store.get(reader, snap, d.tables.catalog_keys, from) ?=> |_| Storage else {
+        return Ok(())
+    }
+    if !ed25519.verify(key, platform.operator.reserve_fork_message(q), signature) {
+        return Ok(())
+    }
+    let Some(member) = host_links.member(hub, from) else {
+        return Ok(())
+    }
+    let decision: platform.operator.ForkReserveResult = if member.status != Serving
+        || placement_incarnation(c, member) != incarnation
+        || option.is_some(store.get(reader, snap, c.tables.revoked_buckets, from) ?=> |_| Storage) {
+        ForkReserveRefused(NotServing)
+    } else if option.is_some(store.get(reader, snap, c.tables.removals, q.place) ?=> |_| Storage) {
+        ForkReserveRefused(Taken)
+    } else if let Some(
+        old,
+    ) = store.get(reader, snap, c.tables.fork_holds, q.place) ?=> |_| Storage {
+        if old == q {
+            ForkHeld
+        } else {
+            ForkReserveRefused(Taken)
+        }
+    } else if option.is_some(store.get(reader, snap, c.tables.places, q.place) ?=> |_| Storage)
+        || option.is_some(store.get(reader, snap, d.tables.orders, q.place) ?=> |_| Storage) {
+        ForkReserveRefused(Taken)
+    } else if c.unprotected != None {
+        ForkReserveRefused(Unprotected)
+    } else if host_place_full(c, reader, snap, from)? {
+        ForkReserveRefused(Full)
+    } else {
+        match placement_capacity(c, hub, member) {
+            Error(TargetFull) => ForkReserveRefused(Full),
+            Error(_) => ForkReserveRefused(NotServing),
+            Ok(_) => {
+                let tables = store.copy_env(c.tables)
+                let (
+                    ticket,
+                    _,
+                ) = commit_place(
+                    mut c,
+                    mut db,
+                    q.place,
+                    ReserveFork(clone(q)),
+                    (take tables, HostRequest(node: from, request: clone(q.request)), q.place),
+                    fn(mut tx, e) -> Result[(), store.Error] {
+                        store.put(mut tx, e.0.host_requested, e.2, clone(e.1))?
+                        let held = match store.fetch(tx, e.0.host_request_counts, e.1.node)? {
+                            Some(n) => n,
+                            None => 0u64,
+                        }
+                        store.put(mut tx, e.0.host_request_counts, e.1.node, held + 1)
+                    },
+                )?
+                store.durable(mut db, ticket) ?=> |_| Storage
+                ForkHeld
+            },
+        }
+    }
+    let proof = sign_bytes(d.signer, platform.operator.reserved_fork_message(q, decision))
+        ?=> |_| Storage
+    send_stream(mut hub, from, Reserved(clone(q), decision, take proof))
+    Ok(())
+}
+
+fn abort_fork(
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    from: u64,
+    incarnation: u64,
+    q: platform.operator.ForkReservation,
+    reservation_proof: Bytes,
+    signature: Bytes,
+) -> Result[(), MoveError] waits {
+    if !host_links.can_configure(hub)
+        || q.node != from
+        || q.incarnation != incarnation
+        || q.fleet != d.signer.public
+        || list.len(signature) != 64 {
+        return Ok(())
+    }
+    let Some(m) = host_links.member(hub, from) else {
+        return Ok(())
+    }
+    if (m.status != Serving && m.status != Draining) || placement_incarnation(c, m) != incarnation {
+        return Ok(())
+    }
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    if !ed25519.verify(
+        q.fleet,
+        platform.operator.reserved_fork_message(q, ForkHeld),
+        reservation_proof,
+    )
+        || option.is_some(store.get(reader, snap, c.tables.revoked_buckets, from) ?=> |_| Storage) {
+        return Ok(())
+    }
+    let Some(key) = store.get(reader, snap, d.tables.catalog_keys, from) ?=> |_| Storage else {
+        return Ok(())
+    }
+    if !ed25519.verify(key, platform.operator.abort_fork_message(q), signature) {
+        return Ok(())
+    }
+    match store.get(reader, snap, c.tables.fork_holds, q.place) ?=> |_| Storage {
+        Some(prior) if prior != q => return Ok(()),
+        Some(_) => (),
+        None => {
+            let Some(
+                removal,
+            ) = store.get(reader, snap, c.tables.removals, q.place) ?=> |_| Storage else {
+                return Ok(())
+            }
+            if option.is_none(removal.retained) {
+                return Ok(())
+            }
+        },
+    }
+    let RemovalRecorded(generation, _, _) = begin_removal(mut c, mut d, mut db, q.place)? else {
+        return Ok(())
+    }
+    let proof = sign_bytes(d.signer, platform.operator.aborted_fork_message(q, generation))
+        ?=> |_| Storage
+    send_stream(mut hub, from, Aborted(clone(q), generation, take proof))
+    Ok(())
+}
