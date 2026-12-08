@@ -890,7 +890,7 @@ fn projector_under_load(
     store.close(take kept)
 }
 
-type UpkeepProxyCmd: send = SetMask(String, Bytes, bool)
+type UpkeepProxyCmd: send = SetMask(String, Bytes, bool) | LoseSyncAck(Sender[String])
 
 type UpkeepProxyArgs: send {
     base: Dir,
@@ -950,6 +950,7 @@ fn upkeep_proxy_serve(take args: UpkeepProxyArgs) -> u64 waits {
     let mut server = take port
     let mut masked_pack = string.new()
     let mut page_cache: Bytes = list.new()
+    let mut lose_sync: Option[Sender[String]] = None
     let mut allow_direct = true
     let mut device_opens = 0u64
     let mut files: Map[u64, UpkeepProxyFile] = map.new()
@@ -957,10 +958,16 @@ fn upkeep_proxy_serve(take args: UpkeepProxyArgs) -> u64 waits {
     let mut next_id = 1u64
     while let Some(take submitted) = provide.next(mut server) {
         while let Ok(take cmd) = channel.try_receive(ctrl) {
-            let SetMask(take pack, take clean, direct_ok) = take cmd
-            masked_pack = take pack
-            page_cache = take clean
-            allow_direct = direct_ok
+            match take cmd {
+                SetMask(take pack, take clean, direct_ok) => {
+                    masked_pack = take pack
+                    page_cache = take clean
+                    allow_direct = direct_ok
+                },
+                LoseSyncAck(take observed) => {
+                    lose_sync = Some(take observed)
+                },
+            }
         }
         let mut req = take submitted
         let reply: DirReply = match provide.dir_op(req) {
@@ -1128,7 +1135,19 @@ fn upkeep_proxy_serve(take args: UpkeepProxyArgs) -> u64 waits {
                 let mut data: Bytes = list.with_capacity_aligned(order.max(len, 1u64), 4096u64)
                 provide.payload(req, 2, mut data)
                 let out: DirReply = match host.write_at(mut entry.file, at, data) {
-                    Ok(()) => Done,
+                    Ok(
+                        (),
+                    ) => if string.starts_with(entry.name, "j-")
+                        && !string.ends_with(entry.name, ".end")
+                        && option.is_some(lose_sync) {
+                        // A Directory journal group is a durable positional write. Persist all
+                        // bytes, then lose its acknowledgement while the caller still waits.
+                        let seen = option.unwrap(replace(mut lose_sync, None))
+                        result.unwrap(channel.send(seen, string.from(entry.name)))
+                        WriteFailed(WriteError(written: len, error: Closed))
+                    } else {
+                        Done
+                    },
                     Error(e) => WriteFailed(e),
                 }
                 map.insert(mut files, id, take entry)

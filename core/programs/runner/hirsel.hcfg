@@ -258,6 +258,7 @@ pkg_v1.Package(
             ("runner-retention-activation-law.hirsel", "runner"),
             ("runner-place-registry-law.hirsel", "runner"),
             ("runner-hub-call-laws.hirsel", "runner"),
+            ("runner-hub-durability-law.hirsel", "runner"),
             ("runner-reserved-read-law.hirsel", "runner"),
             ("runner_place_registry_open_laws.hirsel", "runner"),
             ("runner_place_registry_exchange_laws.hirsel", "runner"),

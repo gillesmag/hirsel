@@ -1,0 +1,73 @@
+@test
+fn delegated_creation_with_lost_sync_ack_is_indoubt(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let dir = triggers.law_directory(d)
+    let (to_proxy, commands): (Sender[UpkeepProxyCmd], Receiver[UpkeepProxyCmd]) = channel.new(1u64)
+    let (fs, port) = provide.dir(bytes 1048576u64)
+    let proxy = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        UpkeepProxyArgs(base: dir, port: take port, ctrl: take commands),
+        upkeep_proxy_serve,
+    )
+    let options = store.writer_opening(Directory, 268435456u64, store.default_settings())
+    let opened = store.open(tasks, fs, c, r, options)?
+    let (take owned, _, take fields, take birth, _) = hub_law_registry(take opened, r)?
+    let mut db = take owned
+    let invocation = HubCallSource(
+        caller: string.from(birth),
+        class_name: "tenant",
+        fence: b"",
+        store_id: store.identity(db),
+        activation: 3u64,
+        binding: 1u32,
+    )
+    let mut key: Bytes = b"\x29"
+    list.append(mut key, string.as_bytes(birth))
+    list.append(mut key, b"\x02s1")
+    let request = places.DelegateReq(
+        prefix: b"",
+        template: Some(registry_bytes(32u64, 1u8)),
+        op: Ensure(clone(key), b"seed"),
+    )
+    let (report, lost): (Sender[String], Receiver[String]) = channel.new(1u64)
+    result.unwrap(channel.send(to_proxy, LoseSyncAck(take report)))
+    let fences: Map[u32, Bytes] = map.new()
+    let answer = hub_registry_turn(mut db, fields, invocation, request, fences, 10u64, 65536u64)
+    let Error(InDoubt) = answer else {
+        fail("delegated creation did not report ambiguous durability")
+    }
+    assert(string.starts_with(result.unwrap(channel.try_receive(lost)), "j-"))
+    // The failed acknowledgement poisons this writer. Verify the journal on reopen.
+    store.allow_unverified_teardown(mut db)
+    let Error(Poisoned(Closed)) = store.close(take db) else {
+        fail("the failed journal acknowledgement did not poison the writer")
+    }
+    drop(take fs)
+    let _ = result.unwrap(task.join(take proxy))
+    let mut reopened = store.open(tasks, dir, c, r, options)?
+    let Some((saved, hash)) = place_registry_lookup_key(reopened, fields.classes[1], key)? else {
+        fail("synced birth missing after reopen")
+    }
+    assert(hash == request.template)
+    let (classes, _) = place_registry(reopened)?
+    let snap_after_reopen = store.snapshot(reopened)
+    let reader = store.reader(reopened)?
+    let target = place_class_number(fields.classes[1].tag)
+    let Some(record) = store.get(reader, snap_after_reopen, classes, target)? else {
+        fail("session class missing after reopen")
+    }
+    assert(record.live == 1u32 && record.incarnation == 1u64)
+    let snap = store.version(store.snapshot(reopened))
+    let Ok(
+        EnsuredResult(Ok(Exists(reach))),
+    ) = hub_registry_turn(mut reopened, fields, invocation, request, fences, 10u64, 65536u64) else {
+        fail("explicit retry did not find the original birth")
+    }
+    assert(places.key_text(reach.place) == saved && store.version(store.snapshot(reopened)) == snap)
+    store.close(take reopened)
+}
