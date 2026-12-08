@@ -81,13 +81,37 @@ print("connected prepare endpoint")
             "{events:?}"
         );
     };
+    // A standalone adoption carries a seat even though these modes only inspect
+    // the release or its export. The children report every inherited descriptor.
+    let seat = Seat {
+        endpoint: "http://127.0.0.1:9001".into(),
+        region: "us-east-1".into(),
+        bucket: "fleet".into(),
+        prefix: "place/41/".into(),
+    };
+    rig.launcher.supervisor.bucket = Some(super::seat::Credentials::Local {
+        root: Seat {
+            prefix: String::new(),
+            ..seat.clone()
+        },
+        material: br#"{"AccessKeyId":"INSPECT","SecretAccessKey":"test-worker"}"#
+            .to_vec()
+            .into(),
+    });
+    let seated = |image, mode| {
+        let Request::Start(mut start) = launch(image, mode) else {
+            unreachable!()
+        };
+        start.seat = Some(seat.clone());
+        Request::Start(start)
+    };
     let describing = role(Role::Describe(attempt(1)));
-    rig.ask(launch(1, Mode::Describe(attempt(1))));
+    rig.ask(seated(1, Mode::Describe(attempt(1))));
     let events = rig.until(|e| ended(e, &describing));
     answer_before_end(&events, describing, b"described".to_vec());
     let previewing = role(Role::Preview(attempt(2)));
     let old = b"old entries".to_vec();
-    rig.ask(launch(2, Mode::Preview(attempt(2), old.clone())));
+    rig.ask(seated(2, Mode::Preview(attempt(2), old.clone())));
     let events = rig.until(|e| ended(e, &previewing));
     answer_before_end(&events, previewing, old);
     let preparing = role(Role::Prepare(attempt(3)));
@@ -102,7 +126,7 @@ print("connected prepare endpoint")
     let mut bytes = Vec::new();
     write_frame(&mut bytes, &command).unwrap();
     fs::write(work.join("row-command"), bytes).unwrap();
-    rig.ask(launch(
+    rig.ask(seated(
         3,
         Mode::Prepare(attempt(3), "export-1".into(), vec![0xf0]),
     ));

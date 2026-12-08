@@ -660,21 +660,6 @@ pub(super) fn spawn_child(
             }
         }
         Mode::Describe(_) | Mode::Preview(_, _) => {
-            let mut resolver = hirsel_launch::resolver::Ceiling::default();
-            rights.extend(super::seat::rights(
-                launch,
-                bucket,
-                &mut resolver,
-                state,
-                false,
-            )?);
-            if resolver.needed() {
-                let channel = resolver.start(&mut command, None)?;
-                slots.push((
-                    above_launch_slots(channel.as_raw_fd())?,
-                    Application::Control,
-                ));
-            }
             let flag = if let Mode::Preview(..) = launch.mode {
                 "--hirsel-preview"
             } else {
@@ -693,21 +678,8 @@ pub(super) fn spawn_child(
         Mode::Prepare(attempt, export, fates) => {
             let path = prepare_export(scratch, export)?;
             let (ours, theirs) = UnixStream::pair()?;
-            let mut resolver = hirsel_launch::resolver::Ceiling::default();
-            rights.extend(super::seat::rights(
-                launch,
-                bucket,
-                &mut resolver,
-                state,
-                false,
-            )?);
-            let control = if resolver.needed() {
-                resolver.start(&mut command, Some(&theirs))?
-            } else {
-                theirs
-            };
             slots.push((
-                above_launch_slots(control.as_raw_fd())?,
+                above_launch_slots(theirs.as_raw_fd())?,
                 Application::Control,
             ));
             command
