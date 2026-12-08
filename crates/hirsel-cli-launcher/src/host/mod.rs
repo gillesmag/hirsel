@@ -139,6 +139,29 @@ pub(crate) fn process_start_ticks(pid: u32) -> std::io::Result<Option<u64>> {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn system_nofile_limit() -> std::io::Result<u64> {
+    std::fs::read_to_string("/proc/sys/fs/nr_open")?
+        .trim()
+        .parse()
+        .map_err(std::io::Error::other)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn system_nofile_limit() -> std::io::Result<u64> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn process_command_line(pid: std::num::NonZeroU32) -> std::io::Result<Vec<u8>> {
+    std::fs::read(format!("/proc/{pid}/cmdline"))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn process_command_line(_: std::num::NonZeroU32) -> std::io::Result<Vec<u8>> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// Make `command`'s child die with this process, so an installer killed mid-join leaves
 /// no staged Catalog holding the pending host's Store against the next attempt.
 #[cfg(target_os = "linux")]

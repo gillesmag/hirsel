@@ -1,6 +1,6 @@
 //! Bounded request/response transport. Only the admission owner starts or
 //! retires a worker. Network handlers never own a worker process or its credit.
-use super::{Error, ROUTE, snapshot};
+use super::{CUSTODY_REMAINING_MS, Error, ROUTE, snapshot};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -8,8 +8,8 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::net::UnixDatagram;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 mod custody;
@@ -22,10 +22,48 @@ struct Server {
     profile: hirsel_tls::OwnedKex,
     principals: HashSet<[u8; 32]>,
     custody: Mutex<Custody>,
+    changed: Condvar,
 }
 
 type Reply = Result<(u16, Vec<u8>), u16>;
 type Key = [u8; 32];
+type Connection = BufReader<rustls::StreamOwned<rustls::ServerConnection, Deadline>>;
+
+struct Response {
+    status: u16,
+    body: Vec<u8>,
+    expires: Option<Instant>,
+}
+
+impl Response {
+    fn new((status, body): (u16, Vec<u8>), expires: Option<Instant>) -> Self {
+        Self {
+            status,
+            body,
+            expires,
+        }
+    }
+
+    fn head(&self, now: Instant) -> Result<String, u16> {
+        if self.expires.is_some_and(|expires| expires <= now) {
+            return Err(503);
+        }
+        let custody = if self.status == 202 {
+            let ms = u64::try_from(self.expires.ok_or(503u16)?.duration_since(now).as_millis())
+                .ok()
+                .filter(|ms| *ms != 0)
+                .ok_or(503u16)?;
+            format!("{CUSTODY_REMAINING_MS}: {ms}\r\n")
+        } else {
+            String::new()
+        };
+        Ok(format!(
+            "HTTP/1.1 {} Result\r\nConnection: close\r\nContent-Length: {}\r\n{custody}\r\n",
+            self.status,
+            self.body.len()
+        ))
+    }
+}
 
 fn hex(text: &str, digits: usize) -> bool {
     text.len() == digits
@@ -38,7 +76,10 @@ fn principal(token: &str) -> Option<Key> {
     hex(token.strip_prefix("ht1_")?, 64).then(|| Sha256::digest(token.as_bytes()).into())
 }
 
-pub(in crate::request) fn serve(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
+pub(in crate::request) fn serve(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    installed: &Path,
+) -> Result<(), Error> {
     let credentials = PathBuf::from(
         std::env::var_os("CREDENTIALS_DIRECTORY").ok_or("runner service credentials required")?,
     );
@@ -61,10 +102,11 @@ pub(in crate::request) fn serve(compiler: hirsel_core_ids::CompilerIdentity) -> 
         tls: Arc::new(tls),
         profile,
         principals,
-        custody: Mutex::new(Custody::recover(signing::Signer::open(
-            compiler,
-            &credentials,
-        )?)?),
+        custody: Mutex::new(Custody::recover(
+            signing::Signer::open(compiler, &credentials)?,
+            &hirsel_config_schema::runner_profile::load(Some(installed))?,
+        )?),
+        changed: Condvar::new(),
     });
     let listen = std::env::var("HIRSEL_TEST_LISTEN").unwrap_or_else(|_| "[::]:8443".into());
     let listener = Arc::new(TcpListener::bind(listen)?);
@@ -82,9 +124,13 @@ pub(in crate::request) fn serve(compiler: hirsel_core_ids::CompilerIdentity) -> 
             }
         })?;
     }
+    let mut custody = server.custody.lock().unwrap();
     loop {
-        std::thread::sleep(Duration::from_millis(250));
-        server.custody.lock().unwrap().refresh()?;
+        if let Err(error) = custody.refresh() {
+            eprintln!("runner custody: {error}");
+        }
+        let delay = custody.refresh_in();
+        custody = server.changed.wait_timeout(custody, delay).unwrap().0;
     }
 }
 
@@ -127,22 +173,26 @@ impl Server {
         )?;
         peer.trace();
         let mut reader = BufReader::new(rustls::StreamOwned::new(tls, socket));
-        let (status, body) = self
+        let mut response = self
             .request(&mut reader)
-            .unwrap_or_else(|status| (status, Vec::new()));
+            .unwrap_or_else(|status| Response::new((status, Vec::new()), None));
         let mut stream = reader.into_inner();
-        let head = format!(
-            "HTTP/1.1 {status} Result\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
-            body.len()
-        );
+        let now = Instant::now();
+        let head = response.head(now).unwrap_or_else(|status| {
+            response = Response::new((status, Vec::new()), None);
+            response.head(now).unwrap()
+        });
+        if let Some(expires) = response.expires {
+            stream.sock.1 = stream.sock.1.min(expires);
+        }
         stream.write_all(head.as_bytes())?;
-        stream.write_all(&body)?;
+        stream.write_all(&response.body)?;
         stream.conn.send_close_notify();
         stream.flush()?;
         // Closing with unread PUT bytes resets TCP and can truncate even a
         // small refusal. Deliver EOF, then drain within this request's deadline.
         stream.sock.0.shutdown(std::net::Shutdown::Write)?;
-        if status >= 400 {
+        if response.status >= 400 {
             io::copy(
                 &mut stream.sock.take((snapshot::WIRE_BYTES + 65536) as u64),
                 &mut io::sink(),
@@ -151,7 +201,7 @@ impl Server {
         Ok(())
     }
 
-    fn request(&self, reader: &mut impl BufRead) -> Reply {
+    fn request(&self, reader: &mut Connection) -> Result<Response, u16> {
         let mut raw = Vec::new();
         let mut input = reader.by_ref().take(16384);
         loop {
@@ -216,23 +266,25 @@ impl Server {
                 if length < 4 || length > snapshot::WIRE_BYTES as u64 {
                     return Err(413);
                 }
-                let mut file = self.custody.lock().unwrap().reserve(key)?;
-                let written = io::copy(&mut reader.take(length), &mut file);
-                let mut owner = self.custody.lock().unwrap();
-                if written.ok() != Some(length) {
-                    owner.cancel(key)?;
-                    return Err(400);
-                }
-                if let Err(status) = owner.start(key, file) {
-                    owner.cancel(key)?;
-                    return Err(status);
-                }
-                Ok((202, vec![]))
+                let (mut file, expires) =
+                    self.custody.lock().unwrap().reserve(key, Instant::now())?;
+                self.changed.notify_one();
+                let request_deadline = reader.get_ref().sock.1;
+                reader.get_mut().sock.1 = request_deadline.min(expires);
+                let complete =
+                    io::copy(&mut reader.by_ref().take(length), &mut file).ok() == Some(length);
+                reader.get_mut().sock.1 = request_deadline;
+                let started = self.custody.lock().unwrap().uploaded(key, file, complete);
+                self.changed.notify_one();
+                Ok(Response::new((202, vec![]), Some(started?)))
             }
-            (Some("GET"), path) if length == 0 => self.custody.lock().unwrap().read(key, path),
+            (Some("GET"), path) if length == 0 => {
+                let (reply, expires) = self.custody.lock().unwrap().read(key, path);
+                Ok(Response::new(reply?, expires))
+            }
             (Some("DELETE"), "") if length == 0 => {
                 self.custody.lock().unwrap().cancel(key)?;
-                Ok((204, vec![]))
+                Ok(Response::new((204, vec![]), None))
             }
             _ => Err(404),
         }

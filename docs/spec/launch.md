@@ -1892,7 +1892,9 @@ with an installed `hirsel` binary as its argument to verify occupied-port refusa
 activation, streamed single-node startup, repeated install, acknowledged-row recovery, the
 stop transaction, and HTTP service without activation.
 
-On a dedicated Linux test machine, `sudo hirsel up --role runner` starts the
+### Runner installation
+
+On a dedicated Linux test machine, `sudo hirsel up --role runner [--runner-profile FILE]` starts the
 target-native test supervisor from a root-owned toolchain. It refuses installed
 serving units or serving state. Plain `hirsel up` refuses runner units and state.
 Provision `/etc/hirsel-runner/tls.pem` (PEM certificate chain), `tls.key`
@@ -1903,20 +1905,62 @@ the certificate issuer. The HTTPS listener defaults to `[::]:8443`. Set
 `HIRSEL_TEST_LISTEN` in the supervisor's systemd environment to change the bind
 address. Restart the supervisor to apply a certificate or token change.
 
-The supervisor admits one attempt and keeps its output until DELETE or 30-minute
-expiry. Excess admissions return 429. Its private admission journal retains up
-to 1,048,576 principal/attempt digests and refuses further submissions when full.
-The worker uses a separate account, an executable 1 GiB tmpfs, at most 2 GiB RAM,
-two CPUs of quota, 128 tasks and 512 descriptors per process. The system manager
-stops the worker's entire control group before the supervisor publishes output
-or admits another attempt. Each attempt owns its executable volume before
-linking. Its compiler store keeps up to eight native link slots there, keyed by
-the build inputs. Compatible seeds launch separate processes from the same
-linked image. Retirement discards the volume and every linked executable.
-The supervisor fences the previous worker at startup.
-A disconnected HTTPS request leaves attempt custody with the supervisor. For
-the Linux system-manager law, run `python3 tools/tests/test_runner_host.py HIRSEL`
-as root with the installed compiler on a fresh disposable machine.
+The profile is a closed HCFG `runner_profile_v1.RunnerProfileV1` record. Each
+field accepts a positive decimal `u64`. Omitted fields use these defaults.
+
+| Field | Default | Enforced limit |
+|---|---:|---|
+| `memory_bytes` | 2147483648 | Worker cgroup memory |
+| `cpu_percent` | 200 | CPU quota as a percentage of one core |
+| `scratch_bytes` | 1073741824 | Executable tmpfs capacity |
+| `scratch_inodes` | 65536 | Executable tmpfs inode count |
+| `tasks` | 128 | Worker cgroup tasks |
+| `nofile` | 512 | Open files per process |
+| `file_bytes` | 1073741824 | Individual file size |
+| `execution_ms` | 1800000 | Worker execution |
+| `custody_ms` | 1800000 | Total custody of one attempt |
+| `stop_ms` | 3000 | Worker termination grace |
+
+For example, `runner_profile_v1.RunnerProfileV1(cpu_percent: 350)` gives the
+worker 3.5 cores of quota. The execution limit must fit within custody. The
+installer refuses limits the host cannot represent or enforce, including a
+scratch size that is not a multiple of the host page size or an inode count
+too small for the mount root and attempt directory.
+
+The installer gives systemd and the supervisor the same normalized profile.
+The supervisor reads the root-owned profile through a systemd credential.
+An identical installation leaves the running supervisor alone. A change
+requires an exclusive lock on the stable installation-owned admission inode
+under `/etc/hirsel-runner`. The admitted slot holds a shared lock through
+discard. A busy runner refuses the change and keeps its current settings and
+units. Installation holds the exclusive lock through reload and supervisor
+readiness. If activation fails, the installer restores the previous files.
+Rerun the same installation after an interruption to recover the previous
+complete revision. Before converting a pre-profile supervisor, drain its
+attempt, explicitly stop the supervisor and leave the attempt cgroup and scratch
+empty. The replay admission journal stays in the supervisor's private state
+directory across profile changes.
+
+The supervisor admits one attempt and returns 429 when admission is closed.
+It starts custody at reservation, before upload, and keeps that deadline
+through execution and result retrieval. Execution also has its own deadline
+starting at worker launch. The earlier deadline stops the worker. A ready
+result remains available until DELETE or the original custody deadline.
+The accepted PUT response includes `Hirsel-Custody-Remaining-Ms`, sampled
+when the supervisor prepares the response. A disconnected request leaves
+custody with the supervisor.
+
+The worker uses a separate account, private networking, and an executable
+`nosuid,nodev` tmpfs. The worker cgroup has no swap. Its compiler store keeps
+up to eight native link slots in scratch, keyed by build inputs. Compatible
+seeds launch separate processes from the same linked image. The supervisor
+retires an attempt before returning admission credit. The system manager
+reaps the entire worker cgroup, the scratch mount stops, and the supervisor
+discards input and results. The supervisor fences the previous worker at
+startup. The private journal retains up to 1,048,576 principal/attempt digests
+and refuses further submissions when full. Run the Linux system-manager law
+with `python3 tools/tests/test_runner_host.py HIRSEL` as root on a fresh
+disposable machine with the installed compiler.
 
 A runner can publish determined native passes to a tester Depot. Provision
 `/etc/hirsel-runner/signing_key` as a mode-0600 PKCS#8 Ed25519 key and

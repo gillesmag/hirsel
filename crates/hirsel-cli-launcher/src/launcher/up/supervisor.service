@@ -3,11 +3,12 @@ Description=Hirsel HTTPS test supervisor
 After=network.target polkit.service
 Requires=polkit.service
 Conflicts=hirsel.service
+ConditionPathExists=!/etc/hirsel-runner/installing
 
 [Service]
 Type=notify
 NotifyAccess=main
-ExecStart="@COMPILER@" host test-runner
+ExecStart="@COMPILER@" host test-runner "%d/runner-profile.hcfg"
 User=hirsel-runner
 Group=hirsel-test
 StateDirectory=hirsel-runner
@@ -22,6 +23,8 @@ Environment=HOME=/var/lib/hirsel-runner XDG_STATE_HOME=/var/lib/hirsel-runner/st
 LoadCredential=tls.pem:/etc/hirsel-runner/tls.pem
 LoadCredential=tls.key:/etc/hirsel-runner/tls.key
 LoadCredential=tokens:/etc/hirsel-runner/tokens
+LoadCredential=runner-profile.hcfg:/etc/hirsel-runner/profile.hcfg
+BindReadOnlyPaths=/etc/hirsel-runner/admission.lock:/run/hirsel-runner/admission.lock
 @CREDENTIALS@
 UMask=0027
 Restart=on-failure

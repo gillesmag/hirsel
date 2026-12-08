@@ -16,6 +16,7 @@ type Error = Box<dyn std::error::Error>;
 type Selection = (String, Option<u64>);
 
 const ROUTE: &str = "/v1/test-attempts";
+const CUSTODY_REMAINING_MS: &str = "Hirsel-Custody-Remaining-Ms";
 const TOKEN: &str = "HIRSEL_TEST_REMOTE_TOKEN";
 const ROWS: usize = 8192;
 const PAGE_BYTES: usize = 2 << 20;

@@ -356,21 +356,23 @@ impl Runner {
             201 | 202 => {}
             status => return Err(http(status)),
         }
-        let deadline = Instant::now() + ATTEMPT_TIMEOUT;
+        let deadline = custody_deadline(response.headers(), Instant::now())?;
         let mut rows = Vec::new();
         let mut bytes = RESULTS_BYTES;
         let terminal = loop {
-            check(deadline)?;
             let url = format!("{}/results?after={}", attempt.url, rows.len());
             let mut response = self
                 .agent
                 .get(&url)
                 .header("Authorization", &self.authorization)
+                .config()
+                .timeout_global(Some(REQUEST_TIMEOUT.min(remaining(deadline)?)))
+                .build()
                 .call()
                 .map_err(network)?;
             let status = response.status().as_u16();
             if status == 204 {
-                std::thread::sleep(Duration::from_millis(200));
+                poll_pause(deadline)?;
                 continue;
             }
             if status != 200 {
@@ -382,6 +384,7 @@ impl Runner {
                 .limit(PAGE_BYTES as u64)
                 .read_to_vec()
                 .map_err(network)?;
+            remaining(deadline)?;
             bytes = bytes.checked_sub(encoded.len()).ok_or_else(|| {
                 Failure::Invalid("remote test result exceeds its byte limit".into())
             })?;
@@ -402,7 +405,7 @@ impl Runner {
             if let Some(terminal) = page.terminal {
                 break terminal;
             }
-            std::thread::sleep(Duration::from_millis(200));
+            poll_pause(deadline)?;
         };
         if terminal.snapshot != snapshot.id {
             return Err(Failure::Invalid(
@@ -466,7 +469,7 @@ impl Runner {
             remaining = remaining.checked_sub(tape.bytes).ok_or_else(|| {
                 Failure::Invalid("remote test tapes exceed the download limit".into())
             })?;
-            let path = match check(deadline).and_then(|()| self.fetch_tape(&attempt, tape, cache)) {
+            let path = match self.fetch_tape(&attempt, tape, cache, deadline) {
                 Ok(path) => path,
                 Err(Failure::Interrupted) => return Err(Failure::Interrupted),
                 Err(error) => {
@@ -497,11 +500,15 @@ impl Runner {
         attempt: &Attempt<'_>,
         tape: &super::Artifact,
         cache: &Path,
+        deadline: Instant,
     ) -> Result<PathBuf, Failure> {
         let mut response = self
             .agent
             .get(format!("{}/artifacts/{}", attempt.url, tape.digest))
             .header("Authorization", &self.authorization)
+            .config()
+            .timeout_global(Some(REQUEST_TIMEOUT.min(remaining(deadline)?)))
+            .build()
             .call()
             .map_err(network)?;
         if response.status().as_u16() != 200 {
@@ -513,6 +520,7 @@ impl Runner {
             .limit(tape.bytes as u64)
             .read_to_vec()
             .map_err(network)?;
+        remaining(deadline)?;
         if bytes.len() != tape.bytes || ContentHash::of_bytes(&bytes).to_string() != tape.digest {
             return Err(Failure::Invalid(
                 "remote test tape failed length or digest verification".into(),
@@ -567,14 +575,73 @@ fn network(error: ureq::Error) -> Failure {
     Failure::Unavailable(error.to_string())
 }
 
-fn check(deadline: Instant) -> Result<(), Failure> {
+fn custody_deadline(
+    headers: &ureq::http::HeaderMap,
+    received: Instant,
+) -> Result<Instant, Failure> {
+    let invalid = || Failure::Invalid("invalid Hirsel-Custody-Remaining-Ms response header".into());
+    let mut values = headers.get_all(super::CUSTODY_REMAINING_MS).iter();
+    let timeout = match values.next() {
+        None => ATTEMPT_TIMEOUT,
+        Some(value) => {
+            let value = value.to_str().map_err(|_| invalid())?;
+            if values.next().is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(invalid());
+            }
+            let ms: u64 = value.parse().map_err(|_| invalid())?;
+            if ms == 0 {
+                return Err(invalid());
+            }
+            Duration::from_millis(ms)
+        }
+    };
+    received.checked_add(timeout).ok_or_else(invalid)
+}
+
+fn poll_pause(deadline: Instant) -> Result<(), Failure> {
+    std::thread::sleep(Duration::from_millis(200).min(remaining(deadline)?));
+    Ok(())
+}
+
+fn remaining(deadline: Instant) -> Result<Duration, Failure> {
     if INTERRUPTED.load(Ordering::Relaxed) {
         return Err(Failure::Interrupted);
     }
-    if Instant::now() >= deadline {
-        return Err(Failure::Unavailable("attempt deadline expired".into()));
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+        .ok_or_else(|| Failure::Unavailable("attempt deadline expired".into()))
+}
+
+#[test]
+fn runner_profile_custody_header_accepts_long_budgets_and_rejects_bad_values() {
+    let mut headers = ureq::http::HeaderMap::new();
+    let name = ureq::http::HeaderName::from_static("hirsel-custody-remaining-ms");
+    let received = Instant::now();
+    assert_eq!(
+        custody_deadline(&headers, received).unwrap() - received,
+        Duration::from_secs(1800)
+    );
+    headers.insert(&name, "3600000".parse().unwrap());
+    assert_eq!(
+        custody_deadline(&headers, received).unwrap() - received,
+        Duration::from_secs(3600)
+    );
+    headers.append(&name, "3600000".parse().unwrap());
+    assert!(matches!(
+        custody_deadline(&headers, received),
+        Err(Failure::Invalid(_))
+    ));
+    for bad in ["0", "", "-1", "+1", "3, 5", "18446744073709551616"] {
+        headers.insert(&name, bad.parse().unwrap());
+        assert!(
+            matches!(
+                custody_deadline(&headers, received),
+                Err(Failure::Invalid(_))
+            ),
+            "{bad:?}"
+        );
     }
-    Ok(())
 }
 
 extern "C" fn interrupt(_: libc::c_int) {

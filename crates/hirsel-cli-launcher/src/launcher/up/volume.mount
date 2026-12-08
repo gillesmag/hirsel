@@ -5,4 +5,4 @@ Description=Hirsel test attempt executable scratch
 What=tmpfs
 Where=/run/hirselwork
 Type=tmpfs
-Options=rw,nosuid,nodev,size=1G,nr_inodes=65536,mode=0711
+Options=rw,nosuid,nodev,size=@SCRATCH_BYTES@,nr_inodes=@SCRATCH_INODES@,mode=0711

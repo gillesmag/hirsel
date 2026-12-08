@@ -179,6 +179,34 @@ fn full_runner_exits_75_after_authenticated_https() {
     thread.join().unwrap();
 }
 
+#[test]
+fn runner_profile_invalid_custody_header_cancels_without_polling() {
+    let law = PackageLaw::new();
+    law.write("ca.pem", CA);
+    law.app("work/app", "");
+    let server = Server::new();
+    let url = server.url();
+    let thread = thread::spawn(move || {
+        let (method, path, _, mut stream) = server.receive();
+        assert_eq!(method, "PUT");
+        stream.write_all(
+            b"HTTP/1.1 202 Accepted\r\nHirsel-Custody-Remaining-Ms: 18446744073709551616\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ).unwrap();
+        stream.flush().unwrap();
+        drop(stream);
+        let (method, cancelled, _, stream) = server.receive();
+        assert_eq!((method.as_str(), cancelled), ("DELETE", path));
+        reply(stream, 204, b"");
+    });
+    let (status, out, err) = client(&law, &url, &[]);
+    assert_eq!(status, Some(2), "{out}\n{err}");
+    assert!(
+        out.contains("invalid Hirsel-Custody-Remaining-Ms response header"),
+        "{out}\n{err}"
+    );
+    thread.join().unwrap();
+}
+
 fn install_worker(law: &PackageLaw) -> PathBuf {
     let binary = tool("HIRSEL_DEV_TEST_DRIVER");
     let kit = tool("HIRSEL_LINK_KIT");

@@ -71,6 +71,37 @@ fn ports_parse_variants_and_reject_invalid() {
 }
 
 #[test]
+fn runner_profile_flag_requires_runner_installation() {
+    use hirsel_cli_args::{Action, Invocation, UpOption, parse};
+    let args = [
+        "up",
+        "--role",
+        "runner",
+        "--runner-profile",
+        "limits.hcfg",
+        "--units",
+        "/srv/test-units",
+    ]
+    .map(str::to_owned);
+    let Action::Invoke(Invocation::Up(request)) = parse(args).unwrap() else {
+        panic!("expected up")
+    };
+    let config = UpConfig::parse(&request.options).unwrap();
+    assert_eq!(config.runner_profile, Some(PathBuf::from("limits.hcfg")));
+    assert_eq!(config.units, PathBuf::from("/srv/test-units"));
+    let profile = UpOption::RunnerProfile("limits.hcfg".into());
+    assert!(UpConfig::parse(&[profile.clone()]).is_err());
+    assert!(
+        UpConfig::parse(&[
+            profile,
+            UpOption::HostRole("runner".into()),
+            UpOption::Join("ticket".into())
+        ])
+        .is_err()
+    );
+}
+
+#[test]
 fn up_config_defaults_and_exclusions() {
     use hirsel_cli_args::UpOption;
 

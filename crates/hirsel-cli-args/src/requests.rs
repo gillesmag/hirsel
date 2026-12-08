@@ -340,6 +340,7 @@ pub enum UpOption {
     Invitation(String),
     Join(String),
     HostRole(String),
+    RunnerProfile(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

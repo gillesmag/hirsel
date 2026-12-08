@@ -12,8 +12,8 @@ fn bytes(spool: &File, name: &str, limit: usize) -> Result<Vec<u8>, u16> {
         .map_err(|_| 503)
 }
 
-pub(super) fn read(resource: &str) -> Reply {
-    let spool = open_directory(Path::new("/run/hirselwork/attempt")).map_err(|_| 503u16)?;
+pub(super) fn read(resource: &str, spool: &Path) -> Reply {
+    let spool = open_directory(spool).map_err(|_| 503u16)?;
     if let Some(digest) = resource.strip_prefix("artifacts/") {
         if !hex(digest, 64) {
             return Err(404);

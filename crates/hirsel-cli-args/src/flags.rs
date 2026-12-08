@@ -45,6 +45,7 @@ flags! {
     RegistryResume ["--resume"] "SCOPE" => "Resume the prepared enrollment for this scope.";
     RegistryAgent ["--agent"] "FINGERPRINT" => "Grant this ssh-agent public subject.";
     HostRole ["--role"] "ROLE" => "Provision a dedicated test runner (runner).";
+    RunnerProfile ["--runner-profile"] "FILE" => "Install a dedicated runner's resource and custody limits.";
     RegistryRole ["--role"] "ROLE" => "Assign owner or publisher.";
     RegistryLabels ["--labels"] "LABELS" => "Limit a publisher to these comma-separated package labels.";
     RegistryAdvise ["--advise"] => "Permit a publisher to issue or withdraw advisories.";

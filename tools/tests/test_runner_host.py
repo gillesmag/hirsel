@@ -39,6 +39,11 @@ def credentials():
 
 
 def request(token, method, path, body=None):
+    status, _ = response_headers(token, method, path, body)
+    return status
+
+
+def response_headers(token, method, path, body=None):
     tls = ssl.create_default_context(cafile=str(CONFIG / "tls.pem"))
     conn = http.client.HTTPSConnection("localhost", 8443, context=tls, timeout=15)
     try:
@@ -46,7 +51,8 @@ def request(token, method, path, body=None):
             "Authorization": "Bearer " + token,
             "Content-Type": "application/vnd.hirsel.test-workspace.v1",
         })
-        return conn.getresponse().status
+        response = conn.getresponse()
+        return response.status, response.headers
     finally:
         conn.close()
 
@@ -273,6 +279,20 @@ def exercise(driver, root):
     assert request(token, "PUT", secrets.token_hex(16), body) == 429
     assert (GROUP / "memory.max").read_text().strip() == str(2 << 30)
     assert (GROUP / "pids.max").read_text().strip() == "128"
+    profile = root / "runner-profile.hcfg"
+    profile.write_text("runner_profile_v1.RunnerProfileV1(memory_bytes: 1610612736, cpu_percent: 150,"
+                       " scratch_bytes: 805306368, scratch_inodes: 32768, tasks: 80, nofile: 384,"
+                       " file_bytes: 671088640, execution_ms: 120000, custody_ms: 150000, stop_ms: 1000)")
+    install = [driver, "up", "--role", "runner", "--runner-profile", profile]
+    original = (CONFIG / "profile.hcfg").read_bytes()
+    inode = (CONFIG / "admission.lock").stat().st_ino
+    pid = run("systemctl", "show", "-p", "MainPID", "--value", SUPERVISOR)
+    run(driver, "up", "--role", "runner")
+    busy = subprocess.run(install, capture_output=True)
+    assert busy.returncode and b"RunnerBusy" in busy.stderr, busy
+    assert run("systemctl", "show", "-p", "MainPID", "--value", SUPERVISOR) == pid
+    assert (CONFIG / "profile.hcfg").read_bytes() == original
+    assert all(Path("/proc", pid).exists() for pid in pids), pids
     run("systemctl", "restart", SUPERVISOR)
     empty(pids)
     assert request(token, "PUT", attempt, body) == 409
@@ -280,6 +300,28 @@ def exercise(driver, root):
     attempt = secrets.token_hex(16)
     assert request(token, "PUT", attempt, body) == 202
     assert request(token, "DELETE", attempt) == 204
+    run(*install)
+    assert (CONFIG / "admission.lock").stat().st_ino == inode
+    assert request(token, "PUT", attempt, body) == 409
+    attempt = secrets.token_hex(16)
+    status, headers = response_headers(token, "PUT", attempt, body)
+    assert status == 202 and 0 < int(headers["Hirsel-Custody-Remaining-Ms"]) <= 150000
+    pids = await_descendants()
+    assert (GROUP / "memory.max").read_text().strip() == "1610612736"
+    assert (GROUP / "memory.swap.max").read_text().strip() == "0"
+    assert (GROUP / "pids.max").read_text().strip() == "80"
+    quota, period = map(int, (GROUP / "cpu.max").read_text().split())
+    assert 2 * quota == 3 * period
+    volume = os.statvfs("/run/hirselwork")
+    assert volume.f_blocks * volume.f_frsize == 805306368
+    assert volume.f_files == 32768
+    for pid in pids:
+        limits = Path("/proc", pid, "limits").read_text().splitlines()
+        for label, amount in [("Max open files", "384"), ("Max file size", "671088640")]:
+            limit, = (line.removeprefix(label).split() for line in limits if line.startswith(label))
+            assert limit[:2] == [amount, amount], (pid, label, limit)
+    assert request(token, "DELETE", attempt) == 204
+    empty(pids)
     assert objects == completed, "an interrupted attempt changed the tester Depot"
     depot.shutdown()
     depot.server_close()

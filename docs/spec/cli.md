@@ -79,6 +79,12 @@ To stop an installed host and all its public sockets, run
 `sudo systemctl stop hirsel-http.socket`. To start them again, run
 `sudo systemctl start hirsel.service`.
 
+`sudo hirsel up --role runner [--runner-profile FILE] [--units DIR]` installs
+a dedicated HTTPS test runner. The optional HCFG profile sets the installation's
+resource limits and attempt custody. Serving and joined hosts reject
+`--runner-profile`. A changed installation refuses with `RunnerBusy` while a
+slot holds custody. See [Runner installation and profiles](launch.md#runner-installation).
+
 To join an existing Fleet, run `sudo hirsel up --join <hj1_…>` on a fresh host.
 Use the single-use token printed by `hirsel fleet invite` on the controller. The
 host generates its link key locally, pins the controller from the token, and
@@ -1415,6 +1421,12 @@ on the same path a one-shot compiler takes, with the client's arguments,
 working directory, environment, umask and standard streams, and then restores
 its own. Its output is byte-identical to a one-shot build. A `run` request's
 program runs in the client process, under the client's terminal and signals.
+
+After an accepted upload, `test --remote` uses the Runner's
+`Hirsel-Custody-Remaining-Ms` response header to bound polling and artifact
+downloads. A peer that omits the header gets the historical 30-minute client
+wait. An invalid header fails the protocol and triggers best-effort authenticated
+cancellation.
 
 Set `HIRSEL_NO_RESIDENT=1` to compile in-process without contacting or
 starting a resident compiler, or `HIRSEL_NO_RESIDENT=0` to require the

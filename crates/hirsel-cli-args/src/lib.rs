@@ -393,10 +393,10 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "front add", "front add (NAME... | --manifest PATH) --address A[,AAAA] [--ttl N] [--proxied] [--provider NAME] [--settings FILE] [--context NAME | --state DIR] [--json]", "Idempotently upsert A and AAAA DNS records for front names using the host's configured DNS provider.";
         [FrontEdit] Front(FrontOption), Many: HELP, FrontAddress as Once, FrontTtl as Once, FrontProxied as Once, FrontProvider as Once, FrontManifest as Once, SettingsFile as Once, HostState as Once, Context as Once, Json as Once;
-    "up", "up [--state DIR] [--units DIR] [--ports HTTP[,HTTPS[,QUIC]]] [--fleet-listen IP:PORT] [--invitation FILE] [--join TOKEN | --role runner]", "Install a serving host or a dedicated remote test runner.";
-        Up(UpOption), None: HostState as Once, UpUnits as Once, UpPorts as Once, UpFleetListen as Once, Invitation as Once, Join as Once, HostRole as Once, HELP;
-    "host test-runner", "host test-runner", "Run the installed dedicated HTTPS test service.";
-        Simple(NoOption), None: HELP;
+    "up", "up [--state DIR] [--units DIR] [--ports HTTP[,HTTPS[,QUIC]]] [--fleet-listen IP:PORT] [--invitation FILE] [--join TOKEN | --role runner [--runner-profile FILE]]", "Install a serving host or a dedicated remote test runner.";
+        Up(UpOption), None: HostState as Once, UpUnits as Once, UpPorts as Once, UpFleetListen as Once, Invitation as Once, Join as Once, HostRole as Once, RunnerProfile as Once, HELP;
+    "host test-runner", "host test-runner PROFILE", "Run the installed dedicated HTTPS test service.";
+        Simple(NoOption), One: HELP;
     "host", "host <command>", "Manage a Hirsel host.";
         Simple(NoOption), Namespace: HELP;
     "host run", "host run [--state DIR] [--ports HTTP[,HTTPS[,QUIC]]] [--joined] [--external-controller] [--settings FILE] [--set KEY=VALUE]", "Run the host using systemd sockets or bind the public ports directly.";

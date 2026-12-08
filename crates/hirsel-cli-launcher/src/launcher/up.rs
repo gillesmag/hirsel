@@ -115,6 +115,7 @@ struct UpConfig {
     invitation: Option<PathBuf>,
     join: Option<String>,
     runner: bool,
+    runner_profile: Option<PathBuf>,
 }
 
 impl UpConfig {
@@ -127,6 +128,7 @@ impl UpConfig {
         let mut invitation = None;
         let mut join: Option<String> = None;
         let mut runner = false;
+        let mut runner_profile = None;
 
         for option in options {
             match option {
@@ -148,9 +150,15 @@ impl UpConfig {
                 UpOption::Join(token) => join = Some(token.clone()),
                 UpOption::HostRole(role) if role == "runner" => runner = true,
                 UpOption::HostRole(_) => return Err("unknown host role (expected runner)".into()),
+                UpOption::RunnerProfile(path) => runner_profile = Some(PathBuf::from(path)),
             }
         }
 
+        if runner_profile.is_some() && (!runner || join.is_some()) {
+            return Err(
+                "--runner-profile requires --role runner and cannot be used with --join".into(),
+            );
+        }
         if runner {
             if join.is_some() {
                 return Err("--role runner and --join cannot be combined".into());
@@ -175,6 +183,7 @@ impl UpConfig {
             invitation,
             join,
             runner,
+            runner_profile,
         })
     }
 }
@@ -263,10 +272,22 @@ fn install_file(dir: &Path, name: &str, contents: &str) -> io::Result<bool> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => false,
         Err(e) => return Err(e),
     };
+    publish_install_file(dir, name, contents.as_bytes(), 0o644, replace)?;
+    Ok(true)
+}
+
+fn publish_install_file(
+    dir: &Path,
+    name: &str,
+    contents: &[u8],
+    mode: u32,
+    replace: bool,
+) -> io::Result<()> {
+    let path = dir.join(name);
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    tmp.write_all(contents.as_bytes())?;
+    tmp.write_all(contents)?;
     tmp.as_file()
-        .set_permissions(fs::Permissions::from_mode(0o644))?;
+        .set_permissions(fs::Permissions::from_mode(mode))?;
     let (_, staged) = tmp.into_parts();
     if replace {
         hirsel_durable_publish::durable_publish(&staged, &path)?;
@@ -274,7 +295,7 @@ fn install_file(dir: &Path, name: &str, contents: &str) -> io::Result<bool> {
         hirsel_durable_publish::durable_publish_new(&staged, &path)?;
     }
     staged.keep()?;
-    Ok(true)
+    Ok(())
 }
 
 fn unit_exe(exe: &Path) -> Result<String, Error> {
@@ -757,7 +778,7 @@ pub fn install(options: &[hirsel_cli_args::UpOption]) -> Result<(), Error> {
     lock.lock()?;
     runner::check_role(dir, config.runner)?;
     if config.runner {
-        return runner::install(dir, &exe);
+        return runner::install(dir, &exe, config.runner_profile.as_deref());
     }
     for name in ["fleet_control", "fleet_ask"] {
         if !crate::operator_cli::installed(name)?.is_file() {
