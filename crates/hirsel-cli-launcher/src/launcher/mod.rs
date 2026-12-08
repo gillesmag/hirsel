@@ -799,7 +799,6 @@ impl<I: Images> Launcher<I> {
             }
             return;
         }
-        let accepting = *command == HostCommand::StoreAccepted;
         if self.supervisor.send_command(&child, command) {
             if cutover {
                 self.settle_cut(Cut::Forwarded(&child, command));
@@ -807,11 +806,13 @@ impl<I: Images> Launcher<I> {
         } else if *command == HostCommand::Drain {
             // The generation cannot flush its report without a live endpoint.
             self.supervisor.signal(&child, libc::SIGKILL);
-        } else if !accepting {
-            self.emit(Event::Placed(
-                child,
-                HostReply::Refused("the child has no live endpoint".into()),
-            ));
+        } else {
+            let reply = match command {
+                HostCommand::HubCall(call) => HostReply::HubAnswer(call.ticket, vec![5]),
+                HostCommand::StoreAccepted | HostCommand::HubCancel(_) => return,
+                _ => HostReply::Refused("the child has no live endpoint".into()),
+            };
+            self.emit(Event::Placed(child, reply));
         }
     }
 

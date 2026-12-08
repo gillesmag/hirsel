@@ -579,7 +579,7 @@ impl ChildSupervisor {
         }
     }
 
-    /// Forward `command` to a live serving child's endpoint. Returns `true` if sent.
+    /// For a Hub call, false proves the frame was never offered to the endpoint.
     pub(super) fn send_command(&mut self, child: &Child, command: &HostCommand) -> bool {
         let Some(kept) = self.children.get_mut(child) else {
             return false;
@@ -607,6 +607,9 @@ impl ChildSupervisor {
         let Some(conn) = process.endpoint.as_mut() else {
             return false;
         };
+        if conn.closed {
+            return false;
+        }
         let front_pending = conn.offering_front();
         if accepting {
             conn.queue_tracked(command);
@@ -616,7 +619,8 @@ impl ChildSupervisor {
         conn.flush();
         let _ = conn.watch();
         if conn.closed {
-            return false;
+            // A write failure after queueing cannot prove the Hub never saw the call.
+            return matches!(command, HostCommand::HubCall(_));
         }
         let front_delivered = front_pending && !conn.offering_front();
         let opened = self.finish_open(child);

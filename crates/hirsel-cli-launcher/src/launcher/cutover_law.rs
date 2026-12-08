@@ -91,3 +91,49 @@ fn cutover_reply_retained() {
     assert!(seen.contains(&uncertain), "{seen:?}");
     assert_eq!(rig.ask(send(&silent_old, 4, 0xbb)), [uncertain]);
 }
+
+#[test]
+fn missing_hub_endpoint_refuses_only_the_unforwarded_ticket() {
+    let target = serving(1);
+    let ticket = |sequence| HubTicket {
+        session: [7; 16],
+        sequence,
+    };
+    let command = |sequence| {
+        HostCommand::HubCall(HubCall {
+            ticket: ticket(sequence),
+            caller: format!("c{}", "a".repeat(40)),
+            group_inc: 1,
+            generation: 1,
+            source_class: "source".into(),
+            source_fence: vec![],
+            store: (2, 3),
+            activation: 4,
+            binding: 0,
+            end_ns: u64::MAX,
+            arg: vec![],
+        })
+    };
+    let mut frame = Vec::new();
+    session::write_frame(&mut frame, &command(1)).unwrap();
+    let script = format!("head -c {} <&4 > received", frame.len());
+    let mut rig = rig(&[&script]);
+    rig.bind();
+    rig.ask(launch(0, Mode::Serving(1, serve(1, None))));
+    let mut events = rig.ask(Request::Command(target.clone(), command(1)));
+    if !ended(&events, &target) {
+        events.extend(rig.until(|events| ended(events, &target)));
+    }
+    assert_eq!(fs::read(rig.work().join("received")).unwrap(), frame);
+    assert!(!events.contains(&Event::Placed(
+        target.clone(),
+        HostReply::HubAnswer(ticket(1), vec![5])
+    )));
+    assert_eq!(
+        rig.ask(Request::Command(target.clone(), command(2))),
+        [Event::Placed(
+            target,
+            HostReply::HubAnswer(ticket(2), vec![5])
+        )]
+    );
+}
