@@ -2,6 +2,7 @@
 pub opaque type Tables {
     name_generations: store.Table[String, u64],
     groups: store.Table[String, GroupRow],
+    routed_groups: store.Index[u8, String, GroupRow, ()],
     fork_jobs: store.Table[String, ForkJob],
     fork_cleanup: store.Table[Bytes, ForkCleanup],
     directory_forks: store.Table[Bytes, DirectoryFork],
@@ -79,6 +80,15 @@ fn class_name_issued(mut _look: store.Lookup, _env: (), take _held: u8) -> Resul
     Ok(1u64)
 }
 
+// Equal index keys retain primary-name order in the routing table.
+fn routed_group(_name: String, row: GroupRow) -> Result[List[u8], Capacity] {
+    if option.is_none(row.class) && option.is_none(row.retiring) && list.len(row.assembly) != 0u64 {
+        Ok([0u8])
+    } else {
+        Ok(list.new())
+    }
+}
+
 pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Tables, store.Error] {
     let unrestricted = if store.version(before) == 0
         || store.has_table(before, "platform.unrestricted_stream_roots")? {
@@ -105,14 +115,32 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
         (),
         code.describe(class_name_issued),
     )?
+    let name_generations = declared(
+        mut d,
+        "platform.name_generations",
+        std.codec.key_string(),
+        std.codec.of_u64(),
+    )?
+    let value: std.codec.Codec[GroupRow] = std.codec.of()
+    let mut group_table = store.declare_table(
+        mut d,
+        "platform.groups",
+        std.codec.key_string(),
+        value,
+    )?
+    let routed_groups = store.index(
+        mut d,
+        mut group_table,
+        "routed",
+        Many,
+        code.describe(routed_group),
+        std.codec.key_u8(),
+    )?
+    let groups = store.finish(mut d, take group_table)?
     Ok(Tables(
-        name_generations: declared(
-            mut d,
-            "platform.name_generations",
-            std.codec.key_string(),
-            std.codec.of_u64(),
-        )?,
-        groups: declared(mut d, "platform.groups", std.codec.key_string(), std.codec.of())?,
+        name_generations: take name_generations,
+        groups: take groups,
+        routed_groups: take routed_groups,
         fork_jobs: declared(mut d, "platform.fork_jobs", std.codec.key_string(), std.codec.of())?,
         fork_cleanup: declared(
             mut d,

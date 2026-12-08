@@ -21,34 +21,24 @@ pub fn routing_table(h: Host) -> Result[List[Route], Refused] waits {
 
 fn routes_at(h: Host, snap: store.Snapshot) -> Result[List[Route], Refused] waits {
     let reader = st(store.reader(h.db))?
-    let mut rows = st(store.scan(reader, snap, h.t.groups, Unbounded, Unbounded))?
+    let mut rows = st(store.find(reader, snap, h.t.routed_groups, Unbounded, Unbounded))?
     let mut routes: List[Route] = list.new()
     while let Some((take name, take row)) = st(store.next(reader, mut rows))? {
-        // A creation awaiting admission has a reserved name and no selected image.
-        if list.len(row.assembly) == 0 {
-            continue
-        }
         if let Some(adoption) = st(store.get(reader, snap, h.t.restored_groups, row.incarnation))? {
             if !adoption.accepted {
                 continue
             }
-        }
-        // A class child has no listener: its way in is the Front's Place route.
-        if let Some(_) = row.class {
-            continue
         }
         let contact = map.get(h.listeners, name)
         let endpoint = match contact {
             Some((inc, address)) if inc == row.incarnation => string.from(address),
             _ => string.from(row.listen),
         }
-        let GroupRow(fronts: take fronts, retiring: retiring, incarnation, ..) = take row
-        if let None = retiring {
-            list.push(
-                mut routes,
-                Route(group: take name, incarnation, listen: take endpoint, fronts: take fronts),
-            )
-        }
+        let GroupRow(fronts: take fronts, incarnation, ..) = take row
+        list.push(
+            mut routes,
+            Route(group: take name, incarnation, listen: take endpoint, fronts: take fronts),
+        )
     }
     Ok(take routes)
 }
