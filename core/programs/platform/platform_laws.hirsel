@@ -1624,7 +1624,6 @@ fn place_answers(mut r: Rig, store_at: u64) waits {
     feed(mut r, take events)
 }
 
-// Writes `n` Clean groups straight into the catalog, `due` of them overdue.
 fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
     let mut done = 0u64
     while done < n {
@@ -1671,6 +1670,7 @@ fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
                             class_seed: list.new(),
                             class_template: None,
                             class_root_limit: 0u64,
+                            room: None,
                             class_binding: list.new(),
                             open_binding: None,
                             desired: list.new(),

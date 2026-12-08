@@ -60,7 +60,7 @@ impl ChildSupervisor {
                 || self.draining.contains_key(child)
                 || self.failed_cleanup.contains_key(child)
                 || self.start_queue.contains_key(child)
-                || self.pack.as_ref().is_some_and(|pack| pack.holds(child))
+                || self.packs().any(|pack| pack.holds(child))
         };
         let gone: Vec<Child> = self.linked.keys().filter(|c| !held(c)).cloned().collect();
         for child in gone {
@@ -448,10 +448,8 @@ impl ChildSupervisor {
     }
 
     pub(super) fn deliver_secrets(&mut self, child: &Child) {
-        let slot = if let Some(starting) = self
-            .pack
-            .as_mut()
-            .and_then(|pack| pack.starting.get_mut(child))
+        let slot = if let Some(starting) =
+            super::packed::starting_in(&mut self.pack, &mut self.named_packs, child)
         {
             &mut starting.secret_delivery
         } else if let Some(process) = self

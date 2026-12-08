@@ -1077,20 +1077,7 @@ fn group_registration(
     let live = live_classes(h, name) ?=> |e| StackStore(take e)
     let mut classes: List[operator.ClassLine] = list.with_capacity(list.len(live))
     for (param, c) in live {
-        let retire: operator.Disposal = match c.retire {
-            Keep => KeepDisposal,
-            Delete => DeleteDisposal,
-        }
-        list.push(
-            mut classes,
-            operator.ClassLine(
-                param: string.from(param),
-                template: clone(c.template),
-                children: int.widen(c.children),
-                memory: c.memory,
-                retire: retire,
-            ),
-        )
+        list.push(mut classes, row_line(param, c))
     }
     reg.classes = take classes
     Ok(take reg)

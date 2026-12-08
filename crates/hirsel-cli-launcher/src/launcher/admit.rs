@@ -336,7 +336,6 @@ impl Worker {
                         };
                         if let Some(image_bytes) = image_bytes {
                             hub = Some(open_publish::Hub {
-                                requested: tree.grants.clone(),
                                 roots,
                                 image_bytes,
                                 limits: approvals.publish.unwrap_or(admission.publish_limits),
@@ -514,9 +513,6 @@ mod open_publish;
 #[path = "protocol.rs"]
 pub mod protocol;
 pub(super) use open_publish::source;
-
-#[cfg(test)]
-pub(super) use open_publish::check_grants as check_open_place_grants;
 
 #[path = "envelope.rs"]
 mod envelope;
@@ -840,10 +836,18 @@ fn work(
     if let Err(why) = ad.protected.check_plan(&plan, policy_dir.display) {
         return fail(Failure::Denied(why.to_string()));
     }
-    let executor = if approvals.recording {
-        ServingExecutor::Dedicated("recording")
-    } else {
-        executor
+    let executor = match (&approvals.room, approvals.recording, executor) {
+        (Some(crate::operator::Room::Pool(_)), true, _) => {
+            return fail(Failure::Denied("recording requires room: Process".into()));
+        }
+        (Some(crate::operator::Room::Pool(_)), false, ServingExecutor::Dedicated(reason)) => {
+            return fail(Failure::Denied(format!("{reason} requires room: Process")));
+        }
+        (_, true, _) => ServingExecutor::Dedicated("recording"),
+        (Some(crate::operator::Room::Process), false, ServingExecutor::Packed) => {
+            ServingExecutor::Dedicated("approved Room")
+        }
+        (_, false, executor) => executor,
     };
     let summary = match summary(ad, admitted.release(), approvals.old.as_deref()) {
         Ok(summary) => Summary {
@@ -856,8 +860,8 @@ fn work(
         },
         Err(why) => return fail(why),
     };
-    if let Some(hub) = &hub
-        && let Err(why) = hub.check(admitted.release(), &summary.bindings, &plan, executor)
+    if hub.is_some()
+        && let Err(why) = open_publish::Hub::check(admitted.release(), &summary.bindings)
     {
         return fail(why);
     }

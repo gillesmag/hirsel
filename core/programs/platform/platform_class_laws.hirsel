@@ -80,7 +80,10 @@ fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
 // Approves the class `repos` of `children` on the rig's Hub `hub`.
 fn class_on(mut r: Rig, children: u32) waits {
     let line = ClassLine(
-        template: fixed_line(image(), list.new()),
+        code: Pinned(image()),
+        ceiling: list.new(),
+        room: None,
+        fork: None,
         children: children,
         memory: None,
         retire: Keep,
@@ -555,7 +558,10 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
     let cut = {
         let t = view r.h.t
         let line = ClassLine(
-            template: fixed_line(bytes_of(32u64, 31u8), list.new()),
+            code: Pinned(bytes_of(32u64, 31u8)),
+            ceiling: list.new(),
+            room: None,
+            fork: None,
             children: 3u32,
             memory: None,
             retire: Keep,
@@ -1026,11 +1032,10 @@ fn harness_open_class_publish_and_upgrade(
     open_apps: places.Places,
     closed_apps: places.Places,
 ) -> Result[(), ()] waits {
-    let mut allowed_grants: List[String] = list.new()
-    list.push(mut allowed_grants, "Clock")
+    let allowed_grants: List[String] = list.new()
     let tree1 = harness_tree("local/app_v1", clone(allowed_grants), "pub fn main() -> () { () }")
     match places.publish(closed_apps, clone(tree1)) {
-        Error(Denied(why)) if why == "the class is not open" => (),
+        Error(Denied(why)) if why == "the class pins its code" => (),
         _ => fail("closed class did not refuse publish as not open"),
     }
     let Ok(Created(fixed_reach)) = places.ensure(closed_apps, b"fixed-1", b"seed-f") else {
@@ -1045,7 +1050,7 @@ fn harness_open_class_publish_and_upgrade(
     let bad_tree = harness_tree("local/app_bad", take bad_grants, "pub fn main() -> () { () }")
     match places.publish(open_apps, take bad_tree) {
         Error(Denied(why)) if why == "Net" => (),
-        _ => fail("open class did not refuse grant outside allow list"),
+        _ => fail("open class did not refuse grant outside its empty ceiling"),
     }
     let Ok(pub1) = places.publish(open_apps, clone(tree1)) else {
         fail("open class did not publish tree1")
@@ -1604,7 +1609,10 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
     stream_host(mut r)
     add(mut r, "hub", "ci")
     let mut line = ClassLine(
-        template: fixed_line(image(), list.new()),
+        code: Pinned(image()),
+        ceiling: list.new(),
+        room: None,
+        fork: None,
         children: 4u32,
         memory: None,
         retire: Keep,
@@ -1709,7 +1717,10 @@ fn fleet_class_delete_isolates_the_retired_seat(c: Clock, rnd: Random) -> Result
     stream_host(mut r)
     add(mut r, "hub", "ci")
     let line = ClassLine(
-        template: fixed_line(image(), list.new()),
+        code: Pinned(image()),
+        ceiling: list.new(),
+        room: None,
+        fork: None,
         children: 1u32,
         memory: None,
         retire: Delete,

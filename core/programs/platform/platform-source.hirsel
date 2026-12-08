@@ -833,7 +833,7 @@ fn group_already_at(
         if option.is_some(c.ending) || option.is_some(c.pending) {
             return None
         }
-        if let FixedTemplate(_) = c.template {
+        if let Pinned(_) = c.code {
             if option.is_none(c.image) {
                 return None
             }

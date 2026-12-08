@@ -1,6 +1,5 @@
 #[test]
 fn fixed_class_projects_the_verified_secret_slots() {
-    use crate::operator::FixedLine;
     use hirsel_core_driver::code_admission::{ObjectKind, limits::control_limits};
     use hirsel_core_driver::code_store::CodeStore;
     use hirsel_core_driver::native::recipe_grants::EntryBinding;
@@ -55,11 +54,6 @@ fn fixed_class_projects_the_verified_secret_slots() {
     assert!(code.path(ObjectKind::Recipe, root).exists());
     drop(published);
 
-    let mut line = FixedLine {
-        recipe: root.0,
-        bindings: Vec::new(),
-    };
-    line.resolve_bindings(&code, &control_limits()).unwrap();
     let id = attempt(51);
     rig.ask(Request::Admit(
         group(),
@@ -93,7 +87,6 @@ fn fixed_class_projects_the_verified_secret_slots() {
             policy: None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(line.bindings, expected);
     assert_eq!(summary.bindings, expected);
     assert_eq!(summary.dedicated.as_deref(), Some("Program"));
     assert_eq!(summary.grants.added.len(), 1);

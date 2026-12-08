@@ -1,8 +1,5 @@
-// G-33 (9311) class template binding admission laws (launch.md "The class line", "Open
-// classes"). The operator's class line and the verified recipe summary each carry typed
-// bindings (`launcher.Binding`); admission compares them by value, never as display text.
-// Compiler's projection parity law pins that the CLI and the recipe projector give the same
-// binding for one spelling, so each side here is that one binding.
+// Class admission laws. The host checks verified Serve bindings against the operator's
+// valued ceiling at the production admission and publication entry points.
 // G-33 (9311): a fixed class whose template binds a sealed Secret is admitted Dedicated. The
 // class line `Secret:pin=sealed:churn_pin mac` and the recipe's verified binding are the same
 // typed binding. Red while admission compared the operator's and the projector's display text.
@@ -34,7 +31,7 @@ fn class_template_secret_binding_admitted(c: Clock, rnd: Random) -> Result[(), (
 }
 
 // G-33 (9311): a fixed line approves one binding exactly. A verified Secret binding that
-// differs from the line's in its parameter, its slot, its source or its policy is refused
+// differs from the line's in its parameter, its source or its policy is refused
 // Invalid naming the binding, assembles nothing and leaves no class row. Red when admission
 // compares kinds, or any field of the binding is ignored.
 @test
@@ -52,18 +49,6 @@ fn class_template_binding_identity(c: Clock, rnd: Random) -> Result[(), ()] wait
         ),
         "G-33: a Secret bound to another parameter was admitted",
     )
-    let mut slot = sealed_pin()
-    slot.slot = 2u32
-    expect(
-        sealed_refused(
-            mut r,
-            61u8,
-            "slot",
-            take slot,
-            "the template of Places `repos` uses an unapproved grant: Secret:pin=sealed:churn_pin mac",
-        ),
-        "G-33: a Secret bound at another slot was admitted",
-    )
     let mut source = sealed_pin()
     source.values[0u64] = "sealed:other_pin"
     expect(
@@ -77,14 +62,14 @@ fn class_template_binding_identity(c: Clock, rnd: Random) -> Result[(), ()] wait
         "G-33: a Secret read from another source was admitted",
     )
     let mut policy = sealed_pin()
-    policy.policy = Some(bytes_of(32u64, 9u8))
+    policy.values[1u64] = "kdf"
     expect(
         sealed_refused(
             mut r,
             63u8,
             "policy",
             take policy,
-            "the template of Places `repos` uses an unapproved grant: Secret:pin=sealed:churn_pin mac",
+            "the template of Places `repos` uses an unapproved grant: Secret:pin=sealed:churn_pin kdf",
         ),
         "G-33: a Secret under another policy was admitted",
     )
@@ -150,6 +135,126 @@ fn open_template_kind_ceiling(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
+// A published template gets its native approval from the class reviewed by the operator.
+@test
+fn published_valued_ceiling(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let mut line = open_class(2u32)
+    let exact = "Connect 0.0.0.0/0 443-443 public"
+    let bindings: List[
+        launcher.Binding,
+    ] = [
+        bound(Foreign, 0u32, "native", ["local/tool@1/native/Interface"], None),
+        bound(Exec, 1u32, "worker", ["exec.hcfg", "worker"], Some(bytes_of(32u64, 1u8))),
+        bound(Secret, 2u32, "token", ["sealed:api", "tls_send(api.example.test)"], None),
+        bound(Cred, 3u32, "bucket", ["sealed:bucket_api", "mac"], None),
+        bound(Net, 4u32, "out", [clone(exact)], None),
+    ]
+    line.ceiling = ceiling_of(bindings)
+    let mut pool: operator.ClassLine = clone(line)
+    pool.room = Some(Pool("shared"))
+    let rejected = propose(mut r, request_id(71u64), hub_with_class("refused", [pool]))
+    expect(
+        invalid_with(
+            r,
+            rejected,
+            "Places `repos`: Foreign=local/tool@1/native/Interface requires room: Process",
+        )
+            && admits(r) == 0u64
+            && option.is_none(must(group_row(r.h, "refused"), "row")),
+        "the host accepted a Pool for a process-owning ceiling",
+    )
+
+    let request = request_id(72u64)
+    let _ = propose(mut r, request, hub_with_class("hub", [clone(line)]))
+    let Some(AwaitDecision(shown)) = status_of(mut r, request) else {
+        fail("the published ceiling did not wait for operator approval")
+    }
+    {
+        let text = shown.grants.added[0u64]
+        expect(
+            string.contains(text, "HOST: this code can act as this host's operator")
+                && string.contains(text, exact)
+                && string.contains(text, "the peer can echo secret bytes")
+                && string.contains(text, "runs: Process")
+                && admits(r) == 0u64,
+            "the decision must show the literal authority before any admission",
+        )
+    }
+    let _ = decide_with(mut r, request, take shown, Approve(runner.fate.none()))
+    let rows = class_rows(r, "hub")
+    expect(
+        list.len(rows) == 1u64
+            && rows[0u64].0 == "repos"
+            && plan_bytes(rows[0u64].1.ceiling) == plan_bytes(line.ceiling),
+        "the held class must carry the ceiling the operator approved",
+    )
+
+    // Use a serving Hub with this exact approved line to exercise the publication entry.
+    let mut publisher = rig(c, rnd, 4u64)
+    add(mut publisher, "hub", "t")
+    let _ = must(
+        class_approve(mut publisher.h, repos(), approved_line(line)),
+        "approve reviewed class",
+    )
+    op_wake(mut publisher, "hub")
+    let hub = last(publisher, "hub")
+    open_place_ask(mut publisher, hub, 1u64, open_publish_request("approved"))
+    expect(
+        list.any(
+            publisher.asked,
+            fn(q: launcher.Request) -> bool {
+                match q {
+                    Admit(_, _, HubSource(_, _), approved, _) => match approved.room {
+                        Some(Process) => true,
+                        _ => false
+                    }
+                        && list.len(approved.foreign) == 1u64
+                        && approved.foreign[0u64] == "local/tool@1/native/Interface"
+                        && list.len(approved.exec) == 1u64
+                        && approved.exec[0u64] == "exec.hcfg worker",
+                    _ => false,
+                }
+            },
+        ),
+        "publication must carry both native approvals and force the process backend",
+    )
+    finish_open_publish_with(
+        mut publisher,
+        88u8,
+        20u64,
+        launcher.no_grants(),
+        clone(bindings),
+        list.new(),
+    )
+    expect(
+        are_publish_bytes(open_place_answer(publisher, hub, 1u64), 88u8),
+        "approved grants must publish",
+    )
+
+    let before = catalog_version(publisher)
+    let mut exceeded = take bindings
+    exceeded[4u64].values = ["Connect 0.0.0.0/0 443-443"]
+    open_place_ask(mut publisher, hub, 2u64, open_publish_request("nonpublic"))
+    let attempt = open_publish_admitted(
+        mut publisher,
+        89u8,
+        launcher.no_grants(),
+        take exceeded,
+        list.new(),
+    )
+    expect(
+        open_place_answer(publisher, hub, 2u64)
+            == Some(place_denied("the template exceeds the class line"))
+            && !asked_assemble(publisher, attempt)
+            && catalog_version(publisher) == before,
+        "broader network authority assembled or changed the catalog",
+    )
+    unplug(mut r)
+    unplug(mut publisher)
+    Ok(())
+}
+
 // Approves a `repos` Hub named `name` whose line binds `sealed_pin()`, answers its template
 // with `secret` beside Clock, and gives whether that was refused with `why` before assembly.
 fn sealed_refused(
@@ -188,7 +293,8 @@ fn sealed_bindings(take secret: launcher.Binding) -> List[launcher.Binding] {
 // The `repos` class line of `template` approving `sealed_bindings(sealed_pin())`.
 fn sealed_line(template: Bytes) -> operator.ClassLine {
     let mut line = repos_class()
-    line.template = fixed_line(clone(template), sealed_bindings(sealed_pin()))
+    line.code = Pinned(clone(template))
+    line.ceiling = ceiling_of(sealed_bindings(sealed_pin()))
     line
 }
 
@@ -224,9 +330,16 @@ fn repos_bindings() -> List[launcher.Binding] {
     out
 }
 
-// A fixed class template of `recipe` whose line approves `bindings`.
-fn fixed_line(take recipe: Bytes, take bindings: List[launcher.Binding]) -> operator.ClassTemplate {
-    FixedTemplate(operator.FixedLine(recipe: take recipe, bindings: take bindings))
+fn ceiling_of(bindings: List[launcher.Binding]) -> List[operator.CeilingBinding] {
+    let mut ceiling: List[operator.CeilingBinding] = list.new()
+    list.map(
+        mut ceiling,
+        bindings,
+        fn(b: launcher.Binding) -> operator.CeilingBinding {
+            binding_scope(b)
+        },
+    )
+    ceiling
 }
 
 // The verifier admits template admission `a` with the template's own verified `bindings`.
@@ -259,7 +372,8 @@ fn env_executor_preview(mut r: Rig) waits {
     let mut env_bindings = repos_bindings()
     list.push(mut env_bindings, bound(Env, 2u32, "env", ["LANG"], None))
     let mut env_line = repos_class()
-    env_line.template = fixed_line(clone(env_t), clone(env_bindings))
+    env_line.code = Pinned(clone(env_t))
+    env_line.ceiling = ceiling_of(env_bindings)
     let env_a = approve_class_hub(mut r, request_id(44u64), "process", clone(env_t), take env_line)
     template_executor(mut r, env_a, clone(env_t), take env_bindings, Some("Env"))
     template_built(mut r, env_a, bytes_of(32u64, 28u8))
@@ -269,10 +383,11 @@ fn env_executor_preview(mut r: Rig) waits {
     )
     let rows = class_rows(r, "process")
     let (param, row) = rows[0u64]
-    let preview = class_line(row_line(param, row), "ci", row_executor(row))
+    let preview = class_line(row_line(param, row), "ci", "process")
     expect(
-        string.contains(preview, "(dedicated: reaches Env)")
-            && !string.contains(preview, "(packed)"),
+        string.contains(preview, "Env=LANG")
+            && string.contains(preview, "runs: Process")
+            && string.contains(preview, "HOST: this code can act as this host's operator"),
         "deploy preview printed the wrong executor for the admitted class",
     )
 }

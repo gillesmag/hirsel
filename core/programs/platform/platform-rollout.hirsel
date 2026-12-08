@@ -75,6 +75,7 @@ fn class_first_start(
     g.assembly = clone(built.assembly)
     g.class_root_limit = built.selection.root_limit
     g.class_binding = clone(built.selection.binding)
+    g.room = Some(clone(built.selection.room))
     g.memory = c.memory
     st(store.put(mut tx, t.groups, name, g))?
     Ok(take g)
@@ -178,8 +179,8 @@ fn roll_class_child(
     if let Ok(Some(_)) = class_failure(h, name, built.selection.revision) {
         return
     }
-    let class_recipe: Option[Bytes] = match view c.template {
-        FixedTemplate(fixed) if list.len(fixed.recipe) == 32u64 => Some(clone(fixed.recipe)),
+    let class_recipe: Option[Bytes] = match view c.code {
+        Pinned(recipe) if list.len(recipe) == 32u64 => Some(clone(recipe)),
         _ => None,
     }
     if let Ok(
@@ -249,14 +250,13 @@ fn class_rollouts(
         if option.is_some(c.ending) {
             continue
         }
-        let recipe: operator.ClassTemplate = match view c.pending {
-            Some((_, line)) => clone(line.template),
-            None => clone(c.template),
+        let recipe: operator.Code = match view c.pending {
+            Some((_, line)) => clone(line.code),
+            None => clone(c.code),
         }
-        let FixedTemplate(fixed) = take recipe else {
+        let Pinned(take root) = take recipe else {
             continue
         }
-        let root: Bytes = clone(fixed.recipe)
         if option.is_some(c.pending) || option.is_none(c.image) {
             let mut pending_count = 0u32
             let mut groups = st(store.scan(reader, snap, h.t.groups, Unbounded, Unbounded))?

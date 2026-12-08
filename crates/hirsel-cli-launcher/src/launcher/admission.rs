@@ -71,6 +71,7 @@ pub struct Approvals {
     pub old: Option<Vec<u8>>,
     pub packages: Vec<[u8; 32]>,
     pub publish: Option<PublishLimits>,
+    pub room: Option<crate::operator::Room>,
 }
 
 /// What the host compares before `Assemble`: the new and old root limits, the grant diff

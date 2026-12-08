@@ -215,6 +215,15 @@ pub(super) fn auto_approve(
         }
         let (plan, hash) = current(target, authority, d, wait)?;
         let doc = match approve {
+            DeployApprove::All
+                if plan.facts.stage == DecisionStage::Class
+                    || plan
+                        .create
+                        .as_ref()
+                        .is_some_and(|group| !group.classes.is_empty()) =>
+            {
+                break;
+            }
             DeployApprove::All => approve_plan_decision(&plan, &hash)?,
             DeployApprove::Held => {
                 let facts = &plan.facts;

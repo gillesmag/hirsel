@@ -396,6 +396,7 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
     };
 
     let (creation_plan, creation_hash) = make_plan(DecisionStage::Creation, &[]);
+    let (class_plan, class_hash) = make_plan(DecisionStage::Class, &[]);
     let creation_plan_server = creation_plan.clone();
     let creation_hash_server = creation_hash.clone();
     let prepared_plan_server = prepared_plan.clone();
@@ -410,6 +411,11 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
             Answer::Plan(creation_plan_server.clone(), creation_hash_server.clone()),
         );
         drop(s);
+
+        let (mut client, ask) = accept_pinned(&listener);
+        assert_eq!(ask, Ask::Plan(op_server.clone()));
+        write_ans(&mut client, Answer::Plan(class_plan, class_hash));
+        drop(client);
 
         // Case B: --approve all across Creation -> Prepared -> Installed.
         let (mut s, req) = accept_pinned(&listener);
@@ -521,6 +527,22 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
         None,
         None,
         &DeployApprove::Held,
+        &mut env,
+    )
+    .unwrap();
+    assert_eq!(env.exit, 75);
+    assert_eq!(env.outcome.kind, "AwaitDecision");
+
+    decision::auto_approve(
+        &target,
+        authority,
+        &operation,
+        &loc,
+        None,
+        None,
+        None,
+        None,
+        &DeployApprove::All,
         &mut env,
     )
     .unwrap();

@@ -7,9 +7,12 @@ pub fn inspect_packed_place(
     compiler: hirsel_core_ids::CompilerIdentity,
     args: &[std::ffi::OsString],
     preview: bool,
+    executable: bool,
 ) -> i32 {
     let (flag, answer) = if preview {
         ("--preview", "Preview")
+    } else if executable {
+        ("--describe-executable", "Describe")
     } else {
         ("--describe", "Describe")
     };
@@ -43,20 +46,31 @@ pub fn inspect_packed_place(
         return 2;
     };
     let root = ObjectRef { hash, len };
-    let module = PathBuf::from(module);
     let Ok(n_place) = n_place.to_str().unwrap_or("").parse::<u64>() else {
         eprintln!("hirsel pack host {flag}: invalid n_place");
         return 2;
     };
-    let result = inspect_packed_inner(
-        compiler,
-        &code,
-        root,
-        decoded_bytes,
-        &module,
-        n_place,
-        preview,
-    );
+    let result = if executable {
+        let digest = module
+            .to_str()
+            .and_then(|text| hirsel_core_driver::native::recipe_build::parse_root(text).ok());
+        match digest {
+            Some(digest) => {
+                inspect_executable(compiler, &code, root, decoded_bytes, digest, n_place)
+            }
+            None => Err("invalid executable digest".into()),
+        }
+    } else {
+        inspect_packed_inner(
+            compiler,
+            &code,
+            root,
+            decoded_bytes,
+            &PathBuf::from(module),
+            n_place,
+            preview,
+        )
+    };
     match result {
         Ok(result) => {
             let _ = hirsel_guard::output::stderr().write_all(&result.stderr);
@@ -126,6 +140,45 @@ fn inspect_packed_inner(
         }
         launch = launch.with_preview(input);
     }
+    release
+        .describe_packed(&launch)
+        .map_err(|error| error.to_string().into())
+}
+
+// The verified dedicated executable can contain native imports. Evaluate the
+// checked Serve entry without grants, without loading or running that executable.
+fn inspect_executable(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    code: &std::path::Path,
+    root: ObjectRef,
+    decoded_bytes: u64,
+    digest: ContentHash,
+    n_place: u64,
+) -> Result<hirsel_core_driver::test_eval::Evaluated, Error> {
+    use hirsel_core_driver::code_admission::{AdmissionLimits, admit_local};
+    let limits = AdmissionLimits {
+        recipe_bytes: usize::try_from(root.len).map_err(|_| "recipe length exceeds the host")?,
+        decoded_bytes: usize::try_from(decoded_bytes)
+            .map_err(|_| "decoded length exceeds the host")?,
+        ..local_admission_limits()
+    };
+    let release = admit_local(
+        compiler,
+        &CodeStore::new(code),
+        root.hash,
+        &limits,
+        &NativeSemantics,
+    )?;
+    let recipe = release.recipe();
+    let entry = recipe.serve().ok_or("the release has no Serve entry")?;
+    let revision = hirsel_core_ir::code_revision(entry.address);
+    let launch = hirsel_core_ids::launch::Metadata::embedded(
+        Some(digest.0),
+        &recipe.launch.target,
+        n_place,
+        true,
+    )
+    .with_launch_identity(Some(revision.0), true);
     release
         .describe_packed(&launch)
         .map_err(|error| error.to_string().into())

@@ -20,10 +20,11 @@ fn deployment_stack_recipe_requirement_follows_role_and_class_references() {
             )))"#
         )
     };
-    let implicit = r#"Open(param: "child", templates: 2, children: 1, retire: Keep)"#;
+    let implicit =
+        r#"Class(param: "child", code: Published("child", 2), children: 1, retire: Keep)"#;
     let explicit =
-        r#"Open(param: "apps", template: Some("child"), templates: 2, children: 1, retire: Keep)"#;
-    let fixed = r#"Class(param: "fixed", template: Some("child"), children: 1, retire: Keep)"#;
+        r#"Class(param: "apps", code: Published("child", 2), children: 1, retire: Keep)"#;
+    let fixed = r#"Class(param: "fixed", code: Pinned("child"), children: 1, retire: Keep)"#;
     let open_then_fixed = format!("{implicit}, {fixed}");
     let fixed_then_open = format!("{fixed}, {explicit}");
     let all_open = format!("{implicit}, {explicit}");
@@ -293,7 +294,7 @@ fn deployment_roots_keep_grants_in_the_program() {
     .unwrap();
     for field in [
         "places:[], grants:[Clock]",
-        "places:[Class(param:\"children\", children:1, retire:Keep, grants:[Clock])]",
+        "places:[Class(param:\"children\", code:Pinned(\"child\"), children:1, retire:Keep, grants:[Clock])]",
     ] {
         let refusal = read(&package(field)).unwrap_err();
         assert_eq!(refusal.issues[0].message, "unknown field");
@@ -465,7 +466,7 @@ fn deployment_stack_checks_dependencies_and_routes() {
         (
             stack.replace(
                 "places: [],",
-                r#"places:[Class(param:"tenant", children:1, retire:Keep)],"#,
+                r#"places:[Class(param:"tenant", code:Pinned("tenant"), children:1, retire:Keep)],"#,
             ),
             "template",
         ),

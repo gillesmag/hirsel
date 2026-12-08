@@ -204,7 +204,7 @@ impl ChildSupervisor {
 
     /// Hello: every request a host had is answered `Unavailable`.
     pub(super) fn abandon_places(&mut self) {
-        if let Some(pack) = self.pack.as_mut() {
+        for pack in self.pack.iter_mut().chain(self.named_packs.values_mut()) {
             for prepared in pack.starting.values_mut() {
                 if let Some(stream) = prepared.places.as_mut() {
                     stream.abandon();
@@ -243,11 +243,9 @@ impl ChildSupervisor {
     }
 
     fn places_of(&mut self, child: &Child) -> Option<&mut PlacesStream> {
-        if let Some(stream) = self
-            .pack
-            .as_mut()
-            .and_then(|pack| pack.starting.get_mut(child))
-            .and_then(|prepared| prepared.places.as_mut())
+        if let Some(stream) =
+            super::packed::starting_in(&mut self.pack, &mut self.named_packs, child)
+                .and_then(|prepared| prepared.places.as_mut())
         {
             return Some(stream);
         }

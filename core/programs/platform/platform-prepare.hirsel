@@ -1536,7 +1536,7 @@ fn prep_pending(
     }
     let launch = serving_launch(
         name,
-        g,
+        candidate_room(g, deploying.class_rollout),
         c,
         activation,
         p.assembly,

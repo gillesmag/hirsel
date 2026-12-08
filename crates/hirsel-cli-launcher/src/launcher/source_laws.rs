@@ -656,13 +656,13 @@ fn law_gate_denies_authority_and_reads_the_verdict() {
     rig.launcher.admit_with(admission).unwrap();
     rig.bind();
     let mut next = 0;
-    let mut admit = |rig: &mut Rig<Stores>, bytes: &[u8], gate: bool| {
+    let mut run = |rig: &mut Rig<Stores>, input, approvals| {
         next += 1;
         rig.ask(Request::Admit(
             group(),
             attempt(next),
-            Input::Source(bytes.to_vec(), gate),
-            Approvals::default(),
+            input,
+            approvals,
             super::admit::fixture_deadline_ms(),
         ));
         // A cold compile of core takes longer than `until` waits.
@@ -678,6 +678,32 @@ fn law_gate_denies_authority_and_reads_the_verdict() {
         }
         rig.ask(Request::Release(attempt(next)));
         seen
+    };
+    let test_exec = tree(
+        r#"grants: [Exec(policy: "exec.hcfg", profiles: ["worker"])], runs: []"#,
+        "@test\nfn test_worker() -> Result[(), ()] { Ok(()) }\n",
+    );
+    let answered = run(
+        &mut rig,
+        Input::HubSource(test_exec, 64 << 20),
+        Approvals {
+            exec: vec!["exec.hcfg worker".into()],
+            room: Some(crate::operator::Room::Process),
+            ..Approvals::default()
+        },
+    );
+    assert!(
+        matches!(answered.as_slice(), [Event::AdmissionFailed(_, Failure::Denied(text))]
+            if text == "law gate: tests may not be granted Exec"),
+        "approved serving Exec reached the law gate: {answered:?}"
+    );
+    assert!(!state.join("test-results").exists());
+    let mut admit = |rig: &mut Rig<Stores>, bytes: &[u8], gate: bool| {
+        run(
+            rig,
+            Input::Source(bytes.to_vec(), gate),
+            Approvals::default(),
+        )
     };
     let recipes = || -> BTreeSet<PathBuf> {
         let code = CodeStore::new(state.join("code"));
@@ -893,11 +919,17 @@ fn law_gate_reads_a_report_of_any_size() {
         .unwrap()
     };
     let big = format!(
-        r#"printf '{{"passed":true,"tests":[{{"definition":"t","passed":true,"pad":"'; head -c {pad} /dev/zero | tr '\0' a; printf '"}}]}}'"#
+        r#"printf '{{"result":{{"passed":true,"tests":[{{"definition":"t","passed":true,"pad":"'; head -c {pad} /dev/zero | tr '\0' a; printf '"}}]}}}}'"#
     );
     assert_eq!(run(big), Verdict::Green);
+    assert_eq!(
+        run(
+            r#"printf '{"error":{"code":"no_tests"},"result":{"passed":false,"tests":[]}}'"#.into()
+        ),
+        Verdict::Green
+    );
     assert!(matches!(
-        run(r#"printf '{"passed":true,"tests":['"#.into()),
+        run(r#"printf '{"result":{"passed":true,"tests":['"#.into()),
         Verdict::Red(rows) if rows.len() == 1 && rows[0].contains("is not JSON")
     ));
 }

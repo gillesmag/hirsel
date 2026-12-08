@@ -13,7 +13,10 @@ pub type ClassId: codec + send {
 // The approved facts of a class line. A child's Store is its own group's directory or Fleet
 // seat, named by its 41-character PlaceKey.
 pub type ClassLine: codec + send {
-    template: operator.ClassTemplate,
+    code: operator.Code,
+    ceiling: List[operator.CeilingBinding],
+    room: Option[operator.Room],
+    fork: Option[bool],
     children: u32,
     memory: Option[u64],
     retire: Disposition
@@ -35,6 +38,7 @@ pub type ClassImage: codec + send {
 
 type ClassSelection: codec + send {
     revision: launcher.Attempt,
+    room: operator.Room,
     root_limit: u64,
     binding: Bytes,
 }
@@ -49,7 +53,10 @@ pub type Executor: codec + send = Packed | Dedicated(String)
 // slot 0 and has no `class_tags` entry, which marks it legacy; its node-local child count and
 // secret are dropped, never imported.
 type ClassRow: codec + send {
-    template: operator.ClassTemplate,
+    code: operator.Code,
+    ceiling: List[operator.CeilingBinding],
+    room: Option[operator.Room],
+    fork: Option[bool],
     children: u32,
     removed count: u32,
     slot: u32 = 0u32,
@@ -121,9 +128,9 @@ fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine) -> Result[()
             None,
             (store.copy_env(class), store.copy_env(line), store.copy_env(t)),
             fn(mut tx, env) -> Result[(), Refused] {
-                let harness: Option[ClassImage] = match env.1.template {
-                    FixedTemplate(fixed) => Some(harness_class_image(fixed.recipe)),
-                    OpenTemplate(_) => None,
+                let harness: Option[ClassImage] = match env.1.code {
+                    Pinned(recipe) => Some(harness_class_image(recipe)),
+                    Published(_, _) => None,
                 }
                 class_put(mut tx, env.2, env.0, env.1, harness)
             },
@@ -153,8 +160,8 @@ fn class_put(
     line: ClassLine,
     built: Option[ClassImage],
 ) -> Result[(), Refused] {
-    if let FixedTemplate(fixed) = line.template {
-        if list.len(fixed.recipe) != 32u64 {
+    if let Pinned(recipe) = line.code {
+        if list.len(recipe) != 32u64 {
             return Error(Missing("class template"))
         }
     }
@@ -169,7 +176,10 @@ fn class_put(
         }
     }
     let mut row = ClassRow(
-        template: clone(line.template),
+        code: clone(line.code),
+        ceiling: clone(line.ceiling),
+        room: clone(line.room),
+        fork: line.fork,
         children: line.children,
         slot: 0u32,
         memory: line.memory,
@@ -325,6 +335,7 @@ fn harness_class_image(assembly: Bytes) -> ClassImage {
         n_place: 1u64,
         selection: ClassSelection(
             revision: launcher.Attempt(hi: 0u64, lo: 0u64),
+            room: Process,
             root_limit: 0u64,
             binding: clone(assembly),
         ),
@@ -332,7 +343,9 @@ fn harness_class_image(assembly: Bytes) -> ClassImage {
 }
 
 fn same_class_template(c: ClassRow, line: ClassLine) -> bool {
-    plan_bytes(c.template) == plan_bytes(line.template)
+    plan_bytes(c.code) == plan_bytes(line.code)
+        && plan_bytes(c.ceiling) == plan_bytes(line.ceiling)
+        && plan_bytes(c.room) == plan_bytes(line.room)
 }
 
 // The decision owns the replacement while its admission checks the recipe. A failed
@@ -349,7 +362,7 @@ fn stage_class(
         if option.is_some(c.ending) {
             return Error(Retiring)
         }
-        if !is_open(line.template) && !same_class_template(c, line) {
+        if !is_published(line.code) && !same_class_template(c, line) {
             check_fixed_cutovers(tx, t, class)?
             c.pending = Some((clone(request), clone(line)))
             return st(store.put(mut tx, t.classes, class, c))
@@ -378,17 +391,36 @@ fn discard_class_replacements(
     Ok(())
 }
 
+fn pending_line(param: String, line: ClassLine) -> operator.ClassLine {
+    operator.ClassLine(
+        param: string.from(param),
+        code: clone(line.code),
+        ceiling: clone(line.ceiling),
+        children: int.widen(line.children),
+        memory: line.memory,
+        retire: match line.retire {
+            Keep => KeepDisposal,
+            Delete => DeleteDisposal,
+        },
+        room: clone(line.room),
+        fork: line.fork,
+    )
+}
+
 // A class row as its document line.
 fn row_line(param: String, c: ClassRow) -> operator.ClassLine {
     operator.ClassLine(
         param: string.from(param),
-        template: clone(c.template),
+        code: clone(c.code),
+        ceiling: clone(c.ceiling),
         children: int.widen(c.children),
         memory: c.memory,
         retire: match c.retire {
             Keep => KeepDisposal,
             Delete => DeleteDisposal,
         },
+        room: clone(c.room),
+        fork: c.fork,
     )
 }
 
@@ -423,9 +455,9 @@ fn class_reshaped(
 ) -> Option[String] {
     for line in lines {
         for (param, c) in live {
-            if param == line.param && is_open(c.template) != is_open(line.template) {
+            if param == line.param && is_published(c.code) != is_published(line.code) {
                 return Some(
-                    "Place class `\(param)` changes between a recipe and Open: drop the class and declare it again",
+                    "Place class `\(param)` changes code between Pinned and Published: drop the class and declare it again",
                 )
             }
         }
@@ -433,10 +465,10 @@ fn class_reshaped(
     None
 }
 
-fn is_open(t: operator.ClassTemplate) -> bool noalloc {
+fn is_published(t: operator.Code) -> bool noalloc {
     match t {
-        OpenTemplate(_) => true,
-        FixedTemplate(_) => false,
+        Published(_, _) => true,
+        Pinned(_) => false,
     }
 }
 
@@ -463,7 +495,7 @@ fn class_changes(
         ) {
             continue
         }
-        list.push(mut g.dropped, class_line(old, tenant, row_executor(c)))
+        list.push(mut g.dropped, class_line(old, tenant, hub))
         if !list.any(
             lines,
             fn(line: operator.ClassLine) -> bool {
@@ -481,11 +513,11 @@ fn class_changes(
             },
         )
         if !same {
-            let mut shown = class_line(line, tenant, known_executor(live, line))
+            let mut shown = class_line(line, tenant, hub)
             for (param, row) in live {
                 if param == line.param {
                     let class = ClassId(hub: string.from(hub), param: string.from(param))
-                    string.push(mut shown, narrowed_class(h, class, row, line)?)
+                    string.push(mut shown, narrowed_class(h, class, tenant, row, line)?)
                 }
             }
             list.push(mut g.added, take shown)
@@ -553,16 +585,20 @@ fn class_approval_grants(
 fn narrowed_class(
     h: Host,
     class: ClassId,
+    tenant: String,
     before: ClassRow,
     after: operator.ClassLine,
 ) -> Result[String, Refused] waits {
-    let OpenTemplate(line) = view after.template else {
+    let Published(roots, _) = view after.code else {
         return Ok("")
     }
+    let room = class_room(after, tenant, class.hub)
+    let prior = class_room(row_line(class.param, before), tenant, class.hub)
+    let room_changed = plan_bytes(room) != plan_bytes(prior)
     let mut dropped_recipes: Map[Bytes, ()] = map.new()
     let mut templates = 0u64
     for template in before.published {
-        if !template_allowed(template, line) {
+        if room_changed || !template_allowed(template, after.ceiling, roots) {
             templates += 1u64
             map.insert(mut dropped_recipes, clone(template.recipe), ())
         }
@@ -590,24 +626,6 @@ fn narrowed_class(
         }
     }
     Ok("\n    narrowing refuses \(templates) templates and \(children) children")
-}
-
-fn row_executor(c: ClassRow) -> Option[Executor] {
-    match c.image {
-        Some(built) => Some(clone(built.executor)),
-        None => None,
-    }
-}
-
-// The executor already decided for `line`'s template on its parameter: a line that keeps
-// its template keeps its executor.
-fn known_executor(live: List[(String, ClassRow)], line: operator.ClassLine) -> Option[Executor] {
-    for (param, c) in live {
-        if param == line.param && plan_bytes(c.template) == plan_bytes(line.template) {
-            return row_executor(c)
-        }
-    }
-    None
 }
 
 // Holds Begin d of group `g` at a class decision when its document adds, changes or drops a
@@ -990,19 +1008,19 @@ fn cache_fill_child(
                 if option.is_some(hub.retiring) {
                     return Error(Retiring)
                 }
-                let class_template: operator.ClassTemplate = clone(c.template)
+                let class_template: operator.Code = clone(c.code)
                 let selected: Option[Bytes] = clone(env.3.template)
                 let (
                     assembly,
                     chosen,
                 ): (Bytes, Option[u64]) = match (take class_template, take selected) {
-                    (OpenTemplate(_), Some(recipe)) => {
+                    (Published(_, _), Some(recipe)) => {
                         let Some(at) = held_template(c, recipe) else {
                             return Error(Denied("the class no longer holds the template"))
                         }
                         (clone(c.published[at].assembly), Some(at))
                     },
-                    (FixedTemplate(_), None) => {
+                    (Pinned(_), None) => {
                         let Some(built) = view c.image else {
                             return Error(Missing("the class template is not assembled"))
                         }
@@ -1030,6 +1048,8 @@ fn cache_fill_child(
                 let mut g = add_group_rows(mut tx, env.0, spec, None, Some(clone(env.1)), None)?
                 g.class_key = clone(env.3.key)
                 g.class_seed = clone(env.3.seed)
+                let line = row_line(env.1.param, c)
+                g.room = Some(class_room(line, hub.tenant, env.1.hub))
                 if let Some(template_at) = chosen {
                     template_touch(mut c, template_at)
                     g.class_template = clone(env.3.template)

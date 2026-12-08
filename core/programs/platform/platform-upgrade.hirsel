@@ -67,11 +67,11 @@ fn upgrade_check(tx: store.Tx, t: Tables, row: RequestRow, control: bool) -> Res
         return Error(Denied("the upgrade has no target template"))
     }
     if let Some(line) = st(store.fetch(tx, t.classes, class))? {
-        if let OpenTemplate(allowed) = view line.template {
+        if let Published(roots, _) = view line.code {
             if option.is_none(line.ending)
                 && (control || option.is_some(held_template(line, previous))) {
                 if let Some(i) = held_template(line, recipe) {
-                    if template_allowed(line.published[i], allowed) {
+                    if template_allowed(line.published[i], line.ceiling, roots) {
                         return Ok(())
                     }
                 }
@@ -139,7 +139,7 @@ fn upgrade_begin(
     fates: places.Fates,
 ) -> Result[UpgradeStart, UpgradeStop] {
     let row = (st(store.fetch(tx, t.classes, class)) ?=> |_| MoveStore) ?=> |_| MoveDenied
-    let OpenTemplate(_) = view row.template else {
+    let Published(_, _) = view row.code else {
         return Error(MoveDenied)
     }
     let Some(name_view) = string.view_utf8(key) else {
@@ -263,7 +263,7 @@ fn upgrade_asked(
     let Ok(Some(line)) = class_catalog_row(h, class) else {
         return Some(place_tag(PLACE_DENIED))
     }
-    if !is_open(line.template) {
+    if !is_published(line.code) {
         return Some(place_tag(PLACE_DENIED))
     }
     // The Hub Runner sends an empty PlaceKey when its registry has no live child.
@@ -478,7 +478,7 @@ fn control_target_held(h: Host, name: String, assembly: Bytes) -> bool waits {
     let Ok(Some(line)) = class_catalog_row(h, class) else {
         return false
     }
-    let OpenTemplate(allowed) = view line.template else {
+    let Published(roots, _) = view line.code else {
         return false
     }
     let Some(i) = held_template(line, recipe) else {
@@ -486,7 +486,7 @@ fn control_target_held(h: Host, name: String, assembly: Bytes) -> bool waits {
     }
     option.is_none(line.ending)
         && line.published[i].assembly == assembly
-        && template_allowed(line.published[i], allowed)
+        && template_allowed(line.published[i], line.ceiling, roots)
 }
 
 // Delivered Fleet-signed horizon policies for a Place's pinned `scope` (9431 SPEC §4.3, D6).

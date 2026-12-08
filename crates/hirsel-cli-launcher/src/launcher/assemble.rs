@@ -32,6 +32,7 @@ fn native_assembly_failure(error: NativeStop) -> Failure {
 /// when a valid matching record already exists), and write the assembly record
 /// ("Durable publication" steps 1-3). The publish lock protects the selected cache hit
 /// or the newly written record until the worker sends the loop its reservation note.
+#[expect(clippy::too_many_arguments, reason = "assembly authority and deadline")]
 pub(super) fn assemble<'a>(
     ad: &'a Admission,
     admitted: AdmittedRelease<'_, RuntimeRelease>,
@@ -117,33 +118,33 @@ pub(super) fn assemble<'a>(
     native.recording = recording;
 
     let wants_packed = executor == ServingExecutor::Packed;
-    if hub.is_some() && !wants_packed {
-        return Err(Failure::Denied(
-            "the release has no packed serving image".into(),
-        ));
-    }
+    let describe_hub = |image: &Path, packed, digest, decoded_bytes| {
+        hub.as_ref()
+            .map(|hub| {
+                let (image_bytes, describe) = hub.describe(
+                    &installed.libexec("pack_host"),
+                    &ad.state.join("code"),
+                    hirsel_core_ir::release_recipe::ObjectRef {
+                        hash: root,
+                        len: recipe_bytes,
+                    },
+                    decoded_bytes,
+                    image,
+                    packed,
+                    digest,
+                    staging.path(),
+                    launch_allowance,
+                    ad.diagnostics_bytes,
+                )?;
+                Ok::<_, Failure>((image_bytes, recipe_bytes, describe))
+            })
+            .transpose()
+    };
 
     if wants_packed {
         let packed_toolchain = verified
             .packed_toolchain(&native)
             .map_err(native_assembly_failure)?;
-        let describe_hub = |hub: &open_publish::Hub<'_>, module_path: &Path, decoded_bytes: u64| {
-            let pack_host = installed.libexec("pack_host");
-            let (image_bytes, describe) = hub.describe(
-                &pack_host,
-                &ad.state.join("code"),
-                hirsel_core_ir::release_recipe::ObjectRef {
-                    hash: root,
-                    len: recipe_bytes,
-                },
-                decoded_bytes,
-                module_path,
-                staging.path(),
-                launch_allowance,
-                ad.diagnostics_bytes,
-            )?;
-            Ok::<_, Failure>((image_bytes, recipe_bytes, describe))
-        };
         if let Some((record, guard)) = cached_assembly(&ad.publish, || {
             ad.records
                 .find_cached(root, packed_toolchain, ContentHash::default(), false, true)
@@ -152,10 +153,7 @@ pub(super) fn assemble<'a>(
         {
             check(&record)?;
             let module_path = ad.records.module_path(record.identity);
-            let hub_image = hub
-                .as_ref()
-                .map(|hub| describe_hub(hub, &module_path, record.decoded_bytes))
-                .transpose()?;
+            let hub_image = describe_hub(&module_path, true, record.digest, record.decoded_bytes)?;
             within_deadline()?;
             drop(lease);
             return Ok((note(&record, hub_image)?, guard));
@@ -179,10 +177,8 @@ pub(super) fn assemble<'a>(
                     &module_bytes,
                 );
                 check(&record)?;
-                let hub_image = hub
-                    .as_ref()
-                    .map(|hub| describe_hub(hub, &product.executable, decoded_bytes))
-                    .transpose()?;
+                let hub_image =
+                    describe_hub(&product.executable, true, record.digest, decoded_bytes)?;
                 let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
                 within_deadline()?;
                 ad.records
@@ -192,13 +188,11 @@ pub(super) fn assemble<'a>(
                 drop(lease);
                 return Ok((note(&record, hub_image)?, guard));
             }
-            Err(NativeStop::Module(_)) if hub.is_some() => {
+            Err(NativeStop::Module(_)) => {
                 return Err(Failure::Denied(
                     "the release has no packed serving image".into(),
                 ));
             }
-            // PACK-3 unsupported: fall through to a dedicated executable for non-Hub releases.
-            Err(NativeStop::Module(_)) => {}
             Err(stop) => return Err(native_assembly_failure(stop)),
         }
     }
@@ -223,7 +217,13 @@ pub(super) fn assemble<'a>(
         }
         within_deadline()?;
         drop(lease);
-        return Ok((note(&record, None)?, guard));
+        let hub_image = describe_hub(
+            &ad.records.image_path(record.digest),
+            false,
+            record.digest,
+            record.decoded_bytes,
+        )?;
+        return Ok((note(&record, hub_image)?, guard));
     }
     let library = if native.optimize {
         installed
@@ -259,7 +259,13 @@ pub(super) fn assemble<'a>(
             }
             within_deadline()?;
             drop(lease);
-            Ok((note(&record, None)?, guard))
+            let hub_image = describe_hub(
+                &ad.records.image_path(record.digest),
+                false,
+                record.digest,
+                record.decoded_bytes,
+            )?;
+            Ok((note(&record, hub_image)?, guard))
         }
         Err(product) => {
             let record = product
@@ -271,7 +277,13 @@ pub(super) fn assemble<'a>(
                     .require_p3(ad.identity, record.link_closure)
                     .map_err(|e| unassembled(&e))?;
             }
-            let image = fs::read(product.executable).map_err(|e| unassembled(&e))?;
+            let image = fs::read(&product.executable).map_err(|e| unassembled(&e))?;
+            let hub_image = describe_hub(
+                &product.executable,
+                false,
+                record.digest,
+                record.decoded_bytes,
+            )?;
             let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
             within_deadline()?;
             ad.records
@@ -279,7 +291,7 @@ pub(super) fn assemble<'a>(
                 .map_err(|e| unassembled(&e))?;
             within_deadline()?;
             drop(lease);
-            Ok((note(&record, None)?, guard))
+            Ok((note(&record, hub_image)?, guard))
         }
     }
 }

@@ -771,11 +771,21 @@ pkg_v1.Package(
 A `pkg_v1.Stack` contains a map of stable member names to
 `StackMember(package: Package(...), recipe: Some("..."), role: Root | Template | Job)`.
 A recipe identifies an attested release by its 64-digit hexadecimal root.
-Root and Job members require a recipe. A Template may omit it only if at least
-one Open class references the member and no Fixed class references it.
-An Open class takes its grant and package-root policy from the member's Package.
-A class binds `param` to a Template member.
-Omitting the template name selects the member named by the parameter.
+Root and Job members require a recipe. A Template may omit it only if every
+reference to it uses `Published`. An unreferenced Template still requires a recipe.
+
+```hcfg
+Class(param: "boards", code: Pinned("board"), children: 4000, retire: Keep)
+Class(param: "apps", code: Published("app", 256), children: 16000,
+      memory_bytes: Some(33554432), retire: Delete, room: Some(Process))
+```
+
+The `code` member name is explicit. Both classes use the Template member's
+`Program.grants` as a valued ceiling, which is empty if the grants are omitted.
+`Published` also uses that member's pinned package roots. The operator approves
+the ceiling in deploy preview before template admission. A class can declare
+`room: Some(Pool("name"))` or `room: Some(Process)` and
+`fork: Some(true)` to approve copying retained state between children.
 `Started(name)`, `Healthy(name)` and `Optional(name)` refer to roots.
 `CompletedJob(name)` and the names in `jobs` refer to Job members.
 A secret binding maps a Program Secret parameter to the host-local name in its

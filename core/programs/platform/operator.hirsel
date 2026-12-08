@@ -57,33 +57,30 @@ pub type Front: codec + send {
 }
 
 // One Place class of a Hub's group document (launch.md "Place classes"): the Hub's `Places`
-// entry parameter it binds, its template and authority, the child bound, the release
+// entry parameter it binds, its code and ceiling, the child bound, the release
 // memory allowance and the disposition at removal.
 pub type ClassLine: codec + send {
     param: String,
-    template: ClassTemplate,
+    code: Code,
+    ceiling: List[CeilingBinding],
     children: u64,
     memory: Option[u64],
-    retire: Disposal
+    retire: Disposal,
+    room: Option[Room],
+    fork: Option[bool]
 }
 
-// A fixed class names its template recipe's 32-byte hash. An open class names none: the Hub
-// publishes its templates (launch.md "Open classes").
-pub type ClassTemplate: codec + send = FixedTemplate(FixedLine) | OpenTemplate(OpenLine)
+// A pinned recipe hash or the package roots and template budget for Hub publication.
+pub type Code: codec + send = Pinned(Bytes) | Published(List[Bytes], u32)
 
-pub type FixedLine: codec + send {
-    recipe: Bytes,
-    bindings: List[launcher.Binding]
-}
+pub type Room: codec + key + send = Pool(String) | Process
 
-pub type OpenKind: codec + key + send = Clock | Random | Tasks
-
-// The facts only an open line states: the 32-byte package roots a template may link, and how
-// many templates the class holds at once.
-pub type OpenLine: codec + send {
-    package_roots: List[Bytes],
-    templates: u32,
-    kinds: List[OpenKind]
+// Values use the recipe's canonical encoding. Secret and Cred name the entry parameter
+// whose source and policy an operator approves.
+pub type CeilingBinding: codec + send {
+    kind: launcher.GrantKind,
+    parameter: Option[String],
+    values: List[String]
 }
 
 // One static-asset file staged read-only under the group's working directory.

@@ -42,7 +42,7 @@ was spawned with.
 The root limit of `main` or of a helper is no task's reservation. `task.give_back` lowers
 it and refunds nothing. Only the host that granted it can grow it: a Place's pack host,
 never past its class line's `memory_bytes`
-([Open classes](launch.md#open-classes), [PACK funding](packing.md)).
+([Published classes](launch.md#published-classes), [PACK funding](packing.md)).
 
 Charges cover every block, node, region allocation, queue, task record, cause cell and
 grant a program makes. They do not cover the call stack, host memory behind provider

@@ -281,19 +281,17 @@ pub type Serve: codec = Http(List[String]) | Stream(List[String]) | Turn(List[St
 pub type DeployClass: codec =
     Class(
         param: String,
-        template: Option[String],
+        code: Code,
         children: u64,
         memory_bytes: Option[u64],
         retire: Disposition,
+        room: Option[Room],
+        fork: Option[bool],
     )
-    | Open(
-        param: String,
-        template: Option[String],
-        templates: u32,
-        children: u64,
-        memory_bytes: Option[u64],
-        retire: Disposition,
-    )
+
+pub type Code: codec = Pinned(String) | Published(String, u32)
+
+pub type Room: codec = Pool(String) | Process
 
 pub type Disposition: codec = Keep | Delete
 
@@ -881,14 +879,21 @@ fn deploy_problem(d: Deploy) -> Option[String] {
     }
     let mut params: Map[String, bool] = map.new()
     for entry in d.places {
-        let (param, children, memory) = match entry {
-            Class(param: p, children: n, memory_bytes: m, ..) => (string.from(p), n, m),
-            Open(param: p, templates: templates, children: n, memory_bytes: m, ..) => {
-                if templates == 0 {
-                    return Some("templates must be positive")
-                }
-                (string.from(p), n, m)
-            },
+        let Class(
+            param: param,
+            code: code,
+            children: children,
+            memory_bytes: memory,
+            room: room,
+            ..,
+        ) = view entry
+        if let Published(_, 0u32) = code {
+            return Some("templates must be positive")
+        }
+        if let Some(Pool(pool_name)) = room {
+            if !single_line(pool_name) {
+                return Some("invalid Place class pool name")
+            }
         }
         if children == 0
             || children > 4294967295u64
@@ -897,7 +902,7 @@ fn deploy_problem(d: Deploy) -> Option[String] {
             || map.contains(params, param) {
             return Some("invalid or duplicate Place class")
         }
-        map.insert(mut params, take param, true)
+        map.insert(mut params, string.from(param), true)
     }
     if let Some(routes) = d.edge_policy {
         if list.len(routes) == 0 {
@@ -938,13 +943,6 @@ fn deploy_problem(d: Deploy) -> Option[String] {
     None
 }
 
-fn template_name(param: String, name: Option[String]) -> String {
-    match name {
-        Some(n) => string.from(n),
-        None => string.from(param),
-    }
-}
-
 fn member_name(name: String) -> bool {
     if name == "." || name == ".." || string.byte_len(name) == 0 || string.byte_len(name) > 128 {
         return false
@@ -970,7 +968,7 @@ fn stack_problem(s: Stack) -> Option[String] {
     let mut edges = 0u64
     let mut hostnames: Map[String, bool] = map.new()
     let mut dependencies: Map[String, List[String]] = map.new()
-    let mut open_only: Map[String, bool] = map.new()
+    let mut published_only: Map[String, bool] = map.new()
     for (name, member) in s.members {
         if !member_name(name) {
             return Some("invalid stack member name")
@@ -1096,9 +1094,10 @@ fn stack_problem(s: Stack) -> Option[String] {
         }
         edges += list.len(deps)
         for entry in d.places {
-            let (id, open) = match entry {
-                Class(param: p, template: named, ..) => (template_name(p, named), false),
-                Open(param: p, template: named, ..) => (template_name(p, named), true),
+            let Class(code: code, ..) = view entry
+            let (id, published) = match code {
+                Pinned(template) => (string.from(template), false),
+                Published(template, _) => (string.from(template), true),
             }
             let Some(other) = map.get(s.members, id) else {
                 return Some("unknown class template reference")
@@ -1106,49 +1105,17 @@ fn stack_problem(s: Stack) -> Option[String] {
             if other.role != Template {
                 return Some("class reference must name a template")
             }
-            if !open || !map.contains(open_only, id) {
-                map.insert(mut open_only, string.from(id), open)
-            }
-            if open {
-                if let Some(child_program) = other.package.program {
-                    if let Some(grants) = child_program.grants {
-                        for grant in grants {
-                            let unsupported = match grant {
-                                Clock | Random | Tasks => None,
-                                Dir(_) => Some("Dir"),
-                                ScopedDir(..) => Some("ScopedDir"),
-                                ReadOnlyDir(_) => Some("ReadOnlyDir"),
-                                Compiler => Some("Compiler"),
-                                Stdin => Some("Stdin"),
-                                Stdout => Some("Stdout"),
-                                Stderr => Some("Stderr"),
-                                Process => Some("Process"),
-                                Net(_) => Some("Net"),
-                                Env(_) => Some("Env"),
-                                Secret(..) => Some("Secret"),
-                                Cred(..) => Some("Cred"),
-                                Foreign(_) => Some("Foreign"),
-                                Exec(..) => Some("Exec"),
-                                Loader(_) => Some("Loader"),
-                                Telemetry => Some("Telemetry"),
-                            }
-                            if let Some(kind) = unsupported {
-                                return Some(
-                                    "open class template \(id) requests unsupported grant \(kind)",
-                                )
-                            }
-                        }
-                    }
-                }
+            if !published || !map.contains(published_only, id) {
+                map.insert(mut published_only, string.from(id), published)
             }
             list.push(mut deps, take id)
         }
         map.insert(mut dependencies, string.from(name), take deps)
     }
     for (name, member) in s.members {
-        // A Fixed reference wins over Open. An unreferenced Template still requires a recipe.
+        // A Pinned reference requires a recipe even when another class publishes.
         let may_omit = member.role == Template
-            && option.copied(map.get(open_only, name)) == Some(true)
+            && option.copied(map.get(published_only, name)) == Some(true)
         if option.is_none(member.recipe) && !may_omit {
             return Some("stack member \(name) requires an attested recipe")
         }

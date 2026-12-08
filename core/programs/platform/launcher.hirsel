@@ -94,7 +94,7 @@ pub type Serve: codec + send {
     store_id: Option[(u64, u64)],
     witness: Option[u64],
     move_envelope: Bytes,
-    packed_only: bool,
+    room: Option[operator.Room],
     horizon: List[store.format.SignedHorizonPolicy],
     recipe: Option[Bytes],
     classes: List[ClassBound]
@@ -339,7 +339,8 @@ pub type Approvals: codec + send {
     // The package roots the group may link (launch.md "Package roots per group"): a source
     // whose `hirsel.lock` binds another fails as that root's absence from the store does.
     packages: List[Bytes],
-    publish: Option[PublishLimits]
+    publish: Option[PublishLimits],
+    room: Option[operator.Room]
 }
 
 // One object the launcher needs, by kind and 32-byte hash.

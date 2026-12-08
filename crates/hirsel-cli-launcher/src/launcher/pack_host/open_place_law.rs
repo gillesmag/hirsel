@@ -1,32 +1,14 @@
 use super::super::session::{HostCommand, HostReply, Role, tests::serve_fixture};
 use super::retirement_law::{notice, order, reply};
 use super::*;
-use crate::launcher::admit::check_open_place_grants;
-use crate::launcher::session::Failure;
-use hirsel_core_driver::native::recipe_build::{packed_module, parse_root, read_serve_bindings};
-use hirsel_core_driver::native::recipe_grants::{EntryBinding, grant_units};
-use hirsel_core_ids::launch::GrantKind;
+use hirsel_core_driver::native::recipe_build::{packed_module, parse_root};
+use hirsel_core_driver::native::recipe_grants::grant_units;
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
-
-#[test]
-fn packed_template_refuses_a_parent_directory_binding() {
-    let bindings = [EntryBinding {
-        kind: GrantKind::Dir,
-        slot: 0,
-        param: "store".into(),
-        values: vec!["../escape".into()],
-        policy: None,
-    }];
-    assert!(matches!(
-        check_open_place_grants(&[], &bindings, &["../escape".to_owned()]),
-        Err(Failure::Denied(why)) if why.contains("Dir=.")
-    ));
-}
 
 /// Invariant C (VN-04): a launcher that stops reading notices does not freeze
 /// the host under `board`. Once more notices wait than the socket and the
@@ -203,26 +185,13 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
     let decoded_limit =
         hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64;
     let n_place = {
-        let (release, plan) =
+        let (release, _) =
             admit_packed(compiler, &code, listed(&code, root), decoded_limit, None).unwrap();
         let grants = grant_units(release.recipe());
         assert_eq!(
             grants,
             BTreeSet::from(["Clock", "Dir=.", "Random", "Tasks"].map(String::from))
         );
-        let bindings =
-            read_serve_bindings(&CodeStore::new(&code), release.recipe(), decoded_limit).unwrap();
-        let requested = ["Clock", "Random", "Tasks"].map(String::from);
-        let directories: Vec<String> = plan.directories().map(str::to_owned).collect();
-        check_open_place_grants(&requested, &bindings, &directories).unwrap();
-        assert!(matches!(
-            check_open_place_grants(&requested[..2], &bindings, &directories),
-            Err(Failure::Denied(why)) if why == "the template binds Tasks"
-        ));
-        assert!(matches!(
-            check_open_place_grants(&requested, &bindings, &["./other".into()]),
-            Err(Failure::Denied(_))
-        ));
         release.recipe().launch.n_place
     };
     let mut options = NativeOptions::development(
@@ -350,7 +319,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
         )
         .unwrap();
     let mut serve = serve_fixture(0, None);
-    serve.packed_only = true;
+    serve.room = Some(crate::operator::Room::Pool("apps".into()));
     serve.idle = 60_000;
     let start = Start {
         launch: Launch {

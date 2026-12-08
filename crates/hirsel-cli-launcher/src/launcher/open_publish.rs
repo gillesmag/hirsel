@@ -3,8 +3,6 @@ use super::{
     Failure, PublishChild, PublishLimits, RuntimeRelease, Source, Tree, TreeLimits, bounded,
     submitted,
 };
-use crate::operator::OpenKind;
-use hirsel_core_driver::native::recipe_build::ServingExecutor;
 use hirsel_core_driver::native::recipe_grants::EntryBinding;
 use hirsel_core_ids::launch::GrantKind;
 use std::path::Path;
@@ -26,7 +24,6 @@ pub(super) fn check_tree(tree: &Tree) -> Result<(), Failure> {
 }
 
 pub(super) struct Hub<'a> {
-    pub(super) requested: Vec<String>,
     pub(super) roots: Vec<[u8; 32]>,
     pub(super) image_bytes: u64,
     pub(super) limits: PublishLimits,
@@ -36,80 +33,35 @@ pub(super) struct Hub<'a> {
 
 pub(in crate::launcher) type Image = (u64, u64, Vec<u8>);
 
-pub(in crate::launcher) fn check_grants(
-    requested: &[String],
-    bindings: &[EntryBinding],
-    directories: &[String],
-) -> Result<(), Failure> {
-    if !directories.is_empty() && directories != ["."] {
-        return Err(Failure::Denied(
-            "the template may bind only its own Store directory, Dir=.".into(),
-        ));
-    }
-    let allowed = requested
-        .iter()
-        .map(|name| {
-            OpenKind::parse(name)
-                .ok_or_else(|| Failure::Invalid(format!("invalid open template grant {name}")))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    for bind in bindings {
-        if bind.kind == GrantKind::Dir && bind.values.as_slice() == ["."] {
-            continue;
-        }
-        if !OpenKind::for_grant(bind.kind).is_some_and(|kind| allowed.contains(&kind)) {
-            return Err(Failure::Denied(format!(
-                "the template binds {:?}",
-                bind.kind
-            )));
-        }
-    }
-    Ok(())
-}
-
 impl Hub<'_> {
     pub(super) fn check(
-        &self,
         release: &RuntimeRelease,
         bindings: &[EntryBinding],
-        plan: &hirsel_core_net::LaunchPlan,
-        executor: ServingExecutor,
     ) -> Result<(), Failure> {
-        let recipe = release.recipe();
-        if recipe.has_foreign() {
-            return Err(Failure::Denied("the template declares Foreign".into()));
+        use hirsel_core_ir::release_recipe::{Role, Serve};
+        if !matches!(
+            release.recipe().serve().map(|export| &export.role),
+            Some(Role::Serve(Serve::Place(_)))
+        ) {
+            return Err(Failure::Denied(
+                "a published template must serve a Place".into(),
+            ));
         }
-        if recipe
-            .launch
-            .grants
+        if let Some(binding) = bindings
             .iter()
-            .any(|g| g.kind == GrantKind::Exec)
-        {
-            return Err(Failure::Denied("the template requests Exec".into()));
-        }
-        let directories: Vec<String> = plan.directories().map(str::to_owned).collect();
-        check_grants(&self.requested, bindings, &directories)?;
-        if let Some(param) = plan
-            .parameters
-            .iter()
-            .find(|p| p.kind() == GrantKind::Places)
+            .find(|binding| binding.kind == GrantKind::Places)
         {
             return Err(Failure::Denied(format!(
                 "the template declares Places parameter `{}`",
-                param.name
+                binding.param
             )));
-        }
-        if executor != ServingExecutor::Packed {
-            return Err(Failure::Denied(
-                "the template selects a dedicated executor".into(),
-            ));
         }
         Ok(())
     }
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "packed template describe context"
+        reason = "bounded template describe context"
     )]
     pub(super) fn describe(
         &self,
@@ -117,12 +69,14 @@ impl Hub<'_> {
         code: &Path,
         root: hirsel_core_ir::release_recipe::ObjectRef,
         decoded_bytes: u64,
-        module: &Path,
+        image: &Path,
+        packed: bool,
+        digest: hirsel_core_ids::ContentHash,
         scratch: &Path,
         n_place: u64,
         diagnostics_bytes: u64,
     ) -> Result<(u64, Vec<u8>), Failure> {
-        let image_bytes = module
+        let image_bytes = image
             .metadata()
             .map_err(|why| Failure::Unassembled(why.to_string()))?
             .len();
@@ -132,13 +86,21 @@ impl Hub<'_> {
         let mut command = crate::child_env::command(pack_host, crate::child_env::Kind::Inspection);
         command
             .current_dir(scratch)
-            .arg("--describe")
+            .arg(if packed {
+                "--describe"
+            } else {
+                "--describe-executable"
+            })
             .arg(code)
             .arg(root.hash.to_string())
             .arg(root.len.to_string())
-            .arg(decoded_bytes.to_string())
-            .arg(module)
-            .arg(n_place.to_string());
+            .arg(decoded_bytes.to_string());
+        if packed {
+            command.arg(image);
+        } else {
+            command.arg(digest.to_string());
+        }
+        command.arg(n_place.to_string());
         let answer_cap = usize::try_from(n_place.min(super::super::session::MAX_FRAME as u64 - 76))
             .expect("frame fits the host");
         let got = bounded::run(

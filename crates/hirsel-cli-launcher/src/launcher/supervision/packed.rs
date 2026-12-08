@@ -21,6 +21,7 @@ use super::{
 use crate::fd_message::write_message;
 use crate::launcher::session::Wire;
 use crate::launcher::spawn::layout::Pack;
+use crate::operator::Room;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 use std::fs::File;
@@ -63,6 +64,17 @@ pub(in crate::launcher) struct PackHost {
     answering: FxHashSet<Child>,
     /// Heads stopped for a cold replacement, with the launch that replaces each.
     cold: FxHashMap<Child, Launch>,
+}
+
+pub(super) fn starting_in<'a>(
+    default: &'a mut Option<PackHost>,
+    named: &'a mut std::collections::BTreeMap<String, PackHost>,
+    child: &Child,
+) -> Option<&'a mut PreparedChild> {
+    default
+        .iter_mut()
+        .chain(named.values_mut())
+        .find_map(|pack| pack.starting.get_mut(child))
 }
 
 struct Relay {
@@ -444,6 +456,24 @@ impl ChildSupervisor {
         self.pack = Some(pack);
     }
 
+    pub(super) fn packs(&self) -> impl Iterator<Item = &PackHost> {
+        self.pack.iter().chain(self.named_packs.values())
+    }
+
+    fn pack_for_child(&mut self, child: &Child) -> Option<&mut PackHost> {
+        self.pack
+            .iter_mut()
+            .chain(self.named_packs.values_mut())
+            .find(|pack| pack.holds(child))
+    }
+
+    fn pack_in_room(&mut self, room: Option<&str>) -> Option<&mut PackHost> {
+        match room {
+            Some(name) => self.named_packs.get_mut(name),
+            None => self.pack.as_mut(),
+        }
+    }
+
     /// Order a serving start from the pack host when the image has a Place
     /// module and the launch needs nothing only a process has: a recording, the
     /// launcher's resolver service, or launch words its native entry parses.
@@ -459,11 +489,26 @@ impl ChildSupervisor {
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
     ) -> Option<Unpacked> {
-        if matches!(launch.mode, Mode::Serving(..))
-            && image.place().is_some()
-            && launch.seat.is_some()
-            && journal.is_none()
-        {
+        let room = match &launch.mode {
+            Mode::Serving(_, serve) => serve.room.as_ref(),
+            _ => return Some((launch, image, journal, assets)),
+        };
+        let pool = match room {
+            Some(Room::Process) => {
+                if image.place().is_some() {
+                    self.fail_active_start(
+                        &launch.child(),
+                        Refusal::Unbuilt("room: Process requires a dedicated assembly".into()),
+                        notices,
+                    );
+                    return None;
+                }
+                return Some((launch, image, journal, assets));
+            }
+            Some(Room::Pool(name)) => Some(name.as_str()),
+            None => None,
+        };
+        if image.place().is_some() && launch.seat.is_some() && journal.is_none() {
             self.fail_active_start(
                 &launch.child(),
                 Refusal::Unbuilt("a packed Fleet seat requires a journal slot".into()),
@@ -471,25 +516,47 @@ impl ChildSupervisor {
             );
             return None;
         }
-        let packs = matches!(launch.mode, Mode::Serving(..))
-            && launch.recording.is_none()
+        let packs = launch.recording.is_none()
             && image.place().is_some()
             && !image.services.resolver.needed()
             && !launch
                 .args
                 .first()
                 .is_some_and(|w| w.starts_with("--hirsel-"));
+        if pool.is_some() && (!packs || self.pack.is_none()) {
+            self.fail_active_start(
+                &launch.child(),
+                Refusal::Unbuilt("room: Pool requires a packed serving image".into()),
+                notices,
+            );
+            return None;
+        }
         let scratch = self.scratch_of(&launch.group);
-        let Some(pack) = self.pack.as_mut().filter(|_| packs) else {
-            if matches!(&launch.mode, Mode::Serving(_, serve) if serve.packed_only) {
-                self.fail_active_start(
-                    &launch.child(),
-                    Refusal::Unbuilt("an open class child requires a packed serving image".into()),
-                    notices,
-                );
-                return None;
-            }
+        let Some(default) = self.pack.as_mut().filter(|_| packs) else {
             return Some((launch, image, journal, assets));
+        };
+        let pack = if let Some(name) = pool.filter(|_| default.dev_store.is_none()) {
+            self.named_packs
+                .entry(name.to_owned())
+                .or_insert_with(|| PackHost {
+                    program: default.program.clone(),
+                    workspace: default.workspace,
+                    memory_limit: default.memory_limit,
+                    cwd: default.cwd.clone(),
+                    protected: default.protected.clone(),
+                    dev_store: None,
+                    dev_workdir: None,
+                    sinks: default.sinks.clone(),
+                    running: None,
+                    starting: Default::default(),
+                    serving: Default::default(),
+                    launches: Default::default(),
+                    relays: Default::default(),
+                    answering: Default::default(),
+                    cold: Default::default(),
+                })
+        } else {
+            default
         };
         let child = launch.child();
         let places = &self.places;
@@ -538,7 +605,7 @@ impl ChildSupervisor {
 
     /// Stop asks the Place to drain; Kill requests a run stop on its Execution.
     pub(super) fn signal_packed(&mut self, child: &Child, signal: i32) -> bool {
-        let Some(pack) = self.pack.as_mut().filter(|pack| pack.holds(child)) else {
+        let Some(pack) = self.pack_for_child(child) else {
             return false;
         };
         let order = if signal == libc::SIGKILL {
@@ -553,9 +620,7 @@ impl ChildSupervisor {
     /// Whether the pack host serves `child`, so that it stages and publishes
     /// the child's replacements.
     pub(in crate::launcher) fn serves_packed(&self, child: &Child) -> bool {
-        self.pack
-            .as_ref()
-            .is_some_and(|pack| pack.serving.contains(child))
+        self.packs().any(|pack| pack.serving.contains(child))
     }
 
     pub(in crate::launcher) fn serving_assembly(&mut self, child: &Child) -> Option<[u8; 32]> {
@@ -581,7 +646,7 @@ impl ChildSupervisor {
         command: &HostCommand,
         image: Option<&Image>,
     ) -> Result<(), String> {
-        let pack = self.pack.as_mut().expect("a packed child has a pack host");
+        let pack = self.pack_for_child(child).ok_or("the pack host was lost")?;
         let (order, cold) = match image {
             Some(image) => {
                 let packed = image
@@ -621,7 +686,7 @@ impl ChildSupervisor {
     /// The Place's head answered a staged candidate with `accepted`. A refused
     /// candidate is given up now rather than at the next Stage.
     pub(super) fn answer_packed(&mut self, child: &Child, accepted: bool) {
-        let Some(pack) = self.pack.as_mut() else {
+        let Some(pack) = self.pack_for_child(child) else {
             return;
         };
         if pack.answering.remove(child) && !accepted {
@@ -636,7 +701,28 @@ impl ChildSupervisor {
         events: &[ReadyEvent],
         notices: &mut Vec<ChildNotice>,
     ) -> io::Result<()> {
-        let Some(pack) = &mut self.pack else {
+        self.turn_room(None, events, notices)?;
+        // Each endpoint stays attached to its original room until its process exits.
+        for room in self.named_packs.keys().cloned().collect::<Vec<_>>() {
+            self.turn_room(Some(&room), events, notices)?;
+            if self
+                .named_packs
+                .get(&room)
+                .is_some_and(|pack| pack.starting.is_empty() && pack.serving.is_empty())
+            {
+                self.named_packs.remove(&room);
+            }
+        }
+        Ok(())
+    }
+
+    fn turn_room(
+        &mut self,
+        room: Option<&str>,
+        events: &[ReadyEvent],
+        notices: &mut Vec<ChildNotice>,
+    ) -> io::Result<()> {
+        let Some(pack) = self.pack_in_room(room) else {
             return Ok(());
         };
         let Some(running) = &mut pack.running else {
@@ -660,7 +746,7 @@ impl ChildSupervisor {
             running.orders.watch()?;
         }
         for notice in told {
-            let pack = self.pack.as_mut().expect("checked above");
+            let pack = self.pack_in_room(room).expect("checked above");
             match notice {
                 Notice::Started(child) => {
                     if let Some(prepared) = pack.starting.remove(&child) {
@@ -736,7 +822,7 @@ impl ChildSupervisor {
             }
         }
         if lost {
-            let pack = self.pack.as_mut().expect("checked above");
+            let pack = self.pack_in_room(room).expect("checked above");
             let starting: Vec<_> = pack.starting.drain().collect();
             let serving: Vec<_> = pack.serving.drain().collect();
             pack.relays.clear();

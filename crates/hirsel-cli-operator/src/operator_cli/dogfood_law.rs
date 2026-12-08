@@ -313,8 +313,9 @@ fn deploy_already_at_single_and_mixed_stack() {
     .unwrap();
 
     let stack_manifest = root.join("stack.hcfg");
-    let open = r#"Open(param: "apps", template: Some("app-policy"), templates: 8, children: 4, retire: Keep)"#;
-    let fixed = r#"Class(param: "apps", template: Some("app-policy"), children: 4, retire: Keep)"#;
+    let open =
+        r#"Class(param: "apps", code: Published("app-policy", 8), children: 4, retire: Keep)"#;
+    let fixed = r#"Class(param: "apps", code: Pinned("app-policy"), children: 4, retire: Keep)"#;
     let package_root = "be".repeat(32);
     let stack_source = format!(
         r#"pkg_v1.Stack(
@@ -379,11 +380,11 @@ fn deploy_already_at_single_and_mixed_stack() {
     assert_eq!(hub["recipe"], hub_hex);
     assert_eq!(hub["recipe_resolved"], true);
     assert_eq!(
-        hub["create"]["places"][0]["open"]["package_roots"],
+        hub["create"]["places"][0]["code"]["published"]["package_roots"],
         serde_json::json!([package_root])
     );
     assert_eq!(
-        hub["create"]["places"][0]["template"],
+        hub["create"]["places"][0]["code"]["pinned"],
         serde_json::Value::Null
     );
 
@@ -540,13 +541,14 @@ fn deploy_already_at_single_and_mixed_stack() {
                         panic!("expected one class on the Hub");
                     };
                     assert_eq!(class.param, "apps");
+                    assert_eq!(class.code, Code::Published(vec![[0xbe; 32]], 8));
                     assert_eq!(
-                        class.template,
-                        ClassTemplate::Open(OpenLine {
-                            package_roots: vec![[0xbe; 32]],
-                            templates: 8,
-                            kinds: vec![OpenKind::Clock, OpenKind::Random, OpenKind::Tasks],
-                        })
+                        class
+                            .ceiling
+                            .iter()
+                            .map(|grant| grant.text())
+                            .collect::<Vec<_>>(),
+                        ["Clock", "Random", "Tasks"]
                     );
                 }
                 StackReceipt {
@@ -858,3 +860,80 @@ fn deploy_already_at_single_and_mixed_stack() {
 
 #[path = "stack_frame_law.rs"]
 mod stack_frame;
+
+#[test]
+fn pinned_and_published_classes_lower_the_same_valued_ceiling() {
+    use crate::operator_cli::{config, preview};
+
+    let temp = tempfile::tempdir().unwrap();
+    let manifest = temp.path().join("hirsel.hcfg");
+    let recipe = "a".repeat(64);
+    let grants = r#"Foreign("local/child@1/native/Interface"),
+        Exec(policy: "exec.hcfg", profiles: ["worker"]),
+        Secret(parameter: "token", source: Sealed("api"), policy: "tls_send(api.example.test)"),
+        Cred(parameter: "bucket", source: "sealed:bucket_api", policy: "mac"),
+        Net(Connect(cidr: "0.0.0.0/0", first_port: 443, last_port: 443, public_only: Some(true)))"#;
+    let write = |grants, room| {
+        std::fs::write(
+            &manifest,
+            format!(
+                r#"pkg_v1.Stack(members: [
+    ("hub", StackMember(role: Root, recipe: Some("{recipe}"), package: Package(
+        name: "local/hub", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
+        sources: [], dependencies: [], program: Some(Program()),
+        deploy: Some(Deploy(places: [
+            Class(param: "fixed", code: Pinned("child"), children: 1, retire: Delete, {room}),
+            Class(param: "apps", code: Published("child", 2), children: 1, retire: Delete, {room}),
+        ])),
+    ))),
+    ("child", StackMember(role: Template, recipe: Some("{recipe}"), package: Package(
+        name: "local/child", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
+        sources: [], dependencies: [],
+        program: Some(Program({grants})), deploy: Some(Deploy(places: [])),
+    ))),
+])"#
+            ),
+        )
+        .unwrap();
+    };
+    write(format!("grants: Some([{grants}])"), "");
+    let plan = config::group(&manifest, Some("hub"), &[]).unwrap();
+    let [pinned, published] = plan.registration.classes.as_slice() else {
+        panic!("expected both classes");
+    };
+    let pinned = preview::class_json(pinned, false);
+    let published = preview::class_json(published, false);
+    assert_eq!(pinned["ceiling"], published["ceiling"]);
+    assert_eq!(pinned["warnings"], published["warnings"]);
+    let shown = published.to_string();
+    for line in [
+        "Foreign",
+        "Exec",
+        "Secret",
+        "Cred",
+        "Connect 0.0.0.0/0 443-443 public",
+        "HOST: this code can act as this host's operator",
+        "peer can echo",
+    ] {
+        assert!(shown.contains(line), "missing {line}: {shown}");
+    }
+
+    write(
+        format!("grants: Some([{grants}])"),
+        r#"room: Some(Pool("shared"))"#,
+    );
+    let refusal = config::group(&manifest, Some("hub"), &[]).err().unwrap();
+    assert!(refusal.to_string().contains("requires room: Process"));
+
+    write(String::new(), r#"room: Some(Pool("shared"))"#);
+    let plan = config::group(&manifest, Some("hub"), &[]).unwrap();
+    for class in &plan.registration.classes {
+        let preview = preview::class_json(class, false);
+        assert_eq!(preview["ceiling"], serde_json::json!([]));
+        assert!(
+            preview
+                .to_string()
+                .contains("share memory, side channels, and seed bytes")
+        );
+    }
+}

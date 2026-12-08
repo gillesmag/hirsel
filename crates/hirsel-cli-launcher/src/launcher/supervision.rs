@@ -146,6 +146,7 @@ pub(super) struct ChildSupervisor {
     already_exited: Vec<Child>,
     fronts: front::Fronts,
     pack: Option<packed::PackHost>,
+    named_packs: std::collections::BTreeMap<String, packed::PackHost>,
     pub(super) bucket: Option<super::seat::Credentials>,
     pub(super) flight: Option<super::flight::Recorder>,
     #[cfg(test)]
@@ -211,6 +212,7 @@ impl ChildSupervisor {
             already_exited: Vec::new(),
             fronts: front::Fronts::default(),
             pack: None,
+            named_packs: Default::default(),
             bucket: None,
             flight: None,
             #[cfg(test)]

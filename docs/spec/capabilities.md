@@ -84,11 +84,13 @@ program code and has no host effect, and reports as
 the host. A configuration is refused if it supplies a grant with no matching entry parameter.
 
 A `Places` parameter is granted one **Place class**
-([Place classes](launch.md#place-classes)): the right to register Places of one approved
-template, up to the class's bound. An open class approves the grants and no template:
-its Hub publishes templates from source, and none may bind a grant the class line does
-not state ([Open classes](launch.md#open-classes); planned). Only a platform host grants it. The grant is one entry of
-the `places` list in the package's Deploy declaration, and the operator approves it in
+([Place classes](launch.md#place-classes)): the right to register Places up to
+the class's bound. A Pinned class names an attested recipe. A Published class
+lets the Hub submit source under approved package roots and select an admitted
+recipe for each child. In both cases the operator approves a default-empty
+valued ceiling. A template's verified grants must fit that ceiling, and a
+child's startup bindings must fit the selected template's grants. The grant
+comes from one entry in the Deploy declaration's `places` list, and the operator approves it in
 the group's deploy decision. A `places.Seed` parameter is granted only to a class child,
 by its host, at every start. It carries the seed bytes of the first `ensure` for the
 child, the child's application key and its `PlaceKey`. No configuration a person writes
@@ -232,9 +234,9 @@ operations of a `Places` grant. Forking through `ensure_from` additionally requi
 [explicit class approval](launch.md#ensure_from); it confers no Store or backup grant. Their provider is the platform host that granted the class, reached
 through the launcher's `places` service. Each waits, and its issue and delivery pass the
 replay point ([CAP-8](#cap-8-the-replay-point)). [Place classes](launch.md#place-classes)
-states what each one answers. An open class adds `places.publish` and `places.upgrade`, which
+states what each one answers. A Published class adds `places.publish` and `places.upgrade`, which
 are provider operations of the same grant, and the narrowing `places.on`
-([Open classes](launch.md#open-classes); the host's part is planned). `publish` takes
+([Published classes](launch.md#published-classes)). `publish` takes
 source and `on` takes the hash of a recipe the host admitted itself, so the sentence below
 still holds: no operation takes a recipe or a grant the host did not check.
 
@@ -327,9 +329,9 @@ keys of the form tenant id followed by session id, `within(sessions, "ab")` also
 the sessions of tenant `abc`. In `hirsel.ai/tenants@1`, keys are built only by `keys.join`, which
 writes each component length-prefixed, and `keys.prefix` returns the encoded leading
 components to narrow by ([TEN-1](tenants.md#ten-1-keys)). `on` keeps one template of an
-open class ([Open classes](launch.md#open-classes)): narrowing to two different templates
+Published class ([Published classes](launch.md#published-classes)): narrowing to two different templates
 leaves none, so `ensure`, `ensure_from`, `list` and `upgrade` then answer `Error(Denied)`
-without a host effect, as `upgrade` does through a grant with no template. An open class
+without a host effect, as `upgrade` does through a grant with no template. A Published class
 requires `.on` for `ensure_from`; the host checks current and historical template scope.
 A `Seed` has no narrowing.
 

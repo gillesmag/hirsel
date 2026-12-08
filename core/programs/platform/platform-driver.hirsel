@@ -266,6 +266,7 @@ fn local_add_group_rows(
         class_seed: list.new(),
         class_template: None,
         class_root_limit: 0u64,
+        room: None,
         class_binding: list.new(),
         open_binding: None,
         desired: list.new(),

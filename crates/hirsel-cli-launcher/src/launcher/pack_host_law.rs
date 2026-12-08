@@ -1,3 +1,5 @@
+#[path = "pack_host_room_law.rs"]
+mod pack_host_room_law;
 #[path = "pack_host_workspace_law.rs"]
 mod pack_host_workspace_law;
 #[path = "packed_prepare_law.rs"]

@@ -1734,7 +1734,7 @@ its seat's `workspace_widen` and `workspace_release` rights. Each answers 0 when
 host funds the Unit's root, 1 when done, and otherwise 2 plus the bytes still
 available. That
 call is where a Place's live root limit is held to `memory_bytes`, as publish holds
-the recipe's root limit ([Open classes](launch.md#open-classes)). `give_back_unit_root`
+the recipe's root limit ([Published classes](launch.md#published-classes)). `give_back_unit_root`
 returns unused root room to the pack host's pool.
 
 The pool is [`host.places.workspace.bytes`](../launch-settings.md#host-places-workspace-bytes),

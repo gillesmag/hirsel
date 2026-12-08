@@ -2339,7 +2339,7 @@ The report of every terminal phase carries the preview as far as it was computed
 
 **Activation.** An operator's ordinary deploy with unchanged authority, no confirmation display, settled triggers
 and an empty migration can assemble and cut over automatically. A Hub's `upgrade` cuts over
-or refuses, and never holds ("Open classes" below). A nonempty diff waits for a person's decision, before `Assemble`, because every
+or refuses, and never holds ("Published classes" below). A nonempty diff waits for a person's decision, before `Assemble`, because every
 child's authority, the preview child's included, comes from the group's approved bindings
 ("Child modes"). The host releases the attempt and records the diff in the request's row,
 in one transaction, and the request's phase is `AwaitDecision(decision)` ("Holds and decisions"). The hold has no
@@ -2378,7 +2378,7 @@ deploy path above.
 - `Operator`: the authenticated Uid or enrolled Key that submitted Begin or Register ("The operator socket"). The
   operator is the only principal that approves authority, confirms approval text or decides
   a hold.
-- `Hub(class)`: an `upgrade` of a child of an open Place class ("Open classes"). A Hub
+- `Hub(class)`: an `upgrade` of a child of an open Place class ("Published classes"). A Hub
   submits source through `places.publish` and has no reach to the operator socket.
 
 There is no third principal. Code that no person approved runs only as a child of an open
@@ -2474,7 +2474,7 @@ it needs no person. Each fact is read from bytes that the cutover names or is bo
 - **Hub requests.** Authority was settled when the template was published, and the Hub's
   `upgrade` is the decision on the template's migration and on the fates it names. A fact
   that is still not clear refuses the call. A Hub request never holds, so no person is
-  asked ("`upgrade`" under "Open classes").
+  asked ("`upgrade`" under "Published classes").
 - **"Migration clear" is exact.** Migrate stages nothing (STORE-SPEC §1.2):
   - no table is created, gets a new schema, or is migrated, renamed or dropped;
   - no index is created, rebuilt or dropped.
@@ -2726,88 +2726,66 @@ L48 `deploy_admission_policy` keeps its hold and decision cases, which now use t
 
 ### Place classes
 
-*Specified 2026-12-01. Built: the host catalog's part (`ensure`, `remove`, `list`, the
-drain of a live child, and the retirement of a class and of its Hub) and the program side
-of the `places` grant (`places.ensure`, `remove` and `list`, the seed readers and the
-narrowings, over the `places` stream), the harness provider of `hirsel dev` and
-`hirsel test` (with a harness run's seed), the platform host's `places` service for a
-dedicated or packed Hub and for each install and prepare child (RUNNER-SPEC §14.5 "The
-places relay"), the class line of a deploy, and its template's admission at
-approval with the executor note, the nesting refusal and the describe check, the seed a
-class child is granted at each start, the Front's Place route of a class child, fixed
-class template rollout, and the open line of a deploy (its allow list, its preview line, its
-hold on change and the refusal of a change between a recipe and `Open`). Open classes support
-`publish`, `on` and `upgrade` over the `places` stream, including upgrades of parked
-children with an initialized Directory Store. Class lines support
-`retire: Delete`. The harness answers as for a fixed class.
-`hirsel.ai/tenants@1` records each directory row's template (TEN-2) and rolls out template changes
-(TEN-8).*
-
-A **Place class** lets one group, the **Hub**, register Places from code. The operator
-approves the class once, in the Hub's deploy decision. Each Place of the class is a
-**class child**, an authority group like any other, with its own store and no grant
-shared with the Hub or another child ("Authority groups"). A live dedicated child runs
-in its own process. A live packed child runs in the shared pack host.
-The Hub holds the class as a `Places` entry grant and uses it through `places.ensure`,
-`places.remove` and `places.list` ([CAP-5](capabilities.md#cap-5-provider-operations)).
-A Store has no managed archive, so a registration that names `pitr_days` is refused
-`InvalidRetention`.
+A **Place class** lets a group, the **Hub**, register Places. Each child has its own
+Store, entry bindings and identity. The Hub holds the class as a `Places` entry grant and
+uses it through `places.ensure`, `places.remove` and `places.list`
+([CAP-5](capabilities.md#cap-5-provider-operations)). A child template cannot declare a
+`Places` parameter.
 
 #### The class line
 
-The Hub's recipe declares a `Places` entry parameter. The Hub's Deploy declaration
-binds it with one entry of its `places` list ([CLI](cli.md#submitting-a-release)). The
-entry states:
+The Hub's Deploy declaration binds each `Places` parameter with a `Class` entry in
+`places`. Its `code` chooses the source of the child's recipe. `Pinned(template)` names an
+attested recipe through a Template member. `Published(template, templates)` names a
+Template member's package roots and sets the maximum number of templates the Hub can hold.
+Both forms take the valued grant ceiling from that member's `Program.grants`. Omitting
+those grants gives an empty ceiling. The child's own Store directory and seed are
+identity-bound inputs.
 
-- `param`: the Hub's entry parameter.
-- `template`: the release recipe every child runs, or `Open` ("Open classes" below).
-- `grants`: the child template's Program grant bindings. A child's store is not in
-  this list. The host derives it (below).
-- `children`: how many children the class may hold.
-- `memory_bytes`: the release memory allowance of each child, as for any group.
-- `retire`: `Keep` or `Delete`, what `remove` does with a child's store.
+`children` bounds registrations, `memory_bytes` bounds each child's release, and `retire`
+sets what removal does with the Store. `Keep` detaches the Store from the child. `Delete`
+drains the child and frees its Store bytes. The class also declares an optional `room` and
+the default-off `fork` permission.
 
-The deploy preview shows the class as one grant line of the Hub, with the child's whole
-grant set beneath it:
+The operator approves the class line in the deploy decision before the host admits
+templates. Changing any of the approved facts holds for a new decision. The CLI's
+`--approve all` stops at that decision so the operator can review the exact plan. An approval
+binds the values in the ceiling, including each network rule and each named Secret or
+Cred binding with its source and uses. The same inclusion check requires the class
+ceiling to contain the template's verified grants. A child receives the selected
+template's bindings. An assignment can only narrow those bindings.
+
+Preview shows the maximum authority. Net rules print their actual IP ranges, ports
+and public-address restriction where present. DNS and TLS rules do not bind the
+application protocol or HTTP origin on a socket. A Secret with `tls_send` lets the
+peer return the secret bytes to the child. Pool neighbours share memory, side
+channels, and seed bytes. Foreign, Exec, Stdin, Env, Compiler, Loader and unrouted
+UDP or Unix sockets require `room: Process` and refuse an explicit `Pool(name)` in
+preview. The warning on this host is literal:
 
 ```text
-+ Places `repos`: up to 5000 Places of <template>, charged to tenant `ci`
-    each child holds: Clock, Random, Tasks, Dir(own store)        (packed)
-    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader
-    store: groups/<PlaceKey>/      memory: <bytes>      retire: Keep
+HOST: this code can act as this host's operator
 ```
 
-- **The line is authority.** It is one line of the grant diff ("Deploy preview"), so the
-  hold of "Activation" applies to it. A registration's first decision covers the line
-  with the group's other initial bindings. On a later deploy the line holds for a decision
-  only if any of its facts changed: the template, a child grant, the bound, the memory,
-  the disposition or the executor. A deploy that leaves the line alone needs no decision
-  for it.
-- **Approval assembles the template.** The host admits the template as it admits a
-  release of the Hub's group, under that group's author class and admission limits, and
-  assembles it when the class is approved. It runs the template's describe check once.
-  A child then names an assembled image by hash. Registering a child needs no compile,
-  no install child and no launcher request.
-- **The executor is decided once.** Executor selection ("The launcher") runs on the
-  template's verified launch plan at admission. The launcher sends its selection with the
-  grant summary and uses the same selection for assembly. The line states the result: `(packed)` or
-  `(dedicated: reaches Secret)`, naming the grant that selects a dedicated process. A
-  packed class gives children with no process and no listener of their own.
-- **No nesting.** A template that itself declares a `Places` parameter is refused at
-  class approval, as `Error(Invalid)` naming the parameter.
-- **`retire`.** With `Keep`, a removed child's store stays where it is, detached from
-  every group, until the operator clears it. With `Delete`, the host drains the child
-  and frees its Store bytes. The operator approves this choice per class. A Hub may
-  pass on create-only authority with `places.ensure_only`.
+A pinned recipe is admitted, assembled and described at class approval. Published
+recipes pass those checks when the Hub publishes them. Admission, build, the law
+gate and describe receive no serving grants. The law gate may bind its own test
+grants within its test allowance.
 
-The operator still approves every grant that any process ever holds, before it is held.
-The unit of approval is a class of identical Places in place of each one.
+The launcher checks the approved Room against the verified launch plan. It reports
+the selected executor at admission and uses that selection to assemble the image.
+
+For classes that can pack, Pinned defaults to the tenant pool and Published
+defaults to a pool scoped to the tenant and class. An explicit pool name
+selects that named pool. A pack host keeps its room for the life of its process.
+If a class omits its room and its ceiling needs a service the packed executor
+cannot supply, the launcher selects Process. An explicit Pool requires an
+image the packed executor can serve.
 
 #### What `ensure` supplies
 
-`ensure(p, key, seed)` supplies data only: an application key and seed bytes. Every child
-of a class runs the same code under the same grants. The only facts that differ between
-two children are the key, the seed and the store.
+`ensure(p, key, seed)` supplies an application key and seed bytes. Through a published
+class's selected template, it also selects which admitted recipe the child runs.
 
 - **The seed.** A template declares a `places.Seed` entry parameter
   ([CAP-4](capabilities.md#cap-4-entry-grants)). The host grants it at every start of the
@@ -2829,8 +2807,8 @@ two children are the key, the seed and the store.
 #### `ensure_from`
 
 `places.ensure_from(p, key, seed, parent_key, at)` registers a named sibling in the same
-class. A fixed or open class must explicitly approve copying retained state between its
-children (`fork_from`, off when omitted); a change holds for approval. An open class also
+class. The operator must explicitly approve copying retained state between the class's children
+(`fork`, off when omitted). A change holds for approval. A Published class also
 requires `places.on` for the source's current template and the selected historical release.
 Both application keys must satisfy all grant prefixes and the class key-size bound.
 A parent outside template scope is indistinguishable from a missing parent.
@@ -3044,72 +3022,19 @@ and the template can change in one submission under one decision.
 - The Hub tolerates children on both templates during a rollout. Wire answers a call to
   an entry the child lacks with `Placed(Gone)`.
 
-#### Open classes
+#### Published classes
 
-*Built: the open line of a deploy and `publish`, including bounded source admission, the
-per-class template cache, tenant byte charges and collection roots. `on` selects a held
-template for `ensure` and `list`. Live-child upgrades use the deploy settler below.
-A non-ready active generation can answer `Busy`. A parked child with a recorded
-Directory StoreId or Fleet seat uses the launcher and Runner Store-control mode
-described in "Child modes", even when OLD's template has been revoked; on a Fleet
-seat it carries the child's Place directory, seat, and Store claim (`Continue` or
-`Permit`), admits through the host journal when streamed, and records the control
-owner's claim pair from `PlaceOpened`. Before genesis the child answers `Busy`
-while the class holds OLD and `Denied` after revocation; a child with an owed
-Place-directory drop answers `Busy`. Store control on a Place under a horizon
-policy carries the scope's whole signed policy list and, for an upgrade, the
-exact recipe `R` of the template it activates.*
+The operator approves the class's ceiling and package roots. The Hub publishes
+templates from source and selects an admitted template for each child. A Template
+member referenced only by Published classes may omit its recipe. Every Pinned
+reference requires an attested recipe.
 
-A class line whose `template` is `Open` names no recipe. The Hub publishes the class's
-templates from source and chooses one for each child. The operator approves what any
-child of the class may hold, and no person approves a template. An open class is how a
-program runs code that its own users write: each unit of that code is a class child, with
-its own store, its own entries and its own upgrades.
+The Hub's requests use the same source checker, law gate and recipe admission as
+deploys. Publication cannot change the approved ceiling or choose an executor outside
+the class's room. A Hub request that needs an authority decision is refused. When the
+operator changes a class line, the deploy holds for approval before admitting code.
 
-In a Stack, a Template member referenced only by Open classes may omit its recipe.
-Its Package still declares the grant and package-root policy for those classes.
-Any Fixed class that references the same member requires an attested recipe.
-
-An open class is the one mechanism that delegates code: a standing approval of grants,
-held as a `Places` grant, under which code that no person approved may run. A Hub's
-publication is gated source, with no Foreign, no `Exec` and no approval of any authority.
-Its gate, its Source admission, its settler facts and its path from check to cutover are
-those of every deploy, and each is stated once, in "The law gate and the settler". A Hub's
-request differs from an operator's in one rule: an operator's fact that is not clear holds
-for a decision, and a Hub's refuses the call ("`upgrade`" below).
-
-**The line.** An open line states `param`, `grants`, `children`, `memory_bytes` and
-`retire` as any class line does, and two more facts:
-
-- `package_roots`: the package roots a template may link. No other root is linked.
-- `templates`: how many templates the class may hold at once.
-
-The preview shows it as one grant line of the Hub:
-
-```text
-+ Places `apps` (open): up to 50000 Places of up to 2000 templates the Hub publishes, charged to tenant `studio`
-    each child holds at most: Clock, Random, Tasks, Dir(own store)        (packed)
-    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader, Places
-    templates link only: <package roots>
-    the Hub chooses each child's template and decides its migration and held runs
-    store: groups/<PlaceKey>/      memory: <bytes>      retire: Keep
-```
-
-- **The grants are an allow list.** The `grants` of an open line may name `Clock`,
-  `Random` and `Tasks`, and nothing else. Any other binding refuses the document as
-  `Error(Invalid)` naming it. A child also receives its derived store and its
-  `places.Seed`, as every class child does. The list is closed, so a capability added to
-  the language is outside it until this rule names it.
-- **The grants are a ceiling.** A template's recipe may bind fewer grants than the line
-  states, plus one `Dir(".")` for the child's own Store directory.
-- **Packed serving.** A template of an open class serves only in the packed executor.
-  No published code serves as an OS process. Build, law gate and describe run as bounded
-  admission children without serving grants. The law gate uses its test grant allow list.
-- **The line holds like any line.** A change of any of its facts holds the deploy for a
-  decision. A deploy that changes a line between a recipe and `Open` is refused
-  `Error(Invalid)`: that is one class dropped and another declared.
-
-**The operations.** An open class adds three operations to `ensure`, `remove` and `list`:
+**The operations.** A Published class adds three operations to `ensure`, `remove` and `list`:
 
 ```text
 pub opaque type Template: codec + key + send
@@ -3125,8 +3050,7 @@ pub fn on(p: Places, template: Template) -> Places
 pub fn upgrade(p: Places, key: Bytes, expected: PlaceKey, fates: Fates) -> Result[Moved, MoveRefused] waits
 ```
 
-A `Template` is the 32-byte hash of an admitted recipe, the value a fixed line writes as
-its `template`, and a program gets one only from `publish`. `Tree` is `launcher.Tree`
+A `Template` is the 32-byte hash of an admitted recipe, the value selected by a Pinned member's recipe, and a program gets one only from `publish`. `Tree` is `launcher.Tree`
 without its `dirs` and required entries, and `TreeFile` is the launcher's own file type.
 `Uncompiled` and `Red` carry the launcher's report of a refused check and of a red gate,
 as its admission `Failure` does. `Fates` is the fates value of a deploy (RUNNER-SPEC §14.6
@@ -3139,9 +3063,9 @@ the runner. `Limit` gains
 ([CAP-7](capabilities.md#cap-7-attenuation)). It asks the host nothing. Through the
 narrowed grant, `ensure` registers children on that template, `upgrade` moves a child to
 it, and `list` names only the children that run it. `remove` is unchanged. `ensure` and
-`upgrade` through an open grant that is not narrowed answer `Error(Denied)`, and so does
-every operation through `on` of a fixed class's grant. `publish` through a fixed class's
-grant answers `Error(Denied("the class is not open"))`. Narrowing twice keeps both
+`upgrade` through a Published grant that is not narrowed answer `Error(Denied)`, and so does
+every operation through `on` of a Pinned class's grant. `publish` through a Pinned class's
+grant answers `Error(Denied("the class pins its code"))`. Narrowing twice keeps both
 templates, as `within` keeps both prefixes: through `on` of two different templates,
 `ensure`, `list` and `upgrade` answer `Error(Denied)` without a host effect, and so does
 `upgrade` through a grant with no template. `within` limits the key of `upgrade` as it
@@ -3154,28 +3078,19 @@ list in its tree is a request the host checks, never a statement the host trusts
 computed, a refusal at any step records nothing, and nothing holds for a person:
 
 1. **The tree.** `Tree` follows the rules of `launcher.Tree` and has no `--dir` binding.
-   A tree over `host.operator.source_bytes` answers `Error(Full(SourceBytes(n)))`. Each
-   line of `grants` must be one of the class line's `grants`, or the answer is
-   `Error(Denied(line))`. A root of the tree's `hirsel.lock` outside the line's
-   `package_roots` answers `Error(Invalid(text))` with the text of "The lock check comes
-   first".
-2. **The build.** The launcher admits the tree as `Source(tree, gate: true)` from an
-   untrusted author, with no Foreign or `Exec` approval. If the selected package declares
-   Program grants in `hirsel.hcfg`, the build uses those grants. Otherwise it builds
-   with the tree's grants. A refused check answers `Error(Uncompiled(report))`.
-3. **The law gate** runs as "The law gate" states. A test granted more than the gate
+   A tree over `host.operator.source_bytes` answers `Error(Full(SourceBytes(n)))`.
+   Every package root in its `hirsel.lock` must be within the approved roots.
+2. **The build.** The launcher builds the source. When the package declares Program
+   grants, it builds the recipe with those declarations. Otherwise it uses the tree's
+   grant arguments. A refused check answers `Error(Uncompiled(report))`.
+3. **The law gate** uses its test grant allowance. A test granted more than the gate
    allows answers `Error(Denied(text))` and runs no test. A red gate answers
-   `Error(Red(rows))`, each row a test and its outcome. A lost gate answers
-   `Error(Unavailable)`.
-4. **The recipe.** The host reads the published recipe R. It answers
-   `Error(Denied(text))`, naming the cause, when R binds a grant outside the tree's
-   requested grants and its implicit own Store directory, when R declares a Foreign
-   definition or an `Exec` request, when R declares
-   a `Places` parameter, and when executor selection on R's launch plan does not give
-   the packed executor. A root limit over the line's `memory_bytes` answers
-   `Error(Full(Memory(n)))`.
+   `Error(Red(rows))`. A lost gate answers `Error(Unavailable)`.
+4. **The recipe.** The host reads the verified bindings of R. It refuses a binding
+   outside the approved ceiling or a `Places` parameter. A root limit over the class's
+   `memory_bytes` answers `Error(Full(Memory(n)))`.
 5. **The image.** The launcher assembles R. An image over [`host.places.image_bytes`](../launch-settings.md#host-places-image-bytes)
-   answers `Error(Full(ImageBytes(n)))`. The serving pool's mask must admit the image's
+   answers `Error(Full(ImageBytes(n)))`. For a packed image, the serving pool's mask must admit its
    complete import table ([PACK-7](packing.md#pack-7-the-import-mask)); an import
    outside it answers `Error(Denied(text))` naming the import row. The launcher runs the
    template's describe check once in a grant-free child under the publish CPU, memory and
@@ -3262,8 +3177,8 @@ its child was ensured or last moved on, and moves a class's children from one te
 another with that package's rollout steps
 ([TEN-2](tenants.md#ten-2-directories), [TEN-8](tenants.md#ten-8-rollout)).
 
-**A line that narrows.** When an approved deploy leaves an open line with fewer `grants`
-or `package_roots`, the host drops every template that binds a grant or links a root the
+**A line that narrows.** When an approved deploy narrows a published class's ceiling
+or package roots, the host drops every template that binds a grant or links a root the
 new line does not state. A child on a dropped template does not start, and a request on
 its Place route answers 503, until the Hub moves it. The decision states how many
 templates and children the new line refuses. If those counts change before approval,
@@ -3319,44 +3234,11 @@ child and leaves the launcher, the host and every other admission as they were.
 
 #### Self-editing
 
-*Specified 2026-12-01 (retire-editor-principal-9067; Sam's ruling of that day). Planned with
-"Open classes". It replaces the editor principal, an OS UID on a socket of its own that the
-operator set per group, which was specified on 2026-11-25 and never built.*
-
-A self-editing app is a Hub with an open class. The Hub is the part a person approved: the
-operator deploys it, and it changes only by an operator's deploy. The part that edits
-itself is a class child, often the only child of its class. An agent proposes source, the
-Hub publishes it with `places.publish`, and the Hub moves the child to it with
-`places.upgrade`. Nothing else on a host runs code that no person approved.
-
-**What each side holds.**
-
-- **The Hub** holds every grant that reaches outside the app (`Net`, `Secret`, `Cred`,
-  `Env`, `Dir`) and the `Places` grant. No edit changes the Hub's code, so none of these
-  grants reaches code an agent wrote.
-- **The edited child** holds its derived store, its `places.Seed`, and whichever of
-  `Clock`, `Random` and `Tasks` the line states. It runs packed, so it is never an OS
-  process of the launcher's user.
-
-**Outside effects go through the Hub.** An open line may not state `Net` or a `Secret`
-("The grants are an allow list"), and this section adds no exception. Edited code that
-needs an outside effect describes it as data, in a row or in an entry's answer. The Hub
-reads the description, applies its own policy, performs the effect under its own grants,
-and passes the result to an entry of the child ("Front route"). The child's `Caller` policy
-and its answers are edited code, so the Hub treats every answer as a request to check and
-never as an instruction.
-
-*Example.* An agent app's edited code wants a completion from a model provider. The retired
-design let the operator give the editable group an inet `Net` rule for the provider and
-name the `Secret` line of its API key, and the edited code then held both: it could send
-the key, or any row of its store, to every address the rule admitted. Under an open class
-the Hub holds that `Net` rule and that `Secret`. The child answers with the model and the
-prompt it wants. The Hub checks the model and the tenant's budget, makes the request, and
-calls the child with the completion. The key's bytes never enter the child, and the child
-reaches the provider only through requests the Hub chose to make.
-
-An editable group could also hold `Stdout`, `Stderr`, an `Env` line and a `Dir`. A child
-has none of them: its files are its derived store, and its configuration is its seed.
+A self-editing app is a Hub with a Published class. The operator deploys the Hub
+and approves the class ceiling. The Hub submits the edited child's source through
+`places.publish` and selects a published template with `places.upgrade`. The app can
+keep authority in the Hub and expose a narrower service to the child. Any rights the
+child holds directly come from the approved ceiling.
 
 **The Hub decides the data facts.** A template's migration is the template's own and never
 holds, and the Hub names the fate of each held run of the child ("`upgrade`"). No edit
@@ -3369,8 +3251,8 @@ serving on an unchanged store ("From check to cutover"). So:
 - A Hub that wants a person to review an edit asks its own user before it calls
   `upgrade`. That is the app's policy and no platform hold.
 
-**What the operator approves.** The open line, once, and every later change of it or of
-the Hub ("The line holds like any line"). The operator approves no edit.
+**What the operator approves.** The operator approves the class line and later changes to its ceiling, room, code policy
+or bounds. The Hub decides which eligible edits run.
 
 **Publishing a harness proposal.** An app that enables `harness.release` keeps its
 proposals in the Hub's store. The app's tools propose the source rows and the package they
@@ -3544,7 +3426,7 @@ generation, pack host PID, and elapsed time.
 kind and `move_envelope`. For serving mode (tag 1), the fields are the generation and
 the serving record, where `move_envelope` follows `witness`. Both encode
 the platform-authored envelope as a little-endian u32 length followed by the opaque
-bytes. Serving mode follows the envelope with the packed-only flag and the Place's
+bytes. Serving mode follows the envelope with the optional Room and the Place's
 optional seat (fleet.md FLT-10), then the launch's recording option. The limit is
 `MAX_MOVE_ENVELOPE = 4096` bytes. The decoder refuses a larger length as
 `MoveEnvelopeTooLarge`. An empty envelope
@@ -4306,7 +4188,7 @@ choose its application key and seed bytes in its named `TestRun` in `hirsel.hcfg
 example `place_seed: Some(PlaceSeed(key: b"repo", body: b"seed"))`. Both byte strings
 are empty when the field is omitted and in dev sessions. At the first seed request the
 harness registers the child with the catalog's `ensure`. Every start reads that row.
-Classes default to fixed in the harness (`publish` answers `Denied("the class is not open")`,
+Classes default to fixed in the harness (`publish` answers `Denied("the class pins its code")`,
 and `upgrade` and `places.on` answer `Denied`). A test can approve specific `Places`
 parameters as open classes in its named `TestRun` with `open_places: Some(["apps"])`,
 allowing `publish`, `places.on`, and `upgrade` against the harness catalog with the

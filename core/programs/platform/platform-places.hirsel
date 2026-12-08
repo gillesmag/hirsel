@@ -459,12 +459,12 @@ pub fn harness_check_template(
     if option.is_some(row.ending) {
         return Some(place_tag(PLACE_GONE))
     }
-    match (view row.template, view template) {
-        (FixedTemplate(_), None) => None,
-        (FixedTemplate(_), Some(_)) => Some(place_tag(PLACE_DENIED)),
-        (OpenTemplate(_), None) if for_list => None,
-        (OpenTemplate(_), None) => Some(place_tag(PLACE_DENIED)),
-        (OpenTemplate(_), Some(recipe)) => match held_template(row, recipe) {
+    match (view row.code, view template) {
+        (Pinned(_), None) => None,
+        (Pinned(_), Some(_)) => Some(place_tag(PLACE_DENIED)),
+        (Published(_, _), None) if for_list => None,
+        (Published(_, _), None) => Some(place_tag(PLACE_DENIED)),
+        (Published(_, _), Some(recipe)) => match held_template(row, recipe) {
             Some(_) => None,
             None => Some(place_tag(6u8)),
         },
@@ -480,8 +480,8 @@ pub fn harness_publish(
     let Ok(Some(row)) = class_catalog_row(h, class) else {
         return place_unavailable()
     }
-    let OpenTemplate(line) = view row.template else {
-        return place_denied("the class is not open")
+    let Published(_, templates) = view row.code else {
+        return place_denied("the class pins its code")
     }
     let Ok(Some(hub)) = group_row(h, class.hub) else {
         return place_unavailable()
@@ -489,7 +489,7 @@ pub fn harness_publish(
     if option.is_some(row.ending) || option.is_some(hub.retiring) {
         return place_denied("the class is ending")
     }
-    let tree = match publish_tree(raw, h.policy, line.kinds) {
+    let tree = match publish_tree(raw, h.policy) {
         Ok(tree) => tree,
         Error(take why) => return take why,
     }
@@ -504,21 +504,31 @@ pub fn harness_publish(
         Error(why) => return publish_stop(why),
         Ok(None) => (),
     }
-    if line.templates == 0u32 {
+    if templates == 0u32 {
         return publish_full(4u8, 0u64)
     }
     let mut bindings: List[launcher.Binding] = list.new()
-    for k in tree_kinds(tree) {
-        let at: u32 = int.narrow(list.len(bindings))
-        let mut values: List[String] = list.new()
-        list.push(mut values, open_kind_name(k))
+    for word in tree.grants {
+        let Some(b) = list.find(
+            row.ceiling,
+            fn(b: operator.CeilingBinding) -> bool {
+                ceiling_text(b) == word
+            },
+        ) else {
+            return place_denied(word)
+        }
+        let parameter = match b.parameter {
+            Some(name) => string.from(name),
+            None => string.new(),
+        }
+        let slot: u32 = int.narrow(list.len(bindings))
         list.push(
             mut bindings,
             launcher.Binding(
-                kind: open_grant_kind(k),
-                slot: at,
-                param: string.new(),
-                values: take values,
+                kind: b.kind,
+                slot: slot,
+                param: take parameter,
+                values: clone(b.values),
                 policy: None,
             ),
         )
@@ -592,7 +602,7 @@ pub fn harness_upgrade(
             fn(mut tx, env) -> Result[u8, UpgradeStop] {
                 let mut row = (st(store.fetch(tx, env.0.classes, env.1)) ?=> |_| MoveStore)
                     ?=> |_| MoveDenied
-                if !is_open(row.template) {
+                if !is_published(row.code) {
                     return Error(MoveDenied)
                 }
                 if option.is_some(row.ending) {
@@ -674,7 +684,7 @@ type PlaceCaller {
 
 type PublishStage = Checking | Building(HeldTemplate)
 
-type OpenPublish {
+type ClassPublication {
     class: ClassId,
     attempt: launcher.Attempt,
     incarnation: u64,
@@ -744,36 +754,7 @@ fn publish_field_text(raw: Bytes, mut at: u64) -> Result[View[String], ()] in ra
     Ok(view text)
 }
 
-// The open kind a Hub tree's grant word names: the places API's closed keyword list.
-fn tree_kind(word: String) -> Option[operator.OpenKind] {
-    if word == "Clock" {
-        Some(Clock)
-    } else if word == "Random" {
-        Some(Random)
-    } else if word == "Tasks" {
-        Some(Tasks)
-    } else {
-        None
-    }
-}
-
-// The open kinds of a tree that `publish_tree` accepted.
-fn tree_kinds(tree: launcher.Tree) -> List[operator.OpenKind] {
-    let mut kinds: List[operator.OpenKind] = list.new()
-    for word in tree.grants {
-        if let Some(k) = tree_kind(word) {
-            list.push(mut kinds, k)
-        }
-    }
-    kinds
-}
-
-// A Hub tree's grant words must each name a kind its class line holds.
-fn publish_tree(
-    raw: Bytes,
-    policy: Policy,
-    allowed: List[operator.OpenKind],
-) -> Result[launcher.Tree, Bytes] {
+fn publish_tree(raw: Bytes, policy: Policy) -> Result[launcher.Tree, Bytes] {
     let invalid = "malformed publish tree"
     let mut at = 0u64
     let package = publish_field_text(raw, mut at) ?=> |_| publish_text(9u8, invalid)
@@ -783,18 +764,6 @@ fn publish_tree(
     let mut grants: List[String] = list.new()
     for _ in 0 .. n_grants {
         let grant = publish_field_text(raw, mut at) ?=> |_| publish_text(9u8, invalid)
-        let held = match tree_kind(string.from(grant)) {
-            Some(k) => list.any(
-                allowed,
-                fn(line: operator.OpenKind) -> bool {
-                    line == k
-                },
-            ),
-            None => false,
-        }
-        if !held {
-            return Error(place_denied(grant))
-        }
         list.push(mut grants, string.from(grant))
     }
     let Some(n_files) = place_word(raw, mut at) else {
@@ -840,7 +809,7 @@ fn same_class(a: ClassId, b: ClassId) -> bool {
     a.hub == b.hub && a.param == b.param
 }
 
-fn open_line_bytes(class: ClassId, row: ClassRow) -> Bytes {
+fn publication_class_bytes(class: ClassId, row: ClassRow) -> Bytes {
     let codec: std.codec.Codec[operator.ClassLine] = std.codec.of()
     let mut encoded: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut encoded, row_line(class.param, row)))
@@ -866,7 +835,7 @@ fn publish_for(h: Host, class: ClassId) -> Option[u64] {
 }
 
 fn publish_finish(mut h: Host, at: u64, reply: Bytes, mut out: List[launcher.Request]) {
-    let row: OpenPublish = clone(h.publishes[at])
+    let row: ClassPublication = clone(h.publishes[at])
     let Some(take tail) = list.pop(mut h.publishes) else {
         fail("missing publish attempt")
     }
@@ -904,24 +873,17 @@ fn template_touch(mut row: ClassRow, at: u64) {
     row.published[at].used = row.template_clock
 }
 
-// Whether a held template is within open line `line`: each verified binding is of a kind the
-// line names, and each package root it links is one the line allows.
-fn template_allowed(template: HeldTemplate, line: operator.OpenLine) -> bool {
-    list.all(
-        template.bindings,
-        fn(b: launcher.Binding) -> bool {
-            open_binding_approved(b, line.kinds)
-        },
-    )
+// A held release stays eligible only while its verified grants and roots fit the class.
+fn template_allowed(
+    template: HeldTemplate,
+    ceiling: List[operator.CeilingBinding],
+    roots: List[Bytes],
+) -> bool {
+    option.is_none(unapproved_binding(ceiling, template.bindings))
         && list.all(
             template.roots,
             fn(root: Bytes) -> bool {
-                list.any(
-                    line.package_roots,
-                    fn(allowed: Bytes) -> bool {
-                        root == allowed
-                    },
-                )
+                list.contains(roots, root)
             },
         )
 }
@@ -1012,13 +974,13 @@ fn publish_ask(
     let Ok(Some(row)) = class_catalog_row(h, class) else {
         return Some(place_unavailable())
     }
-    let OpenTemplate(line) = view row.template else {
-        return Some(place_denied("the class is not open"))
+    let Published(roots, templates) = view row.code else {
+        return Some(place_denied("the class pins its code"))
     }
     if option.is_some(row.ending) || option.is_some(hub.retiring) {
         return Some(place_denied("the class is ending"))
     }
-    let tree = match publish_tree(raw, h.policy, line.kinds) {
+    let tree = match publish_tree(raw, h.policy) {
         Ok(tree) => tree,
         Error(take why) => return Some(take why),
     }
@@ -1043,7 +1005,7 @@ fn publish_ask(
         }
         return None
     }
-    if line.templates == 0u32 {
+    if templates == 0u32 {
         return Some(publish_full(4u8, 0u64))
     }
     if list.len(h.publishes) >= h.policy.place_publish_slots {
@@ -1066,11 +1028,11 @@ fn publish_ask(
     list.push(mut calls, PlaceCaller(child: clone(child), number: n))
     list.push(
         mut h.publishes,
-        OpenPublish(
+        ClassPublication(
             class: clone(class),
             attempt: attempt,
             incarnation: hub.incarnation,
-            line: open_line_bytes(class, row),
+            line: publication_class_bytes(class, row),
             retirement_revision: row.retirement_revision,
             tree: hash,
             stage: Checking,
@@ -1090,13 +1052,11 @@ fn publish_ask(
             clone(child.group),
             attempt,
             HubSource(take encoded, h.policy.place_image_bytes),
-            launcher.Approvals(
-                recording: false,
-                foreign: list.new(),
-                exec: list.new(),
-                old: None,
-                packages: clone(line.package_roots),
-                publish: Some(limits),
+            class_approvals(
+                row.ceiling,
+                class_room(row_line(class.param, row), hub.tenant, class.hub),
+                roots,
+                Some(limits),
             ),
             deadline,
         ),
@@ -1104,7 +1064,7 @@ fn publish_ask(
     None
 }
 
-fn checked_publish_row(h: Host, p: OpenPublish) -> Option[(GroupRow, ClassRow)] waits {
+fn checked_publish_row(h: Host, p: ClassPublication) -> Option[(GroupRow, ClassRow)] waits {
     let Ok(Some(hub)) = group_row(h, p.class.hub) else {
         return None
     }
@@ -1115,7 +1075,7 @@ fn checked_publish_row(h: Host, p: OpenPublish) -> Option[(GroupRow, ClassRow)] 
         || option.is_some(hub.retiring)
         || option.is_some(row.ending)
         || row.retirement_revision != p.retirement_revision
-        || p.line != open_line_bytes(p.class, row) {
+        || p.line != publication_class_bytes(p.class, row) {
         return None
     }
     Some((hub, row))
@@ -1132,7 +1092,7 @@ fn publish_admitted(
     let Some(i) = publish_attempt(h, a) else {
         return
     }
-    let p: OpenPublish = clone(h.publishes[i])
+    let p: ClassPublication = clone(h.publishes[i])
     if h.observed_ms >= p.deadline {
         publish_finish(mut h, i, publish_full(11u8, 0u64), mut out)
         return
@@ -1158,8 +1118,8 @@ fn publish_admitted(
         publish_finish(mut h, i, place_unavailable(), mut out)
         return
     }
-    let OpenTemplate(line) = view row.template else {
-        publish_finish(mut h, i, place_denied("the class is not open"), mut out)
+    let Published(approved_roots, _) = view row.code else {
+        publish_finish(mut h, i, place_denied("the class pins its code"), mut out)
         return
     }
     let held = HeldTemplate(
@@ -1176,7 +1136,7 @@ fn publish_admitted(
         describe: list.new(),
         used: 0u64,
     )
-    if !template_allowed(held, line) {
+    if !template_allowed(held, row.ceiling, approved_roots) {
         publish_finish(mut h, i, place_denied("the template exceeds the class line"), mut out)
         return
     }
@@ -1243,9 +1203,9 @@ fn publish_record(
     held_by_children: List[Bytes],
 ) -> Result[Bytes, Refused] {
     let mut updated = take row
-    let slots = match view updated.template {
-        OpenTemplate(line) => line.templates,
-        FixedTemplate(_) => return Error(Denied("the class is not open")),
+    let slots = match view updated.code {
+        Published(_, templates) => templates,
+        Pinned(_) => return Error(Denied("the class pins its code")),
     }
     if let Some(at) = held_template(updated, candidate.recipe) {
         template_touch(mut updated, at)
@@ -1310,7 +1270,7 @@ fn publish_assembled(
     let Some(i) = publish_attempt(h, a) else {
         return
     }
-    let p: OpenPublish = clone(h.publishes[i])
+    let p: ClassPublication = clone(h.publishes[i])
     if h.observed_ms >= p.deadline {
         publish_finish(mut h, i, publish_full(11u8, 0u64), mut out)
         return
@@ -1397,20 +1357,22 @@ fn class_keep_templates(
     old: ClassRow,
     mut row: ClassRow,
 ) -> Result[(), Refused] {
-    let OpenTemplate(line) = view row.template else {
+    let Published(roots, templates) = view row.code else {
         return Ok(())
     }
     let mut removed: List[HeldTemplate] = list.new()
+    let room = class_room(row_line(class.param, row), tenant, class.hub)
+    let prior = class_room(row_line(class.param, old), tenant, class.hub)
     for template in old.published {
-        if template_allowed(template, line) {
+        if plan_bytes(room) == plan_bytes(prior) && template_allowed(template, row.ceiling, roots) {
             list.push(mut row.published, clone(template))
         } else {
             list.push(mut removed, clone(template))
         }
     }
-    while list.len(row.published) > int.widen(line.templates) {
+    while list.len(row.published) > int.widen(templates) {
         let at = template_evictable(tx, t, class, row, list.new())?
-            ?=> |_| Full(Templates(line.templates))
+            ?=> |_| Full(Templates(templates))
         let Some(take tail) = list.pop(mut row.published) else {
             fail("empty template cache")
         }

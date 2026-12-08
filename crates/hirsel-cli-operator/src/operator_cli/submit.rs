@@ -12,9 +12,7 @@ use super::{
 };
 use crate::{
     launcher::session::Wire,
-    operator::{
-        Answer, Ask, ClassTemplate, Forward, FrontChallenge, Input, Registration, StackCondition,
-    },
+    operator::{Answer, Ask, Code, Forward, FrontChallenge, Input, Registration, StackCondition},
 };
 use hirsel_cli_args::{DeployOption as O, Request};
 use hirsel_core_ids::hex;
@@ -195,17 +193,21 @@ impl Inputs {
                 return Err(Failure::input("recording", why));
             }
         }
-        for class in &mut registration.classes {
-            if let ClassTemplate::Fixed(template) = &mut class.template {
-                let proof = upload.as_ref().ok_or_else(|| {
-                    Failure::input("template", "a Fixed class requires an attested code store")
-                })?;
-                template
-                    .resolve_bindings(&proof.store, &proof.limits)
-                    .map_err(|why| {
-                        Failure::input("template", format!("Places `{}`: {why}", class.param))
-                    })?;
-            }
+        for class in &registration.classes {
+            let Code::Pinned(recipe) = class.code else {
+                continue;
+            };
+            let proof = upload.as_ref().ok_or_else(|| {
+                Failure::input("template", "a Pinned class requires an attested code store")
+            })?;
+            hirsel_core_driver::code_admission::read_stored_recipe(
+                &proof.store,
+                hirsel_core_ids::ContentHash(recipe),
+                &proof.limits,
+            )
+            .map_err(|why| {
+                Failure::input("template", format!("Places `{}`: {why}", class.param))
+            })?;
         }
         let assets = if declaration.assets.is_empty() || self.rollback.is_some() {
             None

@@ -640,10 +640,13 @@ fn hub_with_class(name: String, take classes: List[operator.ClassLine]) -> opera
 fn repos_class() -> operator.ClassLine {
     operator.ClassLine(
         param: "repos",
-        template: fixed_line(bytes_of(32u64, 13u8), repos_bindings()),
+        code: Pinned(bytes_of(32u64, 13u8)),
+        ceiling: ceiling_of(repos_bindings()),
         children: 5000u64,
         memory: Some(67108864u64),
         retire: KeepDisposal,
+        room: None,
+        fork: None,
     )
 }
 
@@ -734,7 +737,8 @@ fn holds_repos_line(rows: List[(String, ClassRow)]) -> bool {
     let line = repos_class()
     let c = rows[0u64].1
     rows[0u64].0 == "repos"
-        && plan_bytes(c.template) == plan_bytes(line.template)
+        && plan_bytes(c.code) == plan_bytes(line.code)
+        && plan_bytes(c.ceiling) == plan_bytes(line.ceiling)
         && c.children == 5000u32
         && c.memory == line.memory
 }
@@ -761,7 +765,7 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     // The spec's preview of the class (launch.md "The class line"), written out by hand.
     let line =
-        "Places `repos`: up to 5000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
+        "Places `repos`: up to 5000 children, charged to tenant `t`\n    code: pinned recipe 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\n    ceiling:\n      Clock\n      Tasks\n    runs: Pool(`t`); neighbours share memory, side channels, and seed bytes\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
     expect(
         list.len(shown.grants.added) == 1u64
             && shown.grants.added[0u64] == line
@@ -866,12 +870,10 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let Some(AwaitDecision(moved)) = status_of(mut r, moved_d) else {
         fail("L2: a redeploy that changes a class line did not hold for a decision")
     }
-    // Both lines keep the recorded template, so both state its executor (red when a recorded
-    // class shows no executor note).
     let wider_line =
-        "Places `repos`: up to 6000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)        (packed)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
+        "Places `repos`: up to 6000 children, charged to tenant `t`\n    code: pinned recipe 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\n    ceiling:\n      Clock\n      Tasks\n    runs: Pool(`t`); neighbours share memory, side channels, and seed bytes\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
     let moved_line =
-        "Places `repos`: up to 5000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)        (packed)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
+        "Places `repos`: up to 5000 children, charged to tenant `t`\n    code: pinned recipe 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\n    ceiling:\n      Clock\n      Tasks\n    runs: Pool(`t`); neighbours share memory, side channels, and seed bytes\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
     let class_stage = match moved.stage {
         ClassStage => true,
         _ => false,
@@ -931,7 +933,8 @@ fn asked_assemble(r: Rig, a: launcher.Attempt) -> bool {
 // opened.
 fn approve_hub(mut r: Rig, d: Bytes, name: String, template: Bytes) -> launcher.Attempt waits {
     let mut line = repos_class()
-    line.template = fixed_line(clone(template), repos_bindings())
+    line.code = Pinned(clone(template))
+    line.ceiling = ceiling_of(repos_bindings())
     approve_class_hub(mut r, d, name, template, take line)
 }
 
@@ -1036,7 +1039,8 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut sealed = repos_bindings()
     list.push(mut sealed, bound(Secret, 2u32, "token", ["TOKEN", "read"], None))
     let mut vault_line = repos_class()
-    vault_line.template = fixed_line(clone(secret_t), clone(sealed))
+    vault_line.code = Pinned(clone(secret_t))
+    vault_line.ceiling = ceiling_of(sealed)
     let secret_a = approve_class_hub(
         mut r,
         request_id(42u64),
@@ -1080,22 +1084,21 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
 // An open class line on `repos` (launch.md "Open classes"): Clock, Random and Tasks, one
 // package root, at most `templates` templates.
 fn open_class(templates: u32) -> operator.ClassLine {
-    let mut kinds: List[operator.OpenKind] = list.new()
-    list.push(mut kinds, Clock)
-    list.push(mut kinds, Random)
-    list.push(mut kinds, Tasks)
     let mut roots: List[Bytes] = list.new()
     list.push(mut roots, bytes_of(32u64, 14u8))
     operator.ClassLine(
         param: "repos",
-        template: OpenTemplate(operator.OpenLine(
-            package_roots: take roots,
-            templates: templates,
-            kinds: take kinds,
-        )),
+        code: Published(take roots, templates),
+        ceiling: ceiling_of([
+            bound_kind(Clock, 0u32, "clock"),
+            bound_kind(Random, 1u32, "random"),
+            bound_kind(Tasks, 2u32, "tasks"),
+        ]),
         children: 50000u64,
         memory: Some(67108864u64),
         retire: KeepDisposal,
+        room: None,
+        fork: None,
     )
 }
 
@@ -1402,7 +1405,7 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
         fail("L2: a registration with an open class did not hold for a decision")
     }
     let line =
-        "Places `repos` (open): up to 50000 Places of up to 2000 templates the Hub publishes, charged to tenant `t`\n    each child holds at most: Clock, Random, Tasks, Dir(own store)        (packed)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader, Places\n    templates link only: 0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\n    the Hub chooses each child's template and decides its migration and held runs\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
+        "Places `repos`: up to 50000 children, charged to tenant `t`\n    code: up to 2000 templates the Hub publishes; package roots: 0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\n    ceiling:\n      Clock\n      Random\n      Tasks\n    runs: Pool(`t/hub/repos`); neighbours share memory, side channels, and seed bytes\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
     expect(
         list.len(shown.grants.added) == 1u64 && shown.grants.added[0u64] == line,
         "L2: the decision did not show the open class line in full",
@@ -1458,7 +1461,7 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(
         list.len(grown) == 1u64
             && option.is_none(grown[0u64].1.pending)
-            && plan_bytes(grown[0u64].1.template) == plan_bytes(open_class(3000u32).template)
+            && plan_bytes(grown[0u64].1.code) == plan_bytes(open_class(3000u32).code)
             && admits(r) == held_before + 1u64,
         "L2: the open class change waited for a fixed image",
     )
@@ -1473,7 +1476,7 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut to_fixed, repos_class())
     let fixed = redeploy(mut r, request_id(56u64), hub_with_class("unfixed", take to_fixed))
     let why =
-        "Place class `repos` changes between a recipe and Open: drop the class and declare it again"
+        "Place class `repos` changes code between Pinned and Published: drop the class and declare it again"
     expect(
         invalid_with(r, opened, why)
             && invalid_with(r, fixed, why)
@@ -2000,12 +2003,8 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     )
     let _ = open_to_import(mut r, old, plan_bytes(operator.no_triggers()))
     let mut narrow = open_class(2000u32)
-    narrow
-        .template = OpenTemplate(operator.OpenLine(
-        package_roots: list.new(),
-        templates: 2000u32,
-        kinds: [Clock],
-    ))
+    narrow.code = Published(list.new(), 2000u32)
+    narrow.ceiling = ceiling_of([bound_kind(Clock, 0u32, "clock")])
     let mut lines: List[operator.ClassLine] = list.new()
     list.push(mut lines, take narrow)
     let d = request_id(57u64)
@@ -2255,7 +2254,8 @@ fn class_rollout_approved_template(
     let mut bindings = repos_bindings()
     list.insert(mut bindings, 1u64, bound_kind(Random, 1u32, "random"))
     bindings[2u64].slot = 2u32
-    line.template = fixed_line(clone(recipe), clone(bindings))
+    line.code = Pinned(clone(recipe))
+    line.ceiling = ceiling_of(bindings)
     let mut lines: List[operator.ClassLine] = list.new()
     list.push(mut lines, take line)
     let changed = hub_with_class("hub", take lines)

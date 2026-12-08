@@ -16,20 +16,56 @@ use std::sync::Arc;
 mod wire;
 include!(concat!(env!("OUT_DIR"), "/operator_wire.rs"));
 
-impl FixedLine {
-    pub fn resolve_bindings(
-        &mut self,
-        code: &hirsel_core_driver::code_store::CodeStore,
-        limits: &hirsel_core_driver::code_admission::AdmissionLimits,
-    ) -> io::Result<()> {
-        use hirsel_core_driver::code_admission::read_stored_recipe;
-        use hirsel_core_driver::native::recipe_build::read_serve_bindings;
-        use hirsel_core_ids::ContentHash;
+impl CeilingBinding {
+    pub fn owns_process(&self) -> bool {
+        use hirsel_core_ids::launch::GrantKind::*;
+        match self.kind {
+            Foreign | Exec | Stdin | Env | Compiler | Loader => true,
+            Net => self
+                .values
+                .iter()
+                .any(|rule| rule.starts_with("Udp") || rule.starts_with("Unix")),
+            _ => false,
+        }
+    }
 
-        let recipe = read_stored_recipe(code, ContentHash(self.recipe), limits)?;
-        self.bindings = read_serve_bindings(code, &recipe, limits.decoded_bytes as u64)
-            .map_err(io::Error::other)?;
-        Ok(())
+    pub fn needs_dedicated_backend(&self) -> bool {
+        use hirsel_core_ids::launch::GrantKind::*;
+        match self.kind {
+            Secret | Cred => true,
+            Net => self.values.iter().any(|rule| rule.starts_with("Resolve ")),
+            Dir => self.values.iter().any(|slot| {
+                use hirsel_core_ids::launch::read_only_dir_path;
+                read_only_dir_path(slot).unwrap_or(slot).starts_with('\0')
+            }),
+            _ => false,
+        }
+    }
+
+    pub fn text(&self) -> String {
+        use hirsel_core_ids::launch::GrantKind::*;
+        let kind = hirsel_pkg::grant::GRANT_NAMES[self.kind as usize];
+        match self.kind {
+            Secret | Cred => format!(
+                "{kind}:{}={}",
+                self.parameter.as_deref().unwrap_or_default(),
+                self.values.join(" ")
+            ),
+            Dir => self
+                .values
+                .iter()
+                .map(|slot| {
+                    use hirsel_core_ids::launch::{dir_display, read_only_dir_path};
+                    match read_only_dir_path(slot) {
+                        Some(path) => format!("ReadOnlyDir={path}"),
+                        None => format!("Dir={}", dir_display(slot)),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(";"),
+            Env | Exec | Foreign | Loader | Net => format!("{kind}={}", self.values.join(";")),
+            _ => kind.to_owned(),
+        }
     }
 }
 

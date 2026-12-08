@@ -248,60 +248,54 @@ fn expire_registering(mut h: Host, name: String, now: Now) waits {
     )
 }
 
-// One Place class as a grant-diff line, in the preview's text (launch.md "The class line",
-// "Open classes"): the class is authority, so the decision that approves the Hub's bindings
-// shows every fact of it. `tenant` is the Hub's tenant; each child's Store is its own group's
-// directory, named by its PlaceKey. A template already assembled for a fixed class states its
-// executor. Every template of an open class is packed.
-fn class_line(c: operator.ClassLine, tenant: String, executor: Option[Executor]) -> String {
-    let mut holds = string.new()
-    match c.template {
-        FixedTemplate(line) => for b in line.bindings {
-            string.push(mut holds, binding_text(b))
-            string.push(mut holds, ", ")
+// The host's approval shows the entire class ceiling before admitting its code.
+fn class_line(c: operator.ClassLine, tenant: String, hub: String) -> String {
+    let source = match c.code {
+        Pinned(recipe) => "pinned recipe \(hex_of(recipe))",
+        Published(roots, templates) => {
+            let mut shown = string.new()
+            for root in roots {
+                if shown != "" {
+                    string.push(mut shown, ", ")
+                }
+                std.hex.encode(mut shown, root)
+            }
+            if shown == "" {
+                shown = string.from("none")
+            }
+            "up to \(templates:d) templates the Hub publishes; package roots: \(shown)"
         },
-        OpenTemplate(line) => for k in line.kinds {
-            string.push(mut holds, open_kind_name(k))
-            string.push(mut holds, ", ")
+    }
+    let mut ceiling = string.new()
+    for b in c.ceiling {
+        string.push(mut ceiling, "\n      \(ceiling_text(b))")
+        if (b.kind == Secret || b.kind == Cred)
+            && list.len(b.values) == 2u64
+            && string.contains(b.values[1u64], "tls_send(") {
+            string.push(
+                mut ceiling,
+                "\n        tls_send: the peer can echo secret bytes back to this code",
+            )
+        }
+    }
+    if ceiling == "" {
+        ceiling = string.from(" none")
+    }
+    let mut runs = match class_room(c, tenant, hub) {
+        Process => string.from("Process (one OS process per child)"),
+        Pool(_) => {
+            let name = match c.room {
+                Some(Pool(explicit)) => string.from(explicit),
+                _ => match c.code {
+                    Pinned(_) => string.from(tenant),
+                    Published(_, _) => "\(tenant)/\(hub)/\(c.param)",
+                },
+            }
+            "Pool(`\(name)`); neighbours share memory, side channels, and seed bytes"
         },
     }
-    string.push(mut holds, "Dir(own store)")
-    let held = line_kinds(c.template)
-    let opened = match c.template {
-        OpenTemplate(_) => true,
-        FixedTemplate(_) => false,
-    }
-    let shown: Option[Executor] = if opened {
-        Some(Packed)
-    } else {
-        clone(executor)
-    }
-    match shown {
-        Some(Packed) => string.push(mut holds, "        (packed)"),
-        Some(Dedicated(kind)) => string.push(mut holds, "        (dedicated: reaches \(kind))"),
-        None => (),
-    }
-    let mut kinds = authority_kinds()
-    if opened {
-        list.push(mut kinds, Places)
-    }
-    let mut withheld = string.new()
-    for kind in kinds {
-        if list.any(
-            held,
-            fn(k: launcher.GrantKind) -> bool {
-                k == kind
-            },
-        ) {
-            continue
-        }
-        if withheld != "" {
-            string.push(mut withheld, ", ")
-        }
-        string.push(mut withheld, kind_name(kind))
-    }
-    if withheld == "" {
-        withheld = string.from("nothing")
+    if option.is_some(process_owner(c.ceiling)) {
+        string.push(mut runs, "\n    HOST: this code can act as this host's operator")
     }
     let memory: String = match c.memory {
         Some(m) => "\(m:d)",
@@ -311,26 +305,90 @@ fn class_line(c: operator.ClassLine, tenant: String, executor: Option[Executor])
         KeepDisposal => "Keep",
         DeleteDisposal => "Delete",
     }
-    let tail = "    store: groups/<PlaceKey>/      memory: \(memory)      retire: \(retire)"
-    match c.template {
-        FixedTemplate(line) => {
-            let mut template = string.new()
-            std.hex.encode(mut template, line.recipe)
-            "Places `\(c.param)`: up to \(c.children:d) Places of \(template), charged to tenant `\(tenant)`\n    each child holds: \(holds)\n    each child holds no: \(withheld)\n\(tail)"
+    let mut shown = "Places `\(c.param)`: up to \(c.children:d) children, charged to tenant `\(tenant)`\n    code: \(source)\n    ceiling:\(ceiling)\n    runs: \(runs)\n    store: groups/<PlaceKey>/      memory: \(memory)      retire: \(retire)"
+    if c.fork == Some(true) {
+        string.push(mut shown, "\n    may copy retained state between children of this class")
+    }
+    shown
+}
+
+fn process_owner(
+    ceiling: List[operator.CeilingBinding],
+) -> Option[View[operator.CeilingBinding]] in ceiling {
+    for b in ceiling {
+        let owns = match b.kind {
+            Foreign | Exec | Stdin | Env | Compiler | Loader => true,
+            Net => list.any(
+                b.values,
+                fn(rule: String) -> bool {
+                    string.starts_with(rule, "Udp") || string.starts_with(rule, "Unix")
+                },
+            ),
+            _ => false,
+        }
+        if owns {
+            return Some(view b)
+        }
+    }
+    None
+}
+
+fn class_room(c: operator.ClassLine, tenant: String, hub: String) -> operator.Room {
+    if option.is_some(process_owner(c.ceiling)) {
+        return Process
+    }
+    match c.room {
+        Some(Process) => return Process,
+        Some(Pool(name)) => return Pool("explicit \(name)"),
+        None => (),
+    }
+    // A ceiling can include authority the current packed backend cannot deliver.
+    // Use a Process for the whole default room in that case.
+    if list.any(
+        c.ceiling,
+        fn(b: operator.CeilingBinding) -> bool {
+            b.kind == Secret
+                || b.kind == Cred
+                || (
+                    b.kind == Dir
+                        && list.any(
+                            b.values,
+                            fn(slot: String) -> bool {
+                                let raw = string.as_bytes(slot)
+                                let at = if list.len(raw) >= 4u64
+                                    && raw[0u64] == 0u8
+                                    && raw[1u64] == b'r'
+                                    && raw[2u64] == b'o'
+                                    && raw[3u64] == b':' {
+                                    4u64
+                                } else {
+                                    0u64
+                                }
+                                list.len(raw) > at && raw[at] == 0u8
+                            },
+                        )
+                )
+                || (
+                    b.kind == Net
+                        && list.any(
+                            b.values,
+                            fn(rule: String) -> bool {
+                                string.starts_with(rule, "Resolve ")
+                            },
+                        )
+                )
         },
-        OpenTemplate(o) => {
-            let mut roots = string.new()
-            for root in o.package_roots {
-                if roots != "" {
-                    string.push(mut roots, ", ")
-                }
-                std.hex.encode(mut roots, root)
-            }
-            if roots == "" {
-                roots = string.from("no package root")
-            }
-            "Places `\(c.param)` (open): up to \(c.children:d) Places of up to \(o.templates:d) templates the Hub publishes, charged to tenant `\(tenant)`\n    each child holds at most: \(holds)\n    each child holds no: \(withheld)\n    templates link only: \(roots)\n    the Hub chooses each child's template and decides its migration and held runs\n\(tail)"
-        },
+    ) {
+        return Process
+    }
+    match c.code {
+        Pinned(_) => Pool("tenant \(tenant)"),
+        Published(
+            _,
+            _,
+        ) => Pool(
+            "class \(string.byte_len(tenant):d):\(tenant)\(string.byte_len(hub):d):\(hub)\(c.param)",
+        ),
     }
 }
 
@@ -362,83 +420,83 @@ fn kind_name(k: launcher.GrantKind) -> String {
     string.from(name)
 }
 
-fn open_kind_name(k: operator.OpenKind) -> String {
-    let name = match k {
-        Clock => "Clock",
-        Random => "Random",
-        Tasks => "Tasks",
-    }
-    string.from(name)
-}
-
-// The recipe grant kind of an open line's kind.
-fn open_grant_kind(k: operator.OpenKind) -> launcher.GrantKind {
-    match k {
-        Clock => Clock,
-        Random => Random,
-        Tasks => Tasks,
-    }
-}
-
-// A binding as preview and refusal text, in the operator CLI's class line spelling. Display
-// only: authorization compares the typed binding.
-fn binding_text(b: launcher.Binding) -> String {
+fn ceiling_text(b: operator.CeilingBinding) -> String {
     let mut text = kind_name(b.kind)
-    match b.kind {
-        Secret | Cred => {
-            string.push(mut text, ":\(b.param)=")
-            string.join(mut text, b.values, " ")
-        },
-        Dir | Env | Exec | Foreign | Loader | Net => {
-            string.push(mut text, "=")
-            string.join(mut text, b.values, ";")
-        },
-        _ => (),
+    if let Some(parameter) = b.parameter {
+        string.push(mut text, ":")
+        push_preview_value(mut text, parameter)
+    }
+    if list.len(b.values) > 0u64 && (list.len(b.values) != 1u64 || b.values[0u64] != text) {
+        string.push(mut text, "=")
+        let separator = if b.kind == Secret || b.kind == Cred {
+            " "
+        } else {
+            ";"
+        }
+        for i in 0u64 .. list.len(b.values) {
+            if i != 0u64 {
+                string.push(mut text, separator)
+            }
+            push_preview_value(mut text, b.values[i])
+        }
     }
     text
 }
 
-// The child's own Store directory, which every class template may bind (launch.md "The class
-// line", "Open classes").
-fn own_store_dir(b: launcher.Binding) -> bool {
-    b.kind == Dir && list.len(b.values) == 1u64 && b.values[0u64] == "."
+fn push_preview_value(mut out: String, value: String) {
+    for b in string.as_bytes(value) {
+        if b < 32u8 || b == 127u8 {
+            std.json.push_quoted(mut out, value)
+            return
+        }
+    }
+    string.push(mut out, value)
 }
 
-// Whether a template's verified binding `b` is within a fixed class line: the line holds the
-// same binding of the same parameter slot, with equal values and policy. The own Store
-// directory and Seed need no line binding.
-fn fixed_binding_approved(b: launcher.Binding, line: List[launcher.Binding]) -> bool {
-    own_store_dir(b)
-        || b.kind == Seed
-        || list.any(
-            line,
-            fn(approved: launcher.Binding) -> bool {
-                approved == b
-            },
-        )
+// A binding's exact value, with named parameters for per-parameter grants.
+fn binding_scope(b: launcher.Binding) -> operator.CeilingBinding {
+    let parameter = match b.kind {
+        Secret | Cred => Some(string.from(b.param)),
+        _ => None,
+    }
+    operator.CeilingBinding(kind: b.kind, parameter: take parameter, values: clone(b.values))
 }
 
-// Whether a template's verified binding `b` is within an open class line: its kind is one the
-// line names. An open line pins no parameter or slot. The own Store directory needs no kind.
-fn open_binding_approved(b: launcher.Binding, kinds: List[operator.OpenKind]) -> bool {
-    own_store_dir(b)
-        || list.any(
-            kinds,
-            fn(k: operator.OpenKind) -> bool {
-                open_grant_kind(k) == b.kind
-            },
-        )
-}
-
-// The first template binding a class line does not approve.
+// Each bound scope must be approved. The child's own Store and seed are identity-bound
+// inputs. Every Net rule is independently approved, in its canonical form.
 fn unapproved_binding(
-    template: operator.ClassTemplate,
+    ceiling: List[operator.CeilingBinding],
     bindings: List[launcher.Binding],
 ) -> Option[launcher.Binding] {
     for b in bindings {
-        let approved = match template {
-            FixedTemplate(line) => fixed_binding_approved(b, line.bindings),
-            OpenTemplate(line) => open_binding_approved(b, line.kinds),
+        if b.kind == Seed
+            || (b.kind == Dir && list.len(b.values) == 1u64 && b.values[0u64] == ".") {
+            continue
+        }
+        let approved = if b.kind == Net {
+            list.all(
+                b.values,
+                fn(rule: String) -> bool {
+                    list.any(
+                        ceiling,
+                        fn(allowed: operator.CeilingBinding) -> bool {
+                            allowed.kind == Net
+                                && list.len(allowed.values) == 1u64
+                                && allowed.values[0u64] == rule
+                        },
+                    )
+                },
+            )
+        } else {
+            let scope = binding_scope(b)
+            list.any(
+                ceiling,
+                fn(allowed: operator.CeilingBinding) -> bool {
+                    allowed.kind == scope.kind
+                        && allowed.parameter == scope.parameter
+                        && allowed.values == scope.values
+                },
+            )
         }
         if !approved {
             return Some(clone(b))
@@ -447,38 +505,45 @@ fn unapproved_binding(
     None
 }
 
-// The grant kinds a class line holds: a fixed line's binding kinds, or an open line's kinds.
-fn line_kinds(template: operator.ClassTemplate) -> List[launcher.GrantKind] {
-    let mut kinds: List[launcher.GrantKind] = list.new()
-    match template {
-        FixedTemplate(line) => for b in line.bindings {
-            list.push(mut kinds, b.kind)
-        },
-        OpenTemplate(line) => for k in line.kinds {
-            list.push(mut kinds, open_grant_kind(k))
-        },
+fn class_approvals(
+    ceiling: List[operator.CeilingBinding],
+    room: operator.Room,
+    packages: List[Bytes],
+    publish: Option[launcher.PublishLimits],
+) -> launcher.Approvals {
+    let mut foreign: List[String] = list.new()
+    let mut exec: List[String] = list.new()
+    for b in ceiling {
+        if b.kind == Foreign && list.len(b.values) == 1u64 {
+            list.push(mut foreign, string.from(b.values[0u64]))
+        }
+        if b.kind == Exec && list.len(b.values) >= 2u64 {
+            let mut request = "\(b.values[0u64]) "
+            for i in 1u64 .. list.len(b.values) {
+                if i > 1u64 {
+                    string.push(mut request, ",")
+                }
+                string.push(mut request, b.values[i])
+            }
+            list.push(mut exec, take request)
+        }
     }
-    kinds
-}
-
-// The grant kinds the preview names as withheld from a class child when its grants lack them.
-fn authority_kinds() -> List[launcher.GrantKind] {
-    let mut kinds: List[launcher.GrantKind] = list.new()
-    list.push(mut kinds, Secret)
-    list.push(mut kinds, Cred)
-    list.push(mut kinds, Exec)
-    list.push(mut kinds, Foreign)
-    list.push(mut kinds, Net)
-    list.push(mut kinds, Compiler)
-    list.push(mut kinds, Loader)
-    kinds
+    launcher.Approvals(
+        recording: false,
+        foreign: take foreign,
+        exec: take exec,
+        old: None,
+        packages: clone(packages),
+        publish: clone(publish),
+        room: Some(clone(room)),
+    )
 }
 
 // The grant diff a registration's classes add to its empty authority, sorted.
-fn class_grants(classes: List[operator.ClassLine], tenant: String) -> launcher.Grants {
+fn class_grants(classes: List[operator.ClassLine], tenant: String, hub: String) -> launcher.Grants {
     let mut g = launcher.no_grants()
     for c in classes {
-        list.push(mut g.added, class_line(c, tenant, None))
+        list.push(mut g.added, class_line(c, tenant, hub))
     }
     list.sort(
         mut g.added,
@@ -489,26 +554,26 @@ fn class_grants(classes: List[operator.ClassLine], tenant: String) -> launcher.G
     g
 }
 
-// Why a registration's classes are refused: a class names no parameter, two classes bind one
-// parameter, a fixed template is not a 32-byte recipe hash, or an open line names a package
-// root that is not a 32-byte hash (launch.md "Open classes"). An open line's kinds are its
-// closed allow list by type.
 fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
     for i in 0 .. list.len(classes) {
-        if classes[i].param == "" {
+        let c = view classes[i]
+        if c.param == "" {
             return Some("a Place class names the Places parameter it binds")
         }
-        match classes[i].template {
-            FixedTemplate(line) => if list.len(line.recipe) != 32u64 {
+        match c.code {
+            Pinned(recipe) => if list.len(recipe) != 32u64 {
                 return Some("a Place class template is a 32-byte recipe hash")
             },
-            OpenTemplate(o) => {
-                for root in o.package_roots {
-                    if list.len(root) != 32u64 {
-                        return Some("a package root is a 32-byte hash")
-                    }
+            Published(roots, _) => for root in roots {
+                if list.len(root) != 32u64 {
+                    return Some("a package root is a 32-byte hash")
                 }
             },
+        }
+        if let Some(Pool(_)) = c.room {
+            if let Some(grant) = process_owner(c.ceiling) {
+                return Some("Places `\(c.param)`: \(ceiling_text(grant)) requires room: Process")
+            }
         }
         if classes[i].children > 4294967295u64 {
             return Some("Place class `\(classes[i].param)` holds at most 4294967295 children")
@@ -526,7 +591,10 @@ fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
 // was reserved.
 fn approved_line(c: operator.ClassLine) -> ClassLine {
     ClassLine(
-        template: clone(c.template),
+        code: clone(c.code),
+        ceiling: clone(c.ceiling),
+        room: clone(c.room),
+        fork: c.fork,
         children: int.narrow(c.children),
         memory: c.memory,
         retire: disposition_of(c.retire),
@@ -660,7 +728,7 @@ fn register(
         requested,
         None,
         CreationStage,
-        class_grants(spec.classes, spec.tenant),
+        class_grants(spec.classes, spec.tenant, spec.name),
         operator.no_triggers(),
     )
     let proposal = RequestRow(
@@ -1049,6 +1117,7 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         class_seed: list.new(),
         class_template: None,
         class_root_limit: 0u64,
+        room: None,
         class_binding: list.new(),
         open_binding: None,
         desired: clone(spec.desired),

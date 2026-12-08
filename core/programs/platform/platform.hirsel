@@ -58,6 +58,7 @@ pub type GroupRow: codec + send {
     class_seed: Bytes = b"",
     class_template: Option[Bytes],
     class_root_limit: u64,
+    room: Option[operator.Room],
     class_binding: Bytes,
     open_binding: Option[Binding],
     desired: Bytes,
@@ -434,7 +435,7 @@ pub opaque type Host {
     // The desk frames sent to serving places and not yet answered, by ask number.
     desks: Map[u64, DeskWait],
     next_desk: u64,
-    publishes: List[OpenPublish],
+    publishes: List[ClassPublication],
     upgrades: Map[Bytes, List[PlaceCaller]],
     next_publish: u64,
     toolchain: Bytes,

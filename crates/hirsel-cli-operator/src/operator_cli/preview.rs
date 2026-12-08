@@ -1,8 +1,8 @@
 //! Semantic facts projected from the operator protocol.
 use crate::launcher::session::Grants;
 use crate::operator::{
-    ClassLine, ClassTemplate, Decision, DecisionStage, Disposal, EntryChange, HeldBy, HeldFate,
-    Migration, Preview,
+    ClassLine, Code, Decision, DecisionStage, Disposal, EntryChange, HeldBy, HeldFate, Migration,
+    Preview, Room,
 };
 use hirsel_core_ids::hex;
 
@@ -17,48 +17,54 @@ pub(super) fn class_json(class: &ClassLine, string_counts: bool) -> serde_json::
     use hirsel_core_ids::launch::GrantKind;
     use serde_json::json;
 
-    let (template, open, grants) = match &class.template {
-        ClassTemplate::Fixed(line) => {
-            let grants = line
-                .bindings
-                .iter()
-                .map(|binding| {
-                    let name = hirsel_pkg::grant::GRANT_NAMES[binding.kind as usize];
-                    match binding.kind {
-                        GrantKind::Secret | GrantKind::Cred => {
-                            format!("{name}:{}={}", binding.param, binding.values.join(" "))
-                        }
-                        GrantKind::Dir
-                        | GrantKind::Env
-                        | GrantKind::Exec
-                        | GrantKind::Foreign
-                        | GrantKind::Loader
-                        | GrantKind::Net => {
-                            format!("{name}={}", binding.values.join(";"))
-                        }
-                        _ => name.to_owned(),
-                    }
-                })
-                .collect::<Vec<_>>();
-            (Some(hex::encode(&line.recipe)), None, grants)
-        }
-        ClassTemplate::Open(line) => (
-            None,
-            Some(json!({
-                "package_roots": line.package_roots.iter().map(|v| hex::encode(v)).collect::<Vec<_>>(),
-                "templates": line.templates,
-            })),
-            line.kinds
-                .iter()
-                .map(|kind| kind.name().to_owned())
-                .collect(),
-        ),
+    let code = match &class.code {
+        Code::Pinned(recipe) => json!({"pinned": hex::encode(recipe)}),
+        Code::Published(roots, templates) => json!({"published": {
+            "package_roots": roots.iter().map(|root| hex::encode(root)).collect::<Vec<_>>(),
+            "templates": templates,
+        }}),
     };
+    let process_owned = class.ceiling.iter().any(|grant| grant.owns_process());
+    let process = process_owned
+        || match class.room {
+            Some(Room::Process) => true,
+            Some(Room::Pool(_)) => false,
+            None => class
+                .ceiling
+                .iter()
+                .any(|grant| grant.needs_dedicated_backend()),
+        };
+    let room = if process {
+        json!("Process")
+    } else {
+        match &class.room {
+            Some(Room::Pool(name)) => json!({"pool": name}),
+            _ => json!("Pool"),
+        }
+    };
+    let mut warnings = Vec::new();
+    if process_owned {
+        warnings.push("HOST: this code can act as this host's operator");
+    }
+    if !process {
+        warnings.push("Pool neighbours share memory, side channels, and seed bytes");
+    }
+    if class.ceiling.iter().any(|grant| {
+        matches!(grant.kind, GrantKind::Secret | GrantKind::Cred)
+            && grant
+                .values
+                .get(1)
+                .is_some_and(|policy| policy.contains("tls_send("))
+    }) {
+        warnings.push("tls_send: the peer can echo secret bytes back to this code");
+    }
     json!({
         "param": class.param,
-        "template": template,
-        "open": open,
-        "grants": grants,
+        "code": code,
+        "ceiling": class.ceiling.iter().map(|grant| grant.text()).collect::<Vec<_>>(),
+        "room": room,
+        "warnings": warnings,
+        "fork": class.fork.unwrap_or(false),
         "children": if string_counts { json!(class.children.to_string()) } else { json!(class.children) },
         "memory_bytes": class.memory.map(|v| v.to_string()),
         "retire": disposal_name(class.retire),

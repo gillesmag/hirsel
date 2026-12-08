@@ -155,8 +155,8 @@ impl ChildSupervisor {
         self.bound(group)
     }
 
-    /// The pack host's process id, while one runs.
+    /// A pack host process id, while any room is live.
     pub(in crate::launcher) fn pack_host_pid(&self) -> Option<libc::pid_t> {
-        self.pack.as_ref().and_then(super::packed::PackHost::pid)
+        self.packs().find_map(super::packed::PackHost::pid)
     }
 }

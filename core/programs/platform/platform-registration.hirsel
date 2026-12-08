@@ -30,12 +30,11 @@ fn next_registration(
                 let mut facts: Option[operator.RegistrationFacts] = None
                 if let Some(c) = st(store.get(reader, snap, h.t.classes, id))? {
                     if option.is_none(c.ending) {
-                        let (template, approved): (Option[Bytes], Bytes) = match c.template {
-                            FixedTemplate(
-                                line,
-                            ) => (Some(clone(line.recipe)), plan_bytes(line.bindings)),
-                            OpenTemplate(line) => (None, plan_bytes(line.kinds)),
+                        let template = match c.code {
+                            Pinned(recipe) => Some(clone(recipe)),
+                            Published(_, _) => None,
                         }
+                        let approved = plan_bytes(row_line(id.param, c))
                         facts = Some(RegisteredClass(
                             take template,
                             digest_of(approved),

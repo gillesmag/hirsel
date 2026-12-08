@@ -257,7 +257,7 @@ fn tls_rule(kind: &str, rule: &hirsel_core_net::TlsRule) -> String {
 }
 
 /// A launch grant rule as `hirsel` prints it.
-pub(super) fn net_rule(rule: &hirsel_core_net::GrantRule) -> String {
+pub fn net_rule(rule: &hirsel_core_net::GrantRule) -> String {
     use hirsel_core_net::{AddressFamily, GrantRule, Reach, RuleRow};
     match rule {
         GrantRule::Address(rule) => {

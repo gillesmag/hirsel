@@ -106,28 +106,24 @@ fn image() -> Bytes {
     b
 }
 
-// A fixed class the harness approves: fixed, of the empty image, and unbounded.
 fn harness_line() -> platform.ClassLine {
     platform.ClassLine(
-        template: FixedTemplate(operator.FixedLine(recipe: image(), bindings: list.new())),
+        code: Pinned(image()),
+        ceiling: list.new(),
+        room: None,
+        fork: None,
         children: 4294967295u32,
         memory: None,
         retire: Keep,
     )
 }
 
-// An open class the harness approves: the open-class grant ceiling and up to 2000 templates.
 fn harness_open_line() -> platform.ClassLine {
-    let mut kinds: List[operator.OpenKind] = list.new()
-    list.push(mut kinds, Clock)
-    list.push(mut kinds, Random)
-    list.push(mut kinds, Tasks)
     platform.ClassLine(
-        template: OpenTemplate(operator.OpenLine(
-            package_roots: list.new(),
-            templates: 2000u32,
-            kinds: take kinds,
-        )),
+        code: Published(list.new(), 2000u32),
+        ceiling: list.new(),
+        room: None,
+        fork: None,
         children: 4294967295u32,
         memory: None,
         retire: Keep,

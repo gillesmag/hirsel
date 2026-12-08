@@ -498,7 +498,10 @@ fn class_on_a_fleet_host_needs_the_host_stream(c: Clock, rnd: Random) -> Result[
     add(mut r, "hub", "ci")
     must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
     let line = ClassLine(
-        template: fixed_line(image(), list.new()),
+        code: Pinned(image()),
+        ceiling: list.new(),
+        room: None,
+        fork: None,
         children: 4u32,
         memory: None,
         retire: Keep,

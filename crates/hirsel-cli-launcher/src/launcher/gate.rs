@@ -263,7 +263,8 @@ fn verdict(
             )]));
         }
     };
-    let Some(rows) = report["result"]["tests"].as_array() else {
+    let result = &report["result"];
+    let Some(rows) = result["tests"].as_array() else {
         return Ok(Verdict::Red(vec![format!(
             "the test run reported no tests: {}",
             stderr.trim()
@@ -316,7 +317,8 @@ fn verdict(
         };
         red.push(format!("{test}: {outcome}"));
     }
-    if red.is_empty() && (report["passed"] == true || rows.is_empty()) {
+    let no_tests = rows.is_empty() && report["error"]["code"] == "no_tests";
+    if red.is_empty() && (result["passed"] == true || no_tests) {
         Ok(Verdict::Green)
     } else if red.is_empty() {
         Ok(Verdict::Red(vec![format!(

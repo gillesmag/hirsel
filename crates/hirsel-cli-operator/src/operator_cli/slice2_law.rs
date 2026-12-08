@@ -147,63 +147,6 @@ fn terminal_and_document_choose_identical_wire_bytes() {
 }
 
 #[test]
-fn open_class_declaration_refuses_net_before_registration() {
-    use super::config;
-    use crate::operator::{Class, ClassTemplate, OpenKind};
-
-    let temp = tempfile::tempdir().unwrap();
-    let manifest = temp.path().join("hirsel.hcfg");
-    let member = |name, role, recipe, grant, places| {
-        format!(
-            r#"("{name}", StackMember(role: {role}, {recipe} package: Package(
-    name: "local/{name}", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
-    sources: [("main.hirsel", "main")], dependencies: [],
-    program: Some(Program(grants: Some([{grant}]))), deploy: Some(Deploy(places: [{places}])),
-)))"#
-        )
-    };
-    let hub = member(
-        "hub",
-        "Root",
-        format!(r#"recipe: Some("{}"),"#, "a".repeat(64)),
-        "Clock",
-        r#"Open(param: "child", templates: 1, children: 1, retire: Delete)"#,
-    );
-    let write = |grant| {
-        let child = member("child", "Template", String::new(), grant, "");
-        std::fs::write(
-            &manifest,
-            format!("pkg_v1.Stack(members: [{hub}, {child}])"),
-        )
-        .unwrap();
-    };
-
-    write("Clock");
-    let plan = config::group(&manifest, Some("hub"), &[]).unwrap();
-    let [class] = plan.registration.classes.as_slice() else {
-        panic!("expected one open class");
-    };
-    let ClassTemplate::Open(line) = &class.template else {
-        panic!("expected an open class");
-    };
-    assert_eq!(line.kinds, [OpenKind::Clock]);
-
-    write(r#"Net(Connect(cidr: "127.0.0.0/8", first_port: 443, last_port: 443))"#);
-    let Err(refusal) = config::group(&manifest, Some("hub"), &[]) else {
-        panic!("an Open class with a Net grant produced a registration");
-    };
-    assert!(matches!(
-        super::finite::restore_refusal(&refusal),
-        Class::Invalid
-    ));
-    let detail = refusal.to_string();
-    assert!(
-        detail.contains("open class template child requests unsupported grant Net"),
-        "{detail}"
-    );
-}
-
-#[test]
 fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     use super::{config, finite::Envelope, submit};
     use hirsel_cli_args::{Action, Invocation, parse};
@@ -380,7 +323,7 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     let with_class = manifest
         .replace(
             "places: [],",
-            r#"places: [Open(param: "child", templates: 1, children: 1, retire: Delete)],"#,
+            r#"places: [Class(param: "child", code: Published("child", 1), children: 1, retire: Delete)],"#,
         )
         .replace("    ))],\n)", &format!("    )), {child}],\n)"));
     assert_ne!(with_class, manifest);
@@ -510,16 +453,14 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
             packages: vec![],
             classes: vec![ClassLine {
                 param: "tenants".into(),
-                template: ClassTemplate::Fixed(crate::operator::FixedLine {
-                    recipe: [0xab; 32],
-                    bindings: vec![hirsel_core_driver::native::recipe_grants::EntryBinding {
-                        kind: hirsel_core_ids::launch::GrantKind::Clock,
-                        slot: 0,
-                        param: "clock".into(),
-                        values: vec!["Clock".into()],
-                        policy: None,
-                    }],
-                }),
+                code: crate::operator::Code::Pinned([0xab; 32]),
+                ceiling: vec![crate::operator::CeilingBinding {
+                    kind: hirsel_core_ids::launch::GrantKind::Clock,
+                    parameter: None,
+                    values: vec!["Clock".into()],
+                }],
+                room: None,
+                fork: None,
                 children: 16,
                 memory: Some(67_108_864),
                 retire: Disposal::Keep,

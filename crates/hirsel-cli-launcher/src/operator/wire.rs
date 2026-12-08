@@ -96,7 +96,7 @@ list!(NodeReservation);
 list!(NodeAssignment);
 list!(ClassCount);
 list!(ClassLine);
-list!(super::OpenKind);
+list!(super::CeilingBinding);
 list!(ClassRollout);
 list!(AssetFile);
 list!(super::Owing);
@@ -417,31 +417,15 @@ mod tests {
     }
 }
 
-impl super::OpenKind {
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Clock => "Clock",
-            Self::Random => "Random",
-            Self::Tasks => "Tasks",
-        }
+impl Wire for hirsel_core_ids::launch::GrantKind {
+    fn put(&self, w: &mut Writer) {
+        w.u32(*self as u32);
     }
 
-    pub fn parse(text: &str) -> Option<Self> {
-        match text {
-            "Clock" => Some(Self::Clock),
-            "Random" => Some(Self::Random),
-            "Tasks" => Some(Self::Tasks),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn for_grant(kind: hirsel_core_ids::launch::GrantKind) -> Option<Self> {
-        use hirsel_core_ids::launch::GrantKind;
-        match kind {
-            GrantKind::Clock => Some(Self::Clock),
-            GrantKind::Random => Some(Self::Random),
-            GrantKind::Tasks => Some(Self::Tasks),
-            _ => None,
-        }
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        u8::try_from(r.u32()?)
+            .ok()
+            .and_then(Self::from_tag)
+            .ok_or_else(|| malformed("class ceiling grant kind"))
     }
 }

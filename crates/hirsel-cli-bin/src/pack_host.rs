@@ -32,11 +32,12 @@ fn main() {
             let status = hirsel_cli::run_packed_prepare(hirsel_compiler_id::IDENTITY, rest);
             std::process::exit(status);
         }
-        if first == "--describe" || first == "--preview" {
+        if first == "--describe" || first == "--preview" || first == "--describe-executable" {
             let status = hirsel_cli::inspect_packed_place(
                 hirsel_compiler_id::IDENTITY,
                 rest,
                 first == "--preview",
+                first == "--describe-executable",
             );
             std::process::exit(status);
         }

@@ -130,8 +130,8 @@ fn capture_ask(
         refuse(mut h, conn, ConflictClass, "capture requires the installed ordinary generation")
         return
     }
-    if option.is_some(g.class_template) {
-        refuse(mut h, conn, DeniedClass, "an open class child requires a packed start")
+    if let Some(Pool(_)) = g.room {
+        refuse(mut h, conn, DeniedClass, "room: Pool cannot serve a recording image")
         return
     }
     match launch_seat(h, name, g.incarnation) {
@@ -199,6 +199,7 @@ fn capture_ask(
                 old: Some(clone(g.assembly)),
                 packages: clone(g.packages),
                 publish: None,
+                room: None,
             ),
             deadline,
         ),

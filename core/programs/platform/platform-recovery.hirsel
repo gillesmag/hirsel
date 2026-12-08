@@ -551,6 +551,7 @@ fn select_release(
         if let Some(selection) = d.class_rollout {
             g.class_root_limit = selection.root_limit
             g.class_binding = clone(selection.binding)
+            g.room = Some(clone(selection.room))
         }
     }
     let active: Bytes = clone(g.assembly)
@@ -1921,7 +1922,7 @@ fn resume_cuts(
             } else {
                 let launch = serving_launch(
                     name,
-                    g,
+                    candidate_room(g, d.class_rollout),
                     d.candidate,
                     d.activation,
                     d.assembly,

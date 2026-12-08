@@ -84,6 +84,14 @@ fn helper_seat(h: Host, name: String, incarnation: u64) -> LaunchSeat waits {
     }
 }
 
+fn candidate_room(g: GroupRow, selection: Option[ClassSelection]) -> GroupRow {
+    let mut next: GroupRow = clone(g)
+    if let Some(selected) = selection {
+        next.room = Some(clone(selected.room))
+    }
+    next
+}
+
 fn serving_launch(
     name: String,
     g: GroupRow,
@@ -117,7 +125,7 @@ fn serving_launch(
             store_id: store_id,
             witness: witness,
             move_envelope: start_claim(g),
-            packed_only: option.is_some(g.class_template),
+            room: clone(g.room),
             horizon: take horizon,
             recipe: None,
             classes: take classes,

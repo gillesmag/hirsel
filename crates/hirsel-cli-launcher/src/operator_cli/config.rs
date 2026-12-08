@@ -1,8 +1,8 @@
 //! Host configuration projected from the toolchain-owned data schemas.
 use super::{Error, finite::Failure};
 use crate::operator::{
-    ClassLine, ClassTemplate, Disposal, FixedLine, Forward, Front, FrontChallenge, FrontName,
-    OpenKind, OpenLine, Record, Registration,
+    CeilingBinding, ClassLine, Code, Disposal, Forward, Front, FrontChallenge, FrontName, Record,
+    Registration, Room,
 };
 use hirsel_config_schema::{
     Config,
@@ -112,6 +112,68 @@ fn lines(grants: Vec<G>) -> Vec<String> {
         lines.push(format!("Net={rules}"));
     }
     lines
+}
+
+fn ceiling(grants: Vec<G>) -> Result<Vec<CeilingBinding>, Error> {
+    use hirsel_core_driver::native::recipe_grants::net_rule;
+    use hirsel_core_ids::launch::GrantKind as Kind;
+    use hirsel_pkg::grant::GRANT_NAMES;
+
+    let grants = hirsel_pkg::package_dir::grants::decode(grants)?;
+    let mut ceiling = Vec::new();
+    let mut push = |kind, parameter, values| {
+        ceiling.push(CeilingBinding {
+            kind,
+            parameter,
+            values,
+        });
+    };
+    for kind in Kind::MASKED {
+        if grants.mask() & kind.bit() != 0 && !matches!(kind, Kind::Net | Kind::Env) {
+            push(kind, None, vec![GRANT_NAMES[kind as usize].into()]);
+        }
+    }
+    for (kind, values) in [
+        (Kind::Dir, grants.directories),
+        (Kind::Loader, grants.loader_pools),
+        (Kind::Foreign, grants.foreign.into_iter().collect()),
+    ] {
+        for value in values {
+            push(kind, None, vec![value]);
+        }
+    }
+    for (label, path) in grants.unix_roots {
+        push(Kind::Net, None, vec![format!("UnixRoot {label} {path}")]);
+    }
+    for rule in grants.net_rules {
+        push(Kind::Net, None, vec![net_rule(&rule)]);
+    }
+    if let Some(env) = grants.env {
+        push(Kind::Env, None, vec![env.text()]);
+    }
+    for exec in grants.exec {
+        let request = exec.request;
+        push(
+            Kind::Exec,
+            None,
+            [request.file].into_iter().chain(request.names).collect(),
+        );
+    }
+    for secret in grants.secrets {
+        push(
+            Kind::Secret,
+            Some(secret.parameter().into()),
+            vec![secret.source().text(), secret.policy().text()],
+        );
+    }
+    for cred in grants.creds {
+        push(
+            Kind::Cred,
+            Some(cred.parameter().into()),
+            vec![cred.source().text(), cred.policy().text()],
+        );
+    }
+    Ok(ceiling)
 }
 
 pub struct GroupPlan {
@@ -516,78 +578,55 @@ impl Declaration {
         let recipe = row["recipe"].as_str().map(str::to_owned);
         let mut classes = Vec::new();
         for class in deploy.places {
-            let (param, template, children, memory, retire) = match class {
-                h::DeployClass::Class {
-                    param,
-                    template,
-                    children,
-                    memory_bytes,
-                    retire,
-                } => {
-                    let child = &desired.rows[template.as_ref().unwrap_or(&param)];
-                    let digest = child["recipe"]
+            let h::DeployClass::Class {
+                param,
+                code,
+                children,
+                memory_bytes,
+                retire,
+                room,
+                fork,
+            } = class;
+            let name = match &code {
+                h::Code::Pinned(name) | h::Code::Published(name, _) => name,
+            };
+            let child = &desired.rows[name];
+            let package = h::Package::from_value(&child["package"]).expect("checked template");
+            let code = match code {
+                h::Code::Pinned(_) => Code::Pinned(
+                    child["recipe"]
                         .as_str()
                         .and_then(hex::decode)
                         .and_then(|b| b.try_into().ok())
-                        .ok_or("invalid class template recipe")?;
-                    (
-                        param,
-                        ClassTemplate::Fixed(FixedLine {
-                            recipe: digest,
-                            bindings: Vec::new(),
-                        }),
-                        children,
-                        memory_bytes,
-                        retire,
-                    )
-                }
-                h::DeployClass::Open {
-                    param,
-                    template,
-                    children,
-                    memory_bytes,
-                    retire,
-                    templates,
-                } => {
-                    let child = &desired.rows[template.as_ref().unwrap_or(&param)];
-                    let package =
-                        h::Package::from_value(&child["package"]).expect("checked template");
-                    let package_roots = pins(&package)?;
-                    let kinds = package
-                        .program
-                        .expect("checked Program")
-                        .grants
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|g| match g {
-                            G::Clock => Ok(OpenKind::Clock),
-                            G::Random => Ok(OpenKind::Random),
-                            G::Tasks => Ok(OpenKind::Tasks),
-                            other => Err(format!("invalid open class grant {}", grant(other))),
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    (
-                        param,
-                        ClassTemplate::Open(OpenLine {
-                            package_roots,
-                            templates,
-                            kinds,
-                        }),
-                        children,
-                        memory_bytes,
-                        retire,
-                    )
-                }
+                        .ok_or("invalid class template recipe")?,
+                ),
+                h::Code::Published(_, templates) => Code::Published(pins(&package)?, templates),
             };
+            let program = package.program.expect("checked Program");
+            let ceiling = ceiling(program.grants.unwrap_or_default())?;
+            let room = room.map(|room| match room {
+                h::Room::Pool(name) => Room::Pool(name),
+                h::Room::Process => Room::Process,
+            });
+            if matches!(room, Some(Room::Pool(_)))
+                && let Some(grant) = ceiling.iter().find(|grant| grant.owns_process())
+            {
+                return Err(
+                    format!("Places `{param}`: {} requires room: Process", grant.text()).into(),
+                );
+            }
             classes.push(ClassLine {
                 param,
-                template,
+                code,
+                ceiling,
                 children,
-                memory,
+                memory: memory_bytes,
                 retire: match retire {
                     h::Disposition::Keep => Disposal::Keep,
                     h::Disposition::Delete => Disposal::Delete,
                 },
+                room,
+                fork,
             });
         }
         let spread = deploy.spread.map(|h::Spread::Regions(regions)| regions);

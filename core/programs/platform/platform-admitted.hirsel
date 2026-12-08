@@ -25,7 +25,7 @@ fn admitted(
     let mut d = take adm
     let template: Option[ClassId] = clone(d.template)
     if let Some(class) = template {
-        template_admitted(mut h, name, take d, class, summary, display, mut out)
+        template_admitted(mut h, name, take d, class, summary, mut out)
         return
     }
     let request: Bytes = clone(d.request)
@@ -826,6 +826,7 @@ fn end_received_recipe(
             old: None,
             packages: clone(g.packages),
             publish: None,
+            room: None,
         ),
     }
     let request: launcher.Request = Admit(
@@ -879,6 +880,7 @@ fn admission_approvals(
         old: take old,
         packages: clone(g.packages),
         publish: None,
+        room: None,
     )
 }
 
@@ -993,7 +995,7 @@ fn template_admission(
     deadline_ms: u64,
     mut out: List[launcher.Request],
 ) -> bool waits {
-    let (class, template) = match unassembled_class(h, name, d) {
+    let (class, template, line) = match unassembled_class(h, name, d) {
         Ok(Some(found)) => found,
         Ok(None) => return false,
         Error(e) => {
@@ -1001,19 +1003,17 @@ fn template_admission(
             return true
         },
     }
-    let approvals = launcher.Approvals(
-        recording: false,
-        foreign: list.new(),
-        exec: list.new(),
-        old: None,
-        packages: clone(g.packages),
-        publish: None,
+    let approvals = class_approvals(
+        line.ceiling,
+        class_room(line, g.tenant, name),
+        g.packages,
+        None,
     )
     let request: launcher.Request = Admit(
         group_of(name, g.incarnation),
         a,
         Publication(clone(template)),
-        take approvals,
+        clone(approvals),
         deadline_ms,
     )
     list.push(mut out, take request)
@@ -1035,7 +1035,7 @@ fn template_admission(
             hash: take template,
             recipe: list.new(),
             streamed: false,
-            approvals: None,
+            approvals: Some(take approvals),
         )),
     ))
     vol_put(mut h, name, take v)
@@ -1048,7 +1048,7 @@ fn unassembled_class(
     h: Host,
     hub: String,
     request: Bytes,
-) -> Result[Option[(ClassId, Bytes)], Refused] waits {
+) -> Result[Option[(ClassId, Bytes, operator.ClassLine)], Refused] waits {
     let reader = st(store.reader(h.db))?
     let mut rows = st(store.scan(
         reader,
@@ -1066,13 +1066,13 @@ fn unassembled_class(
         }
         if let Some((id, line)) = c.pending {
             if id == request {
-                if let FixedTemplate(fixed) = line.template {
-                    return Ok(Some((clone(k), clone(fixed.recipe))))
+                if let Pinned(recipe) = line.code {
+                    return Ok(Some((clone(k), clone(recipe), pending_line(k.param, line))))
                 }
             }
         } else if option.is_none(c.image) {
-            if let FixedTemplate(fixed) = c.template {
-                return Ok(Some((clone(k), clone(fixed.recipe))))
+            if let Pinned(recipe) = c.code {
+                return Ok(Some((clone(k), clone(recipe), row_line(k.param, c))))
             }
         }
     }
@@ -1088,7 +1088,6 @@ fn template_admitted(
     take d: Admitting,
     class: ClassId,
     summary: launcher.Summary,
-    display: String,
     mut out: List[launcher.Request],
 ) waits {
     let mut adm = take d
@@ -1103,20 +1102,18 @@ fn template_admitted(
         },
     ) {
         why = "the template of Places `\(class.param)` itself declares a Places parameter"
-    } else if display != "" {
-        why = "the template of Places `\(class.param)` needs an approval its class line cannot carry"
     } else if let Ok(Some(line)) = class_record(h, class) {
         if let Some(img) = view line.image {
             list.push(mut prior, clone(img.assembly))
         }
-        let (template, memory): (operator.ClassTemplate, Option[u64]) = match line.pending {
-            Some((_, next)) => (clone(next.template), next.memory),
-            None => (clone(line.template), line.memory),
+        let approved = match line.pending {
+            Some((_, next)) => pending_line(class.param, next),
+            None => row_line(class.param, line),
         }
-        if let Some(b) = unapproved_binding(template, summary.bindings) {
-            why = "the template of Places `\(class.param)` uses an unapproved grant: \(binding_text(b))"
+        if let Some(b) = unapproved_binding(approved.ceiling, summary.bindings) {
+            why = "the template of Places `\(class.param)` uses an unapproved grant: \(ceiling_text(binding_scope(b)))"
         }
-        if let Some(limit) = memory {
+        if let Some(limit) = approved.memory {
             if summary.root_limit > limit {
                 why = "the template of Places `\(class.param)` exceeds its memory allowance"
             }
@@ -1229,6 +1226,24 @@ fn template_described(
                     list.push(mut out, Release(d.attempt))
                     return true
                 }
+                let (
+                    Ok(Some(owner)),
+                    Ok(Some(hub)),
+                ) = (class_record(h, class), group_row(h, name)) else {
+                    fail_request(
+                        mut h,
+                        d.request,
+                        InvalidClass,
+                        "the class of the template has ended",
+                    )
+                    list.push(mut out, Release(d.attempt))
+                    return true
+                }
+                let line = match owner.pending {
+                    Some((_, next)) => pending_line(class.param, next),
+                    None => row_line(class.param, owner),
+                }
+                let room = class_room(line, hub.tenant, name)
                 let built = ClassImage(
                     assembly: clone(key),
                     executor: match summary.dedicated {
@@ -1240,6 +1255,7 @@ fn template_described(
                     n_place: summary.n_place,
                     selection: ClassSelection(
                         revision: d.attempt,
+                        room: take room,
                         root_limit: summary.root_limit,
                         binding: take binding,
                     ),

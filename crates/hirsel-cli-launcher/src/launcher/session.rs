@@ -787,6 +787,7 @@ session_wire!(Request, "request tag", w, r;
         w.option(&approvals.old, |w, old| w.bytes(old));
         put_roots(w, &approvals.packages);
         w.option(&approvals.publish, |w, publish| publish.put(w));
+        w.option(&approvals.room, |w, room| room.put(w));
         w.u64(*deadline_ms);
     } => Self::Admit(
         Group::get(r)?,
@@ -799,6 +800,7 @@ session_wire!(Request, "request tag", w, r;
             old: r.option(Reader::bytes)?,
             packages: get_roots(r)?,
             publish: r.option(PublishLimits::get)?,
+            room: r.option(crate::operator::Room::get)?,
         },
         r.u64()?,
     ),

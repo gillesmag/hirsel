@@ -162,7 +162,7 @@ pub struct Serve {
     pub store_id: Option<(u64, u64)>,
     pub witness: Option<u64>,
     pub(crate) move_envelope: Vec<u8>,
-    pub(crate) packed_only: bool,
+    pub(crate) room: Option<crate::operator::Room>,
     pub horizon: Vec<SignedHorizonPolicy>,
     pub recipe: Option<[u8; 32]>,
     pub(crate) classes: Vec<ClassBound>,
@@ -383,7 +383,7 @@ impl Wire for Mode {
                 });
                 w.option(&serve.witness, |w, &version| w.u64(version));
                 w.bytes(&serve.move_envelope);
-                w.bool(serve.packed_only);
+                w.option(&serve.room, |w, room| room.put(w));
                 put_horizon(w, &serve.horizon);
                 put_recipe(w, &serve.recipe);
                 w.len(serve.classes.len());
@@ -438,7 +438,7 @@ impl Wire for Mode {
                     store_id: r.option(|r| Ok((r.u64()?, r.u64()?)))?,
                     witness: r.option(Reader::u64)?,
                     move_envelope: decode_envelope(r)?,
-                    packed_only: r.bool()?,
+                    room: r.option(crate::operator::Room::get)?,
                     horizon: get_horizon(r)?,
                     recipe: get_recipe(r)?,
                     classes: {

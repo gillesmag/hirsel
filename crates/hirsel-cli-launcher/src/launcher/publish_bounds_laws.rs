@@ -402,7 +402,7 @@ fn open_publish_gate_reports_test_child_limits_as_typed() {
     };
 
     let mem_report = format!(
-        r#"{{"passed":false,"tests":[{{"definition":"local/app@1/tests/oom","passed":false,"status":{},"timed_out":false}}]}}"#,
+        r#"{{"result":{{"passed":false,"tests":[{{"definition":"local/app@1/tests/oom","passed":false,"status":{},"timed_out":false}}]}}}}"#,
         hirsel_guard::EXIT_STATUS
     );
     assert!(
@@ -418,7 +418,7 @@ fn open_publish_gate_reports_test_child_limits_as_typed() {
     );
 
     let cpu_report = format!(
-        r#"{{"passed":false,"tests":[{{"definition":"local/app@1/tests/spin","passed":false,"status":null,"timed_out":false,"failure":{{"kind":"signal","detail":"signal {}"}}}}]}}"#,
+        r#"{{"result":{{"passed":false,"tests":[{{"definition":"local/app@1/tests/spin","passed":false,"status":null,"timed_out":false,"failure":{{"kind":"signal","detail":"signal {}"}}}}]}}}}"#,
         libc::SIGXCPU
     );
     assert!(

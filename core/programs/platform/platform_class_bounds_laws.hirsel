@@ -26,7 +26,10 @@ fn plant_bounds_class(mut r: Rig, hub: String, tagged: bool) waits {
                     env.0.classes,
                     class,
                     ClassRow(
-                        template: clone(line.template),
+                        code: clone(line.code),
+                        ceiling: clone(line.ceiling),
+                        room: clone(line.room),
+                        fork: line.fork,
                         children: 4u32,
                         slot: 0u32,
                         memory: None,

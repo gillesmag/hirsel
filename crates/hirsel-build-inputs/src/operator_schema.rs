@@ -140,6 +140,7 @@ impl<'a> Schema<'a> {
                     "launcher.Group" => "Group".into(),
                     "launcher.Status" => "crate::launcher::session::Status".into(),
                     "launcher.Grants" => "Grants".into(),
+                    "launcher.GrantKind" => "hirsel_core_ids::launch::GrantKind".into(),
                     "launcher.Binding" => {
                         "hirsel_core_driver::native::recipe_grants::EntryBinding".into()
                     }
@@ -170,9 +171,7 @@ impl<'a> Schema<'a> {
                 let ty = self.ty(*ty);
                 // Each package root is exactly 32 bytes.
                 let ty = match (name, field, ty.as_str()) {
-                    ("Registration", "packages", "Vec<Vec<u8>>")
-                    | ("OpenLine", "package_roots", "Vec<Vec<u8>>") => "Vec<[u8; 32]>".into(),
-                    ("FixedLine", "recipe", "Vec<u8>") => "[u8; 32]".into(),
+                    ("Registration", "packages", "Vec<Vec<u8>>") => "Vec<[u8; 32]>".into(),
                     _ => ty,
                 };
                 (field, ty)
@@ -345,6 +344,8 @@ impl<'a> Schema<'a> {
                         };
                         let ty = self.ty(*ty);
                         match (name, written, ty.as_str()) {
+                            ("Code", "Pinned", "Vec<u8>") => "[u8; 32]".into(),
+                            ("Code", "Published", "Vec<Vec<u8>>") => "Vec<[u8; 32]>".into(),
                             ("Ask", "BeginAsk" | "RegisterAsk", "Registration")
                             | ("Ask", "DecideAsk", "Decision")
                             | ("Phase", "AwaitDecision", "Decision")
@@ -443,7 +444,6 @@ fn rust_variant<'a>(ty: &str, written: &'a str) -> &'a str {
         "Input" => "Input",
         "BeginInput" => "Begin",
         "DecisionStage" => "Stage",
-        "ClassTemplate" => "Template",
         "OwedCause" => "Cause",
         other => other,
     };

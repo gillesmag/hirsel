@@ -1167,7 +1167,8 @@ fn last_admit_deadline(r: Rig) -> Option[(launcher.Attempt, launcher.Input, u64)
 fn plain_class_line(param: String, take template: Bytes) -> operator.ClassLine {
     let mut line = repos_class()
     line.param = string.from(param)
-    line.template = fixed_line(take template, repos_bindings())
+    line.code = Pinned(take template)
+    line.ceiling = ceiling_of(repos_bindings())
     line
 }
 
@@ -1666,7 +1667,7 @@ fn launch_carries_the_launched_recipe(c: Clock, rnd: Random) -> Result[(), ()] w
                 store_id: Some((1u64, 2u64)),
                 witness: None,
                 move_envelope: list.new(),
-                packed_only: false,
+                room: None,
                 horizon: list.new(),
                 recipe: None,
                 classes: list.new(),

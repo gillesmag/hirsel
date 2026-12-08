@@ -66,7 +66,7 @@ See the [`directory` module](https://github.com/hirsel-lang/durable/blob/main/te
   created with (TEN-6) and are the same bytes on every later `ensure` of that epoch, which
   the platform requires ([Launch, "The seed"](launch.md#place-classes)).
 - **Template.** The row is the only record of which template an entry's child runs. In a
-  directory of an open class ([Launch, "Open classes"](launch.md#open-classes)), `add`
+  directory of an open class ([Launch, "Published classes"](launch.md#published-classes)), `add`
   takes the template its child is ensured on, and the row names it until a move of the
   child to another template answers `Ok` (TEN-8). In a directory of a fixed class,
   whose children all run the class line's template, every row's `template` is `None`.
@@ -155,7 +155,7 @@ See the [`effects` module](https://github.com/hirsel-lang/durable/blob/main/tena
   with the same arguments is safe ([CAP-5](capabilities.md#cap-5-provider-operations)).
   A step left in doubt is resolved by making the same call again, and an `upgrade` made
   again joins the same move or answers `Current`
-  ([Launch, "`upgrade`"](launch.md#open-classes)). `Unavailable` is
+  ([Launch, "`upgrade`"](launch.md#published-classes)). `Unavailable` is
   recorded as the entry's refusal and the job ends: TEN-5 stages it again.
 - The package keeps no retry timer of its own.
 
@@ -239,7 +239,7 @@ and one directory per class stay the only places where a child is created.
 
 A Hub moves the children of an open class from template `old` to template `new` with a
 **rollout**: steps it calls, each over one page of the children that run `old`. The
-platform has no rollout of an open class ([Launch, "`upgrade`"](launch.md#open-classes)),
+platform has no rollout of an open class ([Launch, "`upgrade`"](launch.md#published-classes)),
 so the Hub decides when each step runs, the fates of each move and what to do with a
 refusal.
 
