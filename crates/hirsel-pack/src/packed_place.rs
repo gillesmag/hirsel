@@ -5,7 +5,7 @@ use crate::{
     ActivationError, BoundRow,
     bound_worker::{self, FrozenCaptures, RunError},
 };
-use hirsel_code::{BindingSlot, Bindings, Checkout, Loader, Refusal, Worker};
+use hirsel_code::{BindingPublication, BindingSlot, Bindings, Checkout, Loader, Refusal, Worker};
 use hirsel_core_ids::module_build::ExportSelection;
 use hirsel_mod::{BindingCandidate, RegistrationKind, ServingRecipe};
 use hirsel_rt_host::entry::ServingExecution as _;
@@ -265,9 +265,10 @@ impl PackedSlot {
         n_place: u64,
         resident: Option<&Arc<Execution>>,
     ) -> Result<StagedPlace, PackedError> {
-        if !self.slot.accepts(&image.bindings) {
-            return Err(PackedError::Slot(hirsel_code::Stop::WrongPool));
-        }
+        let binding = self
+            .slot
+            .stage(expected, &image.bindings)
+            .map_err(PackedError::Slot)?;
         let execution = match resident {
             Some(execution) => execution.clone(),
             None => Arc::new(
@@ -357,8 +358,7 @@ impl PackedSlot {
         };
         Ok(StagedPlace {
             lease,
-            slot: self.slot.clone(),
-            expected,
+            binding,
             routes,
             instance,
         })
@@ -371,8 +371,7 @@ impl PackedSlot {
 pub struct StagedPlace {
     // Dropped before the instance whose table it names.
     lease: Option<StagedRegistration>,
-    slot: BindingSlot,
-    expected: u64,
+    binding: BindingPublication,
     routes: Arc<Routes>,
     instance: Instance,
 }
@@ -387,11 +386,7 @@ impl StagedPlace {
     /// activation. The checkout and Runner dispatch switch together, and a candidate
     /// the resident Runner never took is refused.
     pub fn publish(mut self, worker: &mut ContainedWorker) -> Result<PackedPlace, PackedError> {
-        let slot = || {
-            self.slot
-                .publish(self.expected, &self.routes.image)
-                .map_err(PackedError::Slot)
-        };
+        let slot = || self.binding.publish().map_err(PackedError::Slot);
         let published = match self.lease.take() {
             Some(staged) => staged
                 .publish(slot)

@@ -38,7 +38,10 @@ use host::Access;
 pub use raw::RawCode;
 use retire::Retire;
 use runs::Runs;
-pub use slot::{BindingSlot, BorrowToken, Checkout, CodePin, RawSlot, Registered, Slot, Worker};
+pub use slot::{
+    BindingPublication, BindingSlot, BorrowToken, Checkout, CodePin, RawSlot, Registered, Slot,
+    Worker,
+};
 pub use table::Hit;
 use table::{DataRow, Owner, Table};
 
@@ -256,8 +259,8 @@ struct Shared {
     page: usize,
     slab: Mutex<Slab>,
     published: Condvar,
-    /// The pool's retired bytes. Lock order: a slot, then the slab, then this.
-    retired: Mutex<u64>,
+    /// Retired and reserved bytes. Lock order: a slot, then the slab, then this.
+    retired: Mutex<Retirement>,
     updates: AtomicU64,
     table: Table<Owner>,
     /// Lock-free lookup from data-band literal addresses to independent `CauseData` owners.
@@ -323,6 +326,12 @@ impl Image {
             ImageEntries::Prelinked(entries) => (entries[index].address, entries[index].descriptor),
         }
     }
+}
+
+#[derive(Default)]
+struct Retirement {
+    bytes: u64,
+    reserved: u64,
 }
 
 /// One installed module.
@@ -495,7 +504,7 @@ impl Loader {
             page,
             slab: Mutex::new(slab),
             published: Condvar::new(),
-            retired: Mutex::new(0),
+            retired: Mutex::default(),
             updates: AtomicU64::new(0),
             table,
             data_table,
@@ -583,10 +592,10 @@ impl Loader {
         self.0.slab.lock().unwrap().installed
     }
 
-    /// The bytes that count against the retired-code budget.
+    /// The bytes of images already retired.
     pub fn retired(&self) -> u64 {
         let _ = self.reclaim();
-        *self.0.retired.lock().unwrap()
+        self.0.retired.lock().unwrap().bytes
     }
 
     /// Retire every image whose last handle was dropped (PACK-4 step 5). A load does

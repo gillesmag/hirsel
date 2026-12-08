@@ -35,14 +35,7 @@ fn unread_notices_close_the_host_instead_of_hanging() {
             compiler: hirsel_compiler_id::IDENTITY,
             pool,
             workspace: super::WorkspacePool::new(super::WorkspaceSettings::DEFAULT),
-            installer: hirsel_pack::start_serving(hirsel_pack::config(
-                0,
-                hirsel_mod::Mask::PROVIDER,
-                BAND_BYTES,
-                INSTALLED_BYTES,
-                RETIRED_BYTES,
-            ))
-            .unwrap(),
+            installer: start_installer(hirsel_compiler::DEFAULT_RETIRED_BYTES).unwrap(),
             board: Arc::new(Mutex::new(Board::new(notices).unwrap())),
             places: BTreeMap::new(),
             admitted: None,
@@ -349,13 +342,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
         store: false,
     };
     HostPool::scope(2, POOL_BYTES, move |pool| {
-        let installer = hirsel_pack::start_serving(hirsel_pack::config(
-            0,
-            hirsel_mod::Mask::PROVIDER,
-            BAND_BYTES,
-            INSTALLED_BYTES,
-            RETIRED_BYTES,
-        ))
+        let installer = start_installer(hirsel_compiler::DEFAULT_RETIRED_BYTES)
         .unwrap();
         let mut host = Host {
             compiler,

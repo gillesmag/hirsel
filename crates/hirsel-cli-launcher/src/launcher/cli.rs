@@ -311,6 +311,7 @@ pub fn run(
             Ok(root)
         },
     )?;
+    launcher.supervisor.retired_code_bytes = policy.retired_code_bytes;
     if let Some(profile) = &local_profile {
         launcher.start_local_bucket(&state, profile)?;
     } else {

@@ -105,6 +105,7 @@ pub(super) struct PackConfig {
     program: PathBuf,
     /// `host.places.workspace`, passed to the pack host as its arguments.
     workspace: WorkspaceSettings,
+    retired_code_bytes: u64,
     /// The pack host's [`memory_limit`].
     memory_limit: u64,
     cwd: PathBuf,
@@ -214,6 +215,7 @@ impl PackConfig {
     pub(in crate::launcher) fn new(
         program: PathBuf,
         workspace: WorkspaceSettings,
+        retired_code_bytes: u64,
         max_places: u64,
         cwd: PathBuf,
         sinks: Option<Sinks>,
@@ -222,6 +224,7 @@ impl PackConfig {
         Self {
             program,
             workspace,
+            retired_code_bytes,
             memory_limit: memory_limit(
                 explicit_limit(),
                 max_places,
@@ -284,7 +287,9 @@ impl PackHost {
             self.config.workspace,
             self.config.memory_limit,
         );
-        command.arg(&self.room);
+        command
+            .arg(self.config.retired_code_bytes.to_string())
+            .arg(&self.room);
         self.config.protected.designate(&mut command);
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
@@ -512,6 +517,7 @@ impl ChildSupervisor {
         self.pack_config = Some(std::sync::Arc::new(PackConfig::new(
             program,
             workspace,
+            self.retired_code_bytes,
             max_places,
             cwd,
             self.sinks.clone(),
@@ -529,6 +535,7 @@ impl ChildSupervisor {
         let mut pack = PackConfig::new(
             program,
             WorkspaceSettings::DEFAULT,
+            self.retired_code_bytes,
             0,
             cwd,
             self.sinks.clone(),

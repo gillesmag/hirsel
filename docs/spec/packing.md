@@ -718,12 +718,19 @@ entry whose `signature` digest equals the digest of `F`.
    when it sees the pool's update counter change. Before parking it drops every unborrowed
    row, so retirement can reclaim the image while the worker sleeps.
 5. **Retired code.** An image that no slot names is **retired**. The pool limits retired code with
-   [`host.compiler.retired_code_bytes`](../launch-settings.md#host-compiler-retired-code-bytes). Bytes count against it from the moment
+   [`host.compiler.retired_code_bytes`](../launch-settings.md#host-compiler-retired-code-bytes).
+   Set it at launcher startup with `--set host.compiler.retired_code_bytes=BYTES`.
+   Bytes count against it from the moment
    an image is retired until its cohort is recycled. An `activate` that would retire an
    image past the budget fails with `Capacity` and changes nothing. The bytes of a
    dead cohort return at the loader's next reclaim (PACK-4 step 5), so a host that
    activates without loading calls `reclaim` before it treats `Capacity` as final.
-   There is no limit on how many generations are alive or for how long.
+   A serving pack host reserves the outgoing image's bytes at Stage before Runner can commit
+   the replacement in Store. A Stage that would exceed the budget fails and leaves the head
+   serving. Pending stages share the pool budget. Abandoning a Stage releases its reservation.
+   Publish consumes the reservation and the loader charges any newly retired image until its
+   cohort is recycled. Starting with an empty slot and reusing the same image require no
+   retirement bytes. There is no limit on how many generations are alive or for how long.
 6. **Installed code.** A pool has an **installed-code byte budget**. A load that would
    exceed it fails with `Capacity`.
 7. **Unload.** When an image's count reaches zero it is handed to the loader, which

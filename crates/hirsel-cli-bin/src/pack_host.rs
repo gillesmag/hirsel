@@ -42,7 +42,7 @@ fn main() {
             std::process::exit(status);
         }
     }
-    // `[WAKE_PHASES_FLAG] BYTES RESERVE HOLD_MS`: the workspace settings the launcher resolved.
+    // `[WAKE_PHASES_FLAG] BYTES RESERVE HOLD_MS RETIRED_CODE_BYTES ROOM`.
     let settings = match args.split_first() {
         Some((first, rest)) if first == hirsel_cli::WAKE_PHASES_FLAG => {
             hirsel_cli::enable_wake_phases();
@@ -50,11 +50,17 @@ fn main() {
         }
         _ => &args[..],
     };
-    let Some((room, workspace)) = settings
-        .split_last()
-        .and_then(|(name, rest)| Some((name.to_str()?, hirsel_cli::PackWorkspace::parse(rest)?)))
+    let Some((room, retired_code_bytes, workspace)) =
+        settings.split_last().and_then(|(name, rest)| {
+            let (retired_code_bytes, workspace) = rest.split_last()?;
+            Some((
+                name.to_str()?,
+                hirsel_cli::parse_retired_code_bytes(retired_code_bytes)?,
+                hirsel_cli::PackWorkspace::parse(workspace)?,
+            ))
+        })
     else {
-        eprintln!("hirsel pack host takes its workspace settings and its orders from the launcher");
+        eprintln!("hirsel pack host takes its settings and orders from the launcher");
         std::process::exit(2);
     };
     // The launcher holds its own lease until it exits. Keep the generation
@@ -64,7 +70,13 @@ fn main() {
         std::process::exit(1);
     });
     // SAFETY: main is single-threaded and has taken no telemetry descriptor.
-    let status =
-        unsafe { hirsel_cli::serve_packed_places(hirsel_compiler_id::IDENTITY, workspace, room) };
+    let status = unsafe {
+        hirsel_cli::serve_packed_places(
+            hirsel_compiler_id::IDENTITY,
+            workspace,
+            room,
+            retired_code_bytes,
+        )
+    };
     std::process::exit(status);
 }

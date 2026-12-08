@@ -115,14 +115,8 @@ fn inspect_packed_inner(
     let bytes = std::fs::read(module)?;
     let (_, digest) =
         hirsel_mod::named(&bytes[..]).map_err(|refused| format!("module: {refused:?}"))?;
-    let installer = hirsel_pack::start_serving(hirsel_pack::config(
-        0,
-        hirsel_mod::Mask::PROVIDER,
-        BAND_BYTES,
-        INSTALLED_BYTES,
-        RETIRED_BYTES,
-    ))
-    .map_err(|refused| format!("start_serving: {refused:?}"))?;
+    let installer = start_installer(hirsel_compiler::DEFAULT_RETIRED_BYTES)
+        .map_err(|refused| format!("start_serving: {refused:?}"))?;
     let image = PackedImage::open(installer, &recipe, &bytes, digest)
         .map_err(|refusal| format!("install: {refusal:?}"))?;
     drop((image, bytes));

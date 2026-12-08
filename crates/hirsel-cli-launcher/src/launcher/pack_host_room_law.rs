@@ -32,6 +32,7 @@ while True:
     ]
     assert len(matches) == 1
     n = matches[0]
+    assert sys.argv[-2] == "0"
     assert sys.argv[-1] == ("second" if n == 102 else "first")
     Path(f"pid-{n}").write_text(str(os.getpid()))
     child = Path(f"child-{n}").read_bytes()
@@ -42,6 +43,7 @@ while True:
     )
     .unwrap();
     fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
+    rig.launcher.supervisor.retired_code_bytes = 0;
     rig.launcher.supervise_pack_host(
         host,
         crate::launcher::pack_host::WorkspaceSettings::DEFAULT,

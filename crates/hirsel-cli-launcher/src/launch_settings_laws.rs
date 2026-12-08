@@ -392,6 +392,27 @@ fn edge_start_refuses_missing_unreadable_or_malformed_dns_credentials() {
 }
 
 #[test]
+fn host_policy_binds_retired_code_budget() {
+    fn resolve(value: Option<&str>) -> Result<u64, String> {
+        let mut settings = Assignments::default();
+        if let Some(value) = value {
+            settings.insert(&format!("{}={value}", MODULE_RETIRED.key))?;
+        }
+        let policy = HostPolicy::resolve(&mut settings, None)?;
+        settings.finish()?;
+        Ok(policy.retired_code_bytes)
+    }
+
+    assert_eq!(resolve(None).unwrap(), 64 << 20);
+    assert_eq!(resolve(Some("0")).unwrap(), 0);
+    assert!(
+        resolve(Some("-1"))
+            .unwrap_err()
+            .contains(MODULE_RETIRED.key)
+    );
+}
+
+#[test]
 fn host_policy_refuses_malformed_dns_credential_bindings() {
     for doc in [
         r#"host_v1.Host(certs: Some(CertSettings(dns: Some([

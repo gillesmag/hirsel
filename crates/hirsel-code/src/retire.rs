@@ -268,6 +268,6 @@ impl Shared {
             slab.data.give(start, bytes);
         }
         slab.installed -= cohort.bytes;
-        *self.retired.lock().unwrap() -= cohort.retired;
+        self.retired.lock().unwrap().bytes -= cohort.retired;
     }
 }

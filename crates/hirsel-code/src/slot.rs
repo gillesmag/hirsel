@@ -71,7 +71,7 @@ impl Cell {
             let mut retired = self.shared.retired.lock().unwrap();
             if image.slots.fetch_sub(1, Ordering::Relaxed) == 1 {
                 image.retired.store(true, Ordering::Relaxed);
-                *retired += image.bytes;
+                retired.bytes += image.bytes;
             }
         }
         drop(image);
@@ -81,6 +81,18 @@ impl Cell {
         self.version.load(Ordering::Acquire)
     }
 
+    /// Check the version under the current lock, leaving room for `CLOSED`.
+    fn next_version(&self, expected: u64) -> Result<u64, Stop> {
+        let version = self.version.load(Ordering::Relaxed);
+        if version != expected {
+            return Err(Stop::Stale(version));
+        }
+        version
+            .checked_add(1)
+            .filter(|next| *next != CLOSED)
+            .ok_or(Stop::Capacity)
+    }
+
     /// Install `(image, entry)` at `expected` version. Checks pool identity
     /// before taking the slot lock or mutating state (PACK-14).
     fn activate(
@@ -88,6 +100,7 @@ impl Cell {
         expected: u64,
         image: Option<Arc<Image>>,
         entry: usize,
+        reservation: Option<&mut u64>,
     ) -> Result<u64, Stop> {
         if let Some(ref img) = image
             && !Arc::ptr_eq(&img.shared, &self.shared)
@@ -98,14 +111,7 @@ impl Cell {
         let next_version;
         {
             let mut current = self.current.lock().unwrap();
-            let version = self.version.load(Ordering::Relaxed);
-            if version != expected {
-                return Err(Stop::Stale(version));
-            }
-            let Some(next) = version.checked_add(1).filter(|next| *next != CLOSED) else {
-                return Err(Stop::Capacity);
-            };
-            next_version = next;
+            next_version = self.next_version(expected)?;
             let same = match (
                 current.as_ref().and_then(|(h, _)| h.as_ref()),
                 image.as_ref(),
@@ -124,9 +130,15 @@ impl Cell {
                     .as_ref()
                     .and_then(|(held, _)| held.as_ref())
                     .filter(|held| held.slots.load(Ordering::Relaxed) == 1);
-                let after = *retired - if returns { new_bytes } else { 0 }
+                let after = retired.bytes - if returns { new_bytes } else { 0 }
                     + leaves.map_or(0, |held| held.bytes);
-                if leaves.is_some() && after > self.shared.config.retired_bytes {
+                if let Some(reserved) = reservation {
+                    // A concurrent slot close can increase retired bytes after Stage.
+                    // Publish consumes its reservation even if the pool is now over budget.
+                    retired.reserved -= std::mem::take(reserved);
+                } else if leaves.is_some()
+                    && after.saturating_add(retired.reserved) > self.shared.config.retired_bytes
+                {
                     return Err(Stop::Capacity);
                 }
                 if let Some(ref new) = image {
@@ -139,7 +151,7 @@ impl Cell {
                 if let Some(held) = leaves {
                     held.retired.store(true, Ordering::Relaxed);
                 }
-                *retired = after;
+                retired.bytes = after;
             }
             old = current.replace((image, entry));
             self.version.store(next_version, Ordering::Release);
@@ -297,7 +309,7 @@ impl<F: Signature> Slot<F> {
     pub fn activate(&self, expected: u64, code: Code<F>) -> Result<u64, Stop> {
         self.lease
             .0
-            .activate(expected, Some(code.image), code.entry)
+            .activate(expected, Some(code.image), code.entry, None)
     }
 }
 
@@ -336,7 +348,7 @@ impl BindingSlot {
         let slot = Self {
             lease: Lease::new(bindings.image().0.shared.clone()),
         };
-        slot.publish(0, bindings)?;
+        slot.stage(0, bindings)?.publish()?;
         Ok(slot)
     }
 
@@ -344,21 +356,82 @@ impl BindingSlot {
         Arc::ptr_eq(&self.lease.0, &checkout.lease.0)
     }
 
-    pub fn accepts(&self, bindings: &super::Bindings) -> bool {
-        Arc::ptr_eq(&self.lease.0.shared, &bindings.image().0.shared)
-    }
-
-    pub fn publish(&self, expected: u64, bindings: &super::Bindings) -> Result<Checkout, Stop> {
-        let version = self.lease.0.activate(
+    /// Reserve the outgoing image's bytes before the host stages a durable activation.
+    /// The full image can retire even if another slot holds it when staging begins.
+    pub fn stage(
+        &self,
+        expected: u64,
+        bindings: &super::Bindings,
+    ) -> Result<BindingPublication, Stop> {
+        let cell = &self.lease.0;
+        let image = &bindings.image().0;
+        if !Arc::ptr_eq(&cell.shared, &image.shared) {
+            return Err(Stop::WrongPool);
+        }
+        if expected != 0 {
+            let _ = super::Loader(cell.shared.clone()).reclaim();
+        }
+        let current = cell.current.lock().unwrap();
+        cell.next_version(expected)?;
+        let bytes = current
+            .as_ref()
+            .and_then(|(held, _)| held.as_ref())
+            .filter(|held| !Arc::ptr_eq(held, image))
+            .map_or(0, |held| held.bytes);
+        if bytes != 0 {
+            let mut retired = cell.shared.retired.lock().unwrap();
+            let available = cell
+                .shared
+                .config
+                .retired_bytes
+                .saturating_sub(retired.bytes)
+                .saturating_sub(retired.reserved);
+            if bytes > available {
+                return Err(Stop::Capacity);
+            }
+            retired.reserved += bytes;
+        }
+        Ok(BindingPublication {
+            lease: self.lease.clone(),
             expected,
-            Some(bindings.image().0.clone()),
-            bindings.activator(),
+            image: image.clone(),
+            entry: bindings.activator(),
+            reserved: bytes,
+        })
+    }
+}
+
+/// A checked binding switch and its retirement reservation. Dropping it
+/// releases the reservation without changing the slot.
+pub struct BindingPublication {
+    lease: Lease,
+    expected: u64,
+    image: Arc<Image>,
+    entry: usize,
+    reserved: u64,
+}
+
+impl BindingPublication {
+    pub fn publish(mut self) -> Result<Checkout, Stop> {
+        let version = self.lease.0.activate(
+            self.expected,
+            Some(self.image.clone()),
+            self.entry,
+            Some(&mut self.reserved),
         )?;
         Ok(Checkout {
             lease: self.lease.clone(),
             version,
             order: RegistrationOrder::Empty,
         })
+    }
+}
+
+impl Drop for BindingPublication {
+    fn drop(&mut self) {
+        if self.reserved != 0 {
+            self.lease.0.shared.retired.lock().unwrap().reserved -= self.reserved;
+        }
     }
 }
 
@@ -382,7 +455,7 @@ impl RawSlot {
     pub fn activate(&self, expected: u64, code: &super::RawCode) -> Result<u64, Stop> {
         self.lease
             .0
-            .activate(expected, code.image.clone(), code.entry)
+            .activate(expected, code.image.clone(), code.entry, None)
     }
 
     /// Check whether this slot belongs to `loader`'s pool.

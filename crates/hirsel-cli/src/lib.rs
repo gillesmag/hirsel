@@ -46,9 +46,9 @@ use hirsel_test_platform::openat2_required;
 pub use launcher::pack_host::WorkspaceSettings as PackWorkspace;
 /// Enter the serving worker on the order stream installed by its launcher.
 pub use launcher::pack_host::inspect_packed_place;
-#[doc(hidden)]
-pub use launcher::pack_host::run_packed_prepare;
 pub use launcher::pack_host::run_worker as serve_packed_places;
+#[doc(hidden)]
+pub use launcher::pack_host::{parse_retired_code_bytes, run_packed_prepare};
 
 /// Opt-in wake-phase flag spelling shared with `hirsel-pack-host`.
 pub const WAKE_PHASES_FLAG: &str = hirsel_rt_kernel::wake_phases::FLAG;

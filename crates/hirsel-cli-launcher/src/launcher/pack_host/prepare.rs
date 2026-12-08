@@ -84,14 +84,8 @@ fn prepare(compiler: hirsel_core_ids::CompilerIdentity, args: &[OsString]) -> Re
         return Err("Prepare allowance differs from admitted recipe".into());
     }
     let bytes = std::fs::read(module)?;
-    let installer = hirsel_pack::start_serving(hirsel_pack::config(
-        0,
-        hirsel_mod::Mask::PROVIDER,
-        BAND_BYTES,
-        INSTALLED_BYTES,
-        RETIRED_BYTES,
-    ))
-    .map_err(|refusal| format!("start_serving: {refusal:?}"))?;
+    let installer = start_installer(hirsel_compiler::DEFAULT_RETIRED_BYTES)
+        .map_err(|refusal| format!("start_serving: {refusal:?}"))?;
     let prepared = installer
         .install_prepare(&prepare_recipe, &bytes, ContentHash(digest))
         .map_err(|refusal| format!("install Prepare: {refusal:?}"))?;

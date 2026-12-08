@@ -665,6 +665,10 @@ impl Host<'_> {
             .stage_replacement(runtime, &held.head, &image, plan.root_limit, stage.n_place)
             .map_err(|error| match error {
                 PackedError::Draining(handle) => Unstaged::Draining(handle),
+                PackedError::Slot(hirsel_code::Stop::Capacity) => Unstaged::Failed(format!(
+                    "stage: Capacity ({})",
+                    crate::launch_settings::MODULE_RETIRED.key,
+                )),
                 error => Unstaged::Failed(format!("stage: {error:?}")),
             })?;
         held.staged = Some(staged);
@@ -874,6 +878,7 @@ pub unsafe fn run_worker(
     compiler: hirsel_core_ids::CompilerIdentity,
     workspace: WorkspaceSettings,
     room: &str,
+    retired_code_bytes: u64,
 ) -> i32 {
     // SAFETY: fcntl duplicates an open descriptor without taking ownership.
     let order_fd = unsafe { libc::fcntl(ORDER_FD, libc::F_DUPFD_CLOEXEC, 0) };
@@ -894,14 +899,8 @@ pub unsafe fn run_worker(
     }
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
     let served = HostPool::scope(workers, POOL_BYTES, |pool| {
-        let installer = hirsel_pack::start_serving(hirsel_pack::config(
-            0,
-            hirsel_mod::Mask::PROVIDER,
-            BAND_BYTES,
-            INSTALLED_BYTES,
-            RETIRED_BYTES,
-        ))
-        .map_err(|refused| format!("{refused:?}"))?;
+        let installer =
+            start_installer(retired_code_bytes).map_err(|refused| format!("{refused:?}"))?;
         let notices = orders.try_clone().and_then(Board::new);
         let board = Arc::new(Mutex::new(notices.map_err(|e| e.to_string())?));
         let watched = Arc::downgrade(&board);
@@ -937,5 +936,22 @@ const POOL_BYTES: u64 = 256 << 20;
 /// Installed Place code slab band and capacity (`hirsel_code::Loader::new` caps at 1 GiB).
 const BAND_BYTES: usize = 1 << 30;
 const INSTALLED_BYTES: u64 = 1 << 30;
-/// Retired code budget across switches for every installer the pack host starts (dev images retire 50-70 MB).
-const RETIRED_BYTES: u64 = 256 << 20;
+
+fn start_installer(
+    retired_code_bytes: u64,
+) -> Result<&'static hirsel_code::ServingInstaller, hirsel_pack::Refused> {
+    hirsel_pack::start_serving(hirsel_pack::config(
+        0,
+        hirsel_mod::Mask::PROVIDER,
+        BAND_BYTES,
+        INSTALLED_BYTES,
+        retired_code_bytes,
+    ))
+}
+
+#[doc(hidden)]
+pub fn parse_retired_code_bytes(arg: &std::ffi::OsStr) -> Option<u64> {
+    crate::launch_settings::MODULE_RETIRED
+        .parse(arg.to_str()?)
+        .ok()
+}

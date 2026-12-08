@@ -214,9 +214,6 @@ fn packed_preview_passes_input_and_returns_the_helpers_answer() {
 /// and the new release starts packed under the same child.
 #[test]
 fn assembly_with_a_place_module_is_served_by_the_pack_host() {
-    if super::pack_host::retirement_law::exercise() {
-        return;
-    }
     let dir = tempfile::tempdir().unwrap();
     let state = super::private_dir(dir.path().join("state")).unwrap();
     let scripts = [

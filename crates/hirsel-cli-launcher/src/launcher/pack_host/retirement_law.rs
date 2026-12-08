@@ -9,13 +9,15 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-const LAW: &str = "launcher::laws::assembly_with_a_place_module_is_served_by_the_pack_host";
+const LAW: &str =
+    "launcher::pack_host::retirement_law::packed_retirement_reserves_headroom_before_runner_stage";
 const CHILD: &str = "HIRSEL_PACK_HOST_RETIREMENT_LAW";
 const N_PLACE: u64 = 16 << 20;
 
 /// A separate process owns the native pool and discovers the same prepared
 /// libraries as the compiler that built the starter and its replacement.
-pub(in crate::launcher) fn exercise() -> bool {
+#[test]
+fn packed_retirement_reserves_headroom_before_runner_stage() {
     let install = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
@@ -23,27 +25,30 @@ pub(in crate::launcher) fn exercise() -> bool {
         .unwrap();
     if let Some(work) = std::env::var_os(CHILD) {
         switch(&install, Path::new(&work));
-        return true;
+        return;
     }
     let work = tempfile::tempdir().unwrap();
-    let harness = work.path().join("law");
-    fs::copy(std::env::current_exe().unwrap(), &harness).unwrap();
-    for entry in ["hirsel-core-toolchain.json", "core-packages"] {
-        symlink(install.join(entry), work.path().join(entry)).unwrap();
+    for case in ["bounded", "zero"] {
+        let directory = work.path().join(case);
+        fs::create_dir(&directory).unwrap();
+        let harness = directory.join("law");
+        fs::copy(std::env::current_exe().unwrap(), &harness).unwrap();
+        for entry in ["hirsel-core-toolchain.json", "core-packages"] {
+            symlink(install.join(entry), directory.join(entry)).unwrap();
+        }
+        let output = Command::new(harness)
+            .args(["--exact", LAW, "--nocapture"])
+            .env(CHILD, &directory)
+            .env("HIRSEL_PLACE_TEST_INSTALL", &install)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{case}: {stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
-    let output = Command::new(harness)
-        .args(["--exact", LAW, "--nocapture"])
-        .env(CHILD, work.path())
-        .env("HIRSEL_PLACE_TEST_INSTALL", install)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    false
 }
 
 struct Release {
@@ -53,11 +58,10 @@ struct Release {
     digest: [u8; 32],
     revision: [u8; 32],
     target: String,
+    bytes: u64,
 }
 
-fn release(work: &Path, compiler: &Path, name: &str) -> Release {
-    let code = work.join(name);
-    let module = work.join(format!("{name}.mod"));
+fn build_release(work: &Path, compiler: &Path, name: &str) {
     run(
         Command::new(compiler)
             .current_dir(work)
@@ -71,11 +75,16 @@ fn release(work: &Path, compiler: &Path, name: &str) -> Release {
                 "module",
                 "--code-store",
             ])
-            .arg(&code)
+            .arg(work.join(name))
             .arg("-o")
-            .arg(&module),
+            .arg(work.join(format!("{name}.mod"))),
         work,
     );
+}
+
+fn release(work: &Path, name: &str) -> Release {
+    let code = work.join(name);
+    let module = work.join(format!("{name}.mod"));
     let mut recipes = fs::read_dir(code.join("recipes")).unwrap();
     let root = recipes.next().unwrap().unwrap().file_name();
     assert!(recipes.next().is_none());
@@ -99,10 +108,13 @@ fn release(work: &Path, compiler: &Path, name: &str) -> Release {
     )
     .unwrap();
     let recipe = release.serving_recipe().unwrap().unwrap();
+    let bytes = fs::read(&module).unwrap();
+    let image = hirsel_mod::Module::parse(&bytes).unwrap();
     Release {
         code,
         root,
-        digest: hirsel_mod::digest(&fs::read(&module).unwrap()).0,
+        digest: hirsel_mod::digest(&bytes).0,
+        bytes: (image.text().len() + image.data().len()) as u64,
         module,
         revision: recipe.factory.revision.0,
         target: plan.target,
@@ -144,13 +156,16 @@ pub(super) fn notice(stream: &mut UnixStream) -> Notice {
 pub(super) fn reply(stream: &mut UnixStream) -> HostReply {
     loop {
         let reply = HostReply::decode(&read_message(stream).unwrap().0).unwrap();
-        if !matches!(reply, HostReply::WriteAck(_) | HostReply::WakeReport(_)) {
+        if !matches!(
+            reply,
+            HostReply::WriteAck(_) | HostReply::WakeReport(_) | HostReply::MailboxDepth(..)
+        ) {
             return reply;
         }
     }
 }
 
-fn switch(install: &Path, work: &Path) {
+fn build_fixture(install: &Path, work: &Path) {
     let compiler = install.join("hirsel");
     run(
         Command::new(&compiler)
@@ -158,25 +173,46 @@ fn switch(install: &Path, work: &Path) {
             .args(["new", "app", "--place"]),
         work,
     );
-    let first = release(work, &compiler, "first");
+    // Hirsel gap: the generated starter lock omits the assets package.
+    run(
+        Command::new(&compiler)
+            .current_dir(work.join("app"))
+            .args(["lock", "."]),
+        work,
+    );
     let source = work.join("app/main.hirsel");
     let text = fs::read_to_string(&source).unwrap();
     assert_eq!(text.matches("owner: \"local\"").count(), 1);
-    fs::write(
-        &source,
-        text.replace("owner: \"local\"", "owner: \"edited\""),
-    )
-    .unwrap();
-    let next = release(work, &compiler, "next");
+    for (name, owner) in [("first", "local"), ("next", "edited"), ("later", "later")] {
+        fs::write(
+            &source,
+            text.replace("owner: \"local\"", &format!("owner: \"{owner}\"")),
+        )
+        .unwrap();
+        build_release(work, &compiler, name);
+    }
+}
+
+fn switch(install: &Path, work: &Path) {
+    let zero = work.ends_with("zero");
+    let fixture = work.with_file_name("bounded");
+    if !zero {
+        build_fixture(install, &fixture);
+    }
+    let first = release(&fixture, "first");
+    let next = release(&fixture, "next");
+    let later = release(&fixture, "later");
     assert_ne!(first.revision, next.revision);
-    fs::write(
-        &source,
-        text.replace("owner: \"local\"", "owner: \"later\""),
-    )
-    .unwrap();
-    let later = release(work, &compiler, "later");
     assert_ne!(later.revision, first.revision);
     assert_ne!(later.revision, next.revision);
+    let limit = if zero {
+        0
+    } else {
+        let limit = first.bytes.max(next.bytes).max(later.bytes);
+        assert!(first.bytes * 2 > limit);
+        assert!(first.bytes + next.bytes > limit);
+        limit
+    };
     let scratch = tempfile::tempdir().unwrap();
     let (control, mut head) = UnixStream::pair().unwrap();
     let (front, mut ingress) = UnixStream::pair().unwrap();
@@ -221,15 +257,8 @@ fn switch(install: &Path, work: &Path) {
         assets: false,
         store: false,
     };
-    HostPool::scope(2, POOL_BYTES, |pool| {
-        let installer = hirsel_pack::start_serving(hirsel_pack::config(
-            0,
-            hirsel_mod::Mask::PROVIDER,
-            BAND_BYTES,
-            INSTALLED_BYTES,
-            RETIRED_BYTES,
-        ))
-        .unwrap();
+    HostPool::scope(2, POOL_BYTES, move |pool| {
+        let installer = start_installer(limit).unwrap();
         let mut host = Host {
             compiler: hirsel_compiler_id::IDENTITY,
             pool,
@@ -239,9 +268,29 @@ fn switch(install: &Path, work: &Path) {
             places: BTreeMap::new(),
             admitted: None,
         };
-        let group = fs::File::open(work.join("app")).unwrap();
+        let group_dir = |name| {
+            let path = work.join(name);
+            fs::create_dir_all(path.join("web")).unwrap();
+            fs::File::open(path).unwrap()
+        };
+        let group = group_dir("place");
         let stderr = null().unwrap();
         ContainedWorker::scope(|runtime| {
+            let other = Child {
+                group: super::super::session::Group {
+                    name: "other".into(),
+                    ..child.group.clone()
+                },
+                role: child.role,
+            };
+            let mut other_start = start.clone();
+            other_start.launch.group = other.group.clone();
+            let other_scratch = tempfile::tempdir().unwrap();
+            other_start.scratch = other_scratch.path().to_owned();
+            let (other_control, mut other_head) = UnixStream::pair().unwrap();
+            let (other_front, mut other_ingress) = UnixStream::pair().unwrap();
+            other_head.set_read_timeout(Some(wait)).unwrap();
+            other_ingress.set_read_timeout(Some(wait)).unwrap();
             order(
                 &mut host,
                 runtime,
@@ -255,8 +304,6 @@ fn switch(install: &Path, work: &Path) {
             );
             drop(control);
             drop(front);
-            drop(group);
-            drop(stderr);
             assert_eq!(notice(&mut launcher), Notice::Started(child.clone()));
             let HostReply::Opened(ready) = reply(&mut head) else {
                 panic!("the starter did not open its Store");
@@ -266,7 +313,7 @@ fn switch(install: &Path, work: &Path) {
             };
             send(&mut head, HostCommand::StoreAccepted);
             let mut predecessor = ready.read[20..52].to_vec();
-            let stage = |release: &Release| {
+            let stage = |child: &Child, release: &Release| {
                 Order::Stage(Box::new(Stage {
                     child: child.clone(),
                     code: release.code.clone(),
@@ -279,10 +326,55 @@ fn switch(install: &Path, work: &Path) {
             };
 
             let route = status_route(&mut ingress);
-            order(&mut host, runtime, stage(&next), &[]);
+            let capacity = |child: &Child| {
+                Notice::Unstaged(
+                    child.clone(),
+                    Unstaged::Failed("stage: Capacity (host.compiler.retired_code_bytes)".into()),
+                )
+            };
+            if zero {
+                order(&mut host, runtime, stage(&child, &next), &[]);
+                assert_eq!(notice(&mut launcher), capacity(&child));
+                check_status(&mut ingress, route, 1, &ready.release);
+                order(&mut host, runtime, stage(&child, &first), &[]);
+                assert_eq!(notice(&mut launcher), Notice::Staged(child.clone()));
+                order(&mut host, runtime, Order::Abandon(child.clone()), &[]);
+                order(&mut host, runtime, Order::Stop(child.clone()), &[]);
+                assert_eq!(notice(&mut launcher), Notice::Ended(child, Status::Code(0)));
+                return;
+            }
+
+            let other_group = group_dir("other-place");
+            order(
+                &mut host,
+                runtime,
+                Order::Start(Box::new(other_start)),
+                &[
+                    other_control.as_raw_fd(),
+                    other_front.as_raw_fd(),
+                    other_group.as_raw_fd(),
+                    stderr.as_raw_fd(),
+                ],
+            );
+            drop(other_control);
+            drop(other_front);
+            assert_eq!(notice(&mut launcher), Notice::Started(other.clone()));
+            let opened = reply(&mut other_head);
+            let HostReply::Opened(other_ready) = opened else {
+                panic!("the second Place did not open its Store: {opened:?}");
+            };
+            send(&mut other_head, HostCommand::StoreAccepted);
+            let other_route = status_route(&mut other_ingress);
+            order(&mut host, runtime, stage(&child, &next), &[]);
             assert_eq!(notice(&mut launcher), Notice::Staged(child.clone()));
             check_status(&mut ingress, route, 1, &ready.release);
+            order(&mut host, runtime, stage(&other, &next), &[]);
+            assert_eq!(notice(&mut launcher), capacity(&other));
+            check_status(&mut other_ingress, other_route, 1, &other_ready.release);
             order(&mut host, runtime, Order::Abandon(child.clone()), &[]);
+            order(&mut host, runtime, stage(&other, &next), &[]);
+            assert_eq!(notice(&mut launcher), Notice::Staged(other.clone()));
+            order(&mut host, runtime, Order::Abandon(other.clone()), &[]);
             order(&mut host, runtime, Order::Publish(child.clone()), &[]);
             assert_eq!(
                 notice(&mut launcher),
@@ -308,7 +400,7 @@ fn switch(install: &Path, work: &Path) {
                 };
                 if switch == 1 {
                     // Discover the new binding through Runner's stale-predecessor refusal.
-                    order(&mut host, runtime, stage(release), &[]);
+                    order(&mut host, runtime, stage(&child, release), &[]);
                     assert_eq!(notice(&mut launcher), Notice::Staged(child.clone()));
                     send(&mut head, request(predecessor));
                     let HostReply::InstallRefused(InstallRefusal::Predecessor(bound)) =
@@ -319,11 +411,12 @@ fn switch(install: &Path, work: &Path) {
                     predecessor = bound;
                     order(&mut host, runtime, Order::Abandon(child.clone()), &[]);
                 }
-                order(&mut host, runtime, stage(release), &[]);
+                order(&mut host, runtime, stage(&child, release), &[]);
                 assert_eq!(notice(&mut launcher), Notice::Staged(child.clone()));
                 send(&mut head, request(predecessor.clone()));
-                let HostReply::Staged(installed, describe) = reply(&mut head) else {
-                    panic!("the candidate was not staged");
+                let staged = reply(&mut head);
+                let HostReply::Staged(installed, describe) = staged else {
+                    panic!("Runner did not stage switch {switch}: {staged:?}");
                 };
                 assert_eq!(installed, activation + 1);
                 let describe = hirsel_sdk::Describe::read(&describe).unwrap();
@@ -339,8 +432,15 @@ fn switch(install: &Path, work: &Path) {
                     );
                 }
 
+                if switch == 1 {
+                    assert_eq!(installer.loader().retired(), next.bytes);
+                    order(&mut host, runtime, stage(&other, &later), &[]);
+                    assert_eq!(notice(&mut launcher), capacity(&other));
+                    check_status(&mut other_ingress, other_route, 2, &other_ready.release);
+                }
+
                 // Until Published reaches Runner it still owns the old generation.
-                order(&mut host, runtime, stage(release), &[]);
+                order(&mut host, runtime, stage(&child, release), &[]);
                 assert_eq!(
                     notice(&mut launcher),
                     Notice::Unstaged(child.clone(), Unstaged::Draining(draining)),
@@ -380,6 +480,29 @@ fn switch(install: &Path, work: &Path) {
                 );
                 assert_eq!(held.published[0].version(), (switch + 2) as u64);
             }
+            assert_eq!(installer.loader().retired(), 0);
+            order(&mut host, runtime, stage(&other, &later), &[]);
+            assert_eq!(notice(&mut launcher), Notice::Staged(other.clone()));
+            send(
+                &mut other_head,
+                HostCommand::Stage {
+                    revision: later.revision.to_vec(),
+                    digest: later.digest.to_vec(),
+                    target: later.target.clone(),
+                    store: (other_ready.store_hi, other_ready.store_lo),
+                    activation: other_ready.version,
+                    predecessor: other_ready.read[20..52].to_vec(),
+                    max_pause_ms: 10_000,
+                },
+            );
+            assert!(matches!(reply(&mut other_head), HostReply::Staged(..)));
+            order(&mut host, runtime, Order::Publish(other.clone()), &[]);
+            assert_eq!(notice(&mut launcher), Notice::Published(other.clone()));
+            send(&mut other_head, HostCommand::Published);
+            answer_cut(&mut other_ingress);
+            assert_eq!(reply(&mut other_head), HostReply::Published);
+            order(&mut host, runtime, Order::Stop(other.clone()), &[]);
+            assert_eq!(notice(&mut launcher), Notice::Ended(other, Status::Code(0)));
             order(&mut host, runtime, Order::Stop(child.clone()), &[]);
             assert_eq!(notice(&mut launcher), Notice::Ended(child, Status::Code(0)));
         })
