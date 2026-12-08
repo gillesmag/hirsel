@@ -1,5 +1,6 @@
 //! Decode native and checking arguments before opening inputs or running a tool.
-use hirsel_cli_args::CompilerOption as Opt;
+use super::launch::ReplayView;
+use hirsel_cli_args::{CompilerOption as Opt, ReplayExport};
 use hirsel_core_driver::Backend;
 use hirsel_core_driver::installation::Flavour;
 use hirsel_core_ids::{ContentHash, launch::TestSweep};
@@ -79,15 +80,9 @@ pub(super) struct CompilerFlags {
     pub(super) json: bool,
 }
 
-#[derive(Default)]
-pub(super) struct ReplayView {
-    pub output: Option<PathBuf>,
-    pub telemetry: Option<PathBuf>,
-}
-
 impl CompilerFlags {
     pub(super) fn read(
-        options: Vec<Opt>,
+        mut options: Vec<Opt>,
         command: &str,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         use crate::launch_settings as settings;
@@ -98,6 +93,7 @@ impl CompilerFlags {
             target: hirsel_core_driver::host::HOST_TARGET.triple().to_owned(),
             ..Self::default()
         };
+        flags.replay_view.output = ReplayExport::take(&mut options)?;
         let mut replay_telemetry = false;
         for option in options {
             match option {
@@ -160,7 +156,11 @@ impl CompilerFlags {
                 }
                 Opt::Record(value) => flags.record_path = Some(value),
                 Opt::Candidate(_) => return Err("--candidate requires tape replay FILE".into()),
-                Opt::ReplayOutputs(value) => flags.replay_view.output = Some(PathBuf::from(value)),
+                Opt::ReplayOutputs(_)
+                | Opt::ReplayOutputsMaxBytes(_)
+                | Opt::ReplayOutputsMaxFiles(_) => {
+                    unreachable!("export options were extracted")
+                }
                 Opt::ReplayTelemetry => replay_telemetry = true,
                 Opt::Tape(value) => flags.replay_tape = Some(value),
                 Opt::ReplayUnit(_) => {

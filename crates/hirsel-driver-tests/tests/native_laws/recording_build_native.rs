@@ -371,6 +371,8 @@ fn tape_code_revision_is_the_entry_revision() {
 // Applies a source edit and builds the recording or replay fixture.
 include!("recording_cli_native.rs");
 
+include!("recording_http_native.rs");
+
 /// Record a real loopback server, including a head timeout, then replay with
 /// no grants at one worker. The client checks the HTTP responses independently.
 /// The linker observer compares bytes after each successful send on both runs.
@@ -518,9 +520,11 @@ fn tape_http_replays_both_native_engines() {
         ));
         drop(slow);
         connect(stop).write_all(b"s").unwrap();
+        let mut stdout_bytes = ports.len();
         for line in output.lines() {
             let line = line.unwrap();
             assert_eq!(line, "skipped unexpected loopback stop connection");
+            stdout_bytes += line.len() + 1;
             eprintln!("{line}");
         }
 
@@ -546,31 +550,15 @@ fn tape_http_replays_both_native_engines() {
         assert_eq!(code, Some(0), "{engine} replay: {sent}");
         assert!(stdout.is_empty(), "{engine}: {stdout}");
         assert_eq!(sent.as_bytes(), wire, "{engine} replay compared to wire");
-        let export = dir.path().join(format!("{engine}-output"));
-        let args = invoke(
-            "tape replay",
-            &[
-                "--tape",
-                tape.to_str().unwrap(),
-                "--outputs",
-                export.to_str().unwrap(),
-            ],
+        assert_http_output_export(
+            &invoke,
+            dir.path(),
+            &tape,
+            &wire,
+            fast_reply_len,
+            stdout_bytes,
+            engine,
         );
-        let (code, _, err) = hirsel_native_fixtures::process::tape_request(&args, dir.path());
-        assert_eq!(code, Some(0), "{engine}: {err}");
-        let mut connections: Vec<_> = std::fs::read_dir(&export)
-            .unwrap()
-            .map(Result::unwrap)
-            .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"socket-"))
-            .map(|entry| std::fs::read(entry.path()).unwrap())
-            .collect();
-        connections.sort();
-        let mut expected = vec![
-            wire[..fast_reply_len].to_vec(),
-            wire[fast_reply_len..].to_vec(),
-        ];
-        expected.sort();
-        assert_eq!(connections, expected);
         assert_eq!(std::fs::read(&tape).unwrap(), sealed);
         profile_fixture_replay(&common, dir.path(), &tape);
 

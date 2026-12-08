@@ -497,7 +497,12 @@ plaintext TCP or Unix stream socket's local object ordinal. Helper files have
 a `stream-ID-` prefix. Each file starts at the first committed byte. A partial
 send contributes its committed prefix once. TLS, Secret sends, pipes and
 datagrams are outside this export. An export may contain application credentials.
-The export limit is 64 MiB across 256 files.
+The defaults are 67,108,864 bytes (64 MiB) total and 256 distinct files across
+all selected streams. With `--outputs DIR`, set `--outputs-max-bytes N` or
+`--outputs-max-files N` to replace either limit. Both take nonnegative integers.
+Zero allows none of that resource. Appending to an existing file uses bytes
+without using another file slot. A pinned image must support the requested
+limits before Hirsel can publish its output.
 
 ## Credentials
 

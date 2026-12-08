@@ -1,5 +1,56 @@
 //! Typed arguments shared by commands with the same interpreter.
 
+use hirsel_core_ids::replay_output::Limits;
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReplayExport {
+    pub directory: PathBuf,
+    pub limits: Limits,
+}
+
+impl ReplayExport {
+    pub fn take(options: &mut Vec<CompilerOption>) -> Result<Option<Self>, String> {
+        use CompilerOption::*;
+        let mut directory = None;
+        let mut bytes = None;
+        let mut files = None;
+        for option in options.extract_if(.., |option| {
+            matches!(
+                option,
+                ReplayOutputs(_) | ReplayOutputsMaxBytes(_) | ReplayOutputsMaxFiles(_)
+            )
+        }) {
+            match option {
+                ReplayOutputs(value) => directory = Some(PathBuf::from(value)),
+                ReplayOutputsMaxBytes(value) => bytes = Some(value),
+                ReplayOutputsMaxFiles(value) => files = Some(value),
+                _ => unreachable!("only export options were extracted"),
+            }
+        }
+        let limit = |flag, text: Option<String>, default| {
+            text.map_or(Ok(default), |text| {
+                text.parse::<u64>()
+                    .map_err(|_| format!("{flag} requires a nonnegative integer that fits in u64"))
+            })
+        };
+        let Some(directory) = directory else {
+            if bytes.is_some() || files.is_some() {
+                return Err(
+                    "--outputs-max-bytes and --outputs-max-files require --outputs DIR".into(),
+                );
+            }
+            return Ok(None);
+        };
+        let defaults = Limits::default();
+        let limits = Limits {
+            bytes: limit("--outputs-max-bytes", bytes, defaults.bytes)?,
+            files: limit("--outputs-max-files", files, defaults.files)?,
+        };
+        Ok(Some(Self { directory, limits }))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VersionOption {
     Json,
@@ -643,6 +694,8 @@ pub enum CompilerOption {
     Replay,
     Candidate(String),
     ReplayOutputs(String),
+    ReplayOutputsMaxBytes(String),
+    ReplayOutputsMaxFiles(String),
     ReplayTelemetry,
     ReplayUnit(String),
     ReplayAt(String),

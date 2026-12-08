@@ -597,7 +597,8 @@ commands! {
             CodeStore as Once, Runtime as Once, Cc as Once, Libraries as Once, Store as Once;
     "tape replay", "tape replay [--telemetry] FILE [--candidate DIR|IMAGE] [--entry NAME] | tape replay PACKAGE --tape TAPE [options]", "Replay a recorded program with no host grants.";
         [Execute] Compiler(CompilerOption), One: Setting as Repeatable,
-            Candidate, PackageStore, Locked, Offline, Frozen, HostState, Tape, ReplayUnit, ReplayOutputs, ReplayTelemetry, Diagnose, HELP, Json, SourceCore,
+            Candidate, PackageStore, Locked, Offline, Frozen, HostState, Tape, ReplayUnit,
+            ReplayOutputs as Once, ReplayOutputsMaxBytes as Once, ReplayOutputsMaxFiles as Once, ReplayTelemetry, Diagnose, HELP, Json, SourceCore,
             SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport,
             Cc, Target, Emulator, Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, Image, Emit;
         exits Finite [] forwards;

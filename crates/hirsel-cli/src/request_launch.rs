@@ -1,4 +1,5 @@
 use super::{Meter, Output, PathBuf};
+use hirsel_cli_args::ReplayExport;
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::{
@@ -11,6 +12,12 @@ use std::os::{
 mod signals_law;
 
 use hirsel_launch::guest_exit;
+
+#[derive(Default)]
+pub(super) struct ReplayView {
+    pub output: Option<ReplayExport>,
+    pub telemetry: Option<PathBuf>,
+}
 
 /// What a request leaves for its caller: an exit status, the program it
 /// built for `run` or `replay`, which the caller runs and whose status is the
@@ -313,7 +320,7 @@ pub(super) fn finish(
     runner: &hirsel_test_runner::test_run::Runner,
     run_args: Vec<String>,
     record_path: Option<&str>,
-    replay_view: &super::flags::ReplayView,
+    replay_view: &ReplayView,
     profile: Option<&crate::prof_command::Run>,
     streams: Option<&[File; 2]>,
     mut run_output: Option<hirsel_store::Scratch>,
@@ -426,7 +433,7 @@ pub(super) fn finish(
             guest.args(run_args).stdout(std::process::Stdio::null());
             crate::tape_cli::verdict::execute(
                 &mut guest,
-                replay_view.output.as_deref(),
+                replay_view.output.as_ref(),
                 replay_view.telemetry.as_deref(),
                 false,
                 &mut env,

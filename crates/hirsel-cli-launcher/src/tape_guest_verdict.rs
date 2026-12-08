@@ -1,4 +1,5 @@
 //! Decode the recording runtime's verdict lines in their specified unit order.
+use hirsel_cli_args::ReplayExport;
 use hirsel_cli_output::{Envelope, Failure};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Seek, Write};
@@ -29,7 +30,7 @@ fn verdict(line: &str) -> Option<Value> {
 
 pub fn execute(
     command: &mut Command,
-    outputs: Option<&Path>,
+    outputs: Option<&ReplayExport>,
     telemetry: Option<&Path>,
     require_same_build: bool,
     env: &mut Envelope,
@@ -37,11 +38,10 @@ pub fn execute(
     use hirsel_cli_output::{Effect, ExitClass, RefusalCode};
     let mut log = tempfile::tempfile()?;
     command.stderr(log.try_clone()?);
-    let (status, telemetry) = match telemetry {
-        Some(tape) => super::telemetry::execute(command, tape, outputs)?,
-        None => (super::outputs::execute(command, outputs)?, None),
+    let result = match telemetry {
+        Some(tape) => super::telemetry::execute(command, tape, outputs),
+        None => super::outputs::execute(command, outputs).map(|status| (status, None)),
     };
-    env.result_mut()["guest"] = json!({"exit":status.code(),"signal":status.signal()});
     log.rewind()?;
     let mut units = Vec::new();
     let mut build_differs = false;
@@ -55,6 +55,8 @@ pub fn execute(
             units.push(value);
         }
     }
+    let (status, telemetry) = result?;
+    env.result_mut()["guest"] = json!({"exit":status.code(),"signal":status.signal()});
     if require_same_build && build_differs {
         env.result_mut()["verdict"] = json!({"kind":"Refused","reason":"build"});
         env.fail(Failure::input("build", "replay build differs from tape"));

@@ -1,4 +1,5 @@
 //! Offline telemetry capture over the same sink the launcher gives a Place.
+use hirsel_cli_args::ReplayExport;
 use hirsel_core_ids::{
     hex,
     launch::{TELEMETRY_SINK_ENV, TELEMETRY_SINK_FD},
@@ -236,7 +237,7 @@ fn collect(mapping: &Mapping, times: &Times) -> io::Result<Result<Vec<Value>, Sh
 pub fn execute(
     command: &mut Command,
     tape: &Path,
-    outputs: Option<&Path>,
+    outputs: Option<&ReplayExport>,
 ) -> io::Result<(ExitStatus, Option<Vec<Value>>)> {
     let times = original(tape)?;
     let fd = Arc::new(AtomicI32::new(-1));

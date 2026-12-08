@@ -4,7 +4,7 @@
 //! retained local records.
 use crate::launcher::session::Wire;
 use crate::operator::{self, Answer, Ask, Class};
-use hirsel_cli_args::{CompilerOption, HostOption, LauncherOption, Request};
+use hirsel_cli_args::{CompilerOption, HostOption, LauncherOption, ReplayExport, Request};
 use hirsel_cli_output as finite;
 use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::native::recipe_build::parse_root;
@@ -236,19 +236,19 @@ struct Replay {
     tape: PathBuf,
     diagnose: bool,
     unit: Option<String>,
-    outputs: Option<PathBuf>,
+    outputs: Option<ReplayExport>,
     telemetry: bool,
 }
 
 impl Replay {
-    fn read(invocation: Request<CompilerOption>) -> Result<Self, Error> {
+    fn read(mut invocation: Request<CompilerOption>) -> Result<Self, Error> {
         if invocation.positional.is_some() || !invocation.arguments.is_empty() {
             return Err(
                 "host recording replay takes its program and arguments from the pin".into(),
             );
         }
         let (mut state, mut tape, mut diagnose, mut unit) = (None, None, false, None);
-        let mut outputs = None;
+        let outputs = ReplayExport::take(&mut invocation.options)?;
         let mut telemetry = false;
         use CompilerOption as O;
         for option in invocation.options {
@@ -257,7 +257,6 @@ impl Replay {
                 O::HostState(value) => state = Some(PathBuf::from(value)),
                 O::Tape(value) => tape = Some(PathBuf::from(value)),
                 O::Diagnose => diagnose = true,
-                O::ReplayOutputs(value) => outputs = Some(PathBuf::from(value)),
                 O::ReplayTelemetry => telemetry = true,
                 O::ReplayUnit(value) => unit = Some(value),
                 _ => return Err("unexpected option for host recording replay".into()),
@@ -356,7 +355,7 @@ pub fn replay(invocation: Request<CompilerOption>) -> Result<i32, Error> {
             env.set_result(json!({"assembly":assembly.to_string()}));
             return crate::tape_cli::verdict::execute(
                 &mut command,
-                outputs.as_deref(),
+                outputs.as_ref(),
                 Some(&tape),
                 !diagnose,
                 &mut env,
@@ -366,7 +365,7 @@ pub fn replay(invocation: Request<CompilerOption>) -> Result<i32, Error> {
         if machine {
             command.stdout(std::process::Stdio::null());
         }
-        let status = crate::tape_cli::outputs::execute(&mut command, outputs.as_deref())
+        let status = crate::tape_cli::outputs::execute(&mut command, outputs.as_ref())
             .map_err(|e| Failure::input("execution", e))?;
         use std::os::unix::process::ExitStatusExt;
         env.set_result(json!({"assembly":assembly.to_string(),"guest":{"exit":status.code(),"signal":status.signal()}}));

@@ -346,7 +346,7 @@ pub(super) fn answer_hit(
     runner: &hirsel_test_runner::test_run::Runner,
     run_args: Vec<String>,
     record_path: Option<&str>,
-    replay_view: &super::flags::ReplayView,
+    replay_view: &super::launch::ReplayView,
     profile: Option<&crate::prof_command::Run>,
     streams: Option<&[std::fs::File; 2]>,
     run_output: Option<hirsel_store::Scratch>,

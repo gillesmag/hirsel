@@ -2,6 +2,7 @@ use crate::{
     launcher::objects::Records, operator_cli::recording_assembly,
     owner_publications::OwnerPublications,
 };
+use hirsel_cli_args::ReplayExport;
 use hirsel_core_driver::AssemblyRecord;
 use hirsel_core_driver::code_admission::{
     AdmissionError, AdmissionLimits, Limit,
@@ -114,7 +115,7 @@ impl OwnerPublications {
         held: &RetainedIncident,
         limits: &AdmissionLimits,
         authorize_image: impl FnOnce(&AssemblyRecord) -> bool,
-        outputs: Option<&Path>,
+        outputs: Option<&ReplayExport>,
     ) -> Result<(), Error> {
         let bundle = self.export_incident(held, limits)?;
         let verified = verify(self.compiler, held.incident, &bundle, limits)?;

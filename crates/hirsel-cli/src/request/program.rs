@@ -58,9 +58,9 @@ impl Launch {
         let mut command = Self::command(argv, env);
         let status = match mode {
             Mode::Run => hirsel_launch::execute(&mut command, image),
-            Mode::Replay(dir) => {
+            Mode::Replay(export) => {
                 hirsel_launch::services(image)?.direct(&mut command)?;
-                crate::tape_cli::outputs::execute(&mut command, dir.as_deref())
+                crate::tape_cli::outputs::execute(&mut command, export.as_ref())
             }
         }
         .map_err(|e| format!("run execution {:?}: {e}", argv[0]))?;

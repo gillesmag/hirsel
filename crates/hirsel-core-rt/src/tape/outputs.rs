@@ -1,6 +1,7 @@
 //! Optional launcher-side export of validated, committed output. The client
 //! supplies a private directory descriptor and owns publication and cleanup.
 use crate::tape::{Live, Request, ResourceKind, Side, buffer_bytes};
+use hirsel_core_ids::replay_output::{CAPTURE_ENV, Limits};
 use hirsel_rt_host::provider::{SEND_PAIR, STDERR, STDOUT};
 use std::{
     collections::BTreeMap,
@@ -14,19 +15,22 @@ use std::{
 static CAPTURE: OnceLock<Mutex<Capture>> = OnceLock::new();
 #[derive(Default)]
 struct Capture {
+    limits: Limits,
     files: BTreeMap<String, File>,
     bytes: u64,
     failed: bool,
 }
-const MAX_BYTES: u64 = 64 << 20;
-const MAX_FILES: usize = 256;
-
 pub(in crate::tape) fn start(mode: u64) {
     if mode != 0
-        && std::env::var_os("HIRSEL_CAPTURE_OUTPUTS_V1").as_deref()
-            == Some(std::ffi::OsStr::new("1"))
+        && let Ok(request) = std::env::var(CAPTURE_ENV)
+        && let Some(limits) = Limits::from_request(&request)
     {
-        CAPTURE.get_or_init(Default::default);
+        CAPTURE.get_or_init(|| {
+            Mutex::new(Capture {
+                limits,
+                ..Capture::default()
+            })
+        });
     }
 }
 
@@ -51,16 +55,26 @@ fn create(name: &str) -> io::Result<File> {
 
 impl Capture {
     fn append(&mut self, name: String, first: &[u8], second: &[u8]) -> io::Result<()> {
-        let bytes = (first.len() + second.len()) as u64;
-        if bytes > MAX_BYTES - self.bytes {
-            return Err(io::Error::other("output export exceeds 64 MiB"));
-        }
+        let total = self
+            .bytes
+            .checked_add(first.len() as u64)
+            .and_then(|bytes| bytes.checked_add(second.len() as u64))
+            .filter(|&bytes| bytes <= self.limits.bytes)
+            .ok_or_else(|| {
+                io::Error::other(format!(
+                    "output export exceeds --outputs-max-bytes ({})",
+                    self.limits.bytes,
+                ))
+            })?;
         let files = self.files.len();
         let file = match self.files.entry(name) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
-                if files == MAX_FILES {
-                    return Err(io::Error::other("output export exceeds 256 files"));
+                if files as u64 >= self.limits.files {
+                    return Err(io::Error::other(format!(
+                        "output export exceeds --outputs-max-files ({})",
+                        self.limits.files,
+                    )));
                 }
                 let file = create(entry.key())?;
                 entry.insert(file)
@@ -68,7 +82,7 @@ impl Capture {
         };
         file.write_all(first)?;
         file.write_all(second)?;
-        self.bytes += bytes;
+        self.bytes = total;
         Ok(())
     }
 }

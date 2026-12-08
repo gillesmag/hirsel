@@ -125,6 +125,8 @@ flags! {
     ReplayAt ["--at"] "SELECTOR" => "Select latest, version:BRANCH,V, at:BRANCH,MS or boundary:TOKEN.";
     ReplayEntry ["--entry"] "NAME" => "Select a named Replay export.";
     ReplayOutputs ["--outputs"] "DIR" => "Export committed standard streams and plaintext socket sends after a sealed replay.";
+    ReplayOutputsMaxBytes ["--outputs-max-bytes"] "N" => "With --outputs, bound total exported bytes. Defaults to 67108864. Zero admits no bytes.";
+    ReplayOutputsMaxFiles ["--outputs-max-files"] "N" => "With --outputs, bound distinct exported files. Defaults to 256. Zero admits no files.";
     ReplayTelemetry ["--telemetry"] => "Regenerate unsampled telemetry records and use original span timings from TAPE.ring when available.";
     ReplayUnit ["--unit"] "NAME" => "Replay this unit's stream alone (root) and read no other stream.";
     Replay ["--replay"] => "Run each selected test in the recording build with recording on, then replay it and require Sealed.";

@@ -3,7 +3,7 @@
 use super::{Pin, check_pin_digest, pinned_image, resolve_pin};
 use crate::launcher::objects::Records;
 use crate::tape_cli;
-use hirsel_cli_args::{CompilerOption as O, Request};
+use hirsel_cli_args::{CompilerOption as O, ReplayExport, Request};
 use hirsel_cli_output::{
     ContractMode, Effect, Envelope, ExitClass, Failure, RefusalCode, RetryPolicy,
 };
@@ -25,7 +25,7 @@ pub fn replay(req: Request<O>) -> i32 {
     env.render(machine)
 }
 
-fn run(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
+fn run(mut req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     let file = req
         .positional
         .ok_or_else(|| Failure::input("file", "select a tape file"))?;
@@ -35,6 +35,7 @@ fn run(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
             "replay takes its arguments from the tape",
         ));
     }
+    let outputs = ReplayExport::take(&mut req.options).map_err(|e| Failure::input("outputs", e))?;
     let mut candidate = None;
     let mut state = None;
     let mut entry = None;
@@ -123,7 +124,7 @@ fn run(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
                 ));
             }
             let candidate = std::fs::canonicalize(candidate).map_err(Failure::io)?;
-            return image(&candidate, &tape, &header, telemetry, env);
+            return image(&candidate, &tape, &header, outputs.as_ref(), telemetry, env);
         }
         let name = String::from_utf8(header.identity)
             .map_err(|_| Failure::input("entry", "invalid recorded entry"))?;
@@ -133,19 +134,34 @@ fn run(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
             &tape,
             private.path(),
             build,
+            outputs.as_ref(),
             telemetry,
             env,
         );
     }
-    recorded(state, entry, &tape, &header, pin, telemetry, env)
+    recorded(
+        state,
+        entry,
+        &tape,
+        &header,
+        pin,
+        outputs.as_ref(),
+        telemetry,
+        env,
+    )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "candidate build and replay options"
+)]
 fn compare(
     candidate: &str,
     entry: &str,
     tape: &Path,
     work: &Path,
     build: Vec<String>,
+    outputs: Option<&ReplayExport>,
     telemetry: Option<&Path>,
     env: &mut Envelope,
 ) -> Result<(), Failure> {
@@ -165,6 +181,15 @@ fn compare(
         .args(["--diagnose", "--json", "-o"])
         .arg(work.join("program"))
         .args(build);
+    if let Some(export) = outputs {
+        command
+            .arg("--outputs")
+            .arg(&export.directory)
+            .arg("--outputs-max-bytes")
+            .arg(export.limits.bytes.to_string())
+            .arg("--outputs-max-files")
+            .arg(export.limits.files.to_string());
+    }
     if let Some(source) = telemetry {
         command.arg("--telemetry");
         if source != tape {
@@ -251,6 +276,7 @@ fn image(
     candidate: &Path,
     tape: &Path,
     header: &Header,
+    outputs: Option<&ReplayExport>,
     telemetry: Option<&Path>,
     env: &mut Envelope,
 ) -> Result<(), Failure> {
@@ -303,7 +329,7 @@ fn image(
         .args(["--hirsel-replay-recording", "diagnose"])
         .arg(tape)
         .stdout(Stdio::null());
-    tape_cli::verdict::execute(&mut command, None, telemetry, false, env).map_err(Failure::io)
+    tape_cli::verdict::execute(&mut command, outputs, telemetry, false, env).map_err(Failure::io)
 }
 
 fn store(state: Option<PathBuf>) -> Result<PathBuf, Failure> {
@@ -373,12 +399,17 @@ pub fn export(source: &Path, destination: &Path, state: Option<PathBuf>) -> Resu
         .map_err(|e| Failure::input("export", e))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pinned replay and output options"
+)]
 fn recorded(
     state: Option<PathBuf>,
     entry: Option<String>,
     tape: &Path,
     header: &Header,
     pin: Option<ContentHash>,
+    outputs: Option<&ReplayExport>,
     telemetry: Option<&Path>,
     env: &mut Envelope,
 ) -> Result<(), Failure> {
@@ -446,5 +477,5 @@ fn recorded(
         .arg(tape)
         .stdout(Stdio::null());
     env.set_result(json!({"assembly":assembly.to_string()}));
-    tape_cli::verdict::execute(&mut command, None, telemetry, true, env).map_err(Failure::io)
+    tape_cli::verdict::execute(&mut command, outputs, telemetry, true, env).map_err(Failure::io)
 }

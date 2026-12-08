@@ -1,10 +1,12 @@
 //! The client owns output publication, including when the compiler is resident.
+use hirsel_cli_args::ReplayExport;
+use hirsel_core_ids::replay_output::CAPTURE_ENV;
 use rustix::fs::{self, AtFlags, Dir, Mode as Permissions, OFlags, RenameFlags};
 use std::{
     fs::File,
     io::{self, Read},
     os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, ExitStatus, Stdio},
 };
 
@@ -12,10 +14,9 @@ use std::{
 pub enum Mode {
     #[default]
     Run,
-    Replay(Option<PathBuf>),
+    Replay(Option<ReplayExport>),
 }
 
-const CAPTURE: &str = "HIRSEL_CAPTURE_OUTPUTS_V1";
 const FILES: &str = "files";
 
 fn open_dir(parent: &File, name: &str) -> io::Result<File> {
@@ -73,19 +74,20 @@ impl Drop for Stage {
     }
 }
 
-pub fn execute(command: &mut Command, destination: Option<&Path>) -> io::Result<ExitStatus> {
-    execute_with(command, destination, |command| command.status())
+pub fn execute(command: &mut Command, export: Option<&ReplayExport>) -> io::Result<ExitStatus> {
+    execute_with(command, export, |command| command.status())
 }
 
 pub(crate) fn execute_with(
     command: &mut Command,
-    destination: Option<&Path>,
+    export: Option<&ReplayExport>,
     run: impl FnOnce(&mut Command) -> io::Result<ExitStatus>,
 ) -> io::Result<ExitStatus> {
-    command.env_remove(CAPTURE);
-    let Some(destination) = destination else {
+    command.env_remove(CAPTURE_ENV);
+    let Some(export) = export else {
         return run(command);
     };
+    let destination = &export.directory;
     let leaf = destination.file_name().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -113,7 +115,7 @@ pub(crate) fn execute_with(
     let result = (|| -> io::Result<_> {
         // The tape supplies replayed stdin deliveries. Only the exporter uses fd 0.
         command
-            .env(CAPTURE, "1")
+            .env(CAPTURE_ENV, export.limits.request())
             .stdin(Stdio::from(files.try_clone()?));
         let status = run(command)?;
         if status.success() {
