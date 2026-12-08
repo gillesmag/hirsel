@@ -598,3 +598,82 @@ fn same_key_churn_releases_rows_and_isolates_each_birth(
     let _ = store.close(take db)?
     Ok(())
 }
+
+@test
+fn hub_lifecycle_literal_frames() -> Result[(), ()] {
+    let mut raw: Bytes = list.new()
+    assert(std.hex.decode(
+        mut raw,
+        b"16000000000102030405060708090a0b0c0d0e0f110000000000000029000000636161616161616161616161616161616161616161616161616161616161616161616161616161616102000000000000000300000000000000030000007372630100000078040000000000000005000000000000000600000000000000070000000800000000000000020000006162",
+    ))
+    let Some(
+        HostFrame(
+            HostHubCall(
+                ticket,
+                caller,
+                inc,
+                gen,
+                source,
+                fence,
+                hi,
+                lo,
+                activation,
+                binding,
+                end_ns,
+                arg,
+            ),
+        ),
+    ) = decode_control(raw) else {
+        fail("call fixture")
+    }
+    let mut nonce: Inline[u8, 16] = [0u8; 16]
+    for i in 0 .. 16u64 {
+        nonce[i] = int.narrow(i)
+    }
+    assert(ticket.0 == nonce && ticket.1 == 17u64)
+    assert(caller == "caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" && inc == 2u64 && gen == 3u64)
+    assert(source == "src" && fence == b"x" && hi == 4u64 && lo == 5u64)
+    assert(activation == 6u64 && binding == 7u32 && end_ns == 8u64 && arg == b"ab")
+    list.push(mut raw, 0u8)
+    assert(option.is_none(decode_control(raw)))
+    let mut cancel: Bytes = list.new()
+    assert(std.hex.decode(mut cancel, b"17000000000102030405060708090a0b0c0d0e0f1100000000000000"))
+    let Some(HostFrame(HostHubCancel(other))) = decode_control(cancel) else {
+        fail("cancel fixture")
+    }
+    assert(other == ticket)
+    let mut answer: Bytes = list.new()
+    assert(std.hex.decode(
+        mut answer,
+        b"1e000000000102030405060708090a0b0c0d0e0f11000000000000000100000018",
+    ))
+    let codec: std.codec.Codec[HostReply] = std.codec.of()
+    let Ok(PlaceHubAnswer(done, reply)) = std.codec.decode(codec, answer) else {
+        fail("answer fixture")
+    }
+    assert(done == ticket && reply == b"\x18")
+    Ok(())
+}
+
+@test
+fn called_slot_request_has_one_argument_and_no_caller() -> Result[(), ()] {
+    let literal =
+        b"\x09\x02\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    let Ok((position, timeout, arg)) = hub_slot_request(literal) else {
+        fail("slot two, unit argument")
+    }
+    assert(position == 2u64 && timeout == 1u32 && list.len(arg) == 0u64)
+    let mut extra = clone(literal)
+    list.append(mut extra, b"caller")
+    let Error(Malformed) = hub_slot_request(extra) else {
+        fail("unexpected envelope field")
+    }
+    for kind in [7u8, 8u8] {
+        let mut other = clone(literal)
+        other[0u64] = kind
+        let Error(Malformed) = hub_slot_request(other) else {
+            fail("wrong namespace")
+        }
+    }
+    Ok(())
+}

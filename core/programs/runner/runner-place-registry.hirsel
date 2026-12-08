@@ -1390,6 +1390,26 @@ fn serve_hub_places(take job: HubPlacesTask) -> () waits {
     }
 }
 
+// Request 09 has its own fixed-width header. Read the field as a view only
+// after its length and the complete frame boundary have been checked.
+fn hub_slot_request(
+    frame: Bytes,
+) -> Result[(u64, u32, View[Bytes]), places.HubError] in frame noalloc {
+    if list.len(frame) < 21u64 || frame[0u64] != 9u8 {
+        return Error(Malformed)
+    }
+    let size: u64 = list.word_le(frame, 13u64)
+    if size > 65536u64 {
+        return Error(TooLarge)
+    }
+    if list.len(frame) - 21u64 != size {
+        return Error(Malformed)
+    }
+    let position: u64 = list.word_le(frame, 1u64)
+    let timeout: u32 = list.word_le(frame, 9u64)
+    Ok((position, timeout, list.slice(frame, 21u64, list.len(frame))))
+}
+
 fn hub_handle_frame(
     head: Sender[HeadInput],
     classes: List[PlaceClassBound],
@@ -1401,6 +1421,14 @@ fn hub_handle_frame(
         return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
     }
     let tag = frame[0u64]
+    if tag == 9u8 {
+        // This stream binds manager classes. None of its positions is a called slot.
+        return match hub_slot_request(frame) {
+            Error(TooLarge) => b"\x15",
+            Error(_) => b"\x16",
+            Ok(_) => b"\x04",
+        }
+    }
     let mut at = 1u64
     if tag == 1u8 {
         let Some(take key) = hub_places_field(frame, mut at) else {

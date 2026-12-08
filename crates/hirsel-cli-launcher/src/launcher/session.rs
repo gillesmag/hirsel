@@ -74,6 +74,33 @@ impl Launch {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HubTicket {
+    pub session: [u8; 16],
+    pub sequence: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HubCall {
+    pub ticket: HubTicket,
+    pub caller: String,
+    pub group_inc: u64,
+    pub generation: u64,
+    pub source_class: String,
+    pub source_fence: Vec<u8>,
+    pub store: (u64, u64),
+    pub activation: u64,
+    pub binding: u32,
+    pub end_ns: u64,
+    pub arg: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClassCountKey {
+    pub tag: Vec<u8>,
+    pub fence: Vec<u8>,
+}
+
 /// runner's `HostCommand`, relayed to a serving child's private endpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostCommand {
@@ -125,6 +152,10 @@ pub enum HostCommand {
     HorizonTime(u64, HorizonTimeAnswer),
     SettleForFork(u64, u64, [u8; 16]),
     CaptureForkDirectory(u64, u64, [u8; 16], u64),
+    RegistryCounts(Vec<u8>, Vec<ClassCountKey>, Option<Vec<u32>>),
+    RegistryCountsRelease(Vec<u8>),
+    HubCall(HubCall),
+    HubCancel(HubTicket),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -230,6 +261,8 @@ pub enum HostReply {
     HorizonTimeAsk(u64),
     /// Exact Store witness from the holder's completed settle barrier.
     ForkSettled([u8; 16], Vec<u8>),
+    RegistryCounts(Vec<u8>, Option<(Vec<u32>, bool)>),
+    HubAnswer(HubTicket, Vec<u8>),
 }
 
 pub use super::places::InstallRefusal;

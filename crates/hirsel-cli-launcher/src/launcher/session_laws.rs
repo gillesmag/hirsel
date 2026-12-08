@@ -970,3 +970,6 @@ fn fleet_journal_start_wire() {
         assert_eq!(Event::decode(&event.encode()).unwrap(), event);
     }
 }
+
+#[path = "session_hub_laws.rs"]
+mod hub;

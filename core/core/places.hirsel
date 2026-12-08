@@ -5,6 +5,20 @@ pub opaque type Places
 
 pub opaque type Seed
 
+// A serving execution's grant to one typed entry of its owning Hub.
+pub opaque type Hub[A: codec, R: codec]
+
+pub type HubError: codec + send =
+    Denied
+    | Gone
+    | Busy
+    | Deadline
+    | TooLarge
+    | Malformed
+    | Unavailable
+    | Failed
+    | InDoubt
+
 // A child's derived name: its group, store location and Front route key. A program
 // gets one only inside a `Reach` or from its own `Seed`.
 pub opaque type PlaceKey: codec + key + send {
@@ -38,7 +52,28 @@ pub type Limit: codec + send =
     | Wall
     | Rate
 
-pub type Refused: codec + send = Full(Limit) | Conflict | Gone | Denied | Unavailable | Unpublished
+pub type Refused: codec + send =
+    Full(Limit)
+    | Conflict
+    | Gone
+    | Denied
+    | Unavailable
+    | Unpublished
+    | Busy
+    | InDoubt
+    | RequestTooLarge
+
+pub type DelegateReq: codec + send {
+    prefix: Bytes,
+    template: Option[Bytes],
+    op: DelegateOp
+}
+
+pub type DelegateOp: codec + send = Ensure(Bytes, Bytes) | List(Option[PlaceKey], u32)
+
+pub type DelegateReply: codec + send =
+    EnsuredResult(Result[Ensured, Refused])
+    | ListedResult(Result[List[Child], Refused])
 
 // A fork selects one physical boundary of the parent's main branch. `At` is
 // recorded Unix milliseconds, not the caller's clock.
@@ -463,6 +498,10 @@ fn refusal(tag: u64, reply: Bytes) -> Refused noalloc {
         3 => Gone,
         4 => Denied,
         6 => Unpublished,
+        10 => Busy,
+        21 => RequestTooLarge,
+        22 => Denied,
+        23 | 24 => InDoubt,
         _ => Unavailable,
     }
 }

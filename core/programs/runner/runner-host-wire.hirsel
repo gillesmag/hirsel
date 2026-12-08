@@ -231,6 +231,16 @@ fn send_control(mut output: WriteHalf, host_result: HostReply) -> bool waits {
             }
             send_len_bytes(mut output, plan_digest)
         },
+        PlaceHubAnswer(ticket, reply) => {
+            let mut prefix: Bytes = list.with_capacity(32u64)
+            std.codec.put_u32(mut prefix, width)
+            std.codec.put_u32(mut prefix, 30u32)
+            for i in 0 .. 16u64 {
+                list.push(mut prefix, ticket.0[i])
+            }
+            std.codec.put_u64(mut prefix, ticket.1)
+            send_bytes_all(mut output, prefix) && send_len_bytes(mut output, reply)
+        },
         PlaceSnapshot(raw) => send_control_bytes(mut output, width, 15u32, raw),
         PlaceRows(raw) => send_control_bytes(mut output, width, 18u32, raw),
         PlaceDesk(ask, pin, body, note) => {
@@ -547,6 +557,8 @@ fn host_reader(take reader: HostReader) -> () waits {
                     a,
                     ..,
                 ) => PlaceCutover(clone(a), CutRefused("Store acceptance required")),
+                HostHubCall(ticket, ..) => PlaceHubAnswer(ticket, b"\x05"),
+                HostHubCancel(_) => continue,
                 _ => PlaceRefused("Store acceptance required"),
             }
             let _ = channel.send(answer, Reply(take reply))
@@ -713,6 +725,8 @@ fn host_reader(take reader: HostReader) -> () waits {
                 }
                 PlaceChild(take key, ask, take child_answer)
             },
+            HostHubCall(ticket, ..) => PlaceHubAnswer(ticket, b"\x04"),
+            HostHubCancel(_) => continue,
             HostRegistryCounts(ask, keys, expected) => {
                 let counted = host_head(
                     head,
@@ -983,6 +997,8 @@ pub type HorizonTimeAnswer: codec + key + send =
     | HorizonTimeNoPolicy
     | HorizonTimeUnavailable
 
+pub type HubTicket = (Inline[u8, 16], u64)
+
 pub type HostCommand: codec + send =
     HostExport(Bytes, bool)
     | HostImport(Bytes, Bytes, Bytes, Bytes)
@@ -1011,6 +1027,8 @@ pub type HostCommand: codec + send =
     | HostCaptureForkDirectory(u64, u64, Bytes, u64)
     | HostRegistryCounts(Bytes, List[ClassCountKey], Option[List[u32]])
     | HostRegistryCountsRelease(Bytes)
+    | HostHubCall(HubTicket, String, u64, u64, String, Bytes, u64, u64, u64, u32, u64, Bytes)
+    | HostHubCancel(HubTicket)
 
 // The host relays these messages between its prepare child and the serving head.
 // The launcher routes them by Child, including its incarnation and attempt.
@@ -1180,3 +1198,4 @@ pub type HostReply: codec + send =
     | PlaceHorizonTimeAsk(u64)
     | PlaceForkSettled(Bytes, Bytes)
     | PlaceRegistryCounts(Bytes, Option[RegistryCounts])
+    | PlaceHubAnswer(HubTicket, Bytes)

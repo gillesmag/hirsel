@@ -3,7 +3,73 @@ use super::{
     AwakeWhy, ChildAnswer, ChildFill, ClaimClass, CutoverAnswer, Handed, HostCommand, HostReply,
     InstallRefusal, Origin, PlaceReady, Reader, Wire, Writer, malformed,
 };
+use super::{ClassCountKey, HubCall, HubTicket};
 use std::io;
+
+impl Wire for HubTicket {
+    fn put(&self, w: &mut Writer) {
+        w.0.extend_from_slice(&self.session);
+        w.u64(self.sequence);
+    }
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            session: r.take(16)?.try_into().unwrap(),
+            sequence: r.u64()?,
+        })
+    }
+}
+
+fn put_counts(w: &mut Writer, counts: &[u32]) {
+    w.len(counts.len());
+    for count in counts {
+        w.u32(*count);
+    }
+}
+
+fn get_counts(r: &mut Reader<'_>) -> io::Result<Vec<u32>> {
+    (0..r.count(4)?).map(|_| r.u32()).collect()
+}
+
+const HUB_PAYLOAD_MAX: usize = 65_536;
+
+impl Wire for HubCall {
+    fn put(&self, w: &mut Writer) {
+        self.ticket.put(w);
+        w.bytes(self.caller.as_bytes());
+        w.u64(self.group_inc);
+        w.u64(self.generation);
+        w.bytes(self.source_class.as_bytes());
+        w.bytes(&self.source_fence);
+        w.u64(self.store.0);
+        w.u64(self.store.1);
+        w.u64(self.activation);
+        w.u32(self.binding);
+        w.u64(self.end_ns);
+        w.bytes(&self.arg);
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            ticket: HubTicket::get(r)?,
+            caller: r.string()?,
+            group_inc: r.u64()?,
+            generation: r.u64()?,
+            source_class: r.string()?,
+            source_fence: r.bytes()?,
+            store: (r.u64()?, r.u64()?),
+            activation: r.u64()?,
+            binding: r.u32()?,
+            end_ns: r.u64()?,
+            arg: {
+                let arg = r.slice()?;
+                if arg.len() > HUB_PAYLOAD_MAX {
+                    return Err(malformed("oversized Hub argument"));
+                }
+                arg.to_vec()
+            },
+        })
+    }
+}
 
 /// `store.DeskBoundary`: one boundary of a two-boundary dev diff target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,6 +357,28 @@ impl Wire for HostCommand {
                 w.u64(*lo);
                 w.bytes(attempt);
             }
+            Self::RegistryCounts(ask, keys, expected) => {
+                w.u32(20);
+                w.bytes(ask);
+                w.len(keys.len());
+                for key in keys {
+                    w.bytes(&key.tag);
+                    w.bytes(&key.fence);
+                }
+                w.option(expected, |w, v| put_counts(w, v));
+            }
+            Self::RegistryCountsRelease(ask) => {
+                w.u32(21);
+                w.bytes(ask);
+            }
+            Self::HubCall(call) => {
+                w.u32(22);
+                call.put(w);
+            }
+            Self::HubCancel(ticket) => {
+                w.u32(23);
+                ticket.put(w);
+            }
             Self::CaptureForkDirectory(hi, lo, attempt, allowance) => {
                 w.u32(19);
                 w.u64(*hi);
@@ -363,6 +451,21 @@ impl Wire for HostCommand {
             17 => Self::HorizonTime(r.u64()?, HorizonTimeAnswer::get(r)?),
             18 => Self::SettleForFork(r.u64()?, r.u64()?, fork_attempt(r)?),
             19 => Self::CaptureForkDirectory(r.u64()?, r.u64()?, fork_attempt(r)?, r.u64()?),
+            20 => {
+                let ask = r.bytes()?;
+                let keys = (0..r.count(8)?)
+                    .map(|_| {
+                        Ok(ClassCountKey {
+                            tag: r.bytes()?,
+                            fence: r.bytes()?,
+                        })
+                    })
+                    .collect::<io::Result<_>>()?;
+                Self::RegistryCounts(ask, keys, r.option(get_counts)?)
+            }
+            21 => Self::RegistryCountsRelease(r.bytes()?),
+            22 => Self::HubCall(HubCall::get(r)?),
+            23 => Self::HubCancel(HubTicket::get(r)?),
             _ => return Err(malformed("host command tag")),
         })
     }
@@ -616,6 +719,19 @@ impl Wire for HostReply {
                 w.u32(27);
                 w.u64(*ask);
             }
+            Self::RegistryCounts(ask, found) => {
+                w.u32(29);
+                w.bytes(ask);
+                w.option(found, |w, (counts, fenced)| {
+                    put_counts(w, counts);
+                    w.bool(*fenced);
+                });
+            }
+            Self::HubAnswer(ticket, reply) => {
+                w.u32(30);
+                ticket.put(w);
+                w.bytes(reply);
+            }
             Self::ForkSettled(attempt, witness) => {
                 w.u32(28);
                 w.bytes(attempt);
@@ -700,6 +816,17 @@ impl Wire for HostReply {
                     return Err(malformed("fork observation"));
                 }
                 Self::ForkSettled(attempt, witness.to_vec())
+            }
+            29 => Self::RegistryCounts(r.bytes()?, r.option(|r| Ok((get_counts(r)?, r.bool()?)))?),
+            30 => {
+                let ticket = HubTicket::get(r)?;
+                let reply = r.slice()?;
+                match reply {
+                    [0, payload @ ..] if payload.len() <= HUB_PAYLOAD_MAX => (),
+                    [3 | 4 | 5 | 10 | 20..=24] => (),
+                    _ => return Err(malformed("Hub answer")),
+                }
+                Self::HubAnswer(ticket, reply.to_vec())
             }
             _ => return Err(malformed("host reply tag")),
         })
