@@ -369,6 +369,38 @@ class CargoUnits(unittest.TestCase):
                 sync.check_production_features(first, policy, strict=True)
             self.assertEqual(set(targets), {'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu'})
 
+    def test_doctest_units_are_not_compiled_as_libraries(self):
+        from cargo_units import Resolution, calls, configured, literal
+
+        def unit(name, mode='build', deps=()):
+            return dict(pkg_id=name, target=dict(name=name, kind=['lib']), mode=mode,
+                        platform='target', features=[], dependencies=[
+                            dict(index=index, extern_crate_name=dep) for index, dep in deps])
+
+        def graphs(root, meta, platform_source, commands):
+            for command in commands:
+                if command[2] == 'helper':
+                    yield dict(roots=[0], units=[unit('helper')])
+                elif command[0] == 'test':
+                    yield dict(roots=[2, 3], units=[
+                        unit('app'), unit('helper'), unit('app', 'test', [(1, 'helper')]),
+                        unit('app', 'doctest', [(0, 'app'), (1, 'helper')]),
+                    ])
+                else:
+                    yield dict(roots=[0], units=[unit('app')])
+
+        meta = dict(packages=[dict(id=n, name=n, version='1.0.0') for n in ('app', 'helper')],
+                    workspace_members=['app', 'helper'])
+        with patch('cargo_units.unit_graphs', side_effect=graphs):
+            resolution = Resolution(sync.ROOT, meta)
+        source = (sync.call('hirsel_library', name='app', features=[], deps=[], doctests=True)
+                  + sync.call('hirsel_test', name='app-unittest', features=[], deps=[]))
+        rules = {literal(call, 'name'): attrs for _, call, attrs in calls(resolution.first_party(source, sync.starlark))}
+        self.assertEqual(set(rules), {'app', 'app-unittest'})
+        self.assertTrue(configured(rules['app']['doctests'], None))
+        self.assertEqual(configured(rules['app']['deps'], None), [])
+        self.assertEqual(configured(rules['app-unittest']['deps'], None), ['//:helper'])
+
     def test_new_runtime_archives_keep_their_own_cargo_library_and_namespace(self):
         from cargo_units import Resolution, calls, literal
         r = Resolution.__new__(Resolution)

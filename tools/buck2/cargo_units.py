@@ -421,6 +421,11 @@ class Resolution:
         if kind == 'custom-build':
             return name + '-build-script' if mode == 'run-custom-build' and name not in CARGO_ONLY_BUILD_SCRIPTS else None
         if kind in ('lib', 'rlib', 'staticlib', 'proc-macro'):
+            # A Cargo doctest unit feeds rustdoc, not rustc: its edges include
+            # the library itself and may include dev dependencies. Buck runs
+            # doctests from the library rule, not a second library compile.
+            if mode == 'doctest':
+                return None
             return name + ('-unittest' if mode == 'test' else '')
         if kind == 'bin':
             return executable_target_prefix(name) + '-bin-' + target['name'] + ('-unittest' if mode == 'test' else '')
