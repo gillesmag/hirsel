@@ -10,7 +10,11 @@ pub type Coding: key + send = Raw | Form
 
 pub type Segment: send = Plain(Bytes) | Sealed(Secret, Coding)
 
-pub type RequestBody: send = Fixed(u64) | Chunked | Segments(List[Segment])
+pub type RequestBody: send =
+    Fixed(u64)
+    | Chunked
+    | ChunkedTrailers(http.TrailerPlan)
+    | Segments(List[Segment])
 
 pub type Request: send {
     method: String,
@@ -71,6 +75,8 @@ pub fn encode_request(mut out: Bytes, authority: String, req: Request) -> Result
         req.headers,
         request_upload(req),
         request_segments(req),
+        request_trailer_plan(req),
+        false,
         false,
         false,
     )?
@@ -101,6 +107,8 @@ pub fn preflight(authority: String, req: Request, expect: bool) -> Result[u64, E
         req.headers,
         request_upload(req),
         request_segments(req),
+        request_trailer_plan(req),
+        false,
         false,
         expect,
     )?
@@ -241,7 +249,8 @@ pub opaque type Reader: send {
     head: ResponseHead,
     pending: http1.Head,
     cursor: http1.Cursor,
-    body: Option[http.Decoder]
+    body: Option[http.Decoder],
+    trailers: http.TrailerRead
 }
 
 pub type BodyRead: key = NeedInput | Data(u64) | End
@@ -267,7 +276,27 @@ fn reader_with_input(input_bytes: u64) -> Reader {
         pending: http1.head(),
         cursor: http1.response_cursor(),
         body: None,
+        trailers: Unwatched,
     )
+}
+
+/// Attaches a prepaid capture after the final head and before body processing.
+pub fn reader_watch_trailers(
+    mut r: Reader,
+    take capture: http.TrailerCapture,
+) -> Result[(), http.TrailerError] noalloc {
+    if let Some(mut d) = r.body {
+        return http.attach_trailers(mut d, r.head.raw, r.head.parsed, take capture)
+    }
+    if let NoTrailers = r.trailers {
+        return Error(NotChunked)
+    }
+    Error(TooLate)
+}
+
+/// Takes the result once, after `read_buffered` reports the framed end.
+pub fn reader_take_trailers(mut r: Reader) -> Result[http.Trailers, http.TrailerError] noalloc {
+    http.take_trailer_result(mut r.trailers)
 }
 
 fn compact(mut r: Reader) {
@@ -381,6 +410,11 @@ fn next_head(
         let _ = list.append(mut r.head.raw, list.slice(wire, 0, h.end))
         r.at += h.end
         r.body = Some(http.decoder(frame, h, body_max, http1.HEAD_MAX))
+        r.trailers = if frame == Chunked {
+            Pending
+        } else {
+            NoTrailers
+        }
         r.head.parsed = h
         r.pending = http1.head()
         r.cursor = http1.response_cursor()
@@ -439,7 +473,15 @@ pub fn read_buffered(mut r: Reader, mut into: Bytes) -> Result[BodyRead, Error] 
     let mut decoder = take d
     let progress = read_staged(mut r, mut decoder, mut into, room)
     match progress {
-        Ok(End) => {},
+        Ok(End) => {
+            r.trailers = http.complete_trailers(mut decoder)
+        },
+        Error(_) => {
+            if decoder.chunked {
+                r.trailers = Refused(decoder.error)
+            }
+            r.body = Some(take decoder)
+        },
         _ => {
             r.body = Some(take decoder)
         },
@@ -454,7 +496,7 @@ type Phase: key = Idle | Upload | Download | Closed
 fn request_upload(req: Request) -> http_request.Upload noalloc {
     match req.body {
         Fixed(n) => Remaining(n),
-        Chunked => Chunks,
+        Chunked | ChunkedTrailers(_) => Chunks,
         Segments(_) => Whole,
     }
 }
@@ -462,6 +504,13 @@ fn request_upload(req: Request) -> http_request.Upload noalloc {
 fn request_segments(req: Request) -> Option[View[List[Segment]]] in req noalloc {
     if let Segments(segments) = req.body {
         return Some(segments)
+    }
+    None
+}
+
+fn request_trailer_plan(req: Request) -> Option[View[http.TrailerPlan]] in req noalloc {
+    if let ChunkedTrailers(plan) = req.body {
+        return Some(view plan)
     }
     None
 }
@@ -479,6 +528,8 @@ pub opaque type Connection: send {
     response_committed: bool,
     response_fresh: bool,
     upload: http_request.Upload,
+    request_terminals: Option[http.TrailerSink],
+    accepts_trailers: bool,
     head_request: bool,
     close_after: bool
 }
@@ -764,9 +815,20 @@ fn idle_connection(
         response_committed: false,
         response_fresh: false,
         upload: Remaining(0),
+        request_terminals: None,
+        accepts_trailers: false,
         head_request: false,
         close_after: false,
     ))
+}
+
+/// Selects the managed `TE: trailers` and `Connection: TE` for the next request.
+pub fn accept_trailers(mut c: Connection, enabled: bool) -> Result[(), Error] noalloc {
+    if c.phase != Idle {
+        return Error(State)
+    }
+    c.accepts_trailers = enabled
+    Ok(())
 }
 
 /// Begins another request after the previous body has reached EOF.
@@ -779,6 +841,7 @@ pub fn start(mut c: Connection, req: Request, deadline_ns: u64) -> Result[(), Er
         req.headers,
         request_upload(req),
         request_segments(req),
+        request_trailer_plan(req),
         false,
         false,
         deadline_ns,
@@ -801,6 +864,7 @@ pub fn start_continue(
         req.headers,
         request_upload(req),
         request_segments(req),
+        request_trailer_plan(req),
         false,
         true,
         deadline_ns,
@@ -833,6 +897,7 @@ pub fn await_continue(mut c: Connection, wait_ns: u64) -> Result[Continue, Error
             },
             GotFinal => {
                 c.output = None
+                c.request_terminals = None
                 c.close_after = true
                 c.phase = Download
                 c.response_fresh = true
@@ -879,6 +944,7 @@ pub fn start_fetch(
         headers,
         Whole,
         Some(view segments),
+        None,
         unframed,
         false,
         deadline_ns,
@@ -893,6 +959,7 @@ fn start_parts(
     headers: List[Header],
     mode: http_request.Upload,
     body: Option[View[List[Segment]]],
+    trailers: Option[View[http.TrailerPlan]],
     unframed: bool,
     expect: bool,
     deadline_ns: u64,
@@ -919,10 +986,20 @@ fn start_parts(
             headers,
             mode,
             body,
+            trailers,
+            c.accepts_trailers,
             unframed,
             expect,
         )?
     }
+    let paid = if let Some(plan) = trailers {
+        Some(http.trailer_sink(plan) ?=> |_| TooLarge)
+    } else {
+        None
+    }
+    c.request_terminals = take paid
+    c.wire.trailers = Unwatched
+    c.accepts_trailers = false
     c.close_after = encoded.close
     c.phase = Closed
     send_head(mut c, headers, body, encoded, marks)?
@@ -1007,6 +1084,9 @@ fn write_fragment(
 /// Sends one chunk of a `Chunked` upload made of plain and protected segments.
 /// The runtime writes the chunk size when a segment is protected (HTTP-17).
 pub fn write_segments(mut c: Connection, segments: List[Segment]) -> Result[(), Error] waits {
+    if option.is_some(c.request_terminals) && http_request.sealed(segments) {
+        return Error(InvalidRequest)
+    }
     let uploading = c.phase == Upload
     c.phase = Closed
     if !uploading {
@@ -1120,8 +1200,41 @@ fn receive_wire(
     Ok(true)
 }
 
-/// Finishes the upload and reads through the final response head.
+/// Finishes the upload without terminal fields and reads the final response head.
 pub fn finish_request(mut c: Connection, body_max: u64) -> Result[(), Error] waits {
+    finish_upload(mut c, b"", body_max)
+}
+
+/// Validates the entire declared terminal block before writing the final chunk.
+pub fn finish_request_trailers(
+    mut c: Connection,
+    fields: List[(Bytes, Bytes)],
+    body_max: u64,
+) -> Result[(), Error] waits {
+    if c.phase != Upload {
+        return Error(State)
+    }
+    let Some(take paid) = replace(mut c.request_terminals, None) else {
+        return Error(InvalidRequest)
+    }
+    let mut sink = take paid
+    for (name, value) in fields {
+        if let Error(e) = http.terminal(mut sink, name, value) {
+            c.phase = Closed
+            c.output = None
+            return Error(
+                match e {
+                    Limits => FieldsTooLarge,
+                    _ => InvalidRequest,
+                },
+            )
+        }
+    }
+    let block = http.finish_terminal(take sink) ?=> |_| InvalidRequest
+    finish_upload(mut c, block, body_max)
+}
+
+fn finish_upload(mut c: Connection, terminals: Bytes, body_max: u64) -> Result[(), Error] waits {
     if c.phase != Upload {
         return Error(State)
     }
@@ -1132,11 +1245,23 @@ pub fn finish_request(mut c: Connection, body_max: u64) -> Result[(), Error] wai
         }
     }
     c.phase = Closed
+    c.request_terminals = None
     if c.upload == Chunks {
-        if let Some(mut writer) = c.output {
-            send(mut writer, b"0\r\n\r\n", b"", c.clock, c.deadline)?
+        let written = if let Some(mut writer) = c.output {
+            write_result(http_writer.write_trailer_block(
+                mut writer,
+                terminals,
+                c.clock,
+                c.deadline,
+                None,
+                None,
+            ))
         } else {
-            return Error(State)
+            Error(State)
+        }
+        if let Error(e) = written {
+            c.output = None
+            return Error(e)
         }
     }
     loop {
@@ -1154,6 +1279,39 @@ pub fn finish_request(mut c: Connection, body_max: u64) -> Result[(), Error] wai
 /// Borrows the response head through the connection's next mutation.
 pub fn head(c: Connection) -> View[ResponseHead] in c noalloc {
     response_head(c.wire)
+}
+
+/// Attaches a prepaid response capture before the first body read.
+pub fn watch_trailers(
+    mut c: Connection,
+    take capture: http.TrailerCapture,
+) -> Result[(), http.TrailerError] noalloc {
+    reader_watch_trailers(mut c.wire, take capture)
+}
+
+/// Takes the available result without reading or waiting on the connection.
+pub fn take_trailers(mut c: Connection) -> Result[http.Trailers, http.TrailerError] noalloc {
+    reader_take_trailers(mut c.wire)
+}
+
+fn response_read_failure(mut c: Connection, d: http.Decoder, e: Error) -> Error noalloc {
+    if d.chunked {
+        let fault = if d.state == Broken {
+            d.error
+        } else {
+            http.BodyError(
+                status: if let Deadline = e {
+                    408
+                } else {
+                    400
+                },
+                close: true,
+            )
+        }
+        c.wire.trailers = Refused(fault)
+    }
+    c.output = None
+    e
 }
 
 /// Appends decoded bytes to caller-owned spare capacity. Zero is body EOF.
@@ -1174,20 +1332,24 @@ pub fn read(mut c: Connection, mut into: Bytes) -> Result[u64, Error] waits {
     }
     let mut decoder = take d
     loop {
-        check_deadline(mut c)?
-        match read_staged(mut c.wire, mut decoder, mut into, room)? {
-            Data(n) => {
+        if let Error(e) = check_deadline(mut c) {
+            return Error(response_read_failure(mut c, decoder, e))
+        }
+        match read_staged(mut c.wire, mut decoder, mut into, room) {
+            Ok(Data(n)) => {
                 c.wire.body = Some(take decoder)
                 c.phase = Download
                 return Ok(n)
             },
-            End => {
+            Ok(End) => {
+                c.wire.trailers = http.complete_trailers(mut decoder)
                 if c.wire.head.persistent && !c.close_after {
                     c.phase = Idle
                 }
                 return Ok(0)
             },
-            NeedInput => {},
+            Ok(NeedInput) => {},
+            Error(e) => return Error(response_read_failure(mut c, decoder, e)),
         }
         let allowance = match http.body_payload(decoder) {
             Some(window) => {
@@ -1203,12 +1365,12 @@ pub fn read(mut c: Connection, mut into: Bytes) -> Result[u64, Error] waits {
                         Ok(n) => n,
                         Error(e) => {
                             list.truncate(mut into, original_len)
-                            return Error(e)
+                            return Error(response_read_failure(mut c, decoder, e))
                         },
                     }
                     if let Error(e) = check_deadline(mut c) {
                         list.truncate(mut into, original_len)
-                        return Error(e)
+                        return Error(response_read_failure(mut c, decoder, e))
                     }
                     if n == 0 {
                         end_input(mut c.wire)
@@ -1225,7 +1387,9 @@ pub fn read(mut c: Connection, mut into: Bytes) -> Result[u64, Error] waits {
             // Buffer chunked framing and trailers instead of reading one byte at a time.
             None => 4096u64,
         }
-        receive_staged(mut c, allowance)?
+        if let Error(e) = receive_staged(mut c, allowance) {
+            return Error(response_read_failure(mut c, decoder, e))
+        }
     }
 }
 
@@ -1260,8 +1424,8 @@ pub fn end_empty(mut c: Connection) -> bool noalloc {
         return false
     }
     let mut decoder = take d
-    let none: Bytes = list.new()
-    if let Done = http.decode(mut decoder, none) {
+    if decoder.state == Finished {
+        c.wire.trailers = http.complete_trailers(mut decoder)
         c.response_fresh = false
         c.phase = if c.wire.head.persistent && !c.close_after {
             Idle
@@ -1300,11 +1464,9 @@ pub fn limit_response(mut c: Connection, max: u64) -> Result[http.Framing, Error
         Ok(value) => value,
         Error(e) => return Error(framing_error(e)),
     }
-    let mut fresh = http.decoder(frame, h, max, http1.HEAD_MAX)
-    if let Some(d) = c.wire.body {
-        fresh.chunk_work = d.chunk_work
+    if let Some(mut d) = c.wire.body {
+        d.body_max = max
     }
-    c.wire.body = Some(take fresh)
     Ok(frame)
 }
 

@@ -252,6 +252,20 @@ inline body leaves the read position unchanged. The first read of a pending
 `Expect: 100-continue` sends 100 before receiving more body data. The
 connection remembers body framing errors even when the handler catches them.
 
+For chunked requests, reserve a `TrailerCapture` with `capture_trailers(names,
+limits)` and transfer it using `watch_trailers(mut body, take capture)` before
+reading. Read with spare capacity until zero, then call `take_trailers(mut body)`
+once. `trailer_at` borrows a lowercase name and trimmed value in wire order.
+Unrequested fields are validated but not retained, and incomplete captures are
+never returned. See the [terminal field rules](../../../docs/spec/http1-trailers.md).
+
+`response_trailered(status, plan, produce)` is a chunked reply whose terminal
+fields are declared with `trailer_plan(names, limits)`. The handler's producer
+flushes payload as usual and appends terminal fields with `terminal(mut sink,
+name, value)`. It may compute them after the last successful flush. A refused
+append poisons the block. Suppression, HTTP/1.0, or a missing positive `TE:
+trailers` offer refuses the response before the proposed head is written.
+
 The writer owns one fixed buffer and advances through an output unit by the
 number of bytes the socket accepted. Write failures and expired deadlines
 close the connection. After the handler returns, the connection skips any
@@ -359,11 +373,12 @@ directly into output. Call it only with a byte count within that window.
 Chunk lines include CRLF in their 1024-byte bound. Chunk extensions follow RFC
 9112 section 7.1.1's token and quoted-string syntax, then are discarded. Trailer
 fields follow strict head-field syntax with CRLF and share the original head's
-`head_max` (the server's configured bound, `http1.HEAD_MAX` for clients) and
-64-field bounds. Excess trailers are 431 and close. The decoder
-retains counts, not the Head or trailer values. A failure remains sticky across
-further reads and EOF, so a handler catching it cannot restore reuse. All of
-these operations allocate nothing and perform no I/O.
+`head_max` and field-count ceilings (configured on the server, `http1.HEAD_MAX`
+and 64 on the client). Syntax or forbidden fields give 400; excess trailers give
+431. A failure remains sticky across further reads and EOF, so a handler
+catching it cannot restore reuse. The decoder does not retain the initial head
+or any unrequested value. Decoding, including into an attached prepaid capture,
+allocates nothing and performs no I/O.
 
 ## Multipart form data
 

@@ -11,13 +11,20 @@ fn failure(status: u16) -> BodyError noalloc {
 
 pub type BodyWriter = own[send] fn(mut Bytes, scoped fn(Bytes) -> bool waits) -> bool waits
 
+pub type TrailerWriter = own[send] fn(
+    mut Bytes,
+    scoped fn(Bytes) -> bool waits,
+    mut TrailerSink,
+) -> bool waits
+
 type ResponseBody: send =
     OwnedBody(FrozenBytes)
     | SharedBody(http_writer.SharedPayload)
     | JsonBody(Bytes, Arc[json.JsonPlan], u64, u64, u64)
     | MeasuredBody(Option[u64], BodyWriter)
     | FileBody(http_writer.FileSpan)
-    | WorkerBody(Option[u64])
+    | TrailerBody(TrailerSink, TrailerWriter)
+    | WorkerBody(Option[u64], Option[TrailerPlan])
     // The upstream connection, its derived length, the per-read idle bound and
     // the lifetime `limit_relay` lowered (HTTP-10).
     | RelayBody(Box[http_client.Connection], Option[u64], u64, u64)
@@ -148,6 +155,23 @@ pub fn response_unmeasured(
     response_with(status, MeasuredBody(None, take write), false)
 }
 
+/// A chunked response with a prepaid terminal block, subject to the peer's TE offer.
+pub fn response_trailered(
+    status: u16,
+    take plan: TrailerPlan,
+    take produce: TrailerWriter,
+) -> Result[Response, ResponseError] {
+    if status == 205 || !http_writer.has_body(status) {
+        return Error(InvalidStream)
+    }
+    let sink = trailer_sink(plan)
+        ?=> |e| match e {
+            Allocation(cap) => Allocation(cap),
+            _ => InvalidStream,
+        }
+    response_with(status, TrailerBody(take sink, take produce), false)
+}
+
 /// A reply whose body is the rest of the upstream response (HTTP-10). The reply owns
 /// the connection; every end of the body drops it. Its length is the upstream
 /// decoder's. A connection without a fresh response head or a zero `idle_ms` is
@@ -170,7 +194,7 @@ pub fn response_relayed(
 
 /// Lowers a relayed reply's lifetime to `until` (monotonic ns). It never raises it.
 pub fn limit_relay(mut r: Response, until: u64) -> Result[(), ResponseError] noalloc {
-    match replace(mut r.body, WorkerBody(None)) {
+    match replace(mut r.body, WorkerBody(None, None)) {
         RelayBody(take upstream, length, idle_ms, end) => {
             r.body = RelayBody(take upstream, length, idle_ms, order.min(end, until))
             Ok(())
@@ -216,7 +240,8 @@ fn response_length(r: Response) -> Option[u64] noalloc {
         SharedBody(data) => Some(list.len(http_writer.shared_bytes(data))),
         JsonBody(_, _, _, _, length) => Some(length),
         MeasuredBody(length, _) => length,
-        WorkerBody(length) => length,
+        WorkerBody(length, _) => length,
+        TrailerBody(..) => None,
         FileBody(span) => Some(span.length),
         RelayBody(_, length, _, _) => length,
     }
@@ -270,6 +295,14 @@ fn push_field(
     Ok(())
 }
 
+fn response_plan(r: Response) -> Option[View[TrailerPlan]] in r noalloc {
+    match r.body {
+        TrailerBody(sink, _) => Some(view sink.plan),
+        WorkerBody(_, Some(plan)) => Some(view plan),
+        _ => None,
+    }
+}
+
 fn response_head(
     mut out: Bytes,
     r: Response,
@@ -281,10 +314,12 @@ fn response_head(
     if r.invalid {
         return Error(HeaderInvalid)
     }
+    let mut fields = 0u64
     list.clear(mut out)
     http_writer.status_line(mut out, version, r.status)?
     if r.committed {
         http_writer.head_text(mut out, "Idempotent-Outcome: committed\r\n")?
+        fields += 1
     }
     for f in r.fields {
         let name = bytebuf.as_bytes(f.name)
@@ -293,6 +328,7 @@ fn response_head(
             http_writer.head_text(mut out, ": ")?
             http_writer.append_head(mut out, bytebuf.as_bytes(f.value))?
             http_writer.head_text(mut out, "\r\n")?
+            fields += 1
         }
     }
     if http_writer.has_body(r.status) {
@@ -302,13 +338,38 @@ fn response_head(
                 http_writer.head_text(mut out, "Transfer-Encoding: chunked\r\n")?
             },
         }
+        if response_length(r) != None || version == 1 {
+            fields += 1
+        }
     }
     if close {
         http_writer.head_text(mut out, "Connection: close\r\n")?
+        fields += 1
     } else if version == 0 {
         http_writer.head_text(mut out, "Connection: keep-alive\r\n")?
+        fields += 1
     }
     http_writer.append_date(mut out, wall_ms, mut cache)?
+    fields += 1
+    if let Some(plan) = response_plan(r) {
+        http_writer.head_text(mut out, "Trailer: ")?
+        let mut i = 0u64
+        while let Some(name) = trailer_plan_name(plan, i) {
+            if close && name == b"close" {
+                return Error(InvalidStream)
+            }
+            if i > 0 {
+                http_writer.head_text(mut out, ", ")?
+            }
+            http_writer.append_head(mut out, name)?
+            i += 1
+        }
+        http_writer.head_text(mut out, "\r\n")?
+        fields += 1
+        if !terminal_fits(plan, list.len(out) + 2, fields) {
+            return Error(InvalidStream)
+        }
+    }
     http_writer.head_text(mut out, "\r\n")
 }
 

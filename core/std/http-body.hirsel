@@ -10,16 +10,23 @@ pub opaque scoped type Body {
     body_max: u64,
     read_control: View[ReadControl],
     binding: RequestBinding,
+    trailers: TrailerRead
 }
 
 type Demand: send =
     Read(Bytes)
+    | WatchTrailers(TrailerCapture)
     | Render(Box[Response], RequestBinding)
     | Chunk(Bytes)
-    | Written(Bytes, bool)
+    | Written(Bytes, bool, Bytes)
     | LendBody(Box[BodyLoan])
 
-type Pull: send = Data(Bytes, Result[u64, BodyError]) | RenderBuffer(Bytes) | Accepted(bool) | Skip
+type Pull: send =
+    Data(Bytes, Result[u64, BodyError], Option[TrailerRead])
+    | Watching(Result[(), TrailerError])
+    | RenderBuffer(Bytes)
+    | Accepted(bool)
+    | Skip
 
 scoped type WriterPipe {
     commands: View[Receiver[Demand]],
@@ -34,7 +41,7 @@ type WireBody: send {
     scratch: Bytes,
     scratch_at: u64,
     decoder: Decoder,
-    fields_max: u64,
+    accepts_trailers: bool,
     clock: Clock,
     stop: Option[DrainSignal],
     body_idle_ms: u64,
@@ -190,9 +197,6 @@ fn body_piece(mut b: WireBody, max: u64) -> BodyPiece noalloc {
     } else {
         b.scratch_at += b.decoder.used
     }
-    if b.decoder.trailer_fields > b.fields_max {
-        return BodyFailed(body_fault(mut b, 431))
-    }
     match result {
         Data(s) => {
             let span = http1.Span(start: start + s.start, end: start + s.end)
@@ -246,6 +250,22 @@ fn refill_body(
     }
 }
 
+/// Attaches a prepaid capture before reading; no socket operation is performed.
+pub fn watch_trailers(mut b: Body, take capture: TrailerCapture) -> Result[(), TrailerError] waits {
+    if let Error(_) = channel.send(b.requests, WatchTrailers(take capture)) {
+        return Error(Failed(failure(503)))
+    }
+    match channel.receive(b.replies) {
+        Ok(Watching(answer)) => answer,
+        _ => Error(Failed(failure(503))),
+    }
+}
+
+/// Takes the available result without pulling or draining the body.
+pub fn take_trailers(mut b: Body) -> Result[Trailers, TrailerError] noalloc {
+    take_trailer_result(mut b.trailers)
+}
+
 /// Appends within spare capacity. Use a nonempty buffer. Zero means body EOF.
 pub fn read(mut b: Body, mut into: Bytes) -> Result[u64, BodyError] waits {
     let buffer = replace(mut into, list.new())
@@ -256,7 +276,12 @@ pub fn read(mut b: Body, mut into: Bytes) -> Result[u64, BodyError] waits {
         return Error(failure(503))
     }
     match channel.receive(b.replies) {
-        Ok(Data(take filled, result)) => {
+        Ok(Data(take filled, result, take terminals)) => {
+            if let Pending = b.trailers {
+                if let Some(take outcome) = take terminals {
+                    b.trailers = take outcome
+                }
+            }
             if let (Some(n), Ok(count)) = (b.remaining, result) {
                 b.remaining = Some(n - count)
             }
@@ -320,6 +345,7 @@ fn pull_body(mut b: WireBody, mut into: Bytes) -> Result[u64, BodyError] waits {
     if room == 0 {
         return Error(BodyError(status: 503, close: false))
     }
+    b.decoder.started = true
     let (until, timeout_status) = begin_body(mut b)?
     loop {
         match body_piece(mut b, room) {
@@ -367,6 +393,7 @@ pub fn read_body(mut b: Body, mut out: Bytes) -> Result[(), BodyError] waits {
 }
 
 fn drain(mut b: WireBody, remaining: u64, deadline: u64) -> bool waits {
+    discard_trailers(mut b.decoder)
     if b.fault != None {
         return false
     }
@@ -459,6 +486,9 @@ pub fn relay_upload(
     let granted = channel.receive(lent) ?=> |_| Incoming(failure(503))
     let source = (take granted) ?=> Incoming
     b.remaining = None
+    if let Pending = b.trailers {
+        b.trailers = Unwatched
+    }
     let timing = http_client.UploadTiming(
         deadline: clamp_deadline(b.stop, order.min(b.relay_end, b.handler_deadline)),
         write_ms: b.write_ms,
@@ -506,7 +536,7 @@ pub type ChunkWork: key + send {
 
 pub const DEFAULT_CHUNK_WORK: ChunkWork = ChunkWork(credit: 32768, per_payload_byte: 5)
 
-pub type Decoder {
+pub type Decoder: send {
     chunk_work: ChunkWork,
     state: http1.BodyState,
     used: u64,
@@ -519,6 +549,11 @@ pub type Decoder {
     trailer_bytes: u64,
     head_max: u64,
     trailer_fields: u64,
+    fields_max: u64,
+    chunked: bool,
+    started: bool,
+    terminal_started: bool,
+    trailer_scan: TrailerScan,
     error: BodyError
 }
 
@@ -541,6 +576,11 @@ pub fn decoder(frame: Framing, h: http1.Head, body_max: u64, head_max: u64) -> D
         trailer_bytes: h.end,
         head_max,
         trailer_fields: h.count,
+        fields_max: 64,
+        chunked: frame == Chunked,
+        started: false,
+        terminal_started: false,
+        trailer_scan: trailer_scan(),
         error: failure(400),
     )
     match frame {
@@ -573,6 +613,7 @@ pub fn body_payload(d: Decoder) -> Option[u64] noalloc {
 
 /// Accounts for payload read directly into output, within the current window.
 pub fn advance_body_payload(mut d: Decoder, n: u64) noalloc {
+    d.started = true
     if d.state == ChunkData {
         d
             .chunk_work
@@ -612,6 +653,7 @@ pub fn body_eof(mut d: Decoder) -> Result[(), BodyError] noalloc {
     if d.state != Broken {
         d.error = failure(400)
         d.state = Broken
+        discard_trailers(mut d)
     }
     Error(d.error)
 }

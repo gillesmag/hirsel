@@ -325,10 +325,23 @@ pkg fn end_blocks(
     if !chunked {
         return true
     }
-    match write_guarded(mut writer, b"0\r\n\r\n", b"", c, deadline, signal, check) {
-        Ok(()) => true,
-        Error(_) => false,
+    result.is_ok(write_trailer_block(mut writer, b"", c, deadline, signal, check))
+}
+
+// `block` contains only fully validated, CRLF-terminated fields (or is empty).
+pkg fn write_trailer_block(
+    mut writer: WriteHalf,
+    block: Bytes,
+    c: Clock,
+    deadline: u64,
+    signal: Option[http.DrainSignal],
+    check: Option[stream_watch.Guard],
+) -> Result[(), NetError] waits {
+    if list.len(block) == 0 {
+        return write_guarded(mut writer, b"0\r\n\r\n", b"", c, deadline, signal, check)
     }
+    write_guarded(mut writer, b"0\r\n", block, c, deadline, signal, check)?
+    write_guarded(mut writer, b"\r\n", b"", c, deadline, signal, check)
 }
 
 /// A fixed-length span of one version of a file, named by its size and modification time.

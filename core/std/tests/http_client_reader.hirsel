@@ -84,6 +84,201 @@ fn invalid_response(wire: Bytes, over_head: bool) -> bool {
     }
 }
 
+// expect: run trailer_reader_captures_only_at_framed_end() = true
+fn trailer_reader_captures_only_at_framed_end() -> bool {
+    let mut r = result.unwrap(http_client.reader())
+    let head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nDigest-Example: initial\r\n\r\n"
+    let _ = http_client.feed(mut r, head)
+    assert(result.unwrap(http_client.parse_head(mut r, false, 3)))
+    let mut names: List[Bytes] = list.new()
+    list.push(mut names, http.copy_bytes(b"Digest-Example"))
+    list.push(mut names, http.copy_bytes(b"missing"))
+    let capture = result
+        .unwrap(http.capture_trailers(names, http.TrailerLimits(bytes: 44, fields: 2)))
+    assert(result.is_ok(http_client.reader_watch_trailers(mut r, take capture)))
+    let remaining =
+        b"3\r\nabc\r\n0\r\nDigest-Example:\t one \t\r\nOther: discarded\r\ndigest-example:two\r\n\r\n"
+    let mut data: Bytes = list.with_capacity(4)
+    for i in 0 .. list.len(remaining) - 1 {
+        assert(http_client.feed(mut r, list.slice(remaining, i, i + 1)) == 1)
+        assert(result.unwrap(http_client.read_buffered(mut r, mut data)) != End)
+        let Error(NotFinished) = http_client.reader_take_trailers(mut r) else {
+            return false
+        }
+    }
+    let _ = http_client.feed(mut r, b"\nHTTP/1.1 204 No Content\r\n\r\n")
+    let mut full: Bytes = list.new()
+    let Error(NoSpace) = http_client.read_buffered(mut r, mut full) else {
+        return false
+    }
+    let Error(NotFinished) = http_client.reader_take_trailers(mut r) else {
+        return false
+    }
+    assert(result.unwrap(http_client.read_buffered(mut r, mut data)) == End)
+    let trailers = result.unwrap(http_client.reader_take_trailers(mut r))
+    let Some((name, first)) = http.trailer_at(trailers, 0) else {
+        return false
+    }
+    let Some((_, second)) = http.trailer_at(trailers, 1) else {
+        return false
+    }
+    assert(name == b"digest-example" && first == b"one" && second == b"two")
+    let None = http.trailer_at(trailers, 2) else {
+        return false
+    }
+    let Error(AlreadyTaken) = http_client.reader_take_trailers(mut r) else {
+        return false
+    }
+    assert(data == b"abc")
+    assert(result.unwrap(http_client.parse_head(mut r, false, 0)))
+    let Error(NotChunked) = http_client.reader_take_trailers(mut r) else {
+        return false
+    }
+    http_client.status(http_client.response_head(r)) == 204 && first == b"one"
+}
+
+fn digest_names() -> List[Bytes] {
+    let mut names: List[Bytes] = list.new()
+    list.push(mut names, http.copy_bytes(b"Digest-Example"))
+    take names
+}
+
+fn trailer_refusal(wire: Bytes, cap: u64, fields: u64, eof: bool, status: u16) -> bool {
+    let mut r = result.unwrap(http_client.reader())
+    let _ = http_client.feed(mut r, b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+    assert(result.unwrap(http_client.parse_head(mut r, false, 0)))
+    if cap != 0 {
+        let paid = result
+            .unwrap(http.capture_trailers(digest_names(), http.TrailerLimits(bytes: cap, fields)))
+        assert(result.is_ok(http_client.reader_watch_trailers(mut r, take paid)))
+    }
+    let _ = http_client.feed(mut r, wire)
+    if eof {
+        http_client.end_input(mut r)
+    }
+    let mut data: Bytes = list.with_capacity(1)
+    let trial = bound bytes 0 {
+        for _ in 0u64 .. 2 {
+            let Error(e) = http_client.read_buffered(mut r, mut data) else {
+                return false
+            }
+            if status == 431 {
+                let TooLarge = e else {
+                    return false
+                }
+            } else {
+                let BodyFraming = e else {
+                    return false
+                }
+            }
+        }
+        match http_client.reader_take_trailers(mut r) {
+            Error(Failed(e)) => e.status == status && e.close,
+            _ => false,
+        }
+    }
+    if let Ok(true) = trial {
+        return true
+    }
+    false
+}
+
+// expect: run trailer_reader_refusals() = true
+fn trailer_reader_refusals() -> bool {
+    for cap in [0u64, 64u64] {
+        assert(trailer_refusal(
+            b"0\r\nDigest-Example: one\r\nCoNtEnT-TyPe: hidden\r\n\r\n",
+            cap,
+            2,
+            false,
+            400,
+        ))
+        assert(trailer_refusal(
+            b"0\r\nDigest-Example: one\r\nIf-Unmodified-Since: now\r\n\r\n",
+            cap,
+            2,
+            false,
+            400,
+        ))
+        assert(trailer_refusal(b"0\r\nDigest-Example: one\r\nBad line\r\n\r\n", cap, 2, false, 400))
+        assert(trailer_refusal(b"0\r\nDigest-Example: one\r\n\r", cap, 2, true, 400))
+    }
+    assert(trailer_refusal(b"0\r\nDigest-Example: one\r\n", 20, 1, false, 431))
+    assert(trailer_refusal(
+        b"0\r\nDigest-Example: one\r\nDigest-Example: two\r\n\r\n",
+        64,
+        1,
+        false,
+        431,
+    ))
+    let mut r = result.unwrap(http_client.reader())
+    let _ = http_client.feed(
+        mut r,
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive, DiGeSt-ExAmPlE\r\n\r\n0\r\nDigest-Example: ignored\r\n\r\n",
+    )
+    assert(result.unwrap(http_client.parse_head(mut r, false, 0)))
+    let paid = result
+        .unwrap(http.capture_trailers(digest_names(), http.TrailerLimits(bytes: 64, fields: 1)))
+    let Error(Forbidden) = http_client.reader_watch_trailers(mut r, take paid) else {
+        return false
+    }
+    let mut data: Bytes = list.with_capacity(1)
+    assert(result.unwrap(http_client.read_buffered(mut r, mut data)) == End)
+    let Error(TooLate) = http_client.reader_take_trailers(mut r) else {
+        return false
+    }
+    true
+}
+
+// expect: run trailer_reader_prepaid_and_shared_limits() = true
+fn trailer_reader_prepaid_and_shared_limits() -> bool {
+    let names = digest_names()
+    let limits = http.TrailerLimits(bytes: 21, fields: 1)
+    let refused = bound bytes 0 {
+        http.capture_trailers(names, limits)
+    }
+    let Ok(Error(Allocation(_))) = take refused else {
+        return false
+    }
+    let head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    for extra in [0u64, 1u64] {
+        for capture in [false, true] {
+            let mut r = result.unwrap(http_client.reader())
+            let _ = http_client.feed(mut r, head)
+            assert(result.unwrap(http_client.parse_head(mut r, false, 0)))
+            if capture {
+                let paid = result.unwrap(http.capture_trailers(names, limits))
+                result.unwrap(http_client.reader_watch_trailers(mut r, take paid))
+            }
+            let mut wire: Bytes = list.with_capacity(http1.HEAD_MAX)
+            list.append(mut wire, b"0\r\nOther: ")
+            list.fill(mut wire, http1.HEAD_MAX - list.len(head) - 11 + extra, b'x')
+            list.append(mut wire, b"\r\n\r\n")
+            assert(http_client.feed(mut r, wire) == list.len(wire))
+            let mut data: Bytes = list.with_capacity(32)
+            let seen = bound bytes 0 {
+                http_client.read_buffered(mut r, mut data)
+            }
+            if extra == 0 {
+                let Ok(Ok(End)) = seen else {
+                    return false
+                }
+                if capture {
+                    let kept = result.unwrap(http_client.reader_take_trailers(mut r))
+                    let None = http.trailer_at(kept, 0) else {
+                        return false
+                    }
+                }
+            } else {
+                let Ok(Error(TooLarge)) = seen else {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
 // RFC 9112 §6.3 and §7.1. Every boundary, including a split inside
 // interim and final heads, must preserve the decoded bytes and the next head.
 // expect: run http_client_response_fragments() = true

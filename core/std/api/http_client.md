@@ -10,7 +10,7 @@ ordinary field and `Protected(prefix, credential)` for a field ending in a
 `string.as_bytes("Bearer ")`. The credential's source must supply bytes
 suitable for an HTTP field value. The connection writes Host from its
 explicit authority, including a port when supplied. The body mode is
-`Fixed(length)`, `Chunked` or `Segments(list)`, a whole body given with the
+`Fixed(length)`, `Chunked`, `ChunkedTrailers(plan)` or `Segments(list)`, a whole body given with the
 request. A `Segment` is `Plain(bytes)` or `Sealed(credential, coding)`, whose
 `Secret` the runtime writes `Raw` or `Form`-urlencoded. An OAuth refresh body is
 `Segments([Plain("grant_type=refresh_token&refresh_token="), Sealed(token, Form)])`
@@ -37,7 +37,7 @@ return an idle connection before sending a request. `open_presenting` is `open_t
 that presents `chain` and proves `key` (`tls.connect_presenting`).
 `start(mut connection, request, deadline_ns)` writes another request on a
 reusable connection. `start_continue` writes the same head with
-`Expect: 100-continue` for a `Fixed(n)` body with n > 0 or a `Chunked` one, and
+`Expect: 100-continue` for a `Fixed(n)` body with n > 0 or a chunked one, and
 refuses any other body with `InvalidRequest`. `await_continue(mut connection,
 wait_ns)` then waits up to `wait_ns`, inside the connection's deadline, and
 returns `Continued` after a 100, `FinalHead` when a final head comes first, its
@@ -51,7 +51,22 @@ and so is `write_segments` on a `Fixed` upload. A `Segments` body is sent by
 `finish_request(mut connection, body_max)` completes the upload and reads
 the final response head. A fixed-length upload must send exactly its
 declared length. A chunked upload sends one chunk per nonempty write and
-ends with a zero chunk.
+ends with a zero chunk and no fields. For `ChunkedTrailers(plan)`,
+`finish_request_trailers(mut connection, fields, body_max)` instead writes the
+validated terminal block, followed by the same final-head read. This mode
+refuses protected head fields and sealed chunks. If a terminal field is invalid
+after the head was sent, the connection closes without a zero chunk. The duplex
+relay does not upload declared trailers.
+
+Set `accept_trailers(mut connection, true)` while idle to offer the peer
+`TE: trailers` and `Connection: TE` on the next request. In this mode raw `TE`
+and `Connection` fields are refused. After the final response head, attach a
+prepaid `http.capture_trailers` with `watch_trailers` before the first body
+read. After zero, `take_trailers` returns the owned fields once, with no I/O.
+The transport-free equivalents are `reader_watch_trailers` and
+`reader_take_trailers`, where `End` is the EOF boundary. Neither enabling `TE`
+nor reading a declaration automatically captures fields. See
+[HTTP/1.1 terminal fields](../../../docs/spec/http1-trailers.md).
 
 `duplex(take connection, tasks, take source, pull, take block, body_max, pull_bytes, timing)`
 receives the final head while forwarding a fixed or chunked upload. Each call to
@@ -85,7 +100,7 @@ limited by the current payload span and spare capacity. Body reads allocate
 no storage. A connection starts with 8192 bytes of wire storage and grows it
 on demand while reading a head, up to `http1.HEAD_MAX` (32768). Its final-head
 storage holds up to that same limit, with up to 64 fields. It consumes chunk extensions and
-trailers without returning them as body data. Read to EOF before starting
+validates trailers without returning them as body data. Read to EOF before starting
 another request. The client keeps bytes read ahead for the next exchange and
 reports whether `reusable(connection)` permits it. Close-delimited bodies
 and `Connection: close` end reuse.

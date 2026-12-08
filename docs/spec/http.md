@@ -244,7 +244,8 @@ and examines each head byte once. Framing, ingress, routing and WebSocket accept
 that head. Its end marks the first byte available to the next protocol. The parser accepts
 LF or CRLF in heads and initial empty lines. It preserves field order and duplicates. `Bad`
 gives 400 and `TooLarge` gives 431, except that overflow of the request line alone gives
-414. Each closes the socket.
+414. Each closes the socket. [HTTP/1.1 terminal fields](http1-trailers.md) extends
+this parsing boundary for chunked messages without adding fields to the head.
 
 ### HTTP-4: Framing (RFC 9112 §6, §7)
 
@@ -283,8 +284,8 @@ close. Their numbers also identify the checks used by handlers and bindings.
    query (B-4).
 10. `Expect: 100-continue` sends 100 on the handler's first body read. With no read it sends
     none. Other expectations give 417.
-11. The writer owns `Content-Length`, `Transfer-Encoding` and `Connection`. A handler
-    setting them gets `HeaderReserved`. Invalid RFC 9110 §5.1 or §5.5 syntax gives
+11. The writer owns `Content-Length`, `Transfer-Encoding`, `Connection` and `Trailer`. A handler
+    setting them directly gets `HeaderReserved`. Invalid RFC 9110 §5.1 or §5.5 syntax gives
     `HeaderInvalid`. Final status must be 200–599 (`StatusInvalid` otherwise). These errors
     become 500 before commit. Only the writer sends 100 or 101. It omits body and framing
     fields on 1xx, 204 and 304, including where a 304 could carry length metadata. HEAD

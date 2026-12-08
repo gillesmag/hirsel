@@ -480,13 +480,14 @@ fn chunk_extensions() -> bool {
     )
 }
 
-// RFC 9112 section 7.1.2 / HTTP-4(6): discard trailers, even framing names.
-// The original head's complete fixed storage and fields remain identical.
+// RFC 9112 §7.1.2 / HTTP-4(6): discard permitted trailers and refuse
+// forbidden fields even without capture. Neither can change the initial head.
 // Mutant: trailer_merged.
 // expect: run trailers_discarded() = true
 fn trailers_discarded() -> bool {
-    let wire = b"1\r\na\r\n0\r\nX: \tvalue\xff \t\r\nContent-Length: 999\r\n\r\nNEXT"
+    let wire = b"1\r\na\r\n0\r\nX: \tvalue\xff \t\r\nContent-Length-Example: 999\r\n\r\nNEXT"
     chunk_case(wire, 1, 0, b"a", list.len(wire) - 4, false)
+        && chunk_case(b"1\r\na\r\n0\r\nCoNtEnT-LeNgTh: 999\r\n\r\n", 1, 400, b"a", 0, false)
 }
 
 // HTTP-4(5) requires CRLF for chunk lines and data even with an LF-only head.

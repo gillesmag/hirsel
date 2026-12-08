@@ -678,6 +678,11 @@ fn weight(parameter: Bytes) -> Option[u16] noalloc {
 /// representation. A range needs no weight or a valid positive q; wildcards
 /// and ranges with unmatched parameters do not qualify. O(n), no allocation.
 pub fn accepts_event_stream(raw: Bytes) -> bool noalloc {
+    accepts_weighted_token(raw, string.as_bytes("text/event-stream"))
+}
+
+// An explicit list member with no parameters other than a positive q weight.
+pkg fn accepts_weighted_token(raw: Bytes, wanted: Bytes) -> bool noalloc {
     let n = list.len(raw)
     let mut from = 0u64
     while from < n {
@@ -704,15 +709,13 @@ pub fn accepts_event_stream(raw: Bytes) -> bool noalloc {
             }
             end += 1u64
         }
-        let media_end = option.unwrap_or(semicolon, end)
-        let media = trim_ows(list.slice(raw, from, media_end))
-        if equal_ascii(media, string.as_bytes("text/event-stream")) {
-            // The offered media type has no parameters. A sole weight is allowed;
-            // any additional parameter (including a second q) invalidates this range.
-            if media_end == end {
+        let name_end = option.unwrap_or(semicolon, end)
+        let name = trim_ows(list.slice(raw, from, name_end))
+        if equal_ascii(name, wanted) {
+            if name_end == end {
                 return true
             }
-            let q = option.unwrap_or(weight(list.slice(raw, media_end + 1u64, end)), 0u16)
+            let q = option.unwrap_or(weight(list.slice(raw, name_end + 1u64, end)), 0u16)
             if q > 0u16 {
                 return true
             }
@@ -810,6 +813,7 @@ pub type BodyState: key =
 fn decoder_fail(mut d: http.Decoder, status: u16) noalloc {
     d.error = http.BodyError(status, close: true)
     d.state = Broken
+    http.discard_trailers(mut d)
 }
 
 fn extension_end(c: u8, mut d: http.Decoder) noalloc {
@@ -933,6 +937,7 @@ fn chunk_line(c: u8, mut d: http.Decoder) noalloc {
                 d.remaining = d.size
                 if d.size == 0 {
                     d.state = TrailerStart
+                    d.terminal_started = true
                 } else {
                     d.state = ChunkData
                 }
@@ -953,55 +958,10 @@ fn in_trailers(d: http.Decoder) -> bool noalloc {
         || d.state == TrailerEndLf
 }
 
-fn trailer(c: u8, mut d: http.Decoder) noalloc {
-    match d.state {
-        TrailerStart => {
-            if c == 13 {
-                d.state = TrailerEndLf
-            } else if !token(c) {
-                decoder_fail(mut d, 400)
-            } else if d.trailer_fields == 64 {
-                decoder_fail(mut d, 431)
-            } else {
-                d.trailer_fields += 1
-                d.state = TrailerName
-            }
-        },
-        TrailerName => {
-            if c == b':' {
-                d.state = TrailerValue
-            } else if !token(c) {
-                decoder_fail(mut d, 400)
-            }
-        },
-        TrailerValue => {
-            if c == 13 {
-                d.state = TrailerLf
-            } else if !http_connection_fields.field_value(c) {
-                decoder_fail(mut d, 400)
-            }
-        },
-        TrailerLf => {
-            if c == 10 {
-                d.state = TrailerStart
-            } else {
-                decoder_fail(mut d, 400)
-            }
-        },
-        TrailerEndLf => {
-            if c == 10 {
-                d.state = Finished
-            } else {
-                decoder_fail(mut d, 400)
-            }
-        },
-        _ => {}
-    }
-}
-
 /// Advances the HTTP/1 body decoder through a fragment.
 pub fn decode_body(mut d: http.Decoder, b: Bytes) -> http.BodyProgress noalloc {
     d.used = 0
+    d.started = true
     loop {
         if d.state == Finished {
             return Done
@@ -1043,7 +1003,10 @@ pub fn decode_body(mut d: http.Decoder, b: Bytes) -> http.BodyProgress noalloc {
                 decoder_fail(mut d, 431)
             } else {
                 d.trailer_bytes += 1
-                trailer(c, mut d)
+                let status = http.scan_trailer(mut d, c)
+                if status != 0 {
+                    decoder_fail(mut d, status)
+                }
             }
         } else if d.state == DataCr {
             if c == 13 {

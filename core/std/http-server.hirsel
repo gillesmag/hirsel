@@ -304,6 +304,17 @@ type OutputResult =
     | ClosingReply(bool)
     | EndedReply(bool, RequestEnd)
 
+fn trailer_refusal(b: WireBody) -> Option[u16] noalloc {
+    if b.decoder.terminal_started {
+        if let Some(e) = b.fault {
+            if e.status == 400 || e.status == 431 {
+                return Some(e.status)
+            }
+        }
+    }
+    None
+}
+
 fn reject(mut b: WireBody, status: u16) -> Step waits {
     if b.committed || b.output_failed {
         return CloseConnection(PeerLost)
@@ -341,7 +352,13 @@ fn send_response(
     mut cache: http_writer.DateCache,
     pipe: Option[WriterPipe],
 ) -> OutputResult waits {
-    if let Error(e) = response_head(mut out, r, version, close, host.wall_ms(b.clock), mut cache) {
+    let header = if option.is_some(response_plan(r))
+        && (version != 1 || suppress || !b.accepts_trailers) {
+        Error(InvalidStream)
+    } else {
+        response_head(mut out, r, version, close, host.wall_ms(b.clock), mut cache)
+    }
+    if let Error(e) = header {
         if let HeadTooLarge(n) = e {
             return OutputRefused(OutputBytes(n))
         }
@@ -468,7 +485,7 @@ fn send_response(
                 r.auth_guard,
                 mut b.committed,
             )),
-            WorkerBody(_) => if let Some(active) = pipe {
+            WorkerBody(..) => if let Some(active) = pipe {
                 write_worker_body(active, mut b, mut out, chunked, write_end, r.auth_guard)
             } else {
                 false
@@ -487,7 +504,7 @@ fn send_response(
                 r.auth_guard,
                 mut b.committed,
             ),
-            RelayBody(..) => false,
+            RelayBody(..) | TrailerBody(..) => false,
         }
     }
     if b.committed {
@@ -522,7 +539,12 @@ fn send_relayed(
     cfg: Config,
     write_end: u64,
 ) -> OutputResult waits {
-    let RelayBody(take boxed, length, idle_ms, limit) = replace(mut r.body, WorkerBody(None)) else {
+    let RelayBody(
+        take boxed,
+        length,
+        idle_ms,
+        limit,
+    ) = replace(mut r.body, WorkerBody(None, None)) else {
         fail("relayed body changed")
     }
     let mut upstream = box.unbox(take boxed)
@@ -632,6 +654,9 @@ pub fn write_stream_response(
     deadline: u64,
     signal: Option[DrainSignal],
 ) -> Result[(), NetError] waits {
+    if option.is_some(response_plan(reply)) {
+        return Error(Reset)
+    }
     let mut cache = http_writer.date_cache()
     response_head(mut out, reply, version, true, host.wall_ms(c), mut cache) ?=> |_| Reset
     if suppressed || !http_writer.has_body(reply.status) {
@@ -794,6 +819,11 @@ fn run_handler[S: send](
         body_max,
         read_control: view control,
         binding: Unattempted,
+        trailers: if frame == Chunked {
+            Pending
+        } else {
+            NoTrailers
+        },
     )
     let handler = entry.route.handler
     let handled = region scratch {
@@ -855,13 +885,12 @@ fn run_handler[S: send](
 // each flush. Closing the demand sender wakes the writer if the callback traps.
 fn respond(take reply: Response, body: Body) -> Result[Answer, HandlerError] waits {
     let mut response_value = take reply
-    let length = match response_value.body {
-        MeasuredBody(n, _) => n,
+    let worker = match response_value.body {
+        MeasuredBody(n, _) => WorkerBody(n, None),
+        TrailerBody(sink, _) => WorkerBody(None, Some(share_trailer_plan(sink.plan))),
         _ => return Ok(Ordinary(take response_value)),
     }
-    let MeasuredBody(_, take write) = replace(mut response_value.body, WorkerBody(length)) else {
-        fail("measured body changed")
-    }
+    let producer = replace(mut response_value.body, take worker)
     if let Error(
         _,
     ) = channel.send(body.requests, Render(box.new(take response_value), body.binding)) {
@@ -887,8 +916,22 @@ fn respond(take reply: Response, body: Body) -> Result[Answer, HandlerError] wai
             }
             true
         }
-        let ok = write(mut buffer, flush)
-        let _ = channel.send(body.requests, Written(take buffer, ok))
+        let (ok, take terminals): (bool, Bytes) = match take producer {
+            MeasuredBody(_, take write) => (write(mut buffer, flush), list.new()),
+            TrailerBody(take paid, take produce) => {
+                let mut sink = take paid
+                if produce(mut buffer, flush, mut sink) {
+                    match finish_terminal(take sink) {
+                        Ok(take block) => (true, take block),
+                        Error(_) => (false, list.new()),
+                    }
+                } else {
+                    (false, list.new())
+                }
+            },
+            _ => fail("response producer missing"),
+        }
+        let _ = channel.send(body.requests, Written(take buffer, ok, take terminals))
     }
     Ok(Rendered)
 }
@@ -947,18 +990,29 @@ fn write_worker_body(
                     return false
                 }
             },
-            Written(take buffer, completed) => {
-                out = take buffer;
-                return ok
-                    && completed
-                    && http_writer.end_blocks(
+            Written(take buffer, completed, take terminals) => {
+                out = take buffer
+                if !ok || !completed {
+                    return false
+                }
+                if list.len(terminals) != 0 {
+                    return write_succeeded(http_writer.write_trailer_block(
                         mut b.writer,
-                        chunked,
+                        terminals,
                         b.clock,
                         deadline,
                         b.stop,
                         check,
-                    )
+                    ))
+                }
+                return http_writer.end_blocks(
+                    mut b.writer,
+                    chunked,
+                    b.clock,
+                    deadline,
+                    b.stop,
+                    check,
+                )
             },
             _ => return false,
         }
@@ -1242,6 +1296,8 @@ fn handle[S: send, E: send, P: shareable + send](
                     deliver: take to,
                     restore: take restored,
                 ) = box.unbox(take boxed)
+                discard_trailers(mut b.decoder)
+                b.decoder.started = true
                 // Finish any downstream interim head before the upload becomes cancellable.
                 if let Error(e) = begin_body(mut b) {
                     // try_send-drop-ok: requester-owned reply; failure means it gave up
@@ -1255,14 +1311,33 @@ fn handle[S: send, E: send, P: shareable + send](
                 b = result.unwrap(channel.receive(restored))
                 b.abandoned_upload = b.abandoned_upload || b.decoder.state != Finished
             },
+            WatchTrailers(take capture) => {
+                let watched = attach_trailers(mut b.decoder, b.input, head, take capture)
+                if let Error(_) = channel.send(answers, Watching(watched)) {
+                    break
+                }
+            },
             Read(take buffer) => {
                 let mut data = take buffer
                 let count = pull_body(mut b, mut data)
-                if let Error(_) = channel.send(answers, Data(take data, count)) {
+                let terminals: Option[TrailerRead] = match (count, b.fault) {
+                    (Ok(0), _) => Some(complete_trailers(mut b.decoder)),
+                    (Error(_), Some(e)) => {
+                        discard_trailers(mut b.decoder)
+                        Some(Refused(e))
+                    },
+                    _ => None,
+                }
+                if let Error(_) = channel.send(answers, Data(take data, count, take terminals)) {
                     break
                 }
             },
             Render(take boxed, binding) => {
+                if let Some(status) = trailer_refusal(b) {
+                    rendered = Some(reject(mut b, status))
+                    let _ = channel.send(answers, Skip)
+                    break
+                }
                 b.binding = binding
                 let mut reply = box.unbox(take boxed)
                 permit = replace(mut reply.read_permit, None)
@@ -1301,6 +1376,9 @@ fn handle[S: send, E: send, P: shareable + send](
             if b.output_failed {
                 return (CloseConnection(PeerLost), take b)
             }
+            if let Some(status) = trailer_refusal(b) {
+                return (reject(mut b, status), take b)
+            }
             if let Some(e) = b.fault {
                 if e.status == 408 || e.status == 413 || e.status == 503 {
                     return (reject(mut b, e.status), take b)
@@ -1324,6 +1402,11 @@ fn handle[S: send, E: send, P: shareable + send](
     }
     if b.output_failed {
         return (CloseConnection(PeerLost), take b)
+    }
+    if option.is_none(rendered) {
+        if let Some(status) = trailer_refusal(b) {
+            return (reject(mut b, status), take b)
+        }
     }
     if let Some(BodyError(status: 413u16, ..)) = b.fault {
         return (reject(mut b, 413), take b)

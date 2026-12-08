@@ -1,0 +1,553 @@
+/// Caps on complete captured or emitted field lines (not the final CRLF).
+pub type TrailerLimits: key + send {
+    bytes: u64,
+    fields: u64
+}
+
+pub type TrailerError: send =
+    InvalidName
+    | Forbidden
+    | Limits
+    | TooLate
+    | NotChunked
+    | NotFinished
+    | AlreadyTaken
+    | Failed(BodyError)
+    | Allocation(Capacity)
+
+type TrailerNames: shareable + send {
+    slab: Bytes,
+    spans: List[http1.Span]
+}
+
+type TrailerRow: plain + send {
+    name: u64,
+    value: http1.Span
+}
+
+pub opaque type Trailers: send {
+    names: TrailerNames,
+    slab: Bytes,
+    rows: List[TrailerRow]
+}
+
+pub opaque type TrailerCapture: send {
+    data: Trailers,
+    limits: TrailerLimits,
+    used: u64,
+    start: u64,
+    end: u64
+}
+
+/// A fixed ASCII automaton: one bit per live exact name or forbidden prefix.
+/// Rows have 20 bytes, padded with spaces (not token bytes). '*' marks a prefix.
+const TRAILER_DENY: u64 = 0x7ffffff
+
+fn deny_step(mask: u64, at: u64, byte: u8) -> u64 noalloc {
+    if at >= 20 {
+        return mask & 7
+    }
+    deny_table(
+        mask,
+        at,
+        byte,
+        string.as_bytes(
+            "if-*                hirsel-*            idempotent-*        host                expect              content-length      content-type        content-encoding    content-range       authorization       proxy-authorization www-authenticate    proxy-authenticate  cookie              set-cookie          cache-control       vary                location            retry-after         range               connection          keep-alive          proxy-connection    te                  trailer             transfer-encoding   upgrade             ",
+        ),
+    )
+}
+
+fn deny_table(mask: u64, at: u64, byte: u8, words: Bytes) -> u64 noalloc {
+    let mut live = mask
+    let mut pending = mask
+    while pending != 0 {
+        let i: u64 = int.widen(int.trailing_zeros(pending))
+        let next = words[i * 20 + at]
+        if next != byte && !(i < 3 && (next == b'*' || next == b' ')) {
+            live &= ~int.wrapping_shl(1u64, int.narrow(i))
+        }
+        pending &= pending - 1
+    }
+    live
+}
+
+fn denied(mask: u64, at: u64) -> bool noalloc {
+    deny_step(mask, at, b' ') != 0
+}
+
+fn trailer_name_check(name: Bytes) -> Result[(), TrailerError] noalloc {
+    if list.len(name) == 0 {
+        return Error(InvalidName)
+    }
+    let mut deny = TRAILER_DENY
+    for i in 0 .. list.len(name) {
+        let c = name[i]
+        if !http1.token(c) {
+            return Error(InvalidName)
+        }
+        deny = deny_step(deny, i, int.to_ascii_lower(c))
+    }
+    if denied(deny, list.len(name)) {
+        return Error(Forbidden)
+    }
+    Ok(())
+}
+
+fn check_trailer_names(
+    names: List[Bytes],
+    limits: TrailerLimits,
+) -> Result[u64, TrailerError] noalloc {
+    if list.len(names) == 0
+        || list.len(names) > 64
+        || limits.bytes == 0
+        || limits.bytes > http1.HEAD_MAX
+        || limits.fields == 0
+        || limits.fields > 64 {
+        return Error(Limits)
+    }
+    let mut size = 0u64
+    for i in 0 .. list.len(names) {
+        let name = names[i]
+        if list.len(name) > limits.bytes - size {
+            return Error(Limits)
+        }
+        trailer_name_check(name)?
+        for j in 0 .. i {
+            if http1.equal_ascii(name, names[j]) {
+                return Error(InvalidName)
+            }
+        }
+        size += list.len(name)
+    }
+    Ok(size)
+}
+
+fn trailer_names(names: List[Bytes], size: u64) -> TrailerNames {
+    let mut slab: Bytes = list.with_capacity(size)
+    let mut spans: List[http1.Span] = list.with_capacity(list.len(names))
+    for name in names {
+        let start = list.len(slab)
+        for byte in name {
+            let _ = list.push_within(mut slab, int.to_ascii_lower(byte))
+        }
+        let _ = list.push_within(mut spans, http1.Span(start, end: list.len(slab)))
+    }
+    TrailerNames(slab: take slab, spans: take spans)
+}
+
+fn trailer_name(names: TrailerNames, i: u64) -> View[Bytes] in names noalloc {
+    part(names.slab, names.spans[i])
+}
+
+/// Reserves the complete capture before any body bytes are processed.
+pub fn capture_trailers(
+    names: List[Bytes],
+    limits: TrailerLimits,
+) -> Result[TrailerCapture, TrailerError] {
+    let size = check_trailer_names(names, limits)?
+    let quote = trailer_quote(size, list.len(names), limits)?
+    (
+        bound bytes quote {
+            let kept = trailer_names(names, size)
+            let slab: Bytes = list.with_capacity(limits.bytes)
+            let rows: List[TrailerRow] = list.with_capacity(limits.fields)
+            Ok(TrailerCapture(
+                data: Trailers(names: take kept, slab: take slab, rows: take rows),
+                limits,
+                used: 0,
+                start: 0,
+                end: 0,
+            ))
+        }
+    )
+        ?=> Allocation
+}
+
+fn trailer_quote(
+    size: u64,
+    names: u64,
+    limits: TrailerLimits,
+) -> Result[u64, TrailerError] noalloc {
+    // Operands are already bounded by HEAD_MAX and 64; the quote itself is checked.
+    let Some(a) = trailer_names_quote(size, names) else {
+        return Error(Limits)
+    }
+    let Some(b) = charge.seq(bytes[u8], limits.bytes) else {
+        return Error(Limits)
+    }
+    let Some(c) = charge.seq(bytes[TrailerRow], limits.fields) else {
+        return Error(Limits)
+    }
+    let Some(ab) = int.checked_add(a, b) else {
+        return Error(Limits)
+    }
+    let Some(total) = int.checked_add(ab, c) else {
+        return Error(Limits)
+    }
+    Ok(total)
+}
+
+fn trailer_names_quote(size: u64, count: u64) -> Option[u64] noalloc {
+    int.checked_add(charge.seq(bytes[u8], size)?, charge.seq(bytes[http1.Span], count)?)
+}
+
+/// Borrows a captured field in wire order; name is normalized and OWS is stripped.
+pub fn trailer_at(t: Trailers, i: u64) -> Option[(View[Bytes], View[Bytes])] in t noalloc {
+    if i >= list.len(t.rows) {
+        return None
+    }
+    let row = t.rows[i]
+    Some((trailer_name(t.names, row.name), part(t.slab, row.value)))
+}
+
+/// Validated declaration and capacity for a terminal block.
+pub opaque type TrailerPlan: send {
+    names: Arc[TrailerNames],
+    limits: TrailerLimits
+}
+
+/// Caller-owned preflight for a declaration; each exchange prepays its own sink.
+pub fn trailer_plan(
+    names: List[Bytes],
+    limits: TrailerLimits,
+) -> Result[TrailerPlan, TrailerError] {
+    let size = check_trailer_names(names, limits)?
+    let Some(names_charge) = trailer_names_quote(size, list.len(names)) else {
+        return Error(Limits)
+    }
+    let Some(shared) = charge.shared(bytes[TrailerNames]) else {
+        return Error(Limits)
+    }
+    let Some(quote) = int.checked_add(names_charge, shared) else {
+        return Error(Limits)
+    }
+    (
+        bound bytes quote {
+            let kept = trailer_names(names, size)
+            Ok(TrailerPlan(names: arc.new(take kept), limits))
+        }
+    )
+        ?=> Allocation
+}
+
+pub opaque type TrailerSink: send {
+    plan: TrailerPlan,
+    block: Bytes,
+    count: u64,
+    poisoned: bool
+}
+
+pkg fn trailer_sink(plan: TrailerPlan) -> Result[TrailerSink, TrailerError] {
+    let Some(quote) = charge.seq(bytes[u8], plan.limits.bytes) else {
+        return Error(Limits)
+    }
+    let block: Bytes = (
+        bound bytes quote {
+            list.with_capacity(plan.limits.bytes)
+        }
+    )
+        ?=> Allocation
+    Ok(TrailerSink(plan: share_trailer_plan(plan), block: take block, count: 0, poisoned: false))
+}
+
+fn share_trailer_plan(plan: TrailerPlan) -> TrailerPlan noalloc {
+    TrailerPlan(names: arc.share(plan.names), limits: plan.limits)
+}
+
+pkg fn trailer_plan_name(plan: TrailerPlan, i: u64) -> Option[View[Bytes]] in plan noalloc {
+    if i >= list.len(plan.names.spans) {
+        return None
+    }
+    Some(trailer_name(plan.names, i))
+}
+
+pkg fn terminal_fits(plan: TrailerPlan, head_bytes: u64, head_fields: u64) -> bool noalloc {
+    plan.limits.bytes <= http1.HEAD_MAX - 2
+        && head_bytes <= http1.HEAD_MAX - 2 - plan.limits.bytes
+        && head_fields <= 64 - plan.limits.fields
+}
+
+/// Appends one declared terminal field. A refusal permanently poisons the block.
+pub fn terminal(
+    mut sink: TrailerSink,
+    name: Bytes,
+    value: Bytes,
+) -> Result[(), TrailerError] noalloc {
+    if sink.poisoned {
+        return Error(TooLate)
+    }
+    sink.poisoned = true
+    trailer_name_check(name)?
+    if !http1.valid_field(name, value) {
+        return Error(InvalidName)
+    }
+    let mut found: Option[u64] = None
+    for i in 0 .. list.len(sink.plan.names.spans) {
+        if http1.equal_ascii(trailer_name(sink.plan.names, i), name) {
+            found = Some(i)
+            break
+        }
+    }
+    let Some(i) = found else {
+        return Error(Forbidden)
+    }
+    let room = sink.plan.limits.bytes - list.len(sink.block)
+    if sink.count == sink.plan.limits.fields
+        || room < 4
+        || list.len(name) > room - 4
+        || list.len(value) > room - 4 - list.len(name) {
+        return Error(Limits)
+    }
+    let _ = bytebuf.append_within(mut sink.block, trailer_name(sink.plan.names, i))
+    let _ = bytebuf.append_within(mut sink.block, string.as_bytes(": "))
+    let _ = bytebuf.append_within(mut sink.block, value)
+    let _ = bytebuf.append_within(mut sink.block, string.as_bytes("\r\n"))
+    sink.count += 1
+    sink.poisoned = false
+    Ok(())
+}
+
+pkg fn finish_terminal(take sink: TrailerSink) -> Result[Bytes, TrailerError] noalloc {
+    let TrailerSink(block: take block, poisoned, ..) = take sink
+    if poisoned {
+        return Error(TooLate)
+    }
+    Ok(take block)
+}
+
+pub opaque type TrailerScan: send {
+    capture: Option[TrailerCapture],
+    deny: u64,
+    candidates: u64,
+    at: u64,
+    matched: Option[u64]
+}
+
+fn trailer_scan() -> TrailerScan noalloc {
+    TrailerScan(capture: None, deny: 0, candidates: 0, at: 0, matched: None)
+}
+
+pkg type TrailerRead: send =
+    Unwatched
+    | Pending
+    | Ready(Trailers)
+    | Taken
+    | Refused(BodyError)
+    | NoTrailers
+
+pkg fn take_trailer_result(mut state: TrailerRead) -> Result[Trailers, TrailerError] noalloc {
+    match replace(mut state, Taken) {
+        Ready(take result) => return Ok(take result),
+        Pending => {
+            state = Pending;
+            Error(NotFinished)
+        },
+        Unwatched => {
+            state = Unwatched;
+            Error(TooLate)
+        },
+        Taken => Error(AlreadyTaken),
+        Refused(error) => {
+            state = Refused(error);
+            Error(Failed(error))
+        },
+        NoTrailers => {
+            state = NoTrailers;
+            Error(NotChunked)
+        },
+    }
+}
+
+fn nominated(names: TrailerNames, wire: Bytes, head: http1.Head) -> bool noalloc {
+    let mask = http_connection_fields.connection_mask(wire, view head)
+    for i in 0 .. list.len(names.spans) {
+        if http_connection_fields.connection_names(wire, view head, mask, trailer_name(names, i)) {
+            return true
+        }
+    }
+    false
+}
+
+pkg fn attach_trailers(
+    mut d: Decoder,
+    wire: Bytes,
+    head: http1.Head,
+    take capture: TrailerCapture,
+) -> Result[(), TrailerError] noalloc {
+    if !d.chunked {
+        return Error(NotChunked)
+    }
+    if d.started || option.is_some(d.trailer_scan.capture) {
+        return Error(TooLate)
+    }
+    if nominated(capture.data.names, wire, head) {
+        return Error(Forbidden)
+    }
+    d.trailer_scan.capture = Some(take capture)
+    Ok(())
+}
+
+pkg fn complete_trailers(mut d: Decoder) -> TrailerRead noalloc {
+    if !d.chunked {
+        return NoTrailers
+    }
+    if let Some(take capture) = replace(mut d.trailer_scan.capture, None) {
+        let TrailerCapture(data: take data, ..) = take capture
+        return Ready(take data)
+    }
+    Unwatched
+}
+
+pkg fn discard_trailers(mut d: Decoder) noalloc {
+    d.trailer_scan.capture = None
+}
+
+fn scan_name_byte(mut scan: TrailerScan, c: u8) noalloc {
+    let byte = int.to_ascii_lower(c)
+    scan.deny = deny_step(scan.deny, scan.at, byte)
+    if let Some(cap) = scan.capture {
+        let mut pending = scan.candidates
+        while pending != 0 {
+            let i: u64 = int.widen(int.trailing_zeros(pending))
+            let name = trailer_name(cap.data.names, i)
+            if scan.at >= list.len(name) || name[scan.at] != byte {
+                scan.candidates &= ~int.wrapping_shl(1u64, int.narrow(i))
+            }
+            pending &= pending - 1
+        }
+    }
+    scan.at += 1
+}
+
+fn scan_colon(mut scan: TrailerScan) -> u16 noalloc {
+    if denied(scan.deny, scan.at) {
+        return 400
+    }
+    if let Some(mut cap) = scan.capture {
+        let mut pending = scan.candidates
+        while pending != 0 {
+            let i: u64 = int.widen(int.trailing_zeros(pending))
+            let span = cap.data.names.spans[i]
+            if span.end - span.start == scan.at {
+                if list.len(cap.data.rows) == cap.limits.fields
+                    || scan.at + 1 > cap.limits.bytes - cap.used {
+                    return 431
+                }
+                scan.matched = Some(i)
+                cap.used += scan.at + 1
+                cap.start = list.len(cap.data.slab)
+                cap.end = cap.start
+                break
+            }
+            pending &= pending - 1
+        }
+    }
+    0
+}
+
+fn scan_value_byte(mut scan: TrailerScan, c: u8) -> bool noalloc {
+    if let Some(_) = scan.matched {
+        if let Some(mut cap) = scan.capture {
+            if cap.used == cap.limits.bytes {
+                return false
+            }
+            cap.used += 1
+            let ows = http_connection_fields.whitespace(c)
+            if c != 13 && (!ows || cap.start != list.len(cap.data.slab)) {
+                let _ = list.push_within(mut cap.data.slab, c)
+                if !ows {
+                    cap.end = list.len(cap.data.slab)
+                }
+            }
+        }
+    }
+    true
+}
+
+fn scan_line_end(mut scan: TrailerScan) -> bool noalloc {
+    if let Some(i) = scan.matched {
+        if let Some(mut cap) = scan.capture {
+            if cap.used == cap.limits.bytes {
+                return false
+            }
+            cap.used += 1
+            list.truncate(mut cap.data.slab, cap.end)
+            let _ = list.push_within(
+                mut cap.data.rows,
+                TrailerRow(name: i, value: http1.Span(start: cap.start, end: cap.end)),
+            )
+        }
+    }
+    true
+}
+
+// The same segmented parser handles capture and discard. It never buffers a name
+// from the wire, and only an exact allowed name activates value storage.
+pkg fn scan_trailer(mut d: Decoder, c: u8) -> u16 noalloc {
+    match d.state {
+        TrailerStart => {
+            if c == 13 {
+                d.state = TrailerEndLf
+            } else if !http1.token(c) {
+                return 400
+            } else if d.trailer_fields >= d.fields_max {
+                return 431
+            } else {
+                d.trailer_fields += 1
+                d.trailer_scan.at = 0
+                d.trailer_scan.deny = TRAILER_DENY
+                d.trailer_scan.matched = None
+                d.trailer_scan.candidates = if let Some(cap) = d.trailer_scan.capture {
+                    int.wrapping_shr(
+                        0xffffffffffffffffu64,
+                        int.narrow(64 - list.len(cap.data.names.spans)),
+                    )
+                } else {
+                    0u64
+                }
+                scan_name_byte(mut d.trailer_scan, c)
+                d.state = TrailerName
+            }
+        },
+        TrailerName => {
+            if c == b':' {
+                let status = scan_colon(mut d.trailer_scan)
+                if status != 0 {
+                    return status
+                }
+                d.state = TrailerValue
+            } else if !http1.token(c) {
+                return 400
+            } else {
+                scan_name_byte(mut d.trailer_scan, c)
+            }
+        },
+        TrailerValue => {
+            if c == 13 {
+                d.state = TrailerLf
+            } else if !http_connection_fields.field_value(c) {
+                return 400
+            }
+            if !scan_value_byte(mut d.trailer_scan, c) {
+                return 431
+            }
+        },
+        TrailerLf => {
+            if c != 10 {
+                return 400
+            }
+            if !scan_line_end(mut d.trailer_scan) {
+                return 431
+            }
+            d.state = TrailerStart
+        },
+        TrailerEndLf => {
+            if c != 10 {
+                return 400
+            }
+            d.state = Finished
+        },
+        _ => {},
+    }
+    0
+}

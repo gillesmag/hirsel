@@ -44,6 +44,7 @@ pkg_v1.Package(
         ("http-promotion.hirsel", "http"),
         ("http-server.hirsel", "http"),
         ("http-serving.hirsel", "http"),
+        ("http-trailers.hirsel", "http"),
         ("http.hirsel", "http"),
         ("http1.hirsel", "http1"),
         ("http_client-duplex.hirsel", "http_client"),

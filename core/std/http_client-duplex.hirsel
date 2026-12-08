@@ -131,7 +131,10 @@ pub fn duplex[S: send](
     pull_bytes: u64,
     timing: UploadTiming,
 ) -> Result[Connection, RelayError] waits {
-    if connection.phase != Upload || connection.upload == Whole || list.capacity(block) == 0 {
+    if connection.phase != Upload
+        || connection.upload == Whole
+        || option.is_some(connection.request_terminals)
+        || list.capacity(block) == 0 {
         return Error(Upstream(State))
     }
     let mut conn = take connection
@@ -261,6 +264,8 @@ pub fn duplex[S: send](
         response_committed: true,
         response_fresh: true,
         upload: mode,
+        request_terminals: None,
+        accepts_trailers: false,
         head_request,
         close_after: close_after || !complete,
     ))

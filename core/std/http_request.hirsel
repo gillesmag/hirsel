@@ -159,6 +159,8 @@ pub fn encode_head(
     headers: List[http_client.Header],
     upload: Upload,
     body: Option[View[List[http_client.Segment]]],
+    trailers: Option[View[http.TrailerPlan]],
+    accepts_trailers: bool,
     unframed: bool,
     expect: bool,
 ) -> Result[EncodedHead, http_client.Error] {
@@ -186,17 +188,21 @@ pub fn encode_head(
     field_text(mut out, "Host: ")?
     field_text(mut out, authority)?
     field_text(mut out, "\r\n")?
-    // Reserve a slot for Host, framing, and, when requested, Expect.
-    if list.len(headers)
-        > (
-            if expect {
-                61u64
-            } else {
-                62u64
-            }
-        ) {
+    // Host and framing are reserved, as are every generated extension field.
+    let mut fields = 2u64
+    if expect {
+        fields += 1
+    }
+    if accepts_trailers {
+        fields += 2
+    }
+    if option.is_some(trailers) {
+        fields += 1
+    }
+    if list.len(headers) > 64 - fields {
         return Error(FieldsTooLarge)
     }
+    fields += list.len(headers)
     let mut encoded = EncodedHead(close: false, secrets: 0, plain_body: false)
     for f in headers {
         let name = string.as_bytes(f.name)
@@ -204,6 +210,23 @@ pub fn encode_head(
             return Error(InvalidRequest)
         }
         let connection = http1.equal_ascii(name, string.as_bytes("connection"))
+        if accepts_trailers && (connection || http1.equal_ascii(name, b"te")) {
+            return Error(InvalidRequest)
+        }
+        if let Some(plan) = trailers {
+            match f.value {
+                Protected(..) => return Error(InvalidRequest),
+                Public(value) => if connection {
+                    let mut i = 0u64
+                    while let Some(declared) = http.trailer_plan_name(plan, i) {
+                        if http1.contains(value, declared) {
+                            return Error(InvalidRequest)
+                        }
+                        i += 1
+                    }
+                },
+            }
+        }
         match f.value {
             Public(value) => {
                 field_prefix(mut out, name, value)?
@@ -226,6 +249,24 @@ pub fn encode_head(
             return Error(InvalidRequest)
         }
         field_text(mut out, "Expect: 100-continue\r\n")?
+    }
+    if accepts_trailers {
+        field_text(mut out, "TE: trailers\r\nConnection: TE\r\n")?
+    }
+    if let Some(plan) = trailers {
+        if upload != Chunks || method == "CONNECT" {
+            return Error(InvalidRequest)
+        }
+        field_text(mut out, "Trailer: ")?
+        let mut i = 0u64
+        while let Some(name) = http.trailer_plan_name(plan, i) {
+            if i > 0 {
+                field_text(mut out, ", ")?
+            }
+            fields_fit(append(mut out, name))?
+            i += 1
+        }
+        field_text(mut out, "\r\n")?
     }
     match upload {
         Remaining(n) => {
@@ -266,5 +307,10 @@ pub fn encode_head(
         },
     }
     field_text(mut out, "\r\n")?
+    if let Some(plan) = trailers {
+        if !http.terminal_fits(plan, list.len(out), fields) {
+            return Error(FieldsTooLarge)
+        }
+    }
     Ok(encoded)
 }

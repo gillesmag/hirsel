@@ -1,0 +1,517 @@
+type RequestServer[S: shareable + send]: send {
+    listener: Listener,
+    clock: Clock,
+    tasks: Tasks,
+    errors: Stderr,
+    config: http.Config,
+    routes: router.Router[S],
+    state: S
+}
+
+fn drive_clock(take world: sim.world.World) waits {
+    let mut driver = take world
+    sim.world.run(mut driver)
+}
+
+fn serve_wire_net(take job: (Served[NetOp], Clock, Tasks, Net, u64)) waits {
+    let (take port, clock, tasks, network, fragment_bytes) = take job
+    let config = sim.net.Config(queue_bytes: 1024, fragment_bytes, latency_ns: 0)
+    // Use maximum draws for the coalesced request-write oracle. The server
+    // law caps the transport itself at one byte per send and receive instead.
+    let mut draws: List[u64] = list.with_capacity(512)
+    list.fill(mut draws, 512, 18446744073709551615u64)
+    let mut streams: List[List[u64]] = list.with_capacity(1)
+    list.push(mut streams, take draws)
+    let mut plan = sim.world.plan_from(sim.world.Script(tail: Some(0), streams: take streams), 0)
+    let _ = sim.net.serve(tasks, network, sim.net.new(config), mut plan, clock, take port)
+}
+
+fn wire_fixture(
+    tasks: Tasks,
+    fragment_bytes: u64,
+    law: scoped[view] fn(Net, Clock, Tasks) -> bool waits,
+) -> bool waits {
+    let (take world, clock) = sim.world.new(1, 0, 0)
+    let (net, take port) = provide.net(bytes 65536)
+    let driver = task.spawn(tasks, bytes 65536, take world, drive_clock)
+    let provider = task.spawn(
+        tasks,
+        bytes 4194304,
+        (take port, clock, tasks, net, fragment_bytes),
+        serve_wire_net,
+    )
+    let passed = law(net, clock, tasks)
+    result.unwrap(task.join(take provider))
+    result.unwrap(task.join(take driver))
+    passed
+}
+
+fn serve_requests[S: shareable + send](take job: RequestServer[S]) waits {
+    let RequestServer(
+        listener: take listener,
+        clock,
+        tasks,
+        errors,
+        config: take config,
+        routes: take routes,
+        state: take state,
+    ) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    result
+        .unwrap(http.serve(
+        Listeners(take listeners, None),
+        clock,
+        tasks,
+        errors,
+        take config,
+        take routes,
+        take state,
+    ))
+}
+
+fn request_config() -> http.Config {
+    let mut config = http.defaults()
+    config.sockets_max = 2
+    config.http_max = 2
+    config.conns_max = 2
+    config.ip_sockets_max = 2
+    config.refuse_max = 0
+    config.head_max = 8192
+    config.handler_bytes = 4096
+    config.drain_max = 16
+    take config
+}
+
+fn listen_requests[S: shareable + send](
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    errors: Stderr,
+    take config: http.Config,
+    take routes: router.Builder[S],
+    take state: S,
+) -> (Task[()], Addr) waits {
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let job = RequestServer(
+        listener: take listener,
+        clock: c,
+        tasks,
+        errors,
+        config: take config,
+        routes: result.unwrap(router.build(take routes)),
+        state: take state,
+    )
+    let serve: fn(take RequestServer[S]) waits = serve_requests
+    (task.spawn(tasks, bytes 262144, take job, serve), addr)
+}
+
+fn exchange(n: Net, c: Clock, addr: Addr, head: Bytes, tail: Bytes) -> Bytes waits {
+    let deadline = clock.deadline_after_ms(host.mono_ns(c), 1000)
+    let until = At(c, deadline)
+    let (take r, take w) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut input = take r
+    let mut output = take w
+    result.unwrap(http_writer.write_until(mut output, head, tail, c, deadline, None))
+    let mut received: Bytes = list.with_capacity(512)
+    while result.unwrap(host.recv_bounded(mut input, mut received, 512, until)) != 0 {}
+    take received
+}
+
+fn skip_body(
+    req: http.Request,
+    scratch: Region,
+    mut body: http.Body,
+    state: (),
+) -> Result[http.Outcome, http.HandlerError] {
+    http.empty_reply(204, false)
+}
+
+fn watch_then_drain(
+    _req: http.Request,
+    _scratch: Region,
+    mut body: http.Body,
+    _state: (),
+) -> Result[http.Outcome, http.HandlerError] waits {
+    let paid = result
+        .unwrap(http.capture_trailers(trailer_names(), http.TrailerLimits(bytes: 21, fields: 1)))
+    result.unwrap(http.watch_trailers(mut body, take paid))
+    let Error(NotFinished) = http.take_trailers(mut body) else {
+        fail("early drain capture")
+    }
+    http.empty_reply(204, false)
+}
+
+fn discard_diagnostics() -> Stderr {
+    let (err, _) = provide.stderr(bytes 0, None);
+    err
+}
+
+fn trailer_names() -> List[Bytes] {
+    let mut names: List[Bytes] = list.new()
+    list.push(mut names, http.copy_bytes(b"Digest-Example"))
+    take names
+}
+
+fn trailer_route(
+    req: http.Request,
+    _scratch: Region,
+    mut body: http.Body,
+    _state: (),
+) -> Result[http.Outcome, http.HandlerError] waits {
+    if http.method(req) == b"POST" {
+        let paid = result
+            .unwrap(http.capture_trailers(
+            trailer_names(),
+            http.TrailerLimits(bytes: 44, fields: 2),
+        ))
+        result.unwrap(http.watch_trailers(mut body, take paid))
+        let mut piece: Bytes = list.with_capacity(1)
+        for byte in b"abc" {
+            assert(http.read(mut body, mut piece) == Ok(1) && piece[0] == byte)
+            list.clear(mut piece)
+            let Error(NotFinished) = http.take_trailers(mut body) else {
+                fail("early take")
+            }
+        }
+        match http.read(mut body, mut piece) {
+            Ok(0) => {},
+            Ok(_) => fail("body includes terminal data"),
+            Error(e) => {
+                let Error(Failed(fault)) = http.take_trailers(mut body) else {
+                    fail("missing body fault")
+                }
+                assert(fault == e)
+                // Exercise both post-handler reply paths: the malformed
+                // request below falls through to the streaming renderer.
+                if e.status != 400 {
+                    return http.empty_reply(204, false)
+                }
+            },
+        }
+        if let Ok(take trailers) = http.take_trailers(mut body) {
+            let Some((name, one)) = http.trailer_at(trailers, 0) else {
+                fail("missing first terminal")
+            }
+            let Some((_, two)) = http.trailer_at(trailers, 1) else {
+                fail("missing second terminal")
+            }
+            assert(name == b"digest-example" && one == b"one" && two == b"two")
+            let None = http.trailer_at(trailers, 2) else {
+                fail("unexpected terminal")
+            }
+            let Error(AlreadyTaken) = http.take_trailers(mut body) else {
+                fail("second take")
+            }
+        } else {
+            let Error(Failed(fault)) = http.take_trailers(mut body) else {
+                fail("missing completed capture")
+            }
+            assert(fault.status == 400)
+        }
+    }
+    let broken = http.path(req) == b"/broken-trailers"
+    let big = http.path(req) == b"/huge-trailers"
+    let limit = if big {
+        32768u64
+    } else {
+        20u64
+    }
+    let names = if http.path(req) == b"/nominated-trailers" {
+        let mut nominated: List[Bytes] = list.with_capacity(1)
+        list.push(mut nominated, http.copy_bytes(b"Close"))
+        take nominated
+    } else {
+        trailer_names()
+    }
+    let plan = result.unwrap(http.trailer_plan(names, http.TrailerLimits(bytes: limit, fields: 1)))
+    let write: http.TrailerWriter = fn(
+        mut _buf: Bytes,
+        flush: scoped fn(Bytes) -> bool waits,
+        mut sink: http.TrailerSink,
+    ) -> bool waits {
+        let first = b"a"
+        let last = b"bc"
+        if !flush(first) || !flush(last) {
+            return false
+        }
+        let a: u64 = int.widen(first[0])
+        let b: u64 = int.widen(last[0])
+        let c: u64 = int.widen(last[1])
+        let mut value: Bytes = list.with_capacity(1)
+        list.push(mut value, int.narrow(48 + (a + b + c) % 10))
+        result.unwrap(http.terminal(mut sink, b"Digest-Example", value))
+        if broken {
+            let Error(Forbidden) = http.terminal(mut sink, b"Not-Declared", value) else {
+                fail("undeclared write")
+            }
+        }
+        true
+    }
+    Ok(Reply(http.response_trailered(200, take plan, take write)?))
+}
+
+// expect: run trailer_server_wire(tasks) = true
+fn trailer_server_wire(tasks: Tasks) -> bool waits {
+    wire_fixture(
+        tasks,
+        1,
+        fn(n: Net, c: Clock, group: Tasks) -> bool waits {
+            trailer_server_exchange(n, c, group, true)
+        },
+    )
+        && wire_fixture(
+            tasks,
+            1024,
+            fn(n: Net, c: Clock, group: Tasks) -> bool waits {
+                trailer_server_exchange(n, c, group, false)
+            },
+        )
+}
+
+fn trailer_server_exchange(n: Net, c: Clock, tasks: Tasks, split: bool) -> bool waits {
+    let mut routes: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut routes, "POST", "/trailers", router.raw(trailer_route)))
+    for path in ["/trailers", "/broken-trailers", "/huge-trailers", "/nominated-trailers"] {
+        result.unwrap(router.add(mut routes, "GET", path, router.raw(trailer_route)))
+    }
+    result.unwrap(router.add(mut routes, "GET", "/next", router.raw(skip_body)))
+    result.unwrap(router.add(mut routes, "POST", "/drain", router.raw(watch_then_drain)))
+    let mut cfg = request_config()
+    cfg.handler_bytes = 65536
+    cfg.fields_max = 6
+    cfg.drain_max = 256
+    let (
+        _server,
+        addr,
+    ) = listen_requests(n, c, tasks, discard_diagnostics(), take cfg, take routes, ())
+    let head =
+        b"POST /trailers HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nTE: gzip, TrAiLeRs;q=0.5\r\n\r\n"
+    let terminal =
+        b"3\r\nabc\r\n0\r\nDigest-Example:\t one \t\r\nOther: discarded\r\ndigest-example:two\r\n\r\nGET /next HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+    if split {
+        let received = exchange(n, c, addr, head, terminal)
+        if received
+            != b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\nTrailer: digest-example\r\n\r\n1\r\na\r\n2\r\nbc\r\n0\r\ndigest-example: 4\r\n\r\nHTTP/1.1 204 No Content\r\nConnection: close\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n" {
+            fail(result.unwrap(string.from_utf8(take received)))
+        }
+        return true
+    }
+    let broken = exchange(
+        n,
+        c,
+        addr,
+        b"GET /broken-trailers HTTP/1.1\r\nHost: a\r\nTE: trailers\r\n\r\n",
+        b"",
+    )
+    assert(
+        broken
+            == b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\nTrailer: digest-example\r\n\r\n1\r\na\r\n2\r\nbc\r\n",
+    )
+    let bad = exchange(
+        n,
+        c,
+        addr,
+        head,
+        b"3\r\nabc\r\n0\r\nDigest-Example: one\r\nCoNtEnT-TyPe: hidden\r\n\r\n",
+    )
+    assert(bad == b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+    let overflow = exchange(
+        n,
+        c,
+        addr,
+        head,
+        b"3\r\nabc\r\n0\r\nDigest-Example: one\r\nOther: ignored\r\ndigest-example:two\r\nAnother: ignored\r\n\r\n",
+    )
+    assert(
+        overflow
+            == b"HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+    )
+    let drain = b"POST /drain HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
+    let final_head = "GET /next HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+    let first_reply = "HTTP/1.1 204 No Content\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n"
+    let next_reply =
+        "HTTP/1.1 204 No Content\r\nConnection: close\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n"
+    // Automatic drain discards the prepaid capture. A line over its private
+    // cap still reaches the next head, but malformed/shared-limit lines do not.
+    let ok = "0\r\nDigest-Example: longer than the capture cap\r\n\r\n\(final_head)"
+    assert(
+        exchange(n, c, addr, drain, string.as_bytes(ok))
+            == string.as_bytes("\(first_reply)\(next_reply)"),
+    )
+    for bad_terminal in [
+        "0\r\nContent-Type: hidden\r\n\r\n",
+        "0\r\nX: 1\r\nX: 2\r\nX: 3\r\nX: 4\r\nX: 5\r\n\r\n",
+    ] {
+        let data = "\(bad_terminal)\(final_head)"
+        assert(exchange(n, c, addr, drain, string.as_bytes(data)) == string.as_bytes(first_reply))
+    }
+    for request in [
+        "GET /trailers HTTP/1.1\r\nHost: a\r\n\r\n",
+        "GET /trailers HTTP/1.1\r\nHost: a\r\nTE: trailers;q=0\r\n\r\n",
+        "GET /trailers HTTP/1.1\r\nHost: a\r\nTE: gzip;p=\"x, trailers, y\"\r\n\r\n",
+        "GET /trailers HTTP/1.0\r\nTE: trailers\r\n\r\n",
+        "HEAD /trailers HTTP/1.1\r\nHost: a\r\nTE: trailers\r\n\r\n",
+        "GET /huge-trailers HTTP/1.1\r\nHost: a\r\nTE: trailers\r\n\r\n",
+        "GET /nominated-trailers HTTP/1.1\r\nHost: a\r\nTE: trailers\r\nConnection: close\r\n\r\n",
+    ] {
+        let wire = exchange(n, c, addr, string.as_bytes(request), b"")
+        assert(
+            wire
+                == b"HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        )
+    }
+    true
+}
+
+fn expect_request(mut input: ReadHalf, wire: Bytes, until: Until) waits {
+    let mut got: Bytes = list.with_capacity(list.len(wire))
+    while list.len(got) < list.len(wire) {
+        assert(
+            result
+                .unwrap(host.recv_bounded(
+                mut input,
+                mut got,
+                list.len(wire) - list.len(got),
+                until,
+            ))
+                != 0,
+        )
+    }
+    assert(got == wire)
+}
+
+fn trailer_peer(take job: (Listener, Clock)) waits {
+    let (take listener, c) = take job
+    let mut listen = take listener
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 1000))
+    let (take socket, _) = result.unwrap(host.accept(mut listen, until))
+    let (take read, take write) = net.split(take socket)
+    let mut input = take read
+    let mut output = take write
+    expect_request(
+        mut input,
+        b"POST / HTTP/1.1\r\nHost: a\r\nTE: trailers\r\nConnection: TE\r\nTrailer: digest-example\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\ndigest-example: one\r\ndigest-example: two\r\n\r\n",
+        until,
+    )
+    let response =
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\nDigest-Example: yes\r\n\r\n"
+    assert(result.unwrap(host.send_pair(mut output, response, b"", until)) == list.len(response))
+    expect_request(
+        mut input,
+        b"POST / HTTP/1.1\r\nHost: a\r\nTrailer: digest-example\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+        until,
+    )
+    let empty = b"HTTP/1.1 204 No Content\r\n\r\n"
+    assert(result.unwrap(host.send_pair(mut output, empty, b"", until)) == list.len(empty))
+    expect_request(mut input, b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\n\r\n", until)
+    assert(result.unwrap(host.send_pair(mut output, empty, b"", until)) == list.len(empty))
+    expect_request(
+        mut input,
+        b"POST / HTTP/1.1\r\nHost: a\r\nTrailer: digest-example\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n",
+        until,
+    )
+    let mut rest: Bytes = list.with_capacity(1)
+    assert(result.unwrap(host.recv_bounded(mut input, mut rest, 1, until)) == 0)
+}
+
+// expect: run trailer_client_wire(tasks) = true
+fn trailer_client_wire(tasks: Tasks) -> bool waits {
+    wire_fixture(tasks, 1024, trailer_client_exchange)
+}
+
+fn trailer_client_exchange(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let peer = task.spawn(tasks, bytes 8192, (take listener, c), trailer_peer)
+    let until = clock.deadline_after_ms(host.mono_ns(c), 1000)
+    let mut client = result.unwrap(http_client.open(n, addr, "a", c, until))
+    let huge = result
+        .unwrap(http.trailer_plan(trailer_names(), http.TrailerLimits(bytes: 32768, fields: 1)))
+    let oversized = http_client.Request(
+        method: "POST",
+        target: "/",
+        headers: list.new(),
+        body: ChunkedTrailers(take huge),
+    )
+    let Error(FieldsTooLarge) = http_client.start(mut client, oversized, until) else {
+        fail("oversize declaration")
+    }
+    assert(!http_client.request_started(client))
+    let plan = result
+        .unwrap(http.trailer_plan(trailer_names(), http.TrailerLimits(bytes: 42, fields: 2)))
+    let mut req = http_client.Request(
+        method: "POST",
+        target: "/",
+        headers: list.new(),
+        body: ChunkedTrailers(take plan),
+    )
+    list.push(
+        mut req.headers,
+        http_client.Header(name: "Connection", value: Public(b"keep-alive, DiGeSt-ExAmPlE")),
+    )
+    let Error(InvalidRequest) = http_client.start(mut client, req, until) else {
+        fail("nominated declaration")
+    }
+    list.clear(mut req.headers)
+    req.method = "CONNECT"
+    let Error(InvalidRequest) = http_client.start(mut client, req, until) else {
+        fail("CONNECT declaration")
+    }
+    req.method = "POST"
+    result.unwrap(http_client.accept_trailers(mut client, true))
+    list.push(mut req.headers, http_client.Header(name: "TE", value: Public(b"trailers")))
+    let Error(InvalidRequest) = http_client.start(mut client, req, until) else {
+        fail("raw TE with managed offer")
+    }
+    list.clear(mut req.headers)
+    result.unwrap(http_client.start(mut client, req, until))
+    result.unwrap(http_client.write(mut client, b"abc"))
+    let mut fields: List[(Bytes, Bytes)] = list.new()
+    list.push(mut fields, (http.copy_bytes(b"Digest-Example"), http.copy_bytes(b"one")))
+    list.push(mut fields, (http.copy_bytes(b"digest-example"), http.copy_bytes(b"two")))
+    result.unwrap(http_client.finish_request_trailers(mut client, fields, 1))
+    let capture = result
+        .unwrap(http.capture_trailers(trailer_names(), http.TrailerLimits(bytes: 21, fields: 1)))
+    result.unwrap(http_client.watch_trailers(mut client, take capture))
+    let mut data: Bytes = list.with_capacity(2)
+    assert(result.unwrap(http_client.read(mut client, mut data)) == 1)
+    let Error(NotFinished) = http_client.take_trailers(mut client) else {
+        fail("early client take")
+    }
+    assert(result.unwrap(http_client.read(mut client, mut data)) == 0 && data == b"a")
+    let terminals = result.unwrap(http_client.take_trailers(mut client))
+    let Some((_, value)) = http.trailer_at(terminals, 0) else {
+        return false
+    }
+    assert(value == b"yes" && http_client.reusable(client))
+    result.unwrap(http_client.start(mut client, req, until))
+    result.unwrap(http_client.finish_request(mut client, 0))
+    let Error(NotChunked) = http_client.take_trailers(mut client) else {
+        return false
+    }
+    assert(result.unwrap(http_client.read(mut client, mut data)) == 0)
+    let fixed = http_client.Request(
+        method: "POST",
+        target: "/",
+        headers: list.new(),
+        body: Fixed(0),
+    )
+    result.unwrap(http_client.start(mut client, fixed, until))
+    let Error(InvalidRequest) = http_client.finish_request_trailers(mut client, fields, 0) else {
+        fail("fixed trailers")
+    }
+    result.unwrap(http_client.finish_request(mut client, 0))
+    assert(result.unwrap(http_client.read(mut client, mut data)) == 0)
+    result.unwrap(http_client.start(mut client, req, until))
+    result.unwrap(http_client.write(mut client, b"abc"))
+    list.push(mut fields, (http.copy_bytes(b"X-Unknown"), http.copy_bytes(b"no")))
+    let Error(InvalidRequest) = http_client.finish_request_trailers(mut client, fields, 0) else {
+        fail("invalid finish")
+    }
+    let Error(State) = http_client.finish_request(mut client, 0) else {
+        fail("retried finish")
+    }
+    assert(!http_client.reusable(client))
+    result.unwrap(task.join(take peer))
+    true
+}

@@ -541,6 +541,11 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
         }
         list.clear(mut scratch)
         let (reuse, input_at, scratch_at, route_claimed, offer, ending) = {
+            let mut body_decoder = decoder(frame, head, cfg.body_max, cfg.head_max)
+            body_decoder.fields_max = cfg.fields_max
+            let accepts_trailers = !policy.upgrade_requested
+                && !policy.connect
+                && http_connection_fields.accepts_trailers(input, view head)
             let wire_body = WireBody(
                 input: arc.new(take input),
                 input_at: head.end,
@@ -548,8 +553,8 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
                 writer: take writer,
                 scratch: take scratch,
                 scratch_at: 0,
-                decoder: decoder(frame, head, cfg.body_max, cfg.head_max),
-                fields_max: cfg.fields_max,
+                decoder: take body_decoder,
+                accepts_trailers,
                 clock: c,
                 stop: share_signal(signal),
                 body_idle_ms: cfg.body_ms,

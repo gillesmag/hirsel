@@ -46,6 +46,9 @@ policies are intentionally excluded. Response coverage includes the upstream
 `token(c)` reports whether a byte is permitted in an HTTP field name.
 
 `decode_body` advances the decoder used by `http.decode` through a body fragment.
+The same segmented scanner validates the terminal section whether it is discarded
+or captured. See [HTTP/1.1 terminal fields](../../../docs/spec/http1-trailers.md)
+for combined bounds, forbidden names, and the framed EOF boundary.
 
 `accepts_event_stream` checks one Accept field for explicit `text/event-stream`,
 ignoring ASCII case and optional whitespace around the range and weight. A

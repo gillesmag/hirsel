@@ -69,11 +69,14 @@ pub fn relay_fields(mut out: List[(Bytes, Bytes)], input: Bytes, head: View[http
     }
 }
 
-pkg fn connection_mask(input: Bytes, head: View[http1.Head]) -> u64 {
+pkg fn connection_mask(input: Bytes, head: View[http1.Head]) -> u64 noalloc {
     let mut connections = 0u64
     for i in 0 .. head.count {
         let span = head.fields[i].name
-        if http1.equal_ascii(list.slice(input, span.start, span.end), b"connection") {
+        if http1.equal_ascii(
+            list.slice(input, span.start, span.end),
+            string.as_bytes("connection"),
+        ) {
             connections |= int.wrapping_shl(1u64, int.narrow(i))
         }
     }
@@ -121,6 +124,20 @@ pkg fn connection_names(
             lo = comma + 1
         }
         fields &= fields - 1
+    }
+    false
+}
+
+pkg fn accepts_trailers(input: Bytes, head: View[http1.Head]) -> bool noalloc {
+    if head.version != 1 {
+        return false
+    }
+    for i in 0 .. head.count {
+        let f = head.fields[i]
+        if http1.equal_ascii(part(input, f.name), string.as_bytes("te"))
+            && http1.accepts_weighted_token(part(input, f.value), string.as_bytes("trailers")) {
+            return true
+        }
     }
     false
 }
@@ -208,7 +225,8 @@ pub fn authority_port(b: Bytes) -> Option[(u64, u16)] noalloc {
 }
 
 pub fn reserved_field(name: Bytes) -> bool noalloc {
-    http1.equal_ascii(name, string.as_bytes("content-length"))
+    http1.equal_ascii(name, string.as_bytes("trailer"))
+        || http1.equal_ascii(name, string.as_bytes("content-length"))
         || http1.equal_ascii(name, string.as_bytes("transfer-encoding"))
         || http1.equal_ascii(name, string.as_bytes("connection"))
         || http1.equal_ascii(name, string.as_bytes("idempotent-outcome"))
