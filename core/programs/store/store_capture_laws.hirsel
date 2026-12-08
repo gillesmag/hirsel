@@ -142,9 +142,7 @@ fn capture_test_catalog(
     }
     let index_record = indexes.Catalog(
         record: CatalogIndex(indexes.IndexRecord(
-            shape: Entries(UniqueEntry),
-            payload_schemas: list.new(),
-            projection: None,
+            form: Entry(UniqueEntry, indexes.empty_entry_metadata()),
             state: Failed(capture_test_fill(4096, 23), capture_test_fill(4096, 29)),
         )),
         id: 16,

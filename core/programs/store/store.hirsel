@@ -1573,7 +1573,7 @@ fn catalog_index_handle[J, K, V, P](
         key: key,
         primary: t.key,
         readers: arc.share(t.readers),
-        kind: entry_kind(catalog_index(c)?.shape)?,
+        kind: entry_kind(catalog_index(c)?.form)?,
         payload: take payload,
         payload_codec: payload_codec,
         public: public,

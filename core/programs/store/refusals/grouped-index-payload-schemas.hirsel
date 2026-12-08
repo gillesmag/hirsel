@@ -1,0 +1,23 @@
+// expect: refuse LANG-11 at 21:9
+// S2.2 negative control: a grouped IndexRecord cannot carry payload_schemas.
+fn legal_grouped_record() -> store.indexes.IndexRecord {
+    store.indexes.IndexRecord(form: Grouped(CountSum), state: Public)
+}
+
+fn legal_entry_record() -> store.indexes.IndexRecord {
+    store.indexes.IndexRecord(
+        form: Entry(
+            ManyEntry,
+            store.indexes.EntryMetadata(payload_schemas: [clone(b"x")], projection: None),
+        ),
+        state: Public,
+    )
+}
+
+fn forged_grouped_payload_schemas() -> store.indexes.IndexRecord {
+    store.indexes.IndexRecord(
+        form: Grouped(CountSum),
+        payload_schemas: [clone(b"x")],
+        state: Public,
+    )
+}

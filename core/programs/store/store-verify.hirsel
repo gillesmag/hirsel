@@ -128,7 +128,7 @@ fn verify_step_read(
     }
     let name = failure_result_from_rep(catalog.declaration_index_name(key))?
     let mut findings: List[WalkFinding] = list.new()
-    if let Groups(encoding) = catalog_index(record)?.shape {
+    if let Grouped(encoding) = catalog_index(record)?.form {
         walk_sums(db, mut walk, record, encoding, name, limit, mut findings, direct)?
     } else if maintenance.walking_entries(walk.inner) {
         walk_entries(db, mut walk, record, name, limit, mut findings, direct)?

@@ -264,8 +264,8 @@ fn edit_frame(
     ))
 }
 
-fn entry_kind(shape: indexes.IndexShape) -> Result[IndexKind, Error] {
-    Ok(public_index_kind(failure_result_from_rep(indexes.entry_kind(shape))?))
+fn entry_kind(form: indexes.IndexForm) -> Result[IndexKind, Error] {
+    Ok(public_index_kind(failure_result_from_rep(indexes.entry_kind(form))?))
 }
 
 fn public_index_kind(kind: indexes.EntryKind) -> IndexKind {
@@ -275,10 +275,10 @@ fn public_index_kind(kind: indexes.EntryKind) -> IndexKind {
     }
 }
 
-fn index_shape(kind: IndexKind) -> indexes.IndexShape {
+fn entry_kind_rep(kind: IndexKind) -> indexes.EntryKind {
     match kind {
-        Many => Entries(ManyEntry),
-        Unique => Entries(UniqueEntry),
+        Many => ManyEntry,
+        Unique => UniqueEntry,
     }
 }
 

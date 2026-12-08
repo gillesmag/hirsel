@@ -130,7 +130,7 @@ pub fn catch_up_indexes(
             }
             // An aggregate's group totals are not entries a row owns; a full
             // preparation rebuilds them.
-            let Entries(kind) = index_meta.shape else {
+            let Entry(kind, _) = view index_meta.form else {
                 return Error(Drift)
             }
             kind

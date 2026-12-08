@@ -89,9 +89,9 @@ fn catalog_records(
                     Some(found) => string.from(found),
                     None => return Error(failure_from_rep(pages.malformed(0))),
                 }
-                let form = match index_meta.shape {
-                    Entries(kind) => IndexForm(public_index_kind(kind)),
-                    Groups(_) => AggregateForm,
+                let form = match view index_meta.form {
+                    Entry(kind, _) => IndexForm(public_index_kind(kind)),
+                    Grouped(_) => AggregateForm,
                 }
                 (take index_name, take table_name, form, public_index_state(index_meta.state)?)
             } else {

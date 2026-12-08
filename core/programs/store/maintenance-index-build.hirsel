@@ -74,7 +74,7 @@ pub fn index_chunk(
     } else {
         None
     }
-    if let Groups(encoding) = indexes.catalog_index(record)?.shape {
+    if let Grouped(encoding) = indexes.catalog_index(record)?.form {
         add_chunk_totals(
             encoding,
             mut roots.collections,
@@ -100,7 +100,7 @@ pub fn index_chunk(
                 }
                 let prior_width = format.stored_prior(pages.get_page_row(roots.collections, row))
                 if let Some(prior) = pages.get_page_row(roots.collections, row) {
-                    if let Entries(UniqueEntry) = indexes.catalog_index(record)?.shape {
+                    if let Entry(UniqueEntry, _) = indexes.catalog_index(record)?.form {
                         let owner = list.slice(prior, 4, indexes.unique_owner_end(prior)?)
                         if owner != primary {
                             if let None = duplicate {
@@ -178,10 +178,10 @@ pub fn build_declared_index(
     extractor: indexes.RegisteredIndex,
     preview: bool,
 ) -> Result[(Option[(Bytes, Bytes)], u64, u64), types.Failure] {
-    if let Groups(_) = indexes.catalog_index(record)?.shape {
+    if let Grouped(_) = indexes.catalog_index(record)?.form {
         return chunked_declared_index(mut plan, key, record, extractor, preview)
     }
-    let unique = if let Entries(UniqueEntry) = indexes.catalog_index(record)?.shape {
+    let unique = if let Entry(UniqueEntry, _) = indexes.catalog_index(record)?.form {
         true
     } else {
         false

@@ -1364,7 +1364,7 @@ fn index_cover_row_schemas_bytes(
 }
 
 fn index_projection_number_bytes(
-    mut planned_index: indexes.IndexRecord,
+    mut planned_entry: indexes.EntryMetadata,
     existing: Option[indexes.Catalog],
     description: Bytes,
 ) -> Result[Option[u16], Error] {
@@ -1374,13 +1374,14 @@ fn index_projection_number_bytes(
         return Ok(None)
     }
     if let Some(old) = existing {
-        let old_index = catalog_index(old)?
-        if let Some(_) = old_index.projection {
-            planned_index.payload_schemas = clone(old_index.payload_schemas)
+        if let Entry(_, old_meta) = catalog_index(old)?.form {
+            if let Some(_) = old_meta.projection {
+                planned_entry.payload_schemas = clone(old_meta.payload_schemas)
+            }
         }
     }
     let at = failure_result_from_rep(catalog.index_payload_number(
-        mut planned_index.payload_schemas,
+        mut planned_entry.payload_schemas,
         description,
     ))?
     Ok(Some(at))

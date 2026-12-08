@@ -819,7 +819,7 @@ fn run_deferred_index_builds_roots(
     for job in pending {
         let record = decode_catalog(job.record_raw)?
         let bind_idx = find_binding_index(bindings, record.owner, record.id)?
-        let shape = catalog_index(record)?.shape
+        let form = catalog_index(record)?.form
         let target_tiered = failure_result_from_rep(transfer.table_is_tiered(
             roots.collections,
             record.id,
@@ -940,7 +940,7 @@ fn run_deferred_index_builds_roots(
                     if list.len(entry_key) > 4096 {
                         return Error(Limit(Key))
                     }
-                    let prior: Option[Bytes] = if let Entries(ManyEntry) = shape {
+                    let prior: Option[Bytes] = if let Entry(ManyEntry, _) = form {
                         None
                     } else {
                         failure_result_from_rep(transfer.child_get_row(
@@ -952,8 +952,8 @@ fn run_deferred_index_builds_roots(
                             entry_key,
                         ))?
                     }
-                    let val = match shape {
-                        Entries(UniqueEntry) => {
+                    let val = match form {
+                        Entry(UniqueEntry, _) => {
                             if let Some(existing) = view prior {
                                 let owner = list.slice(
                                     existing,
@@ -968,8 +968,8 @@ fn run_deferred_index_builds_roots(
                             }
                             failure_result_from_rep(types.copied(payload))?
                         },
-                        Entries(ManyEntry) => failure_result_from_rep(types.copied(payload))?,
-                        Groups(encoding) => {
+                        Entry(ManyEntry, _) => failure_result_from_rep(types.copied(payload))?,
+                        Grouped(encoding) => {
                             let (members, sum) = match prior {
                                 Some(body) => group_totals(encoding, body)?,
                                 None => (0u64, 0u64),

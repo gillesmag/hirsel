@@ -50,10 +50,10 @@ fn describe_collection(
         form,
         state,
     ): (String, EntryForm, u8) = if let CatalogIndex(entry) = view cat.record {
-        let form: EntryForm = match entry.shape {
-            Entries(ManyEntry) => IndexForm(Many),
-            Entries(UniqueEntry) => IndexForm(Unique),
-            Groups(_) => AggregateForm,
+        let form: EntryForm = match view entry.form {
+            Entry(ManyEntry, _) => IndexForm(Many),
+            Entry(UniqueEntry, _) => IndexForm(Unique),
+            Grouped(_) => AggregateForm,
         }
         let state = match entry.state {
             Public => 0u8,

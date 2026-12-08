@@ -26,9 +26,7 @@ pub fn expire_rows[K, V](
     std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
     let mut proposed = indexes.Catalog(
         record: CatalogIndex(indexes.IndexRecord(
-            shape: Entries(ManyEntry),
-            payload_schemas: list.new(),
-            projection: None,
+            form: Entry(ManyEntry, indexes.empty_entry_metadata()),
             state: Backfilling(None),
         )),
         id: d.plan.schema.next_table,

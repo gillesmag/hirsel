@@ -658,10 +658,10 @@ fn hot_build_index(
     let record = decode_catalog(job.record_raw)?
     let bindings = replace(mut plan.bindings, indexes.empty_bindings())
     let slot = find_binding_index(bindings, record.owner, record.id)?
-    let keys = match catalog_index(record)?.shape {
-        Entries(UniqueEntry) => EntryKeys(true),
-        Entries(ManyEntry) => EntryKeys(false),
-        Groups(encoding) => GroupKeys(encoding),
+    let keys = match catalog_index(record)?.form {
+        Entry(UniqueEntry, _) => EntryKeys(true),
+        Entry(ManyEntry, _) => EntryKeys(false),
+        Grouped(encoding) => GroupKeys(encoding),
     }
     let dirty = disk_state(db).options.dirty_bytes
     let mut target = hot_target(db, work.map, record.id, job.scratch, 2u8, job.name, keys)
@@ -762,9 +762,9 @@ fn hot_memory_index(
     let record = catalog_entry_in(plan.schema.roots.catalog, job.catalog_key)?
     let bindings = replace(mut plan.bindings, indexes.empty_bindings())
     let slot = find_binding_index(bindings, record.owner, record.id)?
-    let shape = catalog_index(record)?.shape
+    let form = catalog_index(record)?.form
     let mut cursor: Option[Bytes] = None
-    if let Groups(_) = shape {
+    if let Grouped(_) = form {
         // Unbounded: reads a collection in INDEX_CHUNK rows until the index is public.
         loop forever {
             let current = catalog_entry_in(plan.schema.roots.catalog, job.catalog_key)?
@@ -799,7 +799,7 @@ fn hot_memory_index(
         plan.bindings = take bindings
         return Ok(())
     }
-    let unique = if let Entries(UniqueEntry) = shape {
+    let unique = if let Entry(UniqueEntry, _) = form {
         true
     } else {
         false

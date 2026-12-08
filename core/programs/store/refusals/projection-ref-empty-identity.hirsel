@@ -1,0 +1,5 @@
+// expect: refuse PROG-2 at 4:5
+// S2.2 negative control: callers outside indexes cannot construct ProjectionRef directly with an empty identity.
+fn forged_empty_projection_identity() -> store.indexes.ProjectionRef {
+    store.indexes.ProjectionRef(identity: list.new(), revision: list.new())
+}

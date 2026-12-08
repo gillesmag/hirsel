@@ -426,15 +426,11 @@ fn covering_revision_case(
             record.revision = take prior_revision
         },
         DriftProjection => {
-            if let CatalogIndex(mut index_meta) = record.record {
-                index_meta
-                    .projection = Some((
-                    failure_result_from_rep(types.copied(code.identity(code.describe(cover_sum))))?,
-                    take prior_revision,
-                ))
-            } else {
-                return Error(failure_from_rep(pages.malformed(0)))
-            }
+            set_entry_projection(
+                mut record,
+                code.identity(code.describe(cover_sum)),
+                take prior_revision,
+            )?
         },
         _ => (),
     }

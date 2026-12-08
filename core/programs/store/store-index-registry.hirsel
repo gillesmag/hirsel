@@ -163,10 +163,42 @@ pub type CatalogRecord =
     | CatalogBlobs
     | CatalogIndex(IndexRecord)
 
-pub type IndexRecord {
-    shape: IndexShape,
+pub opaque type ProjectionRef: key + shareable + send {
+    identity: Bytes,
+    revision: Bytes
+}
+
+pub fn projection_ref(
+    take identity: Bytes,
+    take revision: Bytes,
+) -> Result[ProjectionRef, types.Failure] {
+    if list.len(identity) == 0 {
+        return Error(pages.malformed(0))
+    }
+    Ok(ProjectionRef(identity: take identity, revision: take revision))
+}
+
+pub fn projection_identity(projection: ProjectionRef) -> View[Bytes] in projection noalloc {
+    view projection.identity
+}
+
+pub fn projection_revision(projection: ProjectionRef) -> View[Bytes] in projection noalloc {
+    view projection.revision
+}
+
+pub type EntryMetadata: key + shareable + send {
     payload_schemas: List[Bytes],
-    projection: Option[(Bytes, Bytes)],
+    projection: Option[ProjectionRef]
+}
+
+pub fn empty_entry_metadata() -> EntryMetadata {
+    EntryMetadata(payload_schemas: list.new(), projection: None)
+}
+
+pub type IndexForm: send = Entry(EntryKind, EntryMetadata) | Grouped(GroupFormat)
+
+pub type IndexRecord {
+    form: IndexForm,
     state: BuildState
 }
 
@@ -209,12 +241,10 @@ pub fn set_index_state(mut catalog: Catalog, take state: BuildState) -> Result[(
     Error(pages.malformed(0))
 }
 
-// The catalog shape selects entry rows, grouped totals or posting blocks (§1.2).
-pub type IndexShape: send = Entries(EntryKind) | Groups(GroupFormat)
+// The catalog form selects entry rows, grouped totals or posting blocks (§1.2).
+pub type GroupFormat: key + shareable + send = CountSum | PostingMask | PostingSingleton
 
-pub type GroupFormat: shareable + send = CountSum | PostingMask | PostingSingleton
-
-pub type EntryKind: send = ManyEntry | UniqueEntry
+pub type EntryKind: key + shareable + send = ManyEntry | UniqueEntry
 
 // The build state tag is the last catalog byte, so a read can check Public
 // without decoding the record.
@@ -231,22 +261,46 @@ pub fn copy_build_state(state: BuildState) -> Result[BuildState, types.Failure] 
     )
 }
 
-// The shape's catalog byte, which also compares two shapes.
-pub fn shape_byte(shape: IndexShape) -> u64 {
-    match shape {
-        Entries(ManyEntry) => 0,
-        Entries(UniqueEntry) => 1,
-        Groups(CountSum) => 2,
-        Groups(PostingMask) => 3,
-        Groups(PostingSingleton) => 4,
+// The form's catalog byte, which also compares two index forms.
+pub fn form_byte(form: IndexForm) -> u64 noalloc {
+    match form {
+        Entry(ManyEntry, _) => 0,
+        Entry(UniqueEntry, _) => 1,
+        Grouped(CountSum) => 2,
+        Grouped(PostingMask) => 3,
+        Grouped(PostingSingleton) => 4,
+    }
+}
+
+pub fn index_metadata_diff(old: IndexForm, proposed: IndexForm) -> (bool, bool) noalloc {
+    match (view old, view proposed) {
+        (
+            Entry(_, old_meta),
+            Entry(_, proposed_meta),
+        ) => (
+            old_meta.payload_schemas != proposed_meta.payload_schemas,
+            old_meta.projection != proposed_meta.projection,
+        ),
+        (
+            Entry(_, old_meta),
+            Grouped(_),
+        ) => (list.len(old_meta.payload_schemas) != 0, option.is_some(old_meta.projection)),
+        (
+            Grouped(_),
+            Entry(_, proposed_meta),
+        ) => (
+            list.len(proposed_meta.payload_schemas) != 0,
+            option.is_some(proposed_meta.projection),
+        ),
+        (Grouped(_), Grouped(_)) => (false, false),
     }
 }
 
 // The kind an entry-index handle reads with. An aggregate has no entries.
-pub fn entry_kind(shape: IndexShape) -> Result[EntryKind, types.Failure] {
-    match shape {
-        Entries(kind) => Ok(kind),
-        Groups(_) => Error(Schema(0)),
+pub fn entry_kind(form: IndexForm) -> Result[EntryKind, types.Failure] {
+    match form {
+        Entry(kind, _) => Ok(kind),
+        Grouped(_) => Error(Schema(0)),
     }
 }
 
@@ -363,14 +417,7 @@ pub fn decode_catalog(raw: Bytes) -> Result[Catalog, types.Failure] {
 }
 
 fn decode_index_record(raw: Bytes, mut at: u64) -> Result[IndexRecord, types.Failure] {
-    let shape: IndexShape = match take_le(raw, mut at, 1)? {
-        0 => Entries(ManyEntry),
-        1 => Entries(UniqueEntry),
-        2 => Groups(CountSum),
-        3 => Groups(PostingMask),
-        4 => Groups(PostingSingleton),
-        _ => return Error(pages.malformed(at - 1)),
-    }
+    let tag = take_le(raw, mut at, 1)?
     let mut payload_schemas: List[Bytes] = list.new()
     let payload_count = take_le(raw, mut at, 2)?
     for _ in 0 .. payload_count {
@@ -379,23 +426,40 @@ fn decode_index_record(raw: Bytes, mut at: u64) -> Result[IndexRecord, types.Fai
     let project_id = take_blob(raw, mut at)?
     let project_revision = take_blob(raw, mut at)?
     let projection_record = if list.len(project_id) > 0 {
-        Some((take project_id, take project_revision))
+        Some(projection_ref(take project_id, take project_revision)?)
     } else {
         if list.len(project_revision) > 0 {
             return Error(pages.malformed(at))
         }
         None
     }
-    // An aggregate's rows carry totals, never a payload.
-    if let Groups(_) = shape {
-        let projected = if let Some(_) = projection_record {
-            true
-        } else {
-            false
-        }
-        if payload_count != 0 || projected {
-            return Error(pages.malformed(at))
-        }
+    let form: IndexForm = match tag {
+        0 => Entry(
+            ManyEntry,
+            EntryMetadata(
+                payload_schemas: take payload_schemas,
+                projection: take projection_record,
+            ),
+        ),
+        1 => Entry(
+            UniqueEntry,
+            EntryMetadata(
+                payload_schemas: take payload_schemas,
+                projection: take projection_record,
+            ),
+        ),
+        2 | 3 | 4 => {
+            // An aggregate's rows carry totals, never a payload.
+            if payload_count != 0 || option.is_some(projection_record) {
+                return Error(pages.malformed(at))
+            }
+            match tag {
+                2 => Grouped(CountSum),
+                3 => Grouped(PostingMask),
+                _ => Grouped(PostingSingleton),
+            }
+        },
+        _ => return Error(pages.malformed(at)),
     }
     if at >= list.len(raw) {
         return Error(pages.malformed(at))
@@ -415,12 +479,7 @@ fn decode_index_record(raw: Bytes, mut at: u64) -> Result[IndexRecord, types.Fai
         return Error(pages.malformed(at))
     }
     at += 1
-    Ok(IndexRecord(
-        shape,
-        payload_schemas: take payload_schemas,
-        projection: take projection_record,
-        state: take state,
-    ))
+    Ok(IndexRecord(form: take form, state: take state))
 }
 
 pub fn encode_catalog(c: Catalog) -> Result[Bytes, types.Failure] {
@@ -451,17 +510,25 @@ pub fn encode_catalog(c: Catalog) -> Result[Bytes, types.Failure] {
         types.capacity(format.le(mut raw, int.widen(counter), 4))?
     }
     if let CatalogIndex(index_meta) = view c.record {
-        types.capacity(format.le(mut raw, shape_byte(index_meta.shape), 1))?
-        types.capacity(format.le(mut raw, list.len(index_meta.payload_schemas), 2))?
-        for schema in index_meta.payload_schemas {
-            types.capacity(format.blob(mut raw, schema))?
-        }
-        match index_meta.projection {
-            Some((project_id, revision)) => {
-                types.capacity(format.blob(mut raw, project_id))?
-                types.capacity(format.blob(mut raw, revision))?
+        types.capacity(format.le(mut raw, form_byte(index_meta.form), 1))?
+        match view index_meta.form {
+            Entry(_, entry_meta) => {
+                types.capacity(format.le(mut raw, list.len(entry_meta.payload_schemas), 2))?
+                for schema in entry_meta.payload_schemas {
+                    types.capacity(format.blob(mut raw, schema))?
+                }
+                match view entry_meta.projection {
+                    Some(projection) => {
+                        types.capacity(format.blob(mut raw, projection.identity))?
+                        types.capacity(format.blob(mut raw, projection.revision))?
+                    },
+                    None => types.capacity(format.le(mut raw, 0, 8))?,
+                }
             },
-            None => types.capacity(format.le(mut raw, 0, 8))?,
+            Grouped(_) => {
+                types.capacity(format.le(mut raw, 0, 2))?
+                types.capacity(format.le(mut raw, 0, 8))?
+            },
         }
         match index_meta.state {
             Public => types.capacity(format.le(mut raw, 0, 1))?,
@@ -571,7 +638,7 @@ pub fn rebuild_cause(
     let old_index = catalog_index(old)?
     let proposed_index = catalog_index(proposed)?
     let mut out = string.new()
-    if shape_byte(old_index.shape) != shape_byte(proposed_index.shape) {
+    if form_byte(old_index.form) != form_byte(proposed_index.form) {
         catalog.note_cause(mut out, "shape")
     }
     if old.by != proposed.by {
@@ -580,10 +647,14 @@ pub fn rebuild_cause(
     if old.key != proposed.key {
         catalog.note_cause(mut out, "index key schema")
     }
-    if old_index.payload_schemas != proposed_index.payload_schemas {
+    let (
+        payload_changed,
+        projection_changed,
+    ) = index_metadata_diff(old_index.form, proposed_index.form)
+    if payload_changed {
         catalog.note_cause(mut out, "payload schema")
     }
-    if old_index.projection != proposed_index.projection {
+    if projection_changed {
         catalog.note_cause(mut out, "projection")
     }
     if old.revision != proposed.revision {

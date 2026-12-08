@@ -1,0 +1,230 @@
+fn set_entry_projection(
+    mut record: indexes.Catalog,
+    identity: Bytes,
+    take revision: Bytes,
+) -> Result[(), Error] {
+    if let CatalogIndex(mut index_meta) = record.record {
+        if let Entry(_, mut entry_meta) = index_meta.form {
+            entry_meta
+                .projection = Some(
+                failure_result_from_rep(indexes.projection_ref(
+                    failure_result_from_rep(types.copied(identity))?,
+                    take revision,
+                ))?,
+            )
+            return Ok(())
+        }
+    }
+    Error(failure_from_rep(pages.malformed(0)))
+}
+
+fn catalog_golden_blob(mut out: Bytes, raw: Bytes) {
+    let size: u32 = int.truncate(list.len(raw))
+    list.put_word_le(mut out, size)
+    list.append(mut out, raw)
+}
+
+fn catalog_index_wire_bytes(
+    tag: u8,
+    schemas: List[Bytes],
+    project_id: Bytes,
+    project_revision: Bytes,
+) -> Bytes {
+    let mut raw: Bytes = list.new()
+    // IndexKind = 2, id = 9, owner = 1, epoch = 2, key = b"k", schemas = 0, next = 0, by = b"by", rev = b"rv"
+    list.push(mut raw, 2u8)
+    list.put_word_le(mut raw, 9u32)
+    list.put_word_le(mut raw, 1u32)
+    list.put_word_le(mut raw, 2u64)
+    catalog_golden_blob(mut raw, b"k")
+    list.put_word_le(mut raw, 0u16)
+    list.put_word_le(mut raw, 0u16)
+    catalog_golden_blob(mut raw, b"by")
+    catalog_golden_blob(mut raw, b"rv")
+    list.push(mut raw, tag)
+    let count: u16 = int.truncate(list.len(schemas))
+    list.put_word_le(mut raw, count)
+    for schema in schemas {
+        catalog_golden_blob(mut raw, schema)
+    }
+    catalog_golden_blob(mut raw, project_id)
+    catalog_golden_blob(mut raw, project_revision)
+    // Trailing Public build-state tag.
+    list.push(mut raw, 0u8)
+    take raw
+}
+
+fn assert_catalog_malformed(raw: Bytes) -> Result[(), Error] {
+    match decode_catalog(raw) {
+        Error(Corrupt(fault)) => match fault.why {
+            Malformed => Ok(()),
+            _ => Error(Missing("expected Corrupt(Malformed)")),
+        },
+        _ => Error(Missing("expected catalog decode refusal")),
+    }
+}
+
+@test
+fn catalog_grouped_cannot_carry_entry_metadata() -> Result[(), Error] {
+    // 1. Empty projection identity must refuse at constructor and raw decoder.
+    match indexes.projection_ref(list.new(), list.new()) {
+        Error(Corrupt(fault)) => match fault.why {
+            Malformed => (),
+            _ => return Error(Missing("empty projection identity refusal")),
+        },
+        _ => return Error(Missing("empty projection identity must refuse")),
+    }
+    match indexes.projection_ref(list.new(), clone(b"rev")) {
+        Error(Corrupt(fault)) => match fault.why {
+            Malformed => (),
+            _ => return Error(Missing("empty projection identity with rev refusal")),
+        },
+        _ => return Error(Missing("empty projection identity with rev must refuse")),
+    }
+    assert_catalog_malformed(catalog_index_wire_bytes(0u8, list.new(), list.new(), clone(b"rev")))?
+
+    // 2. Independently assembled Format 22 bytes for all 3 grouped tags: exact encode/decode
+    //    round-trip, and every injected entry-metadata mutation refuses as Corrupt(Malformed).
+    let groups: List[
+        (u8, indexes.GroupFormat),
+    ] = [(2u8, CountSum), (3u8, PostingMask), (4u8, PostingSingleton)]
+    for (tag, expected_format) in groups {
+        let golden = catalog_index_wire_bytes(tag, list.new(), list.new(), list.new())
+        let record = indexes.Catalog(
+            record: CatalogIndex(indexes.IndexRecord(
+                form: Grouped(expected_format),
+                state: Public,
+            )),
+            id: 9,
+            owner: 1,
+            epoch: 2,
+            key: clone(b"k"),
+            schemas: list.new(),
+            next: 0,
+            by: clone(b"by"),
+            revision: clone(b"rv"),
+        )
+        assert(encode_catalog(record)? == view golden)
+        let decoded = decode_catalog(golden)?
+        let CatalogIndex(decoded_index) = view decoded.record else {
+            return Error(Missing("decoded grouped catalog index"))
+        }
+        match view decoded_index.form {
+            Grouped(got) => assert(got == expected_format),
+            _ => return Error(Missing("expected Grouped form")),
+        }
+        let Public = decoded_index.state else {
+            return Error(Missing("expected Public state"))
+        }
+        // Inject schema only, projection only, both, and empty-id + revision: all must refuse.
+        assert_catalog_malformed(catalog_index_wire_bytes(
+            tag,
+            [clone(b"s1")],
+            list.new(),
+            list.new(),
+        ))?
+        assert_catalog_malformed(catalog_index_wire_bytes(
+            tag,
+            list.new(),
+            clone(b"pid"),
+            clone(b"prev"),
+        ))?
+        assert_catalog_malformed(catalog_index_wire_bytes(
+            tag,
+            [clone(b"s1")],
+            clone(b"pid"),
+            clone(b"prev"),
+        ))?
+        assert_catalog_malformed(catalog_index_wire_bytes(
+            tag,
+            list.new(),
+            list.new(),
+            clone(b"prev"),
+        ))?
+    }
+
+    // 3. Entry round-trips in both metadata directions:
+    //    (a) covering entry: nonempty payload_schemas, no projection.
+    let covering_schemas: List[Bytes] = [clone(b"schema-a"), clone(b"schema-b")]
+    let covering_golden = catalog_index_wire_bytes(
+        0u8,
+        clone(covering_schemas),
+        list.new(),
+        list.new(),
+    )
+    let covering = indexes.Catalog(
+        record: CatalogIndex(indexes.IndexRecord(
+            form: Entry(
+                ManyEntry,
+                indexes.EntryMetadata(payload_schemas: clone(covering_schemas), projection: None),
+            ),
+            state: Public,
+        )),
+        id: 9,
+        owner: 1,
+        epoch: 2,
+        key: clone(b"k"),
+        schemas: list.new(),
+        next: 0,
+        by: clone(b"by"),
+        revision: clone(b"rv"),
+    )
+    assert(encode_catalog(covering)? == view covering_golden)
+    let decoded_covering = decode_catalog(covering_golden)?
+    let CatalogIndex(cov_idx) = view decoded_covering.record else {
+        return Error(Missing("decoded covering entry"))
+    }
+    let Entry(ManyEntry, cov_meta) = view cov_idx.form else {
+        return Error(Missing("expected ManyEntry"))
+    }
+    assert(cov_meta.payload_schemas == view covering_schemas && option.is_none(cov_meta.projection))
+
+    //    (b) unit projection entry: empty payload_schemas, nonempty projection identity.
+    let unit_proj = failure_result_from_rep(indexes.projection_ref(
+        clone(b"proj-id"),
+        clone(b"proj-rev"),
+    ))?
+    let unit_golden = catalog_index_wire_bytes(
+        1u8,
+        list.new(),
+        clone(b"proj-id"),
+        clone(b"proj-rev"),
+    )
+    let unit_entry = indexes.Catalog(
+        record: CatalogIndex(indexes.IndexRecord(
+            form: Entry(
+                UniqueEntry,
+                indexes.EntryMetadata(
+                    payload_schemas: list.new(),
+                    projection: Some(clone(unit_proj)),
+                ),
+            ),
+            state: Public,
+        )),
+        id: 9,
+        owner: 1,
+        epoch: 2,
+        key: clone(b"k"),
+        schemas: list.new(),
+        next: 0,
+        by: clone(b"by"),
+        revision: clone(b"rv"),
+    )
+    assert(encode_catalog(unit_entry)? == view unit_golden)
+    let decoded_unit = decode_catalog(unit_golden)?
+    let CatalogIndex(unit_idx) = view decoded_unit.record else {
+        return Error(Missing("decoded unit projection entry"))
+    }
+    let Entry(UniqueEntry, unit_meta) = view unit_idx.form else {
+        return Error(Missing("expected UniqueEntry"))
+    }
+    assert(list.len(unit_meta.payload_schemas) == 0)
+    let Some(got_proj) = view unit_meta.projection else {
+        return Error(Missing("expected projection ref"))
+    }
+    assert(
+        indexes.projection_identity(got_proj) == b"proj-id"
+            && indexes.projection_revision(got_proj) == b"proj-rev",
+    )
+    Ok(())
+}

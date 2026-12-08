@@ -71,7 +71,7 @@ fn draft_tiered_index_chunk(
     rows: List[(Bytes, Bytes)],
     first: u64,
 ) -> Result[TieredIndexChunk, Error] {
-    let shape = catalog_index(record)?.shape
+    let form = catalog_index(record)?.form
     let Some(
         (edge, _),
     ) = page_layout.collection_slot(
@@ -95,13 +95,13 @@ fn draft_tiered_index_chunk(
             if list.len(key) > 4096 {
                 return Error(Limit(Key))
             }
-            let prior: Option[Arc[Bytes]] = if let Entries(ManyEntry) = shape {
+            let prior: Option[Arc[Bytes]] = if let Entry(ManyEntry, _) = form {
                 None
             } else {
                 tiered_chunk_prior(attempt, visible, edge, operations, key)?
             }
-            let value = match shape {
-                Entries(UniqueEntry) => {
+            let value = match form {
+                Entry(UniqueEntry, _) => {
                     if let Some(value) = view prior {
                         let owner = list.slice(
                             value,
@@ -117,8 +117,8 @@ fn draft_tiered_index_chunk(
                     }
                     failure_result_from_rep(types.copied(payload))?
                 },
-                Entries(ManyEntry) => failure_result_from_rep(types.copied(payload))?,
-                Groups(encoding) => {
+                Entry(ManyEntry, _) => failure_result_from_rep(types.copied(payload))?,
+                Grouped(encoding) => {
                     let (members, sum) = match prior {
                         Some(body) => group_totals(encoding, body)?,
                         None => (0u64, 0u64),

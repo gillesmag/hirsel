@@ -86,9 +86,7 @@ fn declare_groups[K, V, F, D](
     std.codec.key_schema(description, mut key_schema) ?=> |_| Schema(0)
     let mut proposed = indexes.Catalog(
         record: CatalogIndex(indexes.IndexRecord(
-            shape: Groups(encoding),
-            payload_schemas: list.new(),
-            projection: None,
+            form: Grouped(encoding),
             state: Backfilling(None),
         )),
         id: d.plan.schema.next_table,

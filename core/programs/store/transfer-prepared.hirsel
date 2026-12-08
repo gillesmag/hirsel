@@ -455,8 +455,8 @@ pub fn read_valid_range(
                     return Error(ImportMalformed)
                 }
             }
-            let unique = match meta.record {
-                CatalogIndex(indexes.IndexRecord(shape: Entries(UniqueEntry), ..)) => true,
+            let unique = match view meta.record {
+                CatalogIndex(indexes.IndexRecord(form: Entry(UniqueEntry, _), ..)) => true,
                 _ => false,
             }
             (pages.descriptor_kind_byte(range_kind(expected.id, meta)), meta.next, unique)

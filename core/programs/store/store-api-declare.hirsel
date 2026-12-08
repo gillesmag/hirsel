@@ -768,12 +768,7 @@ fn define_index_with[F, J, K, V, P](
     failure_result_from_rep(catalog.declaration_name(name))?
     let lookup_key = failure_result_from_rep(catalog.catalog_index_key(t.handle.id, name))?
     let (take revision, ends) = index_revision(d.versioned, by, t.handle, key, codec)?
-    let mut planned_index = indexes.IndexRecord(
-        shape: index_shape(kind),
-        payload_schemas: list.new(),
-        projection: None,
-        state: Backfilling(None),
-    )
+    let mut planned_entry = indexes.empty_entry_metadata()
     let mut key_schema: Bytes = list.new()
     std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
     let extractor_identity = failure_result_from_rep(types.copied(code.identity(by)))?
@@ -781,26 +776,31 @@ fn define_index_with[F, J, K, V, P](
     let mut extractor_project: Option[catalog.IndexProjection[K, V, P]] = None
     let mut payload_readers = take row_readers
     if cover_row {
-        planned_index
+        planned_entry
             .payload_schemas = index_cover_row_schemas_bytes(
             d.plan.schema.roots.catalog,
             t.handle.catalog_key,
         )?
     } else if let Some(projection_record) = project {
-        planned_index
-            .projection = Some((
-            failure_result_from_rep(types.copied(code.identity(projection_record)))?,
-            failure_result_from_rep(catalog.declaration_revision(d.versioned, projection_record))?,
-        ))
+        planned_entry
+            .projection = Some(
+            failure_result_from_rep(indexes.projection_ref(
+                failure_result_from_rep(types.copied(code.identity(projection_record)))?,
+                failure_result_from_rep(catalog.declaration_revision(
+                    d.versioned,
+                    projection_record,
+                ))?,
+            ))?,
+        )
         let mut description: Bytes = list.new()
         std.codec.schema(codec, mut description) ?=> |_| Schema(0)
-        let number = index_projection_number_bytes(mut planned_index, existing, description)?
+        let number = index_projection_number_bytes(mut planned_entry, existing, description)?
         if let Some(at) = number {
             payload_readers = Some(
                 index_payload_readers(
                     codec,
                     key_schema,
-                    planned_index.payload_schemas,
+                    planned_entry.payload_schemas,
                     at,
                     description,
                 )?,
@@ -812,6 +812,10 @@ fn define_index_with[F, J, K, V, P](
             number: number,
         ))
     }
+    let planned_index = indexes.IndexRecord(
+        form: Entry(entry_kind_rep(kind), take planned_entry),
+        state: Backfilling(None),
+    )
     let mut proposed = indexes.Catalog(
         record: CatalogIndex(take planned_index),
         id: d.plan.schema.next_table,
@@ -901,13 +905,16 @@ fn settle_index_record(
             let old_index = catalog_index(old)?
             let (schemas_changed, code_changed) = {
                 let proposed_index = catalog_index(proposed)?
-                let schemas = old.key != proposed.key
-                    || old_index.payload_schemas != proposed_index.payload_schemas
-                let code = indexes.shape_byte(old_index.shape)
-                    != indexes.shape_byte(proposed_index.shape)
+                let (
+                    payload_changed,
+                    projection_changed,
+                ) = indexes.index_metadata_diff(old_index.form, proposed_index.form)
+                let schemas = old.key != proposed.key || payload_changed
+                let code = indexes.form_byte(old_index.form)
+                    != indexes.form_byte(proposed_index.form)
                     || old.by != proposed.by
                     || old.revision != proposed.revision
-                    || old_index.projection != proposed_index.projection
+                    || projection_changed
                 (schemas, code)
             }
             if schemas_changed || code_changed {

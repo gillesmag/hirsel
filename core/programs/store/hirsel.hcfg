@@ -402,6 +402,7 @@ pkg_v1.Package(
             ("manifest_manifest_page_laws_2_white_box.hirsel", "manifest"),
             ("manifest_manifest_page_laws_white_box.hirsel", "manifest"),
             ("store_capture_laws.hirsel", "store"),
+            ("store_index_record_laws.hirsel", "store"),
             ("store_directory_admission_laws.hirsel", "store"),
             ("store_trust_laws.hirsel", "store"),
             ("store_size_laws.hirsel", "store"),
@@ -1814,6 +1815,9 @@ pkg_v1.Package(
             "refusals/history-retention-floor.hirsel",
             "refusals/history-origin-permit.hirsel",
             "refusals/history-origin-opaque.hirsel",
+            "refusals/grouped-index-payload-schemas.hirsel",
+            "refusals/grouped-index-projection.hirsel",
+            "refusals/projection-ref-empty-identity.hirsel",
         ]),
     )),
 )
