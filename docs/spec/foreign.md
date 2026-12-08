@@ -1256,18 +1256,27 @@ The [contained module harness](../../crates/hirsel-core-driver/src/test_run_cont
 and [Wasm fixture](../../core/programs/wasm_laws/) own these cases.
 [Contained verification](../../core/programs/wasm_laws/VERIFICATION.md) lists the core fixture and refusal oracles.
 
-## Settings
+## Fixed limits and accounting constants
 
-| Setting | Default | Owner |
+| Constant | Value | Owner |
 |---|---|---|
 | `foreign_symbol_prefix_max_bytes` | 32 bytes | FFI-2 |
 | `foreign_target_max_bytes` | 64 bytes | FFI-2 |
 | `native_call_stack_min` | 1 MiB | FFI-7 |
-| `contained_memory_guard` | 32 MiB | FFI-13 |
-| `contained_idle_slot_max` | 1024 slots per cache | FFI-13 |
-| `contained_fiber_stack_bytes` | 2 MiB | FFI-13 |
+| `contained_memory_guard` | 32 MiB of virtual address space beyond the 4 GiB WebAssembly reservation | FFI-13 |
+| `contained_idle_slot_max` | At most 1024 idle slots per cache, further bounded by the root byte limit divided by the fiber size | FFI-13 |
+| `contained_fiber_stack_bytes` | 2 MiB per fiber, with at least 1 MiB reserved for native frames | FFI-13 |
 | `contained_fuel_per_step` | 16 fuel units per step | FFI-13 |
-| `contained_granule_steps` | 1024 steps | FFI-13 |
+| `contained_granule_steps` | 1024 steps (16,384 fuel units) per charging and yield granule | FFI-13 |
+
+## Operator settings
+
+The host sets the native helper count with
+[`host.foreign.helper_width`](../operator-settings.md#host-foreign-helper-width)
+and the stack per native helper with
+[`host.foreign.helper_stack`](../operator-settings.md#host-foreign-helper-stack).
+Set [`host.foreign.wasm_stack`](../operator-settings.md#host-foreign-wasm-stack)
+to choose the guest stack allowance in bytes within the fixed fiber.
 
 ## Deferred designs (not built)
 
