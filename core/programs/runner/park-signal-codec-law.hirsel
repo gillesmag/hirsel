@@ -1,0 +1,112 @@
+pub opaque type LegacySignalTable: shareable + send {
+    rows: store.Table[ParkId, Signal]
+}
+
+pub fn legacy_signal_table(
+    mut d: store.Declare,
+    name: String,
+) -> Result[LegacySignalTable, store.Error] {
+    let codec: std.codec.Codec[Signal] = std.codec.of()
+    let decl = store.declare_table(mut d, name, key(), codec)?
+    Ok(LegacySignalTable(rows: store.finish(mut d, take decl)?))
+}
+
+pub fn seed_legacy_signal(
+    mut tx: store.Tx,
+    table: LegacySignalTable,
+    id: ParkId,
+    due: Option[u64],
+    trigger: Option[triggers.Id],
+    take payload: Option[Bytes],
+    take completion: Option[triggers.Destination],
+) -> Result[(), store.Error] {
+    store.put(
+        mut tx,
+        table.rows,
+        id,
+        Signal(due, trigger, payload: take payload, completion: take completion),
+    )
+}
+
+pub fn legacy_signal_shape(
+    reader: store.Reader,
+    snapshot: store.Snapshot,
+    table: LegacySignalTable,
+    id: ParkId,
+) -> Result[Option[(Option[u64], bool, bool, bool)], store.Error] waits {
+    match store.get(reader, snapshot, table.rows, id)? {
+        None => Ok(None),
+        Some(
+            row,
+        ) => Ok(Some((
+            row.due,
+            option.is_some(row.trigger),
+            option.is_some(row.payload),
+            option.is_some(row.completion),
+        ))),
+    }
+}
+
+fn signal_codec_wake(
+    mut _tx: store.Tx,
+    _handles: (),
+    _caller: store.Caller,
+    take _id: ParkId,
+) -> Result[(), u64] {
+    Ok(())
+}
+
+fn checked_signal_tags(take signal: WakeSignal, tag: u32) -> WakeSignal {
+    let codec: std.codec.Codec[WakeSignal] = std.codec.of()
+    let mut encoded: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut encoded, signal))
+    let mut at = 0u64
+    assert(result.unwrap(std.codec.take_tag(encoded, mut at, 3u32)) == tag)
+    let short: Bytes = clone(list.slice(encoded, 0u64, list.len(encoded) - 1u64))
+    if let Error(_) = std.codec.decode(codec, short) {} else {
+        fail("truncated park wake state decoded")
+    }
+    result.unwrap(std.codec.decode(codec, encoded))
+}
+
+@test
+fn signal_codec_states() -> Result[(), ()] {
+    let entry = result.unwrap(triggers.transact(code.describe(signal_codec_wake)))
+    let trigger = triggers.Id(
+        store_hi: 1u64,
+        store_lo: 2u64,
+        branch: 3u32,
+        version: 4u64,
+        index: 5u64,
+    )
+    let alarm = Alarm(at: 300u64, trigger)
+    let Timed(decoded) = checked_signal_tags(Timed(alarm), 0u32) else {
+        fail("timed state tag changed")
+    }
+    assert(decoded.at == 300u64 && decoded.trigger == trigger)
+    let alarms: List[Option[Alarm]] = [None, Some(alarm)]
+    for armed in alarms {
+        let signal = AwaitingPromise(triggers.destination(entry), armed)
+        let AwaitingPromise(destination, observed) = checked_signal_tags(take signal, 1u32) else {
+            fail("awaiting state tag changed")
+        }
+        let restored: triggers.Entry[ParkId] = result.unwrap(triggers.saved_entry(destination))
+        let mut allowed = triggers.empty_entries()
+        result.unwrap(triggers.allow(mut allowed, restored))
+        match (armed, observed) {
+            (None, None) => {},
+            (Some(expected), Some(actual)) => {
+                assert(actual.at == expected.at && actual.trigger == expected.trigger)
+            },
+            _ => fail("awaiting state changed alarm presence"),
+        }
+    }
+    let CompletedPromise(
+        id,
+        take body,
+    ) = checked_signal_tags(CompletedPromise(trigger, b"first"), 2u32) else {
+        fail("completed state tag changed")
+    }
+    assert(id == trigger && body == b"first")
+    Ok(())
+}

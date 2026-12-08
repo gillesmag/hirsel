@@ -43,19 +43,29 @@ fn park_law_wake(
     _who: Caller,
     take id: park.ParkId,
 ) -> Result[(), u64] {
+    park_law_observe(mut tx, h, id, "v2", b"ready")
+}
+
+fn park_law_observe(
+    mut tx: store.Tx,
+    h: ParkLawHandles,
+    id: park.ParkId,
+    expected_label: String,
+    expected_payload: Bytes,
+) -> Result[(), u64] {
     let Some(take arrived) = park.take_wake(mut tx, h.parks, id) ?=> |_| 1u64 else {
         return Ok(())
     }
     let (take s, extra) = match take arrived {
         Due(take state) => (take state, 0u64),
         Completed(take state, payload) => {
-            if payload != b"ready" {
+            if payload != expected_payload {
                 return Error(2u64)
             }
             (take state, 100u64)
         },
     }
-    if s.label != "v2" {
+    if s.label != expected_label {
         return Error(3u64)
     }
     let saved = store.fetch(tx, h.seen, id) ?=> |_| 4u64
@@ -168,6 +178,33 @@ fn promise_resumes_once(
         },
     )
     let _ = park_law_commit(mut reopened, take ran)
+    let expected: List[(park.ParkId, u64)] = [(parked, 41u64), (promise, 142u64)]
+    park_law_drain(
+        take reopened,
+        take h,
+        take entries,
+        c,
+        r,
+        tasks,
+        trace_sink,
+        code.describe(park_law_places),
+        expected,
+        Some(4u64),
+    )
+}
+
+fn park_law_drain(
+    take reopened: store.Db,
+    take h: ParkLawHandles,
+    take entries: triggers.Entries,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+    places: StaticFn[fn(mut Registry[(), ParkLawHandles]) -> Result[(), RegisterError]],
+    expected: List[(park.ParkId, u64)],
+    exact_rounds: Option[u64],
+) -> Result[(), ()] waits {
     let config = TriggerConfig(entries: take entries, author: law_caller(0u64))
     let given: Grants[
         (),
@@ -196,7 +233,7 @@ fn promise_resumes_once(
         take config,
         grant_attempts_of(running),
     ))
-    let reg = result.unwrap(placed(code.describe(park_law_places), 1048576u64))
+    let reg = result.unwrap(placed(places, 1048576u64))
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(16u64, RowsOnly)
     let mut head = Head(
         publisher_funded: store.reader_pins_active(reopened),
@@ -223,24 +260,326 @@ fn promise_resumes_once(
         upkeep: upkeep(operator.upkeep_defaults()),
         tel: head_telemetry(trace_sink, r, 1000000),
     )
-    for _ in 0 .. 4u64 {
-        if !result.unwrap(advance_triggers(mut head)) {
-            return Error(())
-        }
+    let max_rounds = option.unwrap_or(exact_rounds, 8u64 + list.len(expected) * 3u64)
+    let mut rounds = 0u64
+    while rounds < max_rounds && result.unwrap(advance_triggers(mut head)) {
+        rounds += 1u64
     }
     if result.unwrap(advance_triggers(mut head)) {
         return Error(())
     }
+    if let Some(exact) = exact_rounds {
+        assert(rounds == exact)
+    }
     let snapshot = store.snapshot(head.db)
     let read_handle = result.unwrap(store.reader(head.db))
-    if result.unwrap(store.get(read_handle, snapshot, head.h.seen, parked)) != Some(41u64) {
-        return Error(())
-    }
-    if result.unwrap(store.get(read_handle, snapshot, head.h.seen, promise)) != Some(142u64) {
-        return Error(())
+    for (id, value) in expected {
+        if result.unwrap(store.get(read_handle, snapshot, head.h.seen, id)) != Some(value) {
+            fail("park wake did not deliver the expected state and payload once")
+        }
     }
     let Head(db: take kept, ..) = take head
     stop_grants(Some(take running))
     result.unwrap(store.close(take kept))
     Ok(())
+}
+
+type ParkSignalFixtureTables: shareable + send {
+    next: store.Table[u64, u64],
+    signals: park.LegacySignalTable,
+    states: store.Table[park.ParkId, ParkLawState],
+    triggers: triggers.Tables,
+}
+
+fn park_signal_fixture_tables(
+    mut d: store.Declare,
+) -> Result[ParkSignalFixtureTables, store.Error] {
+    let triggers = triggers.declare_tables(mut d)?
+    let next = store.declare_table(
+        mut d,
+        "park-law.state.next",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
+    let next = store.finish(mut d, take next)?
+    let signals = park.legacy_signal_table(mut d, "park-law.state.signals")?
+    let state: std.codec.Codec[ParkLawState] = std.codec.of()
+    let states = store.declare_table(mut d, "park-law.state", park.key(), state)?
+    Ok(ParkSignalFixtureTables(
+        next: take next,
+        signals: take signals,
+        states: store.finish(mut d, take states)?,
+        triggers: take triggers,
+    ))
+}
+
+fn park_fixture_id(number: u64) -> park.ParkId {
+    let mut raw: Bytes = list.new()
+    std.codec.put_u64(mut raw, number)
+    let codec: std.codec.Codec[park.ParkId] = std.codec.of()
+    result.unwrap(std.codec.decode(codec, raw))
+}
+
+fn park_fixture_promise(id: park.ParkId) -> park.PromiseId {
+    let mut raw: Bytes = list.new()
+    let codec: std.codec.Codec[park.ParkId] = std.codec.of()
+    result.unwrap(std.codec.encode(codec, mut raw, id))
+    let promise: std.codec.Codec[park.PromiseId] = std.codec.of()
+    result.unwrap(std.codec.decode(promise, raw))
+}
+
+fn park_signal_law_wake(
+    mut tx: store.Tx,
+    h: ParkLawHandles,
+    _who: Caller,
+    take id: park.ParkId,
+) -> Result[(), u64] {
+    park_law_observe(mut tx, h, id, "signal", b"first")
+}
+
+fn park_signal_law_places(mut reg: Registry[(), ParkLawHandles]) -> Result[(), RegisterError] {
+    use_trigger_tables(
+        mut reg,
+        fn(h: ParkLawHandles) -> triggers.Tables {
+            clone(h.triggers)
+        },
+    )
+    transact_recovered(mut reg, code.describe(park_signal_law_wake), 131072u64, DEFAULT_STEPS)
+}
+
+fn park_signal_seed(
+    mut db: store.Db,
+    entries: triggers.Entries,
+    wake: triggers.Entry[park.ParkId],
+    malformed: bool,
+) waits {
+    let before = result.unwrap(store.bind_declaration(mut db, Migrate, park_signal_fixture_tables))
+    let work = store.run(
+        mut db,
+        None,
+        (
+            store.copy_env(before),
+            store.copy_env(entries),
+            store.copy_env(wake),
+            store.copy_env(malformed),
+        ),
+        fn(mut tx, env) -> Result[(), store.Error] {
+            store.put(mut tx, env.0.next, 0u64, 5u64)?
+            for n in 1u64 .. 6u64 {
+                let id = park_fixture_id(n)
+                let due = match n {
+                    1u64 => Some(200u64),
+                    3u64 => Some(300u64),
+                    5u64 => Some(300u64),
+                    _ => None,
+                }
+                let when: Option[triggers.Due] = if n == 4u64 {
+                    Some(AfterCommit)
+                } else if env.3 && n == 2u64 {
+                    Some(At(300u64))
+                } else {
+                    match due {
+                        Some(at) => Some(At(at)),
+                        None => None,
+                    }
+                }
+                let trigger = if let Some(at) = when {
+                    let mut owner: Bytes = list.new()
+                    let (_, collection) = store.table_identity(env.0.states)
+                    std.codec.put_u32(mut owner, collection)
+                    std.codec.put_u64(mut owner, n)
+                    Some(result
+                        .unwrap(triggers.write_for(
+                        mut tx,
+                        env.0.triggers,
+                        env.1,
+                        env.2,
+                        id,
+                        at,
+                        Obligation(take owner),
+                    )))
+                } else {
+                    None
+                }
+                let completion = if (!env.3 && n == 2u64) || n == 3u64 || n == 5u64 {
+                    Some(triggers.destination(env.2))
+                } else {
+                    None
+                }
+                let payload: Option[Bytes] = if n == 4u64 {
+                    Some(b"first")
+                } else {
+                    None
+                }
+                store.put(mut tx, env.0.states, id, ParkLawState(value: n, label: "signal"))?
+                park.seed_legacy_signal(
+                    mut tx,
+                    env.0.signals,
+                    id,
+                    due,
+                    trigger,
+                    take payload,
+                    take completion,
+                )?
+            }
+            Ok(())
+        },
+    )
+    park_law_commit(mut db, take work)
+}
+
+fn park_signal_refuses_cutover(
+    dir: Dir,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    entries: triggers.Entries,
+    wake: triggers.Entry[park.ParkId],
+) waits {
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
+    park_signal_seed(mut db, entries, wake, true)
+    result.unwrap(store.close(take db))
+    let mut reopened = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
+    let before = store.version(store.snapshot(reopened))
+    match store.bind_declaration(mut reopened, Migrate, park_law_schema) {
+        Error(MigrationFault) => {},
+        Ok(_) => fail("trigger-only legacy signal activated"),
+        Error(take problem) => {
+            let unexpected: Result[(), store.Error] = Error(take problem)
+            result.unwrap(take unexpected)
+        },
+    }
+    assert(store.version(store.snapshot(reopened)) == before)
+    result.unwrap(store.close(take reopened))
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
+    let old = result.unwrap(store.bind_declaration(mut db, Migrate, park_signal_fixture_tables))
+    let reader = result.unwrap(store.reader(db))
+    let snapshot = store.snapshot(db)
+    let malformed = result
+        .unwrap(park.legacy_signal_shape(reader, snapshot, old.signals, park_fixture_id(2u64)))
+    assert(malformed == Some((None, true, false, false)))
+    let timed = result
+        .unwrap(park.legacy_signal_shape(reader, snapshot, old.signals, park_fixture_id(1u64)))
+    assert(timed == Some((Some(200u64), true, false, false)))
+    result.unwrap(store.close(take db))
+}
+
+fn park_signal_pending(mut db: store.Db, tables: park.Tables[ParkLawState]) waits {
+    let reader = result.unwrap(store.reader(db))
+    let snap = store.snapshot(db)
+    assert(option
+        .is_none(result.unwrap(park.pending_trigger(reader, snap, tables, park_fixture_id(2u64)))))
+    let pending = store.run(
+        mut db,
+        None,
+        store.copy_env(tables),
+        fn(mut tx, tables) -> Result[(), store.Error] {
+            for n in [1u64, 2u64, 3u64, 5u64] {
+                if let Some(_) = park.take_wake(mut tx, tables, park_fixture_id(n))? {
+                    fail("legacy waiting signal woke before completion or deadline")
+                }
+            }
+            Ok(())
+        },
+    )
+    park_law_commit(mut db, take pending)
+}
+
+@test
+fn signal_states_survive_reopen(
+    d: Dir,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    let (c, take hand) = provide.clock(0u64, 100u64)
+    let mut wall = take hand
+    let wake: triggers.Entry[
+        park.ParkId,
+    ] = result.unwrap(triggers.transact(code.describe(park_signal_law_wake)))
+    let mut entries = triggers.empty_entries()
+    result.unwrap(triggers.allow(mut entries, wake))
+    let invalid = triggers.law_directory(d)
+    park_signal_refuses_cutover(invalid, tasks, c, r, entries, wake)
+    let dir = triggers.law_directory(d)
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
+    park_signal_seed(mut db, entries, wake, false)
+    result.unwrap(store.close(take db))
+    let mut reopened = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
+    let h = result.unwrap(store.bind_declaration(mut reopened, Migrate, park_law_schema))
+    park_signal_pending(mut reopened, h.parks)
+    clock.set_wall(mut wall, 150u64)
+    let completed = store.run(
+        mut reopened,
+        None,
+        (store.copy_env(h.parks), store.copy_env(entries), store.copy_env(wake)),
+        fn(mut tx, env) -> Result[(), park.Error] {
+            let waiting = park_fixture_promise(park_fixture_id(3u64))
+            if let Recorded = park.complete(mut tx, env.0, env.1, waiting, b"first")? {} else {
+                fail("timed promise lost its completion")
+            }
+            if let AlreadyComplete = park.complete(
+                mut tx,
+                env.0,
+                env.1,
+                waiting,
+                b"second",
+            )? {} else {
+                fail("timed promise accepted another completion")
+            }
+            let untimed = park_fixture_promise(park_fixture_id(2u64))
+            if let Recorded = park.complete(mut tx, env.0, env.1, untimed, b"first")? {} else {
+                fail("untimed promise lost its completion")
+            }
+            let fresh = park.until(
+                mut tx,
+                env.0,
+                env.1,
+                env.2,
+                ParkLawState(value: 6u64, label: "signal"),
+                200u64,
+            )?
+            assert(fresh == park_fixture_id(6u64))
+            let fresh = park.create(
+                mut tx,
+                env.0,
+                env.1,
+                env.2,
+                ParkLawState(value: 7u64, label: "signal"),
+                None,
+            )?
+            if let Recorded = park.complete(mut tx, env.0, env.1, fresh, b"first")? {} else {
+                fail("new untimed promise lost its completion")
+            }
+            Ok(())
+        },
+    )
+    park_law_commit(mut reopened, take completed)
+    result.unwrap(store.close(take reopened))
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
+    let h = result.unwrap(store.bind_declaration(mut db, Migrate, park_law_schema))
+    clock.set_wall(mut wall, 301u64)
+    let expected: List[
+        (park.ParkId, u64),
+    ] = [
+        (park_fixture_id(1u64), 1u64),
+        (park_fixture_id(2u64), 102u64),
+        (park_fixture_id(3u64), 103u64),
+        (park_fixture_id(4u64), 104u64),
+        (park_fixture_id(5u64), 5u64),
+        (park_fixture_id(6u64), 6u64),
+        (park_fixture_id(7u64), 107u64),
+    ]
+    park_law_drain(
+        take db,
+        take h,
+        take entries,
+        c,
+        r,
+        tasks,
+        trace_sink,
+        code.describe(park_signal_law_places),
+        expected,
+        None,
+    )
 }

@@ -6,16 +6,50 @@ pub type Wake[S: send]: send = Due(S) | Completed(S, Bytes)
 
 pub type Error: send = Store(store.Error) | Trigger(triggers.Error) | IdLimit
 
+type Alarm: codec + send {
+    at: u64,
+    trigger: triggers.Id,
+}
+
+type WakeSignal: codec + send =
+    Timed(Alarm)
+    | AwaitingPromise(triggers.Destination, Option[Alarm])
+    | CompletedPromise(triggers.Id, Bytes)
+
+type ParkRequest = TimerRequest(u64) | PromiseRequest(Option[u64])
+
+// Input codec for the atomic evolution of the named signal table.
 type Signal: codec + send {
     due: Option[u64],
     trigger: Option[triggers.Id],
     payload: Option[Bytes],
-    completion: Option[triggers.Destination]
+    completion: Option[triggers.Destination],
+}
+
+fn signal_v2(mut _reads: store.Lookup, _env: (), take old: Signal) -> Result[WakeSignal, ()] {
+    let Signal(due, trigger, payload: take payload, completion: take destination) = take old
+    match (due, trigger, take payload, take destination) {
+        (Some(at), Some(trigger), None, None) => Ok(Timed(Alarm(at, trigger))),
+        (None, None, None, Some(take destination)) => Ok(AwaitingPromise(take destination, None)),
+        (
+            Some(at),
+            Some(trigger),
+            None,
+            Some(take destination),
+        ) => Ok(AwaitingPromise(take destination, Some(Alarm(at, trigger)))),
+        (
+            None,
+            Some(trigger),
+            Some(take payload),
+            None,
+        ) => Ok(CompletedPromise(trigger, take payload)),
+        _ => Error(()),
+    }
 }
 
 pub opaque type Tables[S]: shareable + send {
     next: store.Table[u64, u64],
-    signals: store.Table[ParkId, Signal],
+    signals: store.Table[ParkId, WakeSignal],
     states: store.Table[ParkId, S],
     triggers: triggers.Tables
 }
@@ -56,8 +90,16 @@ pub fn declare_tables[S: codec](
         std.codec.of_u64(),
     )?
     let next_row = store.finish(mut d, take next)?
-    let meta: std.codec.Codec[Signal] = std.codec.of()
-    let signals = store.declare_table(mut d, named(name, ".signals"), key(), meta)?
+    let signal_name = named(name, ".signals")
+    store.evolve(
+        mut d,
+        signal_name,
+        store.read_list(0u64, list.new()),
+        (),
+        code.describe(signal_v2),
+    )?
+    let meta: std.codec.Codec[WakeSignal] = std.codec.of()
+    let signals = store.declare_table(mut d, signal_name, key(), meta)?
     let signal_rows = store.finish(mut d, take signals)?
     let codec: std.codec.Codec[S] = std.codec.of()
     let states = store.declare_table(mut d, name, key(), codec)?
@@ -112,28 +154,33 @@ fn defer[S](
     entries: triggers.Entries,
     wake: triggers.Entry[ParkId],
     state: S,
-    deadline: Option[u64],
-    completable: bool,
+    requested: ParkRequest,
 ) -> Result[ParkId, Error] {
     let id = allocate(mut tx, tables)?
-    let trigger = match deadline {
-        Some(at) => Some(arm_wake(mut tx, tables, entries, wake, id, At(at))?),
-        None => None,
+    let signal = match requested {
+        TimerRequest(at) => Timed(arm_alarm(mut tx, tables, entries, wake, id, at)?),
+        PromiseRequest(deadline) => {
+            let alarm = match deadline {
+                Some(at) => Some(arm_alarm(mut tx, tables, entries, wake, id, at)?),
+                None => None,
+            }
+            AwaitingPromise(triggers.destination(wake), alarm)
+        },
     }
     store.put(mut tx, tables.states, id, state) ?=> Store
-    let completion = if completable {
-        Some(triggers.destination(wake))
-    } else {
-        None
-    }
-    store.put(
-        mut tx,
-        tables.signals,
-        id,
-        Signal(due: deadline, trigger: trigger, payload: None, completion: take completion),
-    )
-        ?=> Store
+    store.put(mut tx, tables.signals, id, signal) ?=> Store
     Ok(id)
+}
+
+fn arm_alarm[S](
+    mut tx: store.Tx,
+    tables: Tables[S],
+    entries: triggers.Entries,
+    wake: triggers.Entry[ParkId],
+    id: ParkId,
+    at: u64,
+) -> Result[Alarm, Error] {
+    Ok(Alarm(at, trigger: arm_wake(mut tx, tables, entries, wake, id, At(at))?))
 }
 
 pub fn until[S](
@@ -144,7 +191,7 @@ pub fn until[S](
     state: S,
     at: u64,
 ) -> Result[ParkId, Error] {
-    defer(mut tx, tables, entries, wake, state, Some(at), false)
+    defer(mut tx, tables, entries, wake, state, TimerRequest(at))
 }
 
 fn drop_signal[S](mut tx: store.Tx, tables: Tables[S], id: ParkId) -> Result[(), store.Error] {
@@ -162,18 +209,21 @@ pub fn take_wake[S: send](
     let Some(take signal) = store.fetch(tx, tables.signals, id)? else {
         return Ok(None)
     }
-    if let Some(at) = signal.due {
+    let (due, take payload): (Option[u64], Option[Bytes]) = match take signal {
+        Timed(alarm) => (Some(alarm.at), None),
+        AwaitingPromise(_, Some(alarm)) => (Some(alarm.at), None),
+        AwaitingPromise(_, None) => return Ok(None),
+        CompletedPromise(_, take payload) => (None, Some(take payload)),
+    }
+    if let Some(at) = due {
         if store.info(mut tx).at < at {
             return Ok(None)
         }
-    } else if let None = signal.payload {
-        return Ok(None)
     }
     let Some(take state) = store.fetch(tx, tables.states, id)? else {
         return Ok(None)
     }
     drop_signal(mut tx, tables, id)?
-    let Signal(payload: take payload, ..) = take signal
     Ok(Some(
         match take payload {
             Some(take body) => Completed(take state, take body),
@@ -187,7 +237,7 @@ pub fn cancel[S](mut tx: store.Tx, tables: Tables[S], id: ParkId) -> Result[bool
     let Some(signal) = store.fetch(tx, tables.signals, id) ?=> Store else {
         return Ok(false)
     }
-    stop(mut tx, tables.triggers, signal.trigger)?
+    stop(mut tx, tables.triggers, signal_trigger(signal))?
     drop_signal(mut tx, tables, id) ?=> Store
     Ok(true)
 }
@@ -216,5 +266,20 @@ pub fn pending_trigger[S](
     let Some(signal) = store.get(reader, snapshot, tables.signals, id)? else {
         return Ok(None)
     }
-    Ok(signal.trigger)
+    Ok(signal_trigger(signal))
+}
+
+fn alarm_trigger(alarm: Option[Alarm]) -> Option[triggers.Id] noalloc {
+    match alarm {
+        Some(armed) => Some(armed.trigger),
+        None => None,
+    }
+}
+
+fn signal_trigger(signal: WakeSignal) -> Option[triggers.Id] noalloc {
+    match signal {
+        Timed(alarm) => Some(alarm.trigger),
+        AwaitingPromise(_, alarm) => alarm_trigger(alarm),
+        CompletedPromise(trigger, _) => Some(trigger),
+    }
 }

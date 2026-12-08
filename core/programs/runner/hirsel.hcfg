@@ -348,6 +348,7 @@ pkg_v1.Package(
             ("runner_activation_fate_deploy_laws.hirsel", "runner"),
             ("schedule_laws.hirsel", "runner"),
             ("park_laws.hirsel", "runner"),
+            ("park-signal-codec-law.hirsel", "park"),
             ("runner_trigger_model.hirsel", "triggers"),
             ("runner_query_law_entries.hirsel", "runner"),
             ("runner_named_slot_law.hirsel", "runner"),

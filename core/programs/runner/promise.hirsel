@@ -17,7 +17,7 @@ pub fn create[S](
     state: S,
     deadline: Option[u64],
 ) -> Result[PromiseId, Error] {
-    Ok(PromiseId(park: defer(mut tx, tables, entries, wake, state, deadline, true)?))
+    Ok(PromiseId(park: defer(mut tx, tables, entries, wake, state, PromiseRequest(deadline))?))
 }
 
 /// Completes a promise once and schedules a fresh wake with its payload.
@@ -29,21 +29,13 @@ pub fn complete[S](
     take payload: Bytes,
 ) -> Result[Completion, Error] {
     let id = promise.park
-    let Some(take saved) = store.fetch(tx, tables.signals, id) ?=> Store else {
-        return Ok(AlreadyComplete)
-    }
-    let Some(target) = view saved.completion else {
+    let saved = store.fetch(tx, tables.signals, id) ?=> Store
+    let Some(AwaitingPromise(take target, alarm)) = take saved else {
         return Ok(AlreadyComplete)
     }
     let wake: triggers.Entry[ParkId] = triggers.saved_entry(target) ?=> Trigger
     let trigger = arm_wake(mut tx, tables, entries, wake, id, AfterCommit)?
-    stop(mut tx, tables.triggers, saved.trigger)?
-    let signal = Signal(
-        due: None,
-        trigger: Some(trigger),
-        payload: Some(take payload),
-        completion: None,
-    )
-    store.put(mut tx, tables.signals, id, signal) ?=> Store
+    stop(mut tx, tables.triggers, alarm_trigger(alarm))?
+    store.put(mut tx, tables.signals, id, CompletedPromise(trigger, take payload)) ?=> Store
     Ok(Recorded)
 }
