@@ -275,6 +275,7 @@ def main():
         parser.error(f'expected the archive hirsel-{args.tag}-{STD_TARGET}.tar.gz')
     with tarfile.open(archive, 'r:gz') as published:
         manifest = json.load(published.extractfile('./hirsel-build.json'))
+        platform = json.load(published.extractfile('./hirsel-core-toolchain.json'))['platform']
     scope = ['--linux-only'] if manifest.get('linux_only') is True else []
     output.mkdir(parents=True)
     rebuilt = output / 'rebuilt'
@@ -282,9 +283,11 @@ def main():
         profiles = [args.pgo] + ([args.bolt] if args.bolt else [])
         print(f'check-repro: rebuilding {args.tag} with {" and ".join(p.name for p in profiles)}', flush=True)
         # A checkout's Buck2 state is about 18 GB; keep only the bundle.
+        seals = Path(scratch) / 'platform-signatures.json'
+        seals.write_text(json.dumps(platform))
         checkout = Path(scratch) / 'checkout'
         build(args.tag, checkout, args.num_threads,
-              ['--output', rebuilt, '--pgo', args.pgo.resolve(), *scope,
+              ['--output', rebuilt, '--platform-seals', seals, '--pgo', args.pgo.resolve(), *scope,
                *(['--bolt', args.bolt.resolve()] if args.bolt else [])])
         # pack-release writes the fixture pair record into the prefix before packing it.
         commit = subprocess.check_output(['git', 'rev-parse', f'refs/tags/{args.tag}^{{commit}}'],

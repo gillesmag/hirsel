@@ -9,13 +9,9 @@ impl Store {
         let entry = if let Some(records) = &self.records {
             records.read((kind::HEAD, key.0))?.map(Entry::Pending)
         } else {
-            let mut found = None;
-            if let Some(shipped) = &self.shipped
-                && let Some(entry) =
-                    shipped.with(|packs| packs.get((kind::HEAD, key.0), hpack::LOCAL))?
-            {
+            let mut found = self.shipped_entry(kind::HEAD, key)?;
+            if found.is_some() {
                 crate::meter::count(crate::meter::Count::FilesOpened, 1);
-                found = Some(entry);
             }
             if found.is_none()
                 && let Some(own) = &self.own

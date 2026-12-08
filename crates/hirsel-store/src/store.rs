@@ -269,7 +269,7 @@ pub struct Store {
     image: bool,
     /// The read-only layer reads try first (`layer`): the packs of an
     /// image's shipped objects.
-    shipped: Option<Arc<Shared>>,
+    shipped: Option<layer::Shipped>,
     /// The principal whose mappings this store's entries carry: `LOCAL`, or
     /// the key id of the builder a std side was received from.
     origin: [u8; 32],
@@ -610,15 +610,16 @@ impl Store {
         }
         // A shipped image writes its entries at the product's local origin.
         // Only the user's side is namespaced by the image identity.
-        for (shared, origin) in [(&self.shipped, hpack::LOCAL), (&self.own, self.origin)] {
-            if let Some(shared) = shared
-                && let Some(entry) = shared.with(|packs| packs.get((kind, key.0), origin))?
-            {
-                crate::meter::count(crate::meter::Count::FilesOpened, 1);
-                return Ok(Some(entry));
-            }
+        let mut entry = self.shipped_entry(kind, key)?;
+        if entry.is_none()
+            && let Some(own) = &self.own
+        {
+            entry = own.with(|packs| packs.get((kind, key.0), self.origin))?;
         }
-        Ok(None)
+        if entry.is_some() {
+            crate::meter::count(crate::meter::Count::FilesOpened, 1);
+        }
+        Ok(entry)
     }
     /// Whether the `kind` entry under `key` is present in memory or in any pack
     /// index (without reading or checksumming its payload bytes).
@@ -626,12 +627,13 @@ impl Store {
         if let Some(records) = &self.records {
             return Ok(records.read((kind, key.0))?.is_some());
         }
-        for (shared, origin) in [(&self.shipped, hpack::LOCAL), (&self.own, self.origin)] {
-            if let Some(shared) = shared
-                && shared.with(|packs| packs.has_entry((kind, key.0), origin))?
-            {
-                return Ok(true);
-            }
+        if let Some(shipped) = &self.shipped
+            && shipped.contains(kind, key)?
+        {
+            return Ok(true);
+        }
+        if let Some(own) = &self.own {
+            return own.with(|packs| packs.has_entry((kind, key.0), self.origin));
         }
         Ok(false)
     }
@@ -659,7 +661,12 @@ impl Store {
         if crashed(&self.root) {
             return Err(io::Error::other("the test writer crashed"));
         }
-        let own = self.own.as_ref().expect("a store with packs");
+        let own = self.own.as_ref().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "signed package is read-only",
+            )
+        })?;
         own.with(|packs| {
             if mutable {
                 packs.put_mutable((of, key.0), self.origin, bytes)
@@ -685,7 +692,12 @@ impl Store {
         if crashed(&self.root) {
             return Err(io::Error::other("the test writer crashed"));
         }
-        let own = self.own.as_ref().expect("a store with packs");
+        let own = self.own.as_ref().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "signed package is read-only",
+            )
+        })?;
         own.with(|packs| packs.put_file((kind::RECORD, key.0), self.origin, path))?;
         wrote("record");
         Ok(())
@@ -860,7 +872,12 @@ impl Store {
                 if crashed(&self.root) {
                     return Err(io::Error::other("the test writer crashed"));
                 }
-                let own = self.own.as_ref().expect("a store with packs");
+                let own = self.own.as_ref().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "signed package is read-only",
+                    )
+                })?;
                 own.with(|packs| {
                     packs.put_pair(
                         self.origin,

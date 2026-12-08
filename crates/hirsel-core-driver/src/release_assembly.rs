@@ -605,7 +605,10 @@ impl Publication {
                 entered.push(verifier);
             }
         }
-        let layered = library.map_or_else(|| store.clone(), |root| store.clone().over(root));
+        let layered = match &options.platform {
+            Some(pack) => pack.dev_store(store.clone()),
+            None => library.map_or_else(|| store.clone(), |root| store.clone().over(root)),
+        };
         let mut release_sites = Vec::new();
         let mut release_debug_sites = Vec::new();
         let mut remarks = Vec::new();

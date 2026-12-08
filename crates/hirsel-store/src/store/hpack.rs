@@ -68,6 +68,9 @@ use twox_hash::XxHash3_64;
 #[path = "hpack_key.rs"]
 mod key;
 pub use key::Key;
+#[path = "hpack_signed_file.rs"]
+mod signed_file;
+pub use signed_file::SignedFile;
 #[path = "hpack_auth.rs"]
 mod auth;
 #[path = "hpack_verified.rs"]

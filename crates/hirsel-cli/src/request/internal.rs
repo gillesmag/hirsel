@@ -25,6 +25,28 @@ pub(super) fn try_run(
         println!("{digest}");
         return Ok(Some(Outcome::Exit(0)));
     }
+    if let [command, root, inputs, arguments @ ..] = args
+        && command == "platform-pack"
+    {
+        use hirsel_core_driver::installation::Installed;
+        let root = Path::new(root);
+        match arguments {
+            [] => {
+                let key = ring::signature::Ed25519KeyPair::generate_pkcs8(
+                    &ring::rand::SystemRandom::new(),
+                )
+                .map_err(|_| "creating the platform signing key failed")?;
+                let signer = ring::signature::Ed25519KeyPair::from_pkcs8(key.as_ref())
+                    .map_err(|_| "invalid platform signing key")?;
+                Installed::publish_platform(compiler, root, Path::new(inputs), &signer)?;
+            }
+            [flag, seals] if flag == "--reproduce" => {
+                Installed::reproduce_platform(compiler, root, Path::new(inputs), Path::new(seals))?
+            }
+            _ => return Err("platform-pack ROOT INPUTS [--reproduce SEALS]".into()),
+        }
+        return Ok(Some(Outcome::Exit(0)));
+    }
     if let [command, root] = args
         && command == "toolchain-images"
     {

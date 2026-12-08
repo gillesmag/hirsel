@@ -6,13 +6,69 @@
 //! by every later build over that image. A read tries the shipped layer, then
 //! the user's; every write goes to the user's. Object keys name no path, so
 //! one key finds the same object in either layer.
-use super::{PACKS, Shared, Store, Trust};
+use super::{Entry, PACKS, Shared, Store, Trust, hpack};
 use hirsel_core_ids::ContentHash;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
+#[derive(Clone)]
+pub(super) enum Shipped {
+    Product(Arc<Shared>),
+    Signed(Arc<hpack::SignedFile>, ContentHash),
+}
+
+impl Shipped {
+    pub(super) fn contains(&self, kind: u8, key: ContentHash) -> io::Result<bool> {
+        match self {
+            Self::Product(store) => {
+                store.with(|packs| packs.has_entry((kind, key.0), hpack::LOCAL))
+            }
+            Self::Signed(pack, scope) => Ok(pack.contains(kind, &key.0, &scope.0)),
+        }
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Product(a), Self::Product(b)) => Arc::ptr_eq(a, b),
+            (Self::Signed(a, x), Self::Signed(b, y)) => x == y && Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
 impl Store {
+    pub(super) fn shipped_entry(&self, kind: u8, key: ContentHash) -> io::Result<Option<Entry>> {
+        match &self.shipped {
+            None => Ok(None),
+            Some(Shipped::Product(store)) => {
+                store.with(|packs| packs.get((kind, key.0), hpack::LOCAL))
+            }
+            Some(Shipped::Signed(pack, scope)) => Ok(pack
+                .get(kind, &key.0, &scope.0)?
+                .map(|bytes| Entry::Pending(bytes.into()))),
+        }
+    }
+
+    /// A read-only view with no local records underneath its signed package.
+    pub fn signed_package(pack: Arc<hpack::SignedFile>, scope: ContentHash) -> Self {
+        Self {
+            root: Default::default(),
+            own: None,
+            shipped: Some(Shipped::Signed(pack, scope)),
+            records: None,
+            image: false,
+            origin: hpack::LOCAL,
+            lock: None,
+        }
+    }
+
+    /// Read the authenticated package before the build's writable cache.
+    pub fn over_signed(mut self, pack: Arc<hpack::SignedFile>, scope: ContentHash) -> Self {
+        self.shipped = Some(Shipped::Signed(pack, scope));
+        self
+    }
+
     /// The library objects of the image `identity` whose store is `image`,
     /// for a build whose content store is `cas`: the image's shipped objects
     /// under the user's side for it, which alone is written.
@@ -24,7 +80,7 @@ impl Store {
     /// written or collected: a missing directory is an empty layer.
     pub fn over(mut self, image: &Path) -> Self {
         let shipped = image.join(LIBRARY_OBJECTS).join(PACKS);
-        self.shipped = Some(Shared::of(shipped, Trust::Product));
+        self.shipped = Some(Shipped::Product(Shared::of(shipped, Trust::Product)));
         self
     }
     /// Whether `other` reads and writes exactly this store's entries: the
@@ -37,7 +93,11 @@ impl Store {
         };
         self.origin == other.origin
             && same(&self.own, &other.own)
-            && same(&self.shipped, &other.shipped)
+            && match (&self.shipped, &other.shipped) {
+                (Some(a), Some(b)) => a.same(b),
+                (None, None) => true,
+                _ => false,
+            }
     }
 }
 

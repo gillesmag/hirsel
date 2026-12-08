@@ -368,16 +368,7 @@ fn run_compiler_request(
     {
         return Err("product --runtime, core-product --target and runtime variant options require --install".into());
     }
-    if profile_front && !hirsel_core_ids::published::FRONT_OBSERVER_AVAILABLE {
-        return Err("--profile-front needs the front-observer release compiler".into());
-    }
-    if profile_front && metrics.is_none() {
-        return Err("--profile-front requires --metrics".into());
-    }
-    let mut meter = Meter::new(metrics.is_some());
-    if profile_front {
-        meter.profile_image_index();
-    }
+    let mut meter = output::meter(metrics.is_some(), profile_front)?;
     let installed_std = output::installed_std_image(
         compiler,
         &mut meter,
@@ -404,6 +395,13 @@ fn run_compiler_request(
             true,
         )
     };
+    let platform = || {
+        installed
+            .as_ref()
+            .map(|kit| kit.platform_pack(compiler, &target))
+            .transpose()
+            .map(Option::flatten)
+    };
     if let Some(publication) = stored_recipe {
         let root = publication.root();
         let recipe = publication.recipe();
@@ -415,6 +413,7 @@ fn run_compiler_request(
             output_path.unwrap_or_else(|| output::default_path(output_kind)),
             store.clone(),
         );
+        options.platform = platform()?;
         options.output_kind = output_kind;
         options.require_entry_grants = output_kind == OutputKind::Executable;
         options.standalone = standalone;
@@ -656,6 +655,7 @@ fn run_compiler_request(
                 output_path.unwrap_or(default_output),
                 request.store.clone(),
             );
+            options.platform = platform()?;
             options.output_kind = output_kind;
             options.require_entry_grants =
                 recipe_command && !emit_recipe && output_kind == OutputKind::Executable;

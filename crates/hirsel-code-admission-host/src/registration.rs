@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Observation {
@@ -72,10 +72,22 @@ pub struct PreparedSelection {
     pub record: ContentHash,
 }
 
+/// The package index and its signer selected by this toolchain for one target.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PlatformSelection {
+    pub image: ContentHash,
+    /// A rebuild can reuse this public signature only for the identical index.
+    pub signature: Vec<u8>,
+    pub public: [u8; 32],
+    pub root: ContentHash,
+    pub index_bytes: u64,
+}
+
 #[derive(Default)]
 pub struct Registration {
     pub prepared: BTreeMap<String, Vec<PreparedSelection>>,
     pub products: BTreeMap<String, PathBuf>,
+    pub platform: BTreeMap<String, PlatformSelection>,
     pub runtimes: BTreeMap<(Flavour, String), PathBuf>,
     pub exec_helpers: BTreeMap<String, PathBuf>,
     /// Each linked target's recipe, relative to the root.
@@ -87,6 +99,7 @@ struct RegistrationFile {
     version: u32,
     source_targets: Vec<SourceTarget>,
     products: BTreeMap<String, PathBuf>,
+    platform: BTreeMap<String, PlatformSelection>,
     prepared: BTreeMap<String, Vec<PreparedSelection>>,
     runtimes: Vec<RuntimeRow>,
     exec_helpers: BTreeMap<String, PathBuf>,
@@ -183,6 +196,7 @@ impl Registration {
         }
         Ok(Some(Self {
             products: file.products,
+            platform: file.platform,
             prepared: file.prepared,
             runtimes,
             exec_helpers: file.exec_helpers,
@@ -195,6 +209,7 @@ impl Registration {
             version: VERSION,
             source_targets: source_targets(),
             products: self.products,
+            platform: self.platform,
             prepared: self.prepared,
             runtimes: self
                 .runtimes

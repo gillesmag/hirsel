@@ -1,0 +1,104 @@
+// hirsel.lock: written by hirsel; do not edit.
+pkg_v1.Lock(
+    packages: [
+        ("claim_rule@1", LockRow(
+            kind: Toolchain,
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/analytics@1", LockRow(
+            kind: Published(
+                version: "1.0.3",
+                root: "sha256:23a250774ed2e7937da8f0dd3cfd8b0de03c53e6a178084a7ee2469e46c8824b",
+                source: Via("platform@1"),
+            ),
+            edges: ["hirsel.ai/bitpack@1", "hirsel.ai/s3@1", "std@1"],
+        )),
+        ("hirsel.ai/auth@1", LockRow(
+            kind: Published(
+                version: "1.0.0",
+                root: "sha256:97ca4db16f2918b66bd20e9e6b70254f3e10514988a107aa05310ce6f9bba80c",
+                source: Git(url: "https://github.com/hirsel-lang/durable", rev: "81feb4393cbae6a663fb4d3d5568bc2c24f85932", dir: Some("auth")),
+            ),
+            edges: ["hirsel.ai/effect@1", "runner@1", "std@1", "store@1"],
+        )),
+        ("hirsel.ai/aws_sigv4@1", LockRow(
+            kind: Published(
+                version: "1.0.0",
+                root: "sha256:5ea699bda9694b417e0ba06d675cb8fd9b834f01cafc996da340643841405765",
+                source: Via("hirsel.ai/s3@1"),
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/bitpack@1", LockRow(
+            kind: Published(
+                version: "1.0.0",
+                root: "sha256:fd8965f3285d418d92a77a72f13fec1166fd287a48ddbdaaf9a6a02c5b851416",
+                source: Via("hirsel.ai/analytics@1"),
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/effect@1", LockRow(
+            kind: Published(
+                version: "1.0.0",
+                root: "sha256:86e9cc4ec4aa9dc6524a27bad430310988ea44063561ad27d918acef5d3ef0be",
+                source: Via("hirsel.ai/auth@1"),
+            ),
+            edges: ["runner@1", "std@1", "store@1"],
+        )),
+        ("hirsel.ai/h2@4", LockRow(
+            kind: Published(
+                version: "4.2.0",
+                root: "sha256:7a0fd0d4a1c7801a30979224f16df7648f87fdeb093c83fa3335ce1209ad88ea",
+                source: Via("runner@1"),
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/h3@1", LockRow(
+            kind: Published(
+                version: "1.0.1",
+                root: "sha256:e935c08849602ce3b95d8d5faf75fd76e79f7995076cc4aaf79ce3a236e08884",
+                source: Via("runner@1"),
+            ),
+            edges: ["hirsel.ai/bitpack@1", "hirsel.ai/quic@1", "std@1"],
+        )),
+        ("hirsel.ai/quic@1", LockRow(
+            kind: Published(
+                version: "1.2.1",
+                root: "sha256:1558bc9a0bde7cd498e10cab19882550a2be3a2fb88e12d7081c3821d7feb2a7",
+                source: Via("hirsel.ai/h3@1"),
+            ),
+            edges: ["hirsel.ai/bitpack@1", "std@1"],
+        )),
+        ("hirsel.ai/s3@1", LockRow(
+            kind: Published(
+                version: "1.3.2",
+                root: "sha256:5ee77195717c1e92beee4ebc5e130ef7c2488ec2f906b2156f1e1b932eb1ec99",
+                source: Via("hirsel.ai/analytics@1"),
+            ),
+            edges: ["hirsel.ai/aws_sigv4@1", "std@1"],
+        )),
+        ("local/platform_pack@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: ".",
+            ),
+            edges: ["hirsel.ai/auth@1", "platform@1", "runner@1", "store@1"],
+        )),
+        ("platform@1", LockRow(
+            kind: Toolchain,
+            edges: ["hirsel.ai/analytics@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@1"],
+        )),
+        ("runner@1", LockRow(
+            kind: Toolchain,
+            edges: ["hirsel.ai/h2@4", "hirsel.ai/h3@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "std@1", "store@1"],
+        )),
+        ("std@1", LockRow(
+            kind: Toolchain,
+            edges: [],
+        )),
+        ("store@1", LockRow(
+            kind: Toolchain,
+            edges: ["claim_rule@1", "hirsel.ai/s3@1", "std@1"],
+        )),
+    ],
+)

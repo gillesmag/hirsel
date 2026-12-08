@@ -196,6 +196,8 @@ pub struct NativeOptions {
     pub logical_charge_report: Option<PathBuf>,
     /// The refusal mode of this test request. Only admission adds emitted probes.
     pub test_sweep: Option<hirsel_core_ids::launch::TestSweep>,
+    /// The compiler installation's selected fixed machine code for this target.
+    pub platform: Option<crate::installation::PlatformPack>,
     /// The remote cache authorized for this request.
     pub remote: Option<Arc<crate::remote::Remote>>,
     /// Configured `verdict_epochs` from user config, preserved even when an
@@ -352,6 +354,7 @@ impl NativeOptions {
             test_sweep: None,
             observed: None,
             remote: None,
+            platform: None,
             verdict_epochs: Default::default(),
         }
     }

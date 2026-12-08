@@ -700,7 +700,7 @@ def produce_docs_sidecar(output, release_tag, commit, *, target=HOST_TARGET, sig
 
 
 def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None, target=HOST_TARGET, thin=False,
-             linux_only=False, docs_signing_key=None, docs_trust_root=None, docs_trust_keys=None):
+             linux_only=False, docs_signing_key=None, docs_trust_root=None, docs_trust_keys=None, platform_seals=None):
     def command(*args):
         return subprocess.check_output(args, cwd=ROOT, text=True).strip()
     commit = command('git', 'rev-parse', 'HEAD')
@@ -713,6 +713,12 @@ def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None, target=HOST_
             trust_root=docs_trust_root,
             trust_keys=docs_trust_keys,
         )
+        # Run the installed compiler so release parts carry its own LLVM identity,
+        # including when the build host runs the target compiler through binfmt.
+        # The signed release archive binds this build's pack verifier and index.
+        subprocess.run([output / 'hirsel', 'platform-pack', output, ROOT / 'tools/toolchain-dist/platform',
+                        *(['--reproduce', platform_seals] if platform_seals else [])],
+                       cwd=ROOT, check=True)
         inventory = inventory_at(PRODUCT, target, output)
         (output / HOST_INVENTORY).write_text(json.dumps(inventory, sort_keys=True, indent=2) + '\n')
         if darwin_llvm is None:
@@ -792,6 +798,8 @@ def main():
                         help='link the compiler with ThinLTO instead of fat LTO (the unprofiled hourly canary)')
     parser.add_argument('--buck-report', type=Path, help='write the Buck2 report for an unprofiled Linux bundle')
     parser.add_argument('--llvm-profdata', help='llvm-profdata matching the pinned rustc, for --train-profile')
+    parser.add_argument('--platform-seals', type=Path,
+                        help='public platform pack signatures from the release being reproduced')
     parser.add_argument('--docs-signing-key', type=Path,
                         help='Ed25519 PKCS#8 DER key to sign share/hirsel/docs/manifest.v1 (or HIRSEL_DOCS_SIGNING_KEY)')
     parser.add_argument('--docs-trust-root', type=Path, help='override release-trust root.pub for docs signing')
@@ -809,6 +817,7 @@ def main():
     if docs_signing_key is not None and not docs_signing_key.is_file():
         parser.error(f'docs signing key not found: {docs_signing_key}')
     docs_opts = dict(
+        platform_seals=args.platform_seals.resolve() if args.platform_seals else None,
         docs_signing_key=docs_signing_key.resolve() if docs_signing_key else None,
         docs_trust_root=docs_trust_root.resolve() if docs_trust_root else None,
         docs_trust_keys=docs_trust_keys.resolve() if docs_trust_keys else None,

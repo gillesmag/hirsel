@@ -194,6 +194,7 @@ fn module_options(
         runtime: PathBuf::new(),
         link: super::super::Link::Driver(PathBuf::new()),
         cas: PathBuf::new(),
+        platform: None,
         output: PathBuf::new(),
         module_exports: Vec::new(),
         root_limit: 0,

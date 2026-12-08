@@ -110,12 +110,48 @@ impl Unit {
     }
 }
 
+/// Private disk custody between walking a whole installation and optimizing
+/// individual modules. Only the module being lowered needs its source annexes.
+#[derive(Clone)]
+pub(in crate::native) struct StagedStdUnit {
+    body: super::super::object_product::LinkRange,
+    annex: super::super::object_product::LinkRange,
+    code: BodyRef,
+    functions: usize,
+    builtins: Vec<u32>,
+    values: crate::instances::Bindings,
+    pub(in crate::native) owner: ContentHash,
+    pub(in crate::native) files: Vec<Arc<str>>,
+}
+
+impl StagedStdUnit {
+    pub(in crate::native) fn load(self) -> io::Result<Unit> {
+        let bytes = self.annex.read()?;
+        let annex = Annex::read_frame(
+            &bytes,
+            self.functions,
+            &crate::code_admission::limits::local_budget().debit(),
+        )
+        .map_err(io::Error::other)?;
+        Ok(Unit {
+            code: self.code,
+            module: UnitModule::Encoded(self.body.read()?.into(), self.values.clone()),
+            values: self.values,
+            annex: Arc::new(annex),
+            builtins: self.builtins,
+            memo: None,
+            coverage: None,
+        })
+    }
+}
+
 /// Prepare a release std unit from the same canonical body and computed
 /// constant bindings as a program's release publication.
 pub(in crate::native) fn prepare_std_unit(
     instance: &crate::instances::InstanceBody,
     sources: &hirsel_core_ir::source::SourcePositions<'_>,
-) -> io::Result<Unit> {
+    spool: &super::super::object_product::Spool,
+) -> io::Result<StagedStdUnit> {
     let annex = instance.annex(sources)?;
     let body = ObjectRef {
         hash: instance.body,
@@ -129,7 +165,7 @@ pub(in crate::native) fn prepare_std_unit(
             len: bytes.len() as u64,
         },
     );
-    Ok(Unit {
+    let unit = Unit {
         code,
         module: UnitModule::Encoded(Arc::clone(&instance.code), instance.values.clone()),
         values: instance.values.clone(),
@@ -137,6 +173,22 @@ pub(in crate::native) fn prepare_std_unit(
         builtins: instance_builtins(instance),
         memo: None,
         coverage: None,
+    };
+    Ok(StagedStdUnit {
+        owner: unit.owner()?,
+        functions: unit.annex.0.len(),
+        files: unit
+            .annex
+            .sites()
+            .map(|s| s.file.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
+        code,
+        body: spool.put(&instance.code, crate::store::checksum(&instance.code))?,
+        annex: spool.put(&bytes, crate::store::checksum(&bytes))?,
+        builtins: unit.builtins,
+        values: unit.values,
     })
 }
 

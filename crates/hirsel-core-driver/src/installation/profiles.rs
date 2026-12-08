@@ -267,9 +267,6 @@ impl Installed {
         scratch: &Path,
         meter: &mut Meter,
     ) -> io::Result<()> {
-        let std = self.product(compiler, "std")?.ok_or_else(|| {
-            io::Error::other("toolchain images require the installed std product")
-        })?;
         let archives = self.cache();
         let held = hirsel_bundled::TOOLCHAIN
             .iter()
@@ -283,17 +280,40 @@ impl Installed {
                     .is_file()
             })
             .collect::<Vec<_>>();
-        if held.is_empty() {
-            return Ok(());
+        if !held.is_empty() {
+            self.archive_image(compiler, scratch, &held, meter)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn archive_image(
+        &self,
+        compiler: hirsel_core_ids::CompilerIdentity,
+        scratch: &Path,
+        held: &[Id],
+        meter: &mut Meter,
+    ) -> io::Result<std::sync::Arc<CoreImage>> {
+        let packages = hirsel_pkg::package_dir::PackageDir::toolchain_dependencies(held, || {
+            Ok(Some(hirsel_pkg::installed::InstalledPackages(self.cache())))
+        })?;
+        self.package_image(compiler, scratch, packages, meter)
+    }
+
+    pub(super) fn package_image(
+        &self,
+        compiler: hirsel_core_ids::CompilerIdentity,
+        scratch: &Path,
+        packages: Vec<crate::PackageManifest>,
+        meter: &mut Meter,
+    ) -> io::Result<std::sync::Arc<CoreImage>> {
+        let std = self.product(compiler, "std")?.ok_or_else(|| {
+            io::Error::other("toolchain images require the installed std product")
+        })?;
+        if packages.is_empty() {
+            return Ok(std);
         }
         let mut request = CheckRequest::library_request(None, scratch)?;
-        request.inputs.packages.extend(
-            hirsel_pkg::package_dir::PackageDir::toolchain_dependencies(&held, || {
-                Ok(Some(hirsel_pkg::installed::InstalledPackages(
-                    archives.clone(),
-                )))
-            })?,
-        );
+        request.inputs.packages.extend(packages);
         if !request.use_image(std)? {
             return Err(io::Error::other(
                 "installed std product does not match the bundled libraries",
@@ -305,7 +325,10 @@ impl Installed {
         };
         // No package of the request is its head: every toolchain package is imaged.
         crate::image::use_package_images(compiler, &mut request, None, &stores, None, meter)?
-            .map(|_| ())
-            .ok_or_else(|| io::Error::other("an installed toolchain package does not check"))
+            .ok_or_else(|| io::Error::other("an installed toolchain package does not check"))?;
+        request
+            .library
+            .image()
+            .ok_or_else(|| io::Error::other("missing composed library image"))
     }
 }

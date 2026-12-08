@@ -564,35 +564,61 @@ impl CoreImage {
                 ))
             })?;
             self.bodies.get_or_try_init(id as u64, || {
-                let record = directory.definitions[path];
-                let (store, reader) = self
-                    .composition
-                    .as_ref()
-                    .and_then(|c| c.package(&path.0.package))
-                    .unwrap_or((&self.store, &self.reader));
-                let head = store
-                    .get_body_head(record)?
-                    .ok_or_else(|| self.body_miss(record))?;
-                crate::meter::count(crate::meter::Count::ImageBodies, 1);
-                crate::meter::count(
-                    crate::meter::Count::ImageBodyBytes,
-                    head.head().len() as u64,
-                );
-                let source = crate::body::IrSource {
-                    store: store.clone(),
-                    reader: Some(Arc::clone(reader)),
-                };
-                let mut body = DefinitionProduct::from_head(
-                    &head,
-                    record,
-                    |head| reader.decode_unrelocated(|| crate::body::decode_head(head)),
-                    source,
-                )
-                .ok_or_else(|| self.body_miss(record))?;
-                bind_record_sites(&mut body, &directory.headers);
-                Ok(Arc::new(body))
+                self.read_body(&directory, path, directory.definitions[path])
             })
         })
+    }
+
+    pub(crate) fn read_body(
+        &self,
+        directory: &ImageDirectory,
+        path: &DefPath,
+        record: ContentHash,
+    ) -> io::Result<Arc<DefinitionProduct>> {
+        let (store, reader) = self
+            .composition
+            .as_ref()
+            .and_then(|c| c.package(&path.0.package))
+            .unwrap_or((&self.store, &self.reader));
+        let head = store
+            .get_body_head(record)?
+            .ok_or_else(|| self.body_miss(record))?;
+        crate::meter::count(crate::meter::Count::ImageBodies, 1);
+        crate::meter::count(
+            crate::meter::Count::ImageBodyBytes,
+            head.head().len() as u64,
+        );
+        let source = crate::body::IrSource {
+            store: store.clone(),
+            reader: Some(Arc::clone(reader)),
+        };
+        let mut body = DefinitionProduct::from_head(
+            &head,
+            record,
+            |head| reader.decode_unrelocated(|| crate::body::decode_head(head)),
+            source,
+        )
+        .ok_or_else(|| self.body_miss(record))?;
+        bind_record_sites(&mut body, &directory.headers);
+        Ok(Arc::new(body))
+    }
+
+    /// Keep the checked directory and relocation tables, and scope decoded
+    /// bodies and files to one batch of the offline native prebuild.
+    pub(crate) fn prebuild_reader(&self) -> Self {
+        Self {
+            store: self.store.clone(),
+            identity: self.identity,
+            source_stamp: self.source_stamp,
+            directory_hash: self.directory_hash,
+            directory: self.directory.clone(),
+            declarations: self.declarations.clone(),
+            files: Default::default(),
+            bodies: Default::default(),
+            indexed: self.indexed.clone(),
+            reader: self.reader.clone(),
+            composition: self.composition.clone(),
+        }
     }
     pub(crate) fn declarations(&self) -> io::Result<Arc<Library>> {
         let _image = crate::meter::ImageIndex::start(crate::meter::ImageIndexKind::Access);

@@ -26,6 +26,41 @@ pub struct Prebuilt {
 }
 
 impl CheckProduct {
+    /// Share the immutable image tables, but release decoded bodies, files and
+    /// materialization memo entries when a batch of offline work finishes.
+    pub(crate) fn prebuild_batch(&self, image: &CoreImage) -> Self {
+        Self {
+            image: Some(Arc::new(image.prebuild_reader())),
+            shared: Arc::default(),
+            ..self.clone()
+        }
+    }
+
+    /// The fixed roots of the checked library, shared by both native engines.
+    /// A template or a refused body has no program-independent machine code.
+    pub(crate) fn fixed_library_roots(
+        &self,
+        include: impl Fn(&PackageId) -> bool,
+    ) -> Result<Vec<Identity>, NativeStop> {
+        let image = self.image.as_ref().ok_or_else(|| {
+            NativeStop::Entry("a library prebuild requires a checked image".into())
+        })?;
+        let directory = image.directory()?;
+        let mut roots = Vec::new();
+        for (definition, &record) in directory
+            .definitions
+            .iter()
+            .filter(|(d, _)| include(&d.0.package))
+        {
+            let body = image.read_body(&directory, definition, record)?;
+            if body.check.function.is_some() && body.check.template.is_none() {
+                roots.push(Identity::plain(definition.clone()));
+            }
+        }
+        roots.sort();
+        Ok(roots)
+    }
+
     /// Emit every plain instance of this product's image for a development
     /// request on `target` linking `runtime` with `link`; `scratch` holds what
     /// the emission writes outside the image's store.
@@ -47,7 +82,17 @@ impl CheckProduct {
         link: Link,
         scratch: &Path,
     ) -> Result<(Prebuilt, crate::installation::PreparedLibrary), NativeStop> {
-        let options = &NativeOptions::development(
+        let image = self
+            .image
+            .as_ref()
+            .ok_or_else(|| NativeStop::Entry("a prebuild emits an image's instances".into()))?;
+        // An installation writes its image's shipped objects themselves.
+        let library = Store::cas_artifact(
+            &image
+                .store_root()
+                .join(crate::native::recipe_build::LIBRARY_OBJECTS),
+        )?;
+        let options = NativeOptions::development(
             self.compiler,
             target,
             runtime,
@@ -55,17 +100,22 @@ impl CheckProduct {
             scratch.join("program"),
             crate::store::collect::user()?,
         );
-        let image = self
-            .image
-            .as_ref()
-            .ok_or_else(|| NativeStop::Entry("a prebuild emits an image's instances".into()))?;
+        self.prepare_fixed_library(
+            image,
+            &options,
+            &library,
+            self.fixed_library_roots(|_| true)?,
+        )
+    }
+
+    pub(crate) fn prepare_fixed_library(
+        &self,
+        image: &CoreImage,
+        options: &NativeOptions,
+        library: &Store,
+        roots: Vec<Identity>,
+    ) -> Result<(Prebuilt, crate::installation::PreparedLibrary), NativeStop> {
         let mut inputs = crate::native::native_inputs(self, options).map_err(NativeStop::Input)?;
-        // An installation writes its image's shipped objects themselves.
-        let library = Store::cas_artifact(
-            &image
-                .store_root()
-                .join(crate::native::recipe_build::LIBRARY_OBJECTS),
-        )?;
         inputs.library = Some(library.clone());
         if let Some(records) = &mut inputs.records {
             records.library = Some(library.clone());
@@ -80,13 +130,7 @@ impl CheckProduct {
         // No prior reach record: every instance walks its own record or body.
         let no_damage = std::collections::BTreeSet::new();
         let mut instances = Vec::new();
-        let directory = image.directory().map_err(NativeStop::Input)?;
-        for definition in directory.definitions.keys() {
-            let product = self.demand_body(definition).map_err(NativeStop::Input)?;
-            if product.check.function.is_none() || product.check.template.is_some() {
-                continue;
-            }
-            let key = Identity::plain(definition.clone());
+        for key in roots {
             // A plain body reads no closure argument, so each walks alone; its
             // children are emitted as their own roots or by the program.
             match self.instance_step(
@@ -127,7 +171,7 @@ impl CheckProduct {
         prebuilt.instances = objects.len();
         prebuilt.compiled = objects.iter().filter(|o| o.compiled).count();
         prebuilt.recipe_compiled =
-            self.prebuild_recipe_objects(&instances, &materialized, options, &library)?;
+            self.prebuild_recipe_objects(&instances, &materialized, options, library)?;
         Ok((prebuilt, prepared))
     }
 }

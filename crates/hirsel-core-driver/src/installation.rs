@@ -43,10 +43,12 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 mod exec_helper;
+mod platform;
 pub(crate) mod prepared;
 #[cfg(test)]
 mod prepared_laws;
 mod profiles;
+pub use platform::PlatformPack;
 pub(crate) use prepared::{PreparedLibrary, PreparedObjects};
 
 /// The installed compiler's name in its prefix.

@@ -178,7 +178,7 @@ class HostProduct(unittest.TestCase):
                 docs_manifest_sha256=manifest_sha,
             )
             registration = dict(
-                version=11,
+                version=12, platform={},
                 prepared={},
                 products={name: f'products/{name}' for name in ('core', 'std')},
                 **registered,

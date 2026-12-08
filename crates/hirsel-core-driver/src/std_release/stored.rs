@@ -93,6 +93,7 @@ pub(super) fn load_record(
     };
     let sound = record.schema == STD_SCHEMA
         && !record.parts.is_empty()
+        && record.lent.len() == record.exports.len()
         && record
             .parts
             .iter()
@@ -117,8 +118,10 @@ pub(super) fn whole(store: &Store, key: ContentHash, record: &StdRecord) -> io::
     if record.prebuilt {
         return Ok(true);
     }
-    if !store.has_blob(record.lent.address)? {
-        return Ok(false);
+    for blob in &record.lent {
+        if !store.has_blob(blob.address)? {
+            return Ok(false);
+        }
     }
     for i in 0..record.parts.len() {
         if !store.has_keyed_blob(code_name(key, i)?)? {
@@ -230,37 +233,57 @@ pub(super) fn record_files(record: &StdRecord) -> Vec<(&str, ContentHash)> {
 
 impl StdSide {
     pub(crate) fn lent_key(&self) -> Option<ContentHash> {
-        self.lent.map(|blob| blob.address)
+        match self.lent.as_slice() {
+            [] => None,
+            [one] => Some(one.address),
+            frames => Some(ContentHash::of_parts(
+                "hirsel.std-lending-modules.v1",
+                frames.iter().map(|blob| blob.address.0.as_slice()),
+            )),
+        }
     }
 
     /// The inliner reads the original bitcode. The store verifies the frame
     /// against the same record that supplies its content address to cache keys.
     pub(crate) fn lent_bytes(&self) -> Result<Vec<u8>, NativeStop> {
-        let Some(blob) = self.lent else {
-            return Ok(Vec::new());
-        };
-        let frame = self
-            .parts
-            .store
-            .as_ref()
-            .expect("a std side with lent bodies has a store")
-            .get_blob(blob)?
-            .ok_or_else(|| NativeStop::Entry("the release std's lent bodies are missing".into()))?;
-        Ok(decompress(&frame)?)
+        let mut modules = Vec::with_capacity(self.lent.len());
+        for &blob in &self.lent {
+            let frame = self
+                .parts
+                .store
+                .as_ref()
+                .expect("a std side with lent bodies has a store")
+                .get_blob(blob)?
+                .ok_or_else(|| {
+                    NativeStop::Entry("the release std's lent bodies are missing".into())
+                })?;
+            modules.push(decompress(&frame)?);
+        }
+        if modules.len() <= 1 {
+            return Ok(modules.pop().unwrap_or_default());
+        }
+        hirsel_llvm_lazy::join_lent(&modules).map_err(|message| NativeStop::Emit {
+            definition: self
+                .parts
+                .instance
+                .as_ref()
+                .expect("a nonempty std side")
+                .definition
+                .clone(),
+            message,
+        })
     }
 }
 
 /// The rows of `rows` that name a file a site of `units` is in.
 pub(super) fn named_rows<'a>(
-    units: impl Iterator<Item = &'a Unit>,
+    names: impl Iterator<Item = &'a std::sync::Arc<str>>,
     rows: &[SourceRow],
 ) -> Result<Vec<SourceRow>, NativeStop> {
     let mut files = BTreeSet::new();
-    for unit in units {
-        for site in unit.annex().sites() {
-            if !files.contains(&*site.file) {
-                files.insert(std::sync::Arc::clone(&site.file));
-            }
+    for name in names {
+        if !files.contains(&**name) {
+            files.insert(std::sync::Arc::clone(name));
         }
     }
     files

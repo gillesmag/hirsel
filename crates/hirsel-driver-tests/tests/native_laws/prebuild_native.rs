@@ -215,3 +215,133 @@ fn a_prebuilt_image_compiles_no_plain_library_object() {
     let (reached, compiled) = plain_library_objects(&product, &entry, &other);
     assert_eq!(compiled, reached, "other options compile their own objects");
 }
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn prebuilt_package_release_is_reproducible_and_refuses_a_damaged_pack() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let compiler = hirsel_compiler_id::IDENTITY;
+    let mut inputs = hirsel_driver_fixtures::native_source_inputs(
+        "pub fn main() -> Result[(), Exit] { Error(Exit(status: runner.leaf.tag())) }\n",
+        root,
+    );
+    let mut app = inputs.packages.remove(0);
+    app.dependencies.push(package("runner"));
+    let mut source = String::new();
+    for index in 0..65 {
+        source.push_str(&format!("pub fn leaf_{index}() -> u8 {{ 6u8 }}\n"));
+    }
+    source.push_str("pub fn tag() -> u8 { platform.leaf.increment(leaf_0()) }\n");
+    std::fs::write(
+        root.join("increment.hirsel"),
+        "pub fn increment(x: u8) -> u8 { x + 1u8 }\n",
+    )
+    .unwrap();
+    inputs.packages.push(PackageManifest::mapped(
+        root,
+        package("platform"),
+        vec![("increment.hirsel".into(), "leaf".into())],
+        true,
+        vec![package("core")],
+    ));
+    std::fs::write(root.join("leaf.hirsel"), source).unwrap();
+    inputs.packages.push(PackageManifest::mapped(
+        root,
+        package("runner"),
+        vec![("leaf.hirsel".into(), "leaf".into())],
+        true,
+        vec![package("core"), package("platform")],
+    ));
+    let image = PackageProduct::sources(
+        compiler,
+        inputs,
+        &root.join("images"),
+        &mut Meter::new(false),
+    )
+    .unwrap()
+    .image;
+    let dev = |cas: &str| standalone_options(Backend::Cranelift, &root.join(cas));
+    let (library, _) = prebuild_check(&image, &root.join("producer"), vec![], None);
+    let signer = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[0x5a; 32]).unwrap();
+    let options = dev("publish");
+    let selection =
+        hirsel_core_driver::installation::PlatformPack::publish(root, &library, &options, &signer)
+            .unwrap();
+    let path = hirsel_core_driver::installation::PlatformPack::path(root, &selection);
+    let open = |selected| {
+        hirsel_core_driver::installation::PlatformPack::open(
+            &path,
+            compiler,
+            &options.target,
+            selected,
+        )
+    };
+    let pack = open(&selection).unwrap();
+    let release = |cas: &str| {
+        configured(
+            standalone_options(Backend::Llvm, &root.join(cas)),
+            |options| {
+                options.optimize = true;
+                options.platform = Some(pack.clone());
+            },
+        )
+    };
+    let cold = release("cold");
+    let (checked, entry) = prebuild_check(
+        &image,
+        &root.join("check"),
+        vec![app],
+        Some("app@1/main/main"),
+    );
+    let (reached, compiled) = plain_library_objects(&checked, &entry, &dev("source-dev"));
+    assert!(reached > 0 && compiled > 0);
+    let mut packed_dev = dev("packed-dev");
+    packed_dev.platform = Some(pack.clone());
+    assert_eq!(
+        plain_library_objects(&checked, &entry, &packed_dev),
+        (reached, 0)
+    );
+    let entry = entry.unwrap();
+    let code = crate::code_store::CodeStore::new(root.join("code"));
+    let reached = checked.reachable(&entry, cold.instance_limit).unwrap();
+    let publication = checked
+        .publish_release(&entry, &reached, &cold, &code, 16 << 20)
+        .unwrap();
+    let side = std_side(&publication, &cold, None).unwrap().unwrap();
+    assert!(side.roots.contains(&Identity::plain(
+        DefPath::from_full("runner@1/leaf/tag").unwrap()
+    )));
+    let built = checked.build(&entry, &cold).unwrap();
+    assert!(built.linked);
+    assert_eq!(built.reach.std_lowered, 0);
+    let status = Command::new(&built.executable).status().unwrap();
+    assert_eq!(status.code(), Some(7));
+    let bytes = std::fs::read(&built.executable).unwrap();
+    let warm = checked.build(&entry, &cold).unwrap();
+    let independent = checked.build(&entry, &release("independent")).unwrap();
+    assert!(!warm.linked && independent.linked);
+    assert!(bytes == std::fs::read(warm.executable).unwrap());
+    assert!(bytes == std::fs::read(independent.executable).unwrap());
+
+    let mut substitute = selection.clone();
+    substitute.public = [0; 32];
+    assert!(open(&substitute).is_err());
+    let mut bytes = std::fs::read(&path).unwrap();
+    let index = hirsel_store::hpack::index_start(&bytes).unwrap() as usize;
+    // Damage every payload while preserving the authenticated index.
+    for byte in &mut bytes[24..index] {
+        *byte ^= 1;
+    }
+    std::fs::write(&path, &bytes).unwrap();
+    let mut damaged = release("damaged");
+    damaged.platform = Some(pack);
+    let error = checked.build(&entry, &damaged).err().unwrap().to_string();
+    assert!(error.contains("damaged signed package entry"), "{error}");
+    bytes[0] ^= 1;
+    std::fs::write(&path, bytes).unwrap();
+    assert_eq!(
+        open(&selection).err().unwrap().kind(),
+        std::io::ErrorKind::InvalidData
+    );
+}

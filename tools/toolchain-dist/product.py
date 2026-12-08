@@ -115,6 +115,12 @@ def host_inventory(product, target, files, registration, recipe):
     required = {path for path in operands if path.startswith('link/kit/')}
     if recipe['target'] != target or not required or not required <= kit:
         raise ValueError(f'{target}: host link kit is missing registered operands')
+    selection = registration.get('platform', {}).get(target)
+    if selection is not None:
+        key, root = bytes(selection['public']), bytes(selection['root'])
+        if len(key) != 32 or len(root) != 32:
+            raise ValueError(f'{target}: invalid platform pack selection')
+        roles['assembly'].add(f'core-packages/platform/{key.hex()}-{root.hex()}.hpack')
     helper = registration['exec_helpers'][target]
     roles['assembly'].update({link, helper, host['llvm_library'],
                               *runtimes.values(), *kit})

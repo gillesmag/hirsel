@@ -742,7 +742,8 @@ fn write_valid_toolchain_registration(root: &Path) {
         })
         .collect();
     let registration = json!({
-        "version": 11,
+        "version": 12,
+            "platform": {},
         "source_targets": source_targets,
         "products": {},
         "prepared": {},

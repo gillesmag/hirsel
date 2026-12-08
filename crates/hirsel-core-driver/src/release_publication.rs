@@ -38,7 +38,7 @@ use binding::{Bindings, bind_module, source_bindings};
 pub(super) use binding::{Sources, bind_annexes, source_rows, std_sources};
 #[path = "recipe_unit.rs"]
 mod unit;
-pub(super) use unit::prepare_std_unit;
+pub(super) use unit::{StagedStdUnit, prepare_std_unit};
 use unit::{file_digests, instance_builtins, memo_key, prepare_unit};
 #[path = "place_image.rs"]
 mod place_image;

@@ -6,8 +6,8 @@
 //!   whole, less the held roots, in several modules with
 //!   their dependencies. It runs the full optimizer on each and generates every
 //!   part's machine code into the image's own store ([`PREBUILT`]), once per
-//!   toolchain and target. A build over that image whose units agree with the
-//!   side's takes it, and lowers and generates none of it.
+//!   toolchain and target. A registered platform pack supplies these parts for
+//!   its checked libraries when their units agree with the program.
 //! - reached: any other build lowers the plain roots its own closure reaches
 //!   into its side of the content store, keeping in the program the plain roots its
 //!   helpers and specialised library instances call, so their call chains
@@ -39,7 +39,7 @@
 //! program. A body copied into a program keeps the unit's site references
 //! and step charges; each call it keeps reaches the unit's part under the
 //! same five contracts.
-use super::recipe_build::Unit;
+use super::recipe_build::{StagedStdUnit, Unit};
 use super::*;
 use crate::native::{NativeOptions, NativeStop, ObjectProduct};
 use crate::native_object::{self, Adjacency};
@@ -55,6 +55,8 @@ mod finish;
 use finish::finish;
 #[path = "std_release/held.rs"]
 mod held;
+#[path = "std_release/image.rs"]
+mod image;
 #[path = "std_release/select.rs"]
 mod select;
 #[path = "std_release/stored.rs"]
@@ -64,7 +66,7 @@ use stored::{
     write_prebuilt_object,
 };
 
-const STD_SCHEMA: u32 = 15;
+const STD_SCHEMA: u32 = 16;
 
 /// The largest body, in LLVM instructions after the std's optimiser, the std
 /// lends a program's inliner. LLVM's inline cost decides each call site; this
@@ -105,8 +107,8 @@ struct StdRecord {
     /// [`code_name`]; its object, generated when a program first links the
     /// part ([`StdSide::objects`]), under [`part_name`] in the side's store.
     parts: Vec<StdPart>,
-    /// The checked blob of the bodies the unit lends: one frame of LLVM bitcode.
-    lent: Bare,
+    /// One checked bitcode frame per module, in the order of its exports.
+    lent: Vec<Bare>,
 }
 
 /// One part of a release std: its definition's symbol (empty for a unit
@@ -128,7 +130,7 @@ pub struct StdSide {
     /// The std's parts, which [`StdSide::objects`] links.
     pub(crate) parts: StdParts,
     /// The bodies the std lends a program's inliner, loaded only when it runs.
-    pub(crate) lent: Option<Bare>,
+    pub(crate) lent: Vec<Bare>,
     /// How many units this build lowered for the side: none when the shared
     /// cache held it.
     pub lowered: u64,
@@ -136,11 +138,34 @@ pub struct StdSide {
 
 /// The units a side lowers, each reached from its roots.
 #[derive(Clone)]
-struct SideUnits {
+struct SideUnits<U> {
     roots: Vec<Identity>,
-    units: BTreeMap<Identity, Unit>,
+    units: BTreeMap<Identity, U>,
     /// The source rows of the files the units' sites name.
     files: Vec<SourceRow>,
+}
+
+trait LowerUnit: Clone {
+    fn owner(&self) -> io::Result<ContentHash>;
+    fn load(self) -> io::Result<Unit>;
+}
+
+impl LowerUnit for Unit {
+    fn owner(&self) -> io::Result<ContentHash> {
+        Unit::owner(self)
+    }
+    fn load(self) -> io::Result<Unit> {
+        Ok(self)
+    }
+}
+
+impl LowerUnit for StagedStdUnit {
+    fn owner(&self) -> io::Result<ContentHash> {
+        Ok(self.owner)
+    }
+    fn load(self) -> io::Result<Unit> {
+        StagedStdUnit::load(self)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -182,7 +207,7 @@ pub(crate) fn std_side(
         summaries: BTreeMap::new(),
         points: BTreeMap::new(),
         parts: StdParts::default(),
-        lent: None,
+        lent: Vec::new(),
         lowered: 0,
     };
     // A coverage build of a library package flags its bodies in the
@@ -196,7 +221,7 @@ pub(crate) fn std_side(
     if covered {
         return Ok(empty(side_key(kin, false, &[], &[], &[])?));
     }
-    if let Some(side) = prebuilt_side(units, library, kin, rows)? {
+    if let Some(side) = prebuilt_side(units, library, kin, rows, options)? {
         return Ok(side);
     }
     let (roots, reached) = if options.output_kind == hirsel_core_layout::OutputKind::Module {
@@ -216,7 +241,12 @@ pub(crate) fn std_side(
         .collect();
     let side_units = SideUnits {
         roots,
-        files: named_rows(units.values(), rows)?,
+        files: named_rows(
+            units
+                .values()
+                .flat_map(|u| u.annex().sites().map(|s| &s.file)),
+            rows,
+        )?,
         units,
     };
     let (shared, remote) = (Store::cas(&options.cas)?, remote::for_build(options));
@@ -233,26 +263,36 @@ fn prebuilt_side(
     library: Option<&Path>,
     kin: ContentHash,
     rows: &[SourceRow],
+    options: &NativeOptions,
 ) -> Result<Option<StdSide>, NativeStop> {
-    let Some(path) = library
-        .map(|root| root.join(PREBUILT))
-        .filter(|path| path.is_dir())
-    else {
-        return Ok(None);
+    let store = if let Some(pack) = &options.platform {
+        // A registered pack is the sole source of shipped machine code.
+        pack.release_store()
+    } else {
+        let Some(path) = library
+            .map(|root| root.join(PREBUILT))
+            .filter(|path| path.is_dir())
+        else {
+            return Ok(None);
+        };
+        Store::cas_artifact(&path)?
     };
-    let store = Store::cas_artifact(&path)?;
     let Some(key) = store
         .get(prebuilt_name(kin)?)?
         .and_then(|bytes| decode::<ContentHash>(&bytes))
     else {
         return Ok(None);
     };
-    let Some(record) = load_record(&store, key, kin)? else {
+    let Some(mut record) = load_record(&store, key, kin)? else {
         return Ok(None);
     };
     for (identity, owner) in &record.units {
         if let Some(unit) = units.get(identity)
-            && unit.owner()? != *owner
+            && (unit.owner()? != *owner
+                || options
+                    .coverage
+                    .as_ref()
+                    .is_some_and(|scope| scope.contains(&identity.definition.0.package)))
         {
             return Ok(None);
         }
@@ -262,6 +302,15 @@ fn prebuilt_side(
             return Ok(None);
         }
     }
+    // A program imports bodies only from modules defining a root in its
+    // checked closure. Calls left uninlined resolve to the shipped objects.
+    let symbols: BTreeSet<_> = units.keys().map(Identity::symbol).collect();
+    record.lent = record
+        .lent
+        .into_iter()
+        .zip(&record.exports)
+        .filter_map(|(blob, exports)| (!exports.is_disjoint(&symbols)).then_some(blob))
+        .collect();
     side(&store, key, record, 0).map(Some)
 }
 
@@ -269,160 +318,33 @@ pub use stored::PREBUILT;
 use stored::prebuilt_name;
 
 impl CheckProduct {
-    /// The library image's plain roots: a plain identity of each non-generic
-    /// function the image checked whole, in identity order.
-    fn std_plain_roots(&self) -> Result<Vec<Identity>, NativeStop> {
-        let image = self
-            .image
-            .as_ref()
-            .ok_or_else(|| NativeStop::Entry("the release std is an image's".into()))?;
-        let directory = image.directory().map_err(NativeStop::Input)?;
-        let mut roots = Vec::new();
-        for definition in directory.definitions.keys() {
-            let product = self.demand_body(definition).map_err(NativeStop::Input)?;
-            if product.check.function.is_none() || product.check.template.is_some() {
-                continue;
-            }
-            roots.push(Identity::plain(definition.clone()));
-        }
-        roots.sort();
-        Ok(roots)
-    }
-
-    /// The units of the prebuilt release std of this product's library
-    /// image: every plain root the image checked whole and what it reaches,
-    /// less each held root, prepared as a recipe names them. Reads the library
-    /// image only.
-    fn image_side(
-        &self,
-        target: hirsel_core_layout::Target,
-    ) -> Result<(SideUnits, Vec<ModuleRoots>), NativeStop> {
-        let plain = self.std_plain_roots()?;
-        // Every reached instance stays materialised until partitioning, so
-        // each keeps a compact recipe, decoded only while it is used.
-        let mut materialized = crate::instances::InstanceSet::compact().for_target(Some(target));
-        // A root whose walk stops is left out alone; a program reaching it
-        // lowers it itself and stops there.
-        let mut walks = Vec::new();
-        for root in plain {
-            if let Ok(walked) =
-                self.instances_into([root.clone()], SIDE_INSTANCE_LIMIT, &mut materialized)
-            {
-                walks.push((root, walked));
-            }
-        }
-        let mut held = BTreeSet::new();
-        for (root, _) in &walks {
-            let instance = materialized.get(root);
-            if held::root(&*instance.transient_ir()?, instance.function) {
-                held.insert(root.clone());
-            }
-        }
-        let mut reached = BTreeSet::new();
-        let mut roots = Vec::new();
-        let mut groups = BTreeMap::<_, ModuleRoots>::new();
-        for (root, walked) in walks {
-            if !held.contains(&root) {
-                let path = &root.definition.0;
-                let group = groups
-                    .entry((path.package.clone(), path.modules.clone()))
-                    .or_default();
-                group.roots.push(root.clone());
-                group.reached.extend(walked.iter().cloned());
-                reached.extend(walked);
-                roots.push(root);
-            }
-        }
-        let items = reached
-            .iter()
-            .map(|i| materialized.get(i).anchored_items())
-            .collect::<io::Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
-        let map = self.native_sources(&items)?;
-        let rows = super::recipe_build::source_rows(&map)?;
-        let sources = map.positions();
-        let mut units = BTreeMap::new();
-        for identity in reached {
-            let instance = materialized.get(&identity);
-            let unit = super::recipe_build::prepare_std_unit(instance, &sources)?;
-            units.insert(identity, unit);
-        }
-        let weights: BTreeMap<_, usize> = units
-            .iter()
-            .map(|(identity, unit)| {
-                let size = unit
-                    .unbound()
-                    .functions
-                    .iter()
-                    .filter_map(|f| f.body.as_ref())
-                    .map(|body| body.insts.len())
-                    .sum();
-                (identity, size)
-            })
-            .collect();
-        // Keep siblings together for interprocedural optimization. Place the
-        // largest groups first and count each shared dependency only once
-        // toward the module holding it.
-        let mut groups: Vec<_> = groups.into_values().collect();
-        groups.sort_by_cached_key(|group| {
-            std::cmp::Reverse(
-                group
-                    .reached
-                    .iter()
-                    .map(|identity| weights[identity])
-                    .sum::<usize>(),
-            )
-        });
-        let mut modules: Vec<ModuleRoots> = (0..4).map(|_| ModuleRoots::default()).collect();
-        for group in groups {
-            let module = modules
-                .iter_mut()
-                .min_by_key(|module| {
-                    module
-                        .reached
-                        .union(&group.reached)
-                        .map(|identity| weights[identity])
-                        .sum::<usize>()
-                })
-                .expect("the prebuild partitions its roots");
-            module.roots.extend(group.roots);
-            module.reached.extend(group.reached);
-        }
-        modules.retain(|module| !module.roots.is_empty());
-        for module in &mut modules {
-            module.roots.sort();
-        }
-        let files = named_rows(units.values(), &rows)?;
-        Ok((
-            SideUnits {
-                roots,
-                units,
-                files,
-            },
-            modules,
-        ))
-    }
-
-    /// The prebuilt release std of this product's library image for release
-    /// builds on `target`, walked and prepared from the image.
-    /// [`PrebuiltStd::lower`] publishes it, with every part's machine code,
-    /// into the image's own store. The side holds its own units, so the
-    /// caller can drop this product, and the bodies its image decoded for the
-    /// walk, before the side's optimiser runs.
+    /// Prepare an installed std for `target`. The caller can drop the checked
+    /// image before [`PrebuiltStd::lower`] optimizes and publishes the parts.
     pub(crate) fn prebuilt_std(&self, target: &str) -> Result<PrebuiltStd, NativeStop> {
         let image = self
             .image
             .as_ref()
             .ok_or_else(|| NativeStop::Entry("the release std is an image's".into()))?;
+        self.prebuilt_std_into(
+            target,
+            Store::cas_artifact(&image.store_root().join(PREBUILT))?,
+            self.fixed_library_roots(|_| true)?,
+        )
+    }
+
+    pub(crate) fn prebuilt_std_into(
+        &self,
+        target: &str,
+        store: Store,
+        roots: Vec<Identity>,
+    ) -> Result<PrebuiltStd, NativeStop> {
         let build = hirsel_core_layout::Target::from_triple(target)
             .ok_or_else(|| NativeStop::Entry(format!("`target` names no target {target}")))?;
-        let (units, modules) = self.image_side(build)?;
+        let (units, modules) = self.image_side(build, roots, &store)?;
         Ok(PrebuiltStd {
             compiler: self.compiler,
             target: target.to_owned(),
-            store: Store::cas_artifact(&image.store_root().join(PREBUILT))?,
+            store,
             units,
             modules,
         })
@@ -435,7 +357,7 @@ pub struct PrebuiltStd {
     compiler: hirsel_core_ids::CompilerIdentity,
     target: String,
     store: Store,
-    units: SideUnits,
+    units: SideUnits<StagedStdUnit>,
     modules: Vec<ModuleRoots>,
 }
 
@@ -449,7 +371,7 @@ impl PrebuiltStd {
         // resident Core units during LLVM optimization.
         let publish = |track_pack_owners: bool,
                        pack_module: bool,
-                       units: SideUnits,
+                       units: SideUnits<StagedStdUnit>,
                        modules: Vec<ModuleRoots>|
          -> Result<(), NativeStop> {
             let generator = Generator {
@@ -474,10 +396,10 @@ impl PrebuiltStd {
 
 /// Lower the side into its pinned cache directory, or the installation's
 /// store for a prebuilt side. A hit lowers no units.
-fn lower(
+fn lower<U: LowerUnit>(
     options: &Generator<'_>,
     kin: ContentHash,
-    side: SideUnits,
+    side: SideUnits<U>,
     cache: &Store,
     modules: Vec<ModuleRoots>,
     remote: Option<std::sync::Arc<Remote>>,
@@ -522,11 +444,16 @@ fn lower(
         points: BTreeMap::new(),
         exports: Vec::new(),
         parts: Vec::new(),
-        lent: Bare::default(),
+        lent: Vec::new(),
     };
-    let mut lent = Vec::new();
     if prebuilt {
         for module in modules {
+            let _context = hirsel_guard::process_memory_context(format!(
+                "prebuilding release code for {} ({} roots, {} instances)",
+                module.roots[0].definition,
+                module.roots.len(),
+                module.reached.len()
+            ));
             let units = module
                 .reached
                 .into_iter()
@@ -535,7 +462,7 @@ fn lower(
                     (identity, unit)
                 })
                 .collect();
-            lent.push(lower_module(
+            lower_module(
                 options,
                 module.roots,
                 units,
@@ -543,10 +470,10 @@ fn lower(
                 &store,
                 key,
                 &mut record,
-            )?);
+            )?;
         }
     } else {
-        lent.push(lower_module(
+        lower_module(
             options,
             record.requested.clone(),
             units,
@@ -554,38 +481,29 @@ fn lower(
             &store,
             key,
             &mut record,
-        )?);
+        )?;
     }
-    let lent = if lent.len() == 1 {
-        lent.pop().expect("one module")
-    } else {
-        hirsel_llvm_lazy::join_lent(&lent).map_err(|message| NativeStop::Emit {
-            definition: record.requested[0].definition.clone(),
-            message,
-        })?
-    };
     record.roots.sort();
     record.summaries.sort_by_key(|(code, _)| *code);
     for (_, points) in record.points.values_mut() {
         points.sort_unstable();
         points.dedup();
     }
-    record.lent = stored::put_lent(&store, &lent)?;
     store.put_keyed(key, &encode(&record)?)?;
     remote.iter().for_each(|r| r.offer_side(&store, key));
     let lowered = record.units.len() as u64;
     Ok((store, key, record, lowered))
 }
 
-fn lower_module(
+fn lower_module<U: LowerUnit>(
     options: &Generator<'_>,
     roots: Vec<Identity>,
-    units: BTreeMap<Identity, Unit>,
+    units: BTreeMap<Identity, U>,
     files: &[SourceRow],
     store: &Store,
     key: ContentHash,
     record: &mut StdRecord,
-) -> Result<Vec<u8>, NativeStop> {
+) -> Result<(), NativeStop> {
     let reached: Vec<Identity> = units.keys().cloned().collect();
     let mut prepared = crate::callable_variants::OrderedUnits::new(
         tempfile::tempfile_in(store.root())?,
@@ -596,7 +514,7 @@ fn lower_module(
     let mut rows = std::collections::HashSet::new();
     for (index, unit) in units.into_values().enumerate() {
         owners.push(unit.owner());
-        let (module, annex) = unit.into_unrelocated(&mut rows);
+        let (module, annex) = unit.load()?.into_unrelocated(&mut rows);
         prepared.insert(index, module)?;
         annexes.push(annex);
     }
@@ -730,6 +648,9 @@ fn lower_module(
                 write_prebuilt_object(store, part_key, &object, &adjacency)?;
                 Ok(())
             })?;
+            // A product store retains unpublished objects on the heap. The
+            // side's selection is published only after all batches succeed.
+            store.commit()?;
         }
     } else {
         for (i, code) in deferred.iter().enumerate() {
@@ -740,7 +661,8 @@ fn lower_module(
     record.summaries.extend(codes.into_iter().zip(summaries));
     crate::source_delta::extend_file_points(&mut record.points, sources)
         .map_err(NativeStop::Entry)?;
-    Ok(program.lent)
+    record.lent.push(stored::put_lent(store, &program.lent)?);
+    Ok(())
 }
 
 /// The instance limit every release std is walked and lowered under: the
@@ -763,7 +685,7 @@ fn side(
         .ok_or_else(|| NativeStop::Entry("the release std has no root".into()))?;
     Ok(StdSide {
         key,
-        lent: Some(record.lent),
+        lent: record.lent,
         lowered,
         roots: record.roots.into_iter().collect(),
         summaries: record.summaries.into_iter().collect(),

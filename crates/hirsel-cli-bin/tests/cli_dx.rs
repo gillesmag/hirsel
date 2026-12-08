@@ -888,7 +888,8 @@ fn write_registration(path: &Path, runtimes: Value, links: Value) {
     std::fs::write(
         path,
         serde_json::to_vec(&json!({
-            "version": 11,
+            "version": 12,
+            "platform": {},
             "prepared": {},
             "products": {},
             "runtimes": runtimes,

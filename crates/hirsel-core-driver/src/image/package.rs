@@ -19,6 +19,7 @@ type Counts = [u32; KINDS];
 const FORMAT: u32 = 3;
 
 /// One composed package image: where its records are and how they are read.
+#[derive(Clone)]
 pub(crate) struct Layer {
     package: PackageId,
     store: Store,
@@ -27,6 +28,7 @@ pub(crate) struct Layer {
     sources: std::ops::Range<u32>,
 }
 /// The package images composed over a toolchain image, children first.
+#[derive(Clone)]
 pub(crate) struct Composition {
     pub toolchain: Arc<CoreImage>,
     layers: Vec<Layer>,

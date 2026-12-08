@@ -104,6 +104,9 @@ pub(super) fn assemble<'a>(
         staging.path().join("image"),
         hirsel_store::collect::user().map_err(|e| unassembled(&e))?,
     );
+    native.platform = installed
+        .platform_pack(ad.identity, &launch_target)
+        .map_err(|e| unassembled(&e))?;
     native.optimize = launch_backend == hirsel_core_ir::release_recipe::Backend::Llvm;
     native.recording = recording;
 

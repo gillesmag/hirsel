@@ -166,6 +166,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         // The link key incorporates any remote builders whose objects it
         // used, and the value records them: `lookup` serves it only while the
         // request's session still trusts each one.
+        platform,
         remote: _,
         verdict_epochs: _,
     } = options;
@@ -211,6 +212,9 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
     }
     if *capture {
         tuple.extend(encode(&hirsel_core_ir::capture::KEY_TAG)?);
+    }
+    if let Some(pack) = platform {
+        tuple.extend(encode(&("hirsel.fixed-library.v1", pack.root))?);
     }
     if *law_timing {
         tuple.extend(encode(&"hirsel.law-timing.v1")?);

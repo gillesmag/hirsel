@@ -132,7 +132,13 @@ pub(crate) fn native_inputs(
         None => crate::tool_inputs::toolchain(&options.link, &options.target, &options.runtime)?,
     };
     let library = (product.image.as_ref())
-        .map(|i| Store::library(&options.cas, &i.store_root(), i.identity))
+        .map(|i| {
+            let cache = Store::library(&options.cas, &i.store_root(), i.identity)?;
+            io::Result::Ok(match &options.platform {
+                Some(pack) => pack.dev_store(cache),
+                None => cache,
+            })
+        })
         .transpose()?;
     // LLVM development objects keep the v4 key, and LLVM release reads full IR.
     let records = if matches!(options.backend, Backend::Cranelift) && !options.optimize {

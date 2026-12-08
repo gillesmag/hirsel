@@ -1,0 +1,27 @@
+pkg_v1.Package(
+    name: "local/platform_pack",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("pack.hirsel", "pack")],
+    dependencies: [
+        ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+        ("platform", Toolchain(package: "platform", major: 1, authority: [])),
+        (
+            "auth",
+            Published(
+                package: "hirsel.ai/auth",
+                major: 1,
+                root: "sha256:97ca4db16f2918b66bd20e9e6b70254f3e10514988a107aa05310ce6f9bba80c",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/durable",
+                    rev: "81feb4393cbae6a663fb4d3d5568bc2c24f85932",
+                    reference: None,
+                    dir: Some("auth"),
+                ),
+                authority: [Dir, Net, Clock, Random, Tasks, Secret],
+            ),
+        ),
+    ],
+)

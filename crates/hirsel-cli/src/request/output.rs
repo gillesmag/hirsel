@@ -46,6 +46,23 @@ pub(super) struct ReachableOutput<'a> {
     pub(super) first_stops: &'a [hirsel_core_driver::GapStop],
 }
 
+pub(super) fn meter(
+    metrics: bool,
+    profile_front: bool,
+) -> Result<Meter, Box<dyn std::error::Error>> {
+    if profile_front && !hirsel_core_ids::published::FRONT_OBSERVER_AVAILABLE {
+        return Err("--profile-front needs the front-observer release compiler".into());
+    }
+    if profile_front && !metrics {
+        return Err("--profile-front requires --metrics".into());
+    }
+    let mut meter = Meter::new(metrics);
+    if profile_front {
+        meter.profile_image_index();
+    }
+    Ok(meter)
+}
+
 impl<'a> Output<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn checked(

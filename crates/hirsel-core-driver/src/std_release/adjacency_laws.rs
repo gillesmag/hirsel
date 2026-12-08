@@ -171,7 +171,7 @@ fn std_adjacency_preserves_reach_after_a_provider_changes() {
             roots: BTreeSet::from([root.clone()]),
             summaries: Default::default(),
             points: Default::default(),
-            lent: None,
+            lent: Vec::new(),
             lowered: 0,
             parts: StdParts {
                 key,
