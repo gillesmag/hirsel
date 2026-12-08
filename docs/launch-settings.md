@@ -136,7 +136,7 @@ Bounds the CLI's connection and call. A timeout after a possible send leaves the
 
 Accepts a `u64` in Places from 1 through 18446744073709551615. Defaults to 64 Places.
 
-Limits how many Places can be live. Every start also needs the tenant and host reservations. Sizes the pack host's memory limit: 4 GiB plus 32 MiB per Place, at most the host's memory.
+Limits how many Places can be live. Every start also needs the tenant and host reservations. The serving pack host defaults to a memory limit of 4 GiB plus 32 MiB per Place, capped by host memory when known, rounded down to whole GiB, with a 4 GiB minimum. On Linux, `RLIMIT_DATA` counts private writable mappings, including pages that have never been faulted in. `HIRSEL_MEMORY_LIMIT` overrides the computed limit.
 
 <a id="host-idle-ms"></a>
 

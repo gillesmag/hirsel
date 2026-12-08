@@ -2745,8 +2745,9 @@ children with an initialized Directory Store. Class lines support
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
 approves the class once, in the Hub's deploy decision. Each Place of the class is a
-**class child**: an authority group like any other, with its own store, its own process
-while live and no grant shared with the Hub or with another child ("Authority groups").
+**class child**, an authority group like any other, with its own store and no grant
+shared with the Hub or another child ("Authority groups"). A live dedicated child runs
+in its own process. A live packed child runs in the shared pack host.
 The Hub holds the class as a `Places` entry grant and uses it through `places.ensure`,
 `places.remove` and `places.list` ([CAP-5](capabilities.md#cap-5-provider-operations)).
 A Store has no managed archive, so a registration that names `pitr_days` is refused

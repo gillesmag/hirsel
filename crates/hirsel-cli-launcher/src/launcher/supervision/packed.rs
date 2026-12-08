@@ -77,10 +77,9 @@ struct StartTokens {
     stderr: Option<u64>,
 }
 
-/// What one live Place adds to the pack host's memory limit: the runtime's own cost of
-/// a Store-backed Place (16 MiB of private writable memory, which `RLIMIT_DATA` counts
-/// whether or not it is resident; the commit message of this limit's change lists it)
-/// and the default root allowance a Place's heap may grow to,
+/// What one live Place adds to the pack host's memory limit. Budget 16 MiB for the
+/// runtime's private writable mappings. Linux `RLIMIT_DATA` counts the full writable
+/// size of sparse Store buffers and task stacks. Add the default root heap allowance,
 /// [`PLACE_DEFAULT_BYTES`](hirsel_config_schema::launch::PLACE_DEFAULT_BYTES).
 const PLACE_BYTES: u64 = (16 << 20) + hirsel_config_schema::launch::PLACE_DEFAULT_BYTES;
 
@@ -784,14 +783,17 @@ mod tests {
 
     const GIB: u64 = 1 << 30;
 
-    /// G-33: 1,000 Store-backed Places cost about 16 GiB of counted memory, so a pack
-    /// host held to a helper's 4 GiB stopped at about 250 of them.
+    /// Keep room for the counted mappings and default heaps at 1,000 Store-backed Places.
     #[test]
     fn a_pack_host_has_room_for_its_places() {
-        let limit = memory_limit(None, 2008, 64 * GIB);
-        assert_eq!(limit, 64 * GIB, "the host's memory caps 2008 Places");
-        assert_eq!(memory_limit(None, 1000, 64 * GIB), 35 * GIB);
-        assert!(memory_limit(None, 1000, 64 * GIB) > 1000 * (16 << 20) + DEFAULT_LIMIT);
+        let host_bytes = 64 * GIB + GIB / 2;
+        assert_eq!(memory_limit(None, 2008, host_bytes), 64 * GIB);
+        let limit = memory_limit(None, 1000, host_bytes);
+        assert_eq!(limit, 35 * GIB);
+        // The 9454 Serving snapshot counted 15,455,052 KiB of writable mappings.
+        let mapped_bytes = 15_455_052 << 10;
+        let heap_allowance = 1000 * hirsel_config_schema::launch::PLACE_DEFAULT_BYTES;
+        assert!(limit >= DEFAULT_LIMIT + mapped_bytes + heap_allowance);
         assert_eq!(memory_limit(None, 64, 0), 6 * GIB, "the default 64 Places");
         assert_eq!(memory_limit(None, 1000, 0), 35 * GIB, "an unknown host");
     }
