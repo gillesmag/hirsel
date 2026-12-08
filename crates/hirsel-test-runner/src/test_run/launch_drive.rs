@@ -11,6 +11,8 @@ pub struct Plan {
     pub jobs: usize,
     pub exclusive: Vec<bool>,
     pub memory: Vec<u64>,
+    /// Hold recording slots until the corresponding rows have folded in order.
+    pub ordered: bool,
 }
 
 /// The process memory cap governing this process and its test children
@@ -96,39 +98,64 @@ fn drive_with_cap(
     let cap = cap.map(u128::from);
     std::thread::scope(|scope| {
         let (done, ended) =
-            std::sync::mpsc::channel::<(u64, std::thread::Result<io::Result<()>>)>();
+            std::sync::mpsc::channel::<(usize, u64, std::thread::Result<io::Result<()>>)>();
         let mut first = Ok(());
         let mut running = 0usize;
         let mut running_memory = 0u128;
-        let settle =
-            |first: &mut io::Result<()>, running: &mut usize, running_memory: &mut u128| {
-                let (freed, outcome) = ended.recv().expect("a running unit reports");
-                *running -= 1;
-                *running_memory -= u128::from(freed);
-                match outcome {
-                    Err(panic) => std::panic::resume_unwind(panic),
-                    Ok(Err(error)) if first.is_ok() => *first = Err(error),
-                    Ok(_) => (),
+        let mut retired = 0;
+        let mut completed = std::collections::BTreeSet::new();
+        let settle = |first: &mut io::Result<()>,
+                      running: &mut usize,
+                      running_memory: &mut u128,
+                      retired: &mut usize,
+                      completed: &mut std::collections::BTreeSet<usize>| {
+            let (unit, freed, outcome) = ended.recv().expect("a running unit reports");
+            *running -= 1;
+            *running_memory -= u128::from(freed);
+            if plan.ordered {
+                completed.insert(unit);
+                while completed.remove(retired) {
+                    *retired += 1;
                 }
-            };
+            }
+            match outcome {
+                Err(panic) => std::panic::resume_unwind(panic),
+                Ok(Err(error)) if first.is_ok() => *first = Err(error),
+                Ok(_) => (),
+            }
+        };
         for (unit, &exclusive) in plan.exclusive.iter().enumerate() {
             let budget = plan.memory.get(unit).copied().unwrap_or(0);
             let alone = exclusive || plan.jobs <= 1;
             if alone {
                 while running > 0 {
-                    settle(&mut first, &mut running, &mut running_memory);
+                    settle(
+                        &mut first,
+                        &mut running,
+                        &mut running_memory,
+                        &mut retired,
+                        &mut completed,
+                    );
                 }
                 if first.is_err() {
                     break;
                 }
                 first = work(unit);
+                retired = unit + 1;
                 continue;
             }
             while running > 0
                 && (running >= plan.jobs
+                    || (plan.ordered && unit - retired >= plan.jobs)
                     || cap.is_some_and(|cap| running_memory + u128::from(budget) > cap))
             {
-                settle(&mut first, &mut running, &mut running_memory);
+                settle(
+                    &mut first,
+                    &mut running,
+                    &mut running_memory,
+                    &mut retired,
+                    &mut completed,
+                );
             }
             if first.is_err() {
                 break;
@@ -141,13 +168,19 @@ fn drive_with_cap(
                     let _timing = hirsel_meter::law_report::enter(timing);
                     let ended =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(unit)));
-                    let _ = done.send((budget, ended));
+                    let _ = done.send((unit, budget, ended));
                 })?;
             running += 1;
             running_memory += u128::from(budget);
         }
         while running > 0 {
-            settle(&mut first, &mut running, &mut running_memory);
+            settle(
+                &mut first,
+                &mut running,
+                &mut running_memory,
+                &mut retired,
+                &mut completed,
+            );
         }
         first
     })
@@ -174,6 +207,36 @@ mod tests {
     }
 
     #[test]
+    fn recording_slots_follow_the_report_frontier() {
+        let ended = AtomicUsize::new(0);
+        let pair = Barrier::new(2);
+        let plan = Plan {
+            jobs: 2,
+            exclusive: vec![false; 10],
+            memory: vec![0; 10],
+            ordered: true,
+        };
+        let steps = CallbackSteps(|unit| match unit {
+            0 => {
+                pair.wait();
+                std::thread::sleep(Duration::from_millis(50));
+                assert_eq!(ended.load(Ordering::SeqCst), 1);
+                ended.fetch_add(1, Ordering::SeqCst);
+            }
+            1 => {
+                ended.fetch_add(1, Ordering::SeqCst);
+                pair.wait();
+            }
+            _ => {
+                assert!(ended.load(Ordering::SeqCst) >= 2);
+                ended.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        drive_with_cap(&plan, None, &steps, |_| unreachable!()).unwrap();
+        assert_eq!(ended.load(Ordering::SeqCst), 10);
+    }
+
+    #[test]
     fn drive_admits_concurrent_units_within_process_memory_cap() {
         const MIB: u64 = 1 << 20;
         let cap = 512 * MIB;
@@ -187,6 +250,7 @@ mod tests {
             jobs: 4,
             exclusive: vec![false; 4],
             memory: vec![320 * MIB, 320 * MIB, 512 * MIB, 768 * MIB],
+            ordered: false,
         };
         let steps = CallbackSteps(|unit| {
             let now = active.fetch_add(1, Ordering::SeqCst) + 1;
@@ -206,6 +270,7 @@ mod tests {
             jobs: 2,
             exclusive: vec![false, false],
             memory: vec![256 * MIB, 256 * MIB],
+            ordered: false,
         };
         let steps = CallbackSteps(|_| {
             both_entered.wait();
@@ -222,6 +287,7 @@ mod tests {
             jobs: 4,
             exclusive: vec![false; 4],
             memory: vec![200 * MIB, 200 * MIB, 400 * MIB, 200 * MIB],
+            ordered: false,
         };
         let steps = CallbackSteps(|unit| {
             let budget = mixed.memory[unit];

@@ -247,6 +247,7 @@ fn run_manifest(
         hirsel_core_driver::working_sets::serve_under(pressure);
     }
     let turn = Turn::default();
+    let report = super::test_command::WorkspaceReport::default();
     let results = hirsel_core_driver::working_sets::share_workspace(|| {
         hirsel_guard::in_order_on(
             pool,
@@ -278,7 +279,7 @@ fn run_manifest(
                     .get(&Path::new(&root).join(member).join(MANIFEST))
                     .map(Vec::as_slice);
                 let (result, session, printed, misses) =
-                    run_member(compiler, &invocation, &root, member, selectors);
+                    run_member(compiler, &invocation, &root, member, selectors, &report);
                 drop(preparing);
                 let _running = test_mode.then(|| {
                     hirsel_guard::process_memory_context(format_args!(
@@ -299,7 +300,14 @@ fn run_manifest(
                         {
                             let (retry_result, retry_session, retry_printed, _) =
                                 super::launch::with_damaged_body_repair(|| {
-                                    run_member(compiler, &invocation, &root, member, selectors)
+                                    run_member(
+                                        compiler,
+                                        &invocation,
+                                        &root,
+                                        member,
+                                        selectors,
+                                        &report,
+                                    )
                                 });
                             print_member_output(retry_printed, json, None)?;
                             match retry_session {
@@ -516,6 +524,7 @@ fn run_member(
     root: &str,
     member: &str,
     selectors: Option<&[&str]>,
+    report: &super::test_command::WorkspaceReport,
 ) -> (
     MemberResult,
     Option<Box<TestSession>>,
@@ -545,7 +554,7 @@ fn run_member(
         .filter(|(option, _)| member_option(option))
         .cloned()
         .collect();
-    let ((ran, printed), misses) = super::test_command::member_misses(|| {
+    let ((ran, printed), misses) = super::test_command::member_test(report, member, || {
         hirsel_guard::output::capture(|| {
             match super::launch::retry_damaged_body(|| {
                 let request = Request {

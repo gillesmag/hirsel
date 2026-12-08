@@ -1300,17 +1300,25 @@ a directory `clean` would accept as a compiler store, and refuses any
 other. In a store root whose `FORMAT` holds the current store format, every
 name other than the store's own entries is dead, left by an older Hirsel:
 `gc` removes each first (a symlink itself, never its target) and prints how
-many and their bytes.
+many and their bytes. Debug test reports count against the capacity but are
+not evicted; `gc` reports their protected bytes and any remaining excess.
+`hirsel cache gc --test-reports [--test-cache DIR]` releases finished or
+abandoned debug reports in the selected test cache (the default compiler
+store if no directory is given). It reports the count and bytes removed and
+the count and bytes skipped because their invocations are active. It does
+not run the ordinary sweep and cannot be combined with `--max-bytes`.
 `hirsel cache clean` checks every directory before it removes anything,
 and refuses, naming the first offending path and changing nothing, unless
-each is Hirsel's. It renames the compiler store aside and removes it. It
-cleans only a directory that is a compiler store: the root is a directory,
+each is Hirsel's. It renames the compiler store aside and removes it unless
+it holds test reports, in which case it removes the other store entries in
+place so the report paths remain valid. It cleans only a directory that is
+a compiler store: the root is a directory,
 not a symlink, and either `FORMAT` in it is a regular file, not a symlink,
 holding exactly `hirsel store 1` and a newline, which claims every name in
 the root as the store's, or `FORMAT` is absent or empty and every entry in
 it is one the store writes (`bytes`, `packs`, `tmp`, `links`, `slab`,
 `support`, `code-store`, `products`, `images`, `locks`, `disputes`,
-`tapes`). A directory that holds anything else without the current `FORMAT`,
+`tapes`, `test-reports`). A directory that holds anything else without the current `FORMAT`,
 or any non-empty `FORMAT` other than `hirsel store 1` and a newline, is
 therefore never removed. It refuses while another Hirsel process has the
 store open. It removes every fetched package and guest archive, and keeps
@@ -2156,14 +2164,22 @@ non-recording Cranelift and LLVM development builds.
 ### Test debugging
 
 `hirsel test --debug` builds the selected tests on the recording build and records each
-determined run to a tape. A run that passes leaves no tape, and it deletes the tape an
-earlier failure of the same test and seed kept. A run that fails keeps its tape at
-`tapes/HASH.tape` in the `--test-cache` directory. HASH names the test's
-definition and seed, so a tape survives edits to the test's source until that test passes
-again at that seed. A cached pass also deletes it. The store keeps the 8 newest
-tapes and deletes older ones whenever it keeps another.
+determined run. Each invocation owns one report, shared across its workspace members.
+Only a failed run with a complete, validated tape can publish a file at
+`TEST_CACHE/test-reports/REPORT/ROW.tape`. The absolute path names an owner-private
+report with a random 128-bit ID and the row's ordinal. The row identifies the member,
+engine and seed. Publication is durable and never replaces an existing path.
+Passes, cache hits, later invocations and ordinary cache collection do not release a
+reported tape. Release finished reports explicitly with
+`hirsel cache gc --test-reports [--test-cache DIR]`.
 
-Each kept tape adds two lines under the failure row's `repro:` line:
+`--debug-report-bytes N` accepts a decimal `u64` only with `--debug`. It defaults to
+128 MiB. Zero runs the tests without retaining tapes. Each in-progress recording
+stops recording, not executing the test, if it would exceed the cap. Finished tapes
+share the invocation's cap and are retained in report order. This is not a limit on
+the total size of reports from multiple invocations.
+
+Each kept local tape adds these lines under the failure row's `repro:` line:
 
 - `  replay: LINE` is the repro line without `--debug` and with `--replay --tape TAPE`
   added. It builds the test's replay build and runs it on the kept tape instead of
@@ -2171,9 +2187,14 @@ Each kept tape adds two lines under the failure row's `repro:` line:
   run reached the recorded outcome, the failure included. Any other verdict fails the
   row with its `replay: VERDICT` line.
 - `  debug: hirsel debug TAPE` opens the tape in the debugger<!-- doc-ref: planned -->.
+- `  release reports: LINE` names the explicit collection command for this cache.
 
-Under `--json` the failing row has `tape`, the kept tape's path, and `replay`, the
-replay line. A failing run whose tape
+Under `--json` the failing row has `tape`, the kept tape's path, `replay`, the
+replay line, and `tape_release`, the release command. A remote result instead
+links to the client's verified copy, not the worker's spool, and does not offer
+local replay as a substitute for the target's recipe. Client retention is capped
+independently of the target's transport ceiling; transport failures use
+`tape_unavailable`. A failing run whose tape
 was not kept has `tape: null` and `tape_unrecorded`, the reason, and the terminal prints
 `  no tape: REASON`. A run that is not determined, for example one whose entry is
 granted a live provider, records no tape, and its reason is `not determined: ` followed

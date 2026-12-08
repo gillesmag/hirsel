@@ -400,7 +400,13 @@ impl Repro {
 impl Repro {
     /// `--debug`: the repro line that replays the run's kept tape instead of
     /// recording a new one.
-    pub fn replay(&self, test: &DefPath, seed: Option<u64>, tape: &Path) -> String {
+    pub fn replay(
+        &self,
+        test: &DefPath,
+        seed: Option<u64>,
+        engine: Option<Engine>,
+        tape: &Path,
+    ) -> String {
         let mut settings: Vec<String> = self
             .settings
             .iter()
@@ -416,7 +422,7 @@ impl Repro {
             dir: self.dir.clone(),
             settings,
         }
-        .line(test, seed, None)
+        .line(test, seed, engine)
     }
 
     /// `--debug`: the command that opens a kept tape in the debugger.
@@ -426,7 +432,7 @@ impl Repro {
 }
 
 /// A POSIX shell word that reads back as `word`.
-fn quote(word: &str) -> String {
+pub(super) fn quote(word: &str) -> String {
     let plain = !word.is_empty()
         && word
             .bytes()

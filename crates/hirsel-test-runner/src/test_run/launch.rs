@@ -187,6 +187,10 @@ impl LaunchSpec {
         self.env.push((name.into(), Some(value.into())));
     }
 
+    pub(super) fn remove_env(&mut self, name: &str) {
+        self.env.push((name.into(), None));
+    }
+
     /// Run the launch here: in a fresh private working directory, under this
     /// process's environment with the launch's changes, within its deadline.
     pub fn run(self) -> io::Result<Ran> {

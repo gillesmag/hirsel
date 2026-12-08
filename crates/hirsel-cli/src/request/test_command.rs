@@ -5,10 +5,12 @@ use hirsel_core_driver::{Backend, CheckProduct};
 use hirsel_core_ids::{DefPath, PackageId, launch::TestSweep};
 use hirsel_pkg::package_dir::{Grants, TestRuns};
 use hirsel_pkg::package_workspace::RefusalCase;
-use hirsel_test_runner::test_run::{Engine, Repro, TestCache};
+use hirsel_test_runner::test_run::{
+    DEFAULT_DEBUG_REPORT_BYTES, DebugReport, Engine, Repro, TestCache,
+};
 use hirsel_test_runner::{test_run, test_run::Runner};
 use std::num::NonZeroUsize;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// The `--filter` values that select no test of the package. Their union
@@ -37,7 +39,12 @@ impl std::fmt::Display for Unmatched {
 
 impl std::error::Error for Unmatched {}
 
+pub(super) type WorkspaceReport = Arc<OnceLock<DebugReport>>;
+
 thread_local! {
+    /// The workspace caller retains one report until its aggregate is emitted.
+    static MEMBER_REPORT: std::cell::RefCell<Option<(WorkspaceReport, String)>> =
+        const { std::cell::RefCell::new(None) };
     /// While a workspace member runs, the filters it matched no test with.
     /// Such a member runs the tests its other filters select; the workspace
     /// refuses a filter only when it matched no test in any member.
@@ -47,10 +54,16 @@ thread_local! {
 
 /// Run `run` as a workspace member: a filter that matches no test of the
 /// member is returned instead of refused.
-pub(super) fn member_misses<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
+pub(super) fn member_test<T>(
+    report: &WorkspaceReport,
+    member: &str,
+    run: impl FnOnce() -> T,
+) -> (T, Vec<String>) {
+    let previous = MEMBER_REPORT.replace(Some((report.clone(), member.to_owned())));
     let outer = MEMBER_MISSES.replace(Some(Vec::new()));
     let ran = run();
     let misses = MEMBER_MISSES.replace(outer).unwrap_or_default();
+    MEMBER_REPORT.replace(previous);
     (ran, misses)
 }
 
@@ -134,6 +147,7 @@ impl Request<'_> {
                     list: test_list,
                     outputs,
                     debug: test_debug,
+                    debug_report_bytes,
                     tape: test_tape,
                     repro,
                     mut engines,
@@ -276,6 +290,28 @@ impl Request<'_> {
             true => cache.without_writes(),
             false => cache,
         });
+        let (debug, member) = if test_debug {
+            let report = || match remote {
+                Some(_) => DebugReport::with_file_limit(
+                    test_cache.clone(),
+                    super::remote_test::ARTIFACT_TOTAL as u64,
+                    super::remote_test::ARTIFACT_BYTES as u64,
+                ),
+                None => DebugReport::new(
+                    test_cache.clone(),
+                    debug_report_bytes.unwrap_or(DEFAULT_DEBUG_REPORT_BYTES),
+                ),
+            };
+            MEMBER_REPORT.with_borrow(|member| match member {
+                Some((shared, member)) => (
+                    Some(shared.get_or_init(report).clone()),
+                    Some(member.clone()),
+                ),
+                None => (Some(report()), None),
+            })
+        } else {
+            (None, None)
+        };
         let session = hirsel_test_runner::test_run::TestSession::prepare(
             hirsel_test_runner::test_run::Prepare {
                 reporter: &crate::test_output::Output,
@@ -300,7 +336,8 @@ impl Request<'_> {
                 replay: test_replay,
                 replay_tape: test_tape,
                 laws: test_laws,
-                debug: test_debug,
+                debug,
+                member,
                 rerun: test_rerun,
                 coverage: test_coverage.then_some(coverage),
                 jobs: if test_sweep.is_some()
@@ -367,6 +404,7 @@ pub(super) struct Schedule {
     pub outputs: Option<PathBuf>,
     /// `--debug`: keep each failing determined run's tape.
     pub debug: bool,
+    pub debug_report_bytes: Option<u64>,
     /// `--replay --tape TAPE`: replay this tape instead of recording one.
     pub tape: Option<PathBuf>,
     pub repro: Repro,
@@ -425,6 +463,7 @@ pub(super) fn repro(invocation: &Invocation<Opt>) -> Repro {
                     | Opt::FailFast
                     | Opt::Json
                     | Opt::Laws
+                    | Opt::DebugReportBytes(_)
                     | Opt::TestOutputs(_)
             ) && !matches!(option, Opt::TestBackend(engines) if engines.contains(','))
         })

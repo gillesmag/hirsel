@@ -164,6 +164,7 @@ pub(super) fn serve(session: hirsel_test_runner::test_run::TestSession) -> bool 
     if !finish {
         return true;
     }
+    let _report = session.debug_report().cloned();
     let code = catch_unwind(AssertUnwindSafe(move || {
         session
             .finish()

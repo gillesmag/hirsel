@@ -3,7 +3,9 @@ use super::{
     Request, TOKEN, forwarded, snapshot,
 };
 use hirsel_core_ids::{CompilerIdentity, ContentHash, DefPath};
-use hirsel_test_runner::test_run::{TestCache, session::summarize};
+use hirsel_test_runner::test_run::{
+    DEFAULT_DEBUG_REPORT_BYTES, DebugReport, REPORT_FULL, TestCache, session::summarize,
+};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -65,7 +67,7 @@ pub(in crate::request) fn client(
     let mut failed = false;
     for (option, words) in &request.typed {
         match option {
-            Opt::TestRemote(_) => {}
+            Opt::TestRemote(_) | Opt::DebugReportBytes(_) => {}
             Opt::Json => json = true,
             Opt::TestCache(path) => test_cache = Some(PathBuf::from(path)),
             Opt::Store(path) => store = Some(PathBuf::from(path)),
@@ -103,7 +105,7 @@ pub(in crate::request) fn client(
             Opt::TestRemote(_) | Opt::TestFixture(_) | Opt::Locked
         )
     });
-    super::super::flags::CompilerFlags::read(validated, "test")?;
+    let flags = super::super::flags::CompilerFlags::read(validated, "test")?;
     let cache_path = match test_cache.or(store) {
         Some(path) => path,
         None => hirsel_config_schema::user_config::compiler_store()?,
@@ -130,8 +132,17 @@ pub(in crate::request) fn client(
     if INTERRUPTED.load(Ordering::Relaxed) {
         return Ok(hirsel_cli_args::Exit::Interrupted.code());
     }
+    let debug = flags.test_schedule.debug.then(|| {
+        DebugReport::new(
+            cache_path.clone(),
+            flags
+                .test_schedule
+                .debug_report_bytes
+                .unwrap_or(DEFAULT_DEBUG_REPORT_BYTES),
+        )
+    });
     report(
-        runner.run(&snapshot, &checker, &cache_path),
+        runner.run(&snapshot, &checker, debug.as_ref()),
         json,
         &scope,
         &cache_path,
@@ -140,13 +151,13 @@ pub(in crate::request) fn client(
 }
 
 fn report(
-    result: Result<(Vec<super::Row>, super::Terminal, BTreeMap<String, PathBuf>), Failure>,
+    result: Result<(Vec<super::Row>, super::Terminal), Failure>,
     json: bool,
     scope: &Path,
     cache_path: &Path,
     repro: &hirsel_test_runner::test_run::Repro,
 ) -> Result<i32, Error> {
-    let (rows, terminal, tapes) = match result {
+    let (rows, terminal) = match result {
         Ok(result) => result,
         Err(Failure::Unavailable(reason)) => {
             let exit = hirsel_cli_args::Exit::Blocked.code();
@@ -200,9 +211,6 @@ fn report(
                 && let Some(test) = result["definition"].as_str().and_then(DefPath::from_full)
             {
                 result["repro"] = repro.line(&test, result["seed"].as_u64(), None).into();
-            }
-            if let Some(tape) = row.tape {
-                result["tape"] = tapes[&tape.digest].display().to_string().into();
             }
             result
         })
@@ -279,6 +287,9 @@ fn report(
             }
             if let Some(path) = row["tape"].as_str() {
                 println!("  tape: {path}");
+                if let Some(release) = row["tape_release"].as_str() {
+                    println!("  release reports: {release}");
+                }
             }
             if let Some(reason) = row["tape_unrecorded"].as_str() {
                 println!("  no tape: {reason}");
@@ -330,8 +341,8 @@ impl Runner {
         &self,
         snapshot: &snapshot::Encoded,
         checker: &str,
-        cache: &Path,
-    ) -> Result<(Vec<super::Row>, super::Terminal, BTreeMap<String, PathBuf>), Failure> {
+        report: Option<&DebugReport>,
+    ) -> Result<(Vec<super::Row>, super::Terminal), Failure> {
         let mut nonce = [0; 16];
         use ring::rand::{SecureRandom, SystemRandom};
         SystemRandom::new()
@@ -424,8 +435,6 @@ impl Runner {
                 "remote test terminal names a different checker".into(),
             ));
         }
-        let mut tapes = BTreeMap::new();
-        let mut remaining = ARTIFACT_TOTAL;
         let summary = summarize(
             &rows
                 .iter()
@@ -447,9 +456,11 @@ impl Runner {
                 "remote test terminal result does not account for its rows".into(),
             ));
         }
-        for row in &mut rows {
-            let Some(tape) = &row.tape else { continue };
-            if tape.digest.len() != 64
+        let mut lengths = BTreeMap::new();
+        let mut wire = ARTIFACT_TOTAL;
+        for tape in rows.iter().filter_map(|row| row.tape.as_ref()) {
+            if report.is_none()
+                || tape.digest.len() != 64
                 || !tape.digest.bytes().all(|byte| byte.is_ascii_hexdigit())
                 || tape.bytes == 0
                 || tape.bytes > ARTIFACT_BYTES
@@ -458,50 +469,77 @@ impl Runner {
                     "invalid remote test tape descriptor".into(),
                 ));
             }
-            if let Some((length, _)) = tapes.get(&tape.digest) {
-                if *length != tape.bytes {
+            match lengths.insert(&tape.digest, tape.bytes) {
+                Some(length) if length != tape.bytes => {
                     return Err(Failure::Invalid(
                         "inconsistent remote test tape length".into(),
                     ));
                 }
-                continue;
+                Some(_) => (),
+                None => {
+                    wire = wire.checked_sub(tape.bytes).ok_or_else(|| {
+                        Failure::Invalid("remote test tapes exceed the download limit".into())
+                    })?
+                }
             }
-            remaining = remaining.checked_sub(tape.bytes).ok_or_else(|| {
-                Failure::Invalid("remote test tapes exceed the download limit".into())
-            })?;
-            let path = match self.fetch_tape(&attempt, tape, cache, deadline) {
-                Ok(path) => path,
-                Err(Failure::Interrupted) => return Err(Failure::Interrupted),
-                Err(error) => {
-                    let reason = match error {
-                        Failure::Unavailable(reason) => reason,
-                        Failure::Invalid(error) => error.to_string(),
-                        Failure::Interrupted => unreachable!("interruption was handled above"),
+        }
+        let mut imported = BTreeMap::new();
+        for row in &mut rows {
+            let result = row
+                .result
+                .as_object_mut()
+                .ok_or_else(|| Failure::Invalid("invalid remote test row".into()))?;
+            for local in ["replay", "repro", "tape_release", "tape_unavailable"] {
+                result.remove(local);
+            }
+            let Some(tape) = row.tape.take() else {
+                if result.contains_key("tape_unrecorded") {
+                    result.insert("tape".into(), serde_json::Value::Null);
+                }
+                continue;
+            };
+            let report = report.expect("the descriptors were admitted only for debug requests");
+            let imported = match imported.entry(tape.digest.clone()) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    let artifact = if tape.bytes as u64 > report.remaining() {
+                        Err(("tape_unrecorded", REPORT_FULL.to_owned()))
+                    } else {
+                        match self.fetch_tape(&attempt, &tape, deadline) {
+                            Ok(bytes) => report
+                                .import(row.sequence, &bytes)
+                                .map_err(|reason| ("tape_unrecorded", reason)),
+                            Err(Failure::Unavailable(reason)) => Err(("tape_unavailable", reason)),
+                            Err(Failure::Invalid(error)) => {
+                                Err(("tape_unavailable", error.to_string()))
+                            }
+                            Err(Failure::Interrupted) => return Err(Failure::Interrupted),
+                        }
                     };
-                    row.result["tape_unavailable"] = reason.into();
-                    row.tape = None;
-                    continue;
+                    entry.insert(artifact)
                 }
             };
-            tapes.insert(tape.digest.clone(), (tape.bytes, path));
+            result.remove("tape_unrecorded");
+            match imported {
+                Ok(path) => {
+                    result.insert("tape".into(), path.display().to_string().into());
+                    result.insert("tape_release".into(), DebugReport::release(path).into());
+                }
+                Err((key, reason)) => {
+                    result.insert("tape".into(), serde_json::Value::Null);
+                    result.insert((*key).into(), reason.as_str().into());
+                }
+            }
         }
-        Ok((
-            rows,
-            terminal,
-            tapes
-                .into_iter()
-                .map(|(digest, (_, path))| (digest, path))
-                .collect(),
-        ))
+        Ok((rows, terminal))
     }
 
     fn fetch_tape(
         &self,
         attempt: &Attempt<'_>,
         tape: &super::Artifact,
-        cache: &Path,
         deadline: Instant,
-    ) -> Result<PathBuf, Failure> {
+    ) -> Result<Vec<u8>, Failure> {
         let mut response = self
             .agent
             .get(format!("{}/artifacts/{}", attempt.url, tape.digest))
@@ -526,22 +564,7 @@ impl Runner {
                 "remote test tape failed length or digest verification".into(),
             ));
         }
-        super::validate_tape(&bytes)?;
-        // Create the cache with its ordinary private-directory policy before
-        // creating child directories. Otherwise the failure ledger cannot open it.
-        TestCache::open(cache)
-            .ok_or_else(|| Failure::Invalid("remote tapes need a private test cache".into()))?;
-        let dir = cache.join("remote-tapes");
-        std::fs::create_dir(&dir).or_else(|error| {
-            if error.kind() == io::ErrorKind::AlreadyExists {
-                Ok(())
-            } else {
-                Err(error)
-            }
-        })?;
-        let path = dir.join(format!("{}.tape", tape.digest));
-        hirsel_pkg::fs::atomic_write(&path, &bytes)?;
-        Ok(path)
+        Ok(bytes)
     }
 }
 

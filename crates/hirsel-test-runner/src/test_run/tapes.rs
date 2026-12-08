@@ -1,49 +1,217 @@
-//! `hirsel test --debug` (`docs/spec/cli.md`, "Test debugging"): a failing
-//! determined run keeps the tape its recording build wrote, under the test
-//! cache. A tape is named by its test and seed, so the next pass of that test
-//! deletes it even after its source changed; at most [`KEPT`] tapes remain.
-use super::failure::Repro;
+//! Debug tapes are owned by an invocation, not by a test or its result cache.
+use super::failure::{Repro, quote};
 use super::identity::InstancePlan;
 use super::launch::LaunchSpec;
-use super::{TestCache, TestOutcome};
-use hirsel_core_driver::NativeStop;
-use hirsel_core_ids::{ContentHash, DefPath};
-use std::fs::{self, DirBuilder};
+use super::{Engine, TestOutcome};
+use hirsel_core_ids::DefPath;
+use hirsel_store::collect::TestReport;
+use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
-/// The newest failing tapes the test cache keeps.
-pub const KEPT: usize = 8;
+pub const DEFAULT_DEBUG_REPORT_BYTES: u64 = 128 << 20;
+pub const REPORT_FULL: &str = "the debug report byte limit is exhausted";
 
-/// What `--debug` kept of a failing run.
+/// The report lock stays with this owner through output handback. Workspace
+/// members share it, its byte budget and its row ordinals.
+#[derive(Clone)]
+pub struct DebugReport(Arc<Report>);
+
+struct Report {
+    cache: PathBuf,
+    limit: u64,
+    directory: OnceLock<Result<TestReport, String>>,
+    remaining: Mutex<u64>,
+    next: Mutex<usize>,
+}
+
+impl DebugReport {
+    pub fn new(cache: PathBuf, limit: u64) -> Self {
+        Self::with_file_limit(cache, limit, limit)
+    }
+
+    pub fn with_file_limit(cache: PathBuf, limit: u64, file_limit: u64) -> Self {
+        Self(Arc::new(Report {
+            cache,
+            limit: file_limit.min(limit),
+            directory: OnceLock::new(),
+            remaining: Mutex::new(limit),
+            next: Mutex::new(0),
+        }))
+    }
+
+    pub(super) fn rows(&self, count: usize) -> usize {
+        let mut next = self.0.next.lock().unwrap();
+        let first = *next;
+        *next += count;
+        first
+    }
+
+    pub fn remaining(&self) -> u64 {
+        *self.0.remaining.lock().unwrap()
+    }
+
+    pub fn release(tape: &Path) -> String {
+        let cache = tape.ancestors().nth(3).expect("a published report tape");
+        format!(
+            "hirsel cache gc --test-reports --test-cache {}",
+            quote(&cache.to_string_lossy())
+        )
+    }
+
+    fn directory(&self) -> Result<&Path, String> {
+        self.0
+            .directory
+            .get_or_init(|| TestReport::begin(&self.0.cache).map_err(|e| e.to_string()))
+            .as_ref()
+            .map(TestReport::path)
+            .map_err(Clone::clone)
+    }
+
+    fn stage(&self) -> Result<Pending, String> {
+        if self.remaining() == 0 {
+            return Err(REPORT_FULL.into());
+        }
+        let staging = tempfile::Builder::new()
+            .prefix(".tape-")
+            .tempdir_in(self.directory()?)
+            .map_err(|e| e.to_string())?;
+        let partial = staging.path().join("recording");
+        Ok(Pending {
+            partial,
+            _staging: staging,
+        })
+    }
+
+    /// The caller has checked the transport length and digest. Both local and
+    /// imported files go through the same complete-tape and retention checks.
+    pub fn import(&self, ordinal: usize, bytes: &[u8]) -> Result<PathBuf, String> {
+        if bytes.len() as u64 > self.remaining() {
+            return Err(REPORT_FULL.into());
+        }
+        let pending = self.stage()?;
+        use io::Write;
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&pending.partial)
+            .and_then(|mut file| file.write_all(bytes))
+            .map_err(|e| format!("writing the tape: {e}"))?;
+        self.publish(ordinal, pending)
+    }
+
+    fn publish(&self, ordinal: usize, pending: Pending) -> Result<PathBuf, String> {
+        let file = File::open(&pending.partial).map_err(|e| format!("opening the tape: {e}"))?;
+        let metadata = file.metadata().map_err(|e| e.to_string())?;
+        let mut remaining = self.0.remaining.lock().unwrap();
+        let left = remaining.checked_sub(metadata.len()).ok_or(REPORT_FULL)?;
+        validate_tape(|offset, buf| file.read_at(buf, offset))?;
+        let path = self.directory()?.join(format!("{ordinal}.tape"));
+        if let Err(error) = hirsel_durable_publish::durable_publish_new(&pending.partial, &path) {
+            // A directory sync can fail after rename. Account for our file
+            // unless it can be removed; never revoke another tape's path.
+            if path
+                .symlink_metadata()
+                .is_ok_and(|m| (m.dev(), m.ino()) == (metadata.dev(), metadata.ino()))
+                && fs::remove_file(&path).is_err()
+            {
+                *remaining = left;
+            }
+            return Err(format!("keeping the tape: {error}"));
+        }
+        *remaining = left;
+        Ok(path)
+    }
+
+    pub(super) fn start(
+        &self,
+        spec: &mut LaunchSpec,
+        plan: Option<&InstancePlan>,
+        seed: Option<u64>,
+    ) -> Result<Pending, Tape> {
+        spec.remove_env("HIRSEL_RECORD");
+        spec.remove_env("HIRSEL_DEBUG_TAPE_BYTES");
+        let result = (|| {
+            if let Some(plan) = plan
+                && plan.key(seed).is_none()
+            {
+                let live = plan.live.as_deref().unwrap_or("live launch");
+                return Err(format!("not determined: {live}"));
+            }
+            let pending = self.stage()?;
+            let path = pending.partial.to_str().ok_or("tape path is not UTF-8")?;
+            spec.set_env("HIRSEL_RECORD", path);
+            spec.set_env("HIRSEL_DEBUG_TAPE_BYTES", &self.0.limit.to_string());
+            Ok(pending)
+        })();
+        result.map_err(Tape::Unrecorded)
+    }
+
+    pub(super) fn finish(&self, ordinal: usize, pending: Pending) -> Tape {
+        match self.publish(ordinal, pending) {
+            Ok(path) => Tape::Kept(path),
+            Err(reason) => Tape::Unrecorded(reason),
+        }
+    }
+}
+
+/// Validate every stream and frame, not just the presence of an END block.
+fn validate_tape(read: impl Fn(u64, &mut [u8]) -> io::Result<usize>) -> Result<(), String> {
+    use hirsel_tape_format::{END, Index};
+    let (mut index, _) = Index::open(&read).map_err(|e| format!("invalid tape: {e:?}"))?;
+    if !index.is_complete() {
+        return Err("the tape has incomplete streams".into());
+    }
+    let streams: Vec<_> = index.paths().map(|(id, _)| id).collect();
+    for id in streams {
+        let mut blocks = index.take(id).ok_or("missing tape stream")?;
+        let mut decoder = blocks
+            .decoder(&read)
+            .map_err(|e| format!("invalid tape: {e:?}"))?;
+        decoder.physical = true;
+        while let Some((flags, payload)) = blocks
+            .next(&read)
+            .map_err(|e| format!("invalid tape: {e:?}"))?
+        {
+            decoder
+                .block(payload, flags & END != 0)
+                .map_err(|e| format!("invalid tape: {e:?}"))?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub enum Tape {
     Kept(PathBuf),
-    /// Why the run left no tape.
     Unrecorded(String),
 }
 
 impl Tape {
-    /// Print a failing row's replay and debug lines, or why it has no tape,
-    /// and add them to its `--json` row.
     pub(super) fn report(
         &self,
         repro: &Repro,
         test: &DefPath,
         seed: Option<u64>,
+        engine: Option<Engine>,
         json: bool,
         row: &mut serde_json::Value,
     ) {
         match self {
             Tape::Kept(path) => {
-                let replay = repro.replay(test, seed, path);
+                let replay = repro.replay(test, seed, engine, path);
+                let release = DebugReport::release(path);
                 if !json {
                     println!("  replay: {replay}");
                     println!("  debug: {}", Repro::debug(path));
+                    println!("  release reports: {release}");
                 }
                 row["tape"] = path.display().to_string().into();
                 row["replay"] = replay.into();
+                row["tape_release"] = release.into();
             }
             Tape::Unrecorded(reason) => {
                 if !json {
@@ -56,139 +224,30 @@ impl Tape {
     }
 }
 
-/// Where a `--debug` run of `test` records its tape, or why it keeps none.
-pub(super) fn start(
-    cache: Option<&TestCache>,
-    test: &DefPath,
-    seed: Option<u64>,
-    plan: Option<&InstancePlan>,
-) -> Result<Pending, Tape> {
-    let Some(cache) = cache else {
-        return Err(Tape::Unrecorded("the test cache is unavailable".into()));
-    };
-    if let Some(plan) = plan
-        && plan.key(seed).is_none()
-    {
-        let live = plan.live.as_deref().unwrap_or("live launch");
-        return Err(Tape::Unrecorded(format!("not determined: {live}")));
-    }
-    Pending::begin(cache, test, seed)
-        .map_err(|error| Tape::Unrecorded(format!("tape directory: {error}")))
-}
-
-/// What a run kept of the tape `start` gave it.
-pub(super) fn end(tape: Option<Result<Pending, Tape>>, outcome: &TestOutcome) -> Option<Tape> {
-    match tape? {
-        Ok(pending) => pending.finish(outcome),
-        Err(unrecorded) => (!outcome.passed()).then_some(unrecorded),
-    }
-}
-
-/// A recording run's tape, until its outcome decides whether to keep it.
+/// Only the report fold can publish a finished recording. Dropping a stage
+/// deletes only that recording, including on client disconnect.
 #[derive(Debug)]
 pub(super) struct Pending {
     partial: PathBuf,
-    kept: PathBuf,
-    prune: bool,
+    _staging: tempfile::TempDir,
 }
 
-fn directory(cache: &TestCache) -> PathBuf {
-    cache.root().join("tapes")
-}
-
-fn kept(cache: &TestCache, test: &DefPath, seed: Option<u64>) -> PathBuf {
-    let seed = seed.map(u64::to_le_bytes);
-    let name = ContentHash::of_parts(
-        "hirsel.test-tape.v1",
-        [
-            test.to_string().as_bytes(),
-            seed.as_ref().map_or(&[][..], |bytes| bytes.as_slice()),
-        ],
-    );
-    directory(cache).join(format!("{name}.tape"))
-}
-
-impl Pending {
-    /// A fresh path for the run to record to; the recording runtime never
-    /// overwrites a tape, so each run gets its own.
-    pub(super) fn begin(cache: &TestCache, test: &DefPath, seed: Option<u64>) -> io::Result<Self> {
-        let directory = directory(cache);
-        match DirBuilder::new().mode(0o700).create(&directory) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
+pub(super) fn end(stage: Result<Pending, Tape>, outcome: &TestOutcome) -> Result<Pending, Tape> {
+    let pending = stage?;
+    let reason = if outcome.timed_out {
+        "the run timed out before its tape ended".into()
+    } else {
+        let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+        if let Some(line) = stderr.lines().find(|line| {
+            line.starts_with("record: truncated at ") || line.starts_with("record: unavailable: ")
+        }) {
+            return Err(Tape::Unrecorded(line.to_owned()));
         }
-        let kept = kept(cache, test, seed);
-        let started = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let partial = kept.with_extension(format!("{}.{started}.partial", std::process::id()));
-        Ok(Self {
-            partial,
-            kept,
-            prune: !cache.attempt,
-        })
-    }
-
-    /// Point the run's recording build at this tape.
-    pub(super) fn record(&self, spec: &mut LaunchSpec) -> Result<(), NativeStop> {
-        let path = self.partial.to_str();
-        let path = path.ok_or_else(|| NativeStop::Entry("tape path is not UTF-8".into()))?;
-        spec.set_env("HIRSEL_RECORD", path);
-        Ok(())
-    }
-
-    /// Keep the tape of a failing run; a pass deletes its test's tape.
-    pub(super) fn finish(self, outcome: &TestOutcome) -> Option<Tape> {
-        let partial = self.partial.exists();
-        if outcome.passed() {
-            let _ = fs::remove_file(&self.partial);
-            let _ = fs::remove_file(&self.kept);
-            return None;
+        match fs::metadata(&pending.partial) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => "the run wrote no tape".into(),
+            Err(e) => format!("reading the tape: {e}"),
+            Ok(_) => return Ok(pending),
         }
-        let unrecorded = |reason: &str| {
-            let _ = fs::remove_file(&self.partial);
-            Some(Tape::Unrecorded(reason.into()))
-        };
-        if outcome.timed_out {
-            return unrecorded("the run timed out before its tape ended");
-        }
-        if String::from_utf8_lossy(&outcome.output.stderr).contains("record: truncated at ") {
-            return unrecorded("the tape was truncated");
-        }
-        if !partial {
-            return unrecorded("the run wrote no tape");
-        }
-        if let Err(error) = hirsel_durable_publish::durable_publish(&self.partial, &self.kept) {
-            return unrecorded(&format!("keeping the tape: {error}"));
-        }
-        if self.prune {
-            prune(self.kept.parent().expect("a tape has a directory"));
-        }
-        Some(Tape::Kept(self.kept))
-    }
-}
-
-/// A cached pass of `test` also ends its kept tape.
-pub(super) fn forget(cache: Option<&TestCache>, test: &DefPath, seed: Option<u64>) {
-    if let Some(cache) = cache {
-        let _ = fs::remove_file(kept(cache, test, seed));
-    }
-}
-
-/// Keep the newest [`KEPT`] tapes.
-fn prune(directory: &Path) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
     };
-    let mut tapes = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "tape"))
-        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
-        .collect::<Vec<_>>();
-    tapes.sort_by(|a, b| b.cmp(a));
-    for (_, path) in tapes.into_iter().skip(KEPT) {
-        let _ = fs::remove_file(path);
-    }
+    Err(Tape::Unrecorded(reason))
 }

@@ -260,13 +260,13 @@ unsafe fn prepare_root(
         } else {
             let (dir, name) = match tape_directory(&mut run.sink, &run.path) {
                 Ok(place) => place,
-                Err(error) => return Err(stopped(run, error)),
+                Err(error) => return recording_refused(run, error),
             };
             let mut tape_id = run.record_id.unwrap_or_default();
             if run.record_id.is_none() {
                 let n = hirsel_rt_kernel::host::sys::random(tape_id.as_mut_ptr(), tape_id.len(), 0);
                 if n != tape_id.len() as isize {
-                    return Err(stopped(run, std::io::Error::last_os_error()));
+                    return recording_refused(run, std::io::Error::last_os_error());
                 }
                 // The unit recording law uses a fixed tape id.
                 if let Some(v) = std::env::var_os("HIRSEL_TAPE_ID_FIXED") {
@@ -276,9 +276,9 @@ unsafe fn prepare_root(
             }
             let header = match record_header(context, config, run, tape_id) {
                 Ok(header) => header,
-                Err(error) => return Err(stopped(run, error)),
+                Err(error) => return recording_refused(run, error),
             };
-            Tape::open_with_startup(
+            Tape::open_with_limit(
                 run.revision,
                 TapeInput::Record {
                     dir,
@@ -286,10 +286,14 @@ unsafe fn prepare_root(
                     header: &header,
                 },
                 &expect,
+                run.file_limit,
             )
         };
         let (tape, startup) = match opened {
             Ok(t) => t,
+            Err(e) if run.file_limit.is_some() => {
+                return recording_refused(run, format_args!("{e:?}"));
+            }
             Err(e) => return Err(refused(run, e)),
         };
         if run.mode != 0 {
@@ -305,6 +309,21 @@ unsafe fn prepare_root(
         });
         Ok(Some(owner))
     }
+}
+
+/// The ordinary recording command refuses startup errors; debug reports them
+/// as missing evidence and let the original test run without a recorder.
+fn recording_refused(
+    run: &mut Run,
+    error: impl std::fmt::Display,
+) -> Result<hirsel_rt_kernel::tasks::UnitGroup, u8> {
+    if run.file_limit.is_none() {
+        return Err(stopped(run, error));
+    }
+    let line = format!("record: unavailable: {error}\n");
+    // SAFETY: run owns the stderr duplicate through the launch.
+    unsafe { hirsel_rt_host::os::diagnostic(run.stderr, line.as_ptr(), line.len()) };
+    Ok(None)
 }
 
 /// Check END after the root task has finished its final scheduler event.

@@ -142,6 +142,45 @@ pub(crate) fn run(
     use hirsel_config_schema::user_config::CacheDir;
     use hirsel_store::collect;
     use std::{path::Path, time::Duration};
+    if request.command.name == "cache gc" {
+        let explicit = request
+            .options
+            .iter()
+            .any(|o| matches!(o, CacheOption::GcTestReports));
+        let test_cache = request.options.iter().find_map(|o| match o {
+            CacheOption::TestCache(path) => Some(Path::new(path)),
+            _ => None,
+        });
+        if explicit {
+            if request
+                .options
+                .iter()
+                .any(|o| matches!(o, CacheOption::GcMaxBytes(_)))
+            {
+                return Err("--test-reports cannot be combined with --max-bytes".into());
+            }
+            let default;
+            let root = match test_cache {
+                Some(path) => path,
+                None => {
+                    default = collect::user()?;
+                    &default
+                }
+            };
+            let reports = collect::gc_test_reports(root)?;
+            println!(
+                "{} test reports removed ({} bytes); {} active reports skipped ({} bytes)",
+                reports.removed.entries,
+                reports.removed.bytes,
+                reports.active.entries,
+                reports.active.bytes
+            );
+            return Ok(0);
+        }
+        if test_cache.is_some() {
+            return Err("cache gc --test-cache requires --test-reports".into());
+        }
+    }
     let root = collect::user()?;
     let json = request
         .options
@@ -196,6 +235,12 @@ pub(crate) fn run(
                             println!(
                                 "{} stale test locks swept, {} disputes expired, {} held",
                                 passes.locks, passes.expired, passes.disputes
+                            );
+                        }
+                        if store.protected_reports != 0 || store.over_capacity != 0 {
+                            println!(
+                                "{} protected test report bytes kept; {} store bytes remain over capacity",
+                                store.protected_reports, store.over_capacity
                             );
                         }
                         store.freed

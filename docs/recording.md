@@ -770,7 +770,7 @@ Recording stays explicit. The debugger adds no capture path of its own.
 | Source | Path |
 |---|---|
 | Local run | `hirsel run --record`. |
-| Test | `hirsel test --debug` keeps the tape of each failing determined test and prints its `hirsel debug TAPE` line ([test debugging](spec/cli.md#test-debugging)). |
+| Test | `hirsel test --debug` keeps complete tapes of determined failures within the invocation's report budget. The paths remain valid until explicit `hirsel cache gc --test-reports` ([test debugging](spec/cli.md#test-debugging)). |
 | Serving | An operator records a serving start ([above](#recording-a-serving-place)). The tape leaves the host sealed with `hirsel tape export`. |
 
 ## Unit recordings

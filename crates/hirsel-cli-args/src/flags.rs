@@ -70,6 +70,7 @@ flags! {
     WorkingDirectory ["-C"] "DIR" => "Resolve the cache workspace from this directory.";
     OlderThan ["--older-than"] "D" => "Omit packs last used more than D ago (s, m, h or d).";
     MaxBytes ["--max-bytes"] "N" => "Bound the complete transfer in bytes.";
+    GcTestReports ["--test-reports"] => "Release finished debug reports; skip active invocations. Use --test-cache DIR for a private cache.";
     GcMaxBytes ["--max-bytes"] "N" => "Bound the whole store, its images, and the guest archives at N bytes for this run.";
     VerdictDomain ["--domain"] "DOMAIN" => "Verify domain (host:<triple>:<compiler> or tool:<name>-v<N>).";
     VerdictKey ["--key"] "HEX" => "64-hex-digit verdict key before domain and epoch folding.";
@@ -133,7 +134,8 @@ flags! {
     Replay ["--replay"] => "Run each selected test in the recording build with recording on, then replay it and require Sealed.";
     ExpectVerdict ["--expect-verdict"] "VERDICT" => "With --replay, require each selected test's replay to end with VERDICT.";
     Laws ["--laws"] => "Observe settled law verdicts in the recording build.";
-    TestDebug ["--debug"] => "Run in the recording build and keep each failing determined test's tape in the test cache.";
+    TestDebug ["--debug"] => "Keep determined failure tapes until hirsel cache gc --test-reports.";
+    DebugReportBytes ["--debug-report-bytes"] "N" => "Retain at most N bytes of tapes in this debug report (default: 134217728; 0 retains none).";
     TapeOut ["--out"] "FILE" => "Create this private export file exclusively.";
     CaptureFor ["--for"] "DURATION" => "Request recording for a positive duration in ms, s, m or h.";
     DebugOut ["--out"] "FILE" => "Write the debug bundle to this file.";

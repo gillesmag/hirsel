@@ -33,7 +33,8 @@ impl TestPlan {
         prepare: &Prepare,
         leaves: &mut Leaves,
     ) -> Self {
-        let recorded = (prepare.laws || prepare.debug).then_some(prepare.plain_runtime.as_deref());
+        let recorded =
+            (prepare.laws || prepare.debug.is_some()).then_some(prepare.plain_runtime.as_deref());
         let checked =
             match super::TestProduct(product).checked_test_launch(test, options, recorded, true) {
                 Ok(checked) => checked,

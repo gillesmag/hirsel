@@ -162,7 +162,7 @@ commands! {
     #[first_day]
     "test", "test [package-dir | --workspace [DIR]] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
         [Test] Compiler(CompilerOption), One: Setting as Repeatable, ShowSettings,
-            PackageStore, Locked, Offline, Frozen, Replay, Tape, ExpectVerdict, Laws, TestDebug, HELP,
+            PackageStore, Locked, Offline, Frozen, Replay, Tape, ExpectVerdict, Laws, TestDebug, DebugReportBytes as Once, HELP,
             Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, Entry as Repeatable, TestJobs,
             LinkOnly, TestTimeout, Rerun, TestFailed, TestRemote as Once, TestFixture as Repeatable, FailFast, FailEach, ListTests, TestCache, NoCacheWrite, TestOutputs, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
             DebugLines, TestBackend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Output,
@@ -281,8 +281,8 @@ commands! {
         [CacheRead] Cache(CacheOption), None: HELP, Json as Once, WorkingDirectory as Once, Target as Repeatable, Release as Once, Backend as Once, Setting as Repeatable;
     "cache stats", "cache stats [--json]", "Show pack counts and bytes by generation, kind and origin.";
         [CacheRead] Cache(CacheOption), None: HELP, Json as Once;
-    "cache gc", "cache gc [--max-bytes N]", "Sweep stale test locks and expire old disputes, rotate pack generations, evict least recently used images, products, slab hosts and guest archives, and report bytes freed.";
-        Cache(CacheOption), None: HELP, GcMaxBytes as Once;
+    "cache gc", "cache gc [--max-bytes N | --test-reports [--test-cache DIR]]", "Sweep stale test locks and expire old disputes, rotate pack generations, evict least recently used images, products, slab hosts and guest archives, and report bytes freed.";
+        Cache(CacheOption), None: HELP, GcMaxBytes as Once, GcTestReports as Once, TestCache as Once;
     "cache clean", "cache clean", "Remove the compiler store.";
         Cache(CacheOption), None: HELP;
     "cache export", "cache export DIR [--max-bytes N] [--older-than D]", "Export recently used signed packs to a file depot.";

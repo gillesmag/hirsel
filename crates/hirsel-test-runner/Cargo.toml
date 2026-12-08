@@ -26,6 +26,7 @@ hirsel-launch = { path = "../hirsel-launch" }
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-observation-format = { path = "../hirsel-observation-format" }
 hirsel-pkg = { path = "../hirsel-pkg" }
+hirsel-tape-format = { path = "../hirsel-tape-format" }
 hirsel-zstd = { path = "../hirsel-zstd" }
 libc = { version = "0.2", default-features = false }
 serde = { version = "1", features = ["derive", "rc"] }

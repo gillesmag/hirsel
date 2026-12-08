@@ -655,7 +655,7 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
     let root = law.dir.path().to_owned();
     let worker_driver = driver.clone();
     let runner = thread::spawn(move || {
-        for attempt in 0..3 {
+        for attempt in 0..6 {
             let (method, path, bytes, stream) = server.receive();
             assert_eq!(method, "PUT");
             assert!(path.starts_with("/v1/test-attempts/"));
@@ -727,12 +727,23 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
             let terminal: Value =
                 serde_json::from_slice(&fs::read(spool.path().join("terminal.json")).unwrap())
                     .unwrap();
-            let rows = (0..terminal["rows"].as_u64().unwrap())
+            let mut rows = (0..terminal["rows"].as_u64().unwrap())
                 .map(|sequence| {
                     let path = spool.path().join("rows").join(format!("{sequence}.json"));
                     serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap()
                 })
                 .collect::<Vec<_>>();
+            if attempt == 5 {
+                let descriptor =
+                    &mut rows.iter_mut().find(|row| row["tape"].is_object()).unwrap()["tape"];
+                let old = descriptor["digest"].as_str().unwrap();
+                let artifact = spool.path().join("artifacts");
+                let mut truncated = fs::read(artifact.join(format!("{old}.tape"))).unwrap();
+                truncated.pop().unwrap();
+                let digest = hirsel_core_ids::ContentHash::of_bytes(&truncated).to_string();
+                fs::write(artifact.join(format!("{digest}.tape")), &truncated).unwrap();
+                *descriptor = serde_json::json!({"digest": digest, "bytes": truncated.len()});
+            }
             let tape = rows.iter().find_map(|row| row["tape"]["digest"].as_str());
             let split = rows.len().saturating_sub(1);
             reply(
@@ -754,21 +765,23 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
                 }))
                 .unwrap(),
             );
-            if let Some(tape) = tape {
+            if let Some(tape) = tape.filter(|_| attempt != 4) {
                 let (method, artifact, _, stream) = server.receive();
                 assert_eq!(
                     (method.as_str(), artifact.as_str()),
                     ("GET", format!("{path}/artifacts/{tape}").as_str())
                 );
+                let mut bytes =
+                    fs::read(spool.path().join("artifacts").join(format!("{tape}.tape"))).unwrap();
                 if attempt == 1 {
                     reply(stream, 503, b"");
                 } else {
-                    reply(
-                        stream,
-                        200,
-                        &fs::read(spool.path().join("artifacts").join(format!("{tape}.tape")))
-                            .unwrap(),
-                    );
+                    if attempt == 3 {
+                        bytes[0] ^= 1; // Same length, wrong digest.
+                    }
+                    // On attempt 5 the descriptor was rewritten below, with a
+                    // matching digest for the recording with its last byte cut.
+                    reply(stream, 200, &bytes);
                 }
             }
             let (method, cancelled, _, stream) = server.receive();
@@ -821,6 +834,19 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
     let (index, header) =
         hirsel_tape_format::Index::open(|offset, bytes| file.read_at(bytes, offset)).unwrap();
     assert!(index.is_complete());
+    assert!(
+        tape.starts_with(Path::new(client_cache).join("test-reports")),
+        "{tape:?}"
+    );
+    assert_eq!(tape.file_name().unwrap(), "2.tape");
+    assert!(rows[2].get("replay").is_none(), "{report}");
+    assert!(
+        rows[2]["tape_release"]
+            .as_str()
+            .unwrap()
+            .contains("cache gc --test-reports"),
+        "{report}"
+    );
     assert_eq!(
         String::from_utf8(header.identity).unwrap(),
         "local/scope@1/main/b_original"
@@ -912,5 +938,55 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
         report["diagnostic"],
         "the target selected no test instances"
     );
+    let original = fs::read(tape).unwrap();
+    let report_root = Path::new(client_cache).join("test-reports");
+    for (cap, reason, text) in [
+        ("134217728", "tape_unavailable", "digest verification"),
+        ("1", "tape_unrecorded", "report byte limit"),
+        (
+            "134217728",
+            "tape_unrecorded",
+            "tape has incomplete streams",
+        ),
+    ] {
+        let (status, out, err) = client(
+            &law,
+            &endpoint,
+            &[
+                "--locked",
+                "--fixture",
+                &binding,
+                "--test-cache",
+                client_cache,
+                "--exact",
+                "local/scope@1/main/b_original",
+                "--seed",
+                "17",
+                "--debug",
+                "--debug-report-bytes",
+                cap,
+                "--backend",
+                "cranelift",
+                "-j",
+                "1",
+            ],
+        );
+        assert_eq!(status, Some(1), "{out}\n{err}");
+        let report = serde_json::from_str::<Value>(&out).unwrap();
+        let row = &report["result"]["tests"][1];
+        assert_eq!(row["failure"]["detail"], "original target failure", "{row}");
+        assert!(
+            row["tape"].is_null() && row.get("replay").is_none(),
+            "{row}"
+        );
+        assert!(row[reason].as_str().unwrap().contains(text), "{row}");
+        assert_eq!(fs::read(tape).unwrap(), original);
+        let published = fs::read_dir(&report_root)
+            .unwrap()
+            .flat_map(|report| fs::read_dir(report.unwrap().path()).unwrap())
+            .map(|path| path.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(published, [tape], "{published:?}");
+    }
     runner.join().unwrap();
 }

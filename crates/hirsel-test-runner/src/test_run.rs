@@ -43,7 +43,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
-pub use tapes::{KEPT as KEPT_TAPES, Tape};
+pub use tapes::{DEFAULT_DEBUG_REPORT_BYTES, DebugReport, REPORT_FULL, Tape};
 
 /// Execution inputs are separate from the target-independent checking products
 /// and target-specific object/link products. Cross execution is always explicit.

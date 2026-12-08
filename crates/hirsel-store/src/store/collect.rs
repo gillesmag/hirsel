@@ -18,6 +18,9 @@ use std::path::{Path, PathBuf};
 
 #[path = "collect_passes.rs"]
 mod passes;
+#[path = "collect_reports.rs"]
+mod reports;
+pub use reports::{TestReport, gc_test_reports};
 #[path = "collect_trim.rs"]
 mod trim;
 pub use passes::Passes;
@@ -203,6 +206,7 @@ fn gc_locked(root: &Path, capacity: u64, images: u64) -> io::Result<Collected> {
     }
     let held: u64 = evictable.iter().map(|(_, _, bytes)| bytes).sum();
     let total = allocated(root)?;
+    let protected_reports = allocated(&root.join(reports::DIRECTORY))?;
     let rest = total.saturating_sub(held);
     let evicted = lru(evictable, capacity.saturating_sub(rest), out)?;
     freed += evicted;
@@ -214,6 +218,8 @@ fn gc_locked(root: &Path, capacity: u64, images: u64) -> io::Result<Collected> {
         freed,
         dead,
         passes,
+        protected_reports,
+        over_capacity: total.saturating_sub(evicted).saturating_sub(capacity),
     })
 }
 
@@ -224,6 +230,8 @@ pub struct Collected {
     pub freed: u64,
     pub dead: Usage,
     pub passes: Passes,
+    pub protected_reports: u64,
+    pub over_capacity: u64,
 }
 
 /// Remove every name in the claimed store root at `root` outside `ENTRIES`
@@ -520,6 +528,7 @@ const ENTRIES: &[&str] = &[
     "locks",
     "disputes",
     "tapes",
+    reports::DIRECTORY,
 ];
 
 const FORMAT: &[u8] = b"hirsel store 1\n";
@@ -561,7 +570,7 @@ fn identity(path: &Path) -> io::Result<fs::File> {
 }
 
 /// Claim the root of `store` when it is claimable (`Owned::Claimable`):
-/// discard every entry it holds but `tmp`, then write `FORMAT`. That is
+/// discard replaceable entries except `tmp`, then write `FORMAT`. That is
 /// what a store root is before its first open finishes, whether the open is
 /// running or was killed, and what a crash leaves when it loses or empties
 /// `FORMAT`; an explicit `--store` naming a directory of the user's own
@@ -591,7 +600,7 @@ pub(super) fn claim(store: &Store) -> io::Result<()> {
     for name in names {
         // `tmp` holds this open's scratch and other openers' locked
         // scratch; `sweep` owns it.
-        if name == "FORMAT" || name == super::TMP {
+        if name == "FORMAT" || name == super::TMP || name == reports::DIRECTORY {
             continue;
         }
         #[cfg(test)]
@@ -715,8 +724,8 @@ const FORMAT_BOUND: u64 = FORMAT.len() as u64 + 1;
 /// `clean` takes the store's identity lock exclusive and refuses while any
 /// process holds the store open, a resident compiler included. Under the
 /// lock it first finishes a killed clean's trash, then renames the root to
-/// the trash and deletes it there, `FORMAT` last, so the trash is a store
-/// at every point a kill can leave it and the next clean removes it.
+/// the trash and deletes it there, `FORMAT` last. When reports are present
+/// their paths must not move: remove the other entries in place instead.
 pub fn clean(root: &Path) -> io::Result<()> {
     match retire(root)? {
         Some(lock) => finish(root, &lock),
@@ -757,6 +766,18 @@ fn finish(root: &Path, _lock: &fs::File) -> io::Result<()> {
         discard(&trash)?;
     }
     if owned(root)?.ours(root, "clean")? {
+        if root.join(reports::DIRECTORY).symlink_metadata().is_ok() {
+            // Promised names cannot move, even briefly. With reports present,
+            // restartable deletion of the replaceable siblings is sufficient.
+            for entry in fs::read_dir(root)? {
+                let entry = entry?;
+                if entry.file_name() != reports::DIRECTORY && entry.file_name() != "FORMAT" {
+                    unlink(&entry.path())?;
+                }
+            }
+            unlink(&root.join("FORMAT"))?;
+            return Ok(());
+        }
         #[cfg(test)]
         step()?;
         #[expect(

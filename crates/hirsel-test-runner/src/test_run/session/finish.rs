@@ -32,7 +32,8 @@ pub(super) fn stage_native_handoff(units: &mut [Unit], prepare: &Prepare) -> boo
     if !can_handoff {
         return false;
     }
-    let recorded = (prepare.laws || prepare.debug).then_some(prepare.plain_runtime.as_deref());
+    let recorded =
+        (prepare.laws || prepare.debug.is_some()).then_some(prepare.plain_runtime.as_deref());
     let mut all_staged = true;
     let batch = units.len() > 1;
     let mut staged = crate::test_run::StagedBatch::default();

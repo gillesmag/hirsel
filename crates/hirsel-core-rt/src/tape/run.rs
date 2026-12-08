@@ -55,6 +55,8 @@ struct Run {
     diagnostic: Vec<u8>,
     stop: Option<u8>,
     record_truncated: Option<(u64, IoError)>,
+    file_limit: Option<u64>,
+    untaped: Option<Config>,
     units: bool,
     grants: Vec<u64>,
     /// Static capability table for single-unit taped runs (`!units`), avoiding
@@ -148,6 +150,7 @@ fn report_truncation(stderr: i32) {
     for (path, at, why) in super::writer::take_cuts() {
         let why = match why {
             Cut::Io(err) => format_io_error(err),
+            Cut::FileLimit => "the debug tape byte limit was exceeded".to_owned(),
             Cut::Queue => "the recording queue is full".to_owned(),
             Cut::Entry(what) => what.to_owned(),
         };
@@ -323,13 +326,18 @@ unsafe extern "C" fn invoke(
     // SAFETY: process startup pins Config, Run, the entry and all borrowed tables.
     unsafe {
         let run = &mut *(*config).state.cast::<Run>();
+        let Some(prepared) = run.prepared.take() else {
+            // A debug-only recording refusal must not replace the test verdict.
+            let original = run.untaped.as_ref().expect("an untaped debug launch");
+            return (run.entry)(context, original, result);
+        };
         let Prepared {
             tape,
             startup,
             launch_revision,
             helpers,
             abort,
-        } = run.prepared.take().unwrap();
+        } = prepared;
         let (launch, managed) = if run.mode == 0 {
             ((*(*config).launch).clone(), !run.host.is_null())
         } else {
@@ -680,6 +688,7 @@ unsafe fn run_recording<const UNITS: bool>(
                     revision,
                     build,
                     None,
+                    None,
                     unit.clone(),
                     UNITS,
                 )
@@ -687,6 +696,10 @@ unsafe fn run_recording<const UNITS: bool>(
         }
         let path = std::env::var_os("HIRSEL_RECORD");
         let id = std::env::var_os("HIRSEL_RECORD_ID");
+        let file_limit = std::env::var("HIRSEL_DEBUG_TAPE_BYTES")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok());
+        std::env::remove_var("HIRSEL_DEBUG_TAPE_BYTES");
         std::env::remove_var("HIRSEL_RECORD");
         std::env::remove_var("HIRSEL_RECORD_ID");
         let Some(path) = path else {
@@ -723,6 +736,7 @@ unsafe fn run_recording<const UNITS: bool>(
                 revision,
                 build,
                 record_id,
+                file_limit,
                 None,
                 UNITS,
             )
@@ -781,6 +795,7 @@ pub unsafe extern "C" fn hirsel_core_os_replay(
                 build,
                 None,
                 None,
+                None,
                 units,
             )
         })
@@ -799,6 +814,7 @@ unsafe fn run_taped(
     revision: *const [u8; 32],
     build: *const [u8; 32],
     record_id: Option<[u8; 16]>,
+    file_limit: Option<u64>,
     unit: Option<Vec<u8>>,
     units: bool,
 ) -> u8 {
@@ -829,6 +845,8 @@ unsafe fn run_taped(
             diagnostic: vec![],
             stop: None,
             record_truncated: None,
+            file_limit,
+            untaped: None,
             units,
             grants: vec![],
             providers: vec![],
@@ -900,6 +918,7 @@ unsafe fn run_taped(
             }
         };
         run.describe_output = config.describe_output.map(|write| (write, config.state));
+        run.untaped = file_limit.map(|_| config);
         config.state = (&mut run as *mut Run).cast();
         config.diagnostic = diagnostic;
         config.describe = Some(describe);

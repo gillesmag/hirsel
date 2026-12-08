@@ -13,6 +13,7 @@ test-internals = ["native-test-fixtures"]
 [dependencies]
 hirsel-meter = { path = "../hirsel-meter" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
+hirsel-durable-publish = { path = "../hirsel-durable-publish" }
 hirsel-dirs = { path = "../hirsel-dirs" }
 hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-config-schema = { path = "../hirsel-config-schema" }

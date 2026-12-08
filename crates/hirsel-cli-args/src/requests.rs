@@ -207,6 +207,7 @@ pub enum AuditOption {
 pub enum CacheOption {
     MaxBytes(String),
     GcMaxBytes(String),
+    GcTestReports,
     OlderThan(String),
     WorkingDirectory(String),
     Target(String),
@@ -719,6 +720,7 @@ pub enum CompilerOption {
     SourceCore,
     SourceStd,
     TestDebug,
+    DebugReportBytes(String),
     Store(String),
     Sysroot(String),
     Tape(String),

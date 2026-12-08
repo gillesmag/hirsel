@@ -53,11 +53,21 @@ impl Tape {
         Ok((tape, stored.arg))
     }
 
-    #[expect(clippy::expect_used, reason = "an indexed stream")]
     pub(super) unsafe fn open_with_startup(
         revision: [u8; 32],
         input: TapeInput<'_>,
         expect: &Expect,
+    ) -> Result<(Tape, Startup), OpenError> {
+        // SAFETY: forwarded tape directory contract.
+        unsafe { Self::open_with_limit(revision, input, expect, None) }
+    }
+
+    #[expect(clippy::expect_used, reason = "an indexed stream")]
+    pub(super) unsafe fn open_with_limit(
+        revision: [u8; 32],
+        input: TapeInput<'_>,
+        expect: &Expect,
+        file_limit: Option<u64>,
     ) -> Result<(Tape, Startup), OpenError> {
         let mut differs = false;
         let (live, startup) = match input {
@@ -74,9 +84,10 @@ impl Tape {
                 } {
                     Some(fd) => {
                         file.close().map_err(OpenError::Io)?;
-                        Sink::Writer(writer::Stream::new(fd))
+                        Sink::Writer(writer::Stream::new(fd, file_limit))
                     }
-                    None => Sink::Provider(file),
+                    None if file_limit.is_none() => Sink::Provider(file),
+                    None => return Err(OpenError::Io(IoError::from_errno(libc::EMFILE))),
                 };
                 let mut recorder = Recorder {
                     sink: Some(sink),

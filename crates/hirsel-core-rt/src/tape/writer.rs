@@ -51,6 +51,14 @@ struct File {
     fd: OwnedFd,
     /// The first failed write, after which nothing more is written.
     failed: Mutex<Option<IoError>>,
+    /// Only debug launches have a file limit. The queue lock orders every
+    /// reservation, including stream headers, END and emergency markers.
+    budget: Option<Budget>,
+}
+
+struct Budget {
+    remaining: AtomicU64,
+    exhausted: AtomicBool,
 }
 
 /// One unit's stream in a recording's file.
@@ -66,11 +74,15 @@ pub(crate) struct Stream {
 }
 impl Stream {
     /// The root stream of a recording written to `fd`.
-    pub(crate) fn new(fd: OwnedFd) -> Arc<Self> {
+    pub(crate) fn new(fd: OwnedFd, limit: Option<u64>) -> Arc<Self> {
         Self::of(
             Arc::new(File {
                 fd,
                 failed: Mutex::new(None),
+                budget: limit.map(|remaining| Budget {
+                    remaining: AtomicU64::new(remaining),
+                    exhausted: AtomicBool::new(false),
+                }),
             }),
             Vec::new(),
         )
@@ -94,6 +106,24 @@ impl Stream {
     pub(crate) fn path(&self) -> &[u64] {
         &self.path
     }
+    /// Called under QUEUE. A cut is irreversible: don't fill holes with later blocks.
+    fn reserve(&self, bytes: usize) -> bool {
+        let Some(budget) = &self.file.budget else {
+            return true;
+        };
+        if budget.exhausted.load(Relaxed) {
+            return false;
+        }
+        if let Some(left) = budget.remaining.load(Relaxed).checked_sub(bytes as u64) {
+            budget.remaining.store(left, Relaxed);
+            true
+        } else {
+            budget.exhausted.store(true, Relaxed);
+            self.cut(self.queued.load(Relaxed), Cut::FileLimit);
+            false
+        }
+    }
+
     /// Truncate this stream at frame `at`, once: later cuts are its own
     /// marker or the file failing after it, which change nothing.
     fn cut(&self, at: u64, why: Cut) {
@@ -110,6 +140,8 @@ pub(crate) enum Cut {
     Io(IoError),
     /// The writer's queue was full at its next block.
     Queue,
+    /// The debug recording file would exceed its byte limit.
+    FileLimit,
     /// Its entry holds what this build does not record (named).
     Entry(&'static str),
 }
@@ -184,6 +216,9 @@ pub(crate) fn push(stream: &Arc<Stream>, block: Vec<u8>, frames: u64, seq: u64, 
         stream.cut(stream.queued.load(Relaxed), Cut::Queue);
         return false;
     }
+    if !stream.reserve(block.len()) {
+        return false;
+    }
     stream.queued.store(frames, Relaxed);
     stream
         .next_seq
@@ -202,8 +237,12 @@ pub(crate) fn push(stream: &Arc<Stream>, block: Vec<u8>, frames: u64, seq: u64, 
 
 /// Queue a stream's TRUNCATED marker, past the bound.
 pub(crate) fn mark(stream: &Arc<Stream>, marker: Vec<u8>) {
+    let q = lock(&QUEUE);
+    if !stream.reserve(marker.len()) {
+        return;
+    }
     enqueue(
-        lock(&QUEUE),
+        q,
         Block {
             stream: stream.clone(),
             bytes: marker,
@@ -223,6 +262,9 @@ pub(super) fn panic_position(stream: &Arc<Stream>, id: &[u8; 16], number: u32) -
     }
     let frames = stream.queued.load(Relaxed);
     let marker = super::format::stream_block(id, super::format::TRUNCATED, number, seq, &[]);
+    if !stream.reserve(marker.len()) {
+        return None;
+    }
     let (committed, receipt) = sync_channel(1);
     enqueue(
         q,

@@ -371,6 +371,7 @@ fn publish(
         let row = result.as_object_mut().ok_or("invalid target test report")?;
         row.remove("repro");
         row.remove("replay");
+        row.remove("tape_release");
         let kept = row.remove("tape");
         let tape = kept
             .as_ref()
@@ -440,7 +441,6 @@ fn keep_tape(directory: &Path, original: &Path, remaining: &mut usize) -> Result
     if bytes.is_empty() || bytes.len() > limit {
         return Err("tape exceeds the attempt's artifact allowance".into());
     }
-    super::validate_tape(&bytes)?;
     let digest = ContentHash::of_bytes(&bytes).to_string();
     let path = directory.join(format!("{digest}.tape"));
     if !path.exists() {

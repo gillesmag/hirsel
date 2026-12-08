@@ -131,6 +131,7 @@ fn check_describe_replay(units: bool) {
                     &[9; 32],
                     None,
                     None,
+                    None,
                     units,
                 );
                 seen.lock()
@@ -248,6 +249,7 @@ fn compiler_library_input_refuses_record_and_replay_before_entry() {
             c"compiler-tape".as_ptr(),
             &[7; 32],
             &[9; 32],
+            None,
             None,
             None,
             false,

@@ -9,6 +9,7 @@
 use super::cache::Execution;
 pub use super::failure::Summary;
 mod finish;
+mod rows;
 pub use finish::{Reporter, json_report};
 
 /// Summarize the complete ordered results returned by a target session.
@@ -19,7 +20,7 @@ use super::failure::{self, Repro};
 use super::launch::{LaunchSpec, Plan, Ran};
 use super::replay::{self, Recording};
 use super::snapshot::{Snapshot, TestPlan};
-use super::tapes::{self, Pending, Tape};
+use super::tapes::{self, DebugReport, Pending, Tape};
 use super::{Engine, RunCoverage, Runner, Source, TestCache, TestLaunch, TestOutcome};
 use crate::property_corpus::{self, Corpus, SavedEntry};
 use hirsel_core_driver::Meter;
@@ -45,7 +46,7 @@ pub(super) struct Context<'a> {
     pub cache: Option<&'a TestCache>,
     pub rerun: bool,
     pub laws: bool,
-    pub debug: bool,
+    pub debug: Option<&'a DebugReport>,
     pub plain_runtime: Option<&'a Path>,
     pub corpus: Option<&'a Corpus>,
 }
@@ -63,7 +64,7 @@ impl Default for Context<'_> {
             cache: None,
             rerun: false,
             laws: false,
-            debug: false,
+            debug: None,
             plain_runtime: None,
             corpus: None,
         }
@@ -73,7 +74,7 @@ impl Default for Context<'_> {
 impl Context<'_> {
     /// A recording request's plain runtime, for foreign tests (FFI-8).
     fn recorded(&self) -> Option<Option<&Path>> {
-        (self.laws || self.debug).then_some(self.plain_runtime)
+        (self.laws || self.debug.is_some()).then_some(self.plain_runtime)
     }
 }
 
@@ -88,6 +89,7 @@ pub(super) struct Unit {
     sweep_jobs: usize,
     memory_budget: u64,
     phase: Phase,
+    pending: Option<Pending>,
 }
 
 enum Phase {
@@ -134,6 +136,7 @@ impl Unit {
             sweep_jobs: 1,
             memory_budget,
             phase: Phase::Start(options),
+            pending: None,
         }
     }
 
@@ -187,15 +190,9 @@ impl Unit {
             .map_err(|error| NativeStop::Input(io::Error::other(error)))?;
         let done = |outcome| Ok(Err((outcome, Source::Executed)));
         let seed = self.seed;
-        let cached = |outcome| {
-            if cx.debug {
-                tapes::forget(cx.cache, test, seed);
-            }
-            Ok(Err((outcome, Source::Cached)))
-        };
         let phase = std::mem::replace(&mut self.phase, Phase::Done);
         match (phase, ran) {
-            (Phase::Cached(outcome), None) => cached(outcome),
+            (Phase::Cached(outcome), None) => Ok(Err((outcome, Source::Cached))),
             (Phase::Staged(staged), None) => {
                 let launch = staged.assemble(cx.runner)?;
                 self.start_launch(cx, launch)
@@ -273,7 +270,14 @@ impl Unit {
                     outcome.laws =
                         super::LawReport::Unobserved("the replay writes no law rows".into());
                 }
-                outcome.tape = tapes::end(tape, &outcome);
+                if let Some(stage) = tape
+                    && !outcome.passed()
+                {
+                    match tapes::end(stage, &outcome) {
+                        Ok(pending) => self.pending = Some(pending),
+                        Err(tape) => outcome.tape = Some(tape),
+                    }
+                }
                 done(outcome)
             }
             (Phase::Record(recording), Some(record)) => {
@@ -355,19 +359,11 @@ impl Unit {
 
     fn start_launch(&mut self, cx: &Context<'_>, launch: TestLaunch) -> Result<Next, NativeStop> {
         match launch {
-            TestLaunch::Cached(outcome) => {
-                if cx.debug {
-                    tapes::forget(cx.cache, &self.test, self.seed);
-                }
-                Ok(Err((outcome, Source::Cached)))
-            }
+            TestLaunch::Cached(outcome) => Ok(Err((outcome, Source::Cached))),
             TestLaunch::Run(mut spec, _, plan, execution) => {
                 let tape = cx
                     .debug
-                    .then(|| tapes::start(cx.cache, &self.test, self.seed, plan.as_ref()));
-                if let Some(Ok(pending)) = &tape {
-                    pending.record(&mut spec)?;
-                }
+                    .map(|report| report.start(&mut spec, plan.as_ref(), self.seed));
                 self.phase = Phase::Run(tape, execution);
                 Ok(Ok(spec))
             }
@@ -489,7 +485,8 @@ pub struct Prepare {
     pub replay_tape: Option<PathBuf>,
     pub laws: bool,
     /// `--debug`: keep the tape of each failing determined run.
-    pub debug: bool,
+    pub debug: Option<DebugReport>,
+    pub member: Option<String>,
     pub rerun: bool,
     pub coverage: Option<super::Flags>,
     pub jobs: NonZeroUsize,
@@ -529,7 +526,9 @@ pub struct Units {
     cache: Option<TestCache>,
     rerun: bool,
     laws: bool,
-    debug: bool,
+    debug: Option<DebugReport>,
+    member: Option<String>,
+    first_row: usize,
     plain_runtime: Option<PathBuf>,
     corpus: Option<Corpus>,
     units: Vec<Mutex<Unit>>,
@@ -559,7 +558,7 @@ pub struct Units {
 struct Report {
     /// Ended units not yet reported, until every earlier one is. None is a
     /// unit `--fail-fast` never started.
-    ended: BTreeMap<usize, Option<TestResult>>,
+    ended: BTreeMap<usize, (Option<TestResult>, Option<Pending>)>,
     reported: usize,
     rows: Vec<serde_json::Value>,
     coverage: Option<(super::Session, super::Flags)>,
@@ -661,7 +660,7 @@ impl TestSession {
             || units.len() <= 1
             || *replay
             || corpus.is_some()
-            || (options.recording && !prepare.laws && !prepare.debug)
+            || (options.recording && !prepare.laws && prepare.debug.is_none())
             || options.replay.is_some()
             || options.logical_charge_report.is_some()
             || !matches!(prepare.runner, Runner::Native);
@@ -698,6 +697,10 @@ impl TestSession {
                 .entry(test.clone())
                 .or_insert_with(|| Mutex::new(()));
         }
+        let ordered = prepare.debug.is_some();
+        let first_row = prepare.debug.as_ref().map_or(0, |report| {
+            report.rows(prepare.refusals.len() + units.len())
+        });
         Self {
             units: Units {
                 product,
@@ -711,6 +714,8 @@ impl TestSession {
                 rerun: prepare.rerun,
                 laws: prepare.laws,
                 debug: prepare.debug,
+                member: prepare.member,
+                first_row,
                 plain_runtime: prepare.plain_runtime,
                 corpus: prepare.corpus,
                 units: units.into_iter().map(Mutex::new).collect(),
@@ -740,12 +745,17 @@ impl TestSession {
                 jobs,
                 exclusive,
                 memory,
+                ordered,
             },
             snapshot,
             meter: prepare.meter,
             metrics: prepare.metrics,
             _output: prepare.output,
         }
+    }
+
+    pub fn debug_report(&self) -> Option<&DebugReport> {
+        self.units.debug.as_ref()
     }
 
     pub fn plan(&self) -> &Plan {
@@ -811,7 +821,7 @@ impl Units {
             cache: self.cache.as_ref(),
             rerun: self.rerun,
             laws: self.laws,
-            debug: self.debug,
+            debug: self.debug.as_ref(),
             plain_runtime: self.plain_runtime.as_deref(),
             corpus: self.corpus.as_ref(),
         };
@@ -848,134 +858,15 @@ impl Units {
                 }
             }
         };
+        let pending = state.pending.take();
         drop(state);
         let mut report = lock(&self.report);
         let report = &mut *report;
-        report.ended.insert(unit, result);
-        while let Some(result) = report.ended.remove(&report.reported) {
-            self.report(report, report.reported, result);
+        report.ended.insert(unit, (result, pending));
+        while let Some((result, pending)) = report.ended.remove(&report.reported) {
+            self.report(report, report.reported, result, pending);
             report.reported += 1;
         }
         None
-    }
-
-    fn report(&self, report: &mut Report, unit: usize, result: Option<TestResult>) {
-        let (test, seed, engine) = self.instances[unit].clone();
-        let (json, several) = (self.json, self.engines);
-        let label = match (seed, several) {
-            (None, false) => test.to_string(),
-            (Some(seed), false) => format!("{test} (seed {seed})"),
-            (None, true) => format!("{test} ({})", engine.name()),
-            (Some(seed), true) => format!("{test} (seed {seed}, {})", engine.name()),
-        };
-        let Some(result) = result else {
-            if !json {
-                self.reporter.not_run(&label);
-            }
-            let mut row =
-                serde_json::json!({"definition":test.to_string(),"passed":false,"not_run":true});
-            if let Some(seed) = seed {
-                row["seed"] = seed.into();
-            }
-            row["engine"] = engine.name().into();
-            report.rows.push(row);
-            return;
-        };
-        let repro = self.repro.line(&test, seed, several.then_some(engine));
-        let mut row = match result {
-            Ok((outcome, source)) => {
-                let stderr_path = self.write_outputs(report, &test, seed, engine, &outcome.output);
-                let passed = outcome.passed();
-                let wall_ms =
-                    (source == Source::Executed).then(|| outcome.wall_time.as_secs_f64() * 1000.0);
-                let original_wall_ms = (source == Source::Cached)
-                    .then(|| u64::try_from(outcome.wall_time.as_millis()).unwrap_or(u64::MAX));
-                let source = source.as_str();
-                let corpus_note = outcome
-                    .corpus
-                    .map_or_else(String::new, |state| format!(" [property corpus {state}]"));
-                let strength = self.laws.then(|| outcome.laws.strength());
-                let mut laws_note = strength.map_or_else(String::new, |class| format!(" {class}"));
-                let index = report.rows.len();
-                if let Some((session, _)) = &mut report.coverage {
-                    laws_note.push_str(&session.run(index, &test, seed, passed, &outcome.coverage));
-                }
-                if !json {
-                    self.reporter.outcome(
-                        &outcome,
-                        passed,
-                        wall_ms,
-                        source,
-                        &label,
-                        &corpus_note,
-                        &laws_note,
-                        &repro,
-                    );
-                }
-                let mut row = serde_json::json!({"definition":test.to_string(),"passed":passed,"source":source,"status":outcome.output.status.code(),"stdout":String::from_utf8_lossy(&outcome.output.stdout),"timed_out":outcome.timed_out,"wall_ms":wall_ms,"original_wall_ms":original_wall_ms});
-                if !passed {
-                    row["failure"] = failure::of_outcome(&outcome);
-                    row["repro"] = repro.into();
-                    failure::attach_stderr_path(&mut row, stderr_path, json);
-                }
-                if let Some(state) = outcome.corpus {
-                    row["property_corpus"] = state.into();
-                }
-                if let Some(tape) = &outcome.tape {
-                    tape.report(&self.repro, &test, seed, json, &mut row);
-                }
-                if let Some(strength) = strength {
-                    let reach = report
-                        .reach
-                        .as_mut()
-                        .and_then(|suite| suite.test(&label, Some(&outcome.laws)));
-                    if !json {
-                        outcome.laws.print();
-                        if let Some(reach) = reach {
-                            println!("  reach {reach} tripwires");
-                        }
-                    }
-                    row["law_strength"] = strength.into();
-                    row["laws"] = outcome.laws.json_rows();
-                    row["reach"] = reach.into();
-                }
-                row
-            }
-            Err(error) => {
-                let index = report.rows.len();
-                if let Some((session, _)) = &mut report.coverage {
-                    session.run(
-                        index,
-                        &test,
-                        seed,
-                        false,
-                        &RunCoverage::Unobserved("stopped".into()),
-                    );
-                }
-                let mut row = serde_json::json!({"definition":test.to_string(),"passed":false,"source":"executed","failure":failure::of_stop(&error),"repro":repro,"wall_ms":null});
-                if let Some(suite) = &mut report.reach {
-                    let foreign = matches!(error, NativeStop::ForeignRecording { .. });
-                    suite.test(&label, foreign.then_some(&super::LawReport::Foreign));
-                }
-                if self.laws {
-                    row["law_strength"] = if matches!(error, NativeStop::ForeignRecording { .. }) {
-                        "unobserved (FFI-8)"
-                    } else {
-                        "unobserved"
-                    }
-                    .into();
-                    row["laws"] = serde_json::json!([]);
-                }
-                if !json {
-                    self.reporter.stopped(&label, &error, &repro);
-                }
-                row
-            }
-        };
-        if let Some(seed) = seed {
-            row["seed"] = seed.into();
-        }
-        row["engine"] = engine.name().into();
-        report.rows.push(row);
     }
 }
