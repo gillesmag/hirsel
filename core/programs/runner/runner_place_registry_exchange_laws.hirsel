@@ -1463,6 +1463,42 @@ fn seated_fork_becomes_visible_once_at_the_hub(
             assert(seen == [b"\x05"] && list.len(rows) == 1 && rows[0].place == source)
         }
     }
+    for (
+        instance,
+        expected,
+        valid,
+    ) in [
+        (clone(owner), store.identity(db), true),
+        (exchange_bytes(16, 2), store.identity(db), false),
+        (clone(owner), receipt.child, false),
+    ] {
+        let (
+            take reply,
+            take answer,
+        ): (Sender[ChildAnswer], Receiver[ChildAnswer]) = channel.new(1u64)
+        let mut fences: Map[u32, Bytes] = map.new()
+        let mut epoch = 0u64
+        handle_place_registry(
+            mut db,
+            mut fences,
+            mut epoch,
+            RegistryForkStatusOp(
+                string.from(work.destination),
+                clone(instance),
+                expected,
+                take reply,
+            ),
+        )?
+        match result.unwrap(channel.receive(answer)) {
+            ChildSeated(hash) => {
+                let mut raw: Bytes = b""
+                result.unwrap(std.codec.encode(rc, mut raw, receipt))
+                assert(valid && hash == sha256_bytes(raw))
+            },
+            ChildUnavailable => assert(!valid),
+            _ => fail("a disposition handed off an ordinary child"),
+        }
+    }
     let (
         replay,
         sent,

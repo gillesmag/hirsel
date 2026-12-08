@@ -398,6 +398,14 @@ impl Wire for HostCommand {
                 w.u32(23);
                 ticket.put(w);
             }
+            Self::ForkStatus(key, ask, owner, hi, lo) => {
+                w.u32(25);
+                w.bytes(key.as_bytes());
+                w.u64(*ask);
+                w.bytes(owner);
+                w.u64(*hi);
+                w.u64(*lo);
+            }
             Self::FenceForkCapture(hi, lo, attempt) => {
                 w.u32(24);
                 w.u64(*hi);
@@ -491,6 +499,7 @@ impl Wire for HostCommand {
             21 => Self::RegistryCountsRelease(r.bytes()?),
             22 => Self::HubCall(HubCall::get(r)?),
             23 => Self::HubCancel(HubTicket::get(r)?),
+            25 => Self::ForkStatus(r.string()?, r.u64()?, r.bytes()?, r.u64()?, r.u64()?),
             24 => Self::FenceForkCapture(r.u64()?, r.u64()?, fork_attempt(r)?),
             _ => return Err(malformed("host command tag")),
         })

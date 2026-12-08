@@ -1074,6 +1074,9 @@ fn place_child_answered(
     now: Now,
     mut out: List[launcher.Request],
 ) waits {
+    if answered_fork_probe(mut h, c, place_key, ask, child_reply, now, mut out) {
+        return
+    }
     // Only the reply to the live attempt, from the Hub child it went to, answers the lookup:
     // a reply to an abandoned attempt, or to one a retirement ended, answers nothing.
     let answers = match map.get(h.sought_lookups, place_key) {

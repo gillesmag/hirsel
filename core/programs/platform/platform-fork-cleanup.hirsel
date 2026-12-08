@@ -154,3 +154,152 @@ fn fork_reaped(
     )
     let _ = decided(mut h, take made)
 }
+
+type ForkProbe {
+    place: String,
+    class: ClassId,
+    ask: LookupAsk,
+}
+
+fn next_directory_job(
+    h: Host,
+    after: Option[Bytes],
+) -> Result[Option[(Bytes, DirectoryFork)], Refused] waits {
+    let reader = st(store.reader(h.db))?
+    let first: store.Bound[Bytes] = match after {
+        Some(tag) => Excluded(clone(tag)),
+        None => Unbounded,
+    }
+    let mut it = st(store.scan(
+        reader,
+        store.snapshot(h.db),
+        h.t.directory_forks,
+        take first,
+        Unbounded,
+    ))?
+    st(store.next(reader, mut it))
+}
+
+fn probe_fork_disposition(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
+    if let Some(probe) = view h.scheduler.fork_probe {
+        if probe.ask.expires_ns > now.mono_ns {
+            return
+        }
+    }
+    h.scheduler.fork_probe = None
+    let row = next_directory_job(h, h.scheduler.probe_after)
+    let work = match take row {
+        Error(Store(Poisoned(_))) => {
+            fail_catalog(mut h)
+            return
+        },
+        Error(_) => return,
+        Ok(None) => {
+            h.scheduler.probe_after = None
+            return
+        },
+        Ok(Some((take key, take work))) => {
+            h.scheduler.probe_after = Some(take key)
+            take work
+        },
+    }
+    if option.is_none(work.verified) || map.contains(h.sought_lookups, work.target.name) {
+        return
+    }
+    let Ok(reader) = store.reader(h.db) else {
+        return
+    }
+    let Ok(
+        Some(job),
+    ) = store.get(reader, store.snapshot(h.db), h.t.fork_jobs, work.target.name) else {
+        return
+    }
+    let grant = view job.handoff.grant
+    if job.incarnation != work.target.incarnation || grant.catalog != h.catalog_instance {
+        return
+    }
+    let Ok(Some(hub)) = group_row(h, work.class.hub) else {
+        return
+    }
+    if hub.incarnation != grant.hub_incarnation
+        || hub.store_id != Some((grant.hub_store.hi, grant.hub_store.lo))
+        || option.is_some(hub.retiring) {
+        return
+    }
+    let Some(gen) = serving_ready(h, work.class.hub) else {
+        let _ = wake_cause(mut h, work.class.hub, Arrival, now, mut out)
+        return
+    }
+    let c = child_of(work.class.hub, hub.incarnation, gen)
+    h.lookup_asks += 1u64
+    list.push(
+        mut out,
+        Command(
+            clone(c),
+            HostForkStatus(
+                string.from(work.target.name),
+                h.lookup_asks,
+                clone(h.catalog_instance),
+                grant.hub_store.hi,
+                grant.hub_store.lo,
+            ),
+        ),
+    )
+    h
+        .scheduler
+        .fork_probe = Some(ForkProbe(
+        place: string.from(work.target.name),
+        class: clone(work.class),
+        ask: LookupAsk(
+            child: take c,
+            ask: h.lookup_asks,
+            expires_ns: int.saturating_add(now.mono_ns, LOOKUP_ANSWER_NS),
+        ),
+    ))
+}
+
+fn answered_fork_probe(
+    mut h: Host,
+    c: launcher.Child,
+    place: String,
+    ask: u64,
+    reply: runner.ChildAnswer,
+    now: Now,
+    mut out: List[launcher.Request],
+) -> bool waits {
+    let matches = match view h.scheduler.fork_probe {
+        Some(p) => p.place == place && p.ask.ask == ask && launcher.same_child(p.ask.child, c),
+        None => false,
+    }
+    if !matches {
+        return false
+    }
+    let probe = option.unwrap(replace(mut h.scheduler.fork_probe, None))
+    let ChildSeated(proof) = view reply else {
+        return true
+    }
+    let Serving(gen) = c.role else {
+        return true
+    }
+    if probe.ask.expires_ns <= now.mono_ns
+        || serving_ready(h, probe.class.hub) != Some(gen)
+        || map.contains(h.sought_lookups, place) {
+        return true
+    }
+    if let Ok((g, true)) = cache_directory_fork(mut h, probe.class, place, proof) {
+        list.push(mut out, bind_request(place, g))
+    }
+    true
+}
+
+// Derive the first deadline from durable rows so a quiet, restarted Catalog
+// drives a missing disposition or cleanup receipt without an incoming request.
+fn fork_job_timer(h: Host) -> Option[u64] waits {
+    if !h.binds_sent || h.failed {
+        return None
+    }
+    match (next_fork_cleanup(h, None), next_directory_job(h, None)) {
+        (Ok(None), Ok(None)) => None,
+        _ => Some(h.scheduler.fork_retry_at),
+    }
+}

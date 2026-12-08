@@ -737,3 +737,46 @@ fn publish_hub_fork(
         _ => Error(Conflict("Place fork publication")),
     }
 }
+
+// A disposition probe reads only this Hub's durable fork. It cannot hand an
+// ordinary child to a Catalog, and it cannot observe a copied registry.
+fn fork_child_status(
+    db: store.Db,
+    expected: store.StoreId,
+    place: String,
+    instance: Bytes,
+) -> Result[ChildAnswer, store.Error] waits {
+    if expected != store.identity(db) {
+        return Ok(ChildUnavailable)
+    }
+    let Some(tag) = place_key_tag(place) else {
+        return Ok(ChildUnavailable)
+    }
+    let (classes, kids) = place_registry(db)?
+    let rd = store.reader(db)?
+    let snap = store.snapshot(db)
+    let id = place_class_number(tag)
+    let Some(row) = store.get(rd, snap, kids, place)? else {
+        return Ok(ChildNone)
+    }
+    let Live(Fork(intent, receipt)) = view row.fate else {
+        return Ok(ChildNone)
+    }
+    let Some(class) = store.get(rd, snap, classes, id)? else {
+        return Ok(ChildUnavailable)
+    }
+    let Some(birth) = store.get(rd, snap, store.place_names(db)?, (id, clone(row.key)))? else {
+        return Ok(ChildUnavailable)
+    }
+    if row.class != id
+        || class.store != expected
+        || row.handed != Some(clone(instance))
+        || intent.attempt != fork_attempt(place)
+        || place_key_from(tag, class.secret, birth, row.key) != place {
+        return Ok(ChildUnavailable)
+    }
+    let co: std.codec.Codec[ForkReceipt] = std.codec.of()
+    let mut raw: Bytes = b""
+    std.codec.encode(co, mut raw, receipt) ?=> |_| Conflict("unencodable fork receipt")
+    Ok(ChildSeated(sha256_bytes(raw)))
+}

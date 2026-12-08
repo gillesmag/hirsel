@@ -704,7 +704,20 @@ fn workload_quota(
     Quota(groups: groups, live: live, template_bytes: templates, deploy_rate: rate, fork: None)
 }
 
-type CaptureCase: send = RestoreOnDemand | SelectorFuture | HolderFull | LostHolderReply
+type CaptureCase: send =
+    RestoreOnDemand
+    | SelectorFuture
+    | HolderFull
+    | LostHolderReply
+    | PublishedWithoutDemand
+
+@test
+fn published_fork_releases_scratch_without_child_demand(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    exercise_directory_capture(c, rnd, PublishedWithoutDemand)
+}
 
 @test
 fn catalog_recovers_the_accepted_capture_after_the_holder_ends(
@@ -1113,6 +1126,117 @@ fn exercise_directory_capture(
     let capped = pinned_quota(r, QuotaSetAsk(string.from(job.grant.tenant), at_cap))
     let QuotaAnswer(_, Some(_), _) = observe_answer(mut r, capped) else {
         fail("missing capped quota")
+    }
+    if let PublishedWithoutDemand = scenario {
+        let good = digest_of(plan_bytes(receipt))
+        let mut old = 0u64
+        // Drop the first status reply; the next attempt must be a new ask for the same birth.
+        for round in 0u64 .. 3 {
+            let mut probe: Option[u64] = None
+            for _ in 0u64 .. 5 {
+                let Some(due) = timers(r.h).mono_ns else {
+                    fail("an idle verified fork has no retry deadline")
+                }
+                r.now.mono_ns = order.max(r.now.mono_ns, due)
+                for req in tick(mut r.h, r.now) {
+                    if let Command(
+                        child,
+                        HostForkStatus(key, ask, instance, store_hi, store_lo),
+                    ) = req {
+                        assert(
+                            child == hub
+                                && key == dest
+                                && instance == job.grant.catalog
+                                && store_hi == job.grant.hub_store.hi
+                                && store_lo == job.grant.hub_store.lo,
+                        )
+                        probe = Some(ask)
+                    }
+                }
+                if option.is_some(probe) {
+                    break
+                }
+                r.now.mono_ns = int.saturating_add(r.now.mono_ns, LOOKUP_ANSWER_NS)
+            }
+            let Some(ask) = probe else {
+                fail("Catalog did not recheck the Hub disposition")
+            }
+            assert(ask > old)
+            if round == 0 {
+                old = ask
+                r.now.mono_ns += LOOKUP_ANSWER_NS
+                continue
+            }
+            let _ = apply(
+                mut r,
+                Got(Placed(
+                    clone(hub),
+                    PlaceChild(string.from(dest), old, ChildSeated(clone(good))),
+                )),
+            )
+            let _ = apply(
+                mut r,
+                Got(Placed(
+                    clone(holder),
+                    PlaceChild(string.from(dest), ask, ChildSeated(clone(good))),
+                )),
+            )
+            assert(!has_group(r, dest) && launches(r, dest) == 0)
+            let proof = if round == 1 {
+                digest_of(plan_bytes(plan))
+            } else {
+                clone(good)
+            }
+            let result = apply(
+                mut r,
+                Got(Placed(
+                    clone(hub),
+                    PlaceChild(string.from(dest), ask, ChildSeated(take proof)),
+                )),
+            )
+            for req in result {
+                if let Start(_) = req {
+                    fail("Hub disposition started an idle child")
+                }
+            }
+            assert(has_group(r, dest) == (round == 2) && launches(r, dest) == 0)
+            old = ask
+        }
+        let mut reaped = false
+        for _ in 0u64 .. 3 {
+            let Some(due) = timers(r.h).mono_ns else {
+                fail("published fork has no reaper deadline")
+            }
+            r.now.mono_ns = order.max(r.now.mono_ns, due)
+            for req in tick(mut r.h, r.now) {
+                if let ReapFork(src, dst, a, g, _, _, _) = req {
+                    assert(src == holder && dst.name == dest && a == attempt)
+                    let _ = apply(mut r, Got(ForkReaped(clone(src), clone(dst), a, g)))
+                    reaped = true
+                }
+            }
+            if reaped {
+                break
+            }
+        }
+        let QuotaAnswer(
+            _,
+            _,
+            observed,
+        ) = observe_answer(mut r, QuotaGetAsk(string.from(job.grant.tenant))) else {
+            fail("missing idle quota")
+        }
+        assert(
+            reaped
+                && observed.fork_workers == 0
+                && observed.groups == before_open.groups
+                && launches(r, dest) == 0,
+        )
+        let _ = sought_as(mut r, dest)
+        assert(launches(r, dest) == 1)
+        result.unwrap(store.close(take db))
+        close_rig(take r)
+        return Ok(())
     }
     for (
         proof,

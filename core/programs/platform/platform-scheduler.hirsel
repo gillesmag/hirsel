@@ -22,6 +22,9 @@ type BackgroundScheduler {
     // Rotating `fleet_due` sequence cursor over due `WantStream` entries.
     stream_due_after: u64,
     fork_after: Option[Bytes],
+    probe_after: Option[Bytes],
+    fork_probe: Option[ForkProbe],
+    fork_retry_at: u64,
     // Owed `DeleteStore` re-send cursor over `deleting`.
     retire_cursor: Option[String],
     // Owed `DropPlace` re-send cursor over `place_drops`, by `(place, seated_at)`.
@@ -40,6 +43,9 @@ fn scheduler_init(limit: u64) -> BackgroundScheduler {
         stream_cursor: 0u64,
         stream_due_after: 0u64,
         fork_after: None,
+        probe_after: None,
+        fork_probe: None,
+        fork_retry_at: 0,
         retire_cursor: None,
         drop_cursor: None,
         in_flight_drops: list.new(),
@@ -467,7 +473,13 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
     expire_admissions(mut h, now.wall_ms, mut out)
     publish_expire(mut h, now.wall_ms, mut out)
     due_wakes(mut h, now, mut out)
-    schedule_fork_cleanup(mut h, mut out)
+    if h.binds_sent && !h.failed && now.mono_ns >= h.scheduler.fork_retry_at {
+        schedule_fork_cleanup(mut h, mut out)
+        probe_fork_disposition(mut h, now, mut out)
+        h
+            .scheduler
+            .fork_retry_at = int.saturating_add(now.mono_ns, store_retry_delay_ns(h.policy, 1))
+    }
     scheduler_step(mut h, mut out)
     notify(mut h)
     notify_upgrades(mut h, mut out)

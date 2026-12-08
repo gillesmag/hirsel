@@ -839,6 +839,25 @@ fn read_lifecycle_commands(take reader: HostReader, mut hub: HubIntake) -> () wa
                 }
                 PlaceAborted
             },
+            HostForkStatus(key, ask, instance, hi, lo) => {
+                let found = host_head(
+                    head,
+                    scoped fn(take done: Sender[ChildAnswer]) -> Result[HeadInput, Capacity] {
+                        Ok(PlaceRegistryCommand(box
+                            .new(RegistryForkStatusOp(
+                            string.from(key),
+                            clone(instance),
+                            store.StoreId(hi, lo),
+                            take done,
+                        ))))
+                    },
+                )
+                let answer = match take found {
+                    Some(take a) => take a,
+                    None => ChildUnavailable
+                }
+                PlaceChild(take key, ask, take answer)
+            },
             HostChild(key, ask, instance) => {
                 let found = host_head(
                     head,
@@ -1238,6 +1257,7 @@ pub type HostCommand: codec + send =
     | HostHubCall(HubTicket, String, u64, u64, String, Bytes, u64, u64, u64, u32, u64, Bytes)
     | HostHubCancel(HubTicket)
     | HostFenceForkCapture(u64, u64, Bytes)
+    | HostForkStatus(String, u64, Bytes, u64, u64)
 
 // The host relays these messages between its prepare child and the serving head.
 // The launcher routes them by Child, including its incarnation and attempt.

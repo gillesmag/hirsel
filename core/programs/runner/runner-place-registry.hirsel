@@ -1085,6 +1085,7 @@ pub type PlaceRegistryOp: send =
         HubForkRequest,
         Sender[Result[ForkDecision, store.Error]],
     )
+    | RegistryForkStatusOp(String, Bytes, store.StoreId, Sender[ChildAnswer])
     | RegistryForkEpochOp(u32, Sender[Option[u64]])
     | RegistrySeatForkOp(ForkHandoff, ForkReceipt, u64, Sender[Result[bool, store.Error]])
     | RegistryNextForkOp(Option[String], Sender[Result[Option[ForkHandoff], store.Error]])
@@ -1127,6 +1128,16 @@ fn handle_place_registry(
     take op: PlaceRegistryOp,
 ) -> Result[(), store.Error] waits {
     match take op {
+        RegistryForkStatusOp(take place, take instance, expected, take reply) => {
+            let answer = match fork_child_status(db, expected, place, instance) {
+                Ok(take a) => take a,
+                Error(Poisoned(e)) => return Error(Poisoned(e)),
+                Error(Fenced(e)) => return Error(Fenced(e)),
+                Error(_) => ChildUnavailable,
+            }
+            // try_send-drop-ok: a lost status reply leaves the Catalog's private seat charged.
+            let _ = channel.try_send(reply, take answer)
+        },
         RegistryHostChildOp(take place, take instance, take reply) => {
             let answer = match place_registry_host_child(mut db, take place, take instance) {
                 Ok(take ans) => take ans,

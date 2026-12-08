@@ -157,6 +157,7 @@ pub enum HostCommand {
     HubCall(HubCall),
     HubCancel(HubTicket),
     FenceForkCapture(u64, u64, [u8; 16]),
+    ForkStatus(String, u64, Vec<u8>, u64, u64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
