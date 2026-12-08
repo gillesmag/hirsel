@@ -8,7 +8,7 @@ pkg_v1.Lock(
         ("hirsel.ai/analytics@1", LockRow(
             kind: Published(
                 version: "1.0.3",
-                root: "sha256:e6535be52a6cadd257830eed28206c8bd5ccbbb33b61c85588e00bacd2c0701e",
+                root: "sha256:cda0cc00c8b22b9dc058f156b32164a185a3fa58f3d19a721e519f62f36a109f",
                 source: Via("platform@1"),
             ),
             edges: ["hirsel.ai/bitpack@1", "hirsel.ai/s3@1", "std@1"],

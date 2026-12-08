@@ -84,10 +84,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/analytics",
                 major: 1,
-                root: "sha256:e6535be52a6cadd257830eed28206c8bd5ccbbb33b61c85588e00bacd2c0701e",
+                root: "sha256:cda0cc00c8b22b9dc058f156b32164a185a3fa58f3d19a721e519f62f36a109f",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/analytics",
-                    rev: "22d02d82c61090c5ffc116975e737d70a0c0958e",
+                    rev: "a0b96fc8447e6f00c2b5d5d3a3e37545cc7b6781",
                     reference: None,
                     dir: None,
                 ),
