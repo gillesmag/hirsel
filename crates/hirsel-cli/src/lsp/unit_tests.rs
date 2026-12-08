@@ -42,7 +42,7 @@ fn utf16_edits_cannot_split_a_surrogate_pair_or_advance_the_version_on_refusal()
         "capabilities": {"general": {"positionEncodings": ["utf-16", "utf-8"]}},
     }));
     assert_eq!(encoding.name(), "utf-16");
-    let path = Path::new("/workspace/test with spaces/main.hirsel");
+    let path = Path::new("/project/test with spaces/main.hirsel");
     let uri = file_uri(path);
     assert_eq!(file_path(&uri).as_deref(), Some(path));
     let mut overlay = SourceOverlay::from([(
