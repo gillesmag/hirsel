@@ -2,6 +2,8 @@
 //! dependency order, and one checked signature per function (LANG-8). No body is read.
 
 mod assertions;
+mod formals;
+pub(crate) use formals::formal_root;
 mod named_types;
 mod noalloc;
 mod signatures;
@@ -372,7 +374,14 @@ pub(crate) enum Pending {
         base: TyId,
         root: TyId,
         at: ItemRef,
+        node: NodeId,
         site: Site,
+    },
+    CallableFormal {
+        at: ItemRef,
+        node: NodeId,
+        mode: Mode,
+        ty: TyId,
     },
     Array {
         ty: TyId,
@@ -1211,11 +1220,12 @@ impl Program<'_> {
                 ty
             }
             NodeKind::Anchor if children.len() == 1 => {
-                let root = self.root_ty(at, children[0], generics);
+                let root = self.root_ty(at, children[0]);
                 self.pending.push(Pending::Root {
                     base: ERROR,
                     root,
                     at,
+                    node: children[0],
                     site: self.site(at, children[0]),
                 });
                 root
@@ -1223,11 +1233,12 @@ impl Program<'_> {
             NodeKind::Anchor => {
                 let ty = self.lower_ty_result(at, children[0], generics, scoped_roots);
                 let ty = self.outside_vector(at, children[0], ty, "anchored to a region");
-                let root = self.root_ty(at, children[1], generics);
+                let root = self.root_ty(at, children[1]);
                 self.pending.push(Pending::Root {
                     base: ty,
                     root,
                     at,
+                    node: children[1],
                     site: self.site(at, children[1]),
                 });
                 if !scoped_roots && scoped_payload(&self.decls, &self.types, ty) {
@@ -1261,6 +1272,14 @@ impl Program<'_> {
                                         self.site(at, p),
                                         "a `bytes` parameter has type `u64`",
                                     ));
+                                }
+                                if item.tree.node(p).token.is_some() {
+                                    self.pending.push(Pending::CallableFormal {
+                                        at,
+                                        node: p,
+                                        mode,
+                                        ty: t,
+                                    });
                                 }
                                 params.push((mode, t));
                             }
@@ -1314,41 +1333,6 @@ impl Program<'_> {
         }
     }
 
-    fn root_ty(&mut self, at: ItemRef, n: NodeId, generics: &[Generic]) -> TyId {
-        let item = self.item(at);
-        let Some(Target::Binder(b)) = self.target(at, n).copied() else {
-            return ERROR;
-        };
-        let binder = &self.items[at.module as usize][at.item as usize]
-            .resolution
-            .binders[b as usize];
-        if let Some(i) = generics
-            .iter()
-            .position(|g| g.region && g.name == binder.name)
-        {
-            return self.types.intern(TyKind::Region(Root::Generic(i as u32)));
-        }
-        let parameters = item
-            .tree
-            .children(item.root)
-            .iter()
-            .copied()
-            .find(|&c| item.tree.node(c).kind == NodeKind::Parameters);
-        if let Some(parameters) = parameters {
-            for (i, &p) in item.tree.children(parameters).iter().enumerate() {
-                if item.symbol(item.tree.node(p).token.unwrap()) == binder.name {
-                    return self.types.intern(TyKind::Region(Root::Parameter(i as u32)));
-                }
-            }
-        }
-        self.refusals.push(refusal(
-            "MEM-6",
-            self.site(at, n),
-            "a root names a region or view parameter",
-        ));
-        ERROR
-    }
-
     /// Pass 3: summaries in dependency order, then the deferred checks.
     pub(crate) fn summarize_data(&mut self) {
         let n = self.decls.len();
@@ -1377,6 +1361,7 @@ impl Program<'_> {
         let mut columns = crate::columns_check::Types::default();
         let mut column_parameters = std::collections::BTreeSet::new();
         let mut assertions = vec![];
+        let formals = self.callable_formals(&pending);
         for p in pending {
             match p {
                 Pending::Assertion { decl, bit, site } => assertions.push((decl, bit, site)),
@@ -1416,21 +1401,30 @@ impl Program<'_> {
                         );
                     }
                 }
+                Pending::CallableFormal { .. } => {}
                 Pending::Root {
                     base,
                     root,
                     at,
+                    node,
                     site,
                 } => {
-                    if let TyKind::Region(Root::Parameter(i)) = self.types.kind(root) {
-                        let fd = self
-                            .fns
-                            .own_iter()
-                            .find(|f| f.at == at)
-                            .expect("parameter root belongs to a function");
-                        let p = &fd.params[*i as usize];
+                    let parameter = match self.types.kind(root) {
+                        TyKind::Region(Root::Parameter(i)) => {
+                            self.fns.own_iter().find(|f| f.at == at).map(|f| {
+                                let p = &f.params[*i as usize];
+                                (p.mode, p.ty, f.result_site)
+                            })
+                        }
+                        TyKind::Region(Root::CallableParameter { .. }) => self
+                            .binder_site(at, node)
+                            .and_then(|s| formals.get(&(at, s.span)))
+                            .map(|&(mode, ty)| (mode, ty, site)),
+                        _ => None,
+                    };
+                    if let Some((mode, ty, result_site)) = parameter {
                         let scoped = kind(&self.decls, &self.types, base, &[]) == Kind::Scoped;
-                        let region = matches!(self.types.kind(p.ty), TyKind::Adt(d, _) if self.decls[d.index()].role == Some(Role::Region));
+                        let region = matches!(self.types.kind(ty), TyKind::Adt(d, _) if self.decls[d.index()].role == Some(Role::Region));
                         if !region && !scoped && !matches!(self.types.kind(base), TyKind::Param(_))
                         {
                             self.refusals.push(refusal(
@@ -1438,10 +1432,10 @@ impl Program<'_> {
                                 site,
                                 "a stable root must name a Region parameter",
                             ));
-                        } else if scoped && !matches!(p.mode, Mode::View | Mode::Mut) {
+                        } else if scoped && !matches!(mode, Mode::View | Mode::Mut) {
                             self.refusals.push(refusal(
                                 "OWN-20",
-                                fd.result_site,
+                                result_site,
                                 "a scoped anchor names a view, `mut`, or Region parameter",
                             ));
                         }
@@ -1484,8 +1478,9 @@ impl Program<'_> {
                                 .resolution
                                 .binders[b as usize];
                             binder.kind == hirsel_core_resolve::BinderKind::Region
+                                || formals.get(&(at, binder.site.span)).is_some_and(|&(_, ty)| matches!(self.types.kind(ty), TyKind::Adt(d, _) if self.decls[d.index()].role == Some(Role::Region)))
                                 || self.fns.own_iter().find(|f| f.at == at).is_some_and(|f| {
-                                    f.params.iter().any(|p| p.name == binder.name
+                                    f.params.iter().any(|p| p.site == binder.site
                                         && matches!(self.types.kind(p.ty), TyKind::Adt(d, _) if self.decls[d.index()].role == Some(Role::Region)))
                                 })
                         };

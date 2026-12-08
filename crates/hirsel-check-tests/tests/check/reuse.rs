@@ -74,7 +74,7 @@ fn names(product: &CheckProduct) -> Vec<&str> {
 }
 
 #[test]
-fn negative_and_shadowed_name_reads_invalidate_on_new_names() {
+fn actual_name_reads_invalidate_on_new_names_but_shadowed_ones_do_not() {
     let dir = tempfile::tempdir().unwrap();
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let a = "fn local() -> u64 { let invented = 42u64; invented }\nfn missing() -> u64 { future() }\nfn bad() -> u64 { let n = 7; 0 }\n";
@@ -86,19 +86,14 @@ fn negative_and_shadowed_name_reads_invalidate_on_new_names() {
     let edited = driver
         .check(request(&b, dir.path()), &mut Meter::new(false))
         .unwrap();
-    assert_eq!(names(&edited), ["future", "invented", "local", "missing"]);
-    assert!(
-        edited
-            .diagnostics
-            .iter()
-            .any(|r| r.rule == "LANG-7" && r.message.contains("invented"))
-    );
+    assert_eq!(names(&edited), ["future", "invented", "missing"]);
+    assert!(!edited.diagnostics.iter().any(|r| r.rule == "LANG-7"));
     let local = edited
         .definitions
         .values()
         .find(|d| d.definition.0.name == "local")
         .unwrap();
-    assert_ne!(
+    assert_eq!(
         old.definitions[&local.definition].key.lookups,
         local.key.lookups
     );
@@ -109,6 +104,45 @@ fn negative_and_shadowed_name_reads_invalidate_on_new_names() {
         .unwrap();
     assert!(missing.check.refusals.is_empty());
     assert!(missing.check.function.is_some());
+
+    let check = |driver: &mut Driver, dir: &std::path::Path, module: &str, prelude: &str| {
+        let mut req = request(module, dir);
+        req.inputs = hirsel_driver_fixtures::native_source_inputs(module, dir);
+        std::fs::write(dir.join("core.hirsel"), prelude).unwrap();
+        driver.check(req, &mut Meter::new(false)).unwrap()
+    };
+    let mut resident = Driver::new(hirsel_compiler_id::IDENTITY);
+    let local = "fn local() -> u64 { let n = 42u64; n }";
+    let with_constant = format!("{local}\nconst n: u64 = 7u64\n");
+    let mut baseline = None;
+    for (source, prelude) in [
+        (local, ""),
+        (local, "pub fn n() -> u64 { 11 }"),
+        (with_constant.as_str(), "pub fn n() -> u64 { 11 }"),
+    ] {
+        let cold_dir = tempfile::tempdir().unwrap();
+        for product in [
+            check(&mut resident, dir.path(), source, prelude),
+            check(
+                &mut Driver::new(hirsel_compiler_id::IDENTITY),
+                cold_dir.path(),
+                source,
+                prelude,
+            ),
+        ] {
+            assert!(product.diagnostics.is_empty(), "{:?}", product.diagnostics);
+            let def = product
+                .definitions
+                .values()
+                .find(|d| d.definition.0.name == "local")
+                .unwrap();
+            assert_eq!(*baseline.get_or_insert(def.key.lookups), def.key.lookups);
+            assert_eq!(
+                eval::run(def.ir().unwrap(), def.check.function.unwrap(), &[], 1000).outcome,
+                eval::Outcome::Returned(vec![42])
+            );
+        }
+    }
 }
 
 #[test]

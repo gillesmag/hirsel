@@ -216,6 +216,56 @@ fn debug_bundle_names_statements_and_bindings() {
     );
 }
 
+#[test]
+fn lexical_shadow_bundle_selects_declarations_after_rebuild() {
+    use hirsel_core_ir::Anchor;
+    use hirsel_core_ir::debug_bundle::DebugBundle;
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    for padding in ["", "   "] {
+        let app = format!(
+            "fn entry(x: u64) -> u64 {{ let y = {{ {padding}let x = x + 1u64; x * 2u64 }}; {{ let x = (); let _ = x }}; x + y }}"
+        );
+        let product = driver
+            .check(source_request(&app, dir.path()), &mut Meter::new(false))
+            .unwrap();
+        let entry = DefPath::from_full("app@1/main/entry").unwrap();
+        let bundle = product
+            .debug_bundle(&entry, 64, "x86_64-unknown-linux-gnu")
+            .unwrap();
+        let bundle =
+            DebugBundle::decode(&bundle.encode().unwrap(), hirsel_compiler_id::IDENTITY.0).unwrap();
+        let map = bundle.map.functions[bundle.function.index()]
+            .as_ref()
+            .unwrap();
+        let xs: Vec<_> = map.bindings.iter().filter(|b| b.name == "x").collect();
+        let [outer, inner, unlocated] = xs.as_slice() else {
+            panic!("{xs:?}")
+        };
+        assert_ne!(outer.declared, inner.declared);
+        assert!(outer.location.is_some() && inner.location.is_some());
+        assert_ne!(outer.location, inner.location);
+        assert!(unlocated.location.is_none());
+        for (prefix, expected) in [
+            ("x + 1", outer),
+            ("x * 2", inner),
+            ("x }", unlocated),
+            ("x + y", outer),
+        ] {
+            let start = app.find(prefix).unwrap() as u32;
+            let site = Anchor {
+                item: outer.declared.item,
+                start,
+                end: start + 1,
+            };
+            assert_eq!(
+                map.binding_at("x", site).unwrap().declared,
+                expected.declared
+            );
+        }
+    }
+}
+
 // A capture build (docs/capture-build.md) rewrites every body after the
 // revision is taken, and its switch appends one tag to an object key. The bug
 // this catches: the capture pass or its option reaching a revision, or the

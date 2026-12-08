@@ -104,7 +104,7 @@ impl<'a> FixContext<'a> {
                 "take ",
             )
         };
-        let Some((root_name, projected)) = self.place_root_ident(node) else {
+        let Some((root_name, projected)) = self.place_root(node) else {
             return Vec::new();
         };
         let clone = || {
@@ -153,7 +153,7 @@ impl<'a> FixContext<'a> {
             return Vec::new();
         };
         let node = *path.last().unwrap();
-        let Some((root_name, _)) = self.place_root_ident(node) else {
+        let Some((root_name, _)) = self.place_root(node) else {
             return Vec::new();
         };
         match self.lookup_binding(root_name) {

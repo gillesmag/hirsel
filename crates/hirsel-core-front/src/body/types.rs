@@ -301,43 +301,30 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let binder = &self.p.items[self.at.module as usize][self.at.item as usize]
             .resolution
             .binders[b as usize];
-        let in_generics = self.item.tree.children(self.item.root).iter().any(|&c| {
-            let node = self.item.tree.node(c);
-            node.kind == NodeKind::Generics
-                && node.origin.span.start <= binder.site.span.start
-                && binder.site.span.end <= node.origin.span.end
-        });
-        if let Some(i) = self
-            .fd
-            .generics
-            .iter()
-            .position(|g| in_generics && g.region && g.name == binder.name)
+        if binder.kind == hirsel_core_resolve::BinderKind::Region
+            && let Some(root @ Root::Generic(_)) =
+                crate::decls::formal_root(self.item, n, binder.site.span)
         {
-            return self.t.mk(TyKind::Region(Root::Generic(i as u32)));
+            return self.t.mk(TyKind::Region(root));
         }
         let parameter = binder.kind == hirsel_core_resolve::BinderKind::Parameter;
         let header_parameter = self
             .closure_header_params
             .iter()
-            .enumerate()
-            .find(|(_, (slot, _))| *slot == b)
-            .map(|(i, (_, ty))| (i, *ty));
-        if let Some((i, ty)) = header_parameter {
+            .copied()
+            .find(|&(slot, ..)| slot == b);
+        if let Some((_, depth, index, ty)) = header_parameter {
             if region_only && !self.region_handle(ty) {
                 self.refuse("MEM-6", n, "a region argument names a Region value");
                 return ERROR;
             }
             return self.t.mk(TyKind::Region(Root::CallableParameter {
-                depth: self.callable_type_depth,
-                index: i as u32,
+                depth: self.callable_type_depth - depth,
+                index,
             }));
         }
         let parameter_index = if parameter {
-            self.fd.params.iter().position(|p| {
-                p.name == binder.name
-                    && p.site.span.start <= binder.site.span.start
-                    && binder.site.span.end <= p.site.span.end
-            })
+            self.fd.params.iter().position(|p| p.site == binder.site)
         } else {
             None
         };
@@ -397,86 +384,108 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     }
                 };
                 self.callable_type_depth += 1;
-                let mut params = vec![];
-                let mut result = UNIT;
-                let mut marks = Marks::NONE;
-                for &child in c {
-                    match self.kind(child) {
-                        NodeKind::Parameters => {
-                            for &param in self.kids(child) {
-                                let mode = crate::decls::callable_mode_of(self.kind(param));
-                                let ty_node = self.kids(param)[0];
-                                let ty = self.ty(ty_node);
-                                if mode == Mode::Bytes && ty != scalar(Scalar::U64) && ty != ERROR {
-                                    self.refuse(
-                                        "LANG-5",
-                                        param,
-                                        "a `bytes` parameter has type `u64`",
-                                    );
+                let mark = self.closure_header_params.len();
+                let result = (|| {
+                    let mut params = vec![];
+                    let mut result = UNIT;
+                    let mut marks = Marks::NONE;
+                    for &child in c {
+                        match self.kind(child) {
+                            NodeKind::Parameters => {
+                                for &param in self.kids(child) {
+                                    let mode = crate::decls::callable_mode_of(self.kind(param));
+                                    let ty_node = self.kids(param)[0];
+                                    let ty = self.ty(ty_node);
+                                    if mode == Mode::Bytes
+                                        && ty != scalar(Scalar::U64)
+                                        && ty != ERROR
+                                    {
+                                        self.refuse(
+                                            "LANG-5",
+                                            param,
+                                            "a `bytes` parameter has type `u64`",
+                                        );
+                                    }
+                                    if let Some(slot) = self.binder(param) {
+                                        self.closure_header_params.push((
+                                            slot,
+                                            self.callable_type_depth,
+                                            params.len() as u32,
+                                            ty,
+                                        ));
+                                    }
+                                    params.push((mode, ty));
                                 }
-                                params.push((mode, ty));
                             }
-                        }
-                        NodeKind::ResultType => {
-                            let node = self.kids(child)[0];
-                            result = self.ty_result(node, true);
-                            if callable == Callable::ScopedView
-                                && crate::decls::view_result_reserved(
-                                    &self.p.decls,
-                                    &self.t,
-                                    result,
-                                )
-                            {
-                                self.refuse("LANG-13", node, crate::decls::VIEW_RESULT_RESERVED);
-                                self.callable_type_depth -= 1;
-                                return ERROR;
-                            }
-                            if kind(&self.p.decls, &self.t, result, &self.params) == Kind::Scoped {
-                                let region = |root| {
-                                    let Some(Target::Binder(b)) =
-                                        self.p.target(self.at, root).copied()
-                                    else {
-                                        return false;
-                                    };
-                                    let binder = &self.p.items[self.at.module as usize]
-                                        [self.at.item as usize]
-                                        .resolution
-                                        .binders[b as usize];
-                                    binder.kind == hirsel_core_resolve::BinderKind::Region
-                                        || self.vars[b as usize]
-                                            .map(|v| v.ty)
-                                            .or_else(|| self.captured_root_ty(b))
-                                            .is_some_and(|ty| self.region_handle(ty))
-                                        || self.fd.params.iter().any(|p| {
-                                            p.name == binder.name && self.region_handle(p.ty)
-                                        })
-                                        || self
-                                            .closure_header_params
-                                            .iter()
-                                            .any(|&(slot, ty)| slot == b && self.region_handle(ty))
-                                };
-                                if crate::decls::written_result_missing_anchor(
-                                    self.p, self.at, node, &region,
-                                ) {
+                            NodeKind::ResultType => {
+                                let node = self.kids(child)[0];
+                                result = self.ty_result(node, true);
+                                if callable == Callable::ScopedView
+                                    && crate::decls::view_result_reserved(
+                                        &self.p.decls,
+                                        &self.t,
+                                        result,
+                                    )
+                                {
                                     self.refuse(
-                                        "OWN-20",
+                                        "LANG-13",
                                         node,
-                                        "a callable's scoped result names a region anchor",
+                                        crate::decls::VIEW_RESULT_RESERVED,
                                     );
                                     return ERROR;
                                 }
+                                if kind(&self.p.decls, &self.t, result, &self.params)
+                                    == Kind::Scoped
+                                {
+                                    let region = |root| {
+                                        let Some(Target::Binder(b)) =
+                                            self.p.target(self.at, root).copied()
+                                        else {
+                                            return false;
+                                        };
+                                        let binder = &self.p.items[self.at.module as usize]
+                                            [self.at.item as usize]
+                                            .resolution
+                                            .binders[b as usize];
+                                        binder.kind == hirsel_core_resolve::BinderKind::Region
+                                            || self.vars[b as usize]
+                                                .map(|v| v.ty)
+                                                .or_else(|| self.captured_root_ty(b))
+                                                .is_some_and(|ty| self.region_handle(ty))
+                                            || self.fd.params.iter().any(|p| {
+                                                p.site == binder.site && self.region_handle(p.ty)
+                                            })
+                                            || self.closure_header_params.iter().any(
+                                                |&(slot, _, _, ty)| {
+                                                    slot == b && self.region_handle(ty)
+                                                },
+                                            )
+                                    };
+                                    if crate::decls::written_result_missing_anchor(
+                                        self.p, self.at, node, &region,
+                                    ) {
+                                        self.refuse(
+                                            "OWN-20",
+                                            node,
+                                            "a callable's scoped result names a region anchor",
+                                        );
+                                        return ERROR;
+                                    }
+                                }
                             }
+                            NodeKind::Waits => marks.waits = true,
+                            NodeKind::Noalloc => marks.noalloc = true,
+                            NodeKind::Generics => {
+                                self.gap(child, "generic callable types are not built")
+                            }
+                            _ => {}
                         }
-                        NodeKind::Waits => marks.waits = true,
-                        NodeKind::Noalloc => marks.noalloc = true,
-                        NodeKind::Generics => {
-                            self.gap(child, "generic callable types are not built")
-                        }
-                        _ => {}
                     }
-                }
+                    self.t.mk(TyKind::Fn(params, result, marks, callable))
+                })();
+                self.closure_header_params.truncate(mark);
                 self.callable_type_depth -= 1;
-                self.t.mk(TyKind::Fn(params, result, marks, callable))
+                result
             }
             NodeKind::UnitType => UNIT,
             NodeKind::GroupType => self.ty_result(c[0], scoped_roots),

@@ -24,8 +24,8 @@ the packed-key set. This chooses a representation and imposes no language limit.
 The driver and front reuse scratch across their full request. Refusal paths alone
 build diagnostic text.
 
-Locals beat modules, including a dotted path's first component. Local/value-definition
-and prelude-function shadowing remains refused. Builtin types resolve first and cannot
+A value binder hides earlier bindings, module values and prelude functions. Locals beat
+modules, including a dotted path's first component. One header or pattern cannot bind a name twice. Builtin types resolve first and cannot
 be redeclared. Numeric bounds are contextual and legal only on type parameters of
 core declarations. Loop/label targets obey LANG-15 and cannot cross a closure.
 Ownership, type fitting, constructor selection and lowering belong to core-front.

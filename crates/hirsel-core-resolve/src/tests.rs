@@ -5,7 +5,7 @@ mod qualified_shadowing;
 use fixtures::*;
 
 #[test]
-fn prog_8_lookup_failures_and_shadowed_reads_are_preserved() {
+fn missing_reads_and_both_lexical_bindings_are_preserved() {
     let (i, f) = fixture(&[("m", "fn f(x: u64) -> u64 { let x = x + 1; absent(x) }")]);
     let r = run(&i, &f, 0, 0);
     assert_eq!(
@@ -13,19 +13,15 @@ fn prog_8_lookup_failures_and_shadowed_reads_are_preserved() {
             .iter()
             .map(|d| d.rule.as_str())
             .collect::<Vec<_>>(),
-        ["LANG-7", "LANG-7"]
+        ["LANG-7"]
     );
     assert!(
         r.reads
             .iter()
             .any(|r| r.symbol == sym(&i, "absent") && r.result == LookupResult::Missing)
     );
-    assert!(
-        r.reads
-            .iter()
-            .any(|r| r.result == LookupResult::Shadowed(Target::Binder(0)))
-    );
-    assert_eq!(r.binders.len(), 1);
+    assert!(r.names.iter().any(|u| u.target == Target::Binder(1)));
+    assert_eq!(r.binders.len(), 2);
 }
 #[test]
 fn declaration_binders_and_contextual_variants_do_not_need_other_bodies() {
@@ -161,7 +157,7 @@ fn long_expression_tree_has_an_explicit_compiler_resource_outcome() {
     assert!(r.diagnostics.is_empty());
 }
 #[test]
-fn locals_may_shadow_modules_and_dependencies_but_not_prelude_functions() {
+fn locals_may_shadow_modules_dependencies_and_prelude_functions() {
     let (i, f) = packages(
         &[
             ("dep", "api", "pub fn External() {}"),
@@ -176,14 +172,13 @@ fn locals_may_shadow_modules_and_dependencies_but_not_prelude_functions() {
         Symbols::default(),
     );
     let r = run(&i, &f, 3, 0);
-    assert_eq!(
-        r.diagnostics
+    assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
+    assert_eq!(r.binders.len(), 3);
+    assert!(
+        !r.reads
             .iter()
-            .map(|d| d.rule.as_str())
-            .collect::<Vec<_>>(),
-        ["LANG-7"]
+            .any(|read| matches!(read.scope, LookupScope::Module(_) | LookupScope::Prelude(_)))
     );
-    assert_eq!(r.binders.len(), 2);
 }
 #[test]
 fn prelude_functions_precede_modules_in_value_lookup() {
@@ -431,8 +426,8 @@ fn repeated_reads_are_a_set_but_missing_and_shadowed_reads_survive() {
             .iter()
             .filter(|u| u.target == Target::Missing)
             .count(),
-        3
-    ); // two unbound uses and one use of the refused binder
+        2
+    ); // only the two genuinely unbound uses
     let keys = r
         .reads
         .iter()
@@ -451,11 +446,7 @@ fn repeated_reads_are_a_set_but_missing_and_shadowed_reads_survive() {
             .iter()
             .any(|r| r.symbol == sym(&i, "missing") && r.result == LookupResult::Missing)
     );
-    assert!(
-        r.reads
-            .iter()
-            .any(|r| r.result == LookupResult::Shadowed(Target::Binder(0)))
-    );
+    assert!(r.names.iter().any(|u| u.target == Target::Binder(1)));
 }
 #[test]
 fn numeric_bounds_only_on_type_parameters() {

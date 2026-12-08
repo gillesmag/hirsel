@@ -1751,7 +1751,7 @@ fn modules_request(files: &[(&str, &str)], dir: &Path, store: &Path) -> CheckReq
 }
 
 #[test]
-fn body_demand_reports_lang_7_at_the_binding_and_names_the_conflict() {
+fn body_demand_accepts_sequential_shadows_and_reports_duplicate_header_sites() {
     let dir = tempfile::tempdir().unwrap();
     let source = "\
 fn peer() -> u64 { 0u64 }
@@ -1760,6 +1760,7 @@ fn parameter(peer: u64) -> u64 { peer }
 fn prelude() -> u64 { let replace = 2u64; replace }
 fn closure() -> u64 { let f = fn(peer: u64) -> u64 { peer }; f(3u64) }
 fn shadow(x: u64) -> u64 { let x = x + 1; x }
+fn duplicate(x: u64, x: u64) -> u64 { x }
 type Sample { n: u64 }
 fn legal() -> u64 {
     let sibling = Sample(n: 3u64)
@@ -1769,7 +1770,6 @@ fn legal() -> u64 {
 ";
     let resource = format!("fn deep() -> u64 {{ {}1 }}", "1 + ".repeat(2000));
     let core_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core");
-    let prelude = std::fs::read_to_string(core_dir.join("core.hirsel")).unwrap();
     let mut req = modules_request(
         &[
             ("main", source),
@@ -1796,61 +1796,24 @@ fn legal() -> u64 {
         .into_iter()
         .filter(|d| d.primary.as_ref().is_some_and(|p| p.module == "app@1/main"))
         .collect();
-    assert_eq!(diagnostics.len(), 5, "{:#?}", product.diagnostics);
-    let span = |text: &str, marker: &str, name: &str| {
-        let start = (text.find(marker).unwrap() + marker.find(name).unwrap()) as u32;
-        hirsel_core_syntax::Span {
-            start,
-            end: start + name.len() as u32,
-        }
+    let [d] = diagnostics.as_slice() else {
+        panic!("{diagnostics:#?}");
     };
-    let peer = span(source, "fn peer()", "peer");
-    let replace = span(&prelude, "pub fn replace[", "replace");
-    let shadowed = span(source, "x: u64", "x: u64");
-    let terminal = |text: &str, at: hirsel_core_syntax::Span| {
-        let before = &text[..at.start as usize];
-        let line = 1 + before.bytes().filter(|&b| b == b'\n').count();
-        let column = 1 + before.rsplit('\n').next().unwrap().chars().count();
-        let end_column = column + (at.end - at.start) as usize;
-        format!("{line}:{column}-{end_column}")
-    };
+    assert_eq!((d.rule.as_deref(), d.secondary.len()), (Some("LANG-7"), 1));
+    let first = source.find("duplicate(").unwrap() + "duplicate(".len();
+    assert_eq!(
+        d.primary.as_ref().unwrap().span.start as usize,
+        first + "x: u64, ".len()
+    );
+    assert_eq!(d.secondary[0].site.span.start as usize, first);
     let path = |name: &str| DefPath::from_full(&format!("app@1/{name}")).unwrap();
-    let peer = ("app@1/main", source, peer);
-    let replace = ("core@1/core", prelude.as_str(), replace);
-    let shadowed = ("app@1/main", source, shadowed);
-    let at_start = |d: &Diagnostic| d.primary.as_ref().unwrap().span.start;
-    for (function, name, marker, (cmod, cause_source, cause)) in [
-        ("local", "peer", "peer = 1u64", peer),
-        ("parameter", "peer", "parameter(peer:", peer),
-        ("prelude", "replace", "replace = 2u64", replace),
-        ("closure", "peer", "fn(peer:", peer),
-        ("shadow", "x", "x = x + 1", shadowed),
-    ] {
-        let at = span(source, marker, name);
-        let d = diagnostics
-            .iter()
-            .find(|d| at_start(d) == at.start)
-            .unwrap();
-        assert_eq!((d.rule.as_deref(), d.secondary.len()), (Some("LANG-7"), 1));
-        let c = &d.secondary[0].site;
-        assert!(c.module == cmod && c.span.start == cause.start && c.span.end == cause.end);
-        let definition = path(&format!("main/{function}"));
-        let root = hirsel_core_ir::Identity::plain(definition.clone());
-        let Err(InstanceStop::Incomplete {
-            definition: stopped,
-            message,
-        }) = product.instances([root], 8)
-        else {
-            panic!("{function} must stop instance demand");
-        };
-        assert_eq!(stopped, definition);
-        // What the name collides with is the corpus's to pin; here, the two sites.
-        let (at, cause) = (terminal(source, at), terminal(cause_source, cause));
-        let head = format!("app@1/main:{at}: LANG-7 `{name}` shadows a visible name: the ");
-        let tail = format!("\n  declared here: {cmod}:{cause}\n  hint: hirsel explain LANG-7");
-        assert!(message.starts_with(&head), "{message}");
-        assert!(message.ends_with(&tail), "{message}");
+    for name in ["local", "parameter", "prelude", "closure", "shadow"] {
+        let root = hirsel_core_ir::Identity::plain(path(&format!("main/{name}")));
+        assert!(product.instances([root], 8).is_ok(), "{name}");
     }
+    assert!(
+        matches!(product.instances([hirsel_core_ir::Identity::plain(path("main/duplicate"))], 8), Err(InstanceStop::Incomplete {message, ..}) if message.contains("declared here:"))
+    );
     let malformed = hirsel_core_ir::Identity::plain(path("malformed/malformed"));
     assert!(matches!(
         product.instances([malformed], 8),
@@ -2286,7 +2249,7 @@ fn suite_edit_kinds_recheck_their_fan_out_and_publish_the_fresh_build() {
                 Some(format!("fn g() -> u64 {{ 0 }}\n{shadow}")),
             )],
             vec![("probe_shadow.hirsel", Some(shadow.into()))],
-            Some(vec!["f"]),
+            Some(vec![]),
         ),
         (
             "a module function takes the name of another item's local",
@@ -2295,7 +2258,7 @@ fn suite_edit_kinds_recheck_their_fan_out_and_publish_the_fresh_build() {
                 "probe_shadow.hirsel",
                 Some(format!("{local}fn y() -> u64 {{ 0 }}\n")),
             )],
-            Some(vec!["h", "y"]),
+            Some(vec!["y"]),
         ),
         (
             "whitespace moves a foreign private type a refusal names",

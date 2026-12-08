@@ -1,161 +1,172 @@
 use super::*;
 
-/// All occurrences of a single logical binding in a nested pattern.
+/// Sites from different alternatives denote one logical binding.
 struct PatternBinding {
     name: Symbol,
     mode: NodeKind,
     sites: Vec<NodeId>,
+    valid: bool,
 }
 
 impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
     pub(super) fn pattern(&mut self, n: NodeId) {
-        self.resolve_pattern(n, None);
-    }
-
-    fn resolve_pattern(&mut self, n: NodeId, mut pending: Option<&mut Vec<PatternBinding>>) {
         let node = self.item.tree.node(n);
-        let token = node.token;
-        match node.kind {
-            NodeKind::BindPattern => {
-                let t = token.unwrap();
-                let name = self.name(t);
-                if self.has_variant(name) {
-                    let target = self.constructor(n, name);
+        if matches!(
+            node.kind,
+            NodeKind::BindPattern
+                | NodeKind::TakePattern
+                | NodeKind::TakeMutPattern
+                | NodeKind::MutPattern
+        ) {
+            if self.pattern_binds(n) {
+                self.bind(n, node.token.unwrap(), BinderKind::Local);
+            }
+            return;
+        }
+        let mut group = Vec::new();
+        self.collect_pattern(n, &mut group);
+        for binding in group {
+            let first = binding.sites[0];
+            let id = self.out.binders.len() as u32;
+            self.bind(
+                first,
+                self.item.tree.node(first).token.unwrap(),
+                BinderKind::Local,
+            );
+            if !binding.valid {
+                self.install(binding.name, Namespace::Value, id | POISON);
+            } else {
+                for &node in &binding.sites[1..] {
                     self.out.names.push(ResolvedUse {
-                        node: n,
-                        target,
+                        node,
+                        target: Target::Binder(id),
                         projections: Span::default(),
                     });
-                } else {
-                    self.record(
-                        n,
-                        Namespace::Value,
-                        LookupScope::Variants(self.module),
-                        name,
-                        true,
-                        LookupResult::Missing,
-                    );
-                    self.pattern_binding(n, t, pending);
                 }
             }
-            NodeKind::TakePattern | NodeKind::TakeMutPattern | NodeKind::MutPattern => {
-                self.pattern_binding(n, token.unwrap(), pending)
+        }
+    }
+
+    fn pattern_binds(&mut self, n: NodeId) -> bool {
+        let node = self.item.tree.node(n);
+        if node.kind != NodeKind::BindPattern {
+            return true;
+        }
+        let name = self.name(node.token.unwrap());
+        if self.has_variant(name) {
+            let target = self.constructor(n, name);
+            self.out.names.push(ResolvedUse {
+                node: n,
+                target,
+                projections: Span::default(),
+            });
+            false
+        } else {
+            self.record(
+                n,
+                Namespace::Value,
+                LookupScope::Variants(self.module),
+                name,
+                true,
+                LookupResult::Missing,
+            );
+            true
+        }
+    }
+
+    fn add_pattern_binding(&mut self, group: &mut Vec<PatternBinding>, binding: PatternBinding) {
+        if let Some(first) = group.iter_mut().find(|b| b.name == binding.name) {
+            let n = binding.sites[0];
+            let mut at = self.site(n);
+            at.span = self.item.token_span(self.item.tree.node(n).token.unwrap());
+            let mut d = Refusal::new("LANG-7", at, "a pattern cannot bind a name twice");
+            let first_node = first.sites[0];
+            let mut declared = self.site(first_node);
+            declared.span = self
+                .item
+                .token_span(self.item.tree.node(first_node).token.unwrap());
+            d.causal.push(Cause::declared(declared));
+            self.out.diagnostics.push(d);
+            first.valid = false;
+        } else {
+            group.push(binding);
+        }
+    }
+
+    fn collect_pattern(&mut self, n: NodeId, group: &mut Vec<PatternBinding>) {
+        let node = self.item.tree.node(n);
+        match node.kind {
+            NodeKind::BindPattern
+            | NodeKind::TakePattern
+            | NodeKind::TakeMutPattern
+            | NodeKind::MutPattern => {
+                if self.pattern_binds(n) {
+                    self.add_pattern_binding(
+                        group,
+                        PatternBinding {
+                            name: self.name(node.token.unwrap()),
+                            mode: node.kind,
+                            sites: vec![n],
+                            valid: true,
+                        },
+                    );
+                }
             }
             NodeKind::ConstructorPattern => {
-                let c = self.children(n);
-                if let Some((&path, fields)) = c.split_first() {
+                if let Some((&path, fields)) = self.children(n).split_first() {
                     self.use_path::<false, true, false>(path);
                     for &f in fields {
-                        self.resolve_pattern(f, pending.as_deref_mut());
-                    }
-                }
-            }
-            NodeKind::OrPattern => {
-                let bindings = self.alternatives(n);
-                if let Some(pending) = pending {
-                    pending.extend(bindings);
-                } else {
-                    for binding in bindings {
-                        let first = binding.sites[0];
-                        let before = self.out.binders.len();
-                        self.bind(
-                            first,
-                            self.item.tree.node(first).token.unwrap(),
-                            BinderKind::Local,
-                        );
-                        if self.out.binders.len() != before {
-                            for &site in &binding.sites[1..] {
-                                self.out.names.push(ResolvedUse {
-                                    node: site,
-                                    target: Target::Binder(before as u32),
-                                    projections: Span::default(),
-                                });
-                            }
-                        }
+                        self.collect_pattern(f, group);
                     }
                 }
             }
             NodeKind::Group | NodeKind::PatternField | NodeKind::TuplePattern => {
                 for &c in self.children(n) {
-                    self.resolve_pattern(c, pending.as_deref_mut())
+                    self.collect_pattern(c, group);
+                }
+            }
+            NodeKind::OrPattern => {
+                let mut common = Vec::new();
+                let mut invalid = false;
+                for (i, &alt) in self.children(n).iter().enumerate() {
+                    let mut arm = Vec::new();
+                    self.collect_pattern(alt, &mut arm);
+                    if i == 0 {
+                        common = arm;
+                        continue;
+                    }
+                    let extra = arm
+                        .iter()
+                        .find(|b| !common.iter().any(|a| a.name == b.name && a.mode == b.mode));
+                    if extra.is_some() || arm.len() != common.len() {
+                        let mut site = self.site(alt);
+                        if let Some(b) = extra {
+                            site.span = self
+                                .item
+                                .token_span(self.item.tree.node(b.sites[0]).token.unwrap());
+                        }
+                        self.out.diagnostics.push(Refusal::new(
+                            "LANG-17",
+                            site,
+                            "or-pattern alternatives must bind the same names with the same modes",
+                        ));
+                        invalid = true;
+                    }
+                    for b in arm {
+                        if let Some(a) = common.iter_mut().find(|a| a.name == b.name) {
+                            a.sites.extend(b.sites);
+                            a.valid &= b.valid;
+                        } else {
+                            common.push(b);
+                        }
+                    }
+                }
+                for mut b in common {
+                    b.valid &= !invalid;
+                    self.add_pattern_binding(group, b);
                 }
             }
             _ => {}
         }
-    }
-
-    fn pattern_binding(
-        &mut self,
-        n: NodeId,
-        token: TokenId,
-        pending: Option<&mut Vec<PatternBinding>>,
-    ) {
-        if let Some(pending) = pending {
-            pending.push(PatternBinding {
-                name: self.name(token),
-                mode: self.item.tree.node(n).kind,
-                sites: vec![n],
-            });
-        } else {
-            self.bind(n, token, BinderKind::Local);
-        }
-    }
-
-    fn alternatives(&mut self, n: NodeId) -> Vec<PatternBinding> {
-        let mut common = Vec::<PatternBinding>::new();
-        let mut invalid = false;
-        for (i, &alt) in self.children(n).iter().enumerate() {
-            let mut arm = Vec::new();
-            self.resolve_pattern(alt, Some(&mut arm));
-            if let Some((j, duplicate)) = arm
-                .iter()
-                .enumerate()
-                .find(|(j, b)| arm[..*j].iter().any(|a| a.name == b.name))
-            {
-                let first = arm[..j].iter().find(|a| a.name == duplicate.name).unwrap();
-                let mut d = Refusal::new(
-                    "LANG-7",
-                    self.site(duplicate.sites[0]),
-                    "a pattern cannot bind a name twice",
-                );
-                d.causal.push(Cause::declared(self.site(first.sites[0])));
-                self.out.diagnostics.push(d);
-                invalid = true;
-            }
-            if i == 0 {
-                common = arm;
-                continue;
-            }
-            let extra = arm
-                .iter()
-                .find(|b| !common.iter().any(|a| a.name == b.name && a.mode == b.mode));
-            if extra.is_some() || arm.len() != common.len() {
-                let site = extra.map_or(alt, |b| b.sites[0]);
-                let mut d = Refusal::new(
-                    "LANG-17",
-                    self.site(site),
-                    "or-pattern alternatives must bind the same names with the same modes",
-                );
-                if extra.is_some() {
-                    d.primary.span = self
-                        .item
-                        .token_span(self.item.tree.node(site).token.unwrap());
-                }
-                self.out.diagnostics.push(d);
-                invalid = true;
-            }
-            for b in arm {
-                if let Some(canonical) = common.iter_mut().find(|a| a.name == b.name) {
-                    canonical.sites.extend(b.sites);
-                } else {
-                    self.refused_bindings.push((b.name, Namespace::Value));
-                }
-            }
-        }
-        if invalid {
-            self.refused_bindings
-                .extend(common.drain(..).map(|b| (b.name, Namespace::Value)));
-        }
-        common
     }
 }

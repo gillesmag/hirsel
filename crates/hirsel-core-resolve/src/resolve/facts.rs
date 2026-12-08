@@ -30,7 +30,6 @@ pub enum Target {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum LookupScope {
     Local(u32),
-    Bind(u32),
     Label(u32),
     Module(ModuleId),
     Prelude(PackageKey),
@@ -45,7 +44,6 @@ pub enum LookupResult {
     Missing,
     Private(DefinitionId),
     Opaque(DefinitionId),
-    Shadowed(Target),
     Ambiguous,
 }
 /// One dependency fact per distinct scope/name/namespace/mode in this item.

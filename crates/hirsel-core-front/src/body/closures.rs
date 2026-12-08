@@ -764,18 +764,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         {
             return Some(root);
         }
-        self.fd
-            .params
-            .iter()
-            .enumerate()
-            .find_map(|(index, parameter)| {
-                (self
-                    .binder_at
-                    .get(&(parameter.site.span.start, parameter.site.span.end))
-                    == Some(&(slot as u32)))
-                .then_some(crate::types::Root::Parameter(index as u32))
-            })
-            .or(Some(crate::types::Root::Local(slot as u32)))
+        let site = self.p.items[self.at.module as usize][self.at.item as usize]
+            .resolution
+            .binders[slot]
+            .site;
+        let formal = self.fd.params.iter().position(|p| p.site == site);
+        Some(formal.map_or(Root::Local(slot as u32), |i| Root::Parameter(i as u32)))
     }
 
     pub(super) fn closure(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
@@ -852,7 +846,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                             self.refuse("LANG-5", param, "a `bytes` parameter has type `u64`");
                         }
                         if let Some(slot) = self.binder(param) {
-                            self.closure_header_params.push((slot, ty));
+                            self.closure_header_params.push((
+                                slot,
+                                self.callable_type_depth,
+                                i as u32,
+                                ty,
+                            ));
                         }
                         fd.params.push(crate::decls::ParamDecl {
                             bytes: mode == Mode::Bytes,

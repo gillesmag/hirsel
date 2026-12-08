@@ -895,9 +895,8 @@ fn package_l41_static_jwt_place_reaches_no_net_or_secret() {
 
 /// LANG-7 across the files of one module and across a dependency's modules.
 /// Bugs (Fleet 8035 item 5, 8042 items 6 and 8, 8043 item 4): a duplicate in
-/// another file, a test source included, read as a collision with nothing; a
-/// local named like another file's function did not say a function was the
-/// cause; and `x11.Rect` for a type in the dependency's module `wire` named no
+/// another file, a test source included, read as a collision with nothing;
+/// and `x11.Rect` for a type in the dependency's module `wire` named no
 /// `alias.module` spelling. Oracle: the sites and texts written out below.
 #[test]
 fn lang_7_names_the_other_file_and_the_dependency_module() {
@@ -940,35 +939,29 @@ fn lang_7_names_the_other_file_and_the_dependency_module() {
     assert_eq!(status, Some(1), "{check}");
     for expected in [
         concat!(
-            "w/app/main.hirsel:1:13-21: LANG-7 name `x11.Rect` was not found\n\n",
-            "    fn alias(r: x11.Rect) -> u64 { 0 }\n",
-            "                ^\n",
+            "w/app/main.hirsel:1:13-21: LANG-7 name `x11.Rect` was not found\n",
+            "  1 | fn alias(r: x11.Rect) -> u64 { 0 }\n",
+            "    |             ^~~~~~~~\n",
             "  replace \"x11\" at w/app/main.hirsel:1:13 with \"x11.wire\" (pub type Rect { w: u64, h: u64 })\n",
         ),
         concat!(
             "w/app/main.hirsel:2:4-10: LANG-7 duplicate definition of `helper`: ",
-            "every file of a module shares one namespace\n\n",
-            "    fn helper() -> u64 { 1 }\n",
-            "       ^\n",
+            "every file of a module shares one namespace\n",
+            "  2 | fn helper() -> u64 { 1 }\n",
+            "    |    ^~~~~~\n",
             "  declared here: w/app/extra.hirsel:1:4-10\n",
-        ),
-        concat!(
-            "w/app/extra.hirsel:3:9-13: LANG-7 `size` shadows a visible name: ",
-            "the function `size` of this module\n\n",
-            "        let size = 3u64\n",
-            "            ^\n",
-            "  declared here: w/app/main.hirsel:3:8-12\n",
         ),
         // The test source is one more file of the module: its private function
         // meets the module's, and both files are named.
         concat!(
             "w/app/main_law.hirsel:1:4-9: LANG-7 duplicate definition of `probe`: ",
-            "every file of a module shares one namespace\n\n",
-            "    fn probe() -> u64 { 6 }\n",
-            "       ^\n",
+            "every file of a module shares one namespace\n",
+            "  1 | fn probe() -> u64 { 6 }\n",
+            "    |    ^~~~~\n",
             "  declared here: w/app/main.hirsel:4:4-9\n",
         ),
     ] {
         assert!(check.contains(expected), "{expected}\n{check}");
     }
+    assert!(!check.contains("w/app/extra.hirsel:3:"), "{check}");
 }

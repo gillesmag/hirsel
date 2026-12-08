@@ -129,6 +129,13 @@ statements are named in the item that holds the closure.
 | `scope` | The source range in which the name is bound. It starts after the `let` statement that declares it, or after the declaration itself for a parameter or a pattern, and ends with the innermost block, match arm, closure, loop or conditional that holds the declaration. |
 | `live` | The instructions at which the name is bound, as half-open `InstIndex` ranges in increasing order. |
 
+Rows are identified by function and declaration anchor, not by spelling. To look up a name
+at a stopped source site, select the innermost declaration in scope before inspecting its
+location or availability. An inner initializer sees the old binding; after a nested block,
+its outer binding is visible again. A moved or optimized-out inner value is unavailable,
+not a request for an outer value. A hidden owner's storage can still be live and its row
+remains inspectable by declaration.
+
 A `let mut` local that the compiler keeps in values across blocks has no single location,
 and its row says none.
 

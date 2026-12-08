@@ -80,6 +80,7 @@ impl File {
                 | Pending::NotScoped { ty, .. }
                 | Pending::Array { ty, .. }
                 | Pending::CallableResult { ty, .. }
+                | Pending::CallableFormal { ty, .. }
                 | Pending::ForeignMarker { ty, .. }
                 | Pending::ColumnsType { ty, .. } => rebind(ty, &ids),
                 Pending::Root { base, root, .. } => {
@@ -179,7 +180,7 @@ impl Program<'_> {
                 .find(|&c| item.tree.node(c).kind == NodeKind::Drop)
                 .unwrap();
             let name = item.symbol(item.tree.node(node).token.unwrap());
-            let site = self.fns[f].site;
+            let site = self.site(at, node);
             let fd = &mut self.fns[f];
             let noalloc = fd.noalloc;
             fd.params = vec![ParamDecl {
@@ -268,8 +269,8 @@ impl Program<'_> {
                 NodeKind::Noalloc => noalloc = true,
                 NodeKind::Outlives => {
                     for pair in item.tree.children(c).as_chunks::<2>().0 {
-                        let a = self.root_ty(at, pair[0], &generics);
-                        let b = self.root_ty(at, pair[1], &generics);
+                        let a = self.root_ty(at, pair[0]);
+                        let b = self.root_ty(at, pair[1]);
                         for (&node, root) in pair.iter().zip([a, b]) {
                             if let TyKind::Region(Root::Parameter(i)) = self.types.kind(root)
                                 && !matches!(self.types.kind(params[*i as usize].ty), TyKind::Adt(d, _) if self.decls[d.index()].role == Some(Role::Region))
@@ -289,24 +290,22 @@ impl Program<'_> {
         }
         let mut anchors = vec![];
         for &a in &anchor_nodes {
-            let parts = path_text(item, a);
-            match params
-                .iter()
-                .position(|p| self.index.symbols.text(p.name) == parts)
-            {
-                Some(i) => anchors.push(i as u32),
-                _ if generics
-                    .iter()
-                    .any(|g| g.region && self.index.symbols.text(g.name) == parts) => {}
+            let root = self.root_ty(at, a);
+            match self.types.kind(root) {
+                TyKind::Region(Root::Parameter(i)) => anchors.push(*i),
+                TyKind::Region(Root::Generic(_)) => {}
+                // An invocation parameter of a returned callable is not captured by this function.
+                TyKind::Region(Root::CallableParameter { .. }) => continue,
                 _ => self.refusals.push(refusal(
                     "OWN-20",
                     self.site(at, a),
-                    format!("anchor `{parts}` is not a view or `mut` parameter"),
+                    format!(
+                        "anchor `{}` is not a view or `mut` parameter",
+                        path_text(item, a)
+                    ),
                 )),
             }
-        }
-        for &n in &anchor_nodes {
-            written_roots.push(self.root_ty(at, n, &generics));
+            written_roots.push(root);
         }
         let callable = self.types.intern(TyKind::Fn(
             params

@@ -75,7 +75,7 @@ first key: tuples compare lexicographically.
 
 - Give every `let` of a literal or a generic call an explicit type: `let n: u64 = 0`,
   `let mut xs: List[u64] = list.new()`.
-- Never reuse a name: no shadowing, and no local named like a function.
+- A later local may hide an earlier name; its initializer still uses the old binding. Names within one parameter list or pattern must be distinct.
 - Bind or `?` every `Result`; discard one only with `let _ = e`.
 - Pass capabilities (`Stdout`, `Dir`, `Clock`, `Net`, `Tasks`, `Env`, `Args`, `Random`)
   as explicit parameters; mark a function other than `main` `waits` exactly when it calls

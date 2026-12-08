@@ -1,14 +1,14 @@
-// expect: refuse LANG-7 at 10:9
-// expect: message LANG-7 at 10:9 | `config` shadows a visible name: the function `config` of this module
-// expect: cause LANG-7 at 10:9 from 5:4
+// expect: accept
+// expect: run local() = 1
+fn config() -> u64 {
+    0
+}
 
-fn config() -> u64 { 0 }
+fn accept(take value: u64) -> u64 {
+    value
+}
 
-fn accept(take value: u64) {}
-
-fn refused() {
+fn local() -> u64 {
     let config = 1u64
     accept(take config)
 }
-
-// expect: compared LANG-7 at 10:9 | config | a name not already visible in this namespace

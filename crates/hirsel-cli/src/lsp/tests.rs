@@ -47,7 +47,7 @@ fn stdio_editor_queries() {
         "fn from_archive() -> u64 { published.value() }\r\n",
         "fn unresolved() -> u64 { dep.value(true) }\r\n",
         "fn project(point: Point) -> u64 { point.x }\r\n",
-        "fn refused_shadow(x: u64) -> u64 { let x = 1u64; x }\r\n",
+        "fn shadow_param(x: u64) -> u64 { let x = x + 1u64; x }\r\n",
         "fn refused() -> Missing {}",
     );
     write(
@@ -126,6 +126,18 @@ fn stdio_editor_queries() {
         definition["result"][0]["targetSelectionRange"]["start"],
         json!({"line": 2, "character": shadow.rfind("x =").unwrap()}),
     );
+    let line = document.lines().nth(6).unwrap();
+    for (id, used, declared) in [(19, "x +", "x:"), (20, "x }", "x =")] {
+        client.request(
+            id,
+            "textDocument/definition",
+            query(&app, 6, line.find(used).unwrap()),
+        );
+        assert_eq!(
+            client.response(id)["result"][0]["targetSelectionRange"]["start"],
+            json!({"line": 6, "character": line.find(declared).unwrap()})
+        );
+    }
     let library =
         format!("/// Written in the editor.\n{LIB_GOOD}\npub fn conditional(out: Stdout) {{}}");
     client.open(&lib, &library);
@@ -941,7 +953,24 @@ fn stdio_rename_rejects_capture_and_versions_workspace_edits() {
             changes[1]["textDocument"],
             json!({"uri": file_uri(lib), "version": 1})
         );
-        for (id, name) in [(4, "answer"), (5, "let"), (6, "dep")] {
+        // Renaming `item` to `answer` preserves the outer `answer` on its RHS.
+        let mut query = at(app, source, 5, "item }");
+        query["newName"] = json!("answer");
+        client.request(4, "textDocument/rename", query);
+        let reply = client.response(4);
+        let edits = reply["result"]["documentChanges"][0]["edits"]
+            .as_array()
+            .unwrap();
+        let line = source.lines().nth(5).unwrap();
+        let positions = edits
+            .iter()
+            .map(|e| e["range"]["start"]["character"].as_u64().unwrap() as usize)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            positions,
+            [line.find("item =").unwrap(), line.rfind("item }").unwrap()]
+        );
+        for (id, name) in [(5, "let"), (6, "dep")] {
             let mut query = at(app, source, 5, "item }");
             query["newName"] = json!(name);
             client.request(id, "textDocument/rename", query);

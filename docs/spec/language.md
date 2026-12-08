@@ -90,11 +90,14 @@ member is refused, so an extension never redeclares or shadows one; two extensio
 declare one name are refused where that name is read through `m`. Each member keeps its
 definition identity (package, module path, name): `list.push` is the core library's and
 `list.sort` the standard library's, and visibility and type identity read that identity.
-An extension sees no private member of the core module. A local or parameter may not have
-the name of a visible local, a value definition of its own module or a prelude function. It
-may have the name of a module or a dependency package: in its scope the local wins, also as
-the first component of a dotted path, so adding a module or a dependency never makes an
-existing local illegal. `main`'s argument list is written `argv: Args` in this
+An extension sees no private member of the core module. A fresh local or parameter may hide
+a local, parameter, module, dependency, module value or prelude function. A `let`'s type,
+initializer and failure `else` see the old bindings. After success the new binding wins,
+even later in the same block. A match scrutinee or `for` iterable is outside its pattern;
+the successful guard and body are inside. Leaving the scope restores the previous binding.
+A local at the head of a dotted value path selects a field; lookup never retries a hidden module.
+Names bound together by one pattern or header must be distinct, including region formals
+and value parameters of one header. `_` binds no lookup name. `main`'s argument list is written `argv: Args` in this
 specification; `args: Args` is equally legal. Two definitions with one name in one module are refused. Each attribute kind occurs at
 most once on a declaration; a second occurrence is refused under LANG-7 at that attribute,
 with the first occurrence as the causal site. Live fields of a record have distinct names; a
@@ -152,7 +155,7 @@ fn width() -> u64 { 8 }
 fn f() -> u64 { width.bits }                              // refused: LANG-7, width is a function
 ```
 ```hirsel
-fn f(x: u64) -> u64 { let x = x + 1; x }                  // refused: LANG-7, shadows x
+fn f(x: u64) -> u64 { let x = x + 1; x }                  // f(4) is 5; the initializer reads the parameter
 ```
 ```hirsel
 type Job = Done | Running
@@ -609,10 +612,10 @@ refused here, at the callable.
 The refusal names the expected and the found callable type and the first part that differs:
 a parameter by position, the result, the marks, or the kind.
 A result's written anchors ([OWN-20](ownership.md#own-20-scoped-results-name-their-anchor))
-are part of it, and a callable type's parameters have no names, so its scoped result can
-name only a region, and one that names no anchor is refused at the written result type,
-OWN-20; a function whose result is anchored to one of its own parameters fits no callable
-type.
+are part of it. A callable type may name a parameter so that a later type can refer to it.
+Such a name belongs to that callable's header, even if an enclosing formal has the same name.
+A callable's scoped result must name a region anchor; an unanchored scoped result is refused
+at the written result type (OWN-20).
 A parameter's mode is unmarked, `mut`, `take` or `bytes`, so a function with a `bytes`
 parameter has a callable type such as `fn(bytes u64) -> u64`. Calling a callable never
 consumes it and follows the modes of a direct call, `bytes e` included

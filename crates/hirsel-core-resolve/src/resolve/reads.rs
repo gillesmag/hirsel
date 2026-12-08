@@ -9,7 +9,6 @@ pub(super) fn lookup_key(
 ) -> u128 {
     let (tag, id) = match scope {
         LookupScope::Local(id) => (0u128, id),
-        LookupScope::Bind(id) => (1, id),
         LookupScope::Label(id) => (2, id),
         LookupScope::Module(id) => (3, id.0),
         LookupScope::Prelude(id) => (4, id.0),
@@ -229,7 +228,7 @@ impl ResolutionScratch {
                     | NodeKind::ScopedType
             ),
             lost: false,
-            refused_bindings: Vec::new(),
+            header_start: 0,
             scope_id: 0,
             next_scope: 1,
             depth: 0,

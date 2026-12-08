@@ -53,10 +53,15 @@ pub(crate) struct DataLayer {
 fn bind_pending(pending: &mut [Pending], b: &mut impl Bind) -> Option<()> {
     for check in pending {
         match check {
-            Pending::CallableResult { at, node, .. } => b.node(*at, node)?,
+            Pending::CallableResult { at, node, .. } | Pending::CallableFormal { at, node, .. } => {
+                b.node(*at, node)?
+            }
+            Pending::Root { at, node, site, .. } => {
+                b.node(*at, node)?;
+                b.site(site)?;
+            }
             Pending::Assertion { site, .. }
             | Pending::Array { site, .. }
-            | Pending::Root { site, .. }
             | Pending::Bound { site, .. }
             | Pending::NotScoped { site, .. }
             | Pending::ForeignMarker { site, .. }

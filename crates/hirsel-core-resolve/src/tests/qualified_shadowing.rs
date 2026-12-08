@@ -1,6 +1,64 @@
 use super::*;
 
 #[test]
+fn repeated_qualified_reads_follow_the_live_binder_in_both_resolver_modes() {
+    let (index, files) = fixture(&[(
+        "m",
+        "fn f(x: u64) { x.field; { let x = x.field; let x = x.field; x.field }; x.field }",
+    )]);
+    let (module, file, source) = &files[0];
+    let mut scratch = ResolutionScratch::default();
+    for external in [false, true, false, true] {
+        let r = if external {
+            scratch.resolve_external(&index, *module, *source, 0, file.item(0))
+        } else {
+            scratch.resolve(&index, *module, *source, 0, file.item(0))
+        };
+        assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
+        let targets: Vec<_> = r
+            .names
+            .iter()
+            .filter(|u| u.projections != Default::default())
+            .map(|u| u.target)
+            .collect();
+        assert_eq!(targets, [0, 0, 1, 2, 0].map(Target::Binder));
+    }
+}
+
+#[test]
+fn an_invalid_pattern_hides_the_outer_binding_only_in_its_own_scope() {
+    let (index, files) = fixture(&[(
+        "m",
+        "fn f(x: u64) { x; { let (x, x) = (1, 2); x; let x = 3; x }; x }",
+    )]);
+    let (module, file, source) = &files[0];
+    let item = file.item(0);
+    let mut scratch = ResolutionScratch::default();
+    for r in [
+        scratch.resolve(&index, *module, *source, 0, item),
+        scratch.resolve_external(&index, *module, *source, 0, item),
+    ] {
+        assert_eq!(r.diagnostics.len(), 1);
+        assert_eq!(r.diagnostics[0].rule, "LANG-7");
+        let reads: Vec<_> = r
+            .names
+            .iter()
+            .filter(|u| item.tree.node(u.node).kind == hirsel_core_syntax::NodeKind::Path)
+            .map(|u| u.target)
+            .collect();
+        assert_eq!(
+            reads,
+            [
+                Target::Binder(0),
+                Target::Missing,
+                Target::Binder(2),
+                Target::Binder(0)
+            ]
+        );
+    }
+}
+
+#[test]
 fn failed_qualified_names_explain_shadowed_dependency_aliases() {
     for alias in ["scenes", "imported"] {
         for local in ["scenes", "imported"] {

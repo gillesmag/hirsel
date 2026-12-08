@@ -1248,7 +1248,8 @@ struct Cx<'c, 'a, 'e> {
     callable_reps: Vec<Rep>,
     callable_regions: Vec<u32>,
     /// Invocation parameters available while a closure header is being read.
-    closure_header_params: Vec<(u32, TyId)>,
+    /// (resolver slot, declaring callable nesting, formal ordinal, type).
+    closure_header_params: Vec<(u32, u32, u32, TyId)>,
     callable_type_depth: u32,
     map_entries: HashMap<(TyId, TyId), maps::MapEntry>,
     key_functions: HashMap<(TyId, key_glue::KeyOp), (TypeId, FuncId, Rep)>,
@@ -2070,9 +2071,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             k += 1;
         }
         let p: &'c Program<'a> = self.p;
-        let binders = &p.items[self.at.module as usize][self.at.item as usize]
-            .resolution
-            .binders;
         let fd = self.fd.clone();
         let mut written_parameters = vec![];
         for (parameter_index, pd) in fd.params.iter().enumerate() {
@@ -2107,12 +2105,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             if pd.mode != Mode::Mut && matches!(self.t.kind(callable_ty), TyKind::Fn(..)) {
                 self.b.callable_parameters.extend(v);
             }
-            if let Some(b) = binders.iter().find(|b| {
-                b.name == pd.name
-                    && b.kind == hirsel_core_resolve::BinderKind::Parameter
-                    && pd.site.span.start <= b.site.span.start
-                    && b.site.span.end <= pd.site.span.end
-            }) {
+            if let Some(&slot) = self.binder_at.get(&(pd.site.span.start, pd.site.span.end)) {
                 let origin = match pd.mode {
                     Mode::View | Mode::Bytes | Mode::Steps => Origin::ViewParam,
                     Mode::Mut => Origin::MutParam,
@@ -2167,11 +2160,11 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                     (Mode::Take, _) => Binding::Slot(self.slot(pd.ty, v, body)),
                     _ => Binding::Value(v),
                 };
-                self.declare(b.id, pd.ty, binding, origin, body);
+                self.declare(slot, pd.ty, binding, origin, body);
                 self.has_callback_parameters |= self.contains_callback(pd.ty);
-                self.parameter_anchors(b.id, pd.ty, pd.mode, parameter_index as u32);
-                self.own(b.id, body);
-                written_parameters.push((parameter_index, b.id, pd.ty, pd.mode));
+                self.parameter_anchors(slot, pd.ty, pd.mode, parameter_index as u32);
+                self.own(slot, body);
+                written_parameters.push((parameter_index, slot, pd.ty, pd.mode));
             }
         }
         // A formal whose written type names anchors (`take b: Body in input`) has

@@ -1,5 +1,9 @@
 # Hirsel decisions
 
+- **2026-12-08 · 01-F4.** Value names are lexical: a later local may hide an earlier binding, module value or prelude function.
+  Its initializer sees the old environment; simultaneous parameter and pattern bindings remain unique.
+  Shadowing changes lookup, not the identity, loans, destruction or debugger location of either binding.
+
 - **2026-12-08 · 01-F5.** A type declaration may assert `plain`, `inert`, `noalloc_drop`, `packed` or `streamable`.
   The compiler proves each from the independently derived type summary for every instantiation its written constraints allow.
   A true assertion changes no bound, layout or dictionary; a false one refuses the declaration.

@@ -48,6 +48,14 @@ fn derived_assertions_producer_cases() {
 }
 
 #[test]
+fn lexical_value_shadowing_cases() {
+    for case in ["lexical-value-shadowing", "lexical-value-shadowing-refused"] {
+        let failures = super::run_case(&super::root().join(format!("cases/body/{case}.hirsel")));
+        assert!(failures.is_empty(), "{case}: {failures:?}");
+    }
+}
+
+#[test]
 fn shaped_example_refuses_with_its_asserted_detail() {
     let failures = super::run_case(&super::root().join("cases/body/diag-missing-arm.hirsel"));
     assert!(failures.is_empty(), "{}", failures.join("\n"));

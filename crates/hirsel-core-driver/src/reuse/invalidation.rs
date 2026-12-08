@@ -59,7 +59,7 @@ impl Keys {
         // Negative, ambiguous and shadowed lookup dependencies remain unchanged.
         for read in &resolution.reads {
             match &read.result {
-                LookupResult::Found(t) | LookupResult::Shadowed(t) => target(*t),
+                LookupResult::Found(t) => target(*t),
                 LookupResult::Private(p) | LookupResult::Opaque(p) => {
                     target(Target::Definition(*p))
                 }

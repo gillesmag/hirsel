@@ -1,0 +1,24 @@
+fn parameters(x: u64, x: u64) -> u64 { x }
+fn pattern(x: u64) -> u64 { let (x, x) = (1u64, 2u64); x }
+fn roots[in r](r: Region) {}
+fn uninitialized(x: u64) -> u64 { let x: u64; x }
+fn not_region(r: Region) { let r = 4u64; let v: Doc in r }
+@compact(u16) type Doc { value: u64 }
+fn nested(r: Region, cb: fn(r: u64) -> Doc in r) {}
+fn frozen(take x: String) { let held = view x; let x = take x }
+fn wrong_region(r: Region, s: String) -> Text in r { region r { text.copy_in(r, s) } }
+// expect: refuse LANG-7 at 1:23
+// expect: cause LANG-7 at 1:23 from 1:15
+// expect: refuse LANG-7 at 2:37
+// expect: cause LANG-7 at 2:37 from 2:34
+// expect: refuse LANG-7 at 3:16
+// expect: cause LANG-7 at 3:16 from 3:13
+// expect: refuse OWN-5 at 4:47
+// expect: refuse MEM-6 at 5:56
+// expect: refuse MEM-6 at 7:47
+// expect: cause OWN-5 at 4:47 from 4:39
+// expect: refuse OWN-10 at 8:56
+// expect: cause OWN-10 at 8:56 from 8:40
+// expect: refuse MEM-6 at 9:65
+// expect: compared MEM-6 at 9:65 | core@1/core/Text in r | core@1/core/Text in r
+// expect: refuse OWN-19 at 9:84

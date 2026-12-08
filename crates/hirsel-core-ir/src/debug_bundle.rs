@@ -59,8 +59,7 @@ impl DebugRows {
         }
         (bodies.next().is_none() && rows.next().is_none()).then_some(())
     }
-    /// Renumber the bindings' locations. A location `map` drops has no row in
-    /// the new numbering.
+    /// Renumber the bindings' locations. A dropped location leaves its declaration row intact.
     pub fn map_locations(&mut self, mut map: impl FnMut(DebugLocation) -> Option<DebugLocation>) {
         for binding in &mut self.bindings {
             binding.location = binding.location.and_then(&mut map);
@@ -123,6 +122,21 @@ pub struct FunctionMap {
     pub statements: Vec<StatementRow>,
     /// In declaration order.
     pub bindings: Vec<BindingRow>,
+}
+
+impl FunctionMap {
+    /// Resolve a source spelling at a stop. Storage availability is checked on the
+    /// selected declaration; an unavailable inner binding never exposes its parent.
+    pub fn binding_at(&self, name: &str, site: Anchor) -> Option<&BindingRow> {
+        self.bindings.iter().rev().find(|row| {
+            row.name == name
+                && name != "_"
+                && row.scope.item == site.item
+                && row.scope.start <= site.start
+                && site.start < row.scope.end
+                && site.end <= row.scope.end
+        })
+    }
 }
 
 /// The debug map of a module, parallel to its functions: None for a function

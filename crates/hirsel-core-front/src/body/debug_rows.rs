@@ -121,19 +121,7 @@ impl Cx<'_, '_, '_> {
             }
             let (b_start, b_end, _) = active[*idx];
             if kid_span.start <= b_start && b_end <= kid_span.end {
-                let (next_let, next_end) = match self.kind(kid) {
-                    NodeKind::Block
-                    | NodeKind::Arm
-                    | NodeKind::Closure
-                    | NodeKind::ScopedClosure
-                    | NodeKind::For
-                    | NodeKind::ForTake
-                    | NodeKind::If
-                    | NodeKind::While
-                    | NodeKind::Loop => (None, kid_span.end),
-                    NodeKind::Let | NodeKind::LetMut => (Some(kid_span.end), scope_end),
-                    _ => (let_start, scope_end),
-                };
+                let (next_let, next_end) = self.binding_scope(kid, let_start, scope_end);
                 self.walk_scopes(kid, next_let, next_end, active, idx, out);
             }
         }
@@ -145,6 +133,30 @@ impl Cx<'_, '_, '_> {
         }
     }
 
+    /// Enter a child as in resolution: match/loop inputs, let initializers, and
+    /// the `else` of a failed pattern see only the enclosing bindings.
+    fn binding_scope(&self, node: NodeId, start: Option<u32>, end: u32) -> (Option<u32>, u32) {
+        let kids = self.kids(node);
+        let stop = self.span(node).end;
+        match self.kind(node) {
+            NodeKind::For | NodeKind::ForTake => (Some(self.span(kids[1]).end), stop),
+            NodeKind::If if self.kind(kids[0]) == NodeKind::ConditionLet => {
+                (None, self.span(kids[1]).end)
+            }
+            NodeKind::Region => (Some(self.span(kids[0]).start), stop),
+            NodeKind::ConditionLet => (Some(self.span(kids[1]).end), end),
+            NodeKind::Arm => (Some(self.span(kids[0]).end), stop),
+            NodeKind::Block
+            | NodeKind::Closure
+            | NodeKind::ScopedClosure
+            | NodeKind::If
+            | NodeKind::While
+            | NodeKind::Loop => (None, stop),
+            NodeKind::Let | NodeKind::LetMut => (Some(stop), end),
+            _ => (start, end),
+        }
+    }
+
     /// The source range in which a name declared at `declared` is bound. It
     /// ends with the innermost block, match arm, closure, loop or conditional
     /// that holds the declaration, or with the item for a parameter. It starts
@@ -152,29 +164,18 @@ impl Cx<'_, '_, '_> {
     /// itself where a pattern or parameter binds it.
     fn scope(&self, declared: Span) -> (u32, u32) {
         let mut node = self.header;
-        let mut start = declared.end;
+        let mut start = None;
         let mut end = self.span(node).end.max(declared.end);
         'descend: loop {
             for &kid in self.kids(node) {
                 let span = self.span(kid);
                 if span.start <= declared.start && declared.end <= span.end {
-                    match self.kind(kid) {
-                        NodeKind::Block
-                        | NodeKind::Arm
-                        | NodeKind::Closure
-                        | NodeKind::ScopedClosure
-                        | NodeKind::For
-                        | NodeKind::ForTake
-                        | NodeKind::If
-                        | NodeKind::While
-                        | NodeKind::Loop => (start, end) = (declared.end, span.end),
-                        NodeKind::Let | NodeKind::LetMut => start = span.end,
-                        _ => {}
-                    }
+                    (start, end) = self.binding_scope(kid, start, end);
                     node = kid;
                     continue 'descend;
                 }
             }
+            let start = start.unwrap_or(declared.end);
             return (start, end.max(start));
         }
     }

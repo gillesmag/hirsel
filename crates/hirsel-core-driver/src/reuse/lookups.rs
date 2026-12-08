@@ -47,10 +47,7 @@ impl Keys {
             body.extend_from_slice(&[0; 8]);
             let mut count = 0u64;
             for r in &resolution.reads {
-                if matches!(
-                    r.scope,
-                    LookupScope::Local(_) | LookupScope::Bind(_) | LookupScope::Label(_)
-                ) {
+                if matches!(r.scope, LookupScope::Local(_) | LookupScope::Label(_)) {
                     continue;
                 }
                 count += 1;
@@ -95,10 +92,6 @@ impl Keys {
                     LookupResult::Opaque(d) => {
                         bytes.push(3);
                         self.target(index, module, Target::Definition(d), bytes, tests)?;
-                    }
-                    LookupResult::Shadowed(t) => {
-                        bytes.push(4);
-                        self.target(index, module, t, bytes, tests)?;
                     }
                     LookupResult::Ambiguous => bytes.push(5),
                 }

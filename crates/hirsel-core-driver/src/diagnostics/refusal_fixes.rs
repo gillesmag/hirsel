@@ -184,17 +184,14 @@ impl<'a> FixContext<'a> {
         self.slice(span)
     }
 
-    pub(super) fn place_root_ident(&self, node: NodeId) -> Option<(&'a str, bool)> {
+    pub(super) fn place_root(&self, node: NodeId) -> Option<(NodeId, bool)> {
         let mut cur = node;
         let mut projected = false;
         loop {
             match self.node_kind(cur) {
                 NodeKind::Path => {
                     let text = self.slice(self.node_span(cur))?;
-                    if let Some((head, _)) = text.split_once('.') {
-                        return Some((head, true));
-                    }
-                    return Some((text, projected));
+                    return Some((cur, projected || text.contains('.')));
                 }
                 NodeKind::Projection | NodeKind::Index => {
                     projected = true;
@@ -205,89 +202,55 @@ impl<'a> FixContext<'a> {
         }
     }
 
-    /// Look up the binding kind of `name` inside the current function item.
-    /// Hirsel forbids shadowing (LANG-7), so one name has at most one binder.
-    pub(super) fn lookup_binding(&self, name: &str) -> Option<BindingKind> {
-        self.find_binding_in(self.item.root, name)
+    /// Use the same declaration as the failed operation, not another variable with its spelling.
+    fn declaration(&self, use_node: NodeId) -> Option<(NodeId, Option<NodeId>)> {
+        let r = hirsel_core_resolve::resolve(
+            &self.product.index,
+            self.file.module,
+            self.file.file,
+            self.refusal.primary.item,
+            self.item,
+        );
+        let hirsel_core_resolve::Target::Binder(id) =
+            r.names.iter().find(|u| u.node == use_node)?.target
+        else {
+            return None;
+        };
+        let mut path = self.path_to_span(r.binders[id as usize].site.span)?;
+        Some((path.pop()?, path.pop()))
     }
 
-    fn find_binding_in(&self, node: NodeId, name: &str) -> Option<BindingKind> {
-        match self.node_kind(node) {
-            NodeKind::Parameter if self.node_token_text(node) == Some(name) => {
-                return Some(BindingKind::ViewParam(node));
-            }
-            NodeKind::MutParameter if self.node_token_text(node) == Some(name) => {
-                return Some(BindingKind::MutParam(node));
-            }
-            NodeKind::TakeParameter if self.node_token_text(node) == Some(name) => {
-                return Some(BindingKind::TakeParam(node));
-            }
-            NodeKind::Let | NodeKind::LetMut => {
-                if let Some(&pat) = self.item.tree.children(node).first()
-                    && self.node_kind(pat) == NodeKind::BindPattern
-                    && self.slice(self.node_span(pat)) == Some(name)
-                {
-                    return Some(if self.node_kind(node) == NodeKind::LetMut {
-                        BindingKind::LetMut
-                    } else {
-                        BindingKind::Let { pat }
-                    });
-                }
-            }
-            NodeKind::BindPattern
-            | NodeKind::TakePattern
-            | NodeKind::TakeMutPattern
-            | NodeKind::MutPattern
-                if self.slice(self.node_span(node)) == Some(name) =>
-            {
-                return Some(BindingKind::Other);
-            }
-            _ => {}
-        }
-        for &child in self.item.tree.children(node) {
-            if let Some(found) = self.find_binding_in(child, name) {
-                return Some(found);
-            }
-        }
-        None
+    pub(super) fn lookup_binding(&self, use_node: NodeId) -> Option<BindingKind> {
+        let (node, parent) = self.declaration(use_node)?;
+        Some(match self.node_kind(node) {
+            NodeKind::Parameter => BindingKind::ViewParam(node),
+            NodeKind::MutParameter => BindingKind::MutParam(node),
+            NodeKind::TakeParameter => BindingKind::TakeParam(node),
+            NodeKind::BindPattern => match self.node_kind(parent?) {
+                NodeKind::Let => BindingKind::Let { pat: node },
+                NodeKind::LetMut => BindingKind::LetMut,
+                _ => BindingKind::Other,
+            },
+            _ => BindingKind::Other,
+        })
     }
 
-    /// Find the written type of a local or parameter `name` in the current item.
-    fn declared_type_of_name(&self, name: &str) -> Option<&'a str> {
-        self.find_declared_type_in(self.item.root, name)
-    }
-
-    fn find_declared_type_in(&self, node: NodeId, name: &str) -> Option<&'a str> {
-        match self.node_kind(node) {
+    fn declared_type(&self, use_node: NodeId) -> Option<&'a str> {
+        let (node, parent) = self.declaration(use_node)?;
+        let ty = match self.node_kind(node) {
             NodeKind::Parameter
             | NodeKind::MutParameter
             | NodeKind::TakeParameter
             | NodeKind::BytesParameter
-            | NodeKind::StepsParameter
-                if self.node_token_text(node) == Some(name) =>
+            | NodeKind::StepsParameter => *self.item.tree.children(node).first()?,
+            NodeKind::BindPattern
+                if matches!(self.node_kind(parent?), NodeKind::Let | NodeKind::LetMut) =>
             {
-                let ty = *self.item.tree.children(node).first()?;
-                return self.slice(self.node_span(ty));
+                *self.item.tree.children(parent?).get(1)?
             }
-            NodeKind::Let | NodeKind::LetMut => {
-                let kids = self.item.tree.children(node);
-                if let Some(&pat) = kids.first()
-                    && self.node_kind(pat) == NodeKind::BindPattern
-                    && self.slice(self.node_span(pat)) == Some(name)
-                    && let Some(&ty) = kids.get(1)
-                    && is_type_kind(self.node_kind(ty))
-                {
-                    return self.slice(self.node_span(ty));
-                }
-            }
-            _ => {}
-        }
-        for &child in self.item.tree.children(node) {
-            if let Some(found) = self.find_declared_type_in(child, name) {
-                return Some(found);
-            }
-        }
-        None
+            _ => return None,
+        };
+        is_type_kind(self.node_kind(ty)).then(|| self.slice(self.node_span(ty)))?
     }
 
     /// Resolve the written type of a place expression (e.g. `s` or `m.items`)
@@ -297,8 +260,8 @@ impl<'a> FixContext<'a> {
             NodeKind::Path => {
                 let text = self.slice(self.node_span(node))?;
                 let mut segments = text.split('.');
-                let head = segments.next()?;
-                let mut ty = self.declared_type_of_name(head)?.trim();
+                segments.next()?;
+                let mut ty = self.declared_type(node)?.trim();
                 for field in segments {
                     ty = self.record_field_type_in_file(ty, field)?.trim();
                 }

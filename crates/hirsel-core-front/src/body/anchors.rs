@@ -477,9 +477,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let b = &binders[place.slot as usize];
                 !self.fd.anchors.iter().any(|&i| {
                     let p = &self.fd.params[i as usize];
-                    b.name == p.name
-                        && p.site.span.start <= b.site.span.start
-                        && b.site.span.end <= p.site.span.end
+                    b.site == p.site
                 })
             }
             Root::Region(_) => false,

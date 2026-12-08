@@ -218,7 +218,7 @@
     "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
   },
   "crates/hirsel-core-driver/src/tests.rs": {
-    "lines": 2533,
+    "lines": 2476,
     "raise_revision": 4,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },

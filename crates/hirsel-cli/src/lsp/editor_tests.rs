@@ -3,6 +3,37 @@
 use super::*;
 
 #[test]
+fn stdio_shadow_references_and_rename_select_one_declaration() {
+    let app_source = format!("{P1_APP}fn shadow(n: u64) -> u64 {{ let n = n + 1; n }}\n");
+    p1(&app_source, LIB_GOOD, |client, app, _, source| {
+        let row = source.lines().count() - 1;
+        let line = source.lines().last().unwrap();
+        let starts = |sites: &Value| {
+            sites
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["range"]["start"]["character"].as_u64().unwrap() as usize)
+                .collect::<Vec<_>>()
+        };
+        for (id, used, decl) in [(2, "n +", "n:"), (3, "n }", "n =")] {
+            let expected = [line.find(decl).unwrap(), line.find(used).unwrap()];
+            let mut query = at(app, source, row, used);
+            query["context"] = json!({"includeDeclaration": true});
+            client.request(id, "textDocument/references", query);
+            assert_eq!(starts(&client.response(id)["result"]), expected);
+            let mut query = at(app, source, row, used);
+            query["newName"] = json!("fresh");
+            client.request(id + 10, "textDocument/rename", query);
+            assert_eq!(
+                starts(&client.response(id + 10)["result"]["documentChanges"][0]["edits"]),
+                expected
+            );
+        }
+    });
+}
+
+#[test]
 fn stdio_semantic_tokens_use_the_latest_text_during_a_syntax_refusal() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();

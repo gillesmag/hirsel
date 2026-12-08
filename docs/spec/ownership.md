@@ -29,6 +29,10 @@ this state; every rule of this specification that refuses a body is decided from
 - the **accumulators**: for the definition and each open closure body, whether it has made a
   `waits` call ([LANG-8](language.md#lang-8-signatures)), and for each open closure its
   captures in first-naming order ([LANG-14](language.md#lang-14-captures));
+- distinct ownership slots for distinct binders, even when they have the same spelling. A new
+  binding ends no loan and schedules no cleanup of the hidden owner. `let x = take x` takes
+  the old owner; `let x: T` introduces an uninitialized slot. Assignment still writes the
+  resolved slot. Normal and propagating exits clean all remaining owners in reverse order;
 - the **capture descriptors**: for each scoped callable value, the whole slots or formal
   anchors it captures, each with its mode (view or `mut`) and lexical scope, and the loans
   each activation holds ([OWN-21](#own-21-scoped-callbacks));

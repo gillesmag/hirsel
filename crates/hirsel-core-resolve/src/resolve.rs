@@ -42,6 +42,8 @@ pub fn builtin(n: Symbol) -> bool {
             | sym::F64
     )
 }
+/// Refused simultaneous bindings still hide an outer name, retaining the first ID for diagnostics.
+const POISON: u32 = 1 << 31;
 #[derive(Clone, Copy)]
 struct Binding {
     symbol: Symbol,
@@ -78,7 +80,8 @@ struct Resolver<'a, 's, const RECORD_LOCAL: bool> {
     /// (PROG-8): it may have bound names, so a bare value name found nowhere
     /// is poisoned rather than refused.
     lost: bool,
-    refused_bindings: Vec<(Symbol, Namespace)>,
+    /// First binder of the active declaration header (generics and parameters).
+    header_start: u32,
     scope_id: u32,
     next_scope: u32,
     depth: u32,
@@ -111,12 +114,7 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
         constructor: bool,
         result: LookupResult,
     ) {
-        if !RECORD_LOCAL
-            && matches!(
-                scope,
-                LookupScope::Local(_) | LookupScope::Bind(_) | LookupScope::Label(_)
-            )
-        {
+        if !RECORD_LOCAL && matches!(scope, LookupScope::Local(_) | LookupScope::Label(_)) {
             return;
         }
         let generation = self.scratch.seen.generation;
@@ -196,17 +194,12 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
     fn slot(name: Symbol, ns: Namespace) -> usize {
         name.0 as usize * 2 + usize::from(ns == Namespace::Value)
     }
-    fn local_in(&self, name: Symbol, ns: Namespace) -> Option<u32> {
-        let b = self.scratch.slots[Self::slot(name, ns)];
-        (b != u32::MAX).then_some(b)
-    }
     fn local_target(&mut self, n: NodeId, name: Symbol, ns: Namespace) -> Option<Target> {
-        let local =
-            if !self.refused_bindings.is_empty() && self.refused_bindings.contains(&(name, ns)) {
-                Some(Target::Missing)
-            } else {
-                self.local_in(name, ns).map(Target::Binder)
-            };
+        let local = match self.scratch.slots[Self::slot(name, ns)] {
+            u32::MAX => None,
+            id if id & POISON != 0 => Some(Target::Missing),
+            id => Some(Target::Binder(id)),
+        };
         self.record_local(n, name, ns, local);
         local
     }
@@ -226,15 +219,15 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
     }
     fn scope(&mut self, f: impl FnOnce(&mut Self)) {
         let mark = self.scratch.bindings.len();
-        let refused = self.refused_bindings.len();
+        let enclosing_header = self.header_start;
         let old = self.scope_id;
         self.scope_id = self.next_scope;
         self.next_scope += 1;
         f(self);
-        for b in self.scratch.bindings.drain(mark..) {
+        for b in self.scratch.bindings.drain(mark..).rev() {
             self.scratch.slots[Self::slot(b.symbol, b.namespace)] = b.previous;
         }
-        self.refused_bindings.truncate(refused);
+        self.header_start = enclosing_header;
         self.scope_id = old;
     }
     fn bind(&mut self, n: NodeId, t: TokenId, kind: BinderKind) {
@@ -265,39 +258,37 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
             );
             return;
         }
-        let mut existing = self.local_in(name, ns).map(Target::Binder);
-        self.record_local(n, name, ns, existing);
-        if existing.is_none() && ns == Namespace::Value {
-            existing = self
-                .module_lookup(n, self.module, name, ns, false)
-                .or_else(|| self.prelude_lookup(n, name, ns, false));
-        }
-        if let Some(target) = existing {
-            self.record(
-                n,
-                ns,
-                LookupScope::Bind(self.scope_id),
-                name,
-                false,
-                LookupResult::Shadowed(target),
+        let previous = self.scratch.slots[Self::slot(name, ns)];
+        let first = previous & !POISON;
+        if previous != u32::MAX
+            && (ns == Namespace::Type
+                || (matches!(self.item.tree.node(n).kind, NodeKind::RegionGeneric)
+                    || kind == BinderKind::Parameter)
+                    && first >= self.header_start)
+        {
+            let mut site = self.site(n);
+            site.span = self.item.token_span(t);
+            let mut d = Refusal::new(
+                "LANG-7",
+                site,
+                format!(
+                    "duplicate header binding `{}`",
+                    self.index.symbols.text(name)
+                ),
             );
-            let mut d = Refusal::new("LANG-7", self.site(n), self.shadow_message(name, target));
-            d.primary.span = self.item.token_span(t);
-            match target {
-                Target::Binder(b) => d
-                    .causal
-                    .push(Cause::declared(self.out.binders[b as usize].site)),
-                Target::Definition(id) => d.causal.push(Cause::declared(self.index.get(id).site)),
-                _ => {}
+            let mut declared = self.out.binders[first as usize].site;
+            // Binder sites cover the whole formal for lowering. Point the diagnostic
+            // at the identifier, not `take`, `in`, or the written parameter type.
+            if let Some(token) = self.item.tree.nodes.iter().find_map(|node| {
+                (node.origin.span == declared.span)
+                    .then_some(node.token)
+                    .flatten()
+            }) {
+                declared.span = self.item.token_span(token);
             }
-            d.declared = Some(self.index.symbols.text(name).into());
-            d.required = Some("a name not already visible in this namespace".into());
+            d.causal.push(Cause::declared(declared));
             self.out.diagnostics.push(d);
-            // Later uses depend on the refused binder, even if an earlier name
-            // with the same spelling would resolve (PROG-8).
-            self.refused_bindings.push((name, ns));
-            self.scope_id = self.next_scope;
-            self.next_scope += 1;
+            self.install(name, ns, first | POISON);
             return;
         }
         let id = self.out.binders.len() as u32;
@@ -307,6 +298,9 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
             kind,
             site: self.site(n),
         });
+        self.install(name, ns, id);
+    }
+    fn install(&mut self, name: Symbol, ns: Namespace, id: u32) {
         let slot = Self::slot(name, ns);
         self.scratch.bindings.push(Binding {
             symbol: name,
@@ -583,6 +577,7 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
         self.label_base = self.scratch.labels.len();
         self.loop_base = self.scratch.loops.len();
         self.scope(|r| {
+            r.header_start = r.out.binders.len() as u32;
             let children = r.children(n);
             for &c in children {
                 if r.item.tree.node(c).kind == NodeKind::Generics {
@@ -759,6 +754,7 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
                     }
                 }),
                 NodeKind::Region | NodeKind::Drop => self.scope(|r| {
+                    r.header_start = r.out.binders.len() as u32;
                     r.bind(
                         n,
                         token.unwrap(),

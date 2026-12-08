@@ -1,0 +1,66 @@
+// expect: accept
+// expect: run increment(4) = 6
+// expect: run owners(1) = 11 trace 11,7
+// expect: run owners(0) = fail Division trace 11,7
+// expect: run transferred() = 7 trace 7
+// expect: run ignored_owners() = 2 trace 11,7
+// expect: run captured() = 18 trace 11,7
+// expect: run failed_pattern(4) = 4
+resource type Mark {
+    id: u64
+} drop(m) {}
+
+fn mark(id: u64) -> Mark {
+    result.unwrap(Mark(id: id))
+}
+
+@compact(u16)
+type Doc {
+    value: u64
+}
+
+fn inner_region(r: u64, cb: fn(r: Region) -> Doc in r) {}
+
+fn increment(x: u64) -> u64 {
+    let x = x + 1
+    let x = x + 1
+    x
+}
+
+fn owners(divisor: u64) -> u64 {
+    let x = mark(7)
+    let x = mark(11)
+    x.id / divisor
+}
+
+fn transferred() -> u64 {
+    let x = mark(7)
+    let x = take x
+    x.id
+}
+
+fn discard(take _: Mark, take _: Mark) -> u64 {
+    2
+}
+
+fn ignored_owners() -> u64 {
+    discard(mark(7), mark(11))
+}
+
+fn captured() -> u64 {
+    let x = mark(7)
+    let read = scoped fn() -> u64 {
+        x.id
+    }
+    let x = mark(11)
+    let moved = take x
+    read() + moved.id
+}
+
+fn failed_pattern(x: u64) -> u64 {
+    let opt: Option[u64] = None
+    let Some(x) = opt else {
+        return x
+    }
+    x
+}
