@@ -1,5 +1,6 @@
 //! Private Directory founder. The Catalog supplies group births and a pinned job.
 //! The child gets a captured Directory read-only and one writable directory.
+use super::fork_target::ForkTarget;
 use super::group_dir::GroupDirs;
 use super::ready::{Readiness, ReadyEvent, Watch};
 use super::session::{Attempt, Event, Group, malformed};
@@ -43,7 +44,14 @@ fn class_tag(group: &Group) -> io::Result<&str> {
     Ok(&group.name[..9])
 }
 
-fn private_child(parent: &File, name: &str) -> io::Result<File> {
+fn birth_attempt(target: &Group) -> [u8; 16] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(target.name.as_bytes())[..16]
+        .try_into()
+        .unwrap()
+}
+
+pub(super) fn private_child(parent: &File, name: &str) -> io::Result<File> {
     match rustix::fs::mkdirat(parent, name, Mode::from_raw_mode(0o700)) {
         Ok(()) => parent.sync_all()?,
         Err(rustix::io::Errno::EXIST) => (),
@@ -252,12 +260,11 @@ impl<I: super::Images> super::Launcher<I> {
         fenced: bool,
     ) {
         use super::session::{HostCommand, Role};
-        use sha2::{Digest, Sha256};
         if generation == 0
             || !matches!(source.role, Role::Serving(_))
             || source.group.name == target.name
             || !matches!((class_tag(&source.group), class_tag(&target)), (Ok(left), Ok(right)) if left == right)
-            || Sha256::digest(target.name.as_bytes())[..16] != attempt.bytes()
+            || birth_attempt(&target) != attempt.bytes()
         {
             return;
         }
@@ -302,6 +309,10 @@ impl<I: super::Images> super::Launcher<I> {
 }
 
 struct Running {
+    // The launcher keeps the lease through verified publication; the inherited
+    // helper descriptor also fences a worker which outlives its launcher.
+    _lease: File,
+    target: Option<ForkTarget>,
     child: spawn::Spawned,
     exit: Watch,
     out: File,
@@ -351,6 +362,7 @@ impl DirectoryForks {
         let (inner, step, nonce) = job_scope(job)?;
         if inner != generation
             || attempt.bytes() != nonce
+            || birth_attempt(target) != nonce
             || source.name == target.name
             || class_tag(source)? != class_tag(target)?
         {
@@ -368,10 +380,11 @@ impl DirectoryForks {
         } else {
             capture_for(&state, &root, source, &attempt.bytes())?
         };
-        let writable = if step == 0 {
-            private_child(&root, "planning")?
+        let (writable, target) = if step == 0 {
+            (private_child(&root, "planning")?, None)
         } else {
-            self.groups.reserve_store(&target.name)?.into()
+            let destination = ForkTarget::open(&self.groups, root, &target.name, &job[36..])?;
+            (destination.writer()?, Some(destination))
         };
         let services = hirsel_launch::services(helper)?;
         let command = super::seat_erasure::command(helper, &services)?;
@@ -401,6 +414,8 @@ impl DirectoryForks {
             }
         };
         self.running = Some(Running {
+            target,
+            _lease: lease,
             child,
             exit,
             out,
@@ -426,6 +441,10 @@ impl DirectoryForks {
                 .is_ok()
             && answer.len() <= MAX_ANSWER as usize
             && answer.starts_with(&job.generation.to_le_bytes())
+            && job
+                .target
+                .as_ref()
+                .is_none_or(|t| t.finish(&self.groups, &answer).is_ok())
         {
             return Some(Event::ForkRan(job.attempt, job.generation, answer));
         }
@@ -512,22 +531,32 @@ mod tests {
         fs::write(
             &helper,
             r#"#!/usr/bin/python3
-import os, struct, sys
+import hashlib, os, struct, sys
 job = sys.stdin.buffer.read()
 step, = struct.unpack_from("<I", job, 32)
 if step == 2:
     assert not os.listdir(8)
 else:
     with os.fdopen(os.open("source", os.O_RDONLY, dir_fd=8), "rb") as f:
-        assert f.read() == (b"original" if job[-16] == 11 else b"sibling")
+        assert f.read() == (b"original" if job[-16:] == hashlib.sha256(b"caaaaaaaa" + b"c" * 32).digest()[:16] else b"sibling")
 with os.fdopen(os.open("observed", os.O_CREAT | os.O_WRONLY, 0o600, dir_fd=9), "wb") as f:
     f.write(bytes([step]))
-sys.stdout.buffer.write(job[:8] + bytes([step]))
+if step == 0:
+    sys.stdout.buffer.write(job[:8] + bytes([step]))
+else:
+    sys.stdout.buffer.write(job[:8] + struct.pack("<I", 1) + job[36:] + struct.pack("<I", 1) + b"x")
 "#,
         )
         .unwrap();
         fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
-        let a = Attempt { hi: 11, lo: 12 };
+        let tag = |name: &Group| {
+            let hash = birth_attempt(name);
+            Attempt {
+                hi: u64::from_le_bytes(hash[..8].try_into().unwrap()),
+                lo: u64::from_le_bytes(hash[8..].try_into().unwrap()),
+            }
+        };
+        let a = tag(&dst);
         let capture = state
             .join("scratch")
             .join(format!(
@@ -550,7 +579,7 @@ sys.stdout.buffer.write(job[:8] + bytes([step]))
             Event::ForkRan(a, 1, [1u64.to_le_bytes().as_slice(), &[0u8]].concat())
         );
         assert!(!groups.path(&dst.name).unwrap().exists());
-        let b = Attempt { hi: 13, lo: 14 };
+        let b = tag(&other);
         let sibling = capture.with_file_name(format!(
             "backup-fork-{}",
             hirsel_core_ids::hex::encode(&b.bytes())
@@ -569,6 +598,26 @@ sys.stdout.buffer.write(job[:8] + bytes([step]))
         let mut restarted = DirectoryForks::new(state, groups.clone());
         assert!(run(&mut restarted, &other, 2, 1).is_err());
         assert!(!groups.path(&other.name).unwrap().exists());
+        let occupied = groups.path(&dst.name).unwrap();
+        fs::create_dir(&occupied).unwrap();
+        fs::write(occupied.join("previous-birth"), b"keep").unwrap();
+        let refusal = run(&mut restarted, &dst, 2, 1)
+            .ok()
+            .map(|()| answer(&mut restarted, &poll));
+        assert_eq!(fs::read(occupied.join("previous-birth")).unwrap(), b"keep");
+        assert!(
+            !occupied.join("observed").exists(),
+            "founder wrote into the previous birth"
+        );
+        assert!(refusal.is_none_or(|e| e == Event::ForkRan(a, 2, vec![])));
+        fs::remove_dir_all(&occupied).unwrap();
+
+        // Another reservation wins the name while this private founder is running.
+        run(&mut restarted, &dst, 2, 1).unwrap();
+        fs::create_dir(&occupied).unwrap();
+        assert_eq!(answer(&mut restarted, &poll), Event::ForkRan(a, 2, vec![]));
+        assert_eq!(fs::read_dir(&occupied).unwrap().count(), 0);
+        fs::remove_dir(&occupied).unwrap();
         run(&mut restarted, &dst, 2, 1).unwrap();
         let _lost = answer(&mut restarted, &poll);
         assert_eq!(
@@ -579,7 +628,18 @@ sys.stdout.buffer.write(job[:8] + bytes([step]))
         run(&mut restarted, &dst, 3, 2).unwrap();
         assert_eq!(
             answer(&mut restarted, &poll),
-            Event::ForkRan(a, 3, [3u64.to_le_bytes().as_slice(), &[2u8]].concat())
+            Event::ForkRan(
+                a,
+                3,
+                [
+                    3u64.to_le_bytes().as_slice(),
+                    &1u32.to_le_bytes(),
+                    &job(3, 2, a)[36..],
+                    &1u32.to_le_bytes(),
+                    b"x"
+                ]
+                .concat()
+            )
         );
         assert_eq!(
             fs::read(groups.path(&dst.name).unwrap().join("observed")).unwrap(),

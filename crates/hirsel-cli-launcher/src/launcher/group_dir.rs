@@ -134,11 +134,8 @@ impl GroupDirs {
         Ok(file.into())
     }
 
-    /// Persist the group's directory entry before reporting a verified fork foundation.
-    pub(crate) fn reserve_store(&self, name: &str) -> io::Result<OwnedFd> {
-        let dir = self.create_store(name)?;
-        rustix::fs::fsync(self.root.as_fd())?;
-        Ok(dir)
+    pub(super) fn root_fd(&self) -> BorrowedFd<'_> {
+        self.root.as_fd()
     }
 
     /// Remove the group's directory and everything beneath it, relative to the open root.

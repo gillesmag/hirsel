@@ -46,6 +46,7 @@ mod reaping;
 mod recovery;
 pub(crate) use reaping::{wait_pid, wait_pid_until};
 mod fork_job;
+mod fork_target;
 mod restoring;
 pub(crate) mod runtime_stamp;
 #[cfg(test)]
