@@ -116,7 +116,7 @@ pub(super) fn apply(
     let mut report = json!({
         "verb": verb, "origin": origin, "dry_run": options.dry_run,
         "scope": scope, "generation": binding.generation.to_string(),
-        "signer": receipt::subject(&signing_owner), "grants": receipt::grants(&grants, None),
+        "signer": receipt::subject(&signing_owner), "grants": receipt::grants(&grants),
     });
     let mut human = vec![format!("{verb} {scope} on {origin}")];
     if grants == binding.grants {

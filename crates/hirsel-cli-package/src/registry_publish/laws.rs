@@ -27,6 +27,34 @@ const ORDER: [&str; 4] = ["base", "left", "right", "root"];
 const SOURCE: &str = "0123456789012345678901234567890123456789";
 const CA: &[u8] = include_bytes!("../../../hirsel-core-rt/testdata/tls/sts-ca.pem");
 
+fn key_snapshot(root: &Path) -> BTreeMap<std::path::PathBuf, (u32, Option<Vec<u8>>)> {
+    fn visit(
+        root: &Path,
+        path: &Path,
+        rows: &mut BTreeMap<std::path::PathBuf, (u32, Option<Vec<u8>>)>,
+    ) {
+        if !path.exists() {
+            return;
+        }
+        let meta = fs::symlink_metadata(path).unwrap();
+        rows.insert(
+            path.strip_prefix(root).unwrap().to_owned(),
+            (
+                meta.permissions().mode(),
+                meta.is_file().then(|| fs::read(path).unwrap()),
+            ),
+        );
+        if meta.is_dir() {
+            for child in fs::read_dir(path).unwrap() {
+                visit(root, &child.unwrap().path(), rows);
+            }
+        }
+    }
+    let mut rows = BTreeMap::new();
+    visit(root, root, &mut rows);
+    rows
+}
+
 #[test]
 fn publish_agent_exits_without_stdin_or_a_terminal() {
     let fixture = Fixture::new();
@@ -45,6 +73,34 @@ fn publish_agent_exits_without_stdin_or_a_terminal() {
     );
     refusal(&["publish", "--json", "--key"], 2, "invalid_input");
     refusal(&["registry", "publish", "--json"], 2, "invalid_input");
+    for args in [
+        &["publish", "--no-recovery", "--json"][..],
+        &[
+            "registry",
+            "enroll",
+            "fixture.test",
+            "--no-recovery",
+            "--json",
+        ],
+        &[
+            "registry",
+            "enroll",
+            "fixture.test",
+            "--ci",
+            "build.yml",
+            "--json",
+        ],
+        &[
+            "registry",
+            "enroll",
+            "fixture.test",
+            "--generate-owner",
+            "--generate-owner",
+            "--json",
+        ],
+    ] {
+        refusal(args, 2, "invalid_input");
+    }
 }
 
 #[test]

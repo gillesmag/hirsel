@@ -561,7 +561,7 @@ fn a_gitlab_token_signs_one_intent() {
         assert_eq!(state.signed[0].2, token);
     }
 
-    let connections = peer.state.lock().unwrap().connections;
+    let submissions = peer.state.lock().unwrap().submissions;
     let merge = fixture.publish_as(
         "workspace/base",
         &[],
@@ -571,7 +571,7 @@ fn a_gitlab_token_signs_one_intent() {
         merge.0 != Some(0) && merge.2.contains("merge-request pipeline"),
         "{merge:?}"
     );
-    assert_eq!(peer.state.lock().unwrap().connections, connections);
+    assert_eq!(peer.state.lock().unwrap().submissions, submissions);
 }
 
 /// Hirsel's verifiers for each key proof kind, each failing a compile-time assertion with

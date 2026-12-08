@@ -288,17 +288,75 @@ impl Signers {
         Ok(signers)
     }
 
-    pub(super) fn enrollment_subjects(&self) -> Vec<Value> {
-        self.environment
-            .iter()
-            .chain(&self.local)
-            .filter_map(|candidate| match &candidate.signer {
-                Signer::Key(key) => Some(key.subject()),
-                Signer::Agent(key) => Some(key.subject.clone()),
-                _ => None,
-            })
-            .filter(|subject| matches!(subject[0].as_str(), Some("ed25519" | "sk-ed25519")))
-            .collect()
+    /// Validate local signer availability without signing an intent or sending its
+    /// digest to a token endpoint. Staged keys only count without an explicit signer.
+    pub(super) fn enrollment_candidates<'a>(
+        &mut self,
+        intent: &Intent<'_>,
+        grants: &'a [Grant],
+        staged: impl IntoIterator<Item = &'a Value>,
+        http: &ureq::Agent,
+    ) -> Result<Vec<&'a Grant>, Failure> {
+        self.load_scoped(intent.scope)?;
+        let staged: Vec<_> = if self.explicit {
+            Vec::new()
+        } else {
+            staged.into_iter().collect()
+        };
+        let action = Action::Enroll;
+        let mut held = Vec::new();
+        let mut github = None;
+        for candidate in self.ordered(intent.scope) {
+            if matches!(&candidate.signer, Signer::GitHub { .. }) {
+                github = Some(candidate);
+            } else {
+                if let Signer::GitLab { token, .. } = &candidate.signer
+                    && ci::claims(token)?.get("aud").and_then(Value::as_str) != Some(intent.origin)
+                {
+                    continue;
+                }
+                held.extend(candidate.grants(grants, action, &[]));
+            }
+        }
+        for subject in staged {
+            held.extend(grants.iter().filter(|grant| grant.subject == *subject));
+        }
+        if held.is_empty()
+            && grants.iter().any(|grant| grant.subject[0] == "oidc")
+            && let Some(candidate) = github
+        {
+            if let Signer::GitHub { endpoint, workload } = &mut candidate.signer {
+                let token = endpoint.token(http, "hirsel-registry-whoami")?;
+                *workload = Some(ci::github(&ci::claims(&token)?)?);
+            }
+            held.extend(candidate.grants(grants, action, &[]));
+        }
+        held.retain(|grant| grant.permits(action));
+        if held.is_empty() {
+            return Err(Refusal::refused(
+                RefusalCode::RegistryRole,
+                "no available signer belongs to the initial grant set; select an authorized signer with `--key` or `--agent-key`",
+            ).into());
+        }
+        Ok(held)
+    }
+
+    pub(super) fn prepared_key(
+        &mut self,
+        path: &Path,
+        key: keys::Key,
+        subject: &Value,
+    ) -> super::Result<()> {
+        if key.subject() != *subject {
+            return Err(Refusal::trust(
+                "a prepared enrollment key no longer matches its grant",
+            ));
+        }
+        if !self.explicit {
+            self.environment
+                .push(Candidate::key(path.display().to_string(), key));
+        }
+        Ok(())
     }
 
     pub(super) fn owner_for(&mut self, scope: &str, grants: &[Grant]) -> Result<Grant, Failure> {

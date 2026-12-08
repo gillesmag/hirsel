@@ -28,7 +28,6 @@ flags! {
     Context ["--context"] "NAME|/FILE" => "Select a trusted workstation context or absolute job pin file.";
     RegistryDryRun ["--dry-run"] => "Check and plan the registry operation without signing or publishing.";
     RegistryYes ["--yes"] => "Allow an operation that leaves one owner or removes the signing owner.";
-    PublishNoRecovery ["--no-recovery"] => "Leave out the recovery owner at enrollment.";
     PublishWorkspace ["--workspace"] => "Publish all workspace members, dependency-first.";
     SignerKey ["--key"] "PATH" => "Sign with this key alone: a Hirsel key-store PKCS#8 file or an OpenSSH private key file.";
     SignerAgentKey ["--agent-key"] "FINGERPRINT" => "Sign with this ssh-agent key alone, named by its SHA256: fingerprint.";
@@ -41,6 +40,9 @@ flags! {
     RegistryCi ["--ci"] "WORKFLOW" => "Grant this workflow the publisher role.";
     RegistryWait ["--wait"] "DURATION" => "Wait up to this duration for outside proof.";
     RegistrySelfCertified ["--self-certified"] => "Derive the scope from the initial grants.";
+    RegistryGenerateOwner ["--generate-owner"] => "Generate a local ML-DSA-65 owner key.";
+    RegistryGenerateRecovery ["--generate-recovery"] => "Generate an additional owner and save its recovery code.";
+    RegistryResume ["--resume"] "SCOPE" => "Resume the prepared enrollment for this scope.";
     RegistryAgent ["--agent"] "FINGERPRINT" => "Grant this ssh-agent public subject.";
     HostRole ["--role"] "ROLE" => "Provision a dedicated test runner (runner).";
     RegistryRole ["--role"] "ROLE" => "Assign owner or publisher.";

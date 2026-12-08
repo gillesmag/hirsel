@@ -64,7 +64,7 @@ impl Forge {
     }
 }
 
-pub(super) enum Channel {
+pub(in crate::registry_publish) enum Channel {
     ForgeKey {
         signer: Value,
         list: &'static str,
@@ -82,7 +82,11 @@ pub(super) enum Channel {
 }
 
 impl Channel {
-    pub(super) fn find(http: &ureq::Agent, scope: &str, subjects: &[Value]) -> Result<Self> {
+    pub(in crate::registry_publish) fn find(
+        http: &ureq::Agent,
+        scope: &str,
+        subjects: &[Value],
+    ) -> Result<Self> {
         let (host, tenant) = scope
             .split_once('/')
             .map_or((scope, None), |(host, tenant)| (host, Some(tenant)));
@@ -129,14 +133,18 @@ impl Channel {
         })
     }
 
-    pub(super) fn publisher(&self) -> Option<&Value> {
+    pub(in crate::registry_publish) fn signer(&self) -> Option<&Value> {
         match self {
             Self::ForgeKey { signer, .. } => Some(signer),
             _ => None,
         }
     }
 
-    pub(super) fn verify_line(&self, http: &ureq::Agent, line: &str) -> Result<(Value, bool)> {
+    pub(in crate::registry_publish) fn verify_line(
+        &self,
+        http: &ureq::Agent,
+        line: &str,
+    ) -> Result<(Value, bool)> {
         match self {
             Self::ForgeKey { list, .. } => Ok((json!({"channel":"forge-keys","list":list}), true)),
             Self::ForgeProfile {
@@ -224,8 +232,16 @@ fn forge(
         }
         _ => &account,
     };
-    let id = account["id"].as_u64().unwrap_or_default();
-    if id != 0 && !subjects.is_empty() {
+    let id = account["id"]
+        .as_u64()
+        .filter(|id| *id != 0)
+        .ok_or_else(|| {
+            Refusal::refused(
+                RefusalCode::RegistryEnrollmentRefused,
+                "the scope has no eligible forge account for enrollment proof",
+            )
+        })?;
+    if !subjects.is_empty() {
         if let Some(url) = kind.signing_url(base, tenant, id)
             && let Some(rows) = get_json(http, &url, 16384)?
         {
@@ -338,14 +354,14 @@ fn unavailable(url: &str) -> Refusal {
 }
 
 fn get(http: &ureq::Agent, url: &str, accept: &str, cap: u64) -> Result<Option<Vec<u8>>> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "publication-fixtures"))]
     let test_url = std::env::var("HIRSEL_TEST_GENESIS_PEER")
         .ok()
         .and_then(|authority| {
             let (_, path) = url.strip_prefix("https://")?.split_once('/')?;
             Some(format!("https://{authority}/{path}"))
         });
-    #[cfg(test)]
+    #[cfg(any(test, feature = "publication-fixtures"))]
     let url = test_url.as_deref().unwrap_or(url);
     let response = http
         .get(url)

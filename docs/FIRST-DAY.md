@@ -83,4 +83,4 @@ hirsel test
 hirsel publish
 ```
 
-On the first publish to an unclaimed scope, follow the proof instructions if Hirsel asks you to verify control of the scope. See the [registry CLI reference](spec/cli.md#registry-publication-and-routing) for enrollment, recovery and signing details.
+Before publishing to an unclaimed scope, enroll it explicitly with `hirsel registry enroll SCOPE --generate-owner --generate-recovery`, or supply existing public owner keys with `--owner`. Follow the proof instructions if Hirsel asks you to verify control of the scope. See the [registry CLI reference](spec/cli.md#registry-publication-and-routing) for enrollment, recovery and signing details.

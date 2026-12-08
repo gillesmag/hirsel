@@ -2156,7 +2156,7 @@ Scopes, grants, proofs and the wire are specified in [the registry protocol](reg
 
 | Command | Does | Signer's role |
 |---|---|---|
-| `hirsel publish [DIR] [--workspace]` | Checks, packs, routes, signs and uploads the member, enrolling an unclaimed domain or forge scope with the default grant set in the same batch, then verifies inclusion and prints the receipt. First refuses a closure that binds a dependency to a `file://` git source, naming it ([Packages](packages.md#6-publishing-a-library)) | Owner or publisher |
+| `hirsel publish [DIR] [--workspace]` | Checks, packs, routes, signs and uploads releases under enrolled scopes, then verifies inclusion and prints the receipt. Refuses a closure that binds a dependency to a `file://` git source, naming it ([Packages](packages.md#6-publishing-a-library)) | Owner or publisher |
 | `hirsel registry keygen PATH [--json]` | Creates an ML-DSA-65 seed-only PKCS#8 PEM file at PATH with mode 0600, creating missing parent directories and refusing an existing file. Prints the path, algorithm, fingerprint and public subject. The JSON object also includes the base64 public key in `public_key`. | None |
 | `hirsel registry enroll (SCOPE \| --self-certified)` | Enrolls a scope without a release (below) | Member of the new grant set |
 | `hirsel registry whoami` | Lists the signers the client can use and, for each, the scopes where it holds a grant and its role, each checked against the scope's newest bind or rebind entry | None |
@@ -2232,32 +2232,38 @@ offers it for a second.
 
 ### Enrollment
 
-`hirsel registry enroll SCOPE [--ci WORKFLOW] [--publisher KEY]... [--owner KEY]... [--no-recovery] [--wait DURATION]`
-enrolls SCOPE without a release. `hirsel registry enroll --self-certified`
-takes no SCOPE: it computes the `k.hirsel.ai/FP` spelling from the grant set and reports it.
-A publish on an unclaimed domain or forge scope enrolls it the same way. A self-certifying
-scope is enrolled only by `enroll --self-certified`.
+`hirsel publish` never enrolls a scope or generates keys. Before discovering signers or
+submitting any selected member, it verifies that each routed scope is bound at a fresh
+checkpoint. If any scope is unclaimed, even with `--dry-run` or `--yes`, it refuses with
+`registry_enrollment_refused`, effect `none`, and a `result.missing_scopes` list of
+`{origin, scope, next}` entries. A failed checkpoint or trust check is not proof of absence.
 
-The **default grant set** is:
+```text
+hirsel registry enroll (SCOPE | --self-certified) (--owner KEY | --generate-owner)...
+    [--publisher KEY]... [--ci WORKFLOW [--environment ENV]] [--generate-recovery]
+    [--key PATH | --agent-key FINGERPRINT] [--dry-run] [--yes] [--wait DURATION] [--json]
+hirsel registry enroll --resume SCOPE
+    [--key PATH | --agent-key FINGERPRINT] [--dry-run] [--yes] [--wait DURATION] [--json]
+```
 
-- an owner: a new ML-DSA-65 key written to the key store;
-- an owner: a new ML-DSA-65 recovery key (below);
-- a publisher for every package with `["publish"]`: the Ed25519-family key that proved a forge
-  key-list scope, or otherwise the discovered Ed25519-family signer, when there is one;
-- a publisher for WORKFLOW, when `--ci` is given.
+Enrollment logs a scope binding without a release. The initial grant set contains exactly
+what you choose: `--owner KEY` adds a public key as owner, `--generate-owner` creates a
+local ML-DSA-65 owner, and `--generate-recovery` creates an additional owner (see below).
+`--publisher KEY` and `--ci WORKFLOW` grant publish-only access to all packages. Discovered
+signers get no grants by default. The signer must already be in the chosen set; for forge
+key-list proof it must also be an eligible listed key. Otherwise use the scope's line-based
+proof channel. `--self-certified` takes no scope: it derives `k.hirsel.ai/FP` from the entire
+canonical grant set and needs no outside proof.
 
-`--owner KEY` makes a key an owner; an Ed25519 owner adds the warning
-`classical-owner`. `--publisher KEY` adds a publisher.
-`--no-recovery` leaves out the recovery owner. A rerun for a scope
-that is still unclaimed reuses the scope's key-store owner key and recovery file, so the grant
-set and its proof line do not change. The genesis intent is signed by the key-list key for
-that channel, and otherwise by the new owner key.
-
-Before submitting, the client looks for the proof itself through the scope's channels. When
-the scope needs a proof line that is not yet visible, the command exits 7 (`pending-proof`)
-without submitting; its refusal carries the line and, for each channel, where to put it (the
-DNS name and record type, the HTTPS URL, or the forge record). `--wait DURATION` instead
-checks the channels until the line is visible or DURATION passes, then submits.
+Dry-run writes no keys or enrollment plan. With new keys it shows placeholders rather
+than a proof line, intent digest, or derived scope name; with all public subjects supplied
+it shows the actual digest. A live run validates the route, signer, proof channel and any
+single-owner confirmation before writing keys. It saves the exact plan before submission.
+If the proof line is not visible, exit 7 (`pending-proof`) reports the line, where to put it,
+the grants, and a `--resume SCOPE` command. Resume uses the saved grant set and verified
+route, without accepting grant or generation flags. After an uncertain reply it checks the
+verified genesis for the exact intent rather than adopting a different binding. `--wait
+DURATION` waits for the line before submitting.
 
 **Recovery owner.** The client draws a 32-byte seed, derives the ML-DSA-65 key with
 `secret.sign_key_from_seed`, and adds it as an owner. It writes the recovery code once to
@@ -2284,13 +2290,13 @@ Every registry command follows these rules:
   including usage errors. Read receipts under `result`, refusals under `error`,
   and diagnostics at the top level. Progress may go to stderr. No receipt or
   refusal carries secret material; it names file paths and fingerprints.
-- **`--dry-run`** on every command that writes to a registry prints the full plan (grant set,
-  intent digest, proof channel, packages and the entries it would log), signs nothing and
-  sends nothing.
+- **`--dry-run`** on a registry write command prints the plan, signs nothing and submits
+  nothing. Newly generated enrollment keys and any values derived from them are shown as
+  placeholders.
 - `--yes` is required for exactly two hazards, and for nothing
   else: a rebind that removes or demotes the signing owner's own grant, and a grant set that
-  would hold exactly one owner (including `--no-recovery` at
-  genesis). Without it the command exits 4 with `needs_yes` and changes nothing. Authority
+  would hold exactly one owner, including at genesis. Without it the command exits 4 with
+  `needs_yes` and changes nothing. Authority
   consent for a dependency is `--allow` ([Adding a dependency](#adding-a-dependency)).
 
 | Exit | Meaning | Example `error.code` |

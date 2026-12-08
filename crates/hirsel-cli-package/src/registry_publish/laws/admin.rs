@@ -311,69 +311,285 @@ fn grant_and_revoke_verify_each_generation_and_confirm_one_owner() {
 }
 
 #[test]
-fn enroll_reuses_its_pending_challenge_and_commits_a_bind_without_a_release() {
+fn generated_enrollment_resumes_the_exact_pending_plan_then_publishes_a_release() {
     let fixture = Fixture::new();
     let peer = Peer::start();
-    peer.state.lock().unwrap().cache_checkpoints = true;
     fixture.route_to(&peer);
+    peer.state.lock().unwrap().cache_checkpoints = true;
     let env = [("HIRSEL_TEST_GENESIS_PEER", peer.authority.clone())];
-    let args = ["registry", "enroll", "fixture.test", "--json"];
-    for (flags, code) in [
-        (&["--no-recovery"][..], "needs_yes"),
-        (&[][..], "registry_pending_proof"),
-    ] {
-        let (exit, out, err) = fixture.run_env(".", &[&args[..], flags].concat(), &env);
-        assert_eq!(
-            exit,
-            Some(if flags.is_empty() { 7 } else { 4 }),
-            "{out}{err}"
+    let home = fixture.dir.path().join("data");
+    let run = |extra: &[&str], exit| {
+        let output = fixture.run_env(
+            ".",
+            &[&["registry", "enroll", "--json"][..], extra].concat(),
+            &env,
         );
-        let report: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(report["error"]["code"], code);
-        assert!(peer.state.lock().unwrap().rows.is_empty());
-        if code == "registry_pending_proof" {
-            let line = report["result"]["proof"]["line"].as_str().unwrap();
-            let store = report["result"]["store"].as_str().unwrap();
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                fs::metadata(store).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-            let other = report["result"]["grants"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find_map(|grant| grant["recovery"].as_str())
-                .unwrap();
-            assert_eq!(
-                fs::metadata(other).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-            peer.state.lock().unwrap().enroll_document = line.to_owned();
-        }
+        assert_eq!(output.0, Some(exit), "{output:?}");
+        serde_json::from_str::<Value>(&output.1).unwrap()
+    };
+    let before = key_snapshot(&home);
+    let plan = run(
+        &[
+            "fixture.test",
+            "--generate-owner",
+            "--generate-recovery",
+            "--dry-run",
+        ],
+        0,
+    );
+    assert_eq!(
+        plan["result"]["scope"]["grants"],
+        json!([
+            {"role":"owner", "kind":"ml-dsa-65", "generate":"owner"},
+            {"role":"owner", "kind":"ml-dsa-65", "generate":"recovery"},
+        ])
+    );
+    assert!(plan["result"]["intent_digest"].is_null());
+    assert!(!plan.to_string().contains("hirsel-enroll="));
+    let hazard = run(&["fixture.test", "--generate-owner"], 4);
+    assert_eq!(hazard["error"]["code"], "needs_yes");
+    assert_eq!(key_snapshot(&home), before);
+    let unavailable = run(
+        &[
+            "fixture.test",
+            "--generate-owner",
+            "--key",
+            "/absent",
+            "--yes",
+        ],
+        3,
+    );
+    assert_eq!(unavailable["error"]["code"], "registry_authority");
+    assert_eq!(key_snapshot(&home), before);
+
+    let pending = run(
+        &["fixture.test", "--generate-owner", "--generate-recovery"],
+        7,
+    );
+    assert_eq!(pending["error"]["code"], "registry_pending_proof");
+    assert_eq!(
+        pending["result"]["next"],
+        "hirsel registry enroll --resume fixture.test"
+    );
+    let line = pending["result"]["proof"]["line"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let rows = pending["result"]["grants"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for field in ["store", "recovery"] {
+        let path = rows.iter().find_map(|row| row[field].as_str()).unwrap();
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let key = fs::read_to_string(path).unwrap();
+        assert!(
+            !pending
+                .to_string()
+                .contains(key.lines().find(|line| !line.starts_with("---")).unwrap())
+        );
     }
-    let (exit, out, err) = fixture.run_env(".", &args, &env);
-    assert_eq!(exit, Some(0), "{out}{err}");
-    let report: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(report["result"]["scope"]["name"], "fixture.test");
+    let prepared = key_snapshot(&home);
+    assert_eq!(
+        run(&["--resume", "fixture.test"], 7)["result"]["proof"]["line"],
+        line
+    );
+    let preview = run(&["--resume", "fixture.test", "--dry-run"], 0);
+    assert_eq!(preview["result"]["scope"]["proof"]["line"], line);
+    assert_eq!(key_snapshot(&home), prepared);
+    assert_eq!(
+        run(&["fixture.test", "--generate-owner", "--yes"], 3)["error"]["code"],
+        "registry_enrollment_refused"
+    );
+    assert_eq!(
+        run(&["--resume", "fixture.test", "--generate-owner"], 2)["error"]["code"],
+        "invalid_input"
+    );
+    let different = Peer::start();
+    fixture.route_to(&different);
+    assert_eq!(
+        run(&["--resume", "fixture.test"], 6)["error"]["code"],
+        "registry_trust"
+    );
+    assert_eq!(different.state.lock().unwrap().submissions, 0);
+    fixture.route_to(&peer);
+
+    peer.state.lock().unwrap().enroll_document = line;
+    let report = run(&["--resume", "fixture.test"], 0);
     assert_eq!(report["result"]["scope"]["generation"], "1");
     assert_eq!(report["result"]["scope"]["proof"]["channel"], "https");
-    assert!(
-        report["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d["severity"] == "warning" && d["code"] == "registry_recovery_on_disk"),
-        "{report}"
-    );
+    assert_eq!(key_snapshot(&home), prepared);
     let state = peer.state.lock().unwrap();
-    let [bind] = state.rows.as_slice() else {
-        panic!("no release may follow the bind");
-    };
-    let bind: Value = serde_json::from_slice(bind).unwrap();
-    assert_eq!(bind[0], "scope-bind");
-    assert_eq!(bind[1], "fixture.test");
+    assert_eq!(state.rows.len(), 1);
     assert!(state.committed.is_empty());
+    assert_eq!(state.submissions, 1);
+    drop(state);
+    let published = fixture.publish_as("workspace/base", &["--json"], &[]);
+    assert_eq!(published.0, Some(0), "{published:?}");
+    let state = peer.state.lock().unwrap();
+    let intent: Value = serde_json::from_slice(&state.signed[0].1).unwrap();
+    assert_eq!(intent[4], "1");
+    assert!(intent[6][6].is_null());
+}
+
+#[test]
+fn enrollment_with_external_keys_commits_only_the_explicit_grants() {
+    let fixture = Fixture::new();
+    let peer = Peer::start();
+    fixture.route_to(&peer);
+    let env = [("HIRSEL_TEST_GENESIS_PEER", peer.authority.clone())];
+    let dir = fixture.dir.path();
+    let [owner, external] = [23, 24].map(|byte| {
+        key_subject(
+            Ed25519KeyPair::from_seed_unchecked(&[byte; 32])
+                .unwrap()
+                .public_key()
+                .as_ref(),
+        )
+    });
+    let publisher = fixture.subject();
+    fs::write(dir.join("owner.pub"), owner.to_string()).unwrap();
+    fs::write(dir.join("external.pub"), external.to_string()).unwrap();
+    fs::write(dir.join("publisher.pub"), publisher.to_string()).unwrap();
+    let args = [
+        "registry",
+        "enroll",
+        "fixture.test",
+        "--json",
+        "--owner",
+        "external.pub",
+        "--key",
+        "signing.pem",
+    ];
+    let run = |extra: &[&str], exit| {
+        let output = fixture.run_env(".", &[&args[..], extra].concat(), &env);
+        assert_eq!(output.0, Some(exit), "{output:?}");
+        serde_json::from_str::<Value>(&output.1).unwrap()
+    };
+    let only = run(&["--dry-run"], 3);
+    assert_eq!(only["error"]["code"], "registry_role");
+    assert_eq!(
+        run(&["--owner", "owner.pub", "--publisher", "owner.pub"], 2)["error"]["code"],
+        "invalid_input"
+    );
+    let grants = ["--owner", "owner.pub", "--publisher", "publisher.pub"];
+    let plan = run(&[&grants[..], &["--dry-run"]].concat(), 0);
+    let mut expected = [
+        json!(["owner", owner]),
+        json!(["owner", external]),
+        json!(["publisher", publisher, null, ["publish"]]),
+    ];
+    expected.sort_by_key(|row| row[1].to_string());
+    assert_eq!(plan["result"]["plan"]["intent"][6], json!(expected));
+    let home = dir.join("data");
+    assert!(!home.exists());
+    let line = plan["result"]["scope"]["proof"]["line"].as_str().unwrap();
+    peer.state.lock().unwrap().enroll_document = line.to_owned();
+    let receipt = run(&grants, 0);
+    assert_eq!(receipt["result"]["signer"]["role"], "publisher");
+    assert_eq!(
+        receipt["result"]["intent_digest"],
+        plan["result"]["intent_digest"]
+    );
+    assert!(!home.join("hirsel/keys").exists());
+    assert!(!home.join("hirsel/recovery").exists());
+    assert_eq!(peer.state.lock().unwrap().scope().unwrap().1, expected);
+}
+
+#[test]
+fn self_certified_enrollment_can_read_back_a_lost_reply() {
+    let fixture = Fixture::new();
+    let peer = Peer::start();
+    fixture.route_to(&peer);
+    let conf = fixture.dir.path().join("config/hirsel/config.hcfg");
+    fs::write(conf, route("k.hirsel.ai/*", &peer.authority, true, 42)).unwrap();
+    let run = |extra: &[&str], exit| {
+        let output = fixture.run(
+            ".",
+            &[&["registry", "enroll", "--json"][..], extra].concat(),
+        );
+        assert_eq!(output.0, Some(exit), "{output:?}");
+        serde_json::from_str::<Value>(&output.1).unwrap()
+    };
+    let args = [
+        "--self-certified",
+        "--generate-owner",
+        "--generate-recovery",
+    ];
+    let preview = run(&[&args[..], &["--dry-run"]].concat(), 0);
+    assert!(preview["result"]["scope"]["name"].is_null());
+    assert!(preview["result"]["intent_digest"].is_null());
+    assert!(!fixture.dir.path().join("data").exists());
+    peer.state.lock().unwrap().lose_enrollment_reply = true;
+    let lost = run(&args, 5);
+    let scope = lost["result"]["scope"].as_str().unwrap();
+    assert_eq!(
+        lost["result"]["next"],
+        format!("hirsel registry enroll --resume {scope}")
+    );
+    let keys = key_snapshot(&fixture.dir.path().join("data"));
+    let found = run(&["--resume", scope], 0);
+    assert_eq!(found["result"]["scope"]["name"], scope);
+    assert_eq!(
+        found["result"]["scope"]["proof"]["channel"],
+        "self-certified"
+    );
+    assert_eq!(found["result"]["recovered_receipt"], true);
+    assert_eq!(found["outcome"]["effect"], "none");
+    assert_eq!(key_snapshot(&fixture.dir.path().join("data")), keys);
+    assert_eq!(peer.state.lock().unwrap().submissions, 1);
+}
+
+#[test]
+fn a_listed_forge_key_outside_the_initial_grants_cannot_claim_the_scope() {
+    let fixture = Fixture::new();
+    let peer = Peer::start();
+    fixture.route_to(&peer);
+    let dir = fixture.dir.path();
+    fs::write(
+        dir.join("config/hirsel/config.hcfg"),
+        route("github.com/acme/*", &peer.authority, true, 42),
+    )
+    .unwrap();
+    let public = BASE64
+        .decode(fixture.subject()[1].as_str().unwrap())
+        .unwrap();
+    let blob = super::super::signer::ssh::ed25519_blob(&public);
+    peer.state.lock().unwrap().forge_signing_key =
+        Some(format!("ssh-ed25519 {}", BASE64.encode(blob)));
+    let env = [("HIRSEL_TEST_GENESIS_PEER", peer.authority.clone())];
+    let args = [
+        "registry",
+        "enroll",
+        "github.com/acme",
+        "--generate-owner",
+        "--yes",
+        "--json",
+    ];
+    let run = |extra: &[&str], exit| {
+        let output = fixture.run_env(".", &[&args[..], extra].concat(), &env);
+        assert_eq!(output.0, Some(exit), "{output:?}");
+        serde_json::from_str::<Value>(&output.1).unwrap()
+    };
+    let wrong = run(&["--key", "signing.pem"], 3);
+    assert_eq!(wrong["error"]["code"], "registry_role");
+    assert!(!dir.join("data").exists());
+    let fallback = run(&["--dry-run"], 0);
+    assert_eq!(fallback["result"]["scope"]["proof"]["channel"], "forge-bio");
+    fs::write(dir.join("publisher.pub"), fixture.subject().to_string()).unwrap();
+    let allowed = run(
+        &[
+            "--publisher",
+            "publisher.pub",
+            "--key",
+            "signing.pem",
+            "--dry-run",
+        ],
+        0,
+    );
+    assert_eq!(allowed["result"]["scope"]["proof"]["channel"], "forge-keys");
+    assert_eq!(peer.state.lock().unwrap().submissions, 0);
 }
 
 #[test]

@@ -10,6 +10,9 @@ type Committed = BTreeMap<String, (u64, Root)>;
 #[derive(Default)]
 struct State {
     connections: usize,
+    submissions: usize,
+    lose_enrollment_reply: bool,
+    forge_signing_key: Option<String>,
     discovery_subject: Option<Value>,
     posts: Vec<String>,
     /// Each authorized submission's subject, intent bytes and proof.
@@ -22,6 +25,7 @@ struct State {
     status_rows: Vec<Vec<u8>>,
     corrupt_status_bundle: bool,
     cache_checkpoints: bool,
+    checkpoint_unavailable: bool,
     stale_checkpoints: BTreeMap<&'static str, Vec<u8>>,
     frames: BTreeMap<String, Vec<u8>>,
     misdirect_hint: bool,
@@ -80,6 +84,7 @@ impl State {
     }
 
     fn post(&mut self, authority: &str, mut body: &[u8]) -> (u16, Vec<u8>) {
+        self.submissions += 1;
         if let Some(refusal) = self.refusal.take() {
             return refusal;
         }
@@ -150,35 +155,8 @@ impl State {
             .strip_suffix("@1")
             .unwrap()
             .to_owned();
-        let genesis = self.scope().is_none();
-        let (generation, grants) = self
-            .scope()
-            .unwrap_or_else(|| (0, intent[6][6].as_array().cloned().unwrap_or_default()));
-        if genesis {
-            let enrollment = json!([
-                "hirsel-enroll-v1",
-                format!("https://{authority}"),
-                "fixture.test",
-                grants
-            ]);
-            let digest = Sha256::digest(serde_json::to_vec(&enrollment).unwrap());
-            let expected = format!("hirsel-enroll={}", fixture_base32(&digest));
-            assert_eq!(
-                self.enroll_document, expected,
-                "proof line binds the grant set"
-            );
-            assert!(
-                grants
-                    .windows(2)
-                    .all(|pair| pair[0][1].to_string() < pair[1][1].to_string())
-            );
-            assert!(
-                grants
-                    .iter()
-                    .filter(|grant| grant[0] == "owner")
-                    .all(|grant| grant[1][0] == "ml-dsa-65")
-            );
-        }
+        let (generation, grants) = self.scope().expect("publish requires enrollment");
+        assert!(intent[6][6].is_null());
         // registry.md §1's publish row: an owner, or a publisher for every package or this one.
         let permitted = grants.iter().any(|grant| {
             grant[1] == subject
@@ -257,7 +235,7 @@ impl State {
                     "0.5.0",
                     intent[6][4].as_str().expect("description text"),
                     SOURCE,
-                    if genesis { json!(grants) } else { Value::Null },
+                    null,
                     match member {
                         "base" => json!([]),
                         "left" | "right" => json!([["base", []]]),
@@ -323,38 +301,6 @@ impl State {
             return (503, b"[\"unavailable\"]".to_vec());
         }
         let intent_digest = hirsel_core_ids::hex::encode(&Sha256::digest(&intent));
-        if genesis {
-            let evidence = json!([
-                "https",
-                null,
-                null,
-                [
-                    "hirsel-enroll-v1",
-                    format!("https://{authority}"),
-                    "fixture.test",
-                    grants
-                ],
-                [[
-                    "https://fixture.test/.well-known/hirsel-enroll",
-                    "100",
-                    BASE64.encode(&self.enroll_document),
-                ]],
-            ]);
-            let evidence = serde_json::to_vec(&evidence).unwrap();
-            let digest = hirsel_core_ids::hex::encode(&Sha256::digest(&evidence));
-            self.evidence.insert(digest.clone(), evidence);
-            self.rows.push(
-                serde_json::to_vec(&json!([
-                    "scope-bind",
-                    "fixture.test",
-                    grants,
-                    digest,
-                    "100",
-                    [subject, intent_digest, null, proof],
-                ]))
-                .unwrap(),
-            );
-        }
         let index = if let Some((index, prior)) = self.committed.get(member) {
             assert_eq!(*prior, root);
             *index
@@ -411,6 +357,20 @@ impl State {
     }
 
     fn get(&self, authority: &str, path: &str) -> (u16, Vec<u8>) {
+        match path {
+            "/log/checkpoint" if self.checkpoint_unavailable => return (503, Vec::new()),
+            "/orgs/acme" | "/acme.keys" => return (404, Vec::new()),
+            "/users/acme" => return (200, br#"{"id":2,"bio":""}"#.to_vec()),
+            "/users/acme/ssh_signing_keys" => {
+                return (
+                    200,
+                    json!([{"key":self.forge_signing_key}])
+                        .to_string()
+                        .into_bytes(),
+                );
+            }
+            _ => (),
+        }
         if path == "/.well-known/hirsel-enroll" {
             return if self.enroll_document.is_empty() {
                 (404, Vec::new())
@@ -661,10 +621,8 @@ fn serve(
         match path.strip_prefix("/token?") {
             Some(query) => state.token(query, authorization),
             None if state.cache_checkpoints && no_cache => {
-                assert!(
-                    state.stale_checkpoints.remove(path).is_some(),
-                    "unnecessary cache bypass on {path}"
-                );
+                assert!(matches!(path, "/log/checkpoint" | "/status/checkpoint"));
+                state.stale_checkpoints.remove(path);
                 state.get(authority, path)
             }
             None => match state.stale_checkpoints.get(path) {

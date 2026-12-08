@@ -37,8 +37,6 @@ const METADATA_LIMIT: usize = 1 << 20;
 struct Options {
     workspace: bool,
     dry_run: bool,
-    no_recovery: bool,
-    yes: bool,
     source_commit: Option<String>,
     package_store: Option<PathBuf>,
     libraries: Option<String>,
@@ -54,8 +52,8 @@ impl Options {
             match option {
                 PublishWorkspace => opts.workspace = true,
                 RegistryDryRun => opts.dry_run = true,
-                RegistryYes => opts.yes = true,
-                PublishNoRecovery => opts.no_recovery = true,
+                // Accepted for existing scripts; confirmation never authorizes enrollment here.
+                RegistryYes => (),
                 PublishSourceCommit(value) => {
                     if !matches!(value.len(), 40 | 64)
                         || !value
@@ -74,6 +72,9 @@ impl Options {
                 SignerAgentKey(value) => opts.agent_key = Some(value),
                 Json => (),
             }
+        }
+        if opts.key.is_some() && opts.agent_key.is_some() {
+            return Err(Refusal::usage("choose one of --key and --agent-key"));
         }
         Ok(opts)
     }
@@ -119,7 +120,8 @@ pub fn run(
         .with_library_root(options.libraries.as_deref().map(Path::new));
     let order = plan::order(&workspace, options.workspace).map_err(check_refusal)?;
     preflight::local_sources(&workspace, &order).map_err(check_refusal)?;
-    let scratch = (options.dry_run || options.no_recovery && !options.yes)
+    let scratch = options
+        .dry_run
         .then(tempfile::tempdir)
         .transpose()
         .map_err(Refusal::internal)?;
@@ -147,10 +149,6 @@ pub fn run(
                 id.clone(),
                 member.package.description.clone().unwrap_or_default(),
             );
-            store
-                .registry()
-                .package(&id.name, None)
-                .map_err(Refusal::usage)?;
         }
     }
     let (jobs, mut frames, mut history, store) = {
@@ -175,32 +173,11 @@ pub fn run(
         .map_err(check_refusal)?;
         (jobs, frames, history, resolution.store)
     };
-    let mut signers = signer::Signers::discover(options.key.take(), options.agent_key.take())
+    let bindings = enrolled_scopes(&store, jobs.iter().map(|job| &job.id))?;
+    let mut signers = (!options.dry_run)
+        .then(|| signer::Signers::discover(options.key.take(), options.agent_key.take()))
+        .transpose()
         .map_err(Refusal::usage)?;
-    let mut bindings = BTreeMap::new();
-    for job in &jobs {
-        let client = store
-            .registry()
-            .package(&job.id.name, None)
-            .map_err(Refusal::usage)?;
-        let route = client.route();
-        let scope = scope_name(&job.id);
-        let key = (route.origin().to_string(), route.trust_digest(), scope);
-        if let std::collections::btree_map::Entry::Vacant(entry) = bindings.entry(key) {
-            let time = now().map_err(Refusal::internal)?;
-            let head = client.release_checkpoint(time).map_err(trust)?;
-            let binding = client.scope_binding(&head, scope).map_err(trust)?;
-            if binding.is_none() && options.no_recovery {
-                contract::confirm(options.yes, 1, false).map_err(|error| {
-                    error
-                        .field("scope", json!(scope))
-                        .field("generation", json!("0"))
-                })?;
-            }
-            entry.insert(binding);
-        }
-    }
-
     let mut receipts = Vec::new();
     let mut warnings = Vec::new();
     let mut human = Vec::new();
@@ -212,14 +189,14 @@ pub fn run(
         let route = client.route();
         let origin = route.origin().to_string();
         let scope = scope_name(&job.id);
-        let key = (origin.clone(), route.trust_digest(), scope);
-        let binding = bindings.get_mut(&key).expect("preflight scope");
-        let generation = binding.as_ref().map_or(0, |binding| binding.generation);
+        let key = (origin.clone(), route.trust_digest(), scope.to_owned());
+        let binding = &bindings[&key];
+        let generation = binding.generation;
         let result = publish_member(
             &mut Publication {
                 client: &client,
                 store: &store,
-                signers: &mut signers,
+                signers: signers.as_mut(),
                 options: &options,
                 history: &mut history,
                 frames: &mut frames,
@@ -266,14 +243,61 @@ fn scope_name(id: &Id) -> &str {
     id.name.rsplit_once('/').expect("scoped member").0
 }
 
+type BindingKey = (String, hirsel_pkg_registry::registry_verify::Hash, String);
+
+fn enrolled_scopes<'a>(
+    store: &PackageSources,
+    jobs: impl Iterator<Item = &'a Id>,
+) -> Result<BTreeMap<BindingKey, ScopeBinding>> {
+    let mut targets = BTreeMap::new();
+    for id in jobs {
+        let client = store
+            .registry()
+            .package(&id.name, None)
+            .map_err(Refusal::usage)?;
+        let route = client.route();
+        let scope = scope_name(id);
+        targets
+            .entry((
+                route.origin().to_string(),
+                route.trust_digest(),
+                scope.to_owned(),
+            ))
+            .or_insert(client);
+    }
+    let mut bindings = BTreeMap::new();
+    let mut missing = Vec::new();
+    let time = now().map_err(Refusal::internal)?;
+    for (key, client) in targets {
+        let (origin, _, scope) = &key;
+        let head = client
+            .after_submit()
+            .release_checkpoint(time)
+            .map_err(trust)?;
+        if let Some(binding) = client.scope_binding(&head, scope).map_err(trust)? {
+            bindings.insert(key, binding);
+        } else {
+            missing
+                .push(json!({"origin": origin, "scope": scope, "next": enrollment::next(scope)}));
+        }
+    }
+    if !missing.is_empty() {
+        return Err(Refusal::refused(
+            RefusalCode::RegistryEnrollmentRefused,
+            "Enroll the missing scopes before publishing. Choose existing public owner keys (`--owner KEY`) or generate a local owner (`--generate-owner`). For a self-certified scope, resume its original plan or use the scope returned by `registry enroll --self-certified`.",
+        ).field("missing_scopes", json!(missing)));
+    }
+    Ok(bindings)
+}
+
 struct Publication<'a, 'route> {
     client: &'a hirsel_pkg_registry::registry_fetch::Client<'route>,
     store: &'a PackageSources,
-    signers: &'a mut signer::Signers,
+    signers: Option<&'a mut signer::Signers>,
     options: &'a Options,
     history: &'a mut BTreeMap<hirsel_pkg::package_content::Root, Release>,
     frames: &'a mut wire::Frames,
-    binding: &'a mut Option<ScopeBinding>,
+    binding: &'a ScopeBinding,
 }
 
 fn publish_member(
@@ -290,27 +314,12 @@ fn publish_member(
         .agent()
         .map_err(Refusal::trust)?
         .ok_or_else(|| Refusal::usage("registry publication needs network access"))?;
-    let enrollment = if publication.binding.is_none() {
-        Some(enrollment::Enrollment::plan(
-            publication.signers,
-            http,
-            origin,
-            scope,
-            options.dry_run,
-            options.no_recovery,
-        )?)
-    } else {
-        None
-    };
     let root = hex(&job.root.0);
     let intent = signer::Intent {
         origin,
         action: "publish",
         scope,
-        generation: publication
-            .binding
-            .as_ref()
-            .map_or(0, |binding| binding.generation),
+        generation: publication.binding.generation,
         root: Some(&root),
         body: json!([
             "publish-v4",
@@ -319,39 +328,23 @@ fn publish_member(
             job.min_hirsel.to_string(),
             description,
             options.source_commit,
-            enrollment.as_ref().map(|plan| &plan.wire),
+            null,
             job.ceilings,
             job.docs.as_ref().map(|docs| docs.digest().to_string()),
         ]),
     };
-    let grants = publication
-        .binding
-        .as_ref()
-        .map(|binding| &binding.grants)
-        .or_else(|| enrollment.as_ref().map(|plan| &plan.grants))
-        .expect("current or initial grants");
+    let grants = &publication.binding.grants;
     if options.dry_run {
-        let (receipt, warnings) = dry_plan(&intent, job, grants, enrollment.as_ref());
-        if let Some(enrollment) = enrollment {
-            *publication.binding = Some(ScopeBinding {
-                generation: 1,
-                grants: enrollment.grants,
-            });
-        }
+        let (receipt, warnings) = dry_plan(&intent, job, grants);
         let human = vec![format!("plan {receipt}")];
         return Ok(Outcome::new(receipt, warnings, human).dry_run(true));
     }
-    let signed = if let Some(enrollment) = &enrollment {
-        if !enrollment.visible {
-            return Err(enrollment.pending());
-        }
-        enrollment.sign(publication.signers, &intent, Action::Publish(name), http)?
-    } else {
-        publication
-            .signers
-            .authorize(&intent, grants, Action::Publish(name), Some(http))
-            .map_err(signer_refusal)?
-    };
+    let signed = publication
+        .signers
+        .as_deref_mut()
+        .expect("live publication has signers")
+        .authorize(&intent, grants, Action::Publish(name), Some(http))
+        .map_err(signer_refusal)?;
     eprintln!("publish: {} signed by {}", job.id, signed.report);
     let children = job
         .logged
@@ -385,21 +378,13 @@ fn publish_member(
         job.docs.as_ref(),
         &signed.proof,
     ) {
-        Ok(locator) => receipt::confirm(
-            publication.client,
-            &locator,
-            job,
-            &intent,
-            grants,
-            enrollment.as_ref(),
-        )?,
+        Ok(locator) => receipt::confirm(publication.client, &locator, job, &intent, grants)?,
         Err(error) if error.code() == RefusalCode::RegistryLabelConflict => {
             receipt::resume_genesis(publication.client, job, &intent, grants)?.ok_or(error)?
         }
         Err(error) => return Err(error),
     };
     publication.history.insert(job.root, confirmed.release);
-    *publication.binding = Some(confirmed.binding);
     let mut lines = vec![format!(
         "{} {} {} (release #{}) {}",
         job.id,
@@ -410,30 +395,6 @@ fn publish_member(
             .expect("release index"),
         confirmed.receipt["url"].as_str().expect("Directory URL")
     )];
-    if confirmed.receipt["scope"]["enrolled_now"] == true {
-        let scope = &confirmed.receipt["scope"];
-        lines.insert(
-            0,
-            format!(
-                "enrolled {} generation {}",
-                intent.scope,
-                scope["generation"].as_str().expect("scope generation")
-            ),
-        );
-        for grant in scope["grants"].as_array().expect("grants") {
-            if let Some(path) = grant["recovery"].as_str() {
-                lines.push(format!(
-                    "recovery {} → {path}",
-                    grant["fingerprint"].as_str().unwrap()
-                ));
-            } else if let Some(path) = grant["store"].as_str() {
-                lines.push(format!(
-                    "owner {} → {path}",
-                    grant["fingerprint"].as_str().unwrap()
-                ));
-            }
-        }
-    }
     for warning in &confirmed.warnings {
         lines.push(format!("warning: {}", warning.code.as_str()));
     }
@@ -444,14 +405,9 @@ fn dry_plan(
     intent: &signer::Intent<'_>,
     job: &plan::Job,
     grants: &[Grant],
-    enrollment: Option<&enrollment::Enrollment>,
 ) -> (Value, Vec<hirsel_envelope::Diagnostic>) {
-    let mut entries = Vec::new();
-    if enrollment.is_some() {
-        entries.push(json!({"entry":"scope-bind","scope":intent.scope,"generation":"1"}));
-    }
-    entries.push(json!({"entry":"release","identity":job.id.to_string(),
-        "version":job.version.to_string(),"root":job.root.to_string()}));
+    let entries = json!([{"entry":"release","identity":job.id.to_string(),
+        "version":job.version.to_string(),"root":job.root.to_string()}]);
     let mut warnings = Vec::new();
     if enrollment::Paths::for_scope(intent.scope).is_some_and(|paths| paths.recovery.is_file()) {
         warnings.push(contract::warning_recovery_on_disk());
@@ -460,13 +416,9 @@ fn dry_plan(
         "verb":"publish","dry_run":true,"origin":intent.origin,
         "name":job.id.name,"version":job.version.to_string(),"root":job.root.to_string(),
         "scope":{"name":intent.scope,"generation":intent.generation.to_string(),
-            "grants":receipt::grants(grants, enrollment)},
+            "grants":receipt::grants(grants)},
         "intent_digest":hex(&Sha256::digest(intent.value().to_string())),
-        "proof":enrollment.map(|plan| {
-            let mut proof = plan.proof.clone();
-            proof["visible"] = plan.visible.into();
-            proof
-        }),
+        "proof":null,
         "ceilings":job.ceilings,"entries":entries,
         "frames":job.frames.iter().map(|root| root.to_string()).collect::<Vec<_>>(),
         "child_roots":job.logged.iter().map(|root| root.to_string()).collect::<Vec<_>>(),

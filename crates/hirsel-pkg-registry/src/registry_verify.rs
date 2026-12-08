@@ -533,6 +533,7 @@ pub enum Role {
 /// An intent action a grant may authorize, with the package `NAME` it touches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action<'a> {
+    Enroll,
     Publish(&'a str),
     Advise(&'a str),
     Rebind,
@@ -546,7 +547,7 @@ impl Grant {
     /// retires or reinstates.
     pub fn permits(&self, action: Action<'_>) -> bool {
         match (&self.role, action) {
-            (Role::Owner, _) => true,
+            (Role::Owner, _) | (Role::Publisher { .. }, Action::Enroll) => true,
             (Role::Publisher { packages, .. }, Action::Publish(name)) => packages
                 .as_ref()
                 .is_none_or(|list| list.iter().any(|p| p == name)),
@@ -563,7 +564,7 @@ impl Grant {
 
 /// A grant set as registry.md §1 commits it: nonempty, sorted by each subject's canonical
 /// bytes with no subject twice, at least one owner, and no `oidc` owner.
-fn grant_set(value: &Value) -> Option<Vec<Grant>> {
+pub fn grant_set(value: &Value) -> Option<Vec<Grant>> {
     let grants = value
         .as_array()?
         .iter()

@@ -1,7 +1,7 @@
 use super::{Result, enrollment::Paths, plan::Job, signer, trust, wire};
 use hirsel_core_ids::hex::decode_lower_32;
 use hirsel_pkg_registry::registry_fetch::Client;
-use hirsel_pkg_registry::registry_verify::{Action, Grant, Hash, Release, ScopeBinding};
+use hirsel_pkg_registry::registry_verify::{Action, Grant, Hash, Release};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -17,43 +17,30 @@ pub(super) fn subject(grant: &Grant) -> Value {
     })
 }
 
-pub(super) fn grants(
-    grants: &[Grant],
-    enrollment: Option<&super::enrollment::Enrollment>,
-) -> Vec<Value> {
-    grants
-        .iter()
-        .map(|grant| {
-            let mut row = subject(grant);
-            if let hirsel_pkg_registry::registry_verify::Role::Publisher { packages, advise } =
-                &grant.role
-            {
-                row["packages"] = json!(packages);
-                row["actions"] = if *advise {
-                    json!(["advise", "publish"])
-                } else {
-                    json!(["publish"])
-                };
-            }
-            if grant.subject[0] == "oidc" {
-                for (at, field) in ["issuer", "repo_id", "workflow", "environment"]
-                    .into_iter()
-                    .enumerate()
-                {
-                    row[field] = grant.subject[at + 1].clone();
-                }
-            }
-            if let Some(enrollment) = enrollment {
-                if grant.subject == enrollment.owner_subject {
-                    row["store"] = json!(enrollment.paths.owner.display().to_string());
-                }
-                if enrollment.recovery_subject.as_ref() == Some(&grant.subject) {
-                    row["recovery"] = json!(enrollment.paths.recovery.display().to_string());
-                }
-            }
-            row
-        })
-        .collect()
+pub(super) fn grants(grants: &[Grant]) -> Vec<Value> {
+    grants.iter().map(grant).collect()
+}
+
+pub(super) fn grant(grant: &Grant) -> Value {
+    let mut row = subject(grant);
+    if let hirsel_pkg_registry::registry_verify::Role::Publisher { packages, advise } = &grant.role
+    {
+        row["packages"] = json!(packages);
+        row["actions"] = if *advise {
+            json!(["advise", "publish"])
+        } else {
+            json!(["publish"])
+        };
+    }
+    if grant.subject[0] == "oidc" {
+        for (at, field) in ["issuer", "repo_id", "workflow", "environment"]
+            .into_iter()
+            .enumerate()
+        {
+            row[field] = grant.subject[at + 1].clone();
+        }
+    }
+    row
 }
 
 #[derive(Deserialize)]
@@ -102,7 +89,6 @@ fn card(client: &Client<'_>, release: &Release) -> Result<Value> {
 
 pub(super) struct Confirmed {
     pub(super) release: Release,
-    pub(super) binding: ScopeBinding,
     pub(super) receipt: Value,
     pub(super) warnings: Vec<hirsel_envelope::Diagnostic>,
 }
@@ -113,12 +99,10 @@ pub(super) fn confirm(
     job: &Job,
     intent: &signer::Intent<'_>,
     grants_used: &[Grant],
-    enrollment: Option<&super::enrollment::Enrollment>,
 ) -> Result<Confirmed> {
     let release = locator.verify(client, &job.id, &job.version, job.root)?;
-    let first = enrollment.is_some();
     let digest = Hash::from(Sha256::digest(intent.value().to_string()));
-    let generation = if first { 1 } else { intent.generation };
+    let generation = intent.generation;
     if release.generation() != generation
         || release.intent_digest() != digest
         || release.min_hirsel() != job.min_hirsel
@@ -127,9 +111,6 @@ pub(super) fn confirm(
             "the verified release does not match the authorized intent",
         ));
     }
-    let proof = enrollment
-        .map(|enrolled| genesis_proof(client, &release, intent, &enrolled.wire))
-        .transpose()?;
     let signer = recorded_signer(&release, grants_used)?;
     report(
         client,
@@ -139,14 +120,11 @@ pub(super) fn confirm(
         release,
         signer,
         grants_used,
-        enrollment,
-        proof,
     )
 }
 
-/// Retrying a workspace after its initial bind uses generation one. Its first
-/// member was signed at generation zero, so its immutable label refuses the
-/// different digest. Authenticate that exact earlier intent before resuming.
+/// A pre-cutover combined genesis signed its first release at generation zero.
+/// Confirm the exact historical intent when the immutable label rejects a retry.
 pub(super) fn resume_genesis(
     client: &Client<'_>,
     job: &Job,
@@ -188,7 +166,10 @@ pub(super) fn resume_genesis(
     let mut initial = intent.value();
     initial[4] = "0".into();
     initial[6][6] = bind[2].clone();
-    if release.intent_digest() != Hash::from(Sha256::digest(initial.to_string())) {
+    if release.intent_digest() != Hash::from(Sha256::digest(initial.to_string()))
+        || release.min_hirsel() != job.min_hirsel
+        || bind[5][1] != super::hex(&release.intent_digest())
+    {
         return Ok(None);
     }
     let replay = client
@@ -202,19 +183,9 @@ pub(super) fn resume_genesis(
     }) {
         return Ok(None);
     }
+    read_genesis_evidence(client, &bind, intent.scope, &bind[2])?;
     let signer = recorded_signer(&release, grants_used)?;
-    report(
-        client,
-        job,
-        intent.scope,
-        1,
-        release,
-        signer,
-        grants_used,
-        None,
-        None,
-    )
-    .map(Some)
+    report(client, job, intent.scope, 1, release, signer, grants_used).map(Some)
 }
 
 fn recorded_signer<'a>(release: &Release, grants: &'a [Grant]) -> Result<&'a Grant> {
@@ -238,16 +209,11 @@ fn report(
     release: Release,
     signer: &Grant,
     grants_used: &[Grant],
-    enrollment: Option<&super::enrollment::Enrollment>,
-    proof: Option<Value>,
 ) -> Result<Confirmed> {
     let origin = client.route().origin().to_string();
     let mut warnings = Vec::new();
     if Paths::for_scope(scope_name).is_some_and(|paths| paths.recovery.is_file()) {
         warnings.push(super::contract::warning_recovery_on_disk());
-    }
-    if proof.as_ref().is_some_and(|proof| proof["list"] == "login") {
-        warnings.push(super::contract::warning_login_key_proof());
     }
     let card = card(client, &release)?;
     let mode = if client.route().preview() {
@@ -256,13 +222,10 @@ fn report(
         "witnessed"
     };
     let url = format!("{origin}/p/{}", job.id);
-    let mut scope = json!({
-        "name":scope_name,"generation":generation.to_string(),"enrolled_now":enrollment.is_some(),
-        "grants":grants(grants_used, enrollment),
+    let scope = json!({
+        "name":scope_name,"generation":generation.to_string(),"enrolled_now":false,
+        "grants":grants(grants_used),
     });
-    if let Some(proof) = proof {
-        scope["proof"] = proof;
-    }
     let receipt = json!({
         "verb":"publish","origin":origin,"mode":mode,
         "name":job.id.name,"version":job.version.to_string(),"root":job.root.to_string(),
@@ -273,28 +236,7 @@ fn report(
         release,
         receipt,
         warnings,
-        binding: ScopeBinding {
-            generation,
-            grants: grants_used.to_vec(),
-        },
     })
-}
-
-fn genesis_proof(
-    client: &Client<'_>,
-    release: &Release,
-    intent: &signer::Intent<'_>,
-    grants: &Value,
-) -> Result<Value> {
-    let invalid = || trust("the verified genesis bind does not match the authorized intent");
-    let index = release.index().checked_sub(1).ok_or_else(invalid)?;
-    let bind = client
-        .release_entry(release.checkpoint(), index)
-        .map_err(trust)?;
-    if bind[0] != "scope-bind" || bind[1] != intent.scope || bind[2] != *grants {
-        return Err(invalid());
-    }
-    read_genesis_evidence(client, &bind, intent.scope, grants)
 }
 
 pub(super) fn read_genesis_evidence(

@@ -79,7 +79,7 @@ pub(super) fn run(opts: AdminOptions) -> Result<Receipt> {
                     {
                         record["scopes"].as_array_mut().expect("signer scopes").push(json!({
                         "name": scope, "origin": origin.to_string(), "generation": binding.generation.to_string(),
-                        "grant": receipt::grants(std::slice::from_ref(grant), None).remove(0),
+                        "grant": receipt::grant(grant),
                     }));
                     }
                 }

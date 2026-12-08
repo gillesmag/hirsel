@@ -190,10 +190,10 @@ commands! {
         [Deploy] Deploy(DeployOption), One: HELP, Recipe as Once, SourceDir as Once, CodeStore as Once, Setting as Repeatable, Plan as Once, PlanOut as Once, DeployApprove as Once, Offline as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
         exits Finite [NeedsFlag];
     #[first_day]
-    "publish", "publish [DIR] [--workspace] [--key PATH | --agent-key FINGERPRINT] [--json] [--dry-run] [--no-recovery --yes]", "Check, sign and publish a library to its routed registry, enrolling an unclaimed scope.";
+    "publish", "publish [DIR] [--workspace] [--key PATH | --agent-key FINGERPRINT] [--json] [--dry-run]", "Check, sign and publish a library under an enrolled registry scope.";
         [RegistrySubmit] Publish(PublishOption), One:
             PublishWorkspace, SignerKey as Once, SignerAgentKey as Once, PublishSourceCommit as Once, PackageStore, Libraries, HELP,
-            Json as Once, RegistryDryRun as Once, RegistryYes as Once, PublishNoRecovery as Once;
+            Json as Once, RegistryDryRun as Once, RegistryYes as Once;
         exits Registry [];
 
     "version", "version [--json]", "Show the running Hirsel installation.";
@@ -330,8 +330,8 @@ commands! {
     "registry ci", "registry ci <init>", "Manage registry publishing workflows.";
         Simple(NoOption), Namespace: HELP;
         exits Registry [];
-    "registry enroll", "registry enroll (SCOPE | --self-certified) [--ci WORKFLOW] [--publisher KEY]... [--owner KEY]... [--no-recovery] [--wait DURATION] [--dry-run] [--yes] [--json]", "Enroll a scope without a release.";
-        [RegistrySubmit] RegistryAdmin(RegistryAdminOption), One: HELP, RegistryCi as Once, RegistryPublisher as Repeatable, RegistryOwner as Repeatable, PublishNoRecovery as Once, RegistryWait as Once, RegistrySelfCertified as Once, RegistryEnvironment as Once, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
+    "registry enroll", "registry enroll (SCOPE | --self-certified) (--owner KEY | --generate-owner)... [--publisher KEY]... [--ci WORKFLOW [--environment ENV]] [--generate-recovery] [--key PATH | --agent-key FINGERPRINT] [--wait DURATION] [--dry-run] [--yes] [--json]\n       registry enroll --resume SCOPE [--key PATH | --agent-key FINGERPRINT] [--wait DURATION] [--dry-run] [--yes] [--json]", "Enroll a scope with explicit initial grants, or resume a prepared enrollment.";
+        [RegistrySubmit] RegistryAdmin(RegistryAdminOption), One: HELP, RegistryCi as Once, RegistryPublisher as Repeatable, RegistryOwner as Repeatable, RegistryGenerateOwner as Once, RegistryGenerateRecovery as Once, RegistryResume as Once, RegistryWait as Once, RegistrySelfCertified as Once, RegistryEnvironment as Once, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
         exits Registry [];
     "registry grant", "registry grant SCOPE (KEY | --agent FINGERPRINT | --ci WORKFLOW) --role ROLE [--labels A,B] [--advise] [--dry-run] [--yes] [--json]", "Add or replace a subject grant.";
         [RegistrySubmit] RegistryAdmin(RegistryAdminOption), OneOrPair: HELP, RegistryAgent as Once, RegistryCi as Once, RegistryRole as Once, RegistryLabels as Once, RegistryAdvise as Once, RegistryEnvironment as Once, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;

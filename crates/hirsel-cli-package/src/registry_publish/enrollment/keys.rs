@@ -6,8 +6,11 @@ use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
+
+use super::Prepared;
 
 const BASE32: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
@@ -58,6 +61,7 @@ fn recovery_seed(code: &[u8]) -> Option<[u8; 32]> {
 pub(in crate::registry_publish) struct Paths {
     pub(in crate::registry_publish) owner: PathBuf,
     pub(in crate::registry_publish) recovery: PathBuf,
+    prepared: PathBuf,
 }
 
 impl Paths {
@@ -67,32 +71,94 @@ impl Paths {
         Some(Self {
             owner: base.join("keys").join(&file),
             recovery: base.join("recovery").join(format!("{file}.txt")),
+            prepared: base.join("enrollments-v1").join(format!("{file}.json")),
         })
     }
 
-    pub(in crate::registry_publish) fn owner(&self, dry_run: bool) -> Result<Key> {
-        load_or_make(
-            &self.owner,
-            dry_run,
-            |bytes| {
-                let key = keys::parse(bytes, &self.owner.display().to_string()).ok()?;
-                matches!(&key, Key::MlDsa65 { .. }).then_some(key)
-            },
-            owner_pem,
-        )
+    pub(in crate::registry_publish) fn prepared(&self) -> Result<Option<Prepared>> {
+        read_private(&self.prepared, super::super::METADATA_LIMIT as u64)
+            .map_err(Refusal::internal)?
+            .map(|bytes| {
+                serde_json::from_slice(&bytes)
+                    .map_err(|_| Refusal::usage("invalid prepared enrollment file"))
+            })
+            .transpose()
     }
 
-    pub(super) fn recovery(&self, dry_run: bool) -> Result<Key> {
-        load_or_make(
-            &self.recovery,
-            dry_run,
-            |bytes| recovery_seed(bytes).map(Key::mldsa65),
-            recovery_code,
-        )
+    pub(in crate::registry_publish) fn prepare(
+        &self,
+        plan: &Prepared,
+        keys: &NewKeys,
+    ) -> Result<()> {
+        let bytes = serde_json::to_string(plan).map_err(Refusal::internal)?;
+        if bytes.len() > super::super::METADATA_LIMIT {
+            return Err(Refusal::usage(
+                "the prepared enrollment exceeds the metadata limit",
+            ));
+        }
+        for (path, requested) in [
+            (&self.prepared, true),
+            (&self.owner, keys.owner.is_some()),
+            (&self.recovery, keys.recovery.is_some()),
+        ] {
+            if requested {
+                match path.symlink_metadata() {
+                    Ok(_) => {
+                        return Err(Refusal::usage(format!(
+                            "{} already exists; enrollment will not replace it",
+                            path.display()
+                        )));
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                    Err(error) => return Err(Refusal::internal(error)),
+                }
+            }
+        }
+        keys.write(self)?;
+        write_seed(&self.prepared, &bytes)
     }
 }
 
-fn read_private(path: &Path) -> io::Result<Option<Vec<u8>>> {
+#[derive(Default)]
+pub(in crate::registry_publish) struct NewKeys {
+    pub(in crate::registry_publish) owner: Option<Key>,
+    pub(in crate::registry_publish) recovery: Option<Key>,
+}
+
+impl NewKeys {
+    pub(in crate::registry_publish) fn generate(owner: bool, recovery: bool) -> Result<Self> {
+        let generate = |requested: bool| requested.then(|| seed().map(Key::mldsa65)).transpose();
+        Ok(Self {
+            owner: generate(owner)?,
+            recovery: generate(recovery)?,
+        })
+    }
+
+    pub(in crate::registry_publish) fn any(&self) -> bool {
+        self.owner.is_some() || self.recovery.is_some()
+    }
+
+    fn write(&self, paths: &Paths) -> Result<()> {
+        if let Some(Key::MlDsa65 { seed, .. }) = &self.owner {
+            write_seed(&paths.owner, &Zeroizing::new(owner_pem(seed)))?;
+        }
+        if let Some(Key::MlDsa65 { seed, .. }) = &self.recovery {
+            write_seed(&paths.recovery, &Zeroizing::new(recovery_code(seed)))?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn read_owner(path: &Path) -> Result<Key> {
+    let bytes = read_private(path, 4096)
+        .map_err(Refusal::internal)?
+        .ok_or_else(|| {
+            Refusal::usage(format!("{}: prepared owner key is missing", path.display()))
+        })?;
+    keys::parse(&bytes, &path.display().to_string()).map_err(Refusal::usage)
+}
+
+fn read_private(path: &Path, limit: u64) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
     let file = match OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
@@ -106,10 +172,10 @@ fn read_private(path: &Path) -> io::Result<Option<Vec<u8>>> {
     if !metadata.is_file() || metadata.permissions().mode() & 0o777 != 0o600 {
         return Err(io::Error::other("expected a regular mode-0600 file"));
     }
-    let mut bytes = Vec::new();
-    file.take(4097).read_to_end(&mut bytes)?;
-    if bytes.len() > 4096 {
-        return Err(io::Error::other("oversized enrollment key file"));
+    let mut bytes = Zeroizing::new(Vec::new());
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::other("oversized enrollment file"));
     }
     Ok(Some(bytes))
 }
@@ -122,7 +188,7 @@ fn load_or_make(
 ) -> Result<Key> {
     let io_error = |error| Refusal::internal(format!("{}: {error}", path.display()));
     let read = || {
-        read_private(path)
+        read_private(path, 4096)
             .map_err(io_error)?
             .map(|bytes| {
                 decode(&bytes).ok_or_else(|| {
@@ -176,7 +242,7 @@ pub(super) fn owner_pem(seed: &[u8; 32]) -> String {
 pub(in crate::registry_publish) fn recovery_key(path: &Path) -> Result<Key> {
     let refusal =
         || Refusal::usage("cannot read a valid checksummed recovery code from --code-file");
-    let bytes = read_private(path)
+    let bytes = read_private(path, 4096)
         .map_err(|_| refusal())?
         .ok_or_else(refusal)?;
     recovery_seed(&bytes).map(Key::mldsa65).ok_or_else(refusal)
@@ -185,7 +251,23 @@ pub(in crate::registry_publish) fn recovery_key(path: &Path) -> Result<Key> {
 pub(super) fn write_seed(path: &Path, text: &str) -> Result<()> {
     let refuse = |error| Refusal::internal(format!("{}: {error}", path.display()));
     let directory = path.parent().expect("private key directory");
-    std::fs::create_dir_all(directory).map_err(refuse)?;
+    let mut created = Vec::new();
+    for ancestor in directory.ancestors() {
+        match ancestor.metadata() {
+            Ok(_) => break,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => created.push(ancestor),
+            Err(error) => return Err(refuse(error)),
+        }
+    }
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)
+        .map_err(refuse)?;
+    for path in created {
+        hirsel_durable_publish::sync_dir(path.parent().expect("absolute data home"))
+            .map_err(refuse)?;
+    }
     let mut file = tempfile::NamedTempFile::new_in(directory).map_err(refuse)?;
     file.as_file()
         .set_permissions(std::fs::Permissions::from_mode(0o600))
@@ -217,7 +299,7 @@ impl Paths {
         &self,
     ) -> Result<Option<serde_json::Value>> {
         let path = self.recovery_path();
-        read_private(&path)
+        read_private(&path, 4096)
             .map_err(Refusal::internal)?
             .map(|bytes| {
                 keys::parse(&bytes, "pending recovery owner")

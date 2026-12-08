@@ -1050,8 +1050,13 @@ manifest declares none; no command-line text replaces it.
 The client reads the scope's current generation before signing: at a verified release-log
 checkpoint, the newest `scope-bind` or `scope-rebind` entry for the scope. `scope-bind`
 starts generation 1; after a rebind the current generation is its `old_generation` plus one.
-A scope with no bind in the log is unclaimed. The publish carries enrollment at generation
-zero. For a registry-derived tested dependency, encode a floor only after checking
+The client checks all selected scopes at fresh verified checkpoints before discovering
+signers or submitting a release. A scope with no bind is unclaimed: the client refuses to
+publish until it is explicitly enrolled. `hirsel registry enroll` signs an `enroll` intent at
+generation zero with the complete initial grant set. `hirsel publish` sends `publish-v4` at
+the verified positive generation, with enrollment null. Historical combined genesis
+entries remain verifiable under the same wire rules. For a registry-derived tested
+dependency, encode a floor only after checking
 a stable child release's inclusion and matching its C. Prerelease dependencies use exact pins.
 The publisher builds the C bytes before computing P, compressing and obtaining root-bound
 authorization. Deliver the head and any required exact-pin closure frames. Every uploaded

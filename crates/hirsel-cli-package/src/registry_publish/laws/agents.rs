@@ -10,95 +10,95 @@ fn output(result: (Option<i32>, String, String), exit: i32) -> Value {
 }
 
 #[test]
-fn first_publish_proves_scope_and_verifies_both_commits() {
+fn workspace_checks_every_scope_before_discovering_signers_or_submitting() {
     let fixture = Fixture::new();
-    let peer = Peer::start();
-    fixture.route_to(&peer);
-    let home = fixture.dir.path().join("data/hirsel");
-    let recovery = home.join("recovery/fixture.test.txt");
-    let owner = home.join("keys/fixture.test");
-    let key = fixture.dir.path().join("signing.pem");
-    let env = [("HIRSEL_TEST_GENESIS_PEER", peer.authority.clone())];
-    let publish = |extra: &[&str]| {
-        let mut args = vec!["--key", key.to_str().unwrap(), "--json"];
-        args.extend_from_slice(extra);
-        fixture.publish_as("workspace/base", &args, &env)
-    };
-    let hazard = output(publish(&["--no-recovery"]), 4);
-    assert_eq!(hazard["error"]["code"], "needs_yes");
-    let plan = output(publish(&["--dry-run"]), 0);
-    assert!(!owner.exists() && !recovery.exists());
-    assert_eq!(plan["contract"], "plan");
-    assert_eq!(plan["outcome"]["effect"], "none");
-    assert_eq!(plan["result"]["scope"]["generation"], "0");
-    assert_eq!(plan["result"]["entries"][0]["entry"], "scope-bind");
-    assert_eq!(
-        plan["result"]["entries"][1]["identity"],
-        "fixture.test/base@1"
-    );
-
-    let pending = output(publish(&[]), 7);
-    assert_eq!(pending["error"]["code"], "registry_pending_proof");
-    let line = pending["result"]["proof"]["line"]
-        .as_str()
+    let bound = Peer::start();
+    let missing = Peer::start();
+    {
+        let mut state = bound.state.lock().unwrap();
+        state.cache_checkpoints = true;
+        let (status, checkpoint) = state.get(&bound.authority, "/log/checkpoint");
+        assert_eq!(status, 200);
+        state
+            .stale_checkpoints
+            .insert("/log/checkpoint", checkpoint);
+    }
+    fixture.configure(&bound);
+    let home = fixture.dir.path().join("data");
+    fs::create_dir(&home).unwrap();
+    fs::write(home.join("sentinel"), b"existing custody").unwrap();
+    let workspace = fixture.dir.path().join("workspace");
+    fs::write(
+        workspace.join("hirsel.hcfg"),
+        r#"pkg_v1.Workspace(members: ["base", "second"])"#,
+    )
+    .unwrap();
+    fs::create_dir(workspace.join("second")).unwrap();
+    let manifest = fs::read_to_string(workspace.join("base/hirsel.hcfg")).unwrap();
+    fs::write(
+        workspace.join("second/hirsel.hcfg"),
+        manifest.replace("fixture.test/base", "other.test/second"),
+    )
+    .unwrap();
+    fs::copy(
+        workspace.join("base/lib.hirsel"),
+        workspace.join("second/lib.hirsel"),
+    )
+    .unwrap();
+    let first = route("fixture.test/*", &bound.authority, true, 42);
+    let second = route("other.test/*", &missing.authority, true, 42);
+    let mut config = first;
+    let prefix = "user_v1.Config(routes: [";
+    let other = second
+        .strip_prefix(prefix)
         .unwrap()
-        .to_owned();
-    let code = fs::read_to_string(&recovery).unwrap();
-    let secret = fs::read_to_string(&owner).unwrap();
-    assert_eq!(
-        fs::metadata(&recovery).unwrap().permissions().mode() & 0o777,
-        0o600
+        .strip_suffix("])")
+        .unwrap();
+    config.insert_str(prefix.len(), other);
+    fs::write(fixture.dir.path().join("config/hirsel/config.hcfg"), config).unwrap();
+    let before = key_snapshot(&home);
+    for flags in [&[][..], &["--yes"], &["--dry-run"], &["--yes", "--dry-run"]] {
+        let mut args = vec!["--workspace", "--key", "/absent-signer", "--json"];
+        args.extend_from_slice(flags);
+        let report = output(fixture.publish_as("workspace", &args, &[]), 3);
+        assert_eq!(report["error"]["code"], "registry_enrollment_refused");
+        assert_eq!(report["outcome"]["effect"], "none");
+        assert_eq!(
+            report["result"]["missing_scopes"],
+            json!([{
+                "origin": format!("https://{}", missing.authority),
+                "scope": "other.test",
+                "next": "hirsel registry enroll other.test --generate-owner --yes",
+            }])
+        );
+        assert_eq!(key_snapshot(&home), before);
+        for peer in [&bound, &missing] {
+            let state = peer.state.lock().unwrap();
+            assert!(state.connections > 0);
+            assert_eq!(state.submissions, 0);
+            assert!(state.signed.is_empty());
+        }
+    }
+    missing.state.lock().unwrap().checkpoint_unavailable = true;
+    let unavailable = output(
+        fixture.publish_as("workspace", &["--workspace", "--json"], &[]),
+        6,
     );
-    assert_eq!(
-        fs::metadata(&owner).unwrap().permissions().mode() & 0o777,
-        0o600
+    assert_eq!(unavailable["error"]["code"], "registry_trust");
+    assert!(unavailable["result"]["missing_scopes"].is_null());
+    assert_eq!(bound.state.lock().unwrap().submissions, 0);
+    // Selecting only the bound member excludes the other scope and needs no signer for a preview.
+    let plan = output(
+        fixture.publish_as(
+            "workspace/base",
+            &["--key", "/absent-signer", "--dry-run", "--json"],
+            &[],
+        ),
+        0,
     );
-    assert!(!pending.to_string().contains(code.trim_end()));
-    assert!(!pending.to_string().contains(secret.lines().nth(1).unwrap()));
-
-    peer.state.lock().unwrap().enroll_document = line;
-    let receipt = output(publish(&[]), 0);
-    let state = peer.state.lock().unwrap();
-    let (_, root) = state.committed["base"];
-    let r = &receipt["result"];
-    assert_eq!(r["root"], root.to_string());
-    assert_eq!(r["release"], "1");
-    assert_eq!(r["scope"]["generation"], "1");
-    assert_eq!(r["scope"]["enrolled_now"], true);
-    assert_eq!(r["scope"]["proof"]["channel"], "https");
-    assert_eq!(r["signer"]["role"], "owner");
-    assert_eq!(r["signer"]["kind"], "ml-dsa-65");
-    assert_eq!(r["card"], json!({"reach":[],"exports":1}));
-    assert!(
-        receipt["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d["severity"] == "warning" && d["code"] == "registry_recovery_on_disk"),
-        "{receipt}"
-    );
-    assert_eq!(
-        r["url"],
-        format!("https://{}/p/fixture.test/base@1", peer.authority)
-    );
-    assert!(!receipt.to_string().contains(code.trim_end()));
-    assert!(!receipt.to_string().contains(secret.lines().nth(1).unwrap()));
-    assert_eq!(fs::read_to_string(recovery).unwrap(), code);
-    assert_eq!(fs::read_to_string(owner).unwrap(), secret);
-    let (generation, grants) = state.scope().unwrap();
-    assert_eq!(generation, 1);
-    assert!(grants.contains(&json!(["publisher", fixture.subject(), null, ["publish"]])));
-    let auth = &state.signed[0];
-    let intent: Value = serde_json::from_slice(&auth.1).unwrap();
-    assert_eq!(intent[4], "0");
-    assert_eq!(intent[6][6], json!(grants));
-    drop(state);
-
-    let retried = output(publish(&[]), 0);
-    assert_eq!(retried["result"]["root"], r["root"]);
-    assert_eq!(retried["result"]["release"], "1");
-    assert_eq!(retried["result"]["scope"]["enrolled_now"], false);
-    assert_eq!(retried["result"]["signer"], r["signer"]);
+    assert_eq!(plan["result"]["scope"]["generation"], "1");
+    assert_eq!(plan["result"]["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(key_snapshot(&home), before);
 }
 
 #[test]
