@@ -891,6 +891,13 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         DropCapture(_) => (),
         SampleResidents(conn, _) => list.push(mut events, ResidentsSampled(conn, list.new())),
         EdgeRoutes(_) => (),
+        RunFork(
+            _,
+            _,
+            attempt,
+            generation,
+            _,
+        ) => list.push(mut events, ForkRan(attempt, generation, b"")),
         EraseSeat(..) => (),
         DropPlace(place, incarnation) => drop_place(mut a, place, incarnation, mut events),
         StartJournal(..) => (),

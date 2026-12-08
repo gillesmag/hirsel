@@ -17,6 +17,21 @@ use super::secret_rights::SecretDelivery;
 use super::session::{Event, Seat};
 use super::{above_launch_slots, spawn, wait_pid};
 
+impl<I: super::Images> super::Launcher<I> {
+    pub(super) fn erase_seat(&mut self, place: u64, generation: u64, seat: Seat, claim: Vec<u8>) {
+        if let Err(e) = self.erasures.start(
+            &self.poll,
+            place,
+            generation,
+            &seat,
+            claim,
+            self.supervisor.bucket.as_ref(),
+        ) {
+            eprintln!("hirsel launcher: cannot start seat eraser for Place {place}: {e}");
+        }
+    }
+}
+
 struct Running {
     generation: u64,
     seat: Seat,

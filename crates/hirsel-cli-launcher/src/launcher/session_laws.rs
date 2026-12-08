@@ -463,6 +463,7 @@ fn session_vectors() {
             Request::EdgeRoutes(vec![1, 2]),
             "17000000020000000102".into(),
         ),
+        (Request::RunFork(group(), group(), attempt(), 5, b"j".to_vec()), "250000000100000067030000000000000001000000670300000000000000080706050403020118171615141312110500000000000000010000006a".into()),
         (
             Request::DropPlace(173, 2),
             "24000000ad000000000000000200000000000000".into(),
@@ -670,6 +671,10 @@ fn session_vectors() {
         (Event::Fenced, "0a000000"),
         (Event::Collected(3), "0b0000000300000000000000"),
         (Event::CollectFailed, "27000000"),
+        (
+            Event::ForkRan(attempt(), 5, b"j".to_vec()),
+            "29000000080706050403020118171615141312110500000000000000010000006a".into(),
+        ),
         (
             Event::PlaceDropped(173, 2),
             "28000000ad000000000000000200000000000000",

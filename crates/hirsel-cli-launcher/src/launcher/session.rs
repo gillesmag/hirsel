@@ -359,6 +359,7 @@ pub enum Request {
     SampleResidents(u64, Vec<Child>),
     /// Remove the Place directory of Place P at seat incarnation I.
     DropPlace(u64, u64),
+    RunFork(Group, Group, Attempt, u64, Vec<u8>),
 }
 
 /// What the host says of a key under which no Place is live.
@@ -451,6 +452,7 @@ pub enum Event {
     CollectFailed,
     /// Nothing is left of the Place directory `DropPlace` named.
     PlaceDropped(u64, u64),
+    ForkRan(Attempt, u64, Vec<u8>),
 }
 
 /// A certificate row the ingress did not install: its name, the certificate Place snapshot
@@ -904,6 +906,8 @@ session_wire!(Request, "request tag", w, r;
         Self::SampleResidents(conn, (0..n).map(|_| Child::get(r)).collect::<io::Result<_>>()?)
     },
     34 => DropCapture(a) { a.put(w); } => Self::DropCapture(Attempt::get(r)?),
+    37 => RunFork(s, d, a, g, j) { s.put(w); d.put(w); a.put(w); w.u64(*g); w.bytes(j); }
+        => Self::RunFork(Group::get(r)?, Group::get(r)?, Attempt::get(r)?, r.u64()?, r.bytes()?),
     36 => DropPlace(place, incarnation) { w.u64(*place); w.u64(*incarnation); }
         => Self::DropPlace(r.u64()?, r.u64()?),
 );

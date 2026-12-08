@@ -134,6 +134,13 @@ impl GroupDirs {
         Ok(file.into())
     }
 
+    /// Persist the group's directory entry before reporting a verified fork foundation.
+    pub(crate) fn reserve_store(&self, name: &str) -> io::Result<OwnedFd> {
+        let dir = self.create_store(name)?;
+        rustix::fs::fsync(self.root.as_fd())?;
+        Ok(dir)
+    }
+
     /// Remove the group's directory and everything beneath it, relative to the open root.
     /// A link at the leaf is removed itself; a leaf already gone is removed.
     pub fn remove(&self, name: &str) -> io::Result<()> {

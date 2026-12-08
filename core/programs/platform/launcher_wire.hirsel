@@ -691,6 +691,16 @@ fn session_vectors() -> Result[(), ()] {
     ok = vector_event(Fenced, "0a000000") && ok
     ok = vector_event(Collected(3u64), "0b0000000300000000000000") && ok
     ok = vector_event(CollectFailed, "27000000") && ok
+    ok = vector_request(
+        RunFork(group(), group(), attempt(), 5, b"j"),
+        "250000000100000067030000000000000001000000670300000000000000080706050403020118171615141312110500000000000000010000006a",
+    )
+        && ok
+    ok = vector_event(
+        ForkRan(attempt(), 5, b"j"),
+        "29000000080706050403020118171615141312110500000000000000010000006a",
+    )
+        && ok
     ok = vector_request(DropPlace(173u64, 2u64), "24000000ad000000000000000200000000000000") && ok
     ok = vector_event(PlaceDropped(173u64, 2u64), "28000000ad000000000000000200000000000000") && ok
     ok = vector_event(

@@ -44,6 +44,7 @@ mod ready;
 mod reaping;
 mod recovery;
 pub(crate) use reaping::{wait_pid, wait_pid_until};
+mod fork_job;
 mod restoring;
 pub(crate) mod runtime_stamp;
 #[cfg(test)]
@@ -243,6 +244,7 @@ pub struct Launcher<I> {
     /// The open `STATE/groups`, beneath which every group's directory is derived.
     groups: group_dir::GroupDirs,
     restoring: restoring::Restoring,
+    forks: fork_job::DirectoryForks,
     captures: capture::Captures,
     erasures: seat_erasure::Erasures,
     /// Assembled closures going to the Fleet's code prefix, each holding its answer.
@@ -369,6 +371,7 @@ impl<I: Images> Launcher<I> {
                 groups.clone(),
                 places,
             )?,
+            forks: fork_job::DirectoryForks::new(state, groups.clone()),
             groups,
             poll,
             deleting,
@@ -627,17 +630,11 @@ impl<I: Images> Launcher<I> {
                 self.collection(Collection::End);
                 self.emit(Event::Collected(0));
             }
+            Request::RunFork(source, target, attempt, generation, job) => {
+                self.run_fork(source, target, attempt, generation, job)
+            }
             Request::EraseSeat(place, generation, seat, claim) => {
-                if let Err(e) = self.erasures.start(
-                    &self.poll,
-                    place,
-                    generation,
-                    &seat,
-                    claim,
-                    self.supervisor.bucket.as_ref(),
-                ) {
-                    eprintln!("hirsel launcher: cannot start seat eraser for Place {place}: {e}");
-                }
+                self.erase_seat(place, generation, seat, claim)
             }
             Request::DropPlace(p, i) if !self.supervisor.is_place_live(p, i) => {
                 self.deleting.drop_place(p, i)
@@ -760,6 +757,7 @@ impl<I: Images> Launcher<I> {
         self.session.clear_out();
         // A new session ends every reservation and admission of the old one (§14.5).
         self.collection(Collection::Reset);
+        self.forks.clear();
         self.captures.clear();
         if let Some(admitting) = &mut self.admitting {
             admitting.clear();
@@ -951,6 +949,9 @@ impl<I: Images> Launcher<I> {
         }
         self.session.extend(self.erasures.turn(events));
         self.turn_publications(events);
+        if let Some(reply) = self.forks.turn(events) {
+            self.emit(reply);
+        }
         self.session.extend(self.link.turn(events));
         self.turn_journal(events)?;
         let policy = self
@@ -960,6 +961,7 @@ impl<I: Images> Launcher<I> {
         if self.session.accept_if_ready(&self.poll, events, policy) {
             self.collection(Collection::End);
             self.restoring.new_session();
+            self.forks.clear();
             if let Some(remote) = &mut self.remote_operator {
                 remote.session(self.bootstrap.as_ref().and_then(bootstrap::Bootstrap::pid));
             }

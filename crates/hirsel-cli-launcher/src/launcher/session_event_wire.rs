@@ -258,6 +258,8 @@ session_wire!(Event, "event tag", w, r;
         Self::EdgeRowsRefused(rows)
     },
     39 => CollectFailed => Self::CollectFailed,
+    41 => ForkRan(a, g, j) { a.put(w); w.u64(*g); w.bytes(j); }
+        => Self::ForkRan(Attempt::get(r)?, r.u64()?, r.bytes()?),
     40 => PlaceDropped(place, incarnation) { w.u64(*place); w.u64(*incarnation); }
         => Self::PlaceDropped(r.u64()?, r.u64()?),
 );

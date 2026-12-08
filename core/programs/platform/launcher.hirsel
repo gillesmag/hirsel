@@ -534,6 +534,7 @@ pub type Request: codec + send =
     // Answered `PlaceDropped(P, I)` once it is gone; a removal that fails is answered with
     // nothing, and the host asks again at its next start.
     | DropPlace(u64, u64)
+    | RunFork(Group, Group, Attempt, u64, Bytes)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -649,6 +650,7 @@ pub type Event: codec + send =
     | CollectFailed
     // Nothing is left of the Place directory `DropPlace(P, I)` named.
     | PlaceDropped(u64, u64)
+    | ForkRan(Attempt, u64, Bytes)
 
 /// A certificate row the ingress did not install: its name, the certificate Place snapshot
 /// version whose answer carried it, and the reason.
@@ -1223,6 +1225,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         EdgeRoutes(_) => (),
         StartJournal(..) => (),
         JournalDecision(..) => (),
+        RunFork(..) => (),
         EraseSeat(..) => (),
         // A test answers `PlaceDropped` itself, as `StoreDeleted`.
         DropPlace(_, _) => (),
