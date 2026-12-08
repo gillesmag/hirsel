@@ -37,10 +37,11 @@ class DarwinSymbols(unittest.TestCase):
             foundation, audio = libs['Foundation'], libs['AudioToolbox']
             child = audio.rsplit('/', 1)[0] + '/Frameworks/Sub.framework/Sub'
             private = '/System/Library/PrivateFrameworks/AudioImpl.framework/AudioImpl'
-            write(audio, stub(audio, f'reexported-libraries:\n  - targets: [arm64-macos]\n    libraries: [{child}, {libs["CoreFoundation"]}]\n'))
-            write(child, stub(child, f'reexported-libraries:\n  - targets: [arm64-macos]\n    libraries: [{private}]\n') +
+            audio_stub = stub(audio, f'reexported-libraries:\n  - targets: [arm64-macos]\n    libraries: [{child}, {libs["CoreFoundation"]}]\n')
+            write(audio, audio_stub)
+            write(child, stub(child, f'exports:\n  - targets: [arm64-macos]\n    symbols: [_NSMetadataItemContentTypeKey]\nreexported-libraries:\n  - targets: [arm64-macos]\n    libraries: [{private}]\n') +
                   stub(private, f'exports:\n  - targets: [arm64-macos]\n    symbols: [_AudioUnitRender]\nreexported-libraries:\n  - targets: [arm64-macos]\n    libraries: [{child}]\n'))
-            write(foundation, stub(foundation, 'exports:\n  - targets: [arm64-macos]\n    objc-classes: [NSMutableData]\n    objc-ivars: [Class.field]\n    weak-symbols: [_weak]\n    thread-local-symbols: [_tls]\n    symbols: [_dlopen, _fsync, _objc_setHook_getClass, _method_exchangeImplementations]\n  - targets: [arm64e-macos, arm64-ios]\n    symbols: [_wrong]\nreexports:\n  - targets: [arm64-macos]\n    symbols: [_NSRunLoopCommonModes]\nundefineds:\n  - targets: [arm64-macos]\n    symbols: [_undefined]\n'))
+            write(foundation, stub(foundation, 'exports:\n  - targets: [arm64-macos]\n    objc-classes: [NSMutableData]\n    objc-ivars: [Class.field]\n    weak-symbols: [_weak]\n    thread-local-symbols: [_tls]\n    symbols: [_NSMetadataItemContentTypeKey, _dlopen, _fsync, _objc_setHook_getClass, _method_exchangeImplementations]\n  - targets: [arm64e-macos, arm64-ios]\n    symbols: [_wrong]\nreexports:\n  - targets: [arm64-macos]\n    symbols: [_NSRunLoopCommonModes]\nundefineds:\n  - targets: [arm64-macos]\n    symbols: [_undefined]\n'))
             cf = libs['CoreFoundation']
             write(cf, json.dumps({'tapi_tbd_version': 5, 'main_library': {'target_info': [{'target': 'arm64-macos'}], 'install_names': [{'name': cf}], 'exported_symbols': [{'data': {'global': ['_NSRunLoopCommonModes']}}]}}))
             system = registry['darwin_runtime_only']['libSystem']['install_name']
@@ -54,6 +55,7 @@ class DarwinSymbols(unittest.TestCase):
                 return generator.extract(sdk, registry, '26.0')
             lists = run()
             self.assertEqual(lists['Foundation']['symbols'], {
+                '_NSMetadataItemContentTypeKey': {'kind': None},
                 '_OBJC_CLASS_$_NSMutableData': {'kind': 'object'}, '_OBJC_METACLASS_$_NSMutableData': {'kind': 'object'},
                 '_OBJC_IVAR_$_Class.field': {'kind': 'object'}, '_weak': {'kind': None, 'binding': 'weak'},
                 '_tls': {'kind': 'object', 'binding': 'thread_local'}})
@@ -84,6 +86,10 @@ class DarwinSymbols(unittest.TestCase):
                 foundation_list.write_bytes(foundation_list.read_bytes() + b' ')
                 with self.assertRaisesRegex(SystemExit, 'differs from'):
                     generator.main()
+            write(audio, stub(audio, 'exports:\n  - targets: [arm64-macos]\n    symbols: [_NSMetadataItemContentTypeKey]\n'))
+            with self.assertRaisesRegex(ValueError, '_NSMetadataItemContentTypeKey: conflicting Darwin owners'):
+                run()
+            write(audio, audio_stub)
             write(system, stub(system, 'exports:\n  - targets: [arm64-macos]\n    symbols: [_realpath$DARWIN_EXTSN, _umask]\n'))
             with self.assertRaisesRegex(ValueError, '_realpath: missing exact'):
                 run()

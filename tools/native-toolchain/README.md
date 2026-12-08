@@ -245,12 +245,12 @@ Xcode's **26.0** SDK selected, run this from the checkout root (uv supplies PyYA
 uv run --script tools/buck2/native-toolchain/darwin_symbols.py --sdk "$(xcrun --sdk macosx26.0 --show-sdk-path)"
 ```
 
-This regenerates only declarable libraries; the five new frameworks start with
-empty lists until that extraction. The generator checks the SDK version, follows
-private and umbrella reexports, reports the unique owner of `NSMutableData`, and
-links literal arm64 references to `_realpath` and `_umask` without rewriting
-libSystem. Use `--check` to verify the committed files byte for byte. Commit only
-the generated `.symbols`.
+This regenerates only declarable libraries. The generator checks the SDK version,
+follows private and umbrella reexports, and gives direct exports of an admitted
+library priority over copies found through another umbrella. It reports the unique
+owner of `NSMutableData` and links literal arm64 references to `_realpath` and
+`_umask` without rewriting libSystem. Use `--check` to verify the committed files
+byte for byte. Commit only the generated `.symbols`.
 
 `:glibc_floor` unpacks the same `libc6` packages as
 `<triple>/` loader and library directories for running executables at the

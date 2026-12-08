@@ -134,12 +134,17 @@ def extract(sdk, registry, floor):
     library_exports = {lib: reader.exports(record['install_name']) for lib, record in registry['darwin'].items()}
     direct, forwarded = reader.exports(registry['darwin_runtime_only']['libSystem']['install_name'], libsystem=True)
     base = direct.keys() | forwarded.keys()
-    public_definitions = base | {symbol for direct, _ in library_exports.values() for symbol in direct}
+    top_level = {lib: reader.load(record['install_name'])[0] for lib, record in registry['darwin'].items()}
+    top_level_names = {symbol for symbols in top_level.values() for symbol in symbols}
+    definitions = base | {symbol for direct, _ in library_exports.values() for symbol in direct}
     output, owners_by_symbol = {}, {}
     for lib, record in sorted(registry['darwin'].items()):
         name = record['install_name']
         direct, forwarded = library_exports[lib]
-        symbols = direct | {s: row for s, row in forwarded.items() if s not in public_definitions}
+        # A definition in an admitted library owns the name over copies reached
+        # through another umbrella (e.g. Foundation vs CoreServices/Metadata).
+        symbols = (top_level[lib] | {s: row for s, row in direct.items() if s not in top_level_names} |
+                   {s: row for s, row in forwarded.items() if s not in definitions})
         for symbol, entry in symbols.items():
             check_darwin_owner(owners_by_symbol, lib, symbol, entry)
         output[lib] = {'install_name': name, 'floor': floor, 'symbols': dict(sorted(symbols.items()))}
