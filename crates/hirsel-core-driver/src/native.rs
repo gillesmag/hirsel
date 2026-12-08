@@ -907,10 +907,7 @@ impl CheckProduct {
             definition: entry.clone(),
             message,
         })?;
-        let code = hirsel_core_ir::normal::encode(
-            &module,
-            hirsel_core_ir::FuncId((module.functions.len() - 1) as u32),
-        );
+        let code = hirsel_core_ir::normal::encode(&module, hirsel_core_ir::FuncId(0));
         let record = crate::native_object::Instance {
             schema: crate::native_object::INSTANCE_SCHEMA,
             identity: identity.clone(),

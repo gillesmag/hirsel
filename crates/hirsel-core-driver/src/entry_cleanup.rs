@@ -90,5 +90,7 @@ pub(super) fn result_cleanup(source: &Module, result: TypeId, entry: &DefPath) -
             ..Body::default()
         }),
     });
-    module
+    // Keep the drop's type and finalizer closure. Call-site signatures and static
+    // pointees from the entry body belong to that body alone.
+    normal::retain(&module, FuncId((module.functions.len() - 1) as u32)).1
 }

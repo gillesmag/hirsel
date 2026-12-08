@@ -1,10 +1,8 @@
 use super::*;
 
-/// A cleanup module's own instance: its last.
+/// Normal form puts the retained cleanup root first.
 pub(crate) fn cleanup_identity(module: &Module) -> Identity {
-    module.identity(hirsel_core_ir::InstanceId(
-        module.instances.len() as u32 - 1,
-    ))
+    module.identity(module.functions[0].instance)
 }
 
 /// Check's part of an entry binding, from the declaration table alone.
