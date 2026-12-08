@@ -711,6 +711,7 @@ pub struct Resource {
     ))]
     observer: &'static dyn crate::funding::Operations,
     pub cell: Option<OwnedCell>,
+    pub(crate) private_bytes: usize,
     free_unused: unsafe fn(std::ptr::NonNull<u8>, *mut Resource, u64),
     grant: Option<Funding>,
     creator: u64,
@@ -755,6 +756,7 @@ pub unsafe fn resource_new(
         ))]
         observer: payer.operations(),
         cell: Some(Cell::prepaid(payer)),
+        private_bytes: 0,
         free_unused: free_unused_resource,
         grant: Some(payer.prepaid(grant)),
         creator: crate::tasks::running::current_id(),
@@ -834,6 +836,12 @@ pub unsafe fn finalizer_end(context: &mut Context, pointer: std::ptr::NonNull<u8
 pub unsafe fn resource_free(pointer: std::ptr::NonNull<u8>, storage: u64) {
     // SAFETY: take ownership of the resource's native metadata exactly once.
     let resource = unsafe { Box::from_raw(block::resource(pointer)) };
+    if resource.private_bytes != 0 {
+        // SAFETY: this resource owns these payload bytes until block::free.
+        unsafe {
+            crate::abi::hirsel_core_ct_erase(pointer.as_ptr(), resource.private_bytes as u64)
+        };
+    }
     if let Some(grant) = &resource.grant {
         // SAFETY: this owner is closing its live reservation.
         unsafe { grant.end() };

@@ -1,0 +1,52 @@
+// A host Random supplies the 64-byte key seed and 32-byte message.
+// The only observation of either KEM result is through its KDF designation.
+// expect: run host_agreement(random) = true
+fn host_agreement(r: Random) -> bool {
+    let mut public: Bytes = list.with_capacity(1184)
+    let dk = result.unwrap(mlkem.generate(Kem768, r, mut public))
+    let ek = result.unwrap(mlkem.public_from_bytes(Kem768, public))
+    let mut wire: Bytes = list.with_capacity(1088)
+    let sent = result.unwrap(mlkem.encapsulate(ek, r, mut wire))
+    let received = result.unwrap(mlkem.decapsulate(dk, wire))
+    let signer = result.unwrap(secret.derive_hkdf_sha256(sent, b"", b"mlkem", 32, "mac"))
+    let verifier = result.unwrap(secret.derive_hkdf_sha256(received, b"", b"mlkem", 32, "mac"))
+    let mac = result.unwrap(secret.hmac_sha256(signer, b"agreement"))
+    let tag = bytebuf.view_inline(mac, 0, 32)
+    if !result.unwrap(secret.verify_hmac_sha256(verifier, b"agreement", tag)) {
+        return false
+    }
+    wire[1087] ^= 1
+    let changed = result.unwrap(mlkem.decapsulate(dk, wire))
+    let rejected = result.unwrap(secret.derive_hkdf_sha256(changed, b"", b"mlkem", 32, "mac"))
+    let short = match mlkem.decapsulate(dk, list.slice(wire, 0, 1087)) {
+        Error(Invalid) => true,
+        _ => false,
+    }
+    let restricted = match secret.hmac_sha256(sent, b"agreement") {
+        Error(_) => true,
+        _ => false,
+    }
+    short && restricted && !result.unwrap(secret.verify_hmac_sha256(rejected, b"agreement", tag))
+}
+
+// expect: run virtual_entropy_refused_before_output() = true
+fn virtual_entropy_refused_before_output() -> bool {
+    let seed: Bytes = [0x53; 64]
+    let r = provide.random_tape(take seed)
+    let mut out: Bytes = list.with_capacity(1185)
+    list.push(mut out, 0x61)
+    let refused = match mlkem.generate(Kem768, r, mut out) {
+        Error(Denied) => true,
+        _ => false,
+    }
+    let mut encoded: Bytes = list.with_capacity(1184)
+    list.fill(mut encoded, 1184, 0)
+    let ek = result.unwrap(mlkem.public_from_bytes(Kem768, encoded))
+    let refused_enc = match mlkem.encapsulate(ek, r, mut out) {
+        Error(Denied) => true,
+        _ => false,
+    }
+    let mut rest: Bytes = list.with_capacity(64)
+    host.random(r, mut rest)
+    refused && refused_enc && out == b"a" && list.len(rest) == 64 && rest[63] == 0x53u8
+}

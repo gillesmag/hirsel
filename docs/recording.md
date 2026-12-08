@@ -1104,9 +1104,9 @@ an owner adopted from a helper is named the same in the owner's `RETIRED`, and r
 resolves another stream's `RETIRED` against the owner's kept survivor charge.
 
 **Designations across units.** A designation is its origin kind (`Granted` 0, `Sealed` 1,
-`Derived` 2, `Unwrapped` 3, `Fetched` 4, `GeneratedSigningKey` 5, `Prompted` 6, `Agreed` 7), the stream
+`Derived` 2, `Unwrapped` 3, `Fetched` 4, `GeneratedSigningKey` 5, `Prompted` 6, `Agreed` 7, `KemShared` 8), the stream
 number of the unit that made it, and that kind's number in that unit's own order: a grant
-ordinal, the order of a seal among that unit's seals or of an unwrap among its unwraps, or
+ordinal, the order of a seal or ML-KEM result in the unit's seal sequence, of an unwrap among its unwraps, or
 the position of the `SECRET_KDF`, credential, `MEDIA_SIGN_KEY`, `STDIN_SECRET` or, for
 `secret.agree` of an opaque share, `MEDIA_AGREEMENT` delivery. No count is run-wide. A designation that arrives keeps its origin. The canonical arguments
 of `SEND_SECRET`, `SECRET_MAC` and `SECRET_KDF` bind the full designation. Every field that

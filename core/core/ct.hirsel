@@ -11,7 +11,7 @@ pub opaque resource type PrivateRegion {
 @private_kernel
 fn opaque_word(value: u64) -> u64 noalloc
 
-fn private_buffer(size: u64) -> Result[Bytes, Capacity]
+pkg fn private_buffer(size: u64) -> Result[Bytes, Capacity]
 
 @private_kernel
 fn require_shape(ok: bool) noalloc
@@ -32,7 +32,7 @@ pub fn barrier_u16(value: u16) -> u16 noalloc {
 }
 
 @private_kernel
-fn zero_mask(word: u64) -> Mask noalloc {
+pkg fn zero_mask(word: u64) -> Mask noalloc {
     let high = (word | int.wrapping_neg(word)) >> 63
     Mask(bits: opaque_word(int.wrapping_sub(high, 1)))
 }

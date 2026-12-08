@@ -612,17 +612,19 @@ fn is_waits_fn(source: &str, name: &str) -> bool {
     false
 }
 
-pub fn run_std_laws(
+pub fn run_library_laws(
+    package: &str,
     env: &ParityEnv,
     exclusions: &Exclusions,
     filter: &Filter,
 ) -> Result<CorpusReport, Box<dyn Error>> {
     let mut report = CorpusReport {
-        corpus: "std_laws".into(),
+        corpus: format!("{package}_laws"),
         ..Default::default()
     };
     let libraries = env.checkout.join("core");
-    let tests_dir = libraries.join("std/tests");
+    let tests_dir = libraries.join(package).join("tests");
+    let exclusions = (package == "std").then_some(&exclusions.std_laws);
     let mut files: Vec<PathBuf> = fs::read_dir(&tests_dir)?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|e| e == "hirsel"))
@@ -635,7 +637,7 @@ pub fn run_std_laws(
             continue;
         }
         report.enumerated += 1;
-        if let Some(reason) = exclusions.std_laws.get(&stem) {
+        if let Some(reason) = exclusions.and_then(|rows| rows.get(&stem)) {
             report.excluded += 1;
             report.excluded_items.push((stem, reason.to_string()));
             continue;
@@ -654,7 +656,7 @@ pub fn run_std_laws(
         }
         let first_line = source.lines().next().unwrap_or("");
         let test_of = first_line
-            .strip_prefix("// test-of: std.")
+            .strip_prefix(&format!("// test-of: {package}."))
             .map(str::trim)
             .map(str::to_owned);
 
@@ -708,7 +710,7 @@ pub fn run_std_laws(
                     && !is_waits_fn(&source, fn_name);
                 if is_pure {
                     let fn_key = format!("{stem}:{fn_name}");
-                    if let Some(reason) = exclusions.std_laws.get(&fn_key) {
+                    if let Some(reason) = exclusions.and_then(|rows| rows.get(&fn_key)) {
                         report.excluded_items.push((fn_key, reason.to_string()));
                     } else {
                         let want = want.split("//").next().unwrap().trim();
@@ -777,32 +779,31 @@ pub fn run_std_laws(
 
         let temp = tempfile::tempdir()?;
         let mut request = CheckRequest::libraries(&libraries, &temp.path().join("store"))?;
-        let std_pkg = request
+        let library = request
             .inputs
             .packages
             .iter_mut()
-            .find(|p| p.package.name == "std")
+            .find(|p| p.package.name == package)
             .unwrap();
-        let std_pkg_id = std_pkg.package.clone();
+        let package_id = library.package.clone();
         let mod_name = if let Some(target_mod) = test_of {
-            let existing = std_pkg
+            let existing = library
                 .sources
                 .iter_mut()
                 .find(|s| s.modules == vec![target_mod.clone()])
-                .ok_or_else(|| format!("{stem}: missing std.{target_mod} for test-of"))?;
+                .ok_or_else(|| format!("{stem}: missing {package}.{target_mod} for test-of"))?;
             let orig = fs::read_to_string(&existing.file)?;
             let spliced = format!("{orig}\n{source}");
             let spliced_file = temp.path().join(format!("{target_mod}.hirsel"));
             fs::write(&spliced_file, spliced)?;
             existing.file = spliced_file;
-            existing.signatures = false;
             target_mod
         } else {
             // The law's own module, `std.tests.<stem>`, as the std law runner checks it: some
             // laws read their definitions' paths (codec schema paths and fingerprints).
             let file = temp.path().join(format!("{stem}.hirsel"));
             fs::write(&file, source)?;
-            std_pkg.sources.push(ModuleSource {
+            library.sources.push(ModuleSource {
                 package_path: None,
                 file,
                 modules: vec!["tests".into(), stem.clone()],
@@ -816,8 +817,8 @@ pub fn run_std_laws(
         let all_calls: Vec<SourceCall> = pure_cases
             .into_iter()
             .map(|(n, export, limit, expected)| SourceCall {
-                label: format!("std.{stem}:{n}"),
-                export: DefPath::from_full(&format!("std@1/{mod_name}/{export}")).unwrap(),
+                label: format!("{package}.{stem}:{n}"),
+                export: DefPath::from_full(&format!("{package}@1/{mod_name}/{export}")).unwrap(),
                 args: vec![],
                 limit,
                 expected,
@@ -830,7 +831,7 @@ pub fn run_std_laws(
         let mut file_failed = false;
         report.executed += 1;
         for chunk in all_calls.chunks(MAX_BATCH_ROOTS) {
-            let fails = run_isolating(env, &request, &std_pkg_id, chunk);
+            let fails = run_isolating(env, &request, &package_id, chunk);
             if !fails.is_empty() {
                 file_failed = true;
                 report.failures.extend(fails);

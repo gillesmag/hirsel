@@ -324,7 +324,7 @@ fn decimal_digits(n: u64, mut digits: Inline[u8, 64]) -> u64 noalloc {
 // MEM-30's work charge for a loop in this module: `code` names a row of the
 // work table (hirsel-core-ids work_steps::code: 0 walk, 1 parse, 2 UTF-8,
 // 3 base64, 4 ASCII case, 6 UTF-8 ASCII prefix) and `units` its units.
-fn work_steps(code: u64, units: u64) noalloc
+pkg fn work_steps(code: u64, units: u64) noalloc
 
 // The operators take concrete integers. These conversions retain the
 // original signedness and the narrowing enforces the original result width.

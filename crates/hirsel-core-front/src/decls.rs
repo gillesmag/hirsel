@@ -558,7 +558,7 @@ impl Program<'_> {
                             .iter()
                             .copied()
                             .find(|&c| item.tree.node(c).kind == NodeKind::Block);
-                        if private_kernel
+                        if signatures::checks_private_operands(&path, private_kernel)
                             && (body.is_none()
                                 && !(path.package_is("core", "1")
                                     && path.0.modules == ["ct"]

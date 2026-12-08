@@ -642,3 +642,19 @@ including when a failed or exhausted finalizer abandons its body.
 
 Admission of production key material requires inspection of the final linked
 kernel for the specific backend, target, ISA and optimization settings.
+
+### ML-KEM-768
+
+`mlkem.generate(Kem768, random, mut public)` appends the 1,184-byte FIPS 203
+encapsulation key and returns an opaque decapsulation key. Both generation and
+encapsulation require a live OS Random. A virtual or recorded Random returns
+`Denied` before consuming randomness or appending output.
+
+`mlkem.public_from_bytes` checks the length and every encoded coefficient.
+`mlkem.encapsulate` appends a 1,088-byte ciphertext on success. Its result and
+the result of `mlkem.decapsulate` are KDF-only Secret designations. A ciphertext
+of the wrong length returns `Invalid`. For a ciphertext of the correct length,
+decapsulation uses FIPS 203 implicit rejection. The cached matrix is public.
+The decapsulation key, seed buffer and arithmetic workspace occupy private
+allocations erased on release. The freestanding Wasm32 core accepts deterministic
+vector inputs and has no production Random provider.

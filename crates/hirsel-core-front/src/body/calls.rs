@@ -149,12 +149,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             _ => return self.call_value(n, callee, args, false, None, scratch),
         };
-        if p.fns[f].private_kernel && !self.fd.private_kernel {
-            self.refuse(
-                "CT-1",
-                n,
-                "private kernel calls require a checked private kernel",
-            );
+        if self.refuse_private_call(&p.fns[f], n) {
             return (ERROR, None);
         }
         self.diagnostic_callee = Some(DiagnosticCallee::Named(f));

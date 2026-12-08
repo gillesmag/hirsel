@@ -659,10 +659,7 @@ impl FunctionEmitter<'_> {
             padded = self.bin(Binary::Add, &Type::I64, &up, &int(8 * spares));
             &padded
         };
-        let resource = match *kind {
-            AllocKind::Resource { grant, .. } => Some(grant),
-            _ => None,
-        };
+        let resource = kind.resource_allocator(&self.module.types);
         let fast = self.fast_allocate(
             resource.is_some(),
             native_kind,
@@ -676,11 +673,11 @@ impl FunctionEmitter<'_> {
             return fast;
         }
         let (name, mut args) = match (resource, place) {
-            (Some(grant), _) => {
+            (Some((allocator, grant)), _) => {
                 let without_grant = self.bin(Binary::Sub, &Type::I64, charge, &int(grant));
                 let storage = self.bin(Binary::Sub, &Type::I64, &without_grant, &int(32));
                 (
-                    hirsel_core_resource_alloc,
+                    allocator,
                     vec![
                         ptr(CONTEXT),
                         word(size.clone()),

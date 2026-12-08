@@ -1,0 +1,77 @@
+// FIPS 203, ByteEncode/ByteDecode. Each group is little-endian, least
+// significant coefficient first. Callers validate public lengths at entry.
+@private_kernel
+pkg fn encode12(a: Inline[u32, 256], mut out: Inline[u8, 384]) noalloc {
+    for k in 0u64 .. 128 {
+        let x = a[2 * k]
+        let y = a[2 * k + 1]
+        out[3 * k] = int.truncate(x)
+        out[3 * k + 1] = int.truncate((x >> 8) | (y << 4))
+        out[3 * k + 2] = int.truncate(y >> 4)
+    }
+}
+
+// The modulus check on an encapsulation key uses the raw decoded values.
+@private_kernel
+pkg fn decode12(input: Inline[u8, 384], mut a: Inline[u32, 256]) noalloc {
+    for k in 0u64 .. 128 {
+        let x: u32 = int.widen(input[3 * k])
+        let y: u32 = int.widen(input[3 * k + 1])
+        let z: u32 = int.widen(input[3 * k + 2])
+        a[2 * k] = x | ((y & 15) << 8)
+        a[2 * k + 1] = (y >> 4) | (z << 4)
+    }
+}
+
+@private_kernel
+pkg fn encode10(a: Inline[u32, 256], mut out: Inline[u8, 320]) noalloc {
+    for k in 0u64 .. 64 {
+        let w = mlkem_poly.compress(a[4 * k], 1024)
+        let x = mlkem_poly.compress(a[4 * k + 1], 1024)
+        let y = mlkem_poly.compress(a[4 * k + 2], 1024)
+        let z = mlkem_poly.compress(a[4 * k + 3], 1024)
+        out[5 * k] = int.truncate(w)
+        out[5 * k + 1] = int.truncate((w >> 8) | (x << 2))
+        out[5 * k + 2] = int.truncate((x >> 6) | (y << 4))
+        out[5 * k + 3] = int.truncate((y >> 4) | (z << 6))
+        out[5 * k + 4] = int.truncate(z >> 2)
+    }
+}
+
+@private_kernel
+fn expand10(x: u32) -> u32 noalloc {
+    int.wrapping_add(int.wrapping_mul(x, 3329), 512) >> 10
+}
+
+@private_kernel
+pkg fn decode10(input: Inline[u8, 320], mut a: Inline[u32, 256]) noalloc {
+    for k in 0u64 .. 64 {
+        let b0: u32 = int.widen(input[5 * k])
+        let b1: u32 = int.widen(input[5 * k + 1])
+        let b2: u32 = int.widen(input[5 * k + 2])
+        let b3: u32 = int.widen(input[5 * k + 3])
+        let b4: u32 = int.widen(input[5 * k + 4])
+        a[4 * k] = expand10(b0 | ((b1 & 3) << 8))
+        a[4 * k + 1] = expand10((b1 >> 2) | ((b2 & 15) << 6))
+        a[4 * k + 2] = expand10((b2 >> 4) | ((b3 & 63) << 4))
+        a[4 * k + 3] = expand10((b3 >> 6) | (b4 << 2))
+    }
+}
+
+@private_kernel
+pkg fn encode4(a: Inline[u32, 256], mut out: Inline[u8, 128]) noalloc {
+    for k in 0u64 .. 128 {
+        let x = mlkem_poly.compress(a[2 * k], 16)
+        let y = mlkem_poly.compress(a[2 * k + 1], 16)
+        out[k] = int.truncate(x | (y << 4))
+    }
+}
+
+@private_kernel
+pkg fn decode4(input: Inline[u8, 128], mut a: Inline[u32, 256]) noalloc {
+    for k in 0u64 .. 128 {
+        let x: u32 = int.widen(input[k])
+        a[2 * k] = int.wrapping_add(int.wrapping_mul(x & 15, 3329), 8) >> 4
+        a[2 * k + 1] = int.wrapping_add(int.wrapping_mul(x >> 4, 3329), 8) >> 4
+    }
+}

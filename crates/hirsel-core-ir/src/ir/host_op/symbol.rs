@@ -5,7 +5,9 @@ impl HostOp {
     /// The run time's operation code (`hirsel_core_rt_host.h`).
     pub const fn code(self) -> u8 {
         match self {
-            Self::SecretTicketKey
+            Self::MlKemDraw
+            | Self::MlKemShared
+            | Self::SecretTicketKey
             | Self::SecretTicketSeal
             | Self::SecretTicketOpen
             | Self::Hse1Recipient
@@ -103,6 +105,8 @@ impl HostOp {
             Self::SecretVerifyHmacSha512 => native_import::hirsel_core_secret_verify_hmac_sha512,
             Self::SecretJwsHmacSign => native_import::hirsel_core_secret_jws_hmac_sign,
             Self::SecretJwsHmacVerify => native_import::hirsel_core_secret_jws_hmac_verify,
+            Self::MlKemDraw => native_import::hirsel_core_mlkem_draw,
+            Self::MlKemShared => native_import::hirsel_core_mlkem_shared,
             Self::SecretTicketKey => native_import::hirsel_core_secret_ticket_key,
             Self::SecretTicketSeal => native_import::hirsel_core_secret_ticket_seal,
             Self::SecretTicketOpen => native_import::hirsel_core_secret_ticket_open,

@@ -124,6 +124,58 @@ fn pqc_private_kernel_refusals() {
 }
 
 #[test]
+fn pqc_private_kernel_array_loans() {
+    use hirsel_core_program_tests::Checked;
+
+    let prelude = r#"
+@private_kernel
+fn fill(mut out: Inline[u32, 4], secret: u32) noalloc { out[1] = secret }
+@private_kernel
+fn forward(mut out: Inline[u32, 4], secret: u32) noalloc { fill(mut out, secret) }
+@private_kernel
+fn probe(secret: u32, table: Inline[u32, 4], mut scratch: Inline[u32, 4]) -> u32 noalloc {
+    forward(mut scratch, secret)
+"#;
+    for (body, refusal) in [
+        ("int.wrapping_add(scratch[1], table[0])", None),
+        (
+            "if scratch[1] == 0 { 0 } else { 1 }",
+            Some("private branch"),
+        ),
+        ("table[int.widen(scratch[1])]", Some("private")),
+        (
+            "let mut copy_of_key = table\ncopy_of_key[0] = secret\nint.wrapping_add(table[0], copy_of_key[1])",
+            Some("Copy"),
+        ),
+        (
+            "scratch[int.widen(table[0])] = 1; scratch[0]",
+            Some("private"),
+        ),
+    ] {
+        let checked = Checked::source(&format!("{prelude}{body}\n}}"), None);
+        let diagnostics: Vec<_> = checked
+            .product
+            .diagnostics
+            .iter()
+            .filter(|d| {
+                checked.product.index.module_path(d.primary.module).package
+                    == hirsel_core_program_tests::package("app")
+            })
+            .collect();
+        if let Some(reason) = refusal {
+            assert_eq!(diagnostics.len(), 1, "{body}: {diagnostics:?}");
+            assert_eq!(diagnostics[0].rule, "CT-1", "{body}: {diagnostics:?}");
+            assert!(
+                diagnostics[0].message.contains(reason),
+                "{body}: {diagnostics:?}"
+            );
+        } else {
+            assert!(diagnostics.is_empty(), "{body}: {diagnostics:?}");
+        }
+    }
+}
+
+#[test]
 fn pqc_private_storage_released_on_every_exit() {
     let source = r#"
 fn run_case(mode: u64) -> u64 {
@@ -225,5 +277,140 @@ int main(void) {{
             "{}",
             String::from_utf8_lossy(&run.stderr)
         );
+    }
+}
+
+#[test]
+fn pqc_private_kernel_kpke_decryption() {
+    // ACVP-Server c719d09ba78c58c8a2083f0967c23fafb2e088bc,
+    // ML-KEM-encapDecap-FIPS203/internalProjection.json, tgId 2, tcId 26.
+    // The first 1152 dk bytes are dkPKE. The remaining fields are c and m.
+    let input =
+        hirsel_core_program_tests::repo().join("core/core/tests/vectors/mlkem/acvp-pke-26.bin");
+    assert_eq!(fs::metadata(&input).unwrap().len(), 1152 + 1088 + 32);
+    let (program, names) =
+        hirsel_core_program_tests::SourceProgram::core_entries(&["core@1/mlkem_pke/decrypt"]);
+    let entry = names["decrypt"];
+    let name = program
+        .identity(program.functions[entry.index()].instance)
+        .symbol();
+    let caller = format!(
+        r#"
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <valgrind/memcheck.h>
+#include "hirsel_core_rt.h"
+{sites}
+extern HirselCoreContext *hirsel_core_test_context_new(uint64_t);
+extern uint8_t {name}(HirselCoreContext *, const uint8_t *, const uint8_t *, const uint8_t *,
+    const uint8_t *, const uint8_t *, const uint8_t *, const uint8_t *,
+    uint32_t *, uint32_t *, uint32_t *, uint8_t *, uint64_t);
+int main(int argc, char **argv) {{
+    assert(argc == 2);
+    FILE *f = fopen(argv[1], "rb");
+    uint8_t key[1152], c[1088], expected[32], message[32];
+    assert(f && fread(key, sizeof key, 1, f) == 1 && fread(c, sizeof c, 1, f) == 1);
+    assert(fread(expected, sizeof expected, 1, f) == 1 && fgetc(f) == EOF);
+    fclose(f);
+    uint32_t product[256], s[256], u[256];
+    HirselCoreContext *ctx = hirsel_core_test_context_new(1u << 20);
+    assert(ctx && hirsel_core_step_enter(ctx, 2000000));
+    VALGRIND_MAKE_MEM_UNDEFINED(key, sizeof key);
+    assert({name}(ctx, key, key+384, key+768, c, c+320, c+640, c+960,
+                  product, s, u, message, 0) == 0);
+    VALGRIND_MAKE_MEM_DEFINED(message, sizeof message);
+    assert(memcmp(expected, message, sizeof message) == 0);
+    hirsel_core_step_leave(ctx);
+    hirsel_core_context_free(ctx);
+    return 0;
+}}"#,
+        sites = program.site_bindings()
+    );
+    for object in [
+        program.cranelift_object(NATIVE_TARGET, true, false, false),
+        program.llvm_program(NATIVE, false, false, &[entry]),
+    ] {
+        let scratch = NativeArtifacts::new();
+        fs::write(scratch.path().join("input.o"), object).unwrap();
+        let valgrind = input_path("HIRSEL_VALGRIND");
+        let mut cc = host_compiler(true);
+        cc.arg("-I")
+            .arg(valgrind.parent().unwrap().parent().unwrap().join("include"));
+        let image = link_program_with(&scratch, &caller, cc);
+        let result = native_command(&image, true).arg(&input).output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}
+
+#[test]
+fn pqc_private_kernel_mlkem_vectors() {
+    let paths = [
+        "core@1/mlkem/keygen_vector",
+        "core@1/mlkem/encap_vector",
+        "core@1/mlkem/seeded_vector",
+        "core@1/mlkem/expanded_vector",
+        "core@1/mlkem/expanded_key_ok",
+    ];
+    let (program, names) = hirsel_core_program_tests::SourceProgram::core_fixture_entries(
+        &paths,
+        Some(("mlkem", include_str!("mlkem_vectors.hirsel"))),
+    );
+    let mut caller = program.site_bindings();
+    let mut entries = Vec::new();
+    for path in paths {
+        let name = path.rsplit('/').next().unwrap();
+        let entry = names[name];
+        let symbol = program
+            .identity(program.functions[entry.index()].instance)
+            .symbol();
+        caller.push_str(&format!("\n#define {name} {symbol}\n"));
+        entries.push(entry);
+    }
+    caller.push_str(include_str!("pqc_mlkem.c"));
+    let vectors = hirsel_core_program_tests::repo().join("core/core/tests/vectors/mlkem");
+    let input = NativeArtifacts::new();
+    let fixture = input.path().join("cases.bin");
+    let mut cases = fs::File::create(&fixture).unwrap();
+    for file in [
+        "keygen.bin",
+        "encapsulation.bin",
+        "decapsulation.bin",
+        "seed-decapsulation.bin",
+        "expanded-key-check.bin",
+    ] {
+        std::io::copy(&mut fs::File::open(vectors.join(file)).unwrap(), &mut cases).unwrap();
+    }
+    drop(cases);
+    for object in [
+        program.cranelift_object(NATIVE_TARGET, true, false, false),
+        program.llvm_program(NATIVE, false, false, &entries),
+    ] {
+        let scratch = NativeArtifacts::new();
+        fs::write(scratch.path().join("input.o"), object).unwrap();
+        let valgrind = input_path("HIRSEL_VALGRIND");
+        let mut cc = host_compiler(true);
+        cc.arg("-I")
+            .arg(valgrind.parent().unwrap().parent().unwrap().join("include"));
+        cc.arg("-Wl,--wrap=hirsel_core_ct_erase");
+        let binary = link_program_with(&scratch, &caller, cc);
+        for trace in [false, true] {
+            let mut command = native_command(&binary, trace);
+            command.arg(&fixture);
+            if trace {
+                command.arg("trace");
+            }
+            let result = command.output().unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
     }
 }

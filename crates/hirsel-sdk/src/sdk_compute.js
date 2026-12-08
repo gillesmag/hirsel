@@ -11,6 +11,7 @@ const typed = Object.getPrototypeOf(Uint8Array.prototype);
 const typedBuffer = Object.getOwnPropertyDescriptor(typed, 'buffer').get;
 const none = () => Object.create(null);
 const names = ['hc_control','hc_begin','hc_run','hc_detail','hc_release','hc_close'];
+const copyInto = Uint8Array.prototype.set;
 const typedLength = Object.getOwnPropertyDescriptor(typed, 'byteLength').get;
 
 function snapshot(source) {
@@ -180,6 +181,7 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
   const wire = {maxBytes:descriptor.wireBytes, maxNodes:descriptor.maxNodes, maxDepth:descriptor.maxDepth};
   const key = new Uint8Array(16), keyWords = new DataView(key.buffer);
   function retire(seat) {
+    if (descriptor.privateMemory && seat.live) seat.live.memory.fill(0);
     seat.live = undefined;
     seat.retired = seat.machine;
     if (seat === calls) refill(calls);
@@ -206,7 +208,7 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
     if (seat.machine && !seat.live) throw new Error('compute machine is not held');
     seat.busy = true;
     seat.lent = 0;
-    let staged = false, returned = false, live;
+    let staged = false, returned = false, live, scopedBytes;
     try {
       const bytes = counter(limits?.bytes), steps = counter(limits?.steps);
       let plan, size;
@@ -251,9 +253,14 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
       const at = row[4], n = row[5];
       abi(row[2] === 0 && row[3] === 0 && n <= descriptor.wireBytes && row[6] === 0 && row[7] === 0, 'invalid result header');
       checkSpan(at, n);
-      if (plan) return give(seat, use, {tag:'Returned',value:result(span(at, n))});
+      if (plan) {
+        const bytes = span(at, n);
+        // A scoped Uint8Array exposes its entire backing buffer to the callback.
+        if (use && descriptor.privateMemory) scopedBytes = bytes.slice();
+        return give(seat, use, {tag:'Returned',value:result(scopedBytes ?? bytes)});
+      }
       if (n > typedLength.call(dest)) return {tag:'Refused',error:{kind:'Destination',required:n}};
-      dest.set(live.out(at, n));
+      copyInto.call(dest, live.out(at, n));
       return n;
     } catch (error) {
       // A fault thrown by `use` belongs to another instance.
@@ -276,7 +283,8 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
         retire(seat);
         throw fault('compute release failed',error);
       } finally {
-        if (seat.lent) live.revoke();
+        if (scopedBytes?.byteLength) structuredClone(null, {transfer:[scopedBytes.buffer]});
+        else if (seat.lent && live && !descriptor.privateMemory) live.revoke();
         seat.busy = false;
       }
       if (seat.lent === 2) throw new TypeError('a scoped compute call cannot lend its views to a promise');
@@ -323,7 +331,7 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
         abi(made === (outcome.tag === 'Returned' && (whole || outcome.value.tag === 'Ok')), 'invalid open result');
       } catch (error) {
         // An instance that broke the ABI is not reused.
-        if (error instanceof EngineFault) seat.live = undefined;
+        if (error instanceof EngineFault) retire(seat);
         throw error;
       } finally {
         if (!made) pool.live ??= seat.live;
@@ -339,11 +347,13 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
           if (seat.busy) throw new Error('reentrant compute call');
           const live = seat.live;
           if (!live) return;
+          try {
+            abi(live.e.hc_close() === 0 && live.rest() === 0, 'invalid close');
+          } catch (error) {
+            retire(seat);
+            throw error;
+          }
           seat.live = undefined;
-          // Retired unless the close succeeds.
-          seat.retired = true;
-          abi(live.e.hc_close() === 0 && live.rest() === 0, 'invalid close');
-          seat.retired = false;
           pool.live = live;
         },
       };

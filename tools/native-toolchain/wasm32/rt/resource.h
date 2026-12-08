@@ -8,8 +8,9 @@ typedef struct {
 } Resource;
 
 static addr allocate_resource(word charge, word size, unsigned alignment,
-                              word grant, word *available) {
-    addr ptr = allocate_block(charge, size, alignment, 0, available, 1);
+                              word grant, unsigned private_slot, word *available) {
+    addr ptr = private_slot ? allocate_private(charge, size, alignment, 0, available)
+                            : allocate_block(charge, size, alignment, 0, available, 1);
     if (!ptr) return 0;
     Resource *r = physical_alloc(sizeof(Resource), _Alignof(Resource), 0);
     if (!r) return 0;

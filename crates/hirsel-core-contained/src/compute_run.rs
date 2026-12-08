@@ -29,6 +29,7 @@ pub struct Cause {
 pub struct Guest {
     store: Store<()>,
     memory: Memory,
+    retired: bool,
     base: usize,
     begin: TypedFunc<(u32, u32, u64, u64, u64, u64), u32>,
     run: TypedFunc<(), u32>,
@@ -54,6 +55,7 @@ impl Guest {
             .call(&mut store, ())? as usize;
         Ok(Self {
             memory,
+            retired: false,
             base,
             begin: instance.get_typed_func(&mut store, "hc_begin")?,
             run: instance.get_typed_func(&mut store, "hc_run")?,
@@ -62,6 +64,13 @@ impl Guest {
             close: instance.get_typed_func(&mut store, "hc_close")?,
             store,
         })
+    }
+
+    fn retire(&mut self) {
+        if !self.retired {
+            self.retired = true;
+            self.memory.data_mut(&mut self.store).fill(0);
+        }
     }
 
     fn span(&self, offset: u32, len: u32) -> Result<&[u8]> {
@@ -82,6 +91,9 @@ impl Guest {
 
     /// The phase the instance rests in and the bytes its state holds.
     pub fn rest(&self) -> Result<(u32, u64)> {
+        if self.retired {
+            return Ok((RETIRED, 0));
+        }
         let [2, phase, 0, 0, 0, 0, kind, 0, low, high] = self.control()? else {
             return Err("invalid control record at rest".into());
         };
@@ -95,10 +107,21 @@ impl Guest {
 
     /// Discard the state of a held machine.
     pub fn close(&mut self) -> Result<()> {
-        if self.close.call(&mut self.store, ())? != 0 || self.rest()? != (IDLE, 0) {
-            return Err("compute machine did not close".into());
+        if self.rest()?.0 != HELD {
+            return Err("compute machine is not held".into());
         }
-        Ok(())
+        let status = self.close.call(&mut self.store, ());
+        match status {
+            Ok(0) if matches!(self.rest(), Ok((IDLE, 0))) => Ok(()),
+            Ok(_) => {
+                self.retire();
+                Err("compute machine did not close".into())
+            }
+            Err(error) => {
+                self.retire();
+                Err(error.into())
+            }
+        }
     }
 
     fn causes(&mut self, refused: bool) -> Result<Vec<Cause>> {
@@ -128,6 +151,25 @@ impl Guest {
     /// Run one entry from rest and release it. An open reads `key`; a begin on
     /// a held machine sends zero, because the state keeps the key it opened with.
     pub fn invoke(
+        &mut self,
+        id: u32,
+        data: &[u8],
+        bytes: u64,
+        steps: u64,
+        key: [u64; 2],
+    ) -> Result<Outcome> {
+        if self.rest()?.0 == RETIRED {
+            return Err("compute machine is retired".into());
+        }
+        let outcome = self.run_invocation(id, data, bytes, steps, key);
+        if matches!(outcome, Err(_) | Ok(Outcome::EngineTrap(_))) {
+            // A trap can interrupt guest cleanup. Retirement needs no guest fuel.
+            self.retire();
+        }
+        outcome
+    }
+
+    fn run_invocation(
         &mut self,
         id: u32,
         data: &[u8],
@@ -196,6 +238,14 @@ impl Guest {
             [2, 4, 0, 0, 0, 0, 32, 0, 0, 0] => Ok(Outcome::HostMemory),
             [2, 4, 0, 0, 0, 0, 33, 0, 0, 0] => Ok(Outcome::Null),
             _ => Err("invalid retired control record".into()),
+        }
+    }
+}
+
+impl Drop for Guest {
+    fn drop(&mut self) {
+        if matches!(self.rest(), Ok((HELD, _))) {
+            let _ = self.close();
         }
     }
 }

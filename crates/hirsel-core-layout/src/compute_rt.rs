@@ -108,10 +108,17 @@ pub const ENTRIES: &[Entry] = &[
     // Allocation against the current payer. An entry that can refuse returns 0 and
     // leaves the room it had in `result[0]`; `hirsel_rt_region_alloc` leaves the
     // block's region entry in `result[1]`. Flags (`overflow`, `replace`) are i32.
+    entry("hirsel_rt_ct_barrier", &[I64], &[I64], true),
+    entry(
+        "hirsel_rt_allocate_private",
+        &[I64, I64, I32, I32],
+        &[I32],
+        true,
+    ),
     entry("hirsel_rt_allocate", &[I64, I64, I32, I32], &[I32], true),
     entry(
         "hirsel_rt_allocate_resource",
-        &[I64, I64, I32, I64],
+        &[I64, I64, I32, I64, I32],
         &[I32],
         true,
     ),

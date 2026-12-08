@@ -1,0 +1,103 @@
+// Fixed-shape FIPS 203 hash calls. The kernel owner supplies one Keccak
+// state and a five-lane row, including when a call ends at a step boundary.
+@private_kernel
+fn start(input: Inline[u8, 32], mut state: Inline[u64, 25]) noalloc {
+    for i in 0u64 .. 25 {
+        state[i] = 0
+    }
+    for i in 0u64 .. 32 {
+        let v: u64 = int.widen(input[i])
+        state[i / 8] ^= v << ((i % 8) * 8)
+    }
+}
+
+@private_kernel
+fn split(state: Inline[u64, 25], mut first: Inline[u8, 32], mut second: Inline[u8, 32]) noalloc {
+    for i in 0u64 .. 32 {
+        let shift = (i % 8) * 8
+        first[i] = int.truncate(state[i / 8] >> shift)
+        second[i] = int.truncate(state[4 + i / 8] >> shift)
+    }
+}
+
+// G(d || k) with k=3 and SHA3-512's 72-byte rate.
+@private_kernel
+pkg fn expand_seed(
+    d: Inline[u8, 32],
+    mut rho: Inline[u8, 32],
+    mut sigma: Inline[u8, 32],
+    mut state: Inline[u64, 25],
+    mut row: Inline[u64, 5],
+) noalloc {
+    int.work_steps(10, 0)
+    start(view d, mut state)
+    state[4] = 0x0603
+    state[8] = 0x8000000000000000
+    sha3.keccak_f(mut state, mut row)
+    split(view state, mut rho, mut sigma)
+}
+
+// G(m || H(ek)): the SHA3-512 suffix starts at byte 64.
+@private_kernel
+pkg fn derive(
+    m: Inline[u8, 32],
+    hashed_key: Inline[u8, 32],
+    mut key: Inline[u8, 32],
+    mut coins: Inline[u8, 32],
+    mut state: Inline[u64, 25],
+    mut row: Inline[u64, 5],
+) noalloc {
+    start(view m, mut state)
+    for i in 0u64 .. 32 {
+        let v: u64 = int.widen(hashed_key[i])
+        state[4 + i / 8] ^= v << ((i % 8) * 8)
+    }
+    state[8] = 0x8000000000000006
+    sha3.keccak_f(mut state, mut row)
+    split(view state, mut key, mut coins)
+}
+
+@private_kernel
+pkg fn prf(
+    seed: Inline[u8, 32],
+    nonce: u8,
+    mut out: Inline[u8, 128],
+    mut state: Inline[u64, 25],
+    mut row: Inline[u64, 5],
+) noalloc {
+    start(view seed, mut state)
+    state[4] = 0x1f00 | int.widen(nonce)
+    state[16] = 0x8000000000000000
+    sha3.keccak_f(mut state, mut row)
+    for i in 0u64 .. 128 {
+        out[i] = int.truncate(state[i / 8] >> ((i % 8) * 8))
+    }
+}
+
+// J(z || c) = SHAKE256(z || c, 32), including the eight absorb boundaries.
+@private_kernel
+pkg fn rejection(
+    z: Inline[u8, 32],
+    ciphertext: Inline[u8, 1088],
+    mut out: Inline[u8, 32],
+    mut state: Inline[u64, 25],
+    mut row: Inline[u64, 5],
+) noalloc {
+    start(view z, mut state)
+    let mut pos = 32u64
+    for i in 0u64 .. 1088 {
+        let v: u64 = int.widen(ciphertext[i])
+        state[pos / 8] ^= v << ((pos % 8) * 8)
+        pos += 1
+        if pos == 136 {
+            sha3.keccak_f(mut state, mut row)
+            pos = 0
+        }
+    }
+    state[4] ^= 0x1f
+    state[16] ^= 0x8000000000000000
+    sha3.keccak_f(mut state, mut row)
+    for i in 0u64 .. 32 {
+        out[i] = int.truncate(state[i / 8] >> ((i % 8) * 8))
+    }
+}

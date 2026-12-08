@@ -1,0 +1,319 @@
+// Fixed layout at the private arena boundary. Public matrix generation and
+// key hashing finish before their inputs are passed into the private kernel.
+pkg type Matrix {
+    a00: Inline[u32, 256],
+    a01: Inline[u32, 256],
+    a02: Inline[u32, 256],
+    a10: Inline[u32, 256],
+    a11: Inline[u32, 256],
+    a12: Inline[u32, 256],
+    a20: Inline[u32, 256],
+    a21: Inline[u32, 256],
+    a22: Inline[u32, 256]
+}
+
+pkg type Vector {
+    p0: Inline[u8, 384],
+    p1: Inline[u8, 384],
+    p2: Inline[u8, 384]
+}
+
+pkg type Ciphertext {
+    u0: Inline[u8, 320],
+    u1: Inline[u8, 320],
+    u2: Inline[u8, 320],
+    v: Inline[u8, 128]
+}
+
+pkg type Sponge {
+    state: Inline[u64, 25],
+    row: Inline[u64, 5]
+}
+
+pkg type Work {
+    r0: Inline[u32, 256],
+    r1: Inline[u32, 256],
+    r2: Inline[u32, 256],
+    t0: Inline[u32, 256],
+    t1: Inline[u32, 256],
+    t2: Inline[u32, 256],
+    sum: Inline[u32, 256],
+    noise: Inline[u32, 256],
+    prf: Inline[u8, 128]
+}
+
+pkg type Secrets {
+    message: Inline[u8, 32],
+    candidate: Inline[u8, 32],
+    coins: Inline[u8, 32],
+    fallback: Inline[u8, 32],
+    reencryption: Inline[u8, 1088]
+}
+
+pkg fn expand_matrix(rho: Bytes, mut a: Matrix) noalloc {
+    mlkem_sample.matrix_entry(rho, 0, 0, mut a.a00)
+    mlkem_sample.matrix_entry(rho, 0, 1, mut a.a01)
+    mlkem_sample.matrix_entry(rho, 0, 2, mut a.a02)
+    mlkem_sample.matrix_entry(rho, 1, 0, mut a.a10)
+    mlkem_sample.matrix_entry(rho, 1, 1, mut a.a11)
+    mlkem_sample.matrix_entry(rho, 1, 2, mut a.a12)
+    mlkem_sample.matrix_entry(rho, 2, 0, mut a.a20)
+    mlkem_sample.matrix_entry(rho, 2, 1, mut a.a21)
+    mlkem_sample.matrix_entry(rho, 2, 2, mut a.a22)
+}
+
+// FIPS 203 Algorithm 16. The owner hashes the full public encoding and keeps
+// the expanded decryption key entirely in its private destination.
+@private_kernel
+pkg fn finish_key(
+    s: Vector,
+    t: Vector,
+    rho: Inline[u8, 32],
+    hashed: Inline[u8, 32],
+    z: Inline[u8, 32],
+    mut dk: Inline[u8, 2400],
+) noalloc {
+    int.work_steps(5, 2400)
+    for i in 0u64 .. 384 {
+        dk[i] = s.p0[i]
+        dk[384 + i] = s.p1[i]
+        dk[768 + i] = s.p2[i]
+        dk[1152 + i] = t.p0[i]
+        dk[1536 + i] = t.p1[i]
+        dk[1920 + i] = t.p2[i]
+    }
+    for i in 0u64 .. 32 {
+        dk[2304 + i] = rho[i]
+        dk[2336 + i] = hashed[i]
+        dk[2368 + i] = z[i]
+    }
+}
+
+@private_kernel
+fn sample_three(seed: Inline[u8, 32], mut w: Work, mut sponge: Sponge) noalloc {
+    mlkem_hash.prf(view seed, 0, mut w.prf, mut sponge.state, mut sponge.row)
+    mlkem_encrypt.sample_ntt_noise(view w.prf, mut w.r0)
+    mlkem_hash.prf(view seed, 1, mut w.prf, mut sponge.state, mut sponge.row)
+    mlkem_encrypt.sample_ntt_noise(view w.prf, mut w.r1)
+    mlkem_hash.prf(view seed, 2, mut w.prf, mut sponge.state, mut sponge.row)
+    mlkem_encrypt.sample_ntt_noise(view w.prf, mut w.r2)
+}
+
+@private_kernel
+pkg fn generate_rows(
+    sigma: Inline[u8, 32],
+    a: Matrix,
+    mut s: Vector,
+    mut t: Vector,
+    mut w: Work,
+    mut sponge: Sponge,
+) noalloc {
+    int.work_steps(11, 0)
+    sample_three(view sigma, mut w, mut sponge)
+    mlkem_codec.encode12(view w.r0, mut s.p0)
+    mlkem_codec.encode12(view w.r1, mut s.p1)
+    mlkem_codec.encode12(view w.r2, mut s.p2)
+    mlkem_hash.prf(view sigma, 3, mut w.prf, mut sponge.state, mut sponge.row)
+    mlkem_encrypt.key_row(
+        view a.a00,
+        view a.a01,
+        view a.a02,
+        view w.r0,
+        view w.r1,
+        view w.r2,
+        view w.prf,
+        mut w.sum,
+        mut t.p0,
+    )
+    mlkem_hash.prf(view sigma, 4, mut w.prf, mut sponge.state, mut sponge.row)
+    mlkem_encrypt.key_row(
+        view a.a10,
+        view a.a11,
+        view a.a12,
+        view w.r0,
+        view w.r1,
+        view w.r2,
+        view w.prf,
+        mut w.sum,
+        mut t.p1,
+    )
+    mlkem_hash.prf(view sigma, 5, mut w.prf, mut sponge.state, mut sponge.row)
+    mlkem_encrypt.key_row(
+        view a.a20,
+        view a.a21,
+        view a.a22,
+        view w.r0,
+        view w.r1,
+        view w.r2,
+        view w.prf,
+        mut w.sum,
+        mut t.p2,
+    )
+}
+
+@private_kernel
+fn encrypt(
+    m: Inline[u8, 32],
+    coins: Inline[u8, 32],
+    a: Matrix,
+    t: Vector,
+    mut c: Ciphertext,
+    mut w: Work,
+    mut sponge: Sponge,
+) noalloc {
+    sample_three(view coins, mut w, mut sponge)
+    mlkem_hash.prf(view coins, 3, mut w.prf, mut sponge.state, mut sponge.row)
+    mlkem_encrypt.encryption_polynomial(
+        view a.a00,
+        view a.a10,
+        view a.a20,
+        view w.r0,
+        view w.r1,
+        view w.r2,
+        view w.prf,
+        mut w.noise,
+        mut w.sum,
+    )
+    mlkem_codec.encode10(view w.sum, mut c.u0)
+    mlkem_hash.prf(view coins, 4, mut w.prf, mut sponge.state, mut sponge.row)
+    mlkem_encrypt.encryption_polynomial(
+        view a.a01,
+        view a.a11,
+        view a.a21,
+        view w.r0,
+        view w.r1,
+        view w.r2,
+        view w.prf,
+        mut w.noise,
+        mut w.sum,
+    )
+    mlkem_codec.encode10(view w.sum, mut c.u1)
+    mlkem_hash.prf(view coins, 5, mut w.prf, mut sponge.state, mut sponge.row)
+    mlkem_encrypt.encryption_polynomial(
+        view a.a02,
+        view a.a12,
+        view a.a22,
+        view w.r0,
+        view w.r1,
+        view w.r2,
+        view w.prf,
+        mut w.noise,
+        mut w.sum,
+    )
+    mlkem_codec.encode10(view w.sum, mut c.u2)
+    mlkem_codec.decode12(view t.p0, mut w.t0)
+    mlkem_codec.decode12(view t.p1, mut w.t1)
+    mlkem_codec.decode12(view t.p2, mut w.t2)
+    mlkem_hash.prf(view coins, 6, mut w.prf, mut sponge.state, mut sponge.row)
+    mlkem_encrypt.encryption_polynomial(
+        view w.t0,
+        view w.t1,
+        view w.t2,
+        view w.r0,
+        view w.r1,
+        view w.r2,
+        view w.prf,
+        mut w.noise,
+        mut w.sum,
+    )
+    mlkem_encrypt.encode_v(view m, mut w.sum, mut c.v)
+}
+
+// FIPS 203 Algorithm 17. Only the trusted owner may publish c or adopt key.
+@private_kernel
+pkg fn encapsulate(
+    m: Inline[u8, 32],
+    h: Inline[u8, 32],
+    a: Matrix,
+    t: Vector,
+    mut key: Inline[u8, 32],
+    mut coins: Inline[u8, 32],
+    mut c: Ciphertext,
+    mut w: Work,
+    mut sponge: Sponge,
+) noalloc {
+    int.work_steps(12, 0)
+    mlkem_hash.derive(view m, view h, mut key, mut coins, mut sponge.state, mut sponge.row)
+    encrypt(view m, view coins, view a, view t, mut c, mut w, mut sponge)
+}
+
+@private_kernel
+fn decode_ciphertext(
+    wire: Inline[u8, 1088],
+    mut u0: Inline[u8, 320],
+    mut u1: Inline[u8, 320],
+    mut u2: Inline[u8, 320],
+    mut v: Inline[u8, 128],
+) noalloc {
+    for i in 0u64 .. 320 {
+        u0[i] = wire[i]
+        u1[i] = wire[320 + i]
+        u2[i] = wire[640 + i]
+    }
+    for i in 0u64 .. 128 {
+        v[i] = wire[960 + i]
+    }
+}
+
+@private_kernel
+fn encode_ciphertext(
+    u0: Inline[u8, 320],
+    u1: Inline[u8, 320],
+    u2: Inline[u8, 320],
+    v: Inline[u8, 128],
+    mut wire: Inline[u8, 1088],
+) noalloc {
+    for i in 0u64 .. 320 {
+        wire[i] = u0[i]
+        wire[320 + i] = u1[i]
+        wire[640 + i] = u2[i]
+    }
+    for i in 0u64 .. 128 {
+        wire[960 + i] = v[i]
+    }
+}
+
+// FIPS 203 Algorithm 18. The wire is checked for its public length before
+// admission. Every ciphertext of that size takes the same arithmetic path.
+@private_kernel
+pkg fn decapsulate(
+    s: Vector,
+    t: Vector,
+    a: Matrix,
+    h: Inline[u8, 32],
+    z: Inline[u8, 32],
+    wire: Inline[u8, 1088],
+    mut key: Inline[u8, 32],
+    mut k: Secrets,
+    mut c: Ciphertext,
+    mut w: Work,
+    mut sponge: Sponge,
+) noalloc {
+    int.work_steps(13, 0)
+    decode_ciphertext(view wire, mut c.u0, mut c.u1, mut c.u2, mut c.v)
+    mlkem_pke.decrypt(
+        view s.p0,
+        view s.p1,
+        view s.p2,
+        view c.u0,
+        view c.u1,
+        view c.u2,
+        view c.v,
+        mut w.sum,
+        mut w.r0,
+        mut w.r1,
+        mut k.message,
+    )
+    mlkem_hash.derive(
+        view k.message,
+        view h,
+        mut k.candidate,
+        mut k.coins,
+        mut sponge.state,
+        mut sponge.row,
+    )
+    mlkem_hash.rejection(view z, view wire, mut k.fallback, mut sponge.state, mut sponge.row)
+    encrypt(view k.message, view k.coins, view a, view t, mut c, mut w, mut sponge)
+    encode_ciphertext(view c.u0, view c.u1, view c.u2, view c.v, mut k.reencryption)
+    mlkem.select_secret(view wire, view k.reencryption, view k.candidate, view k.fallback, mut key)
+}

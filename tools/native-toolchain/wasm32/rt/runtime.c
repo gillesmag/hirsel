@@ -133,8 +133,19 @@ addr hirsel_rt_allocate(word charge, word size, uint32_t align, uint32_t overflo
     return allocate(charge, size, align, overflow, &invocation.result[0]);
 }
 
-addr hirsel_rt_allocate_resource(word charge, word size, uint32_t align, word grant) {
-    return allocate_resource(charge, size, align, grant, &invocation.result[0]);
+addr hirsel_rt_allocate_private(word charge, word size, uint32_t align, uint32_t overflow) {
+    return allocate_private(charge, size, align, overflow, &invocation.result[0]);
+}
+
+// Linear memory is visible to the embedder. The zero lane has a fixed
+// address and no guest writer; its load stays opaque across Wasm JIT inlining.
+word hirsel_rt_ct_barrier(word value) {
+    static const volatile word zero;
+    return value ^ zero;
+}
+
+addr hirsel_rt_allocate_resource(word charge, word size, uint32_t align, word grant, uint32_t private_slot) {
+    return allocate_resource(charge, size, align, grant, private_slot, &invocation.result[0]);
 }
 
 addr hirsel_rt_lend(addr data, word size, word charge, uint32_t overflow) {

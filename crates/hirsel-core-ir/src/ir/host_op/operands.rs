@@ -235,6 +235,8 @@ impl HostOp {
             HostOp::ScramVerify | HostOp::SecretNarrow | HostOp::SecretRedactFinish => {
                 (vec![v(u64_), v(bytes)], outcome)
             }
+            HostOp::MlKemDraw => (vec![v(u64_), v(bytes)], outcome),
+            HostOp::MlKemShared => (vec![v(bytes)], outcome),
             HostOp::SecretTicketKey => (vec![v(u64_)], outcome),
             HostOp::SecretTicketSeal => (
                 vec![v(u64_), v(u64_), v(bytes), v(bytes), v(bytes)],

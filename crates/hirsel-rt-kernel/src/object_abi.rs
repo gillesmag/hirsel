@@ -107,6 +107,26 @@ pub unsafe extern "C" fn hirsel_core_resource_alloc(
     }
 }
 
+/// Admit a fixed typed private resource before any of its fields are filled.
+/// # Safety
+/// The same layout and ownership requirements as `hirsel_core_resource_alloc` apply.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_private_resource_alloc(
+    context: *const Context,
+    bytes: usize,
+    align: usize,
+    storage: u64,
+    grant: u64,
+) -> Allocation {
+    // SAFETY: the emitter supplies the exact layout of this resource.
+    let allocation = unsafe { hirsel_core_resource_alloc(context, bytes, align, storage, grant) };
+    if let Some(pointer) = NonNull::new(allocation.pointer) {
+        // SAFETY: the freshly admitted resource has not been published.
+        unsafe { (*crate::block::resource(pointer)).private_bytes = bytes };
+    }
+    allocation
+}
+
 /// Enter the resource's prepaid grant. Infallible and allocation-free.
 /// # Safety
 /// Resource and exclusive task context are live; its finalizer has not run.

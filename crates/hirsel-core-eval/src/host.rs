@@ -110,6 +110,7 @@ impl Machine<'_> {
                 return self.secret_derive(t, op, a);
             }
             op if op.is_secret_mac() => return self.secret_mac(t, op, a),
+            HostOp::MlKemDraw | HostOp::MlKemShared => return self.mlkem_host(t, op, a),
             HostOp::SecretTicketKey | HostOp::SecretTicketSeal | HostOp::SecretTicketOpen => {
                 return self.secret_ticket(t, op, a);
             }
@@ -238,6 +239,8 @@ impl Machine<'_> {
             | HostOp::SecretJwsHmacSign
             | HostOp::SecretJwsHmacVerify
             | HostOp::SecretWrap
+            | HostOp::MlKemDraw
+            | HostOp::MlKemShared
             | HostOp::SecretTicketKey
             | HostOp::SecretTicketSeal
             | HostOp::SecretTicketOpen

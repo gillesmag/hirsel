@@ -496,6 +496,12 @@ is core's record `{ steps: u64, site: Site }`: the original budget and the site 
   | `p384.verify`, `verify_der` | `msg` | 64 | 8192 |
   | `rsa.verify_pkcs1_sha256`, `verify_pss_sha256` (to an 8192-bit modulus) | `msg` | 256 | 2048 |
   | `secret.sign` with `Rs256` (to a 4096-bit modulus) | `msg` | 256 | 32768 |
+  | SHA-3 and SHAKE absorption | input bytes | 32 | 0 |
+  | SHA-3 and SHAKE public sponge permutation, ML-KEM key seed expansion | none | 1 | 64 |
+  | ML-KEM-768 public matrix rejection sampling | two candidates per draw | 32 | 0 |
+  | ML-KEM-768 public-key modulus check | coefficients | 32 | 0 |
+  | ML-KEM-768 key-generation rows or encapsulation, after public matrix preparation | none | 1 | 2048 |
+  | ML-KEM-768 decapsulation, after public matrix preparation | none | 1 | 4096 |
   | `mldsa65.verify` | `msg` | 32 | 1024 |
   | `secret.sign` with `MlDsa65` | `msg` | 32 | 4096 |
 

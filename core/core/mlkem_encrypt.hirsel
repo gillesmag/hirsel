@@ -1,0 +1,84 @@
+// ML-KEM-768 has three polynomials per vector. The caller supplies one row
+// of A for key expansion, or one row of its transpose for encryption.
+@private_kernel
+fn add_dot(
+    mut sum: Inline[u32, 256],
+    a0: Inline[u32, 256],
+    a1: Inline[u32, 256],
+    a2: Inline[u32, 256],
+    b0: Inline[u32, 256],
+    b1: Inline[u32, 256],
+    b2: Inline[u32, 256],
+) noalloc {
+    mlkem_poly.multiply_add(mut sum, view a0, view b0)
+    mlkem_poly.multiply_add(mut sum, view a1, view b1)
+    mlkem_poly.multiply_add(mut sum, view a2, view b2)
+}
+
+// Both s-hat (KeyGen) and r-hat (Encrypt) use eta=2.
+@private_kernel
+pkg fn sample_ntt_noise(prf: Inline[u8, 128], mut poly: Inline[u32, 256]) noalloc {
+    mlkem_sample.cbd(view prf, mut poly)
+    mlkem_poly.ntt(mut poly)
+}
+
+// Algorithm 13: encode one public-key polynomial t-hat = A s-hat + e-hat.
+@private_kernel
+pkg fn key_row(
+    a0: Inline[u32, 256],
+    a1: Inline[u32, 256],
+    a2: Inline[u32, 256],
+    s0: Inline[u32, 256],
+    s1: Inline[u32, 256],
+    s2: Inline[u32, 256],
+    error_prf: Inline[u8, 128],
+    mut sum: Inline[u32, 256],
+    mut out: Inline[u8, 384],
+) noalloc {
+    sample_ntt_noise(view error_prf, mut sum)
+    add_dot(mut sum, view a0, view a1, view a2, view s0, view s1, view s2)
+    mlkem_codec.encode12(view sum, mut out)
+}
+
+// Algorithm 14: (a-hat dot r-hat) in coefficient order plus the given noise.
+@private_kernel
+pkg fn encryption_polynomial(
+    a0: Inline[u32, 256],
+    a1: Inline[u32, 256],
+    a2: Inline[u32, 256],
+    r0: Inline[u32, 256],
+    r1: Inline[u32, 256],
+    r2: Inline[u32, 256],
+    noise_prf: Inline[u8, 128],
+    mut noise: Inline[u32, 256],
+    mut sum: Inline[u32, 256],
+) noalloc {
+    for j in 0u64 .. 256 {
+        sum[j] = 0
+    }
+    add_dot(mut sum, view a0, view a1, view a2, view r0, view r1, view r2)
+    mlkem_poly.inverse(mut sum)
+    mlkem_sample.cbd(view noise_prf, mut noise)
+    for j in 0u64 .. 256 {
+        sum[j] = mlkem_poly.add(sum[j], noise[j])
+    }
+}
+
+// Add Decompress_1(ByteDecode_1(m)) to the final encryption polynomial.
+@private_kernel
+pkg fn encode_v(
+    message: Inline[u8, 32],
+    mut v: Inline[u32, 256],
+    mut out: Inline[u8, 128],
+) noalloc {
+    for i in 0u64 .. 32 {
+        let mut octet: u32 = int.widen(message[i])
+        for bit in 0u64 .. 8 {
+            let j = 8 * i + bit
+            let addend = int.wrapping_neg(octet & 1) & 1665
+            v[j] = mlkem_poly.add(v[j], addend)
+            octet >>= 1
+        }
+    }
+    mlkem_codec.encode4(view v, mut out)
+}

@@ -1,0 +1,140 @@
+// FIPS 202, algorithms 1 through 10. Lane (x, y) occupies word x + 5*y.
+const RC: Inline[
+    u64,
+    24,
+] = [
+    0x0000000000000001,
+    0x0000000000008082,
+    0x800000000000808a,
+    0x8000000080008000,
+    0x000000000000808b,
+    0x0000000080000001,
+    0x8000000080008081,
+    0x8000000000008009,
+    0x000000000000008a,
+    0x0000000000000088,
+    0x0000000080008009,
+    0x000000008000000a,
+    0x000000008000808b,
+    0x800000000000008b,
+    0x8000000000008089,
+    0x8000000000008003,
+    0x8000000000008002,
+    0x8000000000000080,
+    0x000000000000800a,
+    0x800000008000000a,
+    0x8000000080008081,
+    0x8000000000008080,
+    0x0000000080000001,
+    0x8000000080008008,
+]
+
+// FIPS 202 Keccak-f[1600]. The private-kernel checker also checks this
+// permutation when reached by the public sponge. The caller owns both arrays.
+pkg fn keccak_f(mut a: Inline[u64, 25], mut row: Inline[u64, 5]) noalloc {
+    for round in 0u64 .. 24 {
+        for x in 0u64 .. 5 {
+            row[x] = a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20]
+        }
+        for x in 0u64 .. 5 {
+            let d = row[(x + 4) % 5] ^ int.rotate_left(row[(x + 1) % 5], 1)
+            for y in 0u64 .. 5 {
+                a[x + 5 * y] ^= d
+            }
+        }
+        // Rho and pi visit every lane except (0,0) in one cycle.
+        let mut x = 1u64
+        let mut y = 0u64
+        let mut carry = a[1]
+        for t in 0u64 .. 24 {
+            let next_y = (2 * x + 3 * y) % 5
+            x = y
+            y = next_y
+            let i = x + 5 * y
+            let saved = a[i]
+            let rotation: u32 = int.truncate(((t + 1) * (t + 2) / 2) % 64)
+            a[i] = int.rotate_left(carry, rotation)
+            carry = saved
+        }
+        for y in 0u64 .. 5 {
+            let j = 5 * y
+            for x in 0u64 .. 5 {
+                row[x] = a[j + x]
+            }
+            for x in 0u64 .. 5 {
+                a[j + x] = row[x] ^ (~row[(x + 1) % 5] & row[(x + 2) % 5])
+            }
+        }
+        a[0] ^= RC[round]
+    }
+}
+
+fn permute(mut a: Inline[u64, 25]) noalloc {
+    int.work_steps(10, 0)
+    let mut row: Inline[u64, 5] = [0; 5]
+    keccak_f(mut a, mut row)
+}
+
+// pos is the next byte available to squeeze. Crossing a rate boundary
+// advances the state exactly once, including when reads split at a boundary.
+pub opaque type Reader {
+    lanes: Inline[u64, 25],
+    rate: u64,
+    pos: u64
+}
+
+fn start(message: Bytes, rate: u64, domain: u8) -> Reader noalloc {
+    int.work_steps(0, list.len(message))
+    let mut lanes: Inline[u64, 25] = [0; 25]
+    let mut pos = 0u64
+    for i in 0u64 .. list.len(message) {
+        let v: u64 = int.widen(message[i])
+        lanes[pos / 8] ^= v << ((pos % 8) * 8)
+        pos += 1
+        if pos == rate {
+            permute(mut lanes)
+            pos = 0
+        }
+    }
+    let suffix: u64 = int.widen(domain)
+    lanes[pos / 8] ^= suffix << ((pos % 8) * 8)
+    lanes[rate / 8 - 1] ^= 0x8000000000000000
+    permute(mut lanes)
+    Reader(lanes: lanes, rate: rate, pos: 0)
+}
+
+pub fn shake128(message: Bytes) -> Reader noalloc {
+    start(message, 168, 0x1f)
+}
+
+pub fn shake256(message: Bytes) -> Reader noalloc {
+    start(message, 136, 0x1f)
+}
+
+pub fn next_byte(mut r: Reader) -> u8 noalloc {
+    if r.pos == r.rate {
+        permute(mut r.lanes)
+        r.pos = 0
+    }
+    let pos = r.pos
+    r.pos += 1
+    int.truncate(r.lanes[pos / 8] >> ((pos % 8) * 8))
+}
+
+pub fn hash256(message: Bytes) -> Inline[u8, 32] noalloc {
+    let mut r = start(message, 136, 0x06)
+    let mut digest: Inline[u8, 32] = [0; 32]
+    for i in 0u64 .. 32 {
+        digest[i] = next_byte(mut r)
+    }
+    digest
+}
+
+pub fn hash512(message: Bytes) -> Inline[u8, 64] noalloc {
+    let mut r = start(message, 72, 0x06)
+    let mut digest: Inline[u8, 64] = [0; 64]
+    for i in 0u64 .. 64 {
+        digest[i] = next_byte(mut r)
+    }
+    digest
+}

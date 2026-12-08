@@ -401,3 +401,15 @@ impl Program<'_> {
         }
     }
 }
+
+// Keccak-f also serves the public SHA-3 sponge. Its source body has the
+// identical information-flow obligation even when used only for public data.
+pub(super) fn checks_private_operands(path: &DefPath, private_kernel: bool) -> bool {
+    private_kernel || path.is_core("sha3.keccak_f")
+}
+
+impl FnDecl {
+    pub(crate) fn checks_private_operands(&self) -> bool {
+        checks_private_operands(&self.path, self.private_kernel)
+    }
+}

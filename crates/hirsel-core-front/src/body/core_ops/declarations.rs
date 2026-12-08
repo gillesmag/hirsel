@@ -20,7 +20,9 @@ pub(crate) fn assert_declarations(p: &Program<'_>) {
             use hirsel_core_resolve::Visibility;
             let key = (entry.module, entry.name);
             let expected = match key {
-                ("string", "base64_tail_quad" | "base64_tail_publish") => Visibility::Package,
+                ("string", "base64_tail_quad" | "base64_tail_publish")
+                | ("ct", "private_buffer")
+                | ("int", "work_steps") => Visibility::Package,
                 _ => Visibility::Module,
             };
             assert_eq!(
@@ -60,7 +62,7 @@ pub(crate) fn assert_no_ambient_input(p: &Program<'_>) {
             Kernel::Media(op) => op != HostOp::ScheduleQuicInitial,
             // `shared_receive` opens an empty reactor and reads only sockets
             // added with their ReadHalf (NET-20).
-            Kernel::Net(op) => op != HostOp::SharedReceive,
+            Kernel::Net(op) => !matches!(op, HostOp::SharedReceive | HostOp::MlKemShared),
             // A virtual provider observes only run state the program made.
             Kernel::Provide(_)
             | Kernel::ReadOnlyDir

@@ -1,0 +1,36 @@
+// test-vectors
+fn check_keys(rows: Bytes, count: u64) -> u64 {
+    let mut at = 0u64
+    for i in 0u64 .. count {
+        let id: u16 = list.word_le(rows, at)
+        let valid = rows[at + 2] == 1
+        let n: u16 = list.word_le(rows, at + 3)
+        at += 5
+        let end = at + int.widen(n)
+        let wire = list.slice(rows, at, end)
+        let ok = match mlkem.public_from_bytes(Kem768, wire) {
+            Ok(take key) => {
+                let _ = take key;
+                valid
+            },
+            Error(Invalid) => !valid,
+            _ => false,
+        }
+        if !ok {
+            return int.widen(id)
+        }
+        at = end
+    }
+    assert(at == list.len(rows))
+    0
+}
+
+// expect: run acvp_public_key_admission() = 0
+fn acvp_public_key_admission() -> u64 {
+    check_keys(acvp_keys(), 10)
+}
+
+// expect: run wycheproof_public_key_admission() = 0
+fn wycheproof_public_key_admission() -> u64 {
+    check_keys(wycheproof_keys(), 265)
+}

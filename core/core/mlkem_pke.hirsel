@@ -1,0 +1,51 @@
+// FIPS 203 Algorithm 15, with the three packed secret polynomials in NTT
+// order and the three compressed ciphertext polynomials in coefficient order.
+// The calling KEM admits the 1152-byte key and 1088-byte ciphertext before
+// passing fixed-size subviews to the arithmetic kernel.
+@private_kernel
+fn add_product(
+    mut accumulator: Inline[u32, 256],
+    mut s: Inline[u32, 256],
+    mut u: Inline[u32, 256],
+    key: Inline[u8, 384],
+    ciphertext: Inline[u8, 320],
+) noalloc {
+    mlkem_codec.decode12(view key, mut s)
+    mlkem_codec.decode10(view ciphertext, mut u)
+    mlkem_poly.ntt(mut u)
+    mlkem_poly.multiply_add(mut accumulator, view s, view u)
+}
+
+@private_kernel
+pkg fn decrypt(
+    s0: Inline[u8, 384],
+    s1: Inline[u8, 384],
+    s2: Inline[u8, 384],
+    u0: Inline[u8, 320],
+    u1: Inline[u8, 320],
+    u2: Inline[u8, 320],
+    v: Inline[u8, 128],
+    mut product: Inline[u32, 256],
+    mut s: Inline[u32, 256],
+    mut u: Inline[u32, 256],
+    mut message: Inline[u8, 32],
+) noalloc {
+    for j in 0u64 .. 256 {
+        product[j] = 0
+    }
+    add_product(mut product, mut s, mut u, view s0, view u0)
+    add_product(mut product, mut s, mut u, view s1, view u1)
+    add_product(mut product, mut s, mut u, view s2, view u2)
+    mlkem_poly.inverse(mut product)
+    mlkem_codec.decode4(view v, mut u)
+    for i in 0u64 .. 32 {
+        let mut octet = 0u32
+        for bit in 0u64 .. 8 {
+            let j = 8 * i + bit
+            let coefficient = mlkem_poly.sub(u[j], product[j])
+            // Insert each bit at the top. After eight shifts bit 0 is at the bottom.
+            octet = (octet >> 1) | (mlkem_poly.compress(coefficient, 2) << 7)
+        }
+        message[i] = int.truncate(octet)
+    }
+}

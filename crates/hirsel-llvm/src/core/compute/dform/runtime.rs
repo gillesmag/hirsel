@@ -132,6 +132,7 @@ impl Dfn<'_, '_> {
                 AllocKind::Own { .. } | AllocKind::Environment { .. },
                 AllocPlace::Current
                 | AllocPlace::Like(_)
+                | AllocPlace::PrivateBytes
                 | AllocPlace::ByteHead
                 | AllocPlace::ByteTail(_),
                 None,
@@ -141,7 +142,11 @@ impl Dfn<'_, '_> {
                 let overflow = self.flag(overflow);
                 let r = self
                     .rt(
-                        "hirsel_rt_allocate",
+                        if place == AllocPlace::PrivateBytes {
+                            "hirsel_rt_allocate_private"
+                        } else {
+                            "hirsel_rt_allocate"
+                        },
                         &[charge, size, (int(align), Type::I32), overflow],
                     )
                     .unwrap();
@@ -178,6 +183,10 @@ impl Dfn<'_, '_> {
                             size,
                             (int(align), Type::I32),
                             (int(*grant), Type::I64),
+                            (
+                                int(u64::from(kind.private_resource(&self.module().types))),
+                                Type::I32,
+                            ),
                         ],
                     )
                     .unwrap();
@@ -277,6 +286,7 @@ impl Dfn<'_, '_> {
         let result = |this: &mut Self, i: usize, x: Value, t: Type| this.put_as(results[i], &x, &t);
         let entry = |op: RtOp| -> Option<&'static str> {
             Some(match op {
+                RtOp::CtBarrier => "hirsel_rt_ct_barrier",
                 RtOp::Sha256Blocks => "hirsel_rt_sha256_blocks",
                 RtOp::Sha512Blocks => "hirsel_rt_sha512_blocks",
                 RtOp::Sha1Blocks => "hirsel_rt_sha1_blocks",

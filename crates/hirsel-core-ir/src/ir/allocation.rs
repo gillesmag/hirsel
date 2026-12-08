@@ -61,6 +61,27 @@ impl AllocKind {
         }
     }
 
+    /// Fixed typed slots owned by the core ML-KEM implementation. Their
+    /// mechanical release also runs if construction or a finalizer fails.
+    pub fn private_resource(&self, shapes: &[Row]) -> bool {
+        matches!(self, Self::Resource { ty, .. } if matches!(
+            shapes[ty.0 as usize].name.as_str(),
+            "core@1/mlkem/DecapKey" | "core@1/mlkem/Workspace"
+        ))
+    }
+
+    pub fn resource_allocator(&self, shapes: &[Row]) -> Option<(native_import::Symbol, u64)> {
+        let Self::Resource { grant, .. } = self else {
+            return None;
+        };
+        let alloc = if self.private_resource(shapes) {
+            native_import::hirsel_core_private_resource_alloc
+        } else {
+            native_import::hirsel_core_resource_alloc
+        };
+        Some((alloc, *grant))
+    }
+
     /// The count kind of a counted node (an `rc` or `arc` edge).
     pub fn counted(&self) -> Option<Counted> {
         let Self::Own { edge } = self else {

@@ -56,7 +56,6 @@ static void wipe(void) {
 }
 
 static enum Status stop_invocation(void) {
-    reset_packets();
     // An unexpected engine failure is distinct from physical allocation refusal
     // and from an address formed through a null pointer.
     unsigned detail;
@@ -65,6 +64,7 @@ static enum Status stop_invocation(void) {
     case HIRSEL_STATUS_NULL: detail = NULL_WALK; break;
     default: __builtin_trap();
     }
+    wipe();
     boundary.phase = RETIRED;
     boundary.input = 0;
     boundary.span = 0;

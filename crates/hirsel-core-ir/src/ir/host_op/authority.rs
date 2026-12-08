@@ -58,6 +58,7 @@ impl HostOp {
             Self::Random
             | Self::ProvideRandom
             | Self::ProvideRandomTape
+            | Self::MlKemDraw
             | Self::SecretTicketKey
             | Self::SecretSignKey
             | Self::SecretKeyShare
@@ -214,6 +215,7 @@ impl HostOp {
             | Self::PacketOpen
             | Self::PacketOpenInto
             | Self::PacketMask
+            | Self::MlKemShared
             | Self::Hse1SealChunk => &[],
         }
     }

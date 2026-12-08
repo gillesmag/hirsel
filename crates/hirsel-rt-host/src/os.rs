@@ -445,11 +445,7 @@ unsafe fn foreign_root(
     // SAFETY: the typed Dir designates immutable entry or dynamic grant metadata.
     unsafe {
         let provider = hirsel_core_capability_provider(context, handle).as_ref()?;
-        let os_issue: unsafe extern "C" fn(*mut u8, *mut Request, u64) -> Step = issue;
-        if !std::ptr::fn_addr_eq(provider.issue, os_issue)
-            || !std::ptr::fn_addr_eq(provider.wait, WAIT)
-            || !std::ptr::fn_addr_eq(provider.deliver, crate::provider::DELIVER)
-        {
+        if !is_os_provider(provider) {
             return None;
         }
         let key = hirsel_core_capability_handle(context, handle);
@@ -476,11 +472,14 @@ pub unsafe fn epoch(state: *mut u8) -> u64 {
 /// pointer calls (`tasks::own_callbacks`).
 #[inline(always)]
 pub(crate) fn owns(provider: &Provider) -> bool {
-    hirsel_rt_kernel::tasks::own_callbacks(
-        std::ptr::fn_addr_eq(provider.wait, WAIT)
-            && std::ptr::fn_addr_eq(provider.issue, ISSUE)
-            && std::ptr::fn_addr_eq(provider.deliver, crate::provider::DELIVER),
-    )
+    hirsel_rt_kernel::tasks::own_callbacks(is_os_provider(provider))
+}
+
+/// Identity of a live OS provider, including when direct callback dispatch is disabled.
+pub(crate) fn is_os_provider(provider: &Provider) -> bool {
+    std::ptr::fn_addr_eq(provider.wait, WAIT)
+        && std::ptr::fn_addr_eq(provider.issue, ISSUE)
+        && std::ptr::fn_addr_eq(provider.deliver, crate::provider::DELIVER)
 }
 
 #[unsafe(export_name = "hirsel_rt_provider_os_epoch")]

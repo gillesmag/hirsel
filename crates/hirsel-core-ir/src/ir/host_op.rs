@@ -208,6 +208,8 @@ pub enum HostOp {
     Hse1Seal = 275,
     /// `hse1.seal_chunk`: the next chunk sealed in place, its tag appended.
     Hse1SealChunk = 276,
+    MlKemDraw = 277,
+    MlKemShared = 278,
     /// A stream's terminal size, as `cols | rows << 16`, or 0 for none.
     StdoutSize = hirsel_core_ids::host_op::TERM_SIZE as isize,
     /// `stdin.read_secret`: an echo-off line, sealed by the host.
@@ -363,6 +365,8 @@ impl HostOp {
         HostOp::Hse1OpenChunk,
         HostOp::Hse1Seal,
         HostOp::Hse1SealChunk,
+        HostOp::MlKemDraw,
+        HostOp::MlKemShared,
         HostOp::SecretDeriveArgon2id,
         HostOp::SecretWrap,
         HostOp::SecretUnwrap,

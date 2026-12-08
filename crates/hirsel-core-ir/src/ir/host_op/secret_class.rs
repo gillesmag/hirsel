@@ -4,7 +4,9 @@ impl HostOp {
     pub const fn is_secret_key(self) -> bool {
         matches!(
             self,
-            Self::SecretTicketKey
+            Self::MlKemDraw
+                | Self::MlKemShared
+                | Self::SecretTicketKey
                 | Self::SecretTicketSeal
                 | Self::SecretTicketOpen
                 | Self::SecretWrap

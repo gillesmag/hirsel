@@ -17,12 +17,42 @@ fn plain_record(m: &Module, id: TypeId) -> bool {
             FieldTy::Scalar(s) if !matches!(s, Scalar::F32 | Scalar::F64))))
 }
 
+/// A fixed array or record of such arrays has no writable length, pointers or hooks.
+fn word_storage(m: &Module, place: PlaceTy) -> bool {
+    let PlaceTy::Declared(id) = place else {
+        return false;
+    };
+    let shape = &m.types[id.index()];
+    shape.repr == hirsel_core_layout::Repr::Own
+        && shape.finalizer.is_none()
+        && shape.clone.is_none()
+        && matches!(&shape.body, ShapeBody::Record(fields)
+            if !fields.is_empty() && fields.iter().all(|f|
+                matches!(&f.ty, FieldTy::Array(elem, _) if matches!(**elem,
+                    FieldTy::Scalar(s) if Ty::Scalar(s).int().is_some()))))
+}
+
 // Strip only identity projections. A field, element, byte offset or a load
 // from memory cannot turn an ordinary pointer into a borrowed buffer header.
-fn origin(b: &Body, pointers: &[Option<AddressId>], mut address: AddressId) -> AddressBase {
+fn origin(b: &Body, pointers: &[Option<AddressId>], address: AddressId) -> AddressBase {
+    projection_root(b, pointers, address, false)
+}
+
+fn projection_root(
+    b: &Body,
+    pointers: &[Option<AddressId>],
+    mut address: AddressId,
+    allow_fields: bool,
+) -> AddressBase {
     loop {
         let a = &b.addresses[address.index()];
-        if a.steps.len != 0 {
+        if !a
+            .steps
+            .get(&b.pools.steps)
+            .unwrap()
+            .iter()
+            .all(|step| allow_fields && matches!(step, Step::Field(_)))
+        {
             return AddressBase::Address(address);
         }
         match a.base {
@@ -70,14 +100,18 @@ pub fn check(
             Param::Value(Ty::Ptr(_)) => true,
             Param::Value(_) => false,
             Param::Address { place, loan } => {
-                loan != Loan::View
-                    || !(byte_header(m, place)
-                        || matches!(place, PlaceTy::Declared(id) if plain_record(m,id)))
+                if word_storage(m, place) {
+                    !matches!(loan, Loan::View | Loan::Mut)
+                } else {
+                    loan != Loan::View
+                        || !(byte_header(m, place)
+                            || matches!(place, PlaceTy::Declared(id) if plain_record(m,id)))
+                }
             }
         })
     {
         return Err(
-            "private kernels require value operands or immutable byte and scalar-record views"
+            "private kernels require values, fixed integer arrays, or immutable byte and scalar-record views"
                 .into(),
         );
     }
@@ -95,24 +129,48 @@ pub fn check(
                 .then_some(v)
         })
         .collect();
-    let mut constants = vec![None; b.values.len()];
+    let array_mut: Vec<_> = sig
+        .params
+        .iter()
+        .zip(&entry[usize::from(dest.is_some())..])
+        .filter_map(|(p, &v)| {
+            matches!(p, Param::Address { place, loan: Loan::Mut }
+            if word_storage(m, *place))
+            .then_some(v)
+        })
+        .collect();
     for &v in entry {
         private[v.index()] = !matches!(b.values[v.index()], Ty::Ptr(_));
     }
     for i in &b.insts {
-        if let Inst::Const { result, bits } = i {
-            constants[result.index()] = Some(*bits);
-        }
         if let Inst::Pointer { result, address } = i {
             pointers[result.index()] = Some(*address);
         }
         if let Inst::Call { call } = i {
             let call = &b.calls[call.index()];
-            if m.signatures[call.signature.index()].dest.is_some()
-                && let Some(&Arg::Address(address)) = call.args.get(&b.pools.args).unwrap().first()
-                && let Some(slot) = direct_slot(b, address)
-            {
-                slots[slot.index()] = true;
+            let signature = &m.signatures[call.signature.index()];
+            let args = call.args.get(&b.pools.args).unwrap();
+            let destinations =
+                signature
+                    .dest
+                    .iter()
+                    .map(|_| true)
+                    .chain(signature.params.iter().map(|param| {
+                        matches!(
+                            param,
+                            Param::Address {
+                                loan: Loan::Mut,
+                                ..
+                            }
+                        )
+                    }));
+            for (arg, writes) in args.iter().zip(destinations) {
+                if writes
+                    && let Arg::Address(a) = *arg
+                    && let Some(slot) = direct_slot(b, a)
+                {
+                    slots[slot.index()] = true;
+                }
             }
         }
         // Once an alias exists a callee or an indirect store can change a slot.
@@ -140,8 +198,14 @@ pub fn check(
             return true;
         }
         let a = &b.addresses[address.index()];
-        matches!(base_origin(a.base), AddressBase::Value(v) if Some(v) == dest)
-            && matches!(a.steps.get(&b.pools.steps).unwrap(), [] | [Step::Field(_)])
+        let steps = a.steps.get(&b.pools.steps).unwrap();
+        match base_origin(a.base) {
+            AddressBase::Value(v) if Some(v) == dest => matches!(steps, [] | [Step::Field(_)]),
+            AddressBase::Value(v) if array_mut.contains(&v) => {
+                matches!(steps, [Step::Field(_), Step::Element(_)])
+            }
+            _ => false,
+        }
     };
     let operands: Vec<_> = b
         .insts
@@ -197,6 +261,7 @@ pub fn check(
         let taint = uses.iter().any(|&v| private[v]);
         match *i {
             Inst::Const { .. }
+            | Inst::ReadStatic { .. }
             | Inst::StorageLive { .. }
             | Inst::StorageDead { .. }
             | Inst::LayoutConst { .. }
@@ -220,14 +285,12 @@ pub fn check(
             }
             Inst::Store { address, .. } if writable(address) => {}
             Inst::Unary { op, .. } if !taint || matches!(op, UnaryOp::BitNot | UnaryOp::Not) => {}
-            Inst::Binary {
-                op, left, right, ..
-            } => {
+            Inst::Binary { op, right, .. } => {
                 let allowed = match op {
                     BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => true,
-                    BinaryOp::Shl | BinaryOp::Shr => constants[right.index()].is_some_and(|count| {
-                        matches!(b.values[left.index()], Ty::Scalar(s) if count < s.size() * 8)
-                    }),
+                    // Shifts can fail only on their count. A private word and
+                    // a public count produce the same control and address trace.
+                    BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Rotl => !private[right.index()],
                     _ => false,
                 };
                 if taint && !allowed {
@@ -243,6 +306,7 @@ pub fn check(
                 let call = &b.calls[call.index()];
                 match call.callee {
                     Callee::Runtime(RtOp::CtBarrier) => continue,
+                    Callee::Runtime(RtOp::WorkSteps) if !taint => continue,
                     Callee::Direct(f)
                         if checked(
                             &m.instances[m.functions[f.index()].instance.index()].definition,
@@ -262,6 +326,13 @@ pub fn check(
                     let Arg::Address(a) = arg else {
                         return Err("private call requires a proven view".into());
                     };
+                    if loan == Loan::Mut
+                        && word_storage(m, place)
+                        && matches!(projection_root(b, &pointers, a, true),
+                            AddressBase::Value(v) if array_mut.contains(&v))
+                    {
+                        continue;
+                    }
                     let public_shape = !byte_header(m, place)
                         || matches!(origin(b, &pointers, a), AddressBase::Value(v) if public_buffers.contains(&v));
                     if loan != Loan::View || !public_shape {

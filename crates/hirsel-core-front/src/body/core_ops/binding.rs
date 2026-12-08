@@ -493,6 +493,8 @@ operations! {
     ("secret", "scram_sha256", Lane::Runtime(Kernel::Net(HostOp::ScramSha256)), "B", "small-host-impl-1576", false),
     ("secret", "scram_final_len", Lane::Runtime(Kernel::Net(HostOp::ScramFinalLen)), "B", "small-host-impl-1576", false),
     ("secret", "scram_verify", Lane::Runtime(Kernel::Net(HostOp::ScramVerify)), "B", "small-host-impl-1576", false),
+    ("mlkem", "draw_private", Lane::Runtime(Kernel::Net(HostOp::MlKemDraw)), "B", "pqc-phase-1b", true),
+    ("mlkem", "shared_secret", Lane::Runtime(Kernel::Net(HostOp::MlKemShared)), "B", "pqc-phase-1b", true),
     ("secret", "ticket_key", Lane::Runtime(Kernel::Net(HostOp::SecretTicketKey)), "B", "tls-ticket-9209", false),
     ("secret", "ticket_seal", Lane::Runtime(Kernel::Net(HostOp::SecretTicketSeal)), "B", "tls-ticket-9209", false),
     ("secret", "ticket_open", Lane::Runtime(Kernel::Net(HostOp::SecretTicketOpen)), "B", "tls-ticket-9209", false),

@@ -24,6 +24,8 @@ pub mod kdf;
 pub mod key;
 pub mod key_share;
 mod mac;
+mod mlkem;
+pub use mlkem::{hirsel_core_mlkem_draw, hirsel_core_mlkem_shared};
 pub mod sink;
 pub use mac::*;
 pub mod redact;
@@ -86,6 +88,8 @@ pub enum Made {
     /// The agreed value of a share the program could not compute (`secret.agree`),
     /// designated by its `MEDIA_AGREEMENT` delivery position under a tape (0 otherwise).
     Agreed(u64),
+    /// A KDF-only ML-KEM result in the unit's seal ordinal sequence.
+    KemShared(u64),
 }
 
 impl Origin {
@@ -113,7 +117,8 @@ impl Origin {
             | Made::Fetched(_)
             | Made::GeneratedSigningKey(_)
             | Made::Prompted(_)
-            | Made::Agreed(_) => true,
+            | Made::Agreed(_)
+            | Made::KemShared(_) => true,
             Made::Sealed(_) => false,
             Made::Derived { opaque, .. } | Made::Unwrapped { opaque, .. } => opaque,
         }
@@ -131,6 +136,7 @@ impl Origin {
             Made::GeneratedSigningKey(ordinal) => (5, ordinal),
             Made::Prompted(ordinal) => (6, ordinal),
             Made::Agreed(ordinal) => (7, ordinal),
+            Made::KemShared(ordinal) => (8, ordinal),
         }
     }
 

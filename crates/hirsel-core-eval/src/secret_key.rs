@@ -1,3 +1,5 @@
+#[path = "secret_mlkem.rs"]
+mod mlkem;
 #[path = "secret_ticket.rs"]
 mod ticket;
 use super::*;

@@ -1,6 +1,33 @@
 use super::*;
 
+fn mlkem_kernel_entry(caller: &DefPath, callee: &DefPath) -> bool {
+    (caller.is_core("mlkem.seed_key")
+        && (callee.is_core("mlkem_hash.expand_seed")
+            || callee.is_core("mlkem_engine.generate_rows")))
+        || (caller.is_core("mlkem.encap_into") && callee.is_core("mlkem_engine.encapsulate"))
+        || (caller.is_core("mlkem.decap_into") && callee.is_core("mlkem_engine.decapsulate"))
+}
+
 impl Cx<'_, '_, '_> {
+    pub(super) fn refuse_private_call(
+        &mut self,
+        callee: &crate::decls::FnDecl,
+        at: NodeId,
+    ) -> bool {
+        if !callee.private_kernel
+            || self.fd.private_kernel
+            || mlkem_kernel_entry(&self.fd.path, &callee.path)
+        {
+            return false;
+        }
+        self.refuse(
+            "CT-1",
+            at,
+            "private kernel calls require a checked private kernel",
+        );
+        true
+    }
+
     pub(in crate::body) fn opaque_method_detail(
         &mut self,
         before: usize,

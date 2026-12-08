@@ -799,6 +799,8 @@ tags!(HostOp {
     248 => Hse1Seal,
     249 => Hse1SealChunk,
     250 => PlacesScope,
+    251 => MlKemDraw,
+    252 => MlKemShared,
 });
 
 tags!(RaiseCause {

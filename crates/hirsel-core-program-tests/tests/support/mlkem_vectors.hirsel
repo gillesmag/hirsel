@@ -1,0 +1,77 @@
+// These vector-only entries are compiled into the core.mlkem test module.
+// The C caller supplies published fixtures and observes outputs and erasure.
+fn keygen_vector(row: Bytes) -> bool {
+    let mut public: Bytes = list.with_capacity(1184)
+    let key = result.unwrap(seed_key(list.slice(row, 0, 64), mut public))
+    let dk = list.slice(row, 1248, 3648)
+    public == list.slice(row, 64, 1248)
+        && public == list.slice(dk, 1152, 2336)
+        && bytebuf.view_inline(key.s.p0, 0, 384) == list.slice(dk, 0, 384)
+        && bytebuf.view_inline(key.s.p1, 0, 384) == list.slice(dk, 384, 768)
+        && bytebuf.view_inline(key.s.p2, 0, 384) == list.slice(dk, 768, 1152)
+        && bytebuf.view_inline(key.hashed, 0, 32) == list.slice(dk, 2336, 2368)
+        && bytebuf.view_inline(key.z, 0, 32) == list.slice(dk, 2368, 2400)
+}
+
+fn encap_vector(row: Bytes) -> bool {
+    let ek = list.slice(row, 32, 1216)
+    let key = result.unwrap(public_from_bytes(Kem768, ek))
+    let mut w = result.unwrap(workspace())
+    for i in 0u64 .. 32 {
+        w.draw[i] = row[i]
+    }
+    encap_into(key, mut w)
+    let h = sha3.hash256(ek)
+    bytebuf.view_inline(h, 0, 32) == list.slice(row, 1216, 1248)
+        && bytebuf.view_inline(w.wire, 0, 1088) == list.slice(row, 1248, 2336)
+        && bytebuf.view_inline(w.key, 0, 32) == list.slice(row, 2336, 2368)
+}
+
+fn seeded_vector(row: Bytes) -> bool {
+    let mut public: Bytes = list.with_capacity(1184)
+    let key = result.unwrap(seed_key(list.slice(row, 0, 64), mut public))
+    let mut w = result.unwrap(workspace())
+    for i in 0u64 .. 1088 {
+        w.wire[i] = row[1280 + i]
+    }
+    decap_into(key, mut w)
+    public == list.slice(row, 64, 1248)
+        && bytebuf.view_inline(key.hashed, 0, 32) == list.slice(row, 1248, 1280)
+        && bytebuf.view_inline(w.key, 0, 32) == list.slice(row, 2368, 2400)
+}
+
+fn expanded_vector(row: Bytes, budget: u64, mut out: Bytes) -> bool {
+    let dk = list.slice(row, 0, 2400)
+    if !expanded_key_ok(dk) {
+        return false
+    }
+    let mut key = result.unwrap(empty_key())
+    for i in 0u64 .. 384 {
+        key.s.p0[i] = dk[i]
+        key.s.p1[i] = dk[384 + i]
+        key.s.p2[i] = dk[768 + i]
+        key.t.p0[i] = dk[1152 + i]
+        key.t.p1[i] = dk[1536 + i]
+        key.t.p2[i] = dk[1920 + i]
+    }
+    for i in 0u64 .. 32 {
+        key.rho[i] = dk[2304 + i]
+        key.hashed[i] = dk[2336 + i]
+        key.z[i] = dk[2368 + i]
+    }
+    mlkem_engine.expand_matrix(list.slice(dk, 2304, 2336), mut key.a)
+    let mut w = result.unwrap(workspace())
+    for i in 0u64 .. 1088 {
+        w.wire[i] = row[2400 + i]
+    }
+    let result = bound steps budget {
+        let mut work = take w
+        decap_into(key, mut work)
+        take work
+    }
+    match result {
+        Ok(take work) => bytebuf.append_inline(mut out, work.key, 0, 32),
+        Error(OutOfTime(steps: used, ..)) => budget == 4095 && used == budget,
+        _ => false,
+    }
+}

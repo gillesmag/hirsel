@@ -95,6 +95,48 @@ impl SourceProgram {
             .collect::<Vec<_>>();
         Self::checked(checked, roots)
     }
+    /// Link a core definition as the entry to a native ABI law. Private kernels
+    /// take fixed borrowed storage directly from the trusted caller.
+    pub fn core_entries(paths: &[&str]) -> (Self, HashMap<String, FuncId>) {
+        Self::core_fixture_entries(paths, None)
+    }
+
+    pub fn core_fixture_entries(
+        paths: &[&str],
+        fixture: Option<(&str, &str)>,
+    ) -> (Self, HashMap<String, FuncId>) {
+        let checked = if let Some((module, fixture)) = fixture {
+            let files = tempfile::tempdir().unwrap();
+            let app = files.path().join("main.hirsel");
+            std::fs::write(&app, "").unwrap();
+            let mut manifest =
+                crate::source_manifest("", app, &crate::repo().join("core/core"), "main");
+            let core = manifest
+                .packages
+                .iter_mut()
+                .find(|p| p.package == package("core"))
+                .unwrap();
+            let unit = core
+                .sources
+                .iter_mut()
+                .find(|s| s.modules == [module])
+                .unwrap();
+            let source = std::fs::read_to_string(&unit.file).unwrap();
+            unit.file = files.path().join(format!("{module}.hirsel"));
+            std::fs::write(&unit.file, format!("{source}\n{fixture}")).unwrap();
+            Checked::check(manifest, files, None)
+        } else {
+            Checked::source("", None)
+        };
+        if let Some(d) = checked.product.diagnostics.first() {
+            panic!("{}", checked.product.render_refusal(d).unwrap());
+        }
+        let entries = paths
+            .iter()
+            .map(|path| Identity::plain(DefPath::from_full(path).unwrap()))
+            .collect();
+        Self::checked(checked, entries)
+    }
     #[cfg(test)]
     pub(crate) fn from_inputs(
         index: &hirsel_core_resolve::NameIndex,

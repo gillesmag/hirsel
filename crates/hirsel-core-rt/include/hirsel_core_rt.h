@@ -249,6 +249,8 @@ bool hirsel_core_arc_decrement_for_replay(void *node);
 HirselCoreAllocation hirsel_core_task_start(HirselCoreContext *);
 HirselCoreAllocation hirsel_core_resource_alloc(const HirselCoreContext *,
     size_t bytes, size_t alignment, uint64_t logical_field_storage, uint64_t grant);
+HirselCoreAllocation hirsel_core_private_resource_alloc(const HirselCoreContext *,
+    size_t bytes, size_t alignment, uint64_t logical_field_storage, uint64_t grant);
 void hirsel_core_finalizer_begin(HirselCoreContext *, void *resource);
 void hirsel_core_finalizer_end(HirselCoreContext *, void *resource);
 void hirsel_core_resource_free(void *resource, uint64_t logical_field_storage);

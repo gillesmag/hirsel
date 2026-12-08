@@ -200,10 +200,7 @@ impl Function<'_, '_, '_> {
                     ) => memory_layout::NATIVE_PLAIN,
                     _ => memory_layout::NATIVE_GRAPH,
                 };
-                let resource = match *kind {
-                    AllocKind::Resource { grant, .. } => Some(grant),
-                    _ => None,
-                };
+                let resource = kind.resource_allocator(&self.input.types);
                 let counted = kind.counted();
                 let charge = self.get(charge);
                 let carrier = matches!(size, AllocSize::Capacity(_));
@@ -297,14 +294,14 @@ impl Function<'_, '_, '_> {
                         )?
                     };
                     [r[0], r[1], r[2]]
-                } else if let Some(grant) = resource {
+                } else if let Some((allocator, grant)) = resource {
                     let storage = self.b.ins().iadd_imm_s(
                         charge,
                         -(hirsel_core_layout::charge::CAUSE_CELL as i64) - grant as i64,
                     );
                     let grant = self.b.ins().iconst(types::I64, grant as i64);
                     let resource = self.c_call(
-                        hirsel_core_resource_alloc,
+                        allocator,
                         &[p, u, u, u, u],
                         &[p, u, u],
                         &[ctx, size, align, storage, grant],

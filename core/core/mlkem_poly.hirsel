@@ -1,0 +1,122 @@
+// FIPS 203, algorithms 9 through 12. Coefficients are canonical residues
+// modulo 3329, including between every pair of butterflies.
+const Q: u32 = 3329
+
+// Input is in [0, 2q). An underflow has bit 31 set.
+@private_kernel
+fn reduce_once(x: u32) -> u32 noalloc {
+    let d = int.wrapping_sub(x, Q)
+    let mask = int.wrapping_neg(d >> 31)
+    int.wrapping_add(d, mask & Q)
+}
+
+@private_kernel
+pkg fn add(x: u32, y: u32) -> u32 noalloc {
+    reduce_once(int.wrapping_add(x, y))
+}
+
+@private_kernel
+pkg fn sub(x: u32, y: u32) -> u32 noalloc {
+    reduce_once(int.wrapping_sub(int.wrapping_add(x, Q), y))
+}
+
+// floor(2^32/q) = 1290167. For a product below q^2 the quotient estimate
+// is either exact or one too small.
+@private_kernel
+pkg fn mul(x: u32, y: u32) -> u32 noalloc {
+    let product = int.wrapping_mul(x, y)
+    let wide: u64 = int.widen(product)
+    let quotient: u32 = int.truncate(int.wrapping_mul(wide, 1290167) >> 32)
+    reduce_once(int.wrapping_sub(product, int.wrapping_mul(quotient, Q)))
+}
+
+fn roots() -> Inline[u32, 128] noalloc {
+    let mut table: Inline[u32, 128] = [0; 128]
+    let mut power = 1u32
+    for i in 0u64 .. 128 {
+        let mut rev = 0u64
+        for bit in 0u64 .. 7 {
+            rev = 2 * rev + ((i >> bit) & 1)
+        }
+        table[rev] = power
+        power = (power * 17) % Q
+    }
+    table
+}
+
+const ZETA: Inline[u32, 128] = roots()
+
+@private_kernel
+pkg fn ntt(mut a: Inline[u32, 256]) noalloc {
+    let mut k = 1u64
+    let mut width = 128u64
+    while width >= 2 {
+        let mut start = 0u64
+        while start < 256 {
+            let z = ZETA[k]
+            k += 1
+            for j in start .. (start + width) {
+                let t = mul(z, a[j + width])
+                let x = a[j]
+                a[j] = add(x, t)
+                a[j + width] = sub(x, t)
+            }
+            start += 2 * width
+        }
+        width /= 2
+    }
+}
+
+@private_kernel
+pkg fn inverse(mut a: Inline[u32, 256]) noalloc {
+    let mut k = 127u64
+    let mut width = 2u64
+    while width <= 128 {
+        let mut start = 0u64
+        while start < 256 {
+            let z = ZETA[k]
+            k -= 1
+            for j in start .. (start + width) {
+                let x = a[j]
+                let y = a[j + width]
+                a[j] = add(x, y)
+                a[j + width] = mul(z, sub(y, x))
+            }
+            start += 2 * width
+        }
+        width *= 2
+    }
+    for j in 0u64 .. 256 {
+        a[j] = mul(3303, a[j])
+    }
+}
+
+// acc += a*b in the incomplete NTT domain. Pair 2i uses zeta[64+i]
+// and pair 2i+1 uses its negative (FIPS 203, Appendix A).
+@private_kernel
+pkg fn multiply_add(mut acc: Inline[u32, 256], a: Inline[u32, 256], b: Inline[u32, 256]) noalloc {
+    for pair in 0u64 .. 128 {
+        let z = ZETA[64 + pair / 2]
+        let gamma = if (pair & 1) == 0 {
+            z
+        } else {
+            sub(0, z)
+        }
+        let j = 2 * pair
+        let diagonal = mul(a[j + 1], b[j + 1])
+        acc[j] = add(acc[j], add(mul(a[j], b[j]), mul(gamma, diagonal)))
+        acc[j + 1] = add(acc[j + 1], add(mul(a[j], b[j + 1]), mul(a[j + 1], b[j])))
+    }
+}
+
+// FIPS 203, section 4.2.1: round((2^d/q)*x) modulo 2^d. The supported
+// scale factors are 2, 16 and 1024. The numerator fits within 22 bits.
+@private_kernel
+pkg fn compress(x: u32, scale: u32) -> u32 noalloc {
+    let n = int.wrapping_add(int.wrapping_mul(x, scale), 1664)
+    let wide: u64 = int.widen(n)
+    let q0: u32 = int.truncate(int.wrapping_mul(wide, 1290167) >> 32)
+    let r = int.wrapping_sub(n, int.wrapping_mul(q0, Q))
+    let correction = int.wrapping_sub(r, Q) >> 31
+    int.wrapping_sub(int.wrapping_add(q0, 1), correction) & int.wrapping_sub(scale, 1)
+}

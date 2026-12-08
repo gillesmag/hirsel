@@ -208,6 +208,13 @@ pub mod table {
     pub const X25519_AGREE: Work = Work::per(0).with(256);
     /// `secret.agree` over P-256: no units, the scalar multiplication only.
     pub const P256_AGREE: Work = Work::per(0).with(512);
+    /// One Keccak-f[1600] on a fixed state.
+    pub const KECCAK_F: Work = Work::per(0).with(64);
+    /// Fixed-size FIPS 203 kernels, including their private hash invocations.
+    /// Public matrix expansion is charged as each public draw is consumed.
+    pub const MLKEM768_GENERATE_ROWS: Work = Work::per(0).with(2048);
+    pub const MLKEM768_ENCAPSULATE: Work = Work::per(0).with(2048);
+    pub const MLKEM768_DECAPSULATE: Work = Work::per(0).with(4096);
     /// One key `hashbank.patch` removes or adds: no units, the bounded edit
     /// only (core.md, "Hash bank").
     pub const BANK_KEY: Work = Work::per(0).with(64);
@@ -228,6 +235,10 @@ pub mod code {
     pub const BANK_KEY: u64 = 7;
     pub const CRC32C: u64 = 8;
     pub const CRC64: u64 = 9;
+    pub const KECCAK_F: u64 = 10;
+    pub const MLKEM768_GENERATE_ROWS: u64 = 11;
+    pub const MLKEM768_ENCAPSULATE: u64 = 12;
+    pub const MLKEM768_DECAPSULATE: u64 = 13;
 
     /// The table row a core-source code names.
     pub fn work(code: u64) -> Option<Work> {
@@ -242,6 +253,10 @@ pub mod code {
             BANK_KEY => table::BANK_KEY,
             CRC32C => table::CRC32C,
             CRC64 => table::CRC64,
+            KECCAK_F => table::KECCAK_F,
+            MLKEM768_GENERATE_ROWS => table::MLKEM768_GENERATE_ROWS,
+            MLKEM768_ENCAPSULATE => table::MLKEM768_ENCAPSULATE,
+            MLKEM768_DECAPSULATE => table::MLKEM768_DECAPSULATE,
             _ => return None,
         })
     }

@@ -604,6 +604,8 @@ HirselCoreHostOutcome hirsel_core_secret_jws_hmac_sign(HirselCoreContext *, uint
 HirselCoreHostOutcome hirsel_core_secret_jws_hmac_verify(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, uint64_t, uint64_t);
 /* Key operations: SECRET_MAC modes 2 wrap, 3 unwrap, 4 sign, 22 public_key, 23 tls_server_verify; error
    tag is the KeyError case plus one (Denied 1, Invalid 2, Tampered 3, Capacity 4). */
+HirselCoreHostOutcome hirsel_core_mlkem_draw(HirselCoreContext *, uint64_t, HirselCoreBuffer *, uint64_t);
+HirselCoreHostOutcome hirsel_core_mlkem_shared(HirselCoreContext *, const HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_ticket_key(HirselCoreContext *, uint64_t, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_ticket_seal(HirselCoreContext *, uint64_t, uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_ticket_open(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, HirselCoreBuffer *, uint64_t);

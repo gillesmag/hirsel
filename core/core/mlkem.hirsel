@@ -1,0 +1,296 @@
+pub type Set = Kem768()
+
+pub opaque resource type EncapKey {
+    wire: Inline[u8, 1184]
+}
+
+pub opaque resource type DecapKey {
+    a: mlkem_engine.Matrix,
+    s: mlkem_engine.Vector,
+    t: mlkem_engine.Vector,
+    rho: Inline[u8, 32],
+    hashed: Inline[u8, 32],
+    z: Inline[u8, 32]
+}
+
+// Allocate these slots while they still contain only zeros. The private
+// resource allocator owns their erasure on every subsequent exit.
+resource type Workspace {
+    a: mlkem_engine.Matrix,
+    w: mlkem_engine.Work,
+    sponge: mlkem_engine.Sponge,
+    secrets: mlkem_engine.Secrets,
+    c: mlkem_engine.Ciphertext,
+    t: mlkem_engine.Vector,
+    draw: Inline[u8, 32],
+    coins: Inline[u8, 32],
+    key: Inline[u8, 32],
+    wire: Inline[u8, 1088],
+    ek: Inline[u8, 1184]
+}
+
+fn zero_vector() -> mlkem_engine.Vector noalloc {
+    mlkem_engine.Vector(p0: [0; 384], p1: [0; 384], p2: [0; 384])
+}
+
+fn empty_matrix() -> mlkem_engine.Matrix noalloc {
+    mlkem_engine.Matrix(
+        a00: [0; 256],
+        a01: [0; 256],
+        a02: [0; 256],
+        a10: [0; 256],
+        a11: [0; 256],
+        a12: [0; 256],
+        a20: [0; 256],
+        a21: [0; 256],
+        a22: [0; 256],
+    )
+}
+
+fn workspace() -> Result[Workspace, KeyError] {
+    match Workspace(
+        a: empty_matrix(),
+        w: mlkem_engine.Work(
+            r0: [0; 256],
+            r1: [0; 256],
+            r2: [0; 256],
+            t0: [0; 256],
+            t1: [0; 256],
+            t2: [0; 256],
+            sum: [0; 256],
+            noise: [0; 256],
+            prf: [0; 128],
+        ),
+        sponge: mlkem_engine.Sponge(state: [0; 25], row: [0; 5]),
+        secrets: mlkem_engine.Secrets(
+            message: [0; 32],
+            candidate: [0; 32],
+            coins: [0; 32],
+            fallback: [0; 32],
+            reencryption: [0; 1088],
+        ),
+        c: mlkem_engine.Ciphertext(u0: [0; 320], u1: [0; 320], u2: [0; 320], v: [0; 128]),
+        t: zero_vector(),
+        draw: [0; 32],
+        coins: [0; 32],
+        key: [0; 32],
+        wire: [0; 1088],
+        ek: [0; 1184],
+    ) {
+        Ok(take w) => Ok(take w),
+        Error((capacity, _)) => Error(Capacity(capacity)),
+    }
+}
+
+fn empty_key() -> Result[DecapKey, KeyError] {
+    match DecapKey(
+        a: empty_matrix(),
+        s: zero_vector(),
+        t: zero_vector(),
+        rho: [0; 32],
+        hashed: [0; 32],
+        z: [0; 32],
+    ) {
+        Ok(take k) => Ok(take k),
+        Error((capacity, _)) => Error(Capacity(capacity)),
+    }
+}
+
+// Deterministic FIPS 203 KeyGen_internal. The caller supplies d || z.
+fn seed_key(seed: Bytes, mut public: Bytes) -> Result[DecapKey, KeyError] {
+    if list.len(seed) != 64 {
+        return Error(Invalid)
+    }
+    let spare = list.capacity(public) - list.len(public)
+    if spare < 1184 {
+        return Error(Capacity(Capacity(requested: 1184, available: spare)))
+    }
+    let mut w = workspace()?
+    let mut key = empty_key()?
+    for i in 0u64 .. 32 {
+        w.draw[i] = seed[i]
+        key.z[i] = seed[32 + i]
+    }
+    mlkem_hash.expand_seed(
+        view w.draw,
+        mut key.rho,
+        mut w.coins,
+        mut w.sponge.state,
+        mut w.sponge.row,
+    )
+    mlkem_engine.expand_matrix(bytebuf.view_inline(key.rho, 0, 32), mut key.a)
+    mlkem_engine.generate_rows(
+        view w.coins,
+        view key.a,
+        mut key.s,
+        mut key.t,
+        mut w.w,
+        mut w.sponge,
+    )
+    for i in 0u64 .. 384 {
+        w.ek[i] = key.t.p0[i]
+        w.ek[384 + i] = key.t.p1[i]
+        w.ek[768 + i] = key.t.p2[i]
+    }
+    for i in 0u64 .. 32 {
+        w.ek[1152 + i] = key.rho[i]
+    }
+    key.hashed = sha3.hash256(bytebuf.view_inline(w.ek, 0, 1184))
+    let _ = bytebuf.append_inline(mut public, w.ek, 0, 1184)
+    Ok(take key)
+}
+
+fn encap_into(ek: EncapKey, mut w: Workspace) noalloc {
+    let wire = bytebuf.view_inline(ek.wire, 0, 1184)
+    let hashed = sha3.hash256(wire)
+    mlkem_engine.expand_matrix(list.slice(wire, 1152, 1184), mut w.a)
+    for i in 0u64 .. 384 {
+        w.t.p0[i] = wire[i]
+        w.t.p1[i] = wire[384 + i]
+        w.t.p2[i] = wire[768 + i]
+    }
+    mlkem_engine.encapsulate(
+        view w.draw,
+        view hashed,
+        view w.a,
+        view w.t,
+        mut w.key,
+        mut w.coins,
+        mut w.c,
+        mut w.w,
+        mut w.sponge,
+    )
+    for i in 0u64 .. 320 {
+        w.wire[i] = w.c.u0[i]
+        w.wire[320 + i] = w.c.u1[i]
+        w.wire[640 + i] = w.c.u2[i]
+    }
+    for i in 0u64 .. 128 {
+        w.wire[960 + i] = w.c.v[i]
+    }
+}
+
+fn decap_into(key: DecapKey, mut w: Workspace) noalloc {
+    mlkem_engine.decapsulate(
+        view key.s,
+        view key.t,
+        view key.a,
+        view key.hashed,
+        view key.z,
+        view w.wire,
+        mut w.key,
+        mut w.secrets,
+        mut w.c,
+        mut w.w,
+        mut w.sponge,
+    )
+}
+
+// These two host operations form the boundary around the Hirsel kernel. Entropy
+// is written into mechanically erased storage. The shared key leaves the
+// kernel as a KDF-only designation.
+fn draw_private(r: Random, mut dest: Bytes) -> Result[u64, KeyError]
+
+fn shared_secret(input: Bytes) -> Result[Secret, KeyError]
+
+fn random_bytes(r: Random, size: u64) -> Result[Bytes, KeyError] {
+    let mut draw = match ct.private_buffer(size) {
+        Ok(take buffer) => take buffer,
+        Error(c) => {
+            return Error(Capacity(c))
+        },
+    }
+    let _ = draw_private(r, mut draw)?
+    Ok(take draw)
+}
+
+pub fn generate(set: Set, r: Random, mut public: Bytes) -> Result[DecapKey, KeyError] {
+    let seed = random_bytes(r, 64)?
+    seed_key(seed, mut public)
+}
+
+pub fn encapsulate(key: EncapKey, r: Random, mut enc: Bytes) -> Result[Secret, KeyError] {
+    let spare = list.capacity(enc) - list.len(enc)
+    if spare < 1088 {
+        return Error(Capacity(Capacity(requested: 1088, available: spare)))
+    }
+    let mut w = workspace()?
+    let draw = random_bytes(r, 32)?
+    for i in 0u64 .. 32 {
+        w.draw[i] = draw[i]
+    }
+    encap_into(key, mut w)
+    let secret = shared_secret(bytebuf.view_inline(w.key, 0, 32))?
+    let _ = bytebuf.append_inline(mut enc, w.wire, 0, 1088)
+    Ok(take secret)
+}
+
+pub fn decapsulate(key: DecapKey, enc: Bytes) -> Result[Secret, KeyError] {
+    if list.len(enc) != 1088 {
+        return Error(Invalid)
+    }
+    let mut w = workspace()?
+    for i in 0u64 .. 1088 {
+        w.wire[i] = enc[i]
+    }
+    decap_into(key, mut w)
+    shared_secret(bytebuf.view_inline(w.key, 0, 32))
+}
+
+/// FIPS 203 section 7.2. The first 1152 bytes encode 768 field elements.
+/// The final 32 bytes are the unrestricted public matrix seed.
+pub fn public_from_bytes(set: Set, wire: Bytes) -> Result[EncapKey, KeyError] {
+    if list.len(wire) != 1184 {
+        return Error(Invalid)
+    }
+    int.work_steps(0, 768)
+    for i in 0u64 .. 384 {
+        let x: u32 = int.widen(wire[3 * i])
+        let y: u32 = int.widen(wire[3 * i + 1])
+        let z: u32 = int.widen(wire[3 * i + 2])
+        if (x | ((y & 15) << 8)) >= 3329 || ((y >> 4) | (z << 4)) >= 3329 {
+            return Error(Invalid)
+        }
+    }
+    let mut encoded: Inline[u8, 1184] = [0; 1184]
+    for i in 0u64 .. 1184 {
+        encoded[i] = wire[i]
+    }
+    match EncapKey(wire: encoded) {
+        Ok(take key) => Ok(take key),
+        Error((capacity, _)) => Error(Capacity(capacity)),
+    }
+}
+
+// FIPS 203 section 7.3, the expanded decapsulation-key check. Only the
+// embedded public key and its stored digest are read after the length check.
+pkg fn expanded_key_ok(wire: Bytes) -> bool noalloc {
+    if list.len(wire) != 2400 {
+        return false
+    }
+    let h = sha3.hash256(list.slice(wire, 1152, 2336))
+    list.slice(wire, 2336, 2368) == bytebuf.view_inline(h, 0, 32)
+}
+
+// Final selection in ML-KEM-768.Decaps_internal (FIPS 203, Algorithm 18).
+// The owner computes both G(m' || H(ek))[0:32] and J(z || c) before this
+// call. The only output is the selected secret in caller-owned storage.
+@private_kernel
+pkg fn select_secret(
+    ciphertext: Inline[u8, 1088],
+    reencryption: Inline[u8, 1088],
+    accepted: Inline[u8, 32],
+    rejected: Inline[u8, 32],
+    mut secret: Inline[u8, 32],
+) noalloc {
+    let mut diff = 0u64
+    for i in 0u64 .. 1088 {
+        diff = ct.barrier_u64(diff | int.widen(ciphertext[i] ^ reencryption[i]))
+    }
+    let mask = ct.zero_mask(diff)
+    for i in 0u64 .. 32 {
+        secret[
+            i
+        ] = int.truncate(ct.select_u32(mask, int.widen(accepted[i]), int.widen(rejected[i])))
+    }
+}

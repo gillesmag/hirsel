@@ -55,6 +55,7 @@ pub(in crate::tape) fn word(
                 5 => Made::GeneratedSigningKey(ordinal),
                 6 => Made::Prompted(ordinal),
                 7 => Made::Agreed(ordinal),
+                8 => Made::KemShared(ordinal),
                 // Whether the program held a derived or unwrapped secret's
                 // bytes follows its parent's, which the designation omits.
                 2 | 3 => return Err(Unpacked::Unsupported(DERIVED)),

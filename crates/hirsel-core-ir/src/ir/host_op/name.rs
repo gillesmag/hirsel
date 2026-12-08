@@ -139,6 +139,8 @@ impl HostOp {
             HostOp::SecretVerifyHmacSha512 => "secret_verify_hmac_sha512",
             HostOp::SecretJwsHmacSign => "secret_jws_hmac_sign",
             HostOp::SecretJwsHmacVerify => "secret_jws_hmac_verify",
+            HostOp::MlKemDraw => "mlkem_draw",
+            HostOp::MlKemShared => "mlkem_shared",
             HostOp::SecretTicketKey => "secret_ticket_key",
             HostOp::SecretTicketSeal => "secret_ticket_seal",
             HostOp::SecretTicketOpen => "secret_ticket_open",

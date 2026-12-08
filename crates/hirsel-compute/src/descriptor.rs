@@ -91,12 +91,27 @@ pub fn section(
             (*definition, offset)
         })
         .collect();
+    let private_memory = module
+        .functions
+        .iter()
+        .filter_map(|f| f.body.as_ref())
+        .any(|body| {
+            body.insts.iter().any(|inst| {
+                matches!(inst, hirsel_core_ir::Inst::Alloc { place, kind, .. }
+                    if *place == hirsel_core_ir::AllocPlace::PrivateBytes || kind.private_resource(&module.types))
+            }) || body.calls.iter().any(|call| {
+                matches!(
+                    call.callee,
+                    hirsel_core_ir::Callee::Runtime(hirsel_core_ir::RtOp::CtBarrier)
+                )
+            })
+        });
     let descriptor = json!({"abi":admission.abi, "target":admission.target, "layout":admission.layout,
         "features":admission.features, "state":admission.state.as_ref().map(ToString::to_string),
         "entries":entries, "definitions":definitions, "sites":sites,
         "memoryPages":profile.memory_pages, "stackBytes":profile.stack_bytes,
         "cleanupBytes":profile.cleanup_bytes, "wireBytes":wire_bytes,
-        "mapKey":map_key, "maxNodes":wire_bytes.max(1), "maxDepth":hirsel_core_front::TYPE_DEPTH,
+        "privateMemory":private_memory, "mapKey":map_key, "maxNodes":wire_bytes.max(1), "maxDepth":hirsel_core_front::TYPE_DEPTH,
         "maxBytes":u64::MAX.to_string(), "maxSteps":u64::MAX.to_string()});
     let hash = hirsel_core_ids::hex::encode(&Sha256::digest(serde_json::to_vec(&descriptor)?));
     let data = serde_json::to_vec(&json!({"descriptor":descriptor,"sha256":hash}))?;

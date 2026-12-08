@@ -399,6 +399,7 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
             ("with_value", 2),
         ],
     ),
+    ("mlkem", &[("draw_private", 1), ("shared_secret", 1)]),
     (
         "net",
         &[("narrow", 1), ("permits_connect", 1), ("split", 1)],

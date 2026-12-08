@@ -42,7 +42,7 @@ _Static_assert(sizeof(Block) == 16, "compact block header");
 typedef struct {
     word charge;
     void *resource;
-    unsigned pad;
+    unsigned private_offset;
 } BlockExtra;
 _Static_assert(sizeof(BlockExtra) == 16, "extended block header");
 
@@ -144,7 +144,28 @@ static Block *free_fit(word size, unsigned alignment, unsigned extra, word *payl
 }
 
 
+static Block *next_block(const Block *block) {
+    word next = (uintptr_t)block + (word)block_extent(block);
+    return next == MEMORY_BYTES ? 0 : (Block *)(uintptr_t)next;
+}
+// Count live private blocks so the ordinary reset stays independent of heap size.
+static unsigned private_blocks;
+static unsigned private_offset(Block *b) {
+    return (b->tag & BLOCK_EXTRA) ? block_extra(b)->private_offset : 0;
+}
+static void erase_private(Block *b) {
+    unsigned start = private_offset(b);
+    if (!start) return;
+    volatile unsigned char *block = (volatile unsigned char *)b;
+    for (unsigned i = start; i < block_extent(b); ++i) block[i] = 0;
+    __atomic_signal_fence(__ATOMIC_SEQ_CST);
+    block_extra(b)->private_offset = 0;
+    --private_blocks;
+}
+
 static void heap_reset(word bytes) {
+    for (Block *b = first_block(); private_blocks; b = next_block(b))
+        if (block_live(b)) erase_private(b);
     lent = 0;
     root_bytes = (Payer){0, 0, bytes};
     current_bytes = &root_bytes;
@@ -159,16 +180,13 @@ static void heap_reset(word bytes) {
     *first = (Block){.tag = (unsigned)(MEMORY_BYTES - heap_start())};
     free_insert(first);
 }
-static Block *next_block(const Block *block) {
-    word next = (uintptr_t)block + (word)block_extent(block);
-    return next == MEMORY_BYTES ? 0 : (Block *)(uintptr_t)next;
-}
 static Block *owner(addr payload) {
     unsigned w = ((unsigned *)(uintptr_t)payload)[-1];
     return (Block *)(uintptr_t)((w & BLOCK_BACKPTR) ? (w & ~BLOCK_FLAGS) : (payload - sizeof(Block)));
 }
 // Return a live block to the free lists, merged with free neighbours.
 static void block_free(Block *b) {
+    erase_private(b);
     unsigned extent = block_extent(b);
     b->tag = extent;
     Block *next = next_block(b);
@@ -283,6 +301,15 @@ static addr allocate_block(word charge, word size, unsigned align, word overflow
 static addr allocate(word charge, word size, unsigned align, word overflow, word *available) {
     return allocate_block(charge, size, align, overflow, available, 0);
 }
+static addr allocate_private(word charge, word size, unsigned align, word overflow, word *available) {
+    addr ptr = allocate_block(charge, size, align, overflow, available, 1);
+    if (ptr) {
+        Block *b = owner(ptr);
+        block_extra(b)->private_offset = ptr - (addr)(uintptr_t)b;
+        ++private_blocks;
+    }
+    return ptr;
+}
 static addr lend(addr data, word size, word charge, unsigned overflow, word *available) {
     if (overflow || charge > current_bytes->room) { *available=current_bytes->room; return 0; }
     Lent *entry = (Lent *)(uintptr_t)(data + ((size + 7) & ~7ull));
@@ -366,7 +393,9 @@ static unsigned move_into(addr dst, word size, addr src, word moved) {
 static addr grow(addr carrier, word charge, unsigned overflow, word size,
                  unsigned alignment, word capacity, word moved, word *available) {
     addr old = load(carrier, sizeof(addr));
-    addr ptr = allocate(charge, size, alignment, overflow, available);
+    addr ptr = old >= heap_start() && private_offset(owner(old))
+        ? allocate_private(charge, size, alignment, overflow, available)
+        : allocate(charge, size, alignment, overflow, available);
     if (!ptr || !move_into(ptr, size, old, moved)) return 0;
     store(carrier, ptr, sizeof(addr));
     store(carrier + 16, capacity, 8);

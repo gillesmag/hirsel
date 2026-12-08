@@ -171,12 +171,12 @@ impl SurvivorKind {
         Ok(match c.u8()? {
             0 => Self::Connection,
             1 => Self::Shared,
-            2 => Self::Designation { origin: tag(c, 6)? },
+            2 => Self::Designation { origin: tag(c, 8)? },
             3 => Self::KeyObject,
             4 => Self::Agreement,
             5 => Self::UdpPool,
             6 => Self::GroupQueue,
-            7 => Self::Sealed { origin: tag(c, 6)? },
+            7 => Self::Sealed { origin: tag(c, 8)? },
             _ => return Err(Corrupt),
         })
     }
@@ -541,7 +541,7 @@ fn snapshot(c: &mut Cursor<'_>, kind: u8) -> Result<bool, Corrupt> {
             c.u32()?;
         }
         7 => {
-            tag(c, 6)?;
+            tag(c, 8)?;
             origin(c)?;
             let text = std::str::from_utf8(c.bytes()?).map_err(|_| Corrupt)?;
             let policy = hirsel_core_net::SecretPolicy::parse(text).ok_or(Corrupt)?;

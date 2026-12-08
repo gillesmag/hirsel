@@ -1,0 +1,29 @@
+// test-vectors
+// Wycheproof's zero agreements are Invalid at the TLS-8 contributory check.
+// All other raw u-coordinates, including twists and noncanonical encodings,
+// must produce the MAC keyed by the exact published shared value.
+// expect: run wycheproof() = 0
+fn wycheproof() -> u64 {
+    let rows = vectors()
+    for i in 0u64 .. 518 {
+        let at = i * 99
+        let mut scalar: Bytes = list.with_capacity(32)
+        list.append(mut scalar, list.slice(rows, at + 3, at + 35))
+        let rng = provide.random_tape(take scalar)
+        let mut public: Bytes = list.with_capacity(32)
+        let share = result.unwrap(secret.key_share(rng, X25519, mut public))
+        let refuse = rows[at + 2] == 1
+        let peer = list.slice(rows, at + 35, at + 67)
+        let expected = list.slice(rows, at + 67, at + 99)
+        let ok = match secret.agree(take share, peer, "mac") {
+            Ok(key) => !refuse && result.unwrap(secret.verify_hmac_sha256(key, b"x", expected)),
+            Error(Invalid) => refuse,
+            _ => false,
+        }
+        if !ok {
+            let id: u16 = list.word_le(rows, at)
+            return int.widen(id)
+        }
+    }
+    0
+}
