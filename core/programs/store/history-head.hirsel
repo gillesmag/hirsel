@@ -31,12 +31,20 @@ pub type HistoryPair {
 
 const ORIGIN_FRAME_BYTES: u64 = 16 + manifest.ORIGIN_PAYLOAD_BYTES
 
-pub type HistoryOrigin: shareable + send {
+pub type OlderPermit: shareable + send {
+    epoch: u64,
+    attempt: Inline[u8, 16]
+}
+
+pub type OriginProof: shareable + send =
+    Permit
+    | Continue(Option[OlderPermit])
+    | Adopt(Option[OlderPermit])
+
+pub opaque type HistoryOrigin: shareable + send {
     epoch: u64,
     attempt: Inline[u8, 16],
-    class: u8,
-    permit_epoch: u64,
-    permit_attempt: Inline[u8, 16]
+    proof: OriginProof
 }
 
 pub type HistoryHead {
@@ -247,7 +255,7 @@ pub fn history_decode_place_tombstone(
     )?
     let seal = manifest.history_frame("head", context, raw, declaration.end, 0x00E0)?
     let origin = history_origin_decode(raw, seal, epoch, 1)?
-    if origin.class != 0 {
+    let Permit = origin.proof else {
         return Error(format.disk_fault("head", declaration.end, Malformed))
     }
     if seal.end != list.len(raw) {
@@ -346,6 +354,93 @@ pub fn history_origin_same_bytes(a: Inline[u8, 16], b: Inline[u8, 16]) -> bool {
     true
 }
 
+fn history_origin_check_older(epoch: u64, older: Option[OlderPermit]) -> Result[(), types.Failure] {
+    if epoch < 2 || epoch >= HISTORY_OPEN_LIMIT {
+        return Error(format.disk_fault("head", 72, Malformed))
+    }
+    if let Some(prior) = older {
+        if prior.epoch < 2 || prior.epoch >= epoch {
+            return Error(format.disk_fault("head", 72, Malformed))
+        }
+    }
+    Ok(())
+}
+
+pub fn history_origin_permit(
+    epoch: u64,
+    attempt: Inline[u8, 16],
+) -> Result[HistoryOrigin, types.Failure] {
+    if epoch == 0 || epoch >= HISTORY_OPEN_LIMIT {
+        return Error(format.disk_fault("head", 72, Malformed))
+    }
+    Ok(HistoryOrigin(epoch, attempt, proof: Permit))
+}
+
+pub fn history_origin_continue(
+    epoch: u64,
+    attempt: Inline[u8, 16],
+    older: Option[OlderPermit],
+) -> Result[HistoryOrigin, types.Failure] {
+    history_origin_check_older(epoch, older)?
+    Ok(HistoryOrigin(epoch, attempt, proof: Continue(older)))
+}
+
+pub fn history_origin_adopt(
+    epoch: u64,
+    attempt: Inline[u8, 16],
+    older: Option[OlderPermit],
+) -> Result[HistoryOrigin, types.Failure] {
+    history_origin_check_older(epoch, older)?
+    Ok(HistoryOrigin(epoch, attempt, proof: Adopt(older)))
+}
+
+pub fn history_origin_epoch(o: HistoryOrigin) -> u64 {
+    o.epoch
+}
+
+pub fn history_origin_attempt(o: HistoryOrigin) -> Inline[u8, 16] {
+    o.attempt
+}
+
+pub fn history_origin_proof(o: HistoryOrigin) -> OriginProof {
+    o.proof
+}
+
+pub fn history_origin_is_permit(o: HistoryOrigin) -> bool {
+    match o.proof {
+        Permit => true,
+        _ => false,
+    }
+}
+
+pub fn history_origin_effective_permit(o: HistoryOrigin) -> Option[OlderPermit] {
+    match o.proof {
+        Permit => Some(OlderPermit(epoch: o.epoch, attempt: o.attempt)),
+        Continue(older) => older,
+        Adopt(older) => older,
+    }
+}
+
+pub fn history_origin_matches(a: HistoryOrigin, b: HistoryOrigin) -> bool {
+    if a.epoch != b.epoch || !history_origin_same_bytes(a.attempt, b.attempt) {
+        return false
+    }
+    match (a.proof, b.proof) {
+        (Permit, Permit) => true,
+        (Continue(None), Continue(None)) => true,
+        (
+            Continue(Some(x)),
+            Continue(Some(y)),
+        ) => x.epoch == y.epoch && history_origin_same_bytes(x.attempt, y.attempt),
+        (Adopt(None), Adopt(None)) => true,
+        (
+            Adopt(Some(x)),
+            Adopt(Some(y)),
+        ) => x.epoch == y.epoch && history_origin_same_bytes(x.attempt, y.attempt),
+        _ => false,
+    }
+}
+
 fn history_origin_decode(
     raw: Bytes,
     frame: format.DiskFrame,
@@ -373,26 +468,48 @@ fn history_origin_decode(
     }
     // Rules O3–O4: ORIGIN.epoch == HEAD.epoch, class in 0..=2, and permit
     // fields match the class invariant.
-    if epoch != head_epoch || head_epoch < min_epoch || class > 2 {
+    if epoch != head_epoch || head_epoch < min_epoch {
         return Error(format.disk_fault("head", at, Malformed))
     }
-    if class == 0 {
-        if permit_epoch != epoch || !history_origin_same_bytes(permit_attempt, attempt) {
-            return Error(format.disk_fault("head", at, Malformed))
-        }
-    } else {
-        if permit_epoch >= epoch {
-            return Error(format.disk_fault("head", at, Malformed))
-        }
-        if permit_epoch == 0 {
-            if !history_origin_zero_bytes(permit_attempt) {
+    let proof = match class {
+        0u8 => {
+            if permit_epoch != epoch || !history_origin_same_bytes(permit_attempt, attempt) {
                 return Error(format.disk_fault("head", at, Malformed))
             }
-        } else if permit_epoch < 2 {
+            Permit
+        },
+        1u8 => {
+            let older = history_origin_decode_older(at, epoch, permit_epoch, permit_attempt)?
+            Continue(older)
+        },
+        2u8 => {
+            let older = history_origin_decode_older(at, epoch, permit_epoch, permit_attempt)?
+            Adopt(older)
+        },
+        _ => return Error(format.disk_fault("head", at, Malformed)),
+    }
+    Ok(HistoryOrigin(epoch, attempt, proof))
+}
+
+fn history_origin_decode_older(
+    at: u64,
+    epoch: u64,
+    permit_epoch: u64,
+    permit_attempt: Inline[u8, 16],
+) -> Result[Option[OlderPermit], types.Failure] {
+    if permit_epoch >= epoch {
+        return Error(format.disk_fault("head", at, Malformed))
+    }
+    if permit_epoch == 0 {
+        if !history_origin_zero_bytes(permit_attempt) {
             return Error(format.disk_fault("head", at, Malformed))
         }
+        return Ok(None)
     }
-    Ok(HistoryOrigin(epoch, attempt, class, permit_epoch, permit_attempt))
+    if permit_epoch < 2 {
+        return Error(format.disk_fault("head", at, Malformed))
+    }
+    Ok(Some(OlderPermit(epoch: permit_epoch, attempt: permit_attempt)))
 }
 
 pub fn history_origin_append(
@@ -408,16 +525,23 @@ pub fn history_origin_append(
             available: list.capacity(raw_bytes),
         ))))
     }
+    let (tag, permit_epoch, permit_attempt) = match origin.proof {
+        Permit => (0u8, origin.epoch, origin.attempt),
+        Continue(None) => (1u8, 0u64, [0u8; 16]),
+        Continue(Some(prior)) => (1u8, prior.epoch, prior.attempt),
+        Adopt(None) => (2u8, 0u64, [0u8; 16]),
+        Adopt(Some(prior)) => (2u8, prior.epoch, prior.attempt),
+    }
     let at = list.len(raw_bytes)
     list.fill(mut raw_bytes, 16, 0u8)
     list.put_word_le(mut raw_bytes, origin.epoch)
     for i in 0u64 .. 16 {
         list.push(mut raw_bytes, origin.attempt[i])
     }
-    list.push(mut raw_bytes, origin.class)
-    list.put_word_le(mut raw_bytes, origin.permit_epoch)
+    list.push(mut raw_bytes, tag)
+    list.put_word_le(mut raw_bytes, permit_epoch)
     for i in 0u64 .. 16 {
-        list.push(mut raw_bytes, origin.permit_attempt[i])
+        list.push(mut raw_bytes, permit_attempt[i])
     }
     types.capacity(format.history_seal(mut raw_bytes, ctx, at, 0x00E0))
 }
@@ -711,13 +835,7 @@ pub fn history_encode_place_tombstone(
     history_origin_append(
         mut raw,
         context,
-        HistoryOrigin(
-            epoch: pair.epoch,
-            attempt: terminal.attempt,
-            class: 0,
-            permit_epoch: pair.epoch,
-            permit_attempt: terminal.attempt,
-        ),
+        HistoryOrigin(epoch: pair.epoch, attempt: terminal.attempt, proof: Permit),
     )
 }
 

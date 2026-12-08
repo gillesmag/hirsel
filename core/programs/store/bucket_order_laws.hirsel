@@ -1063,14 +1063,7 @@ fn bucket_law_same_origin(
 ) -> bool {
     match (a, b) {
         (None, None) => true,
-        (
-            Some(x),
-            Some(y),
-        ) => x.epoch == y.epoch
-            && x.class == y.class
-            && x.permit_epoch == y.permit_epoch
-            && history.history_origin_same_bytes(x.attempt, y.attempt)
-            && history.history_origin_same_bytes(x.permit_attempt, y.permit_attempt),
+        (Some(x), Some(y)) => history.history_origin_matches(x, y),
         _ => false,
     }
 }

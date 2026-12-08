@@ -10,40 +10,14 @@ fn history_claim_origin(
     for i in 0u64 .. 16 {
         attempt[i] = auth.attempt[i]
     }
+    let older = match prior {
+        Some(prev) => history.history_origin_effective_permit(prev),
+        None => None,
+    }
     match auth.class {
-        Permit => Ok(history.HistoryOrigin(
-            epoch,
-            attempt,
-            class: 0,
-            permit_epoch: epoch,
-            permit_attempt: attempt,
-        )),
-        Continue => {
-            let (pe, pa) = match prior {
-                Some(prev) => (prev.permit_epoch, prev.permit_attempt),
-                None => (0u64, [0u8; 16]),
-            }
-            Ok(history.HistoryOrigin(
-                epoch,
-                attempt,
-                class: 1,
-                permit_epoch: pe,
-                permit_attempt: pa,
-            ))
-        },
-        Adopt => {
-            let (pe, pa) = match prior {
-                Some(prev) => (prev.permit_epoch, prev.permit_attempt),
-                None => (0u64, [0u8; 16]),
-            }
-            Ok(history.HistoryOrigin(
-                epoch,
-                attempt,
-                class: 2,
-                permit_epoch: pe,
-                permit_attempt: pa,
-            ))
-        },
+        Permit => failure_result_from_rep(history.history_origin_permit(epoch, attempt)),
+        Continue => failure_result_from_rep(history.history_origin_continue(epoch, attempt, older)),
+        Adopt => failure_result_from_rep(history.history_origin_adopt(epoch, attempt, older)),
     }
 }
 

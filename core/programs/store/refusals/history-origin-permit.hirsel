@@ -1,0 +1,5 @@
+// expect: refuse LANG-11 at 4:26
+// S3.2 negative control: Permit takes no separate older receipt.
+fn permit_with_second_receipt(older: store.history.OlderPermit) -> store.history.OriginProof {
+    store.history.Permit(older)
+}

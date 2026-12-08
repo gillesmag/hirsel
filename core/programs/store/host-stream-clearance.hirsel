@@ -124,9 +124,12 @@ fn stream_detached_head(
     }
     if head.pair.epoch != expected.epoch
         || head.pair.holder != expected.holder
-        || origin.epoch != expected.epoch
-        || origin.class != 0
-        || !history.history_origin_same_bytes(origin.attempt, expected.attempt) {
+        || history.history_origin_epoch(origin) != expected.epoch
+        || !history.history_origin_is_permit(origin)
+        || !history.history_origin_same_bytes(
+            history.history_origin_attempt(origin),
+            expected.attempt,
+        ) {
         return Error(Lost)
     }
     Ok(())

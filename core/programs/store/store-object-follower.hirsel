@@ -120,26 +120,27 @@ fn claim_from_pair(pair: history.HistoryPair) -> Result[Claim, Error] {
     )
 }
 
-fn claim_class_from_tag(tag: u8) -> ClaimClass {
-    match tag {
-        0 => Permit,
-        1 => Continue,
-        _ => Adopt,
-    }
-}
-
 fn origin_from_history(o: history.HistoryOrigin) -> Result[Origin, Error] {
+    let epoch = history.history_origin_epoch(o)
+    let raw_attempt = history.history_origin_attempt(o)
+    let (class, permit_epoch, raw_permit_attempt) = match history.history_origin_proof(o) {
+        history.Permit => (Permit, epoch, raw_attempt),
+        history.Continue(None) => (Continue, 0u64, [0u8; 16]),
+        history.Continue(Some(prior)) => (Continue, prior.epoch, prior.attempt),
+        history.Adopt(None) => (Adopt, 0u64, [0u8; 16]),
+        history.Adopt(Some(prior)) => (Adopt, prior.epoch, prior.attempt),
+    }
     disk_allocation(
         scoped fn() -> Result[Origin, Error] {
             let mut attempt: Bytes = list.with_capacity(16)
-            let _ = bytebuf.append_inline(mut attempt, o.attempt, 0, 16)
+            let _ = bytebuf.append_inline(mut attempt, raw_attempt, 0, 16)
             let mut permit_attempt: Bytes = list.with_capacity(16)
-            let _ = bytebuf.append_inline(mut permit_attempt, o.permit_attempt, 0, 16)
+            let _ = bytebuf.append_inline(mut permit_attempt, raw_permit_attempt, 0, 16)
             Ok(Origin(
-                epoch: o.epoch,
+                epoch,
                 attempt: take attempt,
-                class: claim_class_from_tag(o.class),
-                permit_epoch: o.permit_epoch,
+                class,
+                permit_epoch,
                 permit_attempt: take permit_attempt,
             ))
         },
@@ -262,27 +263,51 @@ pub fn settle_permit(
     attempt: Bytes,
     op_ms: u64,
 ) -> Result[HeadSettlement, Error] waits {
-    let observed = head_view(mut client, Some(store), op_ms)?
-    history_settle(observed, predecessor, attempt)
+    let Some((take head, _)) = checked_open_head(mut client, Some(store), op_ms)? else {
+        return Error(NotFound)
+    }
+    history_settle(head, predecessor, attempt)
+}
+
+fn claim_holder_matches(holder: types.StoreKey, bytes_in: Bytes) -> bool {
+    list.len(bytes_in) == 16
+        && format.read_le(bytes_in, 0, 8) == holder.hi
+        && format.read_le(bytes_in, 8, 8) == holder.lo
+}
+
+fn attempt_bytes_match(bytes_in: Bytes, raw: Inline[u8, 16]) -> bool {
+    if list.len(bytes_in) != 16 {
+        return false
+    }
+    for i in 0u64 .. 16 {
+        if bytes_in[i] != raw[i] {
+            return false
+        }
+    }
+    true
 }
 
 fn history_settle(
-    head: HeadView,
+    head: history.HistoryHead,
     predecessor: Claim,
     attempt: Bytes,
 ) -> Result[HeadSettlement, Error] {
-    if head.claim.epoch == predecessor.epoch && head.claim.holder == predecessor.holder {
+    if head.pair.epoch == predecessor.epoch
+        && claim_holder_matches(head.pair.holder, predecessor.holder) {
         return Ok(HeadOpen)
     }
-    if head.claim.epoch <= predecessor.epoch {
+    if head.pair.epoch <= predecessor.epoch {
         return Error(failure_from_rep(format.disk_fault("head", 72, Regressed)))
     }
     if let Some(o) = head.origin {
-        if o.permit_epoch == predecessor.epoch + 1 && o.permit_attempt == attempt {
-            return Ok(HeadWon(o.permit_epoch))
+        if let Some(effective) = history.history_origin_effective_permit(o) {
+            if effective.epoch == predecessor.epoch + 1
+                && attempt_bytes_match(attempt, effective.attempt) {
+                return Ok(HeadWon(effective.epoch))
+            }
         }
     }
-    Ok(HeadDead(clone(head.claim)))
+    Ok(HeadDead(claim_from_pair(head.pair)?))
 }
 
 fn object_follow_replay(

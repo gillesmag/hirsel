@@ -1812,6 +1812,8 @@ pkg_v1.Package(
         refusals: Some([
             "refusals/index-rows-tree.hirsel",
             "refusals/history-retention-floor.hirsel",
+            "refusals/history-origin-permit.hirsel",
+            "refusals/history-origin-opaque.hirsel",
         ]),
     )),
 )

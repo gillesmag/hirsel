@@ -61,10 +61,13 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
     let Some(o2) = dec2.head.origin else {
         fail("epoch 2 Permit head missing ORIGIN")
     }
-    if o2.epoch != 2
-        || o2.class != 0
-        || o2.permit_epoch != 2
-        || !history.history_origin_same_bytes(o2.attempt, o2.permit_attempt) {
+    let Some(p2) = history.history_origin_effective_permit(o2) else {
+        fail("epoch 2 Permit missing effective permit")
+    }
+    if history.history_origin_epoch(o2) != 2
+        || !history.history_origin_is_permit(o2)
+        || p2.epoch != 2
+        || !history.history_origin_same_bytes(history.history_origin_attempt(o2), p2.attempt) {
         fail("epoch 2 Permit ORIGIN fields wrong")
     }
     let mut group = second
@@ -74,11 +77,7 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
     let Some(og) = dec_g.head.origin else {
         fail("advanced head lost ORIGIN")
     }
-    if og.epoch != 2
-        || og.class != 0
-        || og.permit_epoch != 2
-        || !history.history_origin_same_bytes(og.attempt, o2.attempt)
-        || !history.history_origin_same_bytes(og.permit_attempt, o2.permit_attempt) {
+    if !history.history_origin_matches(og, o2) {
         fail("advance modified ORIGIN")
     }
     let third = history_claim_head(
@@ -96,10 +95,12 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
     let Some(o3) = dec3.head.origin else {
         fail("epoch 3 Continue head missing ORIGIN")
     }
-    if o3.epoch != 3
-        || o3.class != 1
-        || o3.permit_epoch != 2
-        || !history.history_origin_same_bytes(o3.permit_attempt, o2.attempt) {
+    let history.Continue(Some(p3)) = history.history_origin_proof(o3) else {
+        fail("epoch 3 Continue ORIGIN did not decode as Continue(Some(_))")
+    }
+    if history.history_origin_epoch(o3) != 3
+        || p3.epoch != 2
+        || !history.history_origin_same_bytes(p3.attempt, history.history_origin_attempt(o2)) {
         fail("epoch 3 Continue ORIGIN did not preserve permit_epoch/permit_attempt")
     }
     let fourth = history_claim_head(
@@ -112,13 +113,15 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
     let Some(o4) = recovered.head.origin else {
         fail("epoch 4 Adopt head missing ORIGIN")
     }
+    let history.Adopt(Some(p4)) = history.history_origin_proof(o4) else {
+        fail("epoch 4 Adopt ORIGIN did not decode as Adopt(Some(_))")
+    }
     if !history.history_pair_matches(recovered.head.pair, fourth.pair)
         || history.history_key("e-", recovered.head.entry)
             != "e-00000000000000000003-00000000000000000002-0000000000002702"
-        || o4.epoch != 4
-        || o4.class != 2
-        || o4.permit_epoch != 2
-        || !history.history_origin_same_bytes(o4.permit_attempt, o2.attempt) {
+        || history.history_origin_epoch(o4) != 4
+        || p4.epoch != 2
+        || !history.history_origin_same_bytes(p4.attempt, history.history_origin_attempt(o2)) {
         fail("a claim changed the inherited entry's name or ORIGIN")
     }
     // Format 12 head reports its format and this release's.
@@ -332,13 +335,7 @@ fn bucket_head_bound(r: Random, tasks: Tasks, s: s3.bucket.Bucket) -> Result[(),
         checkpoint: pages.HistoryRef(seq: 5, epoch: 1, len: 189, digest: 0x3041),
         floor: 5,
         binding: [0; 32],
-        origin: Some(history.HistoryOrigin(
-            epoch: 2,
-            attempt: [0x30; 16],
-            class: 0,
-            permit_epoch: 2,
-            permit_attempt: [0x30; 16],
-        )),
+        origin: Some(failure_result_from_rep(history.history_origin_permit(2, [0x30; 16]))?),
     )
     let mut sealed: List[format.SealedTail] = list.with_capacity(8)
     for i in 1u64 .. 9 {
@@ -540,6 +537,225 @@ fn checkpoint_floor_is_derived_from_retained_rows(
         }
         if mismatch.offset != 112 {
             fail("HEAD/MARK mismatch was not refused at the MARK witness")
+        }
+    }
+    let _ = take client
+    let _ = bucket_law_finish(take sim)
+    Ok(())
+}
+
+fn raw_origin_payload_oracle(
+    epoch: u64,
+    attempt: Inline[u8, 16],
+    class_tag: u8,
+    permit_epoch: u64,
+    permit_attempt: Inline[u8, 16],
+) -> Bytes {
+    let mut out: Bytes = list.with_capacity(manifest.ORIGIN_PAYLOAD_BYTES)
+    list.put_word_le(mut out, epoch)
+    for i in 0u64 .. 16 {
+        list.push(mut out, attempt[i])
+    }
+    list.push(mut out, class_tag)
+    list.put_word_le(mut out, permit_epoch)
+    for i in 0u64 .. 16 {
+        list.push(mut out, permit_attempt[i])
+    }
+    take out
+}
+
+fn reseal_head_origin_payload(
+    base_raw: Bytes,
+    store: types.StoreKey,
+    seq: u64,
+    mutated_payload: Bytes,
+) -> Result[(Bytes, u64), Error] {
+    let frame_len = 16u64 + manifest.ORIGIN_PAYLOAD_BYTES
+    let origin_at = list.len(base_raw) - frame_len
+    let mut out: Bytes = list.with_capacity(list.len(base_raw) + format.BINDING_BYTES)
+    list.append(mut out, list.slice(base_raw, 0, origin_at))
+    list.fill(mut out, 16, 0u8)
+    list.append(mut out, mutated_payload)
+    failure_result_from_rep(types
+        .capacity(format.history_seal(
+        mut out,
+        format.DiskContext(store, role: 7, seq),
+        origin_at,
+        0x00E0,
+    )))?
+    Ok((take out, origin_at))
+}
+
+@test
+fn claim_origin_encodes_only_canonical_receipts(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30545))
+    let mut client = bucket_law_client_with(sim, tasks, "s3.test", 1, true)?
+    let config = history.object_history_config(s3.bucket_config(client), "bucket")
+    let payload = failure_result_from_rep(history.history_config_bytes(config))?
+    let store = store_key_to_rep(StoreId(hi: 9, lo: 10))
+    let holder = types.StoreKey(hi: 1, lo: 2)
+    let base = pages.HistoryRef(seq: 1, epoch: 1, len: 189, digest: 0x2701)
+    let att_a: Inline[u8, 16] = [0x01; 16]
+    let att_b: Inline[u8, 16] = [0x02; 16]
+    let att_c: Inline[u8, 16] = [0x03; 16]
+    let zeros: Inline[u8, 16] = [0x00; 16]
+    // Positive constructors and negative runtime constructor bounds.
+    let orig_permit = failure_result_from_rep(history.history_origin_permit(2, att_a))?
+    let older_a = history.OlderPermit(epoch: 2, attempt: att_a)
+    let orig_cont = failure_result_from_rep(history.history_origin_continue(
+        3,
+        att_b,
+        Some(older_a),
+    ))?
+    let orig_adopt = failure_result_from_rep(history.history_origin_adopt(4, att_c, Some(older_a)))?
+    let orig_gen_cont = failure_result_from_rep(history.history_origin_continue(2, att_b, None))?
+    if let Ok(_) = history.history_origin_permit(0, att_a) {
+        fail("epoch 0 Permit was accepted")
+    }
+    if let Ok(_) = history.history_origin_continue(1, att_b, None) {
+        fail("epoch 1 Continue was accepted")
+    }
+    if let Ok(
+        _,
+    ) = history.history_origin_continue(
+        3,
+        att_b,
+        Some(history.OlderPermit(epoch: 1, attempt: att_a)),
+    ) {
+        fail("Continue with older permit epoch 1 was accepted")
+    }
+    if let Ok(
+        _,
+    ) = history.history_origin_continue(
+        3,
+        att_b,
+        Some(history.OlderPermit(epoch: 3, attempt: att_a)),
+    ) {
+        fail("Continue with older permit epoch == head epoch was accepted")
+    }
+    if let Ok(
+        _,
+    ) = history.history_origin_adopt(
+        3,
+        att_c,
+        Some(history.OlderPermit(epoch: 4, attempt: att_a)),
+    ) {
+        fail("Adopt with older permit epoch > head epoch was accepted")
+    }
+    // Independent 49-byte golden vectors for Permit, Continue, Adopt, and genesis Continue.
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
+    let mut head_p = history.HistoryHead(
+        authority_kind: 1,
+        store,
+        pair: history.HistoryPair(epoch: 2, holder),
+        activation: 0,
+        entry: base,
+        checkpoint: base,
+        floor: 1,
+        binding: [0; 32],
+        origin: Some(orig_permit),
+    )
+    failure_result_from_rep(history.history_encode_head(mut raw, head_p, payload))?
+    let got_p = clone(list.slice(raw, list.len(raw) - manifest.ORIGIN_PAYLOAD_BYTES, list.len(raw)))
+    if got_p != raw_origin_payload_oracle(2, att_a, 0, 2, att_a) {
+        fail("Permit 49-byte vector mismatch")
+    }
+    let raw_p = clone(raw)
+    let mut head_c = head_p
+    head_c.pair = history.HistoryPair(epoch: 3, holder)
+    head_c.origin = Some(orig_cont)
+    failure_result_from_rep(history.history_encode_head(mut raw, head_c, payload))?
+    let got_c = clone(list.slice(raw, list.len(raw) - manifest.ORIGIN_PAYLOAD_BYTES, list.len(raw)))
+    if got_c != raw_origin_payload_oracle(3, att_b, 1, 2, att_a) {
+        fail("Continue 49-byte vector mismatch")
+    }
+    let raw_c = clone(raw)
+    // Byte identity across an epoch-3 advance.
+    let mut head_c_adv = head_c
+    head_c_adv.entry = pages.HistoryRef(seq: 2, epoch: 3, len: 189, digest: 0x2702)
+    failure_result_from_rep(history.history_encode_head(mut raw, head_c_adv, payload))?
+    let got_c_adv = clone(list.slice(
+        raw,
+        list.len(raw) - manifest.ORIGIN_PAYLOAD_BYTES,
+        list.len(raw),
+    ))
+    if got_c_adv != got_c {
+        fail("epoch-3 advance altered the 49-byte ORIGIN payload")
+    }
+    let mut head_a = head_p
+    head_a.pair = history.HistoryPair(epoch: 4, holder)
+    head_a.origin = Some(orig_adopt)
+    failure_result_from_rep(history.history_encode_head(mut raw, head_a, payload))?
+    let got_a = clone(list.slice(raw, list.len(raw) - manifest.ORIGIN_PAYLOAD_BYTES, list.len(raw)))
+    if got_a != raw_origin_payload_oracle(4, att_c, 2, 2, att_a) {
+        fail("Adopt 49-byte vector mismatch")
+    }
+    let mut head_g = head_p
+    head_g.origin = Some(orig_gen_cont)
+    failure_result_from_rep(history.history_encode_head(mut raw, head_g, payload))?
+    let got_g = clone(list.slice(raw, list.len(raw) - manifest.ORIGIN_PAYLOAD_BYTES, list.len(raw)))
+    if got_g != raw_origin_payload_oracle(2, att_b, 1, 0, zeros) {
+        fail("Continue-from-genesis 49-byte vector mismatch")
+    }
+    let dec_g = failure_result_from_rep(history.history_decode_head(raw))?
+    let Some(decoded_gen) = dec_g.head.origin else {
+        fail("decoded Continue-from-genesis missing origin")
+    }
+    let history.Continue(None) = history.history_origin_proof(decoded_gen) else {
+        fail("Continue-from-genesis did not decode as Continue(None)")
+    }
+    // Terminal head (tombstone) allows Permit at epoch 1 under zero StoreKey,
+    // and rejects Continue on a resealed tombstone.
+    let term_zero = history.PlaceTombstone(
+        store: types.StoreKey(hi: 0, lo: 0),
+        authority_kind: 1,
+        pair: history.HistoryPair(epoch: 1, holder),
+        attempt: att_a,
+    )
+    failure_result_from_rep(history.history_encode_place_tombstone(mut raw, term_zero, payload))?
+    let got_t = list.slice(raw, list.len(raw) - manifest.ORIGIN_PAYLOAD_BYTES, list.len(raw))
+    if got_t != raw_origin_payload_oracle(1, att_a, 0, 1, att_a) {
+        fail("epoch-1 tombstone ORIGIN vector mismatch")
+    }
+    let Some(
+        dec_t,
+    ) = failure_result_from_rep(history.history_decode_place_tombstone(raw, client))? else {
+        fail("valid epoch-1 tombstone was not decoded")
+    }
+    if !history.history_origin_same_bytes(dec_t.attempt, att_a) {
+        fail("tombstone attempt did not round-trip")
+    }
+    let (
+        bad_term,
+        _,
+    ) = reseal_head_origin_payload(
+        raw,
+        types.StoreKey(hi: 0, lo: 0),
+        0,
+        raw_origin_payload_oracle(1, att_a, 1, 0, zeros),
+    )?
+    match failure_result_from_rep(history.history_decode_place_tombstone(bad_term, client)) {
+        Error(Corrupt(Fault(why: Malformed, ..))) => (),
+        _ => fail("tombstone with Continue ORIGIN was accepted"),
+    }
+    // Resealed malformed ORIGIN frames must fail Corrupt(Malformed) at the ORIGIN frame offset.
+    let mut bad_cases: List[(Bytes, Bytes)] = list.with_capacity(6)
+    list.push(mut bad_cases, (clone(raw_p), raw_origin_payload_oracle(2, att_a, 3, 2, att_a)))
+    list.push(mut bad_cases, (clone(raw_p), raw_origin_payload_oracle(2, att_a, 0, 1, att_a)))
+    list.push(mut bad_cases, (clone(raw_p), raw_origin_payload_oracle(2, att_a, 0, 2, att_b)))
+    list.push(mut bad_cases, (clone(raw_c), raw_origin_payload_oracle(3, att_b, 1, 0, att_a)))
+    list.push(mut bad_cases, (clone(raw_c), raw_origin_payload_oracle(3, att_b, 1, 1, att_a)))
+    list.push(mut bad_cases, (clone(raw_c), raw_origin_payload_oracle(3, att_b, 1, 3, att_a)))
+    for (base_raw, mutated) in bad_cases {
+        let (corrupt, origin_at) = reseal_head_origin_payload(base_raw, store, 1, mutated)?
+        let Error(Corrupt(fault)) = history.history_decode_head(corrupt) else {
+            fail("resealed malformed ORIGIN frame was accepted")
+        }
+        let Malformed = fault.why else {
+            fail("malformed ORIGIN frame did not fail as Malformed")
+        }
+        if fault.offset != origin_at {
+            fail("malformed ORIGIN frame did not report the ORIGIN frame offset")
         }
     }
     let _ = take client

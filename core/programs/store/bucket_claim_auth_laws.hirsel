@@ -776,6 +776,36 @@ fn bucket_origin_survives_advance_cut_settle_and_head_view(
     }
     if claim_law_count_gets_between(
         report,
+        string.from("hv-adopt-start"),
+        string.from("hv-adopt-end"),
+    )
+        != 1
+        || claim_law_count_puts(
+            report,
+            string.from("hv-adopt-start"),
+            Some(string.from("hv-adopt-end")),
+            None,
+        )
+            != 0 {
+        fail("settle_permit (Adopt) did not use exactly 1 GET and no write")
+    }
+    if claim_law_count_gets_between(
+        report,
+        string.from("hv-loser-start"),
+        string.from("hv-loser-end"),
+    )
+        != 1
+        || claim_law_count_puts(
+            report,
+            string.from("hv-loser-start"),
+            Some(string.from("hv-loser-end")),
+            None,
+        )
+            != 0 {
+        fail("settle_permit (Adopt loser) did not use exactly 1 GET and no write")
+    }
+    if claim_law_count_gets_between(
+        report,
         string.from("hv-dead-start"),
         string.from("hv-dead-end"),
     )
@@ -895,12 +925,62 @@ fn origin_and_head_view_run(
     if v_cont != HeadWon(2) {
         fail("settle_permit lost HeadWon(2) after subsequent Continue claim")
     }
-    // 4. C wins a new Permit(pair_b2, att_c) at epoch 4 -> B's old Permit settles HeadDead(pair_c)!
+    // 3b. Adopt at epoch 4 preserves B's earlier Permit receipt for exact winner
+    // while an unrelated attempt settles Dead(pair_b3) with 1 GET and 0 PUTs.
+    let att_b3 = claim_law_attempt(0x73)
+    let mut opts_b3 = bucket_order_options(false)
+    opts_b3
+        .claim_auth = Some(ClaimAuth(
+        expect: None,
+        expect_progress: None,
+        attempt: clone(att_b3),
+        class: Adopt,
+    ))
+    let mut b3 = open_authority_funded(
+        tasks,
+        bucket_law_authority(s, tasks, "s3.test", 5)?,
+        s.time,
+        r,
+        opts_b3,
+    )
+        ?=> |Refusal(error: take p, ..)| take p
+    let pair_b3 = claim_of(b3)?
+    close(take b3)?
+    claim_law_marker(s, tasks, 64, string.from("hv-adopt-start"))?
+    let mut hv_client_adopt = bucket_law_client_with(s, tasks, "s3.test", 65, true)?
+    let v_adopt = settle_permit(
+        mut hv_client_adopt,
+        sid,
+        clone(pair_a),
+        clone(att_b),
+        BUCKET_LAW_OP_MS,
+    )?
+    let _ = take hv_client_adopt
+    claim_law_marker(s, tasks, 66, string.from("hv-adopt-end"))?
+    if v_adopt != HeadWon(2) {
+        fail("settle_permit lost HeadWon(2) after subsequent Adopt claim")
+    }
+    let att_unrelated = claim_law_attempt(0x79)
+    claim_law_marker(s, tasks, 67, string.from("hv-loser-start"))?
+    let mut hv_client_loser = bucket_law_client_with(s, tasks, "s3.test", 68, true)?
+    let v_loser = settle_permit(
+        mut hv_client_loser,
+        sid,
+        clone(pair_a),
+        clone(att_unrelated),
+        BUCKET_LAW_OP_MS,
+    )?
+    let _ = take hv_client_loser
+    claim_law_marker(s, tasks, 69, string.from("hv-loser-end"))?
+    if v_loser != HeadDead(clone(pair_b3)) {
+        fail("settle_permit did not classify unrelated attempt as HeadDead(pair_b3)")
+    }
+    // 4. C wins a new Permit(pair_b3, att_c) at epoch 5 -> B's old Permit settles HeadDead(pair_c)!
     let att_c = claim_law_attempt(0x72)
     let mut opts_c = bucket_order_options(false)
     opts_c
         .claim_auth = Some(ClaimAuth(
-        expect: Some(clone(pair_b2)),
+        expect: Some(clone(pair_b3)),
         expect_progress: None,
         attempt: clone(att_c),
         class: Permit,
@@ -1023,11 +1103,11 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
     let base = pages.HistoryRef(seq: 1, epoch: 1, len: 189, digest: 0x2701)
     let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let att: Inline[u8, 16] = [1; 16]
-    let zeros: Inline[u8, 16] = [0; 16]
+    let store_key = store_key_to_rep(id)
     // 1. Epoch 2 missing ORIGIN -> Malformed.
     let e2_no_orig = history.HistoryHead(
         authority_kind: 1,
-        store: store_key_to_rep(id),
+        store: store_key,
         pair: history.HistoryPair(epoch: 2, holder: types.StoreKey(hi: 1, lo: 2)),
         activation: 0,
         entry: base,
@@ -1044,20 +1124,14 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
     // 2. Epoch 1 with ORIGIN -> Malformed.
     let e1_with_orig = history.HistoryHead(
         authority_kind: 1,
-        store: store_key_to_rep(id),
+        store: store_key,
         pair: history.HistoryPair(epoch: 1, holder: types.StoreKey(hi: 1, lo: 2)),
         activation: 0,
         entry: base,
         checkpoint: base,
         floor: 1,
         binding: [0; 32],
-        origin: Some(history.HistoryOrigin(
-            epoch: 1,
-            attempt: att,
-            class: 0,
-            permit_epoch: 1,
-            permit_attempt: att,
-        )),
+        origin: Some(failure_result_from_rep(history.history_origin_permit(1, att))?),
     )
     failure_result_from_rep(history.history_encode_head(mut raw, e1_with_orig, payload))?
     match failure_result_from_rep(history.history_decode_head(raw)) {
@@ -1067,91 +1141,63 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
     // 3. ORIGIN.epoch != HEAD.epoch -> Malformed.
     let bad_epoch = history.HistoryHead(
         authority_kind: 1,
-        store: store_key_to_rep(id),
+        store: store_key,
         pair: history.HistoryPair(epoch: 2, holder: types.StoreKey(hi: 1, lo: 2)),
         activation: 0,
         entry: base,
         checkpoint: base,
         floor: 1,
         binding: [0; 32],
-        origin: Some(history.HistoryOrigin(
-            epoch: 3,
-            attempt: att,
-            class: 0,
-            permit_epoch: 3,
-            permit_attempt: att,
-        )),
+        origin: Some(failure_result_from_rep(history.history_origin_permit(3, att))?),
     )
     failure_result_from_rep(history.history_encode_head(mut raw, bad_epoch, payload))?
     match failure_result_from_rep(history.history_decode_head(raw)) {
         Error(Corrupt(Fault(why: Malformed, ..))) => (),
         _ => fail("O4: mismatched ORIGIN.epoch was accepted"),
     }
-    // 4. Permit with permit_epoch != epoch -> Malformed.
-    let bad_permit = history.HistoryHead(
+    // 4. Permit with permit_epoch != epoch -> Malformed (resealed raw ORIGIN frame).
+    let good_e3 = history.HistoryHead(
         authority_kind: 1,
-        store: store_key_to_rep(id),
+        store: store_key,
         pair: history.HistoryPair(epoch: 3, holder: types.StoreKey(hi: 1, lo: 2)),
         activation: 0,
         entry: base,
         checkpoint: base,
         floor: 1,
         binding: [0; 32],
-        origin: Some(history.HistoryOrigin(
-            epoch: 3,
-            attempt: att,
-            class: 0,
-            permit_epoch: 2,
-            permit_attempt: att,
-        )),
+        origin: Some(failure_result_from_rep(history.history_origin_permit(3, att))?),
     )
-    failure_result_from_rep(history.history_encode_head(mut raw, bad_permit, payload))?
-    match failure_result_from_rep(history.history_decode_head(raw)) {
+    failure_result_from_rep(history.history_encode_head(mut raw, good_e3, payload))?
+    let (
+        bad_permit_raw,
+        _,
+    ) = reseal_head_origin_payload(raw, store_key, 1, raw_origin_payload_oracle(3, att, 0, 2, att))?
+    match failure_result_from_rep(history.history_decode_head(bad_permit_raw)) {
         Error(Corrupt(Fault(why: Malformed, ..))) => (),
         _ => fail("O4: Permit with mismatched permit_epoch was accepted"),
     }
     // 5. Continue with permit_epoch == 0 and non-zero permit_attempt -> Malformed.
-    let bad_cont = history.HistoryHead(
+    let good_cont = history.HistoryHead(
         authority_kind: 1,
-        store: store_key_to_rep(id),
+        store: store_key,
         pair: history.HistoryPair(epoch: 2, holder: types.StoreKey(hi: 1, lo: 2)),
         activation: 0,
         entry: base,
         checkpoint: base,
         floor: 1,
         binding: [0; 32],
-        origin: Some(history.HistoryOrigin(
-            epoch: 2,
-            attempt: att,
-            class: 1,
-            permit_epoch: 0,
-            permit_attempt: att,
-        )),
+        origin: Some(failure_result_from_rep(history.history_origin_continue(2, att, None))?),
     )
-    failure_result_from_rep(history.history_encode_head(mut raw, bad_cont, payload))?
-    match failure_result_from_rep(history.history_decode_head(raw)) {
+    failure_result_from_rep(history.history_encode_head(mut raw, good_cont, payload))?
+    let (
+        bad_cont_raw,
+        _,
+    ) = reseal_head_origin_payload(raw, store_key, 1, raw_origin_payload_oracle(2, att, 1, 0, att))?
+    match failure_result_from_rep(history.history_decode_head(bad_cont_raw)) {
         Error(Corrupt(Fault(why: Malformed, ..))) => (),
         _ => fail("O4: Continue with zero permit_epoch and non-zero permit_attempt was accepted"),
     }
     // 6. Valid Continue from genesis (permit_epoch=0, permit_attempt=zeros) -> accepted!
-    let good_cont = history.HistoryHead(
-        authority_kind: 1,
-        store: store_key_to_rep(id),
-        pair: history.HistoryPair(epoch: 2, holder: types.StoreKey(hi: 1, lo: 2)),
-        activation: 0,
-        entry: base,
-        checkpoint: base,
-        floor: 1,
-        binding: [0; 32],
-        origin: Some(history.HistoryOrigin(
-            epoch: 2,
-            attempt: att,
-            class: 1,
-            permit_epoch: 0,
-            permit_attempt: zeros,
-        )),
-    )
-    failure_result_from_rep(history.history_encode_head(mut raw, good_cont, payload))?
     let _ = failure_result_from_rep(history.history_decode_head(raw))?
     // 7. The same head under the pre-ORIGIN format word 10, its HEADER
     // resealed so only the format differs, requires a new Store.

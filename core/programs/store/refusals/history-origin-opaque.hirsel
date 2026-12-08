@@ -1,0 +1,5 @@
+// expect: refuse PROG-2 at 4:5
+// S3.2 negative control: callers outside history cannot construct HistoryOrigin directly.
+fn forged_history_origin(att: Inline[u8, 16]) -> store.history.HistoryOrigin {
+    store.history.HistoryOrigin(epoch: 2, attempt: att, proof: store.history.Permit)
+}
