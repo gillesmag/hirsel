@@ -197,13 +197,8 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/h3",
                 major: 1,
-                root: "sha256:f7900f71c9d79e9859dc4e86538a51797b77b38b56e5785f76b1c645f595eaa0",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/h3",
-                    rev: "db2290207ef80d5f8685ca9bfef39d2316ca8093",
-                    reference: None,
-                    dir: None,
-                ),
+                root: "sha256:e935c08849602ce3b95d8d5faf75fd76e79f7995076cc4aaf79ce3a236e08884",
+                locator: Registry("https://pkg.hirsel.ai"),
                 authority: [Net, Clock, Random, Secret],
             ),
         ),
@@ -212,13 +207,8 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/quic",
                 major: 1,
-                root: "sha256:9a81ae5b6d2ebcc5d16c0cb8784c79da831e51cc79c2125c2db6ee6bbe827678",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/quic",
-                    rev: "e3e6459bbb8d8d1b9186c9b996fa078365b42a64",
-                    reference: None,
-                    dir: None,
-                ),
+                root: "sha256:1558bc9a0bde7cd498e10cab19882550a2be3a2fb88e12d7081c3821d7feb2a7",
+                locator: Registry("https://pkg.hirsel.ai"),
                 authority: [Net, Clock, Random, Secret],
             ),
         ),
@@ -227,13 +217,8 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/s3",
                 major: 1,
-                root: "sha256:f44e6f6d702fafc702f3391078b6dc8ed7d55bf6d55d5942a1cfec4897e4472d",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/s3",
-                    rev: "7d43be73cd9f61a2dbcff58629e4dad09bf3bc9c",
-                    reference: None,
-                    dir: None,
-                ),
+                root: "sha256:5ee77195717c1e92beee4ebc5e130ef7c2488ec2f906b2156f1e1b932eb1ec99",
+                locator: Registry("https://pkg.hirsel.ai"),
                 authority: [Net, Clock, Random, Tasks, Secret, Cred],
             ),
         ),
