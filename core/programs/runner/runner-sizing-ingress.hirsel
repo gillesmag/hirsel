@@ -124,7 +124,12 @@ fn add_size_ingress(
         ),
     )
     add_ingress_task(mut rows, owner, "ingress.orders", 1048576u64)
-    add_ingress_task(mut rows, owner, "ingress.directory", 262144u64)
+    add_ingress_task(
+        mut rows,
+        owner,
+        "ingress.directory",
+        front_directory_bytes(demand.group_bytes),
+    )
     add_ingress_task(mut rows, owner, "ingress.seeks", 65536u64)
     add_ingress_task(mut rows, owner, "ingress.arrivals", 65536u64)
     if demand.rows_feed {

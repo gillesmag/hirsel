@@ -735,10 +735,14 @@ fn supervise_ingress(
         (take keys, channel.sender(to)),
         forward_ingress_seeks,
     )
+    let group_pool = match planned {
+        Some(selected) => selected.demand.group_bytes,
+        None => runtime.root_limit(),
+    }
     let (
         take directory,
         _places,
-    ) = front_directory(tasks, Some(PlaceSeek(asks: take seek, waiters)))?
+    ) = front_directory_for_pool(tasks, Some(PlaceSeek(asks: take seek, waiters)), group_pool)?
     let limits = match planned {
         Some(selected) => selected.limits,
         None => edge_limits(),

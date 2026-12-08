@@ -409,6 +409,15 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[PlaceSeek])
     }
 }
 
+// Each keyed attachment has at least the charge of a single-socket group. Map growth
+// doubles its slots, compacting in place when at least half the old slots are dead.
+// The old and replacement maps therefore need at most six slots per funded group.
+fn front_directory_bytes(group_pool: u64) -> u64 {
+    let groups = group_pool / result.unwrap(ingress_group_pool(1u64, 1u64))
+    let slots = order.max(4u64, 6u64 * groups)
+    262144u64 + option.unwrap(charge.map(bytes[Bytes], bytes[PlaceEntry], slots))
+}
+
 /// Start a directory. It ends when its last handle and routing are dropped. A `seek`
 /// receives each key under which no Place is live while an exchange waits on it, and the
 /// host answers with `found_front_place`.
@@ -416,10 +425,18 @@ pub fn front_directory(
     tasks: Tasks,
     take seek: Option[PlaceSeek],
 ) -> Result[(FrontDirectory, Task[()]), StartError] {
+    front_directory_for_pool(tasks, take seek, runtime.root_limit())
+}
+
+fn front_directory_for_pool(
+    tasks: Tasks,
+    take seek: Option[PlaceSeek],
+    group_pool: u64,
+) -> Result[(FrontDirectory, Task[()]), StartError] {
     let (to, orders): (Sender[DirectoryOrder], Receiver[DirectoryOrder]) = channel.new(64u64)
     let serving = task.try_spawn(
         tasks,
-        bytes 262144u64,
+        bytes front_directory_bytes(group_pool),
         (take orders, take seek),
         serve_front_directory,
     )

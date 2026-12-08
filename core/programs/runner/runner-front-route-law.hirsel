@@ -1890,3 +1890,43 @@ fn supervised_front_holds_one_relay_order_per_socket() -> Result[(), String] {
     }
     Ok(())
 }
+
+@test
+fn front_directory_routes_replacements_during_packed_churn(
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let pool = result.unwrap(ingress_group_pool(1u64, 1026u64))
+    let (take directory, take serving) = result.unwrap(front_directory_for_pool(tasks, None, pool))
+    let (port, inbox): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(1u64)
+    let lobby = front_routing(directory, 0u64, None, HolderRoute)
+    for actor in 0u64 .. 4096u64 {
+        if actor >= 1026u64 {
+            let retired = actor - 1026u64
+            let key = string.into_bytes(place_key_from(b"12345", b"secret", retired, b"cell"))
+            stop_front_place(front_routing(
+                directory,
+                retired + 1u64,
+                Some(clone(key)),
+                HolderRoute,
+            ))
+            if let (_, PlaceUnknown) = resolve_front_place(lobby, take key, None, Never) {
+                ()
+            } else {
+                return Error("the retired actor still has a route")
+            }
+        }
+        let key = string.into_bytes(place_key_from(b"12345", b"secret", actor, b"cell"))
+        let route = front_routing(directory, actor + 1u64, Some(clone(key)), HolderRoute)
+        register_front_place(route, port)
+        let (_, take answer) = resolve_front_place(lobby, take key, None, Never)
+        if let PlaceLive(_, _) = take answer {
+            continue
+        }
+        return Error("the directory lost the route for actor \(actor)")
+    }
+    drop(take lobby)
+    drop(take inbox)
+    drop(take directory)
+    result.unwrap(task.join(take serving))
+    Ok(())
+}
