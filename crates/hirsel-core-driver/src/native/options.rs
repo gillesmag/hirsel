@@ -481,7 +481,10 @@ fn prepare_bound(
     shared.pack_module = options.output_kind == OutputKind::Module;
     shared.coverage = options.coverage.clone();
     shared.external_call_sites = !options.foreign_grants.is_empty();
-    let recipes = hirsel_core_layout::compute(&shared.types).map_err(|e| format!("{e:?}"))?;
+    let recipes = {
+        let _ice = hirsel_core_ids::ice::enter(hirsel_core_ids::ice::Phase::Layout, None);
+        hirsel_core_layout::compute(&shared.types).map_err(|e| format!("{e:?}"))?
+    };
     hirsel_core_ir::extent::specialize_view_unit(&mut shared, &recipes, imported, Some(symbols));
     let Module {
         functions,

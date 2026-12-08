@@ -1401,7 +1401,8 @@ A compiler reads a few variables once, when it starts:
 `HIRSEL_MEMORY_LIMIT`, `HIRSEL_GUARD_ORACLE`, and `HIRSEL_LLVM_EXPERIMENT_BUILD_ID`, and the
 dynamic loader's own: every `LD_*` and `DYLD_*` variable and `GLIBC_TUNABLES`, such as
 `LD_LIBRARY_PATH` or `LD_DEBUG`. Builds with developer diagnostics enabled also
-read `HIRSEL_LLVM_NO_FACTS` and `HIRSEL_LLVM_PARTITION_INSTRUCTIONS` at startup.
+read `HIRSEL_LLVM_NO_FACTS`, `HIRSEL_LLVM_PARTITION_INSTRUCTIONS`, and
+`HIRSEL_DEBUG_FORCE_ICE` at startup.
 A resident compiler refuses a request
 whose digest of those variables differs from its own, and a request from
 another toolchain. The client then compiles in its own process, and the

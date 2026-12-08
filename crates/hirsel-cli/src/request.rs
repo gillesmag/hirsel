@@ -12,7 +12,6 @@ use hirsel_pkg::package_lock::Mode;
 use hirsel_pkg_registry::package_lock::Lock;
 use packages::{PackageInput, PackageStages};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 mod builtin_rules;
 mod check_against;
 mod debug_bundle;
@@ -40,12 +39,13 @@ fn run_compiler_request(
     profile: Option<crate::prof_command::Run>,
     streams: Option<[std::fs::File; 2]>,
     package_input: PackageInput,
-    remote: Option<Arc<Remote>>,
-    verdict_epochs: Arc<std::collections::BTreeMap<String, u64>>,
+    remote: Option<std::sync::Arc<Remote>>,
+    verdict_epochs: std::sync::Arc<std::collections::BTreeMap<String, u64>>,
     capture: Option<&mut Option<hirsel_test_runner::test_run::Snapshot>>,
     dev: Option<launch::dev::compiler::BuildRequest<'_, '_>>,
     mut fix: Option<&mut output::fix::Run>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
+    let _ice = hirsel_core_ids::ice::command(invocation.command.name);
     let (mut dev, dev_diagnostic) = dev.map(|r| (r.build, r.diagnostic)).unzip();
     let sdk_describe = command == "sdk describe";
     let command = if sdk_describe { "build" } else { command };

@@ -694,6 +694,7 @@ fn emit_with(
     observer: &impl profile::Observer,
     scratch_slot: &mut Option<Compilation>,
 ) -> Result<Object> {
+    let _ice = hirsel_core_ids::ice::enter(hirsel_core_ids::ice::Phase::Cranelift, None);
     let setup = observer.enter("module_setup");
     let native = c::native_layout::resolve(input, layouts);
     let native = c::extent::forward_inputs(native, layouts);

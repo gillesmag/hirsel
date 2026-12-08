@@ -72,6 +72,7 @@ struct Server {
 
 impl Server {
     fn compile(&self, compiler: hirsel_core_ids::CompilerIdentity) {
+        let _ice = hirsel_core_ids::ice::command("lsp");
         let mut session = EditorSession::new(compiler);
         let trace = hirsel_core_ids::dev_diag::DevDiag::LspStats.is_set();
         loop {

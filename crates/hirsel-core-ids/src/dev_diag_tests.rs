@@ -10,6 +10,7 @@ fn developer_diagnostics_follow_the_compiler_build_profile() {
         DevDiag::LlvmPrintedOracle,
         DevDiag::StdInventory,
         DevDiag::LspStats,
+        DevDiag::ForceIce,
         DevDiag::LlvmNoFacts,
         DevDiag::LlvmPartitionInstructions,
         DevDiag::PerfControl,

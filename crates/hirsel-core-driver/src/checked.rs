@@ -695,10 +695,12 @@ pub(super) fn resolve_modules(
     threads: usize,
 ) -> io::Result<Vec<Vec<Arc<crate::Resolution>>>> {
     use crate::{ResolutionScratch, working_sets};
+    use hirsel_core_ids::ice::{self, Phase};
     let resolve = |file: usize, m: &ModuleInput, scratch: &mut ResolutionScratch| {
         let key =
             symbol_assignment.map(|symbols| (shape, parse_keys[file], symbols, m.id, m.source));
         let make = || {
+            let _ice = ice::enter(Phase::Resolve, None);
             let rows: Vec<_> = m
                 .syntax
                 .items()
@@ -726,6 +728,7 @@ pub(super) fn resolve_modules(
             .collect());
     }
     let width = modules.len().div_ceil(threads.saturating_mul(4));
+    let parent = ice::Parent::capture();
     let groups = hirsel_guard::in_order_on(
         hirsel_guard::Pool {
             threads,
@@ -733,6 +736,7 @@ pub(super) fn resolve_modules(
         },
         modules.chunks(width).enumerate().collect(),
         |(group, modules)| {
+            let _ice = parent.enter();
             hirsel_core_ids::published::catch_io(|| {
                 let mut scratch = ResolutionScratch::default();
                 Ok(modules

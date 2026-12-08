@@ -129,6 +129,7 @@ pub fn emit_instance(
     test_hooks: bool,
     cache: &mut dyn source::CleanupObjects,
 ) -> Result<Vec<u8>> {
+    let _ice = hirsel_core_ids::ice::enter(hirsel_core_ids::ice::Phase::Llvm, None);
     let context = std::rc::Rc::new(crate::construction::Context::new().map_err(Error::Llvm)?);
     let mut native = lower_native_module(
         module,

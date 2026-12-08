@@ -1,6 +1,42 @@
 use super::*;
 
 #[test]
+fn forced_checker_panics_report_the_phase_and_request() {
+    let dir = tempfile::tempdir().unwrap();
+    for (number, phase) in ["parse", "resolve", "front", "ir"].into_iter().enumerate() {
+        std::fs::write(
+            dir.path().join("main.hirsel"),
+            format!("pub fn main() {{}}\npub fn helper() -> u64 {{ {number}u64 }}\n"),
+        )
+        .unwrap();
+        let output = Command::new(hirsel_bin())
+            .current_dir(dir.path())
+            .args(["check", "."])
+            .env("HIRSEL_NO_RESIDENT", "1")
+            .env("HIRSEL_JOBS", "2")
+            .env("HIRSEL_DEBUG_FORCE_ICE", phase)
+            .output()
+            .unwrap();
+        let message = stderr(&output);
+        assert_eq!(output.status.code(), Some(101), "{phase}: {message}");
+        assert!(
+            message.contains("internal compiler error during `hirsel check`"),
+            "{message}"
+        );
+        assert!(
+            message.lines().any(|line| {
+                line == format!("  {phase}") || line.starts_with(&format!("  {phase}: "))
+            }),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!("forced compiler panic at {phase}")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn build_refuses_an_unreached_ill_typed_definition_as_check_does() {
     // Bug: `main` never reaches `f`, so the build walked past its LANG-11 refusal,
     // reported `accepted: true` and delivered an executable that `check` refuses.

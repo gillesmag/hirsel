@@ -879,6 +879,8 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
     scratch: impl Fn() -> std::io::Result<std::fs::File> + Sync,
     each: &(dyn Fn(Visit<'_>) -> std::result::Result<R, E> + Sync),
 ) -> std::result::Result<Vec<R>, Stop<E>> {
+    use hirsel_core_ids::ice::{self, Phase};
+    let _ice = ice::enter(Phase::Llvm, None);
     with_prepared(
         module,
         Some((own, bound)),
@@ -900,13 +902,17 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
                     .collect();
             }
             // The first stop in link order is the unit's.
+            let parent = ice::Parent::capture();
             hirsel_guard::in_order_on(
                 hirsel_guard::Pool {
                     threads: workers,
                     stack: WORKER_STACK,
                 },
                 (0..count).collect(),
-                |partition| prepared.visit(partition, each),
+                |partition| {
+                    let _ice = parent.enter();
+                    prepared.visit(partition, each)
+                },
             )
         },
     )

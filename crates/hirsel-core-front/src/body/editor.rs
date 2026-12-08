@@ -20,6 +20,7 @@ impl Program<'_> {
     pub fn check_lower(&self, f: usize, e: &mut Emitter) -> CoreCheck {
         crate::cost_scope!("body", self.fns[f].path.to_string());
         let fd = &self.fns[f];
+        let _ice = hirsel_core_ids::ice::enter(hirsel_core_ids::ice::Phase::Front, Some(&fd.path));
         if self.refusals.iter().any(|r| {
             r.rule == "FAIL-8"
                 && r.primary.source == fd.site.source

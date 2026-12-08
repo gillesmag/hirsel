@@ -30,6 +30,7 @@ pub fn link_objects(
     revisions: impl FnOnce() -> Result<BTreeMap<Identity, ContentHash>, NativeStop>,
     assembly: Option<link::Assembly>,
 ) -> Result<Linked, NativeStop> {
+    let _ice = hirsel_core_ids::ice::enter(hirsel_core_ids::ice::Phase::Link, None);
     let objects = ObjectProduct::link_inputs(objects);
     let objects = objects.as_slice();
     let store = Store::cas(&options.cas)?;

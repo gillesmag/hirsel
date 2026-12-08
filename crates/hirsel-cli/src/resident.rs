@@ -161,9 +161,13 @@ fn loader_variable(name: &[u8]) -> bool {
 fn startup_digest(env: &[(Vec<u8>, Vec<u8>)]) -> ContentHash {
     use hirsel_core_ids::dev_diag::DevDiag;
     let mut parts: Vec<&[u8]> = Vec::new();
-    let diagnostic_keys = [DevDiag::LlvmNoFacts, DevDiag::LlvmPartitionInstructions]
-        .into_iter()
-        .filter_map(DevDiag::key);
+    let diagnostic_keys = [
+        DevDiag::LlvmNoFacts,
+        DevDiag::LlvmPartitionInstructions,
+        DevDiag::ForceIce,
+    ]
+    .into_iter()
+    .filter_map(DevDiag::key);
     for name in STARTUP_VARIABLES.into_iter().chain(diagnostic_keys) {
         parts.push(name.as_bytes());
         match env.iter().find(|(n, _)| n == name.as_bytes()) {

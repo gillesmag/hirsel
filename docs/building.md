@@ -125,6 +125,9 @@ distribution bundle with cross-target runtimes.
 Checked compilers read internal developer diagnostics. For a release-profile
 compiler used in diagnostic measurements, pass `-c hirsel.dev_diagnostics=true`
 to Buck2. Standard release builds ignore these developer environment variables.
+To exercise the compiler panic report, set `HIRSEL_DEBUG_FORCE_ICE` to
+`parse`, `resolve`, `front`, `ir`, `layout`, `cranelift`, `llvm`, or `link` in a
+build with developer diagnostics enabled.
 
 ### Compiler identity
 

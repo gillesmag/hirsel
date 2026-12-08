@@ -28,6 +28,7 @@ macro_rules! println {
 mod request_cost;
 
 fn main() {
+    hirsel_core_ids::ice::install();
     // The memory limit counts every writable page, touched or not (Linux
     // RLIMIT_DATA), and mimalloc commits a whole page, up to 4 MiB, when it
     // opens one. Committing on demand keeps the count near resident memory: a

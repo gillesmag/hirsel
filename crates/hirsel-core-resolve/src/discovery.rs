@@ -248,6 +248,7 @@ pub fn parse_module(
     symbols: &mut Symbols,
     derive: Option<&Derive>,
 ) -> ParseOutput {
+    let _ice = hirsel_core_ids::ice::enter(hirsel_core_ids::ice::Phase::Parse, None);
     let output = parse_bytes(bytes, mode, symbols);
     match derive {
         Some(d) if mode != ParseMode::Foreign => {

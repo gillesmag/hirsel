@@ -346,13 +346,17 @@ pub(super) fn parse_sources(
                 .is_none_or(|key| seen.insert(key) && !cache.contains(&key))
         })
         .collect();
+    let parent = hirsel_core_ids::ice::Parent::capture();
     let pending = hirsel_guard::in_order_on(
         hirsel_guard::Pool {
             threads,
             stack: hirsel_guard::JOB_STACK,
         },
         tasks,
-        |(file, input)| Ok::<_, io::Error>((file, input.parse())),
+        |(file, input)| {
+            let _ice = parent.enter();
+            Ok::<_, io::Error>((file, input.parse()))
+        },
     )?;
     let mut pending = pending.into_iter().peekable();
     for (file, input) in inputs.into_iter().enumerate() {

@@ -199,7 +199,10 @@ pub(crate) fn check(
     };
     #[cfg(test)]
     let rendezvous = laws::RENDEZVOUS.with_borrow(Clone::clone);
+    use hirsel_core_ids::ice::{self, Phase};
+    let parent = ice::Parent::capture();
     hirsel_guard::in_order_on(pool, bodies, |body: BodyCheck| {
+        let _request = parent.enter();
         #[cfg(test)]
         if let Some(rendezvous) = &rendezvous {
             rendezvous.arrive(body.f);
@@ -217,6 +220,7 @@ pub(crate) fn check(
                 }
                 (false, false) => (p.check_lower(body.f, emitter), None),
             };
+            let _ice = ice::enter(Phase::Ir, Some(&fd.path));
             emitter.seal();
             let incomplete: Vec<Incomplete> = check
                 .gaps
