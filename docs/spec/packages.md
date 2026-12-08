@@ -447,9 +447,10 @@ member outside the toolchain image, check the request from source.
 ## 6. Publishing a library
 
 `hirsel pack [DIR] --output FILE` publishes the selected member. Refuse a local
-name from its manifest before reading source files. Resolve the workspace and run
-the member's full `check`, including dependency authority (§11). On a check error,
-report its diagnostics before encoding, writing output or admitting any package.
+name from its manifest before reading source files. Resolve the production workspace
+and check the member's production sources, including dependency authority (§11).
+On a check error, report its diagnostics before encoding, writing output or admitting
+any package.
 Compute the member's root as follows.
 
 - A binding to another member is encoded as an exact binding to that member's own root,
@@ -976,6 +977,7 @@ with those edges and use `hirsel.test.lock`. The schema, canonical row ordering 
 lock flags are the same as for `hirsel.lock`; only the file name in the first-line
 comment changes. Production commands resolve without those edges and continue to use
 `hirsel.lock`. Workspaces without test-only bindings use `hirsel.lock` for both.
+The checks run by `pack` and `publish` use only production sources and bindings.
 A test-only alias cannot be used by a production file, even in a module shared with
 `tests.sources`. Test-only bindings and sources never enter a published library's `C`.
 

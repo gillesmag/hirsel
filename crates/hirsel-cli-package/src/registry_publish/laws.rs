@@ -121,6 +121,75 @@ fn workspace_members_publish_their_own_descriptions() {
     );
 }
 
+#[test]
+fn pack_and_publish_ignore_test_only_dependencies() {
+    let fixture = Fixture::new();
+    let root = fixture.dir.path().join("workspace");
+    let member = "workspace/base";
+    let manifest = root.join("base/hirsel.hcfg");
+    let bare_manifest = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        root.join("hirsel.hcfg"),
+        r#"pkg_v1.Workspace(members: ["base", "probe"])"#,
+    )
+    .unwrap();
+    fs::create_dir(root.join("probe")).unwrap();
+    fs::write(
+        root.join("probe/hirsel.hcfg"),
+        bare_manifest.replace("fixture.test/base", "fixture.test/probe"),
+    )
+    .unwrap();
+    fs::copy(root.join("base/lib.hirsel"), root.join("probe/lib.hirsel")).unwrap();
+    let run = |args: &[&str]| {
+        let mut args = args.to_vec();
+        args.extend(["--libraries", fixture.libraries.to_str().unwrap()]);
+        let output = fixture.run(member, &args);
+        assert_eq!(output.0, Some(0), "{output:?}");
+        output.1
+    };
+    let bare = run(&["pack", "--offline", "-o", "bare.hpkg"]);
+    let production_lock = root.join("hirsel.lock");
+    let lock_bytes = fs::read(&production_lock).unwrap();
+
+    fs::write(
+        &manifest,
+        format!(
+            r#"{}, tests: Some(Tests(sources: [("probe.hirsel", "lib")], root_limit: None,
+            grants: [], runs: [], dependencies: Some([("probe", Path(package: "fixture.test/probe",
+                major: 1, path: "../probe", authority: []))]))))"#,
+            bare_manifest.strip_suffix(')').unwrap(),
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("base/probe.hirsel"),
+        "@test\nfn use_probe() -> Result[(), ()] { assert(probe.lib.one() == 1u64); Ok(()) }\n",
+    )
+    .unwrap();
+    run(&["check", "--offline"]);
+    let test_lock = root.join("hirsel.test.lock");
+    fs::remove_file(&test_lock).unwrap();
+
+    assert_eq!(run(&["pack", "--frozen", "-o", "tested.hpkg"]), bare);
+    assert_eq!(
+        fs::read(root.join("base/tested.hpkg")).unwrap(),
+        fs::read(root.join("base/bare.hpkg")).unwrap(),
+    );
+    let peer = Peer::start();
+    fixture.configure(&peer);
+    let published = fixture.publish(member, &[]);
+    assert_eq!(published.0, Some(0), "{published:?}");
+    let state = peer.state.lock().unwrap();
+    assert_eq!(state.posts, ["base"]);
+    let published_root = state.committed["base"].1;
+    assert_eq!(
+        bare,
+        format!("fixture.test/base@1 1.2.3 {published_root}\n")
+    );
+    assert_eq!(fs::read(production_lock).unwrap(), lock_bytes);
+    assert!(!test_lock.exists());
+}
+
 /// G-51 at the submit boundary: each member's README.md and USAGE.md travel as the payload
 /// whose digest the publisher signs in the intent, and editing them leaves every code root
 /// unchanged. Oversized or non-UTF-8 documents refuse before any submission.

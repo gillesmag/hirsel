@@ -667,7 +667,7 @@ fn check_registry_member(
     let app = resolution
         .package_dir(
             id,
-            true,
+            false,
             hirsel_core_driver::installation::installed_packages,
         )
         .map_err(|error| Refusal::refused(RefusalCode::RegistryCheckFailed, error))?;

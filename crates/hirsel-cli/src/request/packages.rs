@@ -223,7 +223,7 @@ pub(super) fn run(
             let checked = (|| {
                 let app = resolution.package_dir(
                     member,
-                    true,
+                    false,
                     hirsel_core_driver::installation::installed_packages,
                 )?;
                 let invocation = Request {
