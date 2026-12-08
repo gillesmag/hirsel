@@ -814,7 +814,13 @@ pub fn place_registry_host_child(
             }
             let mut child = found
             match view child.fate {
-                Live(_) => (),
+                Live(Empty) => (),
+                // Only the durable fork job can supply the verified seat and historical
+                // release. An ordinary cache miss must never start a fresh installation.
+                Live(Fork(_, _)) => match view child.handed {
+                    Some(owner) if owner != env.2 => (),
+                    _ => return Error(HostChildDone(ChildUnavailable)),
+                },
                 Pending(_) | Failed(_, _) => return Error(HostChildDone(ChildNone)),
             }
             match view child.handed {

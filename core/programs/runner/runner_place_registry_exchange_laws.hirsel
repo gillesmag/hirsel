@@ -983,3 +983,106 @@ fn fork_ingress_checks_both_keys_and_approved_slot(
     assert(removed == hidden)
     Ok(())
 }
+
+@test
+fn fork_receipt_never_authorizes_an_empty_cache_fill(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let (take configured, class, source) = exchange_hub(c, r)
+    let mut db = take configured
+    let owner = exchange_bytes(16u64, 1u8)
+    let other = exchange_bytes(16u64, 2u8)
+    let ChildLive(ChildFill(handed: First, ..)) = exchange_host_child(mut db, source, owner) else {
+        fail("ordinary genesis control was unavailable")
+    }
+    let RegistryCreated(
+        dest,
+    ) = place_registry_ensure(mut db, class, b"r-2", b"", None, 256, 1024)? else {
+        fail("fixture destination already existed")
+    }
+    let (_, kids) = place_registry(db)?
+    let intent = ForkIntent(
+        parent_key: b"r-1",
+        at: Version(17),
+        seed_digest: sha256_bytes(b""),
+        requested_template: None,
+        source: string.from(source),
+        attempt: store.restore_attempt(r),
+    )
+    let receipt = ForkReceipt(
+        source_incarnation: 1,
+        child: store.StoreId(hi: 1, lo: 2),
+        origin: b"origin",
+        main_version: 17,
+        main_at: 4,
+        activation: 3,
+        binding: [1; 32],
+        recipe: [2; 32],
+        describe: b"describe",
+        seat: b"seat",
+    )
+    let made = store.run(
+        mut db,
+        None,
+        (
+            store.copy_env(kids),
+            string.from(dest),
+            store.copy_env(intent),
+            store.copy_env(receipt),
+            clone(owner),
+        ),
+        fn(
+            mut tx: store.Tx,
+            e: (store.Table[String, ChildRecord], String, ForkIntent, ForkReceipt, Bytes),
+        ) -> Result[(), store.Error] {
+            let mut row = option.unwrap(store.fetch(tx, e.0, e.1)?)
+            row.fate = Live(Fork(clone(e.2), clone(e.3)))
+            row.handed = Some(clone(e.4))
+            store.put(mut tx, e.0, e.1, take row)
+        },
+    )?
+    let Committed(done) = made else {
+        fail("failed to install the seated fixture")
+    }
+    store.durable(mut db, done.ticket)?
+    let RemovedChild(_, _) = place_registry_remove(mut db, class, b"r-1", source)? else {
+        fail("source remained registered")
+    }
+    place_registry_mark_retired(mut db, source)?
+    let (
+        answers,
+        _,
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        class,
+        [scoped_fork_request(b"r-2", b"r-1", 0)],
+        [b"\x00"],
+    )
+    assert(
+        list.len(answers) == 1
+            && list.len(answers[0]) >= 2
+            && answers[0][0] == 0u8
+            && answers[0][1] == 0u8,
+    )
+    let mut pos = 2u64
+    let (observed, base) = exchange_reach(answers[0], mut pos)
+    assert(
+        observed == dest
+            && base == "\(class.front_origin)/place/\(dest)/hirsel"
+            && pos == list.len(answers[0]),
+    )
+    let before = store.version(store.snapshot(db))
+    let ChildUnavailable = exchange_host_child(mut db, dest, owner) else {
+        fail("ordinary HostChild gave the owning Catalog a fresh cache fill for a restored Place")
+    }
+    let ChildLive(ChildFill(handed: Other, ..)) = exchange_host_child(mut db, dest, other) else {
+        fail("a replacement Catalog lost the original handoff diagnosis")
+    }
+    assert(before == store.version(store.snapshot(db)))
+    store.close(take db)
+}
