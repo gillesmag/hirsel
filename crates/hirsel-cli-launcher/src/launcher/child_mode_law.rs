@@ -530,7 +530,7 @@ fn launch_place_and_seat_carrier_invariants() {
 }
 
 /// 30434 S3 (`launch.md` "Secret rights" and "Journal slot right"):
-/// - A streamed Fleet seat's set-3 right carries only its bucket coordinates and the three
+/// - A dedicated streamed seat carries its workspace ceiling, bucket coordinates and three
 ///   journal slot descriptor numbers (`10` data, `11` control, `14` object link); it holds no
 ///   bucket credential (`7`, `9`) and no `Net` (`5`), while the journal helper and a standalone
 ///   seat still hold both.
@@ -671,7 +671,8 @@ assert b"SYNTHETIC_BUCKET_SECRET" not in raw, "streamed seat leaked bucket crede
 assert (3, 5) not in rights, "streamed seat must not carry Net"
 assert (3, 7) not in rights, "streamed seat must not carry Cred source"
 assert (3, 9) not in rights, "streamed seat must not carry Cred material"
-assert set(rights.keys()) == {(3, 0), (3, 1), (3, 2), (3, 3), (3, 10), (3, 11), (3, 13)}, rights.keys()
+assert set(rights.keys()) == {(3, 0), (3, 1), (3, 2), (3, 3), (3, 10), (3, 11), (3, 13), (3, 14)}, rights.keys()
+assert rights[(3, 14)] == ("text", b"18446744073709551615")
 assert rights[(3, 0)] == ("text", b"http://127.0.0.1:9000")
 assert rights[(3, 1)] == ("text", b"us-east-1")
 assert rights[(3, 2)] == ("text", b"drill")

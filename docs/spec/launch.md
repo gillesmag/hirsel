@@ -4846,10 +4846,11 @@ the streamed serving mode and three distinct, connected, unnamed Unix stream soc
 rejects collisions with other launch descriptors, takes all three close-on-exec, and
 refuses any set-3 bucket credential or `Net` alongside them. For a packed child the three
 descriptors travel in order (data, control, object link) with that child's authenticated
-Start order (after `control`, `front`, `workdir`, optional `places`, `seat` pipe and
-optional `resolver`, and before optional `assets`) and belong to that Execution alone; the
-pack host refuses a streamed Start whose set-3 pipe still carries a bucket credential or
-`Net` or whose Start order carries fewer or more than three journal descriptors. Runner
+Start order (after `control`, `front`, `workdir`, `stderr`, optional `places` and the
+`seat` pipe, before optional `assets`) and belong to that Execution alone. The launcher
+refuses a packed Fleet seat without a journal slot before dispatch. The pack host
+accepts only a streamed seat and refuses a set-3 pipe carrying a bucket credential or
+`Net`, or a seat with fewer or more than three journal descriptors. Runner
 takes each once from the sealed startup record. Only a streamed serving seat accepts this
 right. A missing, extra or malformed descriptor — including an old two-descriptor right —
 refuses the start. The secret-rights pipe still encodes only secret records. Neither

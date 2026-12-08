@@ -42,7 +42,7 @@ use hirsel_core_driver::native::recipe_build::{ServingExecutor, read_packed_laun
 use hirsel_core_driver::{Link, NativeOptions};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::ObjectRef;
-use hirsel_core_net::{LaunchPlan, resolver};
+use hirsel_core_net::LaunchPlan;
 use hirsel_pack::packed_place::{
     HeadCheckout, PackedError, PackedImage, PackedPlace, PackedSlot, PlaceStop, ServedGeneration,
     StagedPlace, serving_launch,
@@ -171,7 +171,6 @@ pub(super) struct Start {
     pub(super) n_place: u64,
     pub(super) scratch: PathBuf,
     pub(super) places: bool,
-    pub(super) resolver: Option<resolver::Instance>,
     pub(super) journal: bool,
     /// The staged asset tree the Place's read-only Dir grants open in first, sent after
     /// the journal's streams.
@@ -462,7 +461,6 @@ impl Host<'_> {
         stderr: OwnedFd,
         places: Option<OwnedFd>,
         seat: Option<SeatRights>,
-        resolver: Resolver,
         assets: Option<OwnedFd>,
         store: Option<OwnedFd>,
     ) -> Result<(), Error> {
@@ -557,7 +555,7 @@ impl Host<'_> {
         } else {
             None
         };
-        let grants = ExecutionGrants::open_serving(&plan, scope, seat, resolver, store)
+        let grants = ExecutionGrants::open_serving(&plan, scope, seat, Resolver::default(), store)
             .map_err(|refusal| format!("grants: {refusal:?}"))?;
         let (stop, drain) = (place.stop_handle(), grants.stop_request());
         self.board
@@ -724,19 +722,12 @@ impl Host<'_> {
                     let has_secret_rights = matches!(&start.launch.mode, Mode::Serving(..))
                         && start.launch.seat.is_some();
                     // A seat backs the Store itself, so a start with one takes no directory.
-                    if start.store && start.launch.seat.is_some() {
+                    if (start.store && has_secret_rights) || has_secret_rights != start.journal {
                         return Err(absent());
                     }
                     let seat = has_secret_rights
                         .then(|| rights.next().ok_or_else(absent))
                         .transpose()?;
-                    let resolver = if let Some(instance) = start.resolver {
-                        let socket = UnixStream::from(rights.next().ok_or_else(absent)?);
-                        socket.peer_addr()?;
-                        Resolver::launcher(resolver::Client::new(socket, instance))
-                    } else {
-                        Resolver::default()
-                    };
                     let journal = start
                         .journal
                         .then(|| {
@@ -759,7 +750,7 @@ impl Host<'_> {
                         return Err(absent());
                     }
                     let started = seat
-                        .map(|pipe| SeatRights::receive(pipe, start.journal))
+                        .map(|pipe| SeatRights::receive(pipe, true))
                         .transpose()
                         .and_then(|mut seat| {
                             if let Some((data, control, object)) = journal {
@@ -773,7 +764,7 @@ impl Host<'_> {
                         .and_then(|seat| {
                             self.start(
                                 runtime, *start, control, front, workdir, stderr, places, seat,
-                                resolver, assets, store,
+                                assets, store,
                             )
                         });
                     if let Err(error) = started {

@@ -254,7 +254,6 @@ impl PackHost {
         groups: &super::super::group_dir::GroupDirs,
         open_place: impl FnOnce(u64, u64) -> io::Result<OwnedFd>,
         scratch: PathBuf,
-        bucket: Option<&super::super::seat::Credentials>,
         journal: Option<super::super::journal::SlotStreams>,
         assets: Option<OwnedFd>,
     ) -> io::Result<StartTokens> {
@@ -290,16 +289,10 @@ impl PackHost {
             places = Some(stream);
             hub = Some(theirs);
         }
-        let mut ceiling = hirsel_launch::resolver::Ceiling::default();
-        let records = super::super::seat::rights(
-            &launch,
-            bucket,
-            &mut ceiling,
-            &self.cwd,
-            journal.is_some(),
-        )?;
-        let (seat, mut secret_delivery) = (!records.is_empty())
-            .then(|| SecretDelivery::channel(poll, &records))
+        let (seat, mut secret_delivery) = launch
+            .seat
+            .as_ref()
+            .map(|seat| SecretDelivery::channel(poll, &super::super::seat::streamed_rights(seat)))
             .transpose()?
             .unzip();
         // The pack host reads the rights before it sends Started.
@@ -308,12 +301,6 @@ impl PackHost {
             Some(delivery.watch.token())
         } else {
             None
-        };
-        let (resolver, instance) = if ceiling.needed() {
-            let (channel, instance) = ceiling.channel(None)?;
-            (Some(channel), Some(instance))
-        } else {
-            (None, None)
         };
         let has_journal = journal.is_some();
         let (mut stderr_tail, stderr_write) = super::super::stderr_tail::StderrTail::pipe(poll)?;
@@ -327,7 +314,6 @@ impl PackHost {
         .into_iter()
         .chain(hub.iter().map(AsRawFd::as_raw_fd))
         .chain(seat.iter().map(AsRawFd::as_raw_fd))
-        .chain(resolver.iter().map(AsRawFd::as_raw_fd))
         .chain(journal.iter().flat_map(|slot| {
             [
                 slot.data.as_raw_fd(),
@@ -368,7 +354,6 @@ impl PackHost {
             n_place: image.n_place,
             scratch,
             places: hub.is_some(),
-            resolver: instance,
             journal: has_journal,
             assets: assets.is_some(),
             store: store.is_some(),
@@ -468,6 +453,18 @@ impl ChildSupervisor {
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
     ) -> Option<Unpacked> {
+        if matches!(launch.mode, Mode::Serving(..))
+            && image.place().is_some()
+            && launch.seat.is_some()
+            && journal.is_none()
+        {
+            self.fail_active_start(
+                &launch.child(),
+                Refusal::Unbuilt("a packed Fleet seat requires a journal slot".into()),
+                notices,
+            );
+            return None;
+        }
         let packs = matches!(launch.mode, Mode::Serving(..))
             && launch.recording.is_none()
             && image.place().is_some()
@@ -506,7 +503,6 @@ impl ChildSupervisor {
                 Ok(fd)
             },
             scratch,
-            self.bucket.as_ref(),
             journal,
             assets,
         ) {

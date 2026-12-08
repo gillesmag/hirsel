@@ -30,7 +30,6 @@ impl Wire for Order {
                 w.u64(start.n_place);
                 w.bytes(text(&start.scratch));
                 w.bool(start.places);
-                w.option(&start.resolver, |w, instance| w.bytes(instance));
                 w.bool(start.journal);
                 w.bool(start.assets);
                 w.bool(start.store);
@@ -79,11 +78,6 @@ impl Wire for Order {
                 n_place: r.u64()?,
                 scratch: path(r)?,
                 places: r.bool()?,
-                resolver: r.option(|r| {
-                    r.slice()?
-                        .try_into()
-                        .map_err(|_| malformed("resolver instance"))
-                })?,
                 journal: r.bool()?,
                 assets: r.bool()?,
                 store: r.bool()?,

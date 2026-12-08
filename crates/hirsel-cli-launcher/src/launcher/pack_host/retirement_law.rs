@@ -214,7 +214,6 @@ fn switch(install: &Path, work: &Path) {
         n_place: N_PLACE,
         scratch: scratch.path().to_owned(),
         places: false,
-        resolver: None,
         journal: false,
         assets: false,
         store: false,

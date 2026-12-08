@@ -958,3 +958,5 @@ fn packed_child_stderr_reaches_the_launcher_log_on_failure() {
         rig.launcher.supervisor.logged_stderr
     );
 }
+
+include!("packed_seat_law.rs");

@@ -81,15 +81,14 @@ pub(super) fn rights(
         // A streamed seat's set-3 right carries only its bucket coordinates; object
         // traffic travels over its journal slot's third descriptor (the object link),
         // so the child receives no bucket credential, Net or resolver.
-        Ok(seat_coordinates([
-            &seat.endpoint,
-            &seat.region,
-            &seat.bucket,
-            &seat.prefix,
-        ]))
+        Ok(streamed_rights(seat))
     } else {
         bucket_rights(seat, credentials, resolver, state)
     }
+}
+
+pub(super) fn streamed_rights(seat: &Seat) -> Vec<SecretRight> {
+    seat_coordinates([&seat.endpoint, &seat.region, &seat.bucket, &seat.prefix])
 }
 
 pub(super) fn bucket_rights(

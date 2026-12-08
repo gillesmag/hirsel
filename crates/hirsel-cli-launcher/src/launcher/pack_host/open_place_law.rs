@@ -372,7 +372,6 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
         n_place,
         scratch,
         places: false,
-        resolver: None,
         journal: false,
         assets: false,
         store: false,
