@@ -574,15 +574,75 @@ fn http_read_reply(
     }
 }
 
-// A subscription whose view exceeds `place.subscription_read_bytes` (http.md B-9). Retrying
-// cannot succeed until the view shrinks or the operator raises the setting.
-fn http_over_reply(over: ReadOver) -> Result[std.http.Response, std.http.HandlerError] {
-    let mut text = string.from("{\"refused\":\"subscription_read_bytes\",\"limit\":")
-    string.push_u64(mut text, over.limit)
-    string.push(mut text, ",\"actual\":")
-    string.push_u64(mut text, over.actual)
+const HTTP_READ_LIMIT_STATUS: u16 = 503u16
+
+type HttpReadLimitValue = ReadLimitTag(String) | ReadLimitBytes(u64)
+
+fn http_read_limit_applies(kind: Kind, mode: Mode) -> bool noalloc {
+    kind == Query && (mode == Read || mode == Subscribe) || kind == Event && mode == Subscribe
+}
+
+// Both projections use these members. B-9 encodes byte counts as JSON integers.
+fn http_read_limit_json(over: ReadOver, schema: bool) -> String {
+    let fields = [
+        ("refused", ReadLimitTag("subscription_read_bytes")),
+        ("limit", ReadLimitBytes(over.limit)),
+        ("actual", ReadLimitBytes(over.actual)),
+    ]
+    let mut text = string.from(
+        if schema {
+            "{\"type\":\"object\",\"required\":["
+        } else {
+            "{"
+        },
+    )
+    if schema {
+        let mut comma = false
+        for (name, _) in fields {
+            if comma {
+                string.push(mut text, ",")
+            }
+            std.json.push_quoted(mut text, name)
+            comma = true
+        }
+        string.push(mut text, "],\"properties\":{")
+    }
+    let mut comma = false
+    for (name, value) in fields {
+        if comma {
+            string.push(mut text, ",")
+        }
+        std.json.push_quoted(mut text, name)
+        string.push(mut text, ":")
+        comma = true
+        match value {
+            ReadLimitTag(tag) => {
+                if schema {
+                    string.push(mut text, "{\"const\":")
+                }
+                std.json.push_quoted(mut text, tag)
+                if schema {
+                    string.push(mut text, "}")
+                }
+            },
+            ReadLimitBytes(count) => {
+                if schema {
+                    string.push(mut text, "{\"type\":\"integer\",\"minimum\":0}")
+                } else {
+                    string.push_u64(mut text, count)
+                }
+            },
+        }
+    }
     string.push(mut text, "}")
-    http_reply(503u16, take text, false, None, false)
+    if schema {
+        string.push(mut text, "}")
+    }
+    take text
+}
+
+fn http_over_reply(over: ReadOver) -> Result[std.http.Response, std.http.HandlerError] {
+    http_reply(HTTP_READ_LIMIT_STATUS, http_read_limit_json(over, false), false, None, false)
 }
 
 // One line per refusal. It names the route, never row content.

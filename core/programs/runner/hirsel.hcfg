@@ -324,6 +324,7 @@ pkg_v1.Package(
             ("runner-http-status-law.hirsel", "runner"),
             ("runner-http-op-law.hirsel", "runner"),
             ("runner-http-sse-law.hirsel", "runner"),
+            ("runner-http-read-limit-law.hirsel", "runner"),
             ("runner-app-http-law.hirsel", "runner"),
             ("runner-app-http-granted-law.hirsel", "runner"),
             ("runner-app-http-service-law.hirsel", "runner"),

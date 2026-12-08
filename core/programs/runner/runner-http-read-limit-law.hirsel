@@ -1,0 +1,250 @@
+const SSE_WIDE_SPANS: u32 = 16u32
+
+// Covers units 1 through SSE_WIDE_SPANS one key at a time: twenty spans, each an 8-byte low
+// key (table prefix and u32 key) and a 9-byte exclusive high key.
+fn sse_wide_query(
+    _tx: store.Tx,
+    h: SseLawTables,
+    take _arg: (),
+) -> Result[Answer[SseLawValue], Capacity] {
+    let mut visible = covers()
+    for unit in 1u32 .. SSE_WIDE_SPANS + 1u32 {
+        cover(mut visible, "unit", h.unit_rows, Included(unit), Included(unit))
+            ?=> |_| Capacity(requested: 1u64, available: 0u64)
+    }
+    Ok(Answer(value: SseLawValue(), covers: take visible))
+}
+
+fn sse_wide_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterError] {
+    query(mut r, code.describe(sse_wide_query), sse_law_views(), 65536u64, DEFAULT_STEPS)?
+    let subscribe: Mode = Subscribe
+    for (mode, name, path) in [(Read, "read", "/read"), (subscribe, "events", "/events")] {
+        let key = http_law_key(r.t.exported[0u64])
+        bind(
+            mut r,
+            HttpBinding(
+                op: clone(name),
+                method: Get,
+                path: clone(path),
+                entry: take key,
+                fields: list.new(),
+                mode: mode,
+                ok_status: 200u16,
+                error_status: 422u16,
+                body_max: 0u64,
+                arg_max: 4096u64,
+                deadline_ms: 1000u64,
+                steps: DEFAULT_STEPS,
+            ),
+        )?
+    }
+    Ok(())
+}
+
+fn sse_read_refusal_matches(schema: std.json.Json, body: std.json.Json) -> bool {
+    let Some(Arr(alternatives)) = std.json.pointer(schema, "/anyOf") else {
+        fail("read 503 must advertise its alternatives")
+    }
+    for alternative in alternatives {
+        if sse_refusal_object_matches(alternative, body) {
+            return true
+        }
+    }
+    false
+}
+
+// Evaluate the object, required, const and scalar constraints advertised by the 503.
+fn sse_refusal_object_matches(schema: std.json.Json, body: std.json.Json) -> bool {
+    let Obj(members) = body else {
+        return false
+    }
+    let Some(Arr(required)) = std.json.pointer(schema, "/required") else {
+        fail("read 503 alternative must declare required fields")
+    }
+    let Some(Obj(properties)) = std.json.pointer(schema, "/properties") else {
+        fail("read 503 alternative must declare properties")
+    }
+    for field in required {
+        let name = option.unwrap(std.json.as_text(field))
+        if !option.is_some(std.json.find(members, name)) {
+            return false
+        }
+    }
+    for property in properties {
+        if let Some(value) = std.json.find(members, text.as_string(property.key)) {
+            if let Some(expected) = std.json.pointer(property.value, "/const") {
+                if std.json.as_text(value) != std.json.as_text(expected) {
+                    return false
+                }
+            } else {
+                let kind = option.unwrap(std.json.pointer(property.value, "/type"))
+                if std.json.as_text(kind) == Some("integer") {
+                    let minimum = option.unwrap(std.json.pointer(property.value, "/minimum"))
+                    let floor = option.unwrap(std.json.as_u64(minimum))
+                    let Some(number) = std.json.as_u64(value) else {
+                        return false
+                    }
+                    if number < floor {
+                        return false
+                    }
+                } else {
+                    assert(std.json.as_text(kind) == Some("string"))
+                    if !option.is_some(std.json.as_text(value)) {
+                        return false
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+@test
+fn http_runtime_reply_openapi_matches_wire(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+) -> Result[(), ()] waits {
+    // RUNNER-SPEC §3 "Charging": value bytes plus each span's 32-byte record and its two
+    // keys rounded up to 8 bytes (8 and 16).
+    let value_codec: std.codec.Codec[SseLawValue] = std.codec.of()
+    let mut value: Bytes = list.new()
+    result.unwrap(std.codec.encode(value_codec, mut value, SseLawValue()))
+    let value_bytes = (list.len(value) + 7u64) / 8u64 * 8u64
+    let spans: u64 = int.widen(SSE_WIDE_SPANS)
+    let actual = value_bytes + spans * (32u64 + 8u64 + 16u64)
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
+    let mut d = result.unwrap(store.declare(db, Migrate))
+    let tables = result.unwrap(sse_law_schema(mut d))
+    let ticket = result.unwrap(store.seal(mut db, take d))
+    result.unwrap(store.durable(mut db, ticket))
+    let Mailbox(
+        to: take pub_in,
+        from: take waiting,
+        rounds: take rounds,
+    ) = result.unwrap(mailbox(16u64, RowsOnly))
+    let (
+        ready_to,
+        ready_from,
+    ): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) = channel.new(1u64)
+    let job = Publish(
+        registration: result.unwrap(placed(code.describe(sse_wide_place), HTTP_LAW_PLACE_BYTES)),
+        staging: 1048576u64,
+        h: arc.new(clone(tables)),
+        read_handle: result.unwrap(store.reader(db)),
+        base: RowsAt(store.snapshot(db)),
+        from: take waiting,
+        rounds: take rounds,
+        ready: take ready_to,
+        generations: None,
+        waker: None,
+    )
+    let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
+    if let Ok(None) = channel.receive(ready_from) {} else {
+        fail("wide publisher did not start")
+    }
+    // The read ledger one byte short of the view: both read surfaces name the setting.
+    let (
+        short_addr,
+        take short_stop,
+        take short_server,
+        take _short_owner,
+    ) = sse_law_start_funded(
+        pub_in,
+        n,
+        c,
+        r,
+        tasks,
+        65536u64,
+        60000u64,
+        code.describe(sse_wide_place),
+        65536u64,
+        actual - 1u64,
+        HostSockets,
+    )
+    let mut api = sse_law_dial(n, c, short_addr, "/.hirsel/openapi.json", false)
+    result.unwrap(std.http_client.finish_request(mut api, 65536u64))
+    assert(std.http_client.status(std.http_client.head(api)) == 200u16)
+    let mut api_body: Bytes = list.with_capacity(65536u64)
+    while result.unwrap(std.http_client.read(mut api, mut api_body)) != 0u64 {}
+    let document = result.unwrap(string.from_utf8(take api_body))
+    std.http_client.close(take api)
+    let prefix = "{\"refused\":\"subscription_read_bytes\",\"limit\":\(actual - 1u64)"
+    let refusal = string.into_bytes("\(prefix),\"actual\":\(actual)}")
+    for path in ["/events", "/read"] {
+        let mut client = sse_law_dial(n, c, short_addr, path, false)
+        result.unwrap(std.http_client.finish_request(mut client, 65536u64))
+        let status = std.http_client.status(std.http_client.head(client))
+        let body = sse_law_body(mut client)
+        if status != 503u16 || body != refusal {
+            let mut problem = string.from("over-ledger view on ")
+            string.push(mut problem, path)
+            string.push(mut problem, " gave \(status) ")
+            string.push(mut problem, result.unwrap(string.from_utf8(take body)))
+            fail(take problem)
+        }
+        std.http_client.close(take client)
+        region parsed {
+            let api = result.unwrap(std.json.parse(parsed, document))
+            let route = string.slice(path, 1u64, string.byte_len(path))
+            let schema = option
+                .unwrap(std.json.pointer(
+                api, "/paths/~1\(route)/get/responses/503/content/application~1json/schema",
+            ))
+            let wire = result.unwrap(string.from_utf8(take body))
+            let reply = result.unwrap(std.json.parse(parsed, wire))
+            let missing = result.unwrap(std.json.parse(parsed, "\(prefix)}"))
+            let quoted = result
+                .unwrap(std.json.parse(parsed, "\(prefix),\"actual\":\"\(actual)\"}"))
+            assert(sse_read_refusal_matches(schema, reply))
+            let accepts_missing = sse_read_refusal_matches(schema, missing)
+            let accepts_quoted = sse_read_refusal_matches(schema, quoted)
+            if accepts_missing || accepts_quoted {
+                fail("read-limit 503 schema accepts missing or quoted actual")
+            }
+        }
+    }
+    result.unwrap(channel.send(short_stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
+    result.unwrap(result.unwrap(task.join(take short_server)))
+    // A request allowance below the view and a ledger that holds it: the view is served.
+    let (
+        wide_addr,
+        take wide_stop,
+        take wide_server,
+        take _wide_owner,
+    ) = sse_law_start_funded(
+        pub_in,
+        n,
+        c,
+        r,
+        tasks,
+        65536u64,
+        60000u64,
+        code.describe(sse_wide_place),
+        actual - 1u64,
+        actual,
+        HostSockets,
+    )
+    let mut served = sse_law_dial(n, c, wide_addr, "/events", false)
+    result.unwrap(std.http_client.finish_request(mut served, 65536u64))
+    let served_status = std.http_client.status(std.http_client.head(served))
+    if served_status != 200u16 {
+        let mut problem = string.from("view under the ledger but over request_bytes gave ")
+        string.push(mut problem, "\(served_status) ")
+        string.push(mut problem, result.unwrap(string.from_utf8(sse_law_body(mut served))))
+        fail(take problem)
+    }
+    std.http_client.close(take served)
+    result.unwrap(channel.send(wide_stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
+    result.unwrap(result.unwrap(task.join(take wide_server)))
+    result.unwrap(send_input(pub_in, Halt))
+    result.unwrap(task.join(take publishing))
+    result.unwrap(store.close(take db))
+    Ok(())
+}

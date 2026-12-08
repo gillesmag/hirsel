@@ -313,7 +313,6 @@ fn openapi_runtime_json(status: u16, mode: Mode, kind: Kind) -> List[String] {
             [
                 "{\"type\":\"object\",\"required\":[\"refused\"],\"properties\":{\"refused\":{\"const\":\"reset\"}}}",
                 "{\"type\":\"object\",\"required\":[\"refused\",\"applied\"],\"properties\":{\"refused\":{\"const\":\"behind\"},\"applied\":{\"type\":\"string\"}}}",
-                "{\"type\":\"object\",\"required\":[\"refused\",\"limit\"],\"properties\":{\"refused\":{\"const\":\"subscription_read_bytes\"},\"limit\":{\"type\":\"integer\",\"minimum\":0}}}",
                 "{\"type\":\"object\",\"required\":[\"refused\",\"requested\",\"available\"],\"properties\":{\"refused\":{\"const\":\"budget\"},\"requested\":{\"type\":\"string\"},\"available\":{\"type\":\"string\"}}}",
             ]
         } else {
@@ -336,7 +335,10 @@ fn openapi_error(
     let mode = op.binding.mode
     let durable = mode == Stream || mode == Keyed
     let has_runtime = runtime != ""
-    let schemas = openapi_runtime_json(status, mode, op.kind)
+    let mut schemas = openapi_runtime_json(status, mode, op.kind)
+    if status == HTTP_READ_LIMIT_STATUS && http_read_limit_applies(op.kind, mode) {
+        list.push(mut schemas, http_read_limit_json(ReadOver(limit: 0u64, actual: 0u64), true))
+    }
     let empty = has_runtime && status != 422u16 && status != 502u16
     string.push(mut doc, ",\"")
     string.push_u64(mut doc, int.widen(status))
