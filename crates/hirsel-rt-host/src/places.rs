@@ -104,10 +104,10 @@ fn exchange(stream: &mut UnixStream, frame: &[u8]) -> std::io::Result<Answer> {
     let mut reply = vec![0; len as usize];
     stream.read_exact(&mut reply)?;
     let tag = reply.remove(0);
-    let valid = if frame.first() == Some(&ENSURE_FROM) {
-        valid_fork_reply(tag, &reply)
-    } else {
-        tag <= LAST_TAG
+    let valid = match frame.first() {
+        Some(&ENSURE_FROM) => valid_fork_reply(tag, &reply),
+        Some(&ENSURE) if tag == 0x18 => reply.is_empty(),
+        _ => tag <= LAST_TAG,
     };
     if !valid {
         return Err(std::io::ErrorKind::InvalidData.into());
@@ -658,4 +658,24 @@ unsafe fn abort_call(row: &mut Request) -> Outcome {
             .take();
     }
     Outcome::CANCELLED
+}
+
+#[cfg(feature = "unit-check")]
+pub fn check_registry_durability_refusal() -> std::io::Result<()> {
+    for (request, payload, expected) in [
+        (ENSURE, &[0x18][..], true),
+        (ENSURE, &[0x18, 0], false),
+        (LIST, &[0x18], false),
+    ] {
+        let (mut client, mut registry) = UnixStream::pair()?;
+        registry.write_all(&(payload.len() as u64).to_le_bytes())?;
+        registry.write_all(payload)?;
+        let response = exchange(&mut client, &[request]);
+        if expected {
+            assert_eq!(response?, (0x18, Vec::new()));
+        } else {
+            assert!(matches!(response, Err(e) if e.kind() == std::io::ErrorKind::InvalidData));
+        }
+    }
+    Ok(())
 }

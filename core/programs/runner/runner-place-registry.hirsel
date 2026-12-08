@@ -483,6 +483,7 @@ pub fn reconcile_place_registry(
 pub type RegistryEnsure: send =
     RegistryCreated(String)
     | RegistryExists(String)
+    | RegistryInDoubt
     | RegistryConflict
     | RegistryFull(u32)
     | RegistryDenied
@@ -544,6 +545,9 @@ pub fn place_registry_ensure(
                 let Some(child) = saved else {
                     return Error(EnsureStore(Conflict("Place name has no child")))
                 }
+                if option.is_some(env.8) && child.template != env.8 {
+                    return Error(EnsureDone(RegistryDenied))
+                }
                 return match view child.fate {
                     Live(Empty) => if child.digest == env.7 {
                         Error(EnsureDone(RegistryExists(take place)))
@@ -585,7 +589,9 @@ pub fn place_registry_ensure(
     )?
     match take outcome {
         Committed(store.Done(value: take place, ticket: ticket, ..)) => {
-            store.durable(mut db, ticket)?
+            if let Error(_) = store.durable(mut db, ticket) {
+                return Ok(RegistryInDoubt)
+            }
             Ok(RegistryCreated(take place))
         },
         Aborted(store.Undone(value: EnsureDone(take ans), ..)) => Ok(take ans),
@@ -1491,6 +1497,7 @@ fn hub_handle_frame(
                 hub_put_reach(mut body, place, bound.front_origin)
                 take body
             },
+            Some(Ok(RegistryInDoubt)) => hub_place_tag_reply(24u8),
             Some(Ok(RegistryConflict)) => hub_place_tag_reply(PLACE_REPLY_CONFLICT),
             Some(Ok(RegistryFull(n))) => hub_place_full(0u8, int.widen(n)),
             Some(Ok(RegistryKeyTooLong(n))) => hub_place_full(2u8, int.widen(n)),

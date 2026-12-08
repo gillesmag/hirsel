@@ -758,3 +758,100 @@ fn places_reach_uses_the_named_front(
     exchange_public_call(n, r, tasks, place, base)
     store.close(take db)
 }
+
+@test
+fn ensure_existing_checks_the_stored_template(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), store.Error] waits {
+    let (take fixture, class, plain) = exchange_hub(c, rnd)
+    let mut db = take fixture
+    let selected = Some(registry_bytes(32u64, 1u8))
+    let other = Some(registry_bytes(32u64, 2u8))
+    let RegistryCreated(
+        birth,
+    ) = place_registry_ensure(mut db, class, b"k", b"s", selected, 256, 65536)? else {
+        fail("initial template was not registered")
+    }
+    let before = store.version(store.snapshot(db))
+    let RegistryDenied = place_registry_ensure(mut db, class, b"k", b"s", other, 256, 65536)? else {
+        fail("mismatched template disclosed the existing child")
+    }
+    let RegistryDenied = place_registry_ensure(
+        mut db,
+        class,
+        b"k",
+        b"different",
+        other,
+        256,
+        65536,
+    )? else {
+        fail("mismatched template disclosed a seed conflict")
+    }
+    let RegistryDenied = place_registry_ensure(
+        mut db,
+        class,
+        b"r-1",
+        b"seed",
+        other,
+        256,
+        65536,
+    )? else {
+        fail("template-selected ensure disclosed a child with no stored template")
+    }
+    let RegistryExists(
+        same,
+    ) = place_registry_ensure(mut db, class, b"k", b"s", selected, 256, 65536)? else {
+        fail("matching template did not return the existing birth")
+    }
+    assert(same == birth && store.version(store.snapshot(db)) == before)
+    let (classes, children) = place_registry(db)?
+    let read = store.reader(db)?
+    let snap = store.snapshot(db)
+    let Some(row) = store.get(read, snap, children, birth)? else {
+        fail("missing child")
+    }
+    let Some(rec) = store.get(read, snap, classes, place_class_number(class.tag))? else {
+        fail("missing class")
+    }
+    assert(row.template == selected && rec.live == 2u32 && rec.incarnation == 2u64)
+    assert(option.is_some(store.get(read, snap, children, plain)?))
+    store.close(take db)
+}
+
+@test
+fn ensure_without_a_durable_ack_withholds_the_birth(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let dir = triggers.law_directory(d)
+    let options = store.writer_opening(Directory, 268435456u64, store.default_settings())
+    let mut db = store.open(tasks, dir, c, rnd, options)?
+    let declared = store.declare(db, Migrate)?
+    let mut staged = store.finish_migration(db, take declared)?
+    stage_place_registry(mut staged)?
+    store.install_activation(mut db, take staged)?
+    let class = place_class(0u32, place_class_tag("hub", "repos"), 2u32)
+    let mut bounds: List[PlaceClassBound] = list.new()
+    list.push(mut bounds, clone(class))
+    reconcile_place_registry(mut db, rnd, bounds)?
+    assert(store.manage_journal_groups(mut db))
+    let before = store.version(store.snapshot(db))
+    // The Head stages the registry transaction in its open journal group.
+    // Its next durable wait must submit that group to the disconnected writer.
+    store.fixture_broken_handoff(mut db)
+    let result = place_registry_ensure(mut db, class, b"k", b"s", None, 256, 65536)
+    let after = store.version(store.snapshot(db))
+    store.allow_unverified_teardown(mut db)
+    let closed = store.close(take db)
+    let Ok(RegistryInDoubt) = result else {
+        fail("missing acknowledgement released a definite ensure result")
+    }
+    assert(after == before + 1u64)
+    let Error(Poisoned(Closed)) = closed else {
+        fail("fixture did not disconnect the directory journal")
+    }
+    Ok(())
+}

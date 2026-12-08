@@ -223,3 +223,8 @@ fn application_grants_cannot_cover_the_launcher_or_operator() {
         Err(io::ErrorKind::PermissionDenied)
     );
 }
+
+#[test]
+fn ensure_receives_the_registry_durability_refusal() -> std::io::Result<()> {
+    hirsel_rt_host::places::check_registry_durability_refusal()
+}
