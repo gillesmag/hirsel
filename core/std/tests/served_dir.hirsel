@@ -212,6 +212,173 @@ fn sim_served_dir_every_op(tasks: Tasks) -> u64 waits {
     }
 }
 
+// The same client runs against an OS/model Dir and a mounted sim.fs image.
+// The replacement character and the invalid byte must remain different entries.
+// expect: run byte_components(dir) = true
+fn byte_components(d: Dir) -> bool waits {
+    let raw = result.unwrap(dir.component([255u8]))
+    let moved = result.unwrap(dir.component([254u8]))
+    result.unwrap(file.write(d, "�", b"sibling"))
+    let mut f = result.unwrap(file.open_component(d, raw, CreateNew))
+    result.unwrap(file.write_all(mut f, b"raw"))
+    result.unwrap(file.close(take f))
+    let mut text: List[dir.Entry] = [dir.Entry(name: "kept", kind: File)]
+    let Error(NotUtf8) = dir.list(d, mut text, None) else {
+        return false
+    }
+    assert(list.len(text) == 1 && text[0].name == "kept")
+    let mut entries: List[dir.ByteEntry] = list.new()
+    result.unwrap(dir.list_components(d, mut entries))
+    assert(list.len(entries) == 2)
+    assert(dir.name_text(entries[0].name) == Some("�"))
+    let name = entries[1].name
+    assert(dir.name_text(name) == None && dir.name_bytes(name) == [255u8])
+    assert(result.unwrap(dir.stat_component(d, name)).size == 3)
+    let mut first = result.unwrap(file.open_component(d, name, Read))
+    let mut got: Bytes = list.with_capacity(8)
+    assert(result.unwrap(file.read_into(mut first, mut got)) == 3 && got == b"raw")
+    result.unwrap(file.close(take first))
+    let Error(Denied) = file.remove_component(host.read_only(d), name) else {
+        return false
+    }
+    result.unwrap(file.rename_component(d, name, moved))
+    let mut reader = result.unwrap(file.open_component(d, moved, Read))
+    list.clear(mut got)
+    assert(result.unwrap(file.read_into(mut reader, mut got)) == 3 && got == b"raw")
+    result.unwrap(file.close(take reader))
+    result.unwrap(file.remove_component(d, moved))
+    let Error(NotFound) = dir.stat_component(d, moved) else {
+        return false
+    }
+    result.unwrap(dir.create_dir(d, "sub"))
+    result.unwrap(file.write(d, "sub/child", b"inside"))
+    result.unwrap(dir.rename_component(d, result.unwrap(dir.component(b"sub")), raw))
+    let sub = result.unwrap(dir.narrow_component(host.read_only(d), raw))
+    let child = result.unwrap(dir.component(b"child"))
+    let Error(Denied) = file.open_component(sub, child, Write) else {
+        return false
+    }
+    list.clear(mut got)
+    let mut inner = result.unwrap(file.open_component(sub, child, Read))
+    assert(result.unwrap(file.read_into(mut inner, mut got)) == 6 && got == b"inside")
+    list.clear(mut got)
+    result.unwrap(file.read(d, mut got, "�"))
+    got == b"sibling"
+}
+
+// expect: run byte_components_served(tasks) = true
+fn byte_components_served(tasks: Tasks) -> bool waits {
+    let (clock, _hand) = provide.clock(0, 0)
+    let (root, server) = sim.fs.mount(tasks, clock, sim.fs.new(), 8192, bytes 262144)
+    assert(byte_components(root))
+    let raw = result.unwrap(dir.component([255u8]))
+    let sub = result.unwrap(dir.narrow_component(root, raw))
+    result.unwrap(host.sync_dir(sub))
+    result.unwrap(host.sync_dir(root))
+    drop(take root)
+    let image = result.unwrap(sim.fs.power_cut(take server, sim.world.plan(17)))
+    let (fresh, disk) = sim.fs.mount(tasks, clock, take image, 8192, bytes 262144)
+    let recovered = result.unwrap(dir.narrow_component(fresh, raw))
+    let File = result.unwrap(dir.stat(recovered, "child")).kind else {
+        return false
+    }
+    let File = result.unwrap(dir.stat(fresh, "�")).kind else {
+        return false
+    }
+    drop(take fresh)
+    let _ = result.unwrap(task.join(take disk))
+    true
+}
+
+fn observe_renames(take port: Served[DirOp]) -> u64 waits {
+    let mut served = take port
+    let mut calls = 0u64
+    while let Some(take c) = provide.next(mut served) {
+        let Rename(dir: 0, from: 1, to: 3) = provide.dir_op(c) else {
+            return 0
+        }
+        let mut from: Bytes = list.with_capacity(1)
+        let mut to: Bytes = list.with_capacity(3)
+        provide.payload(c, 1, mut from)
+        provide.payload(c, 2, mut to)
+        assert(from == b"x" && to == string.as_bytes("�"))
+        calls += 1
+        result.unwrap(provide.reply(mut served, take c, provide.dir_reply(Done)))
+    }
+    calls
+}
+
+// expect: run component_and_text_issue_identical_operands(tasks) = true
+fn component_and_text_issue_identical_operands(tasks: Tasks) -> bool waits {
+    let (root, port) = provide.dir(bytes 4096)
+    let server = task.spawn(tasks, bytes 65536, take port, observe_renames)
+    result.unwrap(host.rename(root, "x", "�"))
+    let src = result.unwrap(dir.component(b"x"))
+    let dst = result.unwrap(dir.component(clone(string.as_bytes("�"))))
+    result.unwrap(file.rename_component(root, src, dst))
+    drop(take root)
+    result.unwrap(task.join(take server)) == 2
+}
+
+// Give the client a valid first batch before the faulty batch. In particular,
+// the duplicate crosses a next_entries boundary and carries a different kind.
+fn serve_bad_batch(take input: (Served[DirOp], Bytes, u64)) waits {
+    let (take port, take bad, count) = take input
+    let mut served = take port
+    let mut batch = 0u64
+    while let Some(take call) = provide.next(mut served) {
+        let mut c = take call
+        let reply: DirReply = match provide.dir_op(c) {
+            Entries(..) => Entries(1),
+            NextEntries(..) => {
+                batch += 1
+                if batch == 1 {
+                    assert(provide.fill(mut served, mut c, b"\x00\x01\x00x") == 4)
+                    Count(1)
+                } else if batch == 2 {
+                    assert(provide.fill(mut served, mut c, bad) == list.len(bad))
+                    Count(count)
+                } else {
+                    Count(0)
+                }
+            },
+            Released(..) => continue,
+            _ => Failed(Denied),
+        }
+        result.unwrap(provide.reply(mut served, take c, provide.dir_reply(reply)))
+    }
+}
+
+fn refuses_batch(tasks: Tasks, take bad: Bytes, count: u64) -> bool waits {
+    let (root, port) = provide.dir(bytes 4096)
+    let server = task.spawn(tasks, bytes 65536, (take port, take bad, count), serve_bad_batch)
+    let kept = result.unwrap(dir.component(b"kept"))
+    let mut out: List[dir.ByteEntry] = [dir.ByteEntry(name: take kept, kind: Directory)]
+    let listed = dir.list_components(root, mut out)
+    drop(take root)
+    result.unwrap(task.join(take server))
+    let Error(Io(Other(22))) = listed else {
+        return false
+    }
+    if list.len(out) != 1 {
+        return false
+    }
+    let Directory = out[0].kind else {
+        return false
+    }
+    dir.name_bytes(out[0].name) == b"kept"
+}
+
+// expect: run byte_list_rejects_bad_batches(tasks) = true
+fn byte_list_rejects_bad_batches(tasks: Tasks) -> bool waits {
+    refuses_batch(tasks, b"\x01\x01\x00x", 1)
+        && refuses_batch(tasks, b"\x00\x01", 1)
+        && refuses_batch(tasks, b"\x00\x02\x00y", 1)
+        && refuses_batch(tasks, b"\x00\x01\x00/", 1)
+        && refuses_batch(tasks, b"\x04\x01\x00y", 1)
+        && refuses_batch(tasks, b"\x00\x01\x00y", 0)
+}
+
 fn classify_mount(take port: Served[DirOp]) waits {
     let mut served = take port
     while let Some(take call) = provide.next(mut served) {

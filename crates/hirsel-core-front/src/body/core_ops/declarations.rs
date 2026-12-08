@@ -2,56 +2,31 @@ use super::*;
 
 pub(crate) fn assert_declarations(p: &Program<'_>) {
     use std::collections::BTreeSet;
-    let actual: BTreeSet<_> = p
+    let declarations: std::collections::BTreeMap<_, _> = p
         .fns
         .iter()
         .filter(|f| f.path.package_is("core", "1") && f.body.is_none())
-        .map(|f| (f.path.0.modules[0].as_str(), f.path.0.name.as_str()))
+        .map(|f| {
+            (
+                (f.path.0.modules[0].as_str(), f.path.0.name.as_str()),
+                f.visibility,
+            )
+        })
         .collect();
+    let actual: BTreeSet<_> = declarations.keys().copied().collect();
     for entry in OPERATIONS {
         assert!(matches!(entry.class, "A" | "B" | "C"));
         if entry.private {
-            assert!(
-                entry.module == "string"
-                    && matches!(
-                        entry.name,
-                        "of_bytes"
-                            | "to_bytes"
-                            | "view_string"
-                            | "shorten"
-                            | "base64_tail_lanes"
-                            | "base64_tail_quad"
-                            | "base64_tail_publish"
-                    )
-                    || entry.module == "compiler"
-                        && matches!(
-                            entry.name,
-                            "admit"
-                                | "check"
-                                | "compile"
-                                | "run_guest"
-                                | "read_archive"
-                                | "open_library_input"
-                                | "check_input"
-                        )
-                    || entry.module == "places"
-                        && matches!(entry.name, "call" | "narrow" | "seed_read")
-                    || entry.module == "code" && entry.name == "type_text"
-                    || entry.module == "hse1"
-                        && matches!(
-                            entry.name,
-                            "open_object" | "open_chunk_into" | "seal_object" | "seal_chunk_into"
-                        )
-                    || entry.module == "map"
-                    || entry.module == "list" && entry.name.starts_with("slots_")
-                    || matches!(entry.module, "deque" | "heap")
-                    || matches!(
-                        (entry.module, entry.name),
-                        (
-                            "int" | "string" | "list" | "deque" | "log" | "compiler" | "hashbank",
-                            "work_steps"
-                        )
-                    )
+            use hirsel_core_resolve::Visibility;
+            let key = (entry.module, entry.name);
+            let expected = match key {
+                ("string", "base64_tail_quad" | "base64_tail_publish") => Visibility::Package,
+                _ => Visibility::Module,
+            };
+            assert_eq!(
+                declarations.get(&key),
+                Some(&expected),
+                "visibility of {key:?}"
             );
         }
     }

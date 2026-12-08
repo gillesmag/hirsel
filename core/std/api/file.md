@@ -8,6 +8,12 @@ Read, Write, Append, CreateNew and ReadWrite retain the host modes' distinct eff
 `file.Error` has the variants `Io(IoError)` and `NotUtf8`. A refused buffer
 growth raises `Capacity`. Cleanup closes the file and refunds the buffer.
 
+`file.open_component(d, c, mode)`, `file.remove_component(d, c)` and
+`file.rename_component(d, from, to)` take [validated byte components](dir.md#byte-components).
+They use the same open modes, confinement, removal and regular-file rename rules as
+the text operations; both rename operands resolve directly under `d`. Replay compares
+the same operation, directory identity and exact name bytes as for a one-component text path.
+
 Each operation's `Prefix:` clause names effects that survive error or cancellation.
 `file.stat(mut f)` reports the open file's kind, size and modification time
 ([Dir, Metadata](dir.md#metadata)).

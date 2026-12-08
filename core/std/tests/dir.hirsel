@@ -13,6 +13,35 @@ fn io(r: Result[(), IoError]) -> u64 {
     }
 }
 
+// Pure validation needs no authority; the separator is POSIX slash, not backslash.
+// expect: run byte_component_refusals() = true
+fn byte_component_refusals() -> bool {
+    let Error(Empty) = dir.component(b"") else {
+        return false
+    }
+    let Error(Dot) = dir.component(b".") else {
+        return false
+    }
+    let Error(Dot) = dir.component(b"..") else {
+        return false
+    }
+    let Error(Separator(1)) = dir.component([255u8, 47, 0]) else {
+        return false
+    }
+    let Error(Nul(2)) = dir.component([255u8, 92, 0, 47]) else {
+        return false
+    }
+    let mut large: Bytes = list.new()
+    list.fill(mut large, 1023, 92u8)
+    let ok = result.unwrap(dir.component(clone(large)))
+    assert(dir.name_bytes(ok) == large)
+    list.push(mut large, 92u8)
+    let Error(TooLong) = dir.component(take large) else {
+        return false
+    }
+    true
+}
+
 // Created (0), then Exists (3).
 // expect: run create_twice(dir) = 3
 fn create_twice(d: Dir) -> u64 waits {

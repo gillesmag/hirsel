@@ -15,6 +15,10 @@ makes the direct children of that directory durable. `crash` recovers the
 durable state, the prefix of later file changes selected by the plan, and a
 subset of the name changes inside that prefix. Directory entries point to
 inodes, so saving a name and saving the bytes it names are independent.
+Live entries, version history, `NameChange` leaves and `IoEvent` name maps use
+exact byte names. A text path and byte component address the same entry when
+their bytes match. Only diagnostic receipt paths are rendered as text: a path
+that is not UTF-8 is `bytes:` followed by its full path bytes in hexadecimal.
 
 A name change is a create, `mkdir`, remove or rename that no `sync_dir` of
 its directory has made durable. `crash` first picks its cut and tears the

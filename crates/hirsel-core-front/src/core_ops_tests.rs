@@ -80,6 +80,32 @@ fn repeat_array_with_live_frame_list() {
 }
 
 #[test]
+fn component_byte_carriers_are_private() {
+    let (index, modules) = canonical(
+        r#"
+fn open(d:Dir) waits { let _ = host.open_bytes(d, b"x", Read) }
+fn stat(d:Dir) waits { let _ = host.stat_bytes(d, b"x") }
+fn narrow(d:Dir) waits { let _ = host.open_dir_bytes(d, b"x") }
+fn remove(d:Dir) waits { let _ = host.remove_bytes(d, b"x") }
+fn rename(d:Dir) waits { let _ = host.rename_bytes(d, b"x", b"y") }
+fn rename_dir(d:Dir) waits { let _ = host.rename_dir_bytes(d, b"x", b"y") }
+fn forge() -> host.Component { host.Component(raw: b"x/y") }
+"#,
+    );
+    let app = modules.last().unwrap();
+    for (i, item) in app.syntax.items().enumerate() {
+        let resolved = hirsel_core_resolve::resolve(&index, app.id, app.source, i as u32, item);
+        assert_eq!(
+            resolved.diagnostics.len(),
+            1,
+            "item {i}: {:?}",
+            resolved.diagnostics
+        );
+        assert_eq!(resolved.diagnostics[0].rule, "PROG-2", "item {i}");
+    }
+}
+
+#[test]
 fn core_operation_declarations_do_not_drift() {
     let (index, modules) = canonical("");
     let p = Program::declare(&index, &modules);

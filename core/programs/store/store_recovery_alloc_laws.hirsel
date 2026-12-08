@@ -162,10 +162,11 @@ fn checkpoint_order(
                 return MissingPackBarrier
             }
             for name in packs {
-                let Some(node) = map.get(exposed_names, name) else {
+                let Some(node) = map.get(exposed_names, string.as_bytes(name)) else {
                     return MissingPackBarrier
                 }
-                if map.get(settled, name) != Some(view node) || !map.contains(synced, node) {
+                if map.get(settled, string.as_bytes(name)) != Some(view node)
+                    || !map.contains(synced, node) {
                     return MissingPackBarrier
                 }
             }
@@ -197,10 +198,11 @@ fn test_directory_checkpoint_barrier_order(
         return Error(Missing("checkpoint trace lacks its scope markers or referenced packs"))
     }
     let replied = marks[2u64]
-    let mut exposures: List[(u64, String)] = list.new()
+    let mut exposures: List[(u64, Bytes)] = list.new()
     for i in marks[1u64] + 1 .. replied {
         if let Renamed(_, name, _, _) = fixture.trace[i] {
-            if name == manifest.MANIFEST_A || name == manifest.MANIFEST_B {
+            if name == string.as_bytes(manifest.MANIFEST_A)
+                || name == string.as_bytes(manifest.MANIFEST_B) {
                 list.push(mut exposures, (i, clone(name)))
             }
         }

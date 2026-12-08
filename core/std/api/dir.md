@@ -7,6 +7,27 @@ Paths resolve below the supplied Dir capability and cannot leave its tree.
 at issue and delivery. Their source contracts state which host effects remain
 when cancellation arrives at delivery.
 
+## Byte components
+
+A `dir.Component` is one owned name, not a path or a handle. `dir.component(take bytes)`
+checks it without consulting a directory: empty names give `Empty`, `.` and `..` give
+`Dot`, and names longer than 1023 bytes give `TooLong`. A slash or NUL gives
+`Separator(offset)` or `Nul(offset)` at the first such byte. POSIX backslash is an ordinary
+byte. There is no decoding or normalization. `dir.name_bytes(c)` borrows the bytes;
+`dir.name_text(c)` borrows them as text only if they are valid UTF-8.
+
+`dir.list_components(d, mut out)` lists `d` itself. It appends `ByteEntry { name, kind }`
+in unsigned byte order, keeping previous entries in place. It checks record counts, kind
+bytes, lengths and names; a malformed record or duplicate name gives `Io(Other(22))`.
+An error leaves `out` unchanged. Use this listing instead of text `list` when names may
+not be UTF-8.
+
+`dir.stat_component(d, c)` reports the entry itself, including a final symbolic link.
+`dir.narrow_component(d, c)` opens an existing directory, never a final link, and retains
+read-only rights. Use the child `Dir` to address another component. `dir.rename_component`
+renames a directory within `d` under the same rules as `host.rename_dir`. A name may come
+from any source: each operation resolves it under the supplied live `Dir` when issued.
+
 ## Narrowing
 
 ```

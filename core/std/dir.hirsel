@@ -11,6 +11,39 @@ pub type Entry: send {
     kind: Kind
 }
 
+pub type Component = host.Component
+
+pub type NameError = host.NameError
+
+pub type ByteEntry: send {
+    name: Component,
+    kind: Kind
+}
+
+pub fn component(take b: Bytes) -> Result[Component, NameError] {
+    host.component(take b)
+}
+
+pub fn name_bytes(c: Component) -> View[Bytes] in c noalloc {
+    host.name_bytes(c)
+}
+
+pub fn name_text(c: Component) -> Option[View[String]] in c noalloc {
+    host.name_text(c)
+}
+
+pub fn stat_component(d: Dir, c: Component) -> Result[Stat, IoError] waits {
+    host.stat_component(d, c)
+}
+
+pub fn narrow_component(d: Dir, c: Component) -> Result[Dir, IoError] waits {
+    host.narrow_component(d, c)
+}
+
+pub fn rename_component(d: Dir, from: Component, to: Component) -> Result[(), IoError] waits {
+    host.rename_dir_component(d, from, to)
+}
+
 /// Opens an existing directory below d. The final component cannot be a symlink.
 pub fn narrow(d: Dir, p: String) -> Result[Dir, IoError] waits {
     host.open_dir(d, p)
@@ -36,51 +69,101 @@ pub fn stat(d: Dir, p: String) -> Result[Stat, IoError] waits {
 /// must be valid UTF-8. Any Error leaves out at its entry length.
 /// Ex: `let mut entries: List[Entry] = list.new(); std.dir.list(d, mut entries, None)?`
 pub fn list(d: Dir, mut out: List[Entry], at: Option[String]) -> Result[(), file.Error] waits {
-    let mut handle = match entries(d, at) {
-        Ok(take h) => take h,
-        Error(e) => return Error(Io(e)),
-    }
-    let mut buf: Bytes = list.with_capacity(4096)
-    // Sorted apart from out so the caller's entries keep their order and a failure leaves
-    // out untouched.
-    let mut found: List[Entry] = list.new()
-    loop {
-        match next_entries(mut handle, mut buf) {
-            Ok(0) => break,
-            Ok(_) => {},
-            Error(e) => return Error(Io(e)),
-        }
-        let mut offset: u64 = 0
-        while offset < list.len(buf) {
-            let kind: Kind = match buf[offset] {
-                0 => File,
-                1 => Directory,
-                2 => Symlink,
-                _ => Other,
+    let mut found = collect(
+        d,
+        at,
+        fn(raw: Bytes, kind: Kind) -> Result[Entry, file.Error] {
+            let Some(text) = string.view_utf8(raw) else {
+                return Error(NotUtf8)
             }
-            let size: u16 = list.word_le(buf, offset + 1)
-            let from = offset + 3
-            offset = from + int.widen(size)
-            let name = match string.view_utf8(list.slice(buf, from, offset)) {
-                Some(name) => string.from(name),
-                None => return Error(NotUtf8),
-            }
-            list.push(mut found, Entry(name: take name, kind: kind))
-        }
-        list.clear(mut buf)
-    }
-    // Descending, so popping moves the entries into out in ascending order.
+            Ok(Entry(name: string.from(text), kind: kind))
+        },
+    )?
     list.sort(
         mut found,
         fn(a: Entry, b: Entry) -> Order {
             order.compare(b.name, a.name)
         },
     )
+    append_reversed(mut out, take found)
+    Ok(())
+}
+
+/// Appends the granted directory's entries in unsigned byte order, without decoding names.
+pub fn list_components(d: Dir, mut out: List[ByteEntry]) -> Result[(), file.Error] waits {
+    let mut found = collect(
+        d,
+        None,
+        fn(raw: Bytes, kind: Kind) -> Result[ByteEntry, file.Error] {
+            let name = component(clone(raw)) ?=> |_| Io(Other(22))
+            Ok(ByteEntry(name: take name, kind: kind))
+        },
+    )?
+    list.sort(
+        mut found,
+        fn(a: ByteEntry, b: ByteEntry) -> Order {
+            list.compare_bytes(name_bytes(b.name), name_bytes(a.name))
+        },
+    )
+    for i in 1u64 .. list.len(found) {
+        if name_bytes(found[i - 1].name) == name_bytes(found[i].name) {
+            return Error(Io(Other(22)))
+        }
+    }
+    append_reversed(mut out, take found)
+    Ok(())
+}
+
+// Sorted descending so moving entries into out needs no copy of their names.
+fn append_reversed[T](mut out: List[T], take sorted: List[T]) {
+    let mut found = take sorted
     list.reserve(mut out, list.len(found))
     while let Some(take entry) = list.pop(mut found) {
         list.push(mut out, take entry)
     }
-    Ok(())
+}
+
+// A malformed batch or a late host error cannot publish a partial listing.
+fn collect[T](
+    d: Dir,
+    at: Option[String],
+    decode: scoped fn(Bytes, Kind) -> Result[T, file.Error],
+) -> Result[List[T], file.Error] waits {
+    let mut handle = entries(d, at) ?=> |e| Io(e)
+    let mut buf: Bytes = list.with_capacity(4096)
+    let mut found: List[T] = list.new()
+    loop {
+        let count = next_entries(mut handle, mut buf) ?=> |e| Io(e)
+        let mut offset = 0u64
+        for _ in 0 .. count {
+            if list.len(buf) - offset < 3 {
+                return Error(Io(Other(22)))
+            }
+            let kind: Kind = match buf[offset] {
+                0 => File,
+                1 => Directory,
+                2 => Symlink,
+                3 => Other,
+                _ => return Error(Io(Other(22))),
+            }
+            let size: u16 = list.word_le(buf, offset + 1)
+            let from = offset + 3
+            if int.widen(size) > list.len(buf) - from {
+                return Error(Io(Other(22)))
+            }
+            offset = from + int.widen(size)
+            let entry = decode(list.slice(buf, from, offset), kind)?
+            list.push(mut found, take entry)
+        }
+        if offset != list.len(buf) {
+            return Error(Io(Other(22)))
+        }
+        if count == 0 {
+            break
+        }
+        list.clear(mut buf)
+    }
+    Ok(take found)
 }
 
 /// Creates the directory p; its parent must exist. `host.mkdir`.

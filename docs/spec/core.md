@@ -821,6 +821,12 @@ Outcome: success.
   `host.open_dir(d, p)` returns a `Dir` rooted at the existing directory `p`, with the same
   confinement ([CAP-7](capabilities.md#cap-7-attenuation)). It gives `Denied` when `p` names
   anything other than a directory, without following a final symbolic link.
+  A `host.Component` (`std.dir.Component`) owns a single validated name of 1–1023 bytes,
+  excluding `.`, `..`, slash and NUL. It is not authority and does not identify an inode.
+  The component forms of open, stat, narrow, remove and both renames resolve the exact
+  bytes under the supplied live `Dir`, with the text operations' confinement, read-only
+  rights and link rules. They use the same host operations and tape arguments as a text
+  path of identical bytes. Descend one directory by narrowing, not by joining byte paths.
   `host.entries(d, at: Option[String])` opens a `HostEntries` listing of `d`'s root for `None`, or
   of the directory at `p` for `Some(p)`, with `host.open_dir`'s confinement and refusals.
   The listing is a mechanical resource whose finalizer closes its descriptor. `host.next_entries(mut h, mut buf)` appends whole records

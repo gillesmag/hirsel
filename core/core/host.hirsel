@@ -4,6 +4,79 @@
 // cannot supply an uncached read. Other failures retain their host error.
 pub const DEVICE_READ_UNAVAILABLE: u32 = 0x40000001
 
+/// A single byte name, not a path or a directory designation.
+pub opaque type Component: send {
+    raw: Bytes
+}
+
+pub type NameError: key = Empty | Dot | Separator(u64) | Nul(u64) | TooLong
+
+pub fn component(take b: Bytes) -> Result[Component, NameError] {
+    let n = list.len(b)
+    if n == 0 {
+        return Error(Empty)
+    }
+    if n > ENTRY_RECORD_BYTES - 3 {
+        return Error(TooLong)
+    }
+    if b == b"." || b == b".." {
+        return Error(Dot)
+    }
+    for i in 0u64 .. n {
+        if b[i] == b'/' {
+            return Error(Separator(i))
+        }
+        if b[i] == 0 {
+            return Error(Nul(i))
+        }
+    }
+    Ok(Component(raw: take b))
+}
+
+pub fn name_bytes(c: Component) -> View[Bytes] in c noalloc {
+    view c.raw
+}
+
+pub fn name_text(c: Component) -> Option[View[String]] in c noalloc {
+    string.view_utf8(c.raw)
+}
+
+fn open_bytes(d: Dir, p: Bytes, mode: OpenMode) -> Result[HostFile, IoError] waits
+
+fn stat_bytes(d: Dir, p: Bytes) -> Result[Stat, IoError] waits
+
+fn open_dir_bytes(d: Dir, p: Bytes) -> Result[Dir, IoError] waits
+
+fn remove_bytes(d: Dir, p: Bytes) -> Result[(), IoError] waits
+
+fn rename_bytes(d: Dir, from: Bytes, to: Bytes) -> Result[(), IoError] waits
+
+fn rename_dir_bytes(d: Dir, from: Bytes, to: Bytes) -> Result[(), IoError] waits
+
+pub fn open_component(d: Dir, c: Component, mode: OpenMode) -> Result[HostFile, IoError] waits {
+    open_bytes(d, c.raw, mode)
+}
+
+pub fn stat_component(d: Dir, c: Component) -> Result[Stat, IoError] waits {
+    stat_bytes(d, c.raw)
+}
+
+pub fn narrow_component(d: Dir, c: Component) -> Result[Dir, IoError] waits {
+    open_dir_bytes(d, c.raw)
+}
+
+pub fn remove_component(d: Dir, c: Component) -> Result[(), IoError] waits {
+    remove_bytes(d, c.raw)
+}
+
+pub fn rename_component(d: Dir, from: Component, to: Component) -> Result[(), IoError] waits {
+    rename_bytes(d, from.raw, to.raw)
+}
+
+pub fn rename_dir_component(d: Dir, from: Component, to: Component) -> Result[(), IoError] waits {
+    rename_dir_bytes(d, from.raw, to.raw)
+}
+
 pub fn open(d: Dir, p: String, mode: OpenMode) -> Result[HostFile, IoError] waits
 
 /// Appends into spare capacity. Ok(0) means EOF. No room gives Error(Other(22)).

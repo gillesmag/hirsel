@@ -371,7 +371,7 @@ fn rename_dir_records_and_replays() {
     let real = os.provider();
     let h = header(REVISION);
 
-    let run = |mode: Mode, host: Provider, wd: u64, tamper: bool| {
+    let run = |mode: Mode, host: Provider, wd: u64, dst: &[u8], swap_dir: bool| {
         let mut context = context::new(1 << 20);
         let mut files = host_file::Files::default();
         context.host_files = files.handle().into();
@@ -384,31 +384,33 @@ fn rename_dir_records_and_replays() {
         let dir = tape
             .on_tape(format::GrantBody::Dir { read_only: false }, (host, wd))
             .unwrap();
-        let dst = if tamper {
-            b"staged\0wrong_dst".as_slice()
-        } else {
-            b"staged\0published".as_slice()
-        };
+        let other = tape
+            .on_tape(format::GrantBody::Dir { read_only: false }, (host, sd))
+            .unwrap();
         let obs = vec![
             plain(dir, MKDIR, 0, b"staged"),
             plain(dir, RENAME_DIR, 0, b"staged\0existing"),
             plain(dir, RENAME_DIR, 0, b"regular\0nope"),
             plain(dir, RENAME_DIR, 0, b"staged\0staged/sub"),
-            plain(dir, RENAME_DIR, 0, dst),
+            plain(if swap_dir { other } else { dir }, RENAME_DIR, 0, dst),
         ];
         let ended = tape.end(&ending());
         TASK.set(ptr::null_mut());
         (obs, ended)
     };
 
-    let (recorded, end) = run(Mode::Record, real, wd, false);
+    let dst = b"staged\0\xff";
+    let (recorded, end) = run(Mode::Record, real, wd, dst, false);
     end.unwrap();
     assert_eq!(recorded[0].error, IoError::OK);
     assert_eq!(recorded[1].error, IoError::from_errno(libc::EEXIST));
     assert_eq!(recorded[2].error, IoError::from_errno(libc::EACCES));
     assert_eq!(recorded[3].error, IoError::from_errno(libc::EACCES));
     assert_eq!(recorded[4].error, IoError::OK);
-    assert!(work.join("published").is_dir() && !work.join("staged").exists());
+    use std::os::unix::ffi::OsStrExt;
+    assert!(
+        work.join(std::ffi::OsStr::from_bytes(b"\xff")).is_dir() && !work.join("staged").exists()
+    );
 
     super::writer::flush();
     let bytes = std::fs::read(store_dir.join("rename_dir")).unwrap();
@@ -420,21 +422,32 @@ fn rename_dir_records_and_replays() {
     assert_eq!(ops, 4, "all four RENAME_DIR calls recorded on tape");
 
     // Remove the live directory and replay with zero host calls.
-    std::fs::remove_dir(work.join("published")).unwrap();
+    std::fs::remove_dir_all(&work).unwrap();
     let refuse = Counted::new(None);
-    let (replayed, end) = run(Mode::Replay, refuse.provider(), 0, false);
+    let (replayed, end) = run(Mode::Replay, refuse.provider(), 0, dst, false);
     end.unwrap();
     assert_eq!(replayed, recorded);
     assert_eq!(refuse.calls.get(), 0);
 
     // Tampered destination argument must diverge on replay.
-    let (diverged, end) = run(Mode::Replay, refuse.provider(), 0, true);
+    let (diverged, end) = run(Mode::Replay, refuse.provider(), 0, b"staged\0\xfe", false);
     assert_eq!(diverged[4].status, STATUS_REFUSED);
-    let err = format!("{:?}", end.unwrap_err());
-    assert!(
-        err.contains("kind: Arg"),
-        "expected Arg divergence, got {err}"
-    );
+    assert!(matches!(
+        end,
+        Err(Fault::Diverged(Divergence {
+            kind: Mismatch::Arg,
+            ..
+        }))
+    ));
+    let (wrong_dir, end) = run(Mode::Replay, refuse.provider(), 0, dst, true);
+    assert_eq!(wrong_dir[4].status, STATUS_REFUSED);
+    assert!(matches!(
+        end,
+        Err(Fault::Diverged(Divergence {
+            kind: Mismatch::Object,
+            ..
+        }))
+    ));
     assert_eq!(refuse.calls.get(), 0);
     drop(os);
 }

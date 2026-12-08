@@ -22,8 +22,8 @@ pub opaque type Fs: send {
 /// change in the image.
 pub type NameChange: send {
     sequence: u64,
-    from: Option[String],
-    to: Option[String],
+    from: Option[Bytes],
+    to: Option[Bytes],
     kept: bool
 }
 
@@ -32,8 +32,8 @@ pub type NameChange: send {
 pub type IoEvent: send =
     FileChanged(u64)
     | FileSynced(u64)
-    | DirectorySynced(u64, Map[String, u64])
-    | Renamed(u64, String, u64, Map[String, u64])
+    | DirectorySynced(u64, Map[Bytes, u64])
+    | Renamed(u64, Bytes, u64, Map[Bytes, u64])
 
 type Inode: send {
     directory: bool,
@@ -111,18 +111,31 @@ pub fn name_changes(fs: Fs) -> List[NameChange] {
     clone(fs.renamed)
 }
 
-fn node_path(fs: Fs, node: u64) -> String {
+fn node_path(fs: Fs, node: u64) -> Bytes {
     for id in 0 .. list.len(fs.nodes) {
         for (name, child) in current(fs.nodes[id]).names {
             if child == node {
                 let mut p = node_path(fs, id)
-                string.push(mut p, "/")
-                string.push(mut p, name)
+                list.push(mut p, b'/')
+                list.append(mut p, name)
                 return take p
             }
         }
     }
-    string.new()
+    list.new()
+}
+
+// Receipts are diagnostic text, never lookup keys. A non-text path uses a
+// distinct prefix (real paths start with '/') and a lossless byte rendering.
+fn receipt_path(fs: Fs, node: u64) -> String {
+    match string.from_utf8(node_path(fs, node)) {
+        Ok(take text) => take text,
+        Error(take raw) => {
+            let mut text = string.from("bytes:")
+            hex.encode(mut text, raw)
+            take text
+        },
+    }
 }
 
 fn emit(
@@ -139,7 +152,7 @@ fn emit(
         site: session.site - 1,
         op: clone(op),
         node: node,
-        path: node_path(fs, node),
+        path: receipt_path(fs, node),
         at: range.0,
         len: range.1,
         landed: range.2,
@@ -174,7 +187,7 @@ fn damaged_read(mut fs: Fs, mut session: Session, node: u64, op: String, at: u64
 fn rot(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan) {
     let mut total: u64 = 0
     for id in 0 .. list.len(fs.nodes) {
-        if !fs.nodes[id].directory && string.byte_len(node_path(fs, id)) != 0 {
+        if !fs.nodes[id].directory && list.len(node_path(fs, id)) != 0 {
             total += list.len(sim.fs_disk.visible(fs.nodes[id].history[0]))
         }
     }
@@ -184,7 +197,7 @@ fn rot(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan) {
     let mut at = sim.world.pick(mut plan, total)
     let bit: u8 = int.truncate(sim.world.pick(mut plan, 8))
     for id in 0 .. list.len(fs.nodes) {
-        if fs.nodes[id].directory || string.byte_len(node_path(fs, id)) == 0 {
+        if fs.nodes[id].directory || list.len(node_path(fs, id)) == 0 {
             continue
         }
         let size = list.len(sim.fs_disk.visible(fs.nodes[id].history[0]))
@@ -236,12 +249,12 @@ fn settle(mut fs: Fs, node: u64) {
 type NameEdit {
     sequence: u64,
     dir: u64,
-    name: String,
+    name: Bytes,
     before: Option[u64],
     after: Option[u64]
 }
 
-fn named(names: Map[String, u64], name: String) -> Option[u64] noalloc {
+fn named(names: Map[Bytes, u64], name: Bytes) -> Option[u64] noalloc {
     match map.get(names, name) {
         Some(id) => Some(id),
         None => None
@@ -253,8 +266,8 @@ fn name_edits(
     mut out: List[NameEdit],
     sequence: u64,
     dir: u64,
-    old: Map[String, u64],
-    next: Map[String, u64],
+    old: Map[Bytes, u64],
+    next: Map[Bytes, u64],
 ) {
     for (name, id) in old {
         if named(next, name) == None {
@@ -345,7 +358,7 @@ pub fn crash(mut fs: Fs, mut plan: sim.world.Plan) {
                     fs.nodes[i].history[k].names,
                 )
             }
-            let durable: Map[String, u64] = clone(fs.nodes[i].history[0].names)
+            let durable: Map[Bytes, u64] = clone(fs.nodes[i].history[0].names)
             retain(mut fs.nodes[i], at)
             fs.nodes[i].history[0].names = take durable
         } else {
@@ -413,46 +426,51 @@ pub fn crash(mut fs: Fs, mut plan: sim.world.Plan) {
     }
     // A torn write is reported under the name the cut left its file.
     for i in 0 .. list.len(torn) {
-        torn[i].path = node_path(fs, torn[i].node)
+        torn[i].path = receipt_path(fs, torn[i].node)
     }
     fs.torn = take torn
     fs.sequence = 0
     fs.crashes += 1
 }
 
-fn lookup(node: Inode, name: String) -> Option[u64] noalloc {
+fn lookup(node: Inode, name: Bytes) -> Option[u64] noalloc {
     match map.get(current(node).names, name) {
         Some(id) => Some(id),
         None => None
     }
 }
 
-fn parent(fs: Fs, start: u64, p: String) -> Result[u64, IoError] noalloc {
-    if !path.is_valid(p) {
-        return Error(Denied)
-    }
-    let end = string.byte_len(p)
-    let mut at: u64 = 0
+// `p` has been checked at the port boundary. Return the parent and the
+// start of the leaf. Directory rename must not walk into the source inode.
+fn parent(
+    fs: Fs,
+    start: u64,
+    p: Bytes,
+    forbidden: Option[u64],
+) -> Result[(u64, u64), IoError] noalloc {
+    let mut at = 0u64
     let mut dir = start
-    while let Some((part, next)) = string.next_split(p, at, "/") {
-        if next > end {
-            return Ok(dir)
+    loop {
+        if forbidden == Some(dir) {
+            return Error(Denied)
         }
-        dir = match lookup(fs.nodes[dir], part) {
+        let Some(slash) = list.find_byte(p, at, list.len(p), b'/') else {
+            return Ok((dir, at))
+        }
+        dir = match lookup(fs.nodes[dir], list.slice(p, at, slash)) {
             Some(id) => id,
             None => return Error(NotFound)
         }
         if !fs.nodes[dir].directory {
             return Error(Denied)
         }
-        at = next
+        at = slash + 1
     }
-    Error(Denied)
 }
 
-fn target(fs: Fs, dir: u64, name: String) -> Result[u64, IoError] noalloc {
-    let root = parent(fs, dir, name)?
-    match lookup(fs.nodes[root], path.name(name)) {
+fn target(fs: Fs, dir: u64, name: Bytes) -> Result[u64, IoError] noalloc {
+    let (root, at) = parent(fs, dir, name, None)?
+    match lookup(fs.nodes[root], list.slice(name, at, list.len(name))) {
         Some(id) => Ok(id),
         None => Error(NotFound)
     }
@@ -468,12 +486,24 @@ fn payload(c: Call[DirOp], field: u64, n: u64) -> Result[Bytes, IoError] {
     }
 }
 
-fn read_name(c: Call[DirOp], field: u64, n: u64) -> Result[String, IoError] {
+fn read_name(c: Call[DirOp], field: u64, n: u64) -> Result[Bytes, IoError] {
     let raw = payload(c, field, n)?
-    match string.from_utf8(take raw) {
-        Ok(take text) => Ok(take text),
-        Error(_) => Error(Denied)
+    let mut at = 0u64
+    loop {
+        let stop = option.unwrap_or(list.find_byte2(raw, at, n, b'/', 0u8), n)
+        let part = list.slice(raw, at, stop)
+        if at == stop || part == b"." || part == b".." || (stop < n && raw[stop] == 0) {
+            return Error(Denied)
+        }
+        if stop - at > host.ENTRY_RECORD_BYTES - 3 {
+            return Error(Other(36))
+        }
+        if stop == n {
+            break
+        }
+        at = stop + 1
     }
+    Ok(take raw)
 }
 
 fn answer(mut s: Served[DirOp], take c: Call[DirOp], r: DirReply) -> bool {
@@ -588,7 +618,7 @@ fn open(
     mut fs: Fs,
     mut session: Session,
     dir: u64,
-    p: String,
+    p: Bytes,
     mode: OpenMode,
     suffix: Option[View[Bytes]],
     modified: i64,
@@ -596,11 +626,11 @@ fn open(
     take call: Call[DirOp],
 ) {
     let mut c = take call
-    let base = match parent(fs, dir, p) {
+    let (base, at) = match parent(fs, dir, p, None) {
         Ok(id) => id,
         Error(e) => return refuse(mut s, take c, e)
     }
-    let leaf = path.name(p)
+    let leaf = list.slice(p, at, list.len(p))
     let id = session.next_id
     let (readable, writable, append, create, truncate, durable, direct) = match mode {
         ReadDevice => (true, false, false, false, false, false, false),
@@ -642,7 +672,7 @@ fn open(
     let seq = fs.sequence + 1
     if existing == None {
         let mut entry = sim.fs_disk.revised(current(fs.nodes[base]), seq, modified)
-        map.insert(mut entry.names, string.from(leaf), node)
+        map.insert(mut entry.names, clone(leaf), node)
         let mut created = inode(false)
         created.history[0].modified = modified
         list.reserve(mut fs.nodes, 1)
@@ -705,11 +735,11 @@ fn make_temp(
     mut s: Served[DirOp],
     take c: Call[DirOp],
 ) {
-    let prefix = match read_name(c, 1, n) {
+    let prefix = match payload(c, 1, n) {
         Ok(take p) => take p,
         Error(e) => return refuse(mut s, take c, e)
     }
-    if string.find(prefix, 0, "/") != None || string.find(prefix, 0, "\0") != None {
+    if list.find_byte2(prefix, 0, n, b'/', 0u8) != None {
         refuse(mut s, take c, Denied)
         return
     }
@@ -718,8 +748,11 @@ fn make_temp(
     let (suffix, p) = loop {
         let mut suffix = string.from("sim")
         string.push_u64(mut suffix, serial)
-        let mut p = string.from(prefix)
-        string.push(mut p, suffix)
+        let mut p = clone(prefix)
+        list.append(mut p, string.as_bytes(suffix))
+        if list.len(p) > host.ENTRY_RECORD_BYTES - 3 {
+            return refuse(mut s, take c, Other(36))
+        }
         if lookup(fs.nodes[base], p) == None {
             break (take suffix, take p)
         }
@@ -959,25 +992,25 @@ fn make_dir(
     mut fs: Fs,
     mut session: Session,
     dir: u64,
-    p: String,
+    p: Bytes,
     suffix: Option[View[Bytes]],
     modified: i64,
     mut s: Served[DirOp],
     take call: Call[DirOp],
 ) {
     let mut c = take call
-    let base = match parent(fs, dir, p) {
+    let (base, at) = match parent(fs, dir, p, None) {
         Ok(id) => id,
         Error(e) => return refuse(mut s, take c, e)
     }
-    let leaf = path.name(p)
+    let leaf = list.slice(p, at, list.len(p))
     if lookup(fs.nodes[base], leaf) != None {
         refuse(mut s, take c, Exists)
         return
     }
     let node = list.len(fs.nodes)
     let mut entry = sim.fs_disk.revised(current(fs.nodes[base]), fs.sequence + 1, modified)
-    map.insert(mut entry.names, string.from(leaf), node)
+    map.insert(mut entry.names, clone(leaf), node)
     let mut created = inode(true)
     created.history[0].modified = modified
     list.reserve(mut fs.nodes, 1)
@@ -1007,17 +1040,17 @@ fn make_dir(
 fn remove(
     mut fs: Fs,
     dir: u64,
-    p: String,
+    p: Bytes,
     tree: bool,
     modified: i64,
     mut s: Served[DirOp],
     take c: Call[DirOp],
 ) {
-    let base = match parent(fs, dir, p) {
+    let (base, at) = match parent(fs, dir, p, None) {
         Ok(id) => id,
         Error(e) => return refuse(mut s, take c, e)
     }
-    let leaf = path.name(p)
+    let leaf = list.slice(p, at, list.len(p))
     let node = match lookup(fs.nodes[base], leaf) {
         Some(id) => id,
         None => {
@@ -1070,20 +1103,20 @@ fn rename(
     mut fs: Fs,
     mut session: Session,
     dir: u64,
-    from: String,
-    to: String,
+    from: Bytes,
+    to: Bytes,
     modified: i64,
     mut s: Served[DirOp],
     take c: Call[DirOp],
 ) {
-    let bases = (parent(fs, dir, from), parent(fs, dir, to))
-    let (old_base, new_base) = match bases {
+    let bases = (parent(fs, dir, from, None), parent(fs, dir, to, None))
+    let ((old_base, old_at), (new_base, new_at)) = match bases {
         (Ok(old), Ok(dest)) => (old, dest),
         (Error(e), _) => return refuse(mut s, take c, e),
         (_, Error(e)) => return refuse(mut s, take c, e)
     }
-    let old_name = path.name(from)
-    let new_name = path.name(to)
+    let old_name = list.slice(from, old_at, list.len(from))
+    let new_name = list.slice(to, new_at, list.len(to))
     let node = match lookup(fs.nodes[old_base], old_name) {
         Some(id) => id,
         None => {
@@ -1109,7 +1142,7 @@ fn rename(
     let _ = map.remove(mut source.names, old_name)
     list.reserve(mut fs.nodes[old_base].history, 1)
     if old_base == new_base {
-        map.insert(mut source.names, string.from(new_name), node)
+        map.insert(mut source.names, clone(new_name), node)
         if answer(mut s, take c, Done) {
             edit(mut fs, old_base, take source)
             fs.sequence = seq
@@ -1117,7 +1150,7 @@ fn rename(
         }
     } else {
         let mut dest = sim.fs_disk.revised(current(fs.nodes[new_base]), seq, modified)
-        map.insert(mut dest.names, string.from(new_name), node)
+        map.insert(mut dest.names, clone(new_name), node)
         list.reserve(mut fs.nodes[new_base].history, 1)
         if answer(mut s, take c, Done) {
             edit(mut fs, old_base, take source)
@@ -1128,57 +1161,27 @@ fn rename(
     }
 }
 
-fn note_rename(fs: Fs, mut session: Session, dir: u64, name: String, node: u64) {
+fn note_rename(fs: Fs, mut session: Session, dir: u64, name: Bytes, node: u64) {
     if let Some(mut trace) = session.io_trace {
         list.push(mut trace, Renamed(dir, clone(name), node, clone(current(fs.nodes[dir]).names)))
     }
-}
-
-fn parent_outside(fs: Fs, start: u64, p: String, forbidden: u64) -> Result[u64, IoError] noalloc {
-    if !path.is_valid(p) {
-        return Error(Denied)
-    }
-    let end = string.byte_len(p)
-    let mut at: u64 = 0
-    let mut dir = start
-    while let Some((part, next)) = string.next_split(p, at, "/") {
-        if dir == forbidden {
-            return Error(Denied)
-        }
-        if next > end {
-            return Ok(dir)
-        }
-        dir = match lookup(fs.nodes[dir], part) {
-            Some(id) => id,
-            None => return Error(NotFound)
-        }
-        if dir == forbidden || !fs.nodes[dir].directory {
-            return Error(Denied)
-        }
-        at = next
-    }
-    Error(Denied)
 }
 
 fn rename_dir(
     mut fs: Fs,
     mut session: Session,
     dir: u64,
-    from: String,
-    to: String,
+    from: Bytes,
+    to: Bytes,
     modified: i64,
     mut s: Served[DirOp],
     take c: Call[DirOp],
 ) {
-    if !path.is_valid(from) || !path.is_valid(to) {
-        refuse(mut s, take c, Denied)
-        return
-    }
-    let old_base = match parent(fs, dir, from) {
+    let (old_base, old_at) = match parent(fs, dir, from, None) {
         Ok(old) => old,
         Error(e) => return refuse(mut s, take c, e)
     }
-    let old_name = path.name(from)
+    let old_name = list.slice(from, old_at, list.len(from))
     let node = match lookup(fs.nodes[old_base], old_name) {
         Some(id) => id,
         None => {
@@ -1190,11 +1193,11 @@ fn rename_dir(
         refuse(mut s, take c, Denied)
         return
     }
-    let new_base = match parent_outside(fs, dir, to, node) {
+    let (new_base, new_at) = match parent(fs, dir, to, Some(node)) {
         Ok(dest) => dest,
         Error(e) => return refuse(mut s, take c, e)
     }
-    let new_name = path.name(to)
+    let new_name = list.slice(to, new_at, list.len(to))
     if lookup(fs.nodes[new_base], new_name) != None {
         refuse(mut s, take c, Exists)
         return
@@ -1204,7 +1207,7 @@ fn rename_dir(
     let _ = map.remove(mut source.names, old_name)
     list.reserve(mut fs.nodes[old_base].history, 1)
     if old_base == new_base {
-        map.insert(mut source.names, string.from(new_name), node)
+        map.insert(mut source.names, clone(new_name), node)
         if answer(mut s, take c, Done) {
             edit(mut fs, old_base, take source)
             fs.sequence = seq
@@ -1212,7 +1215,7 @@ fn rename_dir(
         }
     } else {
         let mut dest = sim.fs_disk.revised(current(fs.nodes[new_base]), seq, modified)
-        map.insert(mut dest.names, string.from(new_name), node)
+        map.insert(mut dest.names, clone(new_name), node)
         list.reserve(mut fs.nodes[new_base].history, 1)
         if answer(mut s, take c, Done) {
             edit(mut fs, old_base, take source)
@@ -1227,7 +1230,7 @@ fn listing(fs: Fs, dir: u64) -> Listing {
     let names = current(fs.nodes[dir]).names
     let mut rows: List[Bytes] = list.with_capacity(map.len(names))
     for (name, id) in names {
-        let len = string.byte_len(name)
+        let len = list.len(name)
         let mut row: Bytes = list.with_capacity(3 + len)
         list.push(
             mut row,
@@ -1239,7 +1242,7 @@ fn listing(fs: Fs, dir: u64) -> Listing {
         )
         let size: u16 = int.truncate(len)
         list.put_word_le(mut row, size)
-        list.append(mut row, string.as_bytes(name))
+        list.append(mut row, name)
         list.push(mut rows, take row)
     }
     Listing(records: take rows, next: 0)

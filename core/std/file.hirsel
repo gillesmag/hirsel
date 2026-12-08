@@ -27,6 +27,27 @@ pub fn open(d: Dir, p: String, mode: OpenMode) -> Result[HostFile, IoError] wait
     host.open(d, p, mode)
 }
 
+/// Opens one validated byte name under d, with the same modes and rights as open.
+pub fn open_component(
+    d: Dir,
+    c: host.Component,
+    mode: OpenMode,
+) -> Result[HostFile, IoError] waits {
+    host.open_component(d, c, mode)
+}
+
+pub fn remove_component(d: Dir, c: host.Component) -> Result[(), IoError] waits {
+    host.remove_component(d, c)
+}
+
+pub fn rename_component(
+    d: Dir,
+    from: host.Component,
+    to: host.Component,
+) -> Result[(), IoError] waits {
+    host.rename_component(d, from, to)
+}
+
 /// Reads at most capacity(buf) - len(buf) bytes from f's position and appends them to
 /// buf. Ok(0) means EOF. No spare capacity gives Error(Other(22)) before issue.
 /// Fails: Error(Denied | Closed | Other(_)); buf unchanged. Alloc: nothing; buf never

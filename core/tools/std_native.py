@@ -137,6 +137,10 @@ def loopback_grants(case):
 def evaluator_exclusion(case):
     if case.native_only:
         return case.native_only
+    # This law creates its own contents; handle 0 of the model world supplies
+    # the same empty root as the native fixture, without an OS grant.
+    if case.call == 'byte_components(dir)':
+        return None
     if not network_case(case):
         parameters, _ = host_parameter(case)
         capabilities = [parameter.split(':')[1] for parameter in parameters.split(',') if parameter]

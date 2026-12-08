@@ -22,7 +22,7 @@ pub type Version: send {
     modified: i64,
     data: Bytes,
     overlay: Option[Bytes],
-    names: Map[String, u64]
+    names: Map[Bytes, u64]
 }
 
 pub fn empty() -> Version noalloc {

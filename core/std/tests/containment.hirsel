@@ -42,6 +42,14 @@ fn dir_escape_refusals(d: Dir) -> bool waits {
     if !denied(host.open(d, "abslink", Read)) {
         return false
     }
+    let link = result.unwrap(dir.component(b"link"))
+    let dirlink = result.unwrap(dir.component(b"dirlink"))
+    if !denied(file.open_component(d, link, Read)) || !denied(dir.narrow_component(d, dirlink)) {
+        return false
+    }
+    let Symlink = result.unwrap(dir.stat_component(d, link)).kind else {
+        return false
+    }
     // Directory handles, metadata and listings obey the same rule. stat does not follow a final link, so the escaping link itself is not a stat escape.
     if !denied(host.open_dir(d, "..")) {
         return false
