@@ -16,6 +16,26 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+pub(super) fn foreign_prefix(
+    resolution: &Resolution,
+    path: &hirsel_core_ids::DefPath,
+) -> std::io::Result<hirsel_core_driver::foreign_header::Manifested> {
+    hirsel_core_driver::foreign_header::symbol_prefix(
+        resolution
+            .workspace
+            .members
+            .values()
+            .map(|member| &member.content)
+            .chain(
+                resolution
+                    .libraries
+                    .values()
+                    .map(|library| &library.content),
+            ),
+        path,
+    )
+}
+
 pub(super) fn archive_path(
     path: Option<&Path>,
     inspecting: bool,

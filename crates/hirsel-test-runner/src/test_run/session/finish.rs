@@ -11,6 +11,7 @@ struct Finished {
     rows: Vec<serde_json::Value>,
     coverage: Option<crate::coverage::Report>,
     reach: Option<(String, serde_json::Value)>,
+    rebindings: Option<crate::test_run::DirRebindings>,
 }
 
 /// Stage every selected native unit (Cranelift or LLVM, development or release)
@@ -58,6 +59,7 @@ pub(super) fn stage_native_handoff(units: &mut [Unit], prepare: &Prepare) -> boo
             true,
             true,
             batch.then_some(&mut staged),
+            prepare.rebound.as_ref().map(|dirs| &dirs.rebindings),
         ) {
             Ok(crate::test_run::PreparedTestLaunch::Cached(outcome)) => {
                 unit.phase = Phase::Cached(outcome);
@@ -95,6 +97,7 @@ impl TestSession {
                 &finished.rows,
                 finished.coverage.as_ref(),
                 finished.reach.as_ref(),
+                finished.rebindings.as_ref(),
             ))
         })
     }
@@ -141,6 +144,7 @@ impl TestSession {
                 &finished.rows,
                 finished.coverage.as_ref(),
                 finished.reach.as_ref(),
+                finished.rebindings.as_ref(),
             )
         })
         .map(|(code, ())| code)
@@ -199,6 +203,7 @@ impl TestSession {
                 rows,
                 coverage,
                 reach,
+                rebindings: units.rebindings,
             },
         )?;
         meter.finish("test execution/output");
@@ -249,8 +254,12 @@ pub fn json_report(
     rows: &[serde_json::Value],
     coverage: Option<&crate::coverage::Report>,
     reach: Option<&(String, serde_json::Value)>,
+    rebindings: Option<&crate::test_run::DirRebindings>,
 ) -> serde_json::Value {
     let mut report = serde_json::json!({"passed": passed, "tests": rows, "summary": summary});
+    if let Some(rebindings) = rebindings {
+        report["rebindings"] = serde_json::json!(rebindings);
+    }
     if let Some(coverage) = coverage {
         report["coverage"] = coverage.document.clone();
     }
@@ -283,5 +292,6 @@ pub trait Reporter: Sync {
         rows: &[serde_json::Value],
         coverage: Option<&crate::coverage::Report>,
         reach: Option<&(String, serde_json::Value)>,
+        rebindings: Option<&crate::test_run::DirRebindings>,
     ) -> Result<(), Box<dyn std::error::Error>>;
 }

@@ -24,6 +24,7 @@ mod module;
 mod output;
 use output::{Output, ReachableOutput, output_kind};
 mod packages;
+mod rebind;
 mod release;
 pub(crate) mod remote_test;
 mod test_command;
@@ -64,6 +65,7 @@ fn run_compiler_request(
     let inspect_foreign = inspection
         .as_ref()
         .and_then(crate::inspect::Inspection::foreign_module);
+    let dir_rebind = rebind::read(&invocation.options)?;
     let test_repro = test_command::repro(&invocation);
     let positional = invocation.positional.map(PathBuf::from);
     let dir = positional.or_else(|| inspect_foreign.map(|_| PathBuf::from(".")));
@@ -232,19 +234,15 @@ fn run_compiler_request(
                 )?;
                 minimum.resolution(&resolved, &selected)?;
                 if let Some((path, _)) = inspect_foreign {
-                    foreign_symbols = Some(hirsel_core_driver::foreign_header::symbol_prefix(
-                        resolved
-                            .workspace
-                            .members
-                            .values()
-                            .map(|member| &member.content)
-                            .chain(resolved.libraries.values().map(|library| &library.content)),
-                        path,
-                    )?);
+                    foreign_symbols = Some(packages::foreign_prefix(&resolved, path)?);
                 }
                 let mut deferred_lock = None;
                 if historical && vector.is_none() {
                     Lock::compare(&resolved, Mode::FROZEN)?;
+                } else if !dir_rebind.is_empty() && vector.is_none() {
+                    if package_mode.locked {
+                        Lock::compare(&resolved, package_mode)?;
+                    }
                 } else if vector.is_none() && (!test_explain || package_mode.flag().is_some()) {
                     deferred_lock =
                         package_stages.lock(&resolved, package_mode, explicit_definition)?;
@@ -541,7 +539,7 @@ fn run_compiler_request(
         package_owner = Some(app.package.package.clone());
         manifest_runs = app.tests.take();
         refusal_cases = std::mem::take(&mut app.refusal_cases);
-        app.program_grants(command, &mut grants)?;
+        rebind::program_grants(command, !dir_rebind.is_empty(), &mut app, &mut grants)?;
         let program = native_command
             || installed.is_some()
             || inspection.is_some()
@@ -628,11 +626,8 @@ fn run_compiler_request(
     meter.finish("startup/discovery");
     drop(discovery);
     let check_time = hirsel_meter::law_report::span("compile_check");
-    // Concurrent requests share keyed artifacts. Their launch paths are private.
-    let temporary_output =
-        (matches!(command, "run" | "test") && output_path.is_none() && !test_explain)
-            .then(|| request_store.scratch())
-            .transpose()?;
+    let private = output_path.is_none() && !test_explain;
+    let temporary_output = output::launch_scratch(&request_store, command, private)?;
     // Cranelift reach keys on these options. Report errors only after check accepts the request.
     let mut prepared = if native_command {
         let prepare = || -> Result<_, Box<dyn std::error::Error>> {
@@ -690,7 +685,8 @@ fn run_compiler_request(
         None
     };
     let variant = (source_core, source_std, core_product.is_some());
-    let recordable = sizing_check.is_none()
+    let recordable = dir_rebind.is_empty()
+        && sizing_check.is_none()
         && command != "image"
         && !(archive.is_some() || pack_check || output_kind == OutputKind::Module)
         && !test_command
@@ -729,7 +725,10 @@ fn run_compiler_request(
         let roots = module::exports(output_kind)?;
         let product_root =
             use_product.then(|| core_product.unwrap_or_else(|| request.store.join("products")));
-        if test_command && !(test_explain || link_only || test_schedule.list) {
+        if test_command
+            && dir_rebind.is_empty()
+            && !(test_explain || link_only || test_schedule.list)
+        {
             case_base =
                 test_command::Cases::capture(&request, &product_root, refusal_cases, &remote);
         }
@@ -809,6 +808,13 @@ fn run_compiler_request(
     if pack_check {
         return packages::answer_check(&product, &sources);
     }
+    let rebound_run = rebind::run(
+        command,
+        &dir_rebind,
+        &product,
+        selected_entry.as_ref(),
+        prepared.as_mut(),
+    )?;
     let grant_lines = command == "run" && !grants.foreign.is_empty();
     let place_module = output_kind == OutputKind::Module && product.has_placement();
     // Dev asks for a Place module; a program with no Place runs from an executable.
@@ -874,20 +880,11 @@ fn run_compiler_request(
         debug_bundle::answer(&product, &selected_entry, instance_limit, &target, out)?;
         return conclude(Outcome::Exit(0));
     }
-    let native_options = if native_command && accepted {
-        let mut options = prepared.expect("a native command prepares its options")?;
-        if test_coverage {
-            options.coverage = Some(hirsel_test_runner::test_run::Session::scope(&product));
-        }
-        if options.logical_charge_report.is_some() {
-            eprintln!(
-                "observation build: root peak reservation includes bound, task and grant reservations (MEM-19); timings are not performance samples"
-            );
-        }
-        Some(options)
-    } else {
-        None
-    };
+    let native_options = flags::accepted_native(
+        prepared,
+        native_command && accepted,
+        test_coverage.then_some(&*product),
+    )?;
     if test_command && accepted {
         let libraries = ProductLibraries::for_request(source_tree, source_std);
         let refusals =
@@ -899,6 +896,7 @@ fn run_compiler_request(
             owner: package_owner,
             filter: test_filter,
             exact: test_exact,
+            dir_rebind,
             options: native_options.expect("native test options"),
             link_only,
             test_explain,
@@ -951,6 +949,7 @@ fn run_compiler_request(
             profile.as_ref(),
             streams.as_ref(),
             temporary_output,
+            rebound_run.as_ref(),
             meter,
             metrics,
             remote.as_deref(),

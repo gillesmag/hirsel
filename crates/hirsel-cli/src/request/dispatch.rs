@@ -140,6 +140,9 @@ pub(super) fn run(
         }
         hirsel_cli_args::Action::Invoke(invocation) => invocation,
     };
+    if let Invocation::Compiler(request) = &invocation {
+        super::rebind::validate(request)?;
+    }
     match invocation {
         Invocation::ComputeParity(request) => {
             conclude(Outcome::Exit(compute::parity(compiler, request)?))
@@ -617,7 +620,9 @@ pub fn main(compiler: hirsel_core_ids::CompilerIdentity, mut args: Vec<String>) 
     } else {
         None
     };
-    let bypass_resident = structured_execution(&args).is_some() || show_settings::requested(&args);
+    let bypass_resident = structured_execution(&args).is_some()
+        || show_settings::requested(&args)
+        || super::rebind::requested(&args);
     if report.is_none()
         && !bypass_resident
         && let Some(code) = crate::resident::submit(&args)

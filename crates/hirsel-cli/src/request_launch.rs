@@ -1,5 +1,6 @@
 use super::{Meter, Output, PathBuf};
 use hirsel_cli_args::ReplayExport;
+use hirsel_test_runner::test_run::DirRebindings;
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::{
@@ -324,6 +325,7 @@ pub(super) fn finish(
     profile: Option<&crate::prof_command::Run>,
     streams: Option<&[File; 2]>,
     mut run_output: Option<hirsel_store::Scratch>,
+    rebindings: Option<&DirRebindings>,
     meter: &mut Meter,
     metrics: Option<PathBuf>,
     remote: Option<&hirsel_core_driver::remote::Remote>,
@@ -347,7 +349,15 @@ pub(super) fn finish(
         );
     }
     if let Some(streams) = streams {
-        let result = structured_run(output, runner, &run_args, record_path, profile, streams);
+        let result = program::run_guest(
+            output,
+            runner,
+            &run_args,
+            record_path,
+            profile,
+            Some(streams),
+            rebindings,
+        );
         meter.finish("output/render");
         if let Some(path) = metrics {
             meter.write_metrics(path)?;
@@ -363,6 +373,9 @@ pub(super) fn finish(
         let mut env = Envelope::read(if profile.is_some() { "prof run" } else { "run" });
         env.contract = ContractMode::Execute;
         env.set_result(json!({"build":output,"guest":null}));
+        if let Some(rebindings) = rebindings {
+            env.result_mut()["rebindings"] = json!(rebindings);
+        }
         match result {
             Ok(Some(status)) => {
                 env.result_mut()["guest"] = json!({"exit":status.code(),"signal":status.signal()});
@@ -621,7 +634,24 @@ pub(super) fn finish(
         .then(|| BuildCommit::start(output.native.as_ref()))
         .flatten();
     let mut launch = None;
-    let run_exit = if command == "run" || command == "tape replay" {
+    let run_exit = if let Some(rebindings) = rebindings {
+        rebindings.show();
+        program::run_guest(
+            output,
+            runner,
+            &run_args,
+            record_path,
+            None,
+            None,
+            Some(rebindings),
+        )?
+        .map(|status| {
+            if !status.success() {
+                eprintln!("hirsel: main {}", hirsel_launch::outcome_text(status));
+            }
+            guest_exit(status)
+        })
+    } else if command == "run" || command == "tape replay" {
         if let Some(native) = &output.native {
             let path = std::fs::canonicalize(&native.executable)?;
             if let Some(profile) = profile {
@@ -793,36 +823,6 @@ pub(super) fn guest_streams() -> io::Result<[File; 2]> {
         Ok(file)
     };
     Ok([output(3)?, output(4)?])
-}
-
-fn structured_run(
-    output: &Output<'_>,
-    runner: &hirsel_test_runner::test_run::Runner,
-    args: &[String],
-    record_path: Option<&str>,
-    profile: Option<&crate::prof_command::Run>,
-    streams: &[File; 2],
-) -> Result<Option<std::process::ExitStatus>, Box<dyn std::error::Error>> {
-    let Some(native) = &output.native else {
-        return Ok(None);
-    };
-    let launch = || -> Result<_, Box<dyn std::error::Error>> {
-        let path = std::fs::canonicalize(&native.executable)?;
-        if let Some(profile) = profile {
-            return profile.capture(&path, args, record_path, Some(streams));
-        }
-        let [stdout, stderr] = streams;
-        let mut program = runner.command(&path)?;
-        program
-            .args(args)
-            .stdout(stdout.try_clone()?)
-            .stderr(stderr.try_clone()?);
-        if let Some(path) = record_path {
-            program.env("HIRSEL_RECORD", path);
-        }
-        Ok(hirsel_launch::execute(&mut program, &path)?)
-    };
-    launch().map(Some)
 }
 
 fn collect_output_diagnostics(

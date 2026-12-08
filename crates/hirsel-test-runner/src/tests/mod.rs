@@ -25,6 +25,7 @@ fn source_request(source: &str, dir: &Path) -> CheckRequest {
 
 include!("native.rs");
 include!("pass_native.rs");
+include!("rebind_native.rs");
 include!("failed_native.rs");
 include!("eval_timeout_native.rs");
 include!("process_exit_native.rs");

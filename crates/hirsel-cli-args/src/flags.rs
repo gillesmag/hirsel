@@ -200,6 +200,7 @@ flags! {
         Exec=FILE NAME[,NAME] reads a relative FILE from the CLI working directory at build time and the launch working directory at startup.\n\
         For hirsel test, Exec uses the CLI working directory at startup too.";
     Filter ["--filter"] "TEXT" => "Select test definition paths containing TEXT. Repeat to select the union; each TEXT must match a test.";
+    RebindDir ["--rebind-dir"] "PARAM=ABS_PATH" => "Replace a physical manifest directory parameter for this local invocation, preserving its rights. Repeat for distinct parameters; test requires one --exact definition.";
     TestExact ["--exact"] "DEFINITION" => "Select a full test definition path (<package>@<major>/<module>/<definition>). Repeat to select more tests. Intersects with --filter when both are given.";
     TestJobs ["-j"] "N" => "Run up to N isolated test children at once. Defaults to the number of CPUs in the process affinity mask.";
     LinkOnly ["--link-only"] => "Link each selected test without running it. Check Mach-O structure for Darwin.";

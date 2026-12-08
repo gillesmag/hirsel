@@ -51,7 +51,10 @@ impl TestPlan {
         );
         let checked = plan
             .map(|mut planned| {
-                if prepare.replay || prepare.corpus_requested {
+                if prepare.rebound.is_some() {
+                    planned.inputs = None;
+                    planned.live = Some("live rebound directory".into());
+                } else if prepare.replay || prepare.corpus_requested {
                     planned.inputs = None;
                     planned.live = Some("requested execution evidence".into());
                 }
@@ -209,6 +212,7 @@ impl Snapshot {
         json: bool,
         base: Option<&Self>,
         allow_empty: bool,
+        rebindings: Option<&super::DirRebindings>,
     ) -> io::Result<i32> {
         if base.is_some_and(|base| base.owner != self.owner) {
             return Err(io::Error::other(
@@ -218,7 +222,15 @@ impl Snapshot {
         let mut bytes = Vec::with_capacity(encoding::fixed_size(self)? as usize);
         encoding::write_fixed(&mut bytes, self)?;
         let root = Self::digest(&bytes);
-        if let Some(cache) = cache
+        let root = match rebindings {
+            Some(bindings) => hirsel_core_driver::native::key(
+                "hirsel.local-rebound-test-plan.v1",
+                &(root, bindings),
+            )?,
+            None => root,
+        };
+        if rebindings.is_none()
+            && let Some(cache) = cache
             && let Err(error) = cache.save_snapshot(root, &bytes)
         {
             eprintln!("hirsel: could not store test snapshot {root}: {error}");
@@ -312,12 +324,15 @@ impl Snapshot {
         let exit = if no_tests { 2 } else { i32::from(refused) };
         let mut out = hirsel_guard::output::stdout().lock();
         if json {
-            let result = json!({
+            let mut result = json!({
                 "snapshot": root.to_string(),
                 "tests": rows,
                 "removed": removed,
                 "profile_changes": profile,
             });
+            if let Some(rebindings) = rebindings {
+                result["rebindings"] = json!(rebindings);
+            }
             let mut env = hirsel_envelope::Envelope::ok(
                 "test",
                 hirsel_envelope::ContractMode::Read,

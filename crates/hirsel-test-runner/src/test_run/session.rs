@@ -49,6 +49,7 @@ pub(super) struct Context<'a> {
     pub debug: Option<&'a DebugReport>,
     pub plain_runtime: Option<&'a Path>,
     pub corpus: Option<&'a Corpus>,
+    pub rebindings: Option<&'a super::DirRebindings>,
 }
 
 static NATIVE: Runner = Runner::Native;
@@ -67,6 +68,7 @@ impl Default for Context<'_> {
             debug: None,
             plain_runtime: None,
             corpus: None,
+            rebindings: None,
         }
     }
 }
@@ -258,6 +260,7 @@ impl Unit {
                     cx.laws,
                     cx.timeout,
                     true,
+                    cx.rebindings,
                 )?;
                 self.start_launch(cx, launch)
             }
@@ -442,6 +445,7 @@ fn corpus_launch(
         cx.laws,
         cx.timeout,
         false,
+        None,
     )?
     else {
         unreachable!("corpus runs have no pass cache")
@@ -456,6 +460,7 @@ pub struct Prepare {
     pub product: Arc<CheckProduct>,
     pub options: NativeOptions,
     pub runs: hirsel_pkg::package_dir::TestRuns,
+    pub rebound: Option<super::ReboundTestDirs>,
     /// Each run of a selected test and its seed, in report order.
     pub instances: Vec<(DefPath, Option<u64>)>,
     /// The engines each instance runs on, in order; never empty. A test passes
@@ -527,6 +532,7 @@ pub struct Units {
     rerun: bool,
     laws: bool,
     debug: Option<DebugReport>,
+    rebindings: Option<super::DirRebindings>,
     member: Option<String>,
     first_row: usize,
     plain_runtime: Option<PathBuf>,
@@ -603,6 +609,7 @@ impl TestSession {
                 seeded,
                 prepare.corpus_requested,
                 *replay,
+                prepare.rebound.as_ref(),
             )?;
             if let Engine::Native(backend) = engine {
                 configured.backend = backend;
@@ -714,6 +721,7 @@ impl TestSession {
                 rerun: prepare.rerun,
                 laws: prepare.laws,
                 debug: prepare.debug,
+                rebindings: prepare.rebound.map(|dirs| dirs.rebindings),
                 member: prepare.member,
                 first_row,
                 plain_runtime: prepare.plain_runtime,
@@ -795,6 +803,7 @@ impl TestSession {
             u.json,
             base,
             allow_empty,
+            u.rebindings.as_ref(),
         )
     }
 }
@@ -824,6 +833,7 @@ impl Units {
             debug: self.debug.as_ref(),
             plain_runtime: self.plain_runtime.as_deref(),
             corpus: self.corpus.as_ref(),
+            rebindings: self.rebindings.as_ref(),
         };
         let _timing = hirsel_meter::law_report::span("test_preparation");
         let mut state = lock(self.units.get(unit)?);

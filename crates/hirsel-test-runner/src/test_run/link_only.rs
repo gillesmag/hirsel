@@ -239,7 +239,7 @@ fn stage_one_cranelift_objects(
     test: &DefPath,
     objects: &hirsel_core_driver::native::StagedObjects,
 ) -> Result<Staged, NativeStop> {
-    let options = configure(product, runs, options, test, false, false, false)?;
+    let options = configure(product, runs, options, test, false, false, false, None)?;
     TestProduct(product)
         .stage_link_only_objects(test, &options, objects)
         .map(|build| Staged(Artifact::Llvm(Box::new(build))))
@@ -252,7 +252,7 @@ fn stage_one_llvm_objects(
     test: &DefPath,
     objects: &hirsel_core_driver::native::StagedObjects,
 ) -> Result<Staged, NativeStop> {
-    let options = configure(product, runs, options, test, false, false, false)?;
+    let options = configure(product, runs, options, test, false, false, false, None)?;
     TestProduct(product)
         .stage_link_only_objects(test, &options, objects)
         .map(|build| Staged(Artifact::Llvm(Box::new(build))))
@@ -265,7 +265,7 @@ fn stage_one(
     test: &DefPath,
     batch: Option<&mut StagedBatch>,
 ) -> Result<Staged, NativeStop> {
-    let options = configure(product, runs, options, test, false, false, false)?;
+    let options = configure(product, runs, options, test, false, false, false, None)?;
     if matches!(options.backend, Backend::Llvm) {
         return TestProduct(product)
             .stage_link_only_llvm(test, &options, batch)
@@ -282,6 +282,7 @@ fn stage_one(
         false,
         None,
         false,
+        None,
     )?
     else {
         unreachable!("link-only tests have no pass cache");

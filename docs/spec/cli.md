@@ -1098,6 +1098,33 @@ With `hirsel run --json`, redirect guest stdout to file descriptor 3 and guest
 stderr to file descriptor 4. Standard output carries one JSON document with
 the guest exit code or signal.
 
+### Rebinding a local directory
+
+`hirsel run DIR --rebind-dir PARAM=ABS_PATH` replaces the root of an existing
+manifest `Dir` or `ReadOnlyDir` grant for the named parameter of the checked
+entry. `hirsel test DIR --exact DEFINITION --rebind-dir PARAM=ABS_PATH` does the
+same for one checked test, using that test's effective manifest grants.
+Repeat the flag for distinct parameters. The first `=` separates the parameter
+from an absolute path to an existing directory.
+
+Rebinding preserves slot order and read/write rights. It cannot add a grant,
+replace a scoped or simulated slot, or replace a directory supplied by a
+`--fixture`. Fixtures for other parameters and separate Exec and Foreign
+approvals keep their usual rules. Omitting the flag uses the manifest unchanged;
+rebinding does not write the manifest or lock.
+
+The CLI reports `definition`, `parameter`, `old_root`, `new_root` and `rights`
+(`read_only` or `read_write`) on stderr, or under `result.rebindings` in local
+JSON. Test repro commands retain the explicit flag. `test --explain` reports
+the rebound plan as live, with no pass key. Its snapshot ID identifies the
+local plan and is not saved for `--since`.
+
+Rebinding requires local execution (or a local test explanation); it is not a
+workspace, remote, replay or export option. The launcher opens the new root for
+each execution. Rebound runs do not reuse a request record or executable image,
+and rebound tests neither reuse nor publish a cached pass. The replacement
+path is not embedded in the executable or sent to a shared cache.
+
 ### Remote cache
 
 A build or test request can also read a remote cache, configured in

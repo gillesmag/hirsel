@@ -268,6 +268,17 @@ pub(super) fn admit_target(target: &str, output: OutputKind) -> Result<(), Strin
         .map_err(|reason| format!("{}: {reason}", target.triple()))
 }
 
+/// Concurrent requests share keyed artifacts, but launch from private paths.
+pub(super) fn launch_scratch(
+    store: &hirsel_store::Store,
+    command: &str,
+    private: bool,
+) -> std::io::Result<Option<hirsel_store::Scratch>> {
+    (private && matches!(command, "run" | "test"))
+        .then(|| store.scratch())
+        .transpose()
+}
+
 pub(super) fn default_path(kind: OutputKind) -> std::path::PathBuf {
     match kind {
         OutputKind::Executable => "program",
@@ -410,6 +421,7 @@ pub(super) fn answer_hit(
         profile,
         streams,
         run_output,
+        None,
         meter,
         metrics,
         remote,

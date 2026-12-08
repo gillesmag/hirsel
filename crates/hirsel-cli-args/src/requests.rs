@@ -737,6 +737,7 @@ pub enum CompilerOption {
     TestCache(String),
     NoCacheWrite,
     TestOutputs(String),
+    RebindDir(String),
     TestExact(String),
     TestJobs(String),
     TestTimeout(String),

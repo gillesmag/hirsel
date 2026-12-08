@@ -34,6 +34,7 @@ fn llvm_dev_test_session_drops_check_product_before_assembly() {
             rows: &[serde_json::Value],
             _: Option<&crate::coverage::Report>,
             _: Option<&(String, serde_json::Value)>,
+            _: Option<&crate::test_run::DirRebindings>,
         ) -> Result<(), Box<dyn std::error::Error>> {
             *self.0.lock().unwrap() = rows.to_vec();
             Ok(())
@@ -76,6 +77,7 @@ fn adds() -> Result[(), ()] {
         product,
         options,
         runs: hirsel_pkg::package_dir::TestRuns::given(1 << 20, Default::default()),
+        rebound: None,
         instances: vec![(test.clone(), None)],
         engines,
         repro: Repro::default(),
@@ -308,6 +310,7 @@ fn cranelift_j2_staged_links_survive_cache_generation_flip() {
             rows: &[serde_json::Value],
             _: Option<&crate::coverage::Report>,
             _: Option<&(String, serde_json::Value)>,
+            _: Option<&crate::test_run::DirRebindings>,
         ) -> Result<(), Box<dyn std::error::Error>> {
             *self.0.lock().unwrap() = rows.to_vec();
             Ok(())
@@ -374,6 +377,7 @@ fn t6() -> Result[(), ()] { if id(6u64) + id(6u64) == 12u64 { Ok(()) } else { Er
         product,
         options: opts.clone(),
         runs: hirsel_pkg::package_dir::TestRuns::given(1 << 20, Default::default()),
+        rebound: None,
         instances: tests.iter().cloned().map(|t| (t, None)).collect(),
         engines: vec![Engine::Native(Backend::Cranelift)],
         repro: Repro::default(),

@@ -6,7 +6,7 @@ use hirsel_core_ids::{DefPath, PackageId, launch::TestSweep};
 use hirsel_pkg::package_dir::{Grants, TestRuns};
 use hirsel_pkg::package_workspace::RefusalCase;
 use hirsel_test_runner::test_run::{
-    DEFAULT_DEBUG_REPORT_BYTES, DebugReport, Engine, Repro, TestCache,
+    DEFAULT_DEBUG_REPORT_BYTES, DebugReport, DirRequests, Engine, Repro, TestCache,
 };
 use hirsel_test_runner::{test_run, test_run::Runner};
 use std::num::NonZeroUsize;
@@ -82,6 +82,7 @@ pub(super) struct Request<'a> {
     pub owner: Option<PackageId>,
     pub filter: Vec<String>,
     pub exact: Vec<DefPath>,
+    pub dir_rebind: DirRequests,
     pub options: NativeOptions,
     pub link_only: bool,
     pub test_explain: bool,
@@ -124,6 +125,7 @@ impl Request<'_> {
             owner,
             filter,
             exact,
+            dir_rebind,
             mut options,
             link_only,
             test_explain,
@@ -184,6 +186,14 @@ impl Request<'_> {
             test_failed || remote_failed.is_some() || !filter.is_empty() || !exact.is_empty();
         let rounds = test_seeds.unwrap_or(1);
         let tests = test_run::select_tests(&product, &runs, owner.as_ref(), &filter, &exact)?;
+        let rebound = if dir_rebind.is_empty() {
+            None
+        } else {
+            let [test] = tests.as_slice() else {
+                return Err("--rebind-dir requires --exact to select one test definition".into());
+            };
+            Some(dir_rebind.resolve_test(&product, test, &runs)?)
+        };
         {
             // Repeated filters select their union. Each must match a test, or a
             // mistyped one would pass beside the others unnoticed.
@@ -263,7 +273,9 @@ impl Request<'_> {
             .filter(|_| !test_explain)
             .map(hirsel_test_runner::property_corpus::Corpus::open)
             .transpose()?;
-        let cache = if test_explain {
+        let cache = if rebound.is_some() {
+            None
+        } else if test_explain {
             TestCache::read_only(&test_cache)
         } else if test_sweep.is_none()
             && corpus.is_none()
@@ -312,20 +324,29 @@ impl Request<'_> {
         } else {
             (None, None)
         };
+        if !json && let Some(dirs) = &rebound {
+            dirs.rebindings.show();
+        }
+        let failures = (remote.is_none()
+            && !no_write
+            && !test_explain
+            && test_sweep.is_none()
+            && rebound.is_none())
+        .then(|| TestCache::open(&test_cache))
+        .flatten()
+        .map(|cache| (cache, scope));
         let session = hirsel_test_runner::test_run::TestSession::prepare(
             hirsel_test_runner::test_run::Prepare {
                 reporter: &crate::test_output::Output,
                 options,
                 engines,
                 runs,
+                rebound,
                 instances,
                 repro,
                 fail_fast,
                 outputs,
-                failures: (remote.is_none() && !no_write && !test_explain && test_sweep.is_none())
-                    .then(|| TestCache::open(&test_cache))
-                    .flatten()
-                    .map(|cache| (cache, scope)),
+                failures,
                 refusals,
                 owner,
                 narrowed,

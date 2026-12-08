@@ -95,6 +95,7 @@ pub(super) fn configure(
     seeded: bool,
     corpus: bool,
     replay: bool,
+    rebound: Option<&super::ReboundTestDirs>,
 ) -> Result<NativeOptions, NativeStop> {
     let mut test_options = options.for_test(runs, test);
     let mut grant_env = |name| {
@@ -113,11 +114,16 @@ pub(super) fn configure(
         grant_env(property_corpus::ENV);
     }
     if let Some(Ok(decl)) = product.test_entry(test) {
-        bind_fixtures(
-            &decl.parameters,
-            &runs.fixtures,
-            &mut test_options.directories,
-        )?;
+        if let Some(rebound) = rebound {
+            test_options.directories.clone_from(&rebound.directories);
+        } else {
+            bind_fixtures(
+                &decl.parameters,
+                &runs.fixtures,
+                &mut test_options.directories,
+                None,
+            )?;
+        }
         let exec = decl
             .parameters
             .iter()
@@ -173,10 +179,11 @@ pub(super) fn configure(
     Ok(test_options)
 }
 
-fn bind_fixtures(
+pub(super) fn bind_fixtures(
     parameters: &[hirsel_core_ir::normal::EntryParameter],
     fixtures: &std::collections::BTreeMap<String, String>,
     directories: &mut Vec<String>,
+    rebind: Option<&super::DirRequests>,
 ) -> Result<(), NativeStop> {
     use hirsel_core_ids::launch::read_only_dir_path;
 
@@ -194,6 +201,14 @@ fn bind_fixtures(
             fixtures.get(name).map(|path| (name, path))
         });
         let named = fixtures.get(&parameter.name);
+        if (named.is_some() || configured.is_some())
+            && rebind.is_some_and(|rebind| rebind.contains(&parameter.name))
+        {
+            return Err(NativeStop::Entry(format!(
+                "--rebind-dir: parameter {:?} conflicts with --fixture",
+                parameter.name
+            )));
+        }
         let directory = if let Some(path) = named {
             if configured.is_some_and(|(name, _)| name == parameter.name) {
                 existing.next();

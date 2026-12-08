@@ -20,6 +20,22 @@ use std::process::Command;
 pub(crate) struct InheritedSlots(Vec<(PathBuf, i32)>);
 
 impl InheritedSlots {
+    pub(super) fn for_launch(
+        options: &mut NativeOptions,
+        rebindings: Option<&super::DirRebindings>,
+    ) -> Self {
+        let mut slots = Self::take(options);
+        if let Some(rebindings) = rebindings {
+            rebindings.inherit(&mut slots);
+        }
+        slots
+    }
+
+    pub(super) fn push(&mut self, path: &Path, slot: usize) {
+        self.0
+            .push((path.to_owned(), FIRST_INHERITED_FD + slot as i32));
+    }
+
     /// A directory that cannot be opened here stays a path, so the test's own
     /// startup applies the path grant's creation or refusal rule.
     pub(crate) fn take(options: &mut NativeOptions) -> Self {

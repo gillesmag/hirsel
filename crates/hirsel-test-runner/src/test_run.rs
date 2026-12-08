@@ -18,6 +18,7 @@ mod launch;
 pub use launch::capture;
 mod laws;
 pub mod link_only;
+mod rebind_dir;
 mod replay;
 mod selection;
 pub mod session;
@@ -33,6 +34,7 @@ pub use failure::{Repro, diagnostics_from_rows, write_failure_groups};
 use launch::Observe;
 pub use launch::{LaunchSpec, Plan, Ran, Steps, UNIT_STACK, drive};
 pub(crate) use laws::LawReport;
+pub use rebind_dir::{DirRebindings, DirRequests, ReboundTestDirs};
 pub use selection::{instances, recorded_instances, select_tests};
 pub use session::Prepare;
 pub use session::TestSession;
@@ -647,10 +649,11 @@ impl<'product> TestProduct<'product> {
         laws: bool,
         timeout: Option<Duration>,
         schedule: bool,
+        rebindings: Option<&DirRebindings>,
     ) -> Result<TestLaunch, NativeStop> {
         match self.prepare_test_launch(
             test, options, runner, cache, rerun, seed, recorded, laws, timeout, schedule, false,
-            None,
+            None, rebindings,
         )? {
             PreparedTestLaunch::Cached(outcome) => Ok(TestLaunch::Cached(outcome)),
             PreparedTestLaunch::Ready(launch) => Ok(launch),
@@ -675,6 +678,7 @@ impl<'product> TestProduct<'product> {
         schedule: bool,
         stage_native: bool,
         batch: Option<&mut StagedBatch>,
+        rebindings: Option<&DirRebindings>,
     ) -> Result<PreparedTestLaunch, NativeStop> {
         let mut proxy_opts = self.granted(test, options);
         proxy_opts.store_teardown = self.0.store_teardown_def().is_some();
@@ -728,7 +732,7 @@ impl<'product> TestProduct<'product> {
             foreign_laws: foreign,
             ..
         } = checked;
-        let slots = InheritedSlots::take(&mut options);
+        let slots = InheritedSlots::for_launch(&mut options, rebindings);
         let options = &options;
         let sites = (laws && !foreign)
             .then(|| laws::Sites::for_reached(self.0, &reached))

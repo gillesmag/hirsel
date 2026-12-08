@@ -154,9 +154,10 @@ impl Reporter for Output {
         rows: &[serde_json::Value],
         coverage: Option<&Report>,
         reach: Option<&(String, serde_json::Value)>,
+        rebindings: Option<&hirsel_test_runner::test_run::DirRebindings>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if json {
-            let report = json_report(code == 0, summary, rows, coverage, reach);
+            let report = json_report(code == 0, summary, rows, coverage, reach, rebindings);
             let mut env = Envelope::ok("test", ContractMode::Execute, Some(report));
             if code == 0 {
                 env.outcome = Outcome::new("Passed", Effect::None);

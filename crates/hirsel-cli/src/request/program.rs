@@ -5,8 +5,43 @@ use std::{
 };
 
 use crate::tape_cli::outputs::Mode;
+use hirsel_test_runner::test_run::{DirRebindings, Runner};
+use std::{fs::File, process::ExitStatus};
 
 type Error = Box<dyn std::error::Error>;
+
+/// Run in the requesting process when it owns guest stream or directory descriptors.
+pub(super) fn run_guest(
+    output: &super::Output<'_>,
+    runner: &Runner,
+    args: &[String],
+    record_path: Option<&str>,
+    profile: Option<&crate::prof_command::Run>,
+    streams: Option<&[File; 2]>,
+    rebindings: Option<&DirRebindings>,
+) -> Result<Option<ExitStatus>, Error> {
+    let Some(native) = &output.native else {
+        return Ok(None);
+    };
+    let path = std::fs::canonicalize(&native.executable)?;
+    if let Some(profile) = profile {
+        return profile.capture(&path, args, record_path, streams).map(Some);
+    }
+    let mut program = runner.command(&path)?;
+    program.args(args);
+    if let Some([stdout, stderr]) = streams {
+        program
+            .stdout(stdout.try_clone()?)
+            .stderr(stderr.try_clone()?);
+    }
+    if let Some(rebindings) = rebindings {
+        rebindings.pass(&mut program)?;
+    }
+    if let Some(path) = record_path {
+        program.env("HIRSEL_RECORD", path);
+    }
+    Ok(Some(hirsel_launch::execute(&mut program, &path)?))
+}
 
 /// A built program's arguments, launch environment, and the scratch that keeps it alive.
 pub struct Launch {

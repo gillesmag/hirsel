@@ -189,7 +189,7 @@ impl CompilerFlags {
                 }
                 Opt::ListTests => flags.test_schedule.list = true,
                 Opt::TestOutputs(value) => flags.test_schedule.outputs = Some(PathBuf::from(value)),
-                Opt::LinkOnly => {}
+                Opt::LinkOnly | Opt::RebindDir(_) => {}
                 Opt::CheckAgainst(_) => {}
                 Opt::ExplainTests => flags.test_explain = true,
                 Opt::TestSince(value) => flags.test_since = Some(value),
@@ -724,6 +724,24 @@ pub(super) fn replay_plan(
         return Err("replay takes its arguments from the tape".into());
     }
     Ok(hirsel_core_driver::ReplayPlan { path, diagnose })
+}
+
+pub(super) fn accepted_native(
+    prepared: Option<Result<hirsel_core_driver::NativeOptions, Box<dyn std::error::Error>>>,
+    accepted: bool,
+    coverage: Option<&hirsel_core_driver::CheckProduct>,
+) -> Result<Option<hirsel_core_driver::NativeOptions>, Box<dyn std::error::Error>> {
+    if !accepted {
+        return Ok(None);
+    }
+    let mut options = prepared.expect("a native command prepares its options")?;
+    options.coverage = coverage.map(hirsel_test_runner::test_run::Session::scope);
+    if options.logical_charge_report.is_some() {
+        eprintln!(
+            "observation build: root peak reservation includes bound, task and grant reservations (MEM-19); timings are not performance samples"
+        );
+    }
+    Ok(Some(options))
 }
 
 pub(super) fn run_grants(
