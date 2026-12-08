@@ -88,6 +88,91 @@ fn snapshot_and_ranges() -> bool {
     matches(sha256.finish(s), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 }
 
+@test
+fn restored_sha256_matches_one_shot() -> Result[(), ()] {
+    let mut input: Bytes = list.with_capacity(137)
+    for i in 0 .. 137u64 {
+        list.push(mut input, int.truncate(i * 17 + 3))
+    }
+    let digest = sha256.hash(input)
+    let mut bytewise = sha256.start()
+    for cut in 0 .. 138u64 {
+        let mut prefix = sha256.start()
+        sha256.add(mut prefix, input, 0, cut)
+        let saved = sha256.save(prefix)
+        assert(saved == sha256.save(bytewise))
+        let mut resumed = option.unwrap(sha256.restore(saved))
+        assert(sha256.save(resumed) == saved)
+        assert(sha256.finish(resumed) == sha256.finish(prefix))
+        sha256.add(mut resumed, input, cut, 137)
+        assert(sha256.finish(resumed) == digest)
+        if cut < 137 {
+            sha256.add_byte(mut bytewise, input[cut])
+        }
+    }
+    Ok(())
+}
+
+@test
+fn sha256_snapshot_bytes_and_padding() -> Result[(), ()] {
+    let mut state = sha256.start()
+    sha256.add_byte(mut state, b'a')
+    let mut saved = sha256.save(state)
+    let words: Inline[
+        u8,
+        32,
+    ] = [
+        0x6a,
+        0x09,
+        0xe6,
+        0x67,
+        0xbb,
+        0x67,
+        0xae,
+        0x85,
+        0x3c,
+        0x6e,
+        0xf3,
+        0x72,
+        0xa5,
+        0x4f,
+        0xf5,
+        0x3a,
+        0x51,
+        0x0e,
+        0x52,
+        0x7f,
+        0x9b,
+        0x05,
+        0x68,
+        0x8c,
+        0x1f,
+        0x83,
+        0xd9,
+        0xab,
+        0x5b,
+        0xe0,
+        0xcd,
+        0x19,
+    ]
+    for i in 0 .. 7u64 {
+        assert(saved[i] == 0)
+    }
+    assert(saved[7] == 1)
+    for i in 0 .. 32u64 {
+        assert(saved[8 + i] == words[i])
+    }
+    assert(saved[40] == b'a')
+    for i in 41 .. 104u64 {
+        assert(saved[i] == 0)
+    }
+    saved[103] = 1
+    match sha256.restore(saved) {
+        None => Ok(()),
+        Some(_) => fail("accepted noncanonical padding"),
+    }
+}
+
 // RustCrypto sha2 0.10.9; core/tools/sha256_oracle.rs vectors.
 const HASHES: Inline[
     u32,

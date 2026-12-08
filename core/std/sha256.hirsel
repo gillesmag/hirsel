@@ -81,6 +81,47 @@ pub fn add_byte(mut s: Sha256, x: u8) noalloc {
     }
 }
 
+/// Save the running state as 104 bytes: total byte count (8, big-endian), then
+/// the eight big-endian chaining words (32), then a zero-padded pending block (64).
+/// Alloc: none. Cost: O(1). Ex: `let saved = sha256.save(s)`.
+pub fn save(s: Sha256) -> Inline[u8, 104] noalloc {
+    let mut out: Inline[u8, 104] = [0; 104]
+    for i in 0 .. 8u64 {
+        out[i] = int.truncate(s.total >> ((7 - i) * 8))
+    }
+    for i in 0 .. 32u64 {
+        let shift: u32 = int.narrow(24 - (i % 4) * 8)
+        out[8 + i] = int.truncate(s.h[i / 4] >> shift)
+    }
+    for i in 0 .. s.used {
+        out[40 + i] = s.pending[i]
+    }
+    out
+}
+
+/// Resume a state saved by `save`. Nonzero bytes after the pending prefix are
+/// refused. This checks the encoding, not the provenance of the state.
+/// Alloc: none. Cost: O(1). Ex: `sha256.restore(saved)`.
+pub fn restore(saved: Inline[u8, 104]) -> Option[Sha256] noalloc {
+    let mut s = Sha256(h: [0; 8], pending: [0; 64], used: 0, total: 0)
+    for i in 0 .. 8u64 {
+        s.total = (s.total << 8) | int.widen(saved[i])
+    }
+    s.used = s.total % 64
+    for i in s.used .. 64u64 {
+        if saved[40 + i] != 0 {
+            return None
+        }
+    }
+    for i in 0 .. 32u64 {
+        s.h[i / 4] = (s.h[i / 4] << 8) | int.widen(saved[8 + i])
+    }
+    for i in 0 .. s.used {
+        s.pending[i] = saved[40 + i]
+    }
+    Some(s)
+}
+
 /// Thirty-two network-order digest bytes. Leaves s usable for further add calls.
 /// Alloc: none. Cost: O(1), at most two compression blocks.
 pub fn finish(s: Sha256) -> Inline[u8, 32] noalloc {
