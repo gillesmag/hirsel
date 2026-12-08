@@ -1656,6 +1656,7 @@ dependencies = [
  "hirsel-resolver",
  "hirsel-reviewed-corpus",
  "hirsel-test-platform",
+ "hirsel-tls",
  "libc",
  "libcrux-ml-dsa",
  "md-5",

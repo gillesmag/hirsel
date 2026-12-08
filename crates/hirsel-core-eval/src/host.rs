@@ -239,6 +239,10 @@ impl Machine<'_> {
             | HostOp::SecretJwsHmacSign
             | HostOp::SecretJwsHmacVerify
             | HostOp::SecretWrap
+            | HostOp::SecretOfferClient
+            | HostOp::SecretAnswerServer
+            | HostOp::SecretFinishClient
+            | HostOp::ScheduleTls13Pq
             | HostOp::MlKemDraw
             | HostOp::MlKemShared
             | HostOp::SecretTicketKey

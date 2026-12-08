@@ -9,6 +9,7 @@ use hirsel_tape_format::media::Operand;
 use crate::secret::capture;
 pub mod import;
 pub mod packet;
+pub mod pq;
 pub mod schedule;
 pub mod sframe;
 #[cfg(feature = "record")]
@@ -237,9 +238,11 @@ pub trait Resource: Send {
     #[cfg(feature = "record")]
     const TAG: u8;
     #[cfg(feature = "record")]
-    fn origin(&mut self) -> &mut Origin;
+    fn origin(&mut self) -> Option<&mut Origin> {
+        None
+    }
     #[cfg(feature = "record")]
-    fn write_snapshot(&self, body: &mut Vec<u8>);
+    fn write_snapshot(&self, _body: &mut Vec<u8>) {}
 }
 
 #[cfg(not(feature = "record"))]

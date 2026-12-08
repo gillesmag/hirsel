@@ -268,6 +268,15 @@ thread_local! {
 }
 
 #[cfg(test)]
+pub(crate) fn count_frees_with_key(key: [u8; 16], f: impl FnOnce()) -> usize {
+    FREED_WITH_KEY.set(0);
+    WATCHED.set(Some(key));
+    f();
+    WATCHED.set(None);
+    FREED_WITH_KEY.get()
+}
+
+#[cfg(test)]
 unsafe impl std::alloc::GlobalAlloc for FreedScan {
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
         unsafe { std::alloc::System.alloc(layout) }

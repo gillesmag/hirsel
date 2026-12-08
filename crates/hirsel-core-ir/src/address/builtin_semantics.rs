@@ -417,11 +417,14 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
         ],
     ),
     ("result", &[("unwrap", 1)]),
+    ("schedule", &[("tls13_pq", 1)]),
     (
         "secret",
         &[
             ("aead_open", 2),
             ("aead_seal", 2),
+            ("answer_server", 1),
+            ("finish_client", 1),
             ("hmac_sha1", 2),
             ("hmac_sha256", 2),
             ("hmac_sha384", 2),
@@ -429,6 +432,7 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
             ("jws_hmac_sign", 2),
             ("jws_hmac_verify", 2),
             ("narrow", 2),
+            ("offer_client", 1),
             ("render", 1),
             ("seal", 2),
             ("sign", 2),

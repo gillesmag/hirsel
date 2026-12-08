@@ -53,7 +53,10 @@ impl Cx<'_, '_, '_> {
         let u = Ty::Scalar(Scalar::U64);
         let first = vals[0]?;
         let mut operands = match op {
-            HostOp::SecretSignKey | HostOp::SecretSignKeyFromSeed => {
+            HostOp::SecretOfferClient
+            | HostOp::SecretAnswerServer
+            | HostOp::SecretSignKey
+            | HostOp::SecretSignKeyFromSeed => {
                 vec![self.runtime_alg(f, 0, vals[0], n)?]
             }
             HostOp::MlKemDraw
@@ -62,7 +65,7 @@ impl Cx<'_, '_, '_> {
             | HostOp::SecretTicketKey
             | HostOp::Hse1Seal => vec![first],
             // The share is consumed whatever the result (TLS-8).
-            HostOp::SecretAgree => {
+            HostOp::SecretFinishClient | HostOp::SecretAgree => {
                 let share = self.runtime_key(first, n);
                 self.consume(vals[0], n);
                 vec![share]
@@ -71,6 +74,9 @@ impl Cx<'_, '_, '_> {
         };
         match op {
             HostOp::MlKemShared | HostOp::SecretTicketKey => {}
+            HostOp::SecretOfferClient => operands.extend([vals[1]?, vals[2]?]),
+            HostOp::SecretAnswerServer => operands.extend([vals[1]?, vals[2]?, vals[3]?]),
+            HostOp::SecretFinishClient => operands.push(vals[1]?),
             HostOp::MlKemDraw => operands.push(vals[1]?),
             HostOp::SecretTicketSeal => {
                 operands.extend([self.runtime_key(vals[1]?, n), vals[2]?, vals[3]?, vals[4]?])

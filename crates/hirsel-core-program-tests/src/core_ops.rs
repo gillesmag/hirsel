@@ -706,3 +706,14 @@ fn selected_client_identity_and_profiles_execute_checked_source_in_the_evaluator
         assert_eq!(report.outcome, eval::Outcome::Returned(vec![1]), "{case}");
     }
 }
+
+#[test]
+fn pq_exchange_guest_law() {
+    let source = include_str!("../../../core/core/tests/pq_exchange.hirsel");
+    let (module, functions) = crate::SourceProgram::lower(source, None);
+    for (case, args) in [("pq_exchange_host", &[1][..]), ("pq_exchange_virtual", &[])] {
+        let run = eval::run(&module, functions[case], args, 1 << 20);
+        assert_eq!(run.outcome, eval::Outcome::Returned(vec![1]), "{case}");
+        assert_eq!(run.used, 0);
+    }
+}

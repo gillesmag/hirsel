@@ -5,6 +5,9 @@ impl HostOp {
         matches!(
             self,
             Self::MlKemDraw
+                | Self::SecretOfferClient
+                | Self::SecretAnswerServer
+                | Self::SecretFinishClient
                 | Self::MlKemShared
                 | Self::SecretTicketKey
                 | Self::SecretTicketSeal

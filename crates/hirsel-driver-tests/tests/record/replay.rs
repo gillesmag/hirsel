@@ -920,3 +920,57 @@ fn candidate_idle_before_the_next_frame_diverges() {
         "the same tape gives the same verdict"
     );
 }
+
+#[test]
+fn pq_exchange_guest_law() {
+    let source = include_str!("../../../../core/core/tests/pq_exchange.hirsel");
+    for recording in [false, true] {
+        let call = if recording {
+            "pq_exchange_denied(r)"
+        } else {
+            "pq_exchange_host(r) && pq_exchange_virtual()"
+        };
+        let source = format!(
+            "{source}\npub fn main(r: Random) -> Result[(), Exit] {{ assert({call}); Ok(()) }}"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = source_request(&source, dir.path());
+        let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core");
+        request.inputs.packages[1] =
+            PackageManifest::directory(&core, package("core"), true).unwrap();
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(request, &mut Meter::new(false))
+            .unwrap();
+        assert!(product.accepted(), "{:?}", product.diagnostics);
+        let entry = DefPath::from_full("app@1/main/main").unwrap();
+        for backend in [Backend::Cranelift, Backend::Llvm] {
+            let mut options = native_options(backend, dir.path());
+            options.root_limit = 1 << 20;
+            options.grant_mask = 1 << grant_kind("Random").unwrap();
+            if recording {
+                options.runtime = env_record_runtime();
+                options.recording = true;
+            }
+            let built = product.build(&entry, &options).unwrap();
+            if recording {
+                let tape = dir.path().join(format!("{backend:?}.tape"));
+                let (code, _, err) = tape_run(&built.executable, &[], Some(&tape));
+                assert_eq!(code, Some(0), "{backend:?}: {err}");
+                use hirsel_tape_format::Frame;
+                let frames = hirsel_driver_fixtures::recording::rl8_root_frames(&tape);
+                assert!(
+                    frames.iter().all(|f| !matches!(
+                        f,
+                        Frame::Issue { .. } | Frame::Op { .. } | Frame::Done { .. }
+                    )),
+                    "denied PQ operations issued or delivered data"
+                );
+                let (code, _, err) =
+                    hirsel_driver_fixtures::recording::u4_replay(&built.executable, &tape, None);
+                assert_eq!(code, Some(0), "{backend:?}: {err}");
+            } else {
+                hirsel_driver_fixtures::run_clean(&built.executable, 0);
+            }
+        }
+    }
+}

@@ -1,0 +1,99 @@
+// expect: run pq_exchange_host(random) = true
+fn pq_exchange_host(r: Random) -> bool {
+    exchange(r, X25519MlKem768, 1216, 1120, false, false)
+        && exchange(r, MlKem1024, 1568, 1568, false, false)
+        && exchange(r, X25519MlKem768, 1216, 1120, true, false)
+        && exchange(r, MlKem1024, 1568, 1568, true, false)
+        && exchange(r, X25519MlKem768, 1216, 1120, false, true)
+}
+
+fn exchange(
+    r: Random,
+    group: secret.PqGroup,
+    offer_len: u64,
+    reply_len: u64,
+    alter: bool,
+    wrong_hello: bool,
+) -> bool {
+    let mut offer: Bytes = list.with_capacity(offer_len)
+    let mut reply: Bytes = list.with_capacity(reply_len)
+    let state = result.unwrap(secret.offer_client(group, r, mut offer))
+    let other: secret.PqGroup = match group {
+        X25519MlKem768 => MlKem1024,
+        MlKem1024 => X25519MlKem768,
+    }
+    let wrong = match secret.answer_server(other, offer, r, mut reply) {
+        Error(Invalid) => true,
+        _ => false,
+    }
+    assert(wrong && list.len(reply) == 0)
+    let server = result.unwrap(secret.answer_server(group, offer, r, mut reply))
+    assert(list.len(offer) == offer_len && list.len(reply) == reply_len)
+    let mut other_reply: Bytes = list.with_capacity(reply_len)
+    let refused = result.unwrap(secret.answer_server(group, offer, r, mut other_reply))
+    let sha256: Bytes = [0x47; 32]
+    let refused_suite = match schedule.tls13_pq(
+        Quic(Aes128GcmSha256),
+        Server,
+        take refused,
+        sha256,
+    ) {
+        Error(Invalid) => true,
+        _ => false,
+    }
+    assert(refused_suite)
+    if alter {
+        reply[0] ^= 1
+    }
+    let client = result.unwrap(secret.finish_client(take state, reply))
+    let hash: Bytes = [0x47; 48]
+    let mut s = result.unwrap(schedule.tls13_pq(Quic(Aes256GcmSha384), Server, take server, hash))
+    let client_hash: Bytes = if wrong_hello {
+        [0x48; 48]
+    } else {
+        [0x47; 48]
+    }
+    let c = result
+        .unwrap(schedule.tls13_pq(Quic(Aes256GcmSha384), Client, take client, client_hash))
+    let mut verify: Bytes = list.with_capacity(48)
+    assert(result.unwrap(schedule.finished(s, Server, hash, mut verify)) == 48)
+    let other_hash: Bytes = [0x48; 48]
+    assert(!result.unwrap(schedule.verify_finished(c, Server, other_hash, verify)))
+    let valid = result.unwrap(schedule.verify_finished(c, Server, hash, verify))
+    let mut send = result.unwrap(schedule.sealer(mut s, Handshake, 0, 0))
+    let recv = result.unwrap(schedule.opener(c, Handshake))
+    let mut wire: Bytes = list.with_capacity(64)
+    let _ = result.unwrap(packet.seal_into(mut send, 0, b"secret packet", 0, mut wire, 0, b""))
+    let mut plain: Bytes = list.with_capacity(64)
+    let accepted = match packet.open_into(recv, 0, 0, wire, 0, 0, b"", mut plain) {
+        Ok(_) => plain == b"secret packet",
+        Error(Tampered) => false,
+        _ => {
+            assert(false);
+            false
+        },
+    }
+    let matched = !alter && !wrong_hello
+    valid == matched && accepted == matched && (matched || list.len(plain) == 0)
+}
+
+// expect: run pq_exchange_virtual() = true
+fn pq_exchange_virtual() -> bool {
+    let r = provide.random(7)
+    pq_exchange_denied(r)
+}
+
+fn pq_exchange_denied(r: Random) -> bool {
+    let mut out: Bytes = list.with_capacity(1569)
+    list.push(mut out, 0x61)
+    let denied = match secret.offer_client(X25519MlKem768, r, mut out) {
+        Error(Denied) => true,
+        _ => false,
+    }
+    let peer: Bytes = [0; 1568]
+    let answer_denied = match secret.answer_server(MlKem1024, peer, r, mut out) {
+        Error(Denied) => true,
+        _ => false,
+    }
+    denied && answer_denied && out == b"a"
+}

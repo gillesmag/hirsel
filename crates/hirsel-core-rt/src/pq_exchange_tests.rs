@@ -1,8 +1,8 @@
+use hirsel_core_net::pq_exchange::*;
 use hirsel_core_net::{
     packet_epoch::IssueError, packet_nonce::NonceFormat, packet_schedule::Schedule,
     secret_aead::AeadAlg, tls_kdf::Side,
 };
-use hirsel_rt_host::pq_exchange::*;
 
 const GROUPS: [(OwnedKex, usize, usize); 2] = [
     (OwnedKex::Hybrid, 1216, 1120),

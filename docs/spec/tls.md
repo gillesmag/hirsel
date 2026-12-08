@@ -1721,6 +1721,9 @@ replay windows and key-update timing.
 | SFrame | [RFC 9605 §§4.4–4.5, 5.1](https://www.rfc-editor.org/rfc/rfc9605#section-4.4), suite `0x0004` |
 
 ```hirsel core
+pub opaque resource type ClientOffer
+pub opaque resource type HandshakeIkm
+pub type PqGroup = X25519MlKem768 | MlKem1024
 pub opaque resource type KeyShare
 pub opaque resource type Schedule
 pub opaque resource type Sealer
@@ -1740,12 +1743,16 @@ pub type PacketCipher: key = Aes128CmHmacSha1_80 | Aes128Gcm | Aes256Gcm | ChaCh
 pub type SpaceInfo { cipher: PacketCipher, send: bool, receive: bool }
 
 // module secret
+pub fn offer_client(group: PqGroup, r: Random, mut share: Bytes) -> Result[ClientOffer, KeyError]
+pub fn answer_server(group: PqGroup, peer: Bytes, r: Random, mut reply: Bytes) -> Result[HandshakeIkm, KeyError]
+pub fn finish_client(take state: ClientOffer, peer: Bytes) -> Result[HandshakeIkm, KeyError]
 pub fn key_share(r: Random, g: Group, mut public: Bytes) -> Result[KeyShare, KeyError]
 pub fn agree(take k: KeyShare, peer: Bytes, uses: String) -> Result[Secret, KeyError]
 pub fn sign_key(alg: SignAlg, r: Random, uses: String, mut public: Bytes) -> Result[Secret, KeyError]
 pub fn sign(key: Secret, alg: SignAlg, r: Random, msg: Bytes, mut out: Bytes) -> Result[u64, KeyError]
 
 // module schedule
+pub fn tls13_pq(p: Profile13, side: Side, take ikm: secret.HandshakeIkm, hello_hash: Bytes) -> Result[Schedule, ScheduleError]
 pub fn tls13(p: Profile13, side: Side, take k: KeyShare, peer: Bytes, hello_hash: Bytes) -> Result[Schedule, (ScheduleError, Option[KeyShare])]
 pub fn quic_initial(side: Side, dcid: Bytes) -> Result[Schedule, ScheduleError]
 pub fn dtls12(suite: Suite12, side: Side, epoch: u16, take k: KeyShare, peer: Bytes, client_random: Bytes, server_random: Bytes, session_hash: Option[Bytes]) -> Result[Schedule, (ScheduleError, Option[KeyShare])]
@@ -1786,6 +1793,7 @@ neither domain is marked issued. A recorded pair binds each sealer to its positi
 
 | type | kind | bounds | logical size | cleanup |
 |---|---|---|---|---|
+| `ClientOffer`, `HandshakeIkm` | resource, mechanical | `cross` | 8 | erase the exchange state and refund its charge |
 | `KeyShare` | resource, mechanical | `cross` | 8 | erase owned state and refund the share |
 | `Schedule` | resource, mechanical | `cross` | 8 | erase secrets, retire sender ledgers and refund schedule charges |
 | `Sealer`, `Opener`, `HeaderMask` | resource, mechanical | `cross` | 8 | erase owned state and refund the object |
@@ -1815,6 +1823,25 @@ SEC 1 v2 §3.3.1 for P-256. A bad peer key delivers `Invalid` and consumes the s
 X25519 requires a 32-byte peer key and a nonzero result. P-256 requires an
 uncompressed point on the curve other than infinity. The caller chooses the peer
 key. Authentication requires the library's signature and Finished checks.
+
+**Post-quantum key exchange.** The client passes the public bytes from `offer_client` to
+the server and retains the offer for one call to `finish_client`. The server passes the
+public bytes from `answer_server` back to the client. Each call appends its share only
+on success. Virtual Random, recording and replay return `KeyError.Denied` before drawing
+entropy or writing output.
+
+| Group | Client share (bytes) | Server share (bytes) | Client offer charge (bytes) |
+| --- | ---: | ---: | ---: |
+| `X25519MlKem768` (`0x11ec`) | 1216 | 1120 | 3648 |
+| `MlKem1024` (`0x0202`) | 1568 | 1568 | 4736 |
+
+The hybrid provider uses ML-KEM first for both wire shares and the combined secret.
+Each role holds its contribution in a 64-byte logical charge. `tls13_pq` consumes it
+on success or refusal. It requires the producing side and the 48-byte SHA-384 transcript
+hash through ServerHello, with AES-256-GCM in TLS 1.3, QUIC or QUIC multipath. The
+provider derives the no-PSK handshake schedule. A modified, correctly sized KEM ciphertext
+can complete decapsulation. The peers authenticate the exchange with Finished.
+[RFC 10024 §4](https://www.rfc-editor.org/rfc/rfc10024#section-4)
 
 **Agreed secrets.** `secret.agree(take k, peer, uses)` agrees the share `k` with `peer`, as a
 schedule constructor does, and designates the 32-byte agreed value as a `Secret` under

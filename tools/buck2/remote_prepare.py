@@ -177,6 +177,13 @@ def projection_identity(env, local_execution):
 
 def write_exporter(scratch, env, lock):
     sources = exporter_sources()
+    # An include_bytes! fixture can create a crates/* directory without
+    # bringing that crate's manifest into the exporter closure.
+    members = sorted(str(PurePosixPath(name).parent) for name in sources
+                     if PurePosixPath(name).match('crates/*/Cargo.toml'))
+    manifest = sources['Cargo.toml'].read_text().replace(
+        'members = ["crates/*"]', 'members = ' + json.dumps(members))
+    sources['Cargo.toml'] = manifest.encode()
     closure, packages = locked_closure(lock, bootstrap_config_exporter.EXPORTER)
     sources['Cargo.lock'] = closure.encode()
     archive(scratch / 'exporter/source.tar', sources)

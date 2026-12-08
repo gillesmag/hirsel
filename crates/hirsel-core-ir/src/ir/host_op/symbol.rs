@@ -6,6 +6,10 @@ impl HostOp {
     pub const fn code(self) -> u8 {
         match self {
             Self::MlKemDraw
+            | Self::SecretOfferClient
+            | Self::SecretAnswerServer
+            | Self::SecretFinishClient
+            | Self::ScheduleTls13Pq
             | Self::MlKemShared
             | Self::SecretTicketKey
             | Self::SecretTicketSeal
@@ -105,6 +109,10 @@ impl HostOp {
             Self::SecretVerifyHmacSha512 => native_import::hirsel_core_secret_verify_hmac_sha512,
             Self::SecretJwsHmacSign => native_import::hirsel_core_secret_jws_hmac_sign,
             Self::SecretJwsHmacVerify => native_import::hirsel_core_secret_jws_hmac_verify,
+            Self::SecretOfferClient => native_import::hirsel_core_secret_offer_client,
+            Self::SecretAnswerServer => native_import::hirsel_core_secret_answer_server,
+            Self::SecretFinishClient => native_import::hirsel_core_secret_finish_client,
+            Self::ScheduleTls13Pq => native_import::hirsel_core_schedule_tls13_pq,
             Self::MlKemDraw => native_import::hirsel_core_mlkem_draw,
             Self::MlKemShared => native_import::hirsel_core_mlkem_shared,
             Self::SecretTicketKey => native_import::hirsel_core_secret_ticket_key,

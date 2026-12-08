@@ -11,6 +11,7 @@ mod env;
 pub mod exec;
 mod host;
 pub mod own_address;
+pub mod pq_exchange;
 pub mod udp;
 pub use env::{EnvPatterns, EnvSnapshot, TEST_PROPERTY_CORPUS, TEST_SIM_SEED, toolchain_name};
 pub use hirsel_resolver as resolver;

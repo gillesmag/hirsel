@@ -58,6 +58,8 @@ impl HostOp {
             Self::Random
             | Self::ProvideRandom
             | Self::ProvideRandomTape
+            | Self::SecretOfferClient
+            | Self::SecretAnswerServer
             | Self::MlKemDraw
             | Self::SecretTicketKey
             | Self::SecretSignKey
@@ -175,6 +177,8 @@ impl HostOp {
             | Self::ScheduleImportTraffic
             | Self::ScheduleImportSrtp
             | Self::ScheduleImportSframe
+            | Self::SecretFinishClient
+            | Self::ScheduleTls13Pq
             | Self::ScheduleTls13
             | Self::TlsHandshakePsk
             | Self::TlsResumptionMaster

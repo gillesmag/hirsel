@@ -1,5 +1,7 @@
 //! Evaluator adapters for the deterministic QUIC Initial schedule and packet operations.
 use super::*;
+mod pq;
+use hirsel_core_net::pq_exchange::{ClientOffer, HandshakeIkm, IKM_CHARGE};
 use hirsel_core_net::{
     agreement_registry::RegistryVerdict,
     packet_aead::{self, PacketError, PacketLengths},
@@ -19,6 +21,8 @@ type Cipher = packet_protection::Cipher<PacketCipher>;
 
 pub(super) enum Payload {
     Share(key_share::Share),
+    ClientOffer(ClientOffer),
+    Ikm(HandshakeIkm),
     Schedule(packet_schedule::Schedule<Limit>),
     Sealer(SenderCounter, Algorithm, Cipher),
     Opener(ReceiverNonce, Algorithm, Cipher),
@@ -93,6 +97,8 @@ impl Machine<'_> {
                 self.refund_registry();
                 64
             }
+            Payload::ClientOffer(offer) => offer.charge(),
+            Payload::Ikm(_) => IKM_CHARGE,
             Payload::Schedule(schedule) => {
                 for paid in schedule.into_ledger() {
                     self.refund(paid, packet_epoch::DOMAIN_CHARGE);
@@ -108,6 +114,10 @@ impl Machine<'_> {
     pub(super) fn media_call(&mut self, t: &Task, op: HostOp, a: &[u64]) -> X<Vec<u64>> {
         let payer = t.limits.last().unwrap().clone();
         match op {
+            HostOp::SecretOfferClient
+            | HostOp::SecretAnswerServer
+            | HostOp::SecretFinishClient
+            | HostOp::ScheduleTls13Pq => Ok(self.pq_exchange(payer, op, a)),
             HostOp::ScheduleQuicInitial => {
                 let side = if a[0] == 0 {
                     Side::Client

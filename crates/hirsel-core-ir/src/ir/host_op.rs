@@ -208,6 +208,10 @@ pub enum HostOp {
     Hse1Seal = 275,
     /// `hse1.seal_chunk`: the next chunk sealed in place, its tag appended.
     Hse1SealChunk = 276,
+    SecretOfferClient = 279,
+    SecretAnswerServer = 280,
+    SecretFinishClient = 281,
+    ScheduleTls13Pq = 282,
     MlKemDraw = 277,
     MlKemShared = 278,
     /// A stream's terminal size, as `cols | rows << 16`, or 0 for none.
@@ -365,6 +369,10 @@ impl HostOp {
         HostOp::Hse1OpenChunk,
         HostOp::Hse1Seal,
         HostOp::Hse1SealChunk,
+        HostOp::SecretOfferClient,
+        HostOp::SecretAnswerServer,
+        HostOp::SecretFinishClient,
+        HostOp::ScheduleTls13Pq,
         HostOp::MlKemDraw,
         HostOp::MlKemShared,
         HostOp::SecretDeriveArgon2id,
@@ -532,6 +540,10 @@ impl HostOp {
             self,
             HostOp::ScheduleQuicInitial
                 | HostOp::ScheduleImportTraffic
+                | HostOp::SecretOfferClient
+                | HostOp::SecretAnswerServer
+                | HostOp::SecretFinishClient
+                | HostOp::ScheduleTls13Pq
                 | HostOp::ScheduleTls13
                 | HostOp::TlsHandshakePsk
                 | HostOp::TlsResumptionMaster

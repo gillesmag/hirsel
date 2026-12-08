@@ -1,6 +1,6 @@
 //! Host-only, one-shot TLS 1.3 exchanges over the pinned AWS-LC provider.
 
-use hirsel_core_net::{
+use crate::{
     packet_epoch::{IssueError, tls13_labels},
     packet_nonce::NonceFormat,
     packet_schedule::Schedule,
@@ -26,6 +26,26 @@ impl From<Error> for ExchangeError {
             Error::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare) => Self::Invalid,
             _ => Self::Provider,
         }
+    }
+}
+
+/// Logical bytes retained by a client offer: the encoded decapsulation key
+/// and public offer, plus the hybrid X25519 private scalar.
+pub const fn offer_charge(group: OwnedKex) -> u64 {
+    match group {
+        OwnedKex::Hybrid => 2400 + 1216 + 32,
+        OwnedKex::Level5 => 3168 + 1568,
+    }
+}
+
+/// Reserve the maximum TLS IKM (two 32-byte contributions) for either group.
+pub const IKM_CHARGE: u64 = 64;
+
+pub fn group_from_case(tag: u64) -> Option<OwnedKex> {
+    match tag {
+        0 => Some(OwnedKex::Hybrid),
+        1 => Some(OwnedKex::Level5),
+        _ => None,
     }
 }
 
@@ -81,6 +101,10 @@ pub struct ClientOffer {
 }
 
 impl ClientOffer {
+    pub fn charge(&self) -> u64 {
+        offer_charge(self.group)
+    }
+
     pub fn finish_client(self, server_share: &[u8]) -> Result<HandshakeIkm, ExchangeError> {
         if server_share.len() != share_len(self.group, Side::Server) {
             return Err(ExchangeError::Invalid);
@@ -120,4 +144,31 @@ impl HandshakeIkm {
                 .ok_or(IssueError::Invalid)?;
         Ok(Schedule::tls13(format, algorithm, side, Some(handshake)))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn pq_exchange_ikm_erased_on_drop_refusal_and_schedule() {
+    use crate::secret_aead::count_frees_with_key;
+    const MARKER: [u8; 16] = *b"PQ test IKM only";
+    let ikm = || HandshakeIkm {
+        side: Side::Client,
+        secret: SharedSecret::from(MARKER.repeat(4)),
+    };
+    assert!(count_frees_with_key(MARKER, || drop(std::hint::black_box(MARKER.to_vec()))) > 0);
+    assert_eq!(
+        count_frees_with_key(MARKER, || {
+            drop(ikm());
+            for side in [Side::Server, Side::Client] {
+                let result = ikm().into_schedule::<()>(
+                    NonceFormat::Quic,
+                    AeadAlg::Aes256Gcm,
+                    side,
+                    &[1; 48],
+                );
+                assert_eq!(result.is_ok(), side == Side::Client);
+            }
+        }),
+        0
+    );
 }

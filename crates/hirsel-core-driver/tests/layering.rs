@@ -147,7 +147,11 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         _ if to == "hirsel-tls" => {
             matches!(
                 from,
-                "hirsel-cli" | "hirsel-cli-launcher" | "hirsel-http" | "hirsel-rt-host"
+                "hirsel-cli"
+                    | "hirsel-cli-launcher"
+                    | "hirsel-http"
+                    | "hirsel-rt-host"
+                    | "hirsel-core-net"
             ) && kind == Kind::Production
         }
         _ if from == "hirsel-tls" => false,
@@ -954,6 +958,7 @@ fn layering_controls() {
         ("hirsel-cli", "hirsel-tls"),
         ("hirsel-http", "hirsel-tls"),
         ("hirsel-rt-host", "hirsel-tls"),
+        ("hirsel-core-net", "hirsel-tls"),
         ("hirsel-native-link", "hirsel-guard"),
         ("hirsel-cli-args", "hirsel-guard"),
     ] {

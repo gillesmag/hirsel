@@ -235,6 +235,12 @@ impl HostOp {
             HostOp::ScramVerify | HostOp::SecretNarrow | HostOp::SecretRedactFinish => {
                 (vec![v(u64_), v(bytes)], outcome)
             }
+            HostOp::SecretOfferClient => (vec![v(u64_), v(u64_), v(bytes)], outcome),
+            HostOp::SecretAnswerServer => (vec![v(u64_), v(bytes), v(u64_), v(bytes)], outcome),
+            HostOp::SecretFinishClient => (vec![v(u64_), v(bytes)], outcome),
+            HostOp::ScheduleTls13Pq => {
+                (vec![v(u64_), v(u64_), v(u64_), v(u64_), v(bytes)], outcome)
+            }
             HostOp::MlKemDraw => (vec![v(u64_), v(bytes)], outcome),
             HostOp::MlKemShared => (vec![v(bytes)], outcome),
             HostOp::SecretTicketKey => (vec![v(u64_)], outcome),

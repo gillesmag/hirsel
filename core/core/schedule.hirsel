@@ -45,6 +45,14 @@ pub fn tls13(
     hello_hash: Bytes,
 ) -> Result[Schedule, (ScheduleError, Option[secret.KeyShare])]
 
+/// Consumes the role-bound exchange on every outcome. Phase 0 uses AES-256-GCM/SHA-384.
+pub fn tls13_pq(
+    p: Profile13,
+    side: Side,
+    take ikm: secret.HandshakeIkm,
+    hello_hash: Bytes,
+) -> Result[Schedule, ScheduleError]
+
 pub fn dtls12(
     suite: Suite12,
     side: Side,

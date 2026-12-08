@@ -28,7 +28,6 @@ mod os_resolve;
 pub mod os_tls;
 pub mod places;
 pub mod port;
-pub mod pq_exchange;
 pub mod provider;
 #[cfg(feature = "record")]
 pub mod recording;

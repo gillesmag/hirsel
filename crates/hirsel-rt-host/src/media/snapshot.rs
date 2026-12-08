@@ -124,7 +124,7 @@ pub unsafe fn snapshot(word: u64, arrival: Option<u64>) -> Part {
 /// `word` names an exclusively held live slot of T.
 pub(super) unsafe fn write<T: Resource>(word: u64, arrival: Option<u64>) -> Part {
     let value = unsafe { &mut (*(word as *mut Slot<T>)).value };
-    let origin = value.origin();
+    let origin = value.origin().ok_or("this key object cannot be recorded")?;
     let (stream, delivery, admission) = origin
         .birth
         .ok_or("a key object was made outside a recorded unit")?;
@@ -148,8 +148,8 @@ pub(super) unsafe fn write<T: Resource>(word: u64, arrival: Option<u64>) -> Part
 impl Resource for Share {
     const TAG: u8 = 8;
 
-    fn origin(&mut self) -> &mut Origin {
-        &mut self.tape
+    fn origin(&mut self) -> Option<&mut Origin> {
+        Some(&mut self.tape)
     }
 
     fn write_snapshot(&self, body: &mut Vec<u8>) {
@@ -169,8 +169,8 @@ impl Schedule {
 impl Resource for Schedule {
     const TAG: u8 = 9;
 
-    fn origin(&mut self) -> &mut Origin {
-        &mut self.origin
+    fn origin(&mut self) -> Option<&mut Origin> {
+        Some(&mut self.origin)
     }
 
     fn write_snapshot(&self, body: &mut Vec<u8>) {
@@ -198,8 +198,8 @@ impl Resource for Schedule {
 impl Resource for Sealer {
     const TAG: u8 = 10;
 
-    fn origin(&mut self) -> &mut Origin {
-        &mut self.origin
+    fn origin(&mut self) -> Option<&mut Origin> {
+        Some(&mut self.origin)
     }
 
     fn write_snapshot(&self, body: &mut Vec<u8>) {
@@ -218,8 +218,8 @@ impl Resource for Sealer {
 impl Resource for Opener {
     const TAG: u8 = 11;
 
-    fn origin(&mut self) -> &mut Origin {
-        &mut self.origin
+    fn origin(&mut self) -> Option<&mut Origin> {
+        Some(&mut self.origin)
     }
 
     fn write_snapshot(&self, body: &mut Vec<u8>) {
@@ -231,8 +231,8 @@ impl Resource for Opener {
 impl Resource for Mask {
     const TAG: u8 = 12;
 
-    fn origin(&mut self) -> &mut Origin {
-        &mut self.origin
+    fn origin(&mut self) -> Option<&mut Origin> {
+        Some(&mut self.origin)
     }
 
     fn write_snapshot(&self, body: &mut Vec<u8>) {

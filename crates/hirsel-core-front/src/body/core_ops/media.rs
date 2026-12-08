@@ -12,6 +12,7 @@ impl Cx<'_, '_, '_> {
         if matches!(
             op,
             HostOp::ScheduleTls13
+                | HostOp::ScheduleTls13Pq
                 | HostOp::TlsHandshakePsk
                 | HostOp::ScheduleDtls12
                 | HostOp::ScheduleImportTraffic
@@ -163,7 +164,10 @@ impl Cx<'_, '_, '_> {
         let mut args = vec![Arg::Value(profile)];
         if matches!(
             op,
-            HostOp::ScheduleTls13 | HostOp::TlsHandshakePsk | HostOp::ScheduleImportTraffic
+            HostOp::ScheduleTls13
+                | HostOp::ScheduleTls13Pq
+                | HostOp::TlsHandshakePsk
+                | HostOp::ScheduleImportTraffic
         ) {
             let suite_join = self.new_block(&[word]);
             for case in 0..4 {
@@ -217,8 +221,8 @@ impl Cx<'_, '_, '_> {
             };
             args.push(Arg::Value(value));
         }
-        // The adapter takes custody at the call boundary and returns the
-        // same holder on refusals before issue.
+        // The adapter takes custody at the call boundary. Only constructors
+        // with an Option in their error may return the holder on refusal.
         self.consume(Some(input), n);
         let [handle, tag, returned, available] = self.runtime_row(RtOp::Host(op), &args, n)?;
         let ok = self.runtime_compare(Ty::Scalar(Scalar::U8), tag, 0, n)?;
@@ -239,6 +243,10 @@ impl Cx<'_, '_, '_> {
                 else {
                     return;
                 };
+                if op == HostOp::ScheduleTls13Pq {
+                    cx.media_error(error, tag, handle, available, n);
+                    return;
+                }
                 let Some((_, at)) = cx.net_field(tuple, error, 0, n) else {
                     return;
                 };
