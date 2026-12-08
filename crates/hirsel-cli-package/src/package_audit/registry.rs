@@ -9,6 +9,34 @@ use hirsel_pkg_registry::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 type Failure = Box<dyn std::error::Error>;
+
+pub(super) const REPLACEMENT_HINT: &str = "From the package directory, run `hirsel update --plan` to check for a replacement. Updates without an exact version honor the registry cooldown.";
+
+pub(super) fn audit_failure(error: Failure) -> Failure {
+    use hirsel_cli_output::{ExitClass, RefusalCode, RetryPolicy};
+    use hirsel_pkg_registry::registry_verify::Error;
+    let mut cause = Some(error.as_ref());
+    while let Some(current) = cause {
+        if matches!(
+            current.downcast_ref::<Error>(),
+            Some(Error::Conflict { .. })
+        ) {
+            return hirsel_cli_output::Failure::new(
+                RefusalCode::RegistryTrust,
+                ExitClass::Invalid,
+                format!(
+                    "{error}\n\nhint: Keep the local checkpoint and contact the registry operator."
+                ),
+                RetryPolicy::None,
+                None,
+            )
+            .into();
+        }
+        cause = current.source();
+    }
+    error
+}
+
 pub(crate) fn check_add(
     compiler: hirsel_core_ids::CompilerIdentity,
     registry: &mut Registry,

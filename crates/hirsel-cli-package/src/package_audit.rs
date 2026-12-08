@@ -594,15 +594,19 @@ pub fn run(
     }
     let store = open()?;
     let mut registry = hirsel_pkg_registry::registry_select::Registry::new(&store)?;
-    let resolution = Resolution::resolve(workspace, store, mode.offline)?;
+    let resolution =
+        Resolution::resolve(workspace, store, mode.offline).map_err(registry::audit_failure)?;
     if mode.locked {
         Lock::compare(&resolution, mode)?;
     }
     let selected = resolution.workspace.member.as_ref();
-    let findings = registry.graph(&resolution, selected)?;
+    let findings = registry
+        .graph(&resolution, selected)
+        .map_err(registry::audit_failure)?;
     let affected = findings
         .values()
         .any(|f| f.status != "active" || !f.advisories.is_empty());
+    let retired = findings.values().any(|finding| finding.status == "retired");
     let mut checked = check(compiler, &resolution, selected)?;
     let rows = make_rows(&resolution);
     let audited = audited_packages(
@@ -715,7 +719,15 @@ pub fn run(
                 .cloned()
                 .unwrap_or_else(|| "audit reported findings".into());
             let refusal = Refusal::new(code, ExitClass::Invalid, msg, RetryPolicy::None, None);
-            env.fail(Failure::with_diagnostics(refusal, diags));
+            let mut failure = Failure::with_diagnostics(refusal, diags);
+            if retired {
+                failure.diagnostics.push(Diagnostic::note(
+                    DiagnosticKind::Refusal,
+                    RefusalCode::AuditFindings,
+                    registry::REPLACEMENT_HINT,
+                ));
+            }
+            env.fail(failure);
         }
         return Ok(env.render(true));
     } else if passed && !printed {
@@ -723,6 +735,9 @@ pub fn run(
     }
     for error in &checked.authority {
         eprintln!("hirsel: {error}");
+    }
+    if retired {
+        eprintln!("\nhint: {}", registry::REPLACEMENT_HINT);
     }
     Ok(if passed { 0 } else { 2 })
 }

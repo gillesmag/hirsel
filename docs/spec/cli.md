@@ -2386,6 +2386,11 @@ With `--json`, each card maps every reached kind to one witness call path, for t
 package and for each export; the package's paths are the ones the `authority exceeded` refusal
 prints. [Registry verification](registry.md#3-the-two-logs) [Packages](packages.md#auditing-dependencies)
 
+Audit checks the pinned releases regardless of their age. When it reports retirement,
+`hirsel update --plan` checks for replacements under the configured registry cooldown.
+A checkpoint conflict refuses the audit with `registry_trust`. Keep the local checkpoint
+when reporting the conflict to the registry operator.
+
 `hirsel audit [DIR] --since REV [--libraries ROOT] [--json]` compares the workspace's own
 packages with themselves at the Git revision REV, without touching the checkout. For each
 export it lists the kinds newly reached, each with its witness path, and the kinds no longer

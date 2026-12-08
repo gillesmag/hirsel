@@ -323,6 +323,9 @@ fn g6_cli_named_add_update_audit() {
             Some(NOW),
         ),
     );
+    let audit = run(&["audit", "--json"], 2);
+    assert!(audit.contains(r#""code":"registry_trust""#), "{audit}");
+    assert!(audit.contains("Keep the local checkpoint"), "{audit}");
     assert!(run(&["update", "j@0.3.1"], 2).contains("does not extend"));
     assert!(!server.take().0.iter().any(|p| p.contains("/c/")));
     assert_eq!(snapshot(dir), pinned);
@@ -357,7 +360,13 @@ fn g6_cli_named_add_update_audit() {
     assert!(run(&["update"], 2).contains("unavailable"));
     assert_eq!(snapshot(dir), pinned);
     serve_log(&server, Log::Status, &status, true);
-    assert!(run(&["audit"], 2).contains("retired (security: incorrect input validation)"));
+    let audit = run(&["audit"], 2);
+    assert!(
+        audit.contains("retired (security: incorrect input validation)"),
+        "{audit}"
+    );
+    assert!(audit.contains("hirsel update --plan"), "{audit}");
+    assert!(audit.contains("registry cooldown"), "{audit}");
     let error = run(&["update"], 75);
     let fix_hex = hex(&fix.0);
     assert!(

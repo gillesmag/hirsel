@@ -307,15 +307,12 @@ impl Registry {
             // Status replay needs this same release head only for advisory evidence.
             // The two independent checkpoint requests can otherwise run together.
             let accepted = std::sync::OnceLock::new();
+            let load = || accepted.get_or_init(|| client.release_head(self.now, selecting));
             let checkpoint = || {
-                accepted
-                    .get_or_init(|| {
-                        client
-                            .release_head(self.now, selecting)
-                            .map_err(|e| e.to_string())
-                    })
-                    .clone()
-                    .map_err(Into::into)
+                load()
+                    .as_ref()
+                    .cloned()
+                    .map_err(|error| error.to_string().into())
             };
             let cached = self.store.transport.is_offline();
             let hints = || {
@@ -328,22 +325,28 @@ impl Registry {
                     .registry()
                     .status_for(&client, self.now, Some(&checkpoint))
             };
-            let (release, statuses, candidates) = if workers == 1 {
-                (checkpoint(), status(), selecting.then(hints))
+            let (statuses, candidates) = if workers == 1 {
+                let _ = load();
+                (status(), selecting.then(hints))
             } else {
                 std::thread::scope(|scope| {
-                    let release = scope.spawn(checkpoint);
+                    let release = scope.spawn(load);
                     let candidates = (selecting && workers >= 3).then(|| scope.spawn(hints));
                     let statuses = status();
-                    let release = release.join().expect("release checkpoint worker");
+                    let _ = release.join().expect("release checkpoint worker");
                     let candidates = match candidates {
                         Some(job) => Some(job.join().expect("release hint worker")),
                         None => selecting.then(hints),
                     };
-                    (release, statuses, candidates)
+                    (statuses, candidates)
                 })
             };
-            let release = release.map_err(boxed)?;
+            // Return the authoritative read's typed error even if a parallel
+            // status or hint read also failed while consulting the checkpoint.
+            let release = accepted
+                .into_inner()
+                .expect("release checkpoint read")
+                .map_err(boxed)?;
             if release.is_preview() && self.store.transport.is_offline() {
                 return Err(
                     "--offline cannot verify checkpoint freshness for preview (quorum 0)".into(),
