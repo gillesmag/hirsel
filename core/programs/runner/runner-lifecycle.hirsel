@@ -1371,3 +1371,17 @@ type LifeEvent: send =
     | HeadIdleChecked(Result[Sender[()], AwakeWhy])
     | ServeIdleChecked(Result[Sender[()], AwakeWhy])
     | StageRequested(Box[StageRequest])
+
+// The private native getter returns the OS Clock's monotonic origin plus one.
+// Zero identifies a clock without a host epoch (including recorded clocks).
+fn lifecycle_epoch_word(_clock: Clock) -> u64 noalloc {
+    0u64
+}
+
+fn lifecycle_cutoff(c: Clock, host_ns: u64) -> Option[u64] noalloc {
+    let origin = lifecycle_epoch_word(c)
+    if origin == 0u64 {
+        return None
+    }
+    Some(int.saturating_sub(host_ns, origin - 1u64))
+}

@@ -1749,3 +1749,17 @@ fn host_wire_tag_vectors() -> Result[(), String] {
     }
     Ok(())
 }
+
+@test
+fn lifecycle_deadlines_use_the_designated_clock_epoch(clock: Clock) -> Result[(), ()] {
+    let Some(origin) = lifecycle_cutoff(clock, int.U64_MAX) else {
+        fail("missing OS clock epoch")
+    }
+    let epoch = int.U64_MAX - origin
+    assert(epoch > 0u64)
+    assert(lifecycle_cutoff(clock, epoch - 1u64) == Some(0u64))
+    assert(lifecycle_cutoff(clock, epoch + 12345u64) == Some(12345u64))
+    let (virtual_clock, _) = provide.clock(12345u64, 0u64)
+    assert(lifecycle_cutoff(virtual_clock, epoch) == None)
+    Ok(())
+}

@@ -174,6 +174,14 @@ impl Cx<'_, '_, '_> {
                 false => Some(Some(word)),
             };
         }
+        if binding == binding::LIFECYCLE_CLOCK_EPOCH {
+            let integer = Ty::Scalar(Scalar::U64);
+            let role = self.konst(integer, hirsel_core_ids::launch::LIFECYCLE_CLOCK_EPOCH, n)?;
+            let clock = vals[0]?;
+            let [origin, ..] =
+                self.runtime_row(RtOp::SeatRight, &[Arg::Value(clock), Arg::Value(role)], n)?;
+            return Some(Some(origin));
+        }
         if matches!(
             binding,
             binding::HUB_PLACES_SESSION | binding::LAUNCH_HAS_PLACES

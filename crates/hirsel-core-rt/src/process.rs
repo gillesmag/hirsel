@@ -119,7 +119,7 @@ pub unsafe extern "C" fn hirsel_core_ingress_right(
 /// Roles 2, 5 and 6 take the streamed seat's journal data, control and object-link sockets once.
 /// Roles 3 and 4 read a text length and a text byte. Role 9 selects the Cred right labelled
 /// `index`. Role 10 takes the local (0) or upstream (1) Hub relay socket from serving startup.
-/// Role 11 reads the launch's Places flag.
+/// Role 11 reads the launch's Places flag. Role 12 reads the designated Clock's host epoch plus one.
 ///
 /// # Safety
 /// The guest entry pins the context and its host files on this worker.
@@ -151,6 +151,17 @@ pub unsafe extern "C" fn hirsel_core_seat_right(
                 });
             // SAFETY: the caller pins this worker's host socket registry.
             unsafe { adopt_startup_stream(context, fd) }
+        }
+        hirsel_core_ids::launch::LIFECYCLE_CLOCK_EPOCH => {
+            // SAFETY: the trusted Runner getter passes its live Clock capability.
+            let provider = unsafe {
+                &*hirsel_rt_kernel::entry::capability::hirsel_core_capability_provider(
+                    context, index,
+                )
+            };
+            hirsel_rt_kernel::provider::os_epoch(provider)
+                .and_then(|epoch| epoch.checked_add(1))
+                .unwrap_or(0)
         }
         PLACES_ENABLED_RIGHT => {
             // SAFETY: the caller pins this run and its optional launch metadata.

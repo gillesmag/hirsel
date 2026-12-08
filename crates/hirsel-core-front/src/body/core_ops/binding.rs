@@ -640,6 +640,8 @@ pub(super) const HUB_PLACES_SESSION: u16 =
     SEAT_RIGHT - hirsel_core_ids::launch::HUB_PLACES_RIGHT as u16;
 pub(super) const LAUNCH_HAS_PLACES: u16 =
     SEAT_RIGHT - hirsel_core_ids::launch::PLACES_ENABLED_RIGHT as u16;
+pub(super) const LIFECYCLE_CLOCK_EPOCH: u16 =
+    SEAT_RIGHT - hirsel_core_ids::launch::LIFECYCLE_CLOCK_EPOCH as u16;
 /// After the nine Runner call members.
 pub(super) const ADOPT_BINDINGS: u16 = u16::MAX - 19;
 pub(super) const RELEASE_BINDINGS: u16 = u16::MAX - 20;
@@ -692,6 +694,7 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "cred_right" => SEAT_RIGHT - 9,
             "hub_places_session" => HUB_PLACES_SESSION,
             "launch_has_places" => LAUNCH_HAS_PLACES,
+            "lifecycle_epoch_word" => LIFECYCLE_CLOCK_EPOCH,
             "adopt_bindings" => ADOPT_BINDINGS,
             "release_bindings" => RELEASE_BINDINGS,
             name => {
