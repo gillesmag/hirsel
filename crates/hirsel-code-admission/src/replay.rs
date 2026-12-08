@@ -2,7 +2,7 @@
 use super::{
     AdmissionError, BodySummary, Callee, Debit, DecodedBody, Export, Param, Recipe, Scalar, Ty,
 };
-use hirsel_core_ir::Arg;
+use hirsel_core_ir::{Arg, Pointee};
 
 pub(super) fn check_adapter(
     recipe: &Recipe,
@@ -41,8 +41,16 @@ pub(super) fn check_adapter(
     let path = &helper_slot.identity.definition;
     let trusted = recipe.toolchain.binary_search(&path.0.package).is_ok();
     let helper_signature = &module.signatures[call.signature.index()];
+    let [Param::Value(Ty::Ptr(factory_type)), providers @ ..] = helper_signature.params.as_slice()
+    else {
+        return Err(refused());
+    };
     if !crate::placement::runner_member(path, "replay_offline", trusted)
-        || helper_signature.params.as_slice() != [word; 5]
+        || !matches!(
+            module.pointees.get(factory_type.index()),
+            Some(Pointee::Descriptor(_))
+        )
+        || providers != [word; 4]
         || helper_signature.dest != signature.dest
         || !helper_signature.results.is_empty()
     {
