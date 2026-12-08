@@ -243,7 +243,7 @@ pub(super) fn materialise(
     let mut module = built.module.expect("materialized module");
     bind_values(&mut module, bindings.as_deref().unwrap_or_default());
     let pass = Arc::new(crate::test_inputs::PassFacts::take(module));
-    crate::working_sets::share_dev_closures(&mut built.children);
+    crate::working_sets::share_retained_closures(&mut built.children);
     let mut externals: Vec<_> = built
         .children
         .iter()

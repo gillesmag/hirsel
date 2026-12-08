@@ -655,20 +655,24 @@ pub(crate) static MATERIALISED: Memo<
     crate::instances::Materialised,
 > = Memo::for_dev();
 
-// Both compiler walks can encounter the same large type closure from many
-// different callers. Keep one copy per content hash across the dev memos.
+// Intern child closures before MATERIALISED takes a reference to the children.
+// Once the memo owns them the request's walk can no longer compact them in place.
 static TYPE_CLOSURES: Memo<ContentHash, Arc<hirsel_core_ir::Closure>> = Memo::for_dev();
 
-pub(crate) fn share_dev_closures(children: &mut [hirsel_core_materialize::Child]) {
-    if MODE.load(Ordering::Relaxed) != Mode::Dev as u8 {
+pub(crate) fn share_retained_closures(children: &mut [hirsel_core_materialize::Child]) {
+    if !retaining() {
         return;
     }
     for closure in children.iter_mut().flat_map(|child| &mut child.closures) {
-        *closure = TYPE_CLOSURES
+        let held = TYPE_CLOSURES
             .get_or(Some(closure.hash), || {
                 Ok::<_, std::convert::Infallible>(Arc::clone(closure))
             })
             .unwrap();
+        // Presentation hints are outside the type hash.
+        if Arc::ptr_eq(&held, closure) || *held == **closure {
+            *closure = held;
+        }
     }
 }
 

@@ -205,6 +205,48 @@ mod tests {
     }
 
     #[test]
+    fn resident_callers_retain_one_copy_of_a_generic_argument() {
+        use crate::{Driver, Meter, tests::request, working_sets};
+        use hirsel_core_ids::DefPath;
+
+        // Resident mode and the materialisation memo belong to the process.
+        if hirsel_test_platform::process::run_isolated(std::thread::current().name().unwrap()) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let source = "
+type Pair { a: u64, b: u64 }
+fn id[T](take x: T) -> T { x }
+fn first() -> u64 { let p = id(Pair(a: 1u64, b: 2u64)); p.a }
+fn second() -> u64 { let p = id(Pair(a: 3u64, b: 4u64)); p.b }
+fn both() -> u64 { first() + second() }
+";
+        let id = DefPath::from_full("app@1/main/id").unwrap();
+        let entry = DefPath::from_full("app@1/main/both").unwrap();
+        working_sets::serve(|| {
+            let product = Driver::new(hirsel_compiler_id::IDENTITY)
+                .check(request(source, dir.path()), &mut Meter::new(false))
+                .unwrap();
+            product.reachable(&entry, 1024).unwrap().require().unwrap();
+        });
+        let mut held = Vec::new();
+        working_sets::MATERIALISED.each(|made| {
+            for child in made
+                .children
+                .iter()
+                .filter(|child| child.identity.definition == id)
+            {
+                held.push(Arc::clone(&child.closures[0]));
+            }
+        });
+        assert_eq!(held.len(), 2);
+        assert!(
+            Arc::ptr_eq(&held[0], &held[1]),
+            "each caller retained its own Pair closure"
+        );
+    }
+
+    #[test]
     fn records_free_walks_share_materialised_bodies_across_units_in_one_request() {
         use crate::{Driver, Meter, tests::request};
         use hirsel_core_ids::DefPath;
