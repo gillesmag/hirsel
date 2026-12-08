@@ -639,6 +639,12 @@ fn place_directories_refuse_links_reap_older_and_drop_safely() {
 
 #[test]
 fn fork_reaper_drains_the_worker_and_removes_only_attempt_scratch() {
+    for (discard, same_birth) in [(false, true), (true, false), (true, true)] {
+        reap_directory_birth(discard, same_birth);
+    }
+}
+
+fn reap_directory_birth(discard: bool, same_birth: bool) {
     use sha2::{Digest, Sha256};
     let mut rig = rig(&[]);
     let name = |c: char| format!("caaaaaaaa{}", c.to_string().repeat(32));
@@ -675,6 +681,13 @@ fn fork_reaper_drains_the_worker_and_removes_only_attempt_scratch() {
         fs::create_dir_all(dir).unwrap();
         fs::write(dir.join("payload"), b"retained").unwrap();
     }
+    let mark = ".hirsel-fork-birth";
+    fs::write(owned.join(mark), []).unwrap();
+    if same_birth {
+        fs::hard_link(owned.join(mark), group.join(mark)).unwrap();
+    } else {
+        fs::write(group.join(mark), []).unwrap();
+    }
     let mut scope = vec![0; 104];
     let mut owner = Vec::new();
     for g in [&source.group, &target] {
@@ -687,7 +700,16 @@ fn fork_reaper_drains_the_worker_and_removes_only_attempt_scratch() {
     fs::write(owned.join("scope"), scope).unwrap();
     let lease = fs::File::create(forks.join("worker.lock")).unwrap();
     lease.lock().unwrap();
-    let req = Request::ReapFork(source.clone(), target.clone(), attempt, 2, 11, 12, false);
+    let req = Request::ReapFork(
+        source.clone(),
+        target.clone(),
+        attempt,
+        2,
+        11,
+        12,
+        false,
+        discard,
+    );
     assert!(rig.ask(req.clone()).is_empty());
     assert!(capture.join("payload").exists() && owned.join("payload").exists());
     drop(lease);
@@ -706,6 +728,7 @@ fn fork_reaper_drains_the_worker_and_removes_only_attempt_scratch() {
         11,
         12,
         false,
+        true,
     ));
     // The following retry must be able to acquire the worker after a refused owner.
     for _ in 0..2 {
@@ -724,7 +747,14 @@ fn fork_reaper_drains_the_worker_and_removes_only_attempt_scratch() {
         );
         assert!(!owned.exists() && !capture.exists());
         assert_eq!(fs::read(sibling.join("payload")).unwrap(), b"retained");
-        assert_eq!(fs::read(group.join("payload")).unwrap(), b"retained");
+        if discard && same_birth {
+            assert!(
+                !group.exists(),
+                "withdrawn founder still occupies the child name"
+            );
+        } else {
+            assert_eq!(fs::read(group.join("payload")).unwrap(), b"retained");
+        }
     }
 }
 

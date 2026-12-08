@@ -213,22 +213,16 @@ pub(super) fn received(
 }
 
 pub(super) fn check_worker(root: &File, source: &Group, job: &[u8]) -> io::Result<()> {
-    // Older launchers moved their first capture under the durable RunFork scope.
-    if let Some(claim) = claim_in(root)? {
-        if &claim.child.group != source
-            || job.get(36..44) != Some(&claim.expected.0.to_le_bytes())
-            || job.get(44..52) != Some(&claim.expected.1.to_le_bytes())
-            || job.get(16..24) != Some(&claim.bytes.to_le_bytes())
-            || read(root, "captured-head")?.is_none()
-        {
-            return Err(malformed("Directory founder capture owner"));
-        }
+    let claim = claim_in(root)?.ok_or_else(|| malformed("missing Directory capture issuer"))?;
+    if &claim.child.group != source
+        || job.get(36..44) != Some(&claim.expected.0.to_le_bytes())
+        || job.get(44..52) != Some(&claim.expected.1.to_le_bytes())
+        || job.get(16..24) != Some(&claim.bytes.to_le_bytes())
+        || !read(root, "captured-head")?.is_some_and(|head| head.len() == 8)
+    {
+        return Err(malformed("Directory founder capture owner"));
     }
     Ok(())
-}
-
-pub(super) fn issued(root: &File) -> io::Result<bool> {
-    Ok(claim_in(root)?.is_some())
 }
 
 pub(super) fn may_reap(root: &File, source: &Child, expected: (u64, u64)) -> io::Result<bool> {

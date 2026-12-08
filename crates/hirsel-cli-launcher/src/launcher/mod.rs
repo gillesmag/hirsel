@@ -414,20 +414,6 @@ impl<I: Images> Launcher<I> {
         self.session.take_events()
     }
 
-    /// Handle `request` and wait for any pending start reply (used by `laws.rs` `Rig::ask`).
-    #[cfg(test)]
-    pub(super) fn ask_request(&mut self, request: Request) -> Vec<Event> {
-        let starting = match &request {
-            Request::Start(launch) => Some(launch.child()),
-            _ => None,
-        };
-        self.handle(request);
-        match starting {
-            Some(child) if self.has_pending_starts() => vec![self.wait_start_reply(&child)],
-            _ => self.take_events(),
-        }
-    }
-
     /// Drive the event loop until `child`'s `Launched` or `Refused` reply arrives, leaving
     /// any other events queued.
     #[cfg(test)]
@@ -634,9 +620,16 @@ impl<I: Images> Launcher<I> {
                 self.collection(Collection::End);
                 self.emit(Event::Collected(0));
             }
-            Request::ReapFork(source, target, attempt, generation, hi, lo, fenced) => {
-                self.reap_fork(source, target, attempt, generation, (hi, lo), fenced)
-            }
+            Request::ReapFork(source, target, attempt, generation, hi, lo, fenced, discard) => self
+                .reap_fork(
+                    source,
+                    target,
+                    attempt,
+                    generation,
+                    (hi, lo),
+                    fenced,
+                    discard,
+                ),
             Request::RunFork(source, target, attempt, generation, job) => {
                 self.run_fork(source, target, attempt, generation, job)
             }

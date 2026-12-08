@@ -710,6 +710,13 @@ type CaptureCase: send =
     | HolderFull
     | LostHolderReply
     | PublishedWithoutDemand
+    | RetiredAfterPin(bool)
+
+@test
+fn retired_pinned_fork_drains_its_own_scratch(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    exercise_directory_capture(c, rnd, RetiredAfterPin(false))?
+    exercise_directory_capture(c, rnd, RetiredAfterPin(true))
+}
 
 @test
 fn published_fork_releases_scratch_without_child_demand(
@@ -766,6 +773,9 @@ fn exercise_directory_capture(
     }
     line.code = Pinned(clone(identity))
     line.fork = Some(true)
+    if let RetiredAfterPin(true) = scenario {
+        line.retire = Delete
+    }
     must(class_approve(mut r.h, repos(), line), "approve fork")
     let _ = seek_via_hub(mut r, mut db, hub, PLACE_R1)
     answer_opened(mut r, PLACE_R1, 1)
@@ -1035,6 +1045,52 @@ fn exercise_directory_capture(
         }
     }
     let commands = apply(mut r, Got(ForkRan(attempt, gen, clone(selected))))
+    if let RetiredAfterPin(discard) = scenario {
+        let (
+            retired,
+            _,
+        ) = place_retire_for_test(mut r.h, repos(), dest, Some(clone(job.grant.catalog)))
+        assert(retired == Done && !has_group(r, dest))
+        let mut r = restart(take r, 4)
+        let mut reaped = false
+        for _ in 0u64 .. 4 {
+            let Some(due) = timers(r.h).mono_ns else {
+                fail("retired pinned fork lost its cleanup deadline")
+            }
+            r.now.mono_ns = order.max(r.now.mono_ns, due)
+            for req in tick(mut r.h, r.now) {
+                if let ReapFork(src, dst, a, g, _, _, _, remove_target) = req {
+                    assert(
+                        src == holder
+                            && dst.name == dest
+                            && a == attempt
+                            && discard == remove_target,
+                    )
+                    let _ = apply(mut r, Got(ForkReaped(clone(src), clone(dst), a, g)))
+                    reaped = true
+                }
+            }
+            if reaped {
+                break
+            }
+        }
+        let QuotaAnswer(
+            _,
+            _,
+            observed,
+        ) = observe_answer(mut r, QuotaGetAsk(string.from(job.grant.tenant))) else {
+            fail("retired fork quota unavailable")
+        }
+        expect(
+            reaped && observed.fork_workers == 0 && observed.fork_reseal_bytes == 0,
+            "retired pinned fork kept its worker or scratch",
+        )
+        assert(launches(r, dest) == 0 && !has_group(r, dest))
+        result.unwrap(store.close(take db))
+        close_rig(take r)
+        return Ok(())
+    }
+
     let mut recovered = false
     for cmd in commands {
         if let RunFork(_, target, a, g, raw) = cmd {
@@ -1209,7 +1265,7 @@ fn exercise_directory_capture(
             }
             r.now.mono_ns = order.max(r.now.mono_ns, due)
             for req in tick(mut r.h, r.now) {
-                if let ReapFork(src, dst, a, g, _, _, _) = req {
+                if let ReapFork(src, dst, a, g, _, _, _, false) = req {
                     assert(src == holder && dst.name == dest && a == attempt)
                     let _ = apply(mut r, Got(ForkReaped(clone(src), clone(dst), a, g)))
                     reaped = true
@@ -1317,7 +1373,16 @@ fn exercise_directory_capture(
     let mut expected_reap: Option[(launcher.Child, launcher.Group, launcher.Attempt, u64)] = None
     for _ in 0u64 .. 2 {
         for req in tick(mut again.h, again.now) {
-            if let ReapFork(source, target, nonce, generation, parent_hi, parent_lo, _) = req {
+            if let ReapFork(
+                source,
+                target,
+                nonce,
+                generation,
+                parent_hi,
+                parent_lo,
+                _,
+                false,
+            ) = req {
                 assert(
                     source == holder
                         && target.name == dest
@@ -1348,7 +1413,7 @@ fn exercise_directory_capture(
         )
         let mut fenced = false
         for cmd in cmds {
-            if let ReapFork(actual, dst, a, g, expected_hi, expected_lo, true) = cmd {
+            if let ReapFork(actual, dst, a, g, expected_hi, expected_lo, true, false) = cmd {
                 assert(
                     actual == source
                         && dst == target

@@ -169,29 +169,6 @@ fn bind_job(
     root.sync_all()
 }
 
-// The source's launch scratch is transient. Move its completed immutable capture into
-// the private job before a selector can return a pin; recover it there on redelivery.
-fn capture_for(state: &File, root: &File, source: &Group, attempt: &[u8; 16]) -> io::Result<File> {
-    match open_beneath(root.as_fd(), "capture") {
-        Ok(dir) => return Ok(dir.into()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-        Err(e) => return Err(e),
-    }
-    let scratch = open_beneath(state.as_fd(), "scratch")?;
-    let group = super::fork_claim::group_scratch(source);
-    let dir = File::from(open_beneath(scratch.as_fd(), group)?);
-    let name = format!("backup-fork-{}", hirsel_core_ids::hex::encode(attempt));
-    if super::fork_claim::issued(root)? {
-        return Err(malformed(
-            "registered Directory capture has not been transferred",
-        ));
-    }
-    let _capture = open_beneath(dir.as_fd(), &name)?;
-    // The holder's Store export synced the completed capture before replying.
-    publish_synced_at(&dir, &name, root, "capture")?;
-    Ok(open_beneath(root.as_fd(), "capture")?.into())
-}
-
 impl<I: super::Images> super::Launcher<I> {
     pub(super) fn run_fork(
         &mut self,
@@ -221,6 +198,7 @@ pub(super) fn reclaim_capture(
     attempt: Attempt,
     forks: File,
     _lease: File,
+    discard_from: Option<&GroupDirs>,
 ) -> io::Result<()> {
     use super::group_dir::remove_entry;
     use std::ffi::OsStr;
@@ -228,7 +206,10 @@ pub(super) fn reclaim_capture(
     let owner = job_owner(source, target);
     let retired = format!("reap-{key}-{}", hirsel_core_ids::hex::encode(&owner));
     match open_beneath(forks.as_fd(), &key) {
-        Ok(_) => {
+        Ok(root) => {
+            if let Some(groups) = discard_from {
+                super::fork_target::retire_unpublished(groups, &File::from(root), &target.name)?;
+            }
             // The reaper's directory name preserves ownership even if it dies
             // after deleting scope and before removing the last directory.
             publish_synced_at(&forks, &key, &forks, &retired)?;
@@ -260,6 +241,7 @@ impl<I: super::Images> super::Launcher<I> {
         generation: u64,
         expected: (u64, u64),
         fenced: bool,
+        discard_destination: bool,
     ) {
         use super::session::{HostCommand, Role};
         if generation == 0
@@ -301,6 +283,7 @@ impl<I: super::Images> super::Launcher<I> {
                 target,
                 attempt,
                 generation,
+                discard_destination,
                 forks,
                 lease,
             );
@@ -371,15 +354,15 @@ impl DirectoryForks {
         if self.running.is_some() {
             return Err(io::Error::from(io::ErrorKind::WouldBlock));
         }
-        let state = File::open(&self.state)?;
         let (forks, lease) = worker_lease(&self.state)?;
-        let root = private_child(&forks, &hirsel_core_ids::hex::encode(&attempt.bytes()))?;
+        let name = hirsel_core_ids::hex::encode(&attempt.bytes());
+        let root = File::from(open_beneath(forks.as_fd(), &name)?);
         super::fork_claim::check_worker(&root, source, job)?;
         bind_job(&root, source, target, generation, step, &job[36..])?;
         let source_dir = if step == 2 {
             private_child(&root, "empty")?
         } else {
-            capture_for(&state, &root, source, &attempt.bytes())?
+            File::from(open_beneath(root.as_fd(), "capture")?)
         };
         let (writable, target) = if step == 0 {
             (private_child(&root, "planning")?, None)
@@ -573,6 +556,40 @@ else:
         let run = |forks: &mut DirectoryForks, dst: &Group, n, step| {
             forks.start_program(&poll, &src, dst, a, n, &job(n, step, a), &helper)
         };
+        let holder = super::super::session::Child {
+            group: src.clone(),
+            role: super::super::session::Role::Serving(1),
+        };
+        let register = |attempt: Attempt| {
+            assert_eq!(
+                super::super::fork_claim::begin(
+                    state,
+                    &holder,
+                    (7, 8),
+                    &attempt.bytes(),
+                    134217728,
+                    true,
+                )
+                .unwrap(),
+                None
+            );
+        };
+        let accept = |attempt: Attempt| {
+            super::super::fork_claim::received(state, &holder, (7, 8), &attempt.bytes(), 19)
+                .unwrap();
+        };
+        assert!(
+            run(&mut forks, &dst, 1, 0).is_err(),
+            "unissued capture dispatched a worker"
+        );
+        let attempt_dir = state
+            .join("forks")
+            .join(hirsel_core_ids::hex::encode(&a.bytes()));
+        assert!(!attempt_dir.exists());
+        register(a);
+        assert!(run(&mut forks, &dst, 1, 0).is_err());
+        assert_eq!(fs::read(capture.join("source")).unwrap(), b"original");
+        accept(a);
         run(&mut forks, &dst, 1, 0).unwrap();
         assert!(run(&mut forks, &dst, 1, 0).is_err());
         assert_eq!(
@@ -587,6 +604,8 @@ else:
         ));
         fs::create_dir(&sibling).unwrap();
         fs::write(sibling.join("source"), b"sibling").unwrap();
+        register(b);
+        accept(b);
         forks
             .start_program(&poll, &src, &other, b, 1, &job(1, 0, b), &helper)
             .unwrap();

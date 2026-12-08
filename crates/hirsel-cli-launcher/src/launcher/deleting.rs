@@ -83,9 +83,11 @@ impl Deletions {
         target: Group,
         attempt: Attempt,
         generation: u64,
+        discard_destination: bool,
         forks: File,
         lease: File,
     ) {
+        let groups = self.groups.clone();
         let key = Target::Fork(source.clone(), target.clone(), attempt, generation);
         if !self.running.insert(key.clone()) {
             return;
@@ -101,6 +103,7 @@ impl Deletions {
                     attempt,
                     forks,
                     lease,
+                    discard_destination.then_some(&groups),
                 )
                 .is_ok();
                 let _ = sender.send((done, removed));

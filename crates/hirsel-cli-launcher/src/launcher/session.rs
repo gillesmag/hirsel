@@ -367,7 +367,7 @@ pub enum Request {
     /// Remove the Place directory of Place P at seat incarnation I.
     DropPlace(u64, u64),
     RunFork(Group, Group, Attempt, u64, Vec<u8>),
-    ReapFork(Child, Group, Attempt, u64, u64, u64, bool),
+    ReapFork(Child, Group, Attempt, u64, u64, u64, bool, bool),
     DevResult(u64, Option<Child>, String),
     ReadHubBindings(Child),
 }
@@ -930,8 +930,8 @@ session_wire!(Request, "request tag", w, r;
         Self::SampleWorkloads(conn, (0..n).map(|_| Child::get(r)).collect::<io::Result<_>>()?)
     },
     34 => DropCapture(a) { a.put(w); } => Self::DropCapture(Attempt::get(r)?),
-    39 => ReapFork(s, t, a, g, hi, lo, fenced) { s.put(w); t.put(w); a.put(w); w.u64(*g); w.u64(*hi); w.u64(*lo); w.bool(*fenced); }
-        => Self::ReapFork(Child::get(r)?, Group::get(r)?, Attempt::get(r)?, r.u64()?, r.u64()?, r.u64()?, r.bool()?),
+    39 => ReapFork(s, t, a, g, hi, lo, fenced, discard) { s.put(w); t.put(w); a.put(w); w.u64(*g); w.u64(*hi); w.u64(*lo); w.bool(*fenced); w.bool(*discard); }
+        => Self::ReapFork(Child::get(r)?, Group::get(r)?, Attempt::get(r)?, r.u64()?, r.u64()?, r.u64()?, r.bool()?, r.bool()?),
     37 => RunFork(s, d, a, g, j) { s.put(w); d.put(w); a.put(w); w.u64(*g); w.bytes(j); }
         => Self::RunFork(Group::get(r)?, Group::get(r)?, Attempt::get(r)?, r.u64()?, r.bytes()?),
     36 => DropPlace(place, incarnation) { w.u64(*place); w.u64(*incarnation); }

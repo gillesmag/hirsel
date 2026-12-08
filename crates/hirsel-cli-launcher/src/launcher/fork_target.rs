@@ -113,3 +113,36 @@ fn owns(job: &File, dir: &File) -> io::Result<bool> {
     };
     Ok(identity(job)? == identity(dir)?)
 }
+
+// The founder and reaper share the worker lease. Only the original job holds
+// the anchor of the directory it published. Move that birth back under the job
+// before erasing any of its contents, so an interrupted sweep is replayable.
+pub(super) fn retire_unpublished(groups: &GroupDirs, job: &File, name: &str) -> io::Result<()> {
+    let dir = match groups.existing(name) {
+        Ok(dir) => File::from(dir),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            rustix::fs::fsync(groups.root_fd())?;
+            return job.sync_all();
+        }
+        Err(e) => return Err(e),
+    };
+    match owns(job, &dir) {
+        Ok(true) => (),
+        Ok(false) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "both directory parents are synced before reclamation"
+    )]
+    rustix::fs::renameat_with(
+        groups.root_fd(),
+        leaf(name)?,
+        job,
+        "retired-store",
+        RenameFlags::NOREPLACE,
+    )?;
+    rustix::fs::fsync(groups.root_fd())?;
+    job.sync_all()
+}

@@ -537,7 +537,7 @@ pub type Request: codec + send =
     | DropPlace(u64, u64)
     | RunFork(Group, Group, Attempt, u64, Bytes)
     | DevResult(u64, Option[Child], String)
-    | ReapFork(Child, Group, Attempt, u64, u64, u64, bool)
+    | ReapFork(Child, Group, Attempt, u64, u64, u64, bool, bool)
     | ReadHubBindings(Child)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no

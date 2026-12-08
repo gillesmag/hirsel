@@ -1,6 +1,5 @@
-// A group owns its verified Store after first demand. A withdrawn pre-pin job
-// has no Store. In both cases the issuer and its private files must be drained
-// before another job can spend their allowance.
+// Scratch remains charged until the launcher drains the issuer and founder.
+// A withdrawn, pinned Directory birth also carries the class retirement decision.
 type ForkCleanup: codec + send {
     tenant: String,
     source: launcher.Child,
@@ -9,6 +8,7 @@ type ForkCleanup: codec + send {
     capture: u64,
     reseal: u64,
     fenced: bool,
+    discard_destination: bool,
 }
 
 fn queue_fork_cleanup(
@@ -16,6 +16,7 @@ fn queue_fork_cleanup(
     t: Tables,
     tag: Bytes,
     work: DirectoryFork,
+    discard_destination: bool,
 ) -> Result[(), Refused] {
     let debt = ForkCleanup(
         tenant: string.from(work.tenant),
@@ -25,6 +26,7 @@ fn queue_fork_cleanup(
         capture: work.capture,
         reseal: work.reseal,
         fenced: false,
+        discard_destination,
     )
     st(store.put(mut tx, t.fork_cleanup, tag, take debt))?
     let _ = st(store.delete(mut tx, t.directory_forks, tag))?
@@ -41,6 +43,7 @@ fn fork_cleanup_request(work: ForkCleanup, tag: Bytes, generation: u64) -> launc
         work.expected.hi,
         work.expected.lo,
         work.fenced,
+        work.discard_destination,
     )
 }
 

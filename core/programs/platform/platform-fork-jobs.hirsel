@@ -209,10 +209,12 @@ fn release_queued_fork(mut tx: store.Tx, t: Tables, place: String) -> Result[(),
         let nonce = bytebuf.view_inline(job.handoff.intent.attempt, 0, 16)
         let artifact = st(store.fetch(tx, t.directory_forks, nonce))?
         if let Some(work) = view artifact {
-            // A pinned unpublished Store needs retirement before giving up its seat.
-            if option.is_none(work.pinned) {
-                queue_fork_cleanup(mut tx, t, nonce, work)?
+            let class = st(store.fetch(tx, t.classes, work.class))? ?=> |_| Retiring
+            let discard = match class.retire {
+                Delete => option.is_some(work.pinned),
+                Keep => false,
             }
+            queue_fork_cleanup(mut tx, t, nonce, work, discard)?
         } else {
             u.fork_workers -= 1
             u.fork_capture_bytes -= job.capture_bytes
@@ -812,7 +814,7 @@ fn cache_directory_fork(
             g.open_binding = Some(clone(launch.binding))
             st(store.put(mut tx, t.groups, e.2, clone(g)))?
             st(store.put(mut tx, t.restored_groups, g.incarnation, clone(launch)))?
-            queue_fork_cleanup(mut tx, t, nonce, artifact)?
+            queue_fork_cleanup(mut tx, t, nonce, artifact, false)?
             let _ = st(store.delete(mut tx, t.fork_jobs, e.2))?
             Ok((take g, true))
         },

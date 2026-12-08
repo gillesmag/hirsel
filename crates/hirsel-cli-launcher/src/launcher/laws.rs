@@ -13,6 +13,21 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+impl<I: Images> Launcher<I> {
+    /// Handle `request` and wait for any pending start reply.
+    pub(super) fn ask_request(&mut self, request: Request) -> Vec<Event> {
+        let starting = match &request {
+            Request::Start(launch) => Some(launch.child()),
+            _ => None,
+        };
+        self.handle(request);
+        match starting {
+            Some(child) if self.has_pending_starts() => vec![self.wait_start_reply(&child)],
+            _ => self.take_events(),
+        }
+    }
+}
+
 /// Stand-in images: an assembly name's first byte picks a script. Objects are files named
 /// by the hex of a 32-byte name.
 pub(super) struct Scripts {

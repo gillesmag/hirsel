@@ -11,9 +11,9 @@ fn holder_replies_bind_the_attempt() {
     );
     assert_eq!(status.encode(), bytes);
     assert_eq!(Request::decode(&bytes).unwrap(), status);
-    let reap = Request::ReapFork(serving(), group(), attempt(), 5, 11, 12, true);
+    let reap = Request::ReapFork(serving(), group(), attempt(), 5, 11, 12, true, true);
     let bytes = hex(
-        "2700000001000000670300000000000000010000000700000000000000010000006703000000000000000807060504030201181716151413121105000000000000000b000000000000000c0000000000000001",
+        "2700000001000000670300000000000000010000000700000000000000010000006703000000000000000807060504030201181716151413121105000000000000000b000000000000000c000000000000000101",
     );
     assert_eq!(reap.encode(), bytes);
     assert_eq!(Request::decode(&bytes).unwrap(), reap);
