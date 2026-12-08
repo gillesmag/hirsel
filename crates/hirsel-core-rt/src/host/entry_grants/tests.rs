@@ -112,6 +112,7 @@ fn a_packed_places_grant_takes_the_stream_of_its_start() {
 
 #[test]
 fn application_grants_cannot_cover_the_launcher_or_operator() {
+    use hirsel_test_platform::process;
     use std::os::unix::{fs::symlink, net::UnixListener};
     use std::path::Path;
     const CHILD: &str = "HIRSEL_PRIVATE_GRANTS_LAW";
@@ -123,25 +124,21 @@ fn application_grants_cannot_cover_the_launcher_or_operator() {
         let op = root.path().join("control/socket");
         std::fs::create_dir(op.parent().unwrap()).unwrap();
         let listener = UnixListener::bind(&op).unwrap();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test gives a temporary socket a second name without publishing durable state"
+        )]
         std::fs::hard_link(&op, work.join("alias.sock")).unwrap();
         symlink(&state, work.join("state-alias")).unwrap();
         symlink(op.parent().unwrap(), work.join("control-alias")).unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                &format!(
-                    "{}::application_grants_cannot_cover_the_launcher_or_operator",
-                    module_path!().split_once("::").unwrap().1
-                ),
-            ])
+        let mut child = process::command();
+        child
             .env(CHILD, root.path())
             .env("HIRSEL_LAUNCHER_PRIVATE_STATE", &state)
-            .env("HIRSEL_LAUNCHER_OPERATOR_SOCKET", &op)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-            "{output:?}"
+            .env("HIRSEL_LAUNCHER_OPERATOR_SOCKET", &op);
+        process::run_exactly(
+            child,
+            "host::entry_grants::tests::application_grants_cannot_cover_the_launcher_or_operator",
         );
         listener.set_nonblocking(true).unwrap();
         assert_eq!(

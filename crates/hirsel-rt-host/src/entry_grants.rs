@@ -199,10 +199,12 @@ impl ExecutionGrants {
                 let Some(Ok(xdg)) = hirsel_core_ids::launch::xdg_slot(path.as_bytes()) else {
                     return Err(ExecutionRefusal::Designation(slot.to_owned()));
                 };
-                let base = hirsel_core_ids::launch::XDG_FORMS[xdg.form]
+                let Some(base) = hirsel_core_ids::launch::XDG_FORMS[xdg.form]
                     .0
                     .strip_prefix("xdg-")
-                    .unwrap();
+                else {
+                    return Err(ExecutionRefusal::Designation(slot.to_owned()));
+                };
                 let prefix = if path != slot {
                     READ_ONLY_DIR_PREFIX
                 } else {
