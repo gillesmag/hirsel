@@ -263,6 +263,7 @@ pub enum HostReply {
     ForkSettled([u8; 16], Vec<u8>),
     RegistryCounts(Vec<u8>, Option<(Vec<u32>, bool)>),
     HubAnswer(HubTicket, Vec<u8>),
+    MailboxDepth(u64, u64),
 }
 
 pub use super::places::InstallRefusal;
@@ -356,7 +357,7 @@ pub enum Request {
     StartCapture(Launch, Attempt, Vec<u8>),
     ReadCapture(Attempt, u64, u64),
     DropCapture(Attempt),
-    SampleResidents(u64, Vec<Child>),
+    SampleWorkloads(u64, Vec<Child>),
     /// Remove the Place directory of Place P at seat incarnation I.
     DropPlace(u64, u64),
     RunFork(Group, Group, Attempt, u64, Vec<u8>),
@@ -397,6 +398,13 @@ pub(crate) struct ChildState {
     pub selection: Option<Selection>,
     pub answer: Option<HostReply>,
     pub(crate) store_accepted: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkloadSample {
+    pub child: Child,
+    pub rss: Option<(u64, u64)>,
+    pub mailbox_depth: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -445,7 +453,7 @@ pub enum Event {
     AssetsFailed(Attempt, String),
     CapturePart(Attempt, u64, Vec<u8>, bool),
     CaptureFailed(Attempt, String),
-    ResidentsSampled(u64, Vec<(Child, u64, u64)>),
+    WorkloadsSampled(u64, Vec<WorkloadSample>),
     /// The ingress's whole set of refused certificate rows (docs/spec/certs.md CERT-5).
     EdgeRowsRefused(Vec<EdgeRefused>),
     /// The sweep `Collect` started ended on an I/O error; the fence is released.
@@ -896,14 +904,14 @@ session_wire!(Request, "request tag", w, r;
     32 => StartCapture(l, a, ordinary) { l.put(w); a.put(w); w.bytes(ordinary); }
         => Self::StartCapture(Launch::get(r)?, Attempt::get(r)?, r.bytes()?),
     33 => ReadCapture(a, offset, room) { a.put(w); w.u64(*offset); w.u64(*room); } => Self::ReadCapture(Attempt::get(r)?, r.u64()?, r.u64()?),
-    35 => SampleResidents(conn, children) {
+    35 => SampleWorkloads(conn, children) {
         w.u64(*conn);
         w.len(children.len());
         for child in children { child.put(w); }
     } => {
         let conn = r.u64()?;
         let n = r.count(16)?;
-        Self::SampleResidents(conn, (0..n).map(|_| Child::get(r)).collect::<io::Result<_>>()?)
+        Self::SampleWorkloads(conn, (0..n).map(|_| Child::get(r)).collect::<io::Result<_>>()?)
     },
     34 => DropCapture(a) { a.put(w); } => Self::DropCapture(Attempt::get(r)?),
     37 => RunFork(s, d, a, g, j) { s.put(w); d.put(w); a.put(w); w.u64(*g); w.bytes(j); }

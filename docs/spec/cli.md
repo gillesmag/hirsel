@@ -1609,7 +1609,9 @@ computes that age from its monotonic clock when it writes the answer. The `obser
 field records the observation's wall-clock timestamp. `ps` and `status` read the host catalog
 and sample the resident memory of each selected live, dedicated serving process. The optional
 `rss` record contains bytes and its own Unix millisecond `sampled_at`. A packed Place shares
-a process and has no attributable RSS. While the host retains an observed serving exit,
+a process and has no attributable RSS. The optional `mailbox_depth` record contains the
+latest reported count of messages queued for the selected Place's Head and the Unix millisecond
+`sampled_at` of that reading. A zero depth records an empty mailbox. While the host retains an observed serving exit,
 `last_exit` identifies its generation and leader status. On managed Linux hosts,
 `last_exit.oom_kills` counts processes killed by the kernel OOM killer in that workload's
 cgroup from launch through leader exit.

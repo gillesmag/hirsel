@@ -889,7 +889,7 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
             _,
         ) => list.push(mut events, CaptureFailed(attempt, "in-process launcher")),
         DropCapture(_) => (),
-        SampleResidents(conn, _) => list.push(mut events, ResidentsSampled(conn, list.new())),
+        SampleWorkloads(conn, _) => list.push(mut events, WorkloadsSampled(conn, list.new())),
         EdgeRoutes(_) => (),
         RunFork(
             _,

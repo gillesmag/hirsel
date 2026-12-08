@@ -480,7 +480,14 @@ fn group_one_head() {
 
 #[test]
 fn workload_residents_sample_only_the_requested_live_leader() {
-    let mut rig = rig(&[SINGLE]);
+    // Lifecycle tag 31: depth sampled at 17 ms with three queued messages.
+    // The following Awake frame lets the law wait for both frames to be read.
+    let mut rig = rig(&[r#"
+while ! test -f report-depth; do sleep .01; done
+printf "\024\000\000\000\037\000\000\000\021\000\000\000\000\000\000\000\003\000\000\000\000\000\000\000" >&4
+printf "\010\000\000\000\032\000\000\000\001\000\000\000" >&4
+exec sleep 30
+"#]);
     let work = rig.work();
     rig.bind();
     let live = serving(7);
@@ -490,7 +497,7 @@ fn workload_residents_sample_only_the_requested_live_leader() {
     );
     let mut foreign = live.clone();
     foreign.group.incarnation += 1;
-    let query = Request::SampleResidents(15, vec![foreign, serving(6), live.clone()]);
+    let query = Request::SampleWorkloads(15, vec![foreign, serving(6), live.clone()]);
     let clock = || {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -499,18 +506,39 @@ fn workload_residents_sample_only_the_requested_live_leader() {
     };
     let before = clock();
     let sampled = rig.ask(query.clone());
-    let [Event::ResidentsSampled(15, samples)] = sampled.as_slice() else {
+    let [Event::WorkloadsSampled(15, samples)] = sampled.as_slice() else {
         panic!("{sampled:?}")
     };
-    let [(child, at, bytes)] = samples.as_slice() else {
+    let [
+        WorkloadSample {
+            child,
+            rss: Some((at, bytes)),
+            mailbox_depth: None,
+        },
+    ] = samples.as_slice()
+    else {
         panic!("{samples:?}")
     };
     assert_eq!(child, &live);
     assert!((before..=clock()).contains(at));
     assert!(*bytes > 0);
+    fs::write(work.join("report-depth"), b"").unwrap();
+    rig.until(|events| {
+        events.iter().any(
+            |event| matches!(event, Event::Placed(child, HostReply::Awake(_)) if *child == live),
+        )
+    });
+    let updated = rig.ask(query.clone());
+    let [Event::WorkloadsSampled(15, samples)] = updated.as_slice() else {
+        panic!("{updated:?}")
+    };
+    assert!(matches!(
+        samples.as_slice(),
+        [WorkloadSample { child, mailbox_depth: Some((17, 3)), .. }] if *child == live
+    ));
     rig.ask(Request::Kill(live.clone()));
     rig.until(|events| ended(events, &live));
-    assert_eq!(rig.ask(query), [Event::ResidentsSampled(15, vec![])]);
+    assert_eq!(rig.ask(query), [Event::WorkloadsSampled(15, vec![])]);
 }
 
 /// L46 as amended (RUNNER-SPEC §14.3 "Event order"): a serving child's end carries the

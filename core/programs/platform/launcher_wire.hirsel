@@ -542,6 +542,19 @@ fn session_vectors() -> Result[(), ()] {
     )
         && ok
     ok = vector_event(
+        Placed(serving(), PlaceMailboxDepth(17u64, 3u64)),
+        "09000000010000006703000000000000000100000007000000000000001f00000011000000000000000300000000000000",
+    )
+        && ok
+    ok = vector_event(
+        WorkloadsSampled(
+            15u64,
+            one(WorkloadSample(child: serving(), rss: None, mailbox_depth: Some((17u64, 3u64)))),
+        ),
+        "250000000f000000000000000100000001000000670300000000000000010000000700000000000000000000000100000011000000000000000300000000000000",
+    )
+        && ok
+    ok = vector_event(
         Placed(
             serving(),
             PlaceChild(

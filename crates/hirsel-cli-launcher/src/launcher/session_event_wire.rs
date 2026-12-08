@@ -227,20 +227,28 @@ session_wire!(Event, "event tag", w, r;
     35 => CapturePart(a, offset, part, last) { a.put(w); w.u64(*offset); w.bytes(part); w.bool(*last); }
         => Self::CapturePart(Attempt::get(r)?, r.u64()?, r.bytes()?, r.bool()?),
     36 => CaptureFailed(a, why) { a.put(w); w.bytes(why.as_bytes()); } => Self::CaptureFailed(Attempt::get(r)?, r.string()?),
-    37 => ResidentsSampled(conn, samples) {
+    37 => WorkloadsSampled(conn, samples) {
         w.u64(*conn);
         w.len(samples.len());
-        for (child, at, bytes) in samples {
-            child.put(w);
-            w.u64(*at);
-            w.u64(*bytes);
+        for sample in samples {
+            sample.child.put(w);
+            for value in [&sample.rss, &sample.mailbox_depth] {
+                w.option(value, |w, (at, count)| {
+                    w.u64(*at);
+                    w.u64(*count);
+                });
+            }
         }
     } => {
         let conn = r.u64()?;
         let n = r.count(32)?;
-        let samples = (0..n).map(|_| Ok((Child::get(r)?, r.u64()?, r.u64()?)))
-            .collect::<io::Result<_>>()?;
-        Self::ResidentsSampled(conn, samples)
+        let sample_value = |r: &mut Reader<'_>| Ok((r.u64()?, r.u64()?));
+        let samples = (0..n).map(|_| Ok(WorkloadSample {
+            child: Child::get(r)?,
+            rss: r.option(sample_value)?,
+            mailbox_depth: r.option(sample_value)?,
+        })).collect::<io::Result<_>>()?;
+        Self::WorkloadsSampled(conn, samples)
     },
     34 => AssetsFailed(a, why) { a.put(w); w.bytes(why.as_bytes()); } => Self::AssetsFailed(Attempt::get(r)?, r.string()?),
     38 => EdgeRowsRefused(rows) {

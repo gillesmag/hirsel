@@ -582,11 +582,11 @@ pub fn asked(
         },
         WorkloadsAsk(after) => {
             let observed = workloads(h, after)
-            observe_residents(mut h, conn, take observed, mut out)
+            observe_workloads(mut h, conn, take observed, mut out)
         },
         WorkloadAsk(name, incarnation) => {
             let observed = workload(h, name, incarnation)
-            observe_residents(mut h, conn, take observed, mut out)
+            observe_workloads(mut h, conn, take observed, mut out)
         },
         EventsAsk(group, after) => {
             let observed = lifecycle_page(h, group, after)
@@ -1053,6 +1053,7 @@ fn workload_row(
         class_rollouts: class_rollouts(h, snap, name)?,
         template_failure: template_failure(h, snap, name, g)?,
         rss: None,
+        mailbox_depth: None,
         last_exit: v.last_exit,
         owed: workload_owed(v, h.observed_mono_ns),
     ))

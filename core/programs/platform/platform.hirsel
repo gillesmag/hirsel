@@ -1748,7 +1748,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         AssetsStaged(a, digest) => assets_staged(mut h, a, digest, now, mut out),
         AssetsFailed(a, why) => assets_failed(mut h, a, why),
         OperatorOffer(_, _, _) => (), // platform_main opens the private handoff.
-        ResidentsSampled(conn, take samples) => residents_sampled(mut h, conn, take samples),
+        WorkloadsSampled(conn, take samples) => workloads_sampled(mut h, conn, take samples),
         ForkRan(..) => (),
         RestoreResult(conn, raw) => restore_reply(mut h, conn, raw),
         LinkEnded(incarnation, fin) => link_ended(mut h, incarnation, fin, now.mono_ns),

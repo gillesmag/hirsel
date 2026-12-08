@@ -529,7 +529,7 @@ pub type Request: codec + send =
     | StartCapture(Launch, Attempt, Bytes)
     | ReadCapture(Attempt, u64, u64)
     | DropCapture(Attempt)
-    | SampleResidents(u64, List[Child])
+    | SampleWorkloads(u64, List[Child])
     // Remove the Place directory `STATE/places/<P>/<I>/` of Place P at seat incarnation I.
     // Answered `PlaceDropped(P, I)` once it is gone; a removal that fails is answered with
     // nothing, and the host asks again at its next start.
@@ -551,6 +551,12 @@ pub type End: codec + send {
     report: Option[Option[u64]],
     readable: bool,
     oom_kills: Option[u64]
+}
+
+pub type WorkloadSample: codec + send {
+    child: Child,
+    rss: Option[(u64, u64)],
+    mailbox_depth: Option[(u64, u64)],
 }
 
 // Hello lists each accepted, unstarted child as Pending, including queued starts.
@@ -642,7 +648,7 @@ pub type Event: codec + send =
     | AssetsFailed(Attempt, String)
     | CapturePart(Attempt, u64, Bytes, bool)
     | CaptureFailed(Attempt, String)
-    | ResidentsSampled(u64, List[(Child, u64, u64)])
+    | WorkloadsSampled(u64, List[WorkloadSample])
     // The ingress's whole set of refused certificate rows, each time it changes; Hello replays
     // a non-empty set after Inventory (docs/spec/certs.md CERT-5).
     | EdgeRowsRefused(List[EdgeRefused])
@@ -1221,7 +1227,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         StartCapture(take launch, _, _) => return handle(mut f, Start(take launch)),
         ReadCapture(_, _, _) => (),
         DropCapture(_) => (),
-        SampleResidents(conn, _) => push_event(mut out, ResidentsSampled(conn, list.new())),
+        SampleWorkloads(conn, _) => push_event(mut out, WorkloadsSampled(conn, list.new())),
         EdgeRoutes(_) => (),
         StartJournal(..) => (),
         JournalDecision(..) => (),

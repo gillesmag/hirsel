@@ -197,6 +197,7 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send, A: send]: send {
     orders: Latest[PlaceOrder],
     hint: Receiver[(Sender[Bytes], u64, bool)],
     to: Sender[LifeEvent],
+    mailbox_to: Option[(Clock, Sender[HostOut])],
     drain: Latest[Option[DrainWindow]],
     head_to: Sender[HeadInput],
     cut: CutActivity,
@@ -218,6 +219,7 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](
     let mut owned = take job
     let mut generations = replace(mut owned.generations, None)
     let recorder = replace(mut owned.recorder, None)
+    let mailbox_to = replace(mut owned.mailbox_to, None)
     let ended: Result[Option[u64], StartError] = match open_managed_head(take owned) {
         Error(take problem) => Error(take problem),
         Ok(None) => Ok(None),
@@ -253,6 +255,7 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](
                 take drain,
                 take generations,
                 take places,
+                take mailbox_to,
             )
             let ended = finish_started_head(
                 take head,
@@ -1054,6 +1057,7 @@ fn serve_started_head[G: send, H: shareable + inert + send](
         take drain,
         take generations,
         None,
+        None,
     )
     finish_started_head(take hd, take publisher_task, take exit, order_parks(orders))
 }
@@ -1072,6 +1076,7 @@ fn drive_started_head[G: send, H: shareable + inert + send, A: send](
     take drain: Option[HeadDrain],
     take generations: Option[Generations[G, H, A]],
     take places: Option[(Socket, Socket)],
+    take mailbox_to: Option[(Clock, Sender[HostOut])],
 ) -> HeadExit waits {
     let mut tables: Option[triggers.Tables] = None
     let (
@@ -1105,6 +1110,7 @@ fn drive_started_head[G: send, H: shareable + inert + send, A: send](
             mut tables,
             mut failed_cleanup,
             take generations,
+            take mailbox_to,
         ),
         Error(take problem) => Error(take problem),
     }

@@ -31,13 +31,20 @@ fn owed_row(
         operator.ask_bytes(WorkloadAsk(take name, None)),
         r.now,
     )
-    let Some(SampleResidents(_, _)) = list.get(reqs, 0u64) else {
+    let Some(SampleWorkloads(_, _)) = list.get(reqs, 0u64) else {
         fail("L-OW3: the serving group's observation did not sample its child")
     }
     r.now.mono_ns += answer_after_ns
-    let mut readings: List[(launcher.Child, u64, u64)] = list.new()
-    list.push(mut readings, (clone(live), r.now.wall_ms, 4096u64))
-    feed(mut r, [ResidentsSampled(conn, take readings)])
+    let readings: List[
+        launcher.WorkloadSample,
+    ] = [
+        launcher.WorkloadSample(
+            child: clone(live),
+            rss: Some((r.now.wall_ms, 4096u64)),
+            mailbox_depth: None,
+        ),
+    ]
+    feed(mut r, [WorkloadsSampled(conn, take readings)])
     let replies = got_on(r, conn)
     let WorkloadAnswer(row) = replies[0u64] else {
         fail("L-OW3: no workload answer")

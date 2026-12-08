@@ -303,6 +303,7 @@ fn trigger_scan_last_entry(
         orders: latest.handle(orders),
         hint: take hint_from,
         to: take to,
+        mailbox_to: None,
         drain: take drain,
         head_to: channel.sender(head_to),
         cut: result.unwrap(cut_activity()),

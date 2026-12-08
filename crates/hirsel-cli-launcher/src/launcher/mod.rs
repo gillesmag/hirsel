@@ -506,6 +506,10 @@ impl<I: Images> Launcher<I> {
                 }
                 ChildNotice::ClaimReleased(child) => self.supervisor.release_claim(&child),
                 ChildNotice::Reply(child, reply) => {
+                    if let HostReply::MailboxDepth(at, depth) = reply {
+                        self.supervisor.record_mailbox_depth(&child, at, depth);
+                        continue;
+                    }
                     if let HostReply::Opened(ready) = &reply
                         && let Some(assembly) = self.supervisor.serving_assembly(&child)
                         && let Err(error) =
@@ -575,15 +579,12 @@ impl<I: Images> Launcher<I> {
             Request::Start(launch) => self.start(launch),
             Request::StartCapture(launch, a, ordinary) => self.start_capture(launch, a, &ordinary),
             Request::ReadCapture(a, offset, room) => self.read_capture(a, offset, room),
-            Request::SampleResidents(conn, children) => {
+            Request::SampleWorkloads(conn, children) => {
                 let samples = children
                     .into_iter()
-                    .filter_map(|child| {
-                        let (at, bytes) = self.supervisor.resident_memory(&child)?;
-                        Some((child, at, bytes))
-                    })
+                    .filter_map(|child| self.supervisor.sample_workload(child))
                     .collect();
-                self.emit(Event::ResidentsSampled(conn, samples));
+                self.emit(Event::WorkloadsSampled(conn, samples));
             }
             Request::DropCapture(a) => self.captures.forget(a),
             Request::SelectServing(child, cut) => self.supervisor.select_serving(&child, cut),

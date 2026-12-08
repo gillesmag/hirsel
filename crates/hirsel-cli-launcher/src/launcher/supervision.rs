@@ -6,7 +6,7 @@ use super::ready::{CHANGE, NONE, READ, Readiness, ReadyEvent, Watch};
 use super::secret_rights::SecretDelivery;
 use super::session::{
     Child, ChildState, End, Event, Group, HostCommand, HostReply, Launch, Mode, Refusal, Role,
-    Status,
+    Status, WorkloadSample,
 };
 use super::spawn::{PreparedChild, RunningChild, spawn_child};
 use super::{Conn, Image, cgroup, spawn};
@@ -90,6 +90,7 @@ struct Kept {
     /// The last `Owed` reply a serving child sent, replayed after each inventory while
     /// the child runs (RUNNER-SPEC §14.5 "The control session").
     owed: Option<HostReply>,
+    mailbox_depth: Option<(u64, u64)>,
 }
 
 struct PendingChild {
@@ -251,20 +252,48 @@ impl ChildSupervisor {
         }
     }
 
-    pub(super) fn resident_memory(&self, child: &Child) -> Option<(u64, u64)> {
+    pub(super) fn sample_workload(&self, child: Child) -> Option<WorkloadSample> {
         if !matches!(child.role, Role::Serving(_)) {
             return None;
         }
-        let running = self.children.get(child)?.process.as_ref()?.child.as_ref()?;
-        if running.status.is_some() {
-            return None;
-        }
+        let kept = self.children.get(&child)?;
+        let process = kept.process.as_ref()?;
+        let rss = if let Some(running) = &process.child {
+            if running.status.is_some() {
+                return None;
+            }
+            let rss = Self::resident_memory(running);
+            // The unreaped leader pins the PID. Discard values for an ended Place.
+            if running.process.exited() {
+                return None;
+            }
+            rss
+        } else {
+            // Packed Places share an OS process and have no per-Place RSS.
+            None
+        };
+        (rss.is_some() || kept.mailbox_depth.is_some()).then_some(WorkloadSample {
+            child,
+            rss,
+            mailbox_depth: kept.mailbox_depth,
+        })
+    }
+
+    fn resident_memory(running: &RunningChild) -> Option<(u64, u64)> {
         let bytes = hirsel_core_driver::host::process_resident_bytes(running.process.pid() as u32)?;
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()?;
-        // The unreaped leader pins the PID. Discard a sample taken as it exited.
-        (!running.process.exited()).then_some((at.as_millis().try_into().ok()?, bytes))
+        Some((at.as_millis().try_into().ok()?, bytes))
+    }
+
+    pub(super) fn record_mailbox_depth(&mut self, child: &Child, at: u64, depth: u64) {
+        if matches!(child.role, Role::Serving(_))
+            && let Some(kept) = self.children.get_mut(child)
+            && kept.process.is_some()
+        {
+            kept.mailbox_depth = Some((at, depth));
+        }
     }
 
     fn group_live_count(&self, group: &Group) -> usize {

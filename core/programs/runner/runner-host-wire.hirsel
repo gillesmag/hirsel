@@ -1372,3 +1372,4 @@ pub type HostReply: codec + send =
     | PlaceForkSettled(Bytes, Bytes)
     | PlaceRegistryCounts(Bytes, Option[RegistryCounts])
     | PlaceHubAnswer(HubTicket, Bytes)
+    | PlaceMailboxDepth(u64, u64)

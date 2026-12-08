@@ -141,6 +141,9 @@ fn row_json(row: &Workload, authority: u128) -> Value {
         "rss":row.rss.as_ref().map(|sample| json!({
             "sampled_at":sample.sampled_at.to_string(), "bytes":sample.bytes.to_string()
         })),
+        "mailbox_depth":row.mailbox_depth.as_ref().map(|sample| json!({
+            "sampled_at":sample.sampled_at.to_string(), "depth":sample.depth.to_string()
+        })),
         "owed":row.owed.iter().map(owing_json).collect::<Vec<_>>()
     })
 }

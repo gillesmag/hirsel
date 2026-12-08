@@ -435,6 +435,7 @@ impl ChildSupervisor {
                 process: Some(process),
                 install_reply: None,
                 owed: None,
+                mailbox_depth: None,
             },
         );
         self.control.record(control::Change::Started(&child));

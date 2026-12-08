@@ -1225,32 +1225,71 @@ fn workload_resident_sample_follows_the_selected_generation(
         }
         let reqs = asked(mut r.h, conn, Uid(1001u32), operator.ask_bytes(ask), r.now)
         expect(list.len(reqs) == 1u64, "expected one bounded sample request")
-        let SampleResidents(id, children) = reqs[0u64] else {
+        let SampleWorkloads(id, children) = reqs[0u64] else {
             fail("missing sampling request")
         }
         expect(id == conn && children == [clone(live)], "RSS requested for another child")
         let mut foreign: launcher.Child = clone(live)
         foreign.group.incarnation += 1u64
         let clock = r.now.wall_ms + 17u64
-        let mut readings: List[(launcher.Child, u64, u64)] = list.new()
-        list.push(mut readings, (take foreign, clock, 900u64))
-        list.push(mut readings, (clone(live), clock, 4096u64))
-        feed(mut r, [ResidentsSampled(conn, take readings)])
+        let readings: List[
+            launcher.WorkloadSample,
+        ] = [
+            launcher.WorkloadSample(
+                child: take foreign,
+                rss: Some((clock, 900u64)),
+                mailbox_depth: Some((clock, 9u64)),
+            ),
+            launcher.WorkloadSample(
+                child: clone(live),
+                rss: if page {
+                    None
+                } else {
+                    Some((clock, 4096u64))
+                },
+                mailbox_depth: Some((
+                    clock - 1u64,
+                    if page {
+                        0u64
+                    } else {
+                        3u64
+                    },
+                )),
+            ),
+        ]
+        feed(mut r, [WorkloadsSampled(conn, take readings)])
         let replies = got_on(r, conn)
         let row: operator.Workload = match replies[0u64] {
             WorkloadAnswer(single) => clone(single),
             WorkloadsAnswer(rows, None) => clone(rows[0u64]),
             _ => fail("missing workload"),
         }
-        let Some(sample) = row.rss else {
-            fail("live sample lost")
+        let Some(depth) = row.mailbox_depth else {
+            fail("live mailbox sample lost")
         }
         expect(
-            sample.sampled_at == clock
-                && sample.bytes == 4096u64
-                && row.observed_at != sample.sampled_at,
-            "RSS identity or timestamp lost",
+            depth.sampled_at == clock - 1u64
+                && depth.depth
+                    == (
+                        if page {
+                            0u64
+                        } else {
+                            3u64
+                        }
+                    ),
+            "mailbox identity, depth or sample time lost",
         )
+        if page {
+            expect(option.is_none(row.rss), "unavailable RSS reported as a sample")
+        } else {
+            let Some(sample) = row.rss else {
+                fail("live RSS sample lost")
+            }
+            expect(
+                sample.sampled_at == clock && sample.bytes == 4096u64 && row.observed_at != clock,
+                "RSS identity or timestamp lost",
+            )
+        }
     }
     unplug(mut r)
     Ok(())
@@ -1311,33 +1350,43 @@ fn workload_retains_exit_of_the_selected_generation(c: Clock, rnd: Random) -> Re
             && end.oom_kills == Some(2u64),
         "stale exit changed selected evidence",
     )
-    answer_opened(mut r, "p", 1u64)
-    let second = last(r, "p")
-    let restart_events = launcher.end(mut r.f, second, Code(0i32), Some(None))
-    for take notice in restart_events {
-        match take notice {
-            Ended(take child, take e) => {
-                let mut stopped = take e
-                stopped.readable = true
-                stopped.oom_kills = None
-                feed(mut r, [Ended(take child, take stopped)])
-            },
-            take other => feed(mut r, [take other]),
+    let accounting: Inline[Option[u64], 2] = [Some(0u64), None]
+    for kills in accounting {
+        answer_opened(mut r, "p", 1u64)
+        let second = last(r, "p")
+        let Serving(stopped_gen) = second.role else {
+            fail("missing serving generation before ordinary exit")
         }
+        let restart_events = launcher.end(mut r.f, second, Code(0i32), Some(None))
+        for take notice in restart_events {
+            match take notice {
+                Ended(take child, take e) => {
+                    let mut stopped = take e
+                    stopped.readable = true
+                    stopped.oom_kills = kills
+                    feed(mut r, [Ended(take child, take stopped)])
+                },
+                take other => feed(mut r, [take other]),
+            }
+        }
+        let WorkloadAnswer(restarted) = observe_answer(mut r, WorkloadAsk("p", None)) else {
+            fail("missing workload after clean restart")
+        }
+        expect(
+            option.is_none(restarted.mailbox_depth),
+            "unavailable mailbox depth reported as empty",
+        )
+        let Some(clean) = restarted.last_exit else {
+            fail("missing ordinary exit")
+        }
+        let Code(code) = clean.status else {
+            fail("ordinary exit mislabeled")
+        }
+        expect(
+            code == 0i32 && clean.generation == stopped_gen && clean.oom_kills == kills,
+            "ordinary exit changed available or unavailable OOM accounting",
+        )
     }
-    let WorkloadAnswer(restarted) = observe_answer(mut r, WorkloadAsk("p", None)) else {
-        fail("missing workload after clean restart")
-    }
-    let Some(clean) = restarted.last_exit else {
-        fail("missing ordinary exit")
-    }
-    let Code(code) = clean.status else {
-        fail("ordinary exit mislabeled")
-    }
-    expect(
-        code == 0i32 && clean.generation == retried && option.is_none(clean.oom_kills),
-        "unavailable OOM accounting on ordinary exit",
-    )
     answer_opened(mut r, "p", 1u64)
     idle_stop(mut r, "p", None)
     let WorkloadAnswer(parked) = observe_answer(mut r, WorkloadAsk("p", None)) else {

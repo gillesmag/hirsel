@@ -407,6 +407,10 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         orders: latest.handle(orders),
         hint: take hint_from,
         to: channel.sender(to),
+        mailbox_to: match hosting {
+            Some(control) => Some((clock, channel.sender(control.answer))),
+            None => None,
+        },
         drain: latest.handle(drain),
         head_to: channel.sender(head_to),
         cut: take activity,

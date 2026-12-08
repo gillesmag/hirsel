@@ -184,6 +184,7 @@ fn workload(observed_at: u64, age_ms: u64) -> Answer {
         class_rollouts: Vec::new(),
         template_failure: None,
         rss: None,
+        mailbox_depth: None,
         last_exit: None,
         owed: vec![
             operator::Owing {
@@ -516,6 +517,10 @@ pub(super) fn builtin_certs_group_parity_across_ps_status_and_logs() {
             sampled_at: 1_700_000_000_007,
             bytes: 32_768,
         }),
+        mailbox_depth: Some(operator::MailboxDepth {
+            sampled_at: 1_700_000_000_005,
+            depth: 0,
+        }),
         owed: Vec::new(),
     };
 
@@ -623,6 +628,8 @@ pub(super) fn builtin_certs_group_parity_across_ps_status_and_logs() {
     for row in [&status["result"], &ps_all["result"]["groups"][0]] {
         assert_eq!(row["rss"]["sampled_at"], "1700000000007");
         assert_eq!(row["rss"]["bytes"], "32768");
+        assert_eq!(row["mailbox_depth"]["sampled_at"], "1700000000005");
+        assert_eq!(row["mailbox_depth"]["depth"], "0");
         assert_eq!(row["last_exit"]["status"]["signal"], 9);
         assert_eq!(row["last_exit"]["oom_kills"], "1");
     }

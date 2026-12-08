@@ -732,6 +732,11 @@ impl Wire for HostReply {
                 ticket.put(w);
                 w.bytes(reply);
             }
+            Self::MailboxDepth(at, depth) => {
+                w.u32(31);
+                w.u64(*at);
+                w.u64(*depth);
+            }
             Self::ForkSettled(attempt, witness) => {
                 w.u32(28);
                 w.bytes(attempt);
@@ -828,6 +833,7 @@ impl Wire for HostReply {
                 }
                 Self::HubAnswer(ticket, reply.to_vec())
             }
+            31 => Self::MailboxDepth(r.u64()?, r.u64()?),
             _ => return Err(malformed("host reply tag")),
         })
     }

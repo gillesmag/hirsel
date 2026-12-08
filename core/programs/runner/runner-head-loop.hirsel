@@ -66,6 +66,8 @@ type HeadLoop {
     // The forwarded request channel closed (InboxEnded); the head ends once idle.
     ended: bool,
     reported: Option[((u64, u64), (u64, u64, u64, u64, u64, u64))],
+    mailbox_reported: Option[u64],
+    mailbox_next_ns: u64,
     waiting: Deque[Requests],
     take_waiter: bool,
     // H3: the Directory writer's completions clock the seal.
@@ -104,6 +106,7 @@ fn serve_head[G: send, H: shareable + inert + send](
         mut tables,
         mut failed_cleanup,
         take generations,
+        None,
     )
 }
 
@@ -115,6 +118,7 @@ fn serve_generations[G: send, H: shareable + inert + send, A: send](
     mut tables: Option[triggers.Tables],
     mut failed_cleanup: Option[(SessionId, CloseCause)],
     take generations: Option[Generations[G, H, A]],
+    take mailbox_to: Option[(Clock, Sender[HostOut])],
 ) -> Result[bool, store.Error] waits {
     let mut staged: Option[Box[StagedGeneration[G, H]]] = None
     let mut state = HeadLoop(
@@ -129,6 +133,8 @@ fn serve_generations[G: send, H: shareable + inert + send, A: send](
         idle: false,
         ended: false,
         reported: None,
+        mailbox_reported: None,
+        mailbox_next_ns: 0u64,
         waiting: deque.new(),
         take_waiter: false,
         clocked: false,
@@ -156,6 +162,7 @@ fn serve_generations[G: send, H: shareable + inert + send, A: send](
             mut input,
             generations,
             mut staged,
+            mailbox_to,
         )?
         match wait {
             HeadDone(done) => return Ok(done),
@@ -198,6 +205,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
     mut input: Option[HeadInput],
     generations: Option[Generations[G, H, A]],
     mut staged: Option[Box[StagedGeneration[G, H]]],
+    mailbox_to: Option[(Clock, Sender[HostOut])],
 ) -> Result[HeadWait, store.Error] waits {
     loop {
         let held_flights = replace(mut head.ports.hub_flights, list.new())
@@ -207,6 +215,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
             }
         }
         check_store_health(head.db)?
+        report_mailbox_depth(inbox, mailbox_to, mut state)
         // An ended desk pin is dropped before this turn's writes (§14.13).
         store.desk_pins_sweep(mut head.desk.pins, head.db)
         // A dev session records each new commit into its bounded timeline; production is O(1) no-op.
@@ -973,6 +982,33 @@ fn report_attention(
         )
         if let Ok(()) = channel.try_send(control.events, StoreAttention(take seen, counts)) {
             reported = Some(mark)
+        }
+    }
+}
+
+// Report changes without waiting on the lifecycle writer. A positive sample
+// starts a one-second interval before the next positive sample; an empty
+// mailbox can clear the last positive reading immediately.
+fn report_mailbox_depth(
+    inbox: Receiver[HeadInput],
+    mailbox_to: Option[(Clock, Sender[HostOut])],
+    mut state: HeadLoop,
+) {
+    let Some((clock, to)) = view mailbox_to else {
+        return
+    }
+    let depth = channel.depth(inbox)
+    if state.mailbox_reported == Some(depth) {
+        return
+    }
+    let now = host.mono_ns(clock)
+    if depth != 0u64 && now < state.mailbox_next_ns {
+        return
+    }
+    if let Ok(()) = channel.try_send(to, Reply(PlaceMailboxDepth(host.wall_ms(clock), depth))) {
+        state.mailbox_reported = Some(depth)
+        if depth != 0u64 {
+            state.mailbox_next_ns = std.clock.deadline_after_ms(now, 1000u64)
         }
     }
 }

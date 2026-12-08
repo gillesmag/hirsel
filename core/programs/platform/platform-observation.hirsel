@@ -1,11 +1,11 @@
-// Keep the catalog snapshot and its clock while the launcher samples the selected leaders.
+// Keep the catalog snapshot and its clock while the launcher reads the selected children.
 fn sample_child(h: Host, row: operator.Workload, mut children: List[launcher.Child]) {
     if let Some(gen) = run_gen(h, row.group.name) {
         list.push(mut children, launcher.Child(group: clone(row.group), role: Serving(gen)))
     }
 }
 
-fn observe_residents(
+fn observe_workloads(
     mut h: Host,
     conn: u64,
     take observed: Result[operator.Answer, Refused],
@@ -31,26 +31,31 @@ fn observe_residents(
         conn,
         Sent(conn, answer: take reply, close: true, observed_mono_ns: Some(h.observed_mono_ns)),
     )
-    list.push(mut out, SampleResidents(conn, take children))
+    list.push(mut out, SampleWorkloads(conn, take children))
 }
 
-fn sampled_row(mut row: operator.Workload, samples: Map[launcher.Child, operator.ResidentMemory]) {
+fn sampled_row(mut row: operator.Workload, samples: Map[launcher.Child, launcher.WorkloadSample]) {
     if let Some(gen) = row.generation {
         let child = launcher.Child(group: clone(row.group), role: Serving(gen))
         if let Some(value) = map.get(samples, child) {
-            row.rss = Some(clone(value))
+            if let Some((at, size)) = value.rss {
+                row.rss = Some(operator.ResidentMemory(sampled_at: at, bytes: size))
+            }
+            if let Some((at, depth)) = value.mailbox_depth {
+                row.mailbox_depth = Some(operator.MailboxDepth(sampled_at: at, depth: depth))
+            }
         }
     }
 }
 
-fn residents_sampled(mut h: Host, conn: u64, take readings: List[(launcher.Child, u64, u64)]) {
+fn workloads_sampled(mut h: Host, conn: u64, take readings: List[launcher.WorkloadSample]) {
     let Some(take pending) = map.remove(mut h.sampling, conn) else {
         return
     }
-    let mut samples: Map[launcher.Child, operator.ResidentMemory] = map.new()
+    let mut samples: Map[launcher.Child, launcher.WorkloadSample] = map.new()
     for take reading in readings {
-        let (take child, at, size) = take reading
-        map.insert(mut samples, take child, operator.ResidentMemory(sampled_at: at, bytes: size))
+        let child = clone(reading.child)
+        map.insert(mut samples, take child, take reading)
     }
     let Sent(answer: take input, observed_mono_ns, ..) = take pending
     let reply: operator.Answer = match take input {

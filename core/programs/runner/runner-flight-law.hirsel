@@ -189,3 +189,70 @@ fn runner_flight_deadline_and_mailbox_loss() -> Result[(), String] {
     assert(next.observed == 9 && next.lost == 8)
     Ok(())
 }
+
+@test
+fn hosted_head_reports_its_live_mailbox(c: Clock, r: Random) -> Result[(), store.Error] waits {
+    let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
+    let (reports, samples): (Sender[HostOut], Receiver[HostOut]) = channel.new(4u64)
+    let db = store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    )?
+    let (out, _published) = publisher_channel(8u64, RowsOnly)
+    let registry: Registry[(), ()] = registry()
+    let mut head = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: false,
+        anonymous: anonymous_streams(),
+        r: take registry,
+        h: arc.new(()),
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel: place_telemetry(None, r, 0u64),
+    )
+    for _ in 0 .. 3u64 {
+        result.unwrap(channel.send(to, HeadWake))
+    }
+    result.unwrap(channel.send(to, InboxEnded))
+    let mut triggers: Option[triggers.Tables] = None
+    let mut cleanup: Option[(SessionId, CloseCause)] = None
+    let before = host.wall_ms(c)
+    let generations: Option[Generations[(), (), ()]] = None
+    let _ = serve_generations(
+        mut head,
+        take inbox,
+        place_order(),
+        None,
+        mut triggers,
+        mut cleanup,
+        take generations,
+        Some((c, take reports)),
+    )?
+    let Ok(Reply(PlaceMailboxDepth(at, loaded))) = channel.try_receive(samples) else {
+        fail("the Head did not report its loaded mailbox")
+    }
+    let Ok(Reply(PlaceMailboxDepth(_, empty))) = channel.try_receive(samples) else {
+        fail("the Head did not report its drained mailbox")
+    }
+    assert(loaded == 4u64 && empty == 0u64 && at >= before && at <= host.wall_ms(c))
+    if let Ok(_) = channel.try_receive(samples) {
+        fail("the Head reported an extra mailbox sample")
+    }
+    Ok(())
+}

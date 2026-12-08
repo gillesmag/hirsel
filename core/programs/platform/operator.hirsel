@@ -907,6 +907,11 @@ pub type ResidentMemory: codec + send {
     bytes: u64,
 }
 
+pub type MailboxDepth: codec + send {
+    sampled_at: u64,
+    depth: u64,
+}
+
 pub type WorkloadExit: codec + send {
     generation: u64,
     status: launcher.Status,
@@ -926,6 +931,7 @@ pub type Workload: codec + send {
     class_rollouts: List[ClassRollout],
     template_failure: Option[String],
     rss: Option[ResidentMemory],
+    mailbox_depth: Option[MailboxDepth],
     last_exit: Option[WorkloadExit],
     // The serving Store's owed work, in its `Attention.owed` order; empty when nothing is
     // owed or no child serves. It changes no health.

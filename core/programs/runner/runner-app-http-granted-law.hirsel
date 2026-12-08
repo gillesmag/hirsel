@@ -918,6 +918,7 @@ fn app_http_granted_calls_follow_the_cut(
         orders: latest.handle(orders),
         hint: take hint_from,
         to: take to,
+        mailbox_to: None,
         drain: take drain,
         head_to: channel.sender(head_to),
         cut: result.unwrap(cut_activity()),
