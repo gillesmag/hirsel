@@ -66,14 +66,77 @@ fn forward_first_write(take notice: (Receiver[u64], Sender[HostOut])) -> () wait
 
 type HostDelivery = HostFrame(HostCommand) | FrontRight(Socket)
 
-type HostControlRead = StaticFn[fn(mut ReadHalf, u64, bool) -> Option[HostDelivery] waits]
+type HostControlRead = StaticFn[
+    fn(mut ReadHalf, u64, bool, Clock, u64) -> Option[HostDelivery] waits,
+]
+
+// Tag 22 has a bounded argument and only the installed scope can be called.
+// Discern the tag before reserving a body; other commands retain their full frame budget.
+fn hub_frame_limit(bindings: Option[HubBindings]) -> u64 {
+    let mut metadata = 0u64
+    if let Some(table) = view bindings {
+        for row in table.rows {
+            metadata = std.order.max(
+                metadata,
+                int.saturating_add(
+                    string.byte_len(row.source.class_name),
+                    list.len(row.source.fence),
+                ),
+            )
+        }
+    }
+    // tag + ticket + 6 words + binding + four length fields + 41-byte PlaceKey
+    int.saturating_add(metadata, 4u64 + 24u64 + 48u64 + 4u64 + 16u64 + 41u64 + 65536u64)
+}
+
+fn read_host_frame(
+    mut input: ReadHalf,
+    maximum: u64,
+    clock: Clock,
+    hub_limit: u64,
+) -> Option[Bytes] waits {
+    let mut header: Bytes = list.with_capacity(4u64)
+    if !read_exact(mut input, mut header, 4u64, Never) {
+        return None
+    }
+    let length: u32 = list.word_le(header, 0u64)
+    let size: u64 = int.widen(length)
+    if size > maximum {
+        return None
+    }
+    if size == 0u64 {
+        return Some(b"")
+    }
+    if size < 4u64 {
+        return None
+    }
+    let mut body: Bytes = list.with_capacity(4u64)
+    if !read_exact(mut input, mut body, 4u64, Never) {
+        return None
+    }
+    let tag: u32 = list.word_le(body, 0u64)
+    let until: Until = if tag == 22u32 || tag == 23u32 {
+        if (tag == 22u32 && size > hub_limit) || (tag == 23u32 && size != 28u64) {
+            return None
+        }
+        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 10000u64))
+    } else {
+        Never
+    }
+    if !read_exact(mut input, mut body, size, until) {
+        return None
+    }
+    Some(take body)
+}
 
 fn read_control(
     mut input: ReadHalf,
     maximum: u64,
     _replace_front: bool,
+    clock: Clock,
+    hub_limit: u64,
 ) -> Option[HostDelivery] waits {
-    let Some(body) = read_frame(mut input, maximum, Never) else {
+    let Some(body) = read_host_frame(mut input, maximum, clock, hub_limit) else {
         return None
     }
     match decode_control(body) {
@@ -86,8 +149,10 @@ fn read_reattach_control(
     mut input: ReadHalf,
     maximum: u64,
     replace_front: bool,
+    clock: Clock,
+    hub_limit: u64,
 ) -> Option[HostDelivery] waits {
-    let Some(body) = read_frame(mut input, maximum, Never) else {
+    let Some(body) = read_host_frame(mut input, maximum, clock, hub_limit) else {
         return None
     }
     if replace_front && list.len(body) == 0u64 {
@@ -338,6 +403,7 @@ type HostControl {
 }
 
 type HostReader: send {
+    ticket_writer: Option[Sender[HubWrite]],
     input: ReadHalf,
     read_control: HostControlRead,
     to_head: Sender[HeadInput],
@@ -346,6 +412,8 @@ type HostReader: send {
     scratch: Dir,
     clock: Clock,
     maximum: u64,
+    tasks: Tasks,
+    bindings: Option[HubBindings],
     lifecycle_stop: bool,
 }
 
@@ -498,7 +566,21 @@ fn row_outcome(take result: Result[HostReply, store.DeployError]) -> HostReply {
 }
 
 fn host_reader(take reader: HostReader) -> () waits {
+    let mut hub = HubIntake(session: None, last: 0u64, active: list.new())
+    read_lifecycle_commands(take reader, mut hub)
+    for flight in hub.active {
+        hub_stop(flight)
+    }
+    let HubIntake(active: take flights, ..) = take hub
+    for take flight in take flights {
+        let HubFlight(running: take running, ..) = take flight
+        let _ = task.join(take running)
+    }
+}
+
+fn read_lifecycle_commands(take reader: HostReader, mut hub: HubIntake) -> () waits {
     let HostReader(
+        ticket_writer: take ticket_writer,
         input: take socket,
         read_control: read,
         to_head: take head,
@@ -507,6 +589,8 @@ fn host_reader(take reader: HostReader) -> () waits {
         scratch: scratch,
         clock: clock,
         maximum: maximum,
+        tasks: tasks,
+        bindings: take bindings,
         lifecycle_stop: lifecycle_stop,
     ) = take reader
     let read_next = code.callable(read)
@@ -518,7 +602,9 @@ fn host_reader(take reader: HostReader) -> () waits {
     let mut publishing: Option[Sender[Sender[()]]] = None
     let mut accepted = false
     let mut replace_front = false
-    while let Some(take delivery) = read_next(mut input, maximum, replace_front) {
+    let mut draining = false
+    let hub_limit = hub_frame_limit(bindings)
+    while let Some(take delivery) = read_next(mut input, maximum, replace_front, clock, hub_limit) {
         let request = match take delivery {
             HostFrame(take command) => take command,
             FrontRight(take stream) => {
@@ -529,6 +615,10 @@ fn host_reader(take reader: HostReader) -> () waits {
             },
         }
         if let HostDrain = request {
+            draining = true
+            for flight in hub.active {
+                hub_stop(flight)
+            }
             let _ = channel.send(life, StopRequested(ManagedDrain))
             continue
         }
@@ -550,6 +640,17 @@ fn host_reader(take reader: HostReader) -> () waits {
                 replace_front = reattach
             }
             continue
+        }
+        if let HostHubCall(ticket, ..) = request {
+            if !fresh_hub_ticket(mut hub, ticket) {
+                continue
+            }
+            if !accepted || draining {
+                if !ticket_error(answer, ticket, Unavailable) {
+                    break
+                }
+                continue
+            }
         }
         if !accepted {
             let reply: HostReply = match request {
@@ -725,8 +826,49 @@ fn host_reader(take reader: HostReader) -> () waits {
                 }
                 PlaceChild(take key, ask, take child_answer)
             },
-            HostHubCall(ticket, ..) => PlaceHubAnswer(ticket, b"\x04"),
-            HostHubCancel(_) => continue,
+            HostHubCall(
+                ticket,
+                take birth,
+                _,
+                _,
+                take source,
+                take fence,
+                hi,
+                lo,
+                activation,
+                position,
+                end,
+                take arg,
+            ) => {
+                let inv = HubCallSource(
+                    caller: take birth,
+                    class_name: take source,
+                    fence: take fence,
+                    store_id: store.StoreId(hi: hi, lo: lo),
+                    activation: activation,
+                    binding: position,
+                )
+                if !maybe_hub_call(
+                    mut hub,
+                    bindings,
+                    clock,
+                    tasks,
+                    head,
+                    answer,
+                    inv,
+                    ticket,
+                    lifecycle_cutoff(clock, end),
+                    take arg,
+                    ticket_writer,
+                ) {
+                    break
+                }
+                continue
+            },
+            HostHubCancel(ticket) => {
+                hub_cancel(hub, ticket);
+                continue
+            },
             HostRegistryCounts(ask, keys, expected) => {
                 let counted = host_head(
                     head,
@@ -807,6 +949,7 @@ fn start_host_control(
     reader_bytes: u64,
     to_head: Sender[HeadInput],
     life: Sender[LifeEvent],
+    bindings: Option[HubBindings],
     lifecycle_stop: bool,
 ) -> Result[Option[HostControl], StartError] {
     let Some(
@@ -816,16 +959,44 @@ fn start_host_control(
     }
     let (take input, take output) = net.split(take control)
     let (answer, responses): (Sender[HostOut], Receiver[HostOut]) = channel.new(2u64)
-    let writer = task.spawn(
-        tasks,
-        bytes HOST_WRITER_BYTES,
-        HostWriter(output: take output, responses: take responses),
-        host_writer,
-    )
+    let (
+        take writer,
+        take ticket_writer,
+    ): (Task[bool], Option[Sender[HubWrite]]) = if option.is_some(bindings) {
+        // At most one ordinary control write and one terminal write per charged Hub flight.
+        let (queue, requests): (Sender[HubWrite], Receiver[HubWrite]) = channel.new(33u64)
+        let work = HubWriter(
+            tasks: tasks,
+            output: take output,
+            ordinary: take responses,
+            queue: channel.sender(queue),
+            requests: take requests,
+            life: channel.sender(life),
+        )
+        let handle = task.try_spawn(
+            tasks,
+            bytes HOST_WRITER_BYTES + 16384u64,
+            take work,
+            write_hub_control,
+        )
+            ?=> |_| Missing("Hub writer capacity")
+        (take handle, Some(take queue))
+    } else {
+        (
+            task.spawn(
+                tasks,
+                bytes HOST_WRITER_BYTES,
+                HostWriter(output: take output, responses: take responses),
+                host_writer,
+            ),
+            None,
+        )
+    }
     let reader = task.spawn(
         tasks,
         bytes reader_bytes,
         HostReader(
+            ticket_writer: take ticket_writer,
             input: take input,
             read_control: read,
             to_head: channel.sender(to_head),
@@ -834,6 +1005,8 @@ fn start_host_control(
             scratch: scratch,
             clock: clock,
             maximum: n_place,
+            tasks: tasks,
+            bindings: clone(bindings),
             lifecycle_stop: lifecycle_stop,
         ),
         host_reader,

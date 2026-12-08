@@ -1082,13 +1082,14 @@ fn drive_started_head[G: send, H: shareable + inert + send, A: send](
     let mut helpers = take helpers0
     if let Some(control) = view drain {
         if let Some(
-            take hub_places,
+            (take hub_places, take catalog),
         ) = start_hub_places_task(
             tasks,
             channel.sender(control.head_to),
             control.fields.classes,
             take places,
         ) {
+            hd.ports.hub_catalog = Some(take catalog)
             list.push(mut helpers, take hub_places)
         }
     }

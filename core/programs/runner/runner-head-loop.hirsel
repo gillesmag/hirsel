@@ -200,6 +200,12 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
     mut staged: Option[Box[StagedGeneration[G, H]]],
 ) -> Result[HeadWait, store.Error] waits {
     loop {
+        let held_flights = replace(mut head.ports.hub_flights, list.new())
+        for take mark in take held_flights {
+            if let Error(Empty) = channel.try_receive(mark) {
+                list.push(mut head.ports.hub_flights, take mark)
+            }
+        }
         check_store_health(head.db)?
         // An ended desk pin is dropped before this turn's writes (§14.13).
         store.desk_pins_sweep(mut head.desk.pins, head.db)
@@ -581,23 +587,31 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     head.db,
                     head.r,
                     drain,
-                    state.closed,
+                    state.closed || option.is_some(state.pause) || option.is_some(state.hold),
                     state.class_decisions,
                     op.control,
+                    op.entering,
                 )
                 let _ = channel.send(op.answer, take result)
+                continue
             },
             Some(HubPrepare(take op)) => {
                 let result = prepare_hub_worker(
                     head.db,
                     head.r,
                     drain,
-                    state.closed,
+                    state.closed || option.is_some(state.pause) || option.is_some(state.hold),
                     state.class_decisions,
                     op.control,
                     op.arg,
+                    head.ports.hub_catalog,
                 )
-                let _ = channel.send(op.answer, take result)
+                let HubPrepareWork(held: take mark, answer: take to, ..) = box.unbox(take op)
+                if let Ok(_) = view result {
+                    list.push(mut head.ports.hub_flights, take mark)
+                }
+                let _ = channel.send(to, take result)
+                continue
             },
             Some(HubRegistryCommand(take op)) => {
                 answer_hub_registry(
@@ -993,7 +1007,8 @@ fn head_awake[G: send, H: shareable + inert + send](
     hold: Option[Bytes],
     idle: u64,
 ) -> Result[Option[AwakeWhy], store.Error] waits {
-    if map.len(head.busy) != 0u64
+    if list.len(head.ports.hub_flights) != 0u64
+        || map.len(head.busy) != 0u64
         || list.len(head.waiting) != 0u64
         || list.len(head.parked) != 0u64
         || keyed_work_pending(head) {

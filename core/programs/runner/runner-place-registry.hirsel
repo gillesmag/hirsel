@@ -1233,22 +1233,30 @@ fn hub_retire_frame(place: String, handed: Option[Bytes], param: u32) -> Bytes {
 }
 
 fn hub_read_u64_frame(mut input: ReadHalf) -> Option[Bytes] waits {
+    hub_read_frame_until(mut input, Never, HUB_PLACES_FRAME_MAX)
+}
+
+fn hub_read_frame_until(mut input: ReadHalf, until: Until, maximum: u64) -> Option[Bytes] waits {
     let mut header: Bytes = list.with_capacity(8u64)
-    if !read_exact(mut input, mut header, 8u64, Never) {
+    if !read_exact(mut input, mut header, 8u64, until) {
         return None
     }
     let size: u64 = list.word_le(header, 0u64)
-    if size == 0u64 || size > HUB_PLACES_FRAME_MAX {
+    if size == 0u64 || size > maximum {
         return None
     }
     let mut body: Bytes = list.with_capacity(size)
-    if !read_exact(mut input, mut body, size, Never) {
+    if !read_exact(mut input, mut body, size, until) {
         return None
     }
     Some(take body)
 }
 
 fn hub_write_u64_frame(mut output: WriteHalf, body: Bytes) -> bool waits {
+    hub_write_frame_until(mut output, body, Never)
+}
+
+fn hub_write_frame_until(mut output: WriteHalf, body: Bytes, until: Until) -> bool waits {
     let mut header: Bytes = list.with_capacity(8u64)
     list.put_word_le(mut header, list.len(body))
     let total = 8u64 + list.len(body)
@@ -1258,7 +1266,7 @@ fn hub_write_u64_frame(mut output: WriteHalf, body: Bytes) -> bool waits {
             mut output,
             list.slice(header, std.order.min(offset, 8u64), 8u64),
             list.slice(body, int.saturating_sub(offset, 8u64), list.len(body)),
-            Never,
+            until,
         ) {
             Ok(n) if n > 0u64 => {
                 offset += n
@@ -1319,7 +1327,12 @@ fn hub_parse_tail(frame: Bytes, mut at: u64) -> Option[(u64, List[Bytes], Option
     Some((param, take prefixes, take template))
 }
 
+type HubPlacesTurn: send = ManagerFrame(Bytes, Sender[Bytes]) | DelegateFrame(Box[HubDelegateTurn])
+
 type HubPlacesTask: send {
+    tasks: Tasks,
+    turns: Receiver[HubPlacesTurn],
+    local_to: Sender[HubPlacesTurn],
     local: Socket,
     upstream: Socket,
     head: Sender[HeadInput],
@@ -1331,7 +1344,7 @@ fn start_hub_places_task(
     take to_head: Sender[HeadInput],
     classes: List[PlaceClassBound],
     take supplied: Option[(Socket, Socket)],
-) -> Option[Task[()]] {
+) -> Option[(Task[()], Sender[HubPlacesTurn])] {
     if list.len(classes) == 0u64 {
         return None
     }
@@ -1347,14 +1360,23 @@ fn start_hub_places_task(
             (take local, take upstream)
         },
     }
+    let (to, turns): (Sender[HubPlacesTurn], Receiver[HubPlacesTurn]) = channel.new(1u64)
     let job = HubPlacesTask(
+        tasks: tasks,
+        turns: take turns,
+        local_to: channel.sender(to),
         local: take local,
         upstream: take upstream,
         head: take to_head,
         classes: clone(classes),
     )
-    match task.try_spawn(tasks, bytes HUB_PLACES_BYTES, take job, serve_hub_places) {
-        Ok(take running) => Some(take running),
+    match task.try_spawn(
+        tasks,
+        bytes 2u64 * HUB_PLACES_BYTES + 32768u64,
+        take job,
+        serve_hub_places,
+    ) {
+        Ok(take running) => Some((take running, take to)),
         Error(_) => None,
     }
 }
@@ -1398,15 +1420,21 @@ fn hub_retire_on_upstream(
 
 fn serve_hub_places(take job: HubPlacesTask) -> () waits {
     let HubPlacesTask(
+        tasks: tasks,
+        turns: take turns,
+        local_to: take local_to,
         local: take local,
         upstream: take upstream,
         head: take head,
         classes: classes,
     ) = take job
-    let (take local_r, take local_w) = net.split(take local)
+    let local_reader = task.spawn(
+        tasks,
+        bytes HUB_PLACES_BYTES,
+        (take local, take local_to),
+        hub_local_frames,
+    )
     let (take up_r, take up_w) = net.split(take upstream)
-    let mut in_r = take local_r
-    let mut in_w = take local_w
     let mut out_r = take up_r
     let mut out_w = take up_w
     // Start-time re-ask for each outstanding withdrawal (9424 §11.3).
@@ -1437,8 +1465,35 @@ fn serve_hub_places(take job: HubPlacesTask) -> () waits {
             }
         }
     }
+    while let Ok(take turn) = channel.receive(turns) {
+        match take turn {
+            ManagerFrame(take frame, take answer) => {
+                let result = hub_handle_frame(head, classes, mut out_w, mut out_r, frame)
+                let _ = channel.send(answer, take result)
+            },
+            DelegateFrame(take ask) => {
+                if !serve_delegated_turn(mut out_w, mut out_r, box.unbox(take ask)) {
+                    break
+                }
+            },
+        }
+    }
+    let _ = std.task.cancel_join(take local_reader)
+}
+
+fn hub_local_frames(take work: (Socket, Sender[HubPlacesTurn])) -> () waits {
+    let (take local, take to) = take work
+    let (take input, take output) = net.split(take local)
+    let mut in_r = take input
+    let mut in_w = take output
     while let Some(take frame) = hub_read_u64_frame(mut in_r) {
-        let reply = hub_handle_frame(head, classes, mut out_w, mut out_r, frame)
+        let (answer, replies): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
+        if let Error(_) = channel.send(to, ManagerFrame(take frame, take answer)) {
+            return
+        }
+        let Ok(take reply) = channel.receive(replies) else {
+            return
+        }
         if !hub_write_u64_frame(mut in_w, reply) {
             return
         }

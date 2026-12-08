@@ -185,7 +185,7 @@ fn unreceived_retire_is_not_a_completed_withdrawal(
     // until the handler drops its sender.
     let take running = task.spawn(
         tasks,
-        bytes 1048576u64,
+        bytes 1048576u64 + HUB_PLACES_BYTES + 32768u64,
         (n, tasks, take head, take classes, take place),
         fn(take job: (Net, Tasks, Sender[HeadInput], List[PlaceClassBound], String)) waits {
             let (net, spawner, take to_head, take bounds, take key) = take job
@@ -224,17 +224,17 @@ fn exchange_with_catalog(
 ) -> (List[Bytes], List[Bytes]) waits {
     let (take caller, take local) = exchange_socket_pair(n)
     let (take upstream, take catalog) = exchange_socket_pair(n)
-    let take runner_task = task.spawn(
+    let Some(
+        (take runner_task, take catalog_to),
+    ) = start_hub_places_task(
         tasks,
-        bytes HUB_PLACES_BYTES,
-        HubPlacesTask(
-            local: take local,
-            upstream: take upstream,
-            head: channel.sender(head),
-            classes: clone(classes),
-        ),
-        serve_hub_places,
-    )
+        channel.sender(head),
+        classes,
+        Some((take local, take upstream)),
+    ) else {
+        fail("Hub Places broker")
+    }
+    let _ = take catalog_to
     let take catalog_task = task.spawn(
         tasks,
         bytes 262144u64,
@@ -354,7 +354,7 @@ fn hub_registry_follows_the_template_authority(
     let (take head, take inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let take running = task.spawn(
         tasks,
-        bytes 1048576u64,
+        bytes 1048576u64 + HUB_PLACES_BYTES + 32768u64,
         (n, tasks, take head, take classes),
         fn(take job: (Net, Tasks, Sender[HeadInput], List[PlaceClassBound])) waits {
             let (net, spawner, take to_head, take bounds) = take job
@@ -399,7 +399,7 @@ fn exchange_registry_turn_with_read_failure(
     let (take head, take inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let take running = task.spawn(
         tasks,
-        bytes 1048576u64,
+        bytes 1048576u64 + HUB_PLACES_BYTES + 32768u64,
         (n, tasks, take head, clone(class_bound), clone(requests), clone(answers)),
         fn(
             take job: (Net, Tasks, Sender[HeadInput], PlaceClassBound, List[Bytes], List[Bytes]),

@@ -11,6 +11,8 @@ pkg_v1.Package(
         ("runner-hub-call.hirsel", "runner"),
         ("runner-hub-entry.hirsel", "runner"),
         ("runner-hub-dispatch.hirsel", "runner"),
+        ("runner-hub-relay.hirsel", "runner"),
+        ("runner-hub-delegate-dispatch.hirsel", "runner"),
         ("runner.hirsel", "runner"),
         ("runner-serve.hirsel", "runner"),
         ("runner-cutover.hirsel", "runner"),

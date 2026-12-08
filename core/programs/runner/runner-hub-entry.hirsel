@@ -53,7 +53,7 @@ pub fn hub_entry[G: send, H: shareable + inert + send, A: codec, R: codec](
         ] waits = fn(take attempt: HubAttempt) -> Result[Bytes, places.HubError] waits {
             let argument = std.codec.decode(ca, attempt.arg) ?=> |_| Malformed
             let grant = mint_hub_call(named, attempt.control)?
-            let caller = confirm_hub_call(attempt.control)?
+            let caller = confirm_hub_call(attempt.control, true)?
             let body = code.callable(f)
             let value = body(grant, caller, take argument) ?=> |_| Failed
             let width = std.codec.encoded_len(cr, value) ?=> |_| Failed
@@ -64,7 +64,7 @@ pub fn hub_entry[G: send, H: shareable + inert + send, A: codec, R: codec](
             std.codec.encode_bounded(cr, mut answer, value, width) ?=> |_| Failed
             Ok(take answer)
         }
-        HubJob(bytes_max: n, steps: s, run: take run)
+        HubJob(bytes_max: n, steps: s, run: HubApplication(take run))
     }
     list.push(mut r.hub_workers, HubWorker(check: checked_argument(ca, n, s), start: take make))
     edit_template(

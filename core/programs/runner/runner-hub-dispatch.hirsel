@@ -7,7 +7,7 @@ fn hub_application_permit[G: send, H: shareable + inert + send](
     allowed: Option[CallGrant[G]],
     source: HubCallSource,
     pending: Map[u32, Bytes],
-) -> Result[(u64, places.PlaceKey), places.HubError] waits {
+) -> Result[(Option[u64], places.PlaceKey), places.HubError] waits {
     let Some(table) = view fields.hub_bindings else {
         return Error(Denied)
     }
@@ -28,10 +28,25 @@ fn hub_application_permit[G: send, H: shareable + inert + send](
     if map.contains(pending, caller.source_number) {
         return Error(Denied)
     }
+    let (classes, children) = place_registry(db) ?=> |_| Unavailable
+    let reader = store.reader(db) ?=> |_| Unavailable
+    let snap = store.snapshot(db)
+    let class = store.get(reader, snap, classes, caller.source_number) ?=> |_| Unavailable
+    let birth = store.get(reader, snap, children, caller.place) ?=> |_| Unavailable
+    hub_caller_row(caller, class, birth)?
     let at: u64 = int.widen(source.binding)
     let row = view table.rows[at]
     let HubEntry(entry) = view row.endpoint else {
-        return Error(Denied)
+        let (_, target) = delegate_context(table, fields.classes, version, source, pending)?
+        let target_row = store.get(reader, snap, classes, place_class_number(target.tag))
+            ?=> |_| Unavailable
+        let Some(destination) = view target_row else {
+            return Error(Gone)
+        }
+        if destination.store != source.store_id || destination.fence != target.fence {
+            return Error(Gone)
+        }
+        return Ok((None, stamped_place_key(caller.place)?))
     }
     let Some(mint) = view allowed else {
         return Error(Denied)
@@ -39,24 +54,22 @@ fn hub_application_permit[G: send, H: shareable + inert + send](
     if !triggers.lists_hub(mint.entries, entry) {
         return Error(Denied)
     }
-    let (classes, children) = place_registry(db) ?=> |_| Unavailable
-    let reader = store.reader(db) ?=> |_| Unavailable
-    let snap = store.snapshot(db)
-    let class = store.get(reader, snap, classes, caller.source_number) ?=> |_| Unavailable
-    let birth = store.get(reader, snap, children, caller.place) ?=> |_| Unavailable
-    hub_caller_row(caller, class, birth)?
     for i in 0 .. list.len(reg.t.host_entries) {
         if reg.t.host_entries[i].entry == entry && i < list.len(reg.hub_workers) {
-            return Ok((i, stamped_place_key(caller.place)?))
+            return Ok((Some(i), stamped_place_key(caller.place)?))
         }
     }
     Error(Denied)
 }
 
+type HubDispatch: send =
+    HubApplication(own[send] fn(take HubAttempt) -> Result[Bytes, places.HubError] waits)
+    | HubRegistry(Sender[HubPlacesTurn], u32)
+
 type HubJob: send {
     bytes_max: u64,
     steps: u64,
-    run: own[send] fn(take HubAttempt) -> Result[Bytes, places.HubError] waits,
+    run: HubDispatch,
 }
 
 type HubControl: send {
@@ -66,6 +79,7 @@ type HubControl: send {
     end_ns: u64,
     cancelled: Latest[bool],
     entered: Latest[bool],
+    outstanding: Sender[()],
 }
 
 fn copy_hub_control(c: HubControl) -> HubControl {
@@ -76,6 +90,7 @@ fn copy_hub_control(c: HubControl) -> HubControl {
         end_ns: c.end_ns,
         cancelled: latest.handle(c.cancelled),
         entered: latest.handle(c.entered),
+        outstanding: channel.sender(c.outstanding),
     )
 }
 
@@ -85,11 +100,13 @@ type HubAttempt: send {
 }
 
 type HubPermissionWork: send {
+    entering: bool,
     control: HubControl,
     answer: Sender[Result[places.PlaceKey, places.HubError]],
 }
 
 type HubPrepareWork: send {
+    held: Receiver[()],
     control: HubControl,
     arg: Bytes,
     answer: Sender[Result[HubJob, places.HubError]],
@@ -113,7 +130,7 @@ fn checked_hub_worker[G: send, H: shareable + inert + send](
     closed: bool,
     pending: Map[u32, Bytes],
     c: HubControl,
-) -> Result[(u64, places.PlaceKey), places.HubError] waits {
+) -> Result[(Option[u64], places.PlaceKey), places.HubError] waits {
     hub_control_open(c)?
     let Some(ctl) = view drain else {
         return Error(Unavailable)
@@ -132,12 +149,19 @@ fn prepare_hub_worker[G: send, H: shareable + inert + send](
     pending: Map[u32, Bytes],
     c: HubControl,
     arg: Bytes,
+    catalog: Option[Sender[HubPlacesTurn]],
 ) -> Result[HubJob, places.HubError] waits {
     let (at, _) = checked_hub_worker(db, reg, drain, closed, pending, c)?
     if list.len(arg) > 65536u64 {
         return Error(TooLarge)
     }
-    let adapter = view reg.hub_workers[at]
+    let Some(index) = at else {
+        let Some(ctl) = view drain else {
+            return Error(Unavailable)
+        }
+        return prepare_delegate(c, ctl.fields, catalog, arg)
+    }
+    let adapter = view reg.hub_workers[index]
     if let Some(why) = validate_argument(adapter.check, arg, adapter.check.allowance) {
         if let Malformed(_) = why {
             return Error(Malformed)
@@ -157,10 +181,13 @@ fn check_hub_control[G: send, H: shareable + inert + send](
     closed: bool,
     pending: Map[u32, Bytes],
     c: HubControl,
+    entering: bool,
 ) -> Result[places.PlaceKey, places.HubError] waits {
     let (_, take caller) = checked_hub_worker(db, reg, drain, closed, pending, c)?
     hub_control_open(c)?
-    latest.publish(c.entered, arc.new(true))
+    if entering {
+        latest.publish(c.entered, arc.new(true))
+    }
     Ok(take caller)
 }
 
@@ -178,7 +205,10 @@ fn mint_hub_call[G: send](
     }
 }
 
-fn confirm_hub_call(c: HubControl) -> Result[places.PlaceKey, places.HubError] waits {
+fn confirm_hub_call(
+    c: HubControl,
+    entering: bool,
+) -> Result[places.PlaceKey, places.HubError] waits {
     hub_control_open(c)?
     let (
         answer,
@@ -190,7 +220,11 @@ fn confirm_hub_call(c: HubControl) -> Result[places.PlaceKey, places.HubError] w
     channel.try_send(
         c.head,
         HubPermission(box
-            .new(HubPermissionWork(control: copy_hub_control(c), answer: take answer))),
+            .new(HubPermissionWork(
+            entering: entering,
+            control: copy_hub_control(c),
+            answer: take answer,
+        ))),
     )
         ?=> |_| Busy
     let result = channel.receive_until(inbox, At(c.clock, c.end_ns)) ?=> |_| Deadline
@@ -202,7 +236,10 @@ fn run_hub_job(take exchange: (HubJob, HubAttempt)) -> Result[Bytes, places.HubE
     let started = latest.handle(attempt.control.entered)
     let steps = adapter.steps
     let ran = bound steps steps {
-        (adapter.run)(take attempt)
+        match view adapter.run {
+            HubApplication(body) => body(take attempt),
+            HubRegistry(to, at) => run_delegate_job(to, at, take attempt),
+        }
     }
     match take ran {
         Ok(take result) => take result,

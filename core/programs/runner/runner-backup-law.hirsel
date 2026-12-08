@@ -129,6 +129,7 @@ fn runner_online_backup_copies_without_stopping_head(
         tasks,
         bytes 16777216u64,
         HostReader(
+            ticket_writer: None,
             input: take input,
             read_control: code.describe(read_control),
             to_head: take to_head,
@@ -137,6 +138,8 @@ fn runner_online_backup_copies_without_stopping_head(
             scratch: scratch_dir,
             clock: c,
             maximum: 1048576u64,
+            tasks: tasks,
+            bindings: None,
             lifecycle_stop: false,
         ),
         host_reader,

@@ -284,6 +284,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         reader_bytes,
         head_to,
         to,
+        fields.hub_bindings,
         option.is_none(stop),
     )?
     let first_write = match hosting {

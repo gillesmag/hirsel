@@ -1,0 +1,171 @@
+type HubDelegateTurn: send {
+    control: HubControl,
+    request: places.DelegateReq,
+    param: u32,
+    answer: Sender[Result[places.DelegateReply, places.HubError]],
+}
+
+// The manager and the built-in share the same Catalog stream and serialize a template
+// admission through its corresponding Head decision. No class authority goes to the child.
+fn serve_delegated_turn(
+    mut output: WriteHalf,
+    mut input: ReadHalf,
+    take turn: HubDelegateTurn,
+) -> bool waits {
+    let c = view turn.control
+    if let Error(take why) = hub_control_open(c) {
+        let _ = channel.send(turn.answer, Error(take why))
+        return true
+    }
+    if let List(_, _) = view turn.request.op {
+        if option.is_none(turn.request.template) {
+            let result = run_delegated_registry(c, turn.request)
+            let _ = channel.send(turn.answer, take result)
+            return true
+        }
+    }
+    let mut frame: Bytes = b"\x01"
+    // Catalog's manager ensure validates the code mode and selected template without
+    // registering a child. Only the Hub's next Head turn can change the registry.
+    match view turn.request.op {
+        Ensure(key, seed) => {
+            hub_put_bytes(mut frame, key);
+            hub_put_bytes(mut frame, seed)
+        },
+        List(_, _) => {
+            hub_put_bytes(mut frame, b"");
+            hub_put_bytes(mut frame, b"")
+        },
+    }
+    let class_slot: u64 = int.widen(turn.param)
+    list.put_word_le(mut frame, class_slot)
+    list.put_word_le(mut frame, 0u64)
+    if let Some(hash) = view turn.request.template {
+        list.put_word_le(mut frame, 1u64)
+        hub_put_bytes(mut frame, hash)
+    } else {
+        list.put_word_le(mut frame, 0u64)
+    }
+    let until = At(c.clock, c.end_ns)
+    if !hub_write_frame_until(mut output, frame, until) {
+        let _ = channel.send(turn.answer, Error(Unavailable))
+        return false
+    }
+    let Some(reply) = hub_read_frame_until(mut input, until, 65536u64) else {
+        let _ = channel.send(turn.answer, Error(Unavailable))
+        return false
+    }
+    let answer: Result[places.DelegateReply, places.HubError] = if reply == b"\x00" {
+        run_delegated_registry(c, turn.request)
+    } else if reply == b"\x06" {
+        match view turn.request.op {
+            List(_, _) => Ok(ListedResult(Error(Unpublished))),
+            Ensure(_, _) => Ok(EnsuredResult(Error(Unpublished))),
+        }
+    } else if reply == b"\x03" {
+        Error(Gone)
+    } else if list.len(reply) > 0u64 && reply[0u64] == 4u8 {
+        Error(Denied)
+    } else {
+        Error(Unavailable)
+    }
+    let _ = channel.send(turn.answer, take answer)
+    true
+}
+
+fn run_delegated_registry(
+    c: HubControl,
+    request: places.DelegateReq,
+) -> Result[places.DelegateReply, places.HubError] waits {
+    hub_control_open(c)?
+    let (
+        to,
+        from,
+    ): (
+        Sender[Result[places.DelegateReply, places.HubError]],
+        Receiver[Result[places.DelegateReply, places.HubError]],
+    ) = channel.new(1u64)
+    let op = HubRegistryWork(
+        control: copy_hub_control(c),
+        request: clone(request),
+        examined: 65536u64,
+        reply_bytes: 65536u64,
+        answer: take to,
+    )
+    channel.try_send(c.head, HubRegistryCommand(box.new(take op))) ?=> |_| Busy
+    match channel.receive_until(from, At(c.clock, c.end_ns)) {
+        Ok(take answer) => take answer,
+        Error(_) => Error(InDoubt),
+    }
+}
+
+fn prepare_delegate(
+    c: HubControl,
+    fields: ServingFields,
+    catalog: Option[Sender[HubPlacesTurn]],
+    arg: Bytes,
+) -> Result[HubJob, places.HubError] {
+    let Some(table) = view fields.hub_bindings else {
+        return Error(Denied)
+    }
+    let Some(target) = delegate_target(table, c.source, fields.classes) else {
+        return Error(Denied)
+    }
+    let request = std.codec.decode((std.codec.of() : std.codec.Codec[places.DelegateReq]), arg)
+        ?=> |_| Malformed
+    if let Some(hash) = view request.template {
+        if list.len(hash) != 32u64 {
+            return Error(Denied)
+        }
+    }
+    if let Ensure(key, _) = view request.op {
+        if !delegate_key_allowed(c.source.caller, request.prefix, key) {
+            return Error(Denied)
+        }
+    }
+    let at = target.param
+    let Some(to_catalog) = view catalog else {
+        return Error(Unavailable)
+    }
+    let broker = channel.sender(to_catalog)
+    Ok(HubJob(bytes_max: HUB_PLACES_BYTES, steps: DEFAULT_STEPS, run: HubRegistry(take broker, at)))
+}
+
+fn run_delegate_job(
+    broker: Sender[HubPlacesTurn],
+    at: u32,
+    take attempt: HubAttempt,
+) -> Result[Bytes, places.HubError] waits {
+    let ctl = view attempt.control
+    let decoded = std.codec.decode(
+        (std.codec.of() : std.codec.Codec[places.DelegateReq]),
+        attempt.arg,
+    )
+        ?=> |_| Malformed
+    let answer: places.DelegateReply = {
+        let (
+            done,
+            inbox,
+        ): (
+            Sender[Result[places.DelegateReply, places.HubError]],
+            Receiver[Result[places.DelegateReply, places.HubError]],
+        ) = channel.new(1u64)
+        let op = HubDelegateTurn(
+            control: copy_hub_control(ctl),
+            request: take decoded,
+            param: at,
+            answer: take done,
+        )
+        channel.try_send(broker, DelegateFrame(box.new(take op))) ?=> |_| Busy
+        let result = channel.receive_until(inbox, At(ctl.clock, ctl.end_ns)) ?=> |_| InDoubt
+        result?
+    }
+    let codec: std.codec.Codec[places.DelegateReply] = std.codec.of()
+    let size = std.codec.encoded_len(codec, answer) ?=> |_| InDoubt
+    if size > 65536u64 {
+        return Error(InDoubt)
+    }
+    let mut raw: Bytes = list.with_capacity(size)
+    std.codec.encode_bounded(codec, mut raw, answer, size) ?=> |_| InDoubt
+    Ok(take raw)
+}

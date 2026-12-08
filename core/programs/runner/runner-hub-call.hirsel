@@ -340,9 +340,8 @@ fn delegate_list(
 // The lifecycle worker holds the reply and the local monotonic cutoff. An
 // ensure reaches the Head only after Catalog has admitted its target template.
 type HubRegistryWork: send {
-    invocation: HubCallSource,
+    control: HubControl,
     request: places.DelegateReq,
-    end_ns: u64,
     examined: u64,
     reply_bytes: u64,
     answer: Sender[Result[places.DelegateReply, places.HubError]],
@@ -440,19 +439,20 @@ fn answer_hub_registry(
     let result: Result[places.DelegateReply, places.HubError] = match view drain {
         Some(control) => if closed || option.is_some(drain_window(latest.read(control.window))) {
             Error(Unavailable)
-        } else if host.mono_ns(control.clock) >= work.end_ns {
-            Error(Deadline)
+        } else if let Error(take why) = hub_control_open(work.control) {
+            Error(take why)
         } else {
+            latest.publish(work.control.entered, arc.new(true))
             let ran = hub_registry_turn(
                 mut db,
                 control.fields,
-                work.invocation,
+                work.control.source,
                 work.request,
                 fences,
                 work.examined,
                 work.reply_bytes,
             )
-            if host.mono_ns(control.clock) >= work.end_ns
+            if host.mono_ns(control.clock) >= work.control.end_ns
                 || option.is_some(drain_window(latest.read(control.window))) {
                 Error(InDoubt)
             } else {

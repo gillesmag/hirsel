@@ -1,0 +1,476 @@
+type HubRelayNote: send = HubStop | HubResult(Result[Bytes, places.HubError])
+
+type HubFlight {
+    ticket: HubTicket,
+    cancelled: Latest[bool],
+    notice: Sender[HubRelayNote],
+    running: Task[()]
+}
+
+type HubIntake {
+    session: Option[Inline[u8, 16]],
+    last: u64,
+    active: List[HubFlight]
+}
+
+type HubRelay: send {
+    control: HubControl,
+    arg: Bytes,
+    ticket: HubTicket,
+    answer: Sender[HubWrite],
+    tasks: Tasks,
+    notice: Sender[HubRelayNote],
+    notices: Receiver[HubRelayNote],
+    quiesced: Receiver[()],
+}
+
+fn hub_error_byte(error: places.HubError) -> u8 noalloc {
+    match error {
+        Denied => 4u8,
+        Gone => 3u8,
+        Busy => 10u8,
+        Deadline => 20u8,
+        TooLarge => 21u8,
+        Malformed => 22u8,
+        Unavailable => 5u8,
+        Failed => 23u8,
+        InDoubt => 24u8,
+    }
+}
+
+fn ticket_error(answer: Sender[HostOut], ticket: HubTicket, error: places.HubError) -> bool {
+    result
+        .is_ok(channel.try_send(
+        answer,
+        Reply(PlaceHubAnswer(ticket, hub_place_tag_reply(hub_error_byte(error)))),
+    ))
+}
+
+fn fresh_hub_ticket(mut intake: HubIntake, ticket: HubTicket) -> bool {
+    if let Some(session) = intake.session {
+        if session != ticket.0 || ticket.1 <= intake.last {
+            return false
+        }
+    }
+    intake.session = Some(ticket.0)
+    intake.last = ticket.1
+    true
+}
+
+fn hub_stop(flight: HubFlight) {
+    latest.publish(flight.cancelled, arc.new(true))
+    // try_send-drop-ok: a queued stop or completion already wakes the relay.
+    let _ = channel.try_send(flight.notice, HubStop)
+}
+
+fn hub_cancel(intake: HubIntake, ticket: HubTicket) {
+    for flight in intake.active {
+        if flight.ticket == ticket {
+            hub_stop(flight);
+            return
+        }
+    }
+}
+
+fn reap_hub_flights(mut intake: HubIntake) {
+    let mut kept: List[HubFlight] = list.new()
+    let old = replace(mut intake.active, list.new())
+    for take flight in take old {
+        let HubFlight(
+            ticket: ticket,
+            cancelled: take cancelled,
+            notice: take notice,
+            running: take running,
+        ) = take flight
+        if let Error(take active) = task.try_join(take running) {
+            list.push(
+                mut kept,
+                HubFlight(
+                    ticket: ticket,
+                    cancelled: take cancelled,
+                    notice: take notice,
+                    running: take active,
+                ),
+            )
+        }
+    }
+    intake.active = take kept
+}
+
+fn maybe_hub_call(
+    mut intake: HubIntake,
+    table: Option[HubBindings],
+    clock: Clock,
+    tasks: Tasks,
+    head: Sender[HeadInput],
+    answer: Sender[HostOut],
+    source: HubCallSource,
+    ticket: HubTicket,
+    end: Option[u64],
+    take arg: Bytes,
+    writer: Option[Sender[HubWrite]],
+) -> bool {
+    let Some(ticket_sender) = view writer else {
+        return ticket_error(answer, ticket, Denied)
+    }
+    let Some(bindings) = view table else {
+        return ticket_error(answer, ticket, Denied)
+    }
+    let at: u64 = int.widen(source.binding)
+    if at >= list.len(bindings.rows) {
+        return ticket_error(answer, ticket, Denied)
+    }
+    let Some(transferred) = end else {
+        return ticket_error(answer, ticket, Unavailable)
+    }
+    let now = host.mono_ns(clock)
+    let cutoff = std.order.min(transferred, std.clock.deadline_after_ms(now, 10000u64))
+    if now >= cutoff {
+        return ticket_error(answer, ticket, Deadline)
+    }
+    if list.len(arg) > 65536u64 {
+        return ticket_error(answer, ticket, TooLarge)
+    }
+    reap_hub_flights(mut intake)
+    if list.len(intake.active) >= 32u64 {
+        return ticket_error(answer, ticket, Busy)
+    }
+    let limit = match view bindings.rows[at].endpoint {
+        HubEntry(entry) => entry.bytes_max,
+        DelegatedPlaces(_) => HUB_PLACES_BYTES,
+    }
+    let Some(job_charge) = charge.task(bytes[Result[Bytes, places.HubError]], limit) else {
+        return ticket_error(answer, ticket, Busy)
+    }
+    // The relay owns its bounded request, the check copy, the reply frame and the join observer.
+    let Some(hub_allowance) = int.checked_add(job_charge, 5u64 * 65536u64 + 32768u64) else {
+        return ticket_error(answer, ticket, Busy)
+    }
+    let cancelled = latest.new(arc.new(false))
+    let (to, inbox): (Sender[HubRelayNote], Receiver[HubRelayNote]) = channel.new(2u64)
+    let (active_mark, quiesced): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let ctl = HubControl(
+        source: clone(source),
+        head: channel.sender(head),
+        clock: clock,
+        end_ns: cutoff,
+        cancelled: latest.handle(cancelled),
+        entered: latest.new(arc.new(false)),
+        outstanding: take active_mark,
+    )
+    let relay = HubRelay(
+        control: take ctl,
+        arg: take arg,
+        ticket: ticket,
+        answer: channel.sender(ticket_sender),
+        tasks: tasks,
+        notice: channel.sender(to),
+        notices: take inbox,
+        quiesced: take quiesced,
+    )
+    match task.try_spawn(tasks, bytes hub_allowance, take relay, serve_hub_relay) {
+        Ok(take task_handle) => {
+            list.push(
+                mut intake.active,
+                HubFlight(
+                    ticket: ticket,
+                    cancelled: take cancelled,
+                    notice: take to,
+                    running: take task_handle,
+                ),
+            );
+            true
+        },
+        Error(_) => ticket_error(answer, ticket, Busy),
+    }
+}
+
+type HubObserved: send {
+    tasks: Tasks,
+    job: HubJob,
+    attempt: HubAttempt,
+    note: Sender[HubRelayNote]
+}
+
+fn watch_hub_result(take watched: HubObserved) -> () waits {
+    let HubObserved(
+        tasks: tasks,
+        job: take job,
+        attempt: take attempt,
+        note: take notice,
+    ) = take watched
+    let entered = latest.handle(attempt.control.entered)
+    let budget = job.bytes_max
+    let done: Result[
+        Bytes,
+        places.HubError,
+    ] = match task.try_spawn(tasks, bytes budget, (take job, take attempt), run_hub_job) {
+        Ok(take running) => match task.join(take running) {
+            Ok(take result) => take result,
+            Error(_) => {
+                let began: bool = latest.read(entered);
+                Error(
+                    if began {
+                        Failed
+                    } else {
+                        Busy
+                    },
+                )
+            },
+        },
+        Error(_) => Error(Busy),
+    }
+    let _ = channel.send(notice, HubResult(take done))
+}
+
+fn await_hub_body(relay: HubRelay, take job: HubJob) -> Result[Bytes, places.HubError] waits {
+    let c = view relay.control
+    hub_control_open(c)?
+    let Some(budget) = charge.task(bytes[Result[Bytes, places.HubError]], job.bytes_max) else {
+        return Error(Busy)
+    }
+    let Some(watcher_bytes) = int.checked_add(budget, 73728u64) else {
+        return Error(Busy)
+    }
+    let watched = HubObserved(
+        tasks: relay.tasks,
+        job: take job,
+        attempt: HubAttempt(control: copy_hub_control(c), arg: clone(relay.arg)),
+        note: channel.sender(relay.notice),
+    )
+    let waiter = task.try_spawn(relay.tasks, bytes watcher_bytes, take watched, watch_hub_result)
+        ?=> |_| Busy
+    let noted = channel.receive_until(relay.notices, At(c.clock, c.end_ns))
+    if let Ok(HubResult(_)) = view noted {} else {
+        latest.publish(c.cancelled, arc.new(true))
+    }
+    let _ = std.task.cancel_join(take waiter)
+    match take noted {
+        Ok(HubResult(take result)) => take result,
+        _ => {
+            let began: bool = latest.read(c.entered)
+            Error(
+                if began {
+                    InDoubt
+                } else {
+                    Deadline
+                },
+            )
+        },
+    }
+}
+
+fn run_hub_relay(relay: HubRelay, take held: Receiver[()]) -> Result[Bytes, places.HubError] waits {
+    let c = view relay.control
+    hub_control_open(c)?
+    let (
+        answer,
+        inbox,
+    ): (
+        Sender[Result[HubJob, places.HubError]],
+        Receiver[Result[HubJob, places.HubError]],
+    ) = channel.new(1u64)
+    channel.try_send(
+        c.head,
+        HubPrepare(box
+            .new(HubPrepareWork(
+            held: take held,
+            control: copy_hub_control(c),
+            arg: clone(relay.arg),
+            answer: take answer,
+        ))),
+    )
+        ?=> |_| Busy
+    let job = channel.receive_until(inbox, At(c.clock, c.end_ns)) ?=> |_| Deadline
+    let prepared = job?
+    let application = match view prepared.run {
+        HubApplication(_) => true,
+        HubRegistry(..) => false
+    }
+    let completed = await_hub_body(relay, take prepared)
+    let began: bool = latest.read(c.entered)
+    if (application && began) || result.is_ok(completed) {
+        let _ = confirm_hub_call(c, false) ?=> |_| InDoubt
+    }
+    take completed
+}
+
+fn serve_hub_relay(take relay: HubRelay) -> () waits {
+    let (holding, held): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let result = run_hub_relay(relay, take held)
+    let HubRelay(
+        control: take control,
+        answer: take out,
+        ticket: ticket,
+        quiesced: take ended,
+        ..,
+    ) = take relay
+    let cancelled = latest.handle(control.cancelled)
+    let entered = latest.handle(control.entered)
+    let clock = control.clock
+    let cutoff = control.end_ns
+    let wake = channel.sender(control.head)
+    let _ = take control
+    // Every queued Head or broker turn owns this mark until its local decision returns.
+    // The slot and reply stay here while cancellation joins the last outstanding turn.
+    let _ = channel.receive(ended)
+    let stopped: bool = latest.read(cancelled)
+    let began: bool = latest.read(entered)
+    let reply: Bytes = if (stopped || host.mono_ns(clock) >= cutoff) && began {
+        hub_place_tag_reply(hub_error_byte(InDoubt))
+    } else {
+        match take result {
+            Ok(take body) => {
+                let mut payload: Bytes = list.with_capacity(1u64 + list.len(body))
+                list.push(mut payload, 0u8)
+                list.append(mut payload, body)
+                take payload
+            },
+            Error(take why) => hub_place_tag_reply(hub_error_byte(take why)),
+        }
+    }
+    write_hub_terminal(out, ticket, take reply, clock, cutoff, cancelled, began)
+    let _ = take holding
+    // try_send-drop-ok: a full inbox already wakes the Head to sweep completed work.
+    let _ = channel.try_send(wake, HeadWake)
+}
+
+type HubWrite: send =
+    OrdinaryWrite(HostOut, Sender[()])
+    | TicketWrite(HubTicket, Bytes, Clock, u64, Latest[bool], bool, Sender[()])
+
+fn ordinary_control_writes(take job: (Receiver[HostOut], Sender[HubWrite])) -> () waits {
+    let (take from, take queue) = take job
+    while let Ok(take item) = channel.receive(from) {
+        let (done, ack): (Sender[()], Receiver[()]) = channel.new(1u64)
+        if let Error(_) = channel.send(queue, OrdinaryWrite(take item, take done)) {
+            return
+        }
+        if let Error(_) = channel.receive(ack) {
+            return
+        }
+    }
+}
+
+fn write_hub_terminal(
+    to: Sender[HubWrite],
+    ticket: HubTicket,
+    take payload: Bytes,
+    clock: Clock,
+    end: u64,
+    cancelled: Latest[bool],
+    began: bool,
+) -> () waits {
+    let (done, ack): (Sender[()], Receiver[()]) = channel.new(1u64)
+    // Each admitted flight keeps its one cell until this writer acknowledges or is fenced.
+    if let Ok(
+        (),
+    ) = channel.try_send(
+        to,
+        TicketWrite(ticket, take payload, clock, end, latest.handle(cancelled), began, take done),
+    ) {
+        let _ = channel.receive(ack)
+    }
+}
+
+fn stream_hub_answer(
+    mut output: WriteHalf,
+    ticket: HubTicket,
+    payload: Bytes,
+    until: Until,
+) -> bool waits {
+    let mut header: Bytes = list.with_capacity(36u64)
+    std.codec.put_u32(mut header, int.narrow(32u64 + list.len(payload)))
+    std.codec.put_u32(mut header, 30u32)
+    for i in 0 .. 16u64 {
+        list.push(mut header, ticket.0[i])
+    }
+    std.codec.put_u64(mut header, ticket.1)
+    std.codec.put_u32(mut header, int.narrow(list.len(payload)))
+    let mut sent = 0u64
+    let size = list.len(header) + list.len(payload)
+    while sent < size {
+        let first = std.order.min(sent, list.len(header))
+        let second = int.saturating_sub(sent, list.len(header))
+        match host.send_pair(
+            mut output,
+            list.slice(header, first, list.len(header)),
+            list.slice(payload, second, list.len(payload)),
+            until,
+        ) {
+            Ok(n) if n > 0u64 => {
+                sent += n
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+type HubWriter: send {
+    tasks: Tasks,
+    output: WriteHalf,
+    ordinary: Receiver[HostOut],
+    queue: Sender[HubWrite],
+    requests: Receiver[HubWrite],
+    life: Sender[LifeEvent],
+}
+
+fn write_hub_control(take writer: HubWriter) -> bool waits {
+    let HubWriter(
+        tasks: tasks,
+        output: take output,
+        ordinary: take ordinary,
+        queue: take to,
+        requests: take inbox,
+        life: take life,
+    ) = take writer
+    let bridge = task.spawn(
+        tasks,
+        bytes HOST_ACK_BYTES,
+        (take ordinary, take to),
+        ordinary_control_writes,
+    )
+    let mut socket = take output
+    while let Ok(take next) = channel.receive(inbox) {
+        match take next {
+            OrdinaryWrite(take reply, take ack) => {
+                let (take payload, last) = match take reply {
+                    Reply(take r) => (take r, false),
+                    Last(take r) => (take r, true),
+                }
+                if !send_control(mut socket, payload) {
+                    break
+                }
+                let _ = channel.send(ack, ())
+                if last {
+                    return true
+                }
+            },
+            TicketWrite(ticket, take body, clock, end, take cancelled, began, take ack) => {
+                let now = host.mono_ns(clock)
+                let stop: bool = latest.read(cancelled)
+                let expired = now >= end || stop
+                let payload = if expired && (began || body[0u64] == 0u8) {
+                    b"\x18"
+                } else {
+                    take body
+                }
+                let until = At(
+                    clock,
+                    if expired {
+                        std.clock.deadline_after_ms(now, 10000u64)
+                    } else {
+                        end
+                    },
+                )
+                if !stream_hub_answer(mut socket, ticket, payload, until) {
+                    break
+                }
+                let _ = channel.send(ack, ())
+            },
+        }
+    }
+    let _ = channel.send(life, StopRequested(LostStop))
+    false
+}

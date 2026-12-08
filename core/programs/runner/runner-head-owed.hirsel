@@ -37,6 +37,8 @@ type Port: send {
 }
 
 type HeadPorts: send {
+    hub_catalog: Option[Sender[HubPlacesTurn]],
+    hub_flights: List[Receiver[()]],
     recorder: Option[FlightRecorder],
     // The owner number the last batch item named, so a batch costs one lookup.
     seen: u64,
@@ -48,7 +50,15 @@ type HeadPorts: send {
 }
 
 fn head_ports() -> HeadPorts {
-    HeadPorts(recorder: None, seen: 0u64, mark: 64u64, known: map.new(), front: None)
+    HeadPorts(
+        hub_catalog: None,
+        hub_flights: list.new(),
+        recorder: None,
+        seen: 0u64,
+        mark: 64u64,
+        known: map.new(),
+        front: None,
+    )
 }
 
 // A lease's OwnerLeft can be lost to a full inbox, so its port is also swept here.

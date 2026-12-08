@@ -506,7 +506,9 @@ fn prepare_row_rounds[G: send, H: shareable + inert + send](
     if !send_control(mut output, row_reply(RowsReady(take report))) {
         return Error(Deploy(ExportMismatch))
     }
-    while let Some(HostFrame(HostRows(take body))) = read_control(mut input, p.n_place, false) {
+    while let Some(
+        HostFrame(HostRows(take body)),
+    ) = read_control(mut input, p.n_place, false, p.clock, 0u64) {
         let reply = match decode_row_command(body) {
             Some(EndRows) => return Ok(()),
             Some(

@@ -389,6 +389,12 @@ fn law_hub_echo(
 ) -> Result[String, Capacity] waits {
     let attested = string.from(places.key_text(caller))
     let _ = channel.send(grant, string.from(attested))
+    if claim == caller {
+        // Keep this body in a cancellable wait after the observer sees its side effect.
+        let (keep, held): (Sender[()], Receiver[()]) = channel.new(1u64)
+        let _ = channel.receive(held)
+        let _ = take keep
+    }
     Ok(string.from(places.key_text(claim)))
 }
 
@@ -396,12 +402,13 @@ fn law_hub_grant(seed: Sender[String], h: (), input: ()) -> Result[Sender[String
     Ok(channel.sender(seed))
 }
 
-@test
-fn hub_body_receives_the_checked_birth_separately_from_forged_arguments(
-    tasks: Tasks,
+fn hub_law_setup(
     c: Clock,
     r: Random,
-) -> Result[(), store.Error] waits {
+) -> Result[
+    (store.Db, Registry[Sender[String], ()], ServingFields, String, String),
+    store.Error,
+] waits {
     let options = store.writer_opening(Memory, 268435456u64, store.default_settings())
     let mut db = store.memory(c, r, options)?
     let declared = store.declare(db, Migrate)?
@@ -419,6 +426,7 @@ fn hub_body_receives_the_checked_birth_separately_from_forged_arguments(
     let class = place_class(0u32, place_class_tag("hub", "tenant"), 2u32)
     let mut classes: List[PlaceClassBound] = list.new()
     list.push(mut classes, clone(class))
+    list.push(mut classes, place_class(1u32, place_class_tag("hub", "sessions"), 4u32))
     reconcile_place_registry(mut db, r, classes)?
     let RegistryCreated(
         birth,
@@ -448,6 +456,16 @@ fn hub_body_receives_the_checked_birth_separately_from_forged_arguments(
             endpoint: HubEntry(clone(entry)),
         ),
     )
+    list.push(
+        mut rows,
+        HubBinding(
+            source: scope_for_binding("hub", "tenant", b""),
+            source_template: None,
+            parameter: "session",
+            position: 3u64,
+            endpoint: DelegatedPlaces(scope_for_binding("hub", "sessions", b"")),
+        ),
+    )
     let mut fields = registry_open_fields(true, take classes)
     fields
         .hub_bindings = Some(HubBindings(
@@ -456,6 +474,19 @@ fn hub_body_receives_the_checked_birth_separately_from_forged_arguments(
         catalog_instance: [7u8; 16],
         rows: take rows,
     ))
+    Ok((take db, take reg, take fields, take birth, take other))
+}
+
+@test
+fn hub_body_receives_the_checked_birth_separately_from_forged_arguments(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(), store.Error] waits {
+    let (take owned, take registered, take fields, take birth, take other) = hub_law_setup(c, r)?
+    let mut db = take owned
+    let mut reg = take registered
+    let class = clone(fields.classes[0u64])
     let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let (events, life): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(1u64)
     let drain = Some(HeadDrain(
@@ -469,6 +500,7 @@ fn hub_body_receives_the_checked_birth_separately_from_forged_arguments(
         idle: None,
         fields: take fields,
     ))
+    let (active_sender, _active_receiver): (Sender[()], Receiver[()]) = channel.new(1u64)
     let ctrl = HubControl(
         source: HubCallSource(
             caller: string.from(birth),
@@ -483,14 +515,74 @@ fn hub_body_receives_the_checked_birth_separately_from_forged_arguments(
         end_ns: std.clock.deadline_after_ms(host.mono_ns(c), 10000u64),
         cancelled: latest.new(arc.new(false)),
         entered: latest.new(arc.new(false)),
+        outstanding: take active_sender,
     )
     let mut arg: Bytes = list.new()
     std.codec.put_string(mut arg, other) ?=> |_| Limit(Value)
     let mut pending: Map[u32, Bytes] = map.new()
-    let Error(Denied) = prepare_hub_worker(db, reg, drain, false, pending, ctrl, arg) else {
+    let Error(Denied) = prepare_hub_worker(db, reg, drain, false, pending, ctrl, arg, None) else {
         fail("absent call mint")
     }
     let (witness, observer): (Sender[String], Receiver[String]) = channel.new(2u64)
+    let active = hub_law_mints(tasks, take witness)
+    reg.hub_mint = grant_calls_of(active)
+    let Error(
+        Malformed,
+    ) = prepare_hub_worker(db, reg, drain, false, pending, ctrl, b"bad", None) else {
+        fail("malformed argument")
+    }
+    let Ok(take job) = prepare_hub_worker(db, reg, drain, false, pending, ctrl, arg, None) else {
+        fail("live grant")
+    }
+    let budget = job.bytes_max
+    let invocation = HubAttempt(control: copy_hub_control(ctrl), arg: clone(arg))
+    let child = task.spawn(tasks, bytes budget, (take job, take invocation), run_hub_job)
+    let Ok(HubPermission(take op)) = channel.receive(inbox) else {
+        fail("post-mint check")
+    }
+    let mut stale = copy_hub_control(ctrl)
+    stale.source.class_name = "sibling"
+    let Error(Denied) = check_hub_control(db, reg, drain, false, pending, stale, true) else {
+        fail("cross-class check")
+    }
+    assert(result.is_err(channel.try_receive(observer)))
+    let permitted = check_hub_control(db, reg, drain, false, pending, op.control, op.entering)
+    let _ = channel.send(op.answer, take permitted)
+    let Ok(Ok(reply)) = task.join(take child) else {
+        fail("worker")
+    }
+    assert(reply == arg && result.unwrap(channel.receive(observer)) == birth)
+    let Ok(take late) = prepare_hub_worker(db, reg, drain, false, pending, ctrl, arg, None) else {
+        fail("second job")
+    }
+    let second = task.spawn(
+        tasks,
+        bytes budget,
+        (take late, HubAttempt(control: copy_hub_control(ctrl), arg: clone(arg))),
+        run_hub_job,
+    )
+    let Ok(HubPermission(take held)) = channel.receive(inbox) else {
+        fail("held predispatch")
+    }
+    let _ = place_registry_remove(mut db, class, b"A", birth)?
+    let RegistryCreated(
+        reborn,
+    ) = place_registry_ensure(mut db, class, b"A", b"", None, 128u64, 128u64)? else {
+        fail("new birth")
+    }
+    assert(reborn != birth)
+    let checked = check_hub_control(db, reg, drain, false, pending, held.control, held.entering)
+    let _ = channel.send(held.answer, take checked)
+    let Ok(Error(Gone)) = task.join(take second) else {
+        fail("stale dispatch")
+    }
+    assert(result.is_err(channel.try_receive(observer)))
+    stop_grants(Some(take active))
+    store.close(take db)
+}
+
+fn hub_law_mints(tasks: Tasks, take witness: Sender[String]) -> PlaceGrants[Sender[String]] {
+    let named = code.describe(law_hub_echo)
     let mut entries = triggers.empty_entries()
     result.unwrap(triggers.allow(mut entries, result.unwrap(triggers.hub_entry(named))))
     let grants: Grants[
@@ -511,57 +603,319 @@ fn hub_body_receives_the_checked_birth_separately_from_forged_arguments(
         claim: None,
         bind: None,
     )
-    let active = start_grants(tasks, (), grant_start(take grants))
-    reg.hub_mint = grant_calls_of(active)
-    let Error(Malformed) = prepare_hub_worker(db, reg, drain, false, pending, ctrl, b"bad") else {
-        fail("malformed argument")
+    start_grants(tasks, (), grant_start(take grants))
+}
+
+type HubLawBirth: send {
+    birth: String,
+    other: String,
+    id: store.StoreId
+}
+
+type HubLawPeer: send {
+    control: Socket,
+    catalog: Socket,
+    life: Receiver[LifeEvent],
+    seen: Receiver[String],
+    who: HubLawBirth,
+    clock: Clock,
+    tasks: Tasks,
+}
+
+fn hub_law_answer(mut input: ReadHalf, c: Clock, seq: u64) -> Bytes waits {
+    let Some(PlaceHubAnswer(ticket, take raw)) = deploy_law_receive(mut input, c) else {
+        fail("no terminal for ticket \(seq)")
     }
-    let Ok(take job) = prepare_hub_worker(db, reg, drain, false, pending, ctrl, arg) else {
-        fail("live grant")
-    }
-    let budget = job.bytes_max
-    let invocation = HubAttempt(control: copy_hub_control(ctrl), arg: clone(arg))
-    let child = task.spawn(tasks, bytes budget, (take job, take invocation), run_hub_job)
-    let Ok(HubPermission(take op)) = channel.receive(inbox) else {
-        fail("post-mint check")
-    }
-    let mut stale = copy_hub_control(ctrl)
-    stale.source.class_name = "sibling"
-    let Error(Denied) = check_hub_control(db, reg, drain, false, pending, stale) else {
-        fail("cross-class check")
-    }
-    assert(result.is_err(channel.try_receive(observer)))
-    let permitted = check_hub_control(db, reg, drain, false, pending, op.control)
-    let _ = channel.send(op.answer, take permitted)
-    let Ok(Ok(reply)) = task.join(take child) else {
-        fail("worker")
-    }
-    assert(reply == arg && result.unwrap(channel.receive(observer)) == birth)
-    let Ok(take late) = prepare_hub_worker(db, reg, drain, false, pending, ctrl, arg) else {
-        fail("second job")
-    }
-    let second = task.spawn(
-        tasks,
-        bytes budget,
-        (take late, HubAttempt(control: copy_hub_control(ctrl), arg: clone(arg))),
-        run_hub_job,
+    assert(ticket.0 == [9u8; 16] && ticket.1 == seq)
+    take raw
+}
+
+fn hub_law_command(
+    p: HubLawBirth,
+    seq: u64,
+    index: u32,
+    source: String,
+    end: u64,
+    payload: Bytes,
+) -> HostCommand {
+    HostHubCall(
+        ([9u8; 16], seq),
+        string.from(p.birth),
+        3u64,
+        5u64,
+        string.from(source),
+        b"",
+        p.id.hi,
+        p.id.lo,
+        3u64,
+        index,
+        end,
+        clone(payload),
     )
-    let Ok(HubPermission(take held)) = channel.receive(inbox) else {
-        fail("held predispatch")
+}
+
+fn hub_law_catalog(take work: (Socket, Clock, u64, Bytes)) -> () waits {
+    let (take catalog_socket, c, until, take key) = take work
+    let (take catalog_in, take catalog_out) = net.split(take catalog_socket)
+    let mut cat_read = take catalog_in
+    let mut cat_write = take catalog_out
+    let Some(frame) = hub_read_frame_until(mut cat_read, At(c, until), 65536u64) else {
+        fail("no Catalog admission")
     }
-    let _ = place_registry_remove(mut db, class, b"A", birth)?
-    let RegistryCreated(
-        reborn,
-    ) = place_registry_ensure(mut db, class, b"A", b"", None, 128u64, 128u64)? else {
-        fail("new birth")
+    assert(frame[0u64] == 1u8)
+    let mut at = 1u64
+    assert(hub_places_field(frame, mut at) == Some(clone(key)))
+    assert(hub_places_field(frame, mut at) == Some(b"seed"))
+    assert(hub_places_word(frame, mut at) == Some(1u64))
+    assert(hub_write_u64_frame(mut cat_write, b"\x00"))
+}
+
+fn hub_law_drive(take p: HubLawPeer) -> () waits {
+    let HubLawPeer(
+        control: take socket,
+        catalog: take catalog_socket,
+        life: take life,
+        seen: take observed,
+        who: take who,
+        clock: c,
+        tasks: tasks,
+    ) = take p
+    let (take from, take to) = net.split(take socket)
+    let mut input = take from
+    let mut output = take to
+    let mut claim: Bytes = list.new()
+    result.unwrap(std.codec.put_string(mut claim, who.other))
+    let origin = lifecycle_epoch_word(c) - 1u64
+    let end = int.saturating_add(origin, std.clock.deadline_after_ms(host.mono_ns(c), 10000u64))
+    deploy_law_send(mut output, hub_law_command(who, 1u64, 0u32, "tenant", end, claim))
+    assert(hub_law_answer(mut input, c, 1u64) == b"\x05")
+    deploy_law_send(mut output, HostStoreAccepted)
+    let StoreAccepted(
+        take ack,
+        false,
+    ) = result.unwrap(channel.receive_until(life, At(c, end - origin))) else {
+        fail("acceptance")
     }
-    assert(reborn != birth)
-    let checked = check_hub_control(db, reg, drain, false, pending, held.control)
-    let _ = channel.send(held.answer, take checked)
-    let Ok(Error(Gone)) = task.join(take second) else {
-        fail("stale dispatch")
+    result.unwrap(channel.send(ack, ()))
+    deploy_law_send(mut output, hub_law_command(who, 1u64, 0u32, "tenant", end, claim))
+    deploy_law_send(mut output, HostHubCancel(([9u8; 16], 1u64)))
+    deploy_law_send(mut output, hub_law_command(who, 2u64, 0u32, "sibling", end, claim))
+    assert(hub_law_answer(mut input, c, 2u64) == b"\x04")
+    deploy_law_send(mut output, hub_law_command(who, 3u64, 0u32, "tenant", origin, claim))
+    assert(hub_law_answer(mut input, c, 3u64) == b"\x14")
+    deploy_law_send(mut output, hub_law_command(who, 4u64, 2u32, "tenant", end, claim))
+    assert(hub_law_answer(mut input, c, 4u64) == b"\x04")
+    assert(result.is_err(channel.try_receive(observed)))
+    deploy_law_send(mut output, hub_law_command(who, 5u64, 0u32, "tenant", end, claim))
+    let echoed = hub_law_answer(mut input, c, 5u64)
+    let mut expected: Bytes = b"\x00"
+    list.append(mut expected, claim)
+    assert(
+        echoed == expected
+            && result.unwrap(channel.receive_until(observed, At(c, end - origin))) == who.birth,
+    )
+    let mut key: Bytes = b"\x29"
+    list.append(mut key, string.as_bytes(who.birth))
+    list.append(mut key, b"\x02s1")
+    let codec: std.codec.Codec[places.DelegateReq] = std.codec.of()
+    let reply_codec: std.codec.Codec[places.DelegateReply] = std.codec.of()
+    let mut requested: Bytes = list.new()
+    result
+        .unwrap(std.codec.encode(
+        codec,
+        mut requested,
+        places.DelegateReq(prefix: b"", template: None, op: Ensure(clone(key), b"seed")),
+    ))
+    deploy_law_send(mut output, hub_law_command(who, 6u64, 1u32, "tenant", end, requested))
+    let cat = task.spawn(
+        tasks,
+        bytes 262144u64,
+        (take catalog_socket, c, end - origin, clone(key)),
+        hub_law_catalog,
+    )
+    let raw = hub_law_answer(mut input, c, 6u64)
+    if let Error(Failed(causes)) = task.join(take cat) {
+        fail("catalog: \(std.task.causes_text(causes))")
     }
-    assert(result.is_err(channel.try_receive(observer)))
+    if raw[0u64] != 0u8 {
+        fail("delegated ensure terminal \(raw[0u64])")
+    }
+    let Ok(
+        EnsuredResult(Ok(Created(created))),
+    ) = std.codec.decode(reply_codec, list.slice(raw, 1u64, list.len(raw))) else {
+        fail("expected delegated creation")
+    }
+    let mut list_call: Bytes = list.new()
+    result
+        .unwrap(std.codec.encode(
+        codec,
+        mut list_call,
+        places.DelegateReq(prefix: b"", template: None, op: List(None, 4u32)),
+    ))
+    deploy_law_send(mut output, hub_law_command(who, 7u64, 1u32, "tenant", end, list_call))
+    let listed = hub_law_answer(mut input, c, 7u64)
+    assert(listed[0u64] == 0u8)
+    let Ok(
+        ListedResult(Ok(items)),
+    ) = std.codec.decode(reply_codec, list.slice(listed, 1u64, list.len(listed))) else {
+        fail("expected delegated page")
+    }
+    assert(
+        list.len(items) == 1u64
+            && items[0u64].key == key
+            && items[0u64].reach.place == created.place
+            && items[0u64].reach.base == created.base,
+    )
+    let mut held: Bytes = list.new()
+    result.unwrap(std.codec.put_string(mut held, who.birth))
+    deploy_law_send(mut output, hub_law_command(who, 8u64, 0u32, "tenant", end, held))
+    assert(result.unwrap(channel.receive_until(observed, At(c, end - origin))) == who.birth)
+    deploy_law_send(mut output, HostHubCancel(([9u8; 16], 8u64)))
+    assert(hub_law_answer(mut input, c, 8u64) == b"\x18")
+    deploy_law_send(mut output, hub_law_command(who, 9u64, 0u32, "tenant", end, claim))
+    assert(hub_law_answer(mut input, c, 9u64) == expected)
+    assert(result.unwrap(channel.receive_until(observed, At(c, end - origin))) == who.birth)
+}
+
+fn hub_law_supervise(
+    take work: (Tasks, HubLawPeer, Latest[PlaceOrder], Sender[HeadInput]),
+) -> () waits {
+    let (tasks, take peer, take orders, take head) = take work
+    let child = task.spawn(tasks, bytes 4194304u64, take peer, hub_law_drive)
+    let ran = task.join(take child)
+    raise_order(orders, false, true, true, false)
+    let _ = channel.send(head, HeadWake)
+    if let Error(Failed(causes)) = ran {
+        fail(std.task.causes_text(causes))
+    }
+    assert(result.is_ok(ran))
+}
+
+@test
+fn host_lifecycle_dispatches_only_authorized_hub_tickets(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+    n: Net,
+) -> Result[(), store.Error] waits {
+    let (take db, take registered, take fields, take birth, take other) = hub_law_setup(c, r)?
+    let mut reg = take registered
+    let (witness, observer): (Sender[String], Receiver[String]) = channel.new(2u64)
+    let active = hub_law_mints(tasks, take witness)
+    reg.hub_mint = grant_calls_of(active)
+    let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
+    let (events, life): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(16u64)
+    let (take controller, take peer) = cold_control_pair(n)
+    let (take manager_client, take manager) = cold_control_pair(n)
+    let (take upstream, take catalog) = cold_control_pair(n)
+    let Some(
+        (take broker, take manager_to),
+    ) = start_hub_places_task(
+        tasks,
+        channel.sender(to),
+        fields.classes,
+        Some((take manager, take upstream)),
+    ) else {
+        fail("manager startup")
+    }
+    let Some(
+        take attached,
+    ) = result
+        .unwrap(start_host_control(
+        Some(LifecycleStartup(
+            stream: take controller,
+            scratch: d,
+            read_control: code.describe(read_control),
+        )),
+        tasks,
+        c,
+        16777216u64,
+        16777216u64,
+        to,
+        events,
+        fields.hub_bindings,
+        false,
+    )) else {
+        fail("controller startup")
+    }
+    let orders = place_order()
+    let who = HubLawBirth(birth: take birth, other: take other, id: store.identity(db))
+    let driver = task.spawn(
+        tasks,
+        bytes 8388608u64,
+        (
+            tasks,
+            HubLawPeer(
+                control: take peer,
+                catalog: take catalog,
+                life: take life,
+                seen: take observer,
+                who: take who,
+                clock: c,
+                tasks: tasks,
+            ),
+            latest.handle(orders),
+            channel.sender(to),
+        ),
+        hub_law_supervise,
+    )
+    let (head_events, _head_events): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(8u64)
+    let drain = Some(HeadDrain(
+        events: take head_events,
+        window: latest.new(arc.new(None)),
+        clock: c,
+        tasks: tasks,
+        head_to: channel.sender(to),
+        n_place: 16777216u64,
+        cut: result.unwrap(cut_activity()),
+        idle: None,
+        fields: take fields,
+    ))
+    let Mailbox(to: take out, ..) = result.unwrap(mailbox(8u64, RowsOnly))
+    let mut hd = Head(
+        publisher_funded: store.reader_pins_active(db),
+        db: take db,
+        publish_images: true,
+        anonymous: anonymous_streams(),
+        r: take reg,
+        h: arc.new(()),
+        out: take out,
+        busy: map.new(),
+        waiting: list.new(),
+        group: list.new(),
+        last: None,
+        held: list.new(),
+        wakes: false,
+        minted: 0u64,
+        ports: head_ports(),
+        cut: false,
+        trigger_drive: None,
+        parked: list.new(),
+        recovery: None,
+        session: None,
+        desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, r, 1000000),
+    )
+    hd.ports.hub_catalog = Some(take manager_to)
+    let mut tables: Option[triggers.Tables] = None
+    let mut cleanup: Option[(SessionId, CloseCause)] = None
+    let served = serve_head(mut hd, take inbox, orders, take drain, mut tables, mut cleanup)
+    let ran = task.join(take driver)
+    let _ = take manager_client
+    let _ = take attached
+    if let Error(Failed(causes)) = std.task.cancel_join(take broker) {
+        fail("broker: \(std.task.causes_text(causes))")
+    }
     stop_grants(Some(take active))
-    store.close(take db)
+    let Head(db: take owned, ..) = take hd
+    store.close(take owned)?
+    if let Error(Failed(causes)) = ran {
+        fail(std.task.causes_text(causes))
+    }
+    assert(result.is_ok(ran))
+    let _ = served?
+    Ok(())
 }
