@@ -36,6 +36,21 @@ fn make(frozen: bool) -> FrozenBytes {
     bytebuf.freeze(take heap)
 }
 
+// expect: run joined_frozen_view(true) = true
+// expect: run joined_frozen_view(false) = true
+fn joined_frozen_view(literal: bool) -> bool {
+    let selected = match literal {
+        true => bytebuf.as_bytes(b"static"),
+        false => bytebuf.as_bytes(make(false)),
+    }
+    let copied: Bytes = clone(selected)
+    if literal {
+        copied == b"static"
+    } else {
+        copied == b"abcdefghi"
+    }
+}
+
 fn literal_refusal(frozen: bool) -> u64 {
     let outer = isolate(
         fn() -> Result[u64, Capacity] {

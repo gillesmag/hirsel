@@ -448,7 +448,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        let id = self.runtime_type(result, n)?;
+        let id = self.place_row(result, "a frozen byte view needs its byte carrier", n)?;
         let to = self.result_slot(PlaceTy::Declared(id), n);
         let uint = scalar(Scalar::U64);
         let u = Ty::Scalar(Scalar::U64);
