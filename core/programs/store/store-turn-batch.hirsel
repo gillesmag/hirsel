@@ -16,6 +16,7 @@ type TurnBatch {
     wall_ms: u64,
     dir_journal: bool,
     has_followers: bool,
+    // Only the unordered suffix needs a second copy of each key.
     stream_index: Map[Bytes, u64],
     stream_edits: List[TurnStreamEdit],
     stream_copy_bound: u64,
@@ -173,10 +174,16 @@ fn flush_turn_streams(mut db: Db) -> Result[(), Error] {
     if count == 0u64 {
         return Ok(())
     }
+    let prefix = count - map.len(db.turn_batch.stream_index)
     let mut rows = pages.new_data_rows()
+    if count > 2 {
+        list.reserve(mut rows.rest, count - 2)
+    }
     for i in 0u64 .. count {
         let key = replace(mut db.turn_batch.stream_edits[i].key, list.new())
-        let _ = map.remove(mut db.turn_batch.stream_index, key)
+        if i >= prefix {
+            let _ = map.remove(mut db.turn_batch.stream_index, key)
+        }
         if db.turn_batch.stream_edits[i].cancelled {
             let _ = replace(mut db.turn_batch.stream_edits[i].value, None)
             continue
@@ -259,10 +266,41 @@ fn reserve_turn_stream_edits(mut tb: TurnBatch, extra: u64) -> Result[(), Capaci
     list.try_reserve(mut tb.stream_edits, extra)
 }
 
+// The prefix stays strictly increasing, including cancelled entries. A new
+// out-of-order key starts the indexed suffix. Repeated edits keep their slot.
+fn turn_stream_slot(tb: TurnBatch, key: Bytes, prefix: u64) -> Option[u64] {
+    if prefix != 0 && key == tb.stream_edits[0u64].key {
+        return Some(0u64)
+    }
+    let mut lo = 1u64
+    let mut hi = prefix
+    while lo < hi limit int.saturating_sub(hi, lo) {
+        let mid = lo + (hi - lo) / 2
+        match list.compare_bytes(tb.stream_edits[mid].key, key) {
+            Less => {
+                lo = mid + 1
+            },
+            Greater => {
+                hi = mid
+            },
+            Equal => return Some(mid),
+        }
+    }
+    option.copied(map.get(tb.stream_index, key))
+}
+
 fn coalesce_turn_stream_edits(mut tb: TurnBatch, take replies: pages.DataRows) {
     let count = pages.data_row_count(replies)
     let mut rows = take replies
-    for slot in 0u64 .. count {
+    // append_window stages the queue header last. Visit it first so a
+    // single queue's header, prefix trims and appends arrive in key order.
+    // The per-call journal frame is already encoded in its original order.
+    for i in 0u64 .. count {
+        let slot = if i == 0 {
+            count - 1
+        } else {
+            i - 1
+        }
         let op = if slot < 2u64 {
             replace(
                 mut rows.first[slot],
@@ -275,7 +313,16 @@ fn coalesce_turn_stream_edits(mut tb: TurnBatch, take replies: pages.DataRows) {
             )
         }
         let format.DataOp(key: take key, value: take value, ..) = take op
-        if let Some(idx) = option.copied(map.get(tb.stream_index, key)) {
+        let n = list.len(tb.stream_edits)
+        let prefix = n - map.len(tb.stream_index)
+        let ascending = n == prefix
+            && (n == 0 || list.compare_bytes(tb.stream_edits[n - 1].key, key) == Less)
+        let prior = if ascending {
+            None
+        } else {
+            turn_stream_slot(tb, key, prefix)
+        }
+        if let Some(idx) = prior {
             if option.is_none(value) && tb.stream_edits[idx].created_in_turn {
                 tb.stream_edits[idx].value = None
                 tb.stream_edits[idx].cancelled = true
@@ -285,8 +332,9 @@ fn coalesce_turn_stream_edits(mut tb: TurnBatch, take replies: pages.DataRows) {
             }
         } else {
             let created = option.is_some(value) && format.stream_entry_index(key)
-            let idx = list.len(tb.stream_edits)
-            map.insert(mut tb.stream_index, clone(key), idx)
+            if !ascending {
+                map.insert(mut tb.stream_index, clone(key), n)
+            }
             list.push(
                 mut tb.stream_edits,
                 TurnStreamEdit(

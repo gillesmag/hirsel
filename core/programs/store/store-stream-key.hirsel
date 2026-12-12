@@ -157,23 +157,23 @@ pub fn queue_window_bytes(window: QueueWindow) -> Result[Bytes, types.Failure] {
         Some(pair) => pair,
         None => (0u64, [0u8; 32]),
     }
-    let fields = WindowFields(
-        binding: window.binding,
-        epoch: window.epoch,
-        has_cursor: option.is_some(window.cursor),
-        cursor: match window.cursor {
-            Some(c) => c,
-            None => 0u64
-        },
-        has_latest: option.is_some(window.latest),
-        position: p,
-        digest: digest,
-        retained_bytes: window.retained_bytes,
-    )
-    let mut raw: Bytes = list.new()
+    // Format 25 stores WindowFields in declaration order. Inline byte arrays
+    // have no length prefix. Reserve the complete header before appending them.
+    let mut raw: Bytes = list.with_capacity(99)
     list.push(mut raw, QUEUE_HEADER_TAG)
-    let codec: std.codec.Codec[WindowFields] = std.codec.of()
-    std.codec.encode(codec, mut raw, fields) ?=> |_| Limit(Value)
+    let _ = bytebuf.append_inline(mut raw, window.binding.generation, 0, 16)
+    let _ = bytebuf.append_inline(mut raw, window.binding.token, 0, 16)
+    list.put_word_le(mut raw, window.epoch)
+    std.codec.put_bool(mut raw, option.is_some(window.cursor))
+    let cursor = match window.cursor {
+        Some(c) => c,
+        None => 0u64,
+    }
+    list.put_word_le(mut raw, cursor)
+    std.codec.put_bool(mut raw, option.is_some(window.latest))
+    list.put_word_le(mut raw, p)
+    let _ = bytebuf.append_inline(mut raw, digest, 0, 32)
+    list.put_word_le(mut raw, window.retained_bytes)
     Ok(take raw)
 }
 

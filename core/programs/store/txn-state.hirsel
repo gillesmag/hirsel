@@ -996,6 +996,20 @@ pub fn save_data_op(
     if !beneath {
         next_slot += 1
     }
+    push_new_op(mut ops, take key, take value, prior)
+    if beneath {
+        (pages.OPEN_FRAME_TAIL, None)
+    } else {
+        (at, None)
+    }
+}
+
+fn push_new_op(
+    mut ops: pages.DataOps,
+    take key: Bytes,
+    take value: Option[format.StagedValue],
+    prior: Option[u32],
+) {
     let slot_order = pages.data_row_count(ops.rows)
     let hashed = map.len(ops.slots) != 0
     if hashed {
@@ -1013,11 +1027,6 @@ pub fn save_data_op(
         for slot in 0 .. slot_order + 1 {
             map.insert(mut ops.slots, clone(pages.data_row(ops.rows, slot).key), slot)
         }
-    }
-    if beneath {
-        (pages.OPEN_FRAME_TAIL, None)
-    } else {
-        (at, None)
     }
 }
 

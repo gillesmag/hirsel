@@ -572,6 +572,8 @@ fn journal_refused_group_suffix(
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let _ = manage_journal_groups(mut db)
     let first = journal_put_ticket(mut db, rows, 1)?
+    let seq = file_seq(db)
+    let end = file_end(db)
     // Exhaust the journal allowance after the first frame.
     if let Some(mut state) = db.disk {
         state.options.journal_limit = queue_accounting(state).uncovered
@@ -587,19 +589,17 @@ fn journal_refused_group_suffix(
     let Refused(Journal(_)) = take refused else {
         return Error(Missing("journal refusal"))
     }
-    let seq = file_seq(db)
-    let end = file_end(db)
+    if file_seq(db) != seq || file_end(db) != end {
+        return Error(Missing("refusal moved journal end"))
+    }
     durable(mut db, first)?
-    close(take db)?
-    let raw = read_journal_prefix(
-        dir,
-        result.unwrap(manifest.disk_path("j-", seq, "")),
-        (end + 4095) / 4096 * 4096,
-    )?
-    for b in list.slice(raw, end, list.len(raw)) {
-        if b != 0u8 {
-            return Error(Missing("refused bytes reached disk"))
-        }
+    // Keep this segment for replay. A clean-close checkpoint can retire it.
+    close_without_cut(take db)?
+    // Directory appends the exact frame bytes without block padding.
+    let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
+    let info = host.stat(dir, path) ?=> Io
+    if info.size != end {
+        return Error(Missing("refused bytes reached disk"))
     }
     let mut reopened = open_funded(tasks, dir, c, r, options)?
     let recovered = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?

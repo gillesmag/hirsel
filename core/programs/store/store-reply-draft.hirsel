@@ -181,63 +181,60 @@ fn stage_ordered_reply(
     reply_max: u64,
     body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[Bytes, Bytes],
 ) -> Result[Bytes, ServeReply] {
-    let returned: core.Cell[Option[Result[Bytes, Bytes]]] = cell.new(Some(body(mut draft, writes)))
-    apply_body(
-        mut draft,
-        writes,
-        scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
-            let Some(take answer) = cell.replace(returned, None) else {
-                fail("store: a staged reply is saved once")
-            }
-            match txn.take_tx_refusal(mut tx.inner) {
-                Some(Memory(problem)) => return Error(BodyStop(OutOfBytes(problem))),
-                Some(Reply(problem)) => return Error(BodyStop(ReplyMax(problem))),
-                None => (),
-            }
-            let (success, take output) = match take answer {
-                Ok(take payload) => {
-                    match txn.tx_index_conflict(tx.inner) {
-                        Some(Duplicate(name)) => return Error(BodyStop(Conflict(clone(name)))),
-                        Some(Drifted(name)) => return Error(StoreFailure(Drift(clone(name)))),
-                        None => (),
-                    }
-                    (true, take payload)
-                },
-                Error(take payload) => (false, take payload),
-            }
-            if list.len(output) > reply_max {
-                return Error(BodyStop(ReplyMax(Capacity(
-                    requested: list.len(output),
-                    available: reply_max,
-                ))))
-            }
-            let disposition = if success {
-                0u8
-            } else {
-                1u8
-            }
-            match failure_result_from_rep(txn.append_window(
-                mut tx.inner,
-                stream,
-                grant,
-                p,
-                digest.b,
-                entry,
-                bound,
-                disposition,
-                output,
-            )) {
-                Ok(()) => (),
-                Error(Full(Allocation(problem))) => return Error(BodyStop(OutOfBytes(problem))),
-                Error(take problem) => return Error(StoreFailure(take problem)),
-            }
-            if success {
-                Ok(take output)
-            } else {
-                Error(KeptReply(take output))
-            }
-        },
-    )
+    let answer = body(mut draft, writes)
+    // The body has returned its state. Stage the reply directly on that state
+    // without moving it through another Tx or capturing the answer in a Cell.
+    if let Some(mut tx) = draft.state {
+        match txn.take_tx_refusal(mut tx) {
+            Some(Memory(problem)) => return Error(BodyStop(OutOfBytes(problem))),
+            Some(Reply(problem)) => return Error(BodyStop(ReplyMax(problem))),
+            None => (),
+        }
+        let (success, take output) = match take answer {
+            Ok(take payload) => {
+                match txn.tx_index_conflict(tx) {
+                    Some(Duplicate(name)) => return Error(BodyStop(Conflict(clone(name)))),
+                    Some(Drifted(name)) => return Error(StoreFailure(Drift(clone(name)))),
+                    None => (),
+                }
+                (true, take payload)
+            },
+            Error(take payload) => (false, take payload),
+        }
+        if list.len(output) > reply_max {
+            return Error(BodyStop(ReplyMax(Capacity(
+                requested: list.len(output),
+                available: reply_max,
+            ))))
+        }
+        let disposition = if success {
+            0u8
+        } else {
+            1u8
+        }
+        match failure_result_from_rep(txn.append_window(
+            mut tx,
+            stream,
+            grant,
+            p,
+            digest.b,
+            entry,
+            bound,
+            disposition,
+            output,
+        )) {
+            Ok(()) => (),
+            Error(Full(Allocation(problem))) => return Error(BodyStop(OutOfBytes(problem))),
+            Error(take problem) => return Error(StoreFailure(take problem)),
+        }
+        if success {
+            Ok(take output)
+        } else {
+            Error(KeptReply(take output))
+        }
+    } else {
+        fail("store: transaction body has no active draft")
+    }
 }
 
 fn stage_conclusion(mut db: Db, complete: Completion, output: Bytes) -> Stage[Bytes, ServeReply] {

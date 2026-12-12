@@ -123,17 +123,20 @@ pub fn stream_edit[Event: inert + shareable + send](
     take value: Option[Bytes],
     call_size: u64,
 ) -> Result[(), types.Failure] {
-    stream_edit_inner(mut tx, take key, take value, None, call_size)
+    stream_edit_inner(mut tx, take key, take value, None, call_size, false)
 }
 
-pub fn stream_edit_known_prior[Event: inert + shareable + send](
+// On a clean draft each queue contributes one header and distinct entry
+// parts. The trimmed positions precede the append, and no control row is
+// written. A layered draft still checks for replacements in all layers.
+fn window_edit[Event: inert + shareable + send](
     mut tx: TxState[Event],
     take key: Bytes,
     take value: Option[Bytes],
     known_old_charge: u64,
-    call_size: u64,
+    clean: bool,
 ) -> Result[(), types.Failure] {
-    stream_edit_inner(mut tx, take key, take value, Some(known_old_charge), call_size)
+    stream_edit_inner(mut tx, take key, take value, Some(known_old_charge), 0, clean)
 }
 
 fn stream_edit_inner[Event: inert + shareable + send](
@@ -142,6 +145,7 @@ fn stream_edit_inner[Event: inert + shareable + send](
     take value: Option[Bytes],
     known_old: Option[u64],
     call_size: u64,
+    distinct: bool,
 ) -> Result[(), types.Failure] {
     if list.len(key) > 4096 {
         return Error(Limit(Key))
@@ -157,7 +161,8 @@ fn stream_edit_inner[Event: inert + shareable + send](
     }
     let mut extra = 0u64
     if let Some(frame_bytes) = tx.frame_bytes {
-        let control_staged = pages.old_data_op_size(tx.stream_ops, tx.below, true, b"") != 0u64
+        let control_staged = !distinct
+            && pages.old_data_op_size(tx.stream_ops, tx.below, true, b"") != 0u64
         let section_is_new = if list.len(key) == 0u64 {
             !control_staged
         } else {
@@ -173,8 +178,13 @@ fn stream_edit_inner[Event: inert + shareable + send](
         } else {
             0u64
         }
+        let replaced = if distinct {
+            0u64
+        } else {
+            pages.old_data_op_size(tx.stream_ops, tx.below, true, key)
+        }
         extra = int.saturating_add(
-            tx.extra_bytes - pages.old_data_op_size(tx.stream_ops, tx.below, true, key),
+            tx.extra_bytes - replaced,
             head + 5 + list.len(key) + payload + call_size,
         )
         if int.saturating_add(frame_bytes, extra) - data_head - 16
@@ -184,6 +194,8 @@ fn stream_edit_inner[Event: inert + shareable + send](
     }
     let old_charge = if tx.retain_old {
         0u64
+    } else if distinct {
+        option.unwrap(known_old)
     } else {
         match transaction_stream_staged(tx, key) {
             Some(Some(old)) => entry(key, old),
@@ -203,15 +215,20 @@ fn stream_edit_inner[Event: inert + shareable + send](
         Some(take encoded) => Some(pages.stage_value(take encoded, tx_roots(tx).streams.inline)),
         None => None,
     }
-    let _ = save_data_op(
-        mut tx.stream_ops,
-        tx.below,
-        true,
-        mut tx.streams,
-        take key,
-        take raw,
-        None,
-    )
+    if distinct {
+        push_new_op(mut tx.stream_ops, take key, take raw, None)
+        tx.streams += 1
+    } else {
+        let _ = save_data_op(
+            mut tx.stream_ops,
+            tx.below,
+            true,
+            mut tx.streams,
+            take key,
+            take raw,
+            None,
+        )
+    }
     tx.resident = int.saturating_add(int.saturating_sub(tx.resident, old_charge), charge)
     tx.extra_bytes = extra
     tx.window_commit = None

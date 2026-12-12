@@ -44,7 +44,7 @@ fn window_write_replacing[Event: inert + shareable + send](
     // Every encoded QueueWindow has identical fixed byte width, so replacing an
     // existing header has known prior charge equal to the new header's charge.
     let known_old = entry(stream, encoded)
-    stream_edit_known_prior(mut tx, types.copied(stream)?, Some(take encoded), known_old, 0u64)
+    window_edit(mut tx, types.copied(stream)?, Some(take encoded), known_old, true)
 }
 
 pub fn entry_parts(reply_size: u64) -> u64 {
@@ -81,6 +81,7 @@ fn write_window_entry[Event: inert + shareable + send](
     bound: u64,
     disposition: u8,
     reply: Bytes,
+    clean: bool,
 ) -> Result[(), types.Failure] {
     let size = list.len(reply)
     if list.len(entry_key)
@@ -101,22 +102,16 @@ fn write_window_entry[Event: inert + shareable + send](
     std.codec.put_u32(mut head, int.truncate(size))
     list.append(mut head, entry_key)
     list.append(mut head, list.slice(reply, 0, first))
-    stream_edit_known_prior(
-        mut tx,
-        format.stream_entry_key(stream, p, 0),
-        Some(take head),
-        0u64,
-        0u64,
-    )?
+    window_edit(mut tx, format.stream_entry_key(stream, p, 0), Some(take head), 0u64, clean)?
     for part in 1 .. entry_parts(size) {
         let start = part * format.STREAM_CHUNK_BYTES
         let end = order.min(size, start + format.STREAM_CHUNK_BYTES)
-        stream_edit_known_prior(
+        window_edit(
             mut tx,
             format.stream_entry_key(stream, p, int.truncate(part)),
             Some(types.copied(list.slice(reply, start, end))?),
             0u64,
-            0u64,
+            clean,
         )?
     }
     Ok(())
@@ -226,12 +221,12 @@ fn trim_window_known[Event: inert + shareable + send](
             } else {
                 0u64
             }
-            stream_edit_known_prior(
+            window_edit(
                 mut tx,
                 format.stream_entry_key(trim.stream, p, int.truncate(part)),
                 None,
                 known_old,
-                0u64,
+                true,
             )?
         }
         debit += slot_charge
@@ -315,7 +310,7 @@ pub fn append_window[Event: inert + shareable + send](
             }
         }
     }
-    write_window_entry(mut tx, stream, p, digest, entry_key, bound, disposition, reply)?
+    write_window_entry(mut tx, stream, p, digest, entry_key, bound, disposition, reply, clean)?
     let added_charge = window_entry_charge(stream, list.len(entry_key), list.len(reply))
     let added_parts = entry_parts(list.len(reply))
     header.latest = Some((p, digest))

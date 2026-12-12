@@ -291,6 +291,11 @@ pub fn ordered_slot(order: format.DataOrder, slot_order: u64) -> u64 noalloc {
     match order {
         InOrder => slot_order,
         ReversePair => 1 - slot_order,
+        LastFirst(last) => if slot_order == 0 {
+            last
+        } else {
+            slot_order - 1
+        },
         SortedSlots(slots) => slots[slot_order],
     }
 }

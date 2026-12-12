@@ -15,6 +15,20 @@ pub fn data_order(ops: DataRows) -> Result[format.DataOrder, Capacity] {
     if rows_ascending(ops) {
         return Ok(InOrder)
     }
+    // A window stages its increasing trims and chunks before its header.
+    // Both the journal and the single-call inline plan need the header first.
+    if list.compare_bytes(data_row(ops, n - 1).key, data_row(ops, 0).key) == Less {
+        let mut i = 1u64
+        while i < n - 1 limit n {
+            if list.compare_bytes(data_row(ops, i - 1).key, data_row(ops, i).key) != Less {
+                break
+            }
+            i += 1
+        }
+        if i == n - 1 {
+            return Ok(LastFirst(n - 1))
+        }
+    }
     let mut slots: List[u64] = list.new()
     list.try_reserve(mut slots, n)?
     for slot_order in 0 .. n {

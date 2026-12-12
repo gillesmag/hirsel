@@ -423,3 +423,65 @@ fn test_store_crash_sim_turn_batch(tasks: Tasks) -> Result[(), String] waits {
     }
     Ok(())
 }
+
+@test
+fn ordered_format_25_window_bytes() -> Result[(), ()] {
+    let binding = queue_binding([0x42u8; 16], [0xfeu8; 16])
+    let epoch = 0x0102030405060708u64
+    let digest = request_digest(b"entry", b"payload").b
+    let position = 0x1020304050607080u64
+    let codec: std.codec.Codec[
+        (u8, format.QueueBinding, u64, bool, u64, bool, u64, Inline[u8, 32], u64),
+    ] = std.codec.of()
+    for mode in 0u64 .. 3u64 {
+        let cursor = if mode >= 2 {
+            Some(position - 1)
+        } else {
+            None
+        }
+        let latest = if mode > 0 {
+            Some((position, digest))
+        } else {
+            None
+        }
+        let retained = if mode == 0 {
+            0u64
+        } else {
+            0x1234u64
+        }
+        let window = format.QueueWindow(binding, epoch, cursor, latest, retained_bytes: retained)
+        let mut expected: Bytes = list.new()
+        result
+            .unwrap(std.codec.encode(
+            codec,
+            mut expected,
+            (
+                3u8,
+                binding,
+                epoch,
+                mode >= 2,
+                if mode >= 2 {
+                    position - 1
+                } else {
+                    0u64
+                },
+                mode > 0,
+                if mode > 0 {
+                    position
+                } else {
+                    0u64
+                },
+                if mode > 0 {
+                    digest
+                } else {
+                    [0u8; 32]
+                },
+                retained,
+            ),
+        ))
+        if result.unwrap(format.queue_window_bytes(window)) != expected {
+            return Error(())
+        }
+    }
+    Ok(())
+}

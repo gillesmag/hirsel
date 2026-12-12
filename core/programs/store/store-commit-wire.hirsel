@@ -1,4 +1,4 @@
-pub type DataOrder = InOrder | ReversePair | SortedSlots(List[u64])
+pub type DataOrder = InOrder | ReversePair | LastFirst(u64) | SortedSlots(List[u64])
 
 pub fn stored_prior(raw: Option[View[Bytes]]) -> u32 {
     match raw {
