@@ -300,6 +300,9 @@ fn switch_generation[G: send, H: shareable + inert + send, A: send](
             let Ok(take applied) = channel.receive(published) else {
                 return Error(Lost)
             }
+            // The activation commits outside a write group. Release its snapshot before
+            // Regenerate so changed queries and new subscribers see the same durable cut.
+            upkeep_release(mut head)?
             head.r = take next
             // A service call admitted on the replaced generation is refused from here on,
             // including one already queued behind the pause.

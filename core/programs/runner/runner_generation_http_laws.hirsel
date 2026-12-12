@@ -713,7 +713,7 @@ fn http_switch_law(
     let Ok((take verdict, _)) = take submitted else {
         fail("the candidate did not reach the head")
     }
-    let Ok(Ok(_)) = channel.receive(verdict) else {
+    let Ok(Ok(activated)) = channel.receive(verdict) else {
         fail("the head did not activate the successor")
     }
     let opened = match hold {
@@ -780,6 +780,12 @@ fn http_switch_law(
                 let mut reading = take input
                 let mut seen = HttpSwitchStream(sent: list.new(), closed: false)
                 http_switch_stream(c, mut reading, mut seen, Some(b"data:"), 4000u64)
+                // No writes follow the switch. The first event must resume at the activation.
+                let id = store.StoreId(hi: store_id.0, lo: store_id.1)
+                let position = http_position(id, activated)
+                if !http_switch_has(seen.sent, string.as_bytes("id: \(position)\n")) {
+                    fail("the successor subscription did not publish the activation position")
+                }
                 streamed = Some(take seen)
             },
             _ => {
