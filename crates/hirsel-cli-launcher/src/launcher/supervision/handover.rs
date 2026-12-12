@@ -1,7 +1,8 @@
 //! Run each cut under the supervisor's exclusive process custody. In particular,
 //! the ordinary exit watch cannot report OLD between OfferEnd and the decision.
 use super::*;
-use crate::launcher::handover::{Endpoint, Refused};
+use crate::launcher::handover::{Activation, Claim, Cleanup, Endpoint, Outcome};
+use crate::launcher::session::{CleanupFailure, HandoverRefusal as Refused};
 
 fn participant(kept: Option<&mut Kept>) -> Result<(&mut Endpoint, &mut RunningChild), Refused> {
     let p = kept
@@ -23,11 +24,19 @@ fn participant(kept: Option<&mut Kept>) -> Result<(&mut Endpoint, &mut RunningCh
 
 impl ChildSupervisor {
     pub(in crate::launcher) fn claim_escrow(&mut self, new: Child, id: u64) -> Event {
-        let result = participant(self.children.get_mut(&new))
-            .and_then(|(endpoint, process)| self.broker.claim(&new.group, id, endpoint, process));
+        let result = match participant(self.children.get_mut(&new)) {
+            Ok((endpoint, process)) => self.broker.claim(&new.group, id, endpoint, process),
+            Err(e) => self.broker.refused_claim(&new.group, id, e),
+        };
+        Self::claim_event(new, id, result)
+    }
+
+    pub(in crate::launcher) fn claim_event(new: Child, id: u64, result: Claim) -> Event {
         match result {
-            Ok(count) => Event::HandoverClaimed(new, id, count),
-            Err(e) => Event::HandoverRefused(new, id, format!("{e:?}")),
+            Claim::Unavailable(e) => Event::HandoverRefused(new, id, e),
+            Claim::Retained(e) => Event::HandoverClaimRetained(new, id, e),
+            Claim::Consumed(Activation::Delivered(n)) => Event::HandoverClaimed(new, id, n),
+            Claim::Consumed(Activation::Lost) => Event::HandoverClaimLost(new, id),
         }
     }
 
@@ -48,65 +57,70 @@ impl ChildSupervisor {
                 let [a, b] = self.children.get_disjoint_mut([&old, new]);
                 let (old_endpoint, old_process) = participant(a)?;
                 let (new_endpoint, new_process) = participant(b)?;
-                self.broker
-                    .warm(id, old_endpoint, old_process, new_endpoint, new_process)
+                Ok(self
+                    .broker
+                    .warm(id, old_endpoint, old_process, new_endpoint, new_process))
             } else {
                 let (endpoint, process) = participant(self.children.get_mut(&old))?;
-                self.broker.export(
+                Ok(self.broker.export(
                     old.group.clone(),
                     id,
                     target.ok_or(Refused::VersionMismatch)?,
                     endpoint,
                     process,
-                )
+                ))
             }
-        })();
-        let outcome = match result {
-            Ok(count) => Some(count),
-            Err(Refused::ActivationLost) => None,
-            Err(e) => {
-                notices.push(ChildNotice::Event(Event::HandoverRefused(
-                    old,
-                    id,
-                    format!("{e:?}"),
-                )));
-                return;
-            }
-        };
-        let start = notices.len();
-        if self.complete_child_exit(poll, &old, notices).is_ok()
-            && Self::combine_exit(&mut notices[start..], &old, id, new.is_none(), outcome)
-        {
-            return;
-        }
-        notices.push(ChildNotice::Event(Event::HandoverRefused(
-            old,
-            id,
-            "failed to collect fenced process".into(),
-        )));
+        })()
+        .unwrap_or_else(Outcome::BeforeCommit);
+        Self::report_handover(old, id, result, notices, |child, notices| {
+            self.complete_child_exit(poll, child, notices)
+        });
     }
 
-    pub(in crate::launcher) fn combine_exit(
-        notices: &mut [ChildNotice],
-        old: &Child,
+    pub(in crate::launcher) fn report_handover(
+        old: Child,
         id: u64,
-        held: bool,
-        outcome: Option<u32>,
-    ) -> bool {
-        for notice in notices {
-            if let ChildNotice::Event(Event::Ended(child, end)) = notice
-                && child == old
-            {
-                *notice = ChildNotice::Event(Event::HandoverEnded(
-                    old.clone(),
-                    end.clone(),
-                    id,
-                    held,
-                    outcome,
-                ));
-                return true;
+        outcome: Outcome,
+        notices: &mut Vec<ChildNotice>,
+        collect: impl FnOnce(&Child, &mut Vec<ChildNotice>) -> io::Result<()>,
+    ) {
+        let (decision, mut cleanup) = match outcome {
+            Outcome::BeforeCommit(reason) => {
+                notices.push(ChildNotice::Event(Event::HandoverRefused(old, id, reason)));
+                return;
             }
+            Outcome::Decided(decision, cleanup) => (decision, cleanup),
+        };
+        if cleanup == Cleanup::Pending {
+            let start = notices.len();
+            let collected = collect(&old, notices);
+            // Only consume the exit produced by this collection, in place.
+            let combined = notices[start..].iter_mut().any(|notice| {
+                if let ChildNotice::Event(Event::Ended(child, end)) = notice
+                    && child == &old
+                {
+                    *notice = ChildNotice::Event(Event::HandoverEnded(
+                        old.clone(),
+                        end.clone(),
+                        id,
+                        decision,
+                    ));
+                    return true;
+                }
+                false
+            });
+            cleanup = if combined {
+                Cleanup::Completed
+            } else if collected.is_err() {
+                Cleanup::Failed(CleanupFailure::ExitCollection)
+            } else {
+                Cleanup::Failed(CleanupFailure::MissingExit)
+            };
         }
-        false
+        if let Cleanup::Failed(failure) = cleanup {
+            notices.push(ChildNotice::Event(Event::HandoverCleanupFailed(
+                old, id, decision, failure,
+            )));
+        }
     }
 }

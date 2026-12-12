@@ -1744,9 +1744,15 @@ request id, sequence, item count and total state before accepting a batch.
   from termination to kill.
 * A predecessor that dies after `OfferEnd` can still supply the entire batch.
   The launcher reports its exit and the committed, held or lost outcome in a
-  single `HandoverEnded` event. A successful subsequent claim produces
-  `HandoverClaimed`. A refused operation produces `HandoverRefused`. A
-  committed batch cannot be reactivated after losing the activation reply.
+  single `HandoverEnded` event. Its decision is a u32 tag, 0 for
+  `Activated(count)`, 1 for `Held(count)` or 2 for `ActivationLost`. Only
+  the first two carry a u32 count. If reap or exit collection fails,
+  `HandoverCleanupFailed` reports the decision and the failed step without
+  claiming an exit. A pre-commit refusal produces `HandoverRefused`.
+  A subsequent claim produces `HandoverClaimed` on success,
+  `HandoverClaimRetained` if preparation fails with the batch still held,
+  or `HandoverClaimLost` if activation failed after consuming the batch.
+  A consumed batch cannot be claimed again.
 
 On Linux a launcher death kills its children through the parent-death signal.
 A Foreign participant requires cgroup custody so the launcher can fence

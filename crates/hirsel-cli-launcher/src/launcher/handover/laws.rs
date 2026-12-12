@@ -212,6 +212,7 @@ fn successor(role: &str, mut control: UnixStream, wire: UnixStream) {
         std::thread::park();
         return;
     }
+    let lose_activation = (role == "lost").then(|| wire.try_clone().unwrap());
     let mut c = Client::connect(wire, true).unwrap();
     let rule = if role == "deny" {
         "Listen 127.0.0.2/32 0-65535"
@@ -237,6 +238,12 @@ fn successor(role: &str, mut control: UnixStream, wire: UnixStream) {
     let (id, mut entries) = claim.unwrap().unwrap();
     assert_eq!(id, ID);
     assert_eq!(entries.len(), 2);
+    if let Some(stream) = lose_activation {
+        // The prepared frame can leave, but activation cannot be delivered.
+        stream.shutdown(Shutdown::Read).unwrap();
+        assert!(c.prepared(id, limit()).is_err());
+        return;
+    }
     if role == "cancel" {
         assert_eq!(
             c.prepared(id, || Err(io::ErrorKind::Interrupted.into())),
@@ -440,8 +447,8 @@ fn warm_shared_stream_listener_fence_and_bounded_exit() {
         let (mut new, mut b) = spawn("new");
         let queue = queued(&mut peer, true);
         assert_eq!(
-            broker.warm(ID, &mut old, &mut a, &mut new, &mut b).unwrap(),
-            2
+            broker.warm(ID, &mut old, &mut a, &mut new, &mut b),
+            Outcome::Decided(HandoverDecision::Activated(2), Cleanup::Pending)
         );
         let status = a.child.try_wait().unwrap().unwrap();
         if role == "death" {
@@ -469,10 +476,13 @@ fn skew_never_quiesces_and_preparation_failure_resumes_old() {
         let (mut skew, mut bad) = spawn("skew");
         assert!(matches!(
             broker.warm(ID + 1, &mut old, &mut a, &mut skew, &mut bad),
-            Err(Refused::VersionMismatch)
+            Outcome::BeforeCommit(Refused::VersionMismatch)
         ));
         let (mut new, mut b) = spawn(new_role);
-        assert!(broker.warm(ID, &mut old, &mut a, &mut new, &mut b).is_err());
+        assert!(matches!(
+            broker.warm(ID, &mut old, &mut a, &mut new, &mut b),
+            Outcome::BeforeCommit(_)
+        ));
         assert!(b.child.try_wait().unwrap().is_some());
         let mut code = [255];
         a.control.read_exact(&mut code).unwrap();
@@ -493,20 +503,22 @@ fn escrow_accept_queue_fin_reset_and_reopen() {
         let (mut old, mut a, mut peer) = serving(if role == "clock" { "stamp" } else { "normal" });
         assert!(matches!(
             broker.export(group(), ID, (1, 2), &mut old, &mut a),
-            Err(Refused::VersionMismatch)
+            Outcome::BeforeCommit(Refused::VersionMismatch)
         ));
         assert_eq!(
-            broker
-                .export(group(), ID, VERSION, &mut old, &mut a)
-                .unwrap(),
-            2
+            broker.export(group(), ID, VERSION, &mut old, &mut a),
+            Outcome::Decided(HandoverDecision::Held(2), Cleanup::Pending)
         );
         assert!(a.child.wait().unwrap().success());
         let queue = queued(&mut peer, role != "reset");
         let (mut reject, mut rejected) = spawn(if role == "clock" { "new" } else { "deny" });
-        assert!(
-            matches!(broker.claim(&group(),ID,&mut reject,&mut rejected),Err(Refused::Rejected(message)) if message=="Denied")
+        let refusal = broker.claim(&group(), ID, &mut reject, &mut rejected);
+        assert_eq!(refusal, Claim::Retained(Refused::Rejected("Denied".into())));
+        assert_eq!(
+            ChildSupervisor::claim_event(child(), ID, refusal),
+            Event::HandoverClaimRetained(child(), ID, Refused::Rejected("Denied".into()))
         );
+        assert!(broker.next_expiry().is_some());
         let (mut new, mut b) = spawn(role);
         let mut control = b.control.try_clone().unwrap();
         std::thread::scope(|scope| {
@@ -534,10 +546,16 @@ fn escrow_accept_queue_fin_reset_and_reopen() {
                     control.write_all(b"R").unwrap();
                 });
             }
-            assert_eq!(broker.claim(&group(), ID, &mut new, &mut b).unwrap(), 2);
+            assert_eq!(
+                broker.claim(&group(), ID, &mut new, &mut b),
+                Claim::Consumed(Activation::Delivered(2))
+            );
         });
         assert!(broker.next_expiry().is_none());
-        assert!(broker.claim(&group(), ID, &mut new, &mut b).is_err());
+        assert_eq!(
+            broker.claim(&group(), ID, &mut new, &mut b),
+            Claim::Unavailable(Refused::Failed)
+        );
         verify(queue, b"new", &mut b);
     }
 }
@@ -590,36 +608,224 @@ fn recorded_serving_launch_refuses_live_handover() {
     assert!(!crate::launcher::handover::allowed(&l));
 }
 
-fn atomic_exit(code: i32) {
-    use crate::launcher::{
-        session::{Child, End, Event, Role, Status, Wire},
-        supervision::{ChildNotice, ChildSupervisor},
-    };
-    let old = Child {
+use crate::launcher::{
+    session::{Child as SessionChild, End, Event, Role, Status, Wire},
+    supervision::{ChildNotice, ChildSupervisor},
+};
+
+fn child() -> SessionChild {
+    SessionChild {
         group: group(),
         role: Role::Serving(7),
-    };
-    let end = End {
+    }
+}
+
+fn exit(code: i32) -> End {
+    End {
         status: Status::Code(code),
         report: None,
         readable: false,
         oom_kills: None,
         ordered_stop: false,
-    };
-    let mut notices = [
-        ChildNotice::Exited(old.clone()),
-        ChildNotice::Event(Event::Ended(old.clone(), end.clone())),
-    ];
-    assert!(ChildSupervisor::combine_exit(
-        &mut notices,
-        &old,
-        ID,
-        false,
-        Some(2)
-    ));
-    let [ChildNotice::Exited(_), ChildNotice::Event(event)] = &notices else {
-        panic!("one terminal event required");
-    };
-    assert_eq!(event, &Event::HandoverEnded(old, end, ID, false, Some(2)));
-    assert_eq!(&event.encode()[..4], &56u32.to_le_bytes());
+    }
+}
+
+fn atomic_exit(code: i32) {
+    for decision in [
+        HandoverDecision::Activated(2),
+        HandoverDecision::Held(2),
+        HandoverDecision::ActivationLost,
+    ] {
+        let mut notices = Vec::new();
+        ChildSupervisor::report_handover(
+            child(),
+            ID,
+            Outcome::Decided(decision, Cleanup::Pending),
+            &mut notices,
+            |old, notices| {
+                notices.push(ChildNotice::Exited(old.clone()));
+                notices.push(ChildNotice::Event(Event::Ended(old.clone(), exit(code))));
+                Ok(())
+            },
+        );
+        let [ChildNotice::Exited(_), ChildNotice::Event(event)] = notices.as_slice() else {
+            panic!("one terminal event required");
+        };
+        assert_eq!(
+            event,
+            &Event::HandoverEnded(child(), exit(code), ID, decision)
+        );
+        assert_eq!(&event.encode()[..4], &56u32.to_le_bytes());
+    }
+}
+
+struct FailedReap {
+    after_ack: bool,
+}
+
+impl Custody for FailedReap {
+    fn reap(&mut self, _: Duration, terminate: bool) -> io::Result<()> {
+        assert_eq!(terminate, self.after_ack);
+        Err(io::ErrorKind::TimedOut.into())
+    }
+}
+
+#[test]
+fn post_activation_reap_failure_preserves_delivery_and_loss() {
+    for (role, decision) in [
+        ("new", HandoverDecision::Activated(2)),
+        ("lost", HandoverDecision::ActivationLost),
+    ] {
+        let (mut old, _predecessor, mut peer) = serving("linger");
+        let (mut new, mut successor) = spawn(role);
+        let queue = queued(&mut peer, true);
+        let outcome = HandoverBroker::default().warm(
+            ID,
+            &mut old,
+            &mut FailedReap { after_ack: true },
+            &mut new,
+            &mut successor,
+        );
+        assert_eq!(
+            outcome,
+            Outcome::Decided(decision, Cleanup::Failed(CleanupFailure::Reap))
+        );
+        let mut notices = Vec::new();
+        ChildSupervisor::report_handover(child(), ID, outcome, &mut notices, |_, _| {
+            panic!("unconfirmed reap")
+        });
+        assert!(
+            matches!(notices.as_slice(), [ChildNotice::Event(Event::HandoverCleanupFailed(old, ID, d, CleanupFailure::Reap))] if *old == child() && *d == decision)
+        );
+        if role == "new" {
+            assert!(!new.claimant);
+            verify(queue, b"new", &mut successor);
+        } else {
+            assert!(successor.child.wait().unwrap().success());
+        }
+    }
+}
+
+#[test]
+fn mandatory_reap_failure_never_releases_the_batch() {
+    let (mut old, _predecessor, _peer) = serving("foreign");
+    let (mut new, mut successor) = spawn("new");
+    let mut broker = HandoverBroker::default();
+    let mut failure = FailedReap { after_ack: false };
+    let lost = Outcome::Decided(
+        HandoverDecision::ActivationLost,
+        Cleanup::Failed(CleanupFailure::Reap),
+    );
+    assert_eq!(
+        broker.warm(ID, &mut old, &mut failure, &mut new, &mut successor),
+        lost
+    );
+    assert!(new.claimant);
+    let (mut old, _predecessor, _peer) = serving("normal");
+    assert_eq!(
+        broker.export(group(), ID, VERSION, &mut old, &mut failure),
+        lost
+    );
+    assert!(broker.next_expiry().is_none());
+}
+
+#[test]
+fn a_lost_claim_consumes_escrow_and_cannot_be_retried() {
+    let mut broker = HandoverBroker::default();
+    let (mut old, mut a, _peer) = serving("normal");
+    assert_eq!(
+        broker.export(group(), ID, VERSION, &mut old, &mut a),
+        Outcome::Decided(HandoverDecision::Held(2), Cleanup::Pending)
+    );
+    let (mut new, mut b) = spawn("lost");
+    let result = broker.claim(&group(), ID, &mut new, &mut b);
+    assert_eq!(result, Claim::Consumed(Activation::Lost));
+    assert_eq!(
+        ChildSupervisor::claim_event(child(), ID, result),
+        Event::HandoverClaimLost(child(), ID)
+    );
+    assert!(b.child.wait().unwrap().success());
+    assert!(broker.next_expiry().is_none());
+    assert_eq!(
+        broker.claim(&group(), ID, &mut new, &mut b),
+        Claim::Unavailable(Refused::Failed)
+    );
+}
+
+#[test]
+fn exit_collection_failure_keeps_decision_and_ignores_earlier_exits() {
+    for decision in [
+        HandoverDecision::Activated(2),
+        HandoverDecision::Held(2),
+        HandoverDecision::ActivationLost,
+    ] {
+        for failure in [CleanupFailure::ExitCollection, CleanupFailure::MissingExit] {
+            let prior = Event::Ended(child(), exit(3));
+            let mut notices = vec![ChildNotice::Event(prior.clone())];
+            ChildSupervisor::report_handover(
+                child(),
+                ID,
+                Outcome::Decided(decision, Cleanup::Pending),
+                &mut notices,
+                |_, _| {
+                    if failure == CleanupFailure::MissingExit {
+                        Ok(())
+                    } else {
+                        Err(io::ErrorKind::Other.into())
+                    }
+                },
+            );
+            let [ChildNotice::Event(first), ChildNotice::Event(last)] = notices.as_slice() else {
+                panic!("one cleanup failure required");
+            };
+            assert_eq!(first, &prior);
+            assert_eq!(
+                last,
+                &Event::HandoverCleanupFailed(child(), ID, decision, failure)
+            );
+        }
+    }
+}
+
+#[test]
+fn session_handover_tags_are_exact() {
+    let mut prefix =
+        Event::HandoverEnded(child(), exit(0), ID, HandoverDecision::ActivationLost).encode();
+    prefix.truncate(prefix.len() - 4);
+    for (decision, suffix) in [
+        (
+            HandoverDecision::Activated(0),
+            &[0, 0, 0, 0, 0, 0, 0, 0][..],
+        ),
+        (HandoverDecision::Held(2), &[1, 0, 0, 0, 2, 0, 0, 0]),
+        (HandoverDecision::ActivationLost, &[2, 0, 0, 0]),
+    ] {
+        let event = Event::HandoverEnded(child(), exit(0), ID, decision);
+        let bytes = [prefix.as_slice(), suffix].concat();
+        assert_eq!(event.encode(), bytes);
+        assert_eq!(Event::decode(&bytes).unwrap(), event);
+    }
+    for bad in [
+        &[3, 0, 0, 0][..],
+        &[1, 0],
+        &[1, 0, 0, 0],
+        &[0, 0, 0, 0],
+        &[2, 0, 0, 0, 1, 0, 0, 0],
+    ] {
+        assert!(Event::decode(&[prefix.as_slice(), bad].concat()).is_err());
+    }
+    for event in [
+        Event::HandoverCleanupFailed(
+            child(),
+            ID,
+            HandoverDecision::Activated(2),
+            CleanupFailure::Reap,
+        ),
+        Event::HandoverClaimRetained(child(), ID, Refused::Rejected("Denied".into())),
+        Event::HandoverClaimLost(child(), ID),
+        Event::HandoverClaimed(child(), ID, 2),
+        Event::HandoverRefused(child(), ID, Refused::Fence),
+    ] {
+        assert_eq!(Event::decode(&event.encode()).unwrap(), event);
+    }
 }

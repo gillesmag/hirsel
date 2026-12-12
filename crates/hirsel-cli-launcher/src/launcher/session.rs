@@ -456,9 +456,12 @@ pub enum Event {
     Refused(Child, Refusal),
     Ended(Child, End),
     /// Old process exit and the socket decision form one supervisor report.
-    HandoverEnded(Child, End, u64, bool, Option<u32>),
+    HandoverEnded(Child, End, u64, HandoverDecision),
+    HandoverCleanupFailed(Child, u64, HandoverDecision, CleanupFailure),
     HandoverClaimed(Child, u64, u32),
-    HandoverRefused(Child, u64, String),
+    HandoverRefused(Child, u64, HandoverRefusal),
+    HandoverClaimRetained(Child, u64, HandoverRefusal),
+    HandoverClaimLost(Child, u64),
     Arrived(Group),
     Bound(Group, String),
     BindFailed(Group, String),
@@ -968,7 +971,10 @@ session_wire!(Request, "request tag", w, r;
 
 #[path = "session_event_wire.rs"]
 mod event_wire;
-pub use event_wire::{BucketFounderRequest, CutFounderRequest, TailOutcome};
+pub use event_wire::{
+    BucketFounderRequest, CleanupFailure, CutFounderRequest, HandoverDecision, HandoverRefusal,
+    TailOutcome,
+};
 
 #[path = "session_room.rs"]
 mod room;

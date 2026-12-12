@@ -202,6 +202,49 @@ impl Wire for ChildState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandoverDecision {
+    Activated(u32),
+    Held(u32),
+    ActivationLost,
+}
+
+session_wire!(HandoverDecision, "handover decision tag", w, r;
+    0 => Activated(n) { w.u32(*n); } => Self::Activated(r.u32()?),
+    1 => Held(n) { w.u32(*n); } => Self::Held(r.u32()?),
+    2 => ActivationLost => Self::ActivationLost,
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CleanupFailure {
+    Reap,
+    ExitCollection,
+    MissingExit,
+}
+
+session_wire!(CleanupFailure, "handover cleanup failure tag", w, r;
+    0 => Reap => Self::Reap,
+    1 => ExitCollection => Self::ExitCollection,
+    2 => MissingExit => Self::MissingExit,
+);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HandoverRefusal {
+    Failed,
+    Rejected(String),
+    VersionMismatch,
+    HeadroomExhausted,
+    Fence,
+}
+
+session_wire!(HandoverRefusal, "handover refusal tag", w, r;
+    0 => Failed => Self::Failed,
+    1 => Rejected(reason) { w.bytes(reason.as_bytes()); } => Self::Rejected(r.string()?),
+    2 => VersionMismatch => Self::VersionMismatch,
+    3 => HeadroomExhausted => Self::HeadroomExhausted,
+    4 => Fence => Self::Fence,
+);
+
 session_wire!(Event, "event tag", w, r;
     0 => Inventory(children, readable, cutovers) {
         w.len(children.len());
@@ -238,12 +281,28 @@ session_wire!(Event, "event tag", w, r;
         c.put(w);
         why.put(w);
     } => Self::Refused(Child::get(r)?, Refusal::get(r)?),
-    56 => HandoverEnded(c,end,id,held,count) { c.put(w);end.put(w);w.u64(*id);w.bool(*held); w.bool(count.is_some()); if let Some(n)=count {w.u32(*n);} }
-        => Self::HandoverEnded(Child::get(r)?,End::get(r)?,r.u64()?,r.bool()?,if r.bool()? {Some(r.u32()?)}else{None}),
-    57 => HandoverClaimed(c,id,count) {c.put(w);w.u64(*id);w.u32(*count);}
-        => Self::HandoverClaimed(Child::get(r)?,r.u64()?,r.u32()?),
-    58 => HandoverRefused(c,id,reason) {c.put(w);w.u64(*id);w.bytes(reason.as_bytes());}
-        => Self::HandoverRefused(Child::get(r)?,r.u64()?,r.string()?),
+    56 => HandoverEnded(c, end, id, decision) {
+        c.put(w);
+        end.put(w);
+        w.u64(*id);
+        decision.put(w);
+    } => Self::HandoverEnded(Child::get(r)?, End::get(r)?, r.u64()?, HandoverDecision::get(r)?),
+    57 => HandoverClaimed(c, id, count) { c.put(w); w.u64(*id); w.u32(*count); }
+        => Self::HandoverClaimed(Child::get(r)?, r.u64()?, r.u32()?),
+    58 => HandoverRefused(c, id, reason) { c.put(w); w.u64(*id); reason.put(w); }
+        => Self::HandoverRefused(Child::get(r)?, r.u64()?, HandoverRefusal::get(r)?),
+    59 => HandoverCleanupFailed(c, id, decision, failure) {
+        c.put(w);
+        w.u64(*id);
+        decision.put(w);
+        failure.put(w);
+    } => Self::HandoverCleanupFailed(
+        Child::get(r)?, r.u64()?, HandoverDecision::get(r)?, CleanupFailure::get(r)?,
+    ),
+    60 => HandoverClaimRetained(c, id, reason) { c.put(w); w.u64(*id); reason.put(w); }
+        => Self::HandoverClaimRetained(Child::get(r)?, r.u64()?, HandoverRefusal::get(r)?),
+    61 => HandoverClaimLost(c, id) { c.put(w); w.u64(*id); }
+        => Self::HandoverClaimLost(Child::get(r)?, r.u64()?),
     3 => Ended(c, end) {
         c.put(w);
         end.put(w);

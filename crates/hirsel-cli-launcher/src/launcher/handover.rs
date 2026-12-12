@@ -1,6 +1,8 @@
 //! NET-21. Only this broker can release an escrow. Reading EOF on a child
 //! channel is never evidence that its process or descendants have exited.
-use super::session::{Group, Launch, Mode};
+use super::session::{
+    CleanupFailure, Group, HandoverDecision, HandoverRefusal as Refused, Launch, Mode,
+};
 use super::spawn::RunningChild;
 use hirsel_core_net::handover_wire::{Frame::*, *};
 use std::collections::BTreeMap;
@@ -12,15 +14,33 @@ const VERSION: (u16, u16) = (HANDOVER_WIRE_V1, TCP_OPTION_LAYOUT_V1);
 const OFFER_MS: u64 = 5000;
 const ESCROW_MS: u64 = 30000;
 
-#[derive(Clone, Debug)]
-pub(super) enum Refused {
-    Failed,
-    Rejected(String),
-    VersionMismatch,
-    HeadroomExhausted,
-    Fence,
-    ActivationLost,
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Outcome {
+    BeforeCommit(Refused),
+    Decided(HandoverDecision, Cleanup),
 }
+
+/// A successful reap still needs the supervisor's combined exit report.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Cleanup {
+    Pending,
+    Completed,
+    Failed(CleanupFailure),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Claim {
+    Unavailable(Refused),
+    Retained(Refused),
+    Consumed(Activation),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Activation {
+    Delivered(u32),
+    Lost,
+}
+
 impl From<io::Error> for Refused {
     fn from(_: io::Error) -> Self {
         Self::Failed
@@ -233,19 +253,23 @@ impl LauncherEscrow {
         }
     }
 
-    fn activate(self, new: &mut Endpoint) -> Result<u32> {
+    fn activate(self, new: &mut Endpoint) -> Activation {
         let id = self.id;
         let count = self.items.len() as u32;
         drop(self);
-        new.wire
+        if new
+            .wire
             .send(
                 &HandoverActivate { id },
                 None,
                 Channel::deadline(Instant::now() + Duration::from_secs(1)),
             )
-            .map_err(|_| Refused::ActivationLost)?;
+            .is_err()
+        {
+            return Activation::Lost;
+        }
         new.claimant = false;
-        Ok(count)
+        Activation::Delivered(count)
     }
 }
 
@@ -291,7 +315,7 @@ impl HandoverBroker {
         process: &mut impl Custody,
         id: u64,
         schedule: Schedule,
-    ) -> Result<bool> {
+    ) -> io::Result<bool> {
         let end = Instant::now() + Duration::from_millis(self.fence_timeout_ms);
         let sent = old
             .wire
@@ -304,9 +328,7 @@ impl HandoverBroker {
         {
             return Ok(false);
         }
-        process
-            .reap(end.saturating_duration_since(Instant::now()), false)
-            .map_err(|_| Refused::Fence)?;
+        process.reap(end.saturating_duration_since(Instant::now()), false)?;
         Ok(true)
     }
 
@@ -317,7 +339,37 @@ impl HandoverBroker {
         old_process: &mut impl Custody,
         new: &mut Endpoint,
         new_process: &mut impl Custody,
-    ) -> Result<u32> {
+    ) -> Outcome {
+        let escrow = match Self::prepare_warm(id, old, new, new_process) {
+            Ok(escrow) => escrow,
+            Err(e) => return Outcome::BeforeCommit(e),
+        };
+        let reaped = match self.fence(old, old_process, id, Schedule::WarmOverlap) {
+            Ok(reaped) => reaped,
+            Err(_) => return Outcome::lost_at_fence(),
+        };
+        let decision = match escrow.activate(new) {
+            Activation::Delivered(n) => HandoverDecision::Activated(n),
+            Activation::Lost => HandoverDecision::ActivationLost,
+        };
+        let cleanup = if !reaped
+            && old_process
+                .reap(Duration::from_millis(self.old_exit_timeout_ms), true)
+                .is_err()
+        {
+            Cleanup::Failed(CleanupFailure::Reap)
+        } else {
+            Cleanup::Pending
+        };
+        Outcome::Decided(decision, cleanup)
+    }
+
+    fn prepare_warm(
+        id: u64,
+        old: &mut Endpoint,
+        new: &mut Endpoint,
+        new_process: &mut impl Custody,
+    ) -> Result<LauncherEscrow> {
         if id == 0 || old.claimant || !new.claimant {
             return Err(Refused::Failed);
         }
@@ -355,14 +407,7 @@ impl HandoverBroker {
             old.abort(id, &e);
             return Err(e);
         }
-        let exited = self.fence(old, old_process, id, Schedule::WarmOverlap)?;
-        let result = escrow.activate(new);
-        if !exited {
-            old_process
-                .reap(Duration::from_millis(self.old_exit_timeout_ms), true)
-                .map_err(|_| Refused::Fence)?;
-        }
-        result
+        Ok(escrow)
     }
 
     pub fn export(
@@ -372,28 +417,50 @@ impl HandoverBroker {
         target: (u16, u16),
         old: &mut Endpoint,
         process: &mut impl Custody,
-    ) -> Result<u32> {
+    ) -> Outcome {
+        let escrow = match self.prepare_export(&group, id, target, old) {
+            Ok(escrow) => escrow,
+            Err(e) => return Outcome::BeforeCommit(e),
+        };
+        if self
+            .fence(old, process, id, Schedule::EscrowAcrossReap)
+            .is_err()
+        {
+            return Outcome::lost_at_fence();
+        }
+        let count = escrow.items.len() as u32;
+        self.held.insert(group, escrow);
+        Outcome::Decided(HandoverDecision::Held(count), Cleanup::Pending)
+    }
+
+    fn prepare_export(
+        &self,
+        group: &Group,
+        id: u64,
+        target: (u16, u16),
+        old: &mut Endpoint,
+    ) -> Result<LauncherEscrow> {
         if target != VERSION {
             return Err(Refused::VersionMismatch);
         }
-        if id == 0 || old.claimant || self.held.contains_key(&group) {
+        if id == 0 || old.claimant || self.held.contains_key(group) {
             return Err(Refused::Failed);
         }
         let end = Instant::now() + Duration::from_millis(OFFER_MS);
         old.compatible(end)?;
-        let escrow = match LauncherEscrow::collect(old, id, u32::MAX, end) {
-            Ok(e) => e,
-            Err(e) => {
-                if !matches!(e, Refused::Rejected(_)) {
-                    old.abort(id, &e);
-                }
-                return Err(e);
+        LauncherEscrow::collect(old, id, u32::MAX, end).inspect_err(|e| {
+            if !matches!(e, Refused::Rejected(_)) {
+                old.abort(id, e);
             }
-        };
-        self.fence(old, process, id, Schedule::EscrowAcrossReap)?;
-        let count = escrow.items.len() as u32;
-        self.held.insert(group, escrow);
-        Ok(count)
+        })
+    }
+
+    pub fn refused_claim(&self, group: &Group, id: u64, reason: Refused) -> Claim {
+        if self.held.get(group).is_some_and(|e| e.id == id) {
+            Claim::Retained(reason)
+        } else {
+            Claim::Unavailable(reason)
+        }
     }
 
     pub fn claim(
@@ -402,15 +469,13 @@ impl HandoverBroker {
         id: u64,
         new: &mut Endpoint,
         process: &mut impl Custody,
-    ) -> Result<u32> {
+    ) -> Claim {
         if !new.claimant {
-            return Err(Refused::Failed);
+            return self.refused_claim(group, id, Refused::Failed);
         }
-        let escrow = self
-            .held
-            .get(group)
-            .filter(|e| e.id == id)
-            .ok_or(Refused::Failed)?;
+        let Some(escrow) = self.held.get(group).filter(|e| e.id == id) else {
+            return Claim::Unavailable(Refused::Failed);
+        };
         let end = escrow
             .expires
             .min(Instant::now() + Duration::from_millis(OFFER_MS));
@@ -418,15 +483,28 @@ impl HandoverBroker {
             .ready(end)
             .and_then(|room| escrow.deliver(new, room, end))
         {
-            process
-                .reap(Duration::ZERO, false)
-                .map_err(|_| Refused::Fence)?;
-            return Err(e);
+            let reason = match process.reap(Duration::ZERO, false) {
+                Ok(()) => e,
+                Err(_) => Refused::Fence,
+            };
+            return Claim::Retained(reason);
         }
-        self.held
+        let escrow = self
+            .held
             .remove(group)
-            .ok_or(Refused::Failed)?
-            .activate(new)
+            .expect("matched escrow under exclusive custody");
+        Claim::Consumed(escrow.activate(new))
+    }
+}
+
+impl Outcome {
+    fn lost_at_fence() -> Self {
+        // Commit was attempted. Without proof of the fence we must drop the
+        // batch without activating a claimant or making it available to claim.
+        Self::Decided(
+            HandoverDecision::ActivationLost,
+            Cleanup::Failed(CleanupFailure::Reap),
+        )
     }
 }
 
