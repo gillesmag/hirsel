@@ -1177,6 +1177,10 @@ pkg_v1.Package(
                 "runner@1/runner_calls/w3_1_large_wire_query_replies_keep_serve_relay_alive",
                 TestRun(root_limit: Some(536870912)),
             ),
+            (
+                "runner@1/runner_calls/w3_1_cross_unit_call_session_and_disconnect",
+                TestRun(root_limit: Some(536870912)),
+            ),
         ],
         refusals: Some([
             "refusals/configure-grants.hirsel",

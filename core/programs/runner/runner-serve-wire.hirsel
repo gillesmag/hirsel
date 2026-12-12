@@ -128,11 +128,12 @@ fn flush_cross_turn_batch(mut outbox: ServeCrossOutbox, now: u64) -> bool {
         && list.len(outbox.staged_checks) == 0u64 {
         let CrossRowPosts(
             row_id,
+            session,
             items: take items,
         ) = option.unwrap(list.pop(mut outbox.staged_batches))
         let codec: std.codec.Codec[List[CrossHeadItem]] = std.codec.of()
         result.unwrap(std.codec.encode(codec, mut raw, take items))
-        CrossRunBatch(row_id, take raw)
+        CrossRunBatch(row_id, session, take raw)
     } else {
         let payload = CrossTurnBatchPayload(
             cursors: replace(mut outbox.staged_cursors, list.new()),
@@ -248,7 +249,23 @@ fn collect_row_cross_outbox[C: send](
             && !row.transport.closing
             && row_has_ordered_staged(row.work)
     }
-    let mut add_bytes = cursor_count * 64u64 + check_count * 40u64
+    let session: Option[SessionId] = if row.transport.hooked {
+        match view row.transport.session_work {
+            Some(tag) => Some(tag.id),
+            None => None,
+        }
+    } else {
+        None
+    }
+    let mut add_bytes = cursor_count * 64u64
+        + check_count * 40u64
+        + (
+            if post_count != 0u64 && option.is_some(session) {
+                32u64
+            } else {
+                0u64
+            }
+        )
     for item in row.work.state.requests.cross_posts {
         add_bytes += cross_head_item_est_bytes(item)
     }
@@ -278,13 +295,19 @@ fn collect_row_cross_outbox[C: send](
     if post_count != 0u64 {
         let posts = replace(mut row.work.state.requests.cross_posts, list.new())
         if let Some(idx) = option.copied(map.get(outbox.staged_batch_index, id)) {
+            if option.is_none(outbox.staged_batches[idx].session) {
+                outbox.staged_batches[idx].session = session
+            }
             for take item in posts {
                 list.push(mut outbox.staged_batches[idx].items, take item)
             }
         } else {
             let idx = list.len(outbox.staged_batches)
             map.insert(mut outbox.staged_batch_index, id, idx)
-            list.push(mut outbox.staged_batches, CrossRowPosts(row_id: id, items: take posts))
+            list.push(
+                mut outbox.staged_batches,
+                CrossRowPosts(row_id: id, session, items: take posts),
+            )
         }
     }
     if let Some(mut wire) = row.work.state.retained.ordered {

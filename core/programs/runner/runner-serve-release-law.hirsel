@@ -260,3 +260,273 @@ fn w3_1_anonymous_hello_direct_head(
     assert(second == raw)
     Ok(())
 }
+
+fn cross_session_noop_disconnect(
+    mut _tx: store.Tx,
+    _h: W3cHandles,
+    _who: Caller,
+    _id: SessionId,
+    _why: CloseCause,
+) -> Result[(), store.Error] {
+    Ok(())
+}
+
+// Serve -> Head cross-Unit batches carry the calling session ID once per row batch
+// and rebuild Head-Unit SessionWork handles on both CrossRunBatch and CrossTurnBatch,
+// gating CrossCloseSession until in-flight Head requests release their handles.
+@test
+fn w3_1_cross_batch_preserves_call_session(
+    tasks: Tasks,
+    random: Random,
+) -> Result[(), String] waits {
+    let (time, _control) = provide.clock(0u64, 1000u64)
+    let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
+    let (
+        serve,
+        replies,
+    ): (core.Client[HeadToServe], Inbox[HeadToServe]) = result.unwrap(conn.new(4u64, bytes 4096u64))
+    let mut rows: Map[u64, RootRowLease] = map.new()
+    let mut helpers: List[Task[()]] = list.new()
+    let mut r_hooked: Registry[(), W3cHandles] = registry()
+    result
+        .unwrap(on_disconnect(mut r_hooked, cross_session_noop_disconnect, 65536u64, DEFAULT_STEPS))
+    let r_plain: Registry[(), W3cHandles] = registry()
+    let registration: Option[Registry[(), W3cHandles]] = None
+    let caller = option.unwrap(anonymous_caller(random))
+    let sid1 = SessionId(store_hi: 11u64, store_lo: 22u64, branch: 0u32, version: 33u64)
+    let sid2 = SessionId(store_hi: 11u64, store_lo: 22u64, branch: 0u32, version: 44u64)
+    let digest_raw = store.request_digest_bytes(store.request_digest(b"k", b"a"))
+    let stream_id = store.StreamId(t: 1u64, n: 1u64)
+    let ordered_meta = CrossOrderedMeta(
+        queue_id: 7u64,
+        send_id: 9u64,
+        local: false,
+        position: 0u64,
+        reply_max: 256u32,
+        refusal: None,
+    )
+    let ordered_local_meta = CrossOrderedMeta(
+        queue_id: 7u64,
+        send_id: 10u64,
+        local: true,
+        position: 1u64,
+        reply_max: 256u32,
+        refusal: None,
+    )
+    let items: List[
+        CrossHeadItem,
+    ] = [
+        CrossStreamReq(CrossRequestItem(
+            send_id: 1u64,
+            dispatch_ns: 10u64,
+            caller: clone(caller),
+            stream: b"s1",
+            stream_id,
+            p: 0u64,
+            key: b"k",
+            ordinal: None,
+            arg: b"a",
+            digest: clone(digest_raw),
+            deadline: 1000u64,
+            ordered: None,
+            activation: None,
+        )),
+        CrossLocalReq(CrossLocalItem(
+            send_id: 2u64,
+            dispatch_ns: 10u64,
+            id: 1u64,
+            deadline: 1000u64,
+            caller: clone(caller),
+            key: b"k",
+            ordinal: None,
+            arg: b"a",
+            ordered: None,
+            activation: None,
+        )),
+        CrossStreamReq(CrossRequestItem(
+            send_id: 9u64,
+            dispatch_ns: 10u64,
+            caller: clone(caller),
+            stream: b"s2",
+            stream_id,
+            p: 0u64,
+            key: b"k",
+            ordinal: None,
+            arg: b"a",
+            digest: clone(digest_raw),
+            deadline: 1000u64,
+            ordered: Some(take ordered_meta),
+            activation: None,
+        )),
+        CrossLocalReq(CrossLocalItem(
+            send_id: 10u64,
+            dispatch_ns: 10u64,
+            id: 1u64,
+            deadline: 1000u64,
+            caller: clone(caller),
+            key: b"k",
+            ordinal: None,
+            arg: b"a",
+            ordered: Some(take ordered_local_meta),
+            activation: None,
+        )),
+    ]
+    let item_codec: std.codec.Codec[List[CrossHeadItem]] = std.codec.of()
+    let mut raw_run: Bytes = list.new()
+    result.unwrap(std.codec.encode(item_codec, mut raw_run, take items))
+    assert(handle_serve_to_head(
+        CrossRunBatch(41u64, Some(sid1), take raw_run),
+        mut rows,
+        mut helpers,
+        to,
+        serve,
+        None,
+        None,
+        registration,
+        tasks,
+        time,
+    ))
+    let Ok(RunRequests(Requests(items: take built1, ..))) = channel.try_receive(inbox) else {
+        return Error("missing CrossRunBatch RunRequests")
+    }
+    assert(list.len(built1) == 4u64)
+    for item in built1 {
+        let origin = match view item {
+            Requested(req) => view req.origin,
+            LocalRequested(req) => view req.origin,
+        }
+        assert(reply_session(r_hooked, origin) == Some(sid1))
+        assert(option.is_none(reply_session(r_plain, origin)))
+    }
+
+    // CrossTurnBatch carries per-row Option[SessionId] independently across rows.
+    let turn_payload = CrossTurnBatchPayload(
+        cursors: list.new(),
+        batches: [
+            CrossRowPosts(
+                row_id: 42u64,
+                session: Some(sid2),
+                items: [
+                    CrossStreamReq(CrossRequestItem(
+                        send_id: 3u64,
+                        dispatch_ns: 20u64,
+                        caller: clone(caller),
+                        stream: b"s3",
+                        stream_id,
+                        p: 0u64,
+                        key: b"k",
+                        ordinal: None,
+                        arg: b"a",
+                        digest: clone(digest_raw),
+                        deadline: 1000u64,
+                        ordered: None,
+                        activation: None,
+                    )),
+                ],
+            ),
+            CrossRowPosts(
+                row_id: 43u64,
+                session: None,
+                items: [
+                    CrossStreamReq(CrossRequestItem(
+                        send_id: 4u64,
+                        dispatch_ns: 20u64,
+                        caller: clone(caller),
+                        stream: b"s4",
+                        stream_id,
+                        p: 0u64,
+                        key: b"k",
+                        ordinal: None,
+                        arg: b"a",
+                        digest: take digest_raw,
+                        deadline: 1000u64,
+                        ordered: None,
+                        activation: None,
+                    )),
+                ],
+            ),
+        ],
+        checks: list.new(),
+    )
+    let turn_codec: std.codec.Codec[CrossTurnBatchPayload] = std.codec.of()
+    let mut raw_turn: Bytes = list.new()
+    result.unwrap(std.codec.encode(turn_codec, mut raw_turn, take turn_payload))
+    assert(handle_serve_to_head(
+        CrossTurnBatch(take raw_turn),
+        mut rows,
+        mut helpers,
+        to,
+        serve,
+        None,
+        None,
+        registration,
+        tasks,
+        time,
+    ))
+    let Ok(RunRequests(Requests(items: take built2, ..))) = channel.try_receive(inbox) else {
+        return Error("missing row 42 CrossTurnBatch RunRequests")
+    }
+    let Requested(req2) = view built2[0u64] else {
+        return Error("row 42 item was not Requested")
+    }
+    assert(reply_session(r_hooked, req2.origin) == Some(sid2))
+    let Ok(RunRequests(Requests(items: take built3, ..))) = channel.try_receive(inbox) else {
+        return Error("missing row 43 CrossTurnBatch RunRequests")
+    }
+    let Requested(req3) = view built3[0u64] else {
+        return Error("row 43 item was not Requested")
+    }
+    assert(option.is_none(reply_session(r_hooked, req3.origin)))
+
+    // While row 41's Head requests remain live, CrossOwnerLeft + CrossCloseSession wait
+    // to send CloseSession until those requests drop their Head-Unit SessionWork handles.
+    assert(handle_serve_to_head(
+        CrossOwnerLeft(41u64),
+        mut rows,
+        mut helpers,
+        to,
+        serve,
+        None,
+        None,
+        registration,
+        tasks,
+        time,
+    ))
+    let Ok(CrossHeadOwnerLeft(41u64)) = channel.try_receive(inbox) else {
+        return Error("missing CrossHeadOwnerLeft(41)")
+    }
+    assert(handle_serve_to_head(
+        CrossCloseSession(41u64, sid1, Clean),
+        mut rows,
+        mut helpers,
+        to,
+        serve,
+        None,
+        None,
+        registration,
+        tasks,
+        time,
+    ))
+    assert(!result.is_ok(channel.try_receive(inbox)))
+    drop(take built1)
+    let Ok(CloseSession(take boxed_close)) = channel.receive(inbox) else {
+        return Error("CloseSession did not arrive after in-flight SessionWork dropped")
+    }
+    let SessionClose(
+        owner: 41u64,
+        id: got_sid,
+        cause: Clean,
+        supervisor: take sup,
+    ) = box.unbox(take boxed_close) else {
+        return Error("unexpected SessionClose payload")
+    }
+    assert(got_sid == sid1)
+    result.unwrap(channel.send(sup, SessionClosed(41u64)))
+    while let Some(take h) = list.pop(mut helpers) {
+        result.unwrap(task.join(take h))
+    }
+    let Ok(CrossSessionClosed(41u64)) = conn.try_receive(replies) else {
+        return Error("missing CrossSessionClosed(41)")
+    }
+    Ok(())
+}

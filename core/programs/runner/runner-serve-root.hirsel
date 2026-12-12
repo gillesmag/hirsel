@@ -7,6 +7,7 @@ type RootRowLease: send {
     live: Latest[HeadLife],
     identity: Latest[OwnerNumber],
     seed: Option[Arc[OwnerNumber]],
+    session_work: Option[(Option[Sender[()]], Receiver[()])],
 }
 
 type RootHeadIngressJob[G: send, H: shareable + inert + send]: send {
@@ -51,9 +52,63 @@ fn root_row_lease(
     map.insert(
         mut rows,
         row_id,
-        RootRowLease(row_id, live: take live, identity: take identity, seed: None),
+        RootRowLease(
+            row_id,
+            live: take live,
+            identity: take identity,
+            seed: None,
+            session_work: None,
+        ),
     )
     (take live_h, take id_h, Some(arc.new(OwnerNumber(number: 0u64))))
+}
+
+fn root_row_session_work(
+    mut rows: Map[u64, RootRowLease],
+    row_id: u64,
+    session_id: SessionId,
+) -> SessionWork {
+    let Some(take found) = map.remove(mut rows, row_id) else {
+        let (active, _work): (Sender[()], Receiver[()]) = channel.new(1u64)
+        return SessionWork(id: session_id, active: take active)
+    }
+    let RootRowLease(
+        row_id: id,
+        live: take live,
+        identity: take identity,
+        seed: take seed,
+        session_work: take existing,
+    ) = take found
+    let (
+        take next_slot,
+        take tx,
+    ): (Option[(Option[Sender[()]], Receiver[()])], Sender[()]) = match take existing {
+        Some((Some(take active), take work)) => {
+            let shared = channel.sender(active)
+            (Some((Some(take active), take work)), take shared)
+        },
+        Some((None, take work)) => {
+            let (active, _extra): (Sender[()], Receiver[()]) = channel.new(1u64)
+            (Some((None, take work)), take active)
+        },
+        None => {
+            let (active, work): (Sender[()], Receiver[()]) = channel.new(1u64)
+            let shared = channel.sender(active)
+            (Some((Some(take active), take work)), take shared)
+        },
+    }
+    map.insert(
+        mut rows,
+        row_id,
+        RootRowLease(
+            row_id: id,
+            live: take live,
+            identity: take identity,
+            seed: take seed,
+            session_work: take next_slot,
+        ),
+    )
+    SessionWork(id: session_id, active: take tx)
 }
 
 fn prune_root_helpers(mut helpers: List[Task[()]]) {
@@ -128,11 +183,13 @@ fn root_head_ingress[G: send, H: shareable + inert + send](
     }
     // Retire all row leases when Serve Unit disconnects.
     for (_, entry) in rows {
-        latest.publish(entry.live, arc.new(HeadLife(active: false)))
-        let owner = latest.read(entry.identity).number
-        if owner != 0u64 {
-            // wake-only: live is already published false; Head sweeps inactive owners on arrival
-            let _ = channel.try_send(head_to, OwnerLeft(owner))
+        if latest.read(entry.live).active {
+            latest.publish(entry.live, arc.new(HeadLife(active: false)))
+            let owner = latest.read(entry.identity).number
+            if owner != 0u64 {
+                // wake-only: live is already published false; Head sweeps inactive owners on arrival
+                let _ = channel.try_send(head_to, OwnerLeft(owner))
+            }
         }
     }
 }
@@ -140,6 +197,7 @@ fn root_head_ingress[G: send, H: shareable + inert + send](
 fn build_cross_run_requests(
     mut rows: Map[u64, RootRowLease],
     row_id: u64,
+    session: Option[SessionId],
     take decoded: List[CrossHeadItem],
     to_serve: core.Client[HeadToServe],
     clock: Clock,
@@ -148,6 +206,10 @@ fn build_cross_run_requests(
         return None
     }
     let (take base_live, take base_identity, take first_seed) = root_row_lease(mut rows, row_id)
+    let batch_work: Option[SessionWork] = match session {
+        Some(session_id) => Some(root_row_session_work(mut rows, row_id, session_id)),
+        None => None,
+    }
     let mut pending_seed = take first_seed
     let mut items: List[HeadIn] = list.with_capacity(list.len(decoded))
     for take item in decoded {
@@ -197,7 +259,10 @@ fn build_cross_run_requests(
                         owner: store.queue_owner_placeholder(),
                         local,
                         decision: AwaitQueueDecision,
-                        session: None,
+                        session: match view batch_work {
+                            Some(work) => Some(copy_session_work(work)),
+                            None => None,
+                        },
                         digest: Some(digest),
                         position,
                         reply_max: q_reply_max,
@@ -213,7 +278,10 @@ fn build_cross_run_requests(
                             pre_fence_epoch: 0u64,
                         )),
                     )),
-                    None => Wire(None),
+                    None => match view batch_work {
+                        Some(work) => Hooked(box.new((None, copy_session_work(work)))),
+                        None => Wire(None),
+                    },
                 }
                 list.push(
                     mut items,
@@ -266,7 +334,10 @@ fn build_cross_run_requests(
                         owner: store.queue_owner_placeholder(),
                         local,
                         decision: AwaitQueueDecision,
-                        session: None,
+                        session: match view batch_work {
+                            Some(work) => Some(copy_session_work(work)),
+                            None => None,
+                        },
                         digest: Some(store.request_digest(key, arg)),
                         position,
                         reply_max: q_reply_max,
@@ -282,7 +353,10 @@ fn build_cross_run_requests(
                             pre_fence_epoch: 0u64,
                         )),
                     )),
-                    None => Wire(None),
+                    None => match view batch_work {
+                        Some(work) => Hooked(box.new((None, copy_session_work(work)))),
+                        None => Wire(None),
+                    },
                 }
                 list.push(
                     mut items,
@@ -324,14 +398,14 @@ fn handle_serve_to_head[G: send, H: shareable + inert + send](
     clock: Clock,
 ) -> bool waits {
     match take msg {
-        CrossRunBatch(row_id, take payload) => {
+        CrossRunBatch(row_id, session, take payload) => {
             let codec: std.codec.Codec[List[CrossHeadItem]] = std.codec.of()
             let Ok(take decoded) = std.codec.decode(codec, payload) else {
                 return true
             }
             if let Some(
                 take batch,
-            ) = build_cross_run_requests(mut rows, row_id, take decoded, to_serve, clock) {
+            ) = build_cross_run_requests(mut rows, row_id, session, take decoded, to_serve, clock) {
                 if let Error(_) = channel.send(head_to, RunRequests(take batch)) {
                     return false
                 }
@@ -378,10 +452,17 @@ fn handle_serve_to_head[G: send, H: shareable + inert + send](
                 }
             }
             for take pr in post_rows {
-                let CrossRowPosts(row_id, items: take decoded) = take pr
+                let CrossRowPosts(row_id, session, items: take decoded) = take pr
                 if let Some(
                     take batch,
-                ) = build_cross_run_requests(mut rows, row_id, take decoded, to_serve, clock) {
+                ) = build_cross_run_requests(
+                    mut rows,
+                    row_id,
+                    session,
+                    take decoded,
+                    to_serve,
+                    clock,
+                ) {
                     if let Error(_) = channel.send(head_to, RunRequests(take batch)) {
                         return false
                     }
@@ -474,11 +555,38 @@ fn handle_serve_to_head[G: send, H: shareable + inert + send](
         },
         CrossOwnerLeft(row_id) => {
             if let Some(take entry) = map.remove(mut rows, row_id) {
-                latest.publish(entry.live, arc.new(HeadLife(active: false)))
-                let owner = latest.read(entry.identity).number
-                if owner != 0u64 {
-                    if let Error(_) = channel.send(head_to, OwnerLeft(owner)) {
-                        return false
+                let RootRowLease(
+                    row_id: _,
+                    live: take live,
+                    identity: take identity,
+                    seed: _,
+                    session_work: take work_slot,
+                ) = take entry
+                if latest.read(live).active {
+                    latest.publish(live, arc.new(HeadLife(active: false)))
+                    let owner = latest.read(identity).number
+                    if owner != 0u64 {
+                        if let Error(_) = channel.send(head_to, OwnerLeft(owner)) {
+                            return false
+                        }
+                    }
+                }
+                if let Some((take active_slot, take work_rx)) = take work_slot {
+                    drop(take active_slot)
+                    if let Error(Closed) = channel.try_receive(work_rx) {
+                        ()
+                    } else {
+                        map.insert(
+                            mut rows,
+                            row_id,
+                            RootRowLease(
+                                row_id,
+                                live: take live,
+                                identity: take identity,
+                                seed: None,
+                                session_work: Some((None, take work_rx)),
+                            ),
+                        )
                     }
                 }
             }
@@ -526,30 +634,109 @@ fn handle_serve_to_head[G: send, H: shareable + inert + send](
             }
         },
         CrossCloseSession(row_id, session_id, cause) => {
+            let mut pending_work: Option[Receiver[()]] = None
+            if let Some(take entry) = map.remove(mut rows, row_id) {
+                let RootRowLease(
+                    row_id: _,
+                    live: take live,
+                    identity: take identity,
+                    seed: take seed,
+                    session_work: take work_slot,
+                ) = take entry
+                if let Some((take active_slot, take work_rx)) = take work_slot {
+                    drop(take active_slot)
+                    if let Error(Closed) = channel.try_receive(work_rx) {
+                        ()
+                    } else {
+                        pending_work = Some(take work_rx)
+                    }
+                }
+                if latest.read(live).active {
+                    map.insert(
+                        mut rows,
+                        row_id,
+                        RootRowLease(
+                            row_id,
+                            live: take live,
+                            identity: take identity,
+                            seed: take seed,
+                            session_work: None,
+                        ),
+                    )
+                }
+            }
             let (
                 reply_to,
                 reply_from,
             ): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(1u64)
             let req = SessionClose(owner: row_id, id: session_id, cause, supervisor: take reply_to)
-            if let Error(_) = channel.send(head_to, CloseSession(box.new(take req))) {
-                return false
-            }
             let reply_serve = conn.client(to_serve)
-            if let Ok(
-                take h,
-            ) = task.try_spawn(
-                tasks,
-                bytes 4096u64,
-                (row_id, take reply_from, take reply_serve),
-                fn(take args: (u64, Receiver[ServeInput], core.Client[HeadToServe])) waits {
-                    let (rid, take rx, take out) = take args
-                    let _ = channel.receive(rx)
-                    let _ = conn.send(out, CrossSessionClosed(rid))
+            match take pending_work {
+                None => {
+                    if let Error(_) = channel.send(head_to, CloseSession(box.new(take req))) {
+                        return false
+                    }
+                    if let Ok(
+                        take h,
+                    ) = task.try_spawn(
+                        tasks,
+                        bytes 4096u64,
+                        (row_id, take reply_from, take reply_serve),
+                        fn(take args: (u64, Receiver[ServeInput], core.Client[HeadToServe])) waits {
+                            let (rid, take rx, take out) = take args
+                            let _ = channel.receive(rx)
+                            let _ = conn.send(out, CrossSessionClosed(rid))
+                        },
+                    ) {
+                        list.push(mut helpers, take h)
+                    } else {
+                        let _ = conn.send(to_serve, CrossSessionClosed(row_id))
+                    }
                 },
-            ) {
-                list.push(mut helpers, take h)
-            } else {
-                let _ = conn.send(to_serve, CrossSessionClosed(row_id))
+                Some(take work_rx) => {
+                    match task.try_spawn(
+                        tasks,
+                        bytes 4096u64,
+                        (
+                            row_id,
+                            take work_rx,
+                            channel.sender(head_to),
+                            box.new(take req),
+                            take reply_from,
+                            take reply_serve,
+                        ),
+                        fn(
+                            take args: (
+                                u64,
+                                Receiver[()],
+                                Sender[HeadInput],
+                                Box[SessionClose],
+                                Receiver[ServeInput],
+                                core.Client[HeadToServe],
+                            ),
+                        ) waits {
+                            let (
+                                rid,
+                                take wait_work,
+                                take to_head,
+                                take close_req,
+                                take rx,
+                                take out,
+                            ) = take args
+                            let _ = channel.receive(wait_work)
+                            if let Ok(()) = channel.send(to_head, CloseSession(take close_req)) {
+                                let _ = channel.receive(rx)
+                            }
+                            let _ = conn.send(out, CrossSessionClosed(rid))
+                        },
+                    ) {
+                        Ok(take h) => list.push(mut helpers, take h),
+                        Error((_, (_, _, _, take close_req, _, _))) => {
+                            let _ = channel.send(head_to, CloseSession(take close_req))
+                            let _ = conn.send(to_serve, CrossSessionClosed(row_id))
+                        },
+                    }
+                },
             }
         },
         CrossReadStreamTime(row_id, bookmark) => {

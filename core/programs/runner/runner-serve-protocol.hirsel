@@ -685,6 +685,7 @@ type CrossRowCursors: codec + send {
 
 type CrossRowPosts: codec + send {
     row_id: u64,
+    session: Option[SessionId],
     items: List[CrossHeadItem],
 }
 
@@ -704,7 +705,7 @@ type CrossTurnBatchPayload: codec + send {
 // ---- Cross-Unit channel message enums (`: cross`) ----
 
 type ServeToHead: cross =
-    CrossRunBatch(u64, Bytes)
+    CrossRunBatch(u64, Option[SessionId], Bytes)
     | CrossQueueCursors(u64, Bytes)
     | CrossTurnBatch(Bytes)
     | CrossClaimQueue(u64, Bytes)

@@ -1653,3 +1653,339 @@ fn w3_1_cross_unit_batching_burst_and_single_call(
         _ => Error("W3-1b batching place did not stop cleanly"),
     }
 }
+
+const W31_PRESENCE_BASE: u64 = 9000u64
+
+fn w3_1_present(
+    mut tx: store.Tx,
+    h: W31Hd,
+    _caller: runner.Caller,
+    take room: u64,
+) -> Result[u64, u32] {
+    let Some(id) = runner.call_session(tx) else {
+        return Error(2u32)
+    }
+    match store.put(mut tx, h.t, W31_PRESENCE_BASE + room, id.version) {
+        Ok(()) => Ok(id.version),
+        Error(_) => Error(1u32),
+    }
+}
+
+fn w3_1_present_local(
+    mut tx: store.Tx,
+    h: W31Hd,
+    _caller: runner.Caller,
+    take room: u64,
+) -> Result[u64, u32] {
+    let Some(id) = runner.call_session(tx) else {
+        return Error(2u32)
+    }
+    match store.put(mut tx, h.t, W31_PRESENCE_BASE + room, id.version) {
+        Ok(()) => Ok(id.version),
+        Error(_) => Error(1u32),
+    }
+}
+
+fn w3_1_present_disconnect(
+    mut tx: store.Tx,
+    h: W31Hd,
+    _who: runner.Caller,
+    id: runner.SessionId,
+    _why: runner.CloseCause,
+) -> Result[(), store.Error] {
+    for room in 1u64 .. 5u64 {
+        if store.fetch(tx, h.t, W31_PRESENCE_BASE + room)? == Some(id.version) {
+            let _ = store.delete(mut tx, h.t, W31_PRESENCE_BASE + room)?
+        }
+    }
+    Ok(())
+}
+
+fn w3_1_session_place(mut r: runner.Registry[(), W31Hd]) -> Result[(), runner.RegisterError] {
+    runner.on_disconnect(mut r, w3_1_present_disconnect, 65536u64, runner.DEFAULT_STEPS)?;
+    runner.transact_recovered(mut r, code.describe(w3_1_present), 32768u64, runner.DEFAULT_STEPS)?;
+    runner.transact_unrecovered(
+        mut r,
+        code.describe(w3_1_present_local),
+        32768u64,
+        runner.DEFAULT_STEPS,
+    )?;
+    runner.transact_recovered(mut r, code.describe(w3_1_get), 32768u64, runner.DEFAULT_STEPS)
+}
+
+fn w3_1_present_key() -> Bytes {
+    let f: StaticFn[
+        fn(mut store.Tx, W31Hd, runner.Caller, take u64) -> Result[u64, u32],
+    ] = code.describe(w3_1_present)
+    let arg_c: std.codec.Codec[u64] = std.codec.of()
+    let rep_c: std.codec.Codec[Result[u64, u32]] = std.codec.of()
+    result.unwrap(runner.transact_key(f, Recovered, arg_c, rep_c))
+}
+
+fn w3_1_present_local_key() -> Bytes {
+    let f: StaticFn[
+        fn(mut store.Tx, W31Hd, runner.Caller, take u64) -> Result[u64, u32],
+    ] = code.describe(w3_1_present_local)
+    let arg_c: std.codec.Codec[u64] = std.codec.of()
+    let rep_c: std.codec.Codec[Result[u64, u32]] = std.codec.of()
+    result.unwrap(runner.transact_key(f, Unrecovered, arg_c, rep_c))
+}
+
+fn w3_1_session_keys() -> List[Bytes] {
+    let mut keys: List[Bytes] = list.new()
+    list.push(mut keys, w3_1_present_key())
+    list.push(mut keys, w3_1_present_local_key())
+    list.push(mut keys, w3_1_get_key())
+    take keys
+}
+
+fn w3_1_local_call_sync(
+    conn: wire_client.Conn,
+    id: u64,
+    slot: u32,
+    take arg: Bytes,
+) -> Result[u64, String] waits {
+    wire_client.try_send_local(conn, id, slot, 60000u32, take arg) ?=> |_| "try_send_local failed"
+    loop {
+        match wire_client.next(conn) {
+            Ok(Batch(_, _, _, _, _, local_done, _, _)) => {
+                for item in local_done {
+                    if item.id == id {
+                        return w3_1_decode_u64(clone(item.outcome))
+                    }
+                }
+            },
+            Ok(Credit(..)) => (),
+            Ok(Pong(_)) => (),
+            Ok(_) => (),
+            Error(_) => return Error("connection closed waiting for local reply"),
+        }
+    }
+}
+
+// Regression law (30729b): Serve -> Head cross-Unit `cross_posts` preserve the calling
+// session ID for recovered, unrecovered local, and ordered calls, and `on_disconnect`
+// removes only the disconnecting session's presence rows.
+@test
+fn w3_1_cross_unit_call_session_and_disconnect(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    let (take listen, take dialing) = runner.local_listen() ?=> |_| "local_listen failed"
+    let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
+    session.n_pool = 4194304u64
+    let socket: std.wsock.Config = clone(session.socket)
+    let mut mem = store.default_settings()
+    mem.resident_limit = Some(1048576u64)
+    let cfg: runner.PlaceConfig[
+        (),
+        W31Hd,
+        (),
+        (),
+    ] = runner.PlaceConfig(
+        startup: None,
+        backing: runner.memory_backing(),
+        sizes: take mem,
+        selection: Current(0u64),
+        place: code.describe(w3_1_session_place),
+        n_place: 262144u64,
+        schema: code.describe(w3_1_schema),
+        session: take session,
+        max_sessions: 4u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: take listen,
+        net,
+        tasks,
+        clock,
+        random,
+        telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 10000u64),
+        wire: None,
+        grants: None,
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
+    let (base_need, _) = w3_1_managed_budget(cfg)
+    let need = base_need + 16777216u64
+    let status = result.unwrap(runner.status_root())
+    let (stop_tx, stop_rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (
+        watch_tx,
+        watch_rx,
+    ): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) = channel.new(1u64)
+    let handle = task.spawn(
+        tasks,
+        bytes need,
+        (take cfg, take stop_rx, latest.handle(status), take watch_tx),
+        fn(
+            take args: (
+                runner.PlaceConfig[(), W31Hd, (), ()],
+                Receiver[()],
+                Latest[runner.Status],
+                Sender[Receiver[runner.Phase]],
+            ),
+        ) -> Result[runner.Ended, runner.StartError] waits {
+            let (take p, take stop_in, st, take watching) = take args
+            runner.operate(take p, take stop_in, st, Some(take watching))
+        },
+    )
+    let Ok(take phases) = channel.receive(watch_rx) else {
+        let ended = task.join(take handle)
+        return match take ended {
+            Ok(
+                Error(take why),
+            ) => Error("session place exited before watch: \(runner.start_text(why))"),
+            Ok(Ok(_)) => Error("session place returned Ok before watch"),
+            Error(_) => Error("session place panicked before watch"),
+        }
+    }
+    loop {
+        match channel.receive(phases) {
+            Ok(Ready) => break,
+            Ok(Starting(_)) => (),
+            _ => {
+                let _ = task.cancel_join(take handle)
+                return Error("session place did not reach Ready")
+            },
+        }
+    }
+    let Ok(take dialer) = conn.receive(dialing) else {
+        let _ = task.cancel_join(take handle)
+        return Error("missing session place dialer")
+    }
+    let place = W31RunningPlace(
+        task: take handle,
+        stop: take stop_tx,
+        dialer: take dialer,
+        status: take status,
+        socket: take socket,
+    )
+    let keys = w3_1_session_keys()
+    let present_slot = wire_client.slot(keys, w3_1_present_key())
+    let local_slot = wire_client.slot(keys, w3_1_present_local_key())
+    let get_slot = wire_client.slot(keys, w3_1_get_key())
+    let c1 = wire_client.connect_dial(
+        tasks,
+        client.worker_cost(SocketWorkers),
+        std.wsock.copy_dialer(place.dialer),
+        clock,
+        random,
+        clone(keys),
+        None,
+        clone(place.socket),
+    )
+        ?=> |_| "connect_dial c1 failed"
+    let c2 = wire_client.connect_dial(
+        tasks,
+        client.worker_cost(SocketWorkers),
+        std.wsock.copy_dialer(place.dialer),
+        clock,
+        random,
+        take keys,
+        None,
+        clone(place.socket),
+    )
+        ?=> |_| "connect_dial c2 failed"
+
+    // Unordered recovered, unrecovered local, and ordered calls on c1 all observe s1.
+    let s1 = w3_1_call_sync(c1, 0u64, present_slot, w3_1_u64_arg(1u64))
+        ?=> |m| "step1 c1 recovered present: \(m)"
+    let s1_local = w3_1_local_call_sync(c1, 1u64, local_slot, w3_1_u64_arg(2u64))
+        ?=> |m| "step2 c1 local present: \(m)"
+    if s1 == 0u64 || s1_local != s1 {
+        return Error("c1 local call_session mismatch: \(s1) vs \(s1_local)")
+    }
+    let sid_pair = latest.read(place.status).store_id
+    let store_id = store.StoreId(hi: sid_pair.0, lo: sid_pair.1)
+    let q1 = wire_client.mint_stream(random, host.wall_ms(clock))
+    let h1 = w3_1_claim_queue(
+        c1,
+        store_id,
+        q1,
+        store.queue_binding([70u8; 16], [71u8; 16]),
+        1u64,
+        None,
+        None,
+        true,
+    )
+        ?=> |m| "step3 c1 claim queue: \(m)"
+    w3_1_send_ordered(
+        c1,
+        h1,
+        1u64,
+        w3_1_present_key(),
+        0u64,
+        present_slot,
+        w3_1_u64_arg(3u64),
+        list.new(),
+    )
+    let s1_ordered = w3_1_await_ordered(c1, 0u64) ?=> |m| "step4 c1 ordered present: \(m)"
+    if s1_ordered != s1 {
+        return Error("c1 ordered call_session mismatch: \(s1) vs \(s1_ordered)")
+    }
+
+    // Separate session c2 observes a distinct session ID s2.
+    let s2 = w3_1_call_sync(c2, 0u64, present_slot, w3_1_u64_arg(4u64))
+        ?=> |m| "step5 c2 recovered present: \(m)"
+    if s2 == 0u64 || s2 == s1 {
+        return Error("c2 call_session did not distinguish sessions: \(s1) vs \(s2)")
+    }
+
+    // Closing c1 removes only c1's rooms (1..3) and preserves c2's room (4).
+    let _ = wire_client.close(take c1)
+    let mut c2_p = 1u64
+    let mut cleared = false
+    for _ in 0u64 .. 200u64 {
+        let p = c2_p
+        c2_p += 1u64
+        if (
+            w3_1_call_sync(c2, p, get_slot, w3_1_u64_arg(W31_PRESENCE_BASE + 1u64))
+                ?=> |m| "step6 c2 poll get(1): \(m)"
+        )
+            == 0u64 {
+            cleared = true
+            break
+        }
+        std.clock.sleep_ns(clock, 10000000u64)
+    }
+    if !cleared {
+        return Error("c1 disconnect did not clear room 1")
+    }
+    let p2 = c2_p
+    c2_p += 1u64
+    let p3 = c2_p
+    c2_p += 1u64
+    let p4 = c2_p
+    if (
+        w3_1_call_sync(c2, p2, get_slot, w3_1_u64_arg(W31_PRESENCE_BASE + 2u64))
+            ?=> |m| "step7 get(2): \(m)"
+    )
+        != 0u64
+        || (
+            w3_1_call_sync(c2, p3, get_slot, w3_1_u64_arg(W31_PRESENCE_BASE + 3u64))
+                ?=> |m| "step8 get(3): \(m)"
+        )
+            != 0u64 {
+        return Error("c1 disconnect did not clear local/ordered presence rows")
+    }
+    if (
+        w3_1_call_sync(c2, p4, get_slot, w3_1_u64_arg(W31_PRESENCE_BASE + 4u64))
+            ?=> |m| "step9 get(4): \(m)"
+    )
+        != s2 {
+        return Error("c1 disconnect disturbed c2 presence row")
+    }
+
+    let _ = wire_client.close(take c2)
+    let _ = channel.send(place.stop, ())
+    match w3_1_join_place(take place) {
+        Ok(Ok(Stopped(_))) => Ok(()),
+        _ => Error("cross-unit session place did not stop cleanly"),
+    }
+}
