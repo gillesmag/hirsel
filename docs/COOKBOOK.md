@@ -1330,13 +1330,58 @@ last time, and `hirsel test --list` prints the selection without running it
 
 ## 10. Single-task reactor with `SharedReceive`
 
-A single task can multiplex many stream sockets and a cross-unit `Inbox` without spawning a task per socket by combining `SharedReceive` ([NET-20](spec/net.md#net-20-shared-receives)), credit-gated reads (`std.net.shared_add_credit` / `std.net.shared_credit`), keyed writes (`host.shared_add_writer` / `host.shared_send` / `host.shared_writable`), and `host.shared_watch`.
+One task can serve hot and bulk sockets plus a cross-unit `Inbox`. Give each
+class its own `SharedReceive` and share one wake channel. A note can cover a
+whole burst ([NET-20](spec/net.md#net-20-shared-receives)). If the eighth
+bulk take succeeds, a ninth piece may already be ready with no new note.
 
-To give one class of connections priority without violating `NET-20`'s fairness rule inside a single set, put hot and bulk sockets in two `SharedReceive` sets sharing one wake channel, and drain the hot set first on every wake — `host.shared_take` returns `Error(TimedOut)` immediately when nothing is ready:
+Wait once, then run bounded rounds, hot first. Give each set a separate budget
+for reads and writable wakes. Only return to waiting after a round in which
+both operations returned `Error(TimedOut)` on both sets and no inbox drain
+is pending. These budgets count pieces and wakes. Use byte budgets if you
+need a particular byte ratio.
 
 ```hirsel
 const NOTE_HOT: u64 = 1
 const NOTE_BULK: u64 = 2
+const INBOX_KEY: u64 = 100
+
+fn poll_set(
+  mut sockets: SharedReceive,
+  mut buf: Bytes,
+  budget: u64,
+  mut inbox_ready: bool,
+) -> Result[u64, NetError] {
+  let mut processed: u64 = 0
+  for _ in 0u64 .. budget {
+    list.clear(mut buf)
+    match host.shared_take(mut sockets, mut buf) {
+      Ok((key, n)) => {
+        if n > 0 {
+          // Consume buf before granting the next read.
+          std.net.shared_credit(mut sockets, key, 4096)?
+        }
+        processed += 1
+      },
+      Error(TimedOut) => break,
+      Error(e) => return Error(e),
+    }
+  }
+  for _ in 0u64 .. budget {
+    match host.shared_writable(mut sockets) {
+      Ok((key, _committed)) => {
+        if key == INBOX_KEY {
+          inbox_ready = true
+        }
+        // For a writer key, resume its pending write here.
+        processed += 1
+      },
+      Error(TimedOut) => break,
+      Error(e) => return Error(e),
+    }
+  }
+  Ok(processed)
+}
 
 fn reactor_step(
   rx: Receiver[u64],
@@ -1345,52 +1390,38 @@ fn reactor_step(
   inbox: Inbox[Bytes],
   until: Until,
 ) -> Result[u64, NetError] waits {
-  // Wait for one wake note (or deadline). Cancellation is checked first,
-  // then any queued note before timer expiry (CONC-12).
-  let _ = channel.receive_until(rx, until)
-
+  let Ok(_) = channel.receive_until(rx, until) else { return Ok(0) }
   let mut processed: u64 = 0
   let mut buf: Bytes = list.with_capacity(4096)
+  let mut inbox_ready = false
+  loop {
+    task.check_cancel()
+    let hot_count = poll_set(mut hot, mut buf, 16, mut inbox_ready)?
+    let bulk_count = poll_set(mut bulk, mut buf, 8, mut inbox_ready)?
+    if hot_count == 0 && bulk_count == 0 && !inbox_ready {
+      return Ok(processed)
+    }
+    processed += hot_count + bulk_count
 
-  // 1. Drain hot sockets first (bounded per wake so bulk is never starved).
-  for _ in 0u64 .. 16 {
-    list.clear(mut buf)
-    match host.shared_take(mut hot, mut buf) {
-      Ok((key, n)) => {
-        if n > 0 {
-          let _ = host.shared_send(mut hot, key, buf, b"")
-          let _ = std.net.shared_credit(mut hot, key, 4096)
+    // A watch fires once. Keep draining across rounds if this batch fills.
+    if inbox_ready {
+      for _ in 0u64 .. 8 {
+        match conn.try_receive(inbox) {
+          Ok(_msg) => { processed += 1 },
+          Error(Empty) => {
+            host.shared_watch(mut hot, inbox, INBOX_KEY)?
+            inbox_ready = false
+            break
+          },
+          Error(Closed) => {
+            inbox_ready = false
+            break
+          },
+          Error(Capacity(_)) => return Error(Exhausted),
         }
-        processed += 1
-      },
-      Error(TimedOut) => break,
-      Error(e) => return Error(e),
+      }
     }
   }
-
-  // 2. Drain bulk sockets and flush writable wakes.
-  for _ in 0u64 .. 8 {
-    list.clear(mut buf)
-    match host.shared_take(mut bulk, mut buf) {
-      Ok((key, n)) => {
-        if n > 0 {
-          let _ = std.net.shared_credit(mut bulk, key, 4096)
-        }
-        processed += 1
-      },
-      Error(TimedOut) => break,
-      Error(e) => return Error(e),
-    }
-  }
-  while let Ok((_key, _committed)) = host.shared_writable(mut hot) {
-    processed += 1
-  }
-
-  // 3. Poll watched cross-unit inbox without blocking.
-  while let Ok(_msg) = conn.try_receive(inbox) {
-    processed += 1
-  }
-  Ok(processed)
 }
 
 fn setup_reactor(
@@ -1399,23 +1430,30 @@ fn setup_reactor(
   inbox: Inbox[Bytes],
 ) -> Result[(Receiver[u64], SharedReceive, SharedReceive), NetError] {
   let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(4)
-  let mut hot = host.shared_receive(channel.sender(tx), NOTE_HOT)?
-  let mut bulk = host.shared_receive(take tx, NOTE_BULK)?
+  let mut hot = host.shared_receive(tx, NOTE_HOT)?
+  let mut bulk = host.shared_receive(tx, NOTE_BULK)?
 
   let (hot_r, hot_w) = net.split(take hot_sock)
   std.net.shared_add_credit(mut hot, take hot_r, 1, 4096)?
   host.shared_add_writer(mut hot, take hot_w, 1)?
-  host.shared_watch(mut hot, inbox, 100)?
+  host.shared_watch(mut hot, inbox, INBOX_KEY)?
 
-  let (bulk_r, _bulk_w) = net.split(take bulk_sock)
+  let (bulk_r, bulk_w) = net.split(take bulk_sock)
   std.net.shared_add_credit(mut bulk, take bulk_r, 2, 4096)?
+  host.shared_add_writer(mut bulk, take bulk_w, 2)?
 
   Ok((take rx, take hot, take bulk))
 }
 ```
 
-Three semantics to keep in mind when replacing a `select!` loop:
+The example counts events. For writes, keep the unsent suffix of each
+`host.shared_send` by key. When a writer wakes, skip any bytes reported
+committed by `shared_writable` before retrying. Reserve `INBOX_KEY` for the inbox.
+
+Setting the watch checks readiness immediately, so an arrival between `Empty`
+and rearming still wakes the reactor. Leave a closed inbox unwatched. The
+example stops on a capacity refusal because the front item stays queued.
 
 - **Zero read credit withholds EOF:** a credit-controlled member at credit `0` offers neither data nor end-of-stream until `std.net.shared_credit` grants a positive allowance ([NET-20](spec/net.md#net-20-shared-receives)).
-- **Queued items beat timers:** `channel.receive_until` and `conn.receive_until` check task cancellation first, then deliver a queued item before reporting `TimedOut` ([CONC-12](spec/tasks.md#conc-12-channels), [CONC-17](spec/tasks.md#conc-17-connections)).
+- **Queued items beat timers:** `channel.receive_until` and `conn.receive_until` check task cancellation first, then deliver a queued item before reporting `Empty` at the deadline ([CONC-5](spec/tasks.md#conc-5-send-and-receive), [CONC-17](spec/tasks.md#conc-17-connections)).
 - **Readiness is not NIC order:** `host.shared_take` delivers pieces of one socket in stream order, and across sockets in provider availability order, not hardware NIC arrival order.
