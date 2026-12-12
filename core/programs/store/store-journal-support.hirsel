@@ -288,10 +288,22 @@ pub fn journal_following(
     seq: u64,
     flush: Option[(Clock, u64)],
 ) -> Result[Option[format.DiskHeader], types.Failure] waits {
+    let mut empty = false
+    journal_following_probe(d, id, seq, flush, mut empty)
+}
+
+pub fn journal_following_probe(
+    d: Dir,
+    id: types.StoreKey,
+    seq: u64,
+    flush: Option[(Clock, u64)],
+    mut empty: bool,
+) -> Result[Option[format.DiskHeader], types.Failure] waits {
+    empty = false
     let Some(next_seq) = int.checked_add(seq, 1) else {
         return Ok(None)
     }
-    let next_header = manifest.journal_header(d, id, next_seq, flush)
+    let next_header = manifest.journal_header_probe(d, id, next_seq, flush, mut empty)
     match take next_header {
         Ok(h) => Ok(h),
         Error(Corrupt(_)) => {

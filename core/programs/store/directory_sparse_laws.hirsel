@@ -593,3 +593,97 @@ fn directory_genesis_publication_cuts(
     }
     Ok(())
 }
+
+// A parked Place with no writes leaves only a HEADER. Each extra successor
+// needs one fenced read and sync, even though its prev_end also bounds the
+// preceding segment. Both the terminal END and a later HEADER remain binding.
+@test
+fn directory_empty_successor_recovery(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(), Error] waits {
+    let (
+        send,
+        recv,
+    ): (Sender[List[std.sim.fs.IoEvent]], Receiver[List[std.sim.fs.IoEvent]]) = channel.new(1)
+    let (
+        root,
+        server,
+    ) = sim_disk_mount_with(
+        tasks,
+        c,
+        std.sim.fs.new(),
+        std.sim.world.plan(30745),
+        8388608u64,
+        Some(IoOrder(take send)),
+    )
+    let dir = csim_publication_set_up(root, "store")?
+    let mut options = csim_publication_options()
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    genesis_activation(mut db)?
+    let id = identity(db)
+    let first = file_seq(db)
+    park(take db)?
+    options.create = false
+    for i in 1u64 .. 5 {
+        host.sync_dir(root) ?=> Io
+        let mut next = open_funded(tasks, dir, c, r, options)?
+        host.sync_dir(root) ?=> Io
+        assert(file_seq(next) == first + i)
+        check_genesis_release(mut next, false)?
+        park(take next)?
+    }
+    let seq = first + 4
+    let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
+    let end = failure_result_from_rep(manifest.journal_path(seq, ".end"))?
+    failure_result_from_rep(manifest.disk_write_synced(dir, end, journal_end_bytes(id, seq, 114)))?
+    for terminal in [true, false] {
+        if !terminal {
+            let (take file, take bound) = journal_fixture_segment(dir, id, seq + 1, 114)?
+            host.close(take file) ?=> Io
+            host.close(take bound) ?=> Io
+        }
+        match open_funded(tasks, dir, c, r, options) {
+            Error(Corrupt(Fault(file: name, offset: 72, why: Truncated))) if name == path => (),
+            _ => fail("accepted a journal bound past the empty segment"),
+        }
+    }
+    drop(take dir)
+    let _ = sim_disk_unmount(take root, take server)
+    let trace = result.unwrap(channel.receive(recv))
+    let mut setup = true
+    let mut measuring = false
+    let mut syncs = 0u64
+    let mut reads = 0u64
+    let mut previous: Option[(u64, u64)] = None
+    let mut opens = 0u64
+    for event in trace {
+        match event {
+            DirectorySynced(0, _) if setup => {
+                setup = false
+            },
+            DirectorySynced(0, _) if opens < 4 => {
+                if measuring {
+                    if let Some((s, n)) = previous {
+                        assert(syncs == s + 1 && reads == n + 72)
+                    }
+                    previous = Some((syncs, reads))
+                    opens += 1
+                }
+                measuring = !measuring
+                syncs = 0
+                reads = 0
+            },
+            FileSynced(_) => {
+                syncs += 1
+            },
+            FileRead(_, _, size) => {
+                reads += size
+            },
+            _ => (),
+        }
+    }
+    assert(opens == 4)
+    Ok(())
+}

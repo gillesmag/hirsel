@@ -1783,6 +1783,19 @@ pub fn journal_header(
     seq: u64,
     flush: Option[(Clock, u64)],
 ) -> Result[Option[format.DiskHeader], types.Failure] waits {
+    let mut empty = false
+    journal_header_probe(d, id, seq, flush, mut empty)
+}
+
+// Only the fenced writer can use EOF as evidence about the next segment.
+// The shared fence settles in-flight writes and LOCK excludes any new writer.
+pub fn journal_header_probe(
+    d: Dir,
+    id: types.StoreKey,
+    seq: u64,
+    flush: Option[(Clock, u64)],
+    mut empty: bool,
+) -> Result[Option[format.DiskHeader], types.Failure] waits {
     let path = journal_path(seq, "")?
     let mut file = match host.open(d, path, Read) {
         Ok(take file) => take file,
@@ -1795,11 +1808,12 @@ pub fn journal_header(
     }
     let mut raw = disk_read_buffer(72)?
     while list.len(raw) < 72 limit 72 {
-        let mut chunk = disk_read_buffer(72 - list.len(raw))?
-        if disk_io(host.read(mut file, mut chunk))? == 0 {
+        if disk_io(host.read(mut file, mut raw))? == 0 {
             break
         }
-        list.append(mut raw, chunk)
+    }
+    if option.is_some(flush) && list.len(raw) == 72 {
+        empty = disk_io(host.stat_file(mut file))?.size == 72
     }
     disk_io(host.close(take file))?
     Ok(Some(disk_read_header(path, raw, 2, Some(seq), Some(id))?))
