@@ -86,6 +86,32 @@ unsafe extern "C" fn observe_overlap_abi(
 }
 
 #[test]
+fn evaluator_calls_a_bound_entry() {
+    let _alone = alone();
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+fn increment(take n: u64) -> u64 { n + 1u64 }
+@test
+fn bound() -> Result[(), ()] {
+    let entry = code.bind(increment)
+    if entry(41u64) == 42u64 { Ok(()) } else { Error(()) }
+}
+"#;
+    let product = check_app(source, dir.path(), &[]);
+    let options = NativeOptions::development(
+        hirsel_compiler_id::IDENTITY,
+        hirsel_code::TARGET.triple().to_owned(),
+        PathBuf::new(),
+        Link::Driver(PathBuf::new()),
+        PathBuf::new(),
+        dir.path().join("cas"),
+    );
+    let entry = DefPath::from_full("app@1/main/bound").unwrap();
+    let run = product.evaluate_test(&entry, &options, None).unwrap();
+    assert_eq!(run.status, 0, "{}", String::from_utf8_lossy(&run.stderr));
+}
+
+#[test]
 fn law_1_overlapping_views_and_direct_result_place_on_both_backends() {
     let _alone = alone();
     let (loader, loader_id) = primary_loader();
@@ -193,6 +219,7 @@ pub fn call_via_bind() -> Big {
         let slot_fn: SlotFn = unsafe { std::mem::transmute(slot_code.entry()) };
         let bind_fn: BindFn = unsafe { std::mem::transmute(bind_code.entry()) };
 
+        let mut phase = "direct";
         let status = run_in_worker(1 << 20, |ctx| {
             // 1. Direct ABI harness -> compiled Hirsel `overlap_sum` with identical
             //    overlapping `view` pointers and caller-owned uninit `result_place`.
@@ -208,6 +235,7 @@ pub fn call_via_bind() -> Big {
             );
 
             // Bind the process-lifetime observer, then call it via a CodeSlot.
+            phase = "observer slot";
             let desc = (&raw const **observer).cast();
             let obs_code_word =
                 unsafe { hirsel_rt_kernel::code::hirsel_core_code_bind(desc) }.addr();
@@ -220,6 +248,7 @@ pub fn call_via_bind() -> Big {
             // 2. Compiled Hirsel caller `probe_overlap` -> Rust observer:
             //    proves arg0 == arg1 (exact same caller place address, zero copy)
             //    AND result_place == outer caller's result_place (direct construction!).
+            phase = "observer overlap";
             OBS_ARG0.store(0, Ordering::SeqCst);
             OBS_ARG1.store(0, Ordering::SeqCst);
             OBS_RESULT_PLACE.store(0, Ordering::SeqCst);
@@ -243,6 +272,7 @@ pub fn call_via_bind() -> Big {
             );
 
             // 3. Compiled Hirsel caller -> compiled Hirsel loaded callee (`overlap_sum`).
+            phase = "loaded overlap";
             let mut loaded_out = MaybeUninit::<[u64; 4]>::uninit();
             // The loader's descriptor holds the same distance the observer's does.
             let sum_desc = sum_code.descriptor() as *const usize;
@@ -266,13 +296,14 @@ pub fn call_via_bind() -> Big {
             assert_eq!(unsafe { loaded_out.assume_init() }, [22, 44, 66, 88]);
 
             // 4. Compiled Hirsel `code.bind(overlap_sum)` invoked in Hirsel.
+            phase = "local bind";
             let mut bind_out = MaybeUninit::<[u64; 4]>::uninit();
             let st4 = unsafe { bind_fn(ctx, bind_out.as_mut_ptr()) };
             assert_eq!(st4, 0, "{backend:?}: call_via_bind failed");
             assert_eq!(unsafe { bind_out.assume_init() }, [22, 44, 66, 2 << 20]);
             0
         });
-        assert_eq!(status, Ok(0), "{backend:?}: worker exit");
+        assert_eq!(status, Ok(0), "{backend:?}: worker exit during {phase}");
 
         drop(sum_code);
         drop(probe_code);

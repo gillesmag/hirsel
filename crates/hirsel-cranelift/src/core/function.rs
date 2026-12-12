@@ -788,22 +788,22 @@ impl Function<'_, '_, '_> {
                 address,
                 mode,
             } => {
-                let a = self.addr_parts(address);
+                let mut a = self.addr_parts(address);
                 let result_ty = self.body.values[result.index()];
                 if matches!(result_ty, Ty::Vector(_)) {
                     self.load_vector(result, a);
                     return Ok(());
                 }
-                let base = match mode.locator_offset() {
-                    Some(offset) => self.b.ins().iadd_imm(a.base, offset as i64),
-                    None => a.base,
-                };
-                let mut v = self
-                    .b
-                    .ins()
-                    .load(ty(result_ty), MemFlags::new(), base, a.offset);
+                if mode == c::ReadMode::PackEntry {
+                    let handle = self.materialize(a);
+                    a = self.b.ins().band_imm_s(handle, -2).into();
+                } else if let Some(offset) = mode.locator_offset() {
+                    a.base = self.b.ins().iadd_imm(a.base, offset as i64);
+                }
+                let flags = MemFlags::new();
+                let mut v = self.b.ins().load(ty(result_ty), flags, a.base, a.offset);
                 if matches!(mode, c::ReadMode::DescriptorCode | c::ReadMode::PackEntry) {
-                    let at = self.b.ins().iadd_imm(a.base, i64::from(a.offset));
+                    let at = self.materialize(a);
                     v = self.b.ins().iadd(at, v);
                 }
                 self.set(result, v);

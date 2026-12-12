@@ -1627,10 +1627,7 @@ impl FunctionEmitter<'_> {
                     let word = self.offset(&p, offset);
                     self.load(&Type::I64, &word, 8)
                 } else if matches!(mode, ReadMode::DescriptorCode | ReadMode::PackEntry) {
-                    let distance = self.load(&Type::I64, &p, 8);
-                    let at = self.cast(Cast::PtrToInt, &Type::Ptr, &p, &Type::I64);
-                    let code = self.bin(Binary::Add, &Type::I64, &at, &distance);
-                    self.cast(Cast::IntToPtr, &Type::I64, &code, &Type::Ptr)
+                    self.read_code(p, mode)
                 } else {
                     self.load_with(&ty(self.vty(result)), &p, &memory)
                 };

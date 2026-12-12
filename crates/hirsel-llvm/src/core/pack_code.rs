@@ -53,6 +53,21 @@ impl Return {
 }
 
 impl FunctionEmitter<'_> {
+    pub(super) fn read_code(&mut self, p: Value, mode: ReadMode) -> Value {
+        let at = self.cast(Cast::PtrToInt, &Type::Ptr, &p, &Type::I64);
+        // Static Code handles tag the descriptor in bit zero. Both the load
+        // and the relative add must use the untagged address.
+        let (p, at) = if mode == ReadMode::PackEntry {
+            let at = self.bin(Binary::And, &Type::I64, &at, &int(-2));
+            (self.cast(Cast::IntToPtr, &Type::I64, &at, &Type::Ptr), at)
+        } else {
+            (p, at)
+        };
+        let distance = self.load(&Type::I64, &p, 8);
+        let code = self.bin(Binary::Add, &Type::I64, &at, &distance);
+        self.cast(Cast::IntToPtr, &Type::I64, &code, &Type::Ptr)
+    }
+
     pub(super) fn pack_export_call(&mut self, v: ValueId, site: &CallSite) -> Result<()> {
         let sig = &self.module.signatures[site.signature.index()];
         let abi = Return::pack_export(self.abi.target);

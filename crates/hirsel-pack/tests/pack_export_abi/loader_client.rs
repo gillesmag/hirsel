@@ -97,7 +97,9 @@ fn loader_resolution_requires_the_package_grant() {
         panic!("built a program with an ungranted Loader")
     };
     assert!(
-        error.contains("not granted: Loader parameter pool"),
+        error.contains("CAP-4")
+            && error
+                .contains("grant `Loader` for parameter `pool` is not in the run's configuration"),
         "{error}"
     );
     let release = publish(dir.path(), "pool: Loader", r#"Loader("players")"#).unwrap();

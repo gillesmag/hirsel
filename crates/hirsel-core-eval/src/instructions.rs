@@ -447,19 +447,15 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             } => {
                 let n = bytes_of(ty(result));
                 let p = places[address.index()].0 + mode.locator_offset().unwrap_or(0);
-                self.touch(address, p, n, false);
-                if matches!(ty(result), Ty::Vector(_)) {
-                    vectors.set(result, self.load_vector(places[address.index()].0, n));
+                if matches!(mode, ReadMode::DescriptorCode | ReadMode::PackEntry) {
+                    vals[result.index()] = self.read_code(address, p, mode == ReadMode::PackEntry);
                 } else {
-                    let word = self.read_scalar(p, n);
-                    // A descriptor's code word is the distance from it to the code.
-                    vals[result.index()] = match mode {
-                        ReadMode::DescriptorCode | ReadMode::PackEntry => p.wrapping_add(word),
-                        ReadMode::Bits
-                        | ReadMode::Take
-                        | ReadMode::LocatorAt
-                        | ReadMode::LocatorWidth => word,
-                    };
+                    self.touch(address, p, n, false);
+                    if matches!(ty(result), Ty::Vector(_)) {
+                        vectors.set(result, self.load_vector(p, n));
+                    } else {
+                        vals[result.index()] = self.read_scalar(p, n);
+                    }
                 }
                 if let (p, At::Word(w, size)) = places[address.index()] {
                     self.check_carrier(p - w.offset(), size, None);

@@ -235,6 +235,7 @@ enum Op {
     ReadCode {
         result: u32,
         address: u32,
+        pack: bool,
     },
     Pointer {
         result: u32,
@@ -724,10 +725,13 @@ impl<'m> Machine<'m, Pure<'m>> {
                         pc += 1;
                         continue;
                     }
-                    Op::ReadCode { result, address } => {
+                    Op::ReadCode {
+                        result,
+                        address,
+                        pack,
+                    } => {
                         let (p, _) = get(places, address);
-                        self.touch(AddressId(address), p, 8, false);
-                        set(vals, result, p.wrapping_add(self.read_scalar(p, 8)));
+                        set(vals, result, self.read_code(AddressId(address), p, pack));
                         pc += 1;
                         continue;
                     }
