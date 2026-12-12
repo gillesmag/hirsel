@@ -337,15 +337,30 @@ fn controller_schema(
     ),
     store.Error,
 ] waits {
-    let mut decl = store.declare(db, mode)?
-    let roster = host_links.declare(mut decl)?
-    let control = live.control_declare(mut decl)?
-    let delivery = live.delivery_declare(mut decl, store.snapshot(db))?
-    let intents = steering.declare(mut decl)?
-    let epoch = store.declare_cell(mut decl, "fleet.controller_incarnation", std.codec.of_u64())?
-    let beat = store.declare_cell(mut decl, "fleet.controller_beat", std.codec.of_u64())?
-    store.seal(mut db, take decl)?
-    Ok((roster, take control, take delivery, intents, epoch, beat))
+    // A checkpoint read or pack upload can consume the whole cut deadline.
+    // Rebuild the declaration once on the same writer. declare checks the
+    // writer's health, so a terminal register failure cannot issue another cut.
+    let mut retried = false
+    loop {
+        let mut decl = store.declare(db, mode)?
+        let roster = host_links.declare(mut decl)?
+        let control = live.control_declare(mut decl)?
+        let delivery = live.delivery_declare(mut decl, store.snapshot(db))?
+        let intents = steering.declare(mut decl)?
+        let epoch = store.declare_cell(
+            mut decl,
+            "fleet.controller_incarnation",
+            std.codec.of_u64(),
+        )?
+        let beat = store.declare_cell(mut decl, "fleet.controller_beat", std.codec.of_u64())?
+        match store.seal(mut db, take decl) {
+            Ok(_) => return Ok((roster, take control, take delivery, intents, epoch, beat)),
+            Error(Remote(Retriable(Deadline))) if !retried => {
+                retried = true
+            },
+            Error(take e) => return Error(take e),
+        }
+    }
 }
 
 pub fn main(

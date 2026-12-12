@@ -379,7 +379,8 @@ type BucketProxy: send {
     port: Served[NetOp],
     upstream: Net,
     clock: Clock,
-    rewrite: Latest[HttpRewriteState]
+    rewrite: Latest[HttpRewriteState],
+    checkpoint_stalls: u64
 }
 
 fn rewrite_http_response(take raw: Bytes, from: String, to: String) -> Bytes {
@@ -423,7 +424,9 @@ fn proxy_v4_bytes(a: Addr) -> Bytes {
 }
 
 fn serve_bucket_proxy(take job: BucketProxy) waits {
-    let BucketProxy(port: take incoming, upstream, clock, rewrite) = take job
+    let BucketProxy(port: take incoming, upstream, clock, rewrite, checkpoint_stalls) = take job
+    let mut stalls = checkpoint_stalls
+    let mut delayed: Option[u64] = None
     let mut port = take incoming
     let mut sockets: Map[u64, ProxySocket] = map.new()
     let mut next_id = 1u64
@@ -484,6 +487,9 @@ fn serve_bucket_proxy(take job: BucketProxy) waits {
                     }
                 }
                 let sent = host.send_pair(mut ps.output, data, b"", Never)
+                if stalls != 0 && list.starts_with(data, b"GET /fleet/control/e-") {
+                    delayed = Some(socket)
+                }
                 map.insert(mut sockets, socket, take ps)
                 let r: NetReply = match sent {
                     Ok(n) => Count(n),
@@ -518,6 +524,13 @@ fn serve_bucket_proxy(take job: BucketProxy) waits {
                 let mut chunk: Bytes = list.with_capacity(8192)
                 match host.recv_bounded(mut ps.input, mut chunk, 4096, Never) {
                     Ok(got) => {
+                        // Hold the checkpoint response past the cut deadline only
+                        // after the bucket has received and answered the GET.
+                        if delayed == Some(socket) {
+                            delayed = None
+                            stalls -= 1
+                            std.clock.sleep_ns(clock, 5100000000u64)
+                        }
                         if ps.match_next && got > 0 {
                             ps.match_next = false
                             let active = latest.read(rewrite)
@@ -636,6 +649,7 @@ fn probe_rewritten(
             upstream: s3.sim.endpoint_network(bucket.endpoint),
             clock: bucket.time,
             rewrite: latest.handle(rewrite),
+            checkpoint_stalls: 0,
         ),
         serve_bucket_proxy,
     )
@@ -706,6 +720,7 @@ fn standby_takeover_refuses_when_versioning_suspended(
             upstream: s3.sim.endpoint_network(bucket.endpoint),
             clock: bucket.time,
             rewrite: latest.handle(rewrite),
+            checkpoint_stalls: 0,
         ),
         serve_bucket_proxy,
     )
@@ -750,6 +765,8 @@ fn standby_takeover_refuses_when_versioning_suspended(
 
 /// oracle: SPEC 9424 §12.2. Founding refuses before writing when bucket versioning is
 /// suspended, and the hourly re-check of a founded bucket can set and clear Unprotected.
+/// bug: One lost checkpoint GET after the StoreId pin aborted founding. Under the
+/// same claim the schema must publish exactly once after the bucket recovers.
 @test
 fn direct_control_refuses_unsafe_bucket_and_rechecks(
     c: Clock,
@@ -791,6 +808,7 @@ fn direct_control_refuses_unsafe_bucket_and_rechecks(
             upstream: s3.sim.endpoint_network(good_bucket.endpoint),
             clock: good_bucket.time,
             rewrite: latest.handle(rewrite),
+            checkpoint_stalls: 3,
         ),
         serve_bucket_proxy,
     )
@@ -809,9 +827,21 @@ fn direct_control_refuses_unsafe_bucket_and_rechecks(
     }
     let mut db = take owner
     let mut client = take inspector
-    let Ok((_, take table, take sent, _, _, _)) = controller_schema(mut db, Migrate) else {
-        fail("direct founding could not declare its schema")
+    let id = store.identity(db)
+    let before = result.unwrap(store.head_view(mut client, Some(id), 5000))
+    // Two lost replies exhaust the bounded retry without publishing anything.
+    let Error(Remote(Retriable(Deadline))) = controller_schema(mut db, Migrate) else {
+        fail("a sustained checkpoint outage must surface the deadline")
     }
+    let refused = result.unwrap(store.head_view(mut client, Some(id), 5000))
+    assert(refused.claim == before.claim && refused.progress == before.progress)
+    // The third lost reply leaves the next attempt a working connection.
+    let (_, take table, take sent, _, _, _) = match controller_schema(mut db, Migrate) {
+        Ok(take handles) => take handles,
+        Error(e) => fail("direct founding could not declare its schema: \(store.refusal_text(e))"),
+    }
+    let after = result.unwrap(store.head_view(mut client, Some(id), 5000))
+    assert(after.claim == before.claim && after.progress == before.progress + 1)
     let _ = take sent
     let mut control = result
         .unwrap(live.control_open(
@@ -845,7 +875,17 @@ fn direct_control_refuses_unsafe_bucket_and_rechecks(
     let _ = take client
     result.unwrap(store.close(take db))
     let _ = task.cancel_join(take proxy)
-    let _ = s3.bucket.finish(take good_bucket)
+    let report = s3.bucket.finish(take good_bucket)
+    let mut reads: List[u64] = list.new()
+    for r in report.requests {
+        if r.method == "GET" && string.starts_with(r.key, "\(ELECT_PREFIX)e-") {
+            list.push(mut reads, r.at_ns)
+        }
+    }
+    assert(list.len(reads) >= 4)
+    for i in 1u64 .. 4 {
+        assert(reads[i] >= reads[i - 1] + 5000000000u64)
+    }
     Ok(())
 }
 
