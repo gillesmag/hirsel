@@ -187,11 +187,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#compiler-dev-firs
 owner = "Compiler"
 first_red = "37e3aafaa3f5"
 
-[reds."//:hirsel-starter-module-cranelift"]
-ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#cranelift-starter-memory-budget"
-owner = "Compiler"
-first_red = "5f242f9d5b91"
-
 [reds."//:core-runner-r1-calls-eval-1"]
 ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#sr-runner-laws"
 owner = "S&R"

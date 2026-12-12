@@ -197,10 +197,10 @@ impl ProjectionSources {
                 None => mark("Place site table: members, sites or files differ"),
             },
         }
-        let map = binding::projected_sources(&bound, files)?;
+        let mut map = binding::projected_sources(&bound, files)?;
         let encoded = crate::native_entry::encode_module_sources(&map)
             .map_err(|e| NativeStop::Module(e.to_string()))?;
-        let symbols = crate::native_entry::emit_site_symbols(target, &map)
+        let symbols = crate::native_entry::emit_site_symbols(target, &mut map)
             .map_err(|e| NativeStop::Module(e.to_string()))?;
         let table = reads.decode_backed(symbols).map_err(NativeStop::Module)?;
         Ok(Self {

@@ -3,7 +3,7 @@ use super::*;
 use cranelift_object::object as emitted_object;
 use object::{Object as _, ObjectSymbol as _};
 
-use hirsel_core_ir::source::{site_item_symbol, site_symbol};
+use hirsel_core_ir::source::{ItemSource, site_item_symbol, site_symbol};
 use object::ObjectSection as _;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -433,13 +433,44 @@ fn referenced(input: &[u8]) -> std::io::Result<Referenced> {
     })
 }
 
-/// Each item's symbol is its first site word: its file's first site plus the
-/// item's offset in that file. A Mach-O entry also defines the origin its
-/// units measure their site words from.
+/// A Place has already encoded its source directory. Consume each item's path
+/// as its symbol is defined, freeing the map before writing the object.
+pub(crate) fn emit_site_symbols(target: Target, sources: &mut SourceMap) -> Result<Vec<u8>> {
+    let mut product = super::object(target)?.finish();
+    let starts = sources.site_starts()?;
+    let items = std::mem::take(&mut sources.items);
+    define_items(
+        &mut product.object,
+        &starts,
+        items.into_iter().map(|(path, at)| (site_symbol(&path), at)),
+    );
+    crate::working_sets::release_unused_pages();
+    product.object.write().map_err(error)
+}
+
 pub(super) fn define(
     object: &mut emitted_object::write::Object<'_>,
     sources: &SourceMap,
 ) -> Result<()> {
+    define_items(
+        object,
+        &sources.site_starts()?,
+        sources
+            .items
+            .iter()
+            .map(|(path, &at)| (site_symbol(path), at)),
+    );
+    Ok(())
+}
+
+/// Each item's symbol is its first site word: its file's first site plus the
+/// item's offset in that file. A Mach-O entry also defines the origin its
+/// units measure their site words from.
+fn define_items(
+    object: &mut emitted_object::write::Object<'_>,
+    starts: &[u64],
+    items: impl Iterator<Item = (String, ItemSource)>,
+) {
     if object.format() == emitted_object::BinaryFormat::MachO {
         absolute(
             object,
@@ -447,12 +478,10 @@ pub(super) fn define(
             0,
         );
     }
-    let starts = sources.site_starts()?;
-    for (path, binding) in &sources.items {
+    for (name, binding) in items {
         let site = starts[binding.file as usize] + u64::from(binding.file_offset);
-        absolute(object, site_symbol(path), site);
+        absolute(object, name, site);
     }
-    Ok(())
 }
 
 pub(super) fn define_release(

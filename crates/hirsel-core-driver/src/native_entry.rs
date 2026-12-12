@@ -39,8 +39,8 @@ use code::{Code, I8, I32, I64};
 pub(crate) use data::encode_module_sources;
 pub use data::source_site;
 pub(crate) use sites::{
-    Referenced, RuntimeUses, check_linked_sites, runtime_sources, runtime_sources_checked,
-    runtime_sources_planned,
+    Referenced, RuntimeUses, check_linked_sites, emit_site_symbols, runtime_sources,
+    runtime_sources_checked, runtime_sources_planned,
 };
 type Result<T> = std::result::Result<T, String>;
 /// The link's members and their keys (`runtime_sources`).
@@ -897,14 +897,6 @@ pub(crate) fn emit_revision_carriers(
         data::carrier(&mut object, symbol, revision)?;
     }
     object.finish().object.write().map_err(error)
-}
-
-/// A Place link's site words alone: the absolute symbol of each item
-/// `sources` binds. File contents do not enter it.
-pub(crate) fn emit_site_symbols(target: Target, sources: &SourceMap) -> Result<Vec<u8>> {
-    let mut product = object(target)?.finish();
-    sites::define(&mut product.object, sources)?;
-    product.object.write().map_err(error)
 }
 
 pub(crate) fn emit_store_retain_support(
