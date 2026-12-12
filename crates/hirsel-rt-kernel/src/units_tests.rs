@@ -527,16 +527,30 @@ fn directed_wake_prefers_idle_last_worker_and_falls_back_when_busy() {
     );
 }
 
-/// Searcher cap: when all workers go idle simultaneously, at most one
-/// worker remains in `idle_search` (not `w / 2`), and the remaining
-/// `w - 1` workers park promptly.
+// Only armed in the isolated child. The first operation in idle_search is
+// check_slot. Hold each entrant there until every worker has entered or
+// parked, so all counted searches overlap and none can reach a second poll.
+static HOLD_SEARCHERS: StdBool = StdBool::new(false);
+static SEARCH_ENTRIES: StdUsize = StdUsize::new(0);
+
+pub(super) fn idle_search_check_slot(p: &Pool, ix: usize) {
+    if HOLD_SEARCHERS.load(Ordering::Acquire) {
+        SEARCH_ENTRIES.fetch_add(1, Ordering::SeqCst);
+        wait_for(
+            Duration::from_secs(5),
+            || !HOLD_SEARCHERS.load(Ordering::Acquire),
+            "release of idle searchers",
+        );
+    }
+    poll::check_slot(p, ix);
+}
+
+/// When all workers go idle together, exactly one searches while the rest park.
 #[test]
 fn idle_search_caps_searchers_at_one() {
     in_fresh_pool_process("idle_search_caps_searchers_at_one", || {
-        for workers in [4usize, 8] {
-            // Long spin window so any worker permitted into `idle_search`
-            // remains observable there while the other `w - 1` workers park.
-            run_pool_test(workers, 40_000_000, &|| {
+        let peaks = [4usize, 8].map(|workers| {
+            run_pool_test(workers, launch::IDLE_SPIN_NS, &|| {
                 let p = pool();
                 let root_key = crate::unit::current_key();
                 let ready = Arc::new(StdUsize::new(0));
@@ -585,26 +599,20 @@ fn idle_search_caps_searchers_at_one() {
                             || ready.load(Ordering::Acquire) == workers,
                             "all w workers active",
                         );
-                        // Release all `w` units to park simultaneously.
+                        SEARCH_ENTRIES.store(0, Ordering::SeqCst);
+                        HOLD_SEARCHERS.store(true, Ordering::Release);
                         go.store(true, Ordering::Release);
-                        // With the old `w / 2` cap, only `w / 2` workers park
-                        // during the 40 ms spin window. With the 1-searcher cap,
-                        // `w - 1` workers park immediately.
                         wait_for(
                             Duration::from_secs(2),
-                            || p.nsleep.load(Ordering::SeqCst) >= workers - 1,
-                            "w - 1 workers parked while at most 1 searches",
+                            || {
+                                p.nsleep.load(Ordering::SeqCst)
+                                    + SEARCH_ENTRIES.load(Ordering::SeqCst)
+                                    == workers
+                            },
+                            "all workers parked or held in idle_search",
                         );
-                        let mut max_searching = 0usize;
-                        for _ in 0..200 {
-                            let s = p.searching.load(Ordering::SeqCst);
-                            max_searching = max_searching.max(s);
-                            std::thread::sleep(Duration::from_micros(25));
-                        }
-                        assert!(
-                            max_searching <= 1,
-                            "expected at most 1 searching worker for w={workers}, observed {max_searching}"
-                        );
+                        HOLD_SEARCHERS.store(false, Ordering::Release);
+                        wait_all_parked(&p, workers);
                         done.store(true, Ordering::Release);
                         for key in helper_keys.iter() {
                             wake_unit(UnitKey(key.load(Ordering::Acquire)));
@@ -629,7 +637,9 @@ fn idle_search_caps_searchers_at_one() {
                 observer.join().unwrap();
                 0
             });
-        }
+            SEARCH_ENTRIES.load(Ordering::SeqCst)
+        });
+        assert_eq!(peaks, [1, 1], "peak idle searchers for 4 and 8 workers");
     });
 }
 

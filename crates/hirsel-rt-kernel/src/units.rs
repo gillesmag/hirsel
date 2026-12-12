@@ -90,10 +90,10 @@ use timers::{Deadlines, add_timer, clear_timer, fire_timers, fire_timers_at};
 #[path = "units_sync.rs"]
 pub(crate) mod sync;
 use crate::unit::Mutex;
-use crate::unit::atomics::AtomicU64;
+use crate::unit::atomics::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize};
 pub use hirsel_rt_reactor::{ready::Ready, xstats_enabled};
 use std::{
-    cell::Cell,
+    cell::{Cell, UnsafeCell},
     ptr,
     sync::{Arc, OnceLock, atomic::Ordering},
 };
@@ -149,10 +149,6 @@ pub fn current() -> u32 {
 // idle workers park immediately. A wake routes first to the woken unit's last
 // worker when that worker is parked or searching, otherwise to any idle worker
 // with the searching role.
-use crate::unit::atomics::AtomicPtr;
-use crate::unit::atomics::{AtomicBool, AtomicU32, AtomicUsize};
-use std::cell::UnsafeCell;
-
 use crate::unit::{NONE, UnitKey};
 use directory::{Dispatch, OnceBox};
 pub(crate) use directory::{Job, UnitPin};
@@ -814,9 +810,13 @@ pub fn in_unit() -> bool {
 #[path = "units_poll.rs"]
 pub mod poll;
 pub(crate) use hooks::{has_xready, take_xready};
+#[cfg(not(test))]
+use poll::check_slot;
 pub use poll::set_allocator_collect_hook;
-use poll::{check_slot, collect_allocator, has_poll_sources, notify_worker, park_slot};
+use poll::{collect_allocator, has_poll_sources, notify_worker, park_slot};
 pub use poll::{here, wake_slot};
+#[cfg(test)]
+use tests::idle_search_check_slot as check_slot;
 
 fn find(p: &Pool, ix: usize) -> Option<UnitPointer<Unit>> {
     p.work.find(
@@ -979,7 +979,7 @@ unsafe fn run_unit(p: &Pool, ix: usize, up: UnitPointer<Unit>, host: &mut *mut u
         }
         // Between units the slot's own thread takes its readiness and fires
         // its timers: nobody else waits in its poller.
-        check_slot(p, ix);
+        poll::check_slot(p, ix);
         crate::worker_tls::leave_turn_clock_here();
     }
 }
