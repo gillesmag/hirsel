@@ -126,3 +126,52 @@ fn with_prepared_bounded<R, E>(
     };
     with(prepared, count)
 }
+
+/// Start the largest packed partitions first, including indivisible functions
+/// larger than the bound. Link order is the same at every worker count.
+pub(super) fn order_packed(
+    module: &Module,
+    symbols: &[String],
+    owned: &[bool],
+    plan: &mut [Vec<FuncId>],
+) {
+    let instructions = |f: FuncId| {
+        module.functions[f.index()]
+            .body
+            .as_ref()
+            .unwrap()
+            .insts
+            .len()
+    };
+    plan.sort_by_cached_key(|members| {
+        std::cmp::Reverse(members.iter().copied().map(instructions).sum::<usize>())
+    });
+    if hirsel_core_ids::dev_diag::DevDiag::TraceRequestPhases
+        .get()
+        .is_some_and(|v| v == "1")
+    {
+        for (index, members) in plan.iter().enumerate() {
+            let mut rows = String::new();
+            for &f in members {
+                let key = &module.instances[module.functions[f.index()].instance.index()];
+                let args: Vec<_> = key
+                    .arguments
+                    .iter()
+                    .map(|t| &module.types[t.index()].name)
+                    .collect();
+                writeln!(
+                    rows,
+                    "hirsel-llvm-member {index} {} {} {} {} {} {} {args:?}",
+                    instructions(f),
+                    owned[f.index()],
+                    module.code_variants.contains_key(&f),
+                    symbols[f.index()],
+                    key.definition,
+                    key.dictionaries.len()
+                )
+                .unwrap();
+            }
+            eprint!("{rows}");
+        }
+    }
+}

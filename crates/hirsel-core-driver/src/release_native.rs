@@ -369,11 +369,20 @@ fn emit_release_image(
             let lent = std::sync::Mutex::new(None::<std::sync::Arc<Vec<u8>>>);
             let reused_partitions = std::sync::atomic::AtomicUsize::new(0);
             let lowered_partitions = std::sync::atomic::AtomicUsize::new(0);
+            let trace = module.pack_module && crate::meter::trace::enabled();
             let partition = |partition: hirsel_llvm_lazy::ReleasePartition<'_>| {
+                let start = trace.then(std::time::Instant::now);
+                let index = partition.index;
                 let key = partition_key(&partition)?;
                 if let Some(key) = key
                     && let Some(hit) = load_parts(store, spool, key, true)?
                 {
+                    if let Some(start) = start {
+                        eprintln!(
+                            "hirsel-llvm-partition {index} hit {}",
+                            start.elapsed().as_nanos()
+                        );
+                    }
                     reused_partitions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     return Ok::<_, NativeStop>(hit);
                 }
@@ -427,6 +436,14 @@ fn emit_release_image(
                     });
                 running.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 let ((mut record, held), sites) = generated?;
+                if let Some(start) = start {
+                    eprintln!(
+                        "hirsel-llvm-partition {index} miss {} {} {}",
+                        start.elapsed().as_nanos(),
+                        held.len(),
+                        held.iter().filter(|part| part.compiled).count()
+                    );
+                }
                 record.sites = sites.sites;
                 record.debug_sites = sites.debug_sites;
                 if let Some(key) = key {
@@ -706,10 +723,10 @@ sig g0 = () -> (u64)
 sig g1 = () -> () dest t1
 inst n0 = {name}@1/main/serve [] []
 inst n1 = shared@1/main/value [t0] []
-inst n2 = library@1/main/codec [] []
+inst n2 = shared@1/main/codec [] []
 fn f0 = n0 g0 {{
 b0:
-  step
+  {steps}
   v0: u64 = call f1 g0 ()
   return v0
 }}
@@ -727,7 +744,11 @@ b0(v0: ptr(place t1)):
   store a0, v1
   return
 }}
-"
+",
+                // Force the large-unit path while both library definitions
+                // would fit in the same chunk. Only the plain one moves to
+                // the installed library on the second build.
+                steps = "step\n  ".repeat(128)
             ))
             .unwrap();
             // The Hub gets the maker from its installed library. The shared
@@ -736,6 +757,7 @@ b0(v0: ptr(place t1)):
                 module.functions[2].body = None;
             }
             let entry = module.identity(module.functions[0].instance);
+            let value_symbol = module.identity(module.functions[1].instance).symbol();
             let std = StdSide {
                 key: ContentHash::of_bytes(name.as_bytes()),
                 roots: BTreeSet::new(),
@@ -761,23 +783,40 @@ b0(v0: ptr(place t1)):
             )
             .unwrap();
             store.commit().unwrap();
-            parts
+            // A step helper can also be common to both applications. Observe
+            // the object defining the generic, regardless of link order.
+            use object::{Object, ObjectSymbol};
+            let value_part = parts
+                .2
+                .iter()
+                .find(|part| {
+                    let bytes = part.range.read().unwrap();
+                    let file = object::File::parse(bytes.as_slice()).unwrap();
+                    file.symbols().any(|symbol| {
+                        symbol.is_definition()
+                            && symbol
+                                .name()
+                                .is_ok_and(|name| name.trim_start_matches('_') == value_symbol)
+                    })
+                })
+                .expect("the shared generic has an out-of-line definition");
+            (value_part.key, value_part.compiled, parts.2)
         };
-        RELEASE_PARTITION.set(Some(1));
+        RELEASE_PARTITION.set(Some(128));
         RELEASE_LOWERED.set(0);
-        let (_, _, actor) = assemble("actor", 43);
+        let (actor, compiled, _) = assemble("actor", 43);
+        assert!(compiled);
         assert_eq!(RELEASE_LOWERED.replace(0), 3);
-        let (_, _, hub) = assemble("hub", 43);
+        let (hub, compiled, _) = assemble("hub", 43);
+        assert_eq!(actor, hub);
+        assert!(!compiled);
         assert_eq!(RELEASE_LOWERED.replace(0), 1);
-        let (_, _, changed) = assemble("hub", 44);
+        let (edited, compiled, changed) = assemble("hub", 44);
+        assert_ne!(edited, hub);
+        assert!(compiled);
         assert!(RELEASE_LOWERED.replace(0) >= 1);
         RELEASE_PARTITION.set(None);
-        let shared = hub
-            .iter()
-            .find(|part| actor.iter().any(|first| first.key == part.key))
-            .expect("the Hub links the Actor's shared object");
-        assert!(!shared.compiled);
-        assert!(changed.iter().all(|part| part.key != shared.key));
+        assert!(changed.iter().all(|part| part.key != hub));
     }
 
     #[test]

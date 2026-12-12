@@ -536,7 +536,14 @@ fn partitions(
     bound: usize,
 ) -> Option<Vec<Vec<FuncId>>> {
     let total: usize = bodies(module, None).map(|(_, body)| body.insts.len()).sum();
-    (total > bound).then(|| cut(module, symbols, &owned(module, own), None, bound))
+    (total > bound).then(|| {
+        let owned = owned(module, own);
+        let mut plan = cut(module, symbols, &owned, None, bound);
+        if module.pack_module {
+            release_inputs::order_packed(module, symbols, &owned, &mut plan);
+        }
+        plan
+    })
 }
 
 /// The cut of [`partitions`] over the bodies of `members` (all when absent),
@@ -551,10 +558,21 @@ fn cut(
 ) -> Vec<Vec<FuncId>> {
     let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
     for (i, _) in bodies(module, members) {
-        let definition = &module.instances[module.functions[i].instance.index()].definition;
+        let key = &module.instances[module.functions[i].instance.index()];
+        let definition = &key.definition;
         let package = (!owned[i]).then(|| &definition.0.package);
+        // A packed library's ordinary definitions, generic instances and
+        // private callable/returnable variants have different reach. Keep a
+        // new binding out of the chunks holding the shared implementations.
+        // The entire projection still decides reuse, including imports.
+        let family = (module.pack_module && !owned[i]).then(|| {
+            (
+                !key.arguments.is_empty() || !key.dictionaries.is_empty(),
+                module.code_variants.contains_key(&FuncId(i as u32)),
+            )
+        });
         groups
-            .entry(package.map(|p| (&p.name, &p.version)))
+            .entry((package.map(|p| (&p.name, &p.version)), family))
             .or_default()
             .push((definition.to_string(), i));
     }

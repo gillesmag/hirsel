@@ -790,19 +790,6 @@ class ObjectEmitter {
 public:
     explicit ObjectEmitter(raw_pwrite_stream &stream) : stream(stream) {}
 
-    bool generate(TargetMachine &tm, StringRef code, std::string &error) {
-        LLVMContext context;
-        context.setDiscardValueNames(true);
-        context.setDiagnosticHandlerCallBack(diagnose, &error);
-        auto parsed = parseBitcodeFile(MemoryBufferRef(code, "hirsel-part"), context);
-        if (!parsed) {
-            if (error.empty()) error = toString(parsed.takeError());
-            else consumeError(parsed.takeError());
-            return false;
-        }
-        return run(tm, **parsed, error);
-    }
-
     bool run(TargetMachine &tm, Module &part, std::string &error) {
         part.setDataLayout(tm.createDataLayout());
         // Only here: a lent entry must still fold its identity installs.
@@ -1027,14 +1014,28 @@ int generate_replayed(const TargetMachine &tm, std::vector<Replayed> &parts,
                 part.spool_error = failure;
                 return;
             }
-            bool resolved;
+            LLVMContext context;
+            context.setDiscardValueNames(true);
+            context.setDiagnosticHandlerCallBack(diagnose, &part.backend_error);
+            std::unique_ptr<Module> module;
             {
+                // Eager parsing owns the decoded IR. Free the input and its
+                // byte credit together so another partition can encode its
+                // misses while this worker generates machine code.
                 hirsel_llvm::PartBytes::Credit credit(part_bytes, part.source.length);
                 SmallVector<char, 0> scratch;
                 StringRef code = read(i, scratch, part.spool_error);
                 if (!part.spool_error.empty()) return;
-                resolved = worker->emitter.generate(*machine, code, part.backend_error);
+                auto parsed = parseBitcodeFile(MemoryBufferRef(code, "hirsel-part"), context);
+                if (!parsed) {
+                    if (part.backend_error.empty()) part.backend_error = toString(parsed.takeError());
+                    else consumeError(parsed.takeError());
+                    return;
+                }
+                module = std::move(*parsed);
             }
+            bool resolved = worker->emitter.run(*machine, *module, part.backend_error);
+            module.reset();
             hirsel_llvm::PartBytes::Credit credit(part_bytes, worker->output.size());
             part.output = worker->output.finish(resolved, finish_resolved_sections,
                                                 part.spool_error, part.backend_error);
