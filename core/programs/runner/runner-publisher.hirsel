@@ -843,8 +843,7 @@ fn publish_event_boundary[G: send, H: shareable + inert + send](
         mut waiting,
         take owed,
         at,
-        exact,
-        event_recipient,
+        Some(view exact),
         scoped fn(all: Subscriptions, who: u64) {
             event_forget(mut topics, all, who)
         },
@@ -1187,29 +1186,16 @@ fn settle(
     take owes: List[Owe],
     at: u64,
 ) {
-    settle_retiring(
-        mut subs,
-        mut joined,
-        mut waiting,
-        take owes,
-        at,
-        (),
-        ordinary_recipient,
-        scoped fn(_all: Subscriptions, _who: u64) {},
-        None,
-    )
+    settle_with_audience(mut subs, mut joined, mut waiting, take owes, at, None)
 }
 
-fn settle_retiring[A](
+fn settle_with_audience(
     mut subs: Subscriptions,
     mut joined: List[Joiner],
     mut waiting: List[Replies],
     take owes: List[Owe],
     at: u64,
-    audience: A,
-    exact: fn(A, u64) -> bool,
-    leaving: scoped fn(Subscriptions, u64),
-    reader_age: Option[u64],
+    audience: Option[View[Map[u64, ()]]],
 ) {
     let mut empty = new_cross_pub_batch(None)
     settle_retiring_cross(
@@ -1219,21 +1205,19 @@ fn settle_retiring[A](
         take owes,
         at,
         audience,
-        exact,
-        leaving,
-        reader_age,
+        scoped fn(_all: Subscriptions, _who: u64) {},
+        None,
         mut empty,
     )
 }
 
-fn settle_retiring_cross[A](
+fn settle_retiring_cross(
     mut subs: Subscriptions,
     mut joined: List[Joiner],
     mut waiting: List[Replies],
     take owes: List[Owe],
     at: u64,
-    audience: A,
-    exact: fn(A, u64) -> bool,
+    audience: Option[View[Map[u64, ()]]],
     leaving: scoped fn(Subscriptions, u64),
     reader_age: Option[u64],
     mut cross: CrossPubBatch,
@@ -1326,7 +1310,12 @@ fn settle_retiring_cross[A](
             i += 1u64
             continue
         }
-        let indivisible = has_content && !owe_is_reset(next) && exact(audience, who)
+        let indivisible = has_content
+            && !owe_is_reset(next)
+            && match audience {
+                Some(selected) => map.contains(selected, who),
+                None => false,
+            }
         let content = if has_content {
             Some(take next)
         } else {

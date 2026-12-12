@@ -48,8 +48,7 @@ fn plain_settle[G: send, H: shareable + inert + send](
         mut waiting,
         take projected,
         at,
-        (),
-        ordinary_recipient,
+        None,
         scoped fn(_all: Subscriptions, _who: u64) {},
         reader_age,
         mut cross,
@@ -104,8 +103,7 @@ fn event_settle[G: send, H: shareable + inert + send](
         mut waiting,
         take projected,
         at,
-        (),
-        ordinary_recipient,
+        None,
         scoped fn(all: Subscriptions, who: u64) {
             event_forget(mut topics, all, who)
         },
@@ -166,12 +164,4 @@ fn event_join[G: send, H: shareable + inert + send](
             Refused(Budget(capacity_room(problem))),
         )
     }
-}
-
-fn ordinary_recipient(_unit: (), _who: u64) -> bool {
-    false
-}
-
-fn event_recipient(audience: Map[u64, ()], who: u64) -> bool {
-    map.contains(audience, who)
 }
