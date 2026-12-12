@@ -612,7 +612,7 @@ fn count_span(
     if let Some(shared) = view s.shared {
         return failure_result_from_rep(capture.handle_count_rows(shared, collection, low, high))
     }
-    failure_result_from_rep(catalog.count_page_rows(s.roots.collections, collection, low, high))
+    failure_result_from_rep(catalog.count_page_rows(tree, collection, low, high))
 }
 
 fn open_scan[K, V](

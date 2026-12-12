@@ -1544,6 +1544,7 @@ fn hydrate_page_node(
     mut source: CheckpointReader,
     page: Arc[page_layout.Page],
     empty_collection: Arc[page_layout.Page],
+    only: Option[Bytes],
     cached_pages: Option[View[Map[u64, Arc[page_layout.Page]]]],
     mut loaded_pages: Map[u64, Arc[page_layout.Page]],
     mut loaded_blobs: Map[u64, Arc[Bytes]],
@@ -1562,9 +1563,32 @@ fn hydrate_page_node(
     let mut blobs: List[page_layout.BlobSlot] = list.new()
     let mut changed = false
     if owns_kids {
+        // A selected collection needs only its path through the resident map.
+        // Below that slot, resolve every page and spilled value of the collection.
+        let selected = match only {
+            Some(key) if domain == CollectionMap => {
+                let image = page_layout.image_of(page)
+                if lvl == 0 {
+                    let (slot, hit) = page_layout.search(image, key)
+                    if !hit {
+                        return Ok((arc.share(page), false))
+                    }
+                    Some(slot)
+                } else {
+                    page_layout.descend(image, key)
+                }
+            },
+            _ => None,
+        }
         types.capacity(list.try_reserve(mut kids, n))?
         for slot in 0u64 .. n {
             let edge = option.unwrap(page_layout.child_slot(page, slot))
+            if let Some(wanted) = selected {
+                if slot != wanted {
+                    list.push(mut kids, clone(edge))
+                    continue
+                }
+            }
             let hydrated: Arc[page_layout.Page] = match edge {
                 HotPage(kid) => {
                     let (
@@ -1574,6 +1598,7 @@ fn hydrate_page_node(
                         mut source,
                         arc.share(kid),
                         empty_collection,
+                        only,
                         cached_pages,
                         mut loaded_pages,
                         mut loaded_blobs,
@@ -1608,6 +1633,7 @@ fn hydrate_page_node(
                             mut source,
                             take cold_page,
                             empty_collection,
+                            only,
                             cached_pages,
                             mut loaded_pages,
                             mut loaded_blobs,
@@ -1661,6 +1687,15 @@ pub fn hydrate_page_tree(
     d: Dir,
     tree: pages.PageTree,
 ) -> Result[pages.PageTree, types.Failure] waits {
+    hydrate_collections(d, tree, None)
+}
+
+/// With a collection key, keep the checkpoint for the untouched siblings.
+pub fn hydrate_collections(
+    d: Dir,
+    tree: pages.PageTree,
+    only: Option[Bytes],
+) -> Result[pages.PageTree, types.Failure] waits {
     let Some(backing) = view tree.checkpoint else {
         return Ok(pages.share_page_tree(tree))
     }
@@ -1682,6 +1717,7 @@ pub fn hydrate_page_tree(
         mut source,
         tree.root,
         empty_collection,
+        only,
         None,
         mut loaded_pages,
         mut loaded_blobs,
@@ -1690,7 +1726,11 @@ pub fn hydrate_page_tree(
     let (take root, _) = hydrated?
     closed?
     Ok(pages.PageTree(
-        checkpoint: None,
+        checkpoint: if option.is_some(only) {
+            clone(tree.checkpoint)
+        } else {
+            None
+        },
         root: take root,
         inline: tree.inline,
         empty_collection: Some(take empty_collection),
@@ -1792,6 +1832,7 @@ pub fn hydrate_page_roots_with_cache(
                 mut source,
                 roots.collections.root,
                 empty_for,
+                None,
                 cached_pages,
                 mut loaded_pages,
                 mut loaded_blobs,
@@ -1814,6 +1855,7 @@ pub fn hydrate_page_roots_with_cache(
                 mut source,
                 page,
                 empty_collection,
+                None,
                 cached_pages,
                 mut loaded_pages,
                 mut loaded_blobs,

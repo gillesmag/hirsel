@@ -1703,6 +1703,10 @@ fn directory_cold_open_held_and_followed_snapshots_survive_pack_retirement(
         || get(rd, followed_snap, rows, 127)? != Some(cold_open_value(127)) {
         fail("pre-cut lazy snapshot lost its rows after checkpoint pack retirement")
     }
+    if count_at(rd, held, rows, Included(32u64), Excluded(96u64))? != 64
+        || count_at(rd, followed_snap, rows, Unbounded, Unbounded)? != 128 {
+        fail("count lost the captured root after checkpoint pack retirement")
+    }
     let mut iter = scan(rd, held, rows, Included(0u64), Included(3u64))?
     let mut seen = 0u64
     while let Some((k, v)) = next(rd, mut iter)? limit 8 {

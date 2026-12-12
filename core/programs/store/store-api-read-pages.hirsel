@@ -214,20 +214,25 @@ fn read_snapshot_collection_page[K, V](
             read_row_value,
         ))?
     } else {
-        failure_result_from_rep(read.read_snapshot_collection_page(
-            r.inner,
-            s.lease,
-            s.roots.collections,
-            s.open,
-            s.branch,
-            source,
-            decoder,
-            read_byte_bound(take low),
-            take high,
-            limits.rows,
-            limits.byte_limit,
-            read_row_value,
-        ))?
+        let tree = resolve_reader_tree(r, s.roots.collections)
+        if let Some(backing) = view tree.checkpoint {
+            checkpoint_keyset_page(r, s, backing, source, decoder, take low, take high, limits)?
+        } else {
+            failure_result_from_rep(read.read_snapshot_collection_page(
+                r.inner,
+                s.lease,
+                tree,
+                s.open,
+                s.branch,
+                source,
+                decoder,
+                read_byte_bound(take low),
+                take high,
+                limits.rows,
+                limits.byte_limit,
+                read_row_value,
+            ))?
+        }
     }
     let read.SnapshotPage(
         rows: take rows,
@@ -250,4 +255,127 @@ fn read_snapshot_collection_page[K, V](
         None => None,
     }
     Ok(Page(rows: take rows, byte_count: byte_count, next: take resume))
+}
+
+// Use the same mixed hot/cold cursor as next. The continuation follows the
+// source key, while an index row is charged against its primary key and value.
+fn checkpoint_keyset_page[K, V](
+    r: Reader,
+    s: Snapshot,
+    backing: pages.DirectoryTree,
+    source: u32,
+    decoder: RowDecoder[K, V],
+    take low: Bound[Bytes],
+    take high: Bytes,
+    limits: Limits,
+) -> Result[read.SnapshotPage[K, V], Error] waits {
+    let start = match take low {
+        Included(take key) => take key,
+        Excluded(key) => failure_result_from_rep(pager.scan_page_after(key))?,
+        Unbounded => failure_result_from_rep(catalog.prefix(source))?,
+    }
+    let d = snapshot_checkpoint_dir(s)?
+    let leading = failure_result_from_rep(catalog.prefix(source))?
+    let mut cursor = failure_result_from_rep(manifest.checkpoint_cursor_cached(
+        d,
+        backing,
+        s.roots.collections.root,
+        leading,
+        start,
+        high,
+        false,
+        match view r.lazy_cache {
+            Some(slot) => Some(latest.handle(slot)),
+            None => None,
+        },
+    ))?
+    let page = collect_checkpoint_page(
+        r,
+        s,
+        d,
+        backing,
+        mut cursor,
+        leading,
+        decoder,
+        take high,
+        limits,
+    )
+    let closed = failure_result_from_rep(manifest.close_checkpoint_cursor(take cursor))
+    let result_page = (take page)?
+    closed?
+    Ok(take result_page)
+}
+
+fn collect_checkpoint_page[K, V](
+    r: Reader,
+    s: Snapshot,
+    d: Dir,
+    backing: pages.DirectoryTree,
+    mut cursor: manifest.CheckpointCursor,
+    leading: Bytes,
+    decoder: RowDecoder[K, V],
+    take high: Bytes,
+    limits: Limits,
+) -> Result[read.SnapshotPage[K, V], Error] waits {
+    let mut rows: List[(K, V)] = list.new()
+    let mut byte_count = 0u64
+    let mut last_key: Option[Bytes] = None
+    loop forever {
+        let Some(
+            (take suffix, take value),
+        ) = failure_result_from_rep(manifest.checkpoint_next(d, mut cursor))? else {
+            return Ok(read.SnapshotPage(rows: take rows, byte_count, next: None))
+        }
+        if list.len(rows) == limits.rows {
+            break
+        }
+        let remaining = if list.len(rows) == 0 {
+            None
+        } else {
+            Some(int.saturating_sub(limits.byte_limit, byte_count))
+        }
+        let key = pages.collection_row_key(leading, suffix)
+        let (take k, take owner) = decode_row_key(decoder, key, value)?
+        let row = if let Some(primary) = view owner {
+            let Some(
+                stored,
+            ) = checkpoint_point_row(r, s, backing, s.roots.collections.root, primary)? else {
+                return Error(Stale(decoder.table))
+            }
+            let data = match stored {
+                PointView(body) => body,
+                PointBytes(body) => view body,
+            }
+            read.finish_row(
+                decoder,
+                take k,
+                primary,
+                data,
+                remaining,
+                read_row_value,
+                read.ignore_seen,
+            )
+        } else {
+            read.finish_row(
+                decoder,
+                take k,
+                key,
+                value,
+                remaining,
+                read_row_value,
+                read.ignore_seen,
+            )
+        }
+        let Some((take decoded, size)) = failure_result_from_rep(take row)? else {
+            break
+        }
+        list.push(mut rows, take decoded)
+        byte_count += size
+        last_key = Some(take key)
+    }
+    let next = match take last_key {
+        Some(take key) => Some((take high, take key)),
+        None => None,
+    }
+    Ok(read.SnapshotPage(rows: take rows, byte_count, next: take next))
 }

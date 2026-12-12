@@ -442,12 +442,29 @@ fn disk_start_selected(
         },
     }
     let pager.JournalReplay(
-        state: take state,
+        state: take recovered_state,
         next_node: next_node,
         tiered: tiered,
         forked: take forked,
         ..,
     ) = take replay
+    let mut state = take recovered_state
+    // The synchronous lifecycle check precedes Runner's first transaction.
+    // Resolve its singleton after replay and before charging resident images.
+    if stay_lazy && session_contract_exists(state.tips[0].roots.catalog) {
+        let contract = catalog_entry_in(
+            state.tips[0].roots.catalog,
+            bytebuf.as_bytes(SESSION_CONTRACT_KEY),
+        )?
+        let key = failure_result_from_rep(catalog.prefix(contract.id))?
+        state.tips[0]
+            .roots
+            .collections = failure_result_from_rep(manifest.hydrate_collections(
+            d,
+            state.tips[0].roots.collections,
+            Some(take key),
+        ))?
+    }
     failure_result_from_rep(txn.check_stream_quota(
         state.tips[0u64].roots.streams,
         options.streams_max,

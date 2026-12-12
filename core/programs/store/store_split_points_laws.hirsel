@@ -950,9 +950,8 @@ fn test_split_points_tiered_and_overlay_coverage(
     drop(take f)
     close_follower_service(take service)?
     drop(take r_db)
-    close(take db)?
 
-    // Tiered SharedCapture (open_shared) sees the same Cold cut1 base + ReplayOverlay!
+    // Capture before close checkpoints the overlay into a different base.
     let cap = open_shared(dir, c, read_only_opening_at(dir, floor)?)?
     let ro_s = shared_read_only(share_capture(cap))?
     let r_s = read_only_reader(ro_s, READER_PIN_MIN)?
@@ -995,7 +994,7 @@ fn test_split_points_tiered_and_overlay_coverage(
     }
     drop(take r_s)
     drop(take cap)
-    Ok(())
+    close(take db)
 }
 
 // ============================================================================
@@ -1607,4 +1606,27 @@ fn test_probe_p2_tiered_concurrent_nway_scans_and_writer_pin_room(
     }
     drop(take cap)
     close(take db)
+}
+
+@test
+fn directory_reopen_split_points(
+    d: Dir,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(), Error] waits {
+    let dir = disk_test_directory(d)
+    let mut options = csim_publication_options()
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let rows = cold_open_fixture(mut db, 128)?
+    let pivots = split_points(reader(db)?, snapshot(db), rows, Unbounded, Unbounded, 4)?
+    close(take db)?
+    options.create = false
+    let reopened = open_funded(tasks, dir, c, r, options)?
+    let rd = reader(reopened)?
+    let snap = snapshot(reopened)
+    if list.len(pivots) == 0 || split_points(rd, snap, rows, Unbounded, Unbounded, 4)? != pivots {
+        fail("reopen changed the leaf boundaries of the checkpoint")
+    }
+    close(take reopened)
 }

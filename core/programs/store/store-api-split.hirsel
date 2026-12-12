@@ -115,9 +115,17 @@ fn collect_raw_split_points(
             },
         )
     }
+    let mut ready = resolve_reader_tree(r, tree)
+    if option.is_some(ready.checkpoint) {
+        ready = failure_result_from_rep(manifest.hydrate_collections(
+            snapshot_checkpoint_dir(s)?,
+            ready,
+            Some(clone(id)),
+        ))?
+    }
     disk_allocation(
         scoped fn() -> Result[List[Bytes], Error] {
-            split_points_resident(tree, id, low, high, max_parts)
+            split_points_resident(ready, id, low, high, max_parts)
         },
     )
 }

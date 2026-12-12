@@ -241,6 +241,62 @@ fn page_empty(take page: Page[u64, u64]) -> bool {
     }
 }
 
+fn write_keyset_rows(mut db: Db, original: Table[u64, u64]) -> Result[(), Error] waits {
+    let written = run(
+        mut db,
+        None,
+        copy_env(original),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            let inserted: Inline[
+                (u64, u64),
+                7,
+            ] = [(5, 13), (3, 9), (7, 3), (1, 8), (6, 6), (2, 5), (4, 2)]
+            for (key, value) in inserted {
+                put(mut tx, call_env, key, value)?
+            }
+            Ok(())
+        },
+    )
+    let Committed(_) = (take written)? else {
+        fail("keyset fixture did not commit")
+    }
+    Ok(())
+}
+
+@test
+fn directory_reopen_keyset_pages(
+    d: Dir,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(), Error] waits {
+    let dir = disk_test_directory(d)
+    let mut options = csim_publication_options()
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let (
+        rows,
+        ix,
+    ) = law_indexed(
+        mut db,
+        "pages",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+        "bucket",
+        bucket,
+        std.codec.key_u64(),
+    )?
+    write_keyset_rows(mut db, rows)?
+    close(take db)?
+    options.create = false
+    let reopened = open_funded(tasks, dir, c, r, options)?
+    let held = snapshot(reopened)
+    let limits = Limits(rows: 3, byte_limit: 44, postings: 4096)
+    if !pages_match(held, rows, ix, false, limits) || !pages_match(held, rows, ix, true, limits) {
+        fail("checkpoint pages changed key order, byte charges or resume position")
+    }
+    close(take reopened)
+}
+
 pub fn law_keyset_pages(c: Clock, tasks: Tasks) -> bool waits {
     let mut db = test_db(c, 1073741824)
     result.unwrap(law_table(mut db, "pages", std.codec.key_u64(), std.codec.of_u64()))
@@ -258,24 +314,8 @@ pub fn law_keyset_pages(c: Clock, tasks: Tasks) -> bool waits {
         std.codec.key_u64(),
     ))
     let sh: Table[u64, u64] = clone(original)
-    let written = run(
-        mut db,
-        None,
-        original,
-        fn(mut tx, call_env) -> Result[(), Error] {
-            let inserted: Inline[
-                (u64, u64),
-                7,
-            ] = [(5, 13), (3, 9), (7, 3), (1, 8), (6, 6), (2, 5), (4, 2)]
-            for (key, value) in inserted {
-                put(mut tx, call_env, key, value)?
-            }
-            Ok(())
-        },
-    )
-    match take written {
-        Ok(Committed(_)) => {},
-        _ => return false
+    if let Error(_) = write_keyset_rows(mut db, original) {
+        return false
     }
     let held = snapshot(db)
     let byte_limits: Inline[u64, 3] = [21, 22, 66]

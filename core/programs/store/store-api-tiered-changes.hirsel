@@ -89,6 +89,28 @@ fn tiered_changes(
     limits: Option[Limits],
     resets: Map[u32, Option[Incarnation]],
 ) -> Result[ChangeOutput, Error] waits {
+    // A cross-branch log window can enter here directly. Resolve each
+    // checkpoint before either the Memory walk or the deferred row merge.
+    if option.is_some(a.roots.collections.checkpoint)
+        || option.is_some(b.roots.collections.checkpoint) {
+        let mut left = clone(a)
+        let mut right = clone(b)
+        left.roots.collections = hydrate_reader_tree(r, a)?
+        right.roots.collections = hydrate_reader_tree(r, b)?
+        return resolved_changes(r, left, right, take lo, hi, limits, resets)
+    }
+    resolved_changes(r, a, b, take lo, hi, limits, resets)
+}
+
+fn resolved_changes(
+    r: Reader,
+    a: Snapshot,
+    b: Snapshot,
+    take lo: Option[Bytes],
+    hi: Option[Bytes],
+    limits: Option[Limits],
+    resets: Map[u32, Option[Incarnation]],
+) -> Result[ChangeOutput, Error] waits {
     let mut out = change_output(limits)
     let mut low = take lo
     // Unbounded: reads changes part by part until the span is done.

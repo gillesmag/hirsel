@@ -98,3 +98,44 @@ fn test_crash_install_expired_cutover(
     }
     deploy_result(close(take db))
 }
+
+@test
+fn directory_reopen_owed_session_contract(
+    d: Dir,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(), Error] waits {
+    let dir = disk_test_directory(d)
+    let mut options = csim_publication_options()
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let mut staged = stage_current_layout(mut db)?
+    let key = std.codec.key_u64()
+    let value = std.codec.of_u64()
+    let codec: std.codec.Codec[List[Bytes]] = std.codec.of_list()
+    let mut contracts: List[Bytes] = list.new()
+    list.push(mut contracts, install_fixture_bytes(2048, 71))
+    stage_session_obligations(mut staged, key, value)?
+    stage_session_contract(mut staged, codec, contracts)?
+    install_activation(mut db, take staged)?
+    let debt = session_obligations(db, key, value)?
+    let written = run(
+        mut db,
+        None,
+        debt,
+        fn(mut tx, table) -> Result[(), Error] {
+            put(mut tx, table, 1u64, 2u64)
+        },
+    )?
+    let Committed(_) = take written else {
+        fail("session obligation did not commit")
+    }
+    close(take db)?
+    options.create = false
+    let reopened = open_funded(tasks, dir, c, r, options)?
+    assert(has_lazy_checkpoint(reopened))
+    if owed_session_contract(reopened, key, value, codec)? != Some(contracts) {
+        fail("reopen lost the contract for an outstanding session")
+    }
+    close(take reopened)
+}
