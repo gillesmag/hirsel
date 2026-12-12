@@ -365,7 +365,9 @@ class Preparation(unittest.TestCase):
         names = ["std@1/tests/exec/run_until_escalates",
                  "std@1/tests/http_connection/http_request_scratch",
                  "std@1/tests/net/public_connect_preflight",
-                 "runner@1/runner_calls/law_calls_session_mismatch"]
+                 "runner@1/runner_calls/law_bind_granted",
+                 "runner@1/runner_calls/law_calls_session_mismatch",
+                 "runner@1/runner_calls/law_repair_delivered"]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             compiler = root / "hirsel"
@@ -379,6 +381,14 @@ store.mkdir(exist_ok=True)
 with pathlib.Path(__file__).with_name("stores.jsonl").open("a") as log:
     print(json.dumps([str(store), os.environ["TMPDIR"]]), file=log)
 definitions = [args[i + 1] for i, arg in enumerate(args) if arg == "--exact"]
+if any("/runner_calls/" in name for name in definitions):
+    name, = definitions
+    limit = 1342177280 if name.endswith("/campaign_law_bind_granted") else 67108864
+    assert f"tests.root_limit={limit}" in args
+    queue = "8192" if name.endswith("/campaign_law_repair_delivered") else "window"
+    source = pathlib.Path(args[args.index("--inputs") + 1]).with_name("runner_calls.hirsel").read_text()
+    assert f"queue_bytes: {queue}, fragment_bytes: window" in source
+    assert "start_seeded_simulation(tasks, 8, seed)" in source
 if any("/exec/" in name for name in definitions):
     print(json.dumps({"accepted": False, "diagnostics": [{"primary": {"module": "contract-0.hirsel"}}]}))
     sys.exit(1)
@@ -421,7 +431,7 @@ print(json.dumps({"tests": rows}))
             self.assertEqual(sum(store.name.startswith("hirsel-vopr-runner-adapters-") for store in stores), 1)
             laws = json.loads((work / "manifest.json").read_text())
             self.assertEqual([law["law"] for law in laws], names[2:])
-            self.assertEqual([law["seeds"] for law in laws], [2, 2])
+            self.assertEqual([law["seeds"] for law in laws], [2] * len(names[2:]))
             self.assertFalse(laws[0]["defer_probe_gate"])
             self.assertEqual(laws[0]["seed_zero"], {"status": 124, "timed_out": True, "stdout": "", "stderr": ""})
             self.assertEqual(publish(root), 3)
@@ -443,12 +453,32 @@ print(json.dumps({"tests": rows}))
         self.assertEqual(entries.keys(), contracts.keys())
 
     def test_runner_campaign_binds_the_selected_laws_grants(self):
+        expected = {
+            "anonymous_fresh", "bind_granted", "calls_deadline_held", "calls_duplicate",
+            "calls_group_version", "calls_held_head", "calls_joiners", "calls_one_outcome_per_send",
+            "calls_refusals", "calls_retired_head", "calls_session_charge", "calls_session_mismatch",
+            "calls_store_refusal", "calls_two_streams", "granted_copied", "publisher_never_blocks",
+            "query_as_caller", "repair_delivered", "subs_wired",
+        }
+        # Account for every call independently of the campaign selector.
+        excluded = {
+            "native host": {"drain_reopened", "lag_window", "local_one_head", "local_route_during_unload",
+                            "local_idle_unload", "local_reopen_keeps"},
+            "persistent Place": {"atomic_migration", "ready_after_activation"},
+            "event counts": {"calls_runs_once", "calls_deadline_hung"},
+            "no Net grant": {"serve_bounded_and_settled", "duplicate_own_reply", "release_digest", "drain_answers_once"},
+        }
+        self.assertCountEqual(prepare.runner_tests.CALLS, [*expected, *(n for group in excluded.values() for n in group)])
         laws = prepare.selected_laws()["runner-adapters"]
+        self.assertEqual(laws.keys(), {f"runner@1/runner_calls/law_{name}" for name in expected})
         with tempfile.TemporaryDirectory() as held:
             work = Path(held)
             _, entries = prepare.runner_inputs(laws, work)
             source = (work / "runner_calls.hirsel").read_text()
-        self.assertEqual(entries.keys(), laws.keys())
+        self.assertEqual(entries, {f"runner@1/runner_calls/law_{name}": f"runner@1/runner_calls/campaign_law_{name}"
+                                   for name in expected})
+        self.assertIn("let verdict = law_bind_granted(time, provide.random(seed), tasks, network, trace_sink)", source)
+        self.assertIn("let verdict = law_calls_held_head(time, tasks, network, ProvidedSockets, provide.random(seed))", source)
         self.assertIn("fn campaign_law_calls_session_mismatch(tasks: Tasks, seed_grant: Env, trace_sink: Telemetry)", source)
         self.assertIn("let verdict = law_calls_session_mismatch(time, provide.random(seed), tasks, "
                       "network, ProvidedSockets, trace_sink)", source)

@@ -48,8 +48,8 @@ RUNNER_ARGUMENTS = {
     'Telemetry': 'trace_sink',
 }
 SEEDED_TEST = re.compile(r'^@test\s+fn (\w+)\(([^)]*)\)', re.M)
-# Keep the 10,000-frame floods intact.
-FLOOD_SEEDS = {
+# Campaign seed allocations are independent of the frame counts inside each law.
+SEED_OVERRIDES = {
     'runner@1/runner_calls/law_calls_refusals': 2,
     'runner@1/runner_calls/law_calls_session_charge': 2,
 }
@@ -150,18 +150,19 @@ def selected_laws(skips=None, probes=None, external=None):
     if DIRECT - direct:
         raise ValueError('a direct simulation law is missing from the contract inventory')
 
-    source = (ROOT / 'core/programs/runner/runner_calls.hirsel').read_text()
+    sources = runner_tests.runner_inputs(ROOT)['packages'][-1]['sources']
+    source = '\n'.join(Path(row['file']).read_text() for row in sources if row['modules'] == ['runner_calls'])
     runner = {}
     for name in runner_tests.CALLS:
-        # Persistent and observed laws require the existing launch/trace adapters.
+        # Native host, persistent Place and counted laws need their own launch or event observers.
         if name in runner_tests.NATIVE_ONLY_CALLS | runner_tests.PERSISTENT_PLACE_CALLS or name in runner_tests.COUNTS:
             continue
-        signature = re.search(rf'^pub fn law_{name}\(([^)]*)\) -> bool waits \{{', source, re.M)
+        law = f'runner@1/runner_calls/law_{name}'
+        signature = re.search(rf'^pub fn law_{name}\(([^)]*)\)\s*->\s*bool(?:\s+waits)?\s*\{{', source, re.M)
         if signature is None:
-            continue
+            raise ValueError(f'{law}: missing Runner call signature')
         types = [pair.split(':')[1].strip() for pair in signature[1].split(',') if pair.strip()]
         if 'Net' in types:
-            law = f'runner@1/runner_calls/law_{name}'
             if unknown := set(types) - RUNNER_ARGUMENTS.keys():
                 raise ValueError(f'{law}: unsupported campaign grants: {", ".join(sorted(unknown))}')
             runner[law] = types
@@ -268,11 +269,25 @@ fn seed_residue(seed_grant: Env) -> Result[(), ()] {
     entries[CANARY] = CANARY
 
 
-def runner_inputs(group, work):
+def runner_batches(group):
+    # The executable root and simulation worker configuration are shared by a
+    # compiler invocation. Preserve each native test's grant and the evaluator's
+    # buffered repair socket without changing any other law's window.
+    tests = hcfg.option(hcfg.read(ROOT / 'core/programs/runner/hirsel.hcfg', 'pkg_v1.Package')['tests'])
+    limits = {name: hcfg.option(run['root_limit']) for name, run in tests['runs']}
+    batches = defaultdict(dict)
+    for law, types in group.items():
+        limit = limits.get(law.replace('/law_', '/test_')) or hcfg.option(tests['root_limit'])
+        queue = 8192 if law == 'runner@1/runner_calls/law_repair_delivered' else None
+        batches[int(limit), queue][law] = types
+    return batches
+
+
+def runner_inputs(group, work, queue_bytes=None):
     inputs = runner_tests.runner_inputs(ROOT)
     sources = inputs['packages'][-1]['sources']
     row = next(row for row in sources if row['modules'] == ['runner_calls'])
-    source = Path(row['file']).read_text() + std_native.simulation_support('std.sim')
+    source = Path(row['file']).read_text() + std_native.simulation_support('std.sim', queue_bytes=queue_bytes)
     entries = {}
     for law, types in group.items():
         name = law.rsplit('/', 1)[-1]
@@ -429,10 +444,15 @@ def staged_libraries(work):
 
 
 def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
-             results=None, attempt=0, probes=None, *, defer_probe_gate=False, source=None, objects):
-    scratch = work / (kind if not attempt else f'{kind}-{attempt}')
+             results=None, attempt=0, probes=None, *, defer_probe_gate=False, source=None, objects,
+             root_limit, queue_bytes):
+    if kind == 'runner-adapters':
+        kind_dir = f'{kind}-{root_limit}-{queue_bytes or "window"}'
+    else:
+        kind_dir = kind
+    scratch = work / (kind_dir if not attempt else f'{kind_dir}-{attempt}')
     scratch.mkdir()
-    reports = scratch if results is None else results / 'prepared' / kind
+    reports = scratch if results is None else results / 'prepared' / kind_dir
     reports.mkdir(parents=True, exist_ok=True)
     prefix = '' if not attempt else f'retry-{attempt}-'
     base = [str(compiler), 'test', '--release', '--backend', 'llvm', '-j', str(jobs), '--seed', '0',
@@ -467,7 +487,7 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
     else:
         source_laws = {}
         if kind == 'runner-adapters':
-            inputs, entries = runner_inputs(group, scratch)
+            inputs, entries = runner_inputs(group, scratch, queue_bytes)
             if any('Telemetry' in types for types in group.values()):
                 base.extend(['--grant', 'Telemetry'])
         else:
@@ -477,7 +497,7 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
             add_canary(inputs, entries, scratch)
         manifest = scratch / 'inputs.json'
         manifest.write_text(json.dumps(inputs))
-        limits = {case.root_limit for case in group.values()} if kind == 'contracts' else {64 << 20}
+        limits = {case.root_limit for case in group.values()} if kind == 'contracts' else {root_limit}
         limit, = limits
         base.extend(['--inputs', str(manifest), '--source-core', '--source-std',
                      '--set', f'tests.root_limit={limit}', '--grant', 'Tasks', '--grant', f'Env={SEED}'])
@@ -526,7 +546,7 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
         if row.get('timed_out'):
             seed_zero.update(status=124, timed_out=True)
         # Two consecutive allocated seeds always exercise both canary residues.
-        count = 2 if law == CANARY else seeds if seeds is not None else FLOOD_SEEDS.get(law, DEFAULT_SEEDS)
+        count = 2 if law == CANARY else seeds if seeds is not None else SEED_OVERRIDES.get(law, DEFAULT_SEEDS)
         recorded = scratch / 'recording' / binary.name
         # The receipt names the code each leg ran, read here where both legs exist.
         laws.append({'build': build, 'law': law, 'executable': str(binary), 'recording': str(recorded),
@@ -535,7 +555,7 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
                      'seeds': count,
                      'seed_zero': seed_zero, 'min_traces': min(count, TRACE_FLOORS.get(law, 0)),
                      'required_witnesses': list(probes.get(law, {})), 'defer_probe_gate': defer_probe_gate,
-                     'coverage': {'group': kind, 'map': f'{binary}.covmap', 'tool': str(compiler)},
+                     'coverage': {'group': kind_dir, 'map': f'{binary}.covmap', 'tool': str(compiler)},
                      **({'source': identity(source)} if source else {})})
     if objects.exists():
         shutil.rmtree(objects)
@@ -551,9 +571,17 @@ def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_
     staging = ROOT.parent
     scratch_owner.sweep_orphaned(prefix, staging)
     with tempfile.TemporaryDirectory(prefix=scratch_owner.owner_prefix(prefix), dir=staging) as parent:
-        return _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
-                        results, attempt, probes, defer_probe_gate=defer_probe_gate, source=source,
-                        objects=Path(parent) / 'objects')
+        batches = runner_batches(group) if kind == 'runner-adapters' else {(64 << 20, None): group}
+        laws = []
+        for (limit, queue), batch in batches.items():
+            laws.extend(_prepare(compiler, work, kind, batch, jobs, seeds, build, runtime, recording_runtime,
+                                 results, attempt, probes, defer_probe_gate=defer_probe_gate, source=source,
+                                 objects=Path(parent) / 'objects', root_limit=limit, queue_bytes=queue))
+        if len(batches) > 1:
+            # Allocate seed ranges in inventory order, independent of build grouping.
+            order = {law: index for index, law in enumerate(group)}
+            laws.sort(key=lambda row: order[row['law']])
+        return laws
 
 
 def identity(source):
