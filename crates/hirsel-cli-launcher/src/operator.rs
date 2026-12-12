@@ -41,11 +41,12 @@ pub enum ProcessReason<'a> {
 impl ClassLine {
     pub fn process_reason(&self) -> Option<ProcessReason<'_>> {
         self.ceiling
+            .other
             .iter()
             .find(|grant| grant.owns_process())
             .map(ProcessReason::Grant)
             .or_else(|| {
-                process_allowance(self.core_allowances.as_ref(), self.net_allowances.as_ref())
+                process_allowance(self.ceiling.cores.as_ref(), self.net_allowances.as_ref())
                     .map(ProcessReason::Allowance)
             })
     }
@@ -63,6 +64,16 @@ impl ClassLine {
             return Err(format!("Places `{}`: {why}", self.param));
         }
         Ok(())
+    }
+}
+
+impl ClassCeiling {
+    pub fn lines(&self) -> impl Iterator<Item = String> + '_ {
+        self.other.iter().map(CeilingBinding::text).chain(
+            self.cores
+                .iter()
+                .map(|cores| format!("Cores={}", cores.dedicated)),
+        )
     }
 }
 

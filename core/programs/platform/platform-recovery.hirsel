@@ -555,7 +555,7 @@ fn select_release(
         if let Some(selection) = d.class_rollout {
             if let Some(class) = view g.class {
                 let approved = st(store.fetch(tx, t.classes, class))? ?=> |_| Retiring
-                g.core_allowances = clone(approved.core_allowances)
+                g.core_allowances = clone(approved.ceiling.cores)
             }
             g.class_root_limit = selection.root_limit
             g.class_binding = clone(selection.binding)

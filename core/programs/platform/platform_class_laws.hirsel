@@ -85,7 +85,6 @@ fn repos_class() -> operator.ClassLine {
         asset_bytes: 0u64,
         origin: None,
         net_allowances: None,
-        core_allowances: None,
     )
 }
 
@@ -105,7 +104,7 @@ fn class_on(mut r: Rig, children: u32) waits {
 fn class_on_image(mut r: Rig, children: u32, take built: ClassImage) waits {
     let line = ClassLine(
         code: Pinned(image()),
-        ceiling: list.new(),
+        ceiling: operator.ClassCeiling(other: list.new(), cores: None),
         room: None,
         fork: None,
         asset_bytes: 0u64,
@@ -114,7 +113,6 @@ fn class_on_image(mut r: Rig, children: u32, take built: ClassImage) waits {
         retire: Keep,
         origin: None,
         net_allowances: None,
-        core_allowances: None,
     )
     approve_class_image(mut r, line, take built)
 }
@@ -584,7 +582,7 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
         let t = view r.h.t
         let line = ClassLine(
             code: Pinned(bytes_of(32u64, 31u8)),
-            ceiling: list.new(),
+            ceiling: operator.ClassCeiling(other: list.new(), cores: None),
             room: None,
             fork: None,
             asset_bytes: 0u64,
@@ -593,7 +591,6 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
             retire: Keep,
             origin: None,
             net_allowances: None,
-            core_allowances: None,
         )
         store.run(
             mut r.h.db,
@@ -1659,7 +1656,7 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
     add(mut r, "hub", "ci")
     let mut line = ClassLine(
         code: Pinned(image()),
-        ceiling: list.new(),
+        ceiling: operator.ClassCeiling(other: list.new(), cores: None),
         room: None,
         fork: None,
         asset_bytes: 0u64,
@@ -1668,7 +1665,6 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
         retire: Keep,
         origin: None,
         net_allowances: None,
-        core_allowances: None,
     )
     must(class_approve(mut r.h, repos(), line), "approve class")
     must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
@@ -1771,7 +1767,7 @@ fn fleet_class_delete_isolates_the_retired_seat(c: Clock, rnd: Random) -> Result
     add(mut r, "hub", "ci")
     let line = ClassLine(
         code: Pinned(image()),
-        ceiling: list.new(),
+        ceiling: operator.ClassCeiling(other: list.new(), cores: None),
         room: None,
         fork: None,
         asset_bytes: 0u64,
@@ -1780,7 +1776,6 @@ fn fleet_class_delete_isolates_the_retired_seat(c: Clock, rnd: Random) -> Result
         retire: Delete,
         origin: None,
         net_allowances: None,
-        core_allowances: None,
     )
     must(class_approve(mut r.h, repos(), line), "approve Delete class")
     must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")

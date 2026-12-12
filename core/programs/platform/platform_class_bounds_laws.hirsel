@@ -46,7 +46,6 @@ fn plant_bounds_class(mut r: Rig, hub: String, tagged: bool) waits {
                         pending: None,
                         origin: None,
                         net_allowances: None,
-                        core_allowances: None,
                     ),
                 ))
             },

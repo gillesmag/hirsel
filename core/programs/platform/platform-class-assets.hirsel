@@ -330,7 +330,7 @@ fn begin_class_assets(
         if row.asset_bytes == 0u64 {
             return Error(publish_full(14u8, 0u64))
         }
-        let (manifest, total) = read_class_manifest(body, row.asset_bytes, row.ceiling)?
+        let (manifest, total) = read_class_manifest(body, row.asset_bytes, row.ceiling.other)?
         if total > available {
             return Error(place_tag(10u8))
         }

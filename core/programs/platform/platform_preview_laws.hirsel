@@ -1061,7 +1061,6 @@ fn open_class(templates: u32) -> operator.ClassLine {
         origin: None,
         asset_bytes: 0u64,
         net_allowances: None,
-        core_allowances: None,
     )
 }
 

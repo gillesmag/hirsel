@@ -454,11 +454,14 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
             classes: vec![ClassLine {
                 param: "tenants".into(),
                 code: crate::operator::Code::Pinned([0xab; 32]),
-                ceiling: vec![crate::operator::CeilingBinding {
-                    kind: hirsel_core_ids::launch::GrantKind::Clock,
-                    parameter: None,
-                    values: vec!["Clock".into()],
-                }],
+                ceiling: crate::operator::ClassCeiling {
+                    cores: None,
+                    other: vec![crate::operator::CeilingBinding {
+                        kind: hirsel_core_ids::launch::GrantKind::Clock,
+                        parameter: None,
+                        values: vec!["Clock".into()],
+                    }],
+                },
                 room: None,
                 fork: None,
                 asset_bytes: 0,
@@ -467,7 +470,6 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
                 retire: Disposal::Keep,
                 origin: None,
                 net_allowances: None,
-                core_allowances: None,
             }],
             assets: None,
             pitr_days: None,

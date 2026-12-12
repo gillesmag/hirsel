@@ -1,8 +1,8 @@
 //! Host configuration projected from the toolchain-owned data schemas.
 use super::{Error, finite::Failure};
 use crate::operator::{
-    CeilingBinding, ClassLine, ClassRoom, Code, Disposal, Forward, Front, FrontChallenge,
-    FrontName, Record, Registration,
+    CeilingBinding, ClassCeiling, ClassLine, ClassRoom, Code, Disposal, Forward, Front,
+    FrontChallenge, FrontName, Record, Registration,
 };
 use hirsel_config_schema::{
     Config,
@@ -133,15 +133,15 @@ fn lines(grants: Vec<G>) -> Vec<String> {
     lines
 }
 
-fn ceiling(grants: Vec<G>) -> Result<Vec<CeilingBinding>, Error> {
+fn ceiling(grants: Vec<G>) -> Result<ClassCeiling, Error> {
     use hirsel_core_driver::native::recipe_grants::net_rule;
     use hirsel_core_ids::launch::GrantKind as Kind;
     use hirsel_pkg::grant::GRANT_NAMES;
 
     let grants = hirsel_pkg::package_dir::grants::decode(grants)?;
-    let mut ceiling = Vec::new();
+    let mut other = Vec::new();
     let mut push = |kind, parameter, values| {
-        ceiling.push(CeilingBinding {
+        other.push(CeilingBinding {
             kind,
             parameter,
             values,
@@ -151,9 +151,6 @@ fn ceiling(grants: Vec<G>) -> Result<Vec<CeilingBinding>, Error> {
         if grants.mask() & kind.bit() != 0 && !matches!(kind, Kind::Net | Kind::Env | Kind::Cores) {
             push(kind, None, vec![GRANT_NAMES[kind as usize].into()]);
         }
-    }
-    if let Some(count) = grants.cores {
-        push(Kind::Cores, None, vec![count.to_string()]);
     }
     for (kind, values) in [
         (Kind::Dir, grants.directories),
@@ -204,7 +201,12 @@ fn ceiling(grants: Vec<G>) -> Result<Vec<CeilingBinding>, Error> {
             vec![cred.source().text(), cred.policy().text()],
         );
     }
-    Ok(ceiling)
+    Ok(ClassCeiling {
+        other,
+        cores: grants
+            .cores
+            .map(|dedicated| crate::operator::CoreAllowances { dedicated }),
+    })
 }
 
 pub struct GroupPlan {
@@ -637,9 +639,7 @@ impl Declaration {
                 h::Code::Published(_, templates) => Code::Published(pins(&package)?, templates),
             };
             let program = package.program.expect("checked Program");
-            let grants = program.grants.unwrap_or_default();
-            let core_allowances = cores(&grants);
-            let ceiling = ceiling(grants)?;
+            let ceiling = ceiling(program.grants.unwrap_or_default())?;
             let room = room.map(|room| match room {
                 h::Room::Pool(name) => ClassRoom::Pool(name),
                 h::Room::Process => ClassRoom::Process,
@@ -661,7 +661,6 @@ impl Declaration {
                     .map(|h::ClassOrigin::Suffix(name)| crate::operator::ClassOrigin::Suffix(name)),
                 asset_bytes: asset_bytes.unwrap_or(0),
                 net_allowances: None,
-                core_allowances,
             };
             line.check_room()?;
             classes.push(line);
@@ -859,6 +858,32 @@ fn a_document_refusal_names_the_line_and_column_not_the_report() {
 }
 
 #[test]
+fn class_cores_preserve_presence_and_reject_duplicate_grants() {
+    use crate::launcher::session::Wire;
+    for count in [None, Some(0), Some(2), Some(u32::MAX)] {
+        let grants = std::iter::once(G::Clock)
+            .chain(count.map(G::Cores))
+            .collect();
+        let approved = ceiling(grants).unwrap();
+        let read = ClassCeiling::decode(&approved.encode()).unwrap();
+        assert_eq!(read.cores.map(|c| c.dedicated), count);
+        let mut lines = vec!["Clock".to_owned()];
+        if let Some(n) = count {
+            lines.push(format!("Cores={n}"));
+        }
+        assert_eq!(approved.lines().collect::<Vec<_>>(), lines);
+    }
+    for second in [0, 2, 3] {
+        assert_eq!(
+            ceiling(vec![G::Cores(2), G::Cores(second)])
+                .unwrap_err()
+                .to_string(),
+            "duplicate Cores grant"
+        );
+    }
+}
+
+#[test]
 fn handover_ceiling_refuses_both_shared_rooms() {
     let mut line = ClassLine {
         param: "workers".into(),
@@ -872,7 +897,6 @@ fn handover_ceiling_refuses_both_shared_rooms() {
         origin: None,
         asset_bytes: 0,
         net_allowances: None,
-        core_allowances: None,
     };
     assert_eq!(line.check_room(), Ok(()));
     for room in [ClassRoom::Pool("shared".into()), ClassRoom::ScopedPool(2)] {

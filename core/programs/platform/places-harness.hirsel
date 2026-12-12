@@ -126,7 +126,7 @@ fn image() -> Bytes {
 fn harness_line() -> platform.ClassLine {
     platform.ClassLine(
         code: Pinned(image()),
-        ceiling: list.new(),
+        ceiling: operator.ClassCeiling(other: list.new(), cores: None),
         room: None,
         fork: None,
         asset_bytes: 0u64,
@@ -135,14 +135,13 @@ fn harness_line() -> platform.ClassLine {
         retire: Keep,
         origin: None,
         net_allowances: None,
-        core_allowances: None,
     )
 }
 
 fn harness_open_line() -> platform.ClassLine {
     platform.ClassLine(
         code: Published(list.new(), 2000u32),
-        ceiling: list.new(),
+        ceiling: operator.ClassCeiling(other: list.new(), cores: None),
         room: None,
         fork: None,
         asset_bytes: 0u64,
@@ -151,7 +150,6 @@ fn harness_open_line() -> platform.ClassLine {
         retire: Keep,
         origin: None,
         net_allowances: None,
-        core_allowances: None,
     )
 }
 

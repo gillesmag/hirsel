@@ -38,7 +38,8 @@ fn delegated_class_approval(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut source = repos_class()
     source.code = Pinned(clone(recipe))
     source
-        .ceiling = [
+        .ceiling
+        .other = [
         operator.CeilingBinding(
             kind: Places,
             parameter: Some("sessions"),
@@ -433,7 +434,7 @@ fn repos_bindings() -> List[launcher.Binding] {
     out
 }
 
-fn ceiling_of(bindings: List[launcher.Binding]) -> List[operator.CeilingBinding] {
+fn ceiling_of(bindings: List[launcher.Binding]) -> operator.ClassCeiling {
     let mut ceiling: List[operator.CeilingBinding] = list.new()
     list.map(
         mut ceiling,
@@ -442,7 +443,7 @@ fn ceiling_of(bindings: List[launcher.Binding]) -> List[operator.CeilingBinding]
             binding_scope(b)
         },
     )
-    ceiling
+    operator.ClassCeiling(other: take ceiling, cores: None)
 }
 
 // The verifier admits template admission `a` with the template's own verified `bindings`.

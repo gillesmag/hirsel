@@ -116,7 +116,7 @@ fn call_class_scope(h: Host, id: ClassId) -> Result[runner.HubClassScope, u8] wa
 
 fn granted_target(
     bindings: List[launcher.Binding],
-    ceiling: List[operator.CeilingBinding],
+    ceiling: operator.ClassCeiling,
     parameter: String,
     position: u64,
     source: String,

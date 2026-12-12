@@ -277,7 +277,7 @@ fn class_line(c: operator.ClassLine, tenant: String, hub: String, pack: u64) -> 
         },
     }
     let mut ceiling = string.new()
-    for b in c.ceiling {
+    for b in c.ceiling.other {
         string.push(mut ceiling, "\n      \(ceiling_text(b))")
         if let Some(parameter) = b.parameter {
             if list.len(b.values) == 1u64 {
@@ -301,6 +301,9 @@ fn class_line(c: operator.ClassLine, tenant: String, hub: String, pack: u64) -> 
                 "\n        tls_send: the peer can echo secret bytes back to this code",
             )
         }
+    }
+    if let Some(cores) = view c.ceiling.cores {
+        string.push(mut ceiling, "\n      \(ceiling_text(core_binding(cores)))")
     }
     if ceiling == "" {
         ceiling = string.from(" none")
@@ -344,7 +347,7 @@ fn class_line(c: operator.ClassLine, tenant: String, hub: String, pack: u64) -> 
     if let Some(Suffix(name)) = view c.origin {
         string.push(mut shown, "\n    origin: \(name)")
     }
-    if let Some(cores) = view c.core_allowances {
+    if let Some(cores) = view c.ceiling.cores {
         string.push(mut shown, "\n    cores: \(cores.dedicated:d)")
     }
     if let Some(net) = view c.net_allowances {
@@ -386,8 +389,8 @@ fn net_allowances_text(net: operator.NetAllowances) -> String {
 type ClassProcessReason = CeilingAt(u64) | CoreAllowance | NetworkAllowance
 
 fn class_process_reason(c: operator.ClassLine) -> Option[ClassProcessReason] {
-    for i in 0u64 .. list.len(c.ceiling) {
-        let b = view c.ceiling[i]
+    for i in 0u64 .. list.len(c.ceiling.other) {
+        let b = view c.ceiling.other[i]
         let socket = b.kind == Net
             && list.any(
                 b.values,
@@ -405,7 +408,7 @@ fn class_process_reason(c: operator.ClassLine) -> Option[ClassProcessReason] {
             return Some(CeilingAt(i))
         }
     }
-    process_allowance(c.core_allowances, c.net_allowances)
+    process_allowance(c.ceiling.cores, c.net_allowances)
 }
 
 fn process_allowance(
@@ -483,6 +486,10 @@ fn kind_name(k: launch_grant.GrantKind) -> String {
     string.from(name)
 }
 
+fn core_binding(cores: operator.CoreAllowances) -> operator.CeilingBinding {
+    operator.CeilingBinding(kind: Cores, parameter: None, values: ["\(cores.dedicated:d)"])
+}
+
 fn ceiling_text(b: operator.CeilingBinding) -> String {
     let mut text = kind_name(b.kind)
     if let Some(parameter) = b.parameter {
@@ -538,7 +545,7 @@ fn core_count(values: List[String]) -> Option[u32] {
 // Each bound scope must be approved. The child's own Store and seed are identity-bound
 // inputs. Every Net rule is independently approved, in its canonical form.
 fn unapproved_binding(
-    ceiling: List[operator.CeilingBinding],
+    ceiling: operator.ClassCeiling,
     bindings: List[launcher.Binding],
 ) -> Option[launcher.Binding] {
     for b in bindings {
@@ -550,24 +557,16 @@ fn unapproved_binding(
             let Some(requested) = core_count(b.values) else {
                 return Some(clone(b))
             }
-            list.any(
-                ceiling,
-                fn(allowed: operator.CeilingBinding) -> bool {
-                    if allowed.kind != Cores {
-                        return false
-                    }
-                    match core_count(allowed.values) {
-                        Some(limit) => requested <= limit,
-                        None => false,
-                    }
-                },
-            )
+            match ceiling.cores {
+                Some(limit) => requested <= limit.dedicated,
+                None => false,
+            }
         } else if b.kind == Net {
             list.all(
                 b.values,
                 fn(rule: String) -> bool {
                     list.any(
-                        ceiling,
+                        ceiling.other,
                         fn(allowed: operator.CeilingBinding) -> bool {
                             allowed.kind == Net
                                 && list.len(allowed.values) == 1u64
@@ -579,7 +578,7 @@ fn unapproved_binding(
         } else {
             let scope = binding_scope(b)
             list.any(
-                ceiling,
+                ceiling.other,
                 fn(allowed: operator.CeilingBinding) -> bool {
                     allowed.kind == scope.kind
                         && allowed.parameter == scope.parameter
@@ -595,14 +594,14 @@ fn unapproved_binding(
 }
 
 fn class_approvals(
-    ceiling: List[operator.CeilingBinding],
+    ceiling: operator.ClassCeiling,
     room: operator.ClassRoom,
     packages: List[Bytes],
     publish: Option[launcher.PublishLimits],
 ) -> launcher.Approvals {
     let mut foreign: List[String] = list.new()
     let mut exec: List[String] = list.new()
-    for b in ceiling {
+    for b in ceiling.other {
         if b.kind == Foreign && list.len(b.values) == 1u64 {
             list.push(mut foreign, string.from(b.values[0u64]))
         }
@@ -672,13 +671,8 @@ fn class_refusal(
                 }
             },
         }
-        for j in 0 .. list.len(c.ceiling) {
-            let grant = view c.ceiling[j]
-            if grant.kind == Cores {
-                if core_count(grant.values) != Some(operator.dedicated(c.core_allowances)) {
-                    return Some("Cores binding must match the class ceiling")
-                }
-            }
+        for j in 0 .. list.len(c.ceiling.other) {
+            let grant = view c.ceiling.other[j]
             if grant.kind == ChildCall {
                 return Some("a child template cannot request ChildCall")
             }
@@ -708,7 +702,7 @@ fn class_refusal(
                 return Some("a delegated Places target must be another class of this Hub")
             }
             for k in 0 .. j {
-                if c.ceiling[k].parameter == grant.parameter {
+                if c.ceiling.other[k].parameter == grant.parameter {
                     return Some("a child parameter may have only one delegated binding")
                 }
             }
@@ -732,7 +726,9 @@ fn class_refusal(
         if packed {
             if let Some(reason) = class_process_reason(c) {
                 let why = match reason {
-                    CeilingAt(index) => "\(ceiling_text(c.ceiling[index])) requires room: Process",
+                    CeilingAt(
+                        index,
+                    ) => "\(ceiling_text(c.ceiling.other[index])) requires room: Process",
                     CoreAllowance => string.from("positive cores require room: Process"),
                     NetworkAllowance => string.from(
                         "net allowances requiring busy_poll_us or hw_timestamps require room: Process",
@@ -767,7 +763,6 @@ fn approved_line(c: operator.ClassLine) -> ClassLine {
         retire: disposition_of(c.retire),
         origin: clone(c.origin),
         net_allowances: clone(c.net_allowances),
-        core_allowances: clone(c.core_allowances),
     )
 }
 

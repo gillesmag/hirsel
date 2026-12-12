@@ -14,7 +14,7 @@ pub type ClassId: codec + send {
 // seat, named by its 41-character PlaceKey.
 pub type ClassLine: codec + send {
     code: operator.Code,
-    ceiling: List[operator.CeilingBinding],
+    ceiling: operator.ClassCeiling,
     room: Option[operator.ClassRoom],
     fork: Option[bool],
     asset_bytes: u64,
@@ -23,7 +23,6 @@ pub type ClassLine: codec + send {
     retire: Disposition,
     origin: Option[operator.ClassOrigin],
     net_allowances: Option[operator.NetAllowances] = None,
-    core_allowances: Option[operator.CoreAllowances] = None,
 }
 
 // Why a class is ending: a deploy dropped it, or its Hub is retired after it.
@@ -83,7 +82,7 @@ pub type Executor: codec + send = Packed | Dedicated(String)
 // secret are dropped, never imported.
 type ClassRow: codec + send {
     code: operator.Code,
-    ceiling: List[operator.CeilingBinding],
+    ceiling: operator.ClassCeiling,
     room: Option[operator.ClassRoom],
     fork: Option[bool],
     asset_bytes: u64,
@@ -112,7 +111,6 @@ type ClassRow: codec + send {
     // The approved DNS suffix without the wildcard label.
     origin: Option[String],
     net_allowances: Option[operator.NetAllowances] = None,
-    core_allowances: Option[operator.CoreAllowances] = None,
 }
 
 fn put_class(k: ClassId, out: std.codec.KeySink) {
@@ -283,7 +281,6 @@ fn class_put(
         pending: None,
         origin: take origin,
         net_allowances: clone(line.net_allowances),
-        core_allowances: clone(line.core_allowances),
     )
     if let Some(old) = st(store.fetch(tx, t.classes, class))? {
         if let Some(_) = old.ending {
@@ -399,7 +396,6 @@ fn harness_class_image(assembly: Bytes) -> ClassImage {
 
 fn same_class_template(c: ClassRow, line: ClassLine) -> bool {
     plan_bytes(c.code) == plan_bytes(line.code)
-        && c.core_allowances == line.core_allowances
         && plan_bytes(c.ceiling) == plan_bytes(line.ceiling)
         && plan_bytes(c.room) == plan_bytes(line.room)
 }
@@ -463,7 +459,6 @@ fn pending_line(param: String, line: ClassLine) -> operator.ClassLine {
         origin: clone(line.origin),
         asset_bytes: line.asset_bytes,
         net_allowances: clone(line.net_allowances),
-        core_allowances: clone(line.core_allowances),
     )
 }
 
@@ -487,7 +482,6 @@ fn row_line(param: String, c: ClassRow) -> operator.ClassLine {
         },
         asset_bytes: c.asset_bytes,
         net_allowances: clone(c.net_allowances),
-        core_allowances: clone(c.core_allowances),
     )
 }
 
@@ -669,8 +663,7 @@ fn class_room_wants(
             }
             // Fleet accounts the approved grant for the life of a placement.
             // Fence births before replacing it, just as for a change of Room.
-            if fleet
-                && option.is_none(operator.core_overlap(c.core_allowances, line.core_allowances)) {
+            if fleet && option.is_none(operator.core_overlap(c.ceiling.cores, line.ceiling.cores)) {
                 list.push(mut wants, (string.from(param), Vacant))
                 continue
             }
@@ -1244,7 +1237,7 @@ fn fill_class_settings(
     }
     g.room = Some(clone(fill.room))
     g.net_allowances = clone(c.net_allowances)
-    g.core_allowances = clone(c.core_allowances)
+    g.core_allowances = clone(c.ceiling.cores)
     if let Some(template_at) = chosen {
         template_touch(mut c, template_at)
         g.recipe = clone(c.published[template_at].recipe)

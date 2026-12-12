@@ -549,11 +549,7 @@ fn deploy_already_at_single_and_mixed_stack() {
                     assert_eq!(class.param, "apps");
                     assert_eq!(class.code, Code::Published(vec![[0xbe; 32]], 8));
                     assert_eq!(
-                        class
-                            .ceiling
-                            .iter()
-                            .map(|grant| grant.text())
-                            .collect::<Vec<_>>(),
+                        class.ceiling.lines().collect::<Vec<_>>(),
                         ["Clock", "Random", "Tasks"]
                     );
                 }

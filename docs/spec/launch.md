@@ -3065,9 +3065,12 @@ Laws `platform_affinity_refuses_impossible_same_pack_host_at_preview` and
 
 #### Dedicated cores
 
-A Place or class declares `CoreAllowances { dedicated: u32 }`, default zero.
-Deploy preview shows `cores: N`. Changing the allowance requires a new operator
-decision. A class template may request at most the approved count (CAP-7).
+A class ceiling carries one optional `CoreAllowances { dedicated: u32 }` grant.
+An omitted grant authorizes no `Cores` binding. An explicit `Cores(0)` authorizes
+a zero request. Both debit zero. No other ceiling binding may name `Cores`.
+Deploy preview shows `cores: N` for a declared grant. Changing the grant requires
+a new operator decision. A class template may request at most the approved count
+(CAP-7). Fleet reserves the approved count even when the image requests less.
 A positive count requires `Room::Process` even when the template uses fewer cores.
 An explicit pool or scoped pool is refused.
 

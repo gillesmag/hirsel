@@ -10,9 +10,16 @@ fn sessions_rig(c: Clock, rnd: Random) -> (Rig, launcher.Child) waits {
     built.selection.called = Some([bound(Places, 2u32, "sessions", ["pool"], None)])
     let line = ClassLine(
         code: Pinned(image()),
-        ceiling: [
-            operator.CeilingBinding(kind: Places, parameter: Some("sessions"), values: ["pool"]),
-        ],
+        ceiling: operator.ClassCeiling(
+            other: [
+                operator.CeilingBinding(
+                    kind: Places,
+                    parameter: Some("sessions"),
+                    values: ["pool"],
+                ),
+            ],
+            cores: None,
+        ),
         room: None,
         fork: None,
         asset_bytes: 0u64,
@@ -21,7 +28,6 @@ fn sessions_rig(c: Clock, rnd: Random) -> (Rig, launcher.Child) waits {
         retire: Keep,
         origin: None,
         net_allowances: None,
-        core_allowances: None,
     )
     let made = {
         let t = view r.h.t
@@ -424,9 +430,16 @@ fn source_window_bounds_calls_and_cancel_reaches_the_target(
     built.selection.called = Some([bound(Places, 2u32, "sessions", ["pool"], None)])
     let line = ClassLine(
         code: Pinned(image()),
-        ceiling: [
-            operator.CeilingBinding(kind: Places, parameter: Some("sessions"), values: ["pool"]),
-        ],
+        ceiling: operator.ClassCeiling(
+            other: [
+                operator.CeilingBinding(
+                    kind: Places,
+                    parameter: Some("sessions"),
+                    values: ["pool"],
+                ),
+            ],
+            cores: None,
+        ),
         room: None,
         fork: None,
         asset_bytes: 0u64,
@@ -435,7 +448,6 @@ fn source_window_bounds_calls_and_cancel_reaches_the_target(
         retire: Keep,
         origin: None,
         net_allowances: None,
-        core_allowances: None,
     )
     let made = {
         let t = view r.h.t

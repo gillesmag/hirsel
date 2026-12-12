@@ -177,7 +177,7 @@ fn append_called_slots(
     mut slots: List[CalledSlot],
     source: String,
     template: Option[Inline[u8, 32]],
-    ceiling: List[operator.CeilingBinding],
+    ceiling: operator.ClassCeiling,
     bindings: List[launcher.Binding],
 ) -> Result[(), Refused] {
     for b in bindings {
@@ -209,7 +209,7 @@ fn needs_first_hub_description(begin: Bytes) -> bool {
         return false
     }
     for line in spec.classes {
-        for grant in line.ceiling {
+        for grant in line.ceiling.other {
             if grant.kind == Hub {
                 return true
             }
@@ -262,7 +262,7 @@ fn checked_hub_managers(begin: Bytes, bindings: List[launcher.Binding]) -> bool 
     }
     let mut called = false
     for line in spec.classes {
-        for grant in line.ceiling {
+        for grant in line.ceiling.other {
             if grant.kind == Hub || grant.kind == Places {
                 called = true
             }
@@ -422,7 +422,7 @@ fn selected_hub_grants(
         if option.is_some(c.ending) {
             continue
         }
-        for grant in c.ceiling {
+        for grant in c.ceiling.other {
             if grant.kind != Hub {
                 continue
             }

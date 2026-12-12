@@ -55,7 +55,7 @@ pub(super) fn class_json(
         ));
         json!({"pool": name})
     };
-    if class.ceiling.iter().any(|grant| {
+    if class.ceiling.other.iter().any(|grant| {
         matches!(grant.kind, GrantKind::Secret | GrantKind::Cred)
             && grant
                 .values
@@ -65,7 +65,7 @@ pub(super) fn class_json(
         warnings.push("tls_send: the peer can echo secret bytes back to this code".to_owned());
     }
     let mut calls = Vec::new();
-    for grant in &class.ceiling {
+    for grant in &class.ceiling.other {
         let (Some(parameter), [name]) = (&grant.parameter, grant.values.as_slice()) else {
             continue;
         };
@@ -85,7 +85,7 @@ pub(super) fn class_json(
     let mut shown = json!({
         "param": class.param,
         "code": code,
-        "ceiling": class.ceiling.iter().map(|grant| grant.text()).collect::<Vec<_>>(),
+        "ceiling": class.ceiling.lines().collect::<Vec<_>>(),
         "room": room,
         "warnings": warnings,
         "fork": class.fork.unwrap_or(false),
@@ -100,7 +100,7 @@ pub(super) fn class_json(
     if let Some(ClassOrigin::Suffix(name)) = &class.origin {
         shown["origin"] = json!(name);
     }
-    if let Some(cores) = &class.core_allowances {
+    if let Some(cores) = &class.ceiling.cores {
         shown["cores"] = json!(cores.dedicated);
     }
     if let Some(net) = &class.net_allowances {
@@ -258,7 +258,10 @@ mod tests {
         let mut class = ClassLine {
             param: "workers".into(),
             code: Code::Pinned([0xaa; 32]),
-            ceiling: Vec::new(),
+            ceiling: crate::operator::ClassCeiling {
+                cores: None,
+                other: Vec::new(),
+            },
             children: 8,
             memory: None,
             retire: Disposal::Keep,
@@ -266,7 +269,6 @@ mod tests {
             fork: None,
             origin: None,
             asset_bytes: 0,
-            core_allowances: None,
             net_allowances: Some(NetAllowances {
                 tcp_kernel_bytes: 64 * 1024 * 1024,
                 udp_kernel_bytes: 16 * 1024 * 1024,
@@ -297,22 +299,23 @@ mod tests {
             );
         }
         class.net_allowances = None;
-        class.core_allowances = Some(crate::operator::CoreAllowances { dedicated: 2 });
+        class.ceiling.cores = Some(crate::operator::CoreAllowances { dedicated: 2 });
         let shown = class_json(&class, "acme", "hub", false);
         assert_eq!(shown["room"], "Process");
         assert_eq!(shown["cores"], 2);
-        class.core_allowances = Some(crate::operator::CoreAllowances { dedicated: 0 });
+        assert_eq!(shown["ceiling"], serde_json::json!(["Cores=2"]));
+        class.ceiling.cores = Some(crate::operator::CoreAllowances { dedicated: 0 });
         assert_eq!(
             class_json(&class, "acme", "hub", false)["room"]["pool"],
             "acme"
         );
-        class.ceiling.push(crate::operator::CeilingBinding {
+        class.ceiling.other.push(crate::operator::CeilingBinding {
             kind: hirsel_core_ids::launch::GrantKind::Handover,
             parameter: None,
             values: vec!["Handover".into()],
         });
         let shown = class_json(&class, "acme", "hub", false);
         assert_eq!(shown["room"], "Process");
-        assert_eq!(shown["ceiling"][0], "Handover");
+        assert_eq!(shown["ceiling"], serde_json::json!(["Handover", "Cores=0"]));
     }
 }

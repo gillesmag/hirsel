@@ -778,9 +778,13 @@ pub fn harness_publish(
         return publish_full(4u8, 0u64)
     }
     let mut bindings: List[launcher.Binding] = list.new()
+    let mut allowed = clone(row.ceiling.other)
+    if let Some(cores) = view row.ceiling.cores {
+        list.push(mut allowed, core_binding(cores))
+    }
     for word in tree.grants {
         let Some(b) = list.find(
-            row.ceiling,
+            allowed,
             fn(b: operator.CeilingBinding) -> bool {
                 ceiling_text(b) == word
             },
@@ -1216,7 +1220,7 @@ fn evidence_bound(t: HeldTemplate) -> bool {
 fn template_allowed(
     template: HeldTemplate,
     asset_bytes: u64,
-    ceiling: List[operator.CeilingBinding],
+    ceiling: operator.ClassCeiling,
     roots: List[Bytes],
 ) -> bool {
     evidence_bound(template)
@@ -1225,7 +1229,7 @@ fn template_allowed(
                 || (
                     asset_bytes > 0u64
                         && template.asset_bytes <= asset_bytes
-                        && class_release_roots(template.asset_roots, ceiling)
+                        && class_release_roots(template.asset_roots, ceiling.other)
                         && release_bindings(template.asset_roots, template.bindings)
                 )
         )

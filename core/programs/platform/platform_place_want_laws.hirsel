@@ -499,7 +499,7 @@ fn class_on_a_fleet_host_needs_the_host_stream(c: Clock, rnd: Random) -> Result[
     must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
     let line = ClassLine(
         code: Pinned(image()),
-        ceiling: list.new(),
+        ceiling: operator.ClassCeiling(other: list.new(), cores: None),
         room: None,
         fork: None,
         asset_bytes: 0u64,
@@ -508,7 +508,6 @@ fn class_on_a_fleet_host_needs_the_host_stream(c: Clock, rnd: Random) -> Result[
         retire: Keep,
         origin: None,
         net_allowances: None,
-        core_allowances: None,
     )
     let Error(Denied(why)) = class_approve(mut r.h, repos(), line) else {
         fail("a class was approved on a bucket host with no host stream")

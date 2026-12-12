@@ -115,7 +115,7 @@ fn class_fill_checks_a_scoped_birth_owner(c: Clock, rnd: Random) -> Result[(), (
     add(mut r, "hub", "ci")
     let line = ClassLine(
         code: Pinned(image()),
-        ceiling: list.new(),
+        ceiling: operator.ClassCeiling(other: list.new(), cores: None),
         room: Some(ScopedPool(max_pools: 2u32)),
         fork: None,
         asset_bytes: 0u64,
@@ -124,7 +124,6 @@ fn class_fill_checks_a_scoped_birth_owner(c: Clock, rnd: Random) -> Result[(), (
         retire: Keep,
         origin: None,
         net_allowances: None,
-        core_allowances: None,
     )
     approve_class_image(mut r, line, harness_class_image(image()))
     let hub_store = store.StoreId(hi: 7u64, lo: 9u64)
@@ -311,7 +310,9 @@ fn class_net_allowances_forces_process_displays_preview_and_holds_on_change(
 fn class_handover_requires_process(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     let mut line = repos_class()
-    line.ceiling = [operator.CeilingBinding(kind: Handover, parameter: None, values: ["Handover"])]
+    line
+        .ceiling
+        .other = [operator.CeilingBinding(kind: Handover, parameter: None, values: ["Handover"])]
     assert(option.is_none(class_refusal([clone(line)], list.new())))
     let Process = class_room(clone(line), "ci", "hub") else {
         fail("Handover did not select Process")
@@ -337,13 +338,101 @@ fn class_handover_requires_process(c: Clock, rnd: Random) -> Result[(), ()] wait
     Ok(())
 }
 
+// No string binding may grant cores, even if it repeats the typed count exactly.
+@test
+fn class_refuses_split_core_grants(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let mut line = repos_class()
+    let grant = operator.CeilingBinding(kind: Cores, parameter: None, values: ["2"])
+    for i in 0u64 .. 4u64 {
+        if i > 0 {
+            line.ceiling.cores = Some(operator.CoreAllowances(
+                dedicated: if i == 1 {
+                    1
+                } else {
+                    2
+                },
+            ))
+        }
+        line.ceiling.other = [clone(grant)]
+        if i == 3 {
+            list.push(mut line.ceiling.other, clone(grant))
+        }
+        let d = request_id(180u64 + i)
+        let conn = propose(mut r, d, hub_with_class("split", [clone(line)]))
+        assert(answered_error(r, conn, ProtocolClass, "the frame is not one operator request"))
+        assert(option.is_none(must(request_row(r.h, d), "request")))
+        assert(admits(r) == 0)
+    }
+    assert(option.is_none(must(group_row(r.h, "split"), "row")))
+    unplug(mut r)
+    Ok(())
+}
+
+// The catalog keeps the approved grant through image admission. The image may
+// narrow it to one core, but Fleet must still reserve the entire approved slice.
+@test
+fn class_core_ceiling_survives_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let mut line = repos_class()
+    line.ceiling.cores = Some(operator.CoreAllowances(dedicated: 2))
+    let recipe = bytes_of(32u64, 13u8)
+    let a = approve_class_hub(mut r, request_id(190), "hub", recipe, take line)
+    template_executor(mut r, a, recipe, [bound(Cores, 0, "cores", ["1"], None)], Some("Cores"))
+    assert(asked_assemble(r, a))
+    let key = bytes_of(32u64, 29u8)
+    template_built(mut r, a, key)
+    assert(class_image_is(r, "hub", key, "Cores"))
+    let rows = class_rows(r, "hub")
+    let shown = class_line(row_line("repos", rows[0].1), "ci", "hub", 4u64)
+    assert(string.contains(shown, "Cores=2") && string.contains(shown, "cores: 2"))
+    unplug(mut r)
+    Ok(())
+}
+
+@test
+fn class_core_grant_sets_fleet_debit(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let grants: List[
+        Option[operator.CoreAllowances],
+    ] = [
+        None,
+        Some(operator.CoreAllowances(dedicated: 0)),
+        Some(operator.CoreAllowances(dedicated: 2)),
+    ]
+    for i in 0u64 .. list.len(grants) {
+        let mut r = fleet_class_rig(c, rnd)
+        let mut line = repos_class()
+        line.ceiling.cores = clone(grants[i])
+        let shown = class_line(line, "ci", "hub", 4u64)
+        assert(string.contains(shown, "Cores=0") == (i == 1))
+        assert(string.contains(shown, "cores: 0") == (i == 1))
+        let zero = bound(Cores, 0, "cores", ["0"], None)
+        assert(option.is_some(unapproved_binding(line.ceiling, [take zero])) == (i == 0))
+        approve_class_image(mut r, approved_line(line), harness_class_image(image()))
+        fleet_r1(mut r)
+        let Some(want) = place_need_of(mut r, 0) else {
+            fail("missing class placement request")
+        }
+        assert(want.core_allowances == grants[i])
+        assert(
+            operator.dedicated(want.core_allowances)
+                == if i == 2 {
+                    2
+                } else {
+                    0
+                },
+        )
+        unplug(mut r)
+    }
+    Ok(())
+}
+
 /// bug: a child acquires more cores than approved, shares a process, or silently changes its ceiling.
 /// oracle: numeric narrowing succeeds, preview shows the count, and any increase needs a decision.
 @test
 fn class_core_allowances_ceiling_room_and_approval(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut line = repos_class()
-    line.core_allowances = Some(operator.CoreAllowances(dedicated: 2))
-    line.ceiling = [operator.CeilingBinding(kind: Cores, parameter: None, values: ["2"])]
+    line.ceiling.cores = Some(operator.CoreAllowances(dedicated: 2))
     assert(option.is_none(class_refusal([clone(line)], list.new())))
     let Process = class_room(clone(line), "ci", "hub") else {
         fail("positive Cores did not select Process")
@@ -362,8 +451,7 @@ fn class_core_allowances_ceiling_room_and_approval(c: Clock, rnd: Random) -> Res
     add(mut r, "hub", "ci")
     let _ = must(class_approve(mut r.h, repos(), approved_line(clone(line))), "approve")
     let live = must(live_classes(r.h, "hub"), "live classes")
-    line.core_allowances = Some(operator.CoreAllowances(dedicated: 3))
-    line.ceiling = [operator.CeilingBinding(kind: Cores, parameter: None, values: ["3"])]
+    line.ceiling.cores = Some(operator.CoreAllowances(dedicated: 3))
     let wants = class_room_wants(true, live, "ci", "hub", [clone(line)])
     assert(list.len(wants) == 1)
     let (_, Vacant) = wants[0] else {
@@ -377,8 +465,7 @@ fn class_core_allowances_ceiling_room_and_approval(c: Clock, rnd: Random) -> Res
 
 fn approved_cores_image(mut r: Rig, count: u32, revision: u8) waits {
     let mut line = repos_class()
-    line.core_allowances = Some(operator.CoreAllowances(dedicated: count))
-    line.ceiling = [operator.CeilingBinding(kind: Cores, parameter: None, values: ["\(count:d)"])]
+    line.ceiling.cores = Some(operator.CoreAllowances(dedicated: count))
     let mut built = harness_class_image(bytes_of(32u64, revision))
     built.executor = Dedicated("Cores")
     built.selection.revision.lo = int.widen(revision)

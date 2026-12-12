@@ -62,7 +62,7 @@ pub type Front: codec + send {
 pub type ClassLine: codec + send {
     param: String,
     code: Code,
-    ceiling: List[CeilingBinding],
+    ceiling: ClassCeiling,
     children: u64,
     memory: Option[u64],
     retire: Disposal,
@@ -70,8 +70,7 @@ pub type ClassLine: codec + send {
     fork: Option[bool],
     origin: Option[ClassOrigin],
     asset_bytes: u64,
-    net_allowances: Option[NetAllowances],
-    core_allowances: Option[CoreAllowances]
+    net_allowances: Option[NetAllowances]
 }
 
 pub type ClassOrigin: codec + send = Suffix(String)
@@ -80,6 +79,13 @@ pub type ClassOrigin: codec + send = Suffix(String)
 pub type Code: codec + send = Pinned(Bytes) | Published(List[Bytes], u32)
 
 pub type ClassRoom: codec + key + send = Pool(String) | Process | ScopedPool(max_pools: u32)
+
+// Only the typed grant authorizes Cores. Some(0) authorizes an explicit zero
+// request while None authorizes no Cores binding. The grant is also the Fleet debit.
+pub type ClassCeiling: codec + send {
+    other: List[CeilingBinding],
+    cores: Option[CoreAllowances]
+}
 
 // Values use the recipe's canonical encoding. Secret and Cred name the entry parameter
 // whose source and policy an operator approves.
@@ -1559,10 +1565,22 @@ pub fn no_report() -> Report {
 
 pub fn decode_ask(body: Bytes) -> Option[Ask] {
     let codec: std.codec.Codec[Ask] = std.codec.of()
-    match std.codec.decode(codec, body) {
-        Ok(take a) => Some(take a),
-        _ => None
+    let Ok(take ask) = std.codec.decode(codec, body) else {
+        return None
     }
+    match view ask {
+        BeginAsk(_, _, _, _, _, spec, _) | RegisterAsk(_, spec, ..) => {
+            for line in spec.classes {
+                for grant in line.ceiling.other {
+                    if grant.kind == Cores {
+                        return None
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+    Some(take ask)
 }
 
 // Reserve the complete encoding before constructing a frame. A failed allocation

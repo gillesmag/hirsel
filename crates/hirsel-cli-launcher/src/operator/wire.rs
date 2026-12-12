@@ -475,6 +475,7 @@ impl Wire for hirsel_core_ids::launch::GrantKind {
         u8::try_from(r.u32()?)
             .ok()
             .and_then(Self::from_tag)
+            .filter(|kind| *kind != Self::Cores)
             .ok_or_else(|| malformed("class ceiling grant kind"))
     }
 }

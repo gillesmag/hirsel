@@ -986,7 +986,7 @@ fn class_registry_survives_the_loss_of_node_state(
             repos(),
             ClassLine(
                 code: Pinned(image()),
-                ceiling: list.new(),
+                ceiling: operator.ClassCeiling(other: list.new(), cores: None),
                 room: None,
                 fork: None,
                 asset_bytes: 0u64,
@@ -995,7 +995,6 @@ fn class_registry_survives_the_loss_of_node_state(
                 retire: Keep,
                 origin: Some(Suffix("*.apps.example")),
                 net_allowances: None,
-                core_allowances: None,
             ),
         ),
         "approve the restored Hub's class origin",

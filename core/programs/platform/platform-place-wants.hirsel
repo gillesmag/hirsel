@@ -276,7 +276,7 @@ fn place_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
             pool: journal_pool_offer(h, g.tenant),
             signature: list.new(),
             net_allowances: clone(line.net_allowances),
-            core_allowances: clone(line.core_allowances),
+            core_allowances: clone(line.ceiling.cores),
         )
         let mut public: Bytes = list.with_capacity(32)
         let key = catalog_signing_key(h, mut public)?
