@@ -569,6 +569,45 @@ fn settle_copy(mut page: Page) -> Result[(), Error] {
     Ok(())
 }
 
+// A sorted edit already passed the key and value limits. Write its
+// borrowed bytes straight to a packed leaf when the current prefix fits.
+fn write_batch_inline(mut page: Page, key: Bytes, raw: Bytes, slot: u64, hit: bool) -> bool {
+    if page.loose {
+        return false
+    }
+    let prior = if hit {
+        entry_at(page.image, slot)
+    } else {
+        0u64
+    }
+    let Some(
+        fit,
+    ) = page_inline.leaf_fit(
+        page.image,
+        key,
+        raw,
+        slot,
+        hit,
+        prior,
+        false,
+        count(page.image),
+        u32_at(page.image.raw, 16),
+        TARGET,
+        PRIVATE_MAX,
+    ) else {
+        return false
+    }
+    if fit.needed > list.capacity(page.image.raw) {
+        let old = list.len(page.image.raw)
+        list.reserve(mut page.image.raw, order.max(fit.needed, 2 * old) - old)
+    }
+    page_inline.write(mut page.image.raw, key, raw, fit)
+    if !fit.rewrite {
+        changed_totals(mut page, fit.old_rows, fit.old_charge, 1, fit.charge)
+    }
+    true
+}
+
 // The leaf merge on one private copy: the same priors, draws and canonical
 // page as merge_batch_leaf and batch_pieces when the edits keep one page.
 // None leaves `next` alone for rebuild. A fit commits its draw before settling can refuse.
@@ -615,6 +654,11 @@ fn edit_batch_leaf[T](
                             }
                         }
                         if let Some((raw, shared)) = view edit.value {
+                            if list.len(raw) <= inline
+                                && write_batch_inline(mut page, edit.key, raw, slot, hit) {
+                                changed = true
+                                return Ok(())
+                            }
                             let incoming = batch_value_slot(
                                 edit.key,
                                 raw,
@@ -782,22 +826,27 @@ fn batch_path[T](
         if slot + 1 == size {
             at = end
         } else if at < end {
-            let high = slot_key(root.image, slot + 1)
+            // The final edit often belongs to this child too. Test it
+            // against the compressed upper separator before scanning a run.
+            let mut probe = end - 1
             while at < end forever {
-                // Unbounded: runs until its data-dependent condition fails.
+                // Unbounded: one tail probe, then advance to the next child.
                 let mut before = false
                 edit_at(
                     source,
-                    at,
+                    probe,
                     scoped fn(edit: SourceEdit) -> Result[(), Error] {
-                        before = list.compare_bytes(edit.key, high) == Less
+                        before = page_inline.compare_key(root.image.raw, size, slot + 1, edit.key)
+                            == Greater
                         Ok(())
                     },
                 )?
-                if !before {
+                if before {
+                    at = probe + 1
+                } else if probe == at {
                     break
                 }
-                at += 1
+                probe = at
             }
         }
         let base = edit_page(root.kids[slot], lvl - 1, load)?

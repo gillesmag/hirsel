@@ -485,3 +485,60 @@ fn ordered_format_25_window_bytes() -> Result[(), ()] {
     }
     Ok(())
 }
+
+@test
+fn ordered_turn_append_across_leaves(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 16777216)
+    let name = law_stream_name(b"page-append", keyed_time(db))
+    let binding = queue_binding([1u8; 16], [2u8; 16])
+    let QueueReady(
+        owner,
+        None,
+        None,
+    ) = resume_queue(mut db, name, binding, 1, 1, None, None, true)? else {
+        return Error(Missing("turn append queue"))
+    }
+    let entry = prior_fixture_value(320)
+    let plan = Plan(n_e: 65536, s_e: 1u64 << 24, reply_max: 64, trace: None)
+    let before = pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.streams)
+    let _ = begin_turn_batch(mut db)?
+    for p in 0u64 .. 40 {
+        let digest = request_digest(entry, types.key_word(p))
+        let TurnCommitted(
+            receipt,
+            _,
+        ) = result
+            .unwrap(serve_ordered_in_turn(
+            mut db,
+            owner,
+            p,
+            digest,
+            entry,
+            64,
+            plan,
+            scoped fn(mut _draft: BodyDraft, _writes: WriteIndexes) -> Result[Bytes, Bytes] {
+                Ok(types.key_word(p))
+            },
+        )) else {
+            return Error(Missing("turn append failed"))
+        }
+        assert(receipt.reply == types.key_word(p))
+    }
+    assert(turn_batch_active(db))
+    flush_turn_batch(mut db)?
+    {
+        let live = pages.holder_heads(db.holders)[0].roots.streams
+        assert(page_layout.level(page_layout.image_of(live.root)) > 0)
+        assert(failure_result_from_rep(pages.page_result(page_layout.canonical(live.root)))?)
+    }
+    for p in 0u64 .. 40 {
+        let key = format.stream_entry_key(owner.stream, p, 0)
+        assert(option.is_none(pages.get_page_row(before, key)))
+        let digest = request_digest(entry, types.key_word(p))
+        let QueueDuplicate(0u8, raw) = admit_queue(mut db, owner, p, digest, entry, 64)? else {
+            return Error(Missing("turn append lost a reply"))
+        }
+        assert(raw == types.key_word(p))
+    }
+    Ok(())
+}

@@ -205,7 +205,6 @@ fn flush_turn_streams(mut db: Db) -> Result[(), Error] {
         pages.holder_heads(db.holders)[0u64].roots.streams,
         rows,
         order,
-        first,
         mut next_stamp,
     ))?
     failure_result_from_rep(types
@@ -359,7 +358,6 @@ fn resolve_deferred_streams[R, A](mut db: Db, mut ran: Ran[R, A]) -> Result[(), 
         pages.holder_heads(db.holders)[0u64].roots.streams,
         ran.replies,
         stream_order,
-        first,
         mut next_stamp,
     ))?
     if let Some(mut plan) = ran.inline_plan {

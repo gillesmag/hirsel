@@ -601,11 +601,11 @@ fn compressed(sum: u64, keys: u64, p: u64) -> u64 noalloc {
 fn uncompressed_width(image: Image) -> u64 noalloc {
     let n = count(image)
     let keyed = n - order.min(first_key_slot(level(image)), n)
-    let mut sum = keyed * u16_at(image.raw, 4) + 2 * n
-    for slot in 0 .. n {
-        sum += entry_size(image, slot)
-    }
-    sum
+    // The heap includes the header, one prefix and every obsolete entry.
+    // Slack between the heap and the slot directory has never been live.
+    let prefix = u16_at(image.raw, 4)
+    let live = u32_at(image.raw, 16) - HEADER - prefix - u16_at(image.raw, 6)
+    live + keyed * prefix + 2 * n
 }
 
 /// Canonical size for layout planning without allocating a canonical image.
@@ -1140,6 +1140,16 @@ pub fn seal_located(
     let extension = checked_extension(image, size)?
     let branch = level(image) != 0
     let collection_map = image.domain == CollectionMap
+    // A packed inline leaf has no pointers or blob ordinals to relocate.
+    if !branch
+        && !collection_map
+        && !page.loose
+        && list.len(page.blobs) == 0
+        && extension == 0
+        && list.len(image.raw) == size {
+        list.append(mut raw, image.raw)
+        return Ok(())
+    }
     let mut attached_slot = 0u64
     let mut next_body = 0u16
     write_sealed(

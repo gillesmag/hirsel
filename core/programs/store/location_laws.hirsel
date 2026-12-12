@@ -536,8 +536,13 @@ fn law_parse_locations(
     // name no pack the inventory counts.
     law_follow_location(d, mut graph, law_read_location_ptr(raw, 168), 2, LawRows, LawList(3))?
     law_follow_location(d, mut graph, law_read_location_ptr(raw, 204), 2, LawFrees, LawList(2))?
-    let branches = format.read_le(raw, 308, 4)
-    let mut at = 312u64
+    // AP21 places the checkpoint envelope, index pack, root offset,
+    // width and digest between the pack-list pointer and branch count.
+    if payload_end < 368 || format.read_le(raw, 308, 4) != 0x58444943 {
+        fail("location law: missing checkpoint envelope")
+    }
+    let branches = format.read_le(raw, 364, 4)
+    let mut at = 368u64
     for _ in 0 .. branches {
         let id = format.read_le(raw, at, 4)
         let name_bytes = format.read_le(raw, at + 4, 2)

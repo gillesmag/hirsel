@@ -40,7 +40,6 @@ pub fn plan_stream_pages(
     base_streams: pages.PageTree,
     rows: pages.DataRows,
     order: format.DataOrder,
-    first_stamp: u64,
     mut next: u64,
 ) -> Result[StreamPages, types.Failure] {
     let mut streams = page_layout.inline_plan(0)
@@ -50,7 +49,7 @@ pub fn plan_stream_pages(
         Ok(InlineStreams(take streams, clone(order)))
     } else {
         let mut tree = pages.share_page_tree(base_streams)
-        materialize_stream_rows(mut tree, rows, order, first_stamp, mut next)?
+        materialize_stream_batch(mut tree, rows, order, mut next)?
         pages.canonical_tree(mut tree)?
         Ok(MaterializedStreams(arc.share(tree.root)))
     }

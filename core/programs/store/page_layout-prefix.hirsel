@@ -2,33 +2,45 @@
 pub fn common_prefix(a: Bytes, b: Bytes) -> u64 noalloc {
     let end = order.min(list.len(a), list.len(b))
     let mut n = 0u64
+    while end - n >= 8 limit end {
+        let left: u64 = list.word_le(a, n)
+        let right: u64 = list.word_le(b, n)
+        if left != right {
+            let bits: u64 = int.widen(int.trailing_zeros(left ^ right))
+            return n + (bits >> 3)
+        }
+        n += 8
+    }
     while n < end && a[n] == b[n] limit end {
         n += 1
     }
     n
 }
 
-// Byte i of a slot's key: the incoming key, or the leaf prefix followed by the suffix.
-fn slot_key_byte(image: Image, incoming: Bytes, s: PackedSlot, i: u64) -> u8 noalloc {
-    if s.at == 0 {
-        return incoming[i]
+// Two stored slots already agree on the image prefix. An incoming key
+// may shorten it, so compare that part once before looking at suffixes.
+fn slot_common_prefix(image: Image, incoming: Bytes, a: PackedSlot, b: PackedSlot) -> u64 noalloc {
+    if a.at == 0 && b.at == 0 {
+        return list.len(incoming)
     }
     let p = u16_at(image.raw, 4)
-    if i < p {
-        image.raw[HEADER + i]
-    } else {
-        image.raw[s.key_at + i - p]
+    if a.at == 0 || b.at == 0 {
+        let shared = common_prefix(list.slice(image.raw, HEADER, HEADER + p), incoming)
+        if shared != p {
+            return shared
+        }
+        let stored = if a.at == 0 {
+            b
+        } else {
+            a
+        }
+        return p
+            + common_prefix(
+                list.slice(image.raw, stored.key_at, stored.at),
+                list.slice(incoming, p, list.len(incoming)),
+            )
     }
-}
-
-fn slot_common_prefix(image: Image, incoming: Bytes, a: PackedSlot, b: PackedSlot) -> u64 noalloc {
-    let end = order.min(a.key_len, b.key_len)
-    let mut n = 0u64
-    while n < end
-        && slot_key_byte(image, incoming, a, n) == slot_key_byte(image, incoming, b, n) limit end {
-        n += 1
-    }
-    n
+    p + common_prefix(list.slice(image.raw, a.key_at, a.at), list.slice(image.raw, b.key_at, b.at))
 }
 
 // The bytes the first and last keyed suffixes share, which sealing adds to the prefix.

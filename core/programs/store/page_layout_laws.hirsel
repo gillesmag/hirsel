@@ -642,6 +642,20 @@ fn compare_sealed(holder: Arc[page_layout.Page], rows: List[(u64, u64)]) -> bool
     let (take sealed, _) = result.unwrap(page_layout.seal(holder))
     let decoded = result.unwrap(page_layout.decode(clone(page_layout.payload(sealed)), Collection))
     let raw = page_layout.payload(sealed)
+    let mut located = be(42)
+    let size = page_layout.sealed_size(page_layout.image_of(holder))
+    result
+        .unwrap(page_layout.seal_located(
+        mut located,
+        holder,
+        size,
+        scoped fn(_stamp: u64) -> page_layout.LocatedFrame {
+            fail("inline model leaf has no edges")
+        },
+    ))
+    if list.slice(located, 0, 8) != be(42) || list.slice(located, 8, list.len(located)) != raw {
+        return false
+    }
     let n = list.len(rows)
     // All keys have width eight. With both domains represented their first bytes
     // differ. On one side the keys vary only in the last byte.
