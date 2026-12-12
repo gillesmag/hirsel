@@ -77,20 +77,20 @@ fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
         loop {
             match store.next(read_handle, mut rows) {
                 Ok(Some((_, d))) => match d.outcome {
-                    Preparing => {
+                    Preparing(_) => {
                         list.push(mut roots, clone(d.assembly))
                         push_generations(mut roots, d)
                     },
-                    ColdInstalling(_) => {
+                    ColdInstalling(..) => {
                         list.push(mut roots, clone(d.old_assembly))
                         list.push(mut roots, clone(d.assembly))
                         push_generations(mut roots, d)
                     },
-                    Pending => {
+                    Pending(_) => {
                         list.push(mut roots, clone(d.assembly))
                         push_generations(mut roots, d)
                     },
-                    Undecided(_) => {
+                    Undecided(..) => {
                         list.push(mut roots, clone(d.assembly))
                         push_generations(mut roots, d)
                     },

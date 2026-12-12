@@ -1636,7 +1636,7 @@ fn retry_allowed(h: Host, name: String) -> bool waits {
         return true
     }
     match class_deploy_row(h, name) {
-        Ok(Some(DeployRow(outcome: Undecided(_), cold_due: Some(_), ..))) => true,
+        Ok(Some(DeployRow(outcome: Undecided(..), cold_due: Some(_), ..))) => true,
         _ => false,
     }
 }

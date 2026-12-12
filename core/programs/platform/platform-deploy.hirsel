@@ -413,11 +413,11 @@ fn retry_pending_store_ops(mut h: Host, now: Now, mut out: List[launcher.Request
                     let Some(found_d) = st(store.fetch(tx, call_env.1.deploys, call_env.0))? else {
                         return Ok(())
                     }
-                    let Pending = view found_d.outcome else {
+                    let Pending(p) = view found_d.outcome else {
                         return Ok(())
                     }
                     let mut row = found_d
-                    row.outcome = Undecided(ProbeNew)
+                    row.outcome = Undecided(ProbeNew, p)
                     put_deploy(mut tx, call_env.1, call_env.0, row, StoreClass)
                 },
             )
@@ -495,12 +495,16 @@ fn install_new(
     take d: DeployRow,
 ) -> Result[GroupRow, Refused] {
     let mut grp = take g
-    let mut row = take d
-    select_release(mut tx, t, mut grp, row, row.activation, true, true)?
+    let row = take d
+    let at = match row.outcome {
+        Installed(p) => p.activation,
+        ColdInstalled(_, activation) => activation,
+        _ => return Error(Missing("installed deploy")),
+    }
+    select_release(mut tx, t, mut grp, row, at, true, true)?
     select_upgrade(mut tx, t, name, mut grp, clone(row.request), true)?
     grp.recovery = None
     st(store.put(mut tx, t.groups, name, clone(grp)))?
-    row.outcome = Installed
     put_deploy(mut tx, t, name, row, StoreClass)?
     Ok(take grp)
 }
@@ -554,7 +558,7 @@ fn commit_cut(
         // The class bounds are resolved before the install commits (G-96 #8): a refusal aborts
         // the cut, and an unreadable registry commits nothing.
         let classes = match class_deploy_row(h, name) {
-            Ok(Some(d)) if d.candidate == cut.candidate => selected_hub_grants(h, name, d.binding),
+            Ok(Some(d)) if pending_matches(d, cut) => selected_hub_grants(h, name, d.binding),
             Ok(_) => Error(Missing("cutover candidate")),
             Error(take why) => Error(take why),
         }
@@ -584,12 +588,19 @@ fn commit_cut(
         store.run(
             mut h.db,
             None,
-            (store.copy_env(name), store.copy_env(candidate), store.copy_env(t)),
+            (store.copy_env(name), store.copy_env(candidate), store.copy_env(t), cut.attempt),
             fn(mut tx, call_env) -> Result[(GroupRow, bool), Refused] {
                 let mut w = st(store.fetch(tx, call_env.2.wake, call_env.0))? ?=> |_| Unknown
                 let grp = st(store.fetch(tx, call_env.2.groups, call_env.0))? ?=> |_| Unknown
-                let d = st(store.fetch(tx, call_env.2.deploys, call_env.0))?
+                let mut d = st(store.fetch(tx, call_env.2.deploys, call_env.0))?
                     ?=> |_| Missing("deploy")
+                let Pending(p) = view d.outcome else {
+                    return Error(Missing("pending deploy"))
+                }
+                if !same_attempt(p.attempt, call_env.3) || p.candidate != call_env.1 {
+                    return Error(Missing("cutover candidate"))
+                }
+                d.outcome = Installed(p)
                 w.wake = Dirty(call_env.1)
                 st(store.put(mut tx, call_env.2.wake, call_env.0, w))?
                 st(store.put(mut tx, call_env.2.dirty, call_env.0, call_env.1))?
@@ -708,7 +719,7 @@ fn abort_cut(
     now: Now,
     mut out: List[launcher.Request],
 ) waits {
-    if let Error(err) = fail_deploy(mut h, name, why) {
+    if let Error(err) = fail_deploy(mut h, name, cut.attempt, why) {
         if retryable_store_error(err) {
             defer_cut(mut h, name, take cut, CutAbort(string.from(why)), now)
         }
@@ -717,17 +728,28 @@ fn abort_cut(
     discard_cut(mut h, name, g, take cut, now, mut out)
 }
 
-fn fail_deploy(mut h: Host, name: String, why: String) -> Result[(), Refused] waits {
+fn fail_deploy(
+    mut h: Host,
+    name: String,
+    attempt: launcher.Attempt,
+    why: String,
+) -> Result[(), Refused] waits {
     let made = {
         let t = view h.t
         store.run(
             mut h.db,
             None,
-            (store.copy_env(name), store.copy_env(why), store.copy_env(t)),
+            (store.copy_env(name), store.copy_env(why), store.copy_env(t), attempt),
             fn(mut tx, call_env) -> Result[(), Refused] {
                 let mut d = st(store.fetch(tx, call_env.2.deploys, call_env.0))?
                     ?=> |_| Missing("deploy")
-                d.outcome = Failed(string.from(call_env.1))
+                let Pending(p) = view d.outcome else {
+                    return Error(Missing("pending deploy"))
+                }
+                if !same_attempt(p.attempt, call_env.3) {
+                    return Error(Missing("cutover attempt"))
+                }
+                d.outcome = Failed(string.from(call_env.1), WithCut(p))
                 put_deploy(mut tx, call_env.2, call_env.0, d, abort_class(call_env.1))
             },
         )
@@ -788,16 +810,14 @@ fn drift(
             fn(mut tx, call_env) -> Result[Option[DeployRow], Refused] {
                 let mut d = st(store.fetch(tx, call_env.1.deploys, call_env.0))?
                     ?=> |_| Missing("deploy")
-                let ours = match d.outcome {
-                    Pending => d.attempt.hi == call_env.2.attempt.hi
-                        && d.attempt.lo == call_env.2.attempt.lo,
-                    _ => false
+                let Pending(p) = view d.outcome else {
+                    return Error(Missing("pending deploy"))
                 }
-                if !ours {
+                if !pending_matches(d, call_env.2) {
                     return Error(Missing("deploy"))
                 }
                 if let Some(take why) = drift_failure(d, call_env.2.old_ended) {
-                    d.outcome = Failed(take why)
+                    d.outcome = Failed(take why, WithCut(p))
                     let mut class = abort_class("drift")
                     if let Some(request) = view d.request {
                         if let Some(
@@ -809,9 +829,8 @@ fn drift(
                     put_deploy(mut tx, call_env.1, call_env.0, d, class)?
                     return Ok(None)
                 }
-                d.retry_of = Some(d.attempt)
-                d.attempt = fresh_attempt(mut tx, call_env.1)?
-                d.outcome = Preparing
+                d.retry_of = Some(WithCut(p))
+                d.outcome = Preparing(fresh_attempt(mut tx, call_env.1)?)
                 put_deploy(mut tx, call_env.1, call_env.0, clone(d), StoreClass)?
                 Ok(Some(d))
             },
@@ -839,18 +858,16 @@ fn drift(
     if let Some(c) = discarded {
         list.push(mut out, Stop(child_of(name, g.incarnation, c)))
     }
+    let attempt = outcome_attempt(retry.outcome)
     // The hold names the attempt every later abort names: a serving OLD takes the retry's.
     if !cut.control {
-        list.push(
-            mut out,
-            Command(child_of(name, g.incarnation, cut.old), hold_command(retry.attempt)),
-        )
+        list.push(mut out, Command(child_of(name, g.incarnation, cut.old), hold_command(attempt)))
     }
     list.push(
         mut out,
         Command(
             deploy_owner(name, g.incarnation, cut.old, cut.control),
-            HostExport(attempt_bytes(retry.attempt), option.is_none(retry.row_history)),
+            HostExport(attempt_bytes(attempt), option.is_none(retry.row_history)),
         ),
     )
     // A request row that cannot be read gives no fates, which can only hold the retry for
@@ -865,8 +882,8 @@ fn drift(
     let p = Prep(
         handover: false,
         control: cut.control,
-        attempt: retry.attempt,
-        retry_of: retry.retry_of,
+        attempt: attempt,
+        retry_of: prior_attempt(retry),
         incarnation: g.incarnation,
         old: cut.old,
         assembly: clone(retry.assembly),
@@ -917,11 +934,17 @@ fn undecided(
         store.run(
             mut h.db,
             None,
-            (store.copy_env(name), store.copy_env(t)),
+            (store.copy_env(name), store.copy_env(t), cut.attempt),
             fn(mut tx, call_env) -> Result[(), Refused] {
                 let mut d = st(store.fetch(tx, call_env.1.deploys, call_env.0))?
                     ?=> |_| Missing("deploy")
-                d.outcome = Undecided(ProbeNew)
+                let Pending(p) = view d.outcome else {
+                    return Error(Missing("pending deploy"))
+                }
+                if !same_attempt(p.attempt, call_env.2) {
+                    return Error(Missing("cutover attempt"))
+                }
+                d.outcome = Undecided(ProbeNew, p)
                 put_deploy(mut tx, call_env.1, call_env.0, d, StoreClass)
             },
         )
@@ -1130,9 +1153,9 @@ fn admission_refusal(
         }
     }
     match deploy_outcome(h, name) {
-        Some(Preparing) => Some((BusyClass, "another deploy of the group is preparing")),
-        Some(Pending) => Some((BusyClass, "another deploy of the group is pending")),
-        Some(Undecided(_)) => Some((BusyClass, "another deploy of the group is undecided")),
+        Some(Preparing(_)) => Some((BusyClass, "another deploy of the group is preparing")),
+        Some(Pending(_)) => Some((BusyClass, "another deploy of the group is pending")),
+        Some(Undecided(..)) => Some((BusyClass, "another deploy of the group is undecided")),
         _ => None,
     }
 }

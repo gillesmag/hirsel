@@ -471,12 +471,11 @@ fn opens_cutover(h: Host, name: String, ready: runner.PlaceReady) -> bool waits 
     }
     match store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys, name) {
         Ok(
-            Some(d),
-        ) => list.len(d.digest) == 32u64
-            && read.prepared == d.digest
+            Some(DeployRow(outcome: Pending(p), binding: binding, ..)),
+        ) => hash_is(p.digest32, read.prepared)
             && read.store_hi == ready.store_hi
             && read.store_lo == ready.store_lo
-            && matches_binding(d.binding, read),
+            && matches_binding(binding, read),
         _ => false,
     }
 }
@@ -682,26 +681,26 @@ fn report_recovery(
                 if g.store_id != Some((call_env.5.store_hi, call_env.5.store_lo)) {
                     return Ok(false)
                 }
+                let attempt = outcome_attempt(d.outcome)
                 let mark = Unmatched(
-                    d.attempt,
+                    attempt,
                     call_env.4,
                     clone(call_env.5.binding),
                     call_env.5.n_place,
                 )
                 match d.outcome {
-                    Undecided(probe) => {
+                    Undecided(probe, p) => {
                         if !absence_is_final(call_env.2, call_env.5, d.old_claim) {
                             if let ProbeNew = probe {
-                                d.outcome = Undecided(ProbeOld)
+                                d.outcome = Undecided(ProbeOld, p)
                                 put_deploy(mut tx, call_env.6, call_env.1, d, StoreClass)?
                                 return Ok(true)
                             }
                             return Ok(false)
                         }
-                        let installed = call_env.5.prepared == d.digest
-                            && list.len(d.digest) == 32u64
+                        let installed = hash_is(p.digest32, call_env.5.prepared)
                         if installed {
-                            index_release(mut tx, call_env.6, g, d.activation, d.assembly)?
+                            index_release(mut tx, call_env.6, g, p.activation, d.assembly)?
                         }
                         let picked = if option.is_some(d.cold_due) {
                             Some(installed)
@@ -731,13 +730,13 @@ fn report_recovery(
                         }
                         st(store.put(mut tx, call_env.6.groups, call_env.1, g))?
                         if installed {
-                            d.outcome = Installed
+                            d.outcome = Installed(p)
                             put_deploy(mut tx, call_env.6, call_env.1, d, StoreClass)?
                         } else {
                             if let Some(due) = d.cold_due {
                                 let _ = mark_clean(mut tx, call_env.6, call_env.1, active, due)?
                             }
-                            d.outcome = Failed("not installed after recovery")
+                            d.outcome = Failed("not installed after recovery", WithCut(p))
                             put_deploy(mut tx, call_env.6, call_env.1, d, NotInstalledClass)?
                         }
                         Ok(!call_env.2 && option.is_some(picked))
@@ -747,15 +746,15 @@ fn report_recovery(
                             return Ok(false)
                         }
                         let installed = match d.outcome {
-                            Installed => true,
-                            Failed(_) => false,
+                            Installed(_) | ColdInstalled(..) => true,
+                            Failed(_, _) => false,
                             _ => return Ok(false),
                         }
                         let recovery: Option[Recovery] = clone(g.recovery)
                         let Some(prior) = take recovery else {
                             return Ok(false)
                         }
-                        if !same_attempt(recovery_attempt(prior), d.attempt) {
+                        if !same_attempt(recovery_attempt(prior), attempt) {
                             return Ok(false)
                         }
                         if let Some(new) = pick_release(g, d, call_env.5, installed, true) {
@@ -797,7 +796,7 @@ fn report_recovery(
                                 installed,
                             )?
                             select_upgrade(mut tx, call_env.6, call_env.1, mut g, d.request, new)?
-                            g.recovery = Some(Adopted(d.attempt, call_env.4, clone(g.assembly)))
+                            g.recovery = Some(Adopted(attempt, call_env.4, clone(g.assembly)))
                             st(store.put(mut tx, call_env.6.groups, call_env.1, g))?
                             Ok(true)
                         } else {
@@ -854,7 +853,7 @@ fn failing_last(h: Host, name: String, outcome: String) -> String waits {
     ) = store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys, name) else {
         return string.from(outcome)
     }
-    if !same_attempt(d.attempt, attempt) {
+    if !same_attempt(outcome_attempt(d.outcome), attempt) {
         return string.from(outcome)
     }
     let mut message = string.from("No recovery candidate matches the store at activation ")
@@ -897,7 +896,7 @@ fn verified_recovery_open(
         return option.is_none(g.recovery)
     }
     let probing = match deploy.outcome {
-        Undecided(_) => true,
+        Undecided(..) => true,
         _ => false,
     }
     if !probing && option.is_none(g.recovery) {
@@ -1481,9 +1480,9 @@ fn reconcile(
                 continue
             }
             let active = match d.outcome {
-                Preparing => d.old == gen,
-                Pending => d.old == gen,
-                Undecided(_) => match wake_row(h, name) {
+                Preparing(_) => d.old == gen,
+                Pending(_) => d.old == gen,
+                Undecided(..) => match wake_row(h, name) {
                     Some(WakeRow(wake: Dirty(active_gen), ..)) => active_gen == gen,
                     _ => false,
                 },
@@ -1496,22 +1495,22 @@ fn reconcile(
             let mut state = vol_read(h, name)
             state.control = Some(gen)
             vol_put(mut h, name, take state)
-            if let Pending = d.outcome {
+            if let Pending(p) = d.outcome {
                 let kept = list.any(
                     held,
                     fn(k: launcher.CutoverKey) -> bool {
-                        launcher.same_child(k.old, c) && same_attempt(k.attempt, d.attempt)
+                        launcher.same_child(k.old, c) && same_attempt(k.attempt, p.attempt)
                     },
                 )
                 let cut = Cut(
                     transfer: DrainSockets,
                     control: true,
                     cold: false,
-                    attempt: d.attempt,
+                    attempt: p.attempt,
                     incarnation: group.incarnation,
                     old: d.old,
-                    candidate: d.candidate,
-                    activation: d.activation,
+                    candidate: p.candidate,
+                    activation: p.activation,
                     old_end: None,
                     old_ended: false,
                     opened: false,
@@ -1527,7 +1526,7 @@ fn reconcile(
                 )
                 set_cut(mut h, name, Some(take cut))
             }
-            if let Undecided(_) = d.outcome {
+            if let Undecided(..) = d.outcome {
                 if let Some(reply) = s.answer {
                     list.push(mut answers, (clone(c), clone(reply)))
                 }
@@ -1589,11 +1588,8 @@ fn reconcile(
             _ => None
         }
         let candidate = match pending {
-            Some(d) => match d.outcome {
-                Pending => d.candidate == gen,
-                _ => false
-            },
-            None => false,
+            Some(DeployRow(outcome: Pending(p), ..)) if p.candidate == gen => Some(p),
+            _ => None,
         }
         if authoritative {
             let Some(selected) = s.selection else {
@@ -1602,7 +1598,7 @@ fn reconcile(
             }
             let committed = match pending {
                 Some(d) => match d.outcome {
-                    Installed => d.candidate == gen,
+                    Installed(p) => p.candidate == gen,
                     _ => false,
                 },
                 None => false,
@@ -1635,7 +1631,7 @@ fn reconcile(
                     planned_bytes: place_planned_bytes(group),
                 )),
             )
-        } else if candidate {
+        } else if let Some(p) = candidate {
             let Some(d) = pending else {
                 continue
             }
@@ -1648,8 +1644,8 @@ fn reconcile(
             let mut kept = false
             for k in held {
                 if launcher.same_child(k.old, old_child)
-                    && k.attempt.hi == d.attempt.hi
-                    && k.attempt.lo == d.attempt.lo {
+                    && k.attempt.hi == p.attempt.hi
+                    && k.attempt.lo == p.attempt.lo {
                     kept = true
                 }
             }
@@ -1657,11 +1653,11 @@ fn reconcile(
                 transfer: DrainSockets,
                 control: option.is_some(d.cold_due),
                 cold: false,
-                attempt: d.attempt,
+                attempt: p.attempt,
                 incarnation: c.group.incarnation,
                 old: d.old,
                 candidate: gen,
-                activation: d.activation,
+                activation: p.activation,
                 old_end: None,
                 old_ended: false,
                 opened: false,
@@ -1765,8 +1761,8 @@ fn resume_cuts(
         let mut found = take scanned
         while let Ok(Some((name, d))) = store.next(read_handle, mut found) {
             match d.outcome {
-                Pending => list.push(mut rows, (string.from(name), clone(d))),
-                Preparing => list.push(mut preps, (string.from(name), clone(d))),
+                Pending(_) => list.push(mut rows, (string.from(name), clone(d))),
+                Preparing(_) => list.push(mut preps, (string.from(name), clone(d))),
                 _ => (),
             }
         }
@@ -1781,8 +1777,8 @@ fn resume_cuts(
         let p = Prep(
             handover: false,
             control: option.is_some(d.cold_due),
-            attempt: d.attempt,
-            retry_of: d.retry_of,
+            attempt: outcome_attempt(d.outcome),
+            retry_of: prior_attempt(d),
             incarnation: g.incarnation,
             old: d.old,
             assembly: clone(d.assembly),
@@ -1815,7 +1811,7 @@ fn resume_cuts(
                 mut out,
                 Command(
                     deploy_owner(name, g.incarnation, d.old, option.is_some(d.cold_due)),
-                    abort_command(d.attempt, d.retry_of),
+                    abort_command(outcome_attempt(d.outcome), prior_attempt(d)),
                 ),
             )
         }
@@ -1823,6 +1819,9 @@ fn resume_cuts(
     }
     let mut resumed: List[launcher.CutoverKey] = list.new()
     for (name, d) in rows {
+        let Pending(p) = view d.outcome else {
+            continue
+        }
         let Ok(Some(g)) = group_row(h, name) else {
             continue
         }
@@ -1838,8 +1837,8 @@ fn resume_cuts(
                     g.incarnation,
                     d.old,
                     option.is_some(d.cold_due),
-                    d.attempt,
-                    d.digest,
+                    p.attempt,
+                    bytebuf.view_inline(p.digest32, 0, 32),
                     d.cutover_pause_ms,
                     option.is_some(d.retry_of) || option.is_some(d.row_history),
                     take horizon,
@@ -1860,7 +1859,7 @@ fn resume_cuts(
                 Ok(take cs) => take cs,
                 Error(e) => {
                     if let Denied(why) = e {
-                        if let Ok(()) = fail_deploy(mut h, name, why) {
+                        if let Ok(()) = fail_deploy(mut h, name, p.attempt, why) {
                             list.push(
                                 mut out,
                                 Command(
@@ -1870,7 +1869,7 @@ fn resume_cuts(
                                         d.old,
                                         option.is_some(d.cold_due),
                                     ),
-                                    abort_command(d.attempt, None),
+                                    abort_command(p.attempt, None),
                                 ),
                             )
                         }
@@ -1886,11 +1885,11 @@ fn resume_cuts(
                 transfer: DrainSockets,
                 control: option.is_some(d.cold_due),
                 cold: cold,
-                attempt: d.attempt,
+                attempt: p.attempt,
                 incarnation: g.incarnation,
                 old: d.old,
-                candidate: d.candidate,
-                activation: d.activation,
+                candidate: p.candidate,
+                activation: p.activation,
                 old_end: None,
                 old_ended: false,
                 opened: false,
@@ -1910,8 +1909,8 @@ fn resume_cuts(
                 g.incarnation,
                 d.old,
                 option.is_some(d.cold_due),
-                d.attempt,
-                d.digest,
+                p.attempt,
+                bytebuf.view_inline(p.digest32, 0, 32),
                 d.cutover_pause_ms,
                 option.is_some(d.retry_of) || option.is_some(d.row_history),
                 clone(seat.horizon),
@@ -1924,13 +1923,13 @@ fn resume_cuts(
                 let launch = serving_launch(
                     name,
                     g,
-                    d.candidate,
-                    d.activation,
+                    p.candidate,
+                    p.activation,
                     d.assembly,
                     d.assets,
                     cfg.idle_ms,
                     Some(d.old),
-                    Some(d.activation),
+                    Some(p.activation),
                     take seat,
                     take classes,
                 )
@@ -1943,12 +1942,18 @@ fn resume_cuts(
                 store.run(
                     mut h.db,
                     None,
-                    (store.copy_env(name), store.copy_env(t)),
+                    (store.copy_env(name), store.copy_env(t), p.attempt),
                     fn(mut tx, call_env) -> Result[(), Refused] {
                         let found_d = st(store.fetch(tx, call_env.1.deploys, call_env.0))?
                             ?=> |_| Missing("deploy")
                         let mut row = found_d
-                        row.outcome = Undecided(ProbeNew)
+                        let Pending(saved) = view row.outcome else {
+                            return Error(Missing("pending deploy"))
+                        }
+                        if !same_attempt(saved.attempt, call_env.2) {
+                            return Error(Missing("cutover attempt"))
+                        }
+                        row.outcome = Undecided(ProbeNew, saved)
                         put_deploy(mut tx, call_env.1, call_env.0, row, StoreClass)
                     },
                 )
@@ -1964,7 +1969,7 @@ fn resume_cuts(
             mut resumed,
             launcher.CutoverKey(
                 old: deploy_owner(name, g.incarnation, d.old, option.is_some(d.cold_due)),
-                attempt: d.attempt,
+                attempt: p.attempt,
             ),
         )
     }

@@ -436,9 +436,9 @@ fn decide(
 fn deploy_of(h: Host, name: String, d: Bytes) -> Option[DeployRow] waits {
     match store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys, name) {
         Ok(Some(row)) if row.request == Some(clone(d)) => match row.outcome {
-            Preparing => Some(clone(row)),
-            Pending => Some(clone(row)),
-            Undecided(_) => Some(clone(row)),
+            Preparing(_) => Some(clone(row)),
+            Pending(_) => Some(clone(row)),
+            Undecided(..) => Some(clone(row)),
             _ => None,
         },
         _ => None,
@@ -471,14 +471,16 @@ fn phase_of(h: Host, d: Bytes, r: RequestRow) -> operator.Phase waits {
 fn open_phase(h: Host, name: String, d: Bytes, attempt: launcher.Attempt) -> operator.Phase waits {
     if let Some(row) = deploy_of(h, name, d) {
         return match row.outcome {
-            Pending => PendingPhase(row.attempt, row.activation),
+            Pending(p) => PendingPhase(p.attempt, p.activation),
             Undecided(
                 ProbeNew,
-            ) => UndecidedPhase(row.attempt, row.activation, "reconciling: probing NEW"),
+                p,
+            ) => UndecidedPhase(p.attempt, p.activation, "reconciling: probing NEW"),
             Undecided(
                 ProbeOld,
-            ) => UndecidedPhase(row.attempt, row.activation, "reconciling: probing OLD"),
-            _ => PreparingPhase(row.attempt),
+                p,
+            ) => UndecidedPhase(p.attempt, p.activation, "reconciling: probing OLD"),
+            _ => PreparingPhase(outcome_attempt(row.outcome)),
         }
     }
     if let Some(adm) = admission_of(h, name, d) {

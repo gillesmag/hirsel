@@ -231,8 +231,8 @@ fn prepare_release(
                 // An unresolved deploy's row is the only record of its NEW root.
                 if let Some(prior) = st(store.fetch(tx, call_env.10.deploys, call_env.5))? {
                     match prior.outcome {
-                        Installed => (),
-                        Failed(_) => (),
+                        Installed(_) | ColdInstalled(..) => (),
+                        Failed(_, _) => (),
                         _ => return Error(Busy(old_gen)),
                     }
                 }
@@ -243,13 +243,13 @@ fn prepare_release(
                     Some((d, a)) => (Some(clone(d)), a),
                     None => (None, fresh_attempt(mut tx, call_env.10)?),
                 }
-                let mut outcome: DeployOutcome = Preparing
+                let mut outcome: DeployOutcome = Preparing(attempt)
                 let mut starts = true
                 if let Some(revision) = call_env.2 {
                     if let Some(limit) = call_env.8.memory {
                         if revision.root_limit > limit
                             || call_env.8.class_root_limit > limit - revision.root_limit {
-                            outcome = Failed("Refused(Memory)")
+                            outcome = Failed("Refused(Memory)", AttemptOnly(attempt))
                             starts = false
                         }
                     }
@@ -257,7 +257,6 @@ fn prepare_release(
                 let row = DeployRow(
                     request: take operator_request,
                     class_rollout: clone(call_env.2),
-                    attempt: attempt,
                     assembly: clone(call_env.1),
                     recipe: clone(call_env.15.0),
                     image: clone(call_env.4),
@@ -270,11 +269,8 @@ fn prepare_release(
                     binding: None,
                     called: clone(call_env.15.1),
                     new_retained: retains(call_env.8, call_env.1),
-                    digest: list.new(),
                     release: list.new(),
-                    activation: 0u64,
                     old: old_gen,
-                    candidate: 0u64,
                     outcome: take outcome,
                     cutover_pause_ms: call_env.11,
                     row_history: None,
@@ -655,13 +651,13 @@ fn prep_finish(mut h: Host, name: String, take p: Prep) waits {
                 }
                 let mut d = found_d
                 let ours = match d.outcome {
-                    Preparing => d.attempt.hi == call_env.3.hi && d.attempt.lo == call_env.3.lo,
+                    Preparing(a) => same_attempt(a, call_env.3),
                     _ => false
                 }
                 if !ours {
                     return Ok(())
                 }
-                d.outcome = Failed(string.from(call_env.2))
+                d.outcome = Failed(string.from(call_env.2), AttemptOnly(call_env.3))
                 d.preview = clone(call_env.5)
                 if call_env.6 {
                     // The attempt ends, and in the same transaction its request holds for the
@@ -1525,8 +1521,7 @@ fn prep_pending(
                     ?=> |_| Missing("deploy")
                 let mut d = found_d
                 let ours = match d.outcome {
-                    Preparing => d.attempt.hi == call_env.5.attempt.hi
-                        && d.attempt.lo == call_env.5.attempt.lo,
+                    Preparing(a) => same_attempt(a, call_env.5.attempt),
                     _ => false
                 }
                 if !ours {
@@ -1539,7 +1534,6 @@ fn prep_pending(
                 }
                 let c = w.gen + 1u64
                 st(store.put(mut tx, call_env.4.wake, call_env.1, WakeRow(wake: Dirty(a), gen: c)))?
-                d.digest = clone(call_env.0)
                 d.release = clone(call_env.5.release)
                 d.describe = clone(call_env.5.describe)
                 d.old_binding = clone(call_env.5.old_binding)
@@ -1552,10 +1546,14 @@ fn prep_pending(
                 let mut binding = take found
                 binding.called = clone(d.called)
                 d.binding = Some(take binding)
-                d.activation = call_env.2
-                d.candidate = c
                 d.row_history = clone(call_env.5.rows)
-                d.outcome = Pending
+                d
+                    .outcome = Pending(PreparedCut(
+                    attempt: call_env.5.attempt,
+                    digest32: inline_hash(call_env.0) ?=> |_| Missing("prepared digest"),
+                    activation: call_env.2,
+                    candidate: c,
+                ))
                 d.preview = clone(call_env.5.preview)
                 pin_start(mut tx, call_env.4, g, c, d.assembly, call_env.3)?
                 let retried = option.is_some(d.retry_of) || option.is_some(d.row_history)

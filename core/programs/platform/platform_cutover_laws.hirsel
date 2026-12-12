@@ -98,7 +98,7 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
         }
         expect(
             match deploy_outcome(e.h, "g") {
-                Some(Pending) => true,
+                Some(Pending(_)) => true,
                 _ => false
             },
             "L44: decided before the matching result",
@@ -194,7 +194,7 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let _ = observed_cut(mut l, old4, CutInstalled(2u64, true))
     let l2 = restart_bare(take l, 4u64)
     match deploy_outcome(l2.h, "g") {
-        Some(Undecided(_)) => (),
+        Some(Undecided(..)) => (),
         _ => fail("L44: after launcher loss the outcome is not Undecided")
     }
     expect(
@@ -246,7 +246,7 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     place_answers(mut at_old, 1u64)
     let abandoned = match deploy_outcome(at_old.h, "g") {
-        Some(Failed(why)) => why == "not installed after recovery",
+        Some(Failed(why, _)) => why == "not installed after recovery",
         _ => false
     }
     expect(
@@ -972,7 +972,7 @@ fn cutover_store_refusal_retries_via_tick(
     list.clear(mut b.asked)
     at_mono(mut b, u_retry)
     let is_undecided = match deploy_outcome(b.h, "g") {
-        Some(Undecided(ProbeNew)) => true,
+        Some(Undecided(ProbeNew, _)) => true,
         _ => false,
     }
     expect(
@@ -1080,7 +1080,11 @@ fn deferred_retry_failing_for_good_leaves_no_past_deadline(
             store.copy_env(t),
             fn(mut tx, tables) -> Result[(), Refused] {
                 let mut row = st(store.fetch(tx, tables.deploys, "g"))? ?=> |_| Missing("deploy")
-                row.outcome = Failed(string.from("decided elsewhere"))
+                row
+                    .outcome = Failed(
+                    "decided elsewhere",
+                    WithCut(option.unwrap(current_cut(row.outcome))),
+                )
                 st(store.put(mut tx, tables.deploys, "g", row))
             },
         )
@@ -1178,7 +1182,7 @@ fn deferred_drift_reprepares_on_tick(
     }
     expect(
         match deploy_outcome(y.h, "g") {
-            Some(Pending) => true,
+            Some(Pending(_)) => true,
             _ => false,
         },
         "drift: the deploy moved despite the Store refusal",
@@ -1203,7 +1207,7 @@ fn deferred_drift_reprepares_on_tick(
     expect(
         exported
             && match deploy_outcome(y.h, "g") {
-                Some(Preparing) => true,
+                Some(Preparing(_)) => true,
                 _ => false,
             }
             && option.is_none(cut_of(y.h, "g"))
@@ -1429,7 +1433,7 @@ fn deploy_old(r: Rig) -> (u64, bool) waits {
 
 fn has_failed(r: Rig) -> bool waits {
     match deploy_outcome(r.h, "g") {
-        Some(Failed(_)) => true,
+        Some(Failed(_, _)) => true,
         _ => false
     }
 }

@@ -172,6 +172,33 @@ fn check_migrated_catalog(h: Host) -> Result[(), ()] waits {
         "VA-09/16: former table platform.class_children survived migration",
     )
 
+    // The same old columns belong to different attempts on either side of import.
+    let Some(retry) = result.unwrap(store.get(reader, snap, h.t.deploys, "alpha")) else {
+        fail("lost legacy retry")
+    }
+    let Some(WithCut(prior)) = retry.retry_of else {
+        fail("lost discarded cut")
+    }
+    expect(
+        outcome_attempt(retry.outcome).lo == 2
+            && option.is_none(current_cut(retry.outcome))
+            && prior.attempt.lo == 1
+            && prior.candidate == 2
+            && prior.activation == 3
+            && prior.digest32 == [9u8; 32]
+            && retry.release == release_two()
+            && retry.describe == b"preview",
+        "legacy Preparing credited the discarded cut to its retry",
+    )
+    let Some(
+        DeployRow(outcome: Pending(p), ..),
+    ) = result.unwrap(store.get(reader, snap, h.t.deploys, "beta")) else {
+        fail("lost legacy Pending")
+    }
+    expect(
+        p.attempt.lo == 2 && p.candidate == 3 && p.activation == 3 && p.digest32 == [9u8; 32],
+        "legacy Pending lost its current cut",
+    )
     // Non-evolved tables kept their populated rows intact.
     expect(
         result.unwrap(store.get(reader, snap, h.t.name_generations, "alpha")) == Some(1u64),
@@ -207,6 +234,9 @@ fn platform_open_migrate_preserves_populated_rows_and_indexes(
     // Declare pre-migration tables: LegacyGroupRow + routed index, legacy u8 class_names,
     // former class_children, plus companion tables.
     let mut decl = result.unwrap(store.declare(db, Migrate))
+    let deploy_codec: std.codec.Codec[LegacyDeployRow] = std.codec.of()
+    let deploys = result
+        .unwrap(declared(mut decl, "platform.deploys", std.codec.key_string(), deploy_codec))
     let legacy_codec: std.codec.Codec[LegacyGroupRow] = std.codec.of()
     let mut legacy_group_table = result
         .unwrap(store.declare_table_with(
@@ -257,6 +287,7 @@ fn platform_open_migrate_preserves_populated_rows_and_indexes(
             store.copy_env(legacy_class_children),
             store.copy_env(name_gens),
             store.copy_env(meta_table),
+            store.copy_env(deploys),
         ),
         fn(mut tx, env) -> Result[(), store.Error] {
             let class_id = ClassId(hub: "alpha", param: "repos")
@@ -371,6 +402,40 @@ fn platform_open_migrate_preserves_populated_rows_and_indexes(
             )?
             store.put(mut tx, env.1, clone(class_id), 1u8)?
             store.put(mut tx, env.2, "stale-child", 1u8)?
+            let mut retry = LegacyDeployRow(
+                request: None,
+                class_rollout: None,
+                attempt: launcher.Attempt(hi: 1u64, lo: 2u64),
+                assembly: image_two(),
+                recipe: None,
+                image: image_two(),
+                old_assembly: image(),
+                assets: None,
+                old_assets: None,
+                old_binding: None,
+                old_claim: None,
+                cold_due: None,
+                binding: None,
+                called: list.new(),
+                new_retained: false,
+                digest: bytes_of(32u64, 9u8),
+                release: release_two(),
+                activation: 3u64,
+                old: 1u64,
+                candidate: 2u64,
+                outcome: LegacyPreparing,
+                cutover_pause_ms: 2000u64,
+                row_history: None,
+                describe: b"preview",
+                retry_of: Some(launcher.Attempt(hi: 1u64, lo: 1u64)),
+                fetch_ns: None,
+                assemble_ns: None,
+                preview: operator.no_preview(),
+            )
+            store.put(mut tx, env.5, "alpha", clone(retry))?
+            retry.outcome = LegacyPending
+            retry.candidate = 3u64
+            store.put(mut tx, env.5, "beta", take retry)?
             store.put(mut tx, env.3, "alpha", 1u64)?
             store.put(mut tx, env.3, "beta", 2u64)?
             store.put(
@@ -399,15 +464,13 @@ fn platform_open_migrate_preserves_populated_rows_and_indexes(
     expect(pre_count == 3u64, "VA-09/16: pre-migration routed index count mismatch")
     let _ = result.unwrap(store.close(take db))
 
-    // Reopen through `platform.open` (`store.declare(db, Migrate)` + `declare_tables` + `store.seal`).
+    // Reopen through the same migration and checkpoint hydration path as the host.
     let reopened_db = result.unwrap(store.open(tasks, at, c, rnd, opts))
-    let (
-        take h1,
-        _,
-    ) = must(
-        open(take reopened_db, rnd, settings(Some(4u64), Some(1000u64))),
-        "VA-09/16: platform.open(Migrate) failed on populated legacy catalog",
-    )
+    let (take h1, _) = match open(take reopened_db, rnd, settings(Some(4u64), Some(1000u64))) {
+        Ok(take pair) => take pair,
+        Error(Store(e)) => fail("VA-09/16: catalog migration failed: \(store.refusal_text(e))"),
+        Error(e) => fail("VA-09/16: platform.open failed: \(refused_text(e))"),
+    }
     check_migrated_catalog(h1)?
 
     // Close and reopen a second time to verify migrated rows and indexes survive restart cleanly.

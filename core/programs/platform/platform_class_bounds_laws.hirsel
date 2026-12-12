@@ -83,14 +83,14 @@ fn bounds_refusal(legacy: bool) -> String {
 
 fn failed_as(r: Rig, name: String, why: String) -> bool waits {
     match deploy_outcome(r.h, name) {
-        Some(Failed(w)) => w == why,
+        Some(Failed(w, _)) => w == why,
         _ => false,
     }
 }
 
 fn still_pending(r: Rig, name: String) -> bool waits {
     match deploy_outcome(r.h, name) {
-        Some(Pending) => true,
+        Some(Pending(_)) => true,
         _ => false,
     }
 }

@@ -235,7 +235,7 @@ pub fn open(
     let first = resolve(input) ?=> Missing
     let events = reserve_events(first)?
     let mut db = take opened
-    let mut d = st(store.declare(db, Migrate))?
+    let mut d = st(store.declare_migrate(mut db))?
     let t = st(declare_tables(mut d, store.snapshot(db)))?
     let _ = st(store.seal(mut db, take d))?
     open_reserved(take db, random, take t, first, take events)
@@ -279,6 +279,13 @@ pub fn declare_tables(
         store.read_list(0u64, list.new()),
         (),
         group_row_resolved_room,
+    )?
+    store.evolve(
+        mut d,
+        "platform.deploys",
+        store.read_list(0u64, list.new()),
+        (),
+        deploy_row_by_phase,
     )?
     let name_generations = declared(
         mut d,

@@ -392,7 +392,7 @@ fn witness_observe(
             "L54-W: standalone at 10 proved D",
         ),
         SameClaimAbsent => {
-            if let Some(Undecided(ProbeOld)) = deploy_outcome(host_test.h, "g") {} else {
+            if let Some(Undecided(ProbeOld, _)) = deploy_outcome(host_test.h, "g") {} else {
                 fail("L54-W: absence under OLD's claim decided the attempt")
             }
             expect(
@@ -934,7 +934,7 @@ fn refusal_write_follower(
         match take observed_read {
             Error(Remote(_)) => {
                 trace_current(mut host_test, 3, list.new())
-                if let Some(Undecided(_)) = deploy_outcome(host_test.h, "g") {} else {
+                if let Some(Undecided(..)) = deploy_outcome(host_test.h, "g") {} else {
                     fail("L54-H: a failed follower read decided the deploy")
                 }
                 expect(

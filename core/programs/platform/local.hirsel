@@ -909,11 +909,12 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         WarmOverlap(take c, _, id) | ExportToEscrow(take c, id, _) | ClaimEscrow(take c, id) => {
             list.push(mut events, HandoverRefused(take c, id, HandoverFailed))
         },
-        StartClaim(take launch) | StartCapture(
-            take launch,
-            _,
-            _,
-        ) => list.push(
+        StartClaim(take launch)
+            | StartCapture(
+                take launch,
+                _,
+                _,
+            ) => list.push(
             mut events,
             Refused(
                 launcher.Child(group: clone(launch.group), role: launcher.role_of(launch.mode)),
@@ -1335,7 +1336,7 @@ fn open_sessions(
     mut db: store.Db,
     max_places: u64,
 ) -> Result[Option[(Sessions, platform.Tables)], store.Error] waits {
-    let mut d = store.declare(db, Migrate)?
+    let mut d = store.declare_migrate(mut db)?
     let catalog = Catalog(
         sessions: declared(mut d, "local.sessions", std.codec.key_u64(), std.codec.of())?,
         keys: declared(mut d, "local.keys", std.codec.key_bytes(), std.codec.of())?,

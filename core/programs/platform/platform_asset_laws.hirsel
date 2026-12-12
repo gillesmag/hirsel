@@ -418,9 +418,11 @@ fn deploys_root_new_generation(c: Clock, rnd: Random, old_staged: Bytes, staged:
     let (cut, _) = staged_cut(c, rnd, old_staged, staged)
     let mut r = take cut
     let d: Bytes = clone(r.req)
-    only_deploy_holds(mut r, d, Preparing)
+    let pending = option.unwrap(deploy_outcome(r.h, "g"))
+    let attempt = outcome_attempt(pending)
+    only_deploy_holds(mut r, d, Preparing(attempt))
     expect(catalog_roots_hold(r, staged), "V-04: a Preparing deploy does not root NEW's generation")
-    only_deploy_holds(mut r, d, Pending)
+    only_deploy_holds(mut r, d, take pending)
     expect(catalog_roots_hold(r, staged), "V-04: a Pending deploy does not root NEW's generation")
     let cold = ColdInstall(
         due: None,
@@ -429,7 +431,7 @@ fn deploys_root_new_generation(c: Clock, rnd: Random, old_staged: Bytes, staged:
         predecessor: list.new(),
         claim: list.new(),
     )
-    only_deploy_holds(mut r, d, ColdInstalling(take cold))
+    only_deploy_holds(mut r, d, ColdInstalling(attempt, take cold))
     expect(
         catalog_roots_hold(r, staged),
         "V-04: a ColdInstalling deploy does not root NEW's generation",

@@ -34,7 +34,7 @@ fn seed_assignment(
                     && cut.candidate == gen
                     && option.is_none(cut.candidate_end) {
                     if let Some(d) = class_deploy_row(h, c.group.name)? {
-                        if d.candidate == gen && same_attempt(d.attempt, cut.attempt) {
+                        if pending_matches(d, cut) {
                             return Ok(Some((
                                 clone(d.assembly),
                                 candidate_selector(d.recipe, d.assets),
@@ -59,7 +59,7 @@ fn seed_assignment(
         Install(gen) => {
             if v.class_install == Some(gen) {
                 if let Some(d) = class_deploy_row(h, c.group.name)? {
-                    if let ColdInstalling(_) = d.outcome {
+                    if let ColdInstalling(..) = d.outcome {
                         if d.old == gen {
                             return Ok(Some((
                                 clone(d.assembly),

@@ -80,62 +80,6 @@ pub type ColdInstall: codec + send {
     claim: Bytes,
 }
 
-pub type DeployOutcome: codec + send =
-    Preparing
-    | Pending
-    | Installed
-    | Failed(String)
-    | Undecided(Probe)
-    | ColdInstalling(ColdInstall)
-
-// A deploy attempt's record (launch.md "Hot deploy"). `Preparing` is durable before any
-// helper child or export command: it names NEW's assembly and image digest and OLD's gen,
-// and proves no cutover was sent. `Pending` replaces it in one transaction once OLD kept
-// the import, before the candidate's Start and the cutover command: it adds the activation
-// `activation` (the export's head + 1), the prepared digest `digest` the cutover names, the
-// release and Describe the preview reported, and the candidate's gen. A new session re-sends
-// exactly that command (§14.5). A drift retry keeps the assembly, image, Describe and
-// release and records its previous attempt. Row builds also keep the round count.
-pub type DeployRow: codec + send {
-    // A class rollout runs under its Hub's approval and has no separate operator request.
-    request: Option[Bytes],
-    class_rollout: Option[ClassSelection],
-    attempt: launcher.Attempt,
-    assembly: Bytes,
-    recipe: Option[Bytes],
-    image: Bytes,
-    old_assembly: Bytes,
-    // NEW's and OLD's asset generations, as `assembly` and `old_assembly`.
-    assets: Option[Bytes],
-    old_assets: Option[Bytes],
-    old_binding: Option[Binding],
-    old_claim: Option[(u64, Bytes)],
-    // A cold owner reserves a live slot and removes the due index until the move decides.
-    cold_due: Option[Option[u64]],
-    binding: Option[Binding],
-    called: List[launcher.Binding], // NEW's admitted ChildCall approvals, which `binding` carries.
-    new_retained: bool,
-    digest: Bytes,
-    release: Bytes,
-    activation: u64,
-    old: u64,
-    candidate: u64,
-    outcome: DeployOutcome,
-    cutover_pause_ms: u64,
-    row_history: Option[RowHistory],
-    // NEW's exact Describe bytes from the preview, which a retry's import names again.
-    describe: Bytes,
-    // A drift retry keeps the ID OLD paused under until OLD takes the retry export.
-    retry_of: Option[launcher.Attempt],
-    // The launcher's fetch and assembly times for NEW.
-    fetch_ns: Option[u64],
-    assemble_ns: Option[u64],
-    // What the deploy changes (launch.md "Deploy preview"): the grant diff from admission,
-    // the entry diff from the preview child and the trigger report from the prepare child,
-    // each as far as the deploy got.
-    preview: operator.Preview,
-}
-
 pub type RequestStatus: codec + send =
     Open
     | Held(operator.Decision)
@@ -763,17 +707,19 @@ fn probe_pair(
         match d.outcome {
             Undecided(
                 ProbeNew,
+                p,
             ) => return Ok((
                 (clone(d.assembly), clone(d.assets)),
-                d.activation,
-                Some(d.activation),
+                p.activation,
+                Some(p.activation),
             )),
             Undecided(
                 ProbeOld,
+                p,
             ) => return Ok((
                 (clone(g.assembly), clone(g.assets)),
                 g.activation,
-                Some(d.activation),
+                Some(p.activation),
             )),
             _ => (),
         }
@@ -843,7 +789,7 @@ fn launch_dirty(
     if let Some(g) = group_row(h, name)? {
         if option.is_some(g.class_template) {
             if let Some(d) = class_deploy_row(h, name)? {
-                if let Undecided(_) = d.outcome {
+                if let Undecided(..) = d.outcome {
                     if option.is_some(d.cold_due) {
                         if option.is_some(vol_read(h, name).control) {
                             return Ok(())
@@ -910,7 +856,7 @@ fn launch_dirty(
                     let mut d = st(store.fetch(tx, call_env.2.deploys, call_env.0))?
                         ?=> |_| Missing("deploy")
                     let ours = match d.outcome {
-                        Preparing => d.attempt.hi == attempt.hi && d.attempt.lo == attempt.lo,
+                        Preparing(a) => same_attempt(a, attempt),
                         _ => false
                     }
                     if !ours || d.old != old {
@@ -980,7 +926,10 @@ fn launch_dirty(
         let Some(deploy) = class_deploy_row(h, name)? else {
             return Error(Missing("probe binding"))
         }
-        if activation != deploy.activation || assembly != deploy.assembly {
+        let Undecided(_, p) = view deploy.outcome else {
+            return Error(Missing("probe cut"))
+        }
+        if activation != p.activation || assembly != deploy.assembly {
             return Error(Missing("probe selection"))
         }
         clone(deploy.binding)
@@ -1430,7 +1379,7 @@ fn ended(
             } else {
                 vol_put(mut h, name, take v)
                 if let Ok(Some(d)) = class_deploy_row(h, name) {
-                    if let Undecided(_) = d.outcome {
+                    if let Undecided(..) = d.outcome {
                         if reprobe {
                             launch_or_retry(mut h, name, true, now.mono_ns, mut out)
                         } else {

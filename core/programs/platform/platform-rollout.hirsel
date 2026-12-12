@@ -37,9 +37,8 @@ fn check_fixed_cutovers(tx: store.Tx, t: Tables, class: ClassId) -> Result[(), R
             continue
         }
         match deploy.outcome {
-            Pending => return Error(Busy(deploy.candidate)),
-            Undecided(_) => return Error(Busy(deploy.candidate)),
-            ColdInstalling(_) => return Error(Busy(deploy.old)),
+            Pending(p) | Undecided(_, p) => return Error(Busy(p.candidate)),
+            ColdInstalling(..) => return Error(Busy(deploy.old)),
             _ => (),
         }
     }
@@ -98,7 +97,7 @@ fn class_failure_at(
     if let Some(d) = st(store.get(reader, snap, h.t.deploys, name))? {
         if let Some(selection) = d.class_rollout {
             if class_revision_eq(selection.revision, revision) {
-                if let Failed(why) = d.outcome {
+                if let Failed(why, _) = d.outcome {
                     return Ok(Some(string.from(why)))
                 }
             }
@@ -373,7 +372,7 @@ fn class_deploy_row(h: Host, name: String) -> Result[Option[DeployRow], Refused]
 fn is_cold_class_install(h: Host, name: String, gen: u64) -> bool waits {
     match class_deploy_row(h, name) {
         Ok(Some(d)) if d.old == gen => match d.outcome {
-            ColdInstalling(_) => true,
+            ColdInstalling(..) => true,
             _ => false,
         },
         _ => false,
@@ -404,7 +403,7 @@ fn start_cold_class_install(
     }
     let previous = class_deploy_row(h, name)?
     if let Some(d) = view previous {
-        if let ColdInstalling(_) = d.outcome {
+        if let ColdInstalling(..) = d.outcome {
             return send_class_install(mut h, name, g, d, mut out)
         }
     }
@@ -426,9 +425,9 @@ fn start_cold_class_install(
     }
     if let Some(d) = view previous {
         match d.outcome {
-            Installed => (),
-            Failed(_) => (),
-            Undecided(_) => (),
+            Installed(_) | ColdInstalled(..) => (),
+            Failed(_, _) => (),
+            Undecided(..) => (),
             _ => return Error(Busy(d.old)),
         }
     }
@@ -478,7 +477,6 @@ fn start_cold_class_install(
                 let d = DeployRow(
                     request: None,
                     class_rollout: Some(clone(env.2.selection)),
-                    attempt: fresh_attempt(mut tx, env.0)?,
                     assembly: clone(env.2.assembly),
                     recipe: None,
                     image: clone(env.2.digest),
@@ -495,12 +493,9 @@ fn start_cold_class_install(
                     binding: None,
                     called: list.new(),
                     new_retained: retains(selected, env.2.assembly),
-                    digest: list.new(),
                     release: list.new(),
-                    activation: 0u64,
                     old: gen,
-                    candidate: 0u64,
-                    outcome: ColdInstalling(take cold),
+                    outcome: ColdInstalling(fresh_attempt(mut tx, env.0)?, take cold),
                     cutover_pause_ms: 0u64,
                     row_history: None,
                     describe: list.new(),
@@ -528,7 +523,7 @@ fn send_class_install(
     row: DeployRow,
     mut out: List[launcher.Request],
 ) -> Result[bool, Refused] waits {
-    let ColdInstalling(cold) = row.outcome else {
+    let ColdInstalling(_, cold) = row.outcome else {
         return Error(Missing("class install intent"))
     }
     let Some(candidate) = view row.class_rollout else {
@@ -601,7 +596,7 @@ fn cold_class_reply(
                 }
                 let mut d = found
                 let due: Option[u64] = {
-                    let ColdInstalling(cold) = view d.outcome else {
+                    let ColdInstalling(_, cold) = view d.outcome else {
                         return Ok(false)
                     }
                     if d.old != env.2 || !matches_cold_predecessor(group, d, cold) {
@@ -616,10 +611,10 @@ fn cold_class_reply(
                     if at <= group.activation {
                         return Error(Denied("class install activation did not advance"))
                     }
-                    d.activation = at
+                    d.outcome = ColdInstalled(outcome_attempt(d.outcome), at)
                     let _ = install_new(mut tx, env.0, name, take group, take d)?
                 } else {
-                    d.outcome = Failed(string.from(env.4))
+                    d.outcome = Failed(string.from(env.4), AttemptOnly(outcome_attempt(d.outcome)))
                     put_deploy(mut tx, env.0, name, d, InvalidClass)?
                 }
                 Ok(true)

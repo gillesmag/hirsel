@@ -106,9 +106,8 @@ fn check_narrowing_cutovers(
         let Some(deploy) = st(store.fetch(tx, t.deploys, name))? else {
             continue
         }
-        match deploy.outcome {
-            Pending => (),
-            Undecided(_) => (),
+        let candidate = match deploy.outcome {
+            Pending(p) | Undecided(_, p) => p.candidate,
             _ => continue,
         }
         let Some(d) = view deploy.request else {
@@ -119,7 +118,7 @@ fn check_narrowing_cutovers(
         }
         if let Hub(_, previous, target) = view request.principal {
             if map.contains(recipes, previous) || map.contains(recipes, target) {
-                return Error(Busy(deploy.candidate))
+                return Error(Busy(candidate))
             }
         }
     }
@@ -635,7 +634,10 @@ fn probe_control(
     mut out: List[launcher.Request],
 ) -> Result[(), Refused] waits {
     // The probe reads a witness and activates nothing, so it names no recipe.
-    let selected = control_selection(g, Some(d.activation), None)?
+    let Undecided(_, p) = d.outcome else {
+        return Error(Missing("control probe cut"))
+    }
+    let selected = control_selection(g, Some(p.activation), None)?
     let seat = launch_seat(h, name, g.incarnation)?
     let stream_plan = active_stream_plan(h)
     let stream_due = match group_place(h, name)? {
@@ -719,10 +721,12 @@ fn control_witness(
     match reply {
         PlaceCurrent(at, raw) => {
             if let Some(read) = read_place(raw) {
-                if at == d.activation
-                    && list.len(d.digest) == 32u64
+                let Undecided(_, p) = d.outcome else {
+                    return
+                }
+                if at == p.activation
                     && read.witness_present
-                    && read.prepared == d.digest
+                    && hash_is(p.digest32, read.prepared)
                     && matches_binding(d.binding, read) {
                     report_recovery(mut h, name, gen, at, selection, raw, false)
                 }
@@ -746,7 +750,7 @@ fn control_witness(
                 mut out,
                 Command(
                     deploy_owner(name, g.incarnation, gen, true),
-                    abort_command(d.attempt, d.retry_of),
+                    abort_command(outcome_attempt(d.outcome), prior_attempt(d)),
                 ),
             )
         },
@@ -844,7 +848,7 @@ fn control_placed(
         return
     }
     if let Ok(Some(d)) = class_deploy_row(h, name) {
-        if let Undecided(_) = d.outcome {
+        if let Undecided(..) = d.outcome {
             if option.is_some(d.cold_due) {
                 control_witness(mut h, c, name, g, gen, reply, d, mut out)
             }

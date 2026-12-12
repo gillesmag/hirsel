@@ -212,7 +212,7 @@ fn deploy_attempt(r: Rig) -> launcher.Attempt waits {
         r.h.t.deploys,
         "g",
     ) {
-        Ok(Some(d)) => d.attempt,
+        Ok(Some(d)) => outcome_attempt(d.outcome),
         _ => fail("no deploy row")
     }
 }

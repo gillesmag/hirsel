@@ -1181,3 +1181,78 @@ fn stack_rollback_resolves_current_and_historical_revisions(
     unplug(mut r)
     Ok(())
 }
+
+@test
+fn stack_drift_retracts_discarded_candidate(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "g", "t")
+    let root = stack_law_root(r, "g", 541u64, list.new())
+    send(
+        mut r,
+        120u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "retry",
+            previous: None,
+            parallel: 1u64,
+            roots: [clone(root)],
+        )),
+    )
+    let revision = stack_law_saved(r, 120u64)
+    let _ = stack_law_send(mut r, root)
+    let first = r.a
+    stack_law_admit(mut r, first, "")
+    let old = stack_law_prepare(mut r, "g", first)
+    let Some(Pending(prepared_cut)) = deploy_outcome(r.h, "g") else {
+        fail("missing prepared cut")
+    }
+    let before = stack_law_receipts(mut r, revision)
+    let discarded = stack_law_selection(before[0].candidate)
+    expect(
+        discarded.generation == Some(2u64) && discarded.activation == 2u64,
+        "pending stack root did not publish its prepared cut",
+    )
+    let child = last(r, "g")
+    answer(mut r, old, CutDrift)
+    let after = stack_law_receipts(mut r, revision)
+    let Some(PreparingPhase(retry)) = view after[0].phase else {
+        fail("drift did not re-prepare the stack root")
+    }
+    expect(!same_attempt(first, retry), "drift reused the discarded attempt")
+    let Some(row) = must(class_deploy_row(r.h, "g"), "read retry") else {
+        fail("lost retry")
+    }
+    let Some(WithCut(prior)) = row.retry_of else {
+        fail("lost discarded cut")
+    }
+    expect(
+        same_attempt(prior.attempt, first)
+            && prior.digest32 == prepared_cut.digest32
+            && Some(prior.candidate) == discarded.generation
+            && prior.activation == discarded.activation
+            && option.is_none(current_cut(row.outcome)),
+        "drift did not isolate the previous attempt's prepared evidence",
+    )
+    let saved = result.unwrap(stack_member(r.h, after[0].request))
+    expect(
+        option.is_none(after[0].candidate) && option.is_none(saved.candidate),
+        "Preparing exposed the discarded candidate and activation in the stack receipt",
+    )
+    finish(mut r, child, Code(0i32), Some(None))
+    r.a = retry
+    let go = export_to_import(mut r, old)
+    pump(mut r, take go)
+    let fresh = stack_law_receipts(mut r, revision)
+    let selected = stack_law_selection(fresh[0].candidate)
+    let Some(Pending(next)) = deploy_outcome(r.h, "g") else {
+        fail("retry did not import")
+    }
+    expect(
+        same_attempt(next.attempt, retry)
+            && selected.generation == Some(3u64)
+            && selected.generation == Some(next.candidate)
+            && selected.activation == next.activation,
+        "retry did not publish its own prepared candidate",
+    )
+    unplug(mut r)
+    Ok(())
+}

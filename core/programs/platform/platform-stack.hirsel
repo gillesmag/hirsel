@@ -803,6 +803,12 @@ fn stack_status(h: Host, digest: Bytes) -> Result[operator.Answer, StackError] w
             },
             None => (None, None),
         }
+        // Legacy stack members can outlive the migration of their deploy row.
+        // Before the first new write, a retry still has the old saved selection.
+        let candidate: Option[operator.StackSelection] = match phase {
+            Some(PreparingPhase(_)) => None,
+            _ => clone(member.candidate),
+        }
         let blocked = stack_blocked(h, revision, member)?
         let approved: Option[Bytes] = match member.approval {
             Some(review) => Some(clone(review.digest)),
@@ -818,7 +824,7 @@ fn stack_status(h: Host, digest: Bytes) -> Result[operator.Answer, StackError] w
                 approved_digest: take approved,
                 phase: take phase,
                 predecessor: clone(member.predecessor),
-                candidate: clone(member.candidate),
+                candidate: take candidate,
                 selected: take actual,
                 readiness: readiness,
                 blocked: take blocked,
@@ -965,14 +971,16 @@ fn stack_deploy_receipt(
             generation: Some(d.old),
         ))
     }
-    if d.candidate != 0u64 {
+    // A retry has already published the discarded candidate in this same member.
+    member.candidate = None
+    if let Some(p) = current_cut(d.outcome) {
         let g = st(store.fetch(tx, t.groups, name))? ?=> |_| Unknown
         member
             .candidate = Some(operator.StackSelection(
             incarnation: g.incarnation,
-            activation: d.activation,
+            activation: p.activation,
             assembly: clone(d.assembly),
-            generation: Some(d.candidate),
+            generation: Some(p.candidate),
         ))
     }
     st(store.put(mut tx, t.stack_members, request, member))

@@ -1166,14 +1166,14 @@ fn asked_of(r: Rig, kind: u64) -> u64 {
 
 fn failed_with(r: Rig, why: String) -> bool waits {
     match deploy_outcome(r.h, "g") {
-        Some(Failed(w)) => w == why,
+        Some(Failed(w, _)) => w == why,
         _ => false
     }
 }
 
 fn still_preparing(r: Rig) -> bool waits {
     match deploy_outcome(r.h, "g") {
-        Some(Preparing) => true,
+        Some(Preparing(_)) => true,
         _ => false
     }
 }
@@ -1213,7 +1213,7 @@ fn collection_keeps(mut r: Rig, new: bool, old: bool) -> bool waits {
 // as the group's root and OLD's kept, the outcome is Installed and nothing is held.
 fn committed_once(r: Rig) -> bool waits {
     let installed = match deploy_outcome(r.h, "g") {
-        Some(Installed) => true,
+        Some(Installed(_)) => true,
         _ => false
     }
     let rooted = match group_row(r.h, "g") {
@@ -1264,7 +1264,7 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     answer(mut d, serving, CutRefused("ExportMismatch"))
     expect(is_dirty(d, "g", 1u64), "L43: a refused cutover moved the row")
     match deploy_outcome(d.h, "g") {
-        Some(Failed(why)) => expect(why == "ExportMismatch", "L43: the refused deploy's reason"),
+        Some(Failed(why, _)) => expect(why == "ExportMismatch", "L43: the refused deploy's reason"),
         _ => fail("L43: the refused deploy's outcome is not recorded")
     }
     finish(mut d, discarded, Code(0i32), Some(None))
@@ -1547,7 +1547,7 @@ fn rooted_at(r: Rig, assembly: Bytes, activation: u64) -> bool waits {
 
 fn installed_new(r: Rig, activation: u64) -> bool waits {
     let done = match deploy_outcome(r.h, "g") {
-        Some(Installed) => true,
+        Some(Installed(_)) => true,
         _ => false
     }
     let rooted = match group_row(r.h, "g") {

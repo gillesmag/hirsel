@@ -101,7 +101,7 @@ fn refused(
                 prep_fail(mut h, name, take p, refusal_text(why), false, mut out)
             }
         } else if let Ok(Some(d)) = class_deploy_row(h, name) {
-            if let Undecided(_) = d.outcome {
+            if let Undecided(..) = d.outcome {
                 unsuccessful(mut h, name, refusal_text(why), true, now, mut out)
             }
         }

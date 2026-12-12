@@ -393,8 +393,8 @@ fn durable_quiescent(
     }
     match store.get(reader, snap, h.t.deploys, name) {
         Ok(None) => (),
-        Ok(Some(DeployRow(outcome: Installed, ..))) => (),
-        Ok(Some(DeployRow(outcome: Failed(_), ..))) => (),
+        Ok(Some(DeployRow(outcome: Installed(_) | ColdInstalled(..), ..))) => (),
+        Ok(Some(DeployRow(outcome: Failed(_, _), ..))) => (),
         _ => return false,
     }
     match store.get(reader, snap, h.t.assignments, name) {

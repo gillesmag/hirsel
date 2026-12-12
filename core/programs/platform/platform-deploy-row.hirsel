@@ -1,0 +1,218 @@
+// Only an imported attempt can supply a cutover command, probe or stack candidate.
+pub type PreparedCut: codec + send {
+    attempt: launcher.Attempt,
+    digest32: Inline[u8, 32],
+    activation: u64,
+    candidate: u64,
+}
+
+// A failure can precede import. Legacy retries can also retain only the previous ID.
+pub type AttemptEvidence: codec + send = AttemptOnly(launcher.Attempt) | WithCut(PreparedCut)
+
+pub type DeployOutcome: codec + send =
+    Preparing(launcher.Attempt)
+    | Pending(PreparedCut)
+    | Installed(PreparedCut)
+    | Failed(String, AttemptEvidence)
+    | Undecided(Probe, PreparedCut)
+    | ColdInstalling(launcher.Attempt, ColdInstall)
+    | ColdInstalled(launcher.Attempt, u64)
+
+// A deploy attempt's record (launch.md "Hot deploy"). `Preparing` is durable before any
+// helper child or export command: it names NEW's assembly and image digest and OLD's gen,
+// and proves no cutover was sent. `Pending` replaces it in one transaction once OLD kept
+// the import, before the candidate's Start and the cutover command: it adds the activation
+// `activation` (the export's head + 1), the prepared digest `digest32` the cutover names, the
+// release and Describe the preview reported, and the candidate's gen. A new session re-sends
+// exactly that command (§14.5). A drift retry keeps the assembly, image, Describe and
+// release and records its previous attempt. Row builds also keep the round count.
+pub type DeployRow: codec + send {
+    // A class rollout runs under its Hub's approval and has no separate operator request.
+    request: Option[Bytes],
+    class_rollout: Option[ClassSelection],
+    assembly: Bytes,
+    recipe: Option[Bytes],
+    image: Bytes,
+    old_assembly: Bytes,
+    // NEW's and OLD's asset generations, as `assembly` and `old_assembly`.
+    assets: Option[Bytes],
+    old_assets: Option[Bytes],
+    old_binding: Option[Binding],
+    old_claim: Option[(u64, Bytes)],
+    // A cold owner reserves a live slot and removes the due index until the move decides.
+    cold_due: Option[Option[u64]],
+    binding: Option[Binding],
+    called: List[launcher.Binding], // NEW's admitted ChildCall approvals, which `binding` carries.
+    new_retained: bool,
+    release: Bytes,
+    old: u64,
+    outcome: DeployOutcome,
+    cutover_pause_ms: u64,
+    row_history: Option[RowHistory],
+    // NEW's exact Describe bytes from the preview, which a retry's import names again.
+    describe: Bytes,
+    // A drift retry retains the preceding cut under the attempt OLD paused under.
+    retry_of: Option[AttemptEvidence],
+    // The launcher's fetch and assembly times for NEW.
+    fetch_ns: Option[u64],
+    assemble_ns: Option[u64],
+    // What the deploy changes (launch.md "Deploy preview"): the grant diff from admission,
+    // the entry diff from the preview child and the trigger report from the prepare child,
+    // each as far as the deploy got.
+    preview: operator.Preview,
+}
+
+fn evidence_attempt(e: AttemptEvidence) -> launcher.Attempt {
+    match e {
+        AttemptOnly(a) => a,
+        WithCut(cut) => cut.attempt,
+    }
+}
+
+fn prior_attempt(d: DeployRow) -> Option[launcher.Attempt] {
+    match d.retry_of {
+        Some(e) => Some(evidence_attempt(e)),
+        None => None,
+    }
+}
+
+fn outcome_attempt(o: DeployOutcome) -> launcher.Attempt {
+    match o {
+        Preparing(a) | ColdInstalling(a, _) | ColdInstalled(a, _) => a,
+        Pending(cut) | Installed(cut) | Undecided(_, cut) => cut.attempt,
+        Failed(_, e) => evidence_attempt(e),
+    }
+}
+
+fn current_cut(o: DeployOutcome) -> Option[PreparedCut] {
+    match o {
+        Pending(cut) | Installed(cut) | Undecided(_, cut) | Failed(_, WithCut(cut)) => Some(cut),
+        Preparing(_) | ColdInstalling(..) | ColdInstalled(..) | Failed(_, AttemptOnly(_)) => None,
+    }
+}
+
+fn pending_matches(d: DeployRow, cut: Cut) -> bool {
+    match d.outcome {
+        Pending(
+            p,
+        ) => same_attempt(p.attempt, cut.attempt)
+            && p.candidate == cut.candidate
+            && p.activation == cut.activation
+            && d.old == cut.old,
+        _ => false,
+    }
+}
+
+type LegacyDeployOutcome: codec + send was platform.DeployOutcome =
+    LegacyPreparing was Preparing
+    | LegacyPending was Pending
+    | LegacyInstalled was Installed
+    | LegacyFailed(String) was Failed
+    | LegacyUndecided(Probe) was Undecided
+    | LegacyColdInstalling(ColdInstall) was ColdInstalling
+
+type LegacyDeployRow: codec + send was platform.DeployRow {
+    request: Option[Bytes],
+    class_rollout: Option[ClassSelection],
+    attempt: launcher.Attempt,
+    assembly: Bytes,
+    recipe: Option[Bytes],
+    image: Bytes,
+    old_assembly: Bytes,
+    assets: Option[Bytes],
+    old_assets: Option[Bytes],
+    old_binding: Option[Binding],
+    old_claim: Option[(u64, Bytes)],
+    cold_due: Option[Option[u64]],
+    binding: Option[Binding],
+    called: List[launcher.Binding], // NEW's admitted ChildCall approvals, which `binding` carries.
+    new_retained: bool,
+    digest: Bytes,
+    release: Bytes,
+    activation: u64,
+    old: u64,
+    candidate: u64,
+    outcome: LegacyDeployOutcome,
+    cutover_pause_ms: u64,
+    row_history: Option[RowHistory],
+    describe: Bytes,
+    retry_of: Option[launcher.Attempt],
+    fetch_ns: Option[u64],
+    assemble_ns: Option[u64],
+    preview: operator.Preview,
+}
+
+fn legacy_cut(d: LegacyDeployRow, a: launcher.Attempt) -> Result[PreparedCut, ()] {
+    let digest = inline_hash(d.digest) ?=> |_| ()
+    if d.candidate == 0 || d.activation == 0 {
+        return Error(())
+    }
+    Ok(PreparedCut(attempt: a, digest32: digest, activation: d.activation, candidate: d.candidate))
+}
+
+fn deploy_row_by_phase(
+    mut _look: store.Lookup,
+    _env: (),
+    take old: LegacyDeployRow,
+) -> Result[DeployRow, ()] {
+    evolve_deploy(old)
+}
+
+fn evolve_deploy(d: LegacyDeployRow) -> Result[DeployRow, ()] {
+    let mut prior: Option[AttemptEvidence] = match d.retry_of {
+        Some(a) => Some(AttemptOnly(a)),
+        None => None,
+    }
+    let outcome: DeployOutcome = match d.outcome {
+        LegacyPreparing => {
+            if let Some(a) = d.retry_of {
+                prior = Some(WithCut(legacy_cut(d, a)?))
+            }
+            Preparing(d.attempt)
+        },
+        LegacyPending => Pending(legacy_cut(d, d.attempt)?),
+        LegacyUndecided(probe) => Undecided(probe, legacy_cut(d, d.attempt)?),
+        LegacyInstalled if d.candidate == 0
+            && list.len(d.digest) == 0
+            && option.is_some(d.class_rollout)
+            && d.activation != 0 => ColdInstalled(d.attempt, d.activation),
+        LegacyInstalled => Installed(legacy_cut(d, d.attempt)?),
+        LegacyColdInstalling(cold) => ColdInstalling(d.attempt, clone(cold)),
+        LegacyFailed(why) => {
+            // A failed legacy retry may still contain the discarded triple. Its phase
+            // alone cannot prove the retry ever imported it.
+            let evidence: AttemptEvidence = if d.candidate != 0 && option.is_none(d.retry_of) {
+                WithCut(legacy_cut(d, d.attempt)?)
+            } else {
+                AttemptOnly(d.attempt)
+            }
+            Failed(string.from(why), take evidence)
+        },
+    }
+    Ok(DeployRow(
+        request: clone(d.request),
+        class_rollout: clone(d.class_rollout),
+        assembly: clone(d.assembly),
+        recipe: clone(d.recipe),
+        image: clone(d.image),
+        old_assembly: clone(d.old_assembly),
+        assets: clone(d.assets),
+        old_assets: clone(d.old_assets),
+        old_binding: clone(d.old_binding),
+        old_claim: clone(d.old_claim),
+        cold_due: clone(d.cold_due),
+        binding: clone(d.binding),
+        called: clone(d.called),
+        new_retained: clone(d.new_retained),
+        release: clone(d.release),
+        old: clone(d.old),
+        outcome: take outcome,
+        cutover_pause_ms: clone(d.cutover_pause_ms),
+        row_history: clone(d.row_history),
+        describe: clone(d.describe),
+        retry_of: take prior,
+        fetch_ns: clone(d.fetch_ns),
+        assemble_ns: clone(d.assemble_ns),
+        preview: clone(d.preview),
+    ))
+}

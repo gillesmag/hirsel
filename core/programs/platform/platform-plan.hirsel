@@ -1449,12 +1449,12 @@ fn put_deploy(
     class: operator.Class,
 ) -> Result[(), Refused] {
     let done: Option[operator.Phase] = match row.outcome {
-        Installed => Some(InstalledPhase(
-            row.activation,
-            clone(row.assembly),
-            report_of(row, MeasurementLost),
-        )),
-        Failed(why) => {
+        Installed(PreparedCut(activation: at, ..))
+            | ColdInstalled(
+                _,
+                at,
+            ) => Some(InstalledPhase(at, clone(row.assembly), report_of(row, MeasurementLost))),
+        Failed(why, _) => {
             if let Some(due) = row.cold_due {
                 let _ = mark_clean(mut tx, t, name, row.old, due)?
             }

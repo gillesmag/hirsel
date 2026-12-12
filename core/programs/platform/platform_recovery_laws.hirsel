@@ -65,7 +65,6 @@ pub fn hand_install_catalog(
                     let d = DeployRow(
                         request: None,
                         class_rollout: None,
-                        attempt: attempt,
                         assembly: clone(call_env.0.new),
                         recipe: None,
                         image: list.new(),
@@ -78,12 +77,17 @@ pub fn hand_install_catalog(
                         binding: Some(take hosted_binding),
                         called: list.new(),
                         new_retained: false,
-                        digest: bytes_of(32u64, 9u8),
                         release: list.new(),
-                        activation: 10u64,
                         old: w.gen,
-                        candidate: w.gen + 1u64,
-                        outcome: Failed("not installed after recovery"),
+                        outcome: Failed(
+                            "not installed after recovery",
+                            WithCut(PreparedCut(
+                                attempt: attempt,
+                                digest32: [9u8; 32],
+                                activation: 10u64,
+                                candidate: w.gen + 1u64,
+                            )),
+                        ),
                         cutover_pause_ms: 2000u64,
                         row_history: None,
                         describe: list.new(),
@@ -189,7 +193,7 @@ pub fn inspect_hand_install(
 
 fn failed_outcome(outcome: DeployOutcome) -> bool {
     match outcome {
-        Failed(why) => why == "not installed after recovery",
+        Failed(why, _) => why == "not installed after recovery",
         _ => false
     }
 }
@@ -308,7 +312,7 @@ fn bucket_absent_witness(c: Clock, rnd: Random) waits {
     pump(mut setup, take go)
     let mut probing = restart_bare(take setup, 4u64)
     trace_current(mut probing, 1u64, claim_read(1u64, 1u8))
-    if let Some(Undecided(ProbeOld)) = deploy_outcome(probing.h, "g") {} else {
+    if let Some(Undecided(ProbeOld, _)) = deploy_outcome(probing.h, "g") {} else {
         fail("L44 Bucket: absence under OLD's claim did not keep the deploy Undecided")
     }
     expect(
@@ -372,8 +376,12 @@ fn trace_probe_authority(
                 if call_env.0 {
                     retain_release(mut g, bytes_of(32u64, 6u8))
                 }
-                d.activation = 10u64
-                d.outcome = Undecided(ProbeNew)
+                let Pending(cut) = view d.outcome else {
+                    return Error(Missing("pending cut"))
+                }
+                let mut prepared_cut = cut
+                prepared_cut.activation = 10u64
+                d.outcome = Undecided(ProbeNew, prepared_cut)
                 d
                     .old_binding = Some(Binding(
                     identity: clone(call_env.1),
@@ -619,7 +627,7 @@ fn deposed_cut_fails(c: Clock, rnd: Random, candidate: bool) waits {
     list.push(mut events, Placed(clone(from), PlaceDeposed(3u64, bytes_of(16u64, 0x55u8), None)))
     feed(mut r, take events)
     let failed = match deploy_outcome(r.h, "g") {
-        Some(Failed(why)) => why == "Deposed at epoch 3 holder 55555555555555555555555555555555",
+        Some(Failed(why, _)) => why == "Deposed at epoch 3 holder 55555555555555555555555555555555",
         _ => false,
     }
     expect(failed, "Deposed cut: the deploy was not Failed with the deposing pair")
