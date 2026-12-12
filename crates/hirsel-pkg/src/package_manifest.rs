@@ -759,7 +759,7 @@ fn selected_identity(key: &str) -> Option<Id> {
     (names::scoped(name) && id.to_string() == key).then_some(id)
 }
 
-fn selections(rows: Vec<(String, cfg::Selection)>) -> Result<Selections, String> {
+pub fn selections(rows: Vec<(String, cfg::Selection)>) -> Result<Selections, String> {
     rows.into_iter()
         .map(|(key, selection)| {
             let id = selected_identity(&key).ok_or_else(|| {
@@ -927,6 +927,13 @@ fn edge_prefix(prefix: &str) -> Result<(), &'static str> {
         return Err("must be visible ASCII without ? or #");
     }
     Ok(())
+}
+
+/// Direct package aliases before workspace inheritance.
+pub fn direct_dependencies(
+    rows: Vec<(String, cfg::Dependency)>,
+) -> Result<BTreeMap<String, Dependency>, String> {
+    dependencies(rows, "dependencies", true, false)
 }
 
 fn dependencies(

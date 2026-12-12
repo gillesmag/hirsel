@@ -20,7 +20,8 @@ pub(crate) use assets::{asset_count, asset_path};
 mod path_tree;
 pub(crate) use archive::archive_file;
 pub use archive::{LockArchive, frame_encoder, frame_reader_bytes};
-pub(crate) use path_tree::{PathTree, admit_path};
+pub use path_tree::PathTree;
+pub(crate) use path_tree::admit_path;
 pub const CHARGE: &str = "charge-v1";
 
 pub fn toolchain_major(name: &str) -> Option<u32> {

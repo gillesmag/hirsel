@@ -628,28 +628,58 @@ fn deploy_assets_schema_and_lowering() {
         )
     };
     let ok_doc = pkg(
-        r#"Some([Asset(from: ".work/web", to: "web"), Asset(from: "public", to: "static/files")])"#,
+        r#"Some([LocalAssets(from: ".work/web", to: "web"), LocalAssets(from: "public", to: "static/files")])"#,
     );
     let parsed = pkg_v1::Package::read(ok_doc.as_bytes(), limits).unwrap();
     let assets = parsed.deploy.unwrap().assets.unwrap();
-    assert_eq!(assets.len(), 2);
-    assert_eq!(assets[0].from, ".work/web");
-    assert_eq!(assets[0].to, "web");
-    assert_eq!(assets[1].to, "static/files");
+    assert!(matches!(&assets[..], [
+        pkg_v1::Asset::LocalAssets { from, to },
+        pkg_v1::Asset::LocalAssets { to: second, .. },
+    ] if from == ".work/web" && to == "web" && second == "static/files"));
+
+    let library =
+        r#"LibraryAssets(dependency: "gfx", files: ["web/a.js", "web/b.wasm"], to: "static/gfx")"#;
+    let valid = pkg(&format!("Some([{library}])")).replace("Clock", r#"ReadOnlyDir("static/gfx")"#);
+    pkg_v1::Package::read(valid.as_bytes(), limits).unwrap();
+    let files = r#"["web/a.js", "web/b.wasm"]"#;
+    for invalid in [
+        valid.replace("ReadOnlyDir", "Dir"),
+        valid.replace(r#"ReadOnlyDir("static/gfx")"#, r#"ReadOnlyDir("static")"#),
+        valid.replace(files, "[]"),
+        valid.replace("web/b.wasm", "web/a.js"),
+        valid.replace("web/b.wasm", "../escape.js"),
+        valid.replace("static/gfx", ".static/gfx"),
+        valid.replace("web/b.wasm", &format!("{}x.js", "dir/".repeat(254))),
+    ] {
+        assert!(
+            pkg_v1::Package::read(invalid.as_bytes(), limits).is_err(),
+            "{invalid}"
+        );
+    }
+    for to in ["static", "Static/gfx", "STATIC/other", "static/GFX/sub"] {
+        let local = format!(r#"LocalAssets(from: "bundle", to: "{to}")"#);
+        for entries in [format!("{local}, {library}"), format!("{library}, {local}")] {
+            let bad = valid.replace(library, &entries);
+            assert!(
+                pkg_v1::Package::read(bad.as_bytes(), limits).is_err(),
+                "{bad}"
+            );
+        }
+    }
 
     // Invalid `from` / `to` cases refused by built-in validator.
     for bad in [
-        r#"Some([Asset(from: "", to: "web")])"#,
-        r#"Some([Asset(from: "web", to: "")])"#,
-        r#"Some([Asset(from: "web", to: "/etc/web")])"#,
-        r#"Some([Asset(from: "web", to: "../escape")])"#,
-        r#"Some([Asset(from: "web", to: "a/../b")])"#,
-        r#"Some([Asset(from: "web", to: "a/./b")])"#,
-        r#"Some([Asset(from: "web", to: "a\\b")])"#,
-        r#"Some([Asset(from: "web", to: "a/")])"#,
-        r#"Some([Asset(from: "a", to: "web"), Asset(from: "b", to: "web")])"#,
-        r#"Some([Asset(from: "a", to: "web"), Asset(from: "b", to: "web/sub")])"#,
-        r#"Some([Asset(from: "a", to: "web/sub"), Asset(from: "b", to: "web")])"#,
+        r#"Some([LocalAssets(from: "", to: "web")])"#,
+        r#"Some([LocalAssets(from: "web", to: "")])"#,
+        r#"Some([LocalAssets(from: "web", to: "/etc/web")])"#,
+        r#"Some([LocalAssets(from: "web", to: "../escape")])"#,
+        r#"Some([LocalAssets(from: "web", to: "a/../b")])"#,
+        r#"Some([LocalAssets(from: "web", to: "a/./b")])"#,
+        r#"Some([LocalAssets(from: "web", to: "a\\b")])"#,
+        r#"Some([LocalAssets(from: "web", to: "a/")])"#,
+        r#"Some([LocalAssets(from: "a", to: "web"), LocalAssets(from: "b", to: "web")])"#,
+        r#"Some([LocalAssets(from: "a", to: "web"), LocalAssets(from: "b", to: "web/sub")])"#,
+        r#"Some([LocalAssets(from: "a", to: "web/sub"), LocalAssets(from: "b", to: "web")])"#,
     ] {
         let doc = pkg(bad);
         assert!(
@@ -666,7 +696,7 @@ fn deploy_assets_schema_and_lowering() {
         ("hub", StackMember(
             role: Root,
             recipe: Some("{recipe}"),
-            assets: Some([Asset(from: ".work/web", to: "web")]),
+            assets: Some([LocalAssets(from: ".work/web", to: "web")]),
             package: Package(
                 name: "local/hub",
                 version: "1.0.0",
@@ -684,31 +714,32 @@ fn deploy_assets_schema_and_lowering() {
     let lowered = crate::deployment::lower(stack.as_bytes(), &Default::default()).unwrap();
     let lowered_assets = &lowered.rows["hub"]["package"]["deploy"]["fields"][0]["assets"];
     assert_eq!(lowered_assets["case"], "Some");
-    assert_eq!(lowered_assets["fields"][0][0]["from"], ".work/web");
-    assert_eq!(lowered_assets["fields"][0][0]["to"], "web");
+    let asset = &lowered_assets["fields"][0][0];
+    assert_eq!(asset["case"], "LocalAssets");
+    assert_eq!(asset["fields"]["from"], ".work/web");
+    assert_eq!(asset["fields"]["to"], "web");
 
-    let conflict_stack = format!(
-        r#"pkg_v1.Stack(
-    members: [
-        ("hub", StackMember(
-            role: Root,
-            recipe: Some("{recipe}"),
-            assets: Some([Asset(from: ".work/a", to: "web")]),
-            package: Package(
-                name: "local/hub",
-                version: "1.0.0",
-                min_hirsel: "0.4.4",
-                charge: ChargeV1,
-                sources: [("main.hirsel", "main")],
-                dependencies: [],
-                program: Some(Program(grants: Some([Clock]))),
-                deploy: Some(Deploy(places: [], assets: Some([Asset(from: ".work/b", to: "web")]))),
+    for from in [".work/web", ".work/other"] {
+        let conflict = stack.replace(
+            "Deploy(places: [])",
+            &format!(
+                r#"Deploy(places: [], assets: Some([LocalAssets(from: "{from}", to: "web")]))"#
             ),
-        )),
-    ],
-)"#
+        );
+        let error = pkg_v1::Stack::read(conflict.as_bytes(), limits).unwrap_err();
+        assert!(
+            error
+                .render(None, conflict.as_bytes())
+                .contains("conflicting stack member and deploy assets")
+        );
+    }
+    let template = stack.replace("role: Root", "role: Template");
+    let error = pkg_v1::Stack::read(template.as_bytes(), limits).unwrap_err();
+    assert!(
+        error
+            .render(None, template.as_bytes())
+            .contains("Template cannot declare assets")
     );
-    assert!(pkg_v1::Stack::read(conflict_stack.as_bytes(), limits).is_err());
 }
 
 #[test]

@@ -18,7 +18,7 @@ deploy: Some(Deploy(
     serve: Some([Http(["notes.example.com"])]),
     memory_bytes: Some(3221225472),
     places: [],
-    assets: Some([Asset(from: "web/dist", to: "web/dist")]),
+    assets: Some([LocalAssets(from: "web/dist", to: "web/dist")]),
 )),
 ```
 

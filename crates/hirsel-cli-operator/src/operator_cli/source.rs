@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 /// content"): the manifest goes in the Begin or Register, and each blob the host asks for
 /// by its SHA-256 follows as Data.
 pub(super) struct Source {
-    pub(super) roots: Vec<[u8; 32]>,
+    pub(super) lock: hirsel_pkg::package_lock::Rows,
+    pub(super) package: String,
+    root_manifest: Option<[u8; 32]>,
     pub(super) manifest_digest: Option<[u8; 32]>,
     blobs: std::collections::HashMap<[u8; 32], Vec<u8>>,
 }
@@ -49,14 +51,16 @@ impl Source {
             .iter()
             .find(|(path, _)| path == &manifest_path)
             .map(|(_, bytes)| Sha256::digest(bytes).into());
-        let roots = match tree.files.iter().find(|(path, _)| path == "hirsel.lock") {
-            Some((_, bytes)) => hirsel_pkg::package_lock::pinned_roots(bytes)
-                .map_err(|error| format!("source contains an invalid hirsel.lock: {error}"))?
-                .into_iter()
-                .map(|(_, root, _)| root.0)
-                .collect(),
-            None => Vec::new(),
+        let lock = match tree.files.iter().find(|(path, _)| path == "hirsel.lock") {
+            Some((_, bytes)) => hirsel_pkg::package_lock::parse_rows(bytes)
+                .map_err(|error| format!("source contains an invalid hirsel.lock: {error}"))?,
+            None => Default::default(),
         };
+        let root_manifest = tree
+            .files
+            .iter()
+            .find(|(path, _)| path == "hirsel.hcfg")
+            .map(|(_, bytes)| Sha256::digest(bytes).into());
         let blobs = tree
             .files
             .into_iter()
@@ -65,11 +69,40 @@ impl Source {
         Ok((
             Self {
                 blobs,
-                roots,
+                lock,
+                package: tree.package,
+                root_manifest,
                 manifest_digest,
             },
             manifest,
         ))
+    }
+
+    /// Only the root manifest in this exact upload can supply inherited bindings.
+    pub(super) fn workspace(
+        &self,
+    ) -> Result<Option<hirsel_pkg::package_manifest::Manifest>, String> {
+        if self.package == "." {
+            return Ok(None);
+        }
+        let digest = self
+            .root_manifest
+            .ok_or("source is missing workspace hirsel.hcfg")?;
+        let root = hirsel_pkg::package_manifest::Manifest::parse(
+            &self.blobs[&digest],
+            Path::new("hirsel.hcfg"),
+        )?;
+        if !root
+            .workspace
+            .as_ref()
+            .is_some_and(|w| w.members.contains(&self.package))
+        {
+            return Err(format!(
+                "{} is not a member of the captured workspace",
+                self.package
+            ));
+        }
+        Ok(Some(root))
     }
 
     /// The blobs a `Need` named, in its order, as one byte stream.

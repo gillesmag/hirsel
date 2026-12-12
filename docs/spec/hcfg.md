@@ -874,21 +874,42 @@ public descendants of a private prefix are refused. Replacing a release may
 change its class declaration. Changing an existing group binding requires a new
 group.
 
-A `Deploy` or `StackMember` (for `Root` or `Job` roles; not `Template`) may declare
-`assets: Some([Asset(from: "web/build", to: "web")])` to stage local directories of immutable release files, including
-lookup tables, templates and web content, before release admission. The host builds them into an immutable
+A `Deploy` or a `StackMember` with role `Root` or `Job` may stage immutable release
+files before admission. Only one of the member and its embedded `Package.deploy`
+may declare `assets`, even when the lists are identical. A `Template` cannot
+declare assets. Each entry supplies one non-overlapping target directory.
+
+```hcfg
+assets: Some([
+    LocalAssets(from: "web/build", to: "web"),
+    LibraryAssets(dependency: "gfx", files: ["web/loader.js", "web/cmd.wasm"], to: "gfx_static"),
+]),
+```
+
+`LocalAssets` captures the directory at `from`, relative to the manifest unless
+absolute. It preserves dotfiles and dot directories such as `.well-known/` and
+`.svelte-kit/` and refuses symbolic links. Its target is a plain relative path.
+
+`LibraryAssets` selects a nonempty list of distinct literal names from the
+[package assets](packages.md) of the declaring package's direct `Published`
+dependency. The example requires an explicit `ReadOnlyDir("gfx_static")` in
+the program grants. It stages exactly `gfx_static/web/loader.js` and
+`gfx_static/web/cmd.wasm`. The library target and each joined path follow the
+package path grammar. Targets cannot shadow one another or spell a shared
+directory differently under ASCII case folding. File and directory collisions
+are refused across the staged tree. Staging grants no authority and defines no
+routes. The application chooses which files to serve and their media types.
+
+The host builds the files into an immutable
 generation named by the manifest's SHA-256. Each start of that release receives the
 generation's tree as a directory descriptor. A read-only directory grant whose first
 component the generation holds opens only in that tree, so a path the generation does
 not hold is refused, never read from the working directory: with `to: "pub/dist"`, a
 grant of `pub/uploads` is refused too. Such a start refuses a relative read-only grant
 naming `..`. An absolute path, a grant of `.` and a writable grant skip the tree. The host writes nothing
-into the working directory. Asset paths
-preserve dot-prefixed directories and files (such as `.svelte-kit/` and
-`.well-known/`), are streamed content-addressed and decoupled from
-`host.operator.source_bytes`, reject symlinks and path traversal, and are
-materialized read-only (`0o444` files, `0o555` directories). A `StackMember` cannot
-declare `assets` when its embedded `Package.deploy` already declares `assets`.
+into the working directory. Both forms stream content-addressed blobs independently of
+`host.operator.source_bytes`. The host materializes files read-only with mode
+`0o444` and directories with mode `0o555`.
 
 Desired rows are keyed by member name (by package name for a standalone Place).
 Their SHA-256 covers the UTF-8 JSON encoding of the pair

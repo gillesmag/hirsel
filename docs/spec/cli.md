@@ -532,10 +532,12 @@ then ends the input. For source it sends only the manifest blobs the host reques
 The host checks the received bytes against their declared hashes before a release
 can reach confirmation. A mismatch or incomplete closure leaves the installed
 release in place and the request records an Invalid failure. When `deploy.assets`
-declares `[Asset(from: "...", to: "...")]`, the CLI hashes those local trees
+declares `[LocalAssets(from: "...", to: "...")]`, the CLI hashes those local trees
 (preserving dotfiles such as `.svelte-kit/`, decoupled from `source_bytes`, and
-refusing symlinks), includes the asset manifest in the registration, streams any
-blobs the host requests on demand, and before release admission the launcher
+refusing symlinks). For [`LibraryAssets`](hcfg.md) the CLI reads the explicitly
+selected files from verified content in the operator's package store offline.
+It includes the combined asset manifest in the registration and streams any
+blobs the host requests on demand. Before release admission the launcher
 builds them into an immutable, read-only generation on the host named by the
 manifest's SHA-256. Each start of that release receives that generation's tree, and
 its read-only grants over `<to>` open there, so a failed staging leaves the served

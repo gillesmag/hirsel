@@ -152,7 +152,12 @@ impl Inputs {
                     "package declaration changed during capture",
                 ));
             }
-            registration.packages.extend_from_slice(&source.roots);
+            registration.packages.extend(
+                source
+                    .lock
+                    .values()
+                    .filter_map(|row| row.root().map(|root| root.0)),
+            );
             registration.packages.sort_unstable();
             registration.packages.dedup();
         }
@@ -213,7 +218,13 @@ impl Inputs {
             None
         } else {
             let base = self.manifest.parent().unwrap_or(Path::new("."));
-            let bundle = super::assets::AssetBundle::capture(base, &declaration.assets)?;
+            let bundle = super::assets::AssetBundle::capture(
+                base,
+                &declaration.assets,
+                &registration,
+                source.as_ref(),
+                upload.as_ref().map(|u| &u.recipe),
+            )?;
             registration.assets = Some(bundle.manifest.clone());
             Some(bundle)
         };

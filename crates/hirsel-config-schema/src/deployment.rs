@@ -19,6 +19,17 @@ pub struct DesiredPlan {
     pub canonical: Vec<u8>,
 }
 
+/// Recover the declaring package from the checked desired rows retained by a registration.
+/// A standalone row is keyed by package name, a stack row by its exact member name.
+pub fn member_package(canonical: &[u8], group: &str) -> Result<pkg_v1::Package, String> {
+    let (_, rows): (String, BTreeMap<String, Value>) =
+        serde_json::from_slice(canonical).map_err(|e| e.to_string())?;
+    rows.into_iter()
+        .find(|(key, _)| key.rsplit('/').next() == Some(group))
+        .and_then(|(_, row)| pkg_v1::Package::from_value(&row["package"]))
+        .ok_or_else(|| format!("missing deployment package for {group}"))
+}
+
 fn some(value: &Value) -> Option<&Value> {
     (value["case"] == "Some").then(|| &value["fields"][0])
 }
@@ -117,9 +128,7 @@ fn row(
     {
         package["deploy"]["fields"][0]["trusted"] = json!({"case":"Some","fields":[trusted]});
     }
-    if let Some(assets) = assets
-        && some(&package["deploy"]["fields"][0]["assets"]).is_none()
-    {
+    if let Some(assets) = assets {
         package["deploy"]["fields"][0]["assets"] = json!({"case":"Some","fields":[assets]});
     }
     if let Some(bytes) = settings.memory_bytes.get(name) {

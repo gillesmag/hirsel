@@ -2874,6 +2874,17 @@ The launcher still receives a whole `launcher.Tree`, which the host assembles.
   `hirsel.lock` root outside the group's set fails with the diagnostic of an absent root,
   so one group's library is neither linked nor detected by another. The bytes are shared
   in the one package store underneath, as blobs may be.
+- **Library release files.** For [`LibraryAssets`](hcfg.md), the operator binds the
+  declaring package's direct alias to its published name, major and pinned root.
+  A selection must agree. For source input the captured lock must identify the
+  member, its edge and that published root. Only the captured workspace can
+  supply an inherited alias. Attested input, including a stack member, requires
+  an explicit published pin in that package and the exact read-only target grant
+  in both the program and the recipe. The operator reads verified package
+  content offline under the normal locator rules. A missing entry, mismatched
+  identity, unavailable proof or absent asset refuses capture. Only the requested
+  item 8 files enter the asset manifest. This adds no group package permission
+  and requires no host lookup of the library.
 - **Installs that are not source.** An install from an attested or publication input clears
   the group's installed manifest, and its blobs go when no request names them.
 - **The request row** stores the manifest in place of the files. The rule that two trees fit

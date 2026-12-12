@@ -2,7 +2,7 @@ use crate::package_dir::path_rule;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub(crate) struct PathTree {
+pub struct PathTree {
     // Each key is a folded component prefix. The first complete path that
     // introduced it supplies the spelling for any diagnostic.
     prefixes: BTreeMap<String, (String, String, bool)>,

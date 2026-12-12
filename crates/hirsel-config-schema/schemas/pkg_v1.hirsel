@@ -59,7 +59,7 @@ fn check_package(p: Package, mut c: std.data.Check[Package]) -> () {
                 None,
             )
         }
-        if let Some(problem) = deploy_problem(d) {
+        if let Some(problem) = deploy_problem(d, p) {
             std.data.issue(mut c, "deploy.policy", problem, std.data.path(p, "deploy"), None)
         }
     }
@@ -117,17 +117,27 @@ fn topic_problem(topics: List[String]) -> Option[String] {
 }
 
 fn child_call_classes(p: Package) -> Option[String] {
-    let Some(program) = p.program else { return None }
-    let Some(grants) = program.grants else { return None }
+    let Some(program) = p.program else {
+        return None
+    }
+    let Some(grants) = program.grants else {
+        return None
+    }
     for grant in grants {
         if let ChildCall(class: name, ..) = grant {
-            let Some(d) = p.deploy else {return Some("ChildCall requires a manager class on this Hub")}
+            let Some(d) = p.deploy else {
+                return Some("ChildCall requires a manager class on this Hub")
+            }
             let mut found = false
             for line in d.places {
                 let Class(param: param, ..) = view line
-                if name == param {found = true}
+                if name == param {
+                    found = true
+                }
             }
-            if !found { return Some("unknown ChildCall manager class") }
+            if !found {
+                return Some("unknown ChildCall manager class")
+            }
         }
     }
     None
@@ -337,11 +347,10 @@ pub type NonDirGrant: codec =
     | Cores(u32)
     | Handover
 
-/// One static-asset directory staged read-only under the group's working directory on deploy.
-pub type Asset: codec {
-    from: String,
-    to: String,
-}
+/// One read-only release root from a local tree or explicit files of a direct library.
+pub type Asset: codec =
+    LocalAssets(from: String, to: String)
+    | LibraryAssets(dependency: String, files: List[String], to: String)
 
 /// The desired catalog policy of one Place. Listener addresses and directories are allocated by the host.
 pub type Deploy: codec {
@@ -503,7 +512,7 @@ fn lock_row_problem(mut keys: Map[(String, u64), ()], id: String, row: LockRow) 
             if !lock_version(version, major) {
                 return Some("invalid version or version does not match package major")
             }
-            if dir != "." && !lock_relative_path(dir, false) {
+            if dir != "." && !relative_path(dir, false) {
                 return Some("member dir is not a normalized relative path")
             }
             if let Some(root) = exact_root {
@@ -710,8 +719,8 @@ fn lock_root(root: String) -> bool {
     string.byte_len(hex) == 64 && lock_hex(hex)
 }
 
-fn lock_relative_path(path: String, git: bool) -> bool {
-    if git && (string.byte_len(path) > 1024 || std.string.ends_with(path, ".hirsel")) {
+fn relative_path(path: String, package_path: bool) -> bool {
+    if package_path && string.byte_len(path) > 1024 {
         return false
     }
     let mut at: u64 = 0
@@ -719,7 +728,7 @@ fn lock_relative_path(path: String, git: bool) -> bool {
         if part == "" || part == "." || part == ".." {
             return false
         }
-        if git {
+        if package_path {
             let raw = string.as_bytes(part)
             if list.len(raw) > 255 || raw[0] == b'.' || raw[0] == b'-' {
                 return false
@@ -746,7 +755,7 @@ fn lock_source(source: LockSource) -> bool {
             Some(_) => true,
             None => false
         },
-        Archive(path) => lock_relative_path(path, false),
+        Archive(path) => relative_path(path, false),
         Url(url) => std.string.starts_with(url, "https://"),
         Registry(origin) => lock_registry_origin(origin),
         Git(url: url, rev: rev, dir: dir) => {
@@ -755,7 +764,7 @@ fn lock_source(source: LockSource) -> bool {
                 return false
             }
             match dir {
-                Some(path) => lock_relative_path(path, true),
+                Some(path) => !std.string.ends_with(path, ".hirsel") && relative_path(path, true),
                 None => true,
             }
         },
@@ -846,59 +855,95 @@ fn readiness_name(r: Readiness) -> View[String] in r {
 }
 
 fn asset_rel_path(path: String) -> bool {
-    let b = string.as_bytes(path)
-    let n = list.len(b)
-    if n == 0u64 {
-        return false
-    }
-    let mut start = 0u64
-    let mut i = 0u64
-    while i <= n {
-        if i == n || b[i] == 47u8 {
-            let width = i - start
-            if width == 0u64 {
-                return false
-            }
-            if b[start] == 46u8 && (width == 1u64 || (width == 2u64 && b[start + 1u64] == 46u8)) {
-                return false
-            }
-            start = i + 1u64
-        } else if b[i] == 0u8 || b[i] == 92u8 {
+    for b in string.as_bytes(path) {
+        if b == 0u8 || b == 92u8 {
             return false
         }
-        i += 1u64
+    }
+    relative_path(path, false)
+}
+
+fn asset_overlaps(a: String, b: String) -> bool {
+    let mut at = 0u64
+    while let Some((left, next)) = std.string.next_split(a, at, "/") {
+        let Some((right, _)) = std.string.next_split(b, at, "/") else {
+            return true
+        }
+        if left != right {
+            let mut x = string.from(left)
+            let mut y = string.from(right)
+            string.make_ascii_lower(mut x)
+            string.make_ascii_lower(mut y)
+            return x == y
+        }
+        at = next
     }
     true
 }
 
-fn asset_overlaps(a: String, b: String) -> bool {
-    a == b || std.string.starts_with(a, "\(b)/") || std.string.starts_with(b, "\(a)/")
-}
-
-fn assets_problem(assets: List[Asset]) -> Option[String] {
-    let mut seen: List[String] = list.new()
-    for entry in assets {
-        if !single_line(entry.from) {
-            return Some("asset `from` must be a nonempty single-line path")
-        }
-        if !asset_rel_path(entry.to) {
-            return Some(
-                "asset `to` must be a plain relative path without leading `/`, `..`, or `\\`",
-            )
-        }
-        for prior in seen {
-            if asset_overlaps(prior, entry.to) {
-                return Some("duplicate or overlapping asset `to` path")
+fn asset_granted(p: Package, to: String) -> bool {
+    let Some(program) = p.program else {
+        return false
+    }
+    let Some(grants) = program.grants else {
+        return false
+    }
+    for grant in grants {
+        if let ReadOnlyDir(path) = grant {
+            if path == to {
+                return true
             }
         }
-        list.push(mut seen, string.from(entry.to))
+    }
+    false
+}
+
+fn assets_problem(assets: List[Asset], p: Package) -> Option[String] {
+    let mut seen: List[String] = list.new()
+    for entry in assets {
+        let target = match entry {
+            LocalAssets(from: from, to: to) => {
+                if !single_line(from) {
+                    return Some("asset `from` must be a nonempty single-line path")
+                }
+                if !asset_rel_path(to) {
+                    return Some("asset `to` must be a plain relative path")
+                }
+                view to
+            },
+            LibraryAssets(dependency: alias, files: files, to: to) => {
+                if !relative_path(to, true) {
+                    return Some("invalid library asset target")
+                }
+                if !single_line(alias) || list.len(files) == 0 {
+                    return Some("library assets need a dependency and nonempty files")
+                }
+                let mut names: Map[String, bool] = map.new()
+                for file in files {
+                    if !relative_path("\(to)/\(file)", true) || map.contains(names, file) {
+                        return Some("invalid or duplicate library asset path")
+                    }
+                    map.insert(mut names, string.from(file), true)
+                }
+                if !asset_granted(p, to) {
+                    return Some("library assets require an explicit ReadOnlyDir for the target")
+                }
+                view to
+            },
+        }
+        for prior in seen {
+            if asset_overlaps(prior, target) {
+                return Some("duplicate, overlapping or case-colliding asset target")
+            }
+        }
+        list.push(mut seen, string.from(target))
     }
     None
 }
 
-fn deploy_problem(d: Deploy) -> Option[String] {
+fn deploy_problem(d: Deploy, p: Package) -> Option[String] {
     if let Some(assets) = d.assets {
-        if let Some(problem) = assets_problem(assets) {
+        if let Some(problem) = assets_problem(assets, p) {
             return Some(take problem)
         }
     }
@@ -1132,19 +1177,19 @@ fn stack_problem(s: Stack) -> Option[String] {
             }
         }
         if let Some(member_assets) = member.assets {
-            if let Some(problem) = assets_problem(member_assets) {
+            if let Some(_) = d.assets {
+                return Some("conflicting stack member and deploy assets")
+            }
+            if member.role == Template {
+                return Some("Template cannot declare assets")
+            }
+            if let Some(problem) = assets_problem(member_assets, member.package) {
                 return Some(take problem)
             }
-            if let Some(deploy_assets) = d.assets {
-                if list.len(member_assets) != list.len(deploy_assets) {
-                    return Some("conflicting stack member and deploy assets")
-                }
-                for i in 0u64 .. list.len(member_assets) {
-                    if member_assets[i].from != deploy_assets[i].from
-                        || member_assets[i].to != deploy_assets[i].to {
-                        return Some("conflicting stack member and deploy assets")
-                    }
-                }
+        }
+        if member.role == Template {
+            if let Some(_) = d.assets {
+                return Some("Template cannot declare assets")
             }
         }
         if let Some(fronts) = d.serve {
