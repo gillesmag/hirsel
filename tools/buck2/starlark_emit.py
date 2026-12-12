@@ -458,13 +458,18 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
                  bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
                  data=Raw(observe_eval_data))
     # The native laws run on the invoking host for the Dir laws' openat2.
-    for engine in ("cranelift", "llvm"):
-        name = "core-native-laws-" + engine
+    # The serial LLVM leaf exhausted 600s after 402 laws. Stripe the sorted
+    # discovery order across leaves to spread costly modules over the suite.
+    llvm = "core-native-laws-llvm"
+    shards = 24
+    leaves = [(f"{llvm}-shard-{i}", "llvm", ["--shard", f"{i}/{shards}"]) for i in range(1, shards + 1)]
+    emit(out, "suite", name=llvm, tests=[":" + name for name, _, _ in leaves])
+    for name, engine, selection in [("core-native-laws-cranelift", "cranelift", []), *leaves]:
         emit(out, "hirsel_script_test", name=name, script="core/tools/gate_native_laws.py",
              host=True, args=["--backend", engine, "--compiler", "buck-out/tmp/cargo-bin-exe/" + name + "/hirsel",
                               "--evaluator", "buck-out/tmp/cargo-bin-exe/" + name + "/hirsel-core-contract-eval",
                               "--node", "buck-out/tmp/cargo-bin-exe/" + name + "/node",
-                              "--schedule-runtime", "buck-out/tmp/cargo-bin-exe/" + name + "/schedule-runtime.a"],
+                              "--schedule-runtime", "buck-out/tmp/cargo-bin-exe/" + name + "/schedule-runtime.a", *selection],
              bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel",
                        "hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval",
                        "node": "//tools/buck2:sdk-node[bin/node]",
@@ -474,7 +479,7 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
                         "HIRSEL_STD_HOST_RUNTIME": "//:core-std-host-runtime[x86_64]",
                         "HIRSEL_FAULT_TEST_COMPILER": "//:hirsel-cli-fault-laws",
                         "HIRSEL_FAULT_LINK_KIT": "//tools/buck2/native-toolchain:kit"},
-             data=Raw('glob(["core/programs/ffi_laws/**", "core/core/**", "core/std/**", "core/programs/runner/tests/**", "core/programs/store/*.hirsel", "core/programs/claim_rule/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-rt/testdata/tls/alpha*.pem", "crates/hirsel-core-rt/testdata/tls/ca.pem"]) + ["core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/std_native_owners.json", "core/tools/store_crash_tests.py", "core/tools/case_progress.py", "crates/hirsel-sdk/src/sdk_codec.js", "core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/claim_rule/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/runner/frame-vectors.json", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg"]' + std_schema_vectors))
+             data=Raw('glob(["core/programs/ffi_laws/**", "core/core/**", "core/std/**", "core/programs/runner/tests/**", "core/programs/store/*.hirsel", "core/programs/claim_rule/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/platform/*.hirsel", "core/programs/store-crash/*.hirsel", "core/programs/jwtbind/*.hirsel", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-rt/testdata/tls/alpha*.pem", "crates/hirsel-core-rt/testdata/tls/ca.pem"]) + ["core/tools/gate_evaluator.py", "core/tools/sdk_package.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/std_native_owners.json", "core/tools/store_crash_tests.py", "core/tools/case_progress.py", "crates/hirsel-sdk/src/sdk_codec.js", "core/programs/hirsel.hcfg", "core/programs/store/hirsel.hcfg", "core/programs/claim_rule/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/runner/frame-vectors.json", "core/programs/platform/hirsel.hcfg", "core/programs/store-crash/hirsel.hcfg", "core/programs/jwtbind/hirsel.hcfg"]' + std_schema_vectors))
     emit(out, "hirsel_script_test", name="test-measurement-artifacts", script="tools/tests/measurement_artifacts.py",
          data=["core/tools/measurement_artifacts.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/case_progress.py"])
     emit(out, "hirsel_script_test", name="test-core-sweep", script="tools/tests/core_sweep.py",

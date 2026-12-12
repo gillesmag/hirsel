@@ -326,6 +326,30 @@ class RunnerPartitionTest(unittest.TestCase):
         self.assertEqual(nightly, {f"core-store-s1-llvm-release-{shard}"
                                    for shard in range(1, store_tests.S1_NATIVE_SHARDS + 1)})
 
+    def test_native_llvm_suite_covers_each_native_law_and_ffi_once(self):
+        import gate_native_laws
+        from std_native import Contract
+        with patch.object(starlark_emit, "emit") as emit:
+            starlark_emit.emit_core_and_tool_script_gates([], "", lambda: None, lambda: None)
+        targets = {call.kwargs["name"]: call.kwargs for call in emit.call_args_list}
+        leaves = targets["core-native-laws-llvm"]["tests"]
+        native = [Contract(Path("test.hirsel"), i, f"law_{i}()", "true", False)
+                  for i in range(len(leaves) * 2 + 1)]
+        discovered = [*native, Contract(Path("test.hirsel"), 100, "eval()", "true", False,
+                                       evaluator_only="evaluator")]
+        covered, sizes = [], []
+        for label in leaves:
+            args = targets[label.removeprefix(":")]["args"]
+            self.assertEqual(args[args.index("--backend") + 1], "llvm")
+            shard = gate_native_laws.parse_shard(args[args.index("--shard") + 1])
+            selected, ffi = gate_native_laws.select_laws(discovered, shard)
+            sizes.append(len(selected))
+            covered.extend(selected)
+            if ffi:
+                covered.append("ffi")
+        self.assertCountEqual(covered, [*native, "ffi"])
+        self.assertLessEqual(max(sizes) - min(sizes), 1)
+
     def test_core_evaluator_shards_run_every_discovered_law_once(self):
         # Every law the single core-evaluator leaf ran (the discovered laws without the cgroup
         # leaf's) runs in exactly one shard leaf, whatever the inventory's size.

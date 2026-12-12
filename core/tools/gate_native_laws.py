@@ -13,7 +13,14 @@ import subprocess
 import tempfile
 import unittest
 
-from std_native import ROOT, discover, run
+from gate_evaluator import parse_shard, shard_laws
+from std_native import ROOT, discover, reviewed_cases, run
+
+
+def select_laws(contracts, shard):
+    native = [case for case in contracts if not case.evaluator_only]
+    index, total = shard
+    return shard_laws(native, index, total), index == 1
 
 
 def ffi_laws(args, root, backend):
@@ -78,6 +85,8 @@ def main():
     parser.add_argument('--backend', action='append', choices=['cranelift', 'llvm'])
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--filter', action='append', default=[])
+    parser.add_argument('--shard', type=parse_shard, default=(1, 1),
+                        help='run shard I/N of native-runnable laws; shard 1 also runs FFI')
     parser.add_argument('--test-threads', type=int, choices=[1], default=1)
     args = parser.parse_args()
     engines = args.backend or ['cranelift', 'llvm']
@@ -85,7 +94,7 @@ def main():
     class Laws(unittest.TestCase):
         def test_every_native_runnable_law(self):
             root = args.root.resolve()
-            contracts = [c for c in discover(root, args.filter) if not c.evaluator_only]
+            contracts, include_ffi = select_laws(discover(root, args.filter), args.shard)
             self.assertTrue(contracts, 'zero native-runnable laws selected')
             owners = json.loads(Path(__file__).with_name('std_native_owners.json').read_text())
             rows = run(root, args.compiler.resolve(), args.runtime.resolve(), contracts, engines, None, owners,
@@ -93,14 +102,18 @@ def main():
                        evaluator=args.evaluator.resolve(), node=args.node.resolve(),
                        schedule_runtime=args.schedule_runtime.resolve() if args.schedule_runtime else None,
                        record_runtime=args.record_runtime.resolve() if args.record_runtime else None)
-            ffi = sum(ffi_laws(args, root, engine) for engine in engines)
+            ffi = sum(ffi_laws(args, root, engine) for engine in engines) if include_ffi else 0
             findings = [f"{row['engine']} {row['file']}:{row['line']} {row['test']}: {row['cause']}"
                         for row in rows if row['applicable'] and not row['passed']]
             # tools/sweep counts this line: one body per law and engine.
             print(f"native laws: {ffi + sum(row['applicable'] and row['passed'] for row in rows)} passed, "
                   f"{len(findings)} failed", flush=True)
             self.assertFalse(findings, '\n' + '\n'.join(findings))
-            self.assertTrue(any(row['applicable'] for row in rows), 'zero laws ran')
+            self.assertCountEqual(
+                [(row['engine'], row['file'], row['test']) for row in rows if row['applicable'] and row['ran']],
+                [(engine, str(case.file.relative_to(root)), case.name)
+                 for case in reviewed_cases(root, contracts) for engine in engines],
+                'executed native laws differ from the selected shard')
 
     result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Laws))
     return int(not result.wasSuccessful())
