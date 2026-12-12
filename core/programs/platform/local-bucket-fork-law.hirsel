@@ -124,7 +124,8 @@ fn local_fork_put_recipe(mut client: s3.Client) -> Result[Inline[u8, 32], s3.Err
     list.append(mut raw, b"\x00\x0cx86_64-linux")
     list.append(mut raw, b"\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00")
     list.append(mut raw, b"\x00\x00\x00\x00")
-    let hash = store.code_recipe_hash(raw)
+    // Name the v16, normal-form 13 activation independently of Store's recipe reader.
+    let hash = store.code_content_hash("hirsel.release-recipe.v16", raw)
     let mut hash_bytes: Bytes = list.with_capacity(32)
     for b in hash {
         list.push(mut hash_bytes, b)

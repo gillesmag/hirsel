@@ -1124,7 +1124,7 @@ fn code_law_publish(
     host_name: String,
     job: platform.CodeJob,
     seed: u64,
-) -> bool waits {
+) -> Result[(), platform.PublishFailed] waits {
     let mut client = code_law_client(
         b,
         tasks,
@@ -1136,10 +1136,7 @@ fn code_law_publish(
     let due = std.clock.deadline_after_ms(host.mono_ns(b.time), job.deadline_ms)
     let done = platform.publish_closure(mut client, code, job, due)
     let _ = take client
-    match done {
-        Ok(()) => true,
-        Error(_) => false,
-    }
+    take done
 }
 
 // The independent walk: every key in the bucket, with its bytes.
@@ -1267,7 +1264,7 @@ fn release_is_recorded_only_over_a_complete_closure(
     let f = code_fixture(code, list.new(), list.new())
     // One uncut run counts the requests a whole publish makes.
     let whole = code_law_bucket(tasks, clock, 0xffffffffffffffffu64, false)
-    if !code_law_publish(whole, tasks, code, "s3.test", f.job, 11u64) {
+    if let Error(_) = code_law_publish(whole, tasks, code, "s3.test", f.job, 11u64) {
         return Error("8a: an uncut publish failed")
     }
     let full = code_law_listing(whole, tasks)
@@ -1286,7 +1283,7 @@ fn release_is_recorded_only_over_a_complete_closure(
         for apply in [false, true] {
             let b = code_law_bucket(tasks, clock, after, apply)
             // Request `after + 1` is the cut one, so no stop below `total` leaves a whole run.
-            if code_law_publish(b, tasks, code, "s3.test", f.job, 12u64 + after) {
+            if let Ok(()) = code_law_publish(b, tasks, code, "s3.test", f.job, 12u64 + after) {
                 let _ = s3.bucket.finish(take b)
                 return Error("8a: a publish cut after \(after) requests reported success")
             }
@@ -1295,7 +1292,7 @@ fn release_is_recorded_only_over_a_complete_closure(
                 let _ = s3.bucket.finish(take b)
                 return Error("8a: stopped after \(after) (apply \(apply)): \(why)")
             }
-            if !code_law_publish(b, tasks, code, "spare.test", f.job, 40u64 + after) {
+            if let Error(_) = code_law_publish(b, tasks, code, "spare.test", f.job, 40u64 + after) {
                 let _ = s3.bucket.finish(take b)
                 return Error("8a: the run after a stop at \(after) failed")
             }
@@ -1370,12 +1367,12 @@ fn release_is_recorded_only_over_a_complete_closure(
         let _ = result.unwrap(take put)
     }
     let _ = take seed_client
-    let ok = code_law_publish(b, tasks, prior_code, "s3.test", pf.job, 92u64)
+    let published = code_law_publish(b, tasks, prior_code, "s3.test", pf.job, 92u64)
     let again = code_law_publish(b, tasks, prior_code, "s3.test", pf.job, 93u64)
     let after_prior = code_law_listing(b, tasks)
     let report = s3.bucket.finish(take b)
     let _ = std.dir.remove_all(parent, name)
-    if !ok || !again {
+    if result.is_err(published) || result.is_err(again) {
         return Error("8a: a publish over a present prior failed")
     }
     if let Some(why) = closure_violation(pf, after_prior) {
@@ -1447,8 +1444,8 @@ fn code_law_corrupt(code: Dir, f: CodeFixture, i: u64) waits {
 /// oracle: fleet.md FLT-6 and 9431 SPEC §8 CP: a name is the content hash of its kind. Body
 /// member 2's file holds 64 bytes of the right length with one bit flipped: the publish fails,
 /// and the bucket holds neither that member's key nor the recipe. A recipe file with one bit
-/// flipped likewise fails with no recipe key. With the member's bytes restored, the same
-/// publish writes exactly the closure.
+/// flipped likewise fails with no recipe key. The helper names the corrupt kind in each
+/// refusal. With the bytes restored, the same publish writes exactly the closure.
 @test
 fn publish_puts_no_object_whose_bytes_miss_its_name(
     parent: Dir,
@@ -1460,10 +1457,11 @@ fn publish_puts_no_object_whose_bytes_miss_its_name(
     let f = code_fixture(code, list.new(), list.new())
     code_law_corrupt(code, f, 2u64)
     let b = code_law_bucket(tasks, clock, 0xffffffffffffffffu64, false)
-    if code_law_publish(b, tasks, code, "s3.test", f.job, 61u64) {
+    let Error(body_error) = code_law_publish(b, tasks, code, "s3.test", f.job, 61u64) else {
         let _ = s3.bucket.finish(take b)
         return Error("a publish with a member whose bytes miss its name succeeded")
     }
+    let body_reason = store_tool.publish_refusal(body_error)
     let found = code_law_listing(b, tasks)
     let (bad_key, _) = clone(f.objects[2u64])
     if listed_bytes(found, bad_key) != None {
@@ -1482,9 +1480,15 @@ fn publish_puts_no_object_whose_bytes_miss_its_name(
         return Error("the fixture is not deterministic")
     }
     code_law_corrupt(fixed, g, list.len(g.objects) - 1u64)
-    if code_law_publish(b, tasks, fixed, "s3.test", g.job, 62u64) {
+    let Error(recipe_error) = code_law_publish(b, tasks, fixed, "s3.test", g.job, 62u64) else {
         let _ = s3.bucket.finish(take b)
         return Error("a publish with a recipe whose bytes miss its name succeeded")
+    }
+    let recipe_reason = store_tool.publish_refusal(recipe_error)
+    if !string.contains(body_reason, "body object")
+        || !string.contains(recipe_reason, "recipe object") {
+        let _ = s3.bucket.finish(take b)
+        return Error("wrong mismatch kind for body: \(body_reason)or recipe: \(recipe_reason)")
     }
     if listed_bytes(code_law_listing(b, tasks), g.recipe_key) != None {
         let _ = s3.bucket.finish(take b)
@@ -1493,11 +1497,11 @@ fn publish_puts_no_object_whose_bytes_miss_its_name(
     let _ = std.dir.remove_all(parent, name)
     let whole = fresh_code_dir(parent, mut name)
     let h = code_fixture(whole, list.new(), list.new())
-    let ok = code_law_publish(b, tasks, whole, "s3.test", h.job, 63u64)
+    let published = code_law_publish(b, tasks, whole, "s3.test", h.job, 63u64)
     let done = code_law_listing(b, tasks)
     let _ = s3.bucket.finish(take b)
     let _ = std.dir.remove_all(parent, name)
-    if !ok || !same_keys(h, done) || closure_violation(h, done) != None {
+    if result.is_err(published) || !same_keys(h, done) || closure_violation(h, done) != None {
         return Error("the restored closure was not published whole")
     }
     Ok(())
@@ -1574,11 +1578,11 @@ fn publish_through_head_denied_puts_create_only(
         let _ = result.unwrap(take put)
     }
     let _ = take seed_client
-    let ok = code_law_publish(b, tasks, code, "s3.test", pf.job, 96u64)
+    let published = code_law_publish(b, tasks, code, "s3.test", pf.job, 96u64)
     let found = code_law_listing(b, tasks)
     let report = s3.bucket.finish(take b)
     let _ = std.dir.remove_all(parent, name)
-    if !ok {
+    if result.is_err(published) {
         return Error("a publish whose HEADs were answered 403 failed")
     }
     if let Some(why) = closure_violation(pf, found) {
