@@ -777,3 +777,150 @@ pub fn ping(n: Net, e: Env, addr: Addr) -> Result[Socket, NetError] waits {
     );
     assert_eq!(snapshot(), before);
 }
+
+#[test]
+fn library_assets_export_direct_verified_and_reviewed() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha256};
+
+    let law = PackageLaw::new();
+    let js = vec![b' '; 79000];
+    let write = |version: &str, wasm: &[u8]| {
+        law.library(
+            "gfx",
+            "fixture.test/gfx",
+            version,
+            "pub fn answer() -> u64 { 7u64 }\n",
+            r#"dependencies: [], assets: Some(["web/load.js", "web/cmd.wasm"]),"#,
+        );
+        law.write("gfx/web/load.js", &js);
+        law.write("gfx/web/cmd.wasm", wasm);
+        law.fixture("gfx", "app/gfx.hpkg")
+            .split_whitespace()
+            .last()
+            .unwrap()
+            .to_owned()
+    };
+    law.app("app", "");
+    let pin = write("1.0.0", b"\0asm");
+    law.app(
+        "app",
+        &format!("dependencies: [{}],", exact_row("gfx", 1, &pin)),
+    );
+    PackageLaw::pass(law.run(&["check", "app"]));
+    let export = |alias, out| {
+        law.run(&[
+            "assets", "export", "app", "--frozen", "--from", alias, "--output", out,
+        ])
+    };
+    let changed = write("1.0.1", b"\0asm!");
+    // A changed locator must not replace the frozen bytes.
+    PackageLaw::pass(export("gfx", "out"));
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(law.path("out/assets.json")).unwrap()).unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, (path, body)) in rows.iter().zip([
+        ("web/cmd.wasm", &b"\0asm"[..]),
+        ("web/load.js", js.as_slice()),
+    ]) {
+        let digest = Sha256::digest(body);
+        assert_eq!(
+            fs::read(law.path(&format!("out/gfx/{path}"))).unwrap(),
+            body
+        );
+        assert_eq!(
+            *row,
+            serde_json::json!({
+                "alias":"gfx","package":"fixture.test/gfx","version":"1.0.0","root":pin,
+                "path":path, "bytes":body.len(), "sha256":hirsel_core_ids::hex::encode(&digest),
+                "sri":format!("sha256-{}",STANDARD.encode(digest)),
+            })
+        );
+    }
+    let refused = export("gfx", "out");
+    assert_eq!(refused.0, Some(2));
+    assert!(refused.2.contains("absent or empty"), "{refused:?}");
+    let audit = PackageLaw::pass(law.run(&["audit", "app", "--frozen"]));
+    assert!(
+        audit.contains("ships 2 assets, 79004 bytes: web/cmd.wasm, web/load.js"),
+        "{audit}"
+    );
+    let update = PackageLaw::pass(result(
+        invocation_command(&law, "app", "update", &["gfx", "--plan"])
+            .output()
+            .unwrap(),
+    ));
+    assert!(
+        update.contains(&changed)
+            && update.contains("ships 2 assets, 79005 bytes: web/cmd.wasm, web/load.js"),
+        "{update}"
+    );
+
+    let shell = floor_fixture(
+        "shell",
+        [1, 0, 0],
+        "",
+        "pub fn ok() -> bool { true }\n",
+        Some(("gfx", [1, 0, 0], &pin)),
+    );
+    let body = fs::read(law.path(&package_entry("packages", &pin))).unwrap();
+    law.write("app/shell.hpkg", package_bundle(&[&shell, &body]));
+    law.app(
+        "app",
+        &format!(
+            "dependencies: [{}],",
+            exact_row("shell", 1, &fixture_root(&shell))
+        ),
+    );
+    PackageLaw::pass(law.run(&["lock", "app"]));
+    for (alias, reason) in [
+        ("shell", "ships no assets"),
+        ("gfx", "not a direct dependency"),
+    ] {
+        let refusal = export(alias, "refused");
+        assert_eq!(refusal.0, Some(2), "{refusal:?}");
+        assert!(refusal.2.contains(reason), "{refusal:?}");
+        assert!(!law.path("refused").exists());
+    }
+}
+
+#[test]
+fn library_assets_git_matches_member_and_refuses_links() {
+    let law = PackageLaw::new();
+    let server = GitServer::start(&law);
+    let manifest = JSON_MANIFEST.replace("charge:", r#"assets: Some(["web/main.js"]), charge:"#);
+    let tree = Tree::default()
+        .file("hirsel.hcfg", &manifest)
+        .file("json.hirsel", PACKAGE_X_SOURCE)
+        .file("web/main.js", "abc");
+    let (repo, rev) = built(tree.clone());
+    server.serve("alpha.test/assets", repo);
+    app_at(&law, "app");
+    let added = PackageLaw::pass(server.add(
+        &law,
+        "app",
+        &[&format!("git+https://alpha.test/assets#{rev}"), "--json"],
+    ));
+    law.write("member/hirsel.hcfg", manifest);
+    law.write("member/json.hirsel", PACKAGE_X_SOURCE);
+    law.write("member/web/main.js", "abc");
+    let packed = law.fixture("member", "member.hpkg");
+    let root = packed.split_whitespace().last().unwrap();
+    assert!(added.contains(root), "{added}");
+    assert!(law.encoded(root).ends_with(b"\x01\x0bweb/main.js\x03abc"));
+    let (repo, rev) = built(
+        tree.link("web/main.js", "real.js")
+            .file("web/real.js", "abc"),
+    );
+    server.serve("alpha.test/linked", repo);
+    app_at(&law, "other");
+    let refusal = server.add(
+        &law,
+        "other",
+        &[&format!("git+https://alpha.test/linked#{rev}")],
+    );
+    assert!(
+        refusal.0 != Some(0) && refusal.2.contains("regular file"),
+        "{refusal:?}"
+    );
+}

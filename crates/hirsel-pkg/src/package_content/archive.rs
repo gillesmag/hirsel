@@ -765,7 +765,7 @@ mod short_reads {
                 assert_eq!(last_len, *bytes, "{id}");
                 assert!(
                     last_cap <= *bytes,
-                    "{id}: {last_cap} reserved for {bytes} decoded bytes"
+                    "{id}: {last_cap} reserved for {bytes} bytes"
                 );
                 let (canonical_root, canonical) =
                     library.content.inventory().unwrap().encode().unwrap();
@@ -919,13 +919,14 @@ mod short_reads {
             "archive",
             "reviewed_short_reads",
             "zstd-frame",
-            "package-content-v6",
+            "package-content-v7",
         )
         .unwrap();
         let mut success_cells = 0;
         let mut encodings = BTreeSet::new();
         let mut roots = BTreeSet::new();
         let mut truncated = BTreeSet::new();
+        let mut asset_refusals = BTreeSet::new();
         for (case, frame) in cases {
             let id = &case.id;
             assert_eq!(case.setup.lengths, ["known", "unknown"], "{id}");
@@ -967,27 +968,26 @@ mod short_reads {
                     }
                     Expected::Refused { reason, output } => {
                         assert!(matches!(output.as_str(), "some" | "none"), "{id}");
-                        assert_eq!(
-                            refusal.unwrap(),
-                            format!("bad compressed entry 0: {reason}"),
-                            "{id}"
-                        );
+                        if id.starts_with("asset-") {
+                            assert_eq!(&refusal.unwrap(), reason, "{id}");
+                            asset_refusals.insert(id.clone());
+                        } else {
+                            let message = format!("bad compressed entry 0: {reason}");
+                            assert_eq!(refusal.unwrap(), message, "{id}");
+                            truncated.insert(output.clone());
+                        }
                     }
                 }
             }
-            match case.expected {
-                Expected::Decoded { root, .. } => {
-                    roots.insert(root);
-                    encodings.insert(frame);
-                }
-                Expected::Refused { output, .. } => {
-                    truncated.insert(output);
-                }
+            if let Expected::Decoded { root, .. } = case.expected {
+                roots.insert(root);
+                encodings.insert(frame);
             }
         }
         assert_eq!(success_cells, 8);
         assert_eq!(encodings.len(), 2);
         assert_eq!(roots.len(), 1);
         assert_eq!(truncated.len(), 2);
+        assert_eq!(asset_refusals.len(), 5);
     }
 }

@@ -712,7 +712,8 @@ pub fn run(
         };
         let finding = findings.get(id);
         let card = checked.cards.remove(&id.compiler_id());
-        if card.is_none() && finding.is_none() {
+        let assets = crate::assets::note(&resolution, id);
+        if card.is_none() && finding.is_none() && assets.is_none() {
             continue;
         }
         if selected == Some(id) {
@@ -727,7 +728,7 @@ pub fn run(
             packages.push(serde_json::json!({
                 "id": id.to_string(), "version": version, "root": root, "source": source,
                 "min_hirsel": minimum,
-                "registry": finding, "bindings": bindings, "tested": tested, "card": card.as_ref().map(card_json),
+                "assets": assets, "registry": finding, "bindings": bindings, "tested": tested, "card": card.as_ref().map(card_json),
             }));
         } else {
             printed = true;
@@ -753,6 +754,9 @@ pub fn run(
             }
             if let Some(finding) = finding {
                 crate::package_audit::registry::report(finding, id);
+            }
+            if let Some(note) = assets {
+                println!("  {note}");
             }
             if let Some(card) = card {
                 print_card(&card);

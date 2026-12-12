@@ -645,7 +645,25 @@ impl Graph<'_> {
                     },
                 );
             }
+            let mut assets = BTreeMap::new();
+            let mut remaining = crate::package_content::ASSET_BYTES;
+            for path in &draft.package.assets {
+                let body = self
+                    .snapshot
+                    .asset(&draft.dir, path, remaining)
+                    .map_err(|missed| {
+                        self.missed(
+                            missed,
+                            &format!("{}: assets: {path:?}", draft.manifest_path.display()),
+                            "package",
+                            "a regular file",
+                        )
+                    })?;
+                remaining -= body.len();
+                assets.insert(path.clone(), bytes::Bytes::copy_from_slice(&body));
+            }
             let content = Content {
+                assets,
                 comptime: draft.package.comptime,
                 id: member_id.clone(),
                 version: draft.package.version.clone(),

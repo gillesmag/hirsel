@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "local/docbench",
     version: "1.0.0",
-    min_hirsel: "0.5.0",
+    min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [
@@ -11,13 +11,8 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/doc",
                 major: 1,
-                root: "sha256:e5cf4738ff3aeb22a5cbaf01873767b1690063efd4c2615f67b02fef828a5bff",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/doc",
-                    rev: "5f942314c36aa72adb7bddf3743325901a3f3f7f",
-                    reference: None,
-                    dir: None,
-                ),
+                root: "sha256:e7f847e0b3912dfac282267c84da88cb64996317b4787a727bcfdcefa3c6e581",
+                locator: Store,
                 authority: [],
             ),
         ),

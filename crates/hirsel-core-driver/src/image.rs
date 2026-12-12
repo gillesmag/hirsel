@@ -776,7 +776,7 @@ fn source_package_image_uses_the_captured_text_and_name() {
             authority: Vec::new(),
             root: None,
             foreign: ContentHash::of_bytes(b"changed foreign stamp"),
-            published_bindings: BTreeMap::new(),
+            published_sources: None,
             foreign_inputs: BTreeMap::new(),
             program_exports: BTreeMap::new(),
             stated_loops: false,
@@ -821,4 +821,67 @@ fn bind_record_sites(product: &mut DefinitionProduct, headers: &reuse::Headers) 
             Some(((source, item), path))
         })
         .collect();
+}
+
+#[test]
+fn library_assets_preserve_published_image_and_checker_keys() {
+    use hirsel_pkg::{package_dir::PackageDir, package_workspace::Workspace};
+    use hirsel_pkg_registry::{package_resolve::Resolution, package_sources::PackageSources};
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let store = PackageSources::new(Some(base.join("store"))).unwrap();
+    let keys = |asset: Option<u8>, value: u8| {
+        let field = if let Some(byte) = asset {
+            fs::write(base.join("x.bin"), [byte]).unwrap();
+            r#"assets: Some(["x.bin"]),"#
+        } else {
+            ""
+        };
+        fs::write(
+            base.join("hirsel.hcfg"),
+            format!(
+                r#"pkg_v1.Package(name: "fixture.test/demo",
+            version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1,
+            sources: [("demo.hirsel", "demo")], dependencies: [], {field})"#
+            ),
+        )
+        .unwrap();
+        fs::write(
+            base.join("demo.hirsel"),
+            format!("pub fn answer() -> u64 {{ {value}u64 }}\n"),
+        )
+        .unwrap();
+        let workspace = Workspace::discover(base).unwrap().unwrap();
+        let id = workspace.selected().unwrap().clone();
+        let mut resolution = Resolution::resolve_pack(workspace, store.clone(), true, &id).unwrap();
+        let (_, archive) = resolution.make_archive(&id).unwrap();
+        let manifest = PackageDir::from_archive(&archive, || Ok(None))
+            .unwrap()
+            .package;
+        let stamp = stamp(&manifest, None, None, false).unwrap();
+        let ns = manifest.namespace.as_ref().unwrap();
+        assert_eq!(ns.root, Some(ContentHash(archive.head.0)));
+        let keys = (stamp.hash, stamp.content, ns.foreign);
+        let inputs = CorpusManifest {
+            core: PackageId::v1("core"),
+            packages: vec![manifest],
+        };
+        let env =
+            crate::reuse::environment(&inputs, ContentHash::default(), Default::default()).unwrap();
+        (archive.head, keys, env)
+    };
+    let original = keys(None, 7);
+    let add = keys(Some(1), 7);
+    let edit = keys(Some(2), 7);
+    assert_ne!(original.0, add.0);
+    assert_ne!(add.0, edit.0);
+    for (_, stamps, env) in [original, add] {
+        assert_eq!(stamps, edit.1);
+        assert_eq!(env, edit.2);
+    }
+    let source = keys(Some(2), 8);
+    assert_ne!(edit.1.0, source.1.0);
+    assert_ne!(edit.2, source.2);
 }

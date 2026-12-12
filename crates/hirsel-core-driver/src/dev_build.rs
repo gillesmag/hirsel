@@ -157,13 +157,13 @@ impl<'a> Build<'a> {
     ) -> io::Result<bool> {
         // The ordinary request may reuse checks across a change to an
         // authority ceiling and apply the new policy afterwards. Skipping
-        // the whole build requires the ceilings and published pins too.
+        // the whole build also requires unchanged ceilings and published sources.
         let policy: Vec<_> = inputs
             .packages
             .iter()
             .filter_map(|package| {
                 let ns = package.namespace.as_ref()?;
-                Some((&package.package, &ns.authority, &ns.published_bindings))
+                Some((&package.package, &ns.authority, &ns.published_sources))
             })
             .collect();
         let snapshot = crate::native::key("hirsel.dev-build.v1", &(snapshot, policy))?;

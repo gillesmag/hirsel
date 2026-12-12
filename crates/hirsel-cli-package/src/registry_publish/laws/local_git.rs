@@ -123,7 +123,7 @@ fn publish_local_git_proves_the_exact_closure_and_cold_install_needs_no_git() {
     let manifest = |root: &str, source: &str, selection: &str| {
         format!(
             r#"
-pkg_v1.Package(name: "fixture.test/root", version: "1.2.3", min_hirsel: "0.5.0",
+pkg_v1.Package(name: "fixture.test/root", version: "1.2.3", min_hirsel: "0.6.0",
     charge: ChargeV1, sources: [("lib.hirsel", "lib")],
     dependencies: [("left", Published(package: "fixture.test/left", major: 1,
         root: "{root}", locator: {source}, authority: [Clock, Net]))], {selection})

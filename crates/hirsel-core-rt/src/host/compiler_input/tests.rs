@@ -33,10 +33,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Registry 4406's FIRST_C package `acme.dev/leaf` 1.0.0, re-encoded as content v6 (minimum
-// 0.5.0, default comptime allowances); ROOT is its `hirsel.library-root.v1` digest.
-const ROOT: &[u8] = b"b893a19c9ec8b8f70c115e6692424197b8b7878cf83526b66e21982f111a9431";
-const CONTENT: &str = "060005000d61636d652e6465762f6c65616601000000096368617267652d7631808080088080802080208080801000010b6c6561662e68697273656c01046c6561661a70756220666e206f6e652829202d3e20753634207b2031207d0a00";
+// Registry 4406's FIRST_C package `acme.dev/leaf` 1.0.0, re-encoded as content v7 (minimum
+// 0.6.0, default comptime allowances); ROOT is its `hirsel.library-root.v1` digest.
+const ROOT: &[u8] = b"57c38ea96024c844cbfdffc2f8a7378460fa7dd65b3d3c83dfc0116a2ee508ab";
+const CONTENT: &str = "070006000d61636d652e6465762f6c65616601000000096368617267652d7631808080088080802080208080801000010b6c6561662e68697273656c01046c6561661a70756220666e206f6e652829202d3e20753634207b2031207d0a0000";
 
 fn pair(ctx: &mut Context, files: &mut Files) -> (UnixStream, u64) {
     let pair = unsafe { hirsel_core_compiler_library_pipe(ctx, 1, 0) };

@@ -11,7 +11,7 @@ fn package_topics_validate_and_do_not_enter_canonical_content() {
     let path = dir.path().join("hirsel.hcfg");
     let manifest = |fields: &str| {
         format!(
-            "pkg_v1.Package(name: \"fixture.test/demo\", version: \"1.0.0\", min_hirsel: \"0.5.0\", \
+            "pkg_v1.Package(name: \"fixture.test/demo\", version: \"1.0.0\", min_hirsel: \"0.6.0\", \
              charge: ChargeV1, sources: [(\"demo.hirsel\", \"demo\")], dependencies: [], {fields})"
         )
     };
@@ -71,6 +71,7 @@ fn minimum_covers_a_transitive_selected_floor_not_just_its_tested_root() {
     let high = Core::new(0, 5, 1);
     let install = |name: &str, version: &str, min_hirsel, bindings| {
         let content = Content {
+            assets: Default::default(),
             comptime: Default::default(),
             id: Id {
                 name: name.into(),
@@ -151,6 +152,7 @@ fn published_toolchain_edge_reaches_the_source_workspace_member() {
         major: 1,
     };
     let mcp = Content {
+        assets: Default::default(),
         comptime: Default::default(),
         id: Id {
             name: "fixture.test/mcp".into(),
@@ -314,7 +316,7 @@ fn source_toolchain_member_uses_its_own_bindings_in_lock_and_pack() {
     .unwrap();
     fs::write(
         app.join("hirsel.hcfg"),
-        r#"pkg_v1.Package(name: "fixture.test/app", version: "1.0.0", min_hirsel: "0.5.0",
+        r#"pkg_v1.Package(name: "fixture.test/app", version: "1.0.0", min_hirsel: "0.6.0",
             charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [
                 ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
             ])"#,
@@ -368,7 +370,7 @@ fn package_member_root_enforces_content_file_limit() {
     use crate::package_workspace::Workspace;
 
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join(crate::package_dir::MANIFEST), r#"pkg_v1.Package(name: "fixture.test/demo", version: "1.0.0", min_hirsel: "0.5.0", charge: ChargeV1, sources: [("demo.hirsel", "demo")], dependencies: [])"#).unwrap();
+    std::fs::write(dir.path().join(crate::package_dir::MANIFEST), r#"pkg_v1.Package(name: "fixture.test/demo", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1, sources: [("demo.hirsel", "demo")], dependencies: [])"#).unwrap();
     std::fs::write(dir.path().join("demo.hirsel"), "").unwrap();
     let mut workspace = Workspace::discover(dir.path()).unwrap().unwrap();
     let id = workspace.member.clone().unwrap();
@@ -378,9 +380,9 @@ fn package_member_root_enforces_content_file_limit() {
         module: vec!["m".into()],
         bytes: bytes::Bytes::new(),
     };
-    // C v6, minimum 0.5.0, fixture.test/demo 1.0.0, charge-v1, no bindings, and a 65,537-file count.
+    // C v7, minimum 0.6.0, fixture.test/demo 1.0.0, charge-v1, no bindings, and a 65,537-file count.
     let mut wire =
-        b"\x06\x00\x05\x00\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x80\x80\x80\x08\x80\x80\x80 \x80 \x80\x80\x80\x10\x00\x81\x80\x04"
+        b"\x07\x00\x06\x00\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x80\x80\x80\x08\x80\x80\x80 \x80 \x80\x80\x80\x10\x00\x81\x80\x04"
             .to_vec();
     for index in 0..65_537 {
         let path = format!("{index:05}.hirsel");
@@ -389,8 +391,8 @@ fn package_member_root_enforces_content_file_limit() {
         wire.extend_from_slice(b"\x01\x01m\x00");
         content.files.insert(path, source.clone());
     }
-    wire.push(0); // No foreign modules.
-    assert_eq!(wire.len(), 1_114_184);
+    wire.extend([0, 0]); // No foreign modules or assets.
+    assert_eq!(wire.len(), 1_114_185);
     let store = PackageSources::new(Some(dir.path().join("packages"))).unwrap();
     let mut resolution = Resolution::resolve(workspace, store, false).unwrap();
     assert_eq!(
@@ -401,8 +403,8 @@ fn package_member_root_enforces_content_file_limit() {
     let content = &mut resolution.workspace.members.get_mut(&id).unwrap().content;
     content.files.pop_last().unwrap();
     wire[51] = 0x80; // First byte of the canonical 65,536 count.
-    wire.truncate(wire.len() - 18);
-    wire.push(0);
+    wire.truncate(wire.len() - 19);
+    wire.extend([0, 0]);
     assert_eq!(resolution.member_root(&id).unwrap(), Root::of(&wire));
 }
 
@@ -483,7 +485,7 @@ fn compiler_pin_preserves_package_content_and_lock() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("demo.hirsel"), "").unwrap();
     let expected_root = Root::of(
-        b"\x06\x00\x05\x00\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x80\x80\x80\x08\x80\x80\x80 \x80 \x80\x80\x80\x10\x00\x01\x0bdemo.hirsel\x01\x04demo\x00\x00",
+        b"\x07\x00\x06\x00\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x80\x80\x80\x08\x80\x80\x80 \x80 \x80\x80\x80\x10\x00\x01\x0bdemo.hirsel\x01\x04demo\x00\x00\x00",
     );
     let expected_lock = concat!(
         "// hirsel.lock: written by hirsel; do not edit.\n",
@@ -504,7 +506,7 @@ fn compiler_pin_preserves_package_content_and_lock() {
         r#"toolchain: Some(ToolchainPin(request: "pre", release: "1.0.0-pre", record_sha256: "abababababababababababababababababababababababababababababababab")),"#,
     ] {
         std::fs::write(dir.path().join("hirsel.hcfg"), format!(
-            r#"pkg_v1.Package({pin} name: "fixture.test/demo", version: "1.0.0", min_hirsel: "0.5.0", charge: ChargeV1, sources: [("demo.hirsel", "demo")], dependencies: [])"#,
+            r#"pkg_v1.Package({pin} name: "fixture.test/demo", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1, sources: [("demo.hirsel", "demo")], dependencies: [])"#,
         )).unwrap();
         let workspace = Workspace::discover(dir.path()).unwrap().unwrap();
         let id = workspace.member.clone().unwrap();
@@ -584,8 +586,8 @@ fn package_description_is_a_nonempty_single_line() {
 }
 
 /// L57 (MIN-3): items 1 and 2 decide before anything else is read. Hand-built `C` with
-/// encoding version 7 and bytes after the minimum that no version reads; old version 5 is
-/// refused as `unknown version 5`.
+/// encoding version 8 and bytes after the minimum that no version reads; old version 6 is
+/// refused as `unknown version 6`.
 #[test]
 fn package_l57_minimum_decides_before_the_encoding_version() {
     use crate::package_content::Content;
@@ -593,7 +595,7 @@ fn package_l57_minimum_decides_before_the_encoding_version() {
 
     let release = HirselVersion::from_release(Some("0.4.4")).unwrap();
     let future =
-        |minimum: &[u8]| bytes::Bytes::from([&[7][..], minimum, b"\xff\xff\xff garbage"].concat());
+        |minimum: &[u8]| bytes::Bytes::from([&[8][..], minimum, b"\xff\xff\xff garbage"].concat());
     // 999.0.0 is unsatisfied by 0.4.4: the minimum refusal, not the unknown version.
     assert_eq!(
         Content::decode_for(&future(b"\xe7\x07\x00\x00"), false, &release)
@@ -605,19 +607,19 @@ fn package_l57_minimum_decides_before_the_encoding_version() {
         Content::decode_for(&future(b"\x00\x04\x04"), false, &release)
             .err()
             .unwrap(),
-        "unknown version 7"
+        "unknown version 8"
     );
-    // Version 5 is retired (/wholehog): refused as unknown version 5.
-    let version_5 = bytes::Bytes::from_static(
-        b"\x05\x00\x04\x04\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x00\x01\x0bdemo.hirsel\x01\x04demo\x00\x00",
+    // Version 6 is retired (/wholehog): refused as unknown version 6.
+    let version_6 = bytes::Bytes::from_static(
+        b"\x06\x00\x05\x00\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x80\x80\x80\x08\x80\x80\x80 \x80 \x80\x80\x80\x10\x00\x01\x0bdemo.hirsel\x01\x04demo\x00\x00",
     );
     assert_eq!(
-        Content::decode_for(&version_5, false, &release)
+        Content::decode_for(&version_6, false, &release)
             .err()
             .unwrap(),
-        "unknown version 5"
+        "unknown version 6"
     );
-    // A version below 6 is refused before reading its second byte as a minimum.
+    // A version below 7 is refused before reading its second byte as a minimum.
     let version_3 = bytes::Bytes::from_static(b"\x03\xe7\x07\x00\x00");
     assert_eq!(
         Content::decode_for(&version_3, false, &release)
@@ -628,7 +630,7 @@ fn package_l57_minimum_decides_before_the_encoding_version() {
 }
 
 #[test]
-fn package_store_v5_entry_reports_unknown_encoding_not_damaged() {
+fn package_store_v6_entry_reports_unknown_encoding_not_damaged() {
     use crate::package_content::Root;
     use crate::package_resolve::Resolution;
     use crate::package_sources::PackageSources;
@@ -644,20 +646,20 @@ fn package_store_v5_entry_reports_unknown_encoding_not_damaged() {
     )
     .unwrap();
 
-    // Intact v5 content bytes whose SHA-256 matches its store root.
-    let version_5 = b"\x05\x00\x04\x04\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x00\x01\x0bdemo.hirsel\x01\x04demo\x00\x00";
-    let v5_root = Root::of(version_5);
+    // Intact v6 content bytes whose SHA-256 matches its store root.
+    let version_6 = b"\x06\x00\x05\x00\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x80\x80\x80\x08\x80\x80\x80 \x80 \x80\x80\x80\x10\x00\x01\x0bdemo.hirsel\x01\x04demo\x00\x00";
+    let v6_root = Root::of(version_6);
     let store = PackageSources::new(Some(store_dir.clone())).unwrap();
-    store.cache.install_entry(v5_root, version_5).unwrap();
+    store.cache.install_entry(v6_root, version_6).unwrap();
 
     let direct_err = store
         .cache
-        .read(v5_root)
+        .read(v6_root)
         .err()
-        .expect("v5 entry must be refused as unsupported encoding");
+        .expect("v6 entry must be refused as unsupported encoding");
     assert!(
-        direct_err.to_string().contains("unknown encoding 5"),
-        "expected unknown encoding 5, got: {direct_err}"
+        direct_err.to_string().contains("unknown encoding 6"),
+        "expected unknown encoding 6, got: {direct_err}"
     );
 
     std::fs::write(
@@ -666,10 +668,10 @@ fn package_store_v5_entry_reports_unknown_encoding_not_damaged() {
             r#"pkg_v1.Package(
     name: "local/app",
     version: "1.0.0",
-    min_hirsel: "0.5.0",
+    min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
-    dependencies: [("demo", Published(package: "fixture.test/demo", major: 1, root: "{v5_root}", locator: Store, authority: []))],
+    dependencies: [("demo", Published(package: "fixture.test/demo", major: 1, root: "{v6_root}", locator: Store, authority: []))],
 )
 "#
         ),
@@ -679,21 +681,21 @@ fn package_store_v5_entry_reports_unknown_encoding_not_damaged() {
     let workspace = Workspace::discover(&app_dir).unwrap().unwrap();
     let error = Resolution::resolve(workspace, store.clone(), true)
         .err()
-        .expect("resolving v5 root must fail")
+        .expect("resolving v6 root must fail")
         .to_string();
     assert!(
-        error.contains("unknown encoding 5"),
-        "expected unknown encoding 5, got: {error}"
+        error.contains("unknown encoding 6"),
+        "expected unknown encoding 6, got: {error}"
     );
     assert!(
         !error.contains("damaged in the package store"),
-        "must not misreport v5 entry as store damage: {error}"
+        "must not misreport v6 entry as store damage: {error}"
     );
 
     // A genuinely corrupted store entry (hash mismatch) still reports store damage.
-    let mut flipped = version_5.to_vec();
+    let mut flipped = version_6.to_vec();
     flipped[0] ^= 0xff;
-    store.cache.install_entry(v5_root, &flipped).unwrap();
+    store.cache.install_entry(v6_root, &flipped).unwrap();
     let workspace = Workspace::discover(&app_dir).unwrap().unwrap();
     let damaged = Resolution::resolve(workspace, store, true)
         .err()
@@ -706,7 +708,7 @@ fn package_store_v5_entry_reports_unknown_encoding_not_damaged() {
 }
 
 /// FFI-2 / packages §1: two packages that differ only in an archive row's `system` list
-/// have distinct canonical `C` roots, matching hand-encoded C v6 bytes.
+/// have distinct canonical `C` roots, matching hand-encoded C v7 bytes.
 #[test]
 fn system_library_list_enters_the_package_root() {
     use crate::package_content::{Content, Root};
@@ -715,7 +717,7 @@ fn system_library_list_enters_the_package_root() {
     use crate::package_workspace::Workspace;
     use hirsel_core_ids::hirsel_version::HirselVersion;
 
-    let release = HirselVersion::from_release(Some("0.5.0")).unwrap();
+    let release = HirselVersion::from_release(Some("0.6.0")).unwrap();
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("native.hirsel"), "").unwrap();
     std::fs::write(dir.path().join("libdemo.a"), b"abc").unwrap();
@@ -728,7 +730,7 @@ fn system_library_list_enters_the_package_root() {
                 r#"pkg_v1.Package(
     name: "fixture.test/demo",
     version: "1.0.0",
-    min_hirsel: "0.5.0",
+    min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [("native.hirsel", "native")],
     dependencies: [],
@@ -756,7 +758,7 @@ fn system_library_list_enters_the_package_root() {
         res.member_root(&id).unwrap()
     };
     let hand_c = |system: &[&str]| {
-        let mut out = b"\x06\x00\x05\x00\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x80\x80\x80\x08\x80\x80\x80 \x80 \x80\x80\x80\x10\x00\x01\x0dnative.hirsel\x01\x06native\x00".to_vec();
+        let mut out = b"\x07\x00\x06\x00\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x80\x80\x80\x08\x80\x80\x80 \x80 \x80\x80\x80\x10\x00\x01\x0dnative.hirsel\x01\x06native\x00".to_vec();
         // 1 foreign module `native`, prefix `hd_`, containment 0 (native), thread 1 (Own), 1 row.
         out.extend_from_slice(b"\x01\x01\x06native\x03hd_\x00\x01\x01");
         out.extend_from_slice(b"\x18x86_64-unknown-linux-gnu\x09libdemo.a");
@@ -766,7 +768,7 @@ fn system_library_list_enters_the_package_root() {
             out.push(lib.len() as u8);
             out.extend_from_slice(lib.as_bytes());
         }
-        out.extend_from_slice(b"\x03abc");
+        out.extend_from_slice(b"\x03abc\x00");
         out
     };
     let without = build_root("");
@@ -820,7 +822,7 @@ fn package_l60_pack_refuses_a_minimum_below_the_encodings_first_reader() {
     assert_eq!(
         res.make_archive(&id).err().unwrap(),
         format!(
-            "{manifest}: min_hirsel: this Hirsel writes package encoding 6, which Hirsel 0.5.0 first reads; declare at least \"0.5.0\""
+            "{manifest}: min_hirsel: this Hirsel writes package encoding 7, which Hirsel 0.6.0 first reads; declare at least \"0.6.0\""
         )
     );
 }

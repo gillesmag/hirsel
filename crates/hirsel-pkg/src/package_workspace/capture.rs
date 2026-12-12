@@ -327,7 +327,26 @@ pub(super) fn capture_member(
             },
         );
     }
+    let mut assets = BTreeMap::new();
+    let mut remaining = crate::package_content::ASSET_BYTES;
+    for path in &package.assets {
+        let error = |e| file_error(manifest_path, "assets:", path, &e);
+        let opened =
+            crate::package_files::walk_with_links(dir, Path::new(path), false).map_err(error)?;
+        if opened.length() > remaining as u64 {
+            return Err(crate::package_content::ASSET_OVERFLOW.into());
+        }
+        let (bytes, identity) = opened
+            .read_vec(remaining.min(budget.limit()))
+            .map_err(error)?;
+        remaining -= bytes.len();
+        budget.debit(bytes.len())?;
+        inputs.insert(identity);
+        hirsel_core_ids::input_watch::file(&manifest_path.with_file_name(path), Some(&bytes));
+        assets.insert(path.clone(), bytes.into());
+    }
     let content = Content {
+        assets,
         comptime: package.comptime,
         id: id.clone(),
         version: package.version.clone(),

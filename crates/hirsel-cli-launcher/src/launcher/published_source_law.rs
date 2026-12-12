@@ -13,6 +13,7 @@ const ID: &str = "fixture.test/json@1";
 /// An empty library `fixture.test/json@1` version 1.0.0, as its root and encoded bytes.
 fn library(source: &'static str) -> (Root, Vec<u8>) {
     let content = Content {
+        assets: Default::default(),
         comptime: Default::default(),
         id: Id {
             name: "fixture.test/json".into(),

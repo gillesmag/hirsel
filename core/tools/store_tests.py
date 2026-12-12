@@ -84,7 +84,7 @@ def _decode_vendored(path, expected_hex):
     def read_module():
         return [read_text() for _ in range(read_num())]
 
-    if (version := read_num()) != 6:
+    if (version := read_num()) != 7:
         raise ValueError(f'{path}: unknown version {version}; publisher must repack')
     _min = (read_num(), read_num(), read_num())
     name = read_text()
@@ -115,6 +115,7 @@ def _decode_vendored(path, expected_hex):
         mod = read_module()
         body = read_frame()
         files.append((rel, mod, body))
+    # The source corpus ends at item 6. Foreign artifacts and assets are opaque here.
     assert at <= n
     return name, major, comptime, deps, files
 

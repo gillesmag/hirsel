@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "local/app",
     version: "1.0.0",
-    min_hirsel: "0.4.4",
+    min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [("main.hirsel", "main"), ("auth.hirsel", "auth")],
     dependencies: [
@@ -10,13 +10,8 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/assets",
                 major: 1,
-                root: "sha256:0c75c4056e00fae99196ceb9098a7dd45762d88b0a8fce78369a74f45656963a",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/assets",
-                    rev: "c197a1f0bf607dd200afb3d047f313073ddc232b",
-                    reference: None,
-                    dir: None,
-                ),
+                root: "sha256:824d5d896962e61293cae8f05f16106e01997a035622d4f466f833f6cee25465",
+                locator: Store,
                 authority: [Dir, Stderr],
             ),
         ),

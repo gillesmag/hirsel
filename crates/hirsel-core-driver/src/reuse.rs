@@ -412,7 +412,7 @@ pub fn environment(
                     (
                         &n.version,
                         &n.aliases,
-                        n.root,
+                        n.published_sources,
                         n.foreign,
                         n.stated_loops,
                         &n.test_aliases,

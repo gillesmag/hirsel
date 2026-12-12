@@ -49,7 +49,7 @@ The identity's major is `MAJOR`. The version, including its prerelease, enters `
 **Encoding.** In `C`, a number is unsigned LEB128 with no redundant byte, and a text is its
 byte length as such a number followed by its UTF-8 bytes. `C` holds, in order:
 
-1. the encoding version, the number 6;
+1. the encoding version, the number 7;
 2. the package's minimum Hirsel: `MAJOR`, `MINOR` and `PATCH` as numbers. Every later
    encoding version keeps items 1 and 2 at these positions;
 3. the package's name, a text, then its version: `MAJOR`, `MINOR` and `PATCH` as numbers and
@@ -77,6 +77,9 @@ byte length as such a number followed by its UTF-8 bytes. `C` holds, in order:
    archive's bytes (their length as a number, then the raw bytes). Tag `1` (contained) is followed by its
    module row: the file's path (a text), the 32-byte pin, and the module's bytes (their length
    as a number, then the raw bytes).
+8. its **assets**, encoded as a count followed by rows in strictly increasing bytewise
+   path order. Each row holds the path as text and the byte length as a number followed
+   by the raw bytes. The count is mandatory, including zero. EOF follows this item.
 
 Foreign modules are in strictly ascending order of module path, compared component by
 component, each component by its UTF-8 bytes bytewise, and a path that is a proper prefix of
@@ -103,17 +106,27 @@ logged under its version can supply a floor when publishing
 ([registry admission](registry.md#2-compiler-admission)). Decoders accept
 both binding tags from any source.
 
-**Inventory.** Include exactly the listed `sources` and `foreign` artifacts for all
+**Inventory.** Include exactly the listed `sources`, `assets` and `foreign` artifacts for all
 targets, with their original bytes and module assignments. Test-only files are excluded
 even when they join a library module. Expand inherited values (§4) and encode member
-bindings by root (§6). Only the manifest fields in items 2–7 enter `C`. Permissions,
+bindings by root (§6). Only the manifest fields in items 2–8 enter `C`. Permissions,
 timestamps, ownership, unlisted files and directory enumeration order have no effect.
 
-**Path rules.** A listed path, a source or an archive's `file`, is relative to the package
+**Companion files.** `Package.assets: Option[List[String]]` lists literal package-relative
+paths. Omission, `None` and `Some([])` encode the same empty inventory. Each file counts
+once, even when two files have identical bytes. Listing a path twice fails. A package
+still needs at least one source. The complete suffix table, first admitted in 0.6.0, is
+`.js`, `.mjs`, `.wasm`, `.css`, `.json`, `.wgsl`, `.woff2`, `.png`, `.webp` and `.bin`.
+Matching is case-sensitive. The compiler treats contents as opaque. An asset supplies
+no module, FFI row, authority, grant or route. The root P covers every path and byte.
+Changing the list order has no effect. Consumers review scripts as code running with
+the app origin's rights. Static responses follow [HTTP-14](http.md#http-14-static-asset-manifest).
+
+**Path rules.** A listed path is relative to the package
 directory. It is one or more components joined by `/`. Each component matches
 `[A-Za-z0-9_][A-Za-z0-9_.-]*` and is at most 255 bytes, so it is never empty, `.` or `..`, and
 never starts with a dot. The whole path is at most 1024 bytes. A source path ends in
-`.hirsel` and an archive path in `.a`. The listed paths of one package, sources and archives
+`.hirsel` and an archive path in `.a`. The listed paths of one package, sources, foreign files and assets
 together, form one **tree**, compared after ASCII lower-casing: no two paths are equal, no
 path is a proper component prefix of another (so `a.hirsel` cannot also be the directory of
 `a.hirsel/b.hirsel`), and two paths that share a directory component after lower-casing spell
@@ -121,13 +134,14 @@ it identically. Each file belongs to one row across all targets. Names such as `
 and components ending in a dot are allowed. A module path is one or more identifiers
 ([syntax](syntax.md)), separated by `.` in the manifest.
 
-**Reading member files.** Resolve the manifest, sources and foreign artifacts relative
+**Reading member files.** Resolve the manifest, sources, assets and foreign artifacts relative
 to the opened package directory. Resolve a member directory relative to the opened
 workspace root. Every component, including the target of a symbolic link, must stay
 within that boundary throughout the walk, even during concurrent renames. Refuse a
 host that cannot establish containment relative to the held directory.
 
-Resolve a relative link from its parent directory. Reject an absolute target. Split on
+Refuse symbolic links in any component of an asset path in a checkout or Git snapshot.
+For other inputs, resolve a relative link from its parent directory. Reject an absolute target. Split on
 `/`, skip empty and `.` components, and interpret `..` as the walk's parent. A trailing
 `/` requires a directory. Exceeding the link traversal limit counts as a loop. A listed
 file must resolve to an existing regular file. Use its bytes under the listed name.
@@ -139,7 +153,7 @@ file changes during the command. The directory convention (§2) also captures on
 but its source links may point outside the directory.
 
 **Limits.** The content byte limit applies to every `C`. Producers check the combined
-file and foreign archive row limit before encoding or computing a root. Decoders
+file, asset and foreign archive row limit before encoding or computing a root. Decoders
 enforce the same limits. The [settings table](#package-settings) gives the values.
 
 **Decoding.** A reader accepts `C` only when it is the encoding of a package that a valid
@@ -149,7 +163,7 @@ store. It refuses, and its first failure is reported in these words:
 
 | refused | first decoding failure |
 |---|---|
-| an encoding version below 6, or above 6 with a satisfied minimum | `unknown version <n>` |
+| an encoding version below 7, or above 7 with a satisfied minimum | `unknown version <n>` |
 | a minimum below the [minimum base](#minimum-hirsel) | `bad minimum <min>` |
 | a number with a redundant byte, or above its range (a major, minor or patch above 4294967295) | `bad number at byte <offset>` |
 | a text that is not UTF-8 | `bad text at byte <offset>` |
@@ -160,6 +174,9 @@ store. It refuses, and its first failure is reported in these words:
 | a binding of `core`; a tag above 2; a tag 0 on anything but a toolchain package at the major the toolchain supplies; a tag 1 or 2 on a bare name; a binding of the package's own identity | `bad binding <alias> = <name>@<major>` |
 | two bindings of one identity that differ in tag, root or bound version | `bindings of <name>@<major> differ` |
 | bindings, files, foreign modules or rows out of order or repeated | `<part> out of order at <the later item>`, with part `bindings`, `files`, `foreign modules` or `archive rows` |
+| asset paths out of order | `assets out of order at <path>` |
+| unlisted asset suffix | `bad path "<path>": does not end in an admitted asset suffix` |
+| asset count or raw byte limit exceeded | `over the limit of 64 assets` or `over the limit of 1048576 asset bytes` |
 | no files | `no files` |
 | a path or module path that breaks the rules above, including the tree rule | `bad path "<path>": <which rule>` |
 | a foreign module that is not formed by exactly one file of item 6 | `foreign module <m> is formed by <k> files` |
@@ -178,7 +195,7 @@ two packages with one root have one meaning, and a reader never admits a package
 manifest could publish. The decoder does not parse an archive's bytes: whether they are an
 indexed `ar` archive is FFI-3's check at link time.
 
-A decoder reads items 1 and 2 first. For an encoding version of 6 or more, a minimum the
+A decoder reads items 1 and 2 first. For an encoding version of 7 or more, a minimum the
 running toolchain does not satisfy is the `minimum unsatisfied` refusal of section 9 and
 not a decoding failure, whatever follows it in `C`.
 
@@ -209,7 +226,7 @@ by package identity. Raise the member's `min_hirsel` or select a dependency that
 dependency rows and the highest dependency minimum reached by each audited member.
 
 A pack or registry publication must use a minimum at least as new as the first reader
-of the package encoding (MIN-6). For encoding 6 that reader is Hirsel 0.5.0. Before
+of the package encoding (MIN-6). For encoding 7 that reader is Hirsel 0.6.0. Before
 signing, `registry publish` checks the planned package and its captured closure with the
 single authenticated tagged compiler whose numeric core equals the declaration, using
 that compiler's bundled libraries. No matching signed release or a failed check refuses
@@ -994,7 +1011,9 @@ page provide no independent publisher authentication.
 | Setting | Default | Applies to |
 |---|---:|---|
 | Content byte limit | 64 MiB | Encoded `C` and frame content size |
-| File and foreign archive row limit | 65,536 | Combined count per package |
+| Asset count | 64 | Paths per package |
+| Asset bytes | 1,048,576 | Sum of raw lengths per package |
+| File, asset and foreign archive row limit | 65,536 | Combined count per package |
 | Archive byte limit | 512 MiB | Stored archive, aggregate expanded archive, URL or Git fetch response, individual Git object result |
 | Package count limit | 4,096 | Entries in a complete bundle |
 | Window limit | 8 MiB | Zstandard frame window |
@@ -1282,10 +1301,11 @@ with `cache: partial` and the I/O error.
 A source locator, including a Git commit, reference or directory, enters no reuse
 key. Reuse a body check only for the same body bytes, signature closure, lookups
 and environment. The environment includes the compiler, `core`, each package's
-identity, version, effective aliases and foreign stamp. Include the root of each
-published package and each member coalesced with a published pin. Changing such a
-root excludes every body check under the old root, even when a body's text and
-named headers match. Ordinary member files contribute their bytes without adding
+identity, version, effective aliases and foreign stamp. Include the complete source
+inventory (paths, module components and bytes) of each published package and
+each member coalesced with a published pin. Asset-only changes alter P and
+dependent pins while preserving checker reuse, image keys, foreign stamps and R.
+Verification and publication still require the exact roots. Ordinary member files contribute their bytes without adding
 a package-wide root. These reuse keys do not enter code addresses (PROG-10).
 
 **Foreign inputs.** For members and published packages, the foreign stamp covers
@@ -1303,7 +1323,7 @@ closure, target, backend, grants, root limit and place count, equal source conte
 gives the same R across hosts, store paths and member or published origins.
 
 **Images.** A package's image stamp covers identity, version, effective aliases
-and bindings (published bindings by root), foreign stamp, and, in §1 file order,
+and bindings (by identity and child image key), foreign stamp, and, in §1 file order,
 each logical file name, module path, parse mode (source or test) and bytes. Use
 the same capture for site names and the stamp. A rename changes the stamp even
 when the module and bytes match. A warm build must report the same site names
@@ -1344,7 +1364,7 @@ checkout path, source locator or image root, so one toolchain gives one
 identity on every host and in every checkout. `children` lists, in alias
 order, each effective binding's alias and the image key of the package it
 selects. The hash is the
-repository's framed hash. The key is recursive: a changed selection anywhere
+repository's framed hash. The key is recursive: a changed child image key anywhere
 below a package changes that package's key and the key of every package above
 it, and changes no other key.
 

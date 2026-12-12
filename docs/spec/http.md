@@ -613,7 +613,14 @@ occur only between events. HTML §9.2.6 governs delivery at a truncated event.
 
 The [`hirsel.ai/assets`](https://github.com/hirsel-lang/assets) package implements static asset
 serving on top of `std.http`. An asset manifest indexes regular files in a directory at startup.
-The file extension determines the media type. A precompressed `.gz` sibling supplies the gzip
+Static responses send `X-Content-Type-Options: nosniff`. The server selects the
+media type by suffix. A library cannot supply a response header. For package
+companions, `.js` and `.mjs` use `text/javascript`, `.wasm` uses `application/wasm`,
+`.css` uses `text/css`, `.json` uses `application/json`, `.wgsl` uses `text/plain`,
+`.woff2` uses `font/woff2`, `.png` uses `image/png`, `.webp` uses `image/webp` and
+`.bin` uses `application/octet-stream`. The application chooses the exposed paths.
+Preserve library bytes and relative paths when preparing HTML assets.
+A precompressed `.gz` sibling supplies the gzip
 representation for a compressible file. The connection streams the selected span under the
 read-only directory grant with bounded memory. A response's `Content-Length`, ETag and body
 describe one version of the file, named by its size and modification time. A file whose version

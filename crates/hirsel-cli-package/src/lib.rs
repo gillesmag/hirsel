@@ -6,6 +6,7 @@ extern crate hirsel_cli_output;
 #[cfg(test)]
 hirsel_guard::install!();
 
+pub mod assets;
 pub mod package_add;
 pub mod package_audit;
 pub mod package_update;

@@ -675,7 +675,7 @@ fn dependency_syntax_refusal_keeps_its_span_across_targets() {
             authority: vec![(package("app"), "app -> dep".into(), 0)],
             root: None,
             foreign: ContentHash([0; 32]),
-            published_bindings: Default::default(),
+            published_sources: None,
             aliases: Default::default(),
             foreign_inputs: Default::default(),
             program_exports: Default::default(),

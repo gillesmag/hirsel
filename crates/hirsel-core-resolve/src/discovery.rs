@@ -101,9 +101,12 @@ pub struct PackageNamespace {
     /// Consumer policy never enters package content, images or compiler keys.
     #[serde(skip)]
     pub authority: Vec<(PackageId, String, u32)>,
+    /// Verified publication identity, retained on the request only. Images and
+    /// checker keys use the published source inventory and resolved graph.
+    #[serde(skip)]
     pub root: Option<hirsel_core_ids::ContentHash>,
     pub foreign: hirsel_core_ids::ContentHash,
-    pub published_bindings: std::collections::BTreeMap<PackageId, hirsel_core_ids::ContentHash>,
+    pub published_sources: Option<hirsel_core_ids::ContentHash>,
     /// Each alias this package's source names a dependency by (packages.md
     /// section 2); two aliases may name one dependency. A dependency no alias
     /// names is named by the last `/` component of its package name.

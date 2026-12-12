@@ -67,6 +67,7 @@ flags! {
     AuditSince ["--since"] "REV" => "Report the authority the workspace's own packages gained or lost since this Git revision.";
     AuditRelease ["--release"] => "Audit production sources and bindings with the production lock.";
     PackageStore ["--package-store"] "DIR" => "Select the verified library store.";
+    AssetFrom ["--from"] "ALIAS" => "Export the companion files of this direct dependency.";
     VendorArchive ["--archive"] "FILE" => "Name the single-file form of the locked package closure.";
     WorkingDirectory ["-C"] "DIR" => "Resolve the cache workspace from this directory.";
     OlderThan ["--older-than"] "D" => "Omit packs last used more than D ago (s, m, h or d).";

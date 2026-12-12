@@ -60,6 +60,7 @@ pub enum Missed {
     Outside,
     Missing,
     WrongType,
+    AssetLimit,
     Submodule(String),
     Pack(Failure),
 }
@@ -68,6 +69,7 @@ impl Missed {
     /// The walk's failure in section 9's words, as a `WalkError` explains a host walk.
     pub fn explain(self, boundary: &str, object: &str) -> Result<String, Failure> {
         Ok(match self {
+            Self::AssetLimit => crate::package_content::ASSET_OVERFLOW.into(),
             Self::Outside => format!("resolves outside the {boundary}"),
             Self::Missing => "does not exist".into(),
             Self::WrongType => format!("does not resolve to {object}"),
@@ -209,6 +211,7 @@ impl Snapshot {
         within: &Dir,
         from: &Dir,
         path: &str,
+        follow: bool,
     ) -> Result<(Vec<String>, Vec<Object>), Missed> {
         let floor = within.names.len();
         let mut names = from.names.clone();
@@ -241,6 +244,7 @@ impl Snapshot {
                         .ok_or(Missed::Missing)?;
                     match entry.mode {
                         Mode::Submodule => return Err(Missed::Submodule(quote_text(&entry.name))),
+                        Mode::Link if !follow => return Err(Missed::WrongType),
                         Mode::Link => {
                             links += 1;
                             if links > LINKS {
@@ -272,9 +276,26 @@ impl Snapshot {
         Ok((names, open))
     }
 
+    pub fn asset(&self, dir: &Dir, path: &str, remaining: usize) -> Result<Arc<Vec<u8>>, Missed> {
+        let (_, mut open) = self.walk(dir, dir, path, false)?;
+        let Some(Object::Blob(id)) = open.pop() else {
+            return Err(Missed::WrongType);
+        };
+        if let Some((Kind::Blob, length)) = self.pack.header(&id)
+            && length > remaining as u64
+        {
+            return Err(Missed::AssetLimit);
+        }
+        let bytes = self.pack.read(&id, Kind::Blob)?;
+        if bytes.len() > remaining {
+            return Err(Missed::AssetLimit);
+        }
+        Ok(bytes)
+    }
+
     /// The bytes of the regular file `path` names from `from`, inside `within`.
     pub fn file(&self, within: &Dir, from: &Dir, path: &str) -> Result<Arc<Vec<u8>>, Missed> {
-        let (_, mut open) = self.walk(within, from, path)?;
+        let (_, mut open) = self.walk(within, from, path, true)?;
         match open.pop() {
             Some(Object::Blob(id)) => Ok(self.pack.read(&id, Kind::Blob)?),
             _ => Err(Missed::WrongType),
@@ -283,7 +304,7 @@ impl Snapshot {
 
     /// The directory `path` names from `from`, inside `within`.
     pub fn dir(&self, within: &Dir, from: &Dir, path: &str) -> Result<Dir, Missed> {
-        let (names, open) = self.walk(within, from, path)?;
+        let (names, open) = self.walk(within, from, path, true)?;
         let trees = open
             .into_iter()
             .map(|object| match object {

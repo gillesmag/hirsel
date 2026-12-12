@@ -165,6 +165,7 @@ pub enum Invocation {
     Update(Request<UpdateOption>),
     Remove(Request<RemoveOption>),
     Audit(Request<AuditOption>),
+    Assets(Request<AssetsOption>),
     Vendor(Request<VendorOption>),
     Cache(Request<CacheOption>),
     PrepareClosure(Request<PrepareClosureOption>),

@@ -1,19 +1,24 @@
 {
   "schema_version": 1,
   "objects": {
-    "6bd39069f179773e241fe9d875792a87dd4da888667738dde81aa9ec6952ce68": "28b52ffda02e9404006802000600050015666978747572652e746573742f726576696577656401000000096368617267652d7631808080088080802080208080801000010b6d61696e2e68697273656c01046d61696ee0a71202350c2002350c2002350c20",
-    "6f64c960e92f89fed9f27b9a6bea446cee4ffbdf192862a56f672ec62b750978": "28b52ffda02e9404006802000600050015666978747572652e746573742f726576696577656401000000096368617267652d7631808080088080802080208080801000010b6d61696e2e68697273656c01046d61696ee0a71202350c2002350c2002350c2009000000",
-    "b0e4f1fc26fb26bb415b083489fa05476fb2c0e9e3ba55a42e161e8e470a845a": "28b52ffda02e940400",
-    "e56b2fca4b50514dbd8064539d616f2446a16d1a992ef94dc10d2b68f79bd30b": "28b52ffda02e940400a4020044040600050015666978747572652e746573742f726576696577656401000000096368617267652d7631808080082080201000010b6d61696e2e68697273656c0104e0a712200400afffb82461b22b051804dc32020010204d0000080001002a141d0001"
+    "185908e44e13247c1d6760caf51a4176d72e66afad61d90c1192816c78fd82e0": "28b52ffda055000000a902000700060015666978747572652e746573742f726576696577656401000000096368617267652d7631808080088080802080208080801000010c7372632f612e68697273656c010161000001085372632f782e6a7300",
+    "278687e661dd9a8b2ec61c2a91006ca558efe83817f0f82a25a02706513d847f": "28b52ffda057000000b902000700060015666978747572652e746573742f726576696577656401000000096368617267652d7631808080088080802080208080801000010c7372632f612e68697273656c010161000002047a2e6a730004612e6a7300",
+    "4bac5c2a049546815bfa660f292ed59baccb84669675bcf6494292dff9f8b516": "28b52ffda0530000009902000700060015666978747572652e746573742f726576696577656401000000096368617267652d7631808080088080802080208080801000010c7372632f612e68697273656c01016100000106612e68746d6c00",
+    "504a9b5f03983455cc7b299df93a5d642c90bf15fb7224f8cc2fa8c1898f61e9": "28b52ffda0120200009110000700060015666978747572652e746573742f726576696577656401000000096368617267652d7631808080088080802080208080801000010c7372632f612e68697273656c0101610000410530302e6a73000530312e6a73000530322e6a73000530332e6a73000530342e6a73000530352e6a73000530362e6a73000530372e6a73000530382e6a73000530392e6a73000531302e6a73000531312e6a73000531322e6a73000531332e6a73000531342e6a73000531352e6a73000531362e6a73000531372e6a73000531382e6a73000531392e6a73000532302e6a73000532312e6a73000532322e6a73000532332e6a73000532342e6a73000532352e6a73000532362e6a73000532372e6a73000532382e6a73000532392e6a73000533302e6a73000533312e6a73000533322e6a73000533332e6a73000533342e6a73000533352e6a73000533362e6a73000533372e6a73000533382e6a73000533392e6a73000534302e6a73000534312e6a73000534322e6a73000534332e6a73000534342e6a73000534352e6a73000534362e6a73000534372e6a73000534382e6a73000534392e6a73000535302e6a73000535312e6a73000535322e6a73000535332e6a73000535342e6a73000535352e6a73000535362e6a73000535372e6a73000535382e6a73000535392e6a73000536302e6a73000536312e6a73000536322e6a73000536332e6a73000536342e6a7300",
+    "a864d143652ac086cea22c9bc6f864d792ef093285b95ffd68085495965497b2": "28b52ffda02f940400bc0200e4040700060015666978747572652e746573742f726576696577656401000000096368617267652d7631808080088080802080208080801000010b6d61696e2e68697273656c01046d61696ee0a712200100ceeb7f0ea2020010205d000018200000010029141d0801",
+    "b6c46e5624aca3d6daea2dcd8027902356ece5f5cf43297f3ec91e7eaff75bb8": "28b52ffda02f9404006802000700060015666978747572652e746573742f726576696577656401000000096368617267652d7631808080088080802080208080801000010b6d61696e2e68697273656c01046d61696ee0a71202350c2002350c2002350c20",
+    "c00afe4dd6f9f97d9e58fcb65fe2f2a9d68fa89783f7bdebaf493b19ece7dda0": "28b52ffda02f940400",
+    "d1fee39ffc46707d55c983e797ce366224cd91f8c87c44943a4d1d4574dbd2d1": "28b52ffda02f9404006802000700060015666978747572652e746573742f726576696577656401000000096368617267652d7631808080088080802080208080801000010b6d61696e2e68697273656c01046d61696ee0a71202350c2002350c2002350c201100000000",
+    "d5c6eb04ba781536dbb02a7240616c9184d63777ef9d748bcb79400d4d7816a1": "28b52ffda0540010009802000700060015666978747572652e746573742f726576696577656401000000096368617267652d7631808080088080802080208080801000010c7372632f612e68697273656c01016100000104612e6a7381804002001000020010000200100002001000020010000200100002001000020010000b000000"
   },
   "cases": [
     {
-      "id": "block-rle",
+      "id": "asset-bytes",
       "target": "archive",
       "law": "reviewed_short_reads",
       "input_kind": "zstd-frame",
       "generator_version": 1,
-      "digest": "6f64c960e92f89fed9f27b9a6bea446cee4ffbdf192862a56f672ec62b750978",
+      "digest": "d5c6eb04ba781536dbb02a7240616c9184d63777ef9d748bcb79400d4d7816a1",
       "limits": {
         "initial_output_bytes": 65536,
         "max_output_bytes": 67108864
@@ -25,13 +30,188 @@
         ]
       },
       "oracle": {
-        "name": "package-content-v6",
+        "name": "package-content-v7",
+        "version": 1
+      },
+      "expected": {
+        "status": "refused",
+        "reason": "over the limit of 1048576 asset bytes",
+        "output": "some"
+      },
+      "schedules": [
+        {
+          "max_read": null
+        },
+        {
+          "max_read": 3
+        }
+      ]
+    },
+    {
+      "id": "asset-case",
+      "target": "archive",
+      "law": "reviewed_short_reads",
+      "input_kind": "zstd-frame",
+      "generator_version": 1,
+      "digest": "185908e44e13247c1d6760caf51a4176d72e66afad61d90c1192816c78fd82e0",
+      "limits": {
+        "initial_output_bytes": 65536,
+        "max_output_bytes": 67108864
+      },
+      "setup": {
+        "lengths": [
+          "known",
+          "unknown"
+        ]
+      },
+      "oracle": {
+        "name": "package-content-v7",
+        "version": 1
+      },
+      "expected": {
+        "status": "refused",
+        "reason": "bad path \"Src/x.js\": \"src/a.hirsel\" and \"Src/x.js\" spell directory \"src\" differently",
+        "output": "some"
+      },
+      "schedules": [
+        {
+          "max_read": null
+        },
+        {
+          "max_read": 3
+        }
+      ]
+    },
+    {
+      "id": "asset-count",
+      "target": "archive",
+      "law": "reviewed_short_reads",
+      "input_kind": "zstd-frame",
+      "generator_version": 1,
+      "digest": "504a9b5f03983455cc7b299df93a5d642c90bf15fb7224f8cc2fa8c1898f61e9",
+      "limits": {
+        "initial_output_bytes": 65536,
+        "max_output_bytes": 67108864
+      },
+      "setup": {
+        "lengths": [
+          "known",
+          "unknown"
+        ]
+      },
+      "oracle": {
+        "name": "package-content-v7",
+        "version": 1
+      },
+      "expected": {
+        "status": "refused",
+        "reason": "over the limit of 64 assets",
+        "output": "some"
+      },
+      "schedules": [
+        {
+          "max_read": null
+        },
+        {
+          "max_read": 3
+        }
+      ]
+    },
+    {
+      "id": "asset-disorder",
+      "target": "archive",
+      "law": "reviewed_short_reads",
+      "input_kind": "zstd-frame",
+      "generator_version": 1,
+      "digest": "278687e661dd9a8b2ec61c2a91006ca558efe83817f0f82a25a02706513d847f",
+      "limits": {
+        "initial_output_bytes": 65536,
+        "max_output_bytes": 67108864
+      },
+      "setup": {
+        "lengths": [
+          "known",
+          "unknown"
+        ]
+      },
+      "oracle": {
+        "name": "package-content-v7",
+        "version": 1
+      },
+      "expected": {
+        "status": "refused",
+        "reason": "assets out of order at a.js",
+        "output": "some"
+      },
+      "schedules": [
+        {
+          "max_read": null
+        },
+        {
+          "max_read": 3
+        }
+      ]
+    },
+    {
+      "id": "asset-document",
+      "target": "archive",
+      "law": "reviewed_short_reads",
+      "input_kind": "zstd-frame",
+      "generator_version": 1,
+      "digest": "4bac5c2a049546815bfa660f292ed59baccb84669675bcf6494292dff9f8b516",
+      "limits": {
+        "initial_output_bytes": 65536,
+        "max_output_bytes": 67108864
+      },
+      "setup": {
+        "lengths": [
+          "known",
+          "unknown"
+        ]
+      },
+      "oracle": {
+        "name": "package-content-v7",
+        "version": 1
+      },
+      "expected": {
+        "status": "refused",
+        "reason": "bad path \"a.html\": does not end in an admitted asset suffix",
+        "output": "some"
+      },
+      "schedules": [
+        {
+          "max_read": null
+        },
+        {
+          "max_read": 3
+        }
+      ]
+    },
+    {
+      "id": "block-rle",
+      "target": "archive",
+      "law": "reviewed_short_reads",
+      "input_kind": "zstd-frame",
+      "generator_version": 1,
+      "digest": "d1fee39ffc46707d55c983e797ce366224cd91f8c87c44943a4d1d4574dbd2d1",
+      "limits": {
+        "initial_output_bytes": 65536,
+        "max_output_bytes": 67108864
+      },
+      "setup": {
+        "lengths": [
+          "known",
+          "unknown"
+        ]
+      },
+      "oracle": {
+        "name": "package-content-v7",
         "version": 1
       },
       "expected": {
         "status": "decoded",
-        "root": "sha256:033362ae233e90ecf248bf63961defa854337277d06b451edf0e7da4e51c3012",
-        "bytes": 300078,
+        "root": "sha256:764ad8abed3c4d31d84db7b08b7a7c86198fd47ea178c65cce3b30dbabdc9195",
+        "bytes": 300079,
         "package": "fixture.test/reviewed@1"
       },
       "schedules": [
@@ -49,7 +229,7 @@
       "law": "reviewed_short_reads",
       "input_kind": "zstd-frame",
       "generator_version": 1,
-      "digest": "e56b2fca4b50514dbd8064539d616f2446a16d1a992ef94dc10d2b68f79bd30b",
+      "digest": "a864d143652ac086cea22c9bc6f864d792ef093285b95ffd68085495965497b2",
       "limits": {
         "initial_output_bytes": 65536,
         "max_output_bytes": 67108864
@@ -61,13 +241,13 @@
         ]
       },
       "oracle": {
-        "name": "package-content-v6",
+        "name": "package-content-v7",
         "version": 1
       },
       "expected": {
         "status": "decoded",
-        "root": "sha256:033362ae233e90ecf248bf63961defa854337277d06b451edf0e7da4e51c3012",
-        "bytes": 300078,
+        "root": "sha256:764ad8abed3c4d31d84db7b08b7a7c86198fd47ea178c65cce3b30dbabdc9195",
+        "bytes": 300079,
         "package": "fixture.test/reviewed@1"
       },
       "schedules": [
@@ -85,7 +265,7 @@
       "law": "reviewed_short_reads",
       "input_kind": "zstd-frame",
       "generator_version": 1,
-      "digest": "6bd39069f179773e241fe9d875792a87dd4da888667738dde81aa9ec6952ce68",
+      "digest": "b6c46e5624aca3d6daea2dcd8027902356ece5f5cf43297f3ec91e7eaff75bb8",
       "limits": {
         "initial_output_bytes": 65536,
         "max_output_bytes": 67108864
@@ -97,7 +277,7 @@
         ]
       },
       "oracle": {
-        "name": "package-content-v6",
+        "name": "package-content-v7",
         "version": 1
       },
       "expected": {
@@ -120,7 +300,7 @@
       "law": "reviewed_short_reads",
       "input_kind": "zstd-frame",
       "generator_version": 1,
-      "digest": "b0e4f1fc26fb26bb415b083489fa05476fb2c0e9e3ba55a42e161e8e470a845a",
+      "digest": "c00afe4dd6f9f97d9e58fcb65fe2f2a9d68fa89783f7bdebaf493b19ece7dda0",
       "limits": {
         "initial_output_bytes": 65536,
         "max_output_bytes": 67108864
@@ -132,7 +312,7 @@
         ]
       },
       "oracle": {
-        "name": "package-content-v6",
+        "name": "package-content-v7",
         "version": 1
       },
       "expected": {

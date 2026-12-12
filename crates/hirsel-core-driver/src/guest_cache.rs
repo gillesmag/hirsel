@@ -47,7 +47,7 @@ impl GuestCache {
                 Some((
                     &package.package,
                     &namespace.authority,
-                    &namespace.published_bindings,
+                    &namespace.published_sources,
                 ))
             })
             .collect();

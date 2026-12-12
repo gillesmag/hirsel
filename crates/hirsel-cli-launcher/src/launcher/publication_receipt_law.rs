@@ -25,6 +25,7 @@ fn publication_serving_receipt_is_identical_after_checked_body_reuse() {
     let source = dir.join("src");
     fs::create_dir(&source).unwrap();
     let guest = Content {
+        assets: Default::default(),
         id: Id {
             name: "guest.test/offset".into(),
             major: 1,

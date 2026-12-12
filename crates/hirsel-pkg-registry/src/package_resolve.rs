@@ -989,8 +989,8 @@ impl Resolution {
         self.encoded.get(id).map(|(root, _)| *root)
     }
 
-    #[cfg(test)]
-    fn member_root(&mut self, id: &Id) -> Result<Root, String> {
+    /// Compute the selected member's canonical root over this same captured graph.
+    pub fn member_root(&mut self, id: &Id) -> Result<Root, String> {
         member_root(&self.workspace.members, &mut self.encoded, id)
     }
 }

@@ -3,7 +3,7 @@
 pkg_v1.Package(
     name: "local/verify",
     version: "1.0.0",
-    min_hirsel: "0.5.0",
+    min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [("lib.hirsel", "lib")],
     dependencies: [
@@ -12,7 +12,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/ssh",
                 major: 1,
-                root: "sha256:bd2a3cb44b008506444a26fa284730f5a3b2203e96421bc2a89a073757b44f5b",
+                root: "sha256:32383d5a14f00fc1fdc920b69473522d1c2c2e0d032367746cdb5aa6294aa294",
                 locator: Store,
                 authority: [],
             ),

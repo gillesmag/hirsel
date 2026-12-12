@@ -2503,6 +2503,24 @@ are items with `severity: "warning"` in top-level `diagnostics`.
 The workspace form publishes dependencies first, stops at the first refusal, and reports
 which members committed. A retry resumes by verifying those releases.
 
+## Exporting library assets
+
+`hirsel assets export [DIR] --from ALIAS --output OUT [--frozen] [--package-store DIR] [--libraries ROOT]`
+writes the companion files of the selected member's direct dependency. Repeat
+`--from` for several distinct aliases. It reads verified local package content or
+the captured workspace member. It never fetches. `--frozen` requires a current lock.
+Unbound, transitive-only, toolchain and asset-free aliases fail before publication.
+OUT must be absent or an empty directory.
+
+Files appear byte-for-byte at `OUT/<alias>/<path>`, preserving relative imports.
+`OUT/assets.json` is an array sorted by alias and path. Each row names `alias`,
+`package` (declared name), `version`, `root` (including `sha256:`), package-relative
+`path`, integer `bytes`, lowercase hex `sha256` and `sri` (`sha256-` followed by
+standard padded Base64 of the raw SHA-256 digest).
+`audit` and `update` report the asset count, raw byte total and paths alongside
+each affected dependency card. The JSON package or change row carries the note
+in `assets`. The note leaves the authority verdict unchanged.
+
 ## Vendoring a workspace
 
 `hirsel vendor [DIR] (--output STORE | --archive FILE) [--package-store CACHE]` exports the locked workspace's

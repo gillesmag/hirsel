@@ -14,12 +14,12 @@ use std::path::{Component, Path, PathBuf};
 
 pub const MANIFEST: &str = "hirsel.hcfg";
 
-/// A decoded `C`'s bindings as `(alias, identity, root)`.
-fn content_bindings(content: &Content) -> Vec<(&str, &Id, Option<Root>)> {
+/// A decoded `C`'s bindings by alias.
+fn content_bindings(content: &Content) -> Vec<(&str, &Id)> {
     content
         .bindings
         .iter()
-        .map(|(alias, (id, binding))| (alias.as_str(), id, binding.root()))
+        .map(|(alias, (id, _))| (alias.as_str(), id))
         .collect()
 }
 
@@ -564,12 +564,12 @@ impl PackageDir {
     }
 
     /// Convert canonical package content to compiler inputs. `bindings` are
-    /// `(alias, identity, pin)`, with the resolved pin for each published binding.
+    /// the effective aliases and identities. Each selected package supplies its own stamp.
     fn manifest_from_content<'a>(
         content: &Content,
         selected: Option<&Id>,
         root: Option<Root>,
-        bindings: impl IntoIterator<Item = (&'a str, &'a Id, Option<Root>)>,
+        bindings: impl IntoIterator<Item = (&'a str, &'a Id)>,
         tests: Option<&BTreeMap<String, Source>>,
     ) -> PackageManifest {
         use hirsel_core_ids::ContentHash;
@@ -609,13 +609,9 @@ impl PackageDir {
             })
             .collect();
         let mut dependencies = vec![PackageId::v1("core")];
-        let mut published_bindings = BTreeMap::new();
         let mut aliases = BTreeMap::new();
-        for (alias, id, pin) in bindings {
+        for (alias, id) in bindings {
             let id = id.compiler_id();
-            if let Some(pin) = pin {
-                published_bindings.insert(id.clone(), ContentHash(pin.0));
-            }
             aliases.insert(alias.to_owned(), id.clone());
             // Two aliases of one identity name one package (section 1).
             if !dependencies.contains(&id) {
@@ -632,7 +628,17 @@ impl PackageDir {
                 foreign_inputs: content.foreign.clone(),
                 program_exports: BTreeMap::new(),
                 stated_loops: false,
-                published_bindings,
+                published_sources: root.map(|_| {
+                    ContentHash::of_parts(
+                        "hirsel.published-sources.v1",
+                        content.files.iter().flat_map(|(path, source)| {
+                            // Module components are nonempty. The empty part terminates the list.
+                            std::iter::once(path.as_bytes())
+                                .chain(source.module.iter().map(String::as_bytes))
+                                .chain([&[][..], source.bytes.as_ref()])
+                        }),
+                    )
+                }),
                 aliases,
                 test_aliases: Default::default(),
             }),
@@ -767,7 +773,7 @@ impl ResolvedDirectory<'_> {
                 let bindings = self
                     .workspace
                     .linked_aliases(member, include_tests && &id == selected)
-                    .map(|(alias, id)| (alias.as_str(), id, self.published.get(id).copied()))
+                    .map(|(alias, id)| (alias.as_str(), id))
                     .collect::<Vec<_>>();
                 (&member.content, bindings)
             } else {
@@ -782,18 +788,9 @@ impl ResolvedDirectory<'_> {
                 } else {
                     &self.libraries[&root.unwrap()].content
                 };
-                (
-                    content,
-                    content
-                        .bindings
-                        .iter()
-                        .map(|(alias, (id, _))| {
-                            (alias.as_str(), id, self.published.get(id).copied())
-                        })
-                        .collect(),
-                )
+                (content, content_bindings(content))
             };
-            pending.extend(bindings.iter().map(|(_, id, _)| (**id).clone()));
+            pending.extend(bindings.iter().map(|(_, id)| (**id).clone()));
             let tests = if include_tests && &id == selected {
                 selected_member.map(|member| &member.tests)
             } else {

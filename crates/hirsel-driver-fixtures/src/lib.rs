@@ -114,7 +114,7 @@ impl<C: PackageCommand> PackageLaw<C> {
         self.write(
             &format!("{dir}/hirsel.hcfg"),
             format!(
-                "pkg_v1.Package(name: {name:?}, version: {version:?}, min_hirsel: \"0.5.0\", charge: ChargeV1, {fields})\n"
+                "pkg_v1.Package(name: {name:?}, version: {version:?}, min_hirsel: \"0.6.0\", charge: ChargeV1, {fields})\n"
             ),
         );
     }
@@ -277,9 +277,9 @@ impl<C: PackageCommand> PackageLaw<C> {
 }
 
 pub const PACKAGE_X: &str =
-    "sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900";
+    "sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727";
 pub const PACKAGE_Y: &str =
-    "sha256:0fbb5ab683f8b4de5e9f235fcc6ee784ef523d50cd4b8ff5d88bdbfd7ffcd66f";
+    "sha256:6883d4e3f5b28b9ce46d75394c31b911bf034ed4da3117d2a2a5de253c1a2ef9";
 pub const PACKAGE_X_SOURCE: &str = "pub fn version() -> u64 { 1u64 }\n";
 pub const PACKAGE_Y_SOURCE: &str = "pub fn version() -> u64 { 2u64 }\n";
 pub const PACKAGE_MAIN: &str = "pub fn main() -> Result[(), Exit] { Ok(()) }\n";
@@ -325,22 +325,34 @@ fn falsified() -> Result[(), ()] {
 "#;
 
 pub const PACKAGE_W: &str =
-    "sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2";
+    "sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3";
 pub const PACKAGE_D: &str =
-    "sha256:51192b7cd6dc8c48d4754aae8f96c06c0de766e810f6dc7d204ce6a8dbbff842";
+    "sha256:5dd92534be49de850329b90dd7a51182d9548988f89ad95ecb369b4332fe0cc9";
 
 pub fn package_frame(entry: &[u8]) -> Vec<u8> {
-    // RFC 8878: one single-segment frame with a raw last block.
+    // RFC 8878: one single-segment frame with raw blocks.
     let size = u32::try_from(entry.len()).unwrap();
     let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd];
     if let Ok(small) = u8::try_from(size) {
         frame.extend([0x20, small]);
-    } else {
+    } else if let Ok(medium) = u16::try_from(size - 256) {
         frame.push(0x60);
-        frame.extend(u16::try_from(size - 256).unwrap().to_le_bytes());
+        frame.extend(medium.to_le_bytes());
+    } else {
+        frame.push(0xa0);
+        frame.extend(size.to_le_bytes());
     }
-    frame.extend_from_slice(&((size << 3) | 1).to_le_bytes()[..3]);
-    frame.extend_from_slice(entry);
+    let mut remaining = entry;
+    loop {
+        let (block, tail) = remaining.split_at(remaining.len().min(128 << 10));
+        let header = ((block.len() as u32) << 3) | u32::from(tail.is_empty());
+        frame.extend_from_slice(&header.to_le_bytes()[..3]);
+        frame.extend_from_slice(block);
+        if tail.is_empty() {
+            break;
+        }
+        remaining = tail;
+    }
     frame
 }
 

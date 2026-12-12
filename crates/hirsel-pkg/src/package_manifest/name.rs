@@ -67,6 +67,24 @@ pub(super) fn underscore_spelling(name: &str, valid: impl FnOnce(&str) -> bool) 
     valid(&fixed).then_some(fixed)
 }
 
+pub(super) fn package_name_refusal(
+    field: &str,
+    name: &str,
+    expected: &str,
+    valid: impl FnOnce(&str) -> bool,
+) -> String {
+    let mut error = format!("{field}: {name:?} is not {expected}");
+    if let Some(fixed) = underscore_spelling(name, valid) {
+        error.push_str("; ");
+        error.push_str(&dashed_package_name(&fixed));
+    }
+    error
+}
+
+pub(super) fn dashed_package_name(fixed: &str) -> String {
+    format!("package names do not allow `-` in the final component; use `{fixed}`")
+}
+
 /// An alias: an identifier other than `core`.
 pub fn alias(alias: &str) -> bool {
     identifier(alias) && alias != "core"

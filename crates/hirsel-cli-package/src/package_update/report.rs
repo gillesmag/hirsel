@@ -20,6 +20,8 @@ struct Change {
     id: String,
     before: Option<RootVersion>,
     after: RootVersion,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assets: Option<String>,
     diff: Diff,
 }
 
@@ -270,6 +272,7 @@ impl Report {
                             version: new.version()?.to_string(),
                             root: root.to_string(),
                         },
+                        assets: crate::assets::note(trial, id),
                         diff: Diff::default(),
                     },
                 ))
@@ -378,6 +381,9 @@ impl Report {
                 "{}: {old} -> {} {}",
                 change.id, change.after.version, change.after.root
             );
+            if let Some(note) = &change.assets {
+                println!("  {note}");
+            }
             change.diff.print();
         }
         for (id, root) in &self.written {

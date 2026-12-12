@@ -14,6 +14,9 @@ pub const ARCHIVE_LIMIT: usize = ARCHIVE_LIMIT_MIB << 20;
 const FILE_LIMIT: usize = 65_536;
 pub const PACKAGE_LIMIT: usize = 4096;
 mod archive;
+mod assets;
+pub use assets::{ASSET_BYTES, ASSET_OVERFLOW};
+pub(crate) use assets::{asset_count, asset_path};
 mod path_tree;
 pub(crate) use archive::archive_file;
 pub use archive::{LockArchive, frame_encoder, frame_reader_bytes};
@@ -211,13 +214,13 @@ impl fmt::Display for Root {
 }
 
 /// Canonical package content, including the defining package's MEM-34 policy.
-pub const CONTENT_VERSION: u64 = 6;
+pub const CONTENT_VERSION: u64 = 7;
 
 /// The first Hirsel that reads [`CONTENT_VERSION`]: `pack` refuses a member whose
 /// minimum is below it (MIN-6), so an older Hirsel meeting this encoding always
 /// reports the unsatisfied minimum rather than an unknown version.
 pub const fn encoding_first_reader() -> Core {
-    Core::new(0, 5, 0)
+    Core::new(0, 6, 0)
 }
 
 /// Refuse a package declaration that promises compatibility with an earlier reader.
@@ -281,6 +284,7 @@ pub struct Content {
     pub min_hirsel: Core,
     /// Each binding by its alias.
     pub bindings: BTreeMap<String, (Id, Binding)>,
+    pub assets: BTreeMap<String, Bytes>,
     pub files: BTreeMap<String, Source>,
     pub foreign: BTreeMap<Vec<String>, ForeignModule>,
 }
@@ -302,6 +306,7 @@ impl Content {
         for module in self.foreign.values() {
             count = add_files(count, module.archives().map_or(1, BTreeMap::len))?;
         }
+        self.check_assets(count)?;
         Ok(ContentInventory(self))
     }
 
@@ -418,7 +423,7 @@ impl Content {
     }
 
     /// `decode_as` as the toolchain `running` reads it. Items 1 and 2 come first, and
-    /// decide in order (MIN-3): an encoding version below 6 is unknown; a minimum
+    /// decide in order (MIN-3): an encoding version below 7 is unknown; a minimum
     /// `running` does not satisfy is refused whatever follows it; a later encoding
     /// is unknown.
     pub fn decode_for(
@@ -625,6 +630,7 @@ impl Content {
             };
             foreign.insert(module, ForeignModule { symbols, code });
         }
+        let assets = assets::decode(&mut input, bytes, &mut paths, count, min_hirsel)?;
         input.end()?;
         Ok(Self {
             id,
@@ -633,6 +639,7 @@ impl Content {
             comptime,
             bindings,
             files,
+            assets,
             foreign,
         })
     }
@@ -718,12 +725,17 @@ impl ContentInventory<'_> {
                 }
             }
         }
+        out.number(content.assets.len());
+        for (path, bytes) in &content.assets {
+            out.text(path);
+            out.frame(bytes);
+        }
         let encoded = out.finish()?;
         Ok((Root::of(&encoded), encoded))
     }
 }
 
-fn ordered<T: Ord>(
+fn ordered<T: Ord + ?Sized>(
     previous: Option<&T>,
     current: &T,
     part: &str,

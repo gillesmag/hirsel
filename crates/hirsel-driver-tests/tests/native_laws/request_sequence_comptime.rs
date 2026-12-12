@@ -84,6 +84,7 @@ fn published_comptime_policy_matches_source_and_composed_images() {
     let mut warmed = std::collections::BTreeSet::new();
     for (i, limit) in [9, 10, 9, 11, 10].into_iter().enumerate() {
         let content = Content {
+            assets: Default::default(),
             comptime: hirsel_core_ids::ComptimeEnvelope { package_steps: limit, ..Default::default() },
             id: Id { name: "fixture.test/dep".into(), major: 1 },
             version: hirsel_pkg::package_manifest::name::Version::parse("1.0.0").unwrap(),

@@ -139,6 +139,7 @@ fn library_at(
     };
     let module = name.rsplit('/').next().unwrap();
     let content = Content {
+        assets: Default::default(),
         comptime: Default::default(),
         id: id.clone(),
         version: version.clone(),

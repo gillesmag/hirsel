@@ -117,7 +117,7 @@ fn staged_receiver_checks_real_worker_facts_and_terminal_framing() {
         assert!(std::env::var_os("HIRSEL_TEST_REQUIRE_CGROUP").is_none());
         return;
     }
-    let (root, content) = encode_c_v6(
+    let (root, content) = encode_c_v7(
         "github.com/acme/staged",
         (1, 0, 0),
         "",

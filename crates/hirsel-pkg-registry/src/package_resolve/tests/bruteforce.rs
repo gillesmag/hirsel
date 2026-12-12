@@ -1,5 +1,4 @@
-//! G-68 A7: resolution of seeded random workspaces against a brute-force oracle, in the
-//! pattern of Cargo's `resolver-tests`.
+//! G-68 A7: check seeded workspaces by brute force, following Cargo’s `resolver-tests`.
 //!
 //! Each seed builds a workspace of at most six identities. An identity may be a member, may
 //! have up to three published roots in the store, and may be a toolchain package (`reservation@1`
@@ -607,6 +606,7 @@ fn build(model: &Model, dir: &Path) -> Built {
             .collect();
         let k = release.id;
         let content = Content {
+            assets: Default::default(),
             comptime: Default::default(),
             id: model.id(k),
             version: Version::parse(&release.version.text(model.packages[k].major)).unwrap(),

@@ -3,7 +3,7 @@
 pkg_v1.Package(
     name: "hirsel.ai/store_crash",
     version: "1.0.0",
-    min_hirsel: "0.5.0",
+    min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [
         ("platform_crash.hirsel", "platform_crash"),
@@ -18,13 +18,8 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/s3",
                 major: 1,
-                root: "sha256:fd0a6b0fd6f66086d18f5b023f518642077c882a6ab86e58f63fb94efd1d819f",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/s3",
-                    rev: "471cd4018c682358ca71444e5d0fcfd66db79cfe",
-                    reference: None,
-                    dir: None,
-                ),
+                root: "sha256:76a88a9ef0232c3bb67671db784801be82c38adf06dc1473d2348a46a90b0ddd",
+                locator: Store,
                 authority: [Net, Clock, Random, Tasks, Secret, Cred],
             ),
         ),

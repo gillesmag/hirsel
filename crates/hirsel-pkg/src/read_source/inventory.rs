@@ -289,6 +289,7 @@ mod tests {
             },
         );
         let archive = Content {
+            assets: Default::default(),
             comptime: Default::default(),
             id: Id {
                 name: "acme.dev/codec".to_owned(),

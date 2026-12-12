@@ -367,6 +367,7 @@ fn locked_project(dir: &Path) -> PathBuf {
     let vendor = work.join("vendor");
     let store = PackageSources::with_transport(Some(vendor), Mode::FROZEN.transport()).unwrap();
     let library = Content {
+        assets: Default::default(),
         comptime: Default::default(),
         id: Id {
             name: "example.com/postgres".into(),

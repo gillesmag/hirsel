@@ -29,6 +29,8 @@ pub type Package: codec {
     charge: Charge,
     /// Maps package-relative source paths to module names.
     sources: Map[String, String],
+    /// Literal package-relative companion files. Only an explicit consumer can export them.
+    assets: Option[List[String]],
     /// Maps import aliases to dependency bindings.
     dependencies: Map[String, Dependency],
     program: Option[Program],

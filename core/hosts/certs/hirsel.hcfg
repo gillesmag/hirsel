@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "local/certs_host",
     version: "1.0.0",
-    min_hirsel: "0.5.1",
+    min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [("certs_host.hirsel", "certs_host")],
     dependencies: [
@@ -10,13 +10,8 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/dns_cloudflare",
                 major: 1,
-                root: "sha256:58a930ff7171f80224f03a7c2e591f714a79e0b63d269a3f71a559cbf6737664",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/certs",
-                    rev: "69a8960a28a1dc7f6269f66852815c205b506292",
-                    reference: None,
-                    dir: Some("dns_cloudflare"),
-                ),
+                root: "sha256:946514171b195f958389ee8dd5a4453d20d6d9a7108b40dd8e56748ddcbcd075",
+                locator: Store,
                 authority: [Secret],
             ),
         ),
@@ -25,13 +20,8 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/dns_route53",
                 major: 1,
-                root: "sha256:43c270180b17d45f1129db317f89f3fa80edc835dddf8b220b2ac39f164fccc5",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/certs",
-                    rev: "69a8960a28a1dc7f6269f66852815c205b506292",
-                    reference: None,
-                    dir: Some("dns_route53"),
-                ),
+                root: "sha256:6d70fe4504f46dd8bc5d64b07ad859260ab3f8faa1a217ffd42d6c89cd304908",
+                locator: Store,
                 authority: [Clock, Secret],
             ),
         ),
@@ -43,13 +33,8 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/certs",
                 major: 1,
-                root: "sha256:840bd21b86486fc0d2b9d8e5e5e260673a51c7270b3c66d32b96c8c8d04c6254",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/certs",
-                    rev: "69a8960a28a1dc7f6269f66852815c205b506292",
-                    reference: None,
-                    dir: Some("certs"),
-                ),
+                root: "sha256:6918e4141e5f771f1a9cb0920f5dbdbbbdba0153280c39f331f8cb3a619c8150",
+                locator: Store,
                 authority: [
                     Dir,
                     Net,

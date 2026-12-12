@@ -9,6 +9,7 @@ fn published_toolchain_edge_unifies_with_trusted_workspace_member() {
         major: 1,
     };
     let content = Content {
+        assets: Default::default(),
         comptime: Default::default(),
         id: Id {
             name: "fixture.test/mcp".into(),
@@ -352,7 +353,7 @@ fn package_foreign_roots_and_decoder_domain() {
         format!("fixture.test/demo@1 1.0.0 {PACKAGE_D}\n")
     );
     let content = law.encoded(PACKAGE_D);
-    assert_eq!(content.len(), 462);
+    assert_eq!(content.len(), 463);
     // Section 12's item 7 frames, located by their literal wire bytes.
     let position = |pattern: &[u8]| {
         content
@@ -364,10 +365,16 @@ fn package_foreign_roots_and_decoder_domain() {
     let b = position(b"\x01\x01b\x03hb_\x00\x00\x01");
     let arm = position(b"\x19aarch64-unknown-linux-gnu\x0fnative/aa-arm.a");
     let x86 = position(b"\x18x86_64-unknown-linux-gnu\x0fnative/aa-x86.a");
-    let swapped = [&content[..aa], &content[b..], &content[aa..b]].concat();
+    let swapped = [
+        &content[..aa],
+        &content[b..content.len() - 1],
+        &content[aa..b],
+        &[0],
+    ]
+    .concat();
     assert_eq!(
         hirsel_pkg::package_content::Root::of(&swapped).to_string(),
-        "sha256:15874d26c1d00f1bee71d9c7918cb98201a7a61c62b103d4d50ff39193888c47"
+        "sha256:1d457ac2b254817044f50528d339128dab487cebf3601e08586fdc3056402d38"
     );
     let rows_swapped = [
         &content[..arm],
@@ -376,8 +383,9 @@ fn package_foreign_roots_and_decoder_domain() {
         &content[b..],
     ]
     .concat();
+    let content_end = content.len();
     let mut pin_mismatch = content;
-    *pin_mismatch.last_mut().unwrap() = b'c';
+    pin_mismatch[content_end - 2] = b'c';
     law.app("app", &format!("dependencies: [(\"demo\", Published(package: \"fixture.test/demo\", major: 1, root: \"{PACKAGE_D}\", locator: Archive(\"demo.hpkg\"), authority: []))],"));
     for (encoded, refusal) in [
         (swapped, "foreign modules out of order at aa"),
@@ -916,4 +924,38 @@ foreign: Some([("native", Native(symbols: "{symbols}", archives: [
             .as_ref(),
         b"abc"
     );
+}
+
+#[test]
+fn library_assets_changes_pin_but_preserves_recipe() {
+    let law = PackageLaw::new();
+    law.app("app", "");
+    let build = |byte: u8| {
+        law.library(
+            "gfx",
+            "fixture.test/gfx",
+            "1.0.0",
+            "pub fn answer() -> u64 { 7u64 }\n",
+            r#"dependencies: [], assets: Some(["web/data.bin"]),"#,
+        );
+        law.write("gfx/web/data.bin", [byte]);
+        let packed = law.fixture("gfx", "app/gfx.hpkg");
+        let pin = packed.split_whitespace().last().unwrap().to_owned();
+        law.app("app", &format!(r#"dependencies: [("gfx", Published(package: "fixture.test/gfx", major: 1, root: "{pin}", locator: Archive("gfx.hpkg"), authority: []))],"#));
+        law.write("app/main.hirsel", "pub fn main() -> Result[(), Exit] { if gfx.answer() == 7u64 { Ok(()) } else { Error(Exit(status: 4)) } }\n");
+        let recipe = PackageLaw::pass(law.run(&[
+            "build",
+            "--emit",
+            "recipe",
+            "app",
+            "--backend",
+            "cranelift",
+        ]));
+        assert!(!recipe.trim().is_empty());
+        (pin, recipe)
+    };
+    let before = build(1);
+    let after = build(2);
+    assert_ne!(before.0, after.0);
+    assert_eq!(before.1, after.1);
 }

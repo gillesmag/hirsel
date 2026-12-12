@@ -8,7 +8,7 @@ use git::git_ref_rule;
 pub use git::{GitSource, git_dir_rule, git_rev_rule, git_url_rule};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ids::hirsel_version::{Core, HirselVersion};
-use name::{self as names, Version};
+use name::{self as names, Version, dashed_package_name, package_name_refusal};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -85,6 +85,7 @@ pub struct Package {
     pub stated_loops: bool,
     pub comptime: hirsel_core_ids::ComptimeEnvelope,
     pub inherit_charge: bool,
+    pub assets: Vec<String>,
     pub sources: BTreeMap<String, Vec<String>>,
     pub test_sources: BTreeMap<String, Vec<String>>,
     /// PROG-4: the package's refusal case files, each outside its modules.
@@ -666,6 +667,14 @@ impl Manifest {
                 },
             );
         }
+        let assets = package.assets.unwrap_or_default();
+        crate::package_content::asset_count(assets.len())?;
+        for path in &assets {
+            let suffix =
+                crate::package_content::asset_path(path, min_hirsel.unwrap_or(Core::LOCAL))?;
+            path_rule(path, suffix).map_err(|error| format!("bad path {path:?}: {error}"))?;
+            listed.push((path, "assets".to_owned()));
+        }
         listed.sort_by_cached_key(|(path, _)| (path.to_ascii_lowercase(), *path));
         let mut tree = PathTree::default();
         for (path, field) in listed {
@@ -682,6 +691,7 @@ impl Manifest {
             stated_loops: package.stated_loops.unwrap_or(false),
             inherit_charge,
             sources,
+            assets,
             test_sources,
             refusal_cases,
             dependencies,
@@ -917,24 +927,6 @@ fn edge_prefix(prefix: &str) -> Result<(), &'static str> {
         return Err("must be visible ASCII without ? or #");
     }
     Ok(())
-}
-
-fn package_name_refusal(
-    field: &str,
-    name: &str,
-    expected: &str,
-    valid: impl FnOnce(&str) -> bool,
-) -> String {
-    let mut error = format!("{field}: {name:?} is not {expected}");
-    if let Some(fixed) = names::underscore_spelling(name, valid) {
-        error.push_str("; ");
-        error.push_str(&dashed_package_name(&fixed));
-    }
-    error
-}
-
-fn dashed_package_name(fixed: &str) -> String {
-    format!("package names do not allow `-` in the final component; use `{fixed}`")
 }
 
 fn dependencies(

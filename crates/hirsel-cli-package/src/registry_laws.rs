@@ -474,6 +474,7 @@ fn content(name: &str, bindings: BTreeMap<String, (Id, Binding)>) -> (Id, Root, 
         bytes: "pub fn value() -> u64 { 7u64 }\n".into(),
     };
     let value = Content {
+        assets: Default::default(),
         comptime: Default::default(),
         id: id.clone(),
         version: Version::parse("1.2.3").unwrap(),

@@ -64,7 +64,7 @@ pub fn install(
             root: None,
             foreign: ContentHash::default(),
             authority: vec![],
-            published_bindings: BTreeMap::new(),
+            published_sources: None,
             foreign_inputs: BTreeMap::new(),
             program_exports: BTreeMap::new(),
             stated_loops: false,

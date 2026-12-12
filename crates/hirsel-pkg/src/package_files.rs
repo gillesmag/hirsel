@@ -101,6 +101,10 @@ impl Walked {
         Ok((file, identity))
     }
 
+    pub(crate) fn length(&self) -> u64 {
+        self.metadata.len()
+    }
+
     pub fn read_vec(self, limit: usize) -> Result<(Vec<u8>, FileId), WalkError> {
         let (file, identity) = self.reader()?;
         let mut bytes = Vec::new();
@@ -128,6 +132,10 @@ fn child(parent: &File, name: &std::ffi::OsStr) -> Result<(File, CString), WalkE
 }
 
 pub fn walk(root: &File, path: &Path) -> Result<Walked, WalkError> {
+    walk_with_links(root, path, true)
+}
+
+pub(crate) fn walk_with_links(root: &File, path: &Path, follow: bool) -> Result<Walked, WalkError> {
     /// Section 1's bound: at most 40 links are followed on one path.
     const LINKS: usize = 40;
 
@@ -177,6 +185,9 @@ pub fn walk(root: &File, path: &Path) -> Result<Walked, WalkError> {
                 let (file, component) = child(current, &name)?;
                 let candidate = file.metadata()?;
                 if candidate.is_symlink() {
+                    if !follow {
+                        return Err(WalkError::WrongType);
+                    }
                     links += 1;
                     if links > LINKS {
                         return Err(WalkError::LinkLoop);

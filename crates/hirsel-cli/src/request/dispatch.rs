@@ -229,6 +229,9 @@ pub(super) fn run(
         Invocation::Audit(request) => conclude(Outcome::Exit(
             hirsel_cli_package::package_audit::run(compiler, request)?,
         )),
+        Invocation::Assets(request) => {
+            conclude(Outcome::Exit(hirsel_cli_package::assets::run(request)?))
+        }
         Invocation::Vendor(request) => {
             conclude(Outcome::Exit(hirsel_cli_package::vendor::run(request)?))
         }

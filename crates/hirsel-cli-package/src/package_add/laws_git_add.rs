@@ -2,7 +2,7 @@
 // of laws_git.rs, included after it.
 
 /// The L23 binding, copied from the spec's text block: W (section 6) and C1 (Git 2.43.0).
-const L23_BINDING: &str = "(\"wrap\", Published(package: \"fixture.test/wrap\", major: 1, root: \"sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2\", locator: Git(url: \"https://github.com/o/r\", rev: \"1f49119bdd93be5d704afef76b1582707a24ef3c\", reference: Some(\"refs/tags/v1\"), dir: Some(\"wrap\")), authority: []))";
+const L23_BINDING: &str = "(\"wrap\", Published(package: \"fixture.test/wrap\", major: 1, root: \"sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3\", locator: Git(url: \"https://github.com/o/r\", rev: \"f66e1d462e989a62d14fb9683a52f923105d86a6\", reference: Some(\"refs/tags/v1\"), dir: Some(\"wrap\")), authority: []))";
 
 /// Moves `name` of the repository at `key` to `commit`.
 fn point(server: &GitServer, key: &str, name: &str, commit: &str) {
@@ -256,8 +256,8 @@ fn l35_moved_tag_is_reported() {
     PackageLaw::refuse(
         server.add(&law, "app", &[tagged]),
         "https://alpha.test/r1 refs/tags/v1 moved:
-  bound: 1f49119bdd93be5d704afef76b1582707a24ef3c sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2
-  fetched: 70ba8cddff934d55945e09f953c18c6f78105ac2 sha256:d55f6a6670be569c51df79df1e0739623e6dfaff695a85fcb84bf1219703ea06
+  bound: f66e1d462e989a62d14fb9683a52f923105d86a6 sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3
+  fetched: a6e69b706db36ff48b7fdb9fa5849c47c2e5c1f6 sha256:91f6f563e3b585182a7770dc57d684d8a811f5850a6abe5f1257b0ddbaa94d20
 to take it, run: hirsel update wrap",
     );
     assert_eq!(manifest_text(&law, "app"), manifest);
@@ -290,8 +290,8 @@ to take it, run: hirsel update wrap",
     PackageLaw::refuse(
         server.add(&law, "branch", &[branch]),
         "https://alpha.test/r1 refs/heads/main now names another commit:
-  bound: 1f49119bdd93be5d704afef76b1582707a24ef3c sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2
-  fetched: 70ba8cddff934d55945e09f953c18c6f78105ac2 sha256:d55f6a6670be569c51df79df1e0739623e6dfaff695a85fcb84bf1219703ea06
+  bound: f66e1d462e989a62d14fb9683a52f923105d86a6 sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3
+  fetched: a6e69b706db36ff48b7fdb9fa5849c47c2e5c1f6 sha256:91f6f563e3b585182a7770dc57d684d8a811f5850a6abe5f1257b0ddbaa94d20
 to take it, run: hirsel update wrap",
     );
     point(&server, "alpha.test/r1", "refs/heads/main", C1);
@@ -332,7 +332,7 @@ fn repinning_git_keeps_the_rest_of_the_manifest_byte_identical() {
         r#"// Keep this layout.
 pkg_v1.Package(
   version: "1.0.0", name: "local/app",
-  min_hirsel: "0.5.0", charge: ChargeV1,
+  min_hirsel: "0.6.0", charge: ChargeV1,
   dependencies: [
     // Keep this binding comment.
     ("wrap", Published(major: 1, package: "fixture.test/wrap", root: "{PACKAGE_W}",

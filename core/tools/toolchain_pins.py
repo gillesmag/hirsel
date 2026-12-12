@@ -104,7 +104,7 @@ def cohort(directory, pinned):
         for index, ((package, major), root) in enumerate(sorted(pinned.items())))
     (directory / "hirsel.hcfg").write_text(
         'pkg_v1.Package(\n    name: "local/toolchain_pins",\n    version: "1.0.0",\n'
-        '    min_hirsel: "0.5.1",\n'
+        '    min_hirsel: "0.6.0",\n'
         '    charge: ChargeV1,\n    sources: [("pins.hirsel", "pins")],\n'
         f"    dependencies: [\n{bindings}    ],\n)\n")
 

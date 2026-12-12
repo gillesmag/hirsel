@@ -183,6 +183,15 @@ pub enum RemoveOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AssetsOption {
+    AssetFrom(String),
+    Output(String),
+    PackageStore(String),
+    Libraries(String),
+    Frozen,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VendorOption {
     Output(String),
     VendorArchive(String),

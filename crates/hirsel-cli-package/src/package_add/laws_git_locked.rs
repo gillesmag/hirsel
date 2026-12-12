@@ -168,7 +168,7 @@ fn l34_locked_builds_use_the_commit() {
     empty(&law, "s");
     PackageLaw::refuse(
         server.run(&law, &["check", "app", "--locked"], "s"),
-        "fixture.test/wrap@1: fetching git:https://alpha.test/r1#1f49119bdd93be5d704afef76b1582707a24ef3c/wrap failed: the server would not send commit 1f49119bdd93be5d704afef76b1582707a24ef3c",
+        "fixture.test/wrap@1: fetching git:https://alpha.test/r1#f66e1d462e989a62d14fb9683a52f923105d86a6/wrap failed: the server would not send commit f66e1d462e989a62d14fb9683a52f923105d86a6",
     );
     server.with(|served| served.hook = None);
     server.log();
@@ -177,7 +177,7 @@ fn l34_locked_builds_use_the_commit() {
     empty(&law, "s");
     PackageLaw::refuse(
         server.run(&law, &["check", "app", "--frozen"], "s"),
-        "fixture.test/wrap@1 sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2 is not in the package store, and --offline does not fetch (source git:https://alpha.test/r1#1f49119bdd93be5d704afef76b1582707a24ef3c/wrap)",
+        "fixture.test/wrap@1 sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3 is not in the package store, and --offline does not fetch (source git:https://alpha.test/r1#f66e1d462e989a62d14fb9683a52f923105d86a6/wrap)",
     );
     assert_eq!(server.log(), Vec::<String>::new());
 
@@ -311,14 +311,14 @@ fn l54_warm_and_cold_stores_agree() {
 #[test]
 fn l67_a_vendored_root_answers_only_its_recorded_commit() {
     // L59's pin: a root the toolchain vendors with no commit record for alpha.test.
-    const PINNED: &str = "sha256:2306fd5c9578c7f510a325ec714f7a72a34087b160811e66815e540d568ca357";
+    const PINNED: &str = "sha256:80e490edef8c96916afe77b20073e8ab8834179a2c3bacecd9830d52ffd6b5a8";
     let law = PackageLaw::new();
     let server = GitServer::start(&law);
     let tree = Tree::default()
         .file("hirsel.hcfg", "pkg_v1.Workspace(members: [\"media_bits\"])\n")
         .file(
             "media_bits/hirsel.hcfg",
-            "pkg_v1.Package(name: \"hirsel.ai/media_bits\", version: \"1.0.0\", min_hirsel: \"0.5.0\", charge: ChargeV1, sources: [(\"media_bits.hirsel\", \"media_bits\")], dependencies: [])\n",
+            "pkg_v1.Package(name: \"hirsel.ai/media_bits\", version: \"1.0.0\", min_hirsel: \"0.6.0\", charge: ChargeV1, sources: [(\"media_bits.hirsel\", \"media_bits\")], dependencies: [])\n",
         )
         .file("media_bits/media_bits.hirsel", WRAP_V1);
     let mut objects = Objects::default();

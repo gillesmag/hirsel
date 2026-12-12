@@ -21,7 +21,7 @@ contacted.
 pkg_v1.Package(
     name: "fixture.test/json",
     version: "1.0.0",
-    min_hirsel: "0.5.0",
+    min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [("json.hirsel", "json")],
     dependencies: [],
@@ -30,11 +30,11 @@ pkg_v1.Package(
 
 In `jx`, `json.hirsel` is the 33 bytes `pub fn version() -> u64 { 1u64 }` (32 characters)
 followed by a line feed. `jy` has `version = "1.0.1"`, and its `1u64` is `2u64`. `jx`'s `C`
-is these 105 bytes, grouped by field:
+is these 106 bytes, grouped by field:
 
 ```text
-06                                  version 6
-00 05 00                            minimum Hirsel 0.5.0
+07                                  version 7
+00 06 00                            minimum Hirsel 0.6.0
 11 666978747572652e746573742f6a736f6e
                                     name "fixture.test/json"
 01 00 00 00                         version 1.0.0, no prerelease
@@ -47,15 +47,16 @@ is these 105 bytes, grouped by field:
 21 70756220666e2076657273696f6e2829202d3e20753634207b2031753634207d0a
                                     the 33 (0x21) file bytes
 00                                  no foreign modules
+00                                  no assets
 ```
 
 The roots are
 
-- X = `sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900` for `jx`, and
-- Y = `sha256:0fbb5ab683f8b4de5e9f235fcc6ee784ef523d50cd4b8ff5d88bdbfd7ffcd66f` for `jy`.
+- X = `sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727` for `jx`, and
+- Y = `sha256:6883d4e3f5b28b9ce46d75394c31b911bf034ed4da3117d2a2a5de253c1a2ef9` for `jy`.
 
 Here X is SHA-256 over the 8-byte little-endian 22, `hirsel.library-root.v1`, the 8-byte
-little-endian 105 and the 105 bytes. `hirsel pack jx --output jx.hpkg` prints
+little-endian 106 and the 106 bytes. `hirsel pack jx --output jx.hpkg` prints
 `fixture.test/json@1 1.0.0 <X>` and `hirsel pack jy --output jy.hpkg` prints
 `fixture.test/json@1 1.0.1 <Y>`. This law catches any encoding drift: a wrong order, a missing
 frame, a version left out of `C`, a hash over the archive instead of over `C`, or a shortened
@@ -98,7 +99,7 @@ foreign: Some([
 ```
 
 where `native/aa-x86.a` is the ASCII bytes `abc`, `native/aa-arm.a` is empty and
-`native/b.a` is the one byte `b`, each pinned by its FIPS 180-2 SHA-256. Its manifest has `name: "fixture.test/demo"` and `version = "1.0.0"`. Its `C` is 462 bytes,
+`native/b.a` is the one byte `b`, each pinned by its FIPS 180-2 SHA-256. Its manifest has `name: "fixture.test/demo"` and `version = "1.0.0"`. Its `C` is 463 bytes,
 and its item 7 is, grouped by field:
 
 ```text
@@ -125,7 +126,7 @@ ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad    pin
 01 62                               bytes "b"
 ```
 
-Its root is D = `sha256:51192b7cd6dc8c48d4754aae8f96c06c0de766e810f6dc7d204ce6a8dbbff842`,
+Its root is D = `sha256:5dd92534be49de850329b90dd7a51182d9548988f89ad95ecb369b4332fe0cc9`,
 and `hirsel pack demo --output demo.hpkg` prints `fixture.test/demo@1 1.0.0 <D>`. Module `aa` precedes `b` by
 component bytes although its frame `01 02 61 61` is bytewise greater than `01 01 62`, and the
 manifest's row order does not matter. These are wire vectors: the archive bytes are not `ar`
@@ -135,7 +136,7 @@ it is the head of an archive `app` binds by `{ major = 1, root = "<D>", archive 
 because decoding comes before the root check (section 7):
 
 - the same `C` with the two module entries swapped: `foreign modules out of order at aa`, whose
-  root, `sha256:15874d26c1d00f1bee71d9c7918cb98201a7a61c62b103d4d50ff39193888c47`, a lenient
+  root, `sha256:1d457ac2b254817044f50528d339128dab487cebf3601e08586fdc3056402d38`, a lenient
   decoder would accept as a second package with D's meaning;
 - the same `C` with `aa`'s two rows swapped: `archive rows out of order at aarch64-unknown-linux-gnu`;
 - the same `C` with the byte of `native/b.a` changed to `c` and its pin kept:
@@ -158,8 +159,8 @@ is exactly:
 
 ```text
 hirsel: fixture.test/json@1 is bound to more than one root:
-  local/app@1 -> local/a@1 -> fixture.test/json@1 = sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900 exact
-  local/app@1 -> local/b@1 -> fixture.test/json@1 = sha256:0fbb5ab683f8b4de5e9f235fcc6ee784ef523d50cd4b8ff5d88bdbfd7ffcd66f exact
+  local/app@1 -> local/a@1 -> fixture.test/json@1 = sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727 exact
+  local/app@1 -> local/b@1 -> fixture.test/json@1 = sha256:6883d4e3f5b28b9ce46d75394c31b911bf034ed4da3117d2a2a5de253c1a2ef9 exact
 no single root satisfies every edge; the exact edges of local/a@1, local/b@1 must name one root
 ```
 
@@ -172,16 +173,16 @@ coalesce. With `b` binding `json` major 2 to the root of a `fixture.test/json@2`
 
 **L1b. A floor is settled by a selection, never by a build.** `vendor/wfloor.hpkg` is built by
 the harness's reference encoder, because `pack` never writes a floor: its head is `wrap` (the
-L6 package) with its binding written as a floor on `jx`, these 160 bytes, whose root is
-`sha256:b4905017540e5e8f32cae179acdd7aa9e8011e9a2e1a38c0fe432016726f935b`:
+L6 package) with its binding written as a floor on `jx`, these 161 bytes, whose root is
+`sha256:18a9044f857595126449eaf8fe17030c8dd09dbc3200a26e2f072bba0cbbdd04`:
 
 ```text
-06 00 05 00 11 666978747572652e746573742f77726170 01 00 00 00 09 6368617267652d7631
+07 00 06 00 11 666978747572652e746573742f77726170 01 00 00 00 09 6368617267652d7631
 80808008 80808020 8020 80808010
 01 04 6a736f6e 11 666978747572652e746573742f6a736f6e 01
-02 94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900 00 00
+02 65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727 00 00
 01 0b 777261702e68697273656c 01 04 77726170
-1d 70756220666e206f6e652829202d3e20753634207b2031753634207d0a 00
+1d 70756220666e206f6e652829202d3e20753634207b2031753634207d0a 00 00
 ```
 
 that is, alias `json`, `fixture.test/json` major 1, tag 2, tested root X, bound version
@@ -192,8 +193,8 @@ and `json = { package = "fixture.test/json", major = 1, root = "<Y>", archive = 
 
 ```text
 hirsel: fixture.test/json@1 is bound to more than one root:
-  local/app@1 -> fixture.test/json@1 = sha256:0fbb5ab683f8b4de5e9f235fcc6ee784ef523d50cd4b8ff5d88bdbfd7ffcd66f exact
-  local/app@1 -> fixture.test/wrap@1 -> fixture.test/json@1 = sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900 floor 1.0.0
+  local/app@1 -> fixture.test/json@1 = sha256:6883d4e3f5b28b9ce46d75394c31b911bf034ed4da3117d2a2a5de253c1a2ef9 exact
+  local/app@1 -> fixture.test/wrap@1 -> fixture.test/json@1 = sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727 floor 1.0.0
 to choose one root for every edge, run: hirsel update fixture.test/json@1
 ```
 
@@ -203,15 +204,15 @@ both edges accept (`jy` is 1.0.1, at least the floor), adds to `app/hirsel.hcfg`
 `"fixture.test/json@1" = { root = "<Y>", archive = "vendor/jy.hpkg" }`, prints
 `fixture.test/wrap@1: published against fixture.test/json 1.0.0, built with 1.0.1`, and
 writes a lock whose `fixture.test/wrap@1` row has
-`tested = ["fixture.test/json@1 sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900"]`. Now `hirsel check app --locked` passes. With the
-direct row changed to bind root `sha256:a638d717d2ccdf3c2c17e5518e384892a3577660357b520df117a802d4f7990f`,
+`tested = ["fixture.test/json@1 sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727"]`. Now `hirsel check app --locked` passes. With the
+direct row changed to bind root `sha256:0407a73fb3e1d563be7591b9a86856b3ee7dbc0497bb068d39449da031713659`,
 the `C` of `jy`'s files under `version = "1.0.0"`, packed into `vendor/jz.hpkg`, and the
 selection removed, both `hirsel check app` and `hirsel update` exit 2 with exactly
 
 ```text
 hirsel: fixture.test/json@1 1.0.0 is two roots:
-  local/app@1 -> fixture.test/json@1 = sha256:a638d717d2ccdf3c2c17e5518e384892a3577660357b520df117a802d4f7990f
-  local/app@1 -> fixture.test/wrap@1 -> fixture.test/json@1 = sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900
+  local/app@1 -> fixture.test/json@1 = sha256:0407a73fb3e1d563be7591b9a86856b3ee7dbc0497bb068d39449da031713659
+  local/app@1 -> fixture.test/wrap@1 -> fixture.test/json@1 = sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727
 ```
 
 The law catches a build that solves (picks Y on its own), an `update` that picks a root an
@@ -228,7 +229,7 @@ checked as the effective binding, and a version that two contents can both claim
   ```text
   hirsel: hirsel.lock is stale under --locked:
     fixture.test/json@1: version 1.0.0 -> 1.0.1
-    fixture.test/json@1: root sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900 -> sha256:0fbb5ab683f8b4de5e9f235fcc6ee784ef523d50cd4b8ff5d88bdbfd7ffcd66f
+    fixture.test/json@1: root sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727 -> sha256:6883d4e3f5b28b9ce46d75394c31b911bf034ed4da3117d2a2a5de253c1a2ef9
     fixture.test/json@1: source archive:vendor/jx.hpkg -> archive:vendor/jy.hpkg
   ```
 
@@ -247,7 +248,7 @@ checked as the effective binding, and a version that two contents can both claim
 empty, and its stderr is exactly:
 
 ```text
-hirsel: fixture.test/json@1 sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900 is not in the package store, and --offline does not fetch (source url:https://hirsel.invalid/jx.hpkg)
+hirsel: fixture.test/json@1 sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727 is not in the package store, and --offline does not fetch (source url:https://hirsel.invalid/jx.hpkg)
 ```
 
 `.invalid` never resolves, so a command that tried to fetch would report `fetching … failed`
@@ -284,24 +285,24 @@ inventory that walks the directory, and one that keys exclusion by module instea
 
 **L6. A mismatched fetch keeps nothing.** `app` binds `<X>` with `archive = "vendor/jy.hpkg"`.
 `hirsel check app` exits 2 with
-`hirsel: fixture.test/json@1: archive:vendor/jy.hpkg holds sha256:0fbb5ab683f8b4de5e9f235fcc6ee784ef523d50cd4b8ff5d88bdbfd7ffcd66f, but the binding pins sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900`,
+`hirsel: fixture.test/json@1: archive:vendor/jy.hpkg holds sha256:6883d4e3f5b28b9ce46d75394c31b911bf034ed4da3117d2a2a5de253c1a2ef9, but the binding pins sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727`,
 and the store has no entry named by Y or by X.
 
 A non-leaf bundle is checked edge by edge. Package `fixture.test/wrap@1` is the review fixture of section 1's
 vectors: one file `wrap.hirsel`, module `wrap`, holding `pub fn one() -> u64 { 1u64 }` and a
 line feed, version 1.0.0, and one binding, `json = { package = "fixture.test/json", major = 1, root = "<X>", archive = "../vendor/jx.hpkg" }`.
-Its `C` is 158 bytes and its root is W = `sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2`. `hirsel pack wrap
+Its `C` is 158 bytes and its root is W = `sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3`. `hirsel pack wrap
 --output wrap.hpkg` prints `fixture.test/wrap@1 1.0.0 <W>` and then `fixture.test/json@1 1.0.0 <X>`. `app` binds
 `wrap = { package = "fixture.test/wrap", major = 1, root = "<W>", archive = "vendor/wrap.hpkg" }`, and `hirsel check app`
 passes with the store holding W and X. Three archives built by hand from the same entries are
 refused, each leaving the store as it was:
 
 - head W with the entry Y in place of X: `hirsel: fixture.test/wrap@1: archive:vendor/wrap.hpkg lacks
-  sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900, which fixture.test/wrap@1 binds as fixture.test/json@1`;
+  sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727, which fixture.test/wrap@1 binds as fixture.test/json@1`;
 - head W alone, with the store already holding X: the same line, because the store never
   completes an archive;
 - head W with entries X and Y: `hirsel: fixture.test/wrap@1: archive:vendor/wrap.hpkg holds
-  sha256:0fbb5ab683f8b4de5e9f235fcc6ee784ef523d50cd4b8ff5d88bdbfd7ffcd66f, which nothing in it binds`.
+  sha256:6883d4e3f5b28b9ce46d75394c31b911bf034ed4da3117d2a2a5de253c1a2ef9, which nothing in it binds`.
 
 **L7. A dependency change reaches each key.** `app`'s test calls `json.version()`, and the lock
 binds X.
@@ -361,7 +362,7 @@ version = 2
 [[package]]
 id = "fixture.test/json@1"
 version = "1.0.0"
-root = "sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900"
+root = "sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727"
 source = "member:json"
 edges = []
 
@@ -378,17 +379,17 @@ Change the member to `jy` and the binding to `<Y>` with `jy.hpkg` in one edit:
 ```text
 hirsel: hirsel.lock is stale under --locked:
   fixture.test/json@1: version 1.0.0 -> 1.0.1
-  fixture.test/json@1: root sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900 -> sha256:0fbb5ab683f8b4de5e9f235fcc6ee784ef523d50cd4b8ff5d88bdbfd7ffcd66f
+  fixture.test/json@1: root sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727 -> sha256:6883d4e3f5b28b9ce46d75394c31b911bf034ed4da3117d2a2a5de253c1a2ef9
 ```
 
 Instead replacing the binding by `json = { package = "fixture.test/json", major = 1, path = "../json" }` gives the one change
-line `  fixture.test/json@1: root sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900 -> none`, the member's version staying 1.0.0. The law catches a lock that drops the
+line `  fixture.test/json@1: root sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727 -> none`, the member's version staying 1.0.0. The law catches a lock that drops the
 published obligation when a member satisfies it.
 
 **L11. Every edge checks the identity it binds.** Fill the law's store with `jx` by
 `hirsel pack jx`. `app` binds `yaml = { package = "fixture.test/yaml", major = 1, root = "<X>" }` and nothing else, so X is
 opened from the store and no archive is read. `hirsel lock app` exits 2 with exactly
-`hirsel: fixture.test/yaml@1: sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900 is fixture.test/json@1`. With `app` binding
+`hirsel: fixture.test/yaml@1: sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727 is fixture.test/json@1`. With `app` binding
 `json = { package = "fixture.test/json", major = 1, root = "<X>", archive = "vendor/jx.hpkg" }` as well, so X is visited first
 under the right identity, the refusal is the same line. The law catches a resolver that checks
 identity only on a cold archive head, or once per root instead of once per edge.
@@ -479,11 +480,11 @@ other's binding. The oracle is the lock `hirsel lock` derives from the committed
 workspace `app`, `hirsel add github:o/r/wrap@v1` writes exactly
 
 ```text
-wrap = { package = "fixture.test/wrap", major = 1, root = "sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2", git = "https://github.com/o/r", rev = "1f49119bdd93be5d704afef76b1582707a24ef3c", ref = "refs/tags/v1", dir = "wrap" }
+wrap = { package = "fixture.test/wrap", major = 1, root = "sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3", git = "https://github.com/o/r", rev = "f66e1d462e989a62d14fb9683a52f923105d86a6", ref = "refs/tags/v1", dir = "wrap" }
 ```
 
 and `hirsel add github:o/r/wrap` (no `REF`) in a fresh copy writes the same with
-`ref = "refs/heads/main"`. `github:o/r/wrap@1f49119bdd93be5d704afef76b1582707a24ef3c` writes
+`ref = "refs/heads/main"`. `github:o/r/wrap@f66e1d462e989a62d14fb9683a52f923105d86a6` writes
 it with no `ref`, and the request log shows no `ls-refs`. The expected lines are written by
 hand from W (section 6) and C1. The law catches a shorthand that still names a release asset,
 a `/DIR` read as a package name, a reference matched by prefix (the decoy `v10` would give
@@ -538,7 +539,7 @@ hash to them.
 Repository r1 holds five files, each ending in one line feed:
 
 - `hirsel.hcfg` contains `pkg_v1.Workspace(members: ["json", "wrap"])`.
-- `json/hirsel.hcfg` contains `pkg_v1.Package(name: "fixture.test/json", version: "1.0.0", min_hirsel: "0.5.0", charge: ChargeV1, sources: [("json.hirsel", "json")], dependencies: [])`.
+- `json/hirsel.hcfg` contains `pkg_v1.Package(name: "fixture.test/json", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1, sources: [("json.hirsel", "json")], dependencies: [])`.
 - `json/json.hirsel` contains the source of `jx` (see **Known roots**).
 - `wrap/hirsel.hcfg` contains the following bytes.
 
@@ -546,7 +547,7 @@ Repository r1 holds five files, each ending in one line feed:
 pkg_v1.Package(
     name: "fixture.test/wrap",
     version: "1.0.0",
-    min_hirsel: "0.5.0",
+    min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [("wrap.hirsel", "wrap")],
     dependencies: [
@@ -557,25 +558,25 @@ pkg_v1.Package(
 
 - `wrap/wrap.hirsel`: `pub fn one() -> u64 { 1u64 }`, `fixture.test/wrap@1`'s file of L6.
 
-Its commit C1 = `1f49119bdd93be5d704afef76b1582707a24ef3c` (time `1700000000 +0000`, message
-`v1`) has tree `88b2755e708fc88d92a7c71d4d72587eaaa745e3`. C2 =
-`70ba8cddff934d55945e09f953c18c6f78105ac2` (time `1700000060 +0000`, message `v2`, parent C1)
+Its commit C1 = `f66e1d462e989a62d14fb9683a52f923105d86a6` (time `1700000000 +0000`, message
+`v1`) has tree `35fe3f4a261dc22ba57853bb45b757f2aa245386`. C2 =
+`a6e69b706db36ff48b7fdb9fa5849c47c2e5c1f6` (time `1700000060 +0000`, message `v2`, parent C1)
 changes only `wrap/wrap.hirsel` to `pub fn one() -> u64 { 2u64 }`. `wrap` at C1 packs to W of
 L6 and binds `fixture.test/json@1` at X; at C2 its `C` is 158 bytes and its root is
-W2 = `sha256:d55f6a6670be569c51df79df1e0739623e6dfaff695a85fcb84bf1219703ea06`, computed by
+W2 = `sha256:91f6f563e3b585182a7770dc57d684d8a811f5850a6abe5f1257b0ddbaa94d20`, computed by
 a reference encoder written from section 1, which also reproduces X and W. Unless a law says
 otherwise, `refs/tags/v1` and `refs/heads/main` point at C1 and `HEAD` at `refs/heads/main`.
 
 Each variant below is r1 at time `1700000000 +0000` with message `v1`, changed as stated,
 and is served with its own commit as `refs/tags/v1`, `refs/heads/main` and `HEAD`'s target:
 
-- r2 = `ac4680bf3989bca987af23e3ddc801ce478d1d93`: `wrap/wrap.hirsel` is a symbolic link
+- r2 = `43d5b8b3733bcab14d5b56be6387504525f37ac9`: `wrap/wrap.hirsel` is a symbolic link
   (mode `120000`) to `../json/json.hirsel`;
-- r3 = `e6844cb151027c05c6e006450b1d9fab1a4a801b`: `wrap/wrap.hirsel` is a link to
+- r3 = `ea6030127ce4a8fdfd8a30de7eda1b355af837c0`: `wrap/wrap.hirsel` is a link to
   `real/wrap.hirsel`, and `wrap/real/wrap.hirsel` holds the bytes;
-- r4 = `1de3ca52b73b27d49034be43ab3d9bb948678fee`: adds the three files below and the
+- r4 = `bfef5244336958a3cbdf8b577c3a8d51699c79cb`: adds the three files below and the
   submodule entry `vendor/evil` (mode `160000`, commit C2); every other blob is r1's;
-- r5 = `762c6ceb4788b2166a01f8b2400fab5a3b9c1ada`: `wrap/hirsel.hcfg` has the line
+- r5 = `faec3e1a012ea982daba2e93a877fcabc4e9cc3c`: `wrap/hirsel.hcfg` has the line
   `"ext/x.hirsel" = "x"` right after `"wrap.hirsel" = "wrap"`, and `wrap/ext` is a submodule
   entry (commit C2).
 
@@ -666,15 +667,15 @@ version = 2
 [[package]]
 id = "fixture.test/json@1"
 version = "1.0.0"
-root = "sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900"
+root = "sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727"
 source = "via:fixture.test/wrap@1"
 edges = []
 
 [[package]]
 id = "fixture.test/wrap@1"
 version = "1.0.0"
-root = "sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2"
-source = "git:https://alpha.test/r1#1f49119bdd93be5d704afef76b1582707a24ef3c/wrap"
+root = "sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3"
+source = "git:https://alpha.test/r1#f66e1d462e989a62d14fb9683a52f923105d86a6/wrap"
 edges = ["fixture.test/json@1"]
 
 [[package]]
@@ -708,14 +709,14 @@ never reaches.
 **L31. A tampered or substituted commit keeps nothing.** In `app`, written by hand:
 `wrap = { package = "fixture.test/wrap", major = 1, root = "<X>", git = "https://alpha.test/r1", rev = "<C1>", dir = "wrap" }`.
 `hirsel check app` exits 2 with exactly
-`hirsel: fixture.test/wrap@1: git:https://alpha.test/r1#1f49119bdd93be5d704afef76b1582707a24ef3c/wrap holds sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2, but the binding pins sha256:94029bebeffb0ac71e2be073de3326b1616260d678c52969a0473224db800900`,
+`hirsel: fixture.test/wrap@1: git:https://alpha.test/r1#f66e1d462e989a62d14fb9683a52f923105d86a6/wrap holds sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3, but the binding pins sha256:65374024d8f6e9d7d7009854b26d9eb03b8373221eba96853dfbb6f5b8be3727`,
 and the store stays empty. With the binding's root W restored, two servers that lie are
 refused, each leaving the store empty:
 
 - one that sends `wrap/wrap.hirsel` with the bytes of C2 in place of C1's blob
   `b8b63ee2ea62f1ec73509eedeed52c7206deaffe`: `sent a bad pack: object b8b63ee2ea62f1ec73509eedeed52c7206deaffe is not in the pack`,
   because the bytes sent hash to C2's blob id and nothing names that;
-- one that answers `want <C1>` with C2's objects: `sent a bad pack: commit 1f49119bdd93be5d704afef76b1582707a24ef3c is not in the pack`.
+- one that answers `want <C1>` with C2's objects: `sent a bad pack: commit f66e1d462e989a62d14fb9683a52f923105d86a6 is not in the pack`.
 
 Two packs built by the server with bad deltas are refused the same way: a `REF_DELTA` whose
 base is absent, and two `REF_DELTA` entries that name each other, each `sent a bad pack: delta
@@ -730,7 +731,7 @@ check.
 
 **L32. A link that leaves the package.** `hirsel add git+https://alpha.test/r2?dir=wrap#v1`
 exits 2, writes nothing and leaves the store empty, with exactly
-`hirsel: git:https://alpha.test/r2#ac4680bf3989bca987af23e3ddc801ce478d1d93/wrap/hirsel.hcfg: sources: "wrap.hirsel" resolves outside the package`,
+`hirsel: git:https://alpha.test/r2#43d5b8b3733bcab14d5b56be6387504525f37ac9/wrap/hirsel.hcfg: sources: "wrap.hirsel" resolves outside the package`,
 although the target is inside the commit. In the control r3, the link stays inside `wrap`, and
 the add writes root W: the link's bytes are never hashed and the unlisted `real` directory
 never enters. A server-built commit in which `wrap/wrap.hirsel` reaches its file through a
@@ -756,7 +757,7 @@ directory holding an executable `git` that creates the file `SENTINEL` and exits
 `GIT_CONFIG_GLOBAL` names a file setting `filter.sentinel.smudge`, `filter.sentinel.clean`,
 `filter.sentinel.process` and `core.hooksPath` (holding every hook) to programs that each
 create `SENTINEL`. `hirsel add git+https://alpha.test/r4?dir=wrap#v1` exits 0 and writes root
-W with `rev = "1de3ca52b73b27d49034be43ab3d9bb948678fee"`; `SENTINEL` does not exist; the
+W with `rev = "bfef5244336958a3cbdf8b577c3a8d51699c79cb"`; `SENTINEL` does not exist; the
 request log holds nothing under `/evil` or `/lfs`. A fetch through the `git` program fails or
 creates `SENTINEL`; a checkout that applies `eol=crlf` makes `wrap.hirsel` 30 bytes and
 another root; one that applies `export-ignore` loses `wrap.hirsel`; one that follows
@@ -772,10 +773,10 @@ another root; one that applies `export-ignore` loses `wrap.hirsel`; one that fol
 4. With a store holding W and not X, `--locked` fetches C1 again through `fixture.test/wrap@1`'s source
    (resolution step 3.3) and passes.
 5. With a server that answers `want <C1>` with `ERR upload-pack: not our ref
-   1f49119bdd93be5d704afef76b1582707a24ef3c`, step 2 exits 2 with exactly
-   `hirsel: fixture.test/wrap@1: fetching git:https://alpha.test/r1#1f49119bdd93be5d704afef76b1582707a24ef3c/wrap failed: the server would not send commit 1f49119bdd93be5d704afef76b1582707a24ef3c`.
+   f66e1d462e989a62d14fb9683a52f923105d86a6`, step 2 exits 2 with exactly
+   `hirsel: fixture.test/wrap@1: fetching git:https://alpha.test/r1#f66e1d462e989a62d14fb9683a52f923105d86a6/wrap failed: the server would not send commit f66e1d462e989a62d14fb9683a52f923105d86a6`.
 6. `hirsel check app --frozen --package-store S` over an empty S exits 2 with exactly
-   `hirsel: fixture.test/wrap@1 sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2 is not in the package store, and --offline does not fetch (source git:https://alpha.test/r1#1f49119bdd93be5d704afef76b1582707a24ef3c/wrap)`,
+   `hirsel: fixture.test/wrap@1 sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3 is not in the package store, and --offline does not fetch (source git:https://alpha.test/r1#f66e1d462e989a62d14fb9683a52f923105d86a6/wrap)`,
    and the request log is empty.
 
 7. With `info/refs` on `alpha.test` redirecting to the same repository on a second fixture
@@ -794,14 +795,14 @@ manifest, the lock and the store as they were (no W2 entry), and writes exactly:
 
 ```text
 hirsel: https://alpha.test/r1 refs/tags/v1 moved:
-  bound: 1f49119bdd93be5d704afef76b1582707a24ef3c sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2
-  fetched: 70ba8cddff934d55945e09f953c18c6f78105ac2 sha256:d55f6a6670be569c51df79df1e0739623e6dfaff695a85fcb84bf1219703ea06
+  bound: f66e1d462e989a62d14fb9683a52f923105d86a6 sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3
+  fetched: a6e69b706db36ff48b7fdb9fa5849c47c2e5c1f6 sha256:91f6f563e3b585182a7770dc57d684d8a811f5850a6abe5f1257b0ddbaa94d20
 to take it, run: hirsel update wrap
 ```
 
-`hirsel update wrap` then writes `rev = "70ba8cddff934d55945e09f953c18c6f78105ac2"`
+`hirsel update wrap` then writes `rev = "a6e69b706db36ff48b7fdb9fa5849c47c2e5c1f6"`
 and root W2, keeps `ref = "refs/tags/v1"`, and prints
-`hirsel: updated wrap = fixture.test/wrap@1 1.0.0 sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2 -> 1.0.0 sha256:d55f6a6670be569c51df79df1e0739623e6dfaff695a85fcb84bf1219703ea06`. The same
+`hirsel: updated wrap = fixture.test/wrap@1 1.0.0 sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3 -> 1.0.0 sha256:91f6f563e3b585182a7770dc57d684d8a811f5850a6abe5f1257b0ddbaa94d20`. The same
 version under two roots on one tag is reported, not refused, because the old root is no longer
 in the closure.
 Bound instead from `#main` and with `refs/heads/main` moved to C2, the first line reads
@@ -813,7 +814,7 @@ from a new source, and one that calls a branch's change progress.
 
 **L36. Submodules and LFS pointers.** `hirsel add git+https://alpha.test/r5?dir=wrap#v1` exits
 2 with exactly
-`hirsel: git:https://alpha.test/r5#762c6ceb4788b2166a01f8b2400fab5a3b9c1ada/wrap/hirsel.hcfg: sources: "ext/x.hirsel" reaches submodule "ext", and hirsel does not fetch submodules`,
+`hirsel: git:https://alpha.test/r5#faec3e1a012ea982daba2e93a877fcabc4e9cc3c/wrap/hirsel.hcfg: sources: "ext/x.hirsel" reaches submodule "ext", and hirsel does not fetch submodules`,
 and the request log holds no second repository. With r6 tagged `v1`,
 `hirsel add git+https://alpha.test/r6#v1` exits 2 with exactly
 `hirsel: git:https://alpha.test/r6#1e9048d71fb05b321d0789b1f880b56885e4a44d/hirsel.hcfg: foreign.b: archive "native/b.a" for x86_64-unknown-linux-gnu does not match its pin: expected sha256 3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d, found sha256 70edffc238bc4d1e48b82fd69143269662f8daf7556f399d76669f3976dad323; it is a Git LFS pointer, and hirsel does not fetch LFS content`.
@@ -870,15 +871,15 @@ store empty. The law catches a client that reads a hostile pack to its end befor
 bound, a delta whose result is built before its size is checked, and nesting with no bound.
 
 **L54. A warm store and a cold store give the same answer.** `hirsel add
-git+https://alpha.test/r1?dir=wrap#1f49119bdd93be5d704afef76b1582707a24ef3c` binds
+git+https://alpha.test/r1?dir=wrap#f66e1d462e989a62d14fb9683a52f923105d86a6` binds
 `rev` C1 and root W with no `ref`, and leaves W in the store. Edit the binding's `rev` to C2
-(`70ba8cddff934d55945e09f953c18c6f78105ac2`) and leave `root` at W. C2's `wrap` packs to W2
+(`a6e69b706db36ff48b7fdb9fa5849c47c2e5c1f6`) and leave `root` at W. C2's `wrap` packs to W2
 (section 6), so over the warm store and over an empty one alike:
 
 - `hirsel lock app`, `hirsel lock app --locked` and `hirsel check app` exit 2 with exactly
-  `hirsel: fixture.test/wrap@1: git:https://alpha.test/r1#70ba8cddff934d55945e09f953c18c6f78105ac2/wrap holds sha256:d55f6a6670be569c51df79df1e0739623e6dfaff695a85fcb84bf1219703ea06, but the binding pins sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2`;
+  `hirsel: fixture.test/wrap@1: git:https://alpha.test/r1#a6e69b706db36ff48b7fdb9fa5849c47c2e5c1f6/wrap holds sha256:91f6f563e3b585182a7770dc57d684d8a811f5850a6abe5f1257b0ddbaa94d20, but the binding pins sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3`;
 - `hirsel check app --frozen` exits 2 with exactly
-  `hirsel: fixture.test/wrap@1 sha256:657564d835ebfa7cce8753482be24d290637563f7849abf9fdf591246b9a6ee2 is not in the package store, and --offline does not fetch (source git:https://alpha.test/r1#70ba8cddff934d55945e09f953c18c6f78105ac2/wrap)`;
+  `hirsel: fixture.test/wrap@1 sha256:35f96cf9d1a2c255f014d268fe823e2df1f845362b459a46b7a6098e6e848fb3 is not in the package store, and --offline does not fetch (source git:https://alpha.test/r1#a6e69b706db36ff48b7fdb9fa5849c47c2e5c1f6/wrap)`;
 - the manifest and the lock are left as they were.
 
 `hirsel update wrap` then writes root W2 beside `rev` C2, still with no `ref`. After it,
