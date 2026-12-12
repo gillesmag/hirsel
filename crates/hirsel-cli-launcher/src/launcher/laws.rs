@@ -1,10 +1,11 @@
 //! The launcher's laws (docs/spec/launch.md "Laws"; RUNNER-SPEC §14.3-§14.5), run on the
 //! launcher's one state loop with stand-in children: shell scripts that take the
-//! descriptors of launch.md "Child modes" and behave as the law needs. The real-place
-//! halves (a NEW head opening the store only after OLD closed it) are the platform host's.
+//! descriptors of launch.md "Child modes" and behave as the law needs. In live_handover
+//! the scripts exec native Store owners under the Platform host's control.
 use super::session::tests::serve_fixture as serve;
 use super::session::*;
 use super::{Image, Images, Launcher, Lifecycle::*, bootstrap::Bootstrap, hex};
+use hirsel_core_net::handover_wire::{HANDOVER_WIRE_V1, TCP_OPTION_LAYOUT_V1};
 use std::collections::BTreeSet;
 use std::fs;
 use std::net::TcpStream;
@@ -30,9 +31,11 @@ impl<I: Images> Launcher<I> {
 
 /// Stand-in images: an assembly name's first byte picks a script. Objects are files named
 /// by the hex of a 32-byte name.
+#[derive(Default)]
 pub(super) struct Scripts {
     scripts: Vec<PathBuf>,
     compiler: Option<u8>,
+    handover_n_place: Option<u64>,
     objects: PathBuf,
     edge: Option<std::sync::Arc<super::EdgeHost>>,
 }
@@ -56,12 +59,15 @@ impl Images for Scripts {
             },
             services: hirsel_launch::Services {
                 compiler: self.compiler == Some(assembly[0]),
+                handover: self
+                    .handover_n_place
+                    .map(|_| (HANDOVER_WIRE_V1, TCP_OPTION_LAYOUT_V1, false)),
                 ..Default::default()
             },
             digest: [assembly[0]; 32],
             assembly,
             recipe: (assembly != super::CERTS_ASSEMBLY).then_some([assembly[0].max(1); 32]),
-            n_place: 1 << 16,
+            n_place: self.handover_n_place.unwrap_or(1 << 16),
             place: true,
             prefix: Vec::new(),
             recording: false,
@@ -109,8 +115,7 @@ fn images(dir: &Path, scripts: &[&str]) -> Scripts {
     Scripts {
         scripts,
         objects,
-        compiler: None,
-        edge: None,
+        ..Default::default()
     }
 }
 
@@ -914,6 +919,9 @@ fn session_admission() {
 
 #[path = "cutover_law.rs"]
 mod cutover_law;
+
+#[path = "live_handover.rs"]
+mod live_handover;
 
 #[path = "admission_hold_law.rs"]
 mod admission_hold_law;

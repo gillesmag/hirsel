@@ -741,9 +741,8 @@ with open("streamed-ok", "w") as f:
     fs::create_dir_all(&objects).unwrap();
     let scripts = Scripts {
         scripts: vec![streamed_child],
-        compiler: None,
         objects,
-        edge: None,
+        ..Default::default()
     };
     let mut launcher = Launcher::new(&streamed_state, Leader, || Ok(scripts)).unwrap();
     launcher.supervisor.bucket = Some(streamed_bucket);
@@ -963,9 +962,8 @@ with open("standalone-ok", "w") as f:
     fs::create_dir_all(&objects).unwrap();
     let scripts = Scripts {
         scripts: vec![standalone_child],
-        compiler: None,
         objects,
-        edge: None,
+        ..Default::default()
     };
     let mut launcher = Launcher::new(&standalone_state, Leader, || Ok(scripts)).unwrap();
     launcher.supervisor.bucket = Some(standalone_bucket);

@@ -9,27 +9,18 @@ fn handover_deploy(mut r: Rig, recorded: bool) -> launcher.Child waits {
         assembly: image(),
         activation: 1,
         args: list.new(),
-        record: if recorded { Some(operator.Record(retention_s: 60)) } else { None },
+        record: if recorded {
+            Some(operator.Record(retention_s: 60))
+        } else {
+            None
+        },
     )
     let reqs = must(add_group(mut r.h, spec), "handover group")
     pump(mut r, take reqs)
     op_wake(mut r, "g")
     answer_opened(mut r, "g", 1)
     let old = last(r, "g")
-    let mut summary = summary_of(1, 1, launcher.no_grants())
-    summary.bindings = [launcher.Binding(
-        kind: Handover,
-        slot: 0,
-        param: "h",
-        values: ["Handover"],
-        policy: None,
-        hub: None,
-    )]
-    summary.dedicated = Some("Handover")
-    admit_new(mut r, take summary, "")
-    assembled_new(mut r)
-    held_to_export(mut r, old, preview_answer(image_two(), release_two()))
-    let go = export_to_import(mut r, old)
+    let go = handover_prepare(mut r, old, release_two())
     assert(list.len(go) == 2)
     if recorded {
         let Start(launch) = clone(go[0]) else {
@@ -45,6 +36,30 @@ fn handover_deploy(mut r: Rig, recorded: bool) -> launcher.Child waits {
     }
     pump(mut r, take go)
     take old
+}
+
+fn handover_prepare(
+    mut r: Rig,
+    old: launcher.Child,
+    release: Bytes,
+) -> List[launcher.Request] waits {
+    let mut summary = summary_of(1, 1, launcher.no_grants())
+    summary
+        .bindings = [
+        launcher.Binding(
+            kind: Handover,
+            slot: 0,
+            param: "h",
+            values: ["Handover"],
+            policy: None,
+            hub: None,
+        ),
+    ]
+    summary.dedicated = Some("Handover")
+    admit_new(mut r, take summary, "")
+    assembled_new(mut r)
+    held_to_export(mut r, old, preview_answer(image_two(), release))
+    export_to_import(mut r, old)
 }
 
 fn escrow_exit(mut r: Rig, old: launcher.Child) waits {
@@ -74,12 +89,15 @@ fn expect_claim(mut r: Rig, activation: u64, assembly: Bytes) -> launcher.Child 
     }
     assert(booted && !selected_for_serving(r, new))
     place_answers(mut r, activation)
-    assert(list.any(r.asked, fn(q: launcher.Request) -> bool {
-        match q {
-            ClaimEscrow(child, token) => child == new && token == 2,
-            _ => false,
-        }
-    }))
+    assert(list.any(
+        r.asked,
+        fn(q: launcher.Request) -> bool {
+            match q {
+                ClaimEscrow(child, token) => child == new && token == 2,
+                _ => false,
+            }
+        },
+    ))
     assert(!selected_for_serving(r, new))
     take new
 }
@@ -93,7 +111,9 @@ fn activate_claim(mut r: Rig, new: launcher.Child) waits {
     let mut routed = false
     for req in r.asked {
         match req {
-            Command(c, HostStoreAccepted) if c == new => { accepted = true },
+            Command(c, HostStoreAccepted) if c == new => {
+                accepted = true
+            },
             SelectServing(c, gen) if c == new => {
                 assert(accepted && !routed && new.role == Serving(gen))
                 routed = true
@@ -145,7 +165,13 @@ fn handover_retained_and_lost(c: Clock, rnd: Random) -> Result[(), ()] waits {
         let old = handover_deploy(mut r, false)
         answer(mut r, old, CutInstalled(2, true))
         let kill = apply(mut r, Got(HandoverCleanupFailed(clone(old), 2, EscrowHeld(2), Reap)))
-        assert(list.len(kill) == 1 && match kill[0] { Kill(c) => c == old, _ => false })
+        assert(
+            list.len(kill) == 1
+                && match kill[0] {
+                    Kill(c) => c == old,
+                    _ => false
+                },
+        )
         pump(mut r, take kill)
         assert(last(r, "g") == old)
         list.clear(mut r.asked)
@@ -157,7 +183,13 @@ fn handover_retained_and_lost(c: Clock, rnd: Random) -> Result[(), ()] waits {
             HandoverClaimLost(clone(new), 2)
         }
         let discard = apply(mut r, Got(take result))
-        assert(list.len(discard) == 1 && match discard[0] { Kill(c) => c == new, _ => false })
+        assert(
+            list.len(discard) == 1
+                && match discard[0] {
+                    Kill(c) => c == new,
+                    _ => false
+                },
+        )
         pump(mut r, take discard)
         list.clear(mut r.asked)
         finish(mut r, new, Signal(9), None)
@@ -196,21 +228,28 @@ fn handover_recorded_drain(c: Clock, rnd: Random) -> Result[(), ()] waits {
 fn stateless_launch(gen: u64) -> launcher.Launch {
     launcher.Launch(
         group: group_of("g", 1),
-        assembly: if gen == 1 { image() } else { image_two() },
+        assembly: if gen == 1 {
+            image()
+        } else {
+            image_two()
+        },
         args: [],
-        mode: ServingMode(gen, launcher.Serve(
-            activation: 0,
-            idle: 0,
-            candidate: None,
-            store_id: None,
-            witness: None,
-            move_envelope: b"",
-            room: RequiredRoom(Process),
-            horizon: [],
-            recipe: None,
-            classes: [],
-            hub_bindings: b"",
-        )),
+        mode: ServingMode(
+            gen,
+            launcher.Serve(
+                activation: 0,
+                idle: 0,
+                candidate: None,
+                store_id: None,
+                witness: None,
+                move_envelope: b"",
+                room: RequiredRoom(Process),
+                horizon: [],
+                recipe: None,
+                classes: [],
+                hub_bindings: b"",
+            ),
+        ),
         recording: None,
         generation: [0u8; 32],
         place: None,
@@ -225,14 +264,18 @@ fn stateless_launch(gen: u64) -> launcher.Launch {
 fn handover_warm_overlap() -> Result[(), ()] {
     let old = stateless_launch(1)
     let new = stateless_launch(2)
-    let bindings: List[launcher.Binding] = [launcher.Binding(
-        kind: Handover,
-        slot: 0,
-        param: "h",
-        values: ["Handover"],
-        policy: None,
-        hub: None,
-    )]
+    let bindings: List[
+        launcher.Binding,
+    ] = [
+        launcher.Binding(
+            kind: Handover,
+            slot: 0,
+            param: "h",
+            values: ["Handover"],
+            policy: None,
+            hub: None,
+        ),
+    ]
     let mut out: List[launcher.Request] = list.new()
     assert(option.is_none(replace_stateless(old, new, [], mut out)))
     let mut recorded = clone(new)
@@ -264,18 +307,30 @@ fn handover_warm_overlap() -> Result[(), ()] {
         if result == 0 {
             overlap_event(mut op, HandoverCleanupFailed(clone(a), 2, Activated(3), Reap), mut out)
             assert(list.len(out) == 2)
-            let Kill(owner) = clone(out[0]) else { fail("missing cleanup") }
-            let SelectServing(selected, 2) = clone(out[1]) else { fail("missing route") }
+            let Kill(owner) = clone(out[0]) else {
+                fail("missing cleanup")
+            }
+            let SelectServing(selected, 2) = clone(out[1]) else {
+                fail("missing route")
+            }
             assert(owner == a && selected == b)
         } else {
             if result == 1 {
                 overlap_event(mut op, HandoverRefused(clone(a), 2, VersionMismatch), mut out)
             } else {
-                let fin = launcher.End(status: Code(0), report: None, readable: false, oom_kills: None, ordered_stop: false)
+                let fin = launcher.End(
+                    status: Code(0),
+                    report: None,
+                    readable: false,
+                    oom_kills: None,
+                    ordered_stop: false,
+                )
                 overlap_event(mut op, HandoverEnded(clone(a), fin, 2, ActivationLost), mut out)
             }
             assert(list.len(out) == 1)
-            let Kill(discarded) = clone(out[0]) else { fail("routed without activation") }
+            let Kill(discarded) = clone(out[0]) else {
+                fail("routed without activation")
+            }
             assert(discarded == b)
         }
     }
@@ -311,5 +366,341 @@ fn handover_export_refused(c: Clock, rnd: Random) -> Result[(), ()] waits {
         assert(ordinary.assembly == image_two())
         close_rig(take r)
     }
+    Ok(())
+}
+
+// Native L2 fixture for launcher::laws::live_handover. The catalog fixture supplies
+// admission and preparation. From HostCutover on, only the launcher and the
+// actual Store owners supply observations to Platform.
+fn live_read(input: Stdin, count: u64) -> Bytes waits {
+    let mut data: Bytes = list.with_capacity(count)
+    while list.len(data) < count {
+        let mut chunk: Bytes = list.with_capacity(count - list.len(data))
+        assert(result.unwrap(stdin.read(input, mut chunk, Never)) > 0)
+        list.append(mut data, chunk)
+    }
+    take data
+}
+
+fn live_receive[T](input: Stdin, codec: std.codec.Codec[T]) -> T waits {
+    let size: u32 = list.word_le(live_read(input, 4), 0)
+    result.unwrap(std.codec.decode(codec, live_read(input, int.widen(size))))
+}
+
+fn live_send[T](out: Stdout, codec: std.codec.Codec[T], value: T) waits {
+    let mut body: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut body, value))
+    let mut header: Bytes = list.new()
+    std.codec.put_u32(mut header, int.narrow(list.len(body)))
+    result.unwrap(stdout.write_bytes(out, header))
+    result.unwrap(stdout.write_bytes(out, body))
+}
+
+fn live_requests(out: Stdout, requests: List[launcher.Request]) waits {
+    let codec: std.codec.Codec[launcher.Request] = std.codec.of()
+    for q in requests {
+        live_send(out, codec, q)
+    }
+    result.unwrap(stdout.write_bytes(out, [0u8; 4]))
+}
+
+fn live_platform(c: Clock, rnd: Random, input: Stdin, out: Stdout, rollback: bool) waits {
+    let mut r = rig(c, rnd, 4)
+    add(mut r, "g", "t")
+    let t = clone(r.h.t)
+    let made = store.run(
+        mut r.h.db,
+        None,
+        t,
+        fn(mut tx, tables) -> Result[(), Refused] {
+            let mut g = option.unwrap(st(store.fetch(tx, tables.groups, "g"))?)
+            g.room = Some(Process)
+            g
+                .net_allowances = Some(operator.NetAllowances(
+                tcp_kernel_bytes: 67108864,
+                udp_kernel_bytes: 0,
+                busy_poll_us: 1,
+                hw_timestamps: false,
+            ))
+            st(store.put(mut tx, tables.groups, "g", g))
+        },
+    )
+    let _ = must(decided(mut r.h, take made), "Process room")
+    op_wake(mut r, "g")
+    let old = last(r, "g")
+    live_requests(out, [Start(clone(r.sent[0]))])
+    let rx: std.codec.Codec[launcher.Event] = std.codec.of()
+    loop {
+        let e = live_receive(input, rx)
+        let opening = match e {
+            Placed(child, PlaceOpened(_)) => child == old,
+            _ => false,
+        }
+        let done = match e {
+            HandoverClaimed(_, 2, 1) => true,
+            _ => false,
+        }
+        let mut replies = if opening {
+            apply(mut r, Got(take e))
+        } else {
+            apply_from_launcher(mut r, Got(take e))
+        }
+        if opening {
+            let release = result.unwrap(runner.described_release(describe_of(image_two())))
+            let go = handover_prepare(mut r, old, release)
+            assert(list.len(go) == 2 && command_kind(go[0]) == 2)
+            for take q in go {
+                list.push(mut replies, take q)
+            }
+        }
+        live_requests(out, replies)
+        if done {
+            if rollback {
+                assert(has_failed(r) && rooted_at(r, image(), 1))
+            } else {
+                assert(installed_new(r, 2))
+            }
+            close_rig(take r)
+            return
+        }
+    }
+}
+
+fn live_activation(mut db: store.Db, version: u64, prepared: Bytes, install: bool) waits {
+    let mut staged = if version == 1 {
+        let mut schema = result.unwrap(store.declare(db, Migrate))
+        let declared = result
+            .unwrap(store.declare_table_with(
+            mut schema,
+            "counter",
+            std.codec.key_u8(),
+            std.codec.of_u64(),
+        ))
+        let _ = result.unwrap(store.finish(mut schema, take declared))
+        result.unwrap(store.finish_migration(db, take schema))
+    } else {
+        result.unwrap(store.stage_current_layout(mut db))
+    }
+    let prior = result.unwrap(runner.current_description(db))
+    let description = describe_of(
+        if version == 1 {
+            image()
+        } else {
+            image_two()
+        },
+    )
+    let record = runner.ReleaseRecord(
+        release: result.unwrap(runner.described_release(description)),
+        digest: clone(description.digest),
+        binding: result.unwrap(runner.identity_digest(description)),
+        n_place: description.n_place,
+        prepared: clone(prepared),
+    )
+    let codec: std.codec.Codec[runner.ReleaseRecord] = std.codec.of()
+    result
+        .unwrap(store.stage_activation(
+        mut staged,
+        version,
+        prior,
+        result.unwrap(runner.encode_describe(description)),
+        codec,
+        record,
+    ))
+    result
+        .unwrap(store.stage_activation_selection(
+        mut staged,
+        store.ActivationSelection(
+            activation: version,
+            generation: [0u8; 32],
+            recipe: option.unwrap(inline_hash(record.digest)),
+        ),
+    ))
+    // A cut interrupted before the install has no outcome to acknowledge.
+    if install {
+        result.unwrap(store.install_bound_activation(mut db, take staged, version, record.binding))
+    }
+}
+
+fn live_open(db: store.Db, out: Stdout, selected: u64) -> bool waits {
+    let snap = store.snapshot(db)
+    let rd = result.unwrap(store.reader(db))
+    let (active, _) = result.unwrap(runner.read_restored_release(rd, snap))
+    let version = active.activation
+    let codec: std.codec.Codec[runner.ReleaseRecord] = std.codec.of()
+    let releases = result
+        .unwrap(store.snapshot_table(snap, "hirsel.runner.releases", std.codec.key_u64(), codec))
+    let current = option.unwrap(result.unwrap(store.get(rd, snap, releases, version)))
+    let witness = result.unwrap(store.get(rd, snap, releases, 2u64))
+    let (hi, lo) = store.identity_words(db)
+    let proof = runner.PlaceRead(
+        store_hi: hi,
+        store_lo: lo,
+        binding: clone(current.binding),
+        n_place: Some(current.n_place),
+        prepared: match witness {
+            Some(row) => clone(row.prepared),
+            None => b""
+        },
+        witness_present: option.is_some(witness),
+        claim: None,
+    )
+    let read = plan_bytes(proof)
+    let reply: runner.HostReply = if version == selected {
+        PlaceOpened(runner.PlaceReady(
+            version: version,
+            store_hi: hi,
+            store_lo: lo,
+            release: clone(current.release),
+            ready_ns: 0,
+            ingress_sockets: 1,
+            read: take read,
+            describe: b"",
+        ))
+    } else {
+        PlaceCurrent(version, take read)
+    }
+    live_send(out, std.codec.of(), reply)
+    version == selected
+}
+
+fn live_request(mut db: store.Db, take s: Socket, version: u8) -> Socket waits {
+    let (take reader, take writer) = net.split(take s)
+    let mut r = take reader
+    let mut w = take writer
+    let mut data: Bytes = list.new()
+    assert(result.unwrap(std.net.read_exact(mut r, mut data, 1, Never)))
+    let t = result
+        .unwrap(store.snapshot_table(
+        store.snapshot(db),
+        "counter",
+        std.codec.key_u8(),
+        std.codec.of_u64(),
+    ))
+    let delta: u64 = int.widen(data[0])
+    let Committed(
+        done,
+    ) = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (t, delta),
+        fn(mut tx, env) -> Result[u64, store.Error] {
+            let n = option.unwrap_or(store.fetch(tx, env.0, 0u8)?, 0u64) + env.1
+            store.put(mut tx, env.0, 0u8, n)?
+            Ok(n)
+        },
+    )) else {
+        fail("counter commit")
+    }
+    result.unwrap(store.durable(mut db, done.ticket))
+    result.unwrap(std.net.send_all(mut w, [version, int.narrow(done.value)], b"", Never))
+    result.unwrap(net.join(take r, take w))
+}
+
+fn live_old(
+    mut db: store.Db,
+    d: Dir,
+    h: Handover,
+    n: Net,
+    input: Stdin,
+    out: Stdout,
+    rollback: bool,
+) waits {
+    live_activation(mut db, 1, b"", true)
+    assert(live_open(db, out, 1))
+    let commands: std.codec.Codec[runner.HostCommand] = std.codec.of()
+    let HostStoreAccepted = live_receive(input, commands) else {
+        fail("OLD acceptance")
+    }
+    let Empty = result.unwrap(handover.claim(h, n, None, Never)) else {
+        fail("cold claim")
+    }
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 4))
+    let mut l = take listener
+    let mut port: Bytes = list.new()
+    std.codec.put_u16(mut port, addr.port)
+    result.unwrap(std.file.write(d, "port", port))
+    let (take socket, _) = result.unwrap(host.accept(mut l, Never))
+    let live = live_request(mut db, take socket, 1)
+    let HostCutover(attempt, digest, ..) = live_receive(input, commands) else {
+        fail("pause")
+    }
+    assert(digest == image_two())
+    let request = result.unwrap(handover.wait_request(h, Never))
+    let mut batch = result.unwrap(handover.begin(h, request))
+    result.unwrap(handover.stage_socket(mut batch, take live, b"counter"))
+    live_activation(mut db, 2, digest, !rollback)
+    if !rollback {
+        let installed: runner.HostReply = PlaceCutover(clone(attempt), CutInstalled(2, true))
+        live_send(out, std.codec.of(), installed)
+    }
+    let Committed = result.unwrap(handover.commit(h, take batch, Never)) else {
+        fail("OLD commit")
+    }
+}
+
+// One native executable, entered as the platform driver or as a dedicated
+// Process image. The launcher binds fd 4 for lifecycle, 7 for Front and 18
+// for Handover. Only the serving image matching the locked Store may claim.
+pub fn live_handover(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    h: Handover,
+    n: Net,
+    argv: Args,
+    input: Stdin,
+    out: Stdout,
+) -> Result[(), Exit] waits {
+    let role = option.unwrap(args.get(argv, 0))
+    let rollback = option.unwrap(args.get(argv, 1)) == "rollback"
+    if role == "host" {
+        live_platform(c, rnd, input, out, rollback)
+        return Ok(())
+    }
+    let mut db = result
+        .unwrap(store.open(
+        tasks,
+        d,
+        c,
+        rnd,
+        store.writer_opening(Directory, 268435456, store.default_settings()),
+    ))
+    if role == "cold" {
+        live_old(mut db, d, h, n, input, out, rollback)
+    } else {
+        let version: u64 = if role == "new" {
+            2
+        } else {
+            1
+        }
+        if !live_open(db, out, version) {
+            return Error(Exit(status: 42))
+        }
+        let Claimed(
+            id,
+            items: take claimed,
+        ) = result.unwrap(handover.claim(h, n, None, Never)) else {
+            fail("escrow missing")
+        }
+        let mut items = take claimed
+        assert(id == 2 && list.len(items) == 1)
+        let Stream(
+            socket: take socket,
+            state: take state,
+            ..,
+        ) = option.unwrap(list.pop(mut items)) else {
+            fail("expected stream")
+        }
+        assert(state == b"counter")
+        let generation = option.unwrap(args.get(argv, 2))
+        let message = "generation \(generation), rights 2, key "
+        let expected = string.as_bytes(message)
+        assert(live_read(input, list.len(expected)) == expected)
+        let live = live_request(mut db, take socket, int.narrow(version))
+        let _ = live_request(mut db, take live, int.narrow(version))
+    }
+    result.unwrap(store.close(take db))
     Ok(())
 }
