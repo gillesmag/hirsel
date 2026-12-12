@@ -10,10 +10,11 @@ assert record[:2] == b"\x01\x01" and record[2:18] == challenge[6:] and len(fds) 
 size = struct.unpack("<I", control.recv(4, socket.MSG_WAITALL))[0]
 order = control.recv(size, socket.MSG_WAITALL)
 assert order[:1] == b"\x01" and order[1:9] == record[18:]
-generation, _ = struct.unpack("<QQ", order[9:25])
+generation, _, role = struct.unpack("<QQQ", order[9:33])
+assert role == 0
 place = socket.socket(fileno=fds[-1])
 control.sendall(struct.pack("<IB", 9, 1) + order[1:9])
-place.sendall(b"generation %d, rights %d, key %s" % (generation, len(fds), order[25:]))
+place.sendall(b"generation %d, rights %d, key %s" % (generation, len(fds), order[33:]))
 "#;
 
 /// A group bound with no listener (a class child, launch.md "Front route") is still

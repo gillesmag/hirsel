@@ -76,6 +76,42 @@ fn route_law_stopped() -> Bytes {
     )
 }
 
+// Exercise the supervised Attach wire at the directory boundary for every
+// local route event, including reader withdrawal, loss, moves and hints.
+fn route_law_attachment(
+    directory: FrontDirectory,
+    origin: u64,
+    take key: Option[Bytes],
+    role: RouteRole,
+) -> FrontRouting {
+    let mut suffix: Bytes = match role {
+        HolderRoute => b"\x00\x00\x00\x00\x00\x00\x00\x00",
+        ReaderRoute => b"\x01\x00\x00\x00\x00\x00\x00\x00",
+        RemoteRoute(_) => return option.unwrap(front_routing(directory, origin, take key, role)),
+    }
+    if let Some(name) = key {
+        list.append(mut suffix, name)
+    }
+    let mut at = 0u64
+    option.unwrap(ingress_routing(directory, origin, suffix, mut at, true))
+}
+
+@test
+fn supervised_attach_refuses_invalid_roles(tasks: Tasks) -> Result[(), ()] waits {
+    let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
+    for suffix in [
+        b"room",
+        b"\x01\x00\x00\x00\x00\x00\x00\x00",
+        b"\x02\x00\x00\x00\x00\x00\x00\x00room",
+    ] {
+        let mut at = 0u64
+        assert(option.is_none(ingress_routing(directory, 2u64, suffix, mut at, true)))
+    }
+    let _ = take directory
+    let _ = task.join(take serving)
+    Ok(())
+}
+
 // Start one Place's Front and publish its routes, which registers its key.
 fn route_law_start(
     n: Net,
@@ -100,7 +136,7 @@ fn route_law_start_config(
     take cfg: std.http.Config,
 ) -> RouteLawPlace waits {
     let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
-    let routing = option.unwrap(front_routing(directory, origin, take key, role))
+    let routing = route_law_attachment(directory, origin, take key, role)
     let SwapLawFront(
         control: take control,
         input: take source,
@@ -781,7 +817,7 @@ fn route_law_link(
     origin: u64,
     role: RouteRole,
 ) -> (FrontLink, Task[Result[(), NetError]]) {
-    let routing = option.unwrap(front_routing(directory, origin, Some(clone(key)), role))
+    let routing = route_law_attachment(directory, origin, Some(clone(key)), role)
     let (take host_side, take place_side) = local_front_link()
     let running = task.spawn(
         tasks,

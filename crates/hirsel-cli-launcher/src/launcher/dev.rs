@@ -178,7 +178,7 @@ impl DevIngress {
                         &front,
                         generation,
                         sockets_max,
-                        self.key.as_deref(),
+                        super::ingress::Route::Holder(self.key.as_deref()),
                     )?);
                 }
             }

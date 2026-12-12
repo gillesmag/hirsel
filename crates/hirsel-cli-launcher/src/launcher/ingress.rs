@@ -30,7 +30,9 @@ use hirsel_core_net::ingress::{
 };
 use hirsel_core_net::secret_rights;
 
-const ATTACH: u8 = 1;
+mod order;
+pub(super) use order::Route;
+
 const WITHDRAW: u8 = 2;
 const FOUND: u8 = 3;
 const ROUTES: u8 = 4;
@@ -506,7 +508,7 @@ impl Ingress {
         front: &UnixStream,
         generation: u64,
         sockets_max: u64,
-        key: Option<&str>,
+        route: Route<'_>,
     ) -> io::Result<u64> {
         let Some(running) = self.running.as_mut().filter(|r| r.confirmed) else {
             return Err(io::ErrorKind::NotConnected.into());
@@ -514,12 +516,7 @@ impl Ingress {
         let transfer = self.next_transfer;
         running.start.attach(transfer, listener, front)?;
         self.next_transfer += 1;
-        let mut order = vec![ATTACH];
-        for word in [transfer, generation, sockets_max] {
-            order.extend_from_slice(&word.to_le_bytes());
-        }
-        order.extend_from_slice(key.unwrap_or_default().as_bytes());
-        running.order(&order);
+        running.order(&route.attach(transfer, generation, sockets_max));
         Ok(transfer)
     }
 

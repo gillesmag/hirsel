@@ -2,7 +2,7 @@
 //! of each group, once its Store is accepted, has the Front end of its stream sent to
 //! the ingress Execution with a duplicate of the group's listener. A cutover withdraws
 //! the old generation and attaches the new one only after the ingress has answered.
-use super::super::ingress::{Ingress, Notice};
+use super::super::ingress::{Ingress, Notice, Route};
 use super::super::ready::{Readiness, ReadyEvent};
 use super::super::session::{Child, EdgeRefused, Event, Group, Role};
 use super::{ChildNotice, ChildSupervisor};
@@ -181,7 +181,7 @@ impl ChildSupervisor {
             stream,
             cut,
             *sockets_max,
-            binding.key.as_deref(),
+            Route::Holder(binding.key.as_deref()),
         ) {
             Ok(transfer) => {
                 if hirsel_rt_kernel::wake_phases::enabled() {

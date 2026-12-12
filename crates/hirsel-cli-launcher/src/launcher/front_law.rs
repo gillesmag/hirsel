@@ -215,7 +215,7 @@ fn declared_front_admission() {
 /// stream open until the last attachment so all the grants coexist.
 #[test]
 fn stock_ingress_funds_a_thousand_class_fronts() {
-    use super::ingress::{Ingress, Notice, WAKE_WAITERS};
+    use super::ingress::{Ingress, Notice, Route, WAKE_WAITERS};
     use super::ready::{Readiness, ReadyEvent};
 
     let host = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -254,9 +254,9 @@ fn stock_ingress_funds_a_thousand_class_fronts() {
         let (place, front) = UnixStream::pair().unwrap();
         let key = format!("actor-{i}");
         let transfer = if i == 0 {
-            ingress.attach(Some(&listener), &front, 1, 4101, None)
+            ingress.attach(Some(&listener), &front, 1, 4101, Route::Holder(None))
         } else {
-            ingress.attach(None, &front, 1, 5, Some(&key))
+            ingress.attach(None, &front, 1, 5, Route::Reader(&key))
         }
         .unwrap();
         places.push(place);
