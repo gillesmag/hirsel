@@ -500,10 +500,7 @@ fn serve_rows_cross[C: send, S: send](
     let step_ops = scoped fn(
         front_fence: FrontFence,
         take op: ServeRowOp,
-        mut due: ServeDeadlines,
-        mut wall_due: ServeDeadlines,
-        mut effects: Deque[ServeInput],
-        mut ready: Deque[u64],
+        mut queues: ServeRowQueues,
     ) -> Result[ServeRowReply, std.wsock.Error] waits {
         match take op {
             ReserveOwnerPositions => {
@@ -525,26 +522,32 @@ fn serve_rows_cross[C: send, S: send](
                 },
             )),
             PassingHeld => Ok(RowFlag(passing_held(owners))),
-            StepReady(id) => {
-                step_ready_row_cross(
-                    mut owners,
-                    mut shared,
-                    id,
-                    window,
-                    time,
-                    tasks,
-                    pub_to,
-                    to,
-                    config.socket,
-                    limit,
-                    park_service,
-                    resume_service,
-                    mut due,
-                    mut wall_due,
-                    mut effects,
-                    mut ready,
-                    mut cross_outbox,
-                )
+            StepReadyRows => {
+                while let Some(id) = deque.pop_front(mut queues.ready) {
+                    step_ready_row_cross(
+                        mut owners,
+                        mut shared,
+                        id,
+                        window,
+                        time,
+                        tasks,
+                        pub_to,
+                        to,
+                        config.socket,
+                        limit,
+                        park_service,
+                        resume_service,
+                        mut queues.due,
+                        mut queues.wall_due,
+                        mut queues.effects,
+                        mut queues.ready,
+                        mut cross_outbox,
+                    )
+                }
+                if let Some(mut outbox) = cross_outbox {
+                    let _ = flush_cross_turn_batch(mut outbox, host.mono_ns(time))
+                    sync_cross_retry_due(outbox, mut queues.due)
+                }
                 Ok(RowDone)
             },
             DrainTell(retiring) => {
@@ -557,9 +560,9 @@ fn serve_rows_cross[C: send, S: send](
                         if !owner_task.seated {
                             list.push(mut closing_ids, id)
                         } else if retiring {
-                            deque.push_back(mut effects, RowNudge(id, Retire))
+                            deque.push_back(mut queues.effects, RowNudge(id, Retire))
                         } else {
-                            deque.push_back(mut effects, RowNudge(id, Drain))
+                            deque.push_back(mut queues.effects, RowNudge(id, Drain))
                         }
                     },
                 )
@@ -570,7 +573,7 @@ fn serve_rows_cross[C: send, S: send](
                 if option.is_some(removed) {
                     if let Some(mut outbox) = cross_outbox {
                         queue_cross_owner_left(mut outbox, id, host.mono_ns(time))
-                        sync_cross_retry_due(outbox, mut due)
+                        sync_cross_retry_due(outbox, mut queues.due)
                     }
                 }
                 Ok(RowRemoved(take removed))
@@ -613,7 +616,7 @@ fn serve_rows_cross[C: send, S: send](
                     scoped fn(id: u64, owner_task: SessionTask[C, S]) {
                         if owner_task.seated {
                             map.insert(mut holding, id, ())
-                            deque.push_back(mut effects, RowNudge(id, Renew(generation)))
+                            deque.push_back(mut queues.effects, RowNudge(id, Renew(generation)))
                         }
                     },
                 )
@@ -640,9 +643,9 @@ fn serve_rows_cross[C: send, S: send](
                     owners,
                     scoped fn(id: u64, owner_task: SessionTask[C, S]) {
                         if owner_task.seated {
-                            deque.push_back(mut effects, RowNudge(id, nudge))
+                            deque.push_back(mut queues.effects, RowNudge(id, nudge))
                         } else if include_unseated {
-                            deque.push_back(mut effects, RowEnded(id, 0u64))
+                            deque.push_back(mut queues.effects, RowEnded(id, 0u64))
                         }
                     },
                 )
@@ -664,18 +667,18 @@ fn serve_rows_cross[C: send, S: send](
                     time,
                     tasks,
                     to,
-                    mut due,
-                    mut effects,
-                    mut ready,
+                    mut queues.due,
+                    mut queues.effects,
+                    mut queues.ready,
                 )
                 Ok(RowDone)
             },
             DeliverEvent(id, take arrived) => {
-                deliver_row_event(mut owners, mut ready, id, box.unbox(take arrived))
+                deliver_row_event(mut owners, mut queues.ready, id, box.unbox(take arrived))
                 Ok(RowDone)
             },
             DeliverNudge(id, nudge) => {
-                deliver_row_event(mut owners, mut ready, id, wire_event(nudge_event(nudge)))
+                deliver_row_event(mut owners, mut queues.ready, id, wire_event(nudge_event(nudge)))
                 Ok(RowDone)
             },
             ReleaseCredits(take batch) => {
@@ -701,7 +704,7 @@ fn serve_rows_cross[C: send, S: send](
                             deployment,
                             time,
                         ) {
-                            deque.push_back(mut effects, RowEnded(id, 0u64))
+                            deque.push_back(mut queues.effects, RowEnded(id, 0u64))
                         }
                     }
                 }
@@ -722,8 +725,8 @@ fn serve_rows_cross[C: send, S: send](
                             front_fence.row_bytes,
                             time,
                         ) {
-                            Opened => deque.push_back(mut effects, Seat(id)),
-                            OpenFailed => deque.push_back(mut effects, RowEnded(id, 0u64)),
+                            Opened => deque.push_back(mut queues.effects, Seat(id)),
+                            OpenFailed => deque.push_back(mut queues.effects, RowEnded(id, 0u64)),
                             AwaitMore => (),
                         }
                     }
@@ -734,7 +737,7 @@ fn serve_rows_cross[C: send, S: send](
                 deliver_front_message(
                     mut owners,
                     mut shared,
-                    mut ready,
+                    mut queues.ready,
                     id,
                     take whole,
                     take digests,
@@ -744,7 +747,7 @@ fn serve_rows_cross[C: send, S: send](
             FrontControl(id, kind, take payload) => {
                 deliver_front_control(
                     mut owners,
-                    mut ready,
+                    mut queues.ready,
                     id,
                     kind,
                     take payload,
@@ -758,7 +761,7 @@ fn serve_rows_cross[C: send, S: send](
                 Ok(RowDone)
             },
             FrontClosed(id, why, close_code) => {
-                front_closed_wire_row(owners, id, why, close_code, mut effects)
+                front_closed_wire_row(owners, id, why, close_code, mut queues.effects)
                 Ok(RowDone)
             },
             PrepareService(ingress) => {
@@ -819,7 +822,7 @@ fn serve_rows_cross[C: send, S: send](
                     credential: take offered,
                     ..,
                 ) = box.unbox(take exchange)
-                deque.push_back(mut effects, Seat(id))
+                deque.push_back(mut queues.effects, Seat(id))
                 let opening = Some(box
                     .new(OpeningSeat(
                     handshake: WireOpening(
@@ -890,9 +893,9 @@ fn serve_rows_cross[C: send, S: send](
                     time,
                     tasks,
                     to,
-                    mut due,
-                    mut effects,
-                    mut ready,
+                    mut queues.due,
+                    mut queues.effects,
+                    mut queues.ready,
                 )
                 Ok(RowDone)
             },
@@ -973,21 +976,14 @@ fn serve_rows_cross[C: send, S: send](
                 }
                 Ok(RowDone)
             },
-            FlushCrossOutbox => {
-                if let Some(mut outbox) = cross_outbox {
-                    let _ = flush_cross_turn_batch(mut outbox, host.mono_ns(time))
-                    sync_cross_retry_due(outbox, mut due)
-                }
-                Ok(RowDone)
-            },
             DeliverCrossBatch(take ordered, take deliveries) => {
-                deliver_cross_batch(mut owners, mut ready, take ordered, take deliveries)
+                deliver_cross_batch(mut owners, mut queues.ready, take ordered, take deliveries)
                 Ok(RowDone)
             },
             WakeHeldPostRows => {
                 if let Some(mut outbox) = cross_outbox {
                     let cleared = try_flush_held_to_head(mut outbox, host.mono_ns(time))
-                    sync_cross_retry_due(outbox, mut due)
+                    sync_cross_retry_due(outbox, mut queues.due)
                     if !cleared {
                         return Ok(RowDone)
                     }
@@ -1000,7 +996,7 @@ fn serve_rows_cross[C: send, S: send](
                         None => false,
                     }
                     if held {
-                        deliver_row_event(mut owners, mut ready, id, wire_event(HeadRetry))
+                        deliver_row_event(mut owners, mut queues.ready, id, wire_event(HeadRetry))
                     }
                 }
                 Ok(RowDone)

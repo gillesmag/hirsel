@@ -188,7 +188,7 @@ type ServeRowOp =
     | HasOwner(u64)
     | HasOpening(u64)
     | PassingHeld
-    | StepReady(u64)
+    | StepReadyRows
     | DrainTell(bool)
     | RemoveOwner(u64)
     | MeasureStatus
@@ -217,7 +217,6 @@ type ServeRowOp =
     | SeatLink(u64, Option[Bytes], bool)
     | AttachRowCross(u64, Latest[ReleaseWatermark], Latest[Fence])
     | ApplyCrossRoomGrants(u64, u64, List[Option[CrossRoomGrantEntry]])
-    | FlushCrossOutbox
     | DeliverCrossBatch(List[CrossQueueReplyPayload], List[CrossOwnerDeliveryPayload])
     | WakeHeldPostRows
 
@@ -258,24 +257,777 @@ fn serve_row_removed(take reply: ServeRowReply) -> Option[(Option[u64], Option[W
     take removed
 }
 
+// Borrow the scheduler as a unit across row operations. The listener remains its
+// sole owner. Events produced here precede the inbox, in scheduling order.
+type ServeRowQueues {
+    due: ServeDeadlines,
+    // Wall time alone must never complete a monotonic deadline (B-9).
+    wall_due: ServeDeadlines,
+    effects: Deque[ServeInput],
+    ready: Deque[u64],
+}
+
+type ServeRowStep = scoped fn(
+    FrontFence,
+    take ServeRowOp,
+    mut ServeRowQueues,
+) -> Result[ServeRowReply, std.wsock.Error] waits
+
+cold fn await_serve_start(
+    control: ServeDrain,
+    inbox: Receiver[ServeInput],
+    mut cross_state: Option[ServeCrossState],
+) -> bool waits {
+    // The Place's next step starts this loop (RUNNER-SPEC invariant A); its retire or a
+    // drain window ends it unstarted. A wake looks again; any other message ends it.
+    if let Some(mut cx) = cross_state {
+        sync_serve_posted_init(mut cx)
+        let served = latest.read(control.orders).stage
+        if let Error(_) = conn.try_send(cx.to_root, LifePrepared(cx.bound_addr)) {
+            return false
+        }
+        loop {
+            task.check_cancel()
+            sync_serve_posted_init(mut cx)
+            let ordered = latest.read(control.orders)
+            if ordered.stage > served {
+                break
+            }
+            if ordered.retire || option.is_some(drain_window(latest.read(control.window))) {
+                return false
+            }
+            match channel.receive(inbox) {
+                Ok(ServeWake) => (),
+                Ok(CrossControlMsg(take ctrl)) => match box.unbox(take ctrl) {
+                    CtrlWake => (),
+                    CtrlStatusSnapshot(take img) => {
+                        latest.publish(cx.local_status, arc.new(status_of_image(take img)))
+                    },
+                    _ => return false,
+                },
+                _ => return false,
+            }
+        }
+    } else {
+        let served = latest.read(control.orders).stage
+        if let Error(_) = channel.send(control.events, ServePrepared) {
+            return false
+        }
+        loop {
+            let ordered = latest.read(control.orders)
+            if ordered.stage > served {
+                break
+            }
+            if ordered.retire || option.is_some(drain_window(latest.read(control.window))) {
+                return false
+            }
+            if let Ok(ServeWake) = channel.receive(inbox) {} else {
+                return false
+            }
+        }
+    }
+    true
+}
+
+cold fn drain_serve_rows(
+    retiring: bool,
+    lifecycle: Option[ServeDrain],
+    time: Clock,
+    to: Sender[ServeInput],
+    relay_live: bool,
+    mut linking: Option[Task[()]],
+    mut accepting: Option[Task[()]],
+    mut cut_asked: bool,
+    mut drain_cut: bool,
+    mut drain_told: bool,
+    mut cuts: Deque[CutWait],
+    mut refusing: Map[u64, Task[()]],
+    mut seats: Map[u64, u64],
+    mut cross_state: Option[ServeCrossState],
+    mut link_tasks: Map[u64, LinkTasks],
+    mut session_owners: Option[SessionOwners],
+    front_fence: FrontFence,
+    mut queues: ServeRowQueues,
+    step_ops: ServeRowStep,
+) -> Result[bool, std.wsock.Error] waits {
+    if let Some(take accepting_links) = replace(mut linking, None) {
+        let _ = task.cancel_join(take accepting_links)
+    }
+    // The forwarder also carries each framed session's end, so it runs until
+    // the last owner is gone; an arrival it brings now is dropped below.
+    if !cut_asked {
+        cut_asked = true
+        if let Some(take wait) = cut_ask(mut cuts, relay_live, front_fence, DrainCut) {
+            cut_reached(take wait, mut drain_cut, mut queues.effects)
+        }
+    }
+    if drain_cut && !drain_told {
+        drain_told = true
+        let _ = replace(mut refusing, map.new())
+        let closing_ids = serve_row_ids(step_ops(front_fence, DrainTell(retiring), mut queues)?)
+        for id in closing_ids {
+            if let Some(
+                (front, take retirement),
+            ) = serve_row_removed(step_ops(front_fence, RemoveOwner(id), mut queues)?) {
+                if let Some(session) = front {
+                    let _ = map.remove(mut seats, session)
+                }
+                deadline_remove(mut queues.due, id)
+                wire_retire(take retirement)
+                if let Some(mut cx) = cross_state {
+                    let _ = map.remove(mut cx.row_fences, id)
+                }
+            }
+            stop_link_reader(mut link_tasks, id)
+            if let Some(mut tracked) = session_owners {
+                finish_session_owner(mut tracked, id, Draining, to)
+            }
+        }
+    }
+    if option.is_some(session_owners) {
+        if let Some(control) = view lifecycle {
+            if let Some(cutoff) = drain_window(latest.read(control.window)) {
+                if host.mono_ns(time) >= cutoff.deadline {
+                    // Wake owners awaiting admission. Surviving obligations now
+                    // belong to recovery. Owners still report abandoned calls.
+                    session_owners = None
+                    stop_links(replace(mut link_tasks, map.new()))
+                }
+            }
+        }
+    }
+    let settled = match session_owners {
+        Some(tracked) => list.len(tracked.admissions.rows) == 0u64,
+        None => true,
+    }
+    let remaining = serve_row_count(step_ops(front_fence, OwnersCount, mut queues)?)
+    // A link's writer still sends what its ended row owed; its end wakes this loop.
+    if remaining == 0u64 && settled && map.len(link_tasks) == 0u64 {
+        if let Some(take accept_task) = replace(mut accepting, None) {
+            let _ = task.cancel_join(take accept_task)
+        }
+        return Ok(true)
+    }
+    Ok(false)
+}
+
+cold fn finish_serve_row(
+    id: u64,
+    lifecycle: Option[ServeDrain],
+    time: Clock,
+    to: Sender[ServeInput],
+    mut seats: Map[u64, u64],
+    mut cross_state: Option[ServeCrossState],
+    mut left: Option[u64],
+    mut ending: Map[u64, bool],
+    mut retiring: bool,
+    mut session_owners: Option[SessionOwners],
+    mut refusing: Map[u64, Task[()]],
+    mut link_tasks: Map[u64, LinkTasks],
+    mut renewing: Option[Renewal],
+    front_fence: FrontFence,
+    mut queues: ServeRowQueues,
+    step_ops: ServeRowStep,
+) -> Result[(), std.wsock.Error] waits {
+    if let Some(
+        (front, take retirement),
+    ) = serve_row_removed(step_ops(front_fence, RemoveOwner(id), mut queues)?) {
+        if let Some(session) = front {
+            let _ = map.remove(mut seats, session)
+        }
+        deadline_remove(mut queues.due, id)
+        wire_retire(take retirement)
+        if let Some(mut cx) = cross_state {
+            let _ = map.remove(mut cx.row_fences, id)
+        }
+        // Linked rows are not Front sessions, so `only` never counts them.
+        if let (Some(n), Some(session)) = (left, front) {
+            if let Some(true) = map.remove(mut ending, session) {
+                left = Some(int.saturating_sub(n, 1u64))
+                retiring = retiring || n <= 1u64
+            } else {
+                map.insert(mut ending, session, false)
+            }
+        }
+        if let Some(mut tracked) = session_owners {
+            let reason: CloseCause = match map.remove(mut tracked.reasons, id) {
+                Some(latched) => latched,
+                None => if retiring || serve_closing(lifecycle, time) {
+                    Draining
+                } else {
+                    PeerLost
+                },
+            }
+            if map.len(tracked.reasons) == 0u64 {
+                tracked.reasons = map.new()
+            }
+            finish_session_owner(mut tracked, id, reason, to)
+        }
+    }
+    if let Some(take handle) = map.remove(mut refusing, id) {
+        let _ = task.join(take handle)
+    }
+    stop_link_reader(mut link_tasks, id)
+    renew_settle(mut renewing, Some(id))
+    Ok(())
+}
+
+cold fn admit_serve_link(
+    take opening: Box[LinkOpening],
+    at: u64,
+    link_ack: Sender[()],
+    lifecycle: Option[ServeDrain],
+    retiring: bool,
+    time: Clock,
+    limit: u64,
+    tasks: Tasks,
+    to: Sender[ServeInput],
+    config: WireConfig,
+    pool: std.wsock.PendingPool,
+    link_reads: u64,
+    cross_state: Option[ServeCrossState],
+    mut idle: bool,
+    mut serial: u64,
+    mut session_owners: Option[SessionOwners],
+    mut link_tasks: Map[u64, LinkTasks],
+    front_fence: FrontFence,
+    mut queues: ServeRowQueues,
+    step_ops: ServeRowStep,
+) -> Result[(), std.wsock.Error] waits {
+    // try_send-drop-ok: one arrival in flight
+    let _ = channel.try_send(link_ack, ())
+    let Some(control) = view lifecycle else {
+        return Ok(())
+    }
+    if retiring || serve_closing(lifecycle, time) {
+        if let Some(tracked) = session_owners {
+            note_admission_refusal(tracked.telemetry, LocalDial, Some(Stopped))
+        }
+        return Ok(())
+    }
+    let count_now = serve_row_count(step_ops(front_fence, OwnersCount, mut queues)?)
+    if count_now >= limit || map.len(link_tasks) >= limit {
+        if let Some(tracked) = session_owners {
+            note_admission_refusal(tracked.telemetry, LocalDial, None)
+        }
+        return Ok(())
+    }
+    if idle {
+        idle = false
+        if let Some(cx) = view cross_state {
+            // wake-only: coalescing idle state edge
+            let _ = conn.try_send(cx.to_root, LifeIdle(false))
+        } else {
+            let _ = channel.send(control.events, ServeIdle(false))
+        }
+    }
+    let id = serial
+    serial += 1u64
+    let reservation = match session_owners {
+        Some(tracked) => match session_reserve(tracked.limits, LocalDial, tracked.telemetry) {
+            Ok(take capacity) => Some(take capacity),
+            Error(_) => return Ok(()),
+        },
+        None => None,
+    }
+    let wire_slot = match std.wsock.acquire(pool) {
+        Ok(Some(take slot)) => take slot,
+        _ => {
+            if let (Some(_), Some(tracked)) = (view reservation, view session_owners) {
+                note_admission_refusal(tracked.telemetry, LocalDial, None)
+            }
+            return Ok(())
+        },
+    }
+    if !serve_row_flag(step_ops(front_fence, PrepareService(false), mut queues)?) {
+        if let (Some(_), Some(tracked)) = (view reservation, view session_owners) {
+            note_admission_refusal(tracked.telemetry, LocalDial, None)
+        }
+        return Ok(())
+    }
+    let Some(
+        (take started, take out),
+    ) = start_link_tasks(
+        tasks,
+        take opening,
+        control.released,
+        time,
+        to,
+        id,
+        config.socket.max_frame,
+        link_reads,
+    ) else {
+        let _ = step_ops(front_fence, DropPreparedService, mut queues)?
+        if let (Some(_), Some(tracked)) = (view reservation, view session_owners) {
+            note_admission_refusal(tracked.telemetry, LocalDial, None)
+        }
+        return Ok(())
+    }
+    let _ = step_ops(front_fence, StoreOpeningLink(id, take wire_slot, take out), mut queues)?
+    if let Some(take capacity) = take reservation {
+        if let Some(mut tracked) = session_owners {
+            seat_store(mut tracked.admissions, id, AwaitBind)
+            seat_store(mut tracked.capacity, id, take capacity)
+        }
+    }
+    // The opening record is due within the upgrade time, as a dial's head is.
+    deadline_set(mut queues.due, id, std.clock.deadline_after_ms(at, config.socket.upgrade_ms))
+    map.insert(mut link_tasks, id, take started)
+    Ok(())
+}
+
+cold fn admit_serve_arrival(
+    take envelope: Box[WireArrival],
+    at: u64,
+    acknowledge: bool,
+    front_taken: Sender[()],
+    lifecycle: Option[ServeDrain],
+    retiring: bool,
+    time: Clock,
+    limit: u64,
+    tasks: Tasks,
+    to: Sender[ServeInput],
+    config: WireConfig,
+    pool: std.wsock.PendingPool,
+    completed_tx: Sender[u64],
+    cross_state: Option[ServeCrossState],
+    mut idle: bool,
+    mut serial: u64,
+    mut parked: Option[(WireArrival, u64)],
+    mut refusing: Map[u64, Task[()]],
+    mut session_owners: Option[SessionOwners],
+    mut seats: Map[u64, u64],
+    front_fence: FrontFence,
+    mut queues: ServeRowQueues,
+    step_ops: ServeRowStep,
+) -> Result[(), std.wsock.Error] waits {
+    let arrival = box.unbox(take envelope)
+    if acknowledge {
+        // try_send-drop-ok: one ack in flight
+        let _ = channel.try_send(front_taken, ())
+    }
+    let brief = passing_exchange(arrival)
+    let transport: AdmissionTransport = match arrival {
+        Web(_) => Wire,
+        FrontDial(_) => LocalDial,
+    }
+    if retiring || serve_closing(lifecycle, time) {
+        if !brief {
+            if let Some(tracked) = session_owners {
+                note_admission_refusal(tracked.telemetry, transport, Some(Stopped))
+            }
+        }
+        return Ok(())
+    }
+    // A full place refuses only when sessions hold every slot. While a
+    // passing exchange holds one, the arrival waits for it to end.
+    let count_now = serve_row_count(step_ops(front_fence, OwnersCount, mut queues)?)
+    if count_now >= limit
+        && option.is_none(parked)
+        && serve_row_flag(step_ops(front_fence, PassingHeld, mut queues)?) {
+        parked = Some((take arrival, at))
+        return Ok(())
+    }
+    if idle {
+        idle = false
+        if let Some(cx) = view cross_state {
+            // wake-only: coalescing idle state edge
+            let _ = conn.try_send(cx.to_root, LifeIdle(false))
+        } else if let Some(control) = lifecycle {
+            let _ = channel.send(control.events, ServeIdle(false))
+        }
+    }
+    let id = serial
+    serial += 1u64
+    let front = match arrival {
+        Web(exchange) => exchange.target.notice.session,
+        FrontDial(exchange) => exchange.target.notice.session,
+    }
+    let reservation = match session_owners {
+        Some(
+            tracked,
+        ) if !brief => match session_reserve(tracked.limits, transport, tracked.telemetry) {
+            Ok(take capacity) => Some(take capacity),
+            Error(_) => {
+                start_socket_refusal(
+                    tasks,
+                    take arrival,
+                    time,
+                    at,
+                    config,
+                    completed_tx,
+                    to,
+                    id,
+                    mut refusing,
+                )
+                return Ok(())
+            },
+        },
+        _ => None,
+    }
+    let pending: Option[std.wsock.Pending] = if count_now >= limit {
+        None
+    } else {
+        match std.wsock.acquire(pool) {
+            Ok(take wire_slot) => take wire_slot,
+            _ => None
+        }
+    }
+    let wire_slot = match take pending {
+        Some(take wire_slot) => take wire_slot,
+        None => {
+            if let (Some(_), Some(tracked)) = (view reservation, view session_owners) {
+                note_admission_refusal(tracked.telemetry, transport, None)
+            }
+            drop(take reservation)
+            start_socket_refusal(
+                tasks,
+                take arrival,
+                time,
+                at,
+                config,
+                completed_tx,
+                to,
+                id,
+                mut refusing,
+            );
+            return Ok(())
+        },
+    }
+    let ingress = match arrival {
+        FrontDial(exchange) => exchange.ingress,
+        Web(_) => false,
+    }
+    if !serve_row_flag(step_ops(front_fence, PrepareService(ingress), mut queues)?) {
+        if let (Some(_), Some(tracked)) = (view reservation, view session_owners) {
+            note_admission_refusal(tracked.telemetry, transport, None)
+        }
+        drop(take reservation)
+        start_socket_refusal(
+            tasks,
+            take arrival,
+            time,
+            at,
+            config,
+            completed_tx,
+            to,
+            id,
+            mut refusing,
+        );
+        return Ok(())
+    }
+    let until = std.clock.deadline_after_ms(at, config.socket.upgrade_ms)
+    let has_opening = match take arrival {
+        Web(
+            take exchange,
+        ) => serve_row_flag(
+            step_ops(
+                front_fence,
+                StoreOpeningWeb(id, front, brief, box.new(take exchange), take wire_slot, until),
+                mut queues,
+            )?,
+        ),
+        FrontDial(take exchange) => {
+            let _ = step_ops(
+                front_fence,
+                StoreOpeningDial(id, front, brief, box.new(take exchange), take wire_slot, until),
+                mut queues,
+            )?
+            true
+        },
+    }
+    if let Some(take capacity) = take reservation {
+        if let Some(mut tracked) = session_owners {
+            seat_store(mut tracked.admissions, id, AwaitBind)
+            seat_store(mut tracked.capacity, id, take capacity)
+        }
+    }
+    if !has_opening {
+        deque.push_back(mut queues.effects, RowEnded(id, 0u64))
+    } else {
+        deadline_set(mut queues.due, id, until)
+    }
+    map.insert(mut seats, front, id)
+    Ok(())
+}
+
+fn serve_rows_head_message(
+    take boxed: Box[HeadToServe],
+    mut cx: ServeCrossState,
+    mut session_owners: Option[SessionOwners],
+    to: Sender[ServeInput],
+    front_fence: FrontFence,
+    mut queues: ServeRowQueues,
+    step_ops: ServeRowStep,
+) -> Result[(), std.wsock.Error] waits {
+    sync_serve_posted_front(mut cx, front_fence)
+    match box.unbox(take boxed) {
+        ReleasedBatch(_version, round, owner_fence_epoch, take fenced_sessions, take payload) => {
+            if owner_fence_epoch > cx.cached_watermark.owner_fence_epoch {
+                cx.cached_watermark.owner_fence_epoch = owner_fence_epoch
+                latest.publish(cx.local_watermark, arc.new(cx.cached_watermark))
+            }
+            for (row_id, fence_ver) in fenced_sessions {
+                if let Some(f_root) = map.get(cx.row_fences, row_id) {
+                    let prev = latest.read(f_root).latest
+                    latest.publish(
+                        f_root,
+                        arc.new(std.http.ReleaseFence(prior: prev, latest: fence_ver)),
+                    )
+                }
+            }
+            if let Some(
+                CrossReleasedPayload(
+                    room_grants: take rgs,
+                    ordered: take ordered,
+                    deliveries: take deliveries,
+                    ..,
+                ),
+            ) = decode_cross_released_payload(payload) {
+                for take rg in rgs {
+                    let CrossRoomGrantUpdatePayload(
+                        row_id: rid,
+                        round: rg_round,
+                        slots: take rg_slots,
+                    ) = take rg
+                    let _ = step_ops(
+                        front_fence,
+                        ApplyCrossRoomGrants(rid, rg_round, take rg_slots),
+                        mut queues,
+                    )?
+                    let _ = step_ops(front_fence, DeliverNudge(rid, GrantRooms), mut queues)?
+                }
+                if let Some(at_round) = round {
+                    if !cx.cached_watermark.halted {
+                        latest.publish(
+                            cx.local_rounds,
+                            arc.new(std.http.ReleaseRound(at: at_round)),
+                        )
+                    }
+                }
+                if list.len(ordered) != 0u64 || list.len(deliveries) != 0u64 {
+                    let _ = step_ops(
+                        front_fence,
+                        DeliverCrossBatch(take ordered, take deliveries),
+                        mut queues,
+                    )?
+                }
+            } else if let Some(at_round) = round {
+                if !cx.cached_watermark.halted {
+                    latest.publish(cx.local_rounds, arc.new(std.http.ReleaseRound(at: at_round)))
+                }
+            }
+            let _ = step_ops(front_fence, WakeHeldPostRows, mut queues)?
+        },
+        CrossPubAdmit(row_id, who, round) => {
+            if !cx.cached_watermark.halted && round > latest.read(cx.local_rounds).at {
+                latest.publish(cx.local_rounds, arc.new(std.http.ReleaseRound(at: round)))
+            }
+            let _ = step_ops(
+                front_fence,
+                DeliverEvent(
+                    row_id,
+                    box.new(wire_event(CrossPubAdmittedEv(who, latest.handle(cx.local_rounds)))),
+                ),
+                mut queues,
+            )?
+        },
+        CrossQueueClaimed(row_id, stream, epoch, queue_id, result) => {
+            let _ = step_ops(
+                front_fence,
+                DeliverEvent(
+                    row_id,
+                    box
+                        .new(wire_event(CrossQueueClaimedEv(
+                        stream,
+                        epoch,
+                        queue_id,
+                        clone(result),
+                    ))),
+                ),
+                mut queues,
+            )?
+        },
+        CrossQueueFenced(row_id, queue_id, fence_epoch) => {
+            if fence_epoch > cx.cached_watermark.owner_fence_epoch {
+                cx.cached_watermark.owner_fence_epoch = fence_epoch
+                latest.publish(cx.local_watermark, arc.new(cx.cached_watermark))
+            }
+            let _ = step_ops(
+                front_fence,
+                DeliverEvent(row_id, box.new(wire_event(CrossQueueFencedEv(queue_id)))),
+                mut queues,
+            )?
+        },
+        CrossCursorRejected(row_id) => {
+            let _ = step_ops(
+                front_fence,
+                DeliverEvent(row_id, box.new(wire_event(CrossCursorRejectedEv))),
+                mut queues,
+            )?
+        },
+        CrossQueueChecked(row_id, check_id, payload) => {
+            let _ = step_ops(
+                front_fence,
+                DeliverEvent(
+                    row_id,
+                    box.new(wire_event(CrossQueueCheckedEv(check_id, clone(payload)))),
+                ),
+                mut queues,
+            )?
+        },
+        CrossStreamTimeReply(_, _) => (),
+        CrossStreamLatestReply(row_id, _req_id, stream, take answer) => {
+            let frame: Frame = match take answer {
+                Some((p, digest)) => {
+                    let raw = store.request_digest_bytes(digest)
+                    LatestPosition(stream, Some((p, take raw)))
+                },
+                None => LatestPosition(stream, None),
+            }
+            let _ = step_ops(
+                front_fence,
+                DeliverEvent(row_id, box.new(wire_event(LatestRead(Some(take frame))))),
+                mut queues,
+            )?
+        },
+        CrossSessionDecided(row_id, decision) => {
+            if let Some(mut tracked) = session_owners {
+                finish_session_open(mut tracked, row_id, decision, to)
+                deque.push_back(mut queues.effects, RowNudge(row_id, OpenDecided))
+            }
+        },
+        CrossSessionClosed(row_id) => {
+            if let Some(mut tracked) = session_owners {
+                session_closed(mut tracked, row_id)
+            }
+        },
+        CrossBindAnswered(row_id, _req_id, take payload) => {
+            let (take res, sample) = decode_cross_bind_answer(payload, cx.watch_bridge)
+            let _ = step_ops(
+                front_fence,
+                DeliverEvent(row_id, box.new(wire_event(HelloBound(take res, sample)))),
+                mut queues,
+            )?
+        },
+        CrossWatchProbeAnswered(probe_id, verdict) => {
+            if let Some(to_watch) = view cx.watch_answers {
+                // try_send-drop-ok: bounded watch answer queue; unanswered probe fails closed at deadline
+                let _ = channel.try_send(to_watch, (probe_id, verdict))
+            }
+        },
+        CrossGrantedCallDone(row_id, req_id, _gen, take payload) => {
+            let codec: std.codec.Codec[Outcome] = std.codec.of()
+            let outcome = match std.codec.decode(codec, payload) {
+                Ok(take oc) => take oc,
+                Error(_) => Abandoned,
+            }
+            let _ = step_ops(
+                front_fence,
+                DeliverEvent(row_id, box.new(wire_event(CrossGrantedDoneEv(req_id, take outcome)))),
+                mut queues,
+            )?
+        },
+    }
+    // try_send-drop-ok: one relay message is in flight; closure means teardown
+    let _ = channel.try_send(cx.head_consumed, ())
+    Ok(())
+}
+
+cold fn serve_rows_control(
+    take boxed: Box[ServeControl],
+    mut cx: ServeCrossState,
+    lifecycle: Option[ServeDrain],
+    time: Clock,
+    can_replace: bool,
+    retiring: bool,
+    limit: u64,
+    config: WireConfig,
+    tasks: Tasks,
+    table_charge: Inline[u64, 5],
+    mut replacement_tasks: Option[FrontTasks],
+    mut replacement: Option[PlaceFront],
+    front_fence: FrontFence,
+    mut queues: ServeRowQueues,
+    step_ops: ServeRowStep,
+) -> Result[(), std.wsock.Error] waits {
+    sync_serve_posted_front(mut cx, front_fence)
+    match box.unbox(take boxed) {
+        CtrlWake => {
+            if serve_closing(lifecycle, time) {
+                cx.idle_parked_gen = None
+            }
+            let _ = step_ops(front_fence, WakeSeated(Rouse, false), mut queues)?
+        },
+        CtrlCheckIdle => {
+            deque.push_back(mut queues.effects, CheckServeIdle)
+        },
+        CtrlResumeAccept => {
+            if let Some(gen) = replace(mut cx.idle_parked_gen, None) {
+                if gen == front_fence.generation && !serve_closing(lifecycle, time) {
+                    if !queue_front_output(front_fence.responses, ResumeAccept(gen))
+                        && !can_replace {
+                        return Error(Network(Reset))
+                    }
+                }
+            }
+        },
+        CtrlReplacementFront(take socket) => if can_replace && !retiring {
+            if let Some(take old) = replace(mut replacement_tasks, None) {
+                finish_front_sessions(take old)
+            }
+            if let Ok(funding) = place_front_funding(limit, 0u64, config.socket.max_frame) {
+                if let Ok(
+                    (take next_front, take owners),
+                ) = start_front_sessions(
+                    Connected(take socket),
+                    tasks,
+                    front_fence.generation,
+                    limit,
+                    funding,
+                ) {
+                    replacement_tasks = Some(take owners)
+                    replacement = Some(take next_front)
+                    // try_send-drop-ok: at most one replacement front ack in flight
+                    let _ = conn.try_send(cx.to_root, LifeFrontTaken)
+                }
+            }
+        },
+        CtrlStatusSnapshot(take img) => {
+            latest.publish(cx.local_status, arc.new(status_of_image(take img)))
+        },
+        CtrlStopWorkers => {
+            let _ = step_ops(front_fence, FrontStop, mut queues)?
+            // try_send-drop-ok: requester-owned one-shot ack on stop
+            let _ = conn.try_send(cx.to_root, LifeWorkersStopped)
+        },
+        CtrlMeasureServe => {
+            let (
+                owner_count,
+                quiet,
+            ) = serve_row_measured(step_ops(front_fence, MeasureStatus, mut queues)?)
+            // try_send-drop-ok: requester-owned probe reply
+            let _ = conn.try_send(
+                cx.to_root,
+                LifeMeasureServe(place_charge_free(), table_charge, owner_count, quiet),
+            )
+        },
+        CtrlAppRoutes(_) => (),
+    }
+    Ok(())
+}
+
 fn serve_rows_loop(
     take seed: ServeTransport,
     lifecycle: Option[ServeDrain],
     take sessions: Option[SessionOwners],
     link_reads: u64,
     take cross_init: Option[ServeCrossState],
-    step_ops: scoped fn(
-        FrontFence,
-        take ServeRowOp,
-        mut ServeDeadlines,
-        mut ServeDeadlines,
-        mut Deque[ServeInput],
-        mut Deque[u64],
-    ) -> Result[ServeRowReply, std.wsock.Error] waits,
+    step_ops: ServeRowStep,
 ) -> Result[u64, std.wsock.Error] waits {
     let mut session_owners = take sessions
     let mut cross_state = take cross_init
-    let mut _replacement_front_tasks: Option[FrontTasks] = None
+    let mut replacement_tasks: Option[FrontTasks] = None
     let ServeTransport(
         listener: take listener,
         config: config,
@@ -293,53 +1045,8 @@ fn serve_rows_loop(
     let mut ending: Map[u64, bool] = map.new()
     let pool = std.wsock.pending(config.socket)?
     if let Some(control) = lifecycle {
-        // The Place's next step starts this loop (RUNNER-SPEC invariant A); its retire or a
-        // drain window ends it unstarted. A wake looks again; any other message ends it.
-        if let Some(mut cx) = cross_state {
-            sync_serve_posted_init(mut cx)
-            let served = latest.read(control.orders).stage
-            if let Error(_) = conn.try_send(cx.to_root, LifePrepared(cx.bound_addr)) {
-                return Ok(0u64)
-            }
-            loop {
-                task.check_cancel()
-                sync_serve_posted_init(mut cx)
-                let ordered = latest.read(control.orders)
-                if ordered.stage > served {
-                    break
-                }
-                if ordered.retire || option.is_some(drain_window(latest.read(control.window))) {
-                    return Ok(0u64)
-                }
-                match channel.receive(inbox) {
-                    Ok(ServeWake) => (),
-                    Ok(CrossControlMsg(take ctrl)) => match box.unbox(take ctrl) {
-                        CtrlWake => (),
-                        CtrlStatusSnapshot(take img) => {
-                            latest.publish(cx.local_status, arc.new(status_of_image(take img)))
-                        },
-                        _ => return Ok(0u64),
-                    },
-                    _ => return Ok(0u64),
-                }
-            }
-        } else {
-            let served = latest.read(control.orders).stage
-            if let Error(_) = channel.send(control.events, ServePrepared) {
-                return Ok(0u64)
-            }
-            loop {
-                let ordered = latest.read(control.orders)
-                if ordered.stage > served {
-                    break
-                }
-                if ordered.retire || option.is_some(drain_window(latest.read(control.window))) {
-                    return Ok(0u64)
-                }
-                if let Ok(ServeWake) = channel.receive(inbox) {} else {
-                    return Ok(0u64)
-                }
-            }
+        if !await_serve_start(control, inbox, mut cross_state) {
+            return Ok(0u64)
         }
     }
     let PlaceFront(
@@ -394,34 +1101,24 @@ fn serve_rows_loop(
         Some(control) => control.measure_charge,
         None => false,
     }
-    let mut due = serve_deadlines(0u64)
-    // What rows and this task leave for this task, taken before the inbox. A row's
-    // events from this task go here, never into the inbox it reads.
-    let mut effects: Deque[ServeInput] = deque.new()
-    // Rows with an event or a due deadline, in the order they got it.
-    let mut ready: Deque[u64] = deque.new()
-    // Each waiting row's binding expiry in wall milliseconds, and one wall alarm at the
-    // earliest: a wall clock that moves alone completes no monotonic deadline (B-9).
-    let mut wall_due = serve_deadlines(0u64)
+    let mut queues = ServeRowQueues(
+        due: serve_deadlines(0u64),
+        wall_due: serve_deadlines(0u64),
+        effects: deque.new(),
+        ready: deque.new(),
+    )
     let before_tables = if measure {
         place_charge_free()
     } else {
         0u64
     }
-    let _ = step_ops(
-        front_fence,
-        ReserveOwnerPositions,
-        mut due,
-        mut wall_due,
-        mut effects,
-        mut ready,
-    )?
+    let _ = step_ops(front_fence, ReserveOwnerPositions, mut queues)?
     let after_owners = if measure {
         place_charge_free()
     } else {
         0u64
     }
-    let _ = step_ops(front_fence, ReserveOwnerRows, mut due, mut wall_due, mut effects, mut ready)?
+    let _ = step_ops(front_fence, ReserveOwnerRows, mut queues)?
     let after_rows = if measure {
         place_charge_free()
     } else {
@@ -435,7 +1132,7 @@ fn serve_rows_loop(
     } else {
         0u64
     }
-    due = serve_deadlines(limit)
+    queues.due = serve_deadlines(limit)
     let after_due = if measure {
         place_charge_free()
     } else {
@@ -482,7 +1179,7 @@ fn serve_rows_loop(
     // The Front admits one connection beyond the session limit, so one arrival can wait.
     let mut parked: Option[(WireArrival, u64)] = None
     // The Place has opened: its installed workers start now, never before.
-    let _ = step_ops(front_fence, FrontOpened, mut due, mut wall_due, mut effects, mut ready)?
+    let _ = step_ops(front_fence, FrontOpened, mut queues)?
     let mut link_tasks: Map[u64, LinkTasks] = map.new()
     let (
         link_ack,
@@ -511,82 +1208,66 @@ fn serve_rows_loop(
                 }
             }
         }
-        drain_exchange_completions(completed_rx, mut effects)
-        let active_owners = serve_row_count(
-            step_ops(front_fence, OwnersCount, mut due, mut wall_due, mut effects, mut ready)?,
-        )
-        if option.is_none(accepting)
-            && active_owners == 0u64
-            && deque.len(effects) == 0u64
-            && !retiring
-            && !serve_closing(lifecycle, time) {
-            if let Some(
-                PlaceFront(
-                    routes: take next_routes,
-                    incoming: take arrivals,
-                    fence: take fence,
-                    ..,
-                ),
-            ) = replace(mut replacement, None) {
-                if let Ok(()) = channel.send(next_routes, clone(retained_routes)) {
-                    front_fence = take fence
-                    if let Some(mut cx) = cross_state {
-                        cx.last_front_watermark = 0u64
-                        cx.drain_sent_to_front = false
-                        sync_serve_posted_front(mut cx, front_fence)
-                    } else if let Some(control) = lifecycle {
-                        let _ = channel.send(
-                            control.head,
-                            HintFront(
-                                channel.sender(front_fence.responses),
-                                front_fence.generation,
-                                true,
-                            ),
-                        )
+        drain_exchange_completions(completed_rx, mut queues.effects)
+        if option.is_none(accepting) || option.is_some(parked) {
+            let active_owners = serve_row_count(step_ops(front_fence, OwnersCount, mut queues)?)
+            if option.is_none(accepting)
+                && active_owners == 0u64
+                && deque.len(queues.effects) == 0u64
+                && !retiring
+                && !serve_closing(lifecycle, time) {
+                if let Some(
+                    PlaceFront(
+                        routes: take next_routes,
+                        incoming: take arrivals,
+                        fence: take fence,
+                        ..,
+                    ),
+                ) = replace(mut replacement, None) {
+                    if let Ok(()) = channel.send(next_routes, clone(retained_routes)) {
+                        front_fence = take fence
+                        if let Some(mut cx) = cross_state {
+                            cx.last_front_watermark = 0u64
+                            cx.drain_sent_to_front = false
+                            sync_serve_posted_front(mut cx, front_fence)
+                        } else if let Some(control) = lifecycle {
+                            let _ = channel.send(
+                                control.head,
+                                HintFront(
+                                    channel.sender(front_fence.responses),
+                                    front_fence.generation,
+                                    true,
+                                ),
+                            )
+                        }
+                        let (next_taken, next_wait): (Sender[()], Receiver[()]) = channel.new(1u64)
+                        front_taken = take next_taken
+                        relay_live = true
+                        accepting = Some(task.spawn(
+                            tasks,
+                            bytes SERVE_TRANSPORT_BYTES,
+                            (take arrivals, channel.sender(to), take next_wait),
+                            forward_front_admissions,
+                        ))
                     }
-                    let (next_taken, next_wait): (Sender[()], Receiver[()]) = channel.new(1u64)
-                    front_taken = take next_taken
-                    relay_live = true
-                    accepting = Some(task.spawn(
-                        tasks,
-                        bytes SERVE_TRANSPORT_BYTES,
-                        (take arrivals, channel.sender(to), take next_wait),
-                        forward_front_admissions,
-                    ))
+                }
+            }
+            if active_owners < limit && option.is_none(deferred) {
+                if let Some((take waited, at)) = replace(mut parked, None) {
+                    deferred = Some(Arrived(box.new(take waited), at, false))
                 }
             }
         }
-        if active_owners < limit && option.is_none(deferred) {
-            if let Some((take waited, at)) = replace(mut parked, None) {
-                deferred = Some(Arrived(box.new(take waited), at, false))
-            }
-        }
-        while let Some(id) = deque.pop_front(mut ready) {
-            let _ = step_ops(
-                front_fence,
-                StepReady(id),
-                mut due,
-                mut wall_due,
-                mut effects,
-                mut ready,
-            )?
-        }
-        if option.is_some(cross_state) {
-            let _ = step_ops(
-                front_fence,
-                FlushCrossOutbox,
-                mut due,
-                mut wall_due,
-                mut effects,
-                mut ready,
-            )?
+        // One scoped call drains the ready queue and then flushes the cross-unit batch.
+        if option.is_some(cross_state) || deque.len(queues.ready) != 0u64 {
+            let _ = step_ops(front_fence, StepReadyRows, mut queues)?
         }
         // Only bound seats with a wall expiry use this heap.
-        if list.len(wall_due.heap) == 0u64 && list.capacity(wall_due.heap) != 0u64 {
-            wall_due = serve_deadlines(0u64)
+        if list.len(queues.wall_due.heap) == 0u64 && list.capacity(queues.wall_due.heap) != 0u64 {
+            queues.wall_due = serve_deadlines(0u64)
         }
-        ready = deque.new()
-        let next_wall = match deadline_first(wall_due) {
+        queues.ready = deque.new()
+        let next_wall = match deadline_first(queues.wall_due) {
             Some((end, _)) => Some(end),
             None => None,
         }
@@ -603,97 +1284,33 @@ fn serve_rows_loop(
             }
         }
         if retiring || serve_closing(lifecycle, time) {
-            if let Some(take accepting_links) = replace(mut linking, None) {
-                let _ = task.cancel_join(take accepting_links)
-            }
-            // The forwarder also carries each framed session's end, so it runs until
-            // the last owner is gone; an arrival it brings now is dropped below.
-            if !cut_asked {
-                cut_asked = true
-                if let Some(take wait) = cut_ask(mut cuts, relay_live, front_fence, DrainCut) {
-                    cut_reached(take wait, mut drain_cut, mut effects)
-                }
-            }
-            if drain_cut && !drain_told {
-                drain_told = true
-                let _ = replace(mut refusing, map.new())
-                let closing_ids = serve_row_ids(
-                    step_ops(
-                        front_fence,
-                        DrainTell(retiring),
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?,
-                )
-                for id in closing_ids {
-                    if let Some(
-                        (front, take retirement),
-                    ) = serve_row_removed(
-                        step_ops(
-                            front_fence,
-                            RemoveOwner(id),
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
-                        )?,
-                    ) {
-                        if let Some(session) = front {
-                            let _ = map.remove(mut seats, session)
-                        }
-                        deadline_remove(mut due, id)
-                        wire_retire(take retirement)
-                        if let Some(mut cx) = cross_state {
-                            let _ = map.remove(mut cx.row_fences, id)
-                        }
-                    }
-                    stop_link_reader(mut link_tasks, id)
-                    if let Some(mut tracked) = session_owners {
-                        finish_session_owner(mut tracked, id, Draining, to)
-                    }
-                }
-            }
-            if option.is_some(session_owners) {
-                if let Some(control) = view lifecycle {
-                    if let Some(cutoff) = drain_window(latest.read(control.window)) {
-                        if host.mono_ns(time) >= cutoff.deadline {
-                            // Wake owners awaiting admission. Surviving obligations now
-                            // belong to recovery. Owners still report abandoned calls.
-                            session_owners = None
-                            stop_links(replace(mut link_tasks, map.new()))
-                        }
-                    }
-                }
-            }
-            let settled = match session_owners {
-                Some(tracked) => list.len(tracked.admissions.rows) == 0u64,
-                None => true,
-            }
-            let remaining = serve_row_count(
-                step_ops(front_fence, OwnersCount, mut due, mut wall_due, mut effects, mut ready)?,
-            )
-            // A link's writer still sends what its ended row owed; its end wakes this loop.
-            if remaining == 0u64 && settled && map.len(link_tasks) == 0u64 {
-                if let Some(take accept_task) = replace(mut accepting, None) {
-                    let _ = task.cancel_join(take accept_task)
-                }
+            if drain_serve_rows(
+                retiring,
+                lifecycle,
+                time,
+                to,
+                relay_live,
+                mut linking,
+                mut accepting,
+                mut cut_asked,
+                mut drain_cut,
+                mut drain_told,
+                mut cuts,
+                mut refusing,
+                mut seats,
+                mut cross_state,
+                mut link_tasks,
+                mut session_owners,
+                front_fence,
+                mut queues,
+                step_ops,
+            )? {
                 return Ok(abandoned)
             }
         }
         if let Some(control) = lifecycle {
             if option.is_some(control.idle) {
-                let eligible = serve_row_count(
-                    step_ops(
-                        front_fence,
-                        OwnersCount,
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?,
-                )
+                let eligible = serve_row_count(step_ops(front_fence, OwnersCount, mut queues)?)
                     == 0u64
                 if idle != eligible {
                     idle = eligible
@@ -709,19 +1326,17 @@ fn serve_rows_loop(
         // The app HTTP front holds the replaced generation until no connection state made
         // from it is left. A state's end wakes this loop, and every pass checks.
         if renew_holds(renewing, APP_HTTP_HOLDER)
-            && !serve_row_flag(
-                step_ops(front_fence, FrontHolds, mut due, mut wall_due, mut effects, mut ready)?,
-            ) {
+            && !serve_row_flag(step_ops(front_fence, FrontHolds, mut queues)?) {
             renew_settle(mut renewing, Some(APP_HTTP_HOLDER))
         }
-        drain_exchange_completions(completed_rx, mut effects)
-        let first_message = match deque.pop_front(mut effects) {
+        drain_exchange_completions(completed_rx, mut queues.effects)
+        let first_message = match deque.pop_front(mut queues.effects) {
             Some(take owed) => take owed,
             None => match replace(mut deferred, None) {
                 Some(take queued) => take queued,
                 None => {
-                    effects = deque.new()
-                    match serve_next(inbox, time, mut due) {
+                    queues.effects = deque.new()
+                    match serve_next(inbox, time, mut queues.due) {
                         Some(take received) => take received,
                         None => return Ok(abandoned),
                     }
@@ -737,16 +1352,7 @@ fn serve_rows_loop(
                     let (
                         owner_count,
                         quiet,
-                    ) = serve_row_measured(
-                        step_ops(
-                            front_fence,
-                            MeasureStatus,
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
-                        )?,
-                    )
+                    ) = serve_row_measured(step_ops(front_fence, MeasureStatus, mut queues)?)
                     let _ = channel.try_send( // try_send-drop-ok: requester-owned reply
                         reply,
                         (place_charge_free(), table_charge, owner_count, quiet),
@@ -757,22 +1363,13 @@ fn serve_rows_loop(
                 ) => if let Some(
                     take wait,
                 ) = cut_ask(mut cuts, relay_live, front_fence, RenewCut(take applied)) {
-                    cut_reached(take wait, mut drain_cut, mut effects)
+                    cut_reached(take wait, mut drain_cut, mut queues.effects)
                 },
                 RenewRows(
                     take applied,
                 ) => if let Some(
                     (retired, take holding),
-                ) = serve_row_regenerated(
-                    step_ops(
-                        front_fence,
-                        RegenerateRows,
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?,
-                ) {
+                ) = serve_row_regenerated(step_ops(front_fence, RegenerateRows, mut queues)?) {
                     renew_begin(mut renewing, retired, take holding)
                     let _ = channel.try_send(applied, ()) // try_send-drop-ok: requester-owned ack
                 },
@@ -780,14 +1377,7 @@ fn serve_rows_loop(
                 // The check before the next input settles the front.
                 FrontReleased => (),
                 HttpGranted(take watch) => {
-                    let _ = step_ops(
-                        front_fence,
-                        FrontGrant(take watch),
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?
+                    let _ = step_ops(front_fence, FrontGrant(take watch), mut queues)?
                 },
                 CheckServeIdle => if let Some(control) = lifecycle {
                     if idle
@@ -822,7 +1412,7 @@ fn serve_rows_loop(
                     let Some(take wait) = deque.pop_front(mut cuts) else {
                         return Error(Network(Denied))
                     }
-                    cut_reached(take wait, mut drain_cut, mut effects)
+                    cut_reached(take wait, mut drain_cut, mut queues.effects)
                 },
                 FrontParked(generation, heads, active) => {
                     let Some(control) = view lifecycle else {
@@ -833,7 +1423,7 @@ fn serve_rows_loop(
                     }
                     checking_idle = false
                     let clear = front_admission_idle(heads, active, inbox, mut deferred)
-                        && deque.len(effects) == 0u64
+                        && deque.len(queues.effects) == 0u64
                     let eligible = idle
                         && option.is_none(drain_window(latest.read(control.window)))
                         && clear
@@ -869,14 +1459,7 @@ fn serve_rows_loop(
                     let _ = channel.try_send(reply, map.len(refusing))
                 },
                 StopWorkers(take stopped) => {
-                    let _ = step_ops(
-                        front_fence,
-                        FrontStop,
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?
+                    let _ = step_ops(front_fence, FrontStop, mut queues)?
                     // try_send-drop-ok: requester-owned reply; the head waits on it
                     let _ = channel.try_send(stopped, ())
                 },
@@ -884,19 +1467,12 @@ fn serve_rows_loop(
                     retiring = true
                 },
                 ServeWake => {
-                    let _ = step_ops(
-                        front_fence,
-                        WakeSeated(Rouse, false),
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?
+                    let _ = step_ops(front_fence, WakeSeated(Rouse, false), mut queues)?
                 },
                 AcceptEnded => {
                     relay_live = false
                     while let Some(take wait) = deque.pop_front(mut cuts) {
-                        cut_reached(take wait, mut drain_cut, mut effects)
+                        cut_reached(take wait, mut drain_cut, mut queues.effects)
                     }
                     if !can_replace {
                         if !retiring && !serve_closing(lifecycle, time) {
@@ -918,27 +1494,13 @@ fn serve_rows_loop(
                     }
                     parked = None
                     refusing = map.new()
-                    let _ = step_ops(
-                        front_fence,
-                        WakeSeated(Gone, true),
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?
+                    let _ = step_ops(front_fence, WakeSeated(Gone, true), mut queues)?
                 },
                 // The upgrade is done: the session's row opens here. A session the Front
                 // already closed, or one that arrives into a drain, ends at once.
                 Seat(id) => {
                     let closing_now = drain_told
-                    let _ = step_ops(
-                        front_fence,
-                        SeatRow(id, closing_now),
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?
+                    let _ = step_ops(front_fence, SeatRow(id, closing_now), mut queues)?
                     if let Some(mut cx) = cross_state {
                         let row_fence = latest
                             .new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
@@ -946,56 +1508,23 @@ fn serve_rows_loop(
                         let _ = step_ops(
                             front_fence,
                             AttachRowCross(id, latest.handle(cx.local_watermark), take row_fence),
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
+                            mut queues,
                         )?
                     }
                 },
                 RowEvent(id, take arrived) => {
-                    let _ = step_ops(
-                        front_fence,
-                        DeliverEvent(id, take arrived),
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?
+                    let _ = step_ops(front_fence, DeliverEvent(id, take arrived), mut queues)?
                 },
                 RowNudge(id, nudge) => {
-                    let _ = step_ops(
-                        front_fence,
-                        DeliverNudge(id, nudge),
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?
+                    let _ = step_ops(front_fence, DeliverNudge(id, nudge), mut queues)?
                 },
                 RowDue(id, _) => {
                     if id == CROSS_RETRY_ID {
-                        let _ = step_ops(
-                            front_fence,
-                            WakeHeldPostRows,
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
-                        )?
-                    } else if serve_row_flag(
-                        step_ops(
-                            front_fence,
-                            HasOpening(id),
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
-                        )?,
-                    ) {
-                        deque.push_back(mut effects, RowEnded(id, 0u64))
+                        let _ = step_ops(front_fence, WakeHeldPostRows, mut queues)?
+                    } else if serve_row_flag(step_ops(front_fence, HasOpening(id), mut queues)?) {
+                        deque.push_back(mut queues.effects, RowEnded(id, 0u64))
                     } else {
-                        deque.push_back(mut ready, id)
+                        deque.push_back(mut queues.ready, id)
                     }
                 },
                 WallDue(at) => {
@@ -1007,24 +1536,17 @@ fn serve_rows_loop(
                         }
                     }
                     let now = host.wall_ms(time)
-                    while let Some((end, id)) = deadline_first(wall_due) {
+                    while let Some((end, id)) = deadline_first(queues.wall_due) {
                         if end > now {
                             break
                         }
-                        deadline_remove(mut wall_due, id)
-                        deque.push_back(mut ready, id)
+                        deadline_remove(mut queues.wall_due, id)
+                        deque.push_back(mut queues.ready, id)
                     }
                 },
                 CreditsBack(take batch) => {
                     // A grant the ledger raises reaches its row as a CreditWake in the inbox.
-                    let _ = step_ops(
-                        front_fence,
-                        ReleaseCredits(take batch),
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?
+                    let _ = step_ops(front_fence, ReleaseCredits(take batch), mut queues)?
                 },
                 HttpReserve(_) => fail("HTTP reservation reached a socket listener"),
                 // The Front sends a session no more than its read credit and one end.
@@ -1044,35 +1566,25 @@ fn serve_rows_loop(
                         mut left,
                         mut ending,
                         mut retiring,
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
+                        mut queues,
                         step_ops,
                     )?
                 },
                 SessionOpening(take opening) => if let Some(mut tracked) = session_owners {
                     let allowed = serve_row_flag(
-                        step_ops(
-                            front_fence,
-                            HasOwner(opening.owner),
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
-                        )?,
+                        step_ops(front_fence, HasOwner(opening.owner), mut queues)?,
                     )
                         && !retiring
                         && !serve_closing(lifecycle, time)
                     let asked = box.unbox(take opening)
                     let asking = asked.owner
                     start_session_open(mut tracked, take asked, to, allowed)
-                    deque.push_back(mut effects, RowNudge(asking, OpenDecided))
+                    deque.push_back(mut queues.effects, RowNudge(asking, OpenDecided))
                 },
                 SessionDecided(take decided) => if let Some(mut tracked) = session_owners {
                     let SessionOpen(owner, decision, ..) = box.unbox(take decided)
                     finish_session_open(mut tracked, owner, decision, to)
-                    deque.push_back(mut effects, RowNudge(owner, OpenDecided))
+                    deque.push_back(mut queues.effects, RowNudge(owner, OpenDecided))
                 },
                 SessionEnding(id, cause) => if let Some(mut tracked) = session_owners {
                     if option.is_some(seat_position(tracked.admissions, id))
@@ -1085,202 +1597,61 @@ fn serve_rows_loop(
                 },
                 RowEnded(id, count) => {
                     abandoned += count
-                    if let Some(
-                        (front, take retirement),
-                    ) = serve_row_removed(
-                        step_ops(
-                            front_fence,
-                            RemoveOwner(id),
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
-                        )?,
-                    ) {
-                        if let Some(session) = front {
-                            let _ = map.remove(mut seats, session)
-                        }
-                        deadline_remove(mut due, id)
-                        wire_retire(take retirement)
-                        if let Some(mut cx) = cross_state {
-                            let _ = map.remove(mut cx.row_fences, id)
-                        }
-                        // Linked rows are not Front sessions, so `only` never counts them.
-                        if let (Some(n), Some(session)) = (left, front) {
-                            if let Some(true) = map.remove(mut ending, session) {
-                                left = Some(int.saturating_sub(n, 1u64))
-                                retiring = retiring || n <= 1u64
-                            } else {
-                                map.insert(mut ending, session, false)
-                            }
-                        }
-                        if let Some(mut tracked) = session_owners {
-                            let reason: CloseCause = match map.remove(mut tracked.reasons, id) {
-                                Some(latched) => latched,
-                                None => if retiring || serve_closing(lifecycle, time) {
-                                    Draining
-                                } else {
-                                    PeerLost
-                                },
-                            }
-                            if map.len(tracked.reasons) == 0u64 {
-                                tracked.reasons = map.new()
-                            }
-                            finish_session_owner(mut tracked, id, reason, to)
-                        }
-                    }
-                    if let Some(take handle) = map.remove(mut refusing, id) {
-                        let _ = task.join(take handle)
-                    }
-                    stop_link_reader(mut link_tasks, id)
-                    renew_settle(mut renewing, Some(id))
+                    finish_serve_row(
+                        id,
+                        lifecycle,
+                        time,
+                        to,
+                        mut seats,
+                        mut cross_state,
+                        mut left,
+                        mut ending,
+                        mut retiring,
+                        mut session_owners,
+                        mut refusing,
+                        mut link_tasks,
+                        mut renewing,
+                        front_fence,
+                        mut queues,
+                        step_ops,
+                    )?
                 },
                 // G-131 D-3.3: a link is admitted as a local dial is, but a refusal only closes
                 // it, and a full place closes it rather than parking it.
                 LinkArrived(take opening, at) => {
-                    // try_send-drop-ok: one arrival in flight
-                    let _ = channel.try_send(link_ack, ())
-                    let Some(control) = view lifecycle else {
-                        continue
-                    }
-                    if retiring || serve_closing(lifecycle, time) {
-                        if let Some(tracked) = session_owners {
-                            note_admission_refusal(tracked.telemetry, LocalDial, Some(Stopped))
-                        }
-                        continue
-                    }
-                    let count_now = serve_row_count(
-                        step_ops(
-                            front_fence,
-                            OwnersCount,
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
-                        )?,
-                    )
-                    if count_now >= limit || map.len(link_tasks) >= limit {
-                        if let Some(tracked) = session_owners {
-                            note_admission_refusal(tracked.telemetry, LocalDial, None)
-                        }
-                        continue
-                    }
-                    if idle {
-                        idle = false
-                        if let Some(cx) = view cross_state {
-                            // wake-only: coalescing idle state edge
-                            let _ = conn.try_send(cx.to_root, LifeIdle(false))
-                        } else {
-                            let _ = channel.send(control.events, ServeIdle(false))
-                        }
-                    }
-                    let id = serial
-                    serial += 1u64
-                    let reservation = match session_owners {
-                        Some(
-                            tracked,
-                        ) => match session_reserve(tracked.limits, LocalDial, tracked.telemetry) {
-                            Ok(take capacity) => Some(take capacity),
-                            Error(_) => continue,
-                        },
-                        None => None,
-                    }
-                    let wire_slot = match std.wsock.acquire(pool) {
-                        Ok(Some(take slot)) => take slot,
-                        _ => {
-                            if let (
-                                Some(_),
-                                Some(tracked),
-                            ) = (view reservation, view session_owners) {
-                                note_admission_refusal(tracked.telemetry, LocalDial, None)
-                            }
-                            continue
-                        },
-                    }
-                    if !serve_row_flag(
-                        step_ops(
-                            front_fence,
-                            PrepareService(false),
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
-                        )?,
-                    ) {
-                        if let (Some(_), Some(tracked)) = (view reservation, view session_owners) {
-                            note_admission_refusal(tracked.telemetry, LocalDial, None)
-                        }
-                        continue
-                    }
-                    let Some(
-                        (take started, take out),
-                    ) = start_link_tasks(
-                        tasks,
+                    admit_serve_link(
                         take opening,
-                        control.released,
+                        at,
+                        link_ack,
+                        lifecycle,
+                        retiring,
                         time,
+                        limit,
+                        tasks,
                         to,
-                        id,
-                        config.socket.max_frame,
+                        config,
+                        pool,
                         link_reads,
-                    ) else {
-                        let _ = step_ops(
-                            front_fence,
-                            DropPreparedService,
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
-                        )?
-                        if let (Some(_), Some(tracked)) = (view reservation, view session_owners) {
-                            note_admission_refusal(tracked.telemetry, LocalDial, None)
-                        }
-                        continue
-                    }
-                    let _ = step_ops(
+                        cross_state,
+                        mut idle,
+                        mut serial,
+                        mut session_owners,
+                        mut link_tasks,
                         front_fence,
-                        StoreOpeningLink(id, take wire_slot, take out),
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
+                        mut queues,
+                        step_ops,
                     )?
-                    if let Some(take capacity) = take reservation {
-                        if let Some(mut tracked) = session_owners {
-                            seat_store(mut tracked.admissions, id, AwaitBind)
-                            seat_store(mut tracked.capacity, id, take capacity)
-                        }
-                    }
-                    // The opening record is due within the upgrade time, as a dial's head is.
-                    deadline_set(
-                        mut due,
-                        id,
-                        std.clock.deadline_after_ms(at, config.socket.upgrade_ms),
-                    )
-                    map.insert(mut link_tasks, id, take started)
                 },
                 LinkRecord(
                     id,
                     take record,
-                ) => if serve_row_flag(
-                    step_ops(
-                        front_fence,
-                        HasOpening(id),
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?,
-                ) {
+                ) => if serve_row_flag(step_ops(front_fence, HasOpening(id), mut queues)?) {
                     match link_record_credential(box.unbox(take record)) {
                         Some(take credential) => {
                             let _ = step_ops(
                                 front_fence,
                                 SeatLink(id, take credential, drain_told),
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
+                                mut queues,
                             )?
                             if let Some(mut cx) = cross_state {
                                 let row_fence = latest
@@ -1293,36 +1664,23 @@ fn serve_rows_loop(
                                         latest.handle(cx.local_watermark),
                                         take row_fence,
                                     ),
-                                    mut due,
-                                    mut wall_due,
-                                    mut effects,
-                                    mut ready,
+                                    mut queues,
                                 )?
                             }
                         },
-                        None => deque.push_back(mut effects, RowEnded(id, 0u64)),
+                        None => deque.push_back(mut queues.effects, RowEnded(id, 0u64)),
                     }
                 },
                 LinkTraffic(id, take event) => match box.unbox(take event) {
-                    LinkWritten => deque.push_back(mut effects, RowNudge(id, Written)),
+                    LinkWritten => deque.push_back(mut queues.effects, RowNudge(id, Written)),
                     LinkProbe => {
-                        let _ = step_ops(
-                            front_fence,
-                            FrontGuardProbe(id),
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
-                        )?
+                        let _ = step_ops(front_fence, FrontGuardProbe(id), mut queues)?
                     },
                     LinkMessage(take whole, take digests) => {
                         let _ = step_ops(
                             front_fence,
                             FrontMessage(id, take whole, Some(take digests)),
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
+                            mut queues,
                         )?
                     },
                     // A link has no close code: its end is loss, or the pre-check's violation.
@@ -1337,14 +1695,7 @@ fn serve_rows_loop(
                                 map.insert(mut tracked.reasons, id, why)
                             }
                         }
-                        let _ = step_ops(
-                            front_fence,
-                            FrontClosed(id, why, None),
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
-                        )?
+                        let _ = step_ops(front_fence, FrontClosed(id, why, None), mut queues)?
                     },
                 },
                 LinkWriterEnded(id) => join_link_writer(mut link_tasks, id),
@@ -1353,207 +1704,31 @@ fn serve_rows_loop(
                         note(sink, DIAG_PHASE_FIRST_DISPATCH)
                         first_dispatch = None
                     }
-                    let arrival = box.unbox(take envelope)
-                    if acknowledge {
-                        // try_send-drop-ok: one ack in flight
-                        let _ = channel.try_send(front_taken, ())
-                    }
-                    let brief = passing_exchange(arrival)
-                    let transport: AdmissionTransport = match arrival {
-                        Web(_) => Wire,
-                        FrontDial(_) => LocalDial,
-                    }
-                    if retiring || serve_closing(lifecycle, time) {
-                        if !brief {
-                            if let Some(tracked) = session_owners {
-                                note_admission_refusal(tracked.telemetry, transport, Some(Stopped))
-                            }
-                        }
-                        continue
-                    }
-                    // A full place refuses only when sessions hold every slot. While a
-                    // passing exchange holds one, the arrival waits for it to end.
-                    let count_now = serve_row_count(
-                        step_ops(
-                            front_fence,
-                            OwnersCount,
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
-                        )?,
-                    )
-                    if count_now >= limit
-                        && option.is_none(parked)
-                        && serve_row_flag(
-                            step_ops(
-                                front_fence,
-                                PassingHeld,
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?,
-                        ) {
-                        parked = Some((take arrival, at))
-                        continue
-                    }
-                    if idle {
-                        idle = false
-                        if let Some(cx) = view cross_state {
-                            // wake-only: coalescing idle state edge
-                            let _ = conn.try_send(cx.to_root, LifeIdle(false))
-                        } else if let Some(control) = lifecycle {
-                            let _ = channel.send(control.events, ServeIdle(false))
-                        }
-                    }
-                    let id = serial
-                    serial += 1u64
-                    let front = match arrival {
-                        Web(exchange) => exchange.target.notice.session,
-                        FrontDial(exchange) => exchange.target.notice.session,
-                    }
-                    let reservation = match session_owners {
-                        Some(
-                            tracked,
-                        ) if !brief => match session_reserve(
-                            tracked.limits,
-                            transport,
-                            tracked.telemetry,
-                        ) {
-                            Ok(take capacity) => Some(take capacity),
-                            Error(_) => {
-                                start_socket_refusal(
-                                    tasks,
-                                    take arrival,
-                                    time,
-                                    at,
-                                    config,
-                                    completed_tx,
-                                    to,
-                                    id,
-                                    mut refusing,
-                                )
-                                continue
-                            },
-                        },
-                        _ => None,
-                    }
-                    let pending: Option[std.wsock.Pending] = if count_now >= limit {
-                        None
-                    } else {
-                        match std.wsock.acquire(pool) {
-                            Ok(take wire_slot) => take wire_slot,
-                            _ => None
-                        }
-                    }
-                    let wire_slot = match take pending {
-                        Some(take wire_slot) => take wire_slot,
-                        None => {
-                            if let (
-                                Some(_),
-                                Some(tracked),
-                            ) = (view reservation, view session_owners) {
-                                note_admission_refusal(tracked.telemetry, transport, None)
-                            }
-                            drop(take reservation)
-                            start_socket_refusal(
-                                tasks,
-                                take arrival,
-                                time,
-                                at,
-                                config,
-                                completed_tx,
-                                to,
-                                id,
-                                mut refusing,
-                            );
-                            continue
-                        },
-                    }
-                    let ingress = match arrival {
-                        FrontDial(exchange) => exchange.ingress,
-                        Web(_) => false,
-                    }
-                    if !serve_row_flag(
-                        step_ops(
-                            front_fence,
-                            PrepareService(ingress),
-                            mut due,
-                            mut wall_due,
-                            mut effects,
-                            mut ready,
-                        )?,
-                    ) {
-                        if let (Some(_), Some(tracked)) = (view reservation, view session_owners) {
-                            note_admission_refusal(tracked.telemetry, transport, None)
-                        }
-                        drop(take reservation)
-                        start_socket_refusal(
-                            tasks,
-                            take arrival,
-                            time,
-                            at,
-                            config,
-                            completed_tx,
-                            to,
-                            id,
-                            mut refusing,
-                        );
-                        continue
-                    }
-                    let until = std.clock.deadline_after_ms(at, config.socket.upgrade_ms)
-                    let has_opening = match take arrival {
-                        Web(
-                            take exchange,
-                        ) => serve_row_flag(
-                            step_ops(
-                                front_fence,
-                                StoreOpeningWeb(
-                                    id,
-                                    front,
-                                    brief,
-                                    box.new(take exchange),
-                                    take wire_slot,
-                                    until,
-                                ),
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?,
-                        ),
-                        FrontDial(take exchange) => {
-                            let _ = step_ops(
-                                front_fence,
-                                StoreOpeningDial(
-                                    id,
-                                    front,
-                                    brief,
-                                    box.new(take exchange),
-                                    take wire_slot,
-                                    until,
-                                ),
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?
-                            true
-                        },
-                    }
-                    if let Some(take capacity) = take reservation {
-                        if let Some(mut tracked) = session_owners {
-                            seat_store(mut tracked.admissions, id, AwaitBind)
-                            seat_store(mut tracked.capacity, id, take capacity)
-                        }
-                    }
-                    if !has_opening {
-                        deque.push_back(mut effects, RowEnded(id, 0u64))
-                    } else {
-                        deadline_set(mut due, id, until)
-                    }
-                    map.insert(mut seats, front, id)
+                    admit_serve_arrival(
+                        take envelope,
+                        at,
+                        acknowledge,
+                        front_taken,
+                        lifecycle,
+                        retiring,
+                        time,
+                        limit,
+                        tasks,
+                        to,
+                        config,
+                        pool,
+                        completed_tx,
+                        cross_state,
+                        mut idle,
+                        mut serial,
+                        mut parked,
+                        mut refusing,
+                        mut session_owners,
+                        mut seats,
+                        front_fence,
+                        mut queues,
+                        step_ops,
+                    )?
                 },
                 CrossHeadClosed => {
                     if let Some(mut cx) = cross_state {
@@ -1567,362 +1742,39 @@ fn serve_rows_loop(
                     retiring = true
                 },
                 CrossHeadMsg(take boxed) => if let Some(mut cx) = cross_state {
-                    sync_serve_posted_front(mut cx, front_fence)
-                    match box.unbox(take boxed) {
-                        ReleasedBatch(
-                            _version,
-                            round,
-                            owner_fence_epoch,
-                            take fenced_sessions,
-                            take payload,
-                        ) => {
-                            if owner_fence_epoch > cx.cached_watermark.owner_fence_epoch {
-                                cx.cached_watermark.owner_fence_epoch = owner_fence_epoch
-                                latest.publish(cx.local_watermark, arc.new(cx.cached_watermark))
-                            }
-                            for (row_id, fence_ver) in fenced_sessions {
-                                if let Some(f_root) = map.get(cx.row_fences, row_id) {
-                                    let prev = latest.read(f_root).latest
-                                    latest.publish(
-                                        f_root,
-                                        arc
-                                            .new(std.http.ReleaseFence(
-                                            prior: prev,
-                                            latest: fence_ver,
-                                        )),
-                                    )
-                                }
-                            }
-                            if let Some(
-                                CrossReleasedPayload(
-                                    room_grants: take rgs,
-                                    ordered: take ordered,
-                                    deliveries: take deliveries,
-                                    ..,
-                                ),
-                            ) = decode_cross_released_payload(payload) {
-                                for take rg in rgs {
-                                    let CrossRoomGrantUpdatePayload(
-                                        row_id: rid,
-                                        round: rg_round,
-                                        slots: take rg_slots,
-                                    ) = take rg
-                                    let _ = step_ops(
-                                        front_fence,
-                                        ApplyCrossRoomGrants(rid, rg_round, take rg_slots),
-                                        mut due,
-                                        mut wall_due,
-                                        mut effects,
-                                        mut ready,
-                                    )?
-                                    let _ = step_ops(
-                                        front_fence,
-                                        DeliverNudge(rid, GrantRooms),
-                                        mut due,
-                                        mut wall_due,
-                                        mut effects,
-                                        mut ready,
-                                    )?
-                                }
-                                if let Some(at_round) = round {
-                                    if !cx.cached_watermark.halted {
-                                        latest.publish(
-                                            cx.local_rounds,
-                                            arc.new(std.http.ReleaseRound(at: at_round)),
-                                        )
-                                    }
-                                }
-                                if list.len(ordered) != 0u64 || list.len(deliveries) != 0u64 {
-                                    let _ = step_ops(
-                                        front_fence,
-                                        DeliverCrossBatch(take ordered, take deliveries),
-                                        mut due,
-                                        mut wall_due,
-                                        mut effects,
-                                        mut ready,
-                                    )?
-                                }
-                            } else if let Some(at_round) = round {
-                                if !cx.cached_watermark.halted {
-                                    latest.publish(
-                                        cx.local_rounds,
-                                        arc.new(std.http.ReleaseRound(at: at_round)),
-                                    )
-                                }
-                            }
-                            let _ = step_ops(
-                                front_fence,
-                                WakeHeldPostRows,
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?
-                        },
-                        CrossPubAdmit(row_id, who, round) => {
-                            if !cx.cached_watermark.halted
-                                && round > latest.read(cx.local_rounds).at {
-                                latest.publish(
-                                    cx.local_rounds,
-                                    arc.new(std.http.ReleaseRound(at: round)),
-                                )
-                            }
-                            let _ = step_ops(
-                                front_fence,
-                                DeliverEvent(
-                                    row_id,
-                                    box
-                                        .new(wire_event(CrossPubAdmittedEv(
-                                        who,
-                                        latest.handle(cx.local_rounds),
-                                    ))),
-                                ),
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?
-                        },
-                        CrossQueueClaimed(row_id, stream, epoch, queue_id, result) => {
-                            let _ = step_ops(
-                                front_fence,
-                                DeliverEvent(
-                                    row_id,
-                                    box
-                                        .new(wire_event(CrossQueueClaimedEv(
-                                        stream,
-                                        epoch,
-                                        queue_id,
-                                        clone(result),
-                                    ))),
-                                ),
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?
-                        },
-                        CrossQueueFenced(row_id, queue_id, fence_epoch) => {
-                            if fence_epoch > cx.cached_watermark.owner_fence_epoch {
-                                cx.cached_watermark.owner_fence_epoch = fence_epoch
-                                latest.publish(cx.local_watermark, arc.new(cx.cached_watermark))
-                            }
-                            let _ = step_ops(
-                                front_fence,
-                                DeliverEvent(
-                                    row_id,
-                                    box.new(wire_event(CrossQueueFencedEv(queue_id))),
-                                ),
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?
-                        },
-                        CrossCursorRejected(row_id) => {
-                            let _ = step_ops(
-                                front_fence,
-                                DeliverEvent(row_id, box.new(wire_event(CrossCursorRejectedEv))),
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?
-                        },
-                        CrossQueueChecked(row_id, check_id, payload) => {
-                            let _ = step_ops(
-                                front_fence,
-                                DeliverEvent(
-                                    row_id,
-                                    box
-                                        .new(wire_event(CrossQueueCheckedEv(
-                                        check_id,
-                                        clone(payload),
-                                    ))),
-                                ),
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?
-                        },
-                        CrossStreamTimeReply(_, _) => (),
-                        CrossStreamLatestReply(row_id, _req_id, stream, take answer) => {
-                            let frame: Frame = match take answer {
-                                Some((p, digest)) => {
-                                    let raw = store.request_digest_bytes(digest)
-                                    LatestPosition(stream, Some((p, take raw)))
-                                },
-                                None => LatestPosition(stream, None),
-                            }
-                            let _ = step_ops(
-                                front_fence,
-                                DeliverEvent(
-                                    row_id,
-                                    box.new(wire_event(LatestRead(Some(take frame)))),
-                                ),
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?
-                        },
-                        CrossSessionDecided(row_id, decision) => {
-                            if let Some(mut tracked) = session_owners {
-                                finish_session_open(mut tracked, row_id, decision, to)
-                                deque.push_back(mut effects, RowNudge(row_id, OpenDecided))
-                            }
-                        },
-                        CrossSessionClosed(row_id) => {
-                            if let Some(mut tracked) = session_owners {
-                                session_closed(mut tracked, row_id)
-                            }
-                        },
-                        CrossBindAnswered(row_id, _req_id, take payload) => {
-                            let (
-                                take res,
-                                sample,
-                            ) = decode_cross_bind_answer(payload, cx.watch_bridge)
-                            let _ = step_ops(
-                                front_fence,
-                                DeliverEvent(
-                                    row_id,
-                                    box.new(wire_event(HelloBound(take res, sample))),
-                                ),
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?
-                        },
-                        CrossWatchProbeAnswered(probe_id, verdict) => {
-                            if let Some(to_watch) = view cx.watch_answers {
-                                // try_send-drop-ok: bounded watch answer queue; unanswered probe fails closed at deadline
-                                let _ = channel.try_send(to_watch, (probe_id, verdict))
-                            }
-                        },
-                        CrossGrantedCallDone(row_id, req_id, _gen, take payload) => {
-                            let codec: std.codec.Codec[Outcome] = std.codec.of()
-                            let outcome = match std.codec.decode(codec, payload) {
-                                Ok(take oc) => take oc,
-                                Error(_) => Abandoned,
-                            }
-                            let _ = step_ops(
-                                front_fence,
-                                DeliverEvent(
-                                    row_id,
-                                    box.new(wire_event(CrossGrantedDoneEv(req_id, take outcome))),
-                                ),
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?
-                        },
-                    }
-                    // try_send-drop-ok: one relay message is in flight; closure means teardown
-                    let _ = channel.try_send(cx.head_consumed, ())
+                    serve_rows_head_message(
+                        take boxed,
+                        mut cx,
+                        mut session_owners,
+                        to,
+                        front_fence,
+                        mut queues,
+                        step_ops,
+                    )?
                 },
                 CrossControlMsg(take boxed) => if let Some(mut cx) = cross_state {
-                    sync_serve_posted_front(mut cx, front_fence)
-                    match box.unbox(take boxed) {
-                        CtrlWake => {
-                            if serve_closing(lifecycle, time) {
-                                cx.idle_parked_gen = None
-                            }
-                            let _ = step_ops(
-                                front_fence,
-                                WakeSeated(Rouse, false),
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?
-                        },
-                        CtrlCheckIdle => {
-                            deque.push_back(mut effects, CheckServeIdle)
-                        },
-                        CtrlResumeAccept => {
-                            if let Some(gen) = replace(mut cx.idle_parked_gen, None) {
-                                if gen == front_fence.generation
-                                    && !serve_closing(lifecycle, time) {
-                                    if !queue_front_output(front_fence.responses, ResumeAccept(gen))
-                                        && !can_replace {
-                                        return Error(Network(Reset))
-                                    }
-                                }
-                            }
-                        },
-                        CtrlReplacementFront(take socket) => if can_replace && !retiring {
-                            if let Some(take old) = replace(mut _replacement_front_tasks, None) {
-                                finish_front_sessions(take old)
-                            }
-                            if let Ok(
-                                funding,
-                            ) = place_front_funding(limit, 0u64, config.socket.max_frame) {
-                                if let Ok(
-                                    (take next_front, take owners),
-                                ) = start_front_sessions(
-                                    Connected(take socket),
-                                    tasks,
-                                    front_fence.generation,
-                                    limit,
-                                    funding,
-                                ) {
-                                    _replacement_front_tasks = Some(take owners)
-                                    replacement = Some(take next_front)
-                                    // try_send-drop-ok: at most one replacement front ack in flight
-                                    let _ = conn.try_send(cx.to_root, LifeFrontTaken)
-                                }
-                            }
-                        },
-                        CtrlStatusSnapshot(take img) => {
-                            latest.publish(cx.local_status, arc.new(status_of_image(take img)))
-                        },
-                        CtrlStopWorkers => {
-                            let _ = step_ops(
-                                front_fence,
-                                FrontStop,
-                                mut due,
-                                mut wall_due,
-                                mut effects,
-                                mut ready,
-                            )?
-                            // try_send-drop-ok: requester-owned one-shot ack on stop
-                            let _ = conn.try_send(cx.to_root, LifeWorkersStopped)
-                        },
-                        CtrlMeasureServe => {
-                            let (
-                                owner_count,
-                                quiet,
-                            ) = serve_row_measured(
-                                step_ops(
-                                    front_fence,
-                                    MeasureStatus,
-                                    mut due,
-                                    mut wall_due,
-                                    mut effects,
-                                    mut ready,
-                                )?,
-                            )
-                            // try_send-drop-ok: requester-owned probe reply
-                            let _ = conn.try_send(
-                                cx.to_root,
-                                LifeMeasureServe(
-                                    place_charge_free(),
-                                    table_charge,
-                                    owner_count,
-                                    quiet,
-                                ),
-                            )
-                        },
-                        CtrlAppRoutes(_) => (),
-                    }
+                    serve_rows_control(
+                        take boxed,
+                        mut cx,
+                        lifecycle,
+                        time,
+                        can_replace,
+                        retiring,
+                        limit,
+                        config,
+                        tasks,
+                        table_charge,
+                        mut replacement_tasks,
+                        mut replacement,
+                        front_fence,
+                        mut queues,
+                        step_ops,
+                    )?
                 },
             }
             if can_drain
                 && batch_left > 1u64
-                && deque.len(effects) == 0u64
+                && deque.len(queues.effects) == 0u64
                 && option.is_none(deferred) {
                 if let Ok(take more) = channel.try_receive(inbox) {
                     if serve_input_coalescable(more) {

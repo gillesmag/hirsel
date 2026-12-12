@@ -132,18 +132,8 @@ fn serve_rows_front_traffic(
     mut left: Option[u64],
     mut ending: Map[u64, bool],
     mut retiring: bool,
-    mut due: ServeDeadlines,
-    mut wall_due: ServeDeadlines,
-    mut effects: Deque[ServeInput],
-    mut ready: Deque[u64],
-    step_ops: scoped fn(
-        FrontFence,
-        take ServeRowOp,
-        mut ServeDeadlines,
-        mut ServeDeadlines,
-        mut Deque[ServeInput],
-        mut Deque[u64],
-    ) -> Result[ServeRowReply, std.wsock.Error] waits,
+    mut queues: ServeRowQueues,
+    step_ops: ServeRowStep,
 ) -> Result[(), std.wsock.Error] waits {
     match take_front_traffic(take frame, front_taken) {
         ReaderHoldFrom(caller, take request) => {
@@ -175,28 +165,14 @@ fn serve_rows_front_traffic(
                 }
                 let mut part: Bytes = list.with_capacity(count)
                 list.append(mut part, list.slice(data, offset, at))
-                let _ = step_ops(
-                    front_fence,
-                    OpeningChunk(id, front, take part),
-                    mut due,
-                    mut wall_due,
-                    mut effects,
-                    mut ready,
-                )?
+                let _ = step_ops(front_fence, OpeningChunk(id, front, take part), mut queues)?
             }
             if at != list.len(data) {
                 return Error(Network(Reset))
             }
         },
         Written(front, count) => if let Some(id) = map.get(seats, front) {
-            let _ = step_ops(
-                front_fence,
-                OpeningWritten(id, front, count),
-                mut due,
-                mut wall_due,
-                mut effects,
-                mut ready,
-            )?
+            let _ = step_ops(front_fence, OpeningWritten(id, front, count), mut queues)?
         },
         Messages(take spans, take data) => {
             if list.len(spans) == 1u64 {
@@ -212,14 +188,7 @@ fn serve_rows_front_traffic(
                         list.append(mut sliced, list.slice(data, 0u64, count))
                         take sliced
                     }
-                    let _ = step_ops(
-                        front_fence,
-                        FrontMessage(id, take whole, None),
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?
+                    let _ = step_ops(front_fence, FrontMessage(id, take whole, None), mut queues)?
                 }
             } else {
                 let mut at = 0u64
@@ -234,14 +203,7 @@ fn serve_rows_front_traffic(
                     }
                     let mut whole: Bytes = list.with_capacity(count)
                     list.append(mut whole, list.slice(data, from, from + count))
-                    let _ = step_ops(
-                        front_fence,
-                        FrontMessage(id, take whole, None),
-                        mut due,
-                        mut wall_due,
-                        mut effects,
-                        mut ready,
-                    )?
+                    let _ = step_ops(front_fence, FrontMessage(id, take whole, None), mut queues)?
                 }
             }
         },
@@ -249,63 +211,28 @@ fn serve_rows_front_traffic(
             let Some(id) = map.get(seats, session) else {
                 return Ok(())
             }
-            let _ = step_ops(
-                front_fence,
-                FrontControl(id, kind, take payload),
-                mut due,
-                mut wall_due,
-                mut effects,
-                mut ready,
-            )?
+            let _ = step_ops(front_fence, FrontControl(id, kind, take payload), mut queues)?
         },
         GuardProbe(session) => {
             let Some(id) = map.get(seats, session) else {
                 return Ok(())
             }
-            let _ = step_ops(
-                front_fence,
-                FrontGuardProbe(id),
-                mut due,
-                mut wall_due,
-                mut effects,
-                mut ready,
-            )?
+            let _ = step_ops(front_fence, FrontGuardProbe(id), mut queues)?
         },
         Sent(session) => if let Some(id) = map.get(seats, session) {
-            let _ = step_ops(
-                front_fence,
-                DeliverNudge(id, Written),
-                mut due,
-                mut wall_due,
-                mut effects,
-                mut ready,
-            )?
+            let _ = step_ops(front_fence, DeliverNudge(id, Written), mut queues)?
         },
         // The peer closed and its connection went before the row's Close: the
         // row stops waiting for a Sent that cannot come.
         Gone(session) => if let Some(id) = map.get(seats, session) {
-            let _ = step_ops(
-                front_fence,
-                DeliverNudge(id, Gone),
-                mut due,
-                mut wall_due,
-                mut effects,
-                mut ready,
-            )?
+            let _ = step_ops(front_fence, DeliverNudge(id, Gone), mut queues)?
         },
         Closed(session, take cause) => {
             // The cause is latched here, before the row's own end can be read as
             // a drain. A peer's Close reaches the row as its read side's end: it
             // writes what it owes, and its Close is the echo the Front writes.
             if let TableUnavailable(activation) = cause {
-                let _ = step_ops(
-                    front_fence,
-                    RetryTable(activation),
-                    mut due,
-                    mut wall_due,
-                    mut effects,
-                    mut ready,
-                )?
+                let _ = step_ops(front_fence, RetryTable(activation), mut queues)?
             }
             let why = wire_front_cause(cause)
             if let Some(id) = map.get(seats, session) {
@@ -319,14 +246,7 @@ fn serve_rows_front_traffic(
                     PeerClose(code) => Some(code),
                     _ => None,
                 }
-                let _ = step_ops(
-                    front_fence,
-                    FrontClosed(id, why, close_code),
-                    mut due,
-                    mut wall_due,
-                    mut effects,
-                    mut ready,
-                )?
+                let _ = step_ops(front_fence, FrontClosed(id, why, close_code), mut queues)?
             }
             if let Some(n) = left {
                 if let Some(false) = map.remove(mut ending, session) {
