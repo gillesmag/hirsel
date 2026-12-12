@@ -65,7 +65,8 @@ impl CheckProduct {
                 .map_err(|e| input(format!("unknown view type argument {e}")))?;
             let built = hirsel_core_materialize::materialize(&published, id, &args, target)
                 .map_err(input)?;
-            let mut ir = built.module.unwrap_or_else(|| ir.into_owned());
+            let function = built.root();
+            let mut ir = built.module;
             let values = self.instance_constants(id, Some(&product), target)?;
             if !values.is_empty() {
                 ir.bind_constants(|p| {
@@ -78,7 +79,7 @@ impl CheckProduct {
             }
             let next = children(&ir);
             resolver.add(&next);
-            units.insert(id.clone(), (ir, built.function));
+            units.insert(id.clone(), (ir, function));
             Ok(next.into_iter().map(|c| c.identity).collect())
         })?;
         let input = |message| InstanceStop::Input {

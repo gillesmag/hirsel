@@ -150,6 +150,7 @@ pub(super) fn materialise(
         }
     };
     observe(key, "materialize");
+    let root = built.root();
     let body = built.code.hash();
     // The constants the body names, in slot order, with their values.
     let constants = built.code.constants;
@@ -171,7 +172,7 @@ pub(super) fn materialise(
     };
     let (slots, signatures, adapters) = {
         use hirsel_core_ir::normal::{self, Slot};
-        let module = built.module.as_ref().expect("materialized module");
+        let module = &built.module;
         let mut hashes = rustc_hash::FxHashMap::default();
         let mut signature = |function: FuncId| {
             let row = module.functions[function.index()].signature;
@@ -180,7 +181,7 @@ pub(super) fn materialise(
                 .or_insert_with(|| normal::signature(module, function))
         };
         let signatures = CodeSignatures {
-            own: signature(built.function),
+            own: signature(root),
             slots: built
                 .children
                 .iter()
@@ -216,14 +217,14 @@ pub(super) fn materialise(
                 key.definition.0.name.contains("$callable[").then(|| {
                     let adapter = hirsel_core_ir::FuncId(i as u32);
                     let calls_own = function.body.as_ref().is_some_and(|body| {
-                        body.calls.iter().any(|site| {
-                            site.callee == hirsel_core_ir::Callee::Direct(built.function)
-                        })
+                        body.calls
+                            .iter()
+                            .any(|site| site.callee == hirsel_core_ir::Callee::Direct(root))
                     });
-                    let (body_hash, adapter_slots) = if adapter != built.function && calls_own {
+                    let (body_hash, adapter_slots) = if adapter != root && calls_own {
                         let slotted = slotted.get_or_insert_with(|| {
                             let mut module = module.clone();
-                            module.functions[built.function.index()].body = None;
+                            module.functions[root.index()].body = None;
                             module
                         });
                         normal::hash_shared_callable(slotted, adapter)
@@ -244,11 +245,8 @@ pub(super) fn materialise(
         (slots, signatures, adapters)
     };
     let described = built.code.described;
-    let unsupported = built
-        .module
-        .as_ref()
-        .and_then(|module| hirsel_core_ir::unsupported_reason(module, built.function));
-    let mut module = built.module.expect("materialized module");
+    let mut module = built.module;
+    let unsupported = hirsel_core_ir::unsupported_reason(&module, root);
     bind_values(&mut module, bindings.as_deref().unwrap_or_default());
     let pass = Arc::new(crate::test_inputs::PassFacts::take(module));
     let mut seen_closures = rustc_hash::FxHashSet::default();
@@ -274,7 +272,7 @@ pub(super) fn materialise(
             &pass.sites,
         )))),
         pass,
-        function: built.function,
+        function: root,
         closures: closures.into(),
         externals: externals.into(),
         body,

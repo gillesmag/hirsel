@@ -29,15 +29,20 @@ pub struct Published<'a> {
     pub template: Option<&'a GenericTemplate>,
 }
 
-/// An instance: its module (None when it is the published module itself), its
-/// function row and the instances it calls.
-pub struct Materialized {
-    pub module: Option<Module>,
-    pub function: FuncId,
+/// An instance's retained module, its canonical code and the instances it calls.
+pub struct RetainedUnit {
+    pub module: Module,
     pub children: Vec<Child>,
     pub code: hirsel_core_ir::normal::EncodedBody,
     /// Whether retention specialized any part of the module for this target.
     pub selected_target: bool,
+}
+
+impl RetainedUnit {
+    /// Retention numbers the root first, regardless of its published row.
+    pub const fn root(&self) -> FuncId {
+        FuncId(0)
+    }
 }
 
 /// An instance a body calls, with its arguments' closures in parameter order.
@@ -86,7 +91,7 @@ impl Resolver {
 }
 
 /// The instance `identity` of the published body `own`, whose arguments' closures are
-/// `arguments`. A non-generic body is its published module.
+/// `arguments`. Non-generic bodies go straight to retention without substitution.
 ///
 /// Every body a unit carries is named by its code identity, which decides its code,
 /// and every unit that carries it defines it weak, so the linker keeps one and a
@@ -96,7 +101,7 @@ pub fn materialize(
     identity: &Identity,
     arguments: &[&Closure],
     target: impl Into<Target>,
-) -> Result<Materialized, String> {
+) -> Result<RetainedUnit, String> {
     let Some(template) = own.template else {
         if !identity.closures.is_empty() || !identity.dictionaries.is_empty() {
             return Err("a non-generic body has no type or dictionary arguments".into());
@@ -113,22 +118,21 @@ pub fn materialize_glue(
     identity: &Identity,
     arguments: &[&Closure],
     target: impl Into<Target>,
-) -> Result<Materialized, String> {
+) -> Result<RetainedUnit, String> {
     let (module, function) = hirsel_core_front::materialize_glue(identity, arguments)?;
     Ok(retain_checked(&module, function, target.into()))
 }
 
 /// The retained code of `function` for `target` (PROG-10).
-pub fn retain_checked(module: &Module, function: FuncId, target: Target) -> Materialized {
+pub fn retain_checked(module: &Module, function: FuncId, target: Target) -> RetainedUnit {
     let module = hirsel_core_ir::select_target(module, target);
     let selected_target = matches!(module, std::borrow::Cow::Owned(_));
     let (code, module) = hirsel_core_ir::normal::retain(&module, function);
     let children = children_for_slots(&module, &code.slots);
-    Materialized {
+    RetainedUnit {
         children,
         code,
-        module: Some(module),
-        function: FuncId(0),
+        module,
         selected_target,
     }
 }

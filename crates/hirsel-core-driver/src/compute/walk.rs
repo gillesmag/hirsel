@@ -148,8 +148,9 @@ impl<'a, 'p> Proof<'a, 'p> {
             };
             hirsel_core_materialize::materialize(&published, id, &args, target)?
         };
-        let module = made.module.as_ref().ok_or("missing retained module")?;
-        if let Some(reason) = hirsel_core_ir::unsupported_reason(module, made.function) {
+        let root = made.root();
+        let module = &made.module;
+        if let Some(reason) = hirsel_core_ir::unsupported_reason(module, root) {
             return Err(format!("target.unsupported: {reason}").into());
         }
         inspect(self.program, module, target, self.packet_grants)?;
@@ -197,7 +198,7 @@ impl<'a, 'p> Proof<'a, 'p> {
         )
         .map_err(|e| e.to_string())?;
         if let Some(units) = &mut self.units {
-            let mut module = made.module.ok_or("missing retained module")?;
+            let mut module = made.module;
             module
                 .bind_constants(|path| {
                     self.product
@@ -207,7 +208,7 @@ impl<'a, 'p> Proof<'a, 'p> {
                         .map(|v| v.value.clone())
                 })
                 .map_err(|path| format!("unbound compute constant {path}"))?;
-            units.retain(id, module, made.function, &children, row);
+            units.retain(id, module, root, &children, row);
         }
         self.bodies.insert(id.clone(), hash);
         Ok(children)
