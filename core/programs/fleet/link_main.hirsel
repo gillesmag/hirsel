@@ -225,8 +225,20 @@ pub fn poll_node(n: Net, c: Clock) -> Option[(u64, live.Gauge)] waits {
     Some((status.max_places, take gauge))
 }
 
-pub fn report_node(mut hub: host_links.HostLinks, controller: u64, slots: u64, gauge: live.Gauge) {
-    live.send(mut hub, controller, 0u64, MoveReport(slots, 0u64, clone(gauge)))
+// A failed poll leaves the previous observation and its local boot time intact.
+pub type NodeSample = Unknown | Observed(u64, live.Gauge, u64)
+
+pub fn record_poll(mut sample: NodeSample, take poll: Option[(u64, live.Gauge)], sampled_at: u64) {
+    if let Some((slots, take gauge)) = take poll {
+        sample = Observed(slots, take gauge, sampled_at)
+    }
+}
+
+pub fn report_node(mut hub: host_links.HostLinks, controller: u64, sample: NodeSample, now: u64) {
+    if let Observed(slots, gauge, sampled_at) = sample {
+        let age_ns = int.saturating_sub(now, sampled_at)
+        live.send(mut hub, controller, 0u64, MoveReport(slots, 0u64, clone(gauge), age_ns))
+    }
 }
 
 pub fn main(
@@ -309,8 +321,7 @@ pub fn main(
     let mut pending_due: Option[u64] = None
     let mut wants: List[InFlight] = list.new()
     // The controller places only on a host whose slots it heard lately (FLT-4 capacity).
-    let mut slots = 0u64
-    let mut gauge = live.no_gauge()
+    let mut sample: NodeSample = Unknown
     let mut checked = 0u64
     let mut reported = 0u64
     let mut frames = live.stream_frames()
@@ -323,10 +334,8 @@ pub fn main(
     loop {
         if checked == 0u64 || host.mono_ns(c) - checked >= NODE_POLL_NS {
             checked = host.mono_ns(c)
-            if let Some((count, take current)) = poll_node(n, c) {
-                slots = count
-                gauge = take current
-            }
+            let poll = poll_node(n, c)
+            record_poll(mut sample, take poll, std.clock.boot_ns(c))
         }
         if let Error(
             _,
@@ -620,7 +629,7 @@ pub fn main(
         }
         if host.mono_ns(c) - reported >= REPORT_NS {
             reported = host.mono_ns(c)
-            report_node(mut hub, controller, slots, gauge)
+            report_node(mut hub, controller, sample, std.clock.boot_ns(c))
             // The due queue drains before the inventory pass: wants, then due registration rows.
             send_wants(n, c, mut hub, controller, window, mut wants)
             if let None = pending {

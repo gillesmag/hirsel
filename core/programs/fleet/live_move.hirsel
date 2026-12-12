@@ -90,7 +90,8 @@ pub type HorizonTimeEntry: codec + key + send {
 pub type Wire: codec + key + send =
     MoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth, u64)
     | MoveOpened(u64, fleet_kernel.move_kernel.Id16)
-    | MoveReport(u64, u64, Gauge)
+    // Slots, progress, gauge and elapsed sample age in nanoseconds.
+    | MoveReport(u64, u64, Gauge, u64)
     | Assign(u64, Order, Bytes)
     | Assigned(u64, u64, Outcome)
     | Move(u64, Order, Bytes, Bytes)
@@ -668,7 +669,7 @@ pub fn worker_poll(
         w.reported_at = now
         let mut gauge = gauge_with_net(w.net)
         gauge.cores = w.cores
-        send(mut hub, w.controller, 0, MoveReport(w.slots, w.progress, take gauge))
+        send(mut hub, w.controller, 0, MoveReport(w.slots, w.progress, take gauge, 0u64))
     }
     let mut places: List[u64] = list.new()
     for (place, _) in w.held {

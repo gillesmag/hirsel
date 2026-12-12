@@ -1532,6 +1532,25 @@ pkg_v1.Package(
                 ),
             ),
             (
+                "hirsel.ai/fleet@1/laws/fleet_link_sample_expires_while_connected",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(UnixRoot(label: "host", path: ".")),
+                        Net(UnixListen(label: "host", path: "fleet-link.sock")),
+                        Net(UnixConnect(label: "host", path: "fleet-link.sock")),
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
                 "hirsel.ai/fleet@1/laws/fleet_link_placement_at_network_capacity",
                 TestRun(
                     root_limit: Some(268435456),

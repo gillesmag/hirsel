@@ -70,7 +70,7 @@ fn fleet_status_reports_owed_per_node(
     let mut gauge = live.no_gauge()
     for count in [3u64, 0u64] {
         gauge.owed_count = count
-        live.send(mut cl.b.hub, 0u64, 0u64, MoveReport(PLACES, 0u64, clone(gauge)))
+        live.send(mut cl.b.hub, 0u64, 0u64, MoveReport(PLACES, 0u64, clone(gauge), 0u64))
         let start = host.mono_ns(clock)
         while fleet_status_owed(mut cl, 1u64) != count {
             tick(mut cl.b, clock)

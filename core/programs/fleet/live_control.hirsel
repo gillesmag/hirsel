@@ -37,18 +37,20 @@ const SERVE_NS: u64 = 100000000
 
 const HEAD_OP_MS: u64 = 5000
 
-// A destination's report is fresh for one healthy-observer window (FLT-4).
+// A destination's host sample is fresh for one healthy-observer window (FLT-4).
 const WITNESS_NS: u64 = 6000000000
 
 /// The last report of one host incarnation's Place worker: the slots it offers and
 /// its count of durable commits. `heard_ns` and `advanced_ns` are the controller's
 /// boot clock at the last report and at the last report that raised `progress`.
+/// `sample_age_ns` is the age of the host observation when the sender reported it.
 pub type Witness: codec + key + send {
     node: u64,
     incarnation: u64,
     slots: u64,
     progress: u64,
     heard_ns: u64,
+    sample_age_ns: u64,
     advanced_ns: u64,
     net: platform.operator.NodeNetCapabilities,
     cores: NodeCoreCapabilities
@@ -1298,12 +1300,13 @@ fn prepare_move(
     ))
 }
 
-// The report of `node`'s current incarnation, if its worker sent one within the window.
+// Only the unused part of the sample window remains at receipt on the controller clock.
 fn fresh_witness(c: Control, hub: host_links.HostLinks, node: u64) -> Option[Witness] {
     let m = host_links.member(hub, node)?
     let seen = option.copied(map.get(c.witness, node))?
+    let remaining = int.saturating_sub(WITNESS_NS, seen.sample_age_ns)
     if seen.incarnation != m.incarnation
-        || host_links.boot_now(hub) >= int.saturating_add(seen.heard_ns, WITNESS_NS) {
+        || host_links.boot_now(hub) >= int.saturating_add(seen.heard_ns, remaining) {
         return None
     }
     Some(seen)
@@ -1921,7 +1924,7 @@ pub fn control_message(
                 let _ = observe(mut c, mut db, place)?
             }
         },
-        MoveReport(slots, progress, take gauge) => {
+        MoveReport(slots, progress, take gauge, sample_age_ns) => {
             let cores = gauge.cores
             let net = gauge.net
             let _ = map.remove(mut c.gauge, from)
@@ -1942,6 +1945,7 @@ pub fn control_message(
                     slots,
                     progress,
                     heard_ns: now,
+                    sample_age_ns,
                     advanced_ns,
                     net,
                     cores,

@@ -453,6 +453,112 @@ fn poll_link_host(take env: (Net, Clock)) -> Option[(u64, live.Gauge)] waits {
     fleet_link.poll_node(env.0, env.1)
 }
 
+fn link_poll(
+    cl: MoveCluster,
+    mut listener: UnixListener,
+    mut catalog: platform.Host,
+    available: bool,
+) -> Option[(u64, live.Gauge)] waits {
+    let clock = cl.clock
+    let poll = task.spawn(cl.tasks, bytes 4194304u64, (cl.network, clock), poll_link_host)
+    let socket = result.unwrap(host.accept_unix(mut listener, Never))
+    let (take rd, take wr) = net.split(take socket)
+    let mut r = take rd
+    let mut w = take wr
+    let body = option.unwrap(platform.operator.read_frame(mut r, Never))
+    let answer: platform.operator.Answer = if available {
+        let _ = platform.link_asked(mut catalog, 1, body, seat_now(clock))
+        let sent = platform.outgoing(mut catalog, host.mono_ns(clock))
+        clone(sent[0].answer)
+    } else {
+        ErrorAnswer(BusyClass, "host busy")
+    }
+    let reply = option.unwrap(platform.operator.encode_answer(answer, live.REGISTRATION_FRAME))
+    assert(platform.operator.send_frame(mut w, reply, Never))
+    result.unwrap(task.join(take poll))
+}
+
+// Drive the real link in place of worker 1 and wait for a new receipt, even for identical data.
+fn deliver_link_sample(mut cl: MoveCluster, sample: fleet_link.NodeSample, now: u64) waits {
+    let clock = cl.clock
+    let random = cl.random
+    let start = host.mono_ns(clock)
+    let previous = option.unwrap(map.get(cl.control.witness, 1u64)).heard_ns
+    let Observed(_, _, at) = sample else {
+        fail("fixture: missing host sample")
+    }
+    loop {
+        fleet_link.report_node(mut cl.b.hub, 0, sample, now)
+        tick(mut cl.b, clock)
+        move_step(mut cl, clock, random)
+        if let Some(witness) = map.get(cl.control.witness, 1u64) {
+            if witness.slots == 4
+                && witness.heard_ns > previous
+                && witness.sample_age_ns == now - at {
+                return
+            }
+        }
+        check_time(clock, start, "Fleet link node report did not arrive")
+    }
+}
+
+/// bug: Repeating a cached report kept a host eligible indefinitely after its polls failed.
+/// oracle: FLT-4. The authenticated link stays healthy, but a pinned placement fails after
+/// six seconds without a node sample. The next successful poll restores the same capacity.
+@test
+fn fleet_link_sample_expires_while_connected(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    cl.offline1 = true
+    let mut catalog = fleet_host(clock, random, 1, 6, "sample")
+    let mut listener = result.unwrap(host.listen_unix(network, "host", "fleet-link.sock", 8u16))
+    // Advance only the link's boot time. The controller and authenticated transport run live.
+    let mut sample: fleet_link.NodeSample = Unknown
+    let first = link_poll(cl, mut listener, mut catalog, true)
+    let origin = 42u64
+    fleet_link.record_poll(mut sample, take first, origin)
+    deliver_link_sample(mut cl, sample, origin)
+    for second in 1u64 .. 6u64 {
+        let now = origin + second * 1000000000u64
+        let missed = link_poll(cl, mut listener, mut catalog, false)
+        assert(option.is_none(missed))
+        fleet_link.record_poll(mut sample, take missed, now)
+        deliver_link_sample(mut cl, sample, now)
+    }
+    let Deployed(
+        1,
+        6,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, Some(1), "early", false))) else {
+        fail("a failed poll discarded a still-fresh sample")
+    }
+    // Even the last nanosecond of eligibility elapses on the controller by placement.
+    // Use a distinct request each time so no previous refusal can answer the next attempt.
+    for (id, age) in [(2u8, 5999999999u64), (3u8, 6000000000u64), (4u8, 7000000000u64)] {
+        deliver_link_sample(mut cl, sample, origin + age)
+        assert(host_links.connected(cl.root.hub, 1) && host_links.health(cl.root.hub, 1) == Healthy)
+        let DeployRefused(
+            TargetUnhealthy,
+        ) = operator_ask(mut cl, PlaceCommand(placement(id, 1, Some(1), "sample", false))) else {
+            fail("repeated link reports kept an expired host sample eligible")
+        }
+    }
+    let fresh = link_poll(cl, mut listener, mut catalog, true)
+    let recovered = origin + 8000000000u64
+    fleet_link.record_poll(mut sample, take fresh, recovered)
+    deliver_link_sample(mut cl, sample, recovered)
+    let Deployed(
+        1,
+        6,
+    ) = operator_ask(mut cl, PlaceCommand(placement(5, 1, Some(1), "sample", false))) else {
+        fail("a fresh poll did not restore placement")
+    }
+    move_done(take cl)
+}
+
 /// bug: The Fleet link advertised zero network capacity even when the host funded a Place.
 /// oracle: FLT-4. The host's four-slot report replaces the two-slot worker's report. A pinned
 /// Place can consume the exact TCP, UDP, poll and timestamp allowances. One more TCP byte
@@ -476,33 +582,11 @@ fn fleet_link_placement_at_network_capacity(
         ),
     )
     let mut listener = result.unwrap(host.listen_unix(network, "host", "fleet-link.sock", 8u16))
-    let poll = task.spawn(tasks, bytes 4194304u64, (network, clock), poll_link_host)
-    let socket = result.unwrap(host.accept_unix(mut listener, Never))
-    let (take rd, take wr) = net.split(take socket)
-    let mut r = take rd
-    let mut w = take wr
-    let body = option.unwrap(platform.operator.read_frame(mut r, Never))
-    let _ = platform.link_asked(mut catalog, 1, body, seat_now(clock))
-    let sent = platform.outgoing(mut catalog, host.mono_ns(clock))
-    let reply = option
-        .unwrap(platform.operator.encode_answer(sent[0].answer, live.REGISTRATION_FRAME))
-    assert(platform.operator.send_frame(mut w, reply, Never))
-    let (slots, take gauge) = option.unwrap(result.unwrap(task.join(take poll)))
-
-    // Drive the real link in place of the fixture worker, which would overwrite the report.
+    let mut sample: fleet_link.NodeSample = Unknown
+    let first = link_poll(cl, mut listener, mut catalog, true)
+    fleet_link.record_poll(mut sample, take first, 0)
     cl.offline1 = true
-    let start = host.mono_ns(clock)
-    loop {
-        fleet_link.report_node(mut cl.b.hub, 0, slots, gauge)
-        tick(mut cl.b, clock)
-        move_step(mut cl, clock, random)
-        if let Some(witness) = map.get(cl.control.witness, 1u64) {
-            if witness.slots == 4 {
-                break
-            }
-        }
-        check_time(clock, start, "Fleet link node report did not arrive")
-    }
+    deliver_link_sample(mut cl, sample, 0)
     let demand = platform.operator.NetAllowances(
         tcp_kernel_bytes: 64u64 * MIB,
         udp_kernel_bytes: 16u64 * MIB,
