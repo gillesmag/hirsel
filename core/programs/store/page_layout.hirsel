@@ -1629,16 +1629,9 @@ scoped type BulkRow {
     charge: u64
 }
 
-type BulkSource[T] = scoped fn(T, u64, scoped fn(BulkRow) -> Result[(), Error]) -> Result[(), Error]
-
-fn visit_bulk_row(
-    rows: List[Row],
-    at: u64,
-    visit: scoped fn(BulkRow) -> Result[(), Error],
-) -> Result[(), Error] {
-    let row = view rows[at]
-    visit(BulkRow(key: view row.key, value: view row.value, shared: None, charge: row.charge))
-}
+// Each source lends its row for one visit. Leaf packing only depends on the
+// borrowed bytes and charge, including during the nested first-key lookup.
+type BulkSource = scoped fn(u64, scoped fn(BulkRow) -> Result[(), Error]) -> Result[(), Error]
 
 fn bulk_row_width(row: BulkRow, inline: u64) -> u64 noalloc {
     let width = list.len(row.value)
@@ -1653,9 +1646,8 @@ fn bulk_row_width(row: BulkRow, inline: u64) -> u64 noalloc {
         )
 }
 
-fn bulk_leaf_end[T](
-    source: T,
-    row_at: BulkSource[T],
+fn bulk_leaf_end(
+    row_at: BulkSource,
     start: u64,
     end: u64,
     inline: u64,
@@ -1665,14 +1657,12 @@ fn bulk_leaf_end[T](
     for i in start .. end {
         let mut fits_leaf = true
         row_at(
-            source,
             i,
             scoped fn(row: BulkRow) -> Result[(), Error] {
                 let width = bulk_row_width(row, inline)
                 let mut common = list.len(row.key)
                 if i != start {
                     row_at(
-                        source,
                         start,
                         scoped fn(first: BulkRow) -> Result[(), Error] {
                             common = common_prefix(first.key, row.key)
@@ -1695,9 +1685,8 @@ fn bulk_leaf_end[T](
     Ok((end, prefix, sum))
 }
 
-fn bulk_leaf[T](
-    source: T,
-    row_at: BulkSource[T],
+fn bulk_leaf(
+    row_at: BulkSource,
     lo: u64,
     hi: u64,
     p: u64,
@@ -1713,7 +1702,6 @@ fn bulk_leaf[T](
     let mut charge = 0u64
     for i in lo .. hi {
         row_at(
-            source,
             i,
             scoped fn(row: BulkRow) -> Result[(), Error] {
                 let Some(total) = int.checked_add(charge, row.charge) else {
@@ -1756,7 +1744,6 @@ fn bulk_leaf[T](
     let mut last: Bytes = list.new()
     for i in lo .. hi {
         row_at(
-            source,
             i,
             scoped fn(row: BulkRow) -> Result[(), Error] {
                 if i == lo {
@@ -1932,26 +1919,22 @@ pub fn bulk(
     if n == 0 {
         return Ok(None)
     }
+    let row_at = scoped fn(
+        at: u64,
+        visit: scoped fn(BulkRow) -> Result[(), Error],
+    ) -> Result[(), Error] {
+        let row = view rows[at]
+        visit(BulkRow(key: view row.key, value: view row.value, shared: None, charge: row.charge))
+    }
     let mut bulk_blobs: Option[u64] = None
     let mut nodes: List[Built] = list.new()
     let mut lo = 0u64
     while lo < n forever {
         // Unbounded: runs until its data-dependent condition fails.
-        let (hi, prefix, width) = bulk_leaf_end(rows, visit_bulk_row, lo, n, inline)?
+        let (hi, prefix, width) = bulk_leaf_end(row_at, lo, n, inline)?
         list.push(
             mut nodes,
-            bulk_leaf(
-                rows,
-                visit_bulk_row,
-                lo,
-                hi,
-                prefix,
-                width,
-                inline,
-                domain,
-                mut cursor,
-                mut bulk_blobs,
-            )?,
+            bulk_leaf(row_at, lo, hi, prefix, width, inline, domain, mut cursor, mut bulk_blobs)?,
         )
         lo = hi
     }

@@ -1013,16 +1013,35 @@ fn apply_sorted_path[T](
         )?
     }
     if appendable && count(root.image) == 0 {
-        let mut parts = bulk_from_source(
-            source,
-            edit_at,
-            start,
-            end,
-            inline,
-            domain,
-            outlined,
-            mut next,
-        )?
+        let row_at = scoped fn(
+            slot: u64,
+            visit: scoped fn(BulkRow) -> Result[(), Error],
+        ) -> Result[(), Error] {
+            edit_at(
+                source,
+                slot,
+                scoped fn(op: SourceEdit) -> Result[(), Error] {
+                    let Some((raw, shared)) = view op.value else {
+                        return Error(MalformedPage)
+                    }
+                    let logical_width = list.len(op.key)
+                        + (
+                            if domain == Collection {
+                                4u64
+                            } else {
+                                0u64
+                            }
+                        )
+                    visit(BulkRow(
+                        key: op.key,
+                        value: raw,
+                        shared: shared,
+                        charge: row_charge(logical_width, list.len(raw)),
+                    ))
+                },
+            )
+        }
+        let mut parts = bulk_from_source(row_at, start, end, inline, domain, outlined, mut next)?
         return finish_source_batch(mut root, mut parts, mut next, load)
     }
     let mut rightmost = false
@@ -1055,9 +1074,8 @@ fn apply_sorted_path[T](
 
 // The empty-leaf batch draws all BLOB stamps before it draws any leaf stamp.
 // Pack those same leaf images directly, then use the common branch reducer.
-fn bulk_from_source[T](
-    source: T,
-    edit_at: EditSource[T],
+fn bulk_from_source(
+    row_at: BulkSource,
     start: u64,
     end: u64,
     inline: u64,
@@ -1073,43 +1091,13 @@ fn bulk_from_source[T](
     }
     let mut bulk_blobs = Some(next)
     next = first_leaf
-    let row_at = scoped fn(
-        input: T,
-        slot: u64,
-        visit: scoped fn(BulkRow) -> Result[(), Error],
-    ) -> Result[(), Error] {
-        edit_at(
-            input,
-            slot,
-            scoped fn(op: SourceEdit) -> Result[(), Error] {
-                let Some((raw, shared)) = view op.value else {
-                    return Error(MalformedPage)
-                }
-                let logical_width = list.len(op.key)
-                    + (
-                        if domain == Collection {
-                            4u64
-                        } else {
-                            0u64
-                        }
-                    )
-                visit(BulkRow(
-                    key: op.key,
-                    value: raw,
-                    shared: shared,
-                    charge: row_charge(logical_width, list.len(raw)),
-                ))
-            },
-        )
-    }
     let mut parts: List[PagePiece] = list.new()
     let mut prior_key: Bytes = list.new()
     let mut lo = start
     while lo < end forever {
         // Unbounded: runs until its data-dependent condition fails.
-        let (hi, common, width) = bulk_leaf_end(source, row_at, lo, end, inline)?
+        let (hi, common, width) = bulk_leaf_end(row_at, lo, end, inline)?
         let leaf = bulk_leaf(
-            source,
             row_at,
             lo,
             hi,
