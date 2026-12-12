@@ -520,6 +520,15 @@ pub(super) fn status_route(front: &mut UnixStream) -> u64 {
     status_route.expect("published status route")
 }
 
+// Advanced(store.Position) wakes readers independently of status exchanges and session cuts.
+fn consume_advanced(frame: &mut Reader<'_>) {
+    let _store_hi = frame.u64().unwrap();
+    let _store_lo = frame.u64().unwrap();
+    let _branch = frame.u32().unwrap();
+    let _version = frame.u64().unwrap();
+    assert!(frame.finished());
+}
+
 /// Answer the Place's `CutSessions` as a launcher Front does: `SessionsCut` for the same
 /// generation, behind every `Closed` sent before it. A resident switch renews its rows,
 /// and so lets the head answer `Published`, only after that answer (RUNNER-SPEC §6
@@ -534,6 +543,7 @@ pub(super) fn answer_cut(front: &mut UnixStream) {
                 let _generation = frame.u64().unwrap();
                 let _position = frame.u64().unwrap();
             }
+            13 => consume_advanced(&mut frame),
             20 => {
                 let generation = frame.u64().unwrap();
                 let mut cut = Writer::default();
@@ -606,6 +616,7 @@ pub(super) fn check_status(front: &mut UnixStream, route: u64, session: u64, rel
                 let _generation = frame.u64().unwrap();
                 let _position = frame.u64().unwrap();
             }
+            13 => consume_advanced(&mut frame),
             4 | 5 | 14 => {
                 assert_eq!(frame.u64().unwrap(), session);
                 break; // Close, Reusable, or ReleaseExchange.
