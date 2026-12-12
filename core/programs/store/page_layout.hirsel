@@ -1513,7 +1513,7 @@ fn private_put(
         },
         None => if canonical_write {
             let old_len = list.len(page.image.raw)
-            if packed > old_len {
+            if packed > list.capacity(page.image.raw) {
                 list.reserve(
                     mut page.image.raw,
                     order.min(PRIVATE_MAX, order.max(2 * old_len, packed)) - old_len,

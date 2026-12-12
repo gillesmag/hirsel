@@ -608,8 +608,8 @@ fn write_batch_inline(mut page: Page, key: Bytes, raw: Bytes, slot: u64, hit: bo
     true
 }
 
-// The leaf merge on one private copy: the same priors, draws and canonical
-// page as merge_batch_leaf and batch_pieces when the edits keep one page.
+// The leaf merge on one private copy. If an append splits it, the copy
+// already holds the first greedy piece. Only the suffix needs packing.
 // None leaves `next` alone for rebuild. A fit commits its draw before settling can refuse.
 fn edit_batch_leaf[T](
     root: Arc[Page],
@@ -623,6 +623,7 @@ fn edit_batch_leaf[T](
     let mut cursor = next
     let mut changed = false
     let mut emptied = false
+    let mut suffix: List[PageSlot] = list.new()
     let held = stamp(root.image)
     let mut draft = copy_with_stamp(
         root,
@@ -636,7 +637,7 @@ fn edit_batch_leaf[T](
         .unwrap(arc.with_unique(
         mut draft,
         scoped fn(mut page: Page) -> Result[bool, Error] {
-            let mut one_page = true
+            let mut rebuild = false
             let mut past_end = false
             for i in start .. end {
                 edit_at(
@@ -664,7 +665,8 @@ fn edit_batch_leaf[T](
                             }
                         }
                         if let Some((raw, shared)) = view edit.value {
-                            if list.len(raw) <= inline
+                            if list.len(suffix) == 0
+                                && list.len(raw) <= inline
                                 && write_batch_inline(mut page, edit.key, raw, slot, hit) {
                                 changed = true
                                 return Ok(())
@@ -676,6 +678,10 @@ fn edit_batch_leaf[T](
                                 inline,
                                 mut cursor,
                             )?
+                            if list.len(suffix) != 0 {
+                                list.push(mut suffix, take incoming)
+                                return Ok(())
+                            }
                             match private_put(
                                 mut page,
                                 incoming.row,
@@ -684,14 +690,19 @@ fn edit_batch_leaf[T](
                                 slot,
                                 hit,
                             ) {
+                                Ok(Split) if slot == n && n != 0 => {
+                                    list.reserve(mut suffix, end - i)
+                                    list.push(mut suffix, take incoming)
+                                    changed = true
+                                }
                                 Ok(Split) => {
-                                    one_page = false
+                                    rebuild = true
                                 }
                                 Ok(_) => {
                                     changed = true
                                 }
                                 Error(_) => {
-                                    one_page = false
+                                    rebuild = true
                                 }
                             }
                         } else if hit {
@@ -701,7 +712,7 @@ fn edit_batch_leaf[T](
                         Ok(())
                     },
                 )?
-                if !one_page {
+                if rebuild {
                     return Ok(false)
                 }
             }
@@ -729,45 +740,98 @@ fn edit_batch_leaf[T](
     if !changed {
         return Ok(Some(one_trim_piece(root)))
     }
-    let mut result: List[PagePiece] = list.with_capacity(1)
-    list.push(mut result, PagePiece(root: take draft, separator: list.new()))
+    let mut result: List[PagePiece] = if list.len(suffix) == 0 {
+        list.with_capacity(1)
+    } else {
+        let last = slot_key(draft.image, count(draft.image) - 1)
+        let mut parts = batch_pieces(suffix, root.image.domain, 0, mut next)?
+        separator(mut parts[0u64].separator, last, suffix[0u64].row.key)?
+        take parts
+    }
+    list.insert(mut result, 0, PagePiece(root: take draft, separator: list.new()))
     Ok(Some(take result))
 }
 
-// A branch whose touched children each came back as one page, none of which
-// batch_branch_children would join, keeps its entries: copy it, refresh the touched
-// edges and restamp it. None asks the caller to rebuild.
+// Keep packed separators when the replacement edges fit without a join
+// or a prefix change. Leaf splits can add several edges to the same parent.
 fn edit_batch_branch(
     root: Arc[Page],
     touched: List[(u64, List[PagePiece])],
     first: u64,
     mut next: u64,
 ) -> Result[Option[List[PagePiece]], Error] {
-    for item in touched {
-        if list.len(item.1) != 1 {
-            return Ok(None)
-        }
-    }
     let child_level = level(root.image) - 1
     let size = count(root.image)
+    let p = u16_at(root.image.raw, 4)
+    let mut width = list.len(root.image.raw)
+    let mut edges = size
     for item in touched {
-        let selected = view item.1[0u64].root
-        let unary = child_level != 0 && count(selected.image) == 1
-        if size > 1
-            && (
-                unary
-                    || (stamp(selected.image) >= first && sealed_size(selected.image) < TARGET / 4)
-            ) {
+        let n = list.len(item.1)
+        if n == 0 || (n > 1 && (child_level != 0 || size < 2 || root.loose)) {
             return Ok(None)
         }
+        for i in 0 .. n {
+            let piece = view item.1[i]
+            let image = view piece.root.image
+            if size > 1 {
+                if child_level != 0 && count(image) == 1 {
+                    return Ok(None)
+                }
+                // Greedy packing filled each leaf up to the next key. A
+                // short final piece cannot join its own preceding piece.
+                let split_tail = i != 0 && i + 1 == n && item.0 + 1 == size
+                if !split_tail && stamp(image) >= first && sealed_size(image) < TARGET / 4 {
+                    return Ok(None)
+                }
+            }
+            if i != 0 {
+                if common_prefix(list.slice(root.image.raw, HEADER, HEADER + p), piece.separator)
+                    < p {
+                    return Ok(None)
+                }
+                edges += 1
+                width += 4 + BRANCH_BYTES + list.len(piece.separator) - p
+                if !legal(level(root.image), edges, width) {
+                    return Ok(None)
+                }
+            }
+        }
     }
-    let mut draft = copy_with_stamp(root, stamp(root.image))
+    let mut draft = if edges == size {
+        copy_with_stamp(root, stamp(root.image))
+    } else {
+        let mut raw: Bytes = list.with_capacity(width)
+        list.append(mut raw, root.image.raw)
+        let mut kids: List[Slot] = list.with_capacity(edges)
+        for kid in root.kids {
+            list.push(mut kids, clone(kid))
+        }
+        arc
+            .new(Page(
+            image: Image(raw: take raw, domain: root.image.domain),
+            kids: take kids,
+            blobs: list.new(),
+            rows: root.rows,
+            charge: root.charge,
+            loose: false,
+            loose_below: false,
+        ))
+    }
     option.unwrap(arc.with_unique(
         mut draft,
         scoped fn(mut page: Page) -> Result[(), Error] {
+            let mut added = 0u64
             for item in touched {
-                let _ = list.set(mut page.kids, item.0, HotPage(arc.share(item.1[0u64].root)))
-                refresh_child(mut page, item.0)
+                let slot = item.0 + added
+                let _ = list.set(mut page.kids, slot, HotPage(arc.share(item.1[0u64].root)))
+                refresh_child(mut page, slot)
+                for i in 1 .. list.len(item.1) {
+                    let piece = view item.1[i]
+                    let entry = branch_slot(clone(piece.separator), piece.root)
+                    let edit = private_put(mut page, entry.row, entry.kid, None, slot + i, false)?
+                    assert(edit == Changed)
+                    added += 1
+                }
             }
             let id = take_stamp(mut next)?
             list.set_word_le(mut page.image.raw, 8, id)

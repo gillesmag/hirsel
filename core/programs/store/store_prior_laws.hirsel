@@ -1631,3 +1631,53 @@ fn read_only_replay_step_budget(
     }
     close(take eager)
 }
+
+// Append past a full leaf, grow its parent, then cross a key-prefix
+// boundary. A blob after the split must draw before either leaf stamp.
+@test
+fn sorted_append_split_equivalence() -> Result[(), Error] {
+    let mut tree = page_layout.empty(0, 0, Unprefixed)
+    let mut next = 1u64
+    for round in 0u64 .. 5 {
+        let start = 128 + round * 48
+        let mut edits: List[page_layout.BatchEdit] = list.new()
+        for i in start .. start + 48 {
+            let width = if i == start + 38 {
+                1100u64
+            } else {
+                320u64
+            }
+            list.push(
+                mut edits,
+                page_layout.BatchEdit(
+                    key: types.key_word(i),
+                    value: Some(BatchBytes(prior_fixture_value(width))),
+                    prior: Some(0u32),
+                ),
+            )
+        }
+        let held = arc.share(tree)
+        let mut oracle = arc.share(tree)
+        let mut expected = next
+        failure_result_from_rep(pages
+            .page_result(page_layout.rebuild_sorted_batch(mut oracle, edits, 1024, mut expected)))?
+        failure_result_from_rep(pages
+            .page_result(page_layout.apply_sorted_batch(mut tree, edits, 1024, mut next)))?
+        assert(next == expected)
+        assert(page_layout.level(page_layout.image_of(tree)) == 1)
+        let (before, _) = page_layout.totals(held)
+        let (after, _) = page_layout.totals(tree)
+        assert(before == round * 48)
+        assert(after == (round + 1) * 48)
+        batch_law_same_pages(tree, oracle)?
+        edits[47u64].prior = Some(1u32)
+        let mut rejected = arc.share(held)
+        let mut cursor = next
+        match page_layout.apply_sorted_batch(mut rejected, edits, 1024, mut cursor) {
+            Error(MalformedPage) => (),
+            _ => return Error(Missing("accepted a stale prior after an append split")),
+        }
+        batch_law_same_pages(rejected, held)?
+    }
+    Ok(())
+}

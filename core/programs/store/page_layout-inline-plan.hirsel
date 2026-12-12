@@ -155,7 +155,23 @@ pub fn plan_inline_row(
             }
         }
     }
-    let (slot, hit) = match page_inline.locate(image, collection, key, path) {
+    // Stream edits are strictly increasing. Once the run reaches the
+    // last child or passes the original leaf, later keys stay there.
+    let children = list.len(plan.children)
+    let location: page_inline.Location = if !fresh
+        && key_domain(image) == Unprefixed
+        && children != 0
+        && plan.children[children - 1].slot + 1 == count(image) {
+        Below(count(image) - 1, count(image) > 1, None)
+    } else if !fresh
+        && key_domain(image) == Unprefixed
+        && children == 0
+        && int.widen(plan.leaf_scanned_orig) == count(image) {
+        AtRow(count(image), false)
+    } else {
+        page_inline.locate(image, collection, key, path)
+    }
+    let (slot, hit) = match location {
         NoLocation => return false,
         Below(slot, siblings, remaining) => {
             let Some(HotPage(kid)) = child_slot(root, slot) else {

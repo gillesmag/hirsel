@@ -402,14 +402,25 @@ fn search_slots(raw: Bytes, key: Bytes, fields: u64) -> (u64, bool) noalloc {
     let tail = key_width - p
     if tail <= 5 {
         let wanted = word | tail
-        // Contiguous big-endian keys give an exact leaf slot by subtraction.
-        // A sparse or mixed-width leaf still has to match the complete key.
+        // On a packed leaf of consecutive keys the first suffix gives the
+        // slot directly. Two entries leave room for this word. Loose heaps
+        // and mixed widths may predict any slot, so check both its length
+        // and its bytes through the real slot directory.
         if lo == 0 && hi > 1 && tail != 0 {
-            let first = short_order(raw, start, 0)
-            if first & 65535 == tail && wanted >= first {
-                let slot = (wanted - first) >> (64 - 8 * tail)
-                if slot < hi && short_order(raw, start, slot) == wanted {
-                    return (slot, true)
+            let first: u64 = list.word_be(raw, HEADER + p + 2)
+            let shift = 64 - 8 * tail
+            let base = first >> shift
+            let target = word >> shift
+            if target >= base {
+                let slot = target - base
+                if slot < hi {
+                    let offset: u16 = list.word_le(raw, start + 2 * slot)
+                    let at: u64 = int.widen(offset)
+                    let packed: u64 = list.word_le(raw, at - 1)
+                    let mask = (1u64 << (16 + 8 * tail)) - 1
+                    if ((packed >> 8) & mask) == (tail | (int.swap_bytes(word) << 16)) {
+                        return (slot, true)
+                    }
                 }
             }
         }
