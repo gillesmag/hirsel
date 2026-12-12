@@ -969,6 +969,8 @@ fn pq_exchange_guest_law() {
                     hirsel_driver_fixtures::recording::u4_replay(&built.executable, &tape, None);
                 assert_eq!(code, Some(0), "{backend:?}: {err}");
             } else {
+                let symbols = crate::record_only::delivered_record_only_symbols(&built.executable);
+                assert!(symbols.is_empty(), "{backend:?}: {symbols:?}");
                 hirsel_driver_fixtures::run_clean(&built.executable, 0);
             }
         }

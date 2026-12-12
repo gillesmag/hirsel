@@ -5,6 +5,8 @@ fn pq_exchange_host(r: Random) -> bool {
         && exchange(r, X25519MlKem768, 1216, 1120, true, false)
         && exchange(r, MlKem1024, 1568, 1568, true, false)
         && exchange(r, X25519MlKem768, 1216, 1120, false, true)
+        && exchange_refusals(r, X25519MlKem768, 1216, 1120)
+        && exchange_refusals(r, MlKem1024, 1568, 1568)
 }
 
 fn exchange(
@@ -53,15 +55,26 @@ fn exchange(
     } else {
         [0x47; 48]
     }
-    let c = result
+    let mut c = result
         .unwrap(schedule.tls13_pq(Quic(Aes256GcmSha384), Client, take client, client_hash))
+    let matched = !alter && !wrong_hello
+    authenticates(mut s, c, Server, hash, matched) && authenticates(mut c, s, Client, hash, matched)
+}
+
+fn authenticates(
+    mut sender: schedule.Schedule,
+    receiver: schedule.Schedule,
+    side: schedule.Side,
+    hash: Bytes,
+    matched: bool,
+) -> bool {
     let mut verify: Bytes = list.with_capacity(48)
-    assert(result.unwrap(schedule.finished(s, Server, hash, mut verify)) == 48)
+    assert(result.unwrap(schedule.finished(sender, side, hash, mut verify)) == 48)
     let other_hash: Bytes = [0x48; 48]
-    assert(!result.unwrap(schedule.verify_finished(c, Server, other_hash, verify)))
-    let valid = result.unwrap(schedule.verify_finished(c, Server, hash, verify))
-    let mut send = result.unwrap(schedule.sealer(mut s, Handshake, 0, 0))
-    let recv = result.unwrap(schedule.opener(c, Handshake))
+    assert(!result.unwrap(schedule.verify_finished(receiver, side, other_hash, verify)))
+    let valid = result.unwrap(schedule.verify_finished(receiver, side, hash, verify))
+    let mut send = result.unwrap(schedule.sealer(mut sender, Handshake, 0, 0))
+    let recv = result.unwrap(schedule.opener(receiver, Handshake))
     let mut wire: Bytes = list.with_capacity(64)
     let _ = result.unwrap(packet.seal_into(mut send, 0, b"secret packet", 0, mut wire, 0, b""))
     let mut plain: Bytes = list.with_capacity(64)
@@ -73,8 +86,68 @@ fn exchange(
             false
         },
     }
-    let matched = !alter && !wrong_hello
     valid == matched && accepted == matched && (matched || list.len(plain) == 0)
+}
+
+fn invalid_offer(group: secret.PqGroup, peer: Bytes, r: Random) -> bool {
+    let mut out: Bytes = list.with_capacity(1569)
+    list.push(mut out, 0x61)
+    match secret.answer_server(group, peer, r, mut out) {
+        Error(Invalid) => out == b"a",
+        _ => false,
+    }
+}
+
+fn exchange_refusals(r: Random, group: secret.PqGroup, offer_len: u64, reply_len: u64) -> bool {
+    let mut offer: Bytes = list.with_capacity(offer_len + 1)
+    let mut reply: Bytes = list.with_capacity(reply_len + 1)
+    let state = result.unwrap(secret.offer_client(group, r, mut offer))
+    let server = result.unwrap(secret.answer_server(group, offer, r, mut reply))
+    let client = result.unwrap(secret.finish_client(take state, reply))
+    let profile: schedule.Profile13 = Quic(Aes256GcmSha384)
+    let hash: Bytes = [0x47; 48]
+    let Error(Invalid) = schedule.tls13_pq(profile, Client, take server, hash) else {
+        return false
+    }
+    let Error(Invalid) = schedule.tls13_pq(profile, Server, take client, hash) else {
+        return false
+    }
+
+    // Isolate each schedule input with a fresh, correctly sided exchange.
+    list.truncate(mut reply, 0)
+    let short = result.unwrap(secret.answer_server(group, offer, r, mut reply))
+    let sha256: Bytes = [0x47; 32]
+    let Error(Invalid) = schedule.tls13_pq(profile, Server, take short, sha256) else {
+        return false
+    }
+    list.truncate(mut reply, 0)
+    let weak = result.unwrap(secret.answer_server(group, offer, r, mut reply))
+    let Error(Invalid) = schedule.tls13_pq(Quic(Aes128GcmSha256), Server, take weak, hash) else {
+        return false
+    }
+
+    for extra in 0u64 .. 2 {
+        list.truncate(mut offer, 0)
+        list.truncate(mut reply, 0)
+        let pending = result.unwrap(secret.offer_client(group, r, mut offer))
+        let _ = result.unwrap(secret.answer_server(group, offer, r, mut reply))
+        if extra == 0 {
+            list.truncate(mut reply, reply_len - 1)
+        } else {
+            list.push(mut reply, 0)
+        }
+        let Error(Invalid) = secret.finish_client(take pending, reply) else {
+            return false
+        }
+    }
+    assert(invalid_offer(group, list.slice(offer, 0, offer_len - 1), r))
+    list.push(mut offer, 0)
+    assert(invalid_offer(group, offer, r))
+    list.truncate(mut offer, offer_len)
+    // 3329 is the first noncanonical 12-bit ML-KEM public coefficient.
+    offer[0] = 1
+    offer[1] = (offer[1] & 0xf0) | 0x0d
+    invalid_offer(group, offer, r)
 }
 
 // expect: run pq_exchange_virtual() = true
