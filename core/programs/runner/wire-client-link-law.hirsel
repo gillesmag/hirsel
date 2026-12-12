@@ -151,3 +151,19 @@ fn opening_record_carries_the_dial_bearer_and_never_a_sealed_token() -> Result[(
         _ => Error("a Sealed token was written to a link"),
     }
 }
+
+// B has another write ready while A stalls. Retain the grant for that write
+// instead of returning it as an idle client and immediately asking for it back.
+pub fn repair_write_reply(c: Conn) -> runner.Frame waits {
+    loop {
+        let event = match deferred(c) {
+            Some(take saved) => Some(take saved),
+            None => accept_wire(c, hear_wire(c), false),
+        }
+        match take event {
+            Some(Got(take frame, _)) => return take frame,
+            Some(Gone) => fail("repair: B's channel closed"),
+            _ => (),
+        }
+    }
+}

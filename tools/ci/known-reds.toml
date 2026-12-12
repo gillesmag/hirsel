@@ -182,11 +182,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#compiler-dev-firs
 owner = "Compiler"
 first_red = "37e3aafaa3f5"
 
-[reds."//:core-runner-r1-calls-eval-1"]
-ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#sr-runner-laws"
-owner = "S&R"
-first_red = "5f242f9d5b91"
-
 [reds."//:hirsel-driver-tests-test-native_laws-shard-1"]
 ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#unclassified-no-log"
 owner = "Compiler"

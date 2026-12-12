@@ -293,9 +293,13 @@ fn exact(c: Cache, n: u64) -> bool {
 // B's write i, answered in its own round with its row and outcome.
 fn wrote(b: Conn, clock: Clock, i: u64) -> () waits {
     ask(b, clock, 0u64, i, k_write(), u64_arg(i), LATER)
+    check_write(down(b), i)
+}
+
+fn check_write(take reply: runner.Down, i: u64) {
     let v = 2u64 + i
     want(
-        match down(b) {
+        match reply {
             Batched(
                 x,
             ) => x.version == v
@@ -311,9 +315,17 @@ fn wrote(b: Conn, clock: Clock, i: u64) -> () waits {
 
 // B's writes from `from` while A reads nothing: A's inbox fills and a round bounces.
 fn stall(b: Conn, clock: Clock, from: u64) -> () waits {
-    for i in from .. from + STALL_WRITES {
-        wrote(b, clock, i)
+    let Socket(wire, _, _) = b else {
+        fail("repair: B needs a wire connection")
     }
+    let method = call_method(k_write())
+    let last = from + STALL_WRITES - 1u64
+    for i in from .. last {
+        ask_slot(b, 0u64, i, method, u64_arg(i), LATER)
+        check_write(projected(wire_client.repair_write_reply(wire)), i)
+    }
+    // Only the final reply leaves B idle while A drains.
+    wrote(b, clock, last)
 }
 
 // A reads in a quiet place until its cache is current: only the owner's wake can carry the
