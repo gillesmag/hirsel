@@ -71,6 +71,7 @@ fn check_migrated_catalog(h: Host) -> Result[(), ()] waits {
     let Some(alpha_row) = alpha else {
         fail("VA-09/16: migrated group `alpha` missing")
     }
+    expect(alpha_row.readers == None, "a legacy group requested readers")
     expect(alpha_row.tenant == "acme", "VA-09/16: alpha tenant changed")
     expect(alpha_row.listen == "127.0.0.1:8081", "VA-09/16: alpha listen changed")
     expect(alpha_row.activation == 2u64, "VA-09/16: alpha activation changed")

@@ -147,6 +147,7 @@ fn retained_genesis_with_prior(
         clock,
         random,
         platform.operator.RegistrationRow(
+            readers: None,
             at: GroupRegistration(clone(names.0)),
             version: 1,
             facts: Some(RegisteredGroup(1, None)),
@@ -1488,6 +1489,7 @@ fn fleet_consumes_the_hubs_class_removal_after_restart(
         clock,
         random,
         platform.operator.RegistrationRow(
+            readers: None,
             at: GroupRegistration(clone(old)),
             version: 1,
             facts: None,
@@ -1519,6 +1521,7 @@ fn fleet_consumes_the_hubs_class_removal_after_restart(
     ))
     seat.retirement = Some(take request)
     let announced = platform.operator.RegistrationRow(
+        readers: None,
         at: GroupRegistration(clone(old)),
         version: 2,
         facts: None,

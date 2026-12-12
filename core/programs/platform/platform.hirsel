@@ -65,6 +65,7 @@ pub type GroupRow: codec + send {
     affinity: Option[operator.GroupAffinity] = None,
     net_allowances: Option[operator.NetAllowances] = None,
     core_allowances: Option[operator.CoreAllowances] = None,
+    readers: Option[operator.Readers] = None,
 }
 
 // Which of an Undecided deploy's two recorded pairs the group's next probe opens: NEW's
@@ -359,6 +360,7 @@ pub opaque type Host {
     policy: Policy,
     t: Tables,
     vol: Map[String, Vol],
+    reader_plan: Option[operator.ReaderPlan],
     eviction_candidates: Map[String, ()],
     queue: List[Queued],
     probes: u64,

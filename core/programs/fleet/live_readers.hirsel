@@ -1,0 +1,197 @@
+pub fn node_gauge(status: platform.operator.Node, sample: u64) -> Gauge {
+    Gauge(
+        sample,
+        resident_bytes: status.resident_bytes,
+        region: clone(status.region),
+        awake: clone(status.awake),
+        wanted_bytes: status.wanted_bytes,
+        capacity_bytes: status.capacity_bytes,
+        owed_count: status.owed_count,
+        net: status.net,
+        cores: NodeCoreCapabilities(dedicated_total: status.dedicated_total),
+    )
+}
+
+// Only the enrolled incumbent's current registration can request replicas.
+// The index bounds a placement pass by groups with a nonempty reader policy.
+fn by_reader_place(_key: Bytes, row: RegisteredRow) -> Result[List[u64], Capacity] {
+    match view row.readers {
+        Some((_, _, demand)) => Ok([demand.place]),
+        None => Ok(list.new()),
+    }
+}
+
+fn reader_matches(policy: platform.operator.Readers, label: Option[String]) -> bool {
+    match policy {
+        Everywhere => true,
+        Regions(labels) => match label {
+            Some(label) => list.contains(labels, label),
+            None => false,
+        },
+    }
+}
+
+// A disconnected target cannot receive an empty plan. Its Catalog expires
+// the last sample on its own clock. Forget that generation here as well.
+fn forget_departed_readers(mut c: Control, hub: host_links.HostLinks) {
+    let mut departed: List[u64] = list.new()
+    for (node, plan) in c.reader_plans {
+        if node != c.me {
+            match fresh_witness(c, hub, node) {
+                Some(
+                    w,
+                ) if w.incarnation == plan.incarnation && host_links.connected(hub, node) => (),
+                _ => list.push(mut departed, node),
+            }
+        }
+    }
+    for node in departed {
+        let _ = map.remove(mut c.reader_plans, node)
+    }
+}
+
+fn founder_needs_plan(c: Control, db: store.Db) -> Result[bool, MoveError] waits {
+    if let Some(previous) = map.get(c.reader_plans, c.me) {
+        if list.len(previous.readers) != 0 {
+            return Ok(true)
+        }
+    }
+    let rd = store.reader(db) ?=> |_| Storage
+    let mut rows = store.find(rd, store.snapshot(db), c.tables.reader_places, Unbounded, Unbounded)
+        ?=> |_| Storage
+    Ok(option.is_some(store.next(rd, mut rows) ?=> |_| Storage))
+}
+
+// One complete desired set per target incarnation, in Place order. Readers
+// have no entry in the move kernel, delivery ledger or reservation table.
+fn reader_plan(
+    c: Control,
+    d: Deliveries,
+    db: store.Db,
+    hub: host_links.HostLinks,
+    node: u64,
+    incarnation: u64,
+    gauge: Gauge,
+) -> Result[platform.operator.ReaderPlan, MoveError] waits {
+    let mut plan = platform.operator.ReaderPlan(
+        node,
+        incarnation,
+        sample: gauge.sample,
+        readers: list.new(),
+    )
+    let Some(target) = host_links.member(hub, node) else {
+        return Ok(take plan)
+    }
+    if target.incarnation != incarnation
+        || target.status != Serving
+        || node != c.me && !eligible(c, hub, node) {
+        return Ok(take plan)
+    }
+    let mut free = int.saturating_sub(gauge.capacity_bytes, gauge.resident_bytes)
+    let rd = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let mut rows = store.find(rd, snap, c.tables.reader_places, Unbounded, Unbounded)
+        ?=> |_| Storage
+    while let Some((_, registered)) = store.next(rd, mut rows) ?=> |_| Storage {
+        let Some((holder, group, demand)) = view registered.readers else {
+            continue
+        }
+        let place = demand.place
+        if holder == node
+            || demand.resident_limit == 0
+            || free < demand.resident_limit
+            || !reader_matches(demand.policy, gauge.region) {
+            continue
+        }
+        let Some(row) = store.get(rd, snap, c.tables.places, place) ?=> |_| Storage else {
+            continue
+        }
+        if row.kernel.incumbent_node != holder
+            || row.kernel.incumbent_incarnation != registered.incarnation
+            || row.head_store == None
+            || list.len(row.kernel.open_permits) != 0
+            || option.is_some(store.get(rd, snap, c.tables.removals, place) ?=> |_| Storage) {
+            continue
+        }
+        let Some(sent) = store.get(rd, snap, d.tables.orders, place) ?=> |_| Storage else {
+            continue
+        }
+        if sent.order.group != group {
+            continue
+        }
+        // After a move the committed winner supersedes the initial deployment order.
+        if let Some(
+            winner,
+        ) = store.get(rd, snap, c.tables.incumbent_generations, place) ?=> |_| Storage {
+            if winner != demand.generation {
+                continue
+            }
+        } else if sent.order.node != holder
+            || sent.order.incarnation != registered.incarnation
+            || sent.order.generation != demand.generation
+            || sent.outcome != Some(Taken) {
+            continue
+        }
+        let mut generation = gauge.sample
+        if let Some(previous) = map.get(c.reader_plans, node) {
+            if previous.incarnation == incarnation
+                && gauge.sample >= previous.sample
+                && gauge.sample - previous.sample < platform.READER_SAMPLE_NS {
+                for old in previous.readers {
+                    if old.place == place
+                        && old.holder == holder
+                        && old.group == group
+                        && old.resident_limit == demand.resident_limit {
+                        generation = old.generation
+                        break
+                    }
+                }
+            }
+        }
+        free -= demand.resident_limit
+        list.push(
+            mut plan.readers,
+            platform.operator.ReaderGeneration(
+                group: clone(group),
+                place,
+                holder,
+                resident_limit: demand.resident_limit,
+                generation,
+            ),
+        )
+    }
+    Ok(take plan)
+}
+
+fn plan_for_report(
+    mut c: Control,
+    d: Deliveries,
+    db: store.Db,
+    hub: host_links.HostLinks,
+    node: u64,
+    incarnation: u64,
+    gauge: Gauge,
+) -> Result[Option[(platform.operator.ReaderPlan, Bytes)], MoveError] waits {
+    if gauge.sample == 0 {
+        return Ok(None)
+    }
+    if let Some(old) = map.get(c.reader_plans, node) {
+        if old.incarnation > incarnation
+            || old.incarnation == incarnation && old.sample >= gauge.sample {
+            return Ok(None)
+        }
+    }
+    let plan = reader_plan(c, d, db, hub, node, incarnation, gauge)?
+    let send_plan = list.len(plan.readers) != 0
+        || match map.get(c.reader_plans, node) {
+            Some(old) => list.len(old.readers) != 0,
+            None => false,
+        }
+    map.insert(mut c.reader_plans, node, clone(plan))
+    if !send_plan {
+        return Ok(None)
+    }
+    let signature = sign_bytes(d.signer, platform.operator.reader_plan_message(plan))
+        ?=> |_| Storage
+    Ok(Some((take plan, take signature)))
+}

@@ -64,6 +64,7 @@ fn register_fork_child(
         c,
         r,
         platform.operator.RegistrationRow(
+            readers: None,
             at: GroupRegistration(string.from(group)),
             version: 1,
             facts: Some(RegisteredGroup(
@@ -179,6 +180,7 @@ fn fleet_fork_source_requires_the_current_class_seat(
         clock,
         random,
         platform.operator.RegistrationRow(
+            readers: None,
             at: GroupRegistration("kid-a"),
             version: 2,
             facts: None,

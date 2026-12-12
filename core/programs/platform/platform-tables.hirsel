@@ -176,6 +176,7 @@ fn group_row_resolved_room(
     }
     Ok(GroupRow(
         tenant: take tenant,
+        readers: None,
         author,
         listen: take listen,
         fronts: take fronts,
@@ -588,6 +589,7 @@ fn open_reserved(
         policy: clone(first),
         t: take t,
         vol: map.new(),
+        reader_plan: None,
         eviction_candidates: map.new(),
         queue: list.new(),
         probes: 0u64,

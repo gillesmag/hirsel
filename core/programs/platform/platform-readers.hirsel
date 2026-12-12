@@ -1,0 +1,147 @@
+// Reader plans are renewable snapshots. The sample comes from this host's monotonic
+// clock. A relay cannot refresh a lost assignment by replaying the same signed plan.
+pub const READER_SAMPLE_NS: u64 = 6000000000
+
+fn set_readers(
+    mut h: Host,
+    group: launcher.Group,
+    policy: Option[operator.Readers],
+) -> Result[operator.Answer, Refused] waits {
+    if let Some(Regions(labels)) = policy {
+        for label in labels {
+            if label == "" || label == "-" || string.byte_len(label) > 128 {
+                return Error(Denied("invalid reader region"))
+            }
+        }
+    }
+    let table = store.copy_env(h.t.groups)
+    let made = store.run(
+        mut h.db,
+        None,
+        (take table, store.copy_env(group), store.copy_env(policy)),
+        fn(mut tx, e) -> Result[(), Refused] {
+            let Some(saved) = st(store.fetch(tx, e.0, e.1.name))? else {
+                return Error(Unknown)
+            }
+            let mut g = take saved
+            if g.incarnation != e.1.incarnation || option.is_some(g.retiring) {
+                return Error(Denied("reader policy requires the current group"))
+            }
+            if option.is_some(e.2) && place_planned_bytes(g) == 0 {
+                return Error(Denied("readers require a known holder memory limit"))
+            }
+            g.readers = clone(e.2)
+            st(store.put(mut tx, e.0, e.1.name, take g))
+        },
+    )
+    decided_route_neutral(mut h, take made)?
+    Ok(ReadersSetAnswer)
+}
+
+fn plan_current(h: Host, plan: operator.ReaderPlan) -> bool {
+    if plan.sample > h.observed_mono_ns || h.observed_mono_ns - plan.sample >= READER_SAMPLE_NS {
+        return false
+    }
+    let (resident, _) = node_planned_bytes(h)
+    let mut free = int.saturating_sub(h.policy.capacity_bytes, resident)
+    for reader in plan.readers {
+        if reader.resident_limit == 0
+            || reader.resident_limit > free
+            || reader.holder == plan.node {
+            return false
+        }
+        free -= reader.resident_limit
+    }
+    true
+}
+
+pub fn local_readers(h: Host) -> List[operator.ReaderGeneration] {
+    match view h.reader_plan {
+        Some(plan) if plan_current(h, plan) => clone(plan.readers),
+        _ => list.new(),
+    }
+}
+
+fn accept_readers(
+    mut h: Host,
+    plan: operator.ReaderPlan,
+    signature: Bytes,
+) -> Result[operator.Answer, Refused] {
+    if enrolled(h) != Some(plan.node)
+        || h.node.incarnation != plan.incarnation
+        || !fleet_signed(h, operator.reader_plan_message(plan), signature) {
+        return Error(Denied("invalid Fleet reader plan"))
+    }
+    if let Some(old) = view h.reader_plan {
+        if old.sample >= plan.sample {
+            return Error(Denied("stale Fleet reader plan"))
+        }
+    }
+    if !plan_current(h, plan) {
+        return Error(Denied("expired or unfunded Fleet reader plan"))
+    }
+    h.reader_plan = Some(clone(plan))
+    Ok(ReadersAnswer(clone(plan.readers)))
+}
+
+// Attach is scoped to one transferred stream. A reader publishes Routes
+// after catch-up. Runner drops just that registration on withdrawal or EOF.
+pub type AttachRole: key + send = AttachHolder | AttachReader
+
+pub type Attach: send {
+    transfer: u64,
+    generation: u64,
+    sockets_max: u64,
+    role: AttachRole,
+    key: Option[Bytes],
+}
+
+pub fn attach_reader(
+    h: Host,
+    reader: operator.ReaderGeneration,
+    transfer: u64,
+    sockets_max: u64,
+) -> Option[Attach] {
+    if !list.contains(local_readers(h), reader) {
+        return None
+    }
+    Some(Attach(
+        transfer,
+        generation: reader.generation,
+        sockets_max,
+        role: AttachReader,
+        key: Some(clone(string.as_bytes(reader.group))),
+    ))
+}
+
+pub fn serve_attached(
+    attach: Attach,
+    directory: runner.FrontDirectory,
+    take listener: Option[Listener],
+    take stream: Socket,
+    tasks: Tasks,
+    clock: Clock,
+    funding: runner.FrontFunding,
+    take mailbox: runner.FrontMailbox,
+) -> Result[(), NetError] waits {
+    let role: runner.RouteRole = match attach.role {
+        AttachHolder => HolderRoute,
+        AttachReader if option.is_some(attach.key) => ReaderRoute,
+        AttachReader => return Error(Denied),
+    }
+    let routing = runner.front_routing(directory, attach.transfer, clone(attach.key), role)
+        ?=> |_| Denied
+    let mut http = std.http.defaults()
+    http.sockets_max = attach.sockets_max
+    runner.serve_front_group(
+        take listener,
+        take stream,
+        tasks,
+        clock,
+        take http,
+        attach.generation,
+        funding,
+        take mailbox,
+        Some(take routing),
+    )
+}

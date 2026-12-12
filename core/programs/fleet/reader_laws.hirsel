@@ -1,0 +1,290 @@
+fn configured_host(
+    clock: Clock,
+    random: Random,
+    node: u64,
+    incarnation: u64,
+    group: String,
+    settings: platform.FleetSettings,
+) -> platform.Host waits {
+    let mut config = platform.settings(Some(4u64), Some(1000u64))
+    config.fleet = Some(clone(settings))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
+    for _ in 1 .. incarnation {
+        let Ok((take earlier, _)) = platform.open(take db, random, config) else {
+            fail("fixture: the platform host did not open")
+        }
+        db = platform.close(take earlier)
+    }
+    let Ok((take opened, _)) = platform.open(take db, random, config) else {
+        fail("fixture: the platform host did not open")
+    }
+    let mut h = take opened
+    let mut image: Bytes = list.new()
+    list.fill(mut image, 32, 7u8)
+    let spec = platform.NewGroup(
+        name: string.from(group),
+        tenant: "t",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        memory: None,
+        assembly: take image,
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
+    let Ok(
+        (),
+    ) = platform.enroll(
+        mut h,
+        node,
+        platform.operator.Seed(
+            controller: list.new(),
+            fleet_key: unhex(FLEET_PUBLIC),
+            bucket: live.test_coordinates(),
+        ),
+    ) else {
+        fail("fixture: the platform host did not enroll")
+    }
+    let Ok(_) = platform.add_group(mut h, spec) else {
+        fail("fixture: the platform host did not register the group")
+    }
+    if platform.host_incarnation(h) != incarnation {
+        fail("fixture: the platform host's incarnation")
+    }
+    take h
+}
+
+// Exercise the controller's authenticated registration and MoveReport handlers
+// with a real settled holder. Read the resulting plan and the holder's Store
+// independently of the placement algorithm.
+@test
+fn fleet_reader_generations(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let pair = seed_group(mut cl, clock, random, 1, "orders")
+    let start = host.mono_ns(clock)
+    while deploy_outcome(mut cl, 1) != Some(Taken) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "holder did not take its signed order")
+    }
+    let (order, _) = deploy_record(mut cl, 1)
+    let original = result.unwrap(live.control_bytes(cl.db, cl.control))
+    let mut registered = platform.operator.RegistrationRow(
+        at: GroupRegistration("orders"),
+        version: 1,
+        facts: Some(RegisteredGroup(1, None)),
+        class_seat: None,
+        readers: None,
+    )
+    relay_registration(mut cl, clock, random, registered)
+    let mut gauge = live.no_gauge()
+    gauge.region = Some("east")
+    gauge.capacity_bytes = 4096
+    gauge.sample = 1
+    assert(list.len(observe_readers(mut cl, 2, gauge)) == 0)
+    registered.version += 1
+    registered
+        .readers = Some(platform.operator.ReaderDemand(
+        place: 1,
+        generation: order.generation,
+        resident_limit: 4096,
+        policy: Regions(["east", "south"]),
+    ))
+    relay_registration(mut cl, clock, random, registered)
+    gauge.sample = 2
+    assert(list.len(observe_readers(mut cl, 1, gauge)) == 0)
+    let first = observe_readers(mut cl, 2, gauge)
+    assert(list.len(first) == 1 && first[0].place == 1 && first[0].holder == 1)
+    assert(first[0].resident_limit == 4096)
+    let mut settings = live.test_fleet_settings()
+    settings.region = Some("east")
+    settings.capacity_bytes = Some(4096)
+    let mut target = configured_host(clock, random, 2, 7, "cold", settings)
+    receive_reader_plan(mut cl, mut target, gauge.sample, clock, random)
+    assert(platform.local_readers(target) == first)
+    gauge.sample += 1
+    assert(observe_readers(mut cl, 2, gauge) == first)
+    gauge.resident_bytes = 1
+    gauge.sample += 1
+    assert(list.len(observe_readers(mut cl, 2, gauge)) == 0)
+    receive_reader_plan(mut cl, mut target, gauge.sample, clock, random)
+    assert(list.len(platform.local_readers(target)) == 0)
+    gauge.resident_bytes = 0
+    gauge.region = Some("west")
+    gauge.sample += 1
+    assert(list.len(observe_readers(mut cl, 2, gauge)) == 0)
+    gauge.region = None
+    gauge.sample += 1
+    assert(list.len(observe_readers(mut cl, 2, gauge)) == 0)
+    registered.version += 1
+    registered
+        .readers = Some(platform.operator.ReaderDemand(
+        place: 1,
+        generation: order.generation,
+        resident_limit: 4096,
+        policy: Everywhere,
+    ))
+    relay_registration(mut cl, clock, random, registered)
+    gauge.sample += 1
+    let again = observe_readers(mut cl, 2, gauge)
+    assert(list.len(again) == 1 && again[0].generation > first[0].generation)
+    let everywhere = clone(registered.readers)
+    registered.version += 1
+    registered.readers = None
+    relay_registration(mut cl, clock, random, registered)
+    gauge.sample += 1
+    assert(list.len(observe_readers(mut cl, 2, gauge)) == 0)
+    registered.version += 1
+    registered.readers = take everywhere
+    relay_registration(mut cl, clock, random, registered)
+    gauge.sample += 1
+    let restored = observe_readers(mut cl, 2, gauge)
+    assert(list.len(restored) == 1 && restored[0].generation > again[0].generation)
+    let DrainAccepted(_, _) = operator_ask(mut cl, DrainNode(2)) else {
+        fail("could not drain the reader")
+    }
+    gauge.sample += 1
+    assert(list.len(observe_readers(mut cl, 2, gauge)) == 0)
+    assert(live.holding(cl.w1, 1) == Some(pair) && live.holding(cl.w2, 1) == None)
+    assert(deploy_record(mut cl, 1) == (order, Some(Taken)))
+    assert(result.unwrap(live.control_bytes(cl.db, cl.control)) == original)
+    move_done(take cl)
+}
+
+// Inspect the signed order on the target peer, then apply those very bytes
+// at the Catalog's restricted Fleet listener.
+fn receive_reader_plan(
+    mut cl: MoveCluster,
+    mut target: platform.Host,
+    sample: u64,
+    clock: Clock,
+    random: Random,
+) waits {
+    let start = host.mono_ns(clock)
+    let mut frames = live.stream_frames()
+    loop {
+        move_step(mut cl, clock, random)
+        for event in cl.c.incoming {
+            let Message(node: 0, incarnation: inc, data: data, ..) = event else {
+                continue
+            }
+            if let Some(
+                ReaderPlanOrder(take plan, take signature),
+            ) = live.stream_frame(mut frames, 0, inc, data) {
+                if plan.sample == sample {
+                    let body = platform.operator.ask_bytes(ReaderPlanAsk(take plan, take signature))
+                    let now = platform.Now(wall_ms: 1000000, mono_ns: sample)
+                    let effects = platform.link_asked(mut target, sample, body, now)
+                    assert(list.len(effects) == 0)
+                    return
+                }
+            }
+        }
+        check_time(clock, start, "reader plan did not reach its target")
+    }
+}
+
+fn observe_readers(
+    mut cl: MoveCluster,
+    node: u64,
+    gauge: live.Gauge,
+) -> List[platform.operator.ReaderGeneration] waits {
+    let wire: live.Wire = MoveReport(4, 0, clone(gauge), 0)
+    let co: std.codec.Codec[live.Wire] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, mut raw, wire))
+    let incarnation = option.unwrap(host_links.member(cl.root.hub, node)).incarnation
+    result
+        .unwrap(live.control_message(
+        mut cl.control,
+        mut cl.deliveries,
+        mut cl.db,
+        mut cl.root.hub,
+        node,
+        incarnation,
+        raw,
+    ))
+    let Some(plan) = map.get(cl.control.reader_plans, node) else {
+        fail("missing plan")
+    }
+    assert(plan.node == node && plan.incarnation == incarnation && plan.sample == gauge.sample)
+    clone(plan.readers)
+}
+
+// A real Front group with a connected Place stream. First publish Routes
+// and wait for an acknowledged CutSessions behind the publication. Then
+// the peer datagram must arrive at the reader as a Hint frame.
+fn attach_front_group(
+    role: platform.AttachRole,
+    directory: runner.FrontDirectory,
+    network: Net,
+    clock: Clock,
+    tasks: Tasks,
+) -> (ReadHalf, WriteHalf, Task[Result[(), NetError]]) waits {
+    let (take child, take outside) = seat_stream(network)
+    let funding = result.unwrap(runner.wire_front_funding(1, 262144, false))
+    let (_, take mailbox) = runner.front_group_control(8)
+    let group = task.spawn(
+        tasks,
+        bytes funding.group_bytes,
+        (
+            runner.share_directory(directory),
+            take outside,
+            tasks,
+            clock,
+            funding,
+            take mailbox,
+            role,
+        ),
+        fn(
+            take job: (
+                runner.FrontDirectory,
+                Socket,
+                Tasks,
+                Clock,
+                runner.FrontFunding,
+                runner.FrontMailbox,
+                platform.AttachRole,
+            ),
+        ) -> Result[(), NetError] waits {
+            let (take dir, take stream, workers, time, fund, take commands, role) = take job
+            platform.serve_attached(
+                platform.Attach(
+                    transfer: 7,
+                    generation: 1,
+                    sockets_max: 1,
+                    role,
+                    key: Some(b"orders"),
+                ),
+                dir,
+                None,
+                take stream,
+                workers,
+                time,
+                fund,
+                take commands,
+            )
+        },
+    )
+    let (take input, take output) = net.split(take child)
+    let mut rd = take input
+    let mut wr = take output
+    let due = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 2000))
+    assert(runner.send_frame(mut wr, b"\x17\x00\x00\x00\x00\x00\x00\x00", 128, due))
+    assert(runner.send_frame(mut wr, b"\x14\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00", 128, due))
+    assert(
+        runner.read_frame(mut rd, 128, due)
+            == Some(b"\x07\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00"),
+    )
+    (take rd, take wr, take group)
+}

@@ -422,6 +422,7 @@ fn fleet_renews_a_taken_class_order_after_catalog_restart(
         mut signature,
     ))
     let mut row = platform.operator.RegistrationRow(
+        readers: None,
         at: GroupRegistration("kid-a"),
         version: 1,
         facts: Some(RegisteredGroup(
@@ -1069,6 +1070,7 @@ fn check_local_class_seat(
         retirement: None,
     )
     let registration = platform.operator.RegistrationRow(
+        readers: None,
         at: GroupRegistration("kid-0a"),
         version: 1,
         facts: Some(RegisteredGroup(

@@ -299,58 +299,7 @@ fn fleet_host(
     incarnation: u64,
     group: String,
 ) -> platform.Host waits {
-    let mut config = platform.settings(Some(4u64), Some(1000u64))
-    config.fleet = Some(live.test_fleet_settings())
-    let mut db = result
-        .unwrap(store.memory(
-        clock,
-        random,
-        store.writer_opening(Memory, 67108864u64, store.default_settings()),
-    ))
-    for _ in 1 .. incarnation {
-        let Ok((take earlier, _)) = platform.open(take db, random, config) else {
-            fail("fixture: the platform host did not open")
-        }
-        db = platform.close(take earlier)
-    }
-    let Ok((take opened, _)) = platform.open(take db, random, config) else {
-        fail("fixture: the platform host did not open")
-    }
-    let mut h = take opened
-    let mut image: Bytes = list.new()
-    list.fill(mut image, 32, 7u8)
-    let spec = platform.NewGroup(
-        name: string.from(group),
-        tenant: "t",
-        author: Trusted,
-        listen: "127.0.0.1:0",
-        fronts: list.new(),
-        memory: None,
-        assembly: take image,
-        activation: 1u64,
-        args: list.new(),
-        record: None,
-    )
-    let Ok(
-        (),
-    ) = platform.enroll(
-        mut h,
-        node,
-        platform.operator.Seed(
-            controller: list.new(),
-            fleet_key: unhex(FLEET_PUBLIC),
-            bucket: live.test_coordinates(),
-        ),
-    ) else {
-        fail("fixture: the platform host did not enroll")
-    }
-    let Ok(_) = platform.add_group(mut h, spec) else {
-        fail("fixture: the platform host did not register the group")
-    }
-    if platform.host_incarnation(h) != incarnation {
-        fail("fixture: the platform host's incarnation")
-    }
-    take h
+    configured_host(clock, random, node, incarnation, group, live.test_fleet_settings())
 }
 
 // Node 1 creates the Place's Store, and the controller deploys `group` as the Place to
@@ -2389,6 +2338,7 @@ fn fleet_cold_registration_is_host_scoped(
         Some(platform.operator.RegisteredParent(hub: take hub_name, param: "repos")),
     )
     let row = platform.operator.RegistrationRow(
+        readers: None,
         at: clone(key),
         version: 15u64,
         facts: Some(clone(facts)),
@@ -2412,6 +2362,7 @@ fn fleet_cold_registration_is_host_scoped(
         fail("one host announced a registration on another host")
     }
     let gone = platform.operator.RegistrationRow(
+        readers: None,
         at: clone(key),
         version: 16u64,
         facts: None,

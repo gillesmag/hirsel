@@ -839,6 +839,12 @@ fn place_data_remote_route_producer_end_to_end(
         || srv_frames[1] != b"hello-wire-2" {
         fail("end-to-end RemoteRoute frames or credential mismatched")
     }
+    let (
+        take incoming_hint,
+        take hint_out,
+        take hint_group,
+    ) = attach_front_group(AttachReader, reader_dir, network, clock, tasks)
+    let mut hint_in = take incoming_hint
     // Phase 3: Lossy Advanced hint travels over hirsel-fleet-5 and forwards into reader_dir.
     let hint_pos = store.Position(
         store: store.StoreId(hi: 1u64, lo: 2u64),
@@ -862,6 +868,18 @@ fn place_data_remote_route_producer_end_to_end(
         hints_delivered += place_data_remote.deliver_place_hints(mut peer.hub, reader_dir)
         check_time(clock, hint_start, "lossy Advanced hint over hirsel-fleet-5 did not arrive")
     }
+    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 2000))
+    let hint = option.unwrap(runner.read_frame(mut hint_in, 128, until))
+    let mut at = 0u64
+    assert(result.unwrap(std.codec.take_u32(hint, mut at)) == 9u32)
+    let position: std.codec.Codec[store.Position] = std.codec.of()
+    let received = result.unwrap(std.codec.decode(position, list.slice(hint, at, list.len(hint))))
+    assert(received.store == hint_pos.store && received.branch == 0 && received.version == 42)
+    drop(take hint_out)
+    drop(take hint_in)
+    let _ = task.join(take hint_group)
+    let check_holder = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 2000))
+    assert(runner.front_directory_remote_holder(reader_dir, b"orders", check_holder) == Some(0))
     // Phase 4: Withdrawing target tenure on node 0 revokes and removes RemoteRoute(0) on node 1.
     host_links.place_data_withdraw_target(mut root.hub, b"orders")
     let withdraw_start = host.mono_ns(clock)
@@ -876,6 +894,19 @@ fn place_data_remote_route_producer_end_to_end(
         check_time(clock, withdraw_start, "ControlTenureRevoke did not withdraw RemoteRoute(0)")
     }
     place_data_remote.shutdown_remote_client(take client)
+    let (
+        take from_holder,
+        take to_holder,
+        take holder_group,
+    ) = attach_front_group(AttachHolder, reader_dir, network, clock, tasks)
+    let due_local = std.clock.deadline_after_ms(host.mono_ns(clock), 2000)
+    assert(
+        runner.link_front_place(reader_dir, b"orders", clock, due_local)
+            == b"\x00\x01\x07\x00\x00\x00\x00\x00\x00\x00",
+    )
+    drop(take from_holder)
+    drop(take to_holder)
+    let _ = task.join(take holder_group)
     drop(take reader_dir)
     let _ = task.join(take reader_dir_task)
     Ok(())

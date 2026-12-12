@@ -211,18 +211,11 @@ fn relay_move(n: Net, c: Clock, order: live.Order, claim: Bytes, signature: Byte
 
 // Read capacity and move scoring inputs together from the host's current node view.
 pub fn poll_node(n: Net, c: Clock) -> Option[(u64, live.Gauge)] waits {
+    let sample = host.mono_ns(c)
     let NodeAnswer(status) = ask_host(n, c, NodeAsk)? else {
         return None
     }
-    let gauge = live.Gauge(
-        region: clone(status.region),
-        awake: clone(status.awake),
-        wanted_bytes: status.wanted_bytes,
-        capacity_bytes: status.capacity_bytes,
-        owed_count: status.owed_count,
-        net: status.net,
-        cores: live.NodeCoreCapabilities(dedicated_total: status.dedicated_total),
-    )
+    let gauge = live.node_gauge(status, sample)
     Some((status.max_places, take gauge))
 }
 
@@ -353,6 +346,12 @@ pub fn main(
                 None
             }
             if from == controller {
+                if let Some(ReaderPlanOrder(plan, sig)) = view stream {
+                    if plan.node == node && plan.incarnation == incarnation {
+                        let _ = ask_host(n, c, ReaderPlanAsk(clone(plan), clone(sig)))
+                    }
+                    continue
+                }
                 if let Some(EraseOrder(order, raw, sig)) = view stream {
                     if order.node == node && order.incarnation == incarnation {
                         let query: platform.operator.Ask = RemoveAsk(

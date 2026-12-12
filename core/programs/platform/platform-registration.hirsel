@@ -48,6 +48,7 @@ fn next_registration(
                 )
                 h.scheduler.registration_cursor = Some(clone(at))
                 return Ok(RegistrationAnswer(Some(operator.RegistrationRow(
+                    readers: None,
                     at: take at,
                     version,
                     facts: take facts,
@@ -80,6 +81,7 @@ fn registration_of_group(
     name: String,
 ) -> Result[operator.RegistrationRow, Refused] waits {
     let mut facts: Option[operator.RegistrationFacts] = None
+    let mut readers: Option[operator.ReaderDemand] = None
     if let Some(g) = st(store.get(reader, snap, h.t.groups, name))? {
         if option.is_none(g.retiring) {
             let parent = match g.class {
@@ -92,10 +94,23 @@ fn registration_of_group(
                 None => None,
             }
             facts = Some(RegisteredGroup(g.incarnation, take parent))
+            if let Some(policy) = view g.readers {
+                if let Some(a) = st(store.get(reader, snap, h.t.assignments, name))? {
+                    if a.group_incarnation == g.incarnation && a.incarnation == h.node.incarnation {
+                        readers = Some(operator.ReaderDemand(
+                            place: a.place,
+                            generation: a.generation,
+                            resident_limit: place_planned_bytes(g),
+                            policy: clone(policy),
+                        ))
+                    }
+                }
+            }
         }
     }
     let seat = class_seat_offer(h, reader, snap, name)?
     Ok(operator.RegistrationRow(
+        readers: take readers,
         at: GroupRegistration(string.from(name)),
         version: store.version(snap),
         facts: take facts,

@@ -62,6 +62,10 @@ fn fleet_operator(
             let observed = stream_granted(mut h, grant)
             answer_observation(mut h, conn, take observed)
         },
+        ReaderPlanAsk(plan, signature) => {
+            let observed = accept_readers(mut h, plan, signature)
+            answer_observation(mut h, conn, take observed)
+        },
         NodeAsk => {
             let observed = node_view(h)
             answer_observation(mut h, conn, take observed)
@@ -357,6 +361,15 @@ pub fn asked(
         _ => take frame,
     }
     match ask {
+        SetReadersAsk(group, policy) => {
+            let observed = set_readers(mut h, group, policy)
+            answer_observation(mut h, conn, take observed)
+        },
+        ReadersAsk => {
+            let readers = local_readers(h)
+            say(mut h, conn, ReadersAnswer(take readers), true)
+        },
+        ReaderPlanAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         PlacementAsk(command) => forward_placement(mut h, conn, command),
         SetOperatorKeyAsk(key, enabled) => {
             match principal {

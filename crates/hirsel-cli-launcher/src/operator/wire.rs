@@ -104,6 +104,7 @@ list!(FrontName);
 list!(Vec<u8>);
 list!(NodeReservation);
 list!(NodeAssignment);
+list!(super::ReaderGeneration);
 list!(ClassCount);
 list!(ClassLine);
 list!(super::CeilingBinding);

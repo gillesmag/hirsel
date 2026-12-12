@@ -25,6 +25,7 @@ pub type ControlTables {
     class_seats: store.Table[u64, platform.operator.SignedClassSeat],
     class_removal_requests: store.Table[u64, platform.operator.SignedClassSeat],
     registrations: store.Table[Bytes, RegisteredRow],
+    reader_places: store.Index[u64, Bytes, RegisteredRow, ()],
     host_requested: store.Table[u64, HostRequest],
     fork_holds: store.Table[u64, ForkHold],
     fork_orders: store.Table[u64, (platform.operator.ForkFinish, Bytes)],
@@ -56,7 +57,8 @@ pub type ControlTables {
 pub type RegisteredRow: codec + send {
     incarnation: u64,
     version: u64,
-    facts: Option[platform.operator.RegistrationFacts]
+    facts: Option[platform.operator.RegistrationFacts],
+    readers: Option[(u64, String, platform.operator.ReaderDemand)] = None,
 }
 
 pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Error] {
@@ -64,11 +66,19 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
     let decl = store.declare_table_with(mut d, "fleet.places", std.codec.key_u64(), take co)?
     let places = store.finish(mut d, take decl)?
     let value: std.codec.Codec[RegisteredRow] = std.codec.of()
-    let reg = store.declare_table_with(
+    let mut reg = store.declare_table_with(
         mut d,
         "fleet.registrations",
         std.codec.key_bytes(),
         take value,
+    )?
+    let reader_places = store.index(
+        mut d,
+        mut reg,
+        "readers",
+        Many,
+        by_reader_place,
+        std.codec.key_u64(),
     )?
     let removal_codec: std.codec.Codec[Removal] = std.codec.of()
     let removals = store.declare_table_with(
@@ -246,6 +256,7 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         class_seats: store.finish(mut d, take class_seats)?,
         class_removal_requests: store.finish(mut d, take class_removal_requests)?,
         registrations: store.finish(mut d, take reg)?,
+        reader_places: take reader_places,
         host_requested: store.finish(mut d, take host_requested)?,
         fork_holds: store.finish(mut d, take fork_holds)?,
         fork_orders: store.finish(mut d, take fork_orders)?,

@@ -1541,6 +1541,34 @@ and reports it in `NodeAnswer` across restarts. A conflicting startup setting
 refuses the open. Fleet reads this label from the current incarnation's authenticated
 `MoveReport`. The label grants no authority and is independent of the Bucket's AWS region.
 
+### Reader assignments
+
+The operator sets a group's optional `readers` policy with
+`SetReadersAsk(group, policy)` on its Catalog. The group includes its incarnation.
+Omitting the policy clears it. A Catalog row without the field defaults to `None`.
+A nonempty policy requires a known holder memory limit. The current seat advertises
+that limit, the policy, Place and assignment generation in the registration inventory.
+
+For each fresh node sample the controller considers settled Places in Place order.
+It verifies the incumbent node, incarnation and winning generation and skips the
+holder's own node. `Regions` requires an exact label match. `Everywhere` includes
+unlabeled nodes. Each reader costs the holder's full limit from the target's
+capacity after resident allocations and earlier readers. An unfunded Place is skipped.
+
+A signed plan replaces the target incarnation's complete reader set. The signature
+covers the target, its monotonic sample and all assignments under a distinct Fleet
+context. A continuing assignment keeps its generation. Policy removal, drain and
+memory pressure withdraw the reader on a new sample. The Catalog rejects replays,
+checks local capacity again and expires a lost plan after six seconds on the
+target's clock. `ReadersAsk` returns the current set. These are desired generations
+only. They carry no Store claim, fence, reservation or move permit.
+
+The Platform Front API takes an explicit holder or reader role for a connected
+stream. A reader publishes routes after catch-up and receives peer `Advanced`
+hints as Front `Hint` frames. Closing its stream removes only its registration.
+Supervised ingress still attaches holders only. A plan alone does not start a
+reader process.
+
 ### The bucket's coordinates are pinned at enrollment
 
 The bucket's coordinates are public and have one source, the Fleet.

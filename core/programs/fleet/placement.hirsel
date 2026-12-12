@@ -1158,6 +1158,21 @@ pub fn place_pump(
         return Ok(())
     }
     let me = host_links.local_node(hub)
+    if now - c.founder_sample_ns >= SECOND_NS {
+        c.founder_sample_ns = now
+        if founder_needs_plan(c, db)? {
+            if let Ok(NodeAnswer(status)) = local_catalog(clock, net, NodeAsk) {
+                if status.enrolled == Some(me) && status.incarnation == incarnation {
+                    let gauge = node_gauge(status, now)
+                    if let Some(
+                        (take plan, take signature),
+                    ) = plan_for_report(mut c, d, db, hub, me, incarnation, gauge)? {
+                        let _ = local_catalog(clock, net, ReaderPlanAsk(take plan, take signature))
+                    }
+                }
+            }
+        }
+    }
     let mut after = 0u64
     let mut asked = 0u64
     while asked < c.place_batch {

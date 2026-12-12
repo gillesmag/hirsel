@@ -55,6 +55,8 @@ pub type NodeCoreCapabilities: codec + key + send {
 /// volatile network capabilities for `NetAllowances` placement admission.
 pub type Gauge: codec + key + send {
     region: Option[String],
+    sample: u64,
+    resident_bytes: u64,
     awake: List[(runner.AwakeWhy, u64)],
     wanted_bytes: u64,
     capacity_bytes: u64,
@@ -67,6 +69,8 @@ pub type Gauge: codec + key + send {
 pub fn no_gauge() -> Gauge {
     Gauge(
         region: None,
+        sample: 0,
+        resident_bytes: 0,
         awake: list.new(),
         wanted_bytes: 0,
         capacity_bytes: 0,
@@ -133,6 +137,7 @@ pub type Wire: codec + key + send =
     | CutPinReply(platform.operator.CutPinQuery, platform.operator.CutPinState, Bytes)
     | InspectFork(platform.operator.ForkInspection, Bytes)
     | ForkInspected(platform.operator.ForkInspection, platform.operator.ForkInspectionResult, Bytes)
+    | ReaderPlanOrder(platform.operator.ReaderPlan, Bytes)
 
 /// Where a host opens Places' Stores: `bucket` is the Fleet's bucket at its root prefix, and
 /// Place P's Store is `platform.fleet_place_bucket(bucket, P)`.

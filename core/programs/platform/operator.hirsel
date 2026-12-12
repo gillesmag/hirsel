@@ -579,6 +579,9 @@ pub type Ask: codec + send =
     | CutPinNeedAsk(Option[Bytes])
     | CutPinReplyAsk(CutPinQuery, CutPinState, Bytes)
     | ForkInspectionReplyAsk(ForkInspection, ForkInspectionResult, Bytes)
+    | SetReadersAsk(launcher.Group, Option[Readers])
+    | ReaderPlanAsk(ReaderPlan, Bytes)
+    | ReadersAsk
 
 // The Catalog derives the number by the same rule as an ordinary class want.
 // The signature travels alongside this canonical body on the authenticated link.
@@ -803,11 +806,45 @@ fn class_binding_message(take context: Bytes, binding: ClassSeatBinding) -> Byte
     take message
 }
 
+// An absent policy requests no readers. An unlabeled host matches Everywhere only.
+pub type Readers: codec + key + send = Regions(List[String]) | Everywhere
+
+pub type ReaderDemand: codec + key + send {
+    place: u64,
+    generation: u64,
+    resident_limit: u64,
+    policy: Readers,
+}
+
+// No writer credentials, Store claims or handover state cross this boundary.
+pub type ReaderGeneration: codec + key + send {
+    group: String,
+    place: u64,
+    holder: u64,
+    resident_limit: u64,
+    generation: u64,
+}
+
+pub type ReaderPlan: codec + key + send {
+    node: u64,
+    incarnation: u64,
+    sample: u64,
+    readers: List[ReaderGeneration],
+}
+
+pub fn reader_plan_message(plan: ReaderPlan) -> Bytes {
+    let co: std.codec.Codec[ReaderPlan] = std.codec.of()
+    let mut body = b"hirsel fleet readers v1\x00"
+    result.unwrap(std.codec.encode(co, mut body, plan))
+    take body
+}
+
 pub type RegistrationRow: codec + key + send {
     at: RegistrationKey,
     version: u64,
     facts: Option[RegistrationFacts],
-    class_seat: Option[SignedClassSeat]
+    class_seat: Option[SignedClassSeat],
+    readers: Option[ReaderDemand],
 }
 
 // Place slots a move of `group` holds on this node at `generation` (§14.12.3).
@@ -1550,6 +1587,8 @@ pub type Answer: codec + send =
     | TelemetryTailAnswer(TelemetryTail)
     | CutPinNeedAnswer(Option[(CutPinQuery, Bytes)], Option[Bytes])
     | CutPinRecordedAnswer
+    | ReadersSetAnswer
+    | ReadersAnswer(List[ReaderGeneration])
 
 pub fn terminal(p: Phase) -> bool {
     match p {

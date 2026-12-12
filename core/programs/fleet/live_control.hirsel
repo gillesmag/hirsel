@@ -274,6 +274,8 @@ pub type Control {
     witness: Map[u64, Witness],
     // Each node incarnation's last gauge, beside its witness (`MoveReport`).
     gauge: Map[u64, (u64, Gauge)],
+    reader_plans: Map[u64, platform.operator.ReaderPlan],
+    founder_sample_ns: u64,
     // Each node's share of the live Place rows, kept at every Place-row commit.
     load: Map[u64, NodeLoad],
     pool_members: Map[(u64, runner.PoolId), u64],
@@ -810,6 +812,8 @@ pub fn control_open(
         source: None,
         witness: map.new(),
         gauge: map.new(),
+        reader_plans: map.new(),
+        founder_sample_ns: 0,
         load: map.new(),
         pool_members: map.new(),
         hard_out: map.new(),
@@ -1738,6 +1742,7 @@ pub fn control_pump_at(
             }
         }
     }
+    forget_departed_readers(mut c, hub)
     c.draining = take next_draining
     if entered_drain {
         if c.scheduler.drain.active {
@@ -1928,7 +1933,7 @@ pub fn control_message(
             let cores = gauge.cores
             let net = gauge.net
             let _ = map.remove(mut c.gauge, from)
-            map.insert(mut c.gauge, from, (incarnation, take gauge))
+            map.insert(mut c.gauge, from, (incarnation, clone(gauge)))
             let now = host_links.boot_now(hub)
             let advanced_ns = match option.copied(map.get(c.witness, from)) {
                 Some(
@@ -1951,6 +1956,11 @@ pub fn control_message(
                     cores,
                 ),
             )
+            if let Some(
+                (take plan, take signature),
+            ) = plan_for_report(mut c, d, db, hub, from, incarnation, gauge)? {
+                send_stream(mut hub, from, ReaderPlanOrder(take plan, take signature))
+            }
         },
         _ => (),
     }

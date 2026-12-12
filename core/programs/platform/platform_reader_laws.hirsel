@@ -1,0 +1,157 @@
+// The Catalog exports the seated group's limit, and a reader plan never
+// acquires a seat or a claim. A stale plan cannot undo withdrawal.
+@test
+fn catalog_reader_policy_and_assignments(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut config = settings(Some(3u64), Some(1000u64))
+    config
+        .fleet = Some(FleetSettings(
+        region: Some("east"),
+        listen: None,
+        bucket_credential: Some("Fleet seat Cred sealed:bucket kdf"),
+        background: None,
+        score_window_s: None,
+        capacity_bytes: Some(8192),
+    ))
+    let mut r = rig_on(
+        result
+            .unwrap(store.memory(
+            c,
+            rnd,
+            store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+        )),
+        rnd,
+        launcher.fake(),
+        config,
+        Now(wall_ms: T0, mono_ns: SECOND_NS),
+    )
+    must(enroll(mut r.h, 7, join_seed()), "enroll")
+    let spec = NewGroup(
+        name: "m",
+        tenant: "t",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        memory: Some(4096),
+        assembly: image(),
+        activation: 1,
+        args: list.new(),
+        record: None,
+    )
+    let created = must(add_group(mut r.h, spec), "register m")
+    pump(mut r, take created)
+    let g = option.unwrap(must(group_row(r.h, "m"), "m"))
+    let order_m = Assignment(
+        group: "m",
+        place: 3,
+        node: 7,
+        incarnation: 1,
+        generation: 2,
+        scope: scope_for(r.h, "m"),
+    )
+    let started = must(
+        assign(mut r.h, order_m, fleet_signed_by_key(rnd, assignment_message(order_m))),
+        "seat m",
+    )
+    pump(mut r, take started)
+    let name = group_of("m", g.incarnation)
+    let ErrorAnswer(
+        DeniedClass,
+        _,
+    ) = observe_answer(
+        mut r,
+        SetReadersAsk(group_of("m", g.incarnation + 1), Some(Everywhere)),
+    ) else {
+        fail("policy applied across group incarnations")
+    }
+    let policies: List[
+        Option[operator.Readers],
+    ] = [None, Some(Regions(["east", "west"])), Some(Everywhere), None]
+    for policy in policies {
+        let ReadersSetAnswer = observe_answer(
+            mut r,
+            SetReadersAsk(clone(name), clone(policy)),
+        ) else {
+            fail("policy refused")
+        }
+        let RegistrationAnswer(Some(row)) = observe_answer(mut r, RegistrationAsk(None)) else {
+            fail("no registration")
+        }
+        match (view policy, view row.readers) {
+            (None, None) => (),
+            (Some(wanted), Some(demand)) => {
+                assert(demand.policy == wanted && demand.place == 3 && demand.generation == 2)
+                assert(demand.resident_limit == 4096)
+            },
+            _ => fail("registration retained the wrong policy"),
+        }
+    }
+    let NodeAnswer(before) = observe_answer(mut r, NodeAsk) else {
+        fail("missing ledger")
+    }
+    let mut plan = operator.ReaderPlan(
+        node: 8,
+        incarnation: 1,
+        sample: r.now.mono_ns,
+        readers: [
+            operator.ReaderGeneration(
+                group: "other",
+                place: 4,
+                holder: 9,
+                resident_limit: 4096,
+                generation: 21,
+            ),
+        ],
+    )
+    let wrong = fleet_signed_by_key(rnd, operator.reader_plan_message(plan))
+    let ErrorAnswer(
+        DeniedClass,
+        "invalid Fleet reader plan",
+    ) = observe_answer(mut r, ReaderPlanAsk(clone(plan), take wrong)) else {
+        fail("plan signed for node 8 accepted by node 7")
+    }
+    assert(list.len(local_readers(r.h)) == 0)
+    plan.node = 7
+    plan.sample = r.now.mono_ns
+    let sig = fleet_signed_by_key(rnd, operator.reader_plan_message(plan))
+    let ReadersAnswer(_) = observe_answer(mut r, ReaderPlanAsk(clone(plan), clone(sig))) else {
+        fail("valid plan refused")
+    }
+    let ReadersAnswer(active) = observe_answer(mut r, ReadersAsk) else {
+        fail("missing readers")
+    }
+    assert(active == plan.readers)
+    let Some(attached) = attach_reader(r.h, active[0], 91, 4) else {
+        fail("no reader attachment")
+    }
+    assert(
+        attached.role == AttachReader
+            && attached.key == Some(b"other")
+            && attached.generation == 21,
+    )
+    let empty = operator.ReaderPlan(
+        node: 7,
+        incarnation: 1,
+        sample: r.now.mono_ns,
+        readers: list.new(),
+    )
+    let withdraw = fleet_signed_by_key(rnd, operator.reader_plan_message(empty))
+    let ReadersAnswer(_) = observe_answer(mut r, ReaderPlanAsk(take empty, take withdraw)) else {
+        fail("withdrawal refused")
+    }
+    let ErrorAnswer(
+        DeniedClass,
+        "stale Fleet reader plan",
+    ) = observe_answer(mut r, ReaderPlanAsk(take plan, take sig)) else {
+        fail("withdrawn reader returned")
+    }
+    assert(option.is_none(attach_reader(r.h, active[0], 92, 4)))
+    let NodeAnswer(after) = observe_answer(mut r, NodeAsk) else {
+        fail("missing ledger")
+    }
+    assert(list.len(local_readers(r.h)) == 0 && before.places == after.places)
+    assert(before.reserved == after.reserved && list.len(after.reservations) == 0)
+    assert(list.len(before.assignments) == 1 && list.len(after.assignments) == 1)
+    let held = after.assignments[0]
+    assert(held.group == "m" && held.place == 3 && held.incarnation == 1 && held.generation == 2)
+    Ok(())
+}

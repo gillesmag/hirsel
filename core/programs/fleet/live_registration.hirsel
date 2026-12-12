@@ -38,7 +38,18 @@ fn register_host(
             return Ok(())
         }
     }
-    let entry = RegisteredRow(incarnation, version: row.version, facts: clone(row.facts))
+    let readers = match (view row.at, view row.facts, view row.readers) {
+        (GroupRegistration(name), Some(RegisteredGroup(..)), Some(demand)) => {
+            Some((node, clone(name), clone(demand)))
+        },
+        _ => None,
+    }
+    let entry = RegisteredRow(
+        incarnation,
+        version: row.version,
+        facts: clone(row.facts),
+        readers: take readers,
+    )
     let ran = store.run(
         mut db,
         None,

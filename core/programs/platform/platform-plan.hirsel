@@ -1271,6 +1271,7 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
     }
     GroupRow(
         tenant: string.from(spec.tenant),
+        readers: None,
         author: author,
         listen: string.from(spec.listen),
         fronts: resolve_fronts(spec.fronts),
