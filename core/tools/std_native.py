@@ -753,10 +753,12 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                                         'core-check-895' if not row['ran'] else 'core-form-883')
                     save_row(rows, row, output)
                     continue
+                cross = []
                 if target:
-                    command.extend(['--target', target])
+                    cross.extend(['--target', target])
                 if emulator:
-                    command.extend(['--emulator', str(emulator), '--sysroot', str(sysroot)])
+                    cross.extend(['--emulator', str(emulator), '--sysroot', str(sysroot)])
+                command.extend(cross)
                 if engine == 'llvm' and profile == 'release':
                     command.append('--release')
                 coverage_out = scratch / 'coverage.json' if agree and determined(case) else None
@@ -867,7 +869,7 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                             break
                 if row['cause'] is None:
                     row['cause'] = native_compiler_contract(case.name, compiler, runtime, root, scratch,
-                                                           progress.run, cc, engine, profile)
+                                                           progress.run, cc, engine, profile, cross)
                 row['passed'] = row['cause'] is None
                 if coverage_out and row['passed'] and coverage_out.exists():
                     profiles.setdefault((row['test'], row['file']), {})[(engine, profile)] = reached_sites(coverage_out)

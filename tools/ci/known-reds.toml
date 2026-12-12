@@ -129,11 +129,6 @@
 "law:hirsel.ai/wasm_" = "Compiler"
 "shard:" = "Verification"
 
-[reds."//:core-llvm-aarch64-std"]
-ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
-owner = "Compiler"
-first_red = "585c2a940f3a"
-
 [reds."//:hirsel-pack-test-pack_export_abi"]
 # mixed_place::recipe_edits::{installed,source}_recipe_leaf_edits: the edit-6 TextFixups
 # bound and Spans pow2 partition crossings (Item 2) are fixed; the label stays red on

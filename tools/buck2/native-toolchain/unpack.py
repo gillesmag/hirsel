@@ -97,6 +97,14 @@ def unpack(kind, output, archives, linker=None):
             for name in ("lib", "lib64", "usr/include", "usr/lib"):
                 if (tree / name).is_dir():
                     copy_tree(tree / name, output / name)
+        elif kind == "arm-std-vm":
+            for name in ("bin/busybox", "usr/bin/qemu-system-aarch64"):
+                (output / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(tree / name, output / name)
+            copy_tree(tree / "usr/lib/x86_64-linux-gnu", output / "usr/lib/x86_64-linux-gnu")
+            (output / "boot").mkdir()
+            kernel, = (tree / "boot").glob("vmlinuz-*")
+            shutil.copy2(kernel, output / "boot" / kernel.name)
         elif kind == "qemu":
             output.mkdir()
             for name in ("qemu-aarch64", "qemu-x86_64"):

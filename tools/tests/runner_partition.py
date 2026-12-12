@@ -326,6 +326,42 @@ class RunnerPartitionTest(unittest.TestCase):
         self.assertEqual(nightly, {f"core-store-s1-llvm-release-{shard}"
                                    for shard in range(1, store_tests.S1_NATIVE_SHARDS + 1)})
 
+    def test_arm_std_suite_runs_every_contract_in_both_modes_on_the_required_kernel(self):
+        import aarch64
+        from std_native import Contract
+        with patch.object(starlark_emit, "emit") as emit:
+            starlark_emit.emit_native_driver_and_llvm_gates([], "")
+        targets = {call.kwargs["name"]: call.kwargs for call in emit.call_args_list}
+        leaves = targets["core-llvm-aarch64-std"]["tests"]
+        contracts = [Contract(Path("test.hirsel"), i, f"law_{i}()", "true", False)
+                     for i in range(len(leaves) * 2 + 1)]
+        contracts.append(Contract(Path("test.hirsel"), 100, "eval()", "true", False, evaluator_only="evaluator"))
+        guest = [Contract(Path("test.hirsel"), 101, "check(compiler)", "true", True),
+                 Contract(Path("test.hirsel"), 102, "parity(unix, dir, tasks)", "true", True),
+                 Contract(Path("test.hirsel"), 103, "listen(network)", "true", True,
+                          net_grants="UnixRoot origin .;UnixListen origin origin.sock")]
+        contracts.extend(guest)
+        covered = []
+        for label in leaves:
+            gate = targets[label.removeprefix(":")]
+            args = gate["args"]
+            self.assertEqual(args[args.index("--phase") + 1], "std")
+            self.assertNotIn("--facts", args)  # both modes
+            kernel = "--kernel-laws" in args
+            if kernel:
+                self.assertIn("HIRSEL_ARM_WORKER", gate["files_env"])
+                self.assertIn("HIRSEL_ARM_VM", gate["files_env"])
+                shard = (1, 1)
+            else:
+                start = args.index("--shard") + 1
+                shard = tuple(map(int, args[start:start + 2]))
+            selected = aarch64.std_partition(contracts, kernel, shard)
+            self.assertTrue(selected, label)
+            if kernel:
+                self.assertCountEqual(selected, guest)
+            covered.extend(selected)
+        self.assertCountEqual(covered, contracts)
+
     def test_native_llvm_suite_covers_each_native_law_and_ffi_once(self):
         import gate_native_laws
         from std_native import Contract

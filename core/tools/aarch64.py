@@ -14,15 +14,34 @@ import std_native
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def needs_guest_kernel(case):
+    # QEMU linux-user lacks seccomp for Compiler and cannot clone a Unix
+    # socket binding thread with a private working directory (no CLONE_FS).
+    return (case.requires_compiler_worker or '(unix, dir, tasks)' in case.call
+            or any(rule.startswith('UnixRoot ') for rule in (case.net_grants or '').split(';')))
+
+
+def std_partition(contracts, kernel, shard):
+    selected = [case for case in contracts if needs_guest_kernel(case) == kernel]
+    index, total = shard
+    return selected[index - 1::total]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--evaluator', type=Path)
     parser.add_argument('--schedule-runtime', type=Path)
     parser.add_argument('--phase', choices=['front', 'std', 'm1'], required=True)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--kernel-laws', action='store_true')
+    selection.add_argument('--shard', type=int, nargs=2, metavar=('INDEX', 'TOTAL'))
+    parser.add_argument('--node', type=Path)
     parser.add_argument('--facts', choices=['both', 'on', 'off'], default='both')
     parser.add_argument('--test-threads', type=int, choices=[1], default=1)
     args = parser.parse_args()
+    if args.shard and not 1 <= args.shard[0] <= args.shard[1]:
+        parser.error('expected 1 <= INDEX <= TOTAL')
     compiler = args.compiler.resolve()
     runtime = Path(os.environ['HIRSEL_CORE_RT_ARCHIVE']).resolve()
     record_runtime = Path(os.environ['HIRSEL_CORE_RT_RECORD_ARCHIVE']).resolve() if 'HIRSEL_CORE_RT_RECORD_ARCHIVE' in os.environ else None
@@ -32,6 +51,15 @@ def main():
     evaluator = args.evaluator.resolve() if args.evaluator else None
     target = 'aarch64-unknown-linux-gnu'
     modes = ['on', 'off'] if args.facts == 'both' else [args.facts]
+    if args.phase == 'std':
+        contracts = std_native.discover(ROOT, [])
+        if args.kernel_laws or args.shard:
+            contracts = std_partition(contracts, args.kernel_laws, args.shard or (1, 1))
+        if args.kernel_laws:
+            # The compiler driver starts the emulator from a private test directory.
+            for key in ('HIRSEL_ARM_VM', 'HIRSEL_ARM_WORKER'):
+                os.environ[key] = str(Path(os.environ[key]).resolve())
+            emulator = Path(__file__).with_name('aarch64_guest.py').resolve()
     expected = set()
     executed = {}
     passed = True
@@ -47,11 +75,11 @@ def main():
                 executed[mode] = {r['case'] for r in rows if r['ran']}
                 passed &= all(r['passed'] for r in rows)
             elif args.phase == 'std':
-                contracts = std_native.discover(ROOT, [])
                 owners = json.loads((ROOT / 'core/tools/std_native_owners.json').read_text())
                 rows = std_native.run(ROOT, compiler, runtime, contracts, ['llvm'], None, owners,
                                       cc, 30, evaluator, target, emulator, sysroot,
                                       schedule_runtime=args.schedule_runtime.resolve() if args.schedule_runtime else None,
+                                      node=args.node.resolve() if args.node else 'node',
                                       record_runtime=record_runtime)
                 applicable = [r for r in rows if r['engine'] == 'llvm' and r['applicable']]
                 expected.update((r['file'], r['test']) for r in applicable)

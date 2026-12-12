@@ -207,13 +207,23 @@ def emit_native_driver_and_llvm_gates(out: list[str], std_schema_vectors: str) -
          runtime="//:core-llvm-runtime-fixtures[aarch64]", binary="hirsel-core-program-tests-test-llvm_source",
          cwd="crates/hirsel-core-program-tests", extra_env={"HIRSEL_TEST_SIMD_AARCH64": "1"})
 
-    for phase in ("front", "std", "m1"):
-        name = "core-llvm-aarch64-" + phase
+    # One leaf for the contracts that need a full ARM kernel. Stripe the rest
+    # across leaves, keeping both LLVM facts modes together for each contract.
+    std = "core-llvm-aarch64-std"
+    shards = 32
+    leaves = [(std + "-kernel", "std", ["--kernel-laws"])]
+    leaves += [(f"{std}-shard-{i}", "std", ["--shard", str(i), str(shards)]) for i in range(1, shards + 1)]
+    emit(out, "suite", name=std, tests=[":" + name for name, _, _ in leaves])
+    emit(out, "configured_alias", name="aarch64-std-worker", actual="//:hirsel-cli-bin-hirsel",
+         platform="//tools/buck2:release-aarch64")
+    for name, phase, selection in [("core-llvm-aarch64-" + p, p, []) for p in ("front", "m1")] + leaves:
         binaries = {"hirsel": "//:hirsel-cli-bin-hirsel"}
         arguments = ["--phase", phase, "--compiler", "buck-out/tmp/cargo-bin-exe/" + name + "/hirsel"]
         if phase == "std":
             binaries["hirsel-core-contract-eval"] = "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"
             binaries["schedule-runtime.a"] = "//:core-std-schedule-runtime[aarch64]"
+            binaries["node"] = "//tools/buck2:sdk-node[bin/node]"
+            arguments += ["--node", "buck-out/tmp/cargo-bin-exe/" + name + "/node", *selection]
             arguments += ["--evaluator", "buck-out/tmp/cargo-bin-exe/" + name + "/hirsel-core-contract-eval",
                           "--schedule-runtime", "buck-out/tmp/cargo-bin-exe/" + name + "/schedule-runtime.a"]
         tls = ' + glob(["crates/hirsel-core-rt/testdata/tls/alpha*.pem", "crates/hirsel-core-rt/testdata/tls/ca.pem"])' if phase == "std" else ""
@@ -223,10 +233,13 @@ def emit_native_driver_and_llvm_gates(out: list[str], std_schema_vectors: str) -
                        HIRSEL_STD_HOST_RUNTIME="//:core-std-host-runtime[aarch64]",
                        HIRSEL_FAULT_TEST_COMPILER="//:hirsel-cli-fault-laws",
                        HIRSEL_FAULT_LINK_KIT="//tools/buck2/native-toolchain:kit")
+        if selection == ["--kernel-laws"]:
+            env.update(HIRSEL_ARM_WORKER="//:aarch64-std-worker",
+                       HIRSEL_ARM_VM="//tools/buck2/native-toolchain:arm-std-vm")
         emit(out, "hirsel_script_test", name=name, script="core/tools/aarch64.py",
              args=arguments, bin_exes=binaries, production=True, native_tools=True, host=True,
              files_env=env,
-             data=Raw('glob(["core/core/**", "core/std/**", "core/front/runtime/**", "core/programs/m1/**", "core/corpus/m1/**", "crates/hirsel-core-rt/include/**"]) + ["core/tools/aarch64.py", "core/tools/front_native.py", "core/tools/m1.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/std_native_owners.json", "core/tools/store_crash_tests.py"] + ["core/tools/case_progress.py"]' + tls + (std_schema_vectors + ' + ["core/programs/platform/host-settings.hirsel", "core/programs/runner/edge-policy-schema.hirsel"]' if phase == "std" else "")))
+             data=Raw('glob(["core/core/**", "core/std/**", "core/front/runtime/**", "core/programs/m1/**", "core/corpus/m1/**", "crates/hirsel-core-rt/include/**"]) + ["core/tools/aarch64.py", "core/tools/front_native.py", "core/tools/m1.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "tools/loopback_peer.py", "core/tools/std_native_owners.json", "core/tools/store_crash_tests.py"] + ["core/tools/case_progress.py"]' + tls + (std_schema_vectors + ' + ["core/tools/aarch64_guest.py", "core/programs/platform/host-settings.hirsel", "core/programs/runner/edge-policy-schema.hirsel", "core/programs/runner/frame-vectors.json", "crates/hirsel-sdk/src/sdk_codec.js"] + glob(["core/programs/runner/tests/**", "crates/hirsel-sdk/client/protocol/**"])' if phase == "std" else "")))
     emit(out, "hirsel_script_test", name="core-aarch64-provider", script="tools/tests/core_aarch64_provider.py", host=True,
          files_env={"HIRSEL_CORE_RT_ARCHIVES": "//:hirsel-core-rt-archives",
                     "HIRSEL_TOOLCHAIN_ARM": "//tools/buck2/native-toolchain:arm",

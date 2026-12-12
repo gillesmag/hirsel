@@ -134,3 +134,38 @@ export_file(name = "environment.tsv", visibility = ["PUBLIC"])
 
 
 export_file(name = "private_fma.py", mode = "reference", visibility = ["PUBLIC"])
+
+# AArch64 std laws exercising worker confinement or Unix binds need a guest
+# kernel. Debian 12 userspace, Debian 13 kernel for Landlock ABI >= 3.
+ARM_STD_VM = [
+    ("pool/main/b/busybox/busybox-static_1.35.0-4+deb12u1+b1_arm64.deb", 822236, "732c9135564fc71337e0e05fb4da4d11e6c28c1834bce3e405e575afef2a52f5"),
+    ("pool/main/liba/libaio/libaio1_0.3.113-4_amd64.deb", 13360, "d1476e4beab3d85f8a7d31de94c27472711ed3ef399ce70708e24b259426125b"),
+    ("pool/main/c/capstone/libcapstone4_4.0.2-5_amd64.deb", 569084, "41277f0388184f6e3b9fc02eda3184afbc999314b25b77ed75e8049428bdfe5e"),
+    ("pool/main/n/ndctl/libdaxctl1_76.1-1_amd64.deb", 21124, "af5f9ffe642ae25301eb88fdb2fa9e3c06dcfc5e131fbcee7575adf0adcc9abb"),
+    ("pool/main/libe/libexecs/libexecs0_1.3-2_amd64.deb", 8840, "35065556f06c5de1fc49c409943a8951638e4e9f8e21bd06f66b508fae935d1b"),
+    ("pool/main/d/device-tree-compiler/libfdt1_1.6.1-4+b1_amd64.deb", 19036, "e7312b61267979a58ae1fa9e34746d077707560c955f6455d02a9ff0f8fa7995"),
+    ("pool/main/libj/libjpeg-turbo/libjpeg62-turbo_2.1.5-2_amd64.deb", 166332, "95ec30140789a342add8f8371ed018924de51b539056522b66f207b25cba9cad"),
+    ("pool/main/n/ndctl/libndctl6_76.1-1_amd64.deb", 61728, "3654dd3a0a05fdc28af8bcd307109ec41a9ea92218bf29816ff467a8c5e7d57f"),
+    ("pool/main/p/pmdk/libpmem1_1.12.1-2_amd64.deb", 90012, "63ed00821aecdb5537b51b6f378cf571144d02ac3af2f95141bfa0e397359a76"),
+    ("pool/main/r/rdma-core/librdmacm1_44.0-2_amd64.deb", 68632, "16b18625834371d023b81477823074ea0d34c478d58dbef3f01107984f47d034"),
+    ("pool/main/libu/liburing/liburing2_2.3-3_amd64.deb", 12572, "c23077e3640e6cb4b819c134b3f41d5cf21b3edac099654b1b4142c3069a39a3"),
+    ("pool/main/v/vdeplug4/libvdeplug2_4.0.1-4_amd64.deb", 27868, "1ace8e6571009bb4b8e3c5e093609f30f3ffca96578d35d61100f1e73fd2110d"),
+    ("pool/main/l/linux/linux-image-6.12.117+deb13-cloud-arm64-unsigned_6.12.117-1_arm64.deb", 28394444, "e0261b7e2ab499379b8b2c384fc28d9a51f762f40d071c8ed51e05e6e83ba879"),
+    ("pool/main/q/qemu/qemu-system-arm_7.2+dfsg-7+deb12u18+b3_amd64.deb", 8909200, "78c4adf16152bb8ae1994784e966365128cae04d8ae37bc161bb0b6617c17d9c"),
+]
+[
+    http_file(
+        name = "arm-std-vm-{}".format(i),
+        urls = ["https://deb.debian.org/debian/" + path],
+        size_bytes = size,
+        sha256 = digest,
+    )
+    for i, (path, size, digest) in enumerate(ARM_STD_VM)
+]
+
+unpack_toolchain(
+    name = "arm-std-vm",
+    kind = "arm-std-vm",
+    archives = [":arm-std-vm-{}".format(i) for i in range(len(ARM_STD_VM))],
+    visibility = ["root//:"],
+)

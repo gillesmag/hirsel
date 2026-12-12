@@ -397,9 +397,9 @@ def contract_dir_fixture(case_name, host, scratch):
     (host / 'abslink').symlink_to('/etc/passwd')
 
 
-def native_compiler_contract(name, compiler, runtime, root, scratch, run, cc, engine, profile):
+def native_compiler_contract(name, compiler, runtime, root, scratch, run, cc, engine, profile, cross):
     if name == 'core.compiler:admission':
-        return authority_contract(compiler, runtime, root / 'core', scratch, run, cc, engine, profile)
+        return authority_contract(compiler, runtime, root / 'core', scratch, run, cc, engine, profile, cross)
     if name not in {'codec_refusals:value_determined', 'http_connection_request:http_serving_grant',
                     'json:json_compact_helpers'}:
         return None
@@ -438,7 +438,7 @@ def native_compiler_contract(name, compiler, runtime, root, scratch, run, cc, en
     return None
 
 
-def authority_contract(compiler, runtime, libraries, scratch, run, cc, engine, profile):
+def authority_contract(compiler, runtime, libraries, scratch, run, cc, engine, profile, cross):
     """Exercise launch-grant and dependency-ceiling refusal for core.compiler."""
     project = scratch / 'authority'
     app, dep = project / 'app', project / 'dep'
@@ -468,7 +468,7 @@ def authority_contract(compiler, runtime, libraries, scratch, run, cc, engine, p
             f'path: "../dep", authority: [{ceiling}]))]'))
 
     policy('Some([Compiler])', 'Compiler')
-    launch = [str(compiler), 'run', *common, '--runtime', str(runtime), '--backend', engine]
+    launch = [str(compiler), 'run', *common, '--runtime', str(runtime), '--backend', engine, *cross]
     if profile == 'release':
         launch.append('--release')
     if cc:
