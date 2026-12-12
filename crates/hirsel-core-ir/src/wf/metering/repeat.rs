@@ -1,5 +1,6 @@
 use super::*;
 use bulk::Bytes;
+use hirsel_core_ids::work_steps::{Work, table};
 use hirsel_core_layout::storage::StorageBytes;
 use hirsel_core_layout::{FieldTy, RecipeRow};
 
@@ -87,13 +88,12 @@ pub(super) fn paid_repeats(
     Ok(paid)
 }
 
-/// The bytes of the one element a latch writes.
-///
 /// The longest latch the frontend emits for one element: its offset, two
 /// addresses, the element's size, the write and the increment, with room for
 /// the constants it materializes.
 const MAX_LATCH: usize = 8;
 
+/// The units and work table row for the one write in the latch.
 fn unit(
     m: &Module,
     body: &Body,
@@ -103,7 +103,7 @@ fn unit(
     index: ValueId,
     next: ValueId,
     budget: &Debit<'_>,
-) -> Result<Option<u64>, Error> {
+) -> Result<Option<(u64, Work)>, Error> {
     // Each paid unit covers one iteration of a short latch, so the work per
     // charged byte stays within a constant factor of a bulk copy's.
     if rows.len() > MAX_LATCH {
@@ -114,36 +114,42 @@ fn unit(
     for row in rows {
         budget.check()?;
         let write = match *row {
-            Inst::Store { address, .. } => match body.addresses[address.index()].ty {
-                PlaceTy::Value(Ty::Scalar(s)) => Some(s.size()),
-                PlaceTy::Value(Ty::Vector(v)) => Some(v.size()),
-                _ => return Ok(None),
-            },
-            // One element's bytes, sized by the copied place's own type.
-            Inst::Copy { to, len, .. } => match (body.addresses[to.index()].ty, len) {
-                (PlaceTy::Declared(t), CopyLen::Whole) => match layouts.logical(m, t)? {
-                    Some(bytes) => Some(bytes),
-                    None => return Ok(None),
+            Inst::Store { address, .. } => Some((
+                address,
+                match body.addresses[address.index()].ty {
+                    PlaceTy::Value(Ty::Scalar(s)) => s.size(),
+                    PlaceTy::Value(Ty::Vector(v)) => v.size(),
+                    _ => return Ok(None),
                 },
-                (PlaceTy::Value(Ty::Scalar(s)), CopyLen::Whole) => Some(s.size()),
-                (PlaceTy::Value(Ty::Ptr(_)), CopyLen::Whole) => Some(8),
-                (PlaceTy::Value(Ty::Vector(v)), CopyLen::Whole) => Some(v.size()),
-                (PlaceTy::Declared(t), CopyLen::Bytes(bytes))
-                    if matches!(
-                        facts.definition(bytes),
-                        Some(Inst::LayoutConst {
-                            query: LayoutQuery::HeldSize(held),
-                            ..
-                        }) if *held == t
-                    ) =>
-                {
-                    match layouts.logical(m, t)? {
-                        Some(bytes) => Some(bytes),
+            )),
+            // One element's bytes, sized by the copied place's own type.
+            Inst::Copy { to, len, .. } => Some((
+                to,
+                match (body.addresses[to.index()].ty, len) {
+                    (PlaceTy::Declared(t), CopyLen::Whole) => match layouts.logical(m, t)? {
+                        Some(bytes) => bytes,
                         None => return Ok(None),
+                    },
+                    (PlaceTy::Value(Ty::Scalar(s)), CopyLen::Whole) => s.size(),
+                    (PlaceTy::Value(Ty::Ptr(_)), CopyLen::Whole) => 8,
+                    (PlaceTy::Value(Ty::Vector(v)), CopyLen::Whole) => v.size(),
+                    (PlaceTy::Declared(t), CopyLen::Bytes(bytes))
+                        if matches!(
+                            facts.definition(bytes),
+                            Some(Inst::LayoutConst {
+                                query: LayoutQuery::HeldSize(held),
+                                ..
+                            }) if *held == t
+                        ) =>
+                    {
+                        match layouts.logical(m, t)? {
+                            Some(bytes) => bytes,
+                            None => return Ok(None),
+                        }
                     }
-                }
-                _ => return Ok(None),
-            },
+                    _ => return Ok(None),
+                },
+            )),
             Inst::Binary {
                 result,
                 op: BinaryOp::Add,
@@ -175,15 +181,33 @@ fn unit(
             Inst::Const { .. } | Inst::Address { .. } | Inst::LayoutConst { .. } => None,
             _ => return Ok(None),
         };
-        if let Some(write) = write {
+        if let Some((to, write)) = write {
             if found.is_some() {
                 return Ok(None);
             }
-            found = Some(write);
+            let addr = &body.addresses[to.index()];
+            // A single-column fill also has the shape of an element repeat.
+            // Its work is measured in row bytes plus one per iteration.
+            let column = matches!(addr.base, AddressBase::Address(base)
+                if matches!(closed_edge(&m.types, body.addresses[base.index()].ty), Some(FieldTy::Columns(_))))
+                && matches!(addr.steps.get(&body.pools.steps),
+                    Some([Step::Deref, Step::Field(0), Step::Index(i)]) if *i == index);
+            found = Some(if column {
+                (write.saturating_add(1), table::COLUMNS_FILL)
+            } else {
+                (write, table::COPY)
+            });
         }
     }
-    // A zero-sized element pays nothing, so it cannot bound the iterations.
-    Ok(found.filter(|&bytes| increment && bytes > 0))
+    // A zero-unit iteration cannot be bounded by a work charge.
+    Ok(found.filter(|&(units, _)| increment && units > 0))
+}
+
+struct Repeat {
+    latch: usize,
+    needed: Bytes,
+    after: Option<ValueId>,
+    work: Work,
 }
 
 fn repeat(
@@ -196,7 +220,12 @@ fn repeat(
     refuse: bool,
     budget: &Debit<'_>,
 ) -> Result<Option<usize>, Error> {
-    let Some((latch, needed, after)) = repeat_shape(m, body, facts, layouts, pre, entry, budget)?
+    let Some(Repeat {
+        latch,
+        needed,
+        after,
+        work,
+    }) = repeat_shape(m, body, facts, layouts, pre, entry, budget)?
     else {
         return Ok(None);
     };
@@ -206,7 +235,7 @@ fn repeat(
         body.blocks[pre].insts.len as usize,
         needed,
         after,
-        hirsel_core_ids::work_steps::table::COPY,
+        work,
         budget,
     )? {
         if !refuse {
@@ -230,7 +259,7 @@ fn repeat_shape(
     pre: usize,
     entry: &Edge,
     budget: &Debit<'_>,
-) -> Result<Option<(usize, Bytes, Option<ValueId>)>, Error> {
+) -> Result<Option<Repeat>, Error> {
     let head = entry.target.index();
     let params = |b: usize| {
         body.blocks[b]
@@ -283,7 +312,7 @@ fn repeat_shape(
     if back.target.index() != head {
         return Ok(None);
     }
-    let Some(unit) = unit(
+    let Some((unit, work)) = unit(
         m,
         body,
         facts,
@@ -319,7 +348,12 @@ fn repeat_shape(
         (_, Some(0)) => (elements(*bound), None),
         _ => return Ok(None),
     };
-    Ok(Some((latch, needed, after)))
+    Ok(Some(Repeat {
+        latch,
+        needed,
+        after,
+        work,
+    }))
 }
 
 /// One fixed scalar fill whose sole entry is the jump from `pre`.
@@ -331,7 +365,12 @@ pub(crate) fn fixed_fill(m: &Module, b: &Body, pre: usize) -> Option<(usize, u64
     let Terminator::Jump(e) = b.terminators[pre] else {
         return None;
     };
-    let (latch, Bytes::Fixed(bytes), None) = repeat_shape(
+    let Repeat {
+        latch,
+        needed: Bytes::Fixed(bytes),
+        after: None,
+        work: table::COPY,
+    } = repeat_shape(
         m,
         b,
         &facts,

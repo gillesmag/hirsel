@@ -817,8 +817,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         // still pays for its stores' loop (MEM-30, "Work steps").
         let size = self.layout_size(cols.item, true, n)?;
         let one = self.konst(U64, 1, n)?;
-        let (per, _) = self.list_arith(ArithOp::Add, ArithMode::Wrapping, size, one, n);
-        let (units, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, count, per, n);
+        let (per, _) = self.list_arith(ArithOp::Add, ArithMode::Saturating, size, one, n);
+        let (units, _) = self.list_arith(ArithOp::Mul, ArithMode::Saturating, count, per, n);
         self.charge_work(hirsel_core_ids::work_steps::table::COLUMNS_FILL, units, n)?;
         let len = self.read_sequence_word(c, 8, U64, n);
         let cap = self.read_sequence_word(c, 16, U64, n);

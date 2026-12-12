@@ -385,3 +385,61 @@ b3:
         .unwrap();
     }
 }
+
+#[test]
+fn columns_fill_charges_the_same_count_at_row_size_plus_one() {
+    let source = r#"core v1
+type t0 = own "sample@1/count/Columns" { items: columns u64 }
+sig g0 = (&mut t0, u64) -> ()
+sig g1 = (u64, u64, u64) -> ()
+inst n0 = sample@1/count/fill [] []
+fn f0 = n0 g0 {
+  addr a0 = v0 : t0
+  addr a1 = a0 deref field 0 index v10 : u64
+  addr a2 = v0 seq len : u64
+b0(v0: ptr(place t0), v1: u64):
+  v2: u64 = const 8
+  v3: u64 = const 1
+  v4: u64 = saturating_add v2, v3
+  v5: u64 = saturating_mul v1, v4
+  v6: u64 = const 6
+  v7: u64 = const 0
+  call rt.work_steps g1 (v5, v6, v7)
+  address a2
+  v8: u64 = read a2
+  v9: bool = le v1, v8
+  branch v9, b1, b4
+b1:
+  jump b2(v7)
+b2(v10: u64):
+  v11: bool = lt v10, v1
+  branch v11, b3, b4
+b3:
+  address a0
+  address a1
+  store a1, v7
+  v12: u64 = wrapping_add v10, v3
+  jump b2(v12)
+b4:
+  return
+}
+"#;
+    let valid = load("columns fill", source);
+    wf::module(&valid).unwrap();
+    for verify in [wf::metering_with_budget, wf::metering_strict_with_budget] {
+        verify(&valid, &crate::decode::DecodeBudget::fixture().debit()).unwrap();
+        for (old, new) in [
+            ("saturating_mul v1", "saturating_mul v3"),
+            ("saturating_mul", "wrapping_mul"),
+            ("v1, v4", "v1, v2"),
+            ("const 6", "const 12"),
+            ("(v5, v6, v7)", "(v5, v6, v3)"),
+        ] {
+            let forged = load("wrong column charge", &source.replace(old, new));
+            assert!(
+                matches!(verify(&forged, &crate::decode::DecodeBudget::fixture().debit()), Err(wf::Error::Invalid(ref why)) if why.contains("precharge")),
+                "{new}"
+            );
+        }
+    }
+}

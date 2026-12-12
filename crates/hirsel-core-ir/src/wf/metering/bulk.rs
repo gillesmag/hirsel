@@ -164,6 +164,21 @@ impl<'a> Facts<'a> {
         }
     }
 
+    /// Columns charge one unit in addition to the logical row size. The
+    /// size can be substituted at instantiation, leaving an explicit sum.
+    fn stride(&self, v: ValueId) -> Option<u64> {
+        match self.definition(v)? {
+            Inst::IntArith {
+                op: ArithOp::Add,
+                mode: ArithMode::Saturating,
+                left,
+                right,
+                ..
+            } => Some(self.constant(*left)?.saturating_add(self.constant(*right)?)),
+            _ => self.constant(v),
+        }
+    }
+
     pub(super) fn bytes(&self, v: ValueId) -> Bytes {
         if let Some(n) = self.constant(v) {
             return Bytes::Fixed(n);
@@ -175,7 +190,7 @@ impl<'a> Facts<'a> {
             right,
             ..
         }) = self.definitions[v.index()]
-            && let Some(stride) = self.constant(*right)
+            && let Some(stride) = self.stride(*right)
         {
             let saturating = *mode == ArithMode::Saturating;
             return match (self.constant(*left), saturating) {

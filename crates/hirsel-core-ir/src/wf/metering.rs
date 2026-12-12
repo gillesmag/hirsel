@@ -27,7 +27,7 @@ pub enum Cycles {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Checks {
     pub cycles: Cycles,
-    /// Each counted element repeat follows a COPY precharge of its count.
+    /// Each counted repeat follows the matching COPY or COLUMNS_FILL charge.
     pub repeats: bool,
     /// `rt.zero_bytes` follows a matching COPY precharge.
     pub zero_bytes: bool,
