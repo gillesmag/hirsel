@@ -693,6 +693,39 @@ fn relay_law_net(take job: (Served[NetOp], Clock, Tasks, Net)) -> () waits {
     let _ = std.sim.net.serve(tasks, link, network, mut plan, clock, take port)
 }
 
+// Frames received while waiting for credit precede those still on the socket.
+fn relay_law_next(
+    mut pending: List[Frame],
+    mut input: std.wsock.Reader,
+    mut writer: std.wsock.Writer,
+    mut out: std.wsock.Outbound,
+    time: Clock,
+    due: u64,
+) -> Result[Frame, std.wsock.Error] waits {
+    if list.len(pending) != 0u64 {
+        return Ok(list.remove(mut pending, 0u64))
+    }
+    wire_client.receive(mut input, mut writer, mut out, time, At(time, due))
+}
+
+// Delay the reader's catch-up request, leaving the holder free to commit. Forward
+// the original request at its deadline so the real tail and Wire timers decide R5.
+fn relay_law_lag_tail(
+    take job: (Receiver[TailInput], Sender[TailInput], Clock, Sender[(u64, u64)]),
+) waits {
+    let (take from, take to, time, take held) = take job
+    while let Ok(take input) = channel.receive(from) {
+        if let AwaitVersion(version, due, _) = view input {
+            if host.mono_ns(time) >= due {
+                fail("B-L2 R5: write leg did not deliver the commit before its deadline")
+            }
+            result.unwrap(channel.send(held, (version, due)))
+            host.sleep_until(time, due)
+        }
+        result.unwrap(channel.send(to, take input))
+    }
+}
+
 // RUNNER-SPEC §16.7 B-L2 (`outcome_with_its_state`, R4 + R5 + R2):
 // 1. On a named reader session, a write call's Outcome arrives at version >= commit with
 //    every local Follower subscription already at or past that commit, and a Primary query
@@ -977,7 +1010,7 @@ fn test_reader_b_l2_outcome_with_its_state(
         }
     }
     // Issue a recovered write call on the named reader session.
-    let pre = relay_law_send_call(
+    let mut pre = relay_law_send_call(
         mut input,
         mut writer_s,
         mut out,
@@ -992,31 +1025,8 @@ fn test_reader_b_l2_outcome_with_its_state(
     )
     let mut saw_done = false
     let mut done_version = 0u64
-    for take f in take pre {
-        if let Batch(v, by, _, gs, ds, _, _, _) = take f {
-            let _ = relay_law_apply_groups(mut image, gs, 1u32)
-            for d in ds {
-                if d.stream == stream && d.p == 0u64 {
-                    if let Reader = by {} else {
-                        fail("B-L2: R4 outcome Batch was not delivered by Reader")
-                    }
-                    if relay_law_decode_count(d.outcome) != 1u64 {
-                        fail("B-L2: write call returned wrong count")
-                    }
-                    if relay_law_row(image, 1u64) != Some(1u64)
-                        || relay_law_row(image, 16u64) != Some(1u64) {
-                        fail("B-L2: R4 violated — Done arrived beside stale subscription image")
-                    }
-                    saw_done = true
-                    done_version = v
-                }
-            }
-        }
-    }
     while !saw_done {
-        let Ok(
-            take f,
-        ) = wire_client.receive(mut input, mut writer_s, mut out, time, At(time, due)) else {
+        let Ok(take f) = relay_law_next(mut pre, mut input, mut writer_s, mut out, time, due) else {
             fail("B-L2: closed before R4 Done arrived")
         }
         if let Batch(v, by, _, gs, ds, _, _, _) = take f {
@@ -1076,9 +1086,8 @@ fn test_reader_b_l2_outcome_with_its_state(
     order_head(orders, head, false, false, true)
     result.unwrap(task.join(take writer))
     let _ = s3.bucket.finish(take bucket)
-    // Part 2: R5 deadline miss under 250 ms link latency — holder commits and returns Done
-    // before deadline, reader cannot finish fresh before deadline, so reader sends terminal
-    // Reset(v1, Reader, _, [Done], []) + Close 1000, and reconnect with bookmark v1 serves >= v1.
+    // Part 2: the reader stays behind the held commit through its deadline. Expect
+    // Reset with the owed Done, Close 1000 and a reconnect at or above the bookmark.
     let mut slow_spec = s3.bucket.spec(3017403u64)
     slow_spec
         .cut = Some(s3.sim.Cut(
@@ -1086,7 +1095,6 @@ fn test_reader_b_l2_outcome_with_its_state(
         apply: false,
         spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16),
     ))
-    slow_spec.latency_ns = 250000000u64
     let slow_bucket = s3.bucket.start(tasks, real, take slow_spec)
     let slow_time = slow_bucket.time
     let (sn, take s_net_port) = provide.net(bytes 1048576u64)
@@ -1207,12 +1215,20 @@ fn test_reader_b_l2_outcome_with_its_state(
         funding,
         channel.sender(s_replica.to),
     ))
+    let (lagged, inbox): (Sender[TailInput], Receiver[TailInput]) = channel.new(16u64)
+    let (held, observed): (Sender[(u64, u64)], Receiver[(u64, u64)]) = channel.new(1u64)
+    let lag = task.spawn(
+        tasks,
+        bytes 65536u64,
+        (take inbox, channel.sender(s_replica.to), slow_time, take held),
+        relay_law_lag_tail,
+    )
     let sr_wire = task.spawn(
         tasks,
         bytes 33554432u64,
         (
             take sr,
-            channel.sender(s_replica.to),
+            take lagged,
             share_post(s_replica.outlet),
             copy_bind_grant(s_bind),
             take s_sample,
@@ -1310,9 +1326,7 @@ fn test_reader_b_l2_outcome_with_its_state(
     ) else {
         fail("B-L2 R5: initial Follower subscribe did not answer from Reader")
     }
-    // Advance the holder by 6 commits on an anonymous session (no local Follower subs) and
-    // measure one commit's exact virtual latency so s_in's deadline covers the holder's commit
-    // with ~200 ms spare while leaving s_replica 7 commits (~1,750+ ms) behind to trigger R5.
+    // Build a six-commit backlog through a separate anonymous session.
     let (
         take bg_rx,
         take bg_tx,
@@ -1337,10 +1351,8 @@ fn test_reader_b_l2_outcome_with_its_state(
     let mut bg_out = take bg_tx
     let mut bg_pack = take bg_enc
     let mut bg_win = bg_win0
-    let mut commit_ms = 0u64
     for bg_p in 0 .. 6u64 {
-        let t0 = host.mono_ns(slow_time)
-        let bg_pre = relay_law_send_call(
+        let mut bg_pre = relay_law_send_call(
             mut bg_in,
             mut bg_out,
             mut bg_pack,
@@ -1354,25 +1366,16 @@ fn test_reader_b_l2_outcome_with_its_state(
             10u64 + bg_p,
         )
         let mut bg_done = false
-        for take f in take bg_pre {
-            if let Batch(_, _, _, _, ds, _, _, _) = take f {
-                for d in ds {
-                    if d.stream == bg_stream && d.p == bg_p {
-                        let _ = relay_law_decode_count(d.outcome)
-                        bg_done = true
-                    }
-                }
-            }
-        }
         while !bg_done {
             let Ok(
                 take f,
-            ) = wire_client.receive(
+            ) = relay_law_next(
+                mut bg_pre,
                 mut bg_in,
                 mut bg_out,
                 mut bg_pack,
                 slow_time,
-                At(slow_time, s_due),
+                s_due,
             ) else {
                 fail("B-L2 R5: background write did not reply")
             }
@@ -1385,16 +1388,11 @@ fn test_reader_b_l2_outcome_with_its_state(
                 }
             }
         }
-        let elapsed_ms = (host.mono_ns(slow_time) - t0) / 1000000u64
-        if elapsed_ms > commit_ms {
-            commit_ms = elapsed_ms
-        }
     }
     drop(take bg_in)
     drop(take bg_out)
     drop(take bg_pack)
-    let r5_deadline: u32 = int.narrow(commit_ms + 200u64)
-    let s_pre = relay_law_send_call(
+    let mut s_pre = relay_law_send_call(
         mut s_in,
         mut s_out_w,
         mut s_pack,
@@ -1404,42 +1402,21 @@ fn test_reader_b_l2_outcome_with_its_state(
         s_stream,
         0u64,
         2u32,
-        r5_deadline,
+        200u32,
         2u64,
     )
     let mut reset_v = 0u64
     let mut reset_outcomes = 0u64
-    for take f in take s_pre {
-        if let Reset(rv, Reader, _, ds, ls, _) = take f {
-            if list.len(ls) != 0u64 {
-                fail("B-L2 R5: unexpected LocalDone on Reset")
-            }
-            for d in ds {
-                if d.stream == s_stream
-                    && d.p == 0u64
-                    && relay_law_decode_count(d.outcome) == 7u64 {
-                    reset_outcomes += 1u64
-                }
-            }
-            reset_v = rv
-        }
-    }
     while reset_outcomes == 0u64 {
         let Ok(
             take f,
-        ) = wire_client.receive(
-            mut s_in,
-            mut s_out_w,
-            mut s_pack,
-            slow_time,
-            At(slow_time, s_due),
-        ) else {
+        ) = relay_law_next(mut s_pre, mut s_in, mut s_out_w, mut s_pack, slow_time, s_due) else {
             fail("B-L2 R5: session closed without delivering R5 Reset + owed Outcome")
         }
         match take f {
             Reset(rv, Reader, _, ds, ls, _) => {
-                if list.len(ls) != 0u64 {
-                    fail("B-L2 R5: unexpected LocalDone on Reset")
+                if list.len(ds) != 1u64 || list.len(ls) != 0u64 {
+                    fail("B-L2 R5: expected one Done and no LocalDone on Reset")
                 }
                 for d in ds {
                     if d.stream == s_stream
@@ -1456,7 +1433,7 @@ fn test_reader_b_l2_outcome_with_its_state(
                     InDoubt => "InDoubt",
                     Refused(_) => "Refused",
                     Failed(_) => "Failed",
-                    _ => "Other",
+                    Abandoned => "Abandoned",
                 }
                 fail(
                     "B-L2 R5: delivered \(kind) Outcome in Batch at v=\(bv) (sv0=\(sv0)) instead of R5 Reset",
@@ -1465,7 +1442,13 @@ fn test_reader_b_l2_outcome_with_its_state(
             _ => (),
         }
     }
-    if reset_outcomes != 1u64 || reset_v <= sv0 {
+    let Ok((wanted, due_ns)) = channel.try_receive(observed) else {
+        fail("B-L2 R5: Reset without a held write")
+    }
+    if host.mono_ns(slow_time) < due_ns || wanted <= sv0 {
+        fail("B-L2 R5: Reset without missing the catch-up deadline")
+    }
+    if reset_outcomes != 1u64 || reset_v < wanted {
         fail("B-L2 R5: Reset did not carry the exact committed Outcome and version")
     }
     let Error(
@@ -1536,6 +1519,7 @@ fn test_reader_b_l2_outcome_with_its_state(
     drop(take r_out_w)
     drop(take r_pack)
     let _ = task.cancel_join(take sr_wire)
+    result.unwrap(task.join(take lag))
     let _ = task.cancel_join(take sh_wire)
     finish_front_sessions(take sr_front)
     finish_front_sessions(take sh_front)
