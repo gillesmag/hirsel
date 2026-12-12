@@ -254,6 +254,15 @@ def runner_gates(out):
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
                                        "HIRSEL_WIRE_FAULT_INSTALL": "//:place-fault-install"},
                             data=Raw('glob(["core/core/**", "core/std/**", ' + WORKSPACE + ']) + ["tools/tests/wire_gate.py", "tools/tests/wire_build.py", "tools/tests/wire_wsock.py", "tools/tests/wire_finish.py", "tools/tests/wire_admission.py", "tools/tests/wire_migration.py", "tools/tests/wire_process.py", "tools/loopback_peer.py"]')))
+    # Dev watches an installed package through an edit on the same subscription.
+    out.append("\n" + call("hirsel_script_test", name="core-wire-dev-subscription", script="tools/tests/wire_gate.py",
+                            host=True,
+                            args=["--case", "cli_dev_restores_subscription"],
+                            files_env={"HIRSEL_PLACE_TEST_INSTALL": "//:place-test-install",
+                                       "HIRSEL_PLACE_TEST_HOST": "//:toolchain-helpers[platform_main]"},
+                            data=["core/programs/wire/dev.hirsel", "core/programs/runner/fixtures/ingress.hirsel",
+                                  "tools/tests/wire_admission.py", "tools/tests/wire_migration.py",
+                                  "tools/tests/wire_wsock.py", "tools/tests/wire_process.py", "tools/loopback_peer.py"]))
     # The pinned Autobahn fuzzingclient (Docker), sections 1-7 and 9, against the LLVM echo:
     # every case OK or INFORMATIONAL on behavior and close.
     out.append("\n" + call("hirsel_script_test", name="core-wire-autobahn", script="tools/tests/wire_autobahn.py",

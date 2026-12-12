@@ -16,7 +16,8 @@ TESTS = ROOT / 'tools/tests'
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--compiler', type=Path, required=True,
+    install = os.environ.get('HIRSEL_PLACE_TEST_INSTALL')
+    parser.add_argument('--compiler', type=Path, required=not install, default=Path(install) / 'hirsel' if install else None,
                         help='hirsel executable (installed toolchain for cli_dev_restores_subscription)')
     parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
     parser.add_argument('--backend', choices=['cranelift', 'llvm'], default='cranelift')

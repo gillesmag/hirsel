@@ -35,7 +35,7 @@ pub fn main(
         errors,
         tasks,
         scoped fn() -> Result[runner.PlaceSetup[(), (), ()], runner.MainError] {
-            configuration(d, n, c, random, tasks, a, trace_sink)
+            configuration(d, n, c, random, tasks, a, errors, trace_sink)
         },
     )
 }
@@ -57,7 +57,7 @@ fn serve(
         tasks,
         scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
             let configured = ingress_fixture.serving(
-                configuration(d, n, c, random, tasks, a, trace_sink)?,
+                configuration(d, n, c, random, tasks, a, errors, trace_sink)?,
             )
             Ok(
                 runner.serve_installed(
@@ -80,11 +80,12 @@ fn configuration(
     random: Random,
     tasks: Tasks,
     a: Args,
+    errors: Stderr,
     trace_sink: Telemetry,
 ) -> Result[runner.PlaceSetup[(), (), ()], runner.MainError] {
     Ok(runner.PlaceSetup(
         startup: None,
-        backing: runner.disk_backing(d),
+        backing: runner.group_store_target(d),
         sizes: store.default_settings(),
         selection: runner.launch_selection(a) ?=> Usage,
         place: code.describe(place),
@@ -103,7 +104,9 @@ fn configuration(
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
         trigger_entries: runner.triggers.empty_entries(),
         idle: None,
-        http: None,
+        // Hirsel gap: the separate Serve Unit cannot hand its session pool to Dev
+        // for staging. Use the same in-root HTTP front as the client reload law.
+        http: Some(runner.fallback_http(d, "", None, errors)),
         members: None,
     ))
 }

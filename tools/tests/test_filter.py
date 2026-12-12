@@ -163,6 +163,30 @@ class FilterOwners(unittest.TestCase):
             self.assertEqual(self.tool['main'](['--list', 'scenario-gate', '--']), 0)
             self.assertEqual(json.loads(output.getvalue())['cases'], {'scenario-gate': names})
 
+    def test_dev_subscription_requires_exactly_one_scenario_receipt(self):
+        target, case = 'core-wire-dev-subscription', 'cli_dev_restores_subscription'
+        graph = {'root//:' + target: dict(labels=['gate'])}
+        events = self.globals['event_logs']
+        marker = 'HIRSEL_SCENARIO ' + json.dumps(dict(case=case, verdict='pass', checkpoint='assertions complete'))
+
+        @contextmanager
+        def recorded(_):
+            yield self.root / 'events.pb.zst'
+
+        def reports(_log, *, all_results, invocation):
+            invocation.update(git_revision='a' * 40, has_local_changes=False)
+            return [(target, dict(status=events.PASS, details=details,
+                                  provenance=dict(execution='fresh', command_succeeded=True)))]
+
+        for details, code in (('', 2), (marker, 0), (marker + '\n' + marker, 2)):
+            with self.subTest(details=details), patch.dict(
+                self.globals, graph_for=lambda *_: graph, print_execution_route=lambda _: None,
+            ), patch.object(events, 'recorded', recorded), patch.object(events, 'test_results', reports), \
+                    patch.object(self.globals['subprocess'], 'run', return_value=SimpleNamespace(returncode=0)) as run, \
+                    patch('sys.stdout', new_callable=StringIO):
+                self.assertEqual(self.tool['main']([target, '--', case, '--exact']), code)
+                self.assertIn('--test-arg=' + case, run.call_args.args[0])
+
     def test_scenario_replay_requires_matching_fresh_evidence_with_warm_builds(self):
         case, target = 'pkg@1/leaf/seeded_case', 'scenario-gate'
         label = 'root//:' + target

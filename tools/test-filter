@@ -29,6 +29,7 @@ CONSUMERS = runpy.run_path(str(ROOT / 'tools/consumers'))
 SCENARIOS = {
     'core-store-crash-sim': {'store@1/store/test_store_crash_sim': ('seeded',)},
     'core-wire-fixtures': {'resend_same_p': ('host',)},
+    'core-wire-dev-subscription': {'cli_dev_restores_subscription': ('host',)},
     'fleet-host-move': {'fleet_move_deposes_previous_holder': ('host',)},
 }
 

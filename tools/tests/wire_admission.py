@@ -878,7 +878,7 @@ def cli_dev_restores_subscription():
             '''pkg_v1.Package(
     name: "local/board",
     version: "1.0.0",
-    min_hirsel: "0.5.0",
+    min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [("main.hirsel", "main"), ("ingress_fixture.hirsel", "ingress_fixture")],
     dependencies: [
@@ -886,22 +886,21 @@ def cli_dev_restores_subscription():
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),
     ],
-    program: Some(Program(exports: Some([
-        ("replay", Export(role: Replay, function: "replay")),
-    ]))),
+    program: Some(Program(exports: Some([("replay", Export(role: Replay, function: "replay"))]))),
 )
 ''')
         source = server / 'main.hirsel'
         shutil.copyfile(root / 'core/programs/wire/dev.hirsel', source)
-        shutil.copyfile(root / 'core/programs/runner/fixtures/ingress.hirsel',
-                        server / 'ingress_fixture.hirsel')
+        shutil.copyfile(root / 'core/programs/runner/fixtures/ingress.hirsel', server / 'ingress_fixture.hirsel')
         command = [CLI['compiler'], 'dev', str(server), '--backend', 'cranelift',
                    '--set', 'place.n_place=1048576']
+        if host := os.environ.get('HIRSEL_PLACE_TEST_HOST'):
+            command.extend(['--platform-host', str(Path(host).resolve() / 'platform_main')])
         dev = subprocess.Popen(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         try:
             for line in dev.stdout:
                 print(line, end='', flush=True)
-                if line.startswith('hirsel dev: build failed:'):
+                if line.startswith(('hirsel dev: build failed:', 'hirsel dev: start failed:')):
                     raise AssertionError(line.strip())
                 if line.startswith('hirsel dev listen service=public address='):
                     port = int(line.split()[4].rsplit(':', 1)[1])
@@ -925,9 +924,10 @@ def cli_dev_restores_subscription():
                 client.sendall(frame(2, u32(2) + u32(7) + u32(0) + blob(b'') + u32(0) + u32(0) + u32(0)))
                 before = receive(client)
                 assert before[0] == 'batch' and before[2:] == ([('complete', 7, u64(41), [])], []), before
-                source.write_text(source.read_text().replace('Answer[u64]', 'Answer[u32]').replace('41u64', '42u32'))
+                # A changed Hello Want closes the session with 1012. Edit only the query body.
+                source.write_text(source.read_text().replace('41u64', '42u64'))
                 after = receive(client)
-                assert after[0] == 'batch' and after[2:] == ([('complete', 7, u32(42), [])], []), after
+                assert after[0] == 'batch' and after[2:] == ([('complete', 7, u64(42), [])], []), after
                 assert after[1] > before[1], (before, after)
         finally:
             stop_process(dev)
