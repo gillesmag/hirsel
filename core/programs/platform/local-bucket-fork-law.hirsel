@@ -119,8 +119,8 @@ fn local_fork_release(_: store.Db) -> Result[store.RestoreRelease, store.Error] 
 
 fn local_fork_put_recipe(mut client: s3.Client) -> Result[Inline[u8, 32], s3.Error] waits {
     let mut raw: Bytes = list.new()
-    list.append(mut raw, b"HIRRECIP\x00\x0f\x00\x0b\x00")
-    list.append(mut raw, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    list.append(mut raw, b"HIRRECIP\x00\x10\x00\x0d\x00")
+    list.fill(mut raw, 13, 0u8)
     list.append(mut raw, b"\x00\x0cx86_64-linux")
     list.append(mut raw, b"\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00")
     list.append(mut raw, b"\x00\x00\x00\x00")

@@ -67,7 +67,7 @@ pub fn code_content_hash(domain: String, body: Bytes) -> Inline[u8, 32] noalloc 
 }
 
 pub fn code_recipe_hash(body: Bytes) -> Inline[u8, 32] noalloc {
-    code_content_hash("hirsel.release-recipe.v15", body)
+    code_content_hash("hirsel.release-recipe.v16", body)
 }
 
 // The hash a code object of bucket kind `kind` (`objects/<kind>/<hash>`) is named by: the
@@ -107,7 +107,7 @@ fn code_object_path(kind_name: String, hash: Inline[u8, 32]) -> String {
     take out
 }
 
-// `Recipe::obsolete_root` (crates/hirsel-core-ir/src/release_recipe.rs:548).
+// `Recipe::obsolete_root` (crates/hirsel-core-ir/src/release_recipe.rs).
 fn code_obsolete_recipe_version(raw: Bytes, expected: Inline[u8, 32]) -> Option[u64] {
     if list.len(raw) < 11 || list.slice(raw, 0, 9) != b"HIRRECIP\x00" || raw[10] != 0u8 {
         return None
@@ -124,6 +124,7 @@ fn code_obsolete_recipe_version(raw: Bytes, expected: Inline[u8, 32]) -> Option[
         12u8 => "hirsel.release-recipe.v12",
         13u8 => "hirsel.release-recipe.v13",
         14u8 => "hirsel.release-recipe.v14",
+        15u8 => "hirsel.release-recipe.v15",
         _ => return None,
     }
     if code_content_hash(domain, raw) == expected {
@@ -212,6 +213,26 @@ fn code_skip_identity(raw: Bytes, mut at: u64, key: String) -> Result[(), Deploy
     code_skip(raw, mut at, bytes_len, key)
 }
 
+// Recipe::decode orders opaque spawn identities by their encoded bytes.
+// These are metadata. Compare adjacent views without allocating member slots.
+fn code_skip_opacity(raw: Bytes, mut at: u64, key: String) -> Result[(), DeployError] {
+    if code_read_u8(raw, mut at, key)? > 1 {
+        return Error(code_recipe_fault(key, at, Malformed))
+    }
+    let spawn_count = code_read_uleb(raw, mut at, key)?
+    let mut previous = at
+    for i in 0 .. spawn_count {
+        let start = at
+        code_skip_identity(raw, mut at, key)?
+        let prior = list.slice(raw, previous, start)
+        if i > 0 && list.compare_bytes(prior, list.slice(raw, start, at)) != Less {
+            return Error(code_recipe_fault(key, start, Malformed))
+        }
+        previous = start
+    }
+    Ok(())
+}
+
 fn code_skip_role(raw: Bytes, mut at: u64, key: String) -> Result[(), DeployError] {
     let tag = code_read_u8(raw, mut at, key)?
     if tag == 0 {
@@ -271,14 +292,14 @@ fn code_record_member(
     }
 }
 
-// Parse a v15 Recipe frame and collect every listed member object in order
+// Parse a v16 Recipe frame and collect every listed member object in order
 // (crates/hirsel-core-driver/src/code_admission/mod.rs `listed_objects`).
 fn decode_recipe_members(
     raw: Bytes,
     key: String,
     mut room: u64,
 ) -> Result[List[CodeMember], DeployError] {
-    if list.len(raw) < 13 || list.slice(raw, 0, 11) != b"HIRRECIP\x00\x0f\x00" {
+    if list.len(raw) < 13 || list.slice(raw, 0, 11) != b"HIRRECIP\x00\x10\x00" {
         return Error(code_recipe_fault(key, 0, Malformed))
     }
     let normal_form: u16 = list.word_le(raw, 11)
@@ -420,6 +441,7 @@ fn decode_recipe_members(
             at,
         )?
     }
+    code_skip_opacity(raw, mut at, key)?
     // toolchain
     let tc_count = code_read_uleb(raw, mut at, key)?
     for _ in 0 .. tc_count {

@@ -207,11 +207,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#sr-runner-laws"
 owner = "S&R"
 first_red = "5f242f9d5b91"
 
-[reds."//:fleet-deploy-delivery"]
-ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#runtime-fleet-operator"
-owner = "Runtime"
-first_red = "c22dad01cf66"
-
 # Passed at fa62c787 (intermittent, or fixed by a commit not named).
 [reds."//:fleet-link-grant"]
 ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#runtime-fleet-operator"

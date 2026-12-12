@@ -1,4 +1,4 @@
-// Shared fixtures, RFC 8032 §7.1 test-vector signers, v15 Recipe builder, and
+// Shared fixtures, RFC 8032 §7.1 test-vector signers, v16 Recipe builder, and
 // oracle scan helpers for the B6 Place-restore laws in `restore-laws.hirsel`
 // (STORE-SPEC §15.3, G-92, G-94). Never holds or generates any real key.
 
@@ -358,7 +358,7 @@ type B6CodeFixture {
     value_bytes: Bytes
 }
 
-// Construct a minimal v15 Recipe frame in the current normal form (13,
+// Construct a minimal v16 Recipe frame in the current normal form (13,
 // `hirsel.code-body.v13`) with one group, one loose body+annex, and one value
 // object, matching ReleaseRecipe::encode exactly.
 fn b6_build_code_fixture() -> B6CodeFixture {
@@ -379,7 +379,7 @@ fn b6_build_code_fixture_at(
     let annex_hash = code_content_hash("hirsel.code-annex.v13", annex_bytes)
     let value_hash = code_content_hash("hirsel.code-value-object.v1", value_bytes)
     let mut raw: Bytes = list.new()
-    list.append(mut raw, b"HIRRECIP\x00\x0f\x00")
+    list.append(mut raw, b"HIRRECIP\x00\x10\x00")
     result.unwrap(format.le(mut raw, normal_form, 2))
     // exports = 0
     b6_push_uleb(mut raw, 0)
@@ -414,8 +414,11 @@ fn b6_build_code_fixture_at(
     // values = 1
     b6_push_uleb(mut raw, 1)
     b6_push_obj_ref(mut raw, value_hash, list.len(value_bytes))
-    // foreign_modules = 0, foreign_archives = 0, toolchain = 0, prepared = 0
+    // foreign_modules = 0, foreign_archives = 0
     b6_push_uleb(mut raw, 0)
+    b6_push_uleb(mut raw, 0)
+    // root_reaches_native, opaque_spawns, toolchain, prepared
+    list.push(mut raw, 0u8)
     b6_push_uleb(mut raw, 0)
     b6_push_uleb(mut raw, 0)
     b6_push_uleb(mut raw, 0)
@@ -1147,6 +1150,71 @@ fn b6_check_pinned_bucket(
     deploy_result(close(take opened_bkt))?
     if bkt_scan != scan_latest {
         fail("B6: Bucket restored child differed from Latest oracle scan")
+    }
+    Ok(())
+}
+
+// tools/tests/store_compiler_recipe.py supplies the publisher's filenames and bytes.
+fn b6_check_emitted_recipe(
+    c: Clock,
+    tasks: Tasks,
+    name: String,
+    take raw: Bytes,
+    objects: List[(String, String, Bytes)],
+) -> Result[(), DeployError] waits {
+    let hash = code_recipe_hash(raw)
+    assert(code_hash_hex(hash) == name)
+    assert(code_object_hash("recipe", raw) == Some(hash))
+    let mut room = UNLIMITED_RESTORE_BYTES
+    let members = decode_recipe_members(raw, name, mut room)?
+    assert(list.len(members) == list.len(objects))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30726))
+    let mut code = deploy_result(stream_service_client(sim, tasks, 22, "code/", "us-east-1"))?
+    for (kind, filename, body) in objects {
+        let digest = option.unwrap(code_object_hash(kind, body))
+        assert(code_hash_hex(digest) == filename)
+        let mut found = false
+        for member in members {
+            if member.hash == digest && code_kind_name(member.kind) == kind {
+                assert(member.len == list.len(body))
+                found = true
+            }
+        }
+        assert(found)
+        deploy_result(b6_put_code_object(mut code, kind, digest, body))?
+    }
+    deploy_result(b6_put_code_object(mut code, "recipe", hash, raw))?
+    verify_place_code(mut code, 1, hash, DF_OP_MS)?
+    let mut damaged = take raw
+    // Change the first export name without changing the frame structure.
+    damaged[15] = damaged[15] ^ 1u8
+    deploy_result(b6_put_code_object(mut code, "recipe", hash, damaged))?
+    match verify_place_code(mut code, 1, hash, DF_OP_MS) {
+        Error(Store(Corrupt(_))) => (),
+        _ => fail("accepted a changed compiler recipe under its original name"),
+    }
+    drop(take code)
+    let _ = bucket_law_finish(take sim)
+    Ok(())
+}
+
+@test
+fn test_place_code_opacity() -> Result[(), DeployError] {
+    let ordered = b"\x01\x02\x01a\x00\x00\x01b\x00\x00"
+    let mut at = 0u64
+    code_skip_opacity(ordered, mut at, "recipe")?
+    assert(at == list.len(ordered))
+    for raw in [
+        b"\x02\x00",
+        b"\x01\x01\x01a\x00",
+        b"\x01\x02\x01a\x00\x00\x01a\x00\x00",
+        b"\x01\x02\x01b\x00\x00\x01a\x00\x00",
+    ] {
+        at = 0
+        match code_skip_opacity(raw, mut at, "recipe") {
+            Error(Store(Corrupt(_))) => (),
+            _ => fail("expected a corrupt opacity table"),
+        }
     }
     Ok(())
 }

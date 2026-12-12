@@ -1854,9 +1854,7 @@ fn test_place_restore_no_code_access(
         _ => fail("B6: obsolete recipe version was not refused Unsupported(11)"),
     }
 
-    // Current v15 recipe frame over the previous normal form (7, with its
-    // `hirsel.code-body.v7` members all present) -> Unsupported(7); the v8
-    // closure above restored.
+    // Even a current v16 frame with all members present must refuse normal form 7.
     let fx_v7 = b6_build_code_fixture_at(7, "hirsel.code-body.v7", 0)
     let v7_recipe = fx_v7.recipe_hash
     deploy_result(b6_upload_code_fixture(mut code_admin, fx_v7))?
@@ -1963,4 +1961,32 @@ fn test_l89s_backup_staging_crash(
     tasks: Tasks,
 ) -> Result[(), DeployError] waits {
     l89s_backup_staging_crash_body(d, c, r, tasks)
+}
+
+@test
+fn test_place_code_refuses_obsolete_v15(c: Clock, tasks: Tasks) -> Result[(), DeployError] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30726))
+    let mut code = deploy_result(stream_service_client(sim, tasks, 22, "code/", "us-east-1"))?
+    let mut raw: Bytes = list.new()
+    list.append(mut raw, b"HIRRECIP\x00\x0f\x00\x0d\x00")
+    list.fill(mut raw, 11, 0u8)
+    list.append(mut raw, b"\x00\x0cx86_64-linux")
+    result.unwrap(format.le(mut raw, 67108864, 8))
+    result.unwrap(format.le(mut raw, 1048576, 8))
+    list.fill(mut raw, 4, 0u8)
+    let hash = code_content_hash("hirsel.release-recipe.v15", raw)
+    deploy_result(b6_put_code_object(mut code, "recipe", hash, raw))?
+    match verify_place_code(mut code, 1, hash, DF_OP_MS) {
+        Error(Store(Unsupported(15))) => (),
+        _ => fail("expected Unsupported(15) for an authenticated v15 recipe"),
+    }
+    raw[11] = 12u8
+    deploy_result(b6_put_code_object(mut code, "recipe", hash, raw))?
+    match verify_place_code(mut code, 1, hash, DF_OP_MS) {
+        Error(Store(Corrupt(_))) => (),
+        _ => fail("an obsolete header alone cannot authenticate a v15 recipe"),
+    }
+    drop(take code)
+    let _ = bucket_law_finish(take sim)
+    Ok(())
 }

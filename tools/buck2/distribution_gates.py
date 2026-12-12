@@ -392,6 +392,10 @@ def distribution_gates(out, call, Raw, reads, slots):
         cmd=f'python3 "$SRCDIR/{land_driver}" stage "$SRCDIR/core" "$OUT" ' + " ".join(sorted(land_packages))))
     land_env = {"HIRSEL_LAND_TREE": ":land-combined-tree-inputs",
                 "HIRSEL_RUNNER_TEST_INSTALL": "//:runner-places-test-install"}
+    out.append("\n" + call("hirsel_script_test", name="store-compiler-recipe", host=True,
+                            script="tools/tests/store_compiler_recipe.py", files_env=land_env, needs_llvm=False,
+                            data=Raw('glob(["core/programs/ffi_laws/*.hirsel", "core/programs/ffi_laws/*.a", '
+                                     '"core/programs/ffi_laws/hirsel.hcfg"])')))
     land_leaves = {
         "check-runner": ["check", "runner"],
         "check-platform": ["check", "platform"],

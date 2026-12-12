@@ -137,11 +137,13 @@ class ObjectHandler(BaseHTTPRequestHandler):
         if self.command == "GET" and "list-type" in query:
             xml = Element("ListBucketResult")
             prefix = query.get("prefix", "")
-            for k in sorted(k for k in objects if k.startswith(prefix)):
+            # A concurrent code upload can change the dictionary during a control-prefix LIST.
+            snapshot = objects.copy()
+            for k in sorted(k for k in snapshot if k.startswith(prefix)):
                 row = SubElement(xml, "Contents")
                 SubElement(row, "Key").text = k
-                SubElement(row, "ETag").text = etag(objects[k])
-                SubElement(row, "Size").text = str(len(objects[k]))
+                SubElement(row, "ETag").text = etag(snapshot[k])
+                SubElement(row, "Size").text = str(len(snapshot[k]))
             SubElement(xml, "IsTruncated").text = "false"
             return self.answer(200, tostring(xml))
         prev = objects.get(key)

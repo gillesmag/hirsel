@@ -1619,8 +1619,8 @@ fn cut_law_point(
     if activate {
         let mut code = janitor_client(objects, tasks, random, "code/")
         let mut recipe: Bytes = list.new()
-        list.append(mut recipe, b"HIRRECIP\x00\x0f\x00\x0b\x00")
-        list.fill(mut recipe, 11, 0u8)
+        list.append(mut recipe, b"HIRRECIP\x00\x10\x00\x0d\x00")
+        list.fill(mut recipe, 13, 0u8)
         list.append(mut recipe, b"\x00\x0cx86_64-linux")
         list.append(mut recipe, b"\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00")
         list.append(mut recipe, b"\x00\x00\x00\x00")
