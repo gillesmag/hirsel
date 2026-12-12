@@ -474,10 +474,8 @@ fn restore_predecessor(
     let old_version = logged_version(&log);
     assert!(old_version > activation);
     assert!(log.contains(&format!("installed activation {old_version}\n")));
-    assert_eq!(
-        outside.state()[2]["active"]["identity"],
-        old_ref["identity"]
-    );
+    let active = &outside.state()[2]["active"];
+    assert_eq!(active["identity"], old_ref["identity"]);
     assert_eq!(loopback_law::store_id(&store), id);
     let read = diff_law::dev_call_entry(
         &outside,
@@ -601,7 +599,8 @@ fn dedicated_first_build_skips_packed_publication() {
 
 #[test]
 fn package_dev_s1_persistence_and_fencing() {
-    let fixture = Fixture::dedicated();
+    let mut fixture = Fixture::dedicated();
+    fixture.external_store = Some(fixture.law.path("external-store"));
     let (old_ref, id) = seed_old(&fixture);
     let (new_ref, new_image, version) = activate_release_two(&fixture, &old_ref, id);
 
@@ -756,7 +755,6 @@ fn package_dev_s1_store_ownership() {
     let supplied = fixture.law.path("supplied");
     fs::create_dir(&supplied).unwrap();
     fs::write(supplied.join("original"), b"user file").unwrap();
-    let supplied = supplied.to_str().unwrap();
 
     let mut original = fixture.dev("original", &[]);
     original.wait_for(PUBLIC);
@@ -771,6 +769,10 @@ fn package_dev_s1_store_ownership() {
         f
     };
     let store = fixture.store();
+    let outside = Fixture::new();
+    let mut rejected = outside.dev("owned", &["--store", store.to_str().unwrap()]);
+    assert_eq!(rejected.status().code(), Some(2));
+    assert!(rejected.log().contains("is a dev-owned store generation"));
     let lock = lock_dir(&store);
     let inode = lock.metadata().unwrap().ino();
     let mut fresh = fixture.dev("fresh", &["--fresh"]);
@@ -801,7 +803,7 @@ fn package_dev_s1_store_ownership() {
     )
     .unwrap();
     // Keep the marker and its inode, but put two ineligible generations below it.
-    symlink(supplied, &new_store).unwrap();
+    symlink(&supplied, &new_store).unwrap();
     fs::create_dir(stores.join("3")).unwrap();
     fs::write(stores.join("3/keep"), b"unowned").unwrap();
     fs::write(stores.join("current"), b"5\n").unwrap();
@@ -813,10 +815,7 @@ fn package_dev_s1_store_ownership() {
     assert!(fs::symlink_metadata(new_store).unwrap().is_symlink());
     assert_eq!(fs::read(stores.join("3/keep")).unwrap(), b"unowned");
     assert!(stores.join("4/keep.hirsel").is_file());
-    assert_eq!(
-        fs::read(Path::new(supplied).join("original")).unwrap(),
-        b"user file"
-    );
+    assert_eq!(fs::read(supplied.join("original")).unwrap(), b"user file");
 }
 
 // RUNNER-SPEC §14.6 "Who supplies a fate": `hirsel dev` passes `Release` on every

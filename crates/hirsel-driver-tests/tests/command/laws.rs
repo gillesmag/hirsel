@@ -20,6 +20,7 @@ fn law_report_totals_each_phase_and_keeps_its_slowest_reads() {
     use hirsel_core_ids::law_report::now;
     use hirsel_meter::law_report;
     use std::fs::{File, OpenOptions};
+    use std::os::unix::fs::OpenOptionsExt;
     use std::time::Duration;
 
     let fixture = PackageLaw::new();
@@ -28,17 +29,11 @@ fn law_report_totals_each_phase_and_keeps_its_slowest_reads() {
     let store_root = fixture.path("timing-store");
     let store = Store::new(&store_root).unwrap();
     let slow = hirsel_core_ids::ContentHash([0; 32]);
-    // A miss lists the store's pack directory again, opening each pack it
-    // does not hold. A FIFO named as a pack holds that open until a writer
-    // opens it, then reads as no pack. The first miss lists before the FIFO
-    // exists, so each timed miss opens it exactly once.
+    // Prime the listing before adding any FIFO. Each later miss discovers one
+    // fresh product stamp, since the store remembers packs it already refused.
     assert_eq!(store.get(slow).unwrap(), None);
     let generation = store_root.join("packs/g0");
     std::fs::create_dir_all(&generation).unwrap();
-    let fifo = generation.join(format!("{}.hpack", "0".repeat(32)));
-    let fifo_name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
-    // SAFETY: the name is an owned, NUL-terminated path in the test directory.
-    assert_eq!(unsafe { libc::mkfifo(fifo_name.as_ptr(), 0o600) }, 0);
 
     let _report = law_report::enter(Some(law_report::Report::open(&report).unwrap()));
     let phase = law_report::span("compile_check");
@@ -62,28 +57,47 @@ fn law_report_totals_each_phase_and_keeps_its_slowest_reads() {
     }
     let delay = Duration::from_nanos(fast_ns) + Duration::from_millis(5);
     let slow_reads: Vec<_> = (0..32)
-        .map(|_| {
+        .map(|stamp| {
+            let fifo = generation.join(format!("{stamp:064x}.hpack"));
+            let name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: the name is an owned, NUL-terminated path in the test directory.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
             std::thread::scope(|scope| {
                 let (go, started) = std::sync::mpsc::channel();
-                let fifo = &fifo;
-                scope.spawn(move || {
-                    // The reader's open waits for a writer, so the miss
-                    // cannot return before this sleep, which starts after
-                    // the read's start time is taken.
+                let path = &fifo;
+                let writer = scope.spawn(move || {
                     started.recv().unwrap();
                     std::thread::sleep(delay);
-                    OpenOptions::new().write(true).open(&fifo).unwrap();
+                    // A miss that skipped this FIFO must not strand a blocking writer.
+                    let mut options = OpenOptions::new();
+                    options.write(true).custom_flags(libc::O_NONBLOCK);
+                    loop {
+                        match options.open(path) {
+                            Ok(_) => return true,
+                            Err(e) if e.raw_os_error() == Some(libc::ENXIO) => (),
+                            Err(e) => panic!("opening {path:?}: {e}"),
+                        }
+                        if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) =
+                            started.recv_timeout(Duration::from_millis(1))
+                        {
+                            return false;
+                        }
+                    }
                 });
                 let start = now();
                 go.send(()).unwrap();
-                assert_eq!(store.get(slow).unwrap(), None);
-                start..=now()
+                let miss = store.get(slow);
+                let end = now();
+                drop(go);
+                let paired = writer.join().unwrap();
+                std::fs::remove_file(&fifo).unwrap();
+                assert!(paired, "no reader for {fifo:?}, got {miss:?}");
+                assert_eq!(miss.unwrap(), None);
+                start..=end
             })
         })
         .collect();
     drop(phase);
-    // The store's last handle commits, and a commit lists the packs again.
-    std::fs::remove_file(&fifo).unwrap();
 
     let rows: Vec<serde_json::Value> = std::fs::read_to_string(report)
         .unwrap()

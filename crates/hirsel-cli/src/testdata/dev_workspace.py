@@ -102,6 +102,34 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, errors: Stderr, argv: Args) ->
 """
 
 
+def output_lines(process):
+    lines = Queue()
+
+    def read_output():
+        with process.stdout:
+            for line in process.stdout:
+                lines.put(line)
+        lines.put(None)
+
+    Thread(target=read_output, daemon=True).start()
+    return lines
+
+
+def next_event(lines, deadline, events):
+    remaining = deadline - monotonic()
+    try:
+        if remaining <= 0:
+            raise Empty
+        line = lines.get(timeout=remaining)
+    except Empty:
+        raise AssertionError(f"dev did not settle, last records {events[-4:]}")
+    if line is None:
+        raise AssertionError(f"dev closed stdout, last records {events[-4:]}")
+    event = json.loads(line)
+    events.append(event)
+    return event
+
+
 def edge(cli, host, root):
     """Bug: a dev edge request reaches the wrong member at a prefix boundary,
     the WebSocket upgrade does not pass through, or Origin(edge) names an
@@ -132,16 +160,15 @@ def edge(cli, host, root):
     child = subprocess.Popen([cli, "dev", ".", "--platform-host", host, "--json"], cwd=root, env=env,
                              stdout=subprocess.PIPE, text=True)
     try:
+        lines, events = output_lines(child), []
         address, serving = None, set()
         deadline = monotonic() + 300
         while address is None or serving != {"a", "b"}:
-            assert monotonic() < deadline, "dev did not serve the edge"
-            line = child.stdout.readline()
-            assert line, f"dev exited {child.wait()}"
-            event = json.loads(line)
+            event = next_event(lines, deadline, events)
             state = event["payload"].get("state")
             assert state not in ("Failed", "RestartFailed"), event
-            if event["kind"] == "address" and event["subject"].get("edge") == "web":
+            if (event["kind"] == "event" and event["payload"].get("event") == "address"
+                    and event["subject"].get("edge") == "web"):
                 address = event["payload"]["address"]
             if state == "Serving":
                 serving.add(event["subject"]["place"])
@@ -254,16 +281,7 @@ def exercise(cli, host, root):
         process = subprocess.Popen([cli, "dev", ".", "--platform-host", host, *options, "--json", *arguments],
                                    cwd=directory, env=env,
                                    stdout=subprocess.PIPE, text=True)
-        lines = Queue()
-
-        def read_output():
-            with process.stdout:
-                for line in process.stdout:
-                    lines.put(line)
-            lines.put(None)
-
-        Thread(target=read_output, daemon=True).start()
-        return process, lines
+        return process, output_lines(process)
 
     child, lines = start([])
     first = None
@@ -272,14 +290,7 @@ def exercise(cli, host, root):
     def until(predicate):
         deadline = monotonic() + 300
         while True:
-            try:
-                line = lines.get(timeout=max(0, deadline - monotonic()))
-            except Empty:
-                raise AssertionError(f"dev did not settle, last records {events[-4:]}")
-            if line is None:
-                raise AssertionError(f"dev exited {child.wait()}, last records {events[-4:]}")
-            event = json.loads(line)
-            events.append(event)
+            event = next_event(lines, deadline, events)
             if predicate(event):
                 return event["payload"]
             # The refused Place's edit cycles may fail; it must never restart.

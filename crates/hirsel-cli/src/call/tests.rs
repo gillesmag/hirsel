@@ -205,8 +205,13 @@ fn serve_stream_place(
     }
     fn send(stream: &mut impl Write, frame: &wire::Frame) {
         let payload = codec::encode(frame).unwrap();
-        assert!(payload.len() < 126);
-        stream.write_all(&[0x82, payload.len() as u8]).unwrap();
+        let len = u16::try_from(payload.len()).unwrap();
+        if len < 126 {
+            stream.write_all(&[0x82, len as u8]).unwrap();
+        } else {
+            stream.write_all(&[0x82, 126]).unwrap();
+            stream.write_all(&len.to_be_bytes()).unwrap();
+        }
         stream.write_all(&payload).unwrap();
         stream.flush().unwrap();
     }
@@ -269,7 +274,7 @@ fn serve_stream_place(
             1,
             credit,
             262_144,
-            3,
+            8, // put takes one encoded u64
             vec![],
             "t".into(),
             4,

@@ -86,18 +86,13 @@ fn stdio_editor_queries() {
         }),
     );
     let initialized = client.response(1);
-    assert_eq!(initialized["result"]["capabilities"]["hoverProvider"], true);
+    let capabilities = &initialized["result"]["capabilities"];
+    assert_eq!(capabilities["hoverProvider"], true);
+    assert_eq!(capabilities["documentHighlightProvider"], true);
+    assert_eq!(capabilities["inlayHintProvider"], true);
     assert_eq!(
-        initialized["result"]["capabilities"]["documentHighlightProvider"],
-        true
-    );
-    assert_eq!(
-        initialized["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"],
+        capabilities["codeActionProvider"]["codeActionKinds"],
         json!(["quickfix", "source.fixAll"])
-    );
-    assert_eq!(
-        initialized["result"]["capabilities"]["inlayHintProvider"],
-        true
     );
     client.open(&app, document);
     let diagnostics = client.diagnostics(&app, Some(1));
@@ -450,7 +445,7 @@ fn stdio_live_diagnostics_contract() {
         "regular build cache\n",
     );
     let base = capture(&workspace);
-    let cache_base = capture(&cache);
+    let mut cache_base = capture(&cache);
     let broken_base = capture(&broken);
 
     for encoding in ["utf-16", "utf-8"] {
@@ -472,11 +467,8 @@ fn stdio_live_diagnostics_contract() {
                 }
             }),
         );
-        let initialized = client.response(1);
-        assert_eq!(
-            initialized["result"]["capabilities"]["positionEncoding"],
-            encoding
-        );
+        let init = client.response(1);
+        assert_eq!(init["result"]["capabilities"]["positionEncoding"], encoding);
         client.notify("initialized", json!({}));
         let register = client.receive();
         assert_eq!(register["method"], "client/registerCapability");
@@ -585,7 +577,7 @@ fn stdio_live_diagnostics_contract() {
         // cache before the fixture itself installs the next negative input.
         assert_eq!(capture(&workspace), base);
         assert_eq!(capture(&broken), broken_base);
-        assert_eq!(capture(&cache), cache_snapshot(&cache_base, encoding));
+        assert_eq!(capture(&cache), cache_base);
         compare_cli(&driver, &root, &workspace, &edited, encoding);
         let lock = workspace.join("hirsel.lock");
         let original = fs::read_to_string(&lock).unwrap();
@@ -609,11 +601,14 @@ fn stdio_live_diagnostics_contract() {
         client.shutdown(3);
 
         if encoding == "utf-16" {
-            let entry = cache
-                .join("hirsel/packages")
-                .join(&PIN[..2])
-                .join(&PIN[2..]);
-            write(&entry, "tampered package content");
+            let packages = PathBuf::from("hirsel/packages");
+            let shard = packages.join(&PIN[..2]);
+            let entry = shard.join(&PIN[2..]);
+            let text = "tampered package content";
+            write(&cache.join(&entry), text);
+            cache_base
+                .0
+                .extend([(packages, None), (shard, None), (entry, Some(text.into()))]);
         }
     }
 }
@@ -624,11 +619,8 @@ pub(super) fn driver() -> PathBuf {
             .join("../..")
             .join(path)
     } else {
-        std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("../hirsel")
+        let exe = std::env::current_exe().unwrap();
+        exe.parent().unwrap().join("../hirsel")
     };
     path.canonicalize().expect("built hirsel binary")
 }
@@ -706,8 +698,55 @@ pub(super) fn cli(
     output.stdout
 }
 
-pub(super) fn capture(path: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
-    fn walk(root: &Path, path: &Path, out: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {
+type Files = BTreeMap<PathBuf, Option<Vec<u8>>>;
+
+pub(super) struct Tree(Files);
+
+impl Tree {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl IntoIterator for Tree {
+    type Item = (PathBuf, Option<Vec<u8>>);
+    type IntoIter = <Files as IntoIterator>::IntoIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl std::fmt::Debug for Tree {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} entries", self.0.len())
+    }
+}
+
+impl PartialEq for Tree {
+    fn eq(&self, other: &Self) -> bool {
+        use sha2::{Digest, Sha256};
+        let describe = |entry: Option<&Option<Vec<u8>>>| match entry {
+            None => "missing".to_owned(),
+            Some(None) => "directory".to_owned(),
+            Some(Some(bytes)) => hirsel_core_ids::hex::encode(&Sha256::digest(bytes)),
+        };
+        let added = other.0.keys().filter(|p| !self.0.contains_key(*p));
+        let paths = self.0.keys().chain(added);
+        let changed = paths.filter(|p| self.0.get(*p) != other.0.get(*p)).take(8);
+        let mut same = true;
+        for path in changed {
+            same = false;
+            let left = describe(self.0.get(path));
+            let right = describe(other.0.get(path));
+            eprintln!("{path:?}: left {left}, right {right}");
+        }
+        same
+    }
+}
+
+pub(super) fn capture(path: &Path) -> Tree {
+    fn walk(root: &Path, path: &Path, out: &mut Files) {
         for entry in fs::read_dir(path).unwrap() {
             let entry = entry.unwrap();
             let path = entry.path();
@@ -722,24 +761,7 @@ pub(super) fn capture(path: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     }
     let mut values = BTreeMap::new();
     walk(path, path, &mut values);
-    values
-}
-
-fn cache_snapshot(
-    base: &BTreeMap<PathBuf, Option<Vec<u8>>>,
-    encoding: &str,
-) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
-    let mut base = base.clone();
-    if encoding == "utf-8" {
-        base.insert("hirsel/packages".into(), None);
-        let shard = Path::new("hirsel/packages").join(&PIN[..2]);
-        base.insert(shard.clone(), None);
-        base.insert(
-            shard.join(&PIN[2..]),
-            Some(b"tampered package content".to_vec()),
-        );
-    }
-    base
+    Tree(values)
 }
 
 fn has_rule(diagnostics: &Value, code: &str) -> bool {
@@ -778,10 +800,7 @@ impl Client {
         // `p1` proves temporary files under a path with spaces; the other
         // fixtures only need a directory that exists.
         let spaced = directory.join("workspace with spaces");
-        let tmp = spaced
-            .is_dir()
-            .then_some(spaced)
-            .unwrap_or_else(|| directory.to_path_buf());
+        let tmp = if spaced.is_dir() { &spaced } else { directory };
         Self::spawn(
             hirsel_test_platform::offline::offline_editor(driver)
                 .current_dir(directory)
