@@ -57,6 +57,38 @@
   .section .note.GNU-stack,"",@progbits
   ```
 
+- `split-frames.elf` is a stripped x86-64 image. The guest at `0x40007f`
+  has PC-relative unwind records in `.eh_frame.hirsel`. Its caller in
+  `.eh_frame` marks the stack root. Regenerate with GNU binutils.
+
+  ```bash
+  as --64 -o host.o - <<'EOF'
+  .text
+  .globl _start
+  _start:
+      .cfi_startproc
+      .cfi_undefined %rip
+      call guest
+      ud2
+      .cfi_endproc
+  EOF
+  as --64 -o guest.o - <<'EOF'
+  .section .text.hirsel,"ax"
+  .globl guest
+  guest:
+      .cfi_startproc
+      sub $24, %rsp
+      .cfi_adjust_cfa_offset 24
+      nop
+      add $24, %rsp
+      .cfi_adjust_cfa_offset -24
+      ret
+      .cfi_endproc
+  EOF
+  objcopy --rename-section .eh_frame=.eh_frame.hirsel guest.o
+  ld -n -s --unique=.eh_frame.hirsel --unique=.text.hirsel -o split-frames.elf host.o guest.o
+  ```
+
 - `host-guest.elf` is a stripped x86-64 ELF and `host-guest.debug` is its
   GNU build-ID-matched sidecar. The two functions are fixture code with distinct
   source names. The host PC `0x401000` maps to `fixture-host.c:7` and the guest

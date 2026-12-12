@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn generated_frame_unwinds_into_the_host_root() {
+    let elf = include_bytes!("../../testdata/split-frames.elf");
+    let image = Image::parse(elf, SymbolSource::OffsetsOnly, true).unwrap();
+    // At the guest's nop, 24 bytes of locals precede the return address.
+    let guest = Registers::new(0x400083, 0x8000, 0, 0);
+    let mut bytes = [0; 32];
+    bytes[24..].copy_from_slice(&0x40007du64.to_le_bytes());
+    let stack = Stack {
+        base: guest.sp,
+        bytes: &bytes,
+    };
+    let mut context = gimli::UnwindContext::new();
+    let Step::Caller(host) = image.unwind_step(guest.pc, &mut context, &guest, &stack, true) else {
+        panic!("the generated frame needs its own PC-relative unwind record");
+    };
+    assert_eq!((host.pc, host.sp), (0x40007d, 0x8020));
+    assert!(matches!(
+        image.unwind_step(host.pc - 1, &mut context, &host, &stack, false),
+        Step::Root
+    ));
+}
+
+#[test]
 fn explicit_debug_directory_selects_the_matching_build_id() {
     use hirsel_native_link::native_debug::{Identity, resolve_symbols};
 

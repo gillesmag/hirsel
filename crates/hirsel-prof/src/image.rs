@@ -229,8 +229,12 @@ impl Image {
                     section("__unwind_info")?.1,
                 ))
             });
+        // Generated text follows host text. Look it up first so a generated
+        // PC doesn't scan backwards through every host FDE on a miss.
         let unwind = UnwindInfo::new(
-            section(".eh_frame"),
+            [".eh_frame.hirsel", ".eh_frame"]
+                .into_iter()
+                .filter_map(section),
             embedded_frame.or(detached_frame),
             compact,
             file.section_by_name(".text").map_or(0, |s| s.address()),

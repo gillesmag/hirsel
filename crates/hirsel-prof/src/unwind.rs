@@ -11,7 +11,7 @@ type Reader = EndianArcSlice<LittleEndian>;
 
 #[derive(Default)]
 pub(crate) struct UnwindInfo {
-    eh: Option<Indexed<EhFrame<Reader>>>,
+    eh: Vec<Indexed<EhFrame<Reader>>>,
     debug: Option<Indexed<DebugFrame<Reader>>>,
     compact: Option<CompactUnwind>,
     malformed: bool,
@@ -159,8 +159,8 @@ impl<S: UnwindSection<Reader>> Indexed<S> {
 }
 
 impl UnwindInfo {
-    pub(crate) fn new(
-        eh: Option<(u64, &[u8])>,
+    pub(crate) fn new<'a>(
+        eh: impl IntoIterator<Item = (u64, &'a [u8])>,
         debug: Option<&[u8]>,
         compact: Option<CompactUnwind>,
         text: u64,
@@ -168,20 +168,23 @@ impl UnwindInfo {
     ) -> Self {
         let bases = BaseAddresses::default().set_text(text).set_got(got);
         let reader = |bytes: &[u8]| EndianArcSlice::new(Arc::from(bytes), LittleEndian);
-        let eh = eh.map(|(address, bytes)| {
-            Indexed::new(
+        let mut malformed = false;
+        let mut frames = Vec::new();
+        for (address, bytes) in eh {
+            match Indexed::new(
                 EhFrame::from(reader(bytes)),
                 bases.clone().set_eh_frame(address),
-            )
-        });
+            ) {
+                Ok(index) => frames.push(index),
+                Err(_) => malformed = true,
+            }
+        }
         let debug = debug.map(|bytes| Indexed::new(DebugFrame::from(reader(bytes)), bases));
-        let malformed =
-            eh.as_ref().is_some_and(Result::is_err) || debug.as_ref().is_some_and(Result::is_err);
         Self {
-            eh: eh.and_then(Result::ok),
+            eh: frames,
+            malformed: malformed || debug.as_ref().is_some_and(Result::is_err),
             debug: debug.and_then(Result::ok),
             compact,
-            malformed,
         }
     }
 
@@ -222,8 +225,8 @@ impl UnwindInfo {
         popped_fp: bool,
     ) -> Option<Step> {
         self.eh
-            .as_ref()
-            .and_then(|eh| eh.step(pc, context, snapshot, popped_fp))
+            .iter()
+            .find_map(|eh| eh.step(pc, context, snapshot, popped_fp))
             .or_else(|| {
                 self.debug
                     .as_ref()
