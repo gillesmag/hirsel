@@ -84,14 +84,14 @@ def wake_records(log_path):
         yield parts[0], dict(item.split("=", 1) for item in parts[1:] if "=" in item)
 
 
-def parse_wake_log(log_path, generation):
+def parse_wake_log(log_path, group, generation):
     phases = {}
     launcher_phases = {}
     store_open = None
     for kind, fields in wake_records(log_path):
-        if int(fields.get("gen", "-1")) != generation:
-            continue
         mode = fields.get("mode", "")
+        if mode == "platform" or fields.get("group") != group or int(fields.get("gen", "-1")) != generation:
+            continue
         ts_ns = int(fields["ts_ns"])
         if kind == "hirsel-wake-phase":
             phase = fields["phase"]
@@ -115,6 +115,23 @@ def parse_wake_log(log_path, generation):
 
 def cold_status(row):
     return row if row["health"] == "Cold" else None
+
+
+def wake_timing(parsed):
+    # Registration can race the ingress notice, and sync can occur
+    # inside Store open. Order the two processes by host monotonic time.
+    timeline = parsed["phases_ns"] | parsed["launcher_phases_ns"]
+    t0 = timeline.get("child_start")
+    from_start_us = {}
+    deltas_us = {}
+    prev = None
+    for phase, ts in sorted(timeline.items(), key=lambda event: event[1]):
+        if t0 is not None:
+            from_start_us[phase] = round((ts - t0) / 1_000, 3)
+        if prev is not None:
+            deltas_us[f"{prev[0]}_to_{phase}"] = round((ts - prev[1]) / 1_000, 3)
+        prev = (phase, ts)
+    return from_start_us, deltas_us
 
 
 def packed_deploy_cold_repeat_phase_budget(hirsel, recipe, code, pin, state, host, work, env, wake_log):
@@ -259,36 +276,11 @@ def measure(hirsel, idle_ms, work, *, wake_phases=False, json_out=None, cold_rep
         elapsed_ms, generation, worker = observe_wake(host, addr, status)
         if wake_log is not None:
             def has_dispatch():
-                parsed = parse_wake_log(wake_log, generation)
+                parsed = parse_wake_log(wake_log, "web", generation)
                 return parsed if "first_dispatch" in parsed["phases_ns"] else None
 
             parsed = until("wake-phases log did not record first_dispatch", has_dispatch, 5)
-            ordered = [
-                "child_start",
-                "pool_adopted",
-                "image_slot_selected",
-                "activation_bound",
-                "store_open_start",
-                "store_manifest_decoded",
-                "store_journal_replay_done",
-                "front_registered",
-                "first_dispatch",
-            ]
-            t0 = parsed["phases_ns"].get("child_start")
-            from_start_us = {}
-            deltas_us = {}
-            prev = None
-            for phase in ordered:
-                ts = parsed["phases_ns"].get(phase)
-                if ts is not None:
-                    if t0 is not None:
-                        from_start_us[phase] = round((ts - t0) / 1_000, 3)
-                    if prev is not None:
-                        deltas_us[f"{prev[0]}_to_{phase}"] = round((ts - prev[1]) / 1_000, 3)
-                    prev = (phase, ts)
-            launcher_start = parsed["launcher_phases_ns"].get("launcher_start_order")
-            if launcher_start is not None and t0 is not None:
-                deltas_us["launcher_start_order_to_child_start"] = round((t0 - launcher_start) / 1_000, 3)
+            from_start_us, deltas_us = wake_timing(parsed)
             summary = {
                 "cold_wake_ms": round(elapsed_ms, 3),
                 "generation": generation,

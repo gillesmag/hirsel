@@ -779,6 +779,9 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         ) if opening.activation != None => return Error(Open(NotCurrent(Empty))),
         Error(take problem) => return Error(backing_start_error(take problem)),
     }
+    if let Some(sink) = telemetry {
+        note_wake_phase(sink, DIAG_PHASE_STORE_OPEN_DONE)
+    }
     let mut db = take opened
     if let Some(expected) = expected_store {
         let actual = store.identity_words(db)
@@ -837,6 +840,9 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         },
     }
     let mut reg = take prepared_reg
+    if let Some(sink) = telemetry {
+        note_wake_phase(sink, DIAG_PHASE_HEAD_PREPARED)
+    }
     mark_wake(wake, WAKE_REGISTERED)
     // A place directory reopens a disk store at this version (RUNNER-SPEC §13.3).
     let version = if persistent {
@@ -879,6 +885,9 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         take reported,
         take manifest,
     )
+    if let Some(sink) = telemetry {
+        note_wake_phase(sink, DIAG_PHASE_OPEN_READY)
+    }
     if !head_await_store_acceptance(
         inbox,
         HeadStartWait(orders: latest.handle(orders), window: latest.handle(drain)),

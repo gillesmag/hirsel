@@ -1031,6 +1031,9 @@ fn placed(
         }
     }
     if let PlaceOpened(ready) = reply {
+        if let Some(mut trace) = h.wake_trace {
+            wake_mark(mut trace, name, gen, "catalog_open_received", now.mono_ns)
+        }
         let is_current = run_gen(h, name) == Some(gen)
         let candidate = cut_of(h, name)
         let is_candidate = match candidate {
@@ -1041,7 +1044,7 @@ fn placed(
                 && cut.release == ready.release,
             None => false,
         }
-        if !due_template_held(h, name) {
+        let Ok(true) = open_child_runnable(h, g) else {
             list.push(mut out, SuspendServing(clone(c)))
             return
         }

@@ -1,8 +1,9 @@
 #[test]
 fn backpressured_pack_orders_deliver_rights_once_in_order() {
     use super::super::super::ready::Readiness;
-    use super::Running;
+    use super::{Order, Running};
     use crate::fd_message::read_message;
+    use crate::launcher::session::{Child, Group, Role, Wire};
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
     use std::os::unix::net::UnixStream;
@@ -27,15 +28,28 @@ fn backpressured_pack_orders_deliver_rights_once_in_order() {
         },
         0
     );
-    let body = vec![7; usize::try_from(size).unwrap() * 2];
+    let child = Child {
+        group: Group {
+            name: "test".into(),
+            incarnation: 1,
+        },
+        role: Role::Serving(1),
+    };
+    let large = Order::Tail(
+        1,
+        child.clone(),
+        vec![7; usize::try_from(size).unwrap() * 2],
+        64,
+    );
+    let small = Order::Stop(child);
     let (mut link, right) = UnixStream::pair().unwrap();
-    pending.push_back(super::OrderFrame::new(body.clone(), vec![right.into()]));
+    pending.push_back(super::OrderFrame::new(&large, vec![right.into()]));
     let (mut second, right) = UnixStream::pair().unwrap();
-    pending.push_back(super::OrderFrame::new(vec![8], vec![right.into()]));
+    pending.push_back(super::OrderFrame::new(&small, vec![right.into()]));
     Running::flush_orders(&mut orders, &mut pending).unwrap();
     assert!(!pending.is_empty());
     let observer = std::thread::spawn(move || {
-        for (want, mark) in [(body, 1), (vec![8], 2)] {
+        for (want, mark) in [(large.encode(), 1), (small.encode(), 2)] {
             let (got, mut rights) = read_message(&mut receiver).unwrap();
             assert_eq!(got, want);
             assert_eq!(rights.len(), 1);

@@ -694,6 +694,7 @@ impl<I: super::Images> super::Launcher<I> {
 
     pub(super) fn start_mode(&mut self, launch: Launch, claim: bool) {
         let child = launch.child();
+        child.wake_mark("launcher_start_received");
         if claim && !super::handover::allowed(&launch) {
             return self.emit(Event::Refused(child, Refusal::Mismatch));
         }
@@ -727,6 +728,7 @@ impl<I: super::Images> super::Launcher<I> {
             }
             StartCheck::Ready(program) => program,
         };
+        child.wake_mark("launcher_start_checked");
         if let Some((launch, program)) = self.offer_journal(launch, program) {
             let mut notices = Vec::new();
             self.supervisor

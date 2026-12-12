@@ -30,6 +30,9 @@ pub const PHASE_CODE_STORE_MANIFEST_DECODED: u64 = 2;
 pub const PHASE_CODE_STORE_JOURNAL_REPLAY_DONE: u64 = 3;
 pub const PHASE_CODE_FRONT_REGISTERED: u64 = 4;
 pub const PHASE_CODE_FIRST_DISPATCH: u64 = 5;
+pub const PHASE_CODE_STORE_OPEN_DONE: u64 = 6;
+pub const PHASE_CODE_HEAD_PREPARED: u64 = 7;
+pub const PHASE_CODE_OPEN_READY: u64 = 8;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static SINK_PATH: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
@@ -336,12 +339,12 @@ pub fn record_phase_at(exec_key: Option<usize>, phase: &'static str, ts_ns: u64)
     }
 }
 
-/// Record a phase at most once on `exec_key` (or the current execution).
+/// Return true only to the caller that recorded this phase first on the execution.
 #[cold]
 #[inline(never)]
-pub fn record_phase_once(exec_key: Option<usize>, phase: &'static str) {
+pub fn record_phase_once(exec_key: Option<usize>, phase: &'static str) -> bool {
     if !enabled() {
-        return;
+        return false;
     }
     let ts_ns = now_ns();
     let key = exec_key.unwrap_or_else(current_exec_key);
@@ -350,7 +353,7 @@ pub fn record_phase_once(exec_key: Option<usize>, phase: &'static str) {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let tl = timeline_for(&mut state, key);
     if tl.flushed {
-        return;
+        return false;
     }
     let seen = tl
         .events
@@ -359,6 +362,7 @@ pub fn record_phase_once(exec_key: Option<usize>, phase: &'static str) {
     if !seen {
         tl.events.push(Event::Phase { ts_ns, phase });
     }
+    !seen
 }
 
 /// Decode diagnostic `telemetry.emit` payloads from `store` and `runner`.
@@ -386,6 +390,9 @@ pub fn handle_diag(name: u32, body: &[u8]) {
                     PHASE_CODE_STORE_OPEN_START => "store_open_start",
                     PHASE_CODE_STORE_MANIFEST_DECODED => "store_manifest_decoded",
                     PHASE_CODE_STORE_JOURNAL_REPLAY_DONE => "store_journal_replay_done",
+                    PHASE_CODE_STORE_OPEN_DONE => "store_open_done",
+                    PHASE_CODE_HEAD_PREPARED => "runner_head_prepared",
+                    PHASE_CODE_OPEN_READY => "runner_open_ready",
                     PHASE_CODE_FRONT_REGISTERED => "front_registered",
                     PHASE_CODE_FIRST_DISPATCH => "first_dispatch",
                     _ => return,
@@ -621,6 +628,11 @@ mod tests {
             second.published(2, "second", 9, None);
             first.publishing();
             first.published(1, "first", 3, Some((1, 2)));
+            for key in [2, 1] {
+                assert!(record_phase_once(Some(key), "first_sync_begin"));
+                assert!(!record_phase_once(Some(key), "first_sync_begin"));
+                record_phase(Some(key), "first_sync_end");
+            }
             flush_execution(Some(1), true);
             flush_execution(Some(2), true);
             return;
@@ -669,7 +681,9 @@ mod tests {
                     "slot_stage_start",
                     "slot_publish_start",
                     "slot_published",
-                    "image_slot_selected"
+                    "image_slot_selected",
+                    "first_sync_begin",
+                    "first_sync_end",
                 ]
             );
         }

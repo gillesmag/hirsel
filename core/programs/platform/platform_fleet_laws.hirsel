@@ -1860,7 +1860,7 @@ fn randomized_cold_turns_match_full_scan(c: Clock, rnd: Random) -> Result[(), ()
     }
     // A Dirty group without a run survives until a catalog-only clean commit.
     let mut out: List[launcher.Request] = list.new()
-    must(activate(mut r.h, "cold-0", mut out), "activate")
+    must(wake_cause(mut r.h, "cold-0", Arrival, r.now, mut out), "activate")
     expect(!r.h.routes_dirty, "activation invalidated routes")
     vol_put(mut r.h, "cold-0", empty_vol())
     compare_cold_scan(mut r.h)

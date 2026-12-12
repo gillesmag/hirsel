@@ -600,6 +600,9 @@ impl ChildSupervisor {
         };
         let draining = *command == HostCommand::Drain;
         let accepting = *command == HostCommand::StoreAccepted;
+        if let HostCommand::Child(key, ..) = command {
+            front::wake_mark(key, 0, "launcher_lookup_request");
+        }
         // Hello can replay an open after the catalog lost its in-flight claim.
         // Only the broker can clear claimant, after delivering Activate. A replay
         // must never attach Front to a child still waiting for that decision.
@@ -608,6 +611,7 @@ impl ChildSupervisor {
             return false;
         }
         if accepting {
+            child.wake_mark("launcher_store_accepted");
             match self.control.opening(control::Open::CatalogAccepted(child)) {
                 Some(control::Effect::AcceptStore(Some(_))) => {}
                 Some(control::Effect::AcceptStore(None)) | None => return false,
@@ -895,9 +899,14 @@ impl ChildSupervisor {
             super::flight::consume(flight, reply)
         }) {
             staged = dev::stage_verdict(&reply).or(staged);
+            if let HostReply::Child(key, ..) = &reply {
+                front::wake_mark(key, 0, "launcher_lookup_answer");
+            }
             if let HostReply::Opened(ready) = &reply {
+                child.wake_mark("launcher_open_received");
                 match self.control.opening(control::Open::Ready(child, ready)) {
                     Some(control::Effect::OpenChecked(Ok(()))) => {
+                        child.wake_mark("launcher_open_checked");
                         if let Some(table) = self.hub_bindings.get_mut(child)
                             && std::mem::take(&mut table.opening_genesis)
                             && !hirsel_core_ids::launch::HubBindings::bind_genesis(

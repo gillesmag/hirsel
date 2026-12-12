@@ -1185,7 +1185,7 @@ fn cache_fill_child(
                     args: list.new(),
                     record: None,
                 )
-                let mut g = add_group_rows(
+                let mut g = prepare_group_rows(
                     mut tx,
                     env.0,
                     spec,
@@ -1375,13 +1375,17 @@ fn place_child_answered(
             if created {
                 list.push(mut out, bind_request(place_key, g))
             }
-            let finding = wake_for_arrival(mut h, place_key, now, mut out)
+            let filled_at = match view h.wake_trace {
+                Some(trace) => host.mono_ns(trace.clock),
+                None => 0u64,
+            }
+            let finding = wake_for_arrival(mut h, place_key, g, now, mut out)
             // The deadline belongs to the validated attempt, including a retry
             // after a cold Hub wake. Only a new Start can supply its generation.
             if let Some(mut trace) = h.wake_trace {
                 if let Some(attempt) = lookup.asked {
                     let issued = attempt.expires_ns - LOOKUP_ANSWER_NS
-                    trace_lookup(mut trace, out, place_key, issued, now.mono_ns)
+                    trace_lookup(mut trace, out, place_key, issued, now.mono_ns, filled_at)
                 }
             }
             list.push(mut out, PlaceFound(string.from(place_key), finding))

@@ -547,27 +547,39 @@ pub fn serve_hosted[G: send, H: shareable + inert + send, S: send, A: send](
     a: Args,
     take cfg: HostedConfig[G, H, S, A],
 ) -> Result[(), Exit] waits {
+    serve_hosted_with_telemetry(a, take cfg, None)
+}
+
+/// Serve with an explicit sink for Runner and Store diagnostics.
+pub fn serve_hosted_with_telemetry[G: send, H: shareable + inert + send, S: send, A: send](
+    a: Args,
+    take cfg: HostedConfig[G, H, S, A],
+    telemetry: Option[Telemetry],
+) -> Result[(), Exit] waits {
     let errors = match view cfg.http {
         Some(app) => Some(app.err),
         None => None,
     }
-    hosted_exit(hosted_run(a, take cfg, errors), errors)
+    hosted_exit(hosted_run(a, take cfg, errors, telemetry), errors)
 }
 
 fn hosted_run[G: send, H: shareable + inert + send, S: send, A: send](
     a: Args,
     take cfg: HostedConfig[G, H, S, A],
     errors: Option[Stderr],
+    telemetry: Option[Telemetry],
 ) -> Result[Ended, MainError] waits {
     let startup = (serving_startup(a, read_control) ?=> Start)
         ?=> |_| Start(Missing("serving startup"))
     let activation: ServingActivation[G, H] = installed_activation()
     let status = status_root() ?=> |cap| Start(hosting_shortage(cap))
+    let mut run = hosted_place_run(take cfg)
+    run.telemetry = telemetry
     Ok(
         serve_registration(
             take activation,
             take startup,
-            hosted_place_run(take cfg),
+            take run,
             None,
             status,
             errors,

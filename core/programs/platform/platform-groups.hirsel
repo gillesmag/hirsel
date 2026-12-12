@@ -164,7 +164,7 @@ fn add_group_turn[E: inert](
                 store.copy_env(claim),
             ),
             fn(mut tx, call_env) -> Result[GroupRow, Refused] {
-                let g = add_group_rows(
+                let g = prepare_group_rows(
                     mut tx,
                     call_env.2,
                     call_env.1,
@@ -173,6 +173,7 @@ fn add_group_turn[E: inert](
                     call_env.4,
                     None,
                 )?
+                st(store.put(mut tx, call_env.2.groups, call_env.1.name, g))?
                 st((call_env.0.0)(mut tx, call_env.0.1))?
                 Ok(g)
             },
@@ -332,8 +333,9 @@ fn removed_requests(
 // The rows of a new group, in the caller's transaction: its name's generation, its row, its
 // wake row `Clean(None)` at gen 0 and its tenant's charge (§14.1 "A new group"). `claim` is
 // the pair of a Store made for the group before it was added and the attempt drawn for it,
-// recorded at gen 0.
-fn add_group_rows(
+// recorded at gen 0. The caller puts the returned group in t.groups after
+// filling any class or fork fields, so no partial row is encoded or written.
+fn prepare_group_rows(
     mut tx: store.Tx,
     t: Tables,
     spec: NewGroup,
@@ -419,7 +421,6 @@ fn add_group_rows(
         enroll_restored_bucket(mut tx, t, spec.name, mut g, 0u64, selected)?
     }
     st(store.put(mut tx, t.name_generations, spec.name, g.incarnation))?
-    st(store.put(mut tx, t.groups, spec.name, g))?
     if list.len(g.assembly) > 0u64 {
         index_release(mut tx, t, g, g.activation, g.assembly)?
     }

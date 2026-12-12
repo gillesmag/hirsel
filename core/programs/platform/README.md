@@ -15,12 +15,29 @@ arguments. The catalog receives its PID through the final argument before `exec`
 ```sh
 #!/bin/sh
 if [ "$1" = ctl ]; then
+    export HIRSEL_UDP_MEASURE_CLOCK=1
     set -- "$@" wake-phases "$$"
 fi
 exec "${0%/*}/platform_main" "$@"
 ```
 
-Join `hirsel-wake-phase` lines by `group` and `gen` and sort by `ts_ns`.
-`lookup_start` and `lookup_reply` time the accepted Hub attempt by its issuing and
-receiving turns. A shared catalog fence has the same timestamps on every Start or
-Store acceptance it covers. `launcher_front_attached` marks attachment to ingress.
+The standalone clock diagnostic prints `UDP_CLOCK_EPOCH <ns>` at startup.
+Add that epoch to **only** the catalog's `mode=platform` timestamps before
+comparing them with launcher or packed timestamps. Use the epoch of each
+catalog process separately. Without it, compare durations within one clock.
+
+Join `hirsel-wake-phase` by group and generation. The launcher's sought key
+and Hub request and answer use generation zero until the catalog authorizes a
+start. Match them by key and attempt interval. The catalog reports the accepted
+attempt's `lookup_start` and `lookup_reply` even after a retry. `catalog_filled`
+ends the child fill. Start and Store acceptance each have their own fence,
+post-eviction and timer-settlement marks. A shared fence has the same timestamps
+on every child it covers.
+
+For a hosted Place, grant Telemetry and pass its sink to
+`runner.serve_hosted_with_telemetry` to see Store open, replay counters, head
+preparation, open report, Front registration and first dispatch. The first
+sync marks bracket the execution's first file or directory sync. This interval
+can be inside Store open. The launcher's `launcher_front_attached` marks the
+transfer to ingress. `ingress_attach_confirmed` marks the return notice.
+Runner registration can overlap that transfer.

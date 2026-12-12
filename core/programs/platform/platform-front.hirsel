@@ -355,6 +355,7 @@ fn trace_lookup(
     key: String,
     issued: u64,
     replied: u64,
+    filled: u64,
 ) {
     for req in out {
         if let Start(l) | StartClaim(l) = req {
@@ -362,6 +363,7 @@ fn trace_lookup(
                 if let ServingMode(gen, _) = l.mode {
                     wake_mark(mut trace, key, gen, "lookup_start", issued)
                     wake_mark(mut trace, key, gen, "lookup_reply", replied)
+                    wake_mark(mut trace, key, gen, "catalog_filled", filled)
                     return
                 }
             }
@@ -381,6 +383,32 @@ fn trace_fence(mut trace: WakeTrace, out: List[launcher.Request], start: u64, en
             Command(c, HostStoreAccepted) => if let Serving(gen) = c.role {
                 wake_mark(mut trace, c.group.name, gen, "catalog_store_fence_begin", start)
                 wake_mark(mut trace, c.group.name, gen, "catalog_store_fence_end", end)
+            },
+            _ => (),
+        }
+    }
+}
+
+// Keep the two turns distinct even when one ticket covers several children.
+fn trace_ready(mut trace: WakeTrace, out: List[launcher.Request], settled: bool) {
+    let at = host.mono_ns(trace.clock)
+    for req in out {
+        match req {
+            Start(l) | StartClaim(l) => if let ServingMode(gen, _) = l.mode {
+                let phase = if settled {
+                    "catalog_start_ready"
+                } else {
+                    "catalog_start_evicted"
+                }
+                wake_mark(mut trace, l.group.name, gen, phase, at)
+            },
+            Command(c, HostStoreAccepted) => if let Serving(gen) = c.role {
+                let phase = if settled {
+                    "catalog_store_ready"
+                } else {
+                    "catalog_store_evicted"
+                }
+                wake_mark(mut trace, c.group.name, gen, phase, at)
             },
             _ => (),
         }
@@ -411,6 +439,9 @@ fn turned(mut h: Host, take out: List[launcher.Request]) -> List[launcher.Reques
                 withdraw_readers(mut h, mut reqs)
             }
             evict_quiescent(mut h)
+            if let Some(mut trace) = h.wake_trace {
+                trace_ready(mut trace, reqs, false)
+            }
             take reqs
         },
         Error(_) => list.new(),
@@ -452,7 +483,7 @@ fn sync_edge_routes(mut h: Host, force: bool, mut out: List[launcher.Request]) w
 fn sought(mut h: Host, key: String, now: Now, mut out: List[launcher.Request]) waits {
     let finding: launcher.Finding = match group_row(h, key) {
         Ok(Some(g)) if option.is_none(g.retiring) && routes_key(key, g) => {
-            wake_for_arrival(mut h, key, now, mut out)
+            wake_for_arrival(mut h, key, g, now, mut out)
         },
         Ok(Some(_)) => Unregistered,
         Ok(None) => sought_class_key(mut h, key, now, mut out),
@@ -464,10 +495,16 @@ fn sought(mut h: Host, key: String, now: Now, mut out: List[launcher.Request]) w
 fn wake_for_arrival(
     mut h: Host,
     key: String,
+    g: GroupRow,
     now: Now,
     mut out: List[launcher.Request],
 ) -> launcher.Finding waits {
-    match wake_cause(mut h, key, Arrival, now, mut out) {
+    let wake = if dev_group(h, key) {
+        Ok(())
+    } else {
+        wake_registered(mut h, key, g, Arrival, now, mut out)
+    }
+    match wake {
         Ok(
             (),
         ) if option.is_some(run_gen(h, key))
@@ -485,8 +522,8 @@ fn wake_for_arrival(
 // A connection arrived on a cold group's listener: a wake cause for the incarnation it reached.
 fn arrived(mut h: Host, g: launcher.Group, now: Now, mut out: List[launcher.Request]) waits {
     if let Ok(Some(r)) = group_row(h, g.name) {
-        if r.incarnation == g.incarnation {
-            let _ = wake_cause(mut h, g.name, Arrival, now, mut out)
+        if r.incarnation == g.incarnation && !dev_group(h, g.name) {
+            let _ = wake_registered(mut h, g.name, r, Arrival, now, mut out)
         }
     }
 }

@@ -19,7 +19,7 @@ use super::{
     PlacesStream, PreparedChild, Readiness, ReadyEvent, Refusal, Status, Watch, WatchTarget, spawn,
 };
 use crate::fd_message::write_part;
-use crate::launcher::session::Wire;
+use crate::launcher::session::{Wire, Writer};
 use crate::launcher::spawn::layout::Pack;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
@@ -46,9 +46,13 @@ struct OrderFrame {
 }
 
 impl OrderFrame {
-    fn new(body: Vec<u8>, rights: Vec<OwnedFd>) -> Self {
-        let mut bytes = (body.len() as u32).to_le_bytes().to_vec();
-        bytes.extend_from_slice(&body);
+    fn new(order: &Order, rights: Vec<OwnedFd>) -> Self {
+        let mut frame = Writer::default();
+        frame.u32(0);
+        order.put(&mut frame);
+        let Writer(mut bytes) = frame;
+        let size = u32::try_from(bytes.len() - 4).expect("pack order fits u32");
+        bytes[..4].copy_from_slice(&size.to_le_bytes());
         Self {
             bytes,
             sent: 0,
@@ -63,8 +67,7 @@ impl Running {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
         let was_empty = self.pending.is_empty();
-        self.pending
-            .push_back(OrderFrame::new(order.encode(), rights));
+        self.pending.push_back(OrderFrame::new(order, rights));
         if !was_empty {
             return Ok(());
         }
@@ -424,7 +427,6 @@ impl PackHost {
             unreachable!("a packed start is a serving launch")
         };
         let packed = image.place().expect("a packed image");
-        std::fs::create_dir_all(&scratch)?;
         // The pack host receives the Place or group directory as a right, never a path.
         let (workdir, shown) = match (&self.config.dev_workdir, launch.place) {
             (Some((dev, shown)), _) => (dev.try_clone()?, shown.clone()),
@@ -447,6 +449,7 @@ impl PackHost {
             crate::child_env::make_scratch_xdg(&scratch)?;
             &scratch
         } else {
+            std::fs::create_dir_all(&scratch)?;
             crate::child_env::make_xdg_bases(workdir.as_fd(), &shown)?;
             &shown
         };

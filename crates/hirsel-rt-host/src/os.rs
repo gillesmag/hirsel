@@ -73,6 +73,26 @@ pub static hirsel_core_os_directory_ops: DirectoryOperations = DirectoryOperatio
     issue: issue_file,
 };
 
+// Select the diagnostic callback once at grant construction. Ordinary file
+// operations keep their direct callback, including on the ring path.
+pub(crate) static TRACED_DIRECTORY: DirectoryOperations = DirectoryOperations {
+    issue: trace_file,
+    ..hirsel_core_os_directory_ops
+};
+
+unsafe extern "C" fn trace_file(state: *mut u8, request: *mut Request) -> Outcome {
+    use hirsel_rt_kernel::wake_phases::record_phase_once;
+    // SAFETY: the provider owns this request across the entire issue, including
+    // helper or ring waits. Capture both marks on the issuing Execution.
+    let sync = matches!(unsafe { (*request).operation }, SYNC | SYNC_DIR);
+    let first = sync && record_phase_once(None, "first_sync_begin");
+    let outcome = unsafe { issue_file(state, request) };
+    if first {
+        hirsel_rt_kernel::wake_phases::record_phase(None, "first_sync_end");
+    }
+    outcome
+}
+
 pub struct OsProvider {
     issue_file: Option<IssueFile>,
     compiler_ops: Option<&'static crate::entry::CompilerOperations>,

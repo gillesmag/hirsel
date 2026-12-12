@@ -144,10 +144,14 @@ fn lost_lookup_reply_is_retried_once(c: Clock, rnd: Random) -> Result[(), ()] wa
     ] = [
         "lookup_start",
         "lookup_reply",
+        "catalog_filled",
         "catalog_start_fence_begin",
         "catalog_start_fence_end",
+        "catalog_start_evicted",
+        "catalog_open_received",
         "catalog_store_fence_begin",
         "catalog_store_fence_end",
+        "catalog_store_evicted",
     ]
     expect(list.len(marks) == list.len(expected), "missing or duplicate activation phases")
     for i in 0 .. list.len(expected) {
@@ -161,8 +165,13 @@ fn lost_lookup_reply_is_retried_once(c: Clock, rnd: Random) -> Result[(), ()] wa
     expect(
         marks[0].ts_ns == issued
             && marks[1].ts_ns == r.now.mono_ns
+            && marks[6].ts_ns == r.now.mono_ns
             && marks[2].ts_ns <= marks[3].ts_ns
-            && marks[4].ts_ns <= marks[5].ts_ns,
+            && marks[3].ts_ns <= marks[4].ts_ns
+            && marks[4].ts_ns <= marks[5].ts_ns
+            && marks[5].ts_ns <= marks[7].ts_ns
+            && marks[7].ts_ns <= marks[8].ts_ns
+            && marks[8].ts_ns <= marks[9].ts_ns,
         "stale lookup attempt or inverted catalog fence",
     )
     Ok(())

@@ -90,6 +90,9 @@ pub fn step(
         JournalJoined(_, _, _) => list.new(),
     }
     settle(mut d, h)
+    if let Some(mut trace) = h.wake_trace {
+        trace_ready(mut trace, out, true)
+    }
     take out
 }
 

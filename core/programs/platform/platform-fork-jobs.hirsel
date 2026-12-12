@@ -1037,7 +1037,7 @@ fn cache_directory_fork(
                 args: [],
                 record: None,
             )
-            let mut g = add_group_rows(
+            let mut g = prepare_group_rows(
                 mut tx,
                 t,
                 spec,

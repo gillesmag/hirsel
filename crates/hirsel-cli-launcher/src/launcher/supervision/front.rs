@@ -46,6 +46,29 @@ pub(super) struct Fronts {
 
 use super::control::Input;
 
+impl Child {
+    pub(in crate::launcher) fn wake_mark(&self, phase: &'static str) {
+        if let Role::Serving(generation) = self.role {
+            wake_mark(&self.group.name, generation, phase);
+        }
+    }
+}
+
+// Sought keys do not have a generation until the catalog authorizes Start.
+pub(super) fn wake_mark(group: &str, generation: u64, phase: &'static str) {
+    use hirsel_rt_kernel::wake_phases;
+    if wake_phases::enabled() {
+        wake_phases::emit_direct(
+            "launcher",
+            group,
+            generation,
+            None,
+            phase,
+            wake_phases::now_ns(),
+        );
+    }
+}
+
 impl Fronts {
     /// The child whose Front the ingress accepts under `transfer`, unless it is
     /// withdrawing: the holder a same-host link to that registration reaches.
@@ -113,7 +136,8 @@ impl ChildSupervisor {
             .is_some_and(|listener| !listener.retiring)
             && self.control.change_front(Input::SelectFront(child, cut))
         {
-            self.sync_front(&child.group);
+            // SelectFront accepted this exact generation synchronously.
+            self.attach_selected(&child.group, cut);
         }
     }
 
@@ -126,19 +150,19 @@ impl ChildSupervisor {
     }
 
     fn attachable(&mut self, child: &Child) -> bool {
-        self.control
+        self.children.get(child).is_some_and(|kept| {
+            kept.process.as_ref().is_some_and(|process| {
+                matches!(process.front, FrontEnd::Accepted(..))
+                    && process
+                        .endpoint
+                        .as_ref()
+                        .is_none_or(|conn| !conn.offering_front())
+            })
+        }) && self
+            .control
             .inspect(child)
             .flatten()
             .is_some_and(|row| row.store_accepted)
-            && self.children.get(child).is_some_and(|kept| {
-                kept.process.as_ref().is_some_and(|process| {
-                    matches!(process.front, FrontEnd::Accepted(..))
-                        && process
-                            .endpoint
-                            .as_ref()
-                            .is_none_or(|conn| !conn.offering_front())
-                })
-            })
     }
 
     pub(super) fn sync_child_front(&mut self, child: &Child) {
@@ -187,6 +211,10 @@ impl ChildSupervisor {
         let Some(cut) = self.control.selected(group) else {
             return;
         };
+        self.attach_selected(group, cut);
+    }
+
+    fn attach_selected(&mut self, group: &Group, cut: u64) {
         let wanted = Child {
             group: group.clone(),
             role: Role::Serving(cut),
@@ -221,16 +249,7 @@ impl ChildSupervisor {
             Route::Holder(binding.key.as_deref()),
         ) {
             Ok(transfer) => {
-                if hirsel_rt_kernel::wake_phases::enabled() {
-                    hirsel_rt_kernel::wake_phases::emit_direct(
-                        "launcher",
-                        &group.name,
-                        cut,
-                        None,
-                        "launcher_front_attached",
-                        hirsel_rt_kernel::wake_phases::now_ns(),
-                    );
-                }
+                wanted.wake_mark("launcher_front_attached");
                 process.front = FrontEnd::Sent(*sockets_max);
                 self.fronts.accepting.insert(
                     group.clone(),
@@ -447,8 +466,17 @@ impl ChildSupervisor {
         let ready = self.fronts.ingress.as_ref().is_some_and(Ingress::ready);
         for notice in notices {
             let (transfer, finished, capacity) = match notice {
-                Notice::Attached(_) | Notice::Linked(..) => continue,
+                Notice::Attached(transfer) => {
+                    if hirsel_rt_kernel::wake_phases::enabled()
+                        && let Some(child) = self.fronts.holder(transfer)
+                    {
+                        child.wake_mark("ingress_attach_confirmed");
+                    }
+                    continue;
+                }
+                Notice::Linked(..) => continue,
                 Notice::Sought(key) => {
+                    wake_mark(&key, 0, "launcher_place_sought");
                     out.push(ChildNotice::Event(Event::PlaceSought(key)));
                     continue;
                 }

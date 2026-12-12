@@ -284,7 +284,11 @@ impl ExecutionGrants {
             net_rules: record.rules.as_ptr(),
             net_rules_len: record.rules.len(),
             target: view(&plan.target),
-            directory_ops: &crate::os::hirsel_core_os_directory_ops,
+            directory_ops: if scope.control.is_some() && hirsel_rt_kernel::wake_phases::enabled() {
+                &crate::os::TRACED_DIRECTORY
+            } else {
+                &crate::os::hirsel_core_os_directory_ops
+            },
             process_ops: &crate::stop_signals::EXECUTION_PROCESS_OPS,
             socket_activation: if plan.has_kind(GrantKind::Net) || scope.seat.is_some() {
                 &crate::os_net::hirsel_core_os_socket_activation

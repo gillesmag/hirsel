@@ -982,12 +982,11 @@ fn launch_dirty(
 fn activate(
     mut h: Host,
     name: String,
+    previous_gen: u64,
     mut out: List[launcher.Request],
 ) -> Result[(), Refused] waits {
-    if let Some(w) = wake_row(h, name) {
-        if w.gen != 0u64 && start_cold_class_install(mut h, name, false, mut out)? {
-            return Ok(())
-        }
+    if previous_gen != 0u64 && start_cold_class_install(mut h, name, false, mut out)? {
+        return Ok(())
     }
     let now_s = h.clock_s
     let stream_plan = active_stream_plan(h)
@@ -1033,7 +1032,7 @@ fn activate(
         due_stream_recorded(mut h, place, seq)
     }
     let c = host_config(h)?
-    let classes = hub_launch_grants(h, name)?
+    let classes = selected_hub_grants(h, name, g.open_binding)?
     let req = serving_launch(
         name,
         g,
@@ -1080,6 +1079,19 @@ fn wake_cause(
         return Ok(())
     }
     let g = group_row(h, name)? ?=> |_| Unknown
+    wake_registered(mut h, name, g, cause, now, mut out)
+}
+
+// Use the row just read or committed in this turn. mark_dirty still checks the
+// authoritative group and wake rows in the transaction that creates the start.
+fn wake_registered(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    cause: Cause,
+    now: Now,
+    mut out: List[launcher.Request],
+) -> Result[(), Refused] waits {
     if !open_child_runnable(h, g)? {
         return Error(Denied("the class no longer holds the child's template"))
     }
@@ -1176,7 +1188,7 @@ fn wake_cause(
         }
         return launch_dirty(mut h, name, true, mut out)
     }
-    match activate(mut h, name, mut out) {
+    match activate(mut h, name, w.gen, mut out) {
         Ok(()) => {
             match cause {
                 Due(_) => {
