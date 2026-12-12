@@ -18,7 +18,7 @@ pub(crate) struct ReleaseTable {
     pub(super) image: Option<ContentHash>,
     /// Interned source files referenced by `rows`: `(path, digest, requested)`.
     pub(super) files: Vec<(Arc<str>, ContentHash, bool)>,
-    pub(super) rows: FxHashMap<Identity, UnitRow>,
+    pub(super) rows: FxHashMap<Identity, Box<UnitRow>>,
     /// Each group frame's class: its inline row, or none for a group object.
     pub(super) classes: FxHashMap<ContentHash, Option<InlineGroup>>,
     pub(super) groups: Option<Groups>,
@@ -42,17 +42,20 @@ pub(super) struct UnitRow {
     pub(super) made: Option<Made>,
 }
 
-/// A prepared unit's code reference. Neither the body nor the encoded annex
-/// bytes are kept in RAM: unchanged pack chunks are republished by hash, and
-/// any dirty chunk re-materializes deferred siblings on demand.
+/// Unchanged packs are republished by hash. Keep compact code and unbound
+/// sites only for units that needed rematerialisation on a file edit.
+/// A subsequent edit can relocate them without repeating specialisation.
 pub(super) struct Made {
     pub(super) code: BodyRef,
+    pub(super) rebind: Option<(
+        crate::instances::BodyCode,
+        Arc<crate::instances::CompactSites>,
+    )>,
 }
 
 impl UnitRow {
-    /// Whether `instance` has this row's inputs, with `valid_files[i]`
-    /// precomputed against the current request's file digests.
-    pub(super) fn holds(&self, instance: InstanceMeta<'_>, valid_files: &[bool]) -> bool {
+    /// All of the memo inputs except the positions supplied by the files.
+    pub(super) fn same_instance(&self, instance: InstanceMeta<'_>) -> bool {
         // An unframed definition has no record yet to compare.
         self.record != Some(ContentHash::default())
             && instance.record == self.record
@@ -60,7 +63,6 @@ impl UnitRow {
             && instance.function == self.function
             && *instance.values == self.values
             && instance.signatures.values == self.value_hashes
-            && self.files.iter().all(|&file| valid_files[file as usize])
     }
 }
 

@@ -14,6 +14,8 @@ use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod order;
+
 const SPARSE_PAGE: usize = 4096;
 
 fn write_sparse_block(out: &mut impl ModuleFile, offset: u64, buf: &[u8]) -> io::Result<()> {
@@ -112,6 +114,7 @@ pub struct Dirty {
 /// subsequent edits with the same file layout to hash and update only dirty blocks.
 #[derive(Clone, Debug)]
 pub struct WriteState {
+    order: order::FixupOrder,
     id: u64,
     file: File,
     geometry: Geometry,
@@ -410,22 +413,10 @@ fn dirty_block_mask(
 impl<Text: TextBand> Image<Text> {
     /// Order the tables into canonical order (fixups by site, entries by identity,
     /// spans by start with their names), partition them as index ranges and fix the geometry.
-    fn plan(&self) -> io::Result<Plan<'_>> {
+    fn plan(&self, order: &mut order::FixupOrder) -> io::Result<Plan<'_>> {
         let invalid = |e: &str| io::Error::new(io::ErrorKind::InvalidInput, e.to_owned());
-        let text_fixups = if self.text_fixups.is_sorted_by_key(|f| f.site) {
-            Cow::Borrowed(self.text_fixups.as_slice())
-        } else {
-            let mut v = self.text_fixups.clone();
-            v.sort_by_key(|f| f.site);
-            Cow::Owned(v)
-        };
-        let data_fixups = if self.data_fixups.is_sorted_by_key(|f| f.site) {
-            Cow::Borrowed(self.data_fixups.as_slice())
-        } else {
-            let mut v = self.data_fixups.clone();
-            v.sort_by_key(|f| f.site);
-            Cow::Owned(v)
-        };
+        let text_fixups = order.text.sorted(&self.text_fixups);
+        let data_fixups = order.data.sorted(&self.data_fixups);
         let entries = if self
             .entries
             .is_sorted_by_key(|e| (e.role == crate::EntryRole::LocalCallable, e.identity))
@@ -793,7 +784,11 @@ impl<Text: TextBand> Image<Text> {
         state: &mut Option<WriteState>,
         dirty: Option<&Dirty>,
     ) -> io::Result<Written> {
-        let plan = self.plan()?;
+        let mut order = state
+            .as_mut()
+            .map(|st| std::mem::take(&mut st.order))
+            .unwrap_or_default();
+        let plan = self.plan(&mut order)?;
         let layouts = PartLayouts::of(&plan.geometry);
         let front = self.front(&plan.geometry, &plan.file);
         let file = plan.file;
@@ -851,6 +846,7 @@ impl<Text: TextBand> Image<Text> {
                 let digest = composed_root(&front, root);
                 write_front_and_table(out, &front, &st.table, &file)?;
                 st.id = next_write_id();
+                st.order = order;
                 st.geometry = plan.geometry;
                 st.digest = digest;
                 *state = Some(st);
@@ -917,6 +913,7 @@ impl<Text: TextBand> Image<Text> {
         let digest = composed_root(&front, root);
         write_front_and_table(out, &front, &table, &file)?;
         *state = Some(WriteState {
+            order,
             id: next_write_id(),
             file,
             geometry: plan.geometry,

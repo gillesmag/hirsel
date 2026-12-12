@@ -56,6 +56,11 @@ fn streaming_and_parallel_multi_member_link_is_deterministic_and_zero_copy() {
     for (raw, member) in raw_objects.iter().zip(&members) {
         let base = raw.as_ptr() as usize;
         let end = base + raw.len();
+        for symbol in member.symbols() {
+            let name = member.symbol_name(symbol);
+            let ptr = name.as_ptr() as usize;
+            assert!(ptr >= base && ptr + name.len() <= end, "copied symbol name");
+        }
         for section in member.sections() {
             let slice = member.section_bytes(section).unwrap();
             if !slice.is_empty() {

@@ -392,7 +392,7 @@ pub(super) fn file_digests(map: &SourceMap) -> io::Result<Vec<ContentHash>> {
 /// never memoized.
 pub(super) fn memo_key(
     identity: &Identity,
-    instance: &crate::instances::InstanceBody,
+    instance: crate::instances::InstanceMeta<'_>,
     anchored: &[DefPath],
     map: &SourceMap,
     files: &[ContentHash],
@@ -411,7 +411,7 @@ pub(super) fn memo_key(
         "hirsel.recipe-unit.v1",
         &(
             identity,
-            instance.product.as_ref().map(|product| product.record),
+            instance.record,
             instance.body,
             &instance.signatures.values,
             instance.function.0,

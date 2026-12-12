@@ -7,7 +7,6 @@ use std::sync::OnceLock;
 /// A decoded object member borrowing its section payloads directly from `raw`
 /// without per-section `Box<[u8]>` copies.
 pub struct LinkMember {
-    raw: Arc<dyn AsRef<[u8]> + Send + Sync>,
     pub(super) header: MemberHeader,
 }
 
@@ -16,7 +15,9 @@ pub struct LinkMember {
 pub(super) struct MemberHeader {
     pub(super) format: ObjectFormat,
     pub(super) arch: object::Architecture,
-    names: Box<[u8]>,
+    // A loaded member already pins its immutable object, including its string
+    // table. Only streaming headers need a separate copy of the names.
+    backing: Arc<dyn AsRef<[u8]> + Send + Sync>,
     symbols: Box<[Symbol]>,
     sections: Box<[Section]>,
     /// Dense map from object section index to position in `sections`, or `u32::MAX`.
@@ -51,7 +52,7 @@ pub(super) struct Symbol {
     pub(super) address: u64,
     pub(super) name_hash: u64,
     pub(super) index: u32,
-    name_start: u32,
+    name_start: usize,
     name_len: u32,
     home_section: u32,
     flags: u8,
@@ -271,6 +272,13 @@ fn predecode_macho(
 
 impl MemberHeader {
     pub(super) fn parse(bytes: &[u8]) -> Result<Self, String> {
+        Self::parse_with(bytes, None)
+    }
+
+    fn parse_with(
+        bytes: &[u8],
+        backing: Option<Arc<dyn AsRef<[u8]> + Send + Sync>>,
+    ) -> Result<Self, String> {
         let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
         let format =
             crate::native_debug::object_format(file.format()).map_err(|e| e.to_string())?;
@@ -479,10 +487,14 @@ impl MemberHeader {
                 ObjectFormat::Elf => raw,
                 ObjectFormat::MachO => raw.strip_prefix(b"_").unwrap_or(raw),
             };
-            let name_start =
-                u32::try_from(names.len()).map_err(|_| "symbol name table exceeds 4 GiB")?;
+            let name_start = if backing.is_some() {
+                subslice_range(bytes, name)?.start
+            } else {
+                let start = names.len();
+                names.extend_from_slice(name);
+                start
+            };
             let name_len = u32::try_from(name.len()).map_err(|_| "symbol name exceeds 4 GiB")?;
-            names.extend_from_slice(name);
             let name_hash = fx_hash_bytes(name);
             let (home_kind, home_section) = match symbol.section() {
                 SymbolSection::Unknown => (HOME_UNKNOWN, 0),
@@ -557,11 +569,14 @@ impl MemberHeader {
             .collect::<Result<Vec<_>, String>>()?
             .into_boxed_slice();
 
+        let backing = backing.unwrap_or_else(|| Arc::new(names.into_boxed_slice()));
         let digest = ContentHash::of_bytes(bytes);
         let mut defined: Vec<&[u8]> = symbols
             .iter()
             .filter(|symbol| symbol.global() && !symbol.undefined())
-            .map(|symbol| &names[symbol.name_start as usize..][..symbol.name_len as usize])
+            .map(|symbol| {
+                &backing.as_ref().as_ref()[symbol.name_start..][..symbol.name_len as usize]
+            })
             .filter(|name| !name.starts_with(DEBUG_ALIAS))
             .collect();
         defined.sort_unstable();
@@ -574,7 +589,7 @@ impl MemberHeader {
         Ok(Self {
             format,
             arch: file.architecture(),
-            names: names.into_boxed_slice(),
+            backing,
             symbols: symbols.into_boxed_slice(),
             sections,
             section_map: section_map.into_boxed_slice(),
@@ -592,8 +607,8 @@ impl MemberHeader {
     }
 
     pub(super) fn symbol_name(&self, symbol: &Symbol) -> &[u8] {
-        let start = symbol.name_start as usize;
-        &self.names[start..start + symbol.name_len as usize]
+        let start = symbol.name_start;
+        &self.backing.as_ref().as_ref()[start..start + symbol.name_len as usize]
     }
 
     pub(super) fn symbol_hashed_name(&self, symbol: &Symbol) -> PrehashedName<'_> {
@@ -654,11 +669,9 @@ impl LinkMember {
 
     /// Retain the object's byte owner, for example an immutable mapped pack entry.
     pub fn read_backed(raw: impl AsRef<[u8]> + Send + Sync + 'static) -> Result<Self, String> {
-        let header = MemberHeader::parse(raw.as_ref())?;
-        Ok(Self {
-            raw: Arc::new(raw),
-            header,
-        })
+        let raw: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(raw);
+        let header = MemberHeader::parse_with(raw.as_ref().as_ref(), Some(Arc::clone(&raw)))?;
+        Ok(Self { header })
     }
 
     /// Decode a batch of shared object buffers in parallel via `hirsel_guard::in_order`,
@@ -690,11 +703,11 @@ impl LinkMember {
     }
 
     pub fn raw_bytes(&self) -> Arc<dyn AsRef<[u8]> + Send + Sync> {
-        Arc::clone(&self.raw)
+        Arc::clone(&self.header.backing)
     }
 
     pub(crate) fn raw(&self) -> &[u8] {
-        self.raw.as_ref().as_ref()
+        self.header.backing.as_ref().as_ref()
     }
 
     pub(super) fn format(&self) -> ObjectFormat {

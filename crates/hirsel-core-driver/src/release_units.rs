@@ -5,17 +5,17 @@ use super::*;
 
 impl CheckProduct {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn release_instance_units(
+    pub(super) fn release_instance_units<'a>(
         &self,
         roots: &[Identity],
-        instances: &[Identity],
+        instances: &'a [Identity],
         materialized: &crate::instances::InstanceSet,
         store: &CodeStore,
         root_annex: Option<RootAnnex<'_>>,
         index: Option<&Memos>,
         preparation: UnitPreparation,
         coverage: Option<&hirsel_core_ir::coverage::Scope>,
-    ) -> Result<Released, NativeStop> {
+    ) -> Result<Released<'a>, NativeStop> {
         use super::recipe_groups::{Made, ReleaseTable, UnitRow};
         use rustc_hash::FxHashMap;
         let _phase = crate::meter::trace::span("release units");
@@ -83,7 +83,9 @@ impl CheckProduct {
         // when the unit index holds it. Only the rest are prepared.
         let mut kept = Vec::with_capacity(instances.len());
         let mut used_prev_files = vec![false; previous_files.len()];
-        for identity in instances {
+        let mut rebind = FxHashMap::default();
+        let mut moved = rustc_hash::FxHashSet::default();
+        for (idx, identity) in instances.iter().enumerate() {
             let keep_unit = preparation != UnitPreparation::EntryOnly || identity == entry;
             let can_defer = !keep_unit
                 && materialized.recipe_prior.is_some()
@@ -93,7 +95,20 @@ impl CheckProduct {
                     let meta = materialized.meta(identity);
                     previous
                         .remove(identity)
-                        .filter(|row| row.holds(meta, &valid_files))
+                        .filter(|row| row.same_instance(meta))
+                        .and_then(|row| {
+                            if row.files.iter().all(|&file| valid_files[file as usize]) {
+                                return Some(row);
+                            }
+                            if can_defer && !store.is_cache() {
+                                if row.made.as_ref().is_some_and(|made| made.rebind.is_some()) {
+                                    rebind.insert(idx, row);
+                                } else {
+                                    moved.insert(idx);
+                                }
+                            }
+                            None
+                        })
                         .map(|row| {
                             let memo = if store.is_cache() {
                                 memo_hit(index, &row.memo)?
@@ -117,6 +132,7 @@ impl CheckProduct {
             kept.push(row);
         }
         drop(previous);
+        crate::meter::trace::count("release units rebound", rebind.len() as u64);
         crate::meter::trace::count(
             "release units kept",
             kept.iter().filter(|row| row.is_some()).count() as u64,
@@ -128,6 +144,11 @@ impl CheckProduct {
         for (idx, (identity, kept)) in instances.iter().zip(&kept).enumerate() {
             if kept.is_some() {
                 anchored.push(Vec::new());
+                continue;
+            }
+            if let Some(row) = rebind.get(&idx) {
+                let (_, sites) = row.made.as_ref().unwrap().rebind.as_ref().unwrap();
+                anchored.push(sites.anchored_items());
                 continue;
             }
             let body = match materialized.get_opt(identity) {
@@ -225,13 +246,13 @@ impl CheckProduct {
         let phase = crate::meter::trace::span("release unit preparation");
         let write_loose = store.is_cache();
         let mut units = BTreeMap::new();
-        let mut codes = BTreeMap::new();
+        // Both walks return distinct identities in order. Publication reads
+        // these pairs once, without looking up a code by identity.
+        let mut codes = Vec::with_capacity(instances.len());
         let mut memos = BTreeMap::new();
         let mut raw_bodies = BTreeMap::new();
-        let mut deferred_bodies: FxHashMap<
-            ContentHash,
-            (Identity, Arc<crate::instances::RecipeWalk>),
-        > = FxHashMap::default();
+        let mut deferred_bodies: FxHashMap<ContentHash, (u32, Arc<crate::instances::RecipeWalk>)> =
+            FxHashMap::default();
         let mut next = FxHashMap::with_capacity_and_hasher(instances.len(), Default::default());
         for (idx, ((identity, anchored), kept)) in
             instances.iter().zip(&anchored).zip(kept).enumerate()
@@ -257,13 +278,36 @@ impl CheckProduct {
                         .recipe_prior
                         .as_ref()
                         .expect("deferred kept row has a recipe walk");
-                    deferred_bodies
-                        .insert(made.code.body.hash, (identity.clone(), Arc::clone(prior)));
-                    codes.insert(identity.clone(), made.code);
+                    deferred_bodies.insert(
+                        made.code.body.hash,
+                        (materialized.recipe_table[identity], Arc::clone(prior)),
+                    );
+                    codes.push((identity, made.code));
                     next.insert(identity.clone(), row);
                     continue;
                 }
                 None => (),
+            }
+            if let Some(mut row) = rebind.remove(&idx) {
+                let made = row.made.as_mut().unwrap();
+                let (body, sites) = made.rebind.as_ref().unwrap();
+                let bytes: Arc<[u8]> = sites.annex(&sources).encode().into();
+                made.code.annex = ObjectRef {
+                    hash: ObjectKind::Annex.hash(&bytes),
+                    len: bytes.len() as u64,
+                };
+                row.files = unit_files(anchored);
+                row.memo = memo_key(
+                    identity,
+                    materialized.meta(identity),
+                    anchored,
+                    &map,
+                    files.as_ref().unwrap(),
+                )?;
+                raw_bodies.insert(made.code.body.hash, (body.clone(), bytes));
+                codes.push((identity, made.code));
+                next.insert(identity.clone(), row);
+                continue;
             }
             let instance = materialized
                 .get_opt(identity)
@@ -272,13 +316,17 @@ impl CheckProduct {
             let factory = factory_of(identity);
             let memo = match (index, &files) {
                 (Some(index), Some(files)) if identity != entry && factory.is_none() => {
-                    let key = memo_key(identity, instance, anchored, &map, files)?;
+                    let key =
+                        memo_key(identity, materialized.meta(identity), anchored, &map, files)?;
                     if store.is_cache()
                         && let Some(memo) = memo_hit(index, &key)?
                     {
                         memos.insert(identity.clone(), (key, memo));
                         if reusable {
-                            next.insert(identity.clone(), unit_row(instance, anchored, key, None));
+                            next.insert(
+                                identity.clone(),
+                                Box::new(unit_row(instance, anchored, key, None)),
+                            );
                         }
                         continue;
                     }
@@ -345,16 +393,22 @@ impl CheckProduct {
                     },
                 )
             };
-            // In entry-only preparation other units leave only their body/annex
-            // refs in the table so the next edit reuses them without bytes.
             if let Some(key) = memo.filter(|_| reusable) {
+                let rebind = moved
+                    .contains(&idx)
+                    .then(|| (instance.code.clone(), Arc::clone(&instance.pass.sites)));
                 next.insert(
                     identity.clone(),
-                    unit_row(instance, anchored, key, Some(Made { code })),
+                    Box::new(unit_row(
+                        instance,
+                        anchored,
+                        key,
+                        Some(Made { code, rebind }),
+                    )),
                 );
             }
             raw_bodies.insert(code.body.hash, (instance.code.clone(), annex_bytes));
-            codes.insert(identity.clone(), code);
+            codes.push((identity, code));
             if let Some(module) = module {
                 units.insert(
                     identity.clone(),
@@ -435,7 +489,13 @@ impl CheckProduct {
         inline_groups.sort_unstable_by_key(|group| group.hash);
         units.retain(|identity, _| addresses.contains_key(identity));
         crate::meter::trace::count("release assembly units", units.len() as u64);
-        codes.retain(|identity, _| addresses.contains_key(identity));
+        let mut addressed = addresses.keys().peekable();
+        codes.retain(|&(identity, _)| {
+            while addressed.peek().is_some_and(|&id| id < identity) {
+                addressed.next();
+            }
+            addressed.peek().is_some_and(|&id| id == identity)
+        });
         memos.retain(|identity, _| addresses.contains_key(identity));
         Ok(Released {
             units,

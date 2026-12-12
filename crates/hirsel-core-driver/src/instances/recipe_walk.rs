@@ -181,9 +181,9 @@ pub(crate) struct RecipeWalk {
     pub(crate) store_teardown: bool,
     pub(crate) verifier: Option<DefPath>,
     /// Sorted by `RecipeEntry::identity` (matches `reached` order).
-    pub(crate) entries: Vec<RecipeEntry>,
+    entries: Vec<Arc<RecipeEntry>>,
     /// O(1) lookup index into `entries`.
-    index: FxHashMap<Identity, u32>,
+    index: Arc<FxHashMap<Identity, u32>>,
     /// Flat CSR pool of non-foreign child indices into `entries`.
     children_pool: Vec<u32>,
     /// Sparse map from entry index to its foreign child identities.
@@ -267,10 +267,15 @@ impl RecipeWalk {
                 if same_order && old_foreign.is_empty() && instances.foreign.is_empty() {
                     let local = prior.entry_children(old);
                     children_pool.extend_from_slice(local);
-                    entries.push(RecipeEntry {
-                        children_start,
-                        children_len: local.len() as u32,
-                        ..old.clone()
+                    // A changed caller can move the following rows' edge
+                    // ranges even when the identity order stays the same.
+                    entries.push(if old.children_start == children_start {
+                        Arc::clone(&prior.entries[old_idx as usize])
+                    } else {
+                        Arc::new(RecipeEntry {
+                            children_start,
+                            ..old.clone()
+                        })
                     });
                     continue;
                 }
@@ -297,11 +302,11 @@ impl RecipeWalk {
                     tmp_foreign.dedup();
                     foreign_children.insert(new_pos as u32, tmp_foreign.as_slice().into());
                 }
-                entries.push(RecipeEntry {
+                entries.push(Arc::new(RecipeEntry {
                     children_start,
                     children_len: tmp_children.len() as u32,
                     ..old.clone()
-                });
+                }));
             } else {
                 let body = instances.get(identity);
                 for (_, child_id) in body.externals.iter() {
@@ -322,7 +327,7 @@ impl RecipeWalk {
                     tmp_foreign.dedup();
                     foreign_children.insert(new_pos as u32, tmp_foreign.as_slice().into());
                 }
-                entries.push(RecipeEntry {
+                entries.push(Arc::new(RecipeEntry {
                     identity: identity.clone(),
                     own: body.own,
                     record: body.product.as_ref().map(|p| p.record),
@@ -340,7 +345,7 @@ impl RecipeWalk {
                     law_sites: body.pass.law_sites.as_slice().into(),
                     children_start,
                     children_len: tmp_children.len() as u32,
-                });
+                }));
             }
         }
         children_pool.shrink_to_fit();
@@ -349,10 +354,17 @@ impl RecipeWalk {
             "recipe walk closure bytes",
             closures.compressed_bytes() as u64,
         );
-        let mut index = FxHashMap::with_capacity_and_hasher(entries.len(), Default::default());
-        for (i, entry) in entries.iter().enumerate() {
-            index.insert(entry.identity.clone(), i as u32);
-        }
+        let index = if let Some(prior) = prior.filter(|_| same_order) {
+            Arc::clone(&prior.index)
+        } else {
+            Arc::new(
+                entries
+                    .iter()
+                    .enumerate()
+                    .map(|(i, entry)| (entry.identity.clone(), i as u32))
+                    .collect(),
+            )
+        };
         Arc::new(Self {
             image,
             store_teardown,

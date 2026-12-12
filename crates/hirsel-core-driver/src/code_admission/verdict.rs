@@ -15,7 +15,9 @@ enum AdmittedBody {
 pub(crate) struct AdmittedModule {
     source: Option<AdmittedBody>,
     values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
-    decoded: std::sync::OnceLock<hirsel_core_ir::Module>,
+    // A retained member normally never needs its IR. Keep the empty cell
+    // small when moving thousands of units through a Place projection.
+    decoded: std::sync::OnceLock<Box<hirsel_core_ir::Module>>,
 }
 
 impl AdmittedModule {
@@ -46,7 +48,7 @@ impl AdmittedModule {
         Self {
             source: None,
             values: Vec::new(),
-            decoded: std::sync::OnceLock::from(module),
+            decoded: std::sync::OnceLock::from(Box::new(module)),
         }
     }
 
@@ -77,7 +79,7 @@ impl AdmittedModule {
 
     pub(crate) fn decode_fresh(&self) -> hirsel_core_ir::Module {
         if let Some(module) = self.decoded.get() {
-            return module.clone();
+            return (**module).clone();
         }
         let mut module = match self
             .source
@@ -96,11 +98,13 @@ impl AdmittedModule {
     }
 
     pub(crate) fn module(&self) -> &hirsel_core_ir::Module {
-        self.decoded.get_or_init(|| self.decode_fresh())
+        self.decoded.get_or_init(|| Box::new(self.decode_fresh()))
     }
 
     pub(crate) fn into_module(mut self) -> hirsel_core_ir::Module {
-        self.decoded.take().unwrap_or_else(|| self.decode_fresh())
+        self.decoded
+            .take()
+            .map_or_else(|| self.decode_fresh(), |module| *module)
     }
 }
 
@@ -231,6 +235,12 @@ pub(crate) struct ExportClosure<M> {
     pub addresses: Arc<BTreeMap<Identity, ContentHash>>,
 }
 
+enum Projection {
+    Eager,
+    LazyAnnexes,
+    LazyServe,
+}
+
 impl VerifiedRelease {
     pub fn root(&self) -> ContentHash {
         self.root
@@ -256,7 +266,15 @@ impl VerifiedRelease {
             .position(|e| e.is_serve())
             .expect("verified Serve");
         let groups = std::mem::take(&mut self.export_groups[main]);
-        self.project_groups(groups, |_| (), lazy)
+        self.project_groups(
+            groups,
+            |_| (),
+            if lazy {
+                Projection::LazyServe
+            } else {
+                Projection::Eager
+            },
+        )
     }
 
     fn place_bodies_with(
@@ -298,7 +316,15 @@ impl VerifiedRelease {
         module: impl FnMut(AdmittedModule) -> M,
     ) -> ExportClosure<M> {
         let groups = std::mem::take(&mut self.export_groups[export]);
-        self.project_groups(groups, module, lazy_annexes)
+        self.project_groups(
+            groups,
+            module,
+            if lazy_annexes {
+                Projection::LazyAnnexes
+            } else {
+                Projection::Eager
+            },
+        )
     }
 
     pub(crate) fn serve_body(&self) -> (&DecodedBody, &Annex) {
@@ -310,37 +336,50 @@ impl VerifiedRelease {
         module: impl FnMut(AdmittedModule) -> M,
     ) -> Option<ExportClosure<M>> {
         let groups = self.place_groups.take()?;
-        Some(self.project_groups(groups, module, false))
+        Some(self.project_groups(groups, module, Projection::Eager))
     }
 
     fn project_groups<M>(
         &mut self,
         groups: Vec<usize>,
         mut module: impl FnMut(AdmittedModule) -> M,
-        lazy: bool,
+        projection: Projection,
     ) -> ExportClosure<M> {
         let serve_id = self.recipe.serve().map(|e| e.identity.clone());
         let mut bodies: rustc_hash::FxHashMap<_, _> = self
             .recipe
             .bodies
             .iter()
-            .copied()
-            .zip(std::mem::take(&mut self.bodies))
-            .map(|(code, body)| (code.body.hash, (code, body)))
+            .enumerate()
+            .map(|(i, code)| (code.body.hash, i))
             .collect();
-        let mut addresses = BTreeMap::new();
-        let mut units = BTreeMap::new();
-        let mut members = Vec::new();
+        let mut members = Vec::with_capacity(bodies.len());
         for index in groups {
-            let group = &self.groups[index];
-            for (i, member) in group.members.iter().enumerate() {
-                let (code, body) = bodies.remove(&member.body).expect("admitted member");
-                members.push((index, i, code, body));
+            for (i, member) in self.groups[index].members.iter().enumerate() {
+                let ordinal = bodies.remove(&member.body).expect("admitted member");
+                members.push((index, i, ordinal));
             }
         }
-        // Visit packed bodies in pack-chunk order so a single-chunk cache avoids thrashing.
-        members.sort_by_key(|(_, _, code, _)| code.pack);
-        for (index, i, code, body) in members {
+        drop(bodies);
+        // Only lazy Serve does no pack I/O. Sort its indices once to bulk-load
+        // both identity maps. Other callers can read modules in the callback
+        // even with lazy annexes, so visit each pack together.
+        if matches!(projection, Projection::LazyServe) {
+            members
+                .sort_unstable_by(|a, b| self.bodies[a.2].identity.cmp(&self.bodies[b.2].identity));
+        } else {
+            members.sort_by_key(|&(_, _, ordinal)| self.recipe.bodies[ordinal].pack);
+        }
+        let mut bodies: Vec<_> = std::mem::take(&mut self.bodies)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut addresses = Vec::with_capacity(members.len());
+        let mut builtin_addresses = rustc_hash::FxHashMap::default();
+        let mut units = Vec::with_capacity(members.len());
+        for (index, i, ordinal) in members {
+            let code = self.recipe.bodies[ordinal];
+            let body = bodies[ordinal].take().expect("unique admitted member");
             let member = &self.groups[index].members[i];
             let BodySummary {
                 identity,
@@ -352,17 +391,20 @@ impl VerifiedRelease {
                 export_decl,
                 ..
             } = body;
-            addresses.insert(
+            addresses.push((
                 identity.clone(),
                 Group::member_address(self.group_hashes[index], i as u32),
-            );
+            ));
             let mut builtins = Vec::new();
             let mut builtin_identities = Vec::new();
             for (slot, binding) in slots.iter().zip(&member.slots) {
                 if let Binding::Builtin(number) = binding {
-                    let address =
-                        hirsel_core_ir::builtin_address(&slot.identity).expect("admitted builtin");
-                    addresses.insert(slot.identity.clone(), address);
+                    builtin_addresses
+                        .entry(slot.identity.clone())
+                        .or_insert_with(|| {
+                            hirsel_core_ir::builtin_address(&slot.identity)
+                                .expect("admitted builtin")
+                        });
                     builtin_identities.push(slot.identity.clone());
                     builtins.push(*number);
                 }
@@ -370,13 +412,13 @@ impl VerifiedRelease {
             let values: Vec<_> = constant_slots.into_iter().zip(values).collect();
             let annex = if serve_id.as_ref() == Some(&identity) {
                 AdmittedAnnex::decoded(Arc::clone(&self.serve_entry.1))
-            } else if lazy {
+            } else if !matches!(projection, Projection::Eager) {
                 AdmittedAnnex::stored(Arc::clone(&self.source), code, function_count, export_decl)
             } else {
                 AdmittedAnnex::read(&self.source, &code, function_count)
             };
             let admitted = AdmittedModule::new(Arc::clone(&self.source), code, values.clone());
-            units.insert(
+            units.push((
                 identity,
                 AssemblyUnit {
                     code,
@@ -398,11 +440,13 @@ impl VerifiedRelease {
                     builtin_identities,
                     has_pack_exports,
                 },
-            );
+            ));
         }
         self.source.clear_pack_cache();
+        let mut addresses: BTreeMap<_, _> = addresses.into_iter().collect();
+        addresses.extend(builtin_addresses);
         ExportClosure {
-            units,
+            units: units.into_iter().collect(),
             addresses: Arc::new(addresses),
         }
     }

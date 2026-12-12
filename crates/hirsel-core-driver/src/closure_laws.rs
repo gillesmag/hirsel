@@ -801,8 +801,9 @@ pub fn scale(x: u64) -> u64 { x + main.LIMIT }
 "#;
     let main_base = r#"
 pub const LIMIT: u64 = 10u64
+fn unchanged(x: u64) -> u64 { x + 1u64 }
 fn main() -> Result[(), ()] {
-    let v = helper.bump(helper.scale(helper.tag::[u8]()))
+    let v = unchanged(helper.bump(helper.scale(helper.tag::[u8]())))
     assert(v > 0u64)
     Ok(())
 }
@@ -813,12 +814,15 @@ fn main() -> Result[(), ()] {
     let main_line_shift = format!("\n\n\n{main_const_edit}");
     let main_refused = "fn main() -> Result[(), ()] { let x: u64 = true; Ok(()) }\n";
 
-    let steps: [(&str, &str, &str, bool); 5] = [
+    let shifted = format!("\n{helper_base}");
+    let steps: [(&str, &str, &str, bool); 7] = [
         ("initial", main_base, helper_base, false),
         ("body edit", &main_body_edit, helper_base, true),
         ("generic edit", &main_generic_edit, helper_base, true),
         ("const edit", &main_const_edit, helper_base, true),
         ("line shift", &main_line_shift, helper_base, true),
+        ("shift helper", &main_line_shift, &shifted, true),
+        ("restore helper", &main_line_shift, helper_base, true),
     ];
 
     for (label, main_src, helper_src, expect_reuse) in steps {
@@ -851,10 +855,10 @@ fn main() -> Result[(), ()] {
         assert!(warm_law_sites.is_empty(), "{label}: law sites");
         if expect_reuse {
             assert!(recipe_hits > 0, "{label}: expected recipe walk hits");
-            assert!(
-                kept_units > 0,
-                "{label}: expected durable-store release units kept"
-            );
+            assert!(kept_units > 0, "{label}: no release units kept");
+        }
+        if label == "restore helper" {
+            assert!(crate::meter::trace::work("release units rebound") > 0);
         }
     }
 

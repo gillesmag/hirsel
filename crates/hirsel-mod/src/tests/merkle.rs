@@ -176,3 +176,31 @@ fn tampered_or_cut_short_file_falls_back_soundly() {
     );
     assert_eq!(cold.digest, crate::digest(file.get_ref()));
 }
+
+#[test]
+fn fixup_order_tracks_moved_sites_and_current_values_across_writes() {
+    let mut img = sized(3);
+    let mut file = Cursor::new(Vec::new());
+    let mut state = None;
+    let fixup = img.text_fixups[0];
+    let last = (2 * BLOCK + 8) as u32;
+    for sites in [
+        vec![last, 24, 8],
+        vec![last, 24, 8],
+        vec![24, last, 8],
+        vec![8, 24],
+        vec![last, 8],
+    ] {
+        img.text_fixups = sites
+            .into_iter()
+            .map(|site| crate::Fixup { site, ..fixup })
+            .collect();
+        img.text_fixups[0].addend += img.data_fixups[0].addend;
+        img.data_fixups[0].addend ^= 4;
+        img.write_and_digest_over_ref(&mut file, &mut state, None)
+            .unwrap();
+        let mut expected = img.clone();
+        expected.text_fixups.sort_by_key(|f| f.site);
+        assert_eq!(file.get_ref(), &expected.encode());
+    }
+}

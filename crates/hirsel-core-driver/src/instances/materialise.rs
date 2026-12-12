@@ -22,7 +22,7 @@ pub(crate) fn bind_values(module: &mut Module, values: &[(DefPath, hirsel_core_i
 
 pub(super) struct MaterializedModule {
     pub(super) sites: Arc<CompactSites>,
-    decoded: std::sync::OnceLock<Module>,
+    decoded: std::sync::OnceLock<Box<Module>>,
 }
 
 impl MaterializedModule {
@@ -44,7 +44,7 @@ impl MaterializedModule {
         self.decoded.get_or_init(|| {
             let mut module = self.sites.restore(&code.bytes());
             bind_values(&mut module, values.as_deref().unwrap_or_default());
-            module
+            Box::new(module)
         })
     }
     /// The module, decoded afresh from a compact recipe and not kept, so a
@@ -55,7 +55,7 @@ impl MaterializedModule {
         values: &Bindings,
     ) -> std::borrow::Cow<'a, Module> {
         use std::borrow::Cow;
-        self.decoded.get().map_or_else(
+        self.decoded.get().map(Box::as_ref).map_or_else(
             || {
                 let mut module = self.sites.restore(&code.bytes());
                 bind_values(&mut module, values.as_deref().unwrap_or_default());

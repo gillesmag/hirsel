@@ -535,6 +535,7 @@ where
             }
         }
     }
+    drop((definers, consts));
     let mut pointer_cells: FxHashMap<ContentHash, usize> = FxHashMap::default();
     let mut pointer_of: Vec<(Target, usize)> = Vec::with_capacity(at.pointers.len());
     for &target in at.pointers.keys() {
@@ -564,6 +565,9 @@ where
         });
         pointer_of.push((target, cell));
     }
+
+    let pointer_count = pointer_cells.len();
+    drop((part_keys, pointer_cells));
 
     // Pass 1: place the cells. Text holds a 16-byte stub slot for every slot in
     // data, then the text cells; data holds the slots, then the data cells.
@@ -595,6 +599,7 @@ where
     } else {
         (cells::place(&data_items, density, 8)?, 0)
     };
+    drop((text_items, data_items));
     let text_base = (16 * u64::from(at.row_count)).next_multiple_of(PAGE.max(text_align));
     let data_start = slots.next_multiple_of(PAGE.max(data_align));
     let new_text_len = offset32(text_base.saturating_add(text_placed.len), "text")? as usize;
@@ -629,6 +634,7 @@ where
             }
         }
     }
+    drop((text_cells, text_placed));
     let cell_starts: Vec<u64> = data_placed
         .offsets
         .iter()
@@ -645,18 +651,11 @@ where
             });
         }
     }
-    let mut deduped_sections: Vec<(Part, std::ops::Range<usize>)> = Vec::new();
-    for &(part, cell) in &deduped {
+    drop(data_placed);
+    for (part, cell) in deduped {
         at.set_start(part, cell_starts[cell]);
-        if retain_layout {
-            let DataCell::Section(_, len) = data_cells[cell] else {
-                unreachable!("a constant's cell is a section")
-            };
-            let buf_start = (cell_starts[cell] - slots) as usize;
-            deduped_sections.push((part, buf_start..buf_start + len));
-        }
     }
-    for &(target, cell) in &pointer_of {
+    for (target, cell) in pointer_of {
         at.pointers.insert(target, cell_starts[cell]);
     }
     for &row in &ordered_row_stubs {
@@ -697,7 +696,7 @@ where
         ),
         new_data_len,
         stub_fixups,
-        pointer_cells.len(),
+        pointer_count,
         text_fixups_cap,
         data_fixups_cap,
         prior,
@@ -742,14 +741,9 @@ where
         }
     }
 
-    // Keep the ranges in the linked image. The member objects still own their input bytes.
-    let next_layout = retain_layout.then(|| {
-        Layout::from_sections(
-            loaded.expect("retained layout requires loaded members"),
-            &kept_sections,
-            deduped_sections,
-        )
-    });
+    drop((cell_starts, data_cells));
+    let next_layout = retain_layout
+        .then(|| Layout::from_members(loaded.expect("retained layout requires loaded members")));
 
     // Freeze Pass-1 state for lock-free parallel Pass 2.
     let resolved = ResolvedLink {

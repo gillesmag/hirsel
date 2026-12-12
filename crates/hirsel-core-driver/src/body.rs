@@ -9,7 +9,7 @@ use hirsel_core_front::authority_dependencies::Dependencies;
 pub struct DefinitionProduct {
     pub definition: DefPath,
     pub check: CoreCheck,
-    ir: std::sync::OnceLock<Module>,
+    ir: std::sync::OnceLock<Box<Module>>,
     /// Where a record-backed product's IR is read from on demand.
     ir_source: Option<IrSource>,
     /// Set once `read_ir` detects damage and retires the record, so a retained
@@ -351,7 +351,7 @@ impl DefinitionProduct {
             imports_views: crate::instances::view_results::has_imports(&ir),
             definition,
             check,
-            ir: ir.into(),
+            ir: Box::new(ir).into(),
             ir_source: None,
             damaged: std::sync::atomic::AtomicBool::new(false),
             ir_hash: ContentHash::default(),
@@ -493,7 +493,7 @@ impl DefinitionProduct {
             return Ok(ir);
         }
         let ir = self.read_ir()?;
-        Ok(self.ir.get_or_init(|| ir))
+        Ok(self.ir.get_or_init(|| Box::new(ir)))
     }
     /// The body's module, read without keeping it: a walk that visits every
     /// reached body (reach, materialization) holds one decoding at a time.

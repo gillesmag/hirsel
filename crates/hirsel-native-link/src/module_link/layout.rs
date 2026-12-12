@@ -95,12 +95,11 @@ pub(super) struct EditDirty {
     pub(super) data_fixups_parts: Vec<usize>,
 }
 
-/// Section ranges from the last full link. The retained members provide the
-/// original section bytes and keep the range directory's keys valid.
+/// The last full link. Member order indexes the retained placement, including
+/// the shared addresses of deduplicated constants.
 #[derive(Default)]
 pub struct Layout {
     pub(super) members: Vec<Arc<LinkMember>>,
-    ranges: FxHashMap<(usize, usize), (Band, Range<usize>)>,
     pub(super) linked: Option<Linked>,
     /// Why the link that made this layout could not edit the one before it.
     pub(super) refused: Option<&'static str>,
@@ -117,39 +116,10 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub(super) fn from_sections(
-        members: &[Arc<LinkMember>],
-        kept_sections: &[KeptSectionSpec],
-        deduped_sections: Vec<(Part, Range<usize>)>,
-    ) -> Self {
-        let mut ranges =
-            FxHashMap::with_capacity_and_hasher(kept_sections.len(), Default::default());
-        for spec in kept_sections {
-            let member = &members[spec.part.0];
-            let section = member.header.section_at(spec.part.1);
-            ranges.insert(
-                (Arc::as_ptr(member) as usize, section.index as usize),
-                (spec.band, spec.buf_start..spec.buf_start + spec.len),
-            );
-        }
-        for (part, range) in deduped_sections {
-            let member = &members[part.0];
-            let section = member.header.section_at(part.1);
-            ranges.insert(
-                (Arc::as_ptr(member) as usize, section.index as usize),
-                (Band::Data, range),
-            );
-        }
+    pub(super) fn from_members(members: &[Arc<LinkMember>]) -> Self {
         Self {
             members: members.to_vec(),
-            ranges,
-            linked: None,
-            refused: None,
-            write_id: 0,
-            prev_dirty: None,
-            last_dirty: None,
-            reused_sections: 0,
-            relocated_sections: 0,
+            ..Self::default()
         }
     }
 
@@ -496,6 +466,7 @@ impl Layout {
         };
         let mut renamed = FxHashSet::default();
         let mut patches = Vec::new();
+        let slots = 8 * u64::from(linked.at.row_count);
         for (object, (prior, next)) in self.members.iter().zip(members).enumerate() {
             if Arc::ptr_eq(prior, next) {
                 continue;
@@ -570,10 +541,17 @@ impl Layout {
                 {
                     return Err("a member's section shape or relocations changed");
                 }
-                let key = (Arc::as_ptr(prior) as usize, index);
-                let Some((band, range)) = self.ranges.get(&key) else {
+                let part = (object, pos);
+                let Some(band) = linked.at.band_of(part) else {
                     continue;
                 };
+                // Placement includes the import slots. The data buffer starts after them.
+                let address = linked.at.start_of(part).expect("placed section");
+                let start = match band {
+                    Band::Text => address,
+                    Band::Data => address - slots,
+                } as usize;
+                let range = start..start + old.band_len(band) as usize;
                 let raw = next
                     .section_bytes(section)
                     .map_err(|_| "a member's section has no bytes")?;
@@ -614,10 +592,9 @@ impl Layout {
                         }
                     }
                 };
-                patches.push((*band, range.clone(), raw, relocated));
+                patches.push((band, range, raw, relocated));
             }
         }
-        let slots = 8 * u64::from(linked.at.row_count);
         let text_len = hirsel_mod::TextBand::byte_len(&linked.image.text) as u64;
         let data_len = linked.image.data.len() as u64;
         let mut text_align = u64::from(linked.image.header.text_align);

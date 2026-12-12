@@ -434,7 +434,14 @@ impl Driver {
                 .collect();
         }
         result.bytes = bytes_total;
-        result.image = image.clone();
+        // The dev session keeps the composed directory and relocation tables.
+        // Scope the cold walk's decoded definition heads to the check product:
+        // the next walk uses recipe entries and demands only changed bodies.
+        result.image = if dev.is_some() {
+            image.as_ref().map(|i| Arc::new(i.prebuild_reader()))
+        } else {
+            image.clone()
+        };
         result.prepared_image = prepared_image;
         result.check_store = Some(store.clone());
         result.authority_report = report_authority;

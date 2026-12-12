@@ -439,8 +439,8 @@ impl CheckProduct {
                 .map_err(NativeStop::Entry)?;
         }
         let mut bodies: BTreeMap<_, _> = codes
-            .values()
-            .map(|&code| (code.body.hash, code))
+            .iter()
+            .map(|&(_, code)| (code.body.hash, code))
             .chain(
                 memos
                     .values()
@@ -469,7 +469,7 @@ impl CheckProduct {
             store,
             &mut values,
             &reached.materialized,
-            codes.keys().chain(memos.keys()),
+            codes.into_iter().map(|(id, _)| id).chain(memos.keys()),
         )?;
         let serve = if let Some(selection) = &self.serving_selection {
             let binding = self.placement_binding(selection, &addresses)?;
@@ -495,6 +495,7 @@ impl CheckProduct {
                 let meta = &self.export_declarations[&declared.path];
                 let identity = Identity::plain(declared.path.clone());
                 let mut replay_instances;
+                let replay_order;
                 let materialized;
                 let mut released = if role == Role::Replay {
                     let adapter =
@@ -535,8 +536,8 @@ impl CheckProduct {
                         hirsel_guard::jobs(),
                         &|_, _| {},
                     );
-                    let instances = instances.map_err(|e| NativeStop::Entry(e.to_string()))?;
-                    if !replay_instances.foreign.is_empty() || !instances.contains(&identity) {
+                    replay_order = instances.map_err(|e| NativeStop::Entry(e.to_string()))?;
+                    if !replay_instances.foreign.is_empty() || !replay_order.contains(&identity) {
                         return Err(NativeStop::Entry("invalid offline Replay closure".into()));
                     }
                     if let (Some(slot), Some(next_walk)) = (replay_slot, next_walk) {
@@ -546,7 +547,7 @@ impl CheckProduct {
                     materialized = &replay_instances;
                     self.release_instance_units(
                         &[identity.clone(), adapter],
-                        &instances,
+                        &replay_order,
                         materialized,
                         store,
                         Some(RootAnnex::Export(meta)),
@@ -608,8 +609,13 @@ impl CheckProduct {
                         .map(|row| (row.hash, row)),
                 );
                 foreign_functions.extend(reached.materialized.foreign.iter().cloned());
-                store_values(store, &mut values, materialized, released.codes.keys())?;
-                for code in released.codes.into_values() {
+                store_values(
+                    store,
+                    &mut values,
+                    materialized,
+                    released.codes.iter().map(|&(id, _)| id),
+                )?;
+                for (_, code) in released.codes {
                     bodies.entry(code.body.hash).or_insert(code);
                 }
                 for (hash, payload) in released.raw_bodies {
@@ -720,7 +726,8 @@ impl CheckProduct {
             .unwrap_or_else(crate::reachability::default_target)
             .into();
         let load_missing = |body: ObjectRef, annex: ObjectRef| -> io::Result<packed::Payload> {
-            if let Some((identity, prior)) = deferred_bodies.get(&body.hash) {
+            if let Some((row, prior)) = deferred_bodies.get(&body.hash) {
+                let identity = &prior.entry(*row as usize).identity;
                 let made = self
                     .materialize_from_walk(identity, prior, build_target, prior.store_teardown)
                     .map_err(|e| io::Error::other(e.to_string()))?;
@@ -829,16 +836,16 @@ impl CheckProduct {
     /// entry's checked parameters and error description. A unit
     /// other than the entry whose memo `index` holds, with its body and annex
     /// still in `store`, is taken from it and not prepared.
-    pub(super) fn release_units(
+    pub(super) fn release_units<'a>(
         &self,
         entry: &Identity,
-        reached: &Reachable<'_>,
+        reached: &'a Reachable<'_>,
         store: &CodeStore,
         root_annex: Option<RootAnnex<'_>>,
         index: Option<&Memos>,
         preparation: UnitPreparation,
         coverage: Option<&hirsel_core_ir::coverage::Scope>,
-    ) -> Result<Released, NativeStop> {
+    ) -> Result<Released<'a>, NativeStop> {
         self.release_instance_units(
             std::slice::from_ref(entry),
             reached.require()?,
@@ -945,15 +952,14 @@ fn store_values<'a>(
 /// A closure's units ([`CheckProduct::release_units`]): those prepared now,
 /// those an earlier publication's memo gave, its groups and each unit's
 /// address.
-pub(super) struct Released {
+pub(super) struct Released<'a> {
     pub(super) units: BTreeMap<Identity, Unit>,
-    codes: BTreeMap<Identity, BodyRef>,
+    codes: Vec<(&'a Identity, BodyRef)>,
     memos: Hits,
     groups: Vec<ObjectRef>,
     inline_groups: Vec<wire::InlineGroup>,
     raw_bodies: BTreeMap<ContentHash, crate::code_admission::packed::Payload>,
-    deferred_bodies:
-        rustc_hash::FxHashMap<ContentHash, (Identity, Arc<crate::instances::RecipeWalk>)>,
+    deferred_bodies: rustc_hash::FxHashMap<ContentHash, (u32, Arc<crate::instances::RecipeWalk>)>,
     addresses: Arc<BTreeMap<Identity, ContentHash>>,
     /// The source rows of the files the units' sites are in.
     pub(super) files: Vec<wire::SourceRow>,

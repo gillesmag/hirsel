@@ -625,9 +625,7 @@ fn assemble_place_closure(
         let objects = ranges.into_iter().map(ColdInput::Prepared).collect();
         (PlaceInputs::Cold(objects), symbols, sites, compiled, false)
     } else {
-        let mut bound = BTreeMap::new();
         let phase = crate::meter::trace::span("Place member emission");
-        let mut objects = Vec::with_capacity(export.units.len());
         let facts: Vec<_> = if let Some(mut precomputed) = precomputed_facts {
             export
                 .units
@@ -665,10 +663,14 @@ fn assemble_place_closure(
         drop(body_source);
         drop(facts);
         drop(contracts);
-        for (identity, member, sites) in placed {
-            objects.push(member);
-            bound.insert(identity, sites);
-        }
+        let mut objects = Vec::with_capacity(placed.len());
+        let bound = placed
+            .into_iter()
+            .map(|(identity, member, sites)| {
+                objects.push(member);
+                (identity, sites)
+            })
+            .collect();
         drop(phase);
         let phase = crate::meter::trace::span("Place carriers and sites");
         let sources = place_members::ProjectionSources::for_members(
