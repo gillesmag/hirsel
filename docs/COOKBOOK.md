@@ -615,7 +615,7 @@ Values sent through `conn.send` or moved into `task.spawn_unit` follow one trans
 | Type | Transfer across units | Notes |
 | --- | --- | --- |
 | `Bytes`, `String`, `List[T: cross]` | Copied, charged to the receiving unit's limit | Independent storage in each unit ([CONC-15](spec/tasks.md#conc-15-units)) |
-| `Shared[Bytes]` / `Shared[T]` | Live zero-copy holder; payload stays charged to its home unit | Replaying a foreign `Shared` whose payload owns heap storage (such as `Bytes`) is currently refused ([recording](recording.md#replay-of-a-run-with-helpers)) |
+| `Shared[Bytes]` / `Shared[T]` | Live zero-copy holder; payload stays charged to its home unit | Replays: foreign `Shared[Bytes]` and nested-owner `Shared[T]` payloads unpack from `BLOB_STREAM` into per-unit stand-in nodes ([recording](recording.md#replay-of-a-run-with-helpers)) |
 | Whole native plain TCP `Socket` / `Listener` | Movable across units | Split after transfer inside the receiving unit |
 | `ReadHalf` / `WriteHalf`, TLS sockets, virtual-provider sockets/listeners | Refused with `UnitSocket` | Run stop ([FAIL-15](spec/failure.md#fail-15-run-stops)) |
 
