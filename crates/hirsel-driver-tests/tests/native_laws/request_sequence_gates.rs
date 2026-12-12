@@ -68,7 +68,7 @@ const GATES: &[(&str, Gate)] = &[
     ("generic_instance_new_type", Gate::Fast),
     ("generic_refused_then_demanded", Gate::Fallback), // 1039: fast; a module of A is refused (v3.1 condition 4)
     ("generic_transitive", Gate::Fast),
-    ("global_summary_refusal", Gate::Fallback), // 1039: fast; a module of A is refused (v3.1 condition 4)
+    ("global_summary_refusal", Gate::Fast), // R is plain because its only field is u8
     ("header_alternates", Gate::Fast), // not in 1039: B's shape falls back and does not publish; A' published A's generation
     ("header_respaced", Gate::Fast), // v3.2: the same tokens, so the same shape
     ("header_type_before_function", Gate::Fallback), // 1039: fast; a module of A is refused (v3.1 condition 4)
@@ -131,7 +131,7 @@ const GATES: &[(&str, Gate)] = &[
     ("symbol_body_insertion", Gate::Fast),
     ("symlink_directory", Gate::Fast),
     ("test_added", Gate::Fallback),
-    ("test_body_added", Gate::Fallback), // 1039: fast; a module of A is refused (v3.1 condition 4)
+    ("test_body_added", Gate::Fast), // PROG-4 allows a unit-returning test; only B calls it
     ("test_header_flip", Gate::Fallback),
     ("test_signature_before_reference_order", Gate::Fallback), // 1039: fast; a module of A is refused (v3.1 condition 4)
     ("test_signature_reference_order", Gate::Fallback), // 1039: fast; a module of A is refused (v3.1 condition 4)
@@ -142,7 +142,7 @@ const GATES: &[(&str, Gate)] = &[
     ("unreachable_body_refusal", Gate::Fallback), // 1039: fast; a module of A is refused (v3.1 condition 4)
     ("via_conversion_body", Gate::Fast),
     ("via_representation", Gate::Fallback),
-    ("waits_body", Gate::Fallback), // 1039: fast; a module of A is refused (v3.1 condition 4)
+    ("waits_body", Gate::Fast), // waits is permitted on a non-suspending body
     ("waits_header", Gate::Fallback),
 ];
 

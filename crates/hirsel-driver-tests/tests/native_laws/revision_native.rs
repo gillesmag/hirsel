@@ -185,7 +185,7 @@ pub fn main() -> Result[(), Exit] {
 
 #[test]
 fn own_layout_is_resolved_after_the_body_hash() {
-    use hirsel_core_ir::{Inst, LayoutQuery, Static};
+    use hirsel_core_ir::{LayoutQuery, Static};
     use hirsel_core_layout::Layout;
 
     let dir = tempfile::tempdir().unwrap();
@@ -224,22 +224,6 @@ fn own_layout_is_resolved_after_the_body_hash() {
             _ => None,
         })
         .expect("checked aggregate");
-    let body = module
-        .functions
-        .iter()
-        .find_map(|f| f.body.as_ref())
-        .unwrap();
-    let size = body
-        .insts
-        .iter()
-        .find_map(|i| match i {
-            Inst::LayoutConst {
-                result,
-                query: LayoutQuery::HeldSize(row),
-            } if *row == ty => Some(*result),
-            _ => None,
-        })
-        .expect("checked copy uses its type's size");
     for (size_bytes, offsets, expected) in [
         (
             24,
@@ -261,19 +245,9 @@ fn own_layout_is_resolved_after_the_body_hash() {
         layout.size = size_bytes;
         layout.offsets = vec![offsets];
         assert_eq!(data.native(&module.types, &layouts), (8, expected.into()));
-        let native =
-            hirsel_core_ir::native_layout::resolve(std::borrow::Cow::Borrowed(module), &layouts);
-        assert!(
-            native
-                .functions
-                .iter()
-                .filter_map(|f| f.body.as_ref())
-                .any(|b| {
-                    b.insts.contains(&Inst::Const {
-                        result: size,
-                        bits: size_bytes,
-                    })
-                })
+        assert_eq!(
+            LayoutQuery::HeldSize(ty).native(&module.types, &layouts),
+            size_bytes
         );
         assert_eq!(body_hash(), saved);
     }

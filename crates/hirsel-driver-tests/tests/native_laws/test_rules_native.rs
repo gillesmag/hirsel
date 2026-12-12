@@ -313,8 +313,41 @@ fn program_build_refuses_each_ungranted_parameter_before_output() {
         assert!(stderr.contains("hirsel.hcfg [program]"), "{stderr}");
         assert!(stderr.contains("--dir or --grant"), "{stderr}");
     };
-    refuse(&["build", "work/app", "-o", "program"], &["err", "out"]);
-    let recipe = PackageLaw::pass(law.run(&["build", "work/app", "--emit", "recipe"]));
+    // Explicit program grants are checked before either executable or recipe emission.
+    for args in [
+        ["build", "work/app", "-o", "program"],
+        ["build", "work/app", "--emit", "recipe"],
+    ] {
+        let (status, stdout, stderr) = law.run(&args);
+        assert_eq!(status, Some(1), "{args:?}: {stdout}\n{stderr}");
+        assert!(
+            !law.path("program").exists(),
+            "{args:?} wrote an executable"
+        );
+        assert!(
+            stdout.trim().starts_with("not accepted:"),
+            "{args:?}: {stdout}"
+        );
+        let recipes = law.path("code-store/recipes");
+        assert!(
+            !recipes.exists() || recipes.read_dir().unwrap().next().is_none(),
+            "{args:?} published a recipe"
+        );
+        let diagnostics: Vec<_> = stderr
+            .lines()
+            .filter_map(|line| line.split_once(": CAP-4 ").map(|(_, msg)| msg))
+            .collect();
+        assert_eq!(diagnostics, [("Stderr", "err"), ("Stdout", "out")].map(|(kind, parameter)| format!(
+            "grant `{kind}` for parameter `{parameter}` is not in the run's configuration; add `{kind}` to `program.grants` in `hirsel.hcfg`"
+        )), "{stderr}");
+    }
+    // With no manifest grant policy, an unbound recipe can be published but
+    // must still refuse both missing parameters when assembled.
+    law.manifest("work/app", "local/app", "1.0.0", fields);
+
+    let recipe = PackageLaw::pass(law.run(&[
+        "build", "work/app", "--emit", "recipe", "--grant", "Clock", "--dir", "data",
+    ]));
     refuse(
         &["build", "--recipe", recipe.trim(), "-o", "program"],
         &["err", "out"],
@@ -373,11 +406,19 @@ fn bare_driver_names_link_recovery_options() {
     )
     .unwrap();
     let driver = Path::new("../..").join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap());
-    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+    for (target, archive) in [
+        ("x86_64-unknown-linux-gnu", "HIRSEL_CORE_RT_ARCHIVE"),
+        (
+            "aarch64-unknown-linux-gnu",
+            "HIRSEL_LINK_TEST_AARCH64_RUNTIME",
+        ),
+    ] {
+        let runtime = Path::new("../..").join(std::env::var_os(archive).unwrap());
         let out = std::process::Command::new(&driver)
             .arg("build")
             .arg(dir.path())
-            .args(["--libraries", "../../core", "--target", target])
+            .args(["--libraries", "../../core", "--target", target, "--runtime"])
+            .arg(&runtime)
             .env_remove("LLVM_SYS_231_PREFIX")
             .output()
             .unwrap();

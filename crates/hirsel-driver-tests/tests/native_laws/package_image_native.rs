@@ -483,17 +483,18 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
     assert_package_image_repair(&law, &upper, || build("repair", "app"));
 }
 
-/// The compiler of `law`'s copy of the test installation
-/// (`//:place-test-install`): std product, toolchain package archives and
-/// their package images, laid out as a shipped toolchain.
+/// A writable copy of the compiler with its std product, archives and package images.
 fn installed_compiler(law: &PackageLaw) -> std::path::PathBuf {
+    copy_installed_compiler(law.path("install"))
+}
+
+fn copy_installed_compiler(install: std::path::PathBuf) -> std::path::PathBuf {
     let seed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").expect("test installation"))
         .canonicalize()
         .unwrap();
     // The installation is relocatable and its requests may write it.
-    let install = law.path("install");
     let copied = std::process::Command::new("/bin/sh")
         .args([
             "-c",

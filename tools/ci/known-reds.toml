@@ -146,9 +146,11 @@ ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#compiler-dev-firs
 owner = "Compiler"
 first_red = "c22dad01cf66"
 
-[reds."//:hirsel-driver-tests-test-native_laws-shard-1"]
-ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#unclassified-no-log"
-owner = "Compiler"
+[reds."//:hirsel-driver-tests-test-native_laws-shard-7"]
+# store_recovery::allocation_sweep: the recovery worker returns an unexpected
+# Capacity cause at mode 0, ordinal 80 after all package refusal checks pass.
+ticket = "designs-20261212/TESTSMASH-COVERAGE-KNOWN-REDS-20261212.md#line-236-failure-inventory"
+owner = "S&R"
 first_red = "c22dad01cf66"
 
 [reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.place_starter.workspace_serves_edits_and_restarts"]

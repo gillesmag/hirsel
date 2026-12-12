@@ -302,11 +302,15 @@ fn inspect_reads_a_package_archive_and_a_named_dependency() {
         "dependencies: [(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Archive(\"vendored.hpkg\"), authority: []))],"
     ));
     let expected = "fixture.test/json@1/json/version\tpub fn version() -> u64\n";
-    assert_eq!(
-        PackageLaw::pass(law.run(&["inspect", "vendored.hpkg", "--interface"])),
-        expected
-    );
-    assert_eq!(PackageLaw::pass(law.run(&["inspect", "json"])), expected);
+    for args in [
+        &["inspect", "vendored.hpkg", "--interface"][..],
+        &["inspect", "json"],
+    ] {
+        let interface = PackageLaw::pass(law.run(args));
+        let (header, declaration) = interface.split_once('\n').unwrap();
+        assert_eq!(header, "min_hirsel: 0.6.0", "{args:?}");
+        assert_eq!(declaration, expected, "{args:?}");
+    }
 }
 
 #[test]

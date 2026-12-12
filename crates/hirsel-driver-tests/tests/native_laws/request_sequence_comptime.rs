@@ -222,9 +222,29 @@ fn constant_call_unrelated_body_is_fast_without_evaluations() {
         assert!(stderr.contains("hirsel-request-phases"), "{stderr}");
         serde_json::from_slice::<serde_json::Value>(&metrics.unwrap()).unwrap()
     });
+    // Initializers that call a function run in the evaluator. Literal tables do not.
+    let initializers = [
+        "a.X",
+        "int.DECIMAL_PAIRS",
+        "ryu.WIDE_POWER5",
+        "ryu.POW5_U64",
+        "ryu.DECIMAL",
+        "crc32.TABLE",
+        "crc32c.TABLE",
+        "crc32c.POWERS",
+        "crc64nvme.TABLE",
+        "crc64nvme.POWERS",
+        "mlkem_poly.ZETA",
+        "verify_ed.ORDER",
+        "verify_ed.ONE",
+        "verify_ed.D",
+        "verify_ed.D2",
+        "verify_ed.SQRT_M1",
+    ];
     assert_eq!(
-        measurements[0]["counters"]["constant_runs"], 5,
-        "the cold source check evaluates the app constant, core.int.DECIMAL_PAIRS and three core.ryu tables"
+        measurements[0]["counters"]["constant_runs"],
+        initializers.len(),
+        "cold source initializers: {initializers:?}"
     );
     assert_eq!(measurements[2]["layer_class"], "fast");
     assert_eq!(measurements[2]["counters"]["constant_runs"], 0);

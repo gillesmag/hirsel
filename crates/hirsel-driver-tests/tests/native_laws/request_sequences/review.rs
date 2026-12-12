@@ -72,9 +72,9 @@ pub fn value(p:P)->u64{p.value}"###)), src("hook_a", "core_hook_a.hirsel", false
             pkg("app", &["core"], vec![src("a", "app_a.hirsel", false, lit(r###"fn f(x:Deque[u8])->Deque[u8]{clone(x)}"###))])]),
         check(vec![
             core(vec![src("deque", "core_deque.hirsel", true, repo("core/core/deque.hirsel", r###"clone[T](d: Deque[T]) {
-    let count = list.len(d.ring.raw)"###, r###"clone[T](d: Deque[T]) {
+    let count = d.count"###, r###"clone[T](d: Deque[T]) {
     let _=0u8
-    let count = list.len(d.ring.raw)"###))]),
+    let count = d.count"###))]),
             pkg("app", &["core"], vec![src("a", "app_a.hirsel", false, lit(r###"fn f(x:Deque[u8])->Deque[u8]{clone(x)}"###))])])]),
         seq("clone_winner_order", vec![
         check(vec![

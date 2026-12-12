@@ -80,6 +80,20 @@ GATE_TEST_CASES = {
     },
 }
 
+# Only the listed laws need an installed compiler. Keep the full Place
+# installation for the installed std ownership check.
+DRIVER_IMAGE_CASES = [
+    "native::tests::package_l55_check_library_checks_the_head_over_its_dependencies_images",
+    "native::tests::package_l57_an_installed_toolchain_reads_its_shipped_images",
+    "native::tests::package_l58_non_test_requests_compose_shipped_package_images",
+    "native::tests::tenant_assembly_memory_phases",
+]
+PLACE_INSTALL_CASES = {
+    "hirsel-driver-tests-test-native_laws": {
+        "native::tests::installed_packed_std_owners_match_recipe": "//:place-test-install",
+    } | {case: "//:driver-image-install" for case in DRIVER_IMAGE_CASES},
+}
+
 # Give these laws their own action on the pool.
 POOL_TEST_CASES = {
     "hirsel-cli-launcher-unittest": [
@@ -89,8 +103,8 @@ POOL_TEST_CASES = {
         "launcher::s1_assembly_laws::s1_launcher_single_executor_and_assembly_cache_law",
         "launcher::source_laws::publish_bounds_laws::cold_fleet_place_assembles_under_two_gib",
     ],
-    "hirsel-driver-tests-test-native_laws": [
-        "native::tests::installed_packed_std_owners_match_recipe",
+    "hirsel-driver-tests-test-native_laws": list(PLACE_INSTALL_CASES["hirsel-driver-tests-test-native_laws"].keys()) + [
+        "native::tests::store_recovery::allocation_sweep",
     ],
     "hirsel-core-rt-unittest": ["units::check::tests::" + case for case in [
         "busy_slot_deadline",

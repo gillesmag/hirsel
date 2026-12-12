@@ -853,15 +853,21 @@ pub fn main(tasks: Tasks, c: Clock) -> Result[(), Exit] waits {
     let mib = 1048576.0;
     let reserved = through("peak_callsite", "live_bytes", "one_page");
     let resident = through("peak_callsite", "resident_bytes", "one_page");
-    // The fixture checks a 16 MiB reservation with one pushed byte. Provenance
-    // slice 2b (G-88) zeroes every allocated block, faulting all 16 MiB resident.
+    // Zeroing skips untouched pages of a dedicated anonymous mapping on Linux.
+    // The single push faults one page. Without pagemap, zeroing writes the full span.
+    let page = hirsel_rt_kernel::extent::page_bytes() as f64;
+    let backed = if hirsel_rt_kernel::host::sys::page_map().is_some() {
+        page
+    } else {
+        16.0 * mib
+    };
     assert!(
         (reserved - 16.0 * mib).abs() <= 4096.0,
         "allocated {reserved}"
     );
     assert!(
-        (resident - 16.0 * mib).abs() <= 4096.0,
-        "resident {resident}"
+        (resident - backed).abs() < 1.0,
+        "resident {resident}, expected {backed}"
     );
     let retained = &report.result["peak_callsites"];
     let columns = retained["columns"].as_array().unwrap();

@@ -288,6 +288,7 @@ struct Answer {
 }
 fn answer(product: &CheckProduct, req: &Req, options: Option<&NativeOptions>) -> Answer {
     let check = serde_json::json!({
+        "accepted": product.accepted(),
         "diagnostics": product.machine_diagnostics().unwrap(),
         "incomplete": product.machine_incomplete().unwrap(),
         "resources": product.machine_resources().unwrap(),
@@ -491,6 +492,18 @@ fn run_sequence(
             fresh_store,
             options(&format!("fresh{n}"), req),
         );
+        if n == 1
+            && matches!(
+                seq.name,
+                "global_summary_refusal" | "test_body_added" | "waits_body"
+            )
+        {
+            assert_eq!(
+                fresh.check["accepted"], true,
+                "{}: invalid primer: {}",
+                seq.name, fresh.check
+            );
+        }
         for (path, primed) in [("resident", &resident_answer), ("disk", &disk_answer)] {
             let installed = primed.layer.installed;
             // A request given the image declares over the image's

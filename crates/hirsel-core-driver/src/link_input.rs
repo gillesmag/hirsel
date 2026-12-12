@@ -3,7 +3,7 @@
 //! of this process, however many objects the link has. A link that patches
 //! its last executable (`incremental_link`) reads the members it changes
 //! and never makes the archive.
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 use crate::native::AFTER_CHECK;
 use crate::native::{NativeStop, ObjectProduct};
 use hirsel_core_ir::Identity;
@@ -333,7 +333,7 @@ pub(crate) fn object_members(
     if !refused.is_empty() {
         return Ok(Err(refused));
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     AFTER_CHECK.with(|hook| {
         if let Some(hook) = hook.borrow_mut().as_mut() {
             hook(objects);

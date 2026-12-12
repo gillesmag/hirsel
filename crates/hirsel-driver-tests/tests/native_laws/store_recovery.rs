@@ -7,25 +7,12 @@ const SWEEP: &str = "store@1/store/test_directory_recovery_allocation_sweep";
 fn store_overlay(law: &PackageLaw) -> std::path::PathBuf {
     let source = law.libraries.join("programs/store");
     let overlay = law.path("store");
-    fs::create_dir(&overlay).unwrap();
-    for item in fs::read_dir(&source).unwrap() {
-        let item = item.unwrap();
-        if item.path().extension().is_some_and(|ext| ext == "hirsel") {
-            // Remote execution supplies read-only inputs. Create a writable fixture copy.
-            fs::write(
-                overlay.join(item.file_name()),
-                fs::read(item.path()).unwrap(),
-            )
-            .unwrap();
-        }
-    }
-    // Store's own path dependency sits beside it.
-    let rule = law.path("claim_rule");
-    fs::create_dir(&rule).unwrap();
-    for item in fs::read_dir(law.libraries.join("programs/claim_rule")).unwrap() {
-        let item = item.unwrap();
-        fs::write(rule.join(item.file_name()), fs::read(item.path()).unwrap()).unwrap();
-    }
+    // Include nested refusal fixtures and keep the overlay writable under RE.
+    super::copy_tree(&source, &overlay);
+    super::copy_tree(
+        &law.libraries.join("programs/claim_rule"),
+        &law.path("claim_rule"),
+    );
     law.write(
         "hirsel.hcfg",
         "pkg_v1.Workspace(members: [\"claim_rule\", \"store\"])\n",
@@ -33,11 +20,34 @@ fn store_overlay(law: &PackageLaw) -> std::path::PathBuf {
     overlay
 }
 
+fn executed(stdout: &str, exact: &str) -> serde_json::Value {
+    let report = serde_json::from_str::<serde_json::Value>(stdout).unwrap();
+    let tests = report["result"]["tests"].as_array().unwrap();
+    // Package refusals run even with --exact. Check them separately from the native law.
+    let mut executed = tests.iter().filter(|row| row["refusal"] != true);
+    for row in tests.iter().filter(|row| row["refusal"] == true) {
+        assert_eq!(row["passed"], true, "{row}");
+    }
+    let test = executed.next().expect("missing native law");
+    assert!(executed.next().is_none(), "{stdout}");
+    assert_eq!(test["definition"], exact, "{stdout}");
+    assert_eq!(test["source"], "executed", "{stdout}");
+    assert_eq!(test["status"], 0, "{stdout}");
+    test.clone()
+}
+
 #[test]
 fn allocation_sweep() {
     let law = PackageLaw::new();
     let overlay = store_overlay(&law);
     let source = law.libraries.join("programs/store");
+    // Refusal checks compile the foreign module without the test sources.
+    // Its opaque parameter must be visible in the ordinary overlay too.
+    let sweep = overlay.join("store_recovery_alloc_sweep_laws.hirsel");
+    let body = fs::read_to_string(&sweep).unwrap();
+    let (declaration, laws) = body.split_once("type RecoveryAttempt: send").unwrap();
+    law.write("store/recovery_admission_type.hirsel", declaration);
+    fs::write(sweep, format!("type RecoveryAttempt: send{laws}")).unwrap();
     law.write(
         "store/recovery_admission.hirsel",
         r#"
@@ -121,7 +131,7 @@ static const char abi[sizeof(ABI) - 1] = ABI;
     let sha = hirsel_core_ids::ContentHash(sha.into());
     let manifest = fs::read_to_string(source.join("hirsel.hcfg"))
         .unwrap()
-        .replacen("sources: [", "sources: [(\"recovery_admission.hirsel\", \"recovery_admission\"),", 1)
+        .replacen("sources: [", "sources: [(\"recovery_admission_type.hirsel\", \"store\"), (\"recovery_admission.hirsel\", \"recovery_admission\"),", 1)
         .replacen("tests: Some(Tests(\n        sources: [", "tests: Some(Tests(\n        sources: [(\"store_recovery_alloc_sweep_laws.hirsel\", \"store\"), (\"recovery_sweep_entry.hirsel\", \"store\"),", 1)
         .replacen("grants: [", "grants: [Stdout, Foreign(\"store@1/store/RecoveryAdmissions\"),", 1)
         .replacen("runs: [", &format!("runs: [({SWEEP:?}, TestRun(root_limit: Some(536870912))),"), 1);
@@ -167,11 +177,7 @@ static const char abi[sizeof(ABI) - 1] = ABI;
     command.env("HIRSEL_TEST_ADMISSION_EMISSION", "1");
     let (status, stdout, stderr) = hirsel_native_fixtures::process::tape_request_output(command);
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-    let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
-    let tests = report["tests"].as_array().unwrap();
-    assert_eq!(tests.len(), 1, "{stdout}");
-    assert_eq!(tests[0]["definition"], SWEEP);
-    print!("{}", tests[0]["stdout"].as_str().unwrap());
+    print!("{}", executed(&stdout, SWEEP)["stdout"].as_str().unwrap());
 }
 
 #[test]
@@ -316,9 +322,5 @@ fn test_directory_rotation_refusal(tasks: Tasks, c: Clock, r: Random) -> Result[
         "--rerun",
         "--json",
     ]));
-    let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
-    let tests = report["tests"].as_array().unwrap();
-    assert_eq!(tests.len(), 1, "{stdout}");
-    assert_eq!(tests[0]["definition"], EXACT, "{stdout}");
-    assert_eq!(tests[0]["status"], 0, "{stdout}");
+    executed(&stdout, EXACT);
 }

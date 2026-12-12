@@ -431,29 +431,30 @@ pub fn free(f: Foreign[main.I], take p: foreign.Ptr[main.Obj]) waits\n",
     main("Ok(())");
     let (_, grant_only) = publish();
     assert!(grant_only.foreign_modules.is_empty());
-    let [archive] = grant_only.foreign_archives.as_slice() else {
+    assert!(grant_only.foreign_archives.is_empty());
+    assert!(!store.path(ObjectKind::ForeignArchive, pin).exists());
+    let [grant] = grant_only.launch.grants.as_slice() else {
+        panic!("expected one grant")
+    };
+    assert_eq!(grant.kind, GrantKind::Foreign);
+    assert_eq!(grant.values, ["local/app@1/main/I"]);
+    assert_eq!(grant.archive, None);
+
+    main("let _ = native.value(f); Ok(())");
+    let (root, called) = publish();
+    let [archive] = called.foreign_archives.as_slice() else {
         panic!("expected one pinned archive")
     };
     assert_eq!((archive.hash, archive.len), (pin, bytes.len() as u64));
+    let [bound] = called.launch.grants.as_slice() else {
+        panic!("expected one grant")
+    };
+    assert_eq!((bound.kind, &bound.values), (grant.kind, &grant.values));
+    assert_eq!(bound.archive, Some(*archive));
     assert_eq!(
         std::fs::read(store.path(ObjectKind::ForeignArchive, pin)).unwrap(),
         bytes
     );
-    let [grant] = grant_only.launch.grants.as_slice() else {
-        panic!("expected one grant")
-    };
-    assert_eq!(
-        (grant.kind, grant.values.as_slice(), grant.archive),
-        (
-            GrantKind::Foreign,
-            ["local/app@1/main/I".to_owned()].as_slice(),
-            Some(*archive)
-        )
-    );
-
-    main("let _ = native.value(f); Ok(())");
-    let (root, called) = publish();
-    assert_eq!(called.foreign_archives, grant_only.foreign_archives);
     let [leaf] = called.foreign_modules.as_slice() else {
         panic!("expected one reached module")
     };

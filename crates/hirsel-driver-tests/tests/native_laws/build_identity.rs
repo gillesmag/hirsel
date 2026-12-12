@@ -561,6 +561,7 @@ fn development_link_recapture_preserves_the_observed_recipe() {
             }
             let result = product.build(&entry, &options);
             AFTER_CHECK.with(|hook| hook.borrow_mut().take());
+            assert!(!first.exists(), "the observed linker was never removed");
             if changed {
                 match result {
                     Err(NativeStop::Link(reason)) => {

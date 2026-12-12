@@ -436,28 +436,12 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
     runner.serve_hosted(args, place_setup(dir, clock, random, tasks, args)?)
 }
 "#;
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
-    let seed = repo
-        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").expect("test installation"))
-        .canonicalize()
-        .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let install = dir.path().join("install");
-    let copied = Command::new("/bin/sh")
-        .args([
-            "-c",
-            "mkdir -p \"$2\" && cp -R \"$1\"/. \"$2\" && chmod -R u+w \"$2\"",
-            "install",
-        ])
-        .args([&seed, &install])
-        .status()
-        .unwrap();
-    assert!(copied.success(), "copy place-test-install");
-    let compiler_bin = install.join("hirsel");
-
+    // Keep the installed toolchain and the two assemblies on the test
+    // action's disk scratch. The installation alone occupies over 2 GiB.
+    let cache = std::env::var_os("XDG_CACHE_HOME").expect("test cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let dir = tempfile::tempdir_in(cache).unwrap();
+    let compiler_bin = copy_installed_compiler(dir.path().join("install"));
     let compiler = hirsel_compiler_id::IDENTITY;
     let installed = crate::installation::Installed::discover(&compiler_bin)
         .unwrap()
@@ -475,6 +459,7 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
 
     // Emit the LLVM Place recipe using the installed std/store/runner images.
     let code_dir = dir.path().join("code");
+    let metrics = dir.path().join("recipe-metrics.json");
     let build = Command::new(&compiler_bin)
         .arg("build")
         .arg(&sources)
@@ -490,6 +475,8 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
         ])
         .arg("--code-store")
         .arg(&code_dir)
+        .arg("--metrics")
+        .arg(&metrics)
         .env("XDG_CACHE_HOME", dir.path().join("cache"))
         .env("XDG_DATA_HOME", dir.path().join("data"))
         .env("HIRSEL_MEMORY_LIMIT", "2G")
@@ -498,8 +485,10 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
         .unwrap();
     assert!(
         build.status.success(),
-        "emit recipe failed: {}",
-        String::from_utf8_lossy(&build.stderr)
+        "emit recipe failed ({}): {}\nmetrics: {:?}",
+        build.status,
+        String::from_utf8_lossy(&build.stderr),
+        std::fs::read_to_string(metrics)
     );
     let target = crate::host::HOST_TARGET.triple().to_owned();
     let root = super::recipe_build::parse_root(std::str::from_utf8(&build.stdout).unwrap().trim())
@@ -539,6 +528,7 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
             assemble_place_image(verified, options, &std_library).unwrap()
         })
     };
+    eprintln!("tenant recipe {root}: assembling cold module");
     let ((cold, cold_samples), cold_std) = capture(|| assemble(&options));
     let cold_lowered = super::release::RELEASE_LOWERED.get();
     let cold_peak = super::release::RELEASE_PEAK.get();
@@ -548,8 +538,10 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
         configured_options.output = dir.path().join("place-warm.mod");
     });
     super::release::RELEASE_LOWERED.set(0);
+    eprintln!("tenant cold assembly: {cold_lowered} partitions, peak {cold_peak}");
     let ((warm, warm_samples), warm_std) = capture(|| assemble(&warm_options));
     let warm_lowered = super::release::RELEASE_LOWERED.get();
+    eprintln!("tenant warm assembly: {warm_lowered} partitions");
 
     for samples in [&cold_samples, &warm_samples] {
         assert_eq!(samples.first().unwrap().phase, "admission", "{samples:?}");
