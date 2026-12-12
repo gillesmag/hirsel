@@ -635,13 +635,11 @@ fn detach_reader_blocking(sockets: &mut Sockets, read_key: u64) -> (SharedDetach
     (detached, residual)
 }
 
-/// Fable S0 Gate (Hydra R7 `H-1`): detaching a reader and writer under active load
-/// with concurrent traffic on sibling members in the same `SharedReceive` set cancels
-/// any in-flight `io_uring` multishot receive, awaits its terminal completion, drains
-/// all untaken bytes in stream order into `residual`, rejoins into a live `Socket`,
-/// and proves `taken + residual + post_rejoin_read == all_bytes_sent` byte-for-byte
-/// with zero lost bytes, zero duplicated bytes, zero buffer leaks, and zero hangs
-/// on both `epoll` and `io_uring`.
+/// Detach and rejoin both TCP halves while another stream in the same
+/// `SharedReceive` set stays active. On each backend, the bytes taken before
+/// detachment, returned in `residual`, and read after rejoining must reproduce
+/// the original stream exactly. The rejoined socket must also send a reply,
+/// the sibling stream must arrive intact, and all provided buffers must return.
 fn shared_detach_under_load_preserves_every_byte_and_rejoins(
     sockets: &mut Sockets,
     backend: Backend,

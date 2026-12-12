@@ -1,12 +1,12 @@
-//! Hydra `R7` Slice S0 host-ABI laws for `host.shared_detach_reader` and
-//! `host.shared_detach_writer` (Fable `H-1` contract):
-//! 1. Stream under active load + concurrent sibling traffic -> detach reader (growing
-//!    0-capacity `residual: Bytes` via task heap) + detach writer -> `net.join` ->
-//!    read remainder via `host.recv_bounded` -> assert `taken + residual + post == sent`
-//!    and verify `TcpOptions` + `TcpKernelCharge` survive intact.
-//! 2. `Member.done` (already EOF) returns `NetError::Reset` (never a live `ReadHalf`).
-//! 3. Non-plain-TCP (Unix stream) returns `Other(OPTION_UNSUPPORTED)` leaving member intact.
-//! 4. Missing keys return `Other(ENOENT)`.
+//! Host tests for detaching and rejoining shared TCP halves.
+//!
+//! With another stream active, the rejoined socket retains its TCP options.
+//! Bytes read before detachment, returned in `residual`, and read after rejoining
+//! must reproduce the sent stream in order. The sibling stream stays intact.
+//!
+//! Detaching a reader after EOF returns `NetError::Reset`. Missing keys return
+//! `Other(ENOENT)`. Unix stream halves remain registered when detachment returns
+//! `Other(OPTION_UNSUPPORTED)`.
 use hirsel_core_net::{
     Rule, RuleView,
     tcp_options::{OPTION_UNSUPPORTED, TcpOptions, TcpOptionsAbi},

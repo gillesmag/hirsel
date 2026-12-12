@@ -1,4 +1,4 @@
-//! Live half detachment from `SharedReceive` (`NET-20`, Hydra `R7` Slice S0).
+//! Detaching socket halves from `SharedReceive` without losing unread bytes (`NET-20`).
 //!
 //! Detaching a read half cancels any active `io_uring` multishot receive, waits
 //! for its terminal `!F_MORE` completion, drains every untaken queued/in-flight

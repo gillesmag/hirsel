@@ -1,4 +1,4 @@
-//! Live detachment of plain TCP halves from `SharedReceive` (`NET-20`, Hydra `R7` Slice S0).
+//! Detaching live plain TCP halves from `SharedReceive` (`NET-20`).
 //!
 //! `shared_detach_reader` cancels any in-flight receive (including Linux `io_uring`
 //! multishot `RecvMulti`), waits for its terminal completion, appends all untaken
