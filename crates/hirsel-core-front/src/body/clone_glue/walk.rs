@@ -10,12 +10,9 @@
 //! on with the next part.
 //!
 //! An entry's frame has its parts before the entry's index complete; the part at the
-//! index is in progress, and until it is replaced the copy's bytes still name the
-//! original's (MEM-17), so a pointer equal to the original's was not yet replaced. A
-//! refusal (`Capacity`, MEM-21, or a work step, MEM-30) unwinds: each popped frame
-//! frees the block of its part in progress when the copy's pointer differs from the
-//! original's, drops its complete parts, and frees a sequence's new block. So a refused
-//! clone leaves the original intact and holds nothing, at any depth.
+//! index is in progress. A box starts null so the two frame cursors never share
+//! a node. On refusal (Capacity or MEM-30), each popped frame frees its in-progress
+//! box if allocated, drops complete parts and frees any new sequence block.
 use super::*;
 use hirsel_core_ir::RtOp;
 
@@ -174,7 +171,7 @@ impl Derive<'_> {
                 .get(&c.body.pools.values)
                 .unwrap()
                 .to_vec();
-            self.undo(c, undo, ps[0], ps[1], ps[2])?;
+            self.undo(c, undo, ps[1], ps[2])?;
             c.jump(m.unwind, &[]);
         }
         c.unwind = saved;
@@ -284,14 +281,13 @@ impl Derive<'_> {
             .enumerate()
         {
             if self.owns(field, &mut vec![]) {
-                if matches!(field, FieldTy::Array(..)) && self.descends(m, field) {
+                if matches!(field, FieldTy::Array(..) | FieldTy::Box(_)) && self.descends(m, field)
+                {
                     let to = self.field_place(c, u, case, b, j as u32, field)?;
-                    self.copy_without_carriers(c, field, to, from)?;
+                    self.init_placeholder(c, field, to, from)?;
                     continue;
                 }
-                if (self.fills(field) || matches!(field, FieldTy::Array(..)))
-                    && !(matches!(field, FieldTy::Box(_)) && self.descends(m, field))
-                {
+                if self.fills(field) || matches!(field, FieldTy::Array(..)) {
                     continue;
                 }
             }
@@ -548,14 +544,14 @@ impl Derive<'_> {
             let push = c.block(&[]);
             c.branch(more_x, push, m.dispatch);
             c.start(push);
-            // Item i goes in as the original's bytes, then is replaced in place:
+            // Push a placeholder for item i, then fill it in place:
             // the copy was made with the original's length in capacity.
             let place = field_place_ty(self.module, &mut self.recipes, item)?;
             let px_raw = c.sub_addr(ax, &[Step::Deref, Step::Index(i)], place);
             let px_ptr = c.pointer_of(self.module, px_raw);
             let px = c.address(px_ptr, place);
-            let (slot, whole, lent) = self.item_slot(c, item)?;
-            self.copy_without_carriers(c, item, lent, px)?;
+            let (slot, whole, part) = self.item_slot(c, item)?;
+            self.init_placeholder(c, item, part, px)?;
             let len_y = c.read_seq_word(ay, SeqWord::Len, u);
             let cap_y = c.read_seq_word(ay, SeqWord::Cap, u);
             let room = c.compare(CompareOp::Lt, len_y, cap_y);
@@ -622,10 +618,23 @@ impl Derive<'_> {
         Ok(())
     }
 
-    /// Free `block`, taken from the copy, charged `charge` when it differs from the
-    /// original's `old`: the copy's own block, not the original's lent one.
-    fn free_replaced(c: &mut Code, old: ValueId, block: ValueId, charge: ValueId) {
-        let replaced = c.compare(CompareOp::Ne, old, block);
+    fn empty_box(c: &mut Code, ty: Ty) -> ValueId {
+        let null = c.value(ty);
+        c.inst(Inst::Const {
+            result: null,
+            bits: 0,
+        });
+        null
+    }
+
+    /// The child frame already undid the contents of an admitted node.
+    /// A step or allocation refusal before installation leaves the marker.
+    fn undo_box(&mut self, c: &mut Code, at: AddressId, t: TypeRef) {
+        let ty = node_ptr(self.module, FieldTy::Box(t));
+        let block = c.take_at(at, ty);
+        let null = Self::empty_box(c, ty);
+        let charge = c.constant(self.box_charge(TypeId(t.0)));
+        let replaced = c.compare(CompareOp::Ne, null, block);
         let (yes, join) = (c.block(&[]), c.block(&[]));
         c.branch(replaced, yes, join);
         c.start(yes);
@@ -634,55 +643,23 @@ impl Derive<'_> {
         c.start(join);
     }
 
-    /// Undo a popped frame with words `w0`, `w1` and index `i`; the block stays open.
+    /// Undo a popped frame using only its destination cursor and index.
     fn undo(
         &mut self,
         c: &mut Code,
         undo: &Undo,
-        w0: ValueId,
         w1: ValueId,
         i: ValueId,
     ) -> Result<(), &'static str> {
         match undo {
             Undo::Node { u, case, done, at } => {
                 if let FieldTy::Box(t) = &at.1 {
-                    let after_free = if let Some(k) = *case {
-                        let base_w1 = c.address(w1, PlaceTy::Declared(*u));
-                        c.inst(Inst::SetCase {
-                            address: base_w1,
-                            case: k,
-                        });
-                        let base_w0 = c.address(w0, PlaceTy::Declared(*u));
-                        let tag = c.value(Ty::Scalar(Scalar::U32));
-                        c.inst(Inst::Case {
-                            result: tag,
-                            address: base_w0,
-                        });
-                        let want = c.value(Ty::Scalar(Scalar::U32));
-                        c.inst(Inst::Const {
-                            result: want,
-                            bits: k as u64,
-                        });
-                        let ok = c.compare(CompareOp::Eq, tag, want);
-                        let yes = c.block(&[]);
-                        let join = c.block(&[]);
-                        c.branch(ok, yes, join);
-                        c.start(yes);
-                        Some(join)
-                    } else {
-                        None
-                    };
-                    let x = self.field_place(c, *u, *case, w0, at.0, &at.1)?;
-                    let y = self.field_place(c, *u, *case, w1, at.0, &at.1)?;
-                    let nty = node_ptr(self.module, at.1.clone());
-                    let old = c.read_at(x, nty);
-                    let block = c.take_at(y, nty);
-                    let charge = c.constant(self.box_charge(TypeId(t.0)));
-                    Self::free_replaced(c, old, block, charge);
-                    if let Some(join) = after_free {
-                        c.jump(join, &[]);
-                        c.start(join);
+                    if let Some(case) = *case {
+                        let address = c.address(w1, PlaceTy::Declared(*u));
+                        c.inst(Inst::SetCase { address, case });
                     }
+                    let y = self.field_place(c, *u, *case, w1, at.0, &at.1)?;
+                    self.undo_box(c, y, *t);
                 }
                 self.drop_done(c, *u, *case, done, w1)
             }
@@ -693,7 +670,6 @@ impl Derive<'_> {
                 wrap,
             } => {
                 let u = Ty::Scalar(Scalar::U64);
-                let ax = c.address(w0, PlaceTy::Declared(*wrap));
                 let ay = c.address(w1, PlaceTy::Declared(*wrap));
                 if let Some(n) = *array {
                     let len = c.constant(n);
@@ -704,48 +680,27 @@ impl Derive<'_> {
                     c.start(yes);
                     if let FieldTy::Box(t) = item {
                         let place = field_place_ty(self.module, &mut self.recipes, item)?;
-                        let px = c.sub_addr(ax, &[Step::Field(0), Step::Index(i)], place);
                         let py = c.sub_addr(ay, &[Step::Field(0), Step::Index(i)], place);
-                        let nty = node_ptr(self.module, item.clone());
-                        let old = c.read_at(px, nty);
-                        let block = c.take_at(py, nty);
-                        let charge = c.constant(self.box_charge(TypeId(t.0)));
-                        Self::free_replaced(c, old, block, charge);
+                        self.undo_box(c, py, *t);
                     }
                     self.drop_items(c, item, ay, &[Step::Field(0)], n, i)?;
                     c.jump(join, &[]);
                     c.start(join);
                 } else {
-                    // The last item pushed is the one in progress: what it replaced
-                    // the walk below has already undone but a box node of its own,
-                    // so it is popped and left as the original's bytes.
+                    // Pop the partial item before dropping the complete prefix.
                     let len_y = c.read_seq_word(ay, SeqWord::Len, u);
                     let zero = c.constant(0);
                     let pushed = c.compare(CompareOp::Lt, zero, len_y);
                     let (pop, join) = (c.block(&[]), c.block(&[]));
                     c.branch(pushed, pop, join);
                     c.start(pop);
-                    let (slot, whole, lent) = self.item_slot(c, item)?;
+                    let (slot, whole, part) = self.item_slot(c, item)?;
                     c.inst(Inst::SeqPop {
                         carrier: ay,
                         to: whole,
                     });
                     if let FieldTy::Box(t) = item {
-                        let len_x = c.read_seq_word(ax, SeqWord::Len, u);
-                        let ok_x = c.compare(CompareOp::Lt, i, len_x);
-                        let yes = c.block(&[]);
-                        let done = c.block(&[]);
-                        c.branch(ok_x, yes, done);
-                        c.start(yes);
-                        let place = field_place_ty(self.module, &mut self.recipes, item)?;
-                        let px = c.sub_addr(ax, &[Step::Deref, Step::Index(i)], place);
-                        let nty = node_ptr(self.module, item.clone());
-                        let old = c.read_at(px, nty);
-                        let block = c.take_at(lent, nty);
-                        let charge = c.constant(self.box_charge(TypeId(t.0)));
-                        Self::free_replaced(c, old, block, charge);
-                        c.jump(done, &[]);
-                        c.start(done);
+                        self.undo_box(c, part, *t);
                     }
                     c.inst(Inst::StorageDead { slot });
                     c.jump(join, &[]);
@@ -757,40 +712,43 @@ impl Derive<'_> {
             }
         }
     }
-    fn has_carrier(&self, field: &FieldTy, seen: &mut Vec<u32>) -> bool {
+    fn needs_placeholder(&self, field: &FieldTy, seen: &mut Vec<u32>) -> bool {
         match field {
-            FieldTy::Seq(_) | FieldTy::Columns(_) | FieldTy::Map(..) => true,
-            FieldTy::Array(item, _) => self.has_carrier(item, seen),
+            FieldTy::Box(_) | FieldTy::Seq(_) | FieldTy::Columns(_) | FieldTy::Map(..) => true,
+            FieldTy::Array(item, _) => self.needs_placeholder(item, seen),
             FieldTy::Inline(t) => {
                 if seen.contains(&t.0) {
                     return false;
                 }
                 seen.push(t.0);
                 match &self.module.types[t.0 as usize].body {
-                    ShapeBody::Record(fs) => fs.iter().any(|f| self.has_carrier(&f.ty, seen)),
+                    ShapeBody::Record(fs) => fs.iter().any(|f| self.needs_placeholder(&f.ty, seen)),
                     ShapeBody::Variant(cs) => cs
                         .iter()
-                        .any(|c| c.fields.iter().any(|f| self.has_carrier(&f.ty, seen))),
+                        .any(|c| c.fields.iter().any(|f| self.needs_placeholder(&f.ty, seen))),
                 }
             }
             _ => false,
         }
     }
 
-    /// Initialize `to` as a placeholder before descending into it: copy non-carrier
-    /// fields and leave carriers empty so `to` never holds a lent carrier.
-    fn copy_without_carriers(
+    /// Keep boxes and carriers empty until the walk installs their own storage.
+    fn init_placeholder(
         &mut self,
         c: &mut Code,
         field: &FieldTy,
         to: AddressId,
         from: AddressId,
     ) -> Result<(), &'static str> {
-        if !self.has_carrier(field, &mut vec![]) {
+        if !self.needs_placeholder(field, &mut vec![]) {
             copy_addr(c, to, from);
             return Ok(());
         }
         match field {
+            FieldTy::Box(_) => {
+                let null = Self::empty_box(c, node_ptr(self.module, field.clone()));
+                c.store_at(to, null);
+            }
             FieldTy::Seq(_) | FieldTy::Columns(_) | FieldTy::Map(..) => {
                 c.inst(Inst::Carrier {
                     to,
@@ -816,7 +774,7 @@ impl Derive<'_> {
                             j as u32,
                             &f.ty,
                         )?;
-                        self.copy_without_carriers(c, &f.ty, y, x)?;
+                        self.init_placeholder(c, &f.ty, y, x)?;
                     }
                 }
                 ShapeBody::Variant(cs) => {
@@ -867,7 +825,7 @@ impl Derive<'_> {
                                 j as u32,
                                 &f.ty,
                             )?;
-                            self.copy_without_carriers(c, &f.ty, y, x)?;
+                            self.init_placeholder(c, &f.ty, y, x)?;
                         }
                         c.jump(done, &[]);
                     }
@@ -890,7 +848,7 @@ impl Derive<'_> {
                 let place = field_place_ty(self.module, &mut self.recipes, item)?;
                 let x = c.sub_addr(from, &[Step::Index(i)], place);
                 let y = c.sub_addr(to, &[Step::Index(i)], place);
-                self.copy_without_carriers(c, item, y, x)?;
+                self.init_placeholder(c, item, y, x)?;
                 let one = c.constant(1);
                 let next = c.binary(BinaryOp::Add, i, one);
                 c.jump(head, &[next]);

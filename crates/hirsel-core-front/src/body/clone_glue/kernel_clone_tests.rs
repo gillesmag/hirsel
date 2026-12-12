@@ -258,3 +258,22 @@ fn clone_out_of_region_view_escapes_region_close() {
         );
     }
 }
+
+/// Both the success and refusal continuations carry the source and destination.
+/// Lending even a pending box to the destination aliases those cursors.
+#[test]
+fn recursive_clone_frames_keep_box_owners_apart() {
+    for node in [
+        "| Nil { } | Link { value: u64, next: box t0 }",
+        "| Leaf { } | Fork { left: box t0, right: box t0 }",
+        "| Leaf { } | Branch { children: seq box t0 }",
+        "| Leaf { } | Pair { children: array 2 box t0 }",
+    ] {
+        let mut m =
+            hirsel_core_ir::text::parse(&format!("core v1\ntype t0 = own \"Tree\" {node}\n"))
+                .unwrap();
+        super::super::key_glue::ensure(&mut m, TypeId(0), KeyOp::Clone).unwrap();
+        hirsel_core_ir::wf::module(&m)
+            .unwrap_or_else(|e| panic!("{node}: {e}\n{}", hirsel_core_ir::text::print(&m)));
+    }
+}

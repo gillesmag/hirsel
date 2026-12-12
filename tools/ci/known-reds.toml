@@ -134,11 +134,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "585c2a940f3a"
 
-[reds."//:core-native-laws-llvm-shard-5"]
-ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
-owner = "Compiler"
-first_red = "585c2a940f3a"
-
 [reds."//:core-native-laws-llvm-shard-11"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
