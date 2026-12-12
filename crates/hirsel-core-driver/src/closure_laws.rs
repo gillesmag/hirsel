@@ -739,13 +739,8 @@ fn check_two_file_app(
     (product, entry)
 }
 
-/// Incremental recipe walk + durable-store release-table reuse across dev edits.
-/// Law: with `finish_materialisation()` clearing decoded bodies and closures
-/// between requests, warm edits reuse unchanged instances and release units while
-/// producing the exact same reached closure and published Place recipe root as a
-/// completely cold driver and cold store — including across body edits, generic
-/// specialization changes, computed-constant edits, line shifts, pack-chunk
-/// misses (deferred body materialization), and refusal/recovery.
+/// After clearing materialisation, warm edits must reuse unchanged instances
+/// and release units and match a cold driver's closure and durable Place root.
 #[test]
 fn incremental_recipe_walk_and_place_publication_match_fresh_across_edits() {
     // DevRequest changes process-wide compiler mode and working-set ownership.
@@ -815,9 +810,15 @@ fn main() -> Result[(), ()] {
     let main_refused = "fn main() -> Result[(), ()] { let x: u64 = true; Ok(()) }\n";
 
     let shifted = format!("\n{helper_base}");
-    let steps: [(&str, &str, &str, bool); 7] = [
+    let without_bump = main_body_edit.replace(
+        "helper.bump(helper.scale(helper.tag::[u8]()))",
+        "helper.scale(helper.tag::[u8]())",
+    );
+    let steps = [
         ("initial", main_base, helper_base, false),
         ("body edit", &main_body_edit, helper_base, true),
+        ("remove call", &without_bump, helper_base, true),
+        ("restore call", &main_body_edit, helper_base, true),
         ("generic edit", &main_generic_edit, helper_base, true),
         ("const edit", &main_const_edit, helper_base, true),
         ("line shift", &main_line_shift, helper_base, true),
@@ -921,10 +922,8 @@ fn main() -> Result[(), ()] {
     }
 }
 
-/// Regression law for warm-store second-pass reuse (`instances.rs` `pass_row` / `law_sites`):
-/// when a second recipe walk reuses a prior `RecipeWalk` so reached instances live in
-/// `recipe_table` rather than `rows`, both `retained_test_closure` and `Reachable::law_sites`
-/// must succeed and match a cold walk exactly (both on an unchanged second pass and across edits).
+/// Test closures and law sites must match cold results for both full and
+/// partial reuse of the previous recipe walk.
 #[test]
 fn warm_recipe_walk_retained_test_closure_and_law_sites_match_cold() {
     let dir = tempfile::tempdir().unwrap();

@@ -31,6 +31,7 @@ struct Pool {
     // Previous row to current pool id. New edges into the old graph
     // and replayed edges must intern a common child exactly once.
     previous: Vec<u32>,
+    rows: Vec<u32>,
     identities: Vec<Arc<Identity>>,
     /// The first instance that read each one, or [`NONE`] for a root.
     parents: Vec<u32>,
@@ -53,7 +54,7 @@ impl Pool {
         if let Some(&id) = self.ids.get(identity) {
             return (id, false);
         }
-        let id = self.add(identity);
+        let id = self.add(identity, NONE);
         self.ids
             .insert(Arc::clone(&self.identities[id as usize]), id);
         (id, true)
@@ -64,12 +65,13 @@ impl Pool {
         if id != NONE {
             return (id, false);
         }
-        let id = self.add(&prior.entry(row as usize).identity);
+        let id = self.add(&prior.entry(row as usize).identity, row);
         self.previous[row as usize] = id;
         (id, true)
     }
 
-    fn add(&mut self, identity: &Identity) -> u32 {
+    fn add(&mut self, identity: &Identity, row: u32) -> u32 {
+        self.rows.push(row);
         let id = u32::try_from(self.identities.len()).expect("fewer than 2^32 instances");
         let identity = Arc::new(identity.clone());
         let counted =
@@ -161,7 +163,7 @@ pub fn collect_instances(
         1,
         &mut (),
         None,
-        |_, _| Ok(()),
+        |_, _, _| Ok(()),
         |_, key, ()| dependencies(key).map(Reads::Fresh),
     )
 }
@@ -181,7 +183,7 @@ pub(crate) fn walk<S: Sync, P: Send>(
     jobs: usize,
     state: &mut S,
     prior: Option<&RecipeWalk>,
-    prepare: impl Fn(&S, &Identity) -> Result<P, InstanceStop> + Sync,
+    prepare: impl Fn(&S, &Identity, Option<u32>) -> Result<P, InstanceStop> + Sync,
     mut merge: impl FnMut(&mut S, &Identity, P) -> Result<Reads, InstanceStop>,
 ) -> Result<Vec<Identity>, InstanceStop> {
     let mut pool = Pool {
@@ -205,7 +207,14 @@ pub(crate) fn walk<S: Sync, P: Send>(
         stop => stop,
     };
     while !frontier.is_empty() {
-        frontier.sort_unstable_by(|&a, &b| pool.identity(a).cmp(pool.identity(b)));
+        // The prior table is already in canonical identity order, including
+        // rows whose bodies changed. Compare full names only for new identities.
+        frontier.sort_unstable_by(
+            |&a, &b| match (pool.rows[a as usize], pool.rows[b as usize]) {
+                (NONE, _) | (_, NONE) => pool.identity(a).cmp(pool.identity(b)),
+                (left, right) => left.cmp(&right),
+            },
+        );
         for (index, &id) in frontier.iter().enumerate() {
             if reached + index == limit {
                 return Err(InstanceStop::Resource {
@@ -234,7 +243,11 @@ pub(crate) fn walk<S: Sync, P: Send>(
         let prepared = hirsel_guard::in_order_on(workers, keys, |(id, key)| {
             hirsel_guard::with_memory_context(
                 format!("instantiating function {}", key.definition.0.name),
-                || prepare(&*state, &key).map_err(|stop| LevelStop::Stop(id, stop)),
+                || {
+                    let row = pool.rows[id as usize];
+                    prepare(&*state, &key, (row != NONE).then_some(row))
+                        .map_err(|stop| LevelStop::Stop(id, stop))
+                },
             )
         });
         let prepared = match prepared {
@@ -289,6 +302,16 @@ pub(crate) fn walk<S: Sync, P: Send>(
         }
         reached += frontier.len();
         frontier = next;
+    }
+    if prior.is_some() && pool.ids.is_empty() {
+        // There are no new identities, but an edit may have removed some.
+        let mut identities: Vec<_> = pool.identities.into_iter().map(Some).collect();
+        return Ok(pool
+            .previous
+            .into_iter()
+            .filter(|&id| id != NONE)
+            .map(|id| Arc::unwrap_or_clone(identities[id as usize].take().unwrap()))
+            .collect());
     }
     drop(pool.ids);
     let mut reached: Vec<Identity> = pool
@@ -372,7 +395,7 @@ mod tests {
                 jobs,
                 &mut (),
                 None,
-                |_, key| {
+                |_, key, _| {
                     let wait = key
                         .closures
                         .first()

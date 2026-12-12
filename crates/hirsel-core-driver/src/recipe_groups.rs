@@ -120,7 +120,7 @@ impl Groups {
         }
         let mut changed = Vec::new();
         for (i, (identity, row)) in instances.iter().zip(&self.rows).enumerate() {
-            let meta = materialized.meta(identity);
+            let meta = materialized.meta_at(i, identity);
             let live = meta.record;
             // A constant's value can change under an unchanged record; the
             // signatures carry the value hashes the group binds. Placement

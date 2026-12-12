@@ -175,6 +175,68 @@ impl<'a> InstanceMeta<'a> {
     }
 }
 
+/// Membership in the prior sorted table. Its existing identity index is
+/// shared by every consumer, so a hit never clones a generic's arguments.
+#[derive(Default)]
+pub(crate) struct RecipeHits {
+    bits: Vec<bool>,
+    count: usize,
+}
+
+impl RecipeHits {
+    pub(super) fn insert(&mut self, row: u32, len: usize) {
+        if self.bits.is_empty() {
+            self.bits.resize(len, false);
+        }
+        if !std::mem::replace(&mut self.bits[row as usize], true) {
+            self.count += 1;
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.count
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    fn contains(&self, row: u32) -> bool {
+        self.bits.get(row as usize).copied().unwrap_or(false)
+    }
+}
+
+impl InstanceSet {
+    pub(super) fn recipe_row(&self, key: &Identity) -> Option<u32> {
+        self.recipe_prior
+            .as_ref()?
+            .lookup(key)
+            .filter(|&row| self.recipe_table.contains(row))
+    }
+
+    /// The position in the current walk is a hint only. Insertions and
+    /// removals move rows, and a newly prepared body supersedes its old row.
+    pub(crate) fn recipe_row_at(&self, pos: usize, key: &Identity) -> Option<u32> {
+        let prior = self.recipe_prior.as_ref()?;
+        if prior
+            .entries
+            .get(pos)
+            .is_some_and(|entry| entry.identity == *key)
+        {
+            return self.recipe_table.contains(pos as u32).then_some(pos as u32);
+        }
+        self.recipe_row(key)
+    }
+
+    pub(crate) fn meta_at(&self, pos: usize, key: &Identity) -> InstanceMeta<'_> {
+        if let Some(row) = self.recipe_row_at(pos, key) {
+            InstanceMeta::from_entry(self.recipe_prior.as_ref().unwrap().entry(row as usize))
+        } else {
+            InstanceMeta::from_body(self.get(key))
+        }
+    }
+}
+
 /// Complete, accepted recipe instance walk retained for the next warm edit.
 pub(crate) struct RecipeWalk {
     pub(crate) image: Option<ContentHash>,
@@ -248,7 +310,7 @@ impl RecipeWalk {
             tmp_children.clear();
             tmp_foreign.clear();
             let children_start = children_pool.len() as u32;
-            if let Some(&old_idx) = instances.recipe_table.get(identity) {
+            if let Some(old_idx) = instances.recipe_row_at(new_pos, identity) {
                 let prior = prior.expect("a recipe table hit has its prior walk");
                 let old = prior.entry(old_idx as usize);
                 let old_foreign = prior

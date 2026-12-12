@@ -52,7 +52,10 @@ impl PreparedIndex {
         let bodies = self.index[self.body_offset..self.annex_offset]
             .as_chunks::<32>()
             .0;
-        let at = bodies.binary_search(&pair.body.hash.0).ok()?;
+        self.pair_at(bodies.binary_search(&pair.body.hash.0).ok()?, pair)
+    }
+
+    fn pair_at(&self, at: usize, pair: &BodyRef) -> Option<&[u8]> {
         let pairs = self.index[self.pair_offset..self.abi_offset]
             .as_chunks::<32>()
             .0;
@@ -72,6 +75,35 @@ impl PreparedIndex {
             return None;
         }
         Some(&abi[16..])
+    }
+
+    /// Intersect a publication's sorted body references with this index.
+    /// Check the annex and both lengths even when a body hash matches.
+    pub fn covered_pairs<'a>(
+        &'a self,
+        pairs: impl Iterator<Item = &'a BodyRef> + 'a,
+    ) -> impl Iterator<Item = ContentHash> + 'a {
+        let hashes = self.index[self.body_offset..self.annex_offset]
+            .as_chunks::<32>()
+            .0;
+        let mut cursor = 0;
+        pairs.filter_map(move |pair| {
+            while cursor < hashes.len() && hashes[cursor] < pair.body.hash.0 {
+                cursor += 1;
+            }
+            (hashes.get(cursor) == Some(&pair.body.hash.0) && self.pair_at(cursor, pair).is_some())
+                .then_some(pair.body.hash)
+        })
+    }
+
+    /// The installed groups in content order, for a merge with a publication.
+    pub fn group_hashes(&self) -> impl Iterator<Item = ContentHash> + '_ {
+        self.index[56..self.body_offset]
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .copied()
+            .map(ContentHash)
     }
 
     pub fn covers_pair(&self, pair: &BodyRef) -> bool {

@@ -6,7 +6,7 @@ use crate::code_store::CodeStore;
 use hirsel_code_admission::prepared::{PreparedIndex, digest};
 use hirsel_code_admission_host::prepared::{load_index, path};
 use hirsel_core_ir::{FuncId, Identity};
-use hirsel_core_ir::{decode::Debit, normal, release_recipe::BodyRef};
+use hirsel_core_ir::{decode::Debit, normal};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 mod contracts;
@@ -208,12 +208,6 @@ pub(crate) struct PreparedObjects {
 }
 
 impl PreparedObjects {
-    pub(crate) fn covers(&self, body: &BodyRef) -> bool {
-        self.libraries
-            .iter()
-            .any(|library| library.covers_pair(body))
-    }
-
     pub(crate) fn contains(&self, kind: ObjectKind, hash: ContentHash) -> bool {
         self.libraries
             .iter()

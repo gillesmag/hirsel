@@ -48,6 +48,25 @@ fn installed_record_checks_the_selected_digest_and_body() {
         installed.prepared_digest(TARGET, ContentHash::of_bytes(b"other image")),
         None
     );
+    // A publisher may only leave an exact installed pair out of its
+    // chunks, even if a different annex names a known body.
+    let library = installed
+        .prepared_coverage(COMPILER, TARGET, digest)
+        .unwrap();
+    let pair = fixture.recipe.bodies[0];
+    let mut moved = pair;
+    moved.annex.hash.0[0] ^= 1;
+    let mut longer = pair;
+    longer.body.len += 1;
+    let mut longer_annex = pair;
+    longer_annex.annex.len += 1;
+    let inputs = [moved, longer, longer_annex, pair];
+    assert_eq!(
+        library.libraries[0]
+            .covered_pairs(inputs.iter())
+            .collect::<Vec<_>>(),
+        [body.hash],
+    );
     let admit = |recipe: &hirsel_core_ir::release_recipe::Recipe| {
         let bytes = recipe.encode();
         let root = code.put(ObjectKind::Recipe, &bytes).unwrap().hash;

@@ -93,7 +93,7 @@ impl CheckProduct {
                 && materialized.get_opt(identity).is_none();
             let row = match (reusable, index) {
                 (true, Some(index)) if identity != entry && factory_of(identity).is_none() => {
-                    let meta = materialized.meta(identity);
+                    let meta = materialized.meta_at(idx, identity);
                     while previous.next_if(|row| row.identity < *identity).is_some() {}
                     previous
                         .next_if(|row| row.identity == *identity)
@@ -284,7 +284,12 @@ impl CheckProduct {
                         .expect("deferred kept row has a recipe walk");
                     deferred_bodies.insert(
                         made.code.body.hash,
-                        (materialized.recipe_table[identity], Arc::clone(prior)),
+                        (
+                            materialized
+                                .recipe_row_at(idx, identity)
+                                .expect("retained row"),
+                            Arc::clone(prior),
+                        ),
                     );
                     codes.push((identity, made.code));
                     next.push(row);

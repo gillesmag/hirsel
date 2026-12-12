@@ -684,21 +684,21 @@ impl CheckProduct {
             for digest in candidates {
                 let library =
                     installed.prepared_coverage(options.compiler, &launch.target, digest)?;
-                let mut added = false;
-                for (&hash, body) in &bodies {
-                    if !covered_by_prepared.contains(&hash) && library.covers(body) {
-                        covered_by_prepared.insert(hash);
-                        added = true;
-                    }
-                }
-                if added {
+                // Each selected digest has one index. Both recipe maps and
+                // its directories are already in hash order.
+                let [index] = library.libraries.as_slice() else {
+                    unreachable!("one prepared digest")
+                };
+                let covered: rustc_hash::FxHashSet<_> =
+                    index.covered_pairs(bodies.values()).collect();
+                let before = covered_by_prepared.len();
+                covered_by_prepared.extend(covered.iter().copied());
+                if covered_by_prepared.len() != before {
                     let mut installed_groups = Vec::new();
+                    let mut installed = index.group_hashes().peekable();
                     for (&hash, group) in &inline_groups {
-                        if library.contains(ObjectKind::Group, hash)
-                            && bodies
-                                .get(&group.body)
-                                .is_some_and(|body| library.covers(body))
-                        {
+                        while installed.next_if(|other| *other < hash).is_some() {}
+                        if installed.peek() == Some(&hash) && covered.contains(&group.body) {
                             installed_groups.push(hash);
                         }
                     }
@@ -934,8 +934,8 @@ fn store_values<'a>(
     materialized: &crate::instances::InstanceSet,
     identities: impl Iterator<Item = &'a Identity>,
 ) -> io::Result<()> {
-    for identity in identities {
-        let instance = materialized.meta(identity);
+    for (i, identity) in identities.enumerate() {
+        let instance = materialized.meta_at(i, identity);
         let bound = instance.values.as_deref().unwrap_or_default();
         for ((_, value), &hash) in bound.iter().zip(&instance.signatures.values) {
             if let std::collections::btree_map::Entry::Vacant(row) = values.entry(hash) {

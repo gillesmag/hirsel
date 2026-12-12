@@ -219,7 +219,7 @@ pub struct InstanceSet {
     /// Each instance expanded from the reach record's table, by its index there.
     pub table: std::collections::BTreeMap<Identity, u32>,
     /// Each instance expanded from a resident recipe walk summary, by its index there.
-    pub(crate) recipe_table: rustc_hash::FxHashMap<Identity, u32>,
+    pub(crate) recipe_table: recipe_walk::RecipeHits,
     /// The prior recipe walk summary that `recipe_table` indexes into.
     pub(crate) recipe_prior: Option<Arc<RecipeWalk>>,
     /// The record fields of each materialised instance, for its record.
@@ -535,7 +535,9 @@ impl InstanceSet {
         if let Some(&row) = self.rows.get(key) {
             return InstanceMeta::from_body(&self.bodies[row]);
         }
-        let idx = self.recipe_table[key] as usize;
+        let idx = self
+            .recipe_row(key)
+            .expect("a materialized or retained instance") as usize;
         InstanceMeta::from_entry(
             self.recipe_prior
                 .as_ref()
@@ -551,7 +553,7 @@ impl InstanceSet {
         if let Some(&row) = self.rows.get(key) {
             return &self.bodies[row].pass.law_sites;
         }
-        if let Some(&idx) = self.recipe_table.get(key) {
+        if let Some(idx) = self.recipe_row(key) {
             return &self
                 .recipe_prior
                 .as_ref()
@@ -592,7 +594,7 @@ impl InstanceSet {
                 Arc::clone(&body.pass),
             ));
         }
-        if let Some(&idx) = self.recipe_table.get(key) {
+        if let Some(idx) = self.recipe_row(key) {
             let entry = self
                 .recipe_prior
                 .as_ref()
@@ -754,7 +756,7 @@ impl InstanceSet {
             ) = if let Some(&row) = self.rows.get(identity) {
                 let body = &self.bodies[row];
                 (body.body, &body.slots, &body.signatures, &body.adapters)
-            } else if let Some(&idx) = self.recipe_table.get(identity) {
+            } else if let Some(idx) = self.recipe_row(identity) {
                 let entry = self.recipe_prior.as_ref()?.entry(idx as usize);
                 (entry.body, &entry.slots, &entry.signatures, &entry.adapters)
             } else if let Some(record) = self.hits.get(identity) {
@@ -803,7 +805,7 @@ impl InstanceSet {
         for identity in instances {
             if let Some(&row) = self.rows.get(identity) {
                 described.extend(self.bodies[row].described.iter().cloned());
-            } else if let Some(&idx) = self.recipe_table.get(identity) {
+            } else if let Some(idx) = self.recipe_row(identity) {
                 let entry = self.recipe_prior.as_ref()?.entry(idx as usize);
                 described.extend(entry.described.iter().cloned());
             } else if let Some(record) = self.hits.get(identity) {
@@ -925,13 +927,14 @@ impl CheckProduct {
             instances,
             recipe_prior: recipe_prior.map(Arc::as_ref),
         };
-        let prepare = |walk: &Walk<'_>, key: &Identity| {
+        let prepare = |walk: &Walk<'_>, key: &Identity, row: Option<u32>| {
             self.instance_prepare(
                 key,
                 limit,
                 walk.instances,
                 records,
                 walk.recipe_prior,
+                row,
                 &walk.resolver,
                 observe,
             )

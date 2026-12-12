@@ -75,7 +75,8 @@ impl InstanceSet {
                 target_inputs,
             } => {
                 self.target_inputs |= target_inputs;
-                self.recipe_table.insert(key.clone(), entry);
+                self.recipe_table
+                    .insert(entry, self.recipe_prior.as_ref().unwrap().len());
                 return Reads::Retained(entry);
             }
             Stepped::Record { key: at, hit, made } => {
@@ -143,8 +144,16 @@ impl CheckProduct {
         records: Option<(&Records, Expand<'_>)>,
         resolver: &mut Resolver,
     ) -> Result<Vec<Identity>, InstanceStop> {
-        let stepped =
-            self.instance_prepare(key, limit, instances, records, None, resolver, &|_, _| {})?;
+        let stepped = self.instance_prepare(
+            key,
+            limit,
+            instances,
+            records,
+            None,
+            None,
+            resolver,
+            &|_, _| {},
+        )?;
         let Reads::Fresh(children) = instances.merge(resolver, key, stepped) else {
             unreachable!("a single instance has no prior recipe walk")
         };
@@ -161,6 +170,7 @@ impl CheckProduct {
         instances: &InstanceSet,
         records: Option<(&Records, Expand<'_>)>,
         recipe_prior: Option<&RecipeWalk>,
+        prior_row: Option<u32>,
         resolver: &Resolver,
         observe: &(dyn Fn(&Identity, &'static str) + Sync),
     ) -> Result<Stepped, InstanceStop> {
@@ -177,8 +187,7 @@ impl CheckProduct {
                 });
             }
             if records.is_none()
-                && let Some(prior) = recipe_prior
-                && let Some(idx) = prior.lookup(key)
+                && let Some((prior, idx)) = recipe_prior.zip(prior_row)
             {
                 let target = instances
                     .target
