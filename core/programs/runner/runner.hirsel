@@ -399,18 +399,25 @@ fn activation_description_at(db: store.Db, key: u8) -> Result[Option[Bytes], sto
 }
 
 pub fn activation_version(db: store.Db) -> Result[u64, store.Error] waits {
+    let (version, _) = latest_release(db)?
+    Ok(version)
+}
+
+// The scan validates every release. Retain the last decoded row so a starting
+// head can verify its binding and report that same activation under the lock.
+fn latest_release(db: store.Db) -> Result[(u64, ReleaseRecord), store.Error] waits {
     let codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
     let table = store.system_table(db, "hirsel.runner.releases", std.codec.key_u64(), codec)?
     let read = store.reader(db)?
     let mut rows = store.scan(read, store.snapshot(db), table, Unbounded, Unbounded)?
-    let mut latest = 0u64
-    while let Some((version, _)) = store.next(read, mut rows)? {
-        latest = version
+    let mut latest: Option[(u64, ReleaseRecord)] = None
+    while let Some(take row) = store.next(read, mut rows)? {
+        latest = Some(take row)
     }
-    if latest == 0u64 {
-        return Error(Missing("activation version"))
+    match take latest {
+        Some((version, take row)) if version != 0u64 => Ok((version, take row)),
+        _ => Error(Missing("activation version")),
     }
-    Ok(latest)
 }
 
 pub type MainError: send = Usage(Exit) | Start(StartError)

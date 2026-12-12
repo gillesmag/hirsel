@@ -52,7 +52,12 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](
 ) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
     let launch = launch_env()
     let mut migrated = false
-    head_prepare_for(
+    let (
+        take reg,
+        take h,
+        take release,
+        _,
+    ) = head_prepare_for(
         mut db,
         selection,
         persistent,
@@ -64,7 +69,8 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](
         standalone_fields(launch),
         predecessor_bytes(launch),
         mut migrated,
-    )
+    )?
+    Ok((take reg, take h, take release))
 }
 
 fn head_prepare_for[G: send, H: shareable + inert + send](
@@ -79,7 +85,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
     fields: ServingFields,
     predecessor: Option[Bytes],
     mut migrated: bool,
-) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
+) -> Result[(Registry[G, H], H, Bytes, Option[(u64, ReleaseRecord)]), OpenError] waits {
     if !store.is_disk(db) {
         let reg = (take registration) ?=> Place
         let installing = match selection {
@@ -130,13 +136,13 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
             reg.t.host_entries,
         )
             ?=> |_| Place(Bounds)
-        return Ok((take reg, take h, take release))
+        return Ok((take reg, take h, take release, None))
     }
     if persistent && list.len(fields.revision) == 0u64 {
         return Error(IdentityUnknown)
     }
     let current = current_description(db) ?=> evolution_open_error
-    let selected: Option[u64] = match selection {
+    let selected: Option[(u64, ReleaseRecord)] = match selection {
         Install(_) => None,
         PlannedInstall(_, _) => None,
         InstallAt(target, _) => {
@@ -154,7 +160,11 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
             None
         },
         ClassInstall(version) => {
-            return install_class(
+            let (
+                take reg,
+                take h,
+                take release,
+            ) = install_class(
                 mut db,
                 take registration,
                 schema,
@@ -162,7 +172,8 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
                 fields,
                 predecessor,
                 version,
-            )
+            )?
+            return Ok((take reg, take h, take release, None))
         },
         InstallFrom(_) => {
             let Some(expected) = view predecessor else {
@@ -180,7 +191,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
         },
         Reopen => match current {
             None => None,
-            Some(_) => Some(activation_result(activation_version(db))?),
+            Some(_) => Some(activation_result(latest_release(db))?),
         },
         Current(expected) => match current {
             None => {
@@ -190,7 +201,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
                 None
             },
             Some(_) => {
-                let version = activation_result(activation_version(db))?
+                let (version, take prior) = activation_result(latest_release(db))?
                 if version != expected {
                     return Error(not_current_activation(
                         db,
@@ -199,7 +210,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
                         fields.witness,
                     ))
                 }
-                Some(version)
+                Some((version, take prior))
             },
         },
     }
@@ -212,15 +223,14 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
         Some(take pair) => take pair,
         None => activation_of(reg, n_place, list.new(), release_image(fields)) ?=> Place,
     }
-    if let Some(version) = selected {
-        let old = option.unwrap(take current)
-        let prior = activation_result(release_record(db, version))?
-        let matches = match prior {
-            Some(row) => row.binding == record.binding,
-            None => false
-        }
-        if !matches {
-            return Error(not_current_activation(db, version, take old, fields.witness))
+    if let Some((version, take prior)) = take selected {
+        if prior.binding != record.binding {
+            return Error(not_current_activation(
+                db,
+                version,
+                option.unwrap(take current),
+                fields.witness,
+            ))
         }
         let delivered = decode_retention(fields.retention) ?=> Store
         let reader = store.reader(db) ?=> Store
@@ -231,7 +241,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
         }
         let h = open_place_schema(mut db, schema) ?=> Store
         let ReleaseRecord(release: take release, ..) = take record
-        return Ok((take reg, take h, take release))
+        return Ok((take reg, take h, take release, Some((version, take prior))))
     }
     migrated = true
     let mut declaration = store.declare_migrate(mut db) ?=> Migrate
@@ -257,7 +267,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
         decode_retention(fields.retention) ?=> Store,
     )?
     let ReleaseRecord(release: take release, ..) = take record
-    Ok((take reg, take h, take release))
+    Ok((take reg, take h, take release, None))
 }
 
 // The opened release's v2 SDK manifest, which the Front serves, and, for a hosted head,

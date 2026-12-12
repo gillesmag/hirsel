@@ -832,7 +832,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
             mut migrated,
         ),
     }
-    let (take prepared_reg, local, release) = match take prepared {
+    let (take prepared_reg, local, release, take reopened) = match take prepared {
         Ok(take values) => take values,
         Error(take problem) => {
             let _ = close_store(take db);
@@ -845,27 +845,27 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
     }
     mark_wake(wake, WAKE_REGISTERED)
     // A place directory reopens a disk store at this version (RUNNER-SPEC §13.3).
-    let version = if persistent {
-        match activation_version(db) {
-            Ok(found) => found,
-            Error(take problem) => {
-                let _ = close_store(take db);
-                return Error(Open(Store(take problem)))
-            }
+    let (version, take read) = if persistent {
+        let selected = match take reopened {
+            Some(take active) => Ok(take active),
+            None => latest_release(db),
         }
-    } else {
-        0u64
-    }
-    let read: Bytes = if persistent {
-        match capture_release(db, version, fields.witness) {
-            Ok(take raw) => take raw,
+        let (version, take row) = match take selected {
+            Ok(take found) => take found,
             Error(take problem) => {
-                let _ = close_store(take db);
+                let _ = close_store(take db)
+                return Error(Open(Store(take problem)))
+            },
+        }
+        match capture_release_row(db, version, row, fields.witness) {
+            Ok(take raw) => (version, take raw),
+            Error(take problem) => {
+                let _ = close_store(take db)
                 return Error(Open(Store(take problem)))
             },
         }
     } else {
-        list.new()
+        (0u64, list.new())
     }
     let (
         take reported,

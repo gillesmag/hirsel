@@ -206,6 +206,15 @@ fn release_record(db: store.Db, version: u64) -> Result[Option[ReleaseRecord], s
 // as a start outcome, but supplies no evidence for a recovery decision.
 fn capture_release(db: store.Db, version: u64, witness: u64) -> Result[Bytes, store.Error] waits {
     let current = release_record(db, version)? ?=> |_| Missing("activation release")
+    capture_release_row(db, version, current, witness)
+}
+
+fn capture_release_row(
+    db: store.Db,
+    version: u64,
+    current: ReleaseRecord,
+    witness: u64,
+) -> Result[Bytes, store.Error] waits {
     let (present, take prepared): (bool, Bytes) = if witness == 0u64 {
         (false, list.new())
     } else if witness == version {
