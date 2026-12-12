@@ -166,11 +166,6 @@ ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
 owner = "Compiler"
 first_red = "934f8518"
 
-[reds."//:core-driver-ios-archive-laws-embed"]
-ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
-owner = "Compiler"
-first_red = "934f8518"
-
 # Sentinel cycle 18944b78 triage (lane 5503). Classified from the fa62c787 chunk logs; see the ticket.
 
 # Passed at fa62c787 (intermittent, or fixed by a commit not named).
@@ -197,21 +192,10 @@ ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#cranelift-starter
 owner = "Compiler"
 first_red = "5f242f9d5b91"
 
-[reds."//:hirsel-core-program-tests-test-cranelift_source_aarch64-shard-2"]
-ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#compiler-program-tests"
-owner = "Compiler"
-first_red = "4b3ae92cd507"
-
 [reds."//:core-runner-r1-calls-eval-1"]
 ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#sr-runner-laws"
 owner = "S&R"
 first_red = "5f242f9d5b91"
-
-# Passed at fa62c787 (intermittent, or fixed by a commit not named).
-[reds."//:fleet-link-grant"]
-ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#runtime-fleet-operator"
-owner = "Runtime"
-first_red = "18944b781566"
 
 [reds."//:hirsel-driver-tests-test-native_laws-shard-1"]
 ticket = "orchestrators/verification/SENTINEL-REDS-18944B78.md#unclassified-no-log"
