@@ -191,6 +191,64 @@ pub fn set_process_identity(
     }
 }
 
+/// Cold-start milestones are local to the order until publication gives us
+/// the execution key. A refused order drops its marks instead of seeding the
+/// next actor on the same thread.
+pub struct PackedStart {
+    phases: Vec<(&'static str, u64)>,
+}
+
+impl PackedStart {
+    #[inline]
+    pub fn begin() -> Option<Self> {
+        enabled().then(|| Self {
+            phases: vec![("child_start", now_ns())],
+        })
+    }
+
+    #[cold]
+    pub fn adopted(&mut self, live: bool) {
+        let ts = now_ns();
+        let directory = if live {
+            "directory_hit"
+        } else {
+            "directory_built"
+        };
+        self.phases.extend([("pool_adopted", ts), (directory, ts)]);
+    }
+
+    #[cold]
+    pub fn staging(&mut self) {
+        self.phases.push(("slot_stage_start", now_ns()));
+    }
+
+    #[cold]
+    pub fn publishing(&mut self) {
+        self.phases.push(("slot_publish_start", now_ns()));
+    }
+
+    #[cold]
+    pub fn published(
+        mut self,
+        exec_key: usize,
+        group: &str,
+        generation: u64,
+        store_id: Option<(u64, u64)>,
+    ) {
+        let ts = now_ns();
+        self.phases
+            .extend([("slot_published", ts), ("image_slot_selected", ts)]);
+        register_execution(
+            exec_key,
+            "packed",
+            group,
+            generation,
+            store_id,
+            &self.phases,
+        );
+    }
+}
+
 /// Register a per-Execution timeline (used by `pack_host` for packed Places)
 /// seeded with monotonic phases captured before `Execution` construction.
 #[cold]
@@ -544,6 +602,77 @@ mod tests {
             parse_env_sink(std::ffi::OsStr::new("/dev/shm/wake.log")),
             Some(Some(PathBuf::from("/dev/shm/wake.log")))
         );
+    }
+
+    #[test]
+    fn packed_start_keeps_interleaved_generations_separate() {
+        // Enabling is process-wide. Exercise the real sink in a private child.
+        const CHILD: &str = "HIRSEL_TEST_PACKED_WAKE";
+        if std::env::var_os(CHILD).is_some() {
+            assert!(PackedStart::begin().is_none());
+            enable_from_env();
+            let mut first = PackedStart::begin().unwrap();
+            let mut second = PackedStart::begin().unwrap();
+            first.adopted(false);
+            second.adopted(true);
+            first.staging();
+            second.staging();
+            second.publishing();
+            second.published(2, "second", 9, None);
+            first.publishing();
+            first.published(1, "first", 3, Some((1, 2)));
+            flush_execution(Some(1), true);
+            flush_execution(Some(2), true);
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "wake_phases::tests::packed_start_keeps_interleaved_generations_separate",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env(ENV, "stderr")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        for (identity, directory) in [
+            (
+                "group=first gen=3 store=00000000000000010000000000000002",
+                "directory_built",
+            ),
+            ("group=second gen=9 store=-", "directory_hit"),
+        ] {
+            let mut prior = 0;
+            let mut phases = Vec::new();
+            for line in stderr.lines().filter(|line| line.contains(identity)) {
+                let ts = line
+                    .split_once("ts_ns=")
+                    .unwrap()
+                    .1
+                    .split_once(' ')
+                    .unwrap()
+                    .0
+                    .parse::<u64>()
+                    .unwrap();
+                assert!(ts >= prior);
+                prior = ts;
+                phases.push(line.split_once("phase=").unwrap().1);
+            }
+            assert_eq!(
+                phases,
+                [
+                    "child_start",
+                    "pool_adopted",
+                    directory,
+                    "slot_stage_start",
+                    "slot_publish_start",
+                    "slot_published",
+                    "image_slot_selected"
+                ]
+            );
+        }
     }
 
     #[test]

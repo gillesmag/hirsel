@@ -583,6 +583,13 @@ pub fn main(
     let mut journal_active: Option[Task[()]] = None
     let mut h = take h0
     platform.set_hub_clock(mut h, c)
+    // The diagnostic host receives this trailing setting after the network bounds.
+    let trace_pid = if args.get(argv, 52u64) == Some("wake-phases") {
+        platform.trace_wakes(mut h, c)
+        Some(number(argv, 53u64)?)
+    } else {
+        None
+    }
     if option.is_some(args.get(argv, 47u64)) {
         let total = number(argv, 47u64)?
         let tcp = number(argv, 48u64)?
@@ -835,6 +842,12 @@ pub fn main(
         }
         for req in reqs {
             sent = sent && send_request(mut w, req)
+        }
+        if let Some(pid) = trace_pid {
+            for mark in platform.take_wake_marks(mut h) {
+                let line = "hirsel-wake-phase ts_ns=\(mark.ts_ns) pid=\(pid) mode=platform group=\(mark.group) gen=\(mark.generation) store=- phase=\(mark.phase)\n"
+                let _ = stderr.write(err, take line)
+            }
         }
         if reconciled {
             if let Some(take op_listener) = replace(mut operator_listener, None) {

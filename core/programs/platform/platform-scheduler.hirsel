@@ -86,6 +86,7 @@ fn due_register_removed(mut h: Host, name: String) {
     }
     if n <= 1u64 {
         let _ = map.remove(mut h.due_registers, name)
+        reconsider(mut h, name)
     } else {
         map.insert(mut h.due_registers, string.from(name), n - 1u64)
     }
@@ -413,29 +414,46 @@ fn durable_quiescent(
     true
 }
 
-// Removes every quiescent group from `h.vol` at the end of a turn (SPEC 9424 §11.6).
-// Runs in O(hot groups) with zero Store reads for groups that still hold in-memory work.
+// A Vol transition or release of an external hold can make a group cold.
+// Duplicate releases in one turn coalesce. A stale name is harmless even if
+// the group was removed and recreated, since both checks use the current row.
+fn reconsider(mut h: Host, name: String) {
+    if map.contains(h.vol, name) {
+        map.insert(mut h.eviction_candidates, string.from(name), ())
+    }
+}
+
 fn evict_quiescent(mut h: Host) waits {
     prune_parked_bytes(mut h, h.observed_mono_ns)
-    if h.failed || map.len(h.vol) == 0u64 {
+    if h.failed || map.len(h.eviction_candidates) == 0u64 {
         return
     }
+    let pending = replace(mut h.eviction_candidates, map.new())
     let mut candidates: List[String] = list.new()
-    for (name, v) in h.vol {
-        if vol_quiescent(h, name, v) {
-            list.push(mut candidates, string.from(name))
+    for (name, _) in pending {
+        if let Some(v) = map.get(h.vol, name) {
+            if vol_quiescent(h, name, v) {
+                list.push(mut candidates, string.from(name))
+            }
         }
     }
     if list.len(candidates) == 0u64 {
         return
     }
     let Ok(reader) = store.reader(h.db) else {
+        for name in candidates {
+            reconsider(mut h, name)
+        }
         return
     }
     let snap = store.snapshot(h.db)
     for name in candidates {
         if durable_quiescent(h, reader, snap, name) {
             let _ = map.remove(mut h.vol, name)
+        } else {
+            // Catalog changes, seat erasure and stream acknowledgements need
+            // not touch Vol. Retry these names, including transient read failures.
+            reconsider(mut h, name)
         }
     }
 }

@@ -299,6 +299,7 @@ fn upgrade_asked(
     }
     let plan = match take made {
         Ok(Committed(store.Done(value: take intent, ticket: ticket, ..))) => {
+            h.routes_dirty = true
             h.unsynced = Some(ticket)
             take intent
         },

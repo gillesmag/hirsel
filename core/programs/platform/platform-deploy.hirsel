@@ -152,7 +152,7 @@ fn finish_clean_end(
             },
         )
     }
-    match decided(mut h, take made) {
+    match decided_route_neutral(mut h, take made) {
         Ok(changed) => {
             if option.is_some(vol_read(h, name).clean_pending) {
                 let mut v = vol_read(h, name)
@@ -361,6 +361,7 @@ fn retry_pending_store_ops(mut h: Host, now: Now, mut out: List[launcher.Request
     h.store_retries.count = 0u64
     let mut progressed = false
     for name in deletes {
+        reconsider(mut h, name)
         match store_deleted(mut h, string.from(name)) {
             Ok(()) => {
                 progressed = true
@@ -381,6 +382,7 @@ fn retry_pending_store_ops(mut h: Host, now: Now, mut out: List[launcher.Request
         }
     }
     for hub in drops {
+        reconsider(mut h, hub)
         let before = list.len(h.store_retries.class_drops)
         if let Error(e) = classes_drive(mut h, Some(string.from(hub)), mut out) {
             if retryable_store_error(e) {
@@ -400,6 +402,7 @@ fn retry_pending_store_ops(mut h: Host, now: Now, mut out: List[launcher.Request
         }
     }
     for name in resumes {
+        reconsider(mut h, name)
         let made = {
             let t = view h.t
             store.run(
@@ -1692,7 +1695,7 @@ fn set_prep(mut h: Host, name: String, take p: Option[Prep]) {
         map.insert(mut h.horizon_releases, clone(release.request), string.from(name))
     }
     v.prep = take p
-    map.insert(mut h.vol, string.from(name), take v)
+    vol_put(mut h, name, take v)
 }
 
 fn is_helper(p: Prep, c: launcher.Child) -> bool noalloc {

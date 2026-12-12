@@ -48,6 +48,9 @@ fn vol_read(h: Host, name: String) -> Vol {
 }
 
 fn vol_put(mut h: Host, name: String, take v: Vol) {
+    if option.is_none(v.run) {
+        map.insert(mut h.eviction_candidates, string.from(name), ())
+    }
     let _ = map.remove(mut h.vol, name)
     map.insert(mut h.vol, string.from(name), take v)
 }

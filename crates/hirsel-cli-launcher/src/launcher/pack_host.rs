@@ -10,7 +10,7 @@
 //! replacement whose launch plan names other grants than its head's Execution
 //! was opened with is refused at Stage; the launcher replaces that Place cold.
 mod admitted;
-use admitted::{AdmittedCache, same_grants};
+use admitted::same_grants;
 mod describe;
 mod notices;
 pub use describe::{inspect_admitted_place, inspect_packed_place};
@@ -46,8 +46,8 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::ObjectRef;
 use hirsel_core_net::LaunchPlan;
 use hirsel_pack::packed_place::{
-    HeadCheckout, PackedError, PackedImage, PackedPlace, PackedSlot, PlaceStop, ServedGeneration,
-    StagedPlace, serving_launch,
+    HeadCheckout, PackedError, PackedImage, PackedPlace, PackedSlot, PlaceStop, PreparedRoutes,
+    ServedGeneration, StagedPlace, serving_launch,
 };
 use hirsel_rt_host::entry::{ExecutionGrants, ExecutionScope, ServingScope, StopRequest};
 use hirsel_rt_host::{
@@ -408,6 +408,13 @@ pub(super) fn admit_packed(
     Ok((release, plan))
 }
 
+#[derive(Default)]
+struct AdmittedCache {
+    releases: admitted::AdmittedCache,
+    // One weak hint per pool, never an additional resident image or Place.
+    prepared: PreparedRoutes,
+}
+
 struct Host<'a> {
     compiler: hirsel_core_ids::CompilerIdentity,
     pool: &'a HostPool,
@@ -417,14 +424,6 @@ struct Host<'a> {
     board: Arc<Mutex<Board>>,
     places: BTreeMap<Child, Held>,
     admitted: AdmittedCache,
-}
-
-fn directory_phase(live: bool) -> &'static str {
-    if live {
-        "directory_hit"
-    } else {
-        "directory_built"
-    }
 }
 
 impl Host<'_> {
@@ -437,9 +436,10 @@ impl Host<'_> {
         module: &std::path::Path,
         digest: ContentHash,
     ) -> Result<(LaunchPlan, hirsel_mod::ServingRecipe, PackedImage, bool), Error> {
-        let admitted = self
-            .admitted
-            .get_or_load(self.compiler, code, root, decoded_bytes)?;
+        let admitted =
+            self.admitted
+                .releases
+                .get_or_load(self.compiler, code, root, decoded_bytes)?;
         let install = |refusal| format!("install: {refusal:?}");
         // A live generation's checked directory serves Start and Stage without
         // reading the module again.
@@ -476,39 +476,38 @@ impl Host<'_> {
         let Mode::Serving(generation, serve) = &start.launch.mode else {
             return Err("a pack host serves only a serving launch".into());
         };
-        let trace_wake = hirsel_rt_kernel::wake_phases::enabled();
-        let child_start_ns = trace_wake.then(hirsel_rt_kernel::wake_phases::now_ns);
-        let (plan, recipe, image, live) = self.install(
+        let mut trace = hirsel_rt_kernel::wake_phases::PackedStart::begin();
+        let (plan, recipe, mut image, live) = self.install(
             &start.code,
             start.root,
             start.decoded_bytes,
             &start.module,
             ContentHash(start.digest),
         )?;
-        let pool_adopted_ns = trace_wake.then(hirsel_rt_kernel::wake_phases::now_ns);
+        if let Some(trace) = &mut trace {
+            trace.adopted(live);
+        }
         let loader = self.installer.loader();
         let slot = PackedSlot::new(loader);
-        let place = slot
-            .stage(runtime, 0, &image, plan.root_limit, start.n_place)
-            .and_then(|staged| staged.publish(runtime))
-            .map_err(|error| format!("publish: {error:?}"))?;
-        if let (Some(child_start_ns), Some(pool_adopted_ns)) = (child_start_ns, pool_adopted_ns) {
-            let image_slot_selected_ns = hirsel_rt_kernel::wake_phases::now_ns();
-            hirsel_rt_kernel::wake_phases::register_execution(
-                std::ptr::from_ref(place.execution()) as usize,
-                "packed",
-                &child.group.name,
-                *generation,
-                serve.store_id,
-                &[
-                    ("child_start", child_start_ns),
-                    ("pool_adopted", pool_adopted_ns),
-                    (directory_phase(live), pool_adopted_ns),
-                    ("image_slot_selected", image_slot_selected_ns),
-                ],
-            );
+        image.prestage(&self.admitted.prepared, start.n_place, plan.root_limit);
+        if let Some(trace) = &mut trace {
+            trace.staging();
         }
+        let staged = slot
+            .stage(runtime, 0, &image, plan.root_limit, start.n_place)
+            .map_err(|error| format!("publish: {error:?}"))?;
+        if let Some(trace) = &mut trace {
+            trace.publishing();
+        }
+        let place = staged
+            .publish(runtime)
+            .map_err(|error| format!("publish: {error:?}"))?;
+        self.admitted.prepared = place.prepared_routes();
         let execution_addr = std::ptr::from_ref(place.execution()).addr();
+        if let Some(trace) = trace {
+            let group = &child.group.name;
+            trace.published(execution_addr, group, *generation, serve.store_id);
+        }
         let head = place.head_checkout();
         let launch = serving_launch(&recipe, start.digest, &plan.target, start.n_place)
             .with_caller_birth(

@@ -1210,7 +1210,9 @@ fn cache_fill_child(
             },
         )
     }
-    decided(mut h, take made)
+    // Only the child, its accounting and template recency change. Birth routes
+    // depend on the class origin, ending and Hub, none of which a fill changes.
+    decided_route_neutral(mut h, take made)
 }
 
 fn fill_class_settings(
@@ -1381,6 +1383,14 @@ fn place_child_answered(
                 list.push(mut out, bind_request(place_key, g))
             }
             let finding = wake_for_arrival(mut h, place_key, now, mut out)
+            // The deadline belongs to the validated attempt, including a retry
+            // after a cold Hub wake. Only a new Start can supply its generation.
+            if let Some(mut trace) = h.wake_trace {
+                if let Some(attempt) = lookup.asked {
+                    let issued = attempt.expires_ns - LOOKUP_ANSWER_NS
+                    trace_lookup(mut trace, out, place_key, issued, now.mono_ns)
+                }
+            }
             list.push(mut out, PlaceFound(string.from(place_key), finding))
         },
         Error(why) => {

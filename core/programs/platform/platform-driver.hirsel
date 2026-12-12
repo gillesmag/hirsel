@@ -1306,6 +1306,7 @@ fn place_horizon_time_ask(
 fn local_bound_listener(mut h: Host, g: launcher.Group, address: String) waits {
     if let Ok(Some(row)) = group_row(h, g.name) {
         if row.incarnation == g.incarnation {
+            h.routes_dirty = true
             map.insert(mut h.listeners, string.from(g.name), (g.incarnation, string.from(address)))
         }
     }
@@ -1552,6 +1553,7 @@ fn local_retry_store_deletes(mut h: Host, now: Now) waits {
     h.store_retries.count = 0u64
     let mut progressed = false
     for name in deletes {
+        reconsider(mut h, name)
         match store_deleted(mut h, string.from(name)) {
             Ok(()) => {
                 progressed = true

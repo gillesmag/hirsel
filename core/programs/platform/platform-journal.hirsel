@@ -585,9 +585,16 @@ fn journal_ended(mut h: Host, incarnation: u64, now: u64) {
     h.journal.predecessor_needs = map.new()
     h.journal.owed = list.new()
     h.journal.owed_parts = list.new()
-    h.journal.offers = list.new()
-    h.journal.active = None
-    h.journal.closing = None
+    let offers = replace(mut h.journal.offers, list.new())
+    for (_, child) in offers {
+        reconsider(mut h, child.group.name)
+    }
+    if let Some((_, child)) = replace(mut h.journal.active, None) {
+        reconsider(mut h, child.group.name)
+    }
+    if let Some((group, _)) = replace(mut h.journal.closing, None) {
+        reconsider(mut h, group.name)
+    }
     h.journal.fork = None
     h.journal.helper.running = false
     if now - h.journal.helper.started_ns >= h.policy.healthy_reset_ns {
@@ -655,6 +662,7 @@ fn journal_request(
                 serve_fork(mut h, mut requests)
             } else if let Some(at) = ready {
                 let (transfer, take child) = list.remove(mut h.journal.offers, at)
+                reconsider(mut h, child.group.name)
                 let seat = match group_place(h, child.group.name) {
                     Ok(Some(number)) => match journal_prefix(h, number) {
                         Some(take prefix) => Some((number, take prefix)),
@@ -764,6 +772,7 @@ fn journal_request(
             }
             if matches {
                 h.journal.closing = None
+                reconsider(mut h, g.name)
                 evict_quiescent(mut h)
             }
             Done
@@ -842,6 +851,7 @@ fn journal_decision(
     }
     if matches {
         h.journal.active = None
+        reconsider(mut h, child.group.name)
         list.push(mut requests, JournalDecision(transfer, take child, take reason))
     }
 }

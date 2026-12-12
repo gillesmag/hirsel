@@ -901,6 +901,7 @@ pub fn harness_upgrade(
     }
     let moved = match take made {
         Ok(Committed(store.Done(value: m, ticket: ticket, ..))) => {
+            h.routes_dirty = true
             h.unsynced = Some(ticket)
             m
         },

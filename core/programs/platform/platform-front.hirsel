@@ -317,14 +317,94 @@ fn edge_routes_bytes(h: Host) -> Option[Bytes] waits {
     ))
 }
 
+// Cold diagnostics stay local to the catalog process. The driver drains them
+// after sending the turn, so diagnostics never enter a launcher frame or Store.
+pub type WakeMark {
+    group: String,
+    generation: u64,
+    phase: String,
+    ts_ns: u64
+}
+
+type WakeTrace {
+    clock: Clock,
+    marks: List[WakeMark]
+}
+
+pub fn trace_wakes(mut h: Host, clock: Clock) {
+    h.wake_trace = Some(WakeTrace(clock, marks: list.new()))
+}
+
+pub fn take_wake_marks(mut h: Host) -> List[WakeMark] {
+    if let Some(mut trace) = h.wake_trace {
+        return replace(mut trace.marks, list.new())
+    }
+    list.new()
+}
+
+fn wake_mark(mut trace: WakeTrace, group: String, gen: u64, phase: String, ts: u64) {
+    list.push(
+        mut trace.marks,
+        WakeMark(group: string.from(group), generation: gen, phase: string.from(phase), ts_ns: ts),
+    )
+}
+
+fn trace_lookup(
+    mut trace: WakeTrace,
+    out: List[launcher.Request],
+    key: String,
+    issued: u64,
+    replied: u64,
+) {
+    for req in out {
+        if let Start(l) = req {
+            if l.group.name == key {
+                if let ServingMode(gen, _) = l.mode {
+                    wake_mark(mut trace, key, gen, "lookup_start", issued)
+                    wake_mark(mut trace, key, gen, "lookup_reply", replied)
+                    return
+                }
+            }
+        }
+    }
+}
+
+// A single durable ticket can fence several starts and acceptances. Attribute
+// that same interval to each child, with the generation actually dispatched.
+fn trace_fence(mut trace: WakeTrace, out: List[launcher.Request], start: u64, end: u64) {
+    for req in out {
+        match req {
+            Start(l) => if let ServingMode(gen, _) = l.mode {
+                wake_mark(mut trace, l.group.name, gen, "catalog_start_fence_begin", start)
+                wake_mark(mut trace, l.group.name, gen, "catalog_start_fence_end", end)
+            },
+            Command(c, HostStoreAccepted) => if let Serving(gen) = c.role {
+                wake_mark(mut trace, c.group.name, gen, "catalog_store_fence_begin", start)
+                wake_mark(mut trace, c.group.name, gen, "catalog_store_fence_end", end)
+            },
+            _ => (),
+        }
+    }
+}
+
 // Ends a host turn (see `synced`) and, when the turn committed, sends the edge routing
 // table if the commit changed it.
 fn turned(mut h: Host, take out: List[launcher.Request]) -> List[launcher.Request] waits {
     let committed = option.is_some(h.unsynced)
+    let fence = match view h.wake_trace {
+        Some(trace) if committed => Some(host.mono_ns(trace.clock)),
+        _ => None,
+    }
     match synced(mut h) {
         Ok(()) => {
+            if let Some(start) = fence {
+                if let Some(mut trace) = h.wake_trace {
+                    let end = host.mono_ns(trace.clock)
+                    trace_fence(mut trace, out, start, end)
+                }
+            }
             let mut reqs = take out
-            if committed {
+            if committed && h.routes_dirty {
                 sync_edge_routes(mut h, false, mut reqs)
             }
             evict_quiescent(mut h)
@@ -342,8 +422,10 @@ fn sync_edge_routes(mut h: Host, force: bool, mut out: List[launcher.Request]) w
         return
     }
     let Some(take table) = edge_routes_bytes(h) else {
+        h.routes_dirty = true
         return
     }
+    h.routes_dirty = false
     let changed = match h.routes_sent {
         // The fixed-width catalog position follows the 16-byte Store identity. A
         // commit that changes only the position does not change the routes.
@@ -419,10 +501,13 @@ fn bound_listener(
             // unchanged leaves the table unchanged.
             changed = match map.get(h.listeners, g.name) {
                 Some((inc, prior)) if inc == g.incarnation => prior != address,
-                _ => row.listen != address,
+                _ => h.loopback_origins || row.listen != address,
             }
             map.insert(mut h.listeners, string.from(g.name), (g.incarnation, string.from(address)))
         }
+    }
+    if changed {
+        h.routes_dirty = true
     }
     bind_answered(mut h, g.name, changed, mut out)
 }
@@ -446,6 +531,7 @@ fn closed_listener(mut h: Host, g: launcher.Group) {
     }
     if matches_incarnation {
         let _ = map.remove(mut h.listeners, g.name)
+        h.routes_dirty = true
     }
 }
 

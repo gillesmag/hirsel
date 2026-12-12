@@ -533,6 +533,17 @@ fn decided[R](
     mut h: Host,
     take attempted: Result[store.Outcome[R, Refused], store.Error],
 ) -> Result[R, Refused] {
+    let value = decided_route_neutral(mut h, take attempted)?
+    h.routes_dirty = true
+    Ok(take value)
+}
+
+// Only transactions that leave both routes_at and append_birth_routes unchanged may
+// bypass invalidation. Never clear an earlier decision's invalidation in the same turn.
+fn decided_route_neutral[R](
+    mut h: Host,
+    take attempted: Result[store.Outcome[R, Refused], store.Error],
+) -> Result[R, Refused] {
     match take attempted {
         Ok(Committed(store.Done(value: take value, ticket: ticket, ..))) => {
             h.unsynced = Some(ticket)

@@ -154,3 +154,57 @@ pub(super) fn exercise(images: &[(Vec<u8>, ServingRecipe)]) {
         Some(Refusal::Quarantined)
     );
 }
+
+#[test]
+fn prestage_reuses_only_live_routes_at_the_same_allowance() {
+    crate::host_pool::in_child(
+        "mixed_place::live_directory::prestage_reuses_only_live_routes_at_the_same_allowance",
+        || hirsel_rt_kernel::units::HostPool::scope(2, 128 << 20, |_| check_prestage()).unwrap(),
+    );
+}
+
+fn check_prestage() {
+    use hirsel_pack::packed_place::{PackedImage, PackedSlot};
+    let _alone = alone();
+    let place = input("HIRSEL_MIXED_CRANELIFT_PLACE");
+    let (bytes, recipe, _) = read_place(
+        &place.join("place.mod"),
+        &place.join("release"),
+        &std::fs::read(place.join("place.json")).unwrap(),
+        &input("HIRSEL_PREPARED_INSTALL"),
+    );
+    let recipe = &recipe;
+    let digest = hirsel_mod::digest(&bytes);
+    let pool = installer(Mask::PROVIDER);
+    hirsel_rt_kernel::run_stop::ContainedWorker::scope(|runtime| {
+        let image = PackedImage::open(pool, recipe, &bytes, digest).unwrap();
+        let published = PackedSlot::new(pool.loader())
+            .stage(runtime, 0, &image, 64 << 20, 262144)
+            .unwrap()
+            .publish(runtime)
+            .unwrap();
+        drop(image);
+        let prepared = published.prepared_routes();
+        let mut next = PackedImage::live(pool, recipe, digest).unwrap().unwrap();
+        next.prestage(&prepared, 262144, 64 << 20);
+        let second = PackedSlot::new(pool.loader())
+            .stage(runtime, 0, &next, 64 << 20, 262144)
+            .unwrap()
+            .publish(runtime)
+            .unwrap();
+        assert!(!published.entries().is_empty());
+        assert!(std::ptr::eq(published.entries(), second.entries()));
+        assert!(!std::ptr::eq(published.execution(), second.execution()));
+        let other = PackedSlot::new(pool.loader())
+            .stage(runtime, 0, &next, 32 << 20, 262144)
+            .unwrap();
+        assert!(!std::ptr::eq(published.entries(), other.entries()));
+        other.abandon(runtime).unwrap();
+        drop(next);
+        published.retire(runtime).unwrap();
+        second.retire(runtime).unwrap();
+        assert!(live(pool, recipe, digest).is_none(), "hint pinned image");
+        drop(prepared);
+    })
+    .unwrap();
+}

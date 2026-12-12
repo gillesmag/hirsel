@@ -413,6 +413,7 @@ pub opaque type Host {
     policy: Policy,
     t: Tables,
     vol: Map[String, Vol],
+    eviction_candidates: Map[String, ()],
     queue: List[Queued],
     probes: u64,
     due_wakes: u64,
@@ -459,6 +460,8 @@ pub opaque type Host {
     store_retries: StoreRetries,
     // The last encoded edge routing table sent to the launcher in this process.
     routes_sent: Option[Bytes],
+    routes_dirty: bool,
+    wake_trace: Option[WakeTrace],
     listeners: Map[String, (u64, String)],
     // The groups whose restart Bind the launcher has not answered. The edge routing table
     // waits for them, so a restart's binds send it once and not once per resolved listen.
@@ -643,6 +646,7 @@ fn queued_at(h: Host, name: String) -> Option[u64] noalloc {
 fn dequeue(mut h: Host, name: String) {
     if let Some(i) = queued_at(h, name) {
         let _ = list.remove(mut h.queue, i)
+        reconsider(mut h, name)
     }
 }
 
@@ -1068,7 +1072,9 @@ fn activate(
             },
         )
     }
-    let (g, gen, queued_stream) = decided(mut h, take made)?
+    // Dirty, pins and stream needs have no route. Only a class child (excluded
+    // from routed_groups) can change assembly on first start.
+    let (g, gen, queued_stream) = decided_route_neutral(mut h, take made)?
     if let Some((place, seq)) = queued_stream {
         due_stream_recorded(mut h, place, seq)
     }

@@ -72,6 +72,7 @@ fn capture_fail(
     mut out: List[launcher.Request],
 ) {
     if let Some(c) = map.remove(mut h.captures, name) {
+        reconsider(mut h, name)
         refuse(mut h, c.conn, class, why)
         list.push(mut out, Release(c.attempt))
         list.push(mut out, DropCapture(c.attempt))
@@ -246,6 +247,7 @@ fn capture_built(mut h: Host, name: String, key: Bytes, mut out: List[launcher.R
     let Some(take owned) = map.remove(mut h.captures, name) else {
         return
     }
+    reconsider(mut h, name)
     let mut c = take owned
     if serving_ready(h, name) != Some(c.old) {
         refuse(mut h, c.conn, ConflictClass, "the selected generation changed during admission")
@@ -481,6 +483,7 @@ fn capture_part(mut h: Host, a: launcher.Attempt, offset: u64, take part: Bytes,
     let next = offset + list.len(part)
     if final_part {
         let _ = map.remove(mut h.captures, name)
+        reconsider(mut h, name)
     } else {
         capture_stage(mut h, name, AwaitingNext(next))
     }
@@ -525,6 +528,7 @@ fn capture_detach(mut h: Host, conn: u64, mut out: List[launcher.Request]) {
         Abandoned => (),
         _ => {
             let _ = map.remove(mut h.captures, name)
+            reconsider(mut h, name)
         },
     }
     list.push(mut out, Release(a))

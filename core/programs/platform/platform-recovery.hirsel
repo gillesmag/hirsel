@@ -192,7 +192,13 @@ fn record_store(
             },
         )
     }
-    decided(mut h, take made)
+    // A restore exposes routes. Ordinary Store identity, claims, activation
+    // and request completion leave the routing projection unchanged.
+    if accepting_restore {
+        decided(mut h, take made)
+    } else {
+        decided_route_neutral(mut h, take made)
+    }
 }
 
 // Whether the group's active request waits for its Store to open: a creation, or a policy

@@ -10,6 +10,7 @@ type DevLaunchRow: codec + send {
 // The dev launcher serves isolated classes through its bound loopback listeners.
 pub fn enable_loopback_origins(mut h: Host) {
     h.loopback_origins = true
+    h.routes_dirty = true
 }
 
 pub fn enable_package_dev(mut h: Host) {

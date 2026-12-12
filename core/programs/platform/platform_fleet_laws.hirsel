@@ -1822,3 +1822,76 @@ fn fleet_ws_settings(
     ))
     cfg
 }
+
+// The pre-index end-of-turn scan is the oracle. Compare the exact surviving
+// names, including turns where the last blocker went away without a Vol write.
+fn compare_cold_scan(mut h: Host) waits {
+    let reader = result.unwrap(store.reader(h.db))
+    let snap = store.snapshot(h.db)
+    let mut hot: List[String] = list.new()
+    for (name, v) in h.vol {
+        if !vol_quiescent(h, name, v) || !durable_quiescent(h, reader, snap, name) {
+            list.push(mut hot, string.from(name))
+        }
+    }
+    let _ = turned(mut h, list.new())
+    expect(!h.failed && map.len(h.vol) == list.len(hot), "eviction differs from full scan")
+    for name in hot {
+        expect(map.contains(h.vol, name), "evicted blocked group \(name)")
+    }
+}
+
+@test
+fn randomized_cold_turns_match_full_scan(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 32u64)
+    for i in 0 .. 12u64 {
+        add(mut r, "cold-\(i)", "t")
+    }
+    // A Dirty group without a run survives until a catalog-only clean commit.
+    let mut out: List[launcher.Request] = list.new()
+    must(activate(mut r.h, "cold-0", mut out), "activate")
+    expect(!r.h.routes_dirty, "activation invalidated routes")
+    vol_put(mut r.h, "cold-0", empty_vol())
+    compare_cold_scan(mut r.h)
+    expect(map.contains(r.h.vol, "cold-0"), "lost Dirty group")
+    finish_clean_end(mut r.h, "cold-0", 1u64, None, 0u64, r.now, mut out)
+    compare_cold_scan(mut r.h)
+    expect(!map.contains(r.h.vol, "cold-0"), "missed clean commit")
+
+    let mut draw = std.rand.new(9578u64, 33u64)
+    for turn in 0 .. 512u64 {
+        let name = "cold-\(std.rand.below(mut draw, 12u64))"
+        match std.rand.below(mut draw, 10u64) {
+            0u64 => vol_put(mut r.h, name, empty_vol()),
+            1u64 => {
+                let mut v = vol_read(r.h, name)
+                v.failing = !v.failing
+                vol_put(mut r.h, name, take v)
+            },
+            2u64 => enqueue(mut r.h, name, turn),
+            3u64 => dequeue(mut r.h, name),
+            4u64 => due_register_added(mut r.h, name),
+            5u64 => due_register_removed(mut r.h, name),
+            6u64 => {
+                let child = child_of(name, 1u64, turn)
+                list.push(mut r.h.journal.offers, (turn, take child))
+            },
+            7u64 => {
+                let incarnation = r.h.node.incarnation
+                journal_ended(mut r.h, incarnation, turn)
+            },
+            8u64 => set_prep(mut r.h, name, None),
+            _ => {
+                let mut v = vol_read(r.h, name)
+                v.retry_at = if option.is_some(v.retry_at) {
+                    None
+                } else {
+                    Some(turn)
+                }
+                vol_put(mut r.h, name, take v)
+            },
+        }
+        compare_cold_scan(mut r.h)
+    }
+    Ok(())
+}

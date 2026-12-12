@@ -26,6 +26,11 @@ pub fn serving_launch(
         .with_launch_identity(Some(recipe.factory.revision.0), true)
 }
 
+/// A pool's last published registration, without its captures or a pin on
+/// either its directory or its code. A miss always takes ordinary registration.
+#[derive(Default)]
+pub struct PreparedRoutes(Weak<Routes>);
+
 /// A checked registration root and its private candidates, shared by every
 /// Place installed from these admitted bytes.
 pub struct PackedImage {
@@ -73,6 +78,18 @@ impl PackedImage {
 
     pub fn registration(&self) -> &ExportSelection {
         self.bindings.registration()
+    }
+
+    /// Seed a fresh live-image handle before registration. A digest alone
+    /// cannot authorize reuse across pools, retirement or a new installation.
+    pub fn prestage(&mut self, prepared: &PreparedRoutes, n_place: u64, limit: u64) {
+        if let Some(routes) = prepared.0.upgrade()
+            && Arc::ptr_eq(&routes.image, &self.bindings)
+            && routes.n_place == n_place
+            && routes.limit == limit
+        {
+            self.routes.get_mut().unwrap().push(prepared.0.clone());
+        }
     }
 
     fn routes(&self, entries: Vec<Entry>, n_place: u64, limit: u64) -> Arc<Routes> {
@@ -664,6 +681,10 @@ pub struct PackedPlace {
 }
 
 impl PackedPlace {
+    pub fn prepared_routes(&self) -> PreparedRoutes {
+        PreparedRoutes(Arc::downgrade(&self.routes))
+    }
+
     pub fn version(&self) -> u64 {
         self.checkout.version()
     }
