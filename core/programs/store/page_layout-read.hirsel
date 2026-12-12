@@ -350,6 +350,17 @@ fn probe_words(
     }
 }
 
+// Against a suffix of at most five bytes, the first five stored bytes
+// (zero padded) and the full suffix length settle even a prefix tie.
+fn short_order(raw: Bytes, start: u64, slot: u64) -> u64 noalloc {
+    let at = u16_at(raw, start + 2 * slot)
+    // The entry and its slot leave at least seven bytes from at onward.
+    let packed: u64 = list.word_le(raw, at - 1)
+    let width = (packed >> 8) & 65535
+    let mask = (1u64 << (8 * order.min(width, 5))) - 1
+    int.swap_bytes((packed >> 24) & mask) | width
+}
+
 fn search_slots(raw: Bytes, key: Bytes, fields: u64) -> (u64, bool) noalloc {
     let mut hi = (fields >> 16) & 65535
     let mut lo = first_key_slot(int.truncate(fields))
@@ -369,6 +380,33 @@ fn search_slots(raw: Bytes, key: Bytes, fields: u64) -> (u64, bool) noalloc {
     let tail = key_width - p
     let query_width = order.min(tail, 8)
     let word = head_word(key, p + query_width, query_width)
+    if tail <= 5 {
+        let wanted = word | tail
+        // Contiguous big-endian keys give an exact leaf slot by subtraction.
+        // A sparse or mixed-width leaf still has to match the complete key.
+        if lo == 0 && hi > 1 && tail != 0 {
+            let first = short_order(raw, start, 0)
+            if first & 65535 == tail && wanted >= first {
+                let slot = (wanted - first) >> (64 - 8 * tail)
+                if slot < hi && short_order(raw, start, slot) == wanted {
+                    return (slot, true)
+                }
+            }
+        }
+        while lo < hi forever {
+            // Unbounded: each comparison halves the remaining slot interval.
+            let mid = (lo + hi) / 2
+            let cell = short_order(raw, start, mid)
+            if cell < wanted {
+                lo = mid + 1
+            } else if cell > wanted {
+                hi = mid
+            } else {
+                return (mid, true)
+            }
+        }
+        return (lo, false)
+    }
     while lo < hi forever {
         // Unbounded: runs until its data-dependent condition fails.
         let mid = (lo + hi) / 2

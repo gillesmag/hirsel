@@ -116,8 +116,11 @@ fn search_short_suffixes_holds() -> bool {
         "",
         "00",
         "0000",
+        "0000000000",
+        "000000000000",
         "01",
         "0100",
+        "010203040500",
         "0102030405060708",
         "010203040506070809",
         "ff",
@@ -139,12 +142,18 @@ fn search_short_suffixes_holds() -> bool {
         "00",
         "000000",
         "0000",
+        "00000000",
+        "0000000000",
+        "000000000000",
         "0001",
         "01",
         "0101",
         "0100",
         "00ff",
         "02",
+        "0102030404",
+        "0102030405",
+        "0102030406",
         "0102030405060707",
         "0102030405060708",
         "0102030405060709",
@@ -971,6 +980,22 @@ fn pack_list_leaf() -> Result[(), ()] {
 fn search_short_suffixes() -> Result[(), ()] {
     if !search_short_suffixes_holds() {
         fail("search_short_suffixes")
+    }
+    // Cross a byte boundary, then leave a hole where the predicted slot
+    // contains the next larger key. Check both hits and insertion positions.
+    let mut rows: List[page_layout.Entry] = list.new()
+    let mut stored: List[Bytes] = list.new()
+    for k in 224u64 .. 288 {
+        if k != 257 {
+            list.push(mut rows, inline_row(be(k), list.new()))
+            list.push(mut stored, be(k))
+        }
+    }
+    let image = result.unwrap(page_layout.encode(rows, 0, 1, Collection))
+    for k in 223u64 .. 289 {
+        if !bisects(image, stored, be(k)) {
+            fail("non-contiguous integer leaf")
+        }
     }
     Ok(())
 }

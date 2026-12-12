@@ -133,13 +133,16 @@ fn fetch_base[Event: inert + shareable + send](
     }
     let cache_path = option.is_none(tx.shared)
         && (fields.kind == TableCollection || fields.kind == IndexCollection)
-    let looked = match tx.bank {
-        Some(bank) => head_directory.lookup(bank, root, list.word_be(key, 0), inner),
-        None => if cache_path {
-            head_directory.lookup(head_directory.absent(), root, list.word_be(key, 0), inner)
-        } else {
-            return Ok(page_layout.lookup(root, inner))
-        },
+    // A resident table hit needs the leaf and its path even on a positive
+    // hash probe. Go straight to the tree for short point keys.
+    let looked = if cache_path && fields.kind == TableCollection && list.len(inner) <= 8 {
+        head_directory.lookup_tree(root, inner)
+    } else if let Some(bank) = tx.bank {
+        head_directory.lookup(bank, root, list.word_be(key, 0), inner)
+    } else if cache_path {
+        head_directory.lookup_tree(root, inner)
+    } else {
+        return Ok(page_layout.lookup(root, inner))
     }
     let Some((leaf, slot, location)) = looked else {
         return Ok(None)

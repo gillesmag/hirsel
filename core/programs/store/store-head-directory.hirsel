@@ -298,6 +298,14 @@ pub fn lookup_hashed(
             return None
         }
     }
+    lookup_tree(root, key)
+}
+
+/// Return the exact row and its update path in one resident tree descent.
+pub fn lookup_tree(
+    root: Arc[page_layout.Page],
+    key: Bytes,
+) -> Option[(View[Arc[page_layout.Page]], u64, Location)] in root noalloc {
     let (leaf, slot, route) = walk_position(root, key, 0, 0)?
     Some((leaf, slot, Location(path: page_inline.row_path(route, slot))))
 }
