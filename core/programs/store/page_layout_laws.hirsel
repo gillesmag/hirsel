@@ -1014,6 +1014,45 @@ fn search_short_suffixes() -> Result[(), ()] {
     Ok(())
 }
 
+// Compare descent with a linear walk of the original separators. The
+// nonuniform gaps put the interpolation probe on both sides of the answer.
+@test
+fn search_wide_branch() -> Result[(), ()] {
+    let mut keys: List[Bytes] = list.new()
+    let mut rows: List[page_layout.Entry] = list.new()
+    list.push(mut rows, branch_row(list.new(), page_layout.unlocated(1)))
+    for i in 1u64 .. 49 {
+        let mut key = be(i * i)
+        if i % 16 == 0 {
+            list.truncate(mut key, 7)
+        } else if i % 5 == 0 {
+            list.append(mut key, hex("000000000001"))
+        }
+        list.push(mut rows, branch_row(clone(key), page_layout.unlocated(i + 1)))
+        list.push(mut keys, take key)
+    }
+    let image = result.unwrap(page_layout.encode(rows, 1, 50, Collection))
+    for k in 0u64 .. 2306 {
+        let key = be(k)
+        let mut expected = 0u64
+        for stored in keys {
+            if list.compare_bytes(stored, key) == Greater {
+                break
+            }
+            expected += 1
+        }
+        if page_layout.descend(image, key) != Some(expected) {
+            fail("wide branch descent")
+        }
+    }
+    for i in 0u64 .. list.len(keys) {
+        if page_layout.descend(image, keys[i]) != Some(i + 1) {
+            fail("separator equality")
+        }
+    }
+    Ok(())
+}
+
 @test
 fn search_word_boundaries() -> Result[(), ()] {
     if !search_word_boundaries_holds() {

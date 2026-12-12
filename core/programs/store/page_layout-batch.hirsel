@@ -637,12 +637,22 @@ fn edit_batch_leaf[T](
         mut draft,
         scoped fn(mut page: Page) -> Result[bool, Error] {
             let mut one_page = true
+            let mut past_end = false
             for i in start .. end {
                 edit_at(
                     source,
                     i,
                     scoped fn(edit: SourceEdit) -> Result[(), Error] {
-                        let (slot, hit) = search(page.image, edit.key)
+                        // Edits are strictly increasing. Once one reaches
+                        // the final key, later edits can only append or miss.
+                        let n = count(page.image)
+                        let (slot, hit) = if past_end {
+                            (n, false)
+                        } else {
+                            let found = search(page.image, edit.key)
+                            past_end = found.0 == n || (found.1 && found.0 + 1 == n)
+                            found
+                        }
                         if let Some(expected) = edit.prior {
                             let prior = if hit {
                                 slot_prior(page.image, slot)

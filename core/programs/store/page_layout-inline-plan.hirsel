@@ -84,6 +84,14 @@ pub fn inline_plan_canonical(plan: InlinePlan) -> bool noalloc {
     true
 }
 
+fn record_inline_fit(mut plan: InlinePlan, row: u64, fit: page_inline.Fit) {
+    if option.is_none(plan.first_row) {
+        plan.first_row = Some((row, fit))
+    } else {
+        list.push(mut plan.rest_rows, (row, fit))
+    }
+}
+
 /// Plan an edit (put or delete), optionally reusing the collection-relative descent from its fetch.
 pub fn plan_inline_row(
     mut plan: InlinePlan,
@@ -184,12 +192,9 @@ pub fn plan_inline_row(
     if option.is_none(plan.first_row) {
         plan.leaf_count = int.truncate(orig_n)
         plan.leaf_heap = int.truncate(u32_at(payload(image), 16))
-        plan.leaf_first_orig = 0u16
-        plan.leaf_scanned_orig = 0u16
-        plan.leaf_first_byte = slot_byte_at_p(image, 0u64)
-        plan.leaf_last_kept_byte = 257u16
-        plan.leaf_first_locked = false
-        plan.prefix_ok = true
+        if !batch {
+            plan.leaf_first_byte = slot_byte_at_p(image, 0u64)
+        }
     }
     let p = u16_at(payload(image), 4)
     let mut cur_count: u64 = int.widen(plan.leaf_count)
@@ -224,8 +229,14 @@ pub fn plan_inline_row(
             ) else {
                 return false
             }
-            if batch && !planned.rewrite {
-                return false
+            // The multi-row collection path accepts only fixed-width
+            // rewrites. Every slot, heap offset and prefix stays unchanged.
+            if batch {
+                if !planned.rewrite {
+                    return false
+                }
+                record_inline_fit(mut plan, row, planned)
+                return true
             }
             if !planned.rewrite {
                 if !planned.hit {
@@ -314,11 +325,7 @@ pub fn plan_inline_row(
         charge_bytes += option.unwrap(charge.seq(1, plan.capacity)) - old_buf_charge
         plan.grew = true
     }
-    if option.is_none(plan.first_row) {
-        plan.first_row = Some((row, fit))
-    } else {
-        list.push(mut plan.rest_rows, (row, fit))
-    }
+    record_inline_fit(mut plan, row, fit)
     true
 }
 

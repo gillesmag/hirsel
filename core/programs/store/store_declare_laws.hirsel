@@ -241,22 +241,6 @@ fn cover_sum(key: u64, value: u64) -> Result[u64, Capacity] {
     Ok(key + value)
 }
 
-fn assert_cover_bytes(db: Db, index_id: u32, key: u64, expected: u64) -> Result[(), Error] {
-    let mut logical = failure_result_from_rep(catalog.prefix(index_id))?
-    list.put_word_be(mut logical, key)
-    list.put_word_be(mut logical, key)
-    let s = snapshot(db)
-    let Some(raw) = pages.get_page_row(s.roots.collections, logical) else {
-        return Error(MigrationFault)
-    }
-    if list.len(raw) != 10
-        || format.read_le(raw, 0, 2) != 0
-        || format.read_le(raw, 2, 8) != expected {
-        return Error(MigrationFault)
-    }
-    Ok(())
-}
-
 // What changed between the release that built the index and this one.
 type Drift =
     DriftExtractor

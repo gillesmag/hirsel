@@ -292,9 +292,9 @@ pub fn named_key(tag: CatalogPrefix, name: String) -> Result[Bytes, types.Failur
 }
 
 pub fn index_prefix(id: u32) -> Result[Bytes, types.Failure] {
-    let mut k: Bytes = list.new()
+    let mut k: Bytes = list.with_capacity(5)
     list.push(mut k, prefix_byte(IndexPrefix))
-    list.append(mut k, prefix(id)?)
+    list.put_word_be(mut k, id)
     Ok(take k)
 }
 

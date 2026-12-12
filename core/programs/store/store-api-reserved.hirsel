@@ -15,6 +15,14 @@ fn reserved_table_name(name: String) -> bool {
     std.string.starts_with(name, "hirsel.")
 }
 
+fn check_app_name(key: Bytes) -> Result[(), Error] {
+    let name = catalog.catalog_name_view(key) ?=> failure_from_rep
+    if reserved_table_name(name) {
+        return Error(Undeclared(string.from(name)))
+    }
+    Ok(())
+}
+
 // A typed read through an application Reader with the handle whose catalog key is
 // `catalog_key`: refused when it names a reserved table or an index on one.
 fn check_app_handle(r: Reader, s: Snapshot, catalog_key: Bytes) -> Result[(), Error] {
@@ -56,11 +64,7 @@ fn tx_shared_app_handle(shared: capture.SharedState, catalog_key: Bytes) -> Resu
         }
         return Ok(())
     }
-    let name = failure_result_from_rep(catalog.catalog_collection_name(catalog_key))?
-    if reserved_table_name(name) {
-        return Error(Undeclared(take name))
-    }
-    Ok(())
+    check_app_name(catalog_key)
 }
 
 fn tx_shared_reserved_tables(shared: capture.SharedState) -> Result[List[u32], Error] {
@@ -106,11 +110,7 @@ fn shared_app_handle(shared: capture.SharedReadHandle, catalog_key: Bytes) -> Re
         }
         return Ok(())
     }
-    let name = failure_result_from_rep(catalog.catalog_collection_name(catalog_key))?
-    if reserved_table_name(name) {
-        return Error(Undeclared(take name))
-    }
-    Ok(())
+    check_app_name(catalog_key)
 }
 
 fn shared_reserved_tables(shared: capture.SharedReadHandle) -> Result[List[u32], Error] {
@@ -195,11 +195,7 @@ fn app_handle(catalog_tree: pages.PageTree, catalog_key: Bytes) -> Result[(), Er
         }
         return Ok(())
     }
-    let name = failure_result_from_rep(catalog.catalog_collection_name(catalog_key))?
-    if reserved_table_name(name) {
-        return Error(Undeclared(take name))
-    }
-    Ok(())
+    check_app_name(catalog_key)
 }
 
 // The ids of the reserved tables, read from the catalog's `hirsel.` names alone: a

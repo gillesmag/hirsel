@@ -7,6 +7,30 @@ fn fingerprint_bytes_keys(key: u64, value: Bytes) -> Result[List[u64], Capacity]
     backfill_keys(key, key)
 }
 
+fn assert_cover_bytes(db: Db, index_id: u32, key: u64, expected: u64) -> Result[(), Error] waits {
+    let mut logical = failure_result_from_rep(catalog.prefix(index_id))?
+    list.put_word_be(mut logical, key)
+    list.put_word_be(mut logical, key)
+    // A reopened directory can still hold a cold index root. Resolve the
+    // stored row without decoding it through the covering index's codec.
+    snapshot_point(
+        reader(db)?,
+        snapshot(db),
+        logical,
+        scoped fn(row: Option[View[Bytes]]) -> Result[(), Error] {
+            let Some(raw) = row else {
+                return Error(MigrationFault)
+            }
+            if list.len(raw) != 10
+                || format.read_le(raw, 0, 2) != 0
+                || format.read_le(raw, 2, 8) != expected {
+                return Error(MigrationFault)
+            }
+            Ok(())
+        },
+    )
+}
+
 fn fingerprint_list_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let list_codec: std.codec.Codec[List[u8]] = std.codec.of_list()
     let bulk_codec = std.codec.of_bytes()

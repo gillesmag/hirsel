@@ -353,7 +353,8 @@ fn probe_words(
 // Against a suffix of at most five bytes, the first five stored bytes
 // (zero padded) and the full suffix length settle even a prefix tie.
 fn short_order(raw: Bytes, start: u64, slot: u64) -> u64 noalloc {
-    let at = u16_at(raw, start + 2 * slot)
+    let offset: u16 = list.word_le(raw, start + 2 * slot)
+    let at: u64 = int.widen(offset)
     // The entry and its slot leave at least seven bytes from at onward.
     let packed: u64 = list.word_le(raw, at - 1)
     let width = (packed >> 8) & 65535
@@ -369,17 +370,36 @@ fn search_slots(raw: Bytes, key: Bytes, fields: u64) -> (u64, bool) noalloc {
     }
     let p = (fields >> 32) & 65535
     let key_width = list.len(key)
-    let (prefix, needle) = probe_words(raw, HEADER, key, 0, order.min(p, key_width), 0)
-    if prefix < needle {
-        return (hi, false)
-    }
-    if prefix > needle || key_width < p {
-        return (lo, false)
+    // Split a short key in registers. The prefix ends after the header,
+    // so the load ending there is valid even on the smallest leaf.
+    let word = if key_width <= 8 && p <= key_width && p < 8 {
+        let whole = head_word(key, key_width, key_width)
+        if p != 0 {
+            let stored: u64 = list.word_be(raw, HEADER + p - 8)
+            let shift = 64 - 8 * p
+            let prefix = stored << shift
+            let needle = (whole >> shift) << shift
+            if prefix < needle {
+                return (hi, false)
+            }
+            if prefix > needle {
+                return (lo, false)
+            }
+        }
+        whole << (8 * p)
+    } else {
+        let (prefix, needle) = probe_words(raw, HEADER, key, 0, order.min(p, key_width), 0)
+        if prefix < needle {
+            return (hi, false)
+        }
+        if prefix > needle || key_width < p {
+            return (lo, false)
+        }
+        let width = order.min(key_width - p, 8)
+        head_word(key, p + width, width)
     }
     let start = list.len(raw) - 2 * hi
     let tail = key_width - p
-    let query_width = order.min(tail, 8)
-    let word = head_word(key, p + query_width, query_width)
     if tail <= 5 {
         let wanted = word | tail
         // Contiguous big-endian keys give an exact leaf slot by subtraction.
@@ -390,6 +410,40 @@ fn search_slots(raw: Bytes, key: Bytes, fields: u64) -> (u64, bool) noalloc {
                 let slot = (wanted - first) >> (64 - 8 * tail)
                 if slot < hi && short_order(raw, start, slot) == wanted {
                     return (slot, true)
+                }
+            }
+        }
+        // A wide branch often has regularly spaced separators. Interpolate
+        // once on their leading 40 bits (the slot count fits in 16 bits).
+        // Only full comparisons can discard slots, including prefix ties.
+        if lo == 1 && hi >= 16 {
+            let first = short_order(raw, start, 1)
+            let last = short_order(raw, start, hi - 1)
+            if wanted <= first {
+                return (1, wanted == first)
+            }
+            if wanted >= last {
+                if wanted == last {
+                    return (hi - 1, true)
+                }
+                return (hi, false)
+            }
+            let span = (last >> 24) - (first >> 24)
+            if span != 0 {
+                let mid = 1 + ((wanted >> 24) - (first >> 24)) * (hi - 2) / span
+                let cell = short_order(raw, start, mid)
+                if cell == wanted {
+                    return (mid, true)
+                }
+                if cell > wanted {
+                    hi = mid
+                } else {
+                    lo = mid + 1
+                    let next = short_order(raw, start, lo)
+                    if next >= wanted {
+                        return (lo, next == wanted)
+                    }
+                    lo += 1
                 }
             }
         }
