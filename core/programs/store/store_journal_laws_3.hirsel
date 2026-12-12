@@ -9,7 +9,8 @@ pub fn journal_law_call_vector() -> bool {
         format.DataOp(key: take key, value: Some(PageValue(take value)), trim: None, prior: None),
     )
     let mut stream_value: Bytes = list.new()
-    // AH3: position, request digest, reply_max 8, an empty entry key, then an 8-byte reply.
+    // AH3: success, position, request digest, reply_max 8, empty entry key and 8-byte reply.
+    list.push(mut stream_value, 0u8)
     result.unwrap(format.le(mut stream_value, 1, 8))
     list.fill(mut stream_value, 32, 5u8)
     result.unwrap(format.le(mut stream_value, 8, 8))
@@ -33,28 +34,28 @@ pub fn journal_law_call_vector() -> bool {
         trace: None,
     )
     let raw = result.unwrap(encode_sections(ci, mut data, streams, 7, 72))
-    // L29 (d): 101 bytes for data, then a 100-byte Streams section (AH3 value of 60).
+    // L29 (d): 101 bytes for data, then a 101-byte Streams section (AH3 value of 61).
     // Independently sealed with libxxhash XXH3.
     let expected: Inline[
         u8,
-        201,
+        202,
     ] = [
         17,
         0,
         1,
         0,
-        185,
+        186,
         0,
         0,
         0,
-        84,
-        90,
-        255,
-        126,
-        1,
-        139,
-        127,
-        152,
+        202,
+        31,
+        102,
+        28,
+        25,
+        210,
+        214,
+        109,
         0,
         0,
         0,
@@ -176,7 +177,8 @@ pub fn journal_law_call_vector() -> bool {
         0,
         0,
         0,
-        60,
+        61,
+        0,
         0,
         0,
         0,
@@ -241,10 +243,10 @@ pub fn journal_law_call_vector() -> bool {
         3,
         3,
     ]
-    if list.len(raw) != 201u64 {
+    if list.len(raw) != 202u64 {
         return false
     }
-    for i in 0 .. 201u64 {
+    for i in 0 .. 202u64 {
         if raw[i] != expected[i] {
             return false
         }
@@ -259,7 +261,7 @@ pub fn journal_law_call_vector() -> bool {
     let JournalPut(reply) = view decoded.streams[0u64].edit else {
         return false
     }
-    if list.len(reply) != 60u64 {
+    if list.len(reply) != 61u64 || reply[0u64] != 0u8 {
         return false
     }
     let mut retired: Bytes = clone(payload)
