@@ -278,3 +278,24 @@ impl Driver {
         Ok(ProducedPackage::Retained(product, Some(image)))
     }
 }
+
+impl CoreImage {
+    /// Prepared-library selection only reads the checked root and its package
+    /// directory. The installed proofs and native partitions have their own
+    /// stores. Never export the verification walk's source, IR or page packs.
+    pub(crate) fn publish_prepared_inputs(&self, path: &Path) -> io::Result<()> {
+        let inputs = Store::cas_artifact(path)?;
+        if inputs.selection("image-root")? == Some(self.identity) {
+            return Ok(());
+        }
+        let records = [self.identity, self.directory_hash];
+        for hash in records {
+            let bytes = self.store.get(hash)?.ok_or_else(miss)?;
+            if inputs.put(&bytes)? != hash {
+                return Err(miss());
+            }
+        }
+        inputs.select("image-root", self.identity)?;
+        inputs.commit_image(records)
+    }
+}

@@ -446,3 +446,61 @@ fn multiple_prepared_libraries_cover_disjoint_packages_and_refuse_unused_or_tamp
         Err(AdmissionError::Binding("prepared library digest"))
     ));
 }
+
+#[test]
+fn prepared_selection_matches_sources_without_shipping_the_check_store() {
+    use crate::{Driver, Store, tests::library_request};
+    let prefix = tempfile::tempdir().unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let source = "pub fn answer() -> u64 { 42 }\n";
+    let mut driver = Driver::new(COMPILER);
+    let (_, image) = driver
+        .produce_image(
+            library_request(source, scratch.path()),
+            &mut Meter::new(false),
+        )
+        .unwrap();
+    let image = image.unwrap();
+    let identity = image.identity;
+    let declarations = image.directory().unwrap().declarations;
+    assert!(image.store.get(declarations).unwrap().is_some());
+    let path = prefix.path().join("inputs");
+    image.publish_prepared_inputs(&path).unwrap();
+    drop((image, scratch));
+    assert!(
+        Store::image(&path)
+            .unwrap()
+            .get(declarations)
+            .unwrap()
+            .is_none()
+    );
+    let mut registration = Registration::default();
+    registration.select(
+        TARGET,
+        PreparedSelection {
+            directory: "inputs".into(),
+            image: identity,
+            record: ContentHash::of_bytes(b"prepared"),
+        },
+    );
+    registration.write(prefix.path()).unwrap();
+    let install = Installed::at(prefix.path()).unwrap().unwrap();
+    for (text, expected) in [
+        (source, Some(identity)),
+        ("pub fn answer() -> u64 { 43 }\n", None),
+    ] {
+        let mut request = library_request(text, prefix.path());
+        request.capture_sources().unwrap();
+        driver
+            .select_prepared_library(&install, TARGET, &mut request)
+            .unwrap();
+        assert_eq!(driver.take_prepared_library(None), expected);
+    }
+    std::fs::remove_dir_all(path).unwrap();
+    let mut request = library_request(source, prefix.path());
+    assert!(
+        driver
+            .select_prepared_library(&install, TARGET, &mut request)
+            .is_err()
+    );
+}

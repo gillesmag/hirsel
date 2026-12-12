@@ -99,7 +99,10 @@ impl Installed {
             .join(compiler.0.to_string())
             .join(stamp.to_string());
         let image_dir = root.join(&directory);
-        input.set_store(image_dir.clone());
+        // The verification walk needs a complete image, but each target selects
+        // the same inputs. Keep its body packs out of the installation.
+        let scratch = tempfile::tempdir()?;
+        input.set_store(scratch.path().to_owned());
         let image_id = match Driver::new(compiler).produce_package_on_disk(
             input,
             &mut Meter::new(false),
@@ -118,7 +121,7 @@ impl Installed {
         };
         // Reopen the published image so the walk decodes bodies in bounded
         // batches instead of retaining every checked file and body in RAM.
-        let image = CoreImage::open(compiler, &image_dir)?
+        let image = CoreImage::open(compiler, scratch.path())?
             .filter(|image| image.identity == image_id)
             .ok_or_else(|| io::Error::other("prepared library image cannot be reopened"))?;
         let check_scratch = tempfile::tempdir()?;
@@ -234,6 +237,7 @@ impl Installed {
             }
         }
         let record = library.publish(&root)?;
+        image.publish_prepared_inputs(&image_dir)?;
         drop(positions);
         drop((
             library,
