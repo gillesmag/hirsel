@@ -102,6 +102,9 @@ macro_rules! grant_kinds {
 
 include!(concat!(env!("OUT_DIR"), "/grant_kinds.rs"));
 
+mod isolation;
+pub use isolation::{Isolation, IsolationRule};
+
 impl GrantKind {
     /// The kinds a launch grants from its `grant_mask` alone, one provider grant each.
     pub const MASKED: [Self; 12] = [

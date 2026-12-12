@@ -184,3 +184,17 @@ mod tests {
         assert_eq!(loads, 4);
     }
 }
+
+pub fn dev_pack_service_refusal(services: &hirsel_launch::Services) -> Option<&'static str> {
+    use hirsel_core_ids::launch::GrantKind;
+    if let Some(kind) = services.process_service() {
+        return Some(match kind {
+            GrantKind::Handover => "Handover requires a dedicated process",
+            GrantKind::Cores => "positive Cores requires a dedicated process",
+            _ => "the launch service requires a dedicated process",
+        });
+    }
+    services
+        .has_places_grants()
+        .then_some("the Place has places grants")
+}

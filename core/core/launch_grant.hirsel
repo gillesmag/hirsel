@@ -26,3 +26,48 @@ pub type GrantKind: codec + key + send =
     | ChildCall
     | Cores
     | Handover
+
+pub type IsolationRule = PositiveCores | Network
+
+pub type Isolation = Shareable | ProcessOnly(GrantKind) | Conditional(IsolationRule)
+
+// The Rust launch ABI projects these same exhaustive matches in hirsel-core-ids/build.rs.
+// A process-only parameter needs isolation even when its grant is unbound.
+pub fn isolation(kind: GrantKind) -> Isolation noalloc {
+    match kind {
+        Stdin | Env | Foreign | Exec | Compiler | Loader | Handover => ProcessOnly(kind),
+        Cores => Conditional(PositiveCores),
+        Net => Conditional(Network),
+        Dir
+            | Clock
+            | Random
+            | Stdout
+            | Stderr
+            | Process
+            | Tasks
+            | Args
+            | Secret
+            | Cred
+            | Places
+            | Seed
+            | Telemetry
+            | TelemetrySource
+            | Hub
+            | ChildCall => Shareable,
+    }
+}
+
+pub fn requires_process(
+    policy: Isolation,
+    dedicated: u32,
+    udp_or_unix: bool,
+    busy_poll_us: u32,
+    hw_timestamps: bool,
+) -> bool noalloc {
+    match policy {
+        Shareable => false,
+        ProcessOnly(_) => true,
+        Conditional(PositiveCores) => dedicated > 0u32,
+        Conditional(Network) => udp_or_unix || busy_poll_us > 0u32 || hw_timestamps,
+    }
+}

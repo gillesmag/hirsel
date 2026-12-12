@@ -182,10 +182,13 @@ impl ExecutionGrants {
     }
 
     fn open_bound(plan: &LaunchPlan, mut scope: Scope<'_>) -> Result<Self, ExecutionRefusal> {
-        use GrantKind::*;
-        const DEDICATED: [GrantKind; 7] = [Stdin, Env, Foreign, Exec, Compiler, Loader, Handover];
-        if let Some(kind) = DEDICATED.into_iter().find(|&kind| plan.has_kind(kind)) {
+        if let Some(kind) = plan.process_parameter() {
             return Err(ExecutionRefusal::Kind(kind as u8));
+        }
+        // Only serving and Prepare carry the Runner control stream. A raw
+        // Execution opens its own endpoints without the Front's routing.
+        if scope.control.is_some() && plan.process_socket().is_some() {
+            return Err(ExecutionRefusal::Kind(GrantKind::Net as u8));
         }
         // As for a dedicated child, a `places` stream comes only to a plan that takes it.
         let places = scope.places.is_some();
@@ -283,7 +286,7 @@ impl ExecutionGrants {
             target: view(&plan.target),
             directory_ops: &crate::os::hirsel_core_os_directory_ops,
             process_ops: &crate::stop_signals::EXECUTION_PROCESS_OPS,
-            socket_activation: if plan.has_kind(Net) || scope.seat.is_some() {
+            socket_activation: if plan.has_kind(GrantKind::Net) || scope.seat.is_some() {
                 &crate::os_net::hirsel_core_os_socket_activation
             } else {
                 std::ptr::null()

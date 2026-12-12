@@ -305,6 +305,38 @@ fn class_net_allowances_forces_process_displays_preview_and_holds_on_change(
     Ok(())
 }
 
+/// bug: an omitted or explicitly shared room admitted Handover until packed startup.
+/// oracle: an omitted room selects Process and both kinds of pool fail before admission.
+@test
+fn class_handover_requires_process(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let mut line = repos_class()
+    line.ceiling = [operator.CeilingBinding(kind: Handover, parameter: None, values: ["Handover"])]
+    assert(option.is_none(class_refusal([clone(line)], list.new())))
+    let Process = class_room(clone(line), "ci", "hub") else {
+        fail("Handover did not select Process")
+    }
+    assert(string.contains(
+        class_line(clone(line), "ci", "hub", 4u64),
+        "Process (one OS process per child)",
+    ))
+    let policies: List[operator.ClassRoom] = [Pool("shared"), ScopedPool(max_pools: 2u32)]
+    for i in 0u64 .. list.len(policies) {
+        line.room = Some(clone(policies[i]))
+        let rejected = propose(
+            mut r,
+            request_id(170u64 + i),
+            hub_with_class("refused", [clone(line)]),
+        )
+        assert(invalid_with(r, rejected, "Places `repos`: Handover requires room: Process"))
+        assert(admits(r) == 0u64)
+        assert(option.is_none(must(group_row(r.h, "refused"), "row")))
+    }
+    line.room = Some(Process)
+    assert(option.is_none(class_refusal([take line], list.new())))
+    Ok(())
+}
+
 /// bug: a child acquires more cores than approved, shares a process, or silently changes its ceiling.
 /// oracle: numeric narrowing succeeds, preview shows the count, and any increase needs a decision.
 @test

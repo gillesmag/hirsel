@@ -10,6 +10,7 @@
 //! replacement whose launch plan names other grants than its head's Execution
 //! was opened with is refused at Stage; the launcher replaces that Place cold.
 mod admitted;
+pub use admitted::dev_pack_service_refusal;
 use admitted::same_grants;
 mod describe;
 mod notices;
@@ -155,18 +156,6 @@ impl super::Image {
         };
         Ok((image, recipe, plan.target))
     }
-}
-
-pub fn dev_pack_service_refusal(services: &hirsel_launch::Services) -> Option<&'static str> {
-    if services.handover.is_some() {
-        return Some("Handover requires a dedicated process");
-    }
-    if services.cores.is_some_and(|n| n > 0) {
-        return Some("positive Cores requires a dedicated process");
-    }
-    services
-        .has_places_grants()
-        .then_some("the Place has places grants")
 }
 
 /// The pack host's end of the launcher's order stream.
@@ -476,6 +465,12 @@ impl Host<'_> {
         let Mode::Serving(generation, serve) = &start.launch.mode else {
             return Err("a pack host serves only a serving launch".into());
         };
+        if let Some(why) = crate::operator::process_allowance(
+            start.launch.core_allowances.as_ref(),
+            start.launch.net_allowances.as_ref(),
+        ) {
+            return Err(why.into());
+        }
         let mut trace = hirsel_rt_kernel::wake_phases::PackedStart::begin();
         let (plan, recipe, mut image, live) = self.install(
             &start.code,

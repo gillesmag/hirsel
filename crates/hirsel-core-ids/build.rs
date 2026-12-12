@@ -9,6 +9,7 @@ fn main() {
         .split_once("pub type GrantKind:")
         .and_then(|(_, declaration)| declaration.split_once('='))
         .expect("GrantKind sum declaration");
+    let (variants, policy) = variants.split_once("pub type IsolationRule").unwrap();
     let names = variants.split('|').map(str::trim).collect::<Vec<_>>();
     for name in &names {
         assert!(
@@ -18,5 +19,16 @@ fn main() {
         );
     }
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("grant_kinds.rs");
-    fs::write(output, format!("grant_kinds!({});\n", names.join(", "))).unwrap();
+    fs::write(&output, format!("grant_kinds!({});\n", names.join(", "))).unwrap();
+
+    // Both languages accept the same match expressions. Keep Rust's exhaustiveness
+    // checking and reject a schema that stops supplying either projection.
+    for name in ["isolation", "requires_process"] {
+        let (body, _) = policy
+            .split_once(&format!("pub fn {name}("))
+            .and_then(|(_, function)| function.split_once("noalloc {"))
+            .and_then(|(_, body)| body.split_once("\n}"))
+            .expect("grant isolation match");
+        fs::write(output.with_file_name(format!("{name}.rs")), body).unwrap();
+    }
 }

@@ -181,7 +181,13 @@ pub fn net_allowances_is_default(a: NetAllowances) -> bool noalloc {
 }
 
 pub fn net_allowances_forces_process(a: NetAllowances) -> bool noalloc {
-    a.busy_poll_us > 0u32 || a.hw_timestamps
+    launch_grant.requires_process(
+        launch_grant.isolation(Net),
+        0u32,
+        false,
+        a.busy_poll_us,
+        a.hw_timestamps,
+    )
 }
 
 // A group the operator registers (launch.md "Registering a group"): its catalog name, the

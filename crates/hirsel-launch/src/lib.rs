@@ -74,6 +74,22 @@ pub struct Services {
 }
 
 impl Services {
+    /// Only services actually delivered by the image appear here. Unbound
+    /// parameters are handled by the serving plan before building the image.
+    pub fn process_service(&self) -> Option<hirsel_core_ids::launch::GrantKind> {
+        use hirsel_core_ids::launch::GrantKind::*;
+        [
+            (Handover, self.handover.is_some()),
+            (Cores, self.cores.is_some()),
+            (Compiler, self.compiler),
+            (Exec, self.exec),
+        ]
+        .into_iter()
+        .find_map(|(kind, present)| {
+            (present && kind.process_parameter(self.cores.unwrap_or_default())).then_some(kind)
+        })
+    }
+
     /// The running executable, when the image designates a compiler worker.
     /// Only a process that is the compiler may answer for one.
     pub fn compiler_worker(&self) -> io::Result<Option<std::path::PathBuf>> {

@@ -645,21 +645,7 @@ impl Declaration {
                 h::Room::Process => ClassRoom::Process,
                 h::Room::ScopedPool { max_pools } => ClassRoom::ScopedPool(max_pools),
             });
-            if matches!(room, Some(ClassRoom::Pool(_) | ClassRoom::ScopedPool(_)))
-                && core_allowances.as_ref().is_some_and(|c| c.dedicated > 0)
-            {
-                return Err(
-                    format!("Places `{param}`: positive cores require room: Process").into(),
-                );
-            }
-            if matches!(room, Some(ClassRoom::Pool(_) | ClassRoom::ScopedPool(_)))
-                && let Some(grant) = ceiling.iter().find(|grant| grant.owns_process())
-            {
-                return Err(
-                    format!("Places `{param}`: {} requires room: Process", grant.text()).into(),
-                );
-            }
-            classes.push(ClassLine {
+            let line = ClassLine {
                 param,
                 code,
                 ceiling,
@@ -676,7 +662,9 @@ impl Declaration {
                 asset_bytes: asset_bytes.unwrap_or(0),
                 net_allowances: None,
                 core_allowances,
-            });
+            };
+            line.check_room()?;
+            classes.push(line);
         }
         let spread = deploy.spread.map(|h::Spread::Regions(regions)| regions);
         let pitr_days = deploy.keep.as_ref().and_then(|k| k.pitr_days);
@@ -868,4 +856,32 @@ fn a_document_refusal_names_the_line_and_column_not_the_report() {
     );
     assert!(message.contains("did you mean `name`?"), "{message}");
     assert!(!message.contains("Report {"), "{message}");
+}
+
+#[test]
+fn handover_ceiling_refuses_both_shared_rooms() {
+    let mut line = ClassLine {
+        param: "workers".into(),
+        code: Code::Pinned([0; 32]),
+        ceiling: ceiling(vec![G::Handover]).unwrap(),
+        children: 8,
+        memory: None,
+        retire: Disposal::Keep,
+        room: None,
+        fork: None,
+        origin: None,
+        asset_bytes: 0,
+        net_allowances: None,
+        core_allowances: None,
+    };
+    assert_eq!(line.check_room(), Ok(()));
+    for room in [ClassRoom::Pool("shared".into()), ClassRoom::ScopedPool(2)] {
+        line.room = Some(room);
+        assert_eq!(
+            line.check_room().unwrap_err(),
+            "Places `workers`: Handover requires room: Process"
+        );
+    }
+    line.room = Some(ClassRoom::Process);
+    assert_eq!(line.check_room(), Ok(()));
 }

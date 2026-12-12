@@ -29,22 +29,12 @@ pub(super) fn class_json(
             "templates": templates,
         }}),
     };
-    let process_owned = class.ceiling.iter().any(|grant| grant.owns_process());
-    let net_forces_process = class
-        .net_allowances
-        .as_ref()
-        .is_some_and(|n| n.busy_poll_us > 0 || n.hw_timestamps);
+    let reason = class.process_reason();
     let owner = if tenant.is_empty() { app } else { tenant };
-    let process = process_owned
-        || class
-            .core_allowances
-            .as_ref()
-            .is_some_and(|c| c.dedicated > 0)
-        || net_forces_process
-        || matches!(class.room, Some(ClassRoom::Process));
+    let process = reason.is_some() || matches!(class.room, Some(ClassRoom::Process));
     const SHARED: &str = "share a PID, memory and seed exposure, side channels and crash fate";
     let mut warnings = Vec::new();
-    if process_owned {
+    if matches!(reason, Some(crate::operator::ProcessReason::Grant(_))) {
         warnings.push("HOST: this code can act as this host's operator".to_owned());
     }
     let room = if process {
@@ -295,10 +285,34 @@ mod tests {
                 "hw_timestamps": true,
             })
         );
+        for (busy_poll_us, hw_timestamps, process) in
+            [(0, false, false), (1, false, true), (0, true, true)]
+        {
+            let net = class.net_allowances.as_mut().unwrap();
+            net.busy_poll_us = busy_poll_us;
+            net.hw_timestamps = hw_timestamps;
+            assert_eq!(
+                class_json(&class, "acme", "hub", false)["room"] == "Process",
+                process
+            );
+        }
         class.net_allowances = None;
         class.core_allowances = Some(crate::operator::CoreAllowances { dedicated: 2 });
         let shown = class_json(&class, "acme", "hub", false);
         assert_eq!(shown["room"], "Process");
         assert_eq!(shown["cores"], 2);
+        class.core_allowances = Some(crate::operator::CoreAllowances { dedicated: 0 });
+        assert_eq!(
+            class_json(&class, "acme", "hub", false)["room"]["pool"],
+            "acme"
+        );
+        class.ceiling.push(crate::operator::CeilingBinding {
+            kind: hirsel_core_ids::launch::GrantKind::Handover,
+            parameter: None,
+            values: vec!["Handover".into()],
+        });
+        let shown = class_json(&class, "acme", "hub", false);
+        assert_eq!(shown["room"], "Process");
+        assert_eq!(shown["ceiling"][0], "Handover");
     }
 }

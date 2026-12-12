@@ -496,7 +496,8 @@ compares its digest with this binding and builds the grant from that same loaded
 A granted `Handover` parameter binds the single value `Handover` at its
 ordinal. The manifest uses the same spelling. The image's service declaration carries the
 handover protocol and TCP option layout versions and whether the entry holds
-`Foreign`. A pack pool refuses the binding.
+`Foreign`. Declaring the parameter selects a dedicated process even when
+it is unbound. Only a granted parameter requests the handover service.
 
 A `Loader` parameter takes one pool name from the package's `Loader(pool)` grant.
 The recipe binds that name at the parameter's ordinal. At launch the pack host resolves
@@ -3800,7 +3801,8 @@ boundary. Withdrawal also releases a listener whose Place has yet to publish rou
 
 **Serving executor.** The launcher resolves the admitted recipe named by the selected
 assembly. The driver's [serving-executor rule](../../crates/hirsel-core-driver/src/place_image.rs)
-over the verified Serve entry and its launch plan selects the artifact. Admission reports that decision to the deploy preview, including
+applies the [grant isolation rules](../../core/core/launch_grant.hirsel) to the
+verified Serve entry and its launch plan to select the artifact. Admission reports that decision to the deploy preview, including
 the reason for a dedicated process. A recorded execution uses a dedicated process.
 A packed Place uses the Front for TCP listening and holds only per-execution grants.
 For every group, admission refuses a directory grant exposing launcher state or the

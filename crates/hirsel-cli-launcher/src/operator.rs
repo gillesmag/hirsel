@@ -17,17 +17,62 @@ mod wire;
 pub use wire::{InlineBytes, StoreClaim};
 include!(concat!(env!("OUT_DIR"), "/operator_wire.rs"));
 
+pub fn process_allowance(
+    cores: Option<&CoreAllowances>,
+    net: Option<&NetAllowances>,
+) -> Option<&'static str> {
+    use hirsel_core_ids::launch::GrantKind;
+    if cores.is_some_and(|c| GrantKind::Cores.process_parameter(c.dedicated)) {
+        return Some("positive cores require room: Process");
+    }
+    if net.is_some_and(|n| GrantKind::Net.process_network(n.busy_poll_us, n.hw_timestamps)) {
+        return Some(
+            "net allowances requiring busy_poll_us or hw_timestamps require room: Process",
+        );
+    }
+    None
+}
+
+pub enum ProcessReason<'a> {
+    Grant(&'a CeilingBinding),
+    Allowance(&'static str),
+}
+
+impl ClassLine {
+    pub fn process_reason(&self) -> Option<ProcessReason<'_>> {
+        self.ceiling
+            .iter()
+            .find(|grant| grant.owns_process())
+            .map(ProcessReason::Grant)
+            .or_else(|| {
+                process_allowance(self.core_allowances.as_ref(), self.net_allowances.as_ref())
+                    .map(ProcessReason::Allowance)
+            })
+    }
+
+    pub(crate) fn check_room(&self) -> Result<(), String> {
+        if matches!(
+            self.room,
+            Some(ClassRoom::Pool(_) | ClassRoom::ScopedPool(_))
+        ) && let Some(reason) = self.process_reason()
+        {
+            let why = match reason {
+                ProcessReason::Grant(grant) => format!("{} requires room: Process", grant.text()),
+                ProcessReason::Allowance(message) => message.into(),
+            };
+            return Err(format!("Places `{}`: {why}", self.param));
+        }
+        Ok(())
+    }
+}
+
 impl CeilingBinding {
-    pub fn owns_process(&self) -> bool {
-        use hirsel_core_ids::launch::GrantKind::*;
-        match self.kind {
-            Foreign | Exec | Stdin | Env | Compiler | Loader => true,
-            Net => self
+    fn owns_process(&self) -> bool {
+        self.kind.process_parameter(0)
+            || self
                 .values
                 .iter()
-                .any(|rule| rule.starts_with("Udp") || rule.starts_with("Unix")),
-            _ => false,
-        }
+                .any(|rule| self.kind.process_socket(rule))
     }
 
     pub fn text(&self) -> String {

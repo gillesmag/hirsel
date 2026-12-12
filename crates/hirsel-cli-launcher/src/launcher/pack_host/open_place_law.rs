@@ -24,6 +24,12 @@ fn dev_pack_refuses_places_and_positive_core_grants() {
         ..Services::default()
     };
     assert_eq!(dev_pack_service_refusal(&granted), None);
+    granted.handover = Some((1, 1, false));
+    assert_eq!(
+        dev_pack_service_refusal(&granted),
+        Some("Handover requires a dedicated process")
+    );
+    granted.handover = None;
     granted.cores = Some(1);
     assert!(dev_pack_service_refusal(&granted).is_some());
     assert_eq!(

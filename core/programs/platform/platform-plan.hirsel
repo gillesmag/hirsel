@@ -321,7 +321,7 @@ fn class_line(c: operator.ClassLine, tenant: String, hub: String, pack: u64) -> 
             name,
         ) => "Pool(`\(name)`): births of every class that runs in `\(name)` share a PID, memory and seed exposure, side channels and crash fate. \(hosts) Each child has its own Store.",
     }
-    if option.is_some(process_owner(c.ceiling)) {
+    if let Some(CeilingAt(_)) = class_process_reason(c) {
         string.push(mut runs, "\n    HOST: this code can act as this host's operator")
     }
     let memory: String = match c.memory {
@@ -383,29 +383,47 @@ fn net_allowances_text(net: operator.NetAllowances) -> String {
     parts
 }
 
-fn net_forces_process(net: Option[operator.NetAllowances]) -> bool noalloc {
-    match net {
-        Some(a) => operator.net_allowances_forces_process(a),
-        None => false,
-    }
-}
+type ClassProcessReason = CeilingAt(u64) | CoreAllowance | NetworkAllowance
 
-fn process_owner(
-    ceiling: List[operator.CeilingBinding],
-) -> Option[View[operator.CeilingBinding]] in ceiling {
-    for b in ceiling {
-        let owns = match b.kind {
-            Foreign | Exec | Stdin | Env | Compiler | Loader => true,
-            Net => list.any(
+fn class_process_reason(c: operator.ClassLine) -> Option[ClassProcessReason] {
+    for i in 0u64 .. list.len(c.ceiling) {
+        let b = view c.ceiling[i]
+        let socket = b.kind == Net
+            && list.any(
                 b.values,
                 fn(rule: String) -> bool {
                     string.starts_with(rule, "Udp") || string.starts_with(rule, "Unix")
                 },
-            ),
-            _ => false,
+            )
+        if launch_grant.requires_process(
+            launch_grant.isolation(b.kind),
+            0u32,
+            socket,
+            0u32,
+            false,
+        ) {
+            return Some(CeilingAt(i))
         }
-        if owns {
-            return Some(view b)
+    }
+    process_allowance(c.core_allowances, c.net_allowances)
+}
+
+fn process_allowance(
+    cores: Option[operator.CoreAllowances],
+    network: Option[operator.NetAllowances],
+) -> Option[ClassProcessReason] noalloc {
+    if launch_grant.requires_process(
+        launch_grant.isolation(Cores),
+        operator.dedicated(cores),
+        false,
+        0u32,
+        false,
+    ) {
+        return Some(CoreAllowance)
+    }
+    if let Some(net) = view network {
+        if operator.net_allowances_forces_process(net) {
+            return Some(NetworkAllowance)
         }
     }
     None
@@ -420,9 +438,7 @@ fn owner_pool(tenant: String, app: String) -> String {
 }
 
 fn class_room(c: operator.ClassLine, tenant: String, hub: String) -> operator.ClassRoom {
-    if option.is_some(process_owner(c.ceiling))
-        || operator.dedicated(c.core_allowances) > 0
-        || net_forces_process(c.net_allowances) {
+    if option.is_some(class_process_reason(c)) {
         return Process
     }
     if let Some(room) = view c.room {
@@ -714,16 +730,15 @@ fn class_refusal(
             _ => false
         }
         if packed {
-            if let Some(grant) = process_owner(c.ceiling) {
-                return Some("Places `\(c.param)`: \(ceiling_text(grant)) requires room: Process")
-            }
-            if operator.dedicated(c.core_allowances) > 0 {
-                return Some("Places `\(c.param)`: positive cores require room: Process")
-            }
-            if net_forces_process(c.net_allowances) {
-                return Some(
-                    "Places `\(c.param)`: net allowances requiring busy_poll_us or hw_timestamps require room: Process",
-                )
+            if let Some(reason) = class_process_reason(c) {
+                let why = match reason {
+                    CeilingAt(index) => "\(ceiling_text(c.ceiling[index])) requires room: Process",
+                    CoreAllowance => string.from("positive cores require room: Process"),
+                    NetworkAllowance => string.from(
+                        "net allowances requiring busy_poll_us or hw_timestamps require room: Process",
+                    ),
+                }
+                return Some("Places `\(c.param)`: \(why)")
             }
         }
         if classes[i].children > 4294967295u64 {

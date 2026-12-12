@@ -143,6 +143,47 @@ fn serve(plan: &LaunchPlan, places: bool) -> Result<(), ExecutionRefusal> {
     ExecutionGrants::open(plan, scope).map(drop)
 }
 
+#[test]
+fn serving_grants_refuse_process_only_parameters_and_sockets() {
+    let mut plan = LaunchPlan {
+        parameters: vec![LaunchParameter {
+            index: 0,
+            name: "grant".into(),
+            binding: LaunchBinding::Masked {
+                kind: MaskedGrant::Handover,
+                granted: false,
+            },
+        }],
+        net_rules: vec![],
+        unix_roots: Default::default(),
+        env_patterns: None,
+        root_limit: 1 << 20,
+        place_allowance: None,
+        accepts_place_links: false,
+        target: "test".into(),
+    };
+    let refused = |plan: &LaunchPlan, kind: GrantKind| {
+        assert!(matches!(serve(plan, false), Err(ExecutionRefusal::Kind(k)) if k == kind as u8));
+    };
+    refused(&plan, GrantKind::Handover);
+    plan.parameters[0].binding = LaunchBinding::Cores(Some(1));
+    refused(&plan, GrantKind::Cores);
+    plan.parameters[0].binding = LaunchBinding::Masked {
+        kind: MaskedGrant::Net,
+        granted: true,
+    };
+    for rule in [
+        "UdpBind 127.0.0.0/8 0-65535",
+        "UnixConnect peer service.sock",
+    ] {
+        plan.net_rules = vec![hirsel_core_net::GrantRule::parse(rule).unwrap()];
+        refused(&plan, GrantKind::Net);
+    }
+    plan.net_rules =
+        vec![hirsel_core_net::GrantRule::parse("Connect 127.0.0.0/8 443-443").unwrap()];
+    serve(&plan, false).unwrap();
+}
+
 /// A packed Hub's `Places` grant is served from the `places` stream its start
 /// carries, as a dedicated child's is from `HIRSEL_PLACES`: without the stream the
 /// grant has no service, and a stream the plan does not take is refused.

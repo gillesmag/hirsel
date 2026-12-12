@@ -108,32 +108,14 @@ pub fn packed_module(
 /// does not: under the launcher the Front session replaces the Runner's own
 /// listener.
 fn serving_executor(place: bool, plan: &hirsel_core_net::LaunchPlan) -> ServingExecutor {
-    use hirsel_core_ids::launch::GrantKind::{Compiler, Env, Exec, Foreign, Loader, Stdin};
-    use hirsel_core_net::{AddressDirection, GrantRule};
     if !place {
         return ServingExecutor::Dedicated("Program");
     }
-    if crate::native_entry::launch_config::cores(&plan.parameters).is_some_and(|n| n > 0) {
-        return ServingExecutor::Dedicated("Cores");
+    if let Some(kind) = plan.process_parameter() {
+        return ServingExecutor::Dedicated(hirsel_core_ids::launch::GRANT_NAMES[kind as usize]);
     }
-    for kind in [Exec, Foreign, Stdin, Env, Compiler, Loader] {
-        if plan.has_kind(kind) {
-            return ServingExecutor::Dedicated(hirsel_core_ids::launch::GRANT_NAMES[kind as usize]);
-        }
-    }
-    for rule in &plan.net_rules {
-        match rule {
-            GrantRule::Address(rule)
-                if matches!(
-                    rule.direction(),
-                    AddressDirection::UdpBind | AddressDirection::UdpSend
-                ) =>
-            {
-                return ServingExecutor::Dedicated(rule.direction().word());
-            }
-            GrantRule::Unix(rule) => return ServingExecutor::Dedicated(rule.direction.word()),
-            _ => {}
-        }
+    if let Some(direction) = plan.process_socket() {
+        return ServingExecutor::Dedicated(direction);
     }
     if !hirsel_core_layout::Target::from_triple(&plan.target).is_some_and(|target| {
         target

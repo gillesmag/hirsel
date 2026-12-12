@@ -61,7 +61,24 @@ fn plan(kinds: &[GrantKind], granted: &[GrantKind]) -> LaunchPlan {
 fn process_only_grants_select_a_dedicated_process() {
     use GrantKind::*;
     let shared = [
-        Args, Clock, Random, Tasks, Process, Stderr, Secret, Cred, Places, Hub, ChildCall,
+        Dir,
+        Net,
+        Clock,
+        Random,
+        Stdout,
+        Stderr,
+        Process,
+        Tasks,
+        Args,
+        Secret,
+        Cred,
+        Places,
+        Seed,
+        Telemetry,
+        TelemetrySource,
+        Hub,
+        ChildCall,
+        Cores,
     ];
     assert_eq!(
         serving_executor(true, &plan(&shared, &shared)),
@@ -71,7 +88,23 @@ fn process_only_grants_select_a_dedicated_process() {
         serving_executor(false, &plan(&shared, &shared)),
         ServingExecutor::Dedicated("Program")
     );
-    for kind in [Exec, Foreign, Compiler, Loader, Env, Stdin] {
+    let dedicated = [Exec, Foreign, Compiler, Loader, Env, Stdin, Handover];
+    for tag in 0..hirsel_core_ids::launch::GRANT_NAMES.len() {
+        let kind = GrantKind::from_tag(tag as u8).unwrap();
+        assert_ne!(
+            shared.contains(&kind),
+            dedicated.contains(&kind),
+            "{kind:?}"
+        );
+        if shared.contains(&kind) {
+            assert_eq!(
+                serving_executor(true, &plan(&[kind], &[])),
+                ServingExecutor::Packed,
+                "{kind:?} unbound"
+            );
+        }
+    }
+    for kind in dedicated {
         let bound: Vec<_> = shared.iter().copied().chain([kind]).collect();
         assert_eq!(
             serving_executor(true, &plan(&bound, &shared)),
@@ -83,6 +116,11 @@ fn process_only_grants_select_a_dedicated_process() {
             ServingExecutor::Dedicated(hirsel_core_ids::launch::GRANT_NAMES[kind as usize]),
             "{kind:?} granted parameter"
         );
+    }
+    for granted in [false, true] {
+        let launch = plan(&[Handover], if granted { &[Handover] } else { &[] });
+        let services = crate::native_entry::launch_config::services(&launch);
+        assert_eq!(services.handover.is_some(), granted);
     }
     let mut cores = plan(&[Cores], &[Cores]);
     assert_eq!(serving_executor(true, &cores), ServingExecutor::Packed);

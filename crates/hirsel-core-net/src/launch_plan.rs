@@ -262,6 +262,39 @@ pub struct LaunchPlan {
 }
 
 impl LaunchPlan {
+    /// A process-only parameter excludes a shared Execution even when unbound.
+    pub fn process_parameter(&self) -> Option<GrantKind> {
+        self.parameters.iter().find_map(|parameter| {
+            let dedicated = match parameter.binding {
+                LaunchBinding::Cores(Some(count)) => count,
+                _ => 0,
+            };
+            let kind = parameter.kind();
+            kind.process_parameter(dedicated).then_some(kind)
+        })
+    }
+
+    /// The Front replaces TCP Listen for a served Place. UDP and Unix sockets
+    /// still need their own process. Keep the specific direction for preview.
+    pub fn process_socket(&self) -> Option<&'static str> {
+        self.net_rules
+            .iter()
+            .find_map(|rule| {
+                let word = match rule {
+                    GrantRule::Address(rule) => rule.direction().word(),
+                    GrantRule::Unix(rule) => rule.direction.word(),
+                    GrantRule::Tls(_) | GrantRule::TlsClient(_) | GrantRule::Resolve(_) => {
+                        return None;
+                    }
+                };
+                GrantKind::Net.process_socket(word).then_some(word)
+            })
+            .or_else(|| {
+                (!self.unix_roots.is_empty() && GrantKind::Net.process_socket("UnixRoot"))
+                    .then_some("UnixRoot")
+            })
+    }
+
     /// Whether the run takes the launcher's `places` stream: a grant uses it, or the
     /// closure accepts same-host links.
     pub fn uses_places_stream(&self) -> bool {
