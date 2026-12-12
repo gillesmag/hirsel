@@ -889,6 +889,58 @@ host that does not answer exits 75 "temporarily unavailable"; a reader error is 
 (FFI-8), and runs the verified image from the host image store. Replay takes the
 arguments and launch metadata from the recording.
 
+### Hot deploy with live TCP sockets
+
+An admitted dedicated serving entry with the `Handover` grant can cooperate
+with the launcher to move plain TCP connections and listeners. A recording
+deploy (`--record`) uses the ordinary drain path, as does a deploy without
+the grant. A targeted capture cannot race another deploy. The launcher
+independently rejects recorded claimants. [NET-21](net.md#net-21-live-tcp-handover)
+defines which descriptors and application state the entry may offer.
+
+**Store-backed replacement (EscrowAcrossReap).** The catalog prepares the
+migration while OLD serves. After recording Pending, it dispatches the
+write-pause cutover to OLD and then requests export to escrow for NEW's
+assembly. The prepared import belongs to OLD's open Store. The two commands
+use separate channels, so the socket decision cannot establish whether the
+Store installed NEW. The launcher checks the target image versions before
+asking OLD to quiesce. An export refusal leaves the normal Store cutover
+and drain in charge.
+
+The catalog waits for OLD's actual exit before launching a claimant.
+A cleanup failure preserves the broker decision and triggers forced cleanup.
+The catalog uses the install answer when available. If reap wins the race,
+an ordinary recovery probe reads the Store under its `LOCK`. Only a verified
+open can claim the held batch. When NEW finds OLD still current, the host
+reopens OLD at a fresh generation with the same escrow ID. After a durable
+install of NEW, a rejected claim can retry the Store-selected image once.
+Socket failure cannot undo an installed migration or authorize OLD to open
+an incompatible Store. A consumed or expired batch cannot be retried.
+The host sends `HostStoreAccepted` and selects Front only after the broker
+confirms activation for that child, escrow ID and socket count.
+
+**Stateless replacement (WarmOverlap).** An explicitly stateless owner can
+use `platform.replace_stateless` and `platform.overlap_event` for two
+dedicated Process launches. A missing Store ID alone does not identify a
+stateless group. Catalog hot deploys use the Store protocol above. The
+owner starts NEW as a claimant and waits for its start before requesting
+overlap. A pre-commit refusal leaves OLD in charge. Only an activated
+successor can be selected. The launcher bounds OLD's lifetime after the
+fence even if the owner stops reading events.
+
+The launcher resolves these positive settings at host start. The
+[operator reference](../operator-settings.md#host-handover-max-sockets)
+lists their ranges.
+
+| Setting | Default | Scope |
+| --- | ---: | --- |
+| `host.handover.max_sockets` | 4096 | Connections and listeners per offer |
+| `host.handover.max_socket_state_bytes` | 65536 | Application bytes per item |
+| `host.handover.max_total_state_bytes` | 16777216 | Application bytes per offer |
+| `host.handover.fence_timeout_ms` | 500 | Time before forced reap |
+| `host.handover.old_exit_timeout_ms` | 2000 | Grace after warm activation before termination and forced reap |
+| `host.handover.escrow_ttl_ms` | 30000 | Lifetime of an unclaimed batch after reap |
+
 ### Targeted capture
 
 An operator may record one serving start of an ordinarily served Place. The Runner
@@ -1713,7 +1765,12 @@ connected Unix stream at fd 18. Startup checks the parent, slot and mode in
 `HIRSEL_HANDOVER`, removes it before exposing the environment and sends
 `ChildHello`. The launcher refuses live claims on a recording launch. A
 normal start is cold. `StartClaim` selects a claimant. These explicit session
-orders leave the ordinary deploy and Store ownership rules unchanged.
+orders preserve the Store ownership rules. The session tags are 50 for
+`StartClaim`, 51 for `WarmOverlap`, 52 for `ExportToEscrow` and 53 for
+`ClaimEscrow`. Events 56 through 61 are `HandoverEnded`, `HandoverClaimed`,
+`HandoverRefused`, `HandoverCleanupFailed`, `HandoverClaimRetained` and
+`HandoverClaimLost`, respectively. The host diagnoses malformed tags before
+closing the session.
 
 Each frame has a four-byte little-endian body length, a two-byte version
 (`HANDOVER_WIRE_V1 = 1`), a one-byte tag and its fields. TCP option layout

@@ -20,6 +20,7 @@ fn prepare(
     reviewed_sizing: Option[Bytes],
     grants: launcher.Grants,
     called: List[launcher.Binding],
+    handover: bool,
     fetch_ns: Option[u64],
     assemble_ns: Option[u64],
 ) -> Result[List[launcher.Request], Refused] waits {
@@ -47,6 +48,7 @@ fn prepare(
         reviewed_sizing,
         grants,
         called,
+        handover,
         fetch_ns,
         assemble_ns,
         None,
@@ -97,6 +99,7 @@ fn prepare_release(
     reviewed_sizing: Option[Bytes],
     grants: launcher.Grants,
     called: List[launcher.Binding],
+    handover: bool,
     fetch_ns: Option[u64],
     assemble_ns: Option[u64],
     rollout: Option[ClassSelection],
@@ -329,6 +332,7 @@ fn prepare_release(
         None
     }
     let p = Prep(
+        handover: handover,
         control: option.is_some(control),
         attempt: attempt,
         retry_of: None,
@@ -1573,7 +1577,13 @@ fn prep_pending(
             return
         }
     }
+    let target = escrow_target(g, p.handover && !p.control, p.assembly)
+    cold = cold || option.is_some(target)
     let cut = Cut(
+        transfer: match target {
+            Some(_) => ExportingSockets(None),
+            None => DrainSockets,
+        },
         control: p.control,
         cold: cold,
         attempt: p.attempt,
@@ -1615,6 +1625,11 @@ fn prep_pending(
     )
     if p.control || cold {
         list.push(mut out, take cutover)
+        // The import belongs to this open of OLD. Dispatch the write pause first.
+        // If reap races the answer the normal LOCK probe decides which image opens.
+        if let Some(hash) = target {
+            list.push(mut out, ExportToEscrow(child_of(name, g.incarnation, p.old), c, hash))
+        }
         return
     }
     let launch = serving_launch(
@@ -1657,6 +1672,7 @@ type Stage =
     | Aborting(String, operator.Class)
 
 type Prep {
+    handover: bool,
     control: bool,
     attempt: launcher.Attempt,
     retry_of: Option[launcher.Attempt],

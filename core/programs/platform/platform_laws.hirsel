@@ -72,7 +72,7 @@ fn pump(mut r: Rig, take reqs: List[launcher.Request]) waits {
         i += 1u64
         list.push(mut r.asked, clone(req))
         let launch: Option[launcher.Launch] = match req {
-            Start(l) => Some(clone(l)),
+            Start(l) | StartClaim(l) => Some(clone(l)),
             StartCapture(l, _, _) => Some(clone(l)),
             _ => None,
         }

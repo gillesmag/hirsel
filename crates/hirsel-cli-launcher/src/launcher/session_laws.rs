@@ -995,3 +995,6 @@ mod fork;
 
 #[path = "session_manifest_law.rs"]
 mod manifest;
+
+#[path = "session_handover_laws.rs"]
+mod handover;

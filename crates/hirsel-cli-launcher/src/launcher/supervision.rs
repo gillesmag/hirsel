@@ -130,7 +130,7 @@ pub(super) struct InstalledCalls {
 }
 
 pub(super) struct ChildSupervisor {
-    broker: super::handover::HandoverBroker,
+    pub(super) broker: super::handover::HandoverBroker,
     pub(super) cores: super::cores_settings::Leases,
     control: control::Control,
     draining: FxHashMap<Child, Unconfirmed>,
@@ -598,6 +598,13 @@ impl ChildSupervisor {
         };
         let draining = *command == HostCommand::Drain;
         let accepting = *command == HostCommand::StoreAccepted;
+        // Hello can replay an open after the catalog lost its in-flight claim.
+        // Only the broker can clear claimant, after delivering Activate. A replay
+        // must never attach Front to a child still waiting for that decision.
+        if accepting && process.handover.as_ref().is_some_and(|h| h.claimant) {
+            self.signal(child, libc::SIGKILL);
+            return false;
+        }
         if accepting {
             match self.control.opening(control::Open::CatalogAccepted(child)) {
                 Some(control::Effect::AcceptStore(Some(_))) => {}

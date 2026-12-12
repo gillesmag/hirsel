@@ -296,8 +296,9 @@ type StoreRetries {
 }
 
 type Cut {
+    transfer: Transfer,
     control: bool,
-    // OLD owns the Store through cutover, but NEW needs a different CPU lease.
+    // NEW must wait for OLD to release its CPU lease or fence its sockets.
     cold: bool,
     attempt: launcher.Attempt,
     incarnation: u64,
@@ -326,6 +327,7 @@ type Cut {
 }
 
 type Vol {
+    claim: Option[SocketClaim],
     control: Option[u64],
     run: Option[Run],
     class_install: Option[u64],
@@ -997,8 +999,8 @@ fn launch_dirty(
         launch_seat(h, name, g.incarnation)?,
         take classes,
     )
-    list.push(mut out, take req)
     let mut v = vol_read(h, name)
+    start_selected(mut v, take req, mut out)
     v
         .run = Some(Run(
         gen: gen,
@@ -1410,6 +1412,7 @@ fn ended(
     }
     let name = string.from(c.group.name)
     if !control {
+        claim_stopped(mut h, c, true)
         owed_ended(mut h, name, gen)
         hub_lookups_ended(mut h, name, c, mut out)
     }
@@ -1632,6 +1635,19 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
     }
     match take e {
         AssetsAccepted(_) | PackagesStaged(_) => (),
+        HandoverEnded(c, fin, id, decision) => {
+            if export_decided(mut h, c, id, decision, true, mut out) {
+                ended(mut h, c, fin, now, mut out)
+                roll_class_child(mut h, c.group.name, None, mut out)
+            }
+        },
+        HandoverCleanupFailed(c, id, decision, _) => {
+            let _ = export_decided(mut h, c, id, decision, false, mut out)
+        },
+        HandoverClaimed(c, id, count) => claim_decided(mut h, c, id, Delivered(count), mut out),
+        HandoverClaimLost(c, id) => claim_decided(mut h, c, id, Consumed, mut out),
+        HandoverClaimRetained(c, id, _) => claim_decided(mut h, c, id, Retained, mut out),
+        HandoverRefused(c, id, _) => handover_refused(mut h, c, id, now, mut out),
         Inventory(children, readable, held) => {
             begin_hub_session(mut h, children, mut out)
             reconcile(mut h, children, readable, held, now, mut out)
@@ -1654,6 +1670,11 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             list.push(mut out, Acknowledge(clone(c)))
         },
         Refused(c, why) => {
+            match why {
+                FrontCapacity(..) => (), // Ended owns the retry.
+                Spawn(_) | Image(_) | Held => claim_stopped(mut h, c, true),
+                _ => claim_stopped(mut h, c, false),
+            }
             refused(mut h, c, why, now, mut out)
             roll_class_child(mut h, c.group.name, None, mut out)
         },

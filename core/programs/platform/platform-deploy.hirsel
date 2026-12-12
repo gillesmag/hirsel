@@ -524,7 +524,9 @@ fn commit_cut(
     if cut.cold && !cut.control && !cut.old_ended {
         // Keep the launcher's saved Installed answer until reap. A reconnect
         // replays it from Pending without ever starting an overlapping NEW.
-        list.push(mut out, Stop(child_of(name, cut.incarnation, cut.old)))
+        if let DrainSockets = cut.transfer {
+            list.push(mut out, Stop(child_of(name, cut.incarnation, cut.old)))
+        }
         let mut waiting = take cut
         waiting.pending = CutCommit
         set_cut(mut h, name, Some(take waiting))
@@ -615,6 +617,13 @@ fn commit_cut(
         },
     }
     let installed_child = child_of(name, cut.incarnation, candidate)
+    let mut v = vol_read(h, name)
+    let routable = template_held && option.is_none(installed.retiring)
+    if let AcrossReap(count) = cut.transfer {
+        if routable {
+            v.claim = Some(socket_claim(installed_child, candidate, count))
+        }
+    }
     if let Some((limits, take seat, take classes)) = take control_launch {
         let launch = serving_launch(
             name,
@@ -629,15 +638,14 @@ fn commit_cut(
             take seat,
             take classes,
         )
-        list.push(mut out, take launch)
+        start_selected(mut v, take launch, mut out)
     }
-    let routable = template_held && option.is_none(installed.retiring)
-    if routable {
+    if routable && option.is_none(v.claim) {
         if hub_cut && cut.opened {
             list.push(mut out, Command(clone(installed_child), HostStoreAccepted))
         }
         list.push(mut out, SelectServing(clone(installed_child), candidate))
-    } else {
+    } else if !routable {
         list.push(mut out, SuspendServing(clone(installed_child)))
     }
     list.push(mut out, cutover_ack(name, cut))
@@ -648,7 +656,6 @@ fn commit_cut(
     } else {
         Started
     }
-    let mut v = vol_read(h, name)
     v.cut = None
     record_event(
         mut h,
@@ -856,6 +863,7 @@ fn drift(
         None => runner.fate.none(),
     }
     let p = Prep(
+        handover: false,
         control: cut.control,
         attempt: retry.attempt,
         retry_of: retry.retry_of,
@@ -927,6 +935,10 @@ fn undecided(
     list.push(mut out, cutover_ack(name, cut))
     ack_held_ends(name, cut, mut out)
     let mut v = vol_read(h, name)
+    if let AcrossReap(count) = cut.transfer {
+        let owner = child_of(name, cut.incarnation, cut.candidate)
+        v.claim = Some(socket_claim(owner, cut.candidate, count))
+    }
     v.cut = None
     v.run = None
     vol_put(mut h, name, take v)
@@ -966,6 +978,13 @@ fn cutover_result(
         cut.ack_new = cut.ack_new || option.is_some(cut.candidate_end)
     }
     cut.held = false
+    // Neither an install answer nor an uncertain cut is a reap. Keep the answer
+    // until the broker reports the outcome, or replay it on a pre-commit refusal.
+    if let ExportingSockets(_) = cut.transfer {
+        cut.transfer = ExportingSockets(Some(clone(reply)))
+        set_cut(mut h, name, Some(take cut))
+        return
+    }
     match reply {
         PlaceInstalled(v, _) => {
             if v != cut.activation {
@@ -1101,6 +1120,7 @@ fn admission_refusal(
     if map.contains(h.captures, name)
         || option.is_some(g.capture_gen)
         || option.is_some(v.cut)
+        || option.is_some(v.claim)
         || option.is_some(v.prep) {
         return Some((BusyClass, "another deploy of the group is running"))
     }

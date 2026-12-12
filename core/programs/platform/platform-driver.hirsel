@@ -13,6 +13,7 @@ pub type Input: send =
     | RetryAt(u64)
     | CollectTick
     | Lost
+    | MalformedEvent(Option[u32])
     | Joined(Socket)
     | Asked(u64, OperatorIdentity, Bytes)
     | HungUp(u64)
@@ -83,7 +84,7 @@ pub fn step(
         HungUp(conn) => detach(mut h, conn),
         Flushed(conn) => detach(mut h, conn),
         Wrote(_, _) => list.new(),
-        Lost => list.new(),
+        Lost | MalformedEvent(_) => list.new(),
         Joined(_) => list.new(),
         LinkJoined(_) => list.new(),
         JournalJoined(_, _, _) => list.new(),

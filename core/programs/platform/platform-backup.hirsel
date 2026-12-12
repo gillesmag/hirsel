@@ -11,6 +11,7 @@
 // offline.
 fn empty_vol() -> Vol {
     Vol(
+        claim: None,
         control: None,
         run: None,
         class_install: None,

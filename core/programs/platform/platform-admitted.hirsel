@@ -308,6 +308,7 @@ fn assembled(
         summary.sizing,
         grants,
         child_call_approvals(summary.bindings),
+        grants_handover(summary.bindings),
         Some(fetch_ns),
         Some(assemble_ns),
     ) {

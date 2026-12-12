@@ -357,7 +357,7 @@ fn trace_lookup(
     replied: u64,
 ) {
     for req in out {
-        if let Start(l) = req {
+        if let Start(l) | StartClaim(l) = req {
             if l.group.name == key {
                 if let ServingMode(gen, _) = l.mode {
                     wake_mark(mut trace, key, gen, "lookup_start", issued)
@@ -374,7 +374,7 @@ fn trace_lookup(
 fn trace_fence(mut trace: WakeTrace, out: List[launcher.Request], start: u64, end: u64) {
     for req in out {
         match req {
-            Start(l) => if let ServingMode(gen, _) = l.mode {
+            Start(l) | StartClaim(l) => if let ServingMode(gen, _) = l.mode {
                 wake_mark(mut trace, l.group.name, gen, "catalog_start_fence_begin", start)
                 wake_mark(mut trace, l.group.name, gen, "catalog_start_fence_end", end)
             },

@@ -906,7 +906,10 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         ),
         StageAssetsData(_, _) => (),
         StageAssetsEnd(_) => (),
-        StartCapture(
+        WarmOverlap(take c, _, id) | ExportToEscrow(take c, id, _) | ClaimEscrow(take c, id) => {
+            list.push(mut events, HandoverRefused(take c, id, HandoverFailed))
+        },
+        StartClaim(take launch) | StartCapture(
             take launch,
             _,
             _,

@@ -102,6 +102,7 @@ pub fn forward_approved(
 
 #[derive(Clone, Copy, Debug)]
 pub struct HostPolicy {
+    pub handover: HandoverLimits,
     pub admission_ms: u64,
     pub cutover_pause_ms: u64,
     pub evolve_pause_rows: u64,
@@ -639,6 +640,7 @@ impl HostPolicy {
         cli: &mut Assignments,
         file: Option<&hirsel_config_schema::host_v1::Host>,
     ) -> Result<Self, String> {
+        let handover = HandoverLimits::resolve(cli, file.and_then(|h| h.handover.as_ref()))?;
         let mut number = |field: Number, from_file: Option<u64>| -> Result<u64, String> {
             let value = merge(field.key, cli.number(field)?, from_file)?
                 .or(field.default)
@@ -661,6 +663,7 @@ impl HostPolicy {
         let publish = places.and_then(|p| p.publish.as_ref());
         let workspace = places.and_then(|p| p.workspace.as_ref());
         let policy = Self {
+            handover,
             admission_ms: number(ADMISSION_MS, operator.and_then(|s| s.admission_ms))?,
             cutover_pause_ms: number(CUTOVER_PAUSE_MS, operator.and_then(|s| s.cutover_pause_ms))?,
             evolve_pause_rows: number(EVOLVE_PAUSE_ROWS, evolve.and_then(|s| s.pause_rows))?,

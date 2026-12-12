@@ -14,6 +14,7 @@ pkg_v1.Package(
     sources: [
         ("platform.hirsel", "platform"),
         ("platform-deploy.hirsel", "platform"),
+        ("platform-handover.hirsel", "platform"),
         ("platform-dev.hirsel", "platform"),
         ("host-settings.hirsel", "platform"),
         ("host-policy.hirsel", "platform"),
@@ -186,6 +187,7 @@ pkg_v1.Package(
             ("platform_arrival_laws.hirsel", "platform"),
             ("platform_front_laws.hirsel", "platform"),
             ("platform_cutover_laws.hirsel", "platform"),
+            ("platform-handover-laws.hirsel", "platform"),
             ("platform_recovery_laws.hirsel", "platform"),
             ("platform_object_recovery_laws.hirsel", "platform"),
             ("platform_sim_laws.hirsel", "platform"),

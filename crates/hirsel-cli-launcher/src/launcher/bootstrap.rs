@@ -152,6 +152,7 @@ impl<I: super::Images> super::Launcher<I> {
             }),
         ]);
         crate::host::wsl_storage::create_store_dir_all(&state.join("catalog"))?;
+        self.supervisor.broker.limits = policy.handover;
         self.bootstrap = Some(Bootstrap::new(
             program,
             args,

@@ -583,6 +583,10 @@ pub type Request: codec + send =
     // Assemble a fixed-class template and Describe its admitted packed release.
     | AssembleDescribe(Attempt, Option[CodePrefix])
     | StagePackages(Attempt, List[PackageRoot], List[Inline[u8, 32]])
+    | StartClaim(Launch)
+    | WarmOverlap(Child, Child, u64)
+    | ExportToEscrow(Child, u64, Inline[u8, 32])
+    | ClaimEscrow(Child, u64)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -735,6 +739,24 @@ pub type Event: codec + send =
     | AssetsAccepted(Attempt)
     | DescribedAssembly(Attempt, Bytes, Bytes, u64, u64, Bytes)
     | PackagesStaged(Attempt)
+    // Only a combined exit proves cleanup. A cleanup error preserves the decision.
+    | HandoverEnded(Child, End, u64, HandoverDecision)
+    | HandoverClaimed(Child, u64, u32)
+    | HandoverRefused(Child, u64, HandoverRefusal)
+    | HandoverCleanupFailed(Child, u64, HandoverDecision, CleanupFailure)
+    | HandoverClaimRetained(Child, u64, HandoverRefusal)
+    | HandoverClaimLost(Child, u64)
+
+pub type HandoverDecision: codec + send = Activated(u32) | EscrowHeld(u32) | ActivationLost
+
+pub type CleanupFailure: codec + send = Reap | ExitCollection | MissingExit
+
+pub type HandoverRefusal: codec + send =
+    HandoverFailed
+    | HandoverRejected(String)
+    | VersionMismatch
+    | HeadroomExhausted
+    | Fence
 
 /// A certificate row the ingress did not install: its name, the certificate Place snapshot
 /// version whose answer carried it, and the reason.
@@ -764,7 +786,7 @@ pub type RequestDecodeError =
 pub fn decode_request(body: Bytes) -> Result[Request, RequestDecodeError] {
     let codec: std.codec.Codec[Request] = std.codec.of()
     let request = std.codec.decode(codec, body) ?=> |e| MalformedRequest(take e)
-    if let Start(launch) = request {
+    if let Start(launch) | StartClaim(launch) = request {
         let valid_recipe = match launch.mode {
             InstallMode(_, ClassInstall(_, _, _, _, _, _, Some(r)), _) => list.len(r) == 32u64,
             ServingMode(_, Serve(recipe: Some(r), ..)) => list.len(r) == 32u64,
@@ -1119,7 +1141,9 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
             }
             push_event(mut out, Closed(take g))
         },
-        Start(take launch) => {
+        // The harness drives the broker answers explicitly, including failed cleanup.
+        WarmOverlap(..) | ExportToEscrow(..) | ClaimEscrow(..) => (),
+        Start(take launch) | StartClaim(take launch) => {
             let child = Child(group: clone(launch.group), role: role_of(launch.mode))
             if let Some(row) = supervision.inspect(f.supervisor, child) {
                 if let Pending = row.phase {

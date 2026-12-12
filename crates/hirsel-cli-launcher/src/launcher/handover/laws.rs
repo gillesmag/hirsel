@@ -326,6 +326,7 @@ struct Process {
     control: UnixStream,
     hard: bool,
     post_commit: bool,
+    grace: Duration,
 }
 
 impl Drop for Process {
@@ -340,6 +341,7 @@ impl Drop for Process {
 impl Custody for Process {
     fn reap(&mut self, grace: Duration, terminate: bool) -> io::Result<()> {
         self.post_commit = terminate;
+        self.grace = grace;
         let end = Instant::now() + grace;
         while self.child.try_wait()?.is_none() {
             if Instant::now() >= end {
@@ -393,6 +395,7 @@ fn spawn(role: &str) -> (Endpoint, Process) {
             control,
             hard: false,
             post_commit: false,
+            grace: Duration::ZERO,
         },
     )
 }
@@ -439,8 +442,14 @@ fn group() -> Group {
 #[test]
 fn warm_shared_stream_listener_fence_and_bounded_exit() {
     for role in ["normal", "death", "foreign", "hang", "linger"] {
+        let mut settings = crate::launch_settings::Assignments::default();
+        settings
+            .insert("host.handover.old_exit_timeout_ms=200")
+            .unwrap();
+        let policy = crate::launch_settings::HostPolicy::resolve(&mut settings, None).unwrap();
+        settings.finish().unwrap();
         let broker = HandoverBroker {
-            old_exit_timeout_ms: 200,
+            limits: policy.handover,
             ..Default::default()
         };
         let (mut old, mut a, mut peer) = serving(role);
@@ -456,6 +465,9 @@ fn warm_shared_stream_listener_fence_and_bounded_exit() {
             atomic_exit(status.code().unwrap());
         }
         assert_eq!(a.post_commit, matches!(role, "normal" | "linger"));
+        if a.post_commit {
+            assert_eq!(a.grace, Duration::from_millis(200));
+        }
         assert_eq!(a.hard, matches!(role, "hang" | "foreign" | "linger"));
         verify(queue, b"new", &mut b);
     }

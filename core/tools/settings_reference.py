@@ -359,6 +359,8 @@ def transport_references():
              "host.compute.transport", "Compute", "when opening host links"),
             ("crates/hirsel-config-schema/schemas/host_v1.hirsel", "TelemetrySettings", "host.telemetry",
              "The launcher", "at host start"),
+            ("crates/hirsel-config-schema/schemas/host_v1.hirsel", "HandoverSettings", "host.handover",
+             "The launcher", "at host start"),
             ("crates/hirsel-config-schema/schemas/host_v1.hirsel", "WakeSettings", "host.wake",
              "The launcher", "at host start"))
     return (record_reference(*links) + fleet_bucket_reference()

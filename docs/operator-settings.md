@@ -1460,6 +1460,42 @@ The launcher binds this `u64` at host start. Defaults to 1,048,576 bytes. Refuse
 
 The launcher binds this `u64` at host start. Defaults to 10,000 milliseconds between metric requests. Refuses zero.
 
+<a id="host-handover-max-sockets"></a>
+
+## `host.handover.max_sockets`
+
+The launcher binds this `u64` at host start. Defaults to 4096. Accepts 1 through 4096. Caps sockets and listeners in one offer. Both participants still need descriptor headroom.
+
+<a id="host-handover-max-socket-state-bytes"></a>
+
+## `host.handover.max_socket_state_bytes`
+
+The launcher binds this `u64` at host start. Defaults to 65536. Accepts 1 through 65536. Caps application state in bytes for each socket or listener.
+
+<a id="host-handover-max-total-state-bytes"></a>
+
+## `host.handover.max_total_state_bytes`
+
+The launcher binds this `u64` at host start. Defaults to 16777216. Accepts 1 through 16777216. Caps the sum of application state bytes across one batch.
+
+<a id="host-handover-fence-timeout-ms"></a>
+
+## `host.handover.fence_timeout_ms`
+
+The launcher binds this `u64` at host start. Defaults to 500. Accepts 1 through 18446744073709. Bounds the wait in milliseconds for the predecessor fence before forced reap.
+
+<a id="host-handover-old-exit-timeout-ms"></a>
+
+## `host.handover.old_exit_timeout_ms`
+
+The launcher binds this `u64` at host start. Defaults to 2000. Accepts 1 through 18446744073709. Bounds the grace period in milliseconds for a fenced warm predecessor to exit after activation. The launcher then terminates and reaps it.
+
+<a id="host-handover-escrow-ttl-ms"></a>
+
+## `host.handover.escrow_ttl_ms`
+
+The launcher binds this `u64` at host start. Defaults to 30000. Accepts 1 through 18446744073709. Limits how long the launcher keeps an unclaimed batch in milliseconds after reap. Expiry closes the sockets.
+
 <a id="host-wake-waiters"></a>
 
 ## `host.wake.waiters`

@@ -4,6 +4,7 @@ use super::session::{
     CleanupFailure, Group, HandoverDecision, HandoverRefusal as Refused, Launch, Mode,
 };
 use super::spawn::RunningChild;
+use hirsel_config_schema::launch::HandoverLimits;
 use hirsel_core_net::handover_wire::{Frame::*, *};
 use std::collections::BTreeMap;
 use std::io;
@@ -12,7 +13,6 @@ use std::time::{Duration, Instant};
 
 const VERSION: (u16, u16) = (HANDOVER_WIRE_V1, TCP_OPTION_LAYOUT_V1);
 const OFFER_MS: u64 = 5000;
-const ESCROW_MS: u64 = 30000;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Outcome {
@@ -147,7 +147,13 @@ struct LauncherEscrow {
 }
 
 impl LauncherEscrow {
-    fn collect(old: &mut Endpoint, id: u64, headroom: u32, end: Instant) -> Result<Self> {
+    fn collect(
+        limits: HandoverLimits,
+        old: &mut Endpoint,
+        id: u64,
+        headroom: u32,
+        end: Instant,
+    ) -> Result<Self> {
         if id == 0 || old.claimant {
             return Err(Refused::Failed);
         }
@@ -157,9 +163,9 @@ impl LauncherEscrow {
             &HandoverRequest {
                 id,
                 deadline_ms: OFFER_MS,
-                max_sockets: MAX_SOCKETS,
-                max_socket_state_bytes: MAX_SOCKET_STATE,
-                max_total_state_bytes: MAX_TOTAL_STATE,
+                max_sockets: limits.max_sockets,
+                max_socket_state_bytes: limits.max_socket_state_bytes,
+                max_total_state_bytes: limits.max_total_state_bytes,
             },
             None,
             Channel::deadline(end),
@@ -169,7 +175,10 @@ impl LauncherEscrow {
                 id: i,
                 count,
                 total_state_bytes,
-            } if i == id && count <= MAX_SOCKETS && total_state_bytes <= MAX_TOTAL_STATE => {
+            } if i == id
+                && count <= limits.max_sockets
+                && total_state_bytes <= limits.max_total_state_bytes =>
+            {
                 (count, total_state_bytes)
             }
             OfferDecline { id: i, reason } if i == id => return Err(Refused::Rejected(reason)),
@@ -194,7 +203,7 @@ impl LauncherEscrow {
             else {
                 return Err(Refused::Failed);
             };
-            if i != id || seq != expected || state.len() > MAX_SOCKET_STATE as usize {
+            if i != id || seq != expected || state.len() > limits.max_socket_state_bytes as usize {
                 return Err(Refused::Failed);
             }
             left = left
@@ -207,7 +216,7 @@ impl LauncherEscrow {
         }
         Ok(Self {
             id,
-            expires: Instant::now() + Duration::from_millis(ESCROW_MS),
+            expires: Instant::now(),
             items,
             total,
         })
@@ -278,20 +287,10 @@ pub(super) enum Schedule {
     EscrowAcrossReap,
 }
 
+#[derive(Default)]
 pub(super) struct HandoverBroker {
     held: BTreeMap<Group, LauncherEscrow>,
-    fence_timeout_ms: u64,
-    old_exit_timeout_ms: u64,
-}
-
-impl Default for HandoverBroker {
-    fn default() -> Self {
-        Self {
-            held: BTreeMap::new(),
-            fence_timeout_ms: 500,
-            old_exit_timeout_ms: 2000,
-        }
-    }
+    pub(super) limits: HandoverLimits,
 }
 
 pub(super) fn allowed(launch: &Launch) -> bool {
@@ -316,7 +315,7 @@ impl HandoverBroker {
         id: u64,
         schedule: Schedule,
     ) -> io::Result<bool> {
-        let end = Instant::now() + Duration::from_millis(self.fence_timeout_ms);
+        let end = Instant::now() + Duration::from_millis(self.limits.fence_timeout_ms);
         let sent = old
             .wire
             .send(&HandoverCommit { id }, None, Channel::deadline(end))
@@ -340,7 +339,7 @@ impl HandoverBroker {
         new: &mut Endpoint,
         new_process: &mut impl Custody,
     ) -> Outcome {
-        let escrow = match Self::prepare_warm(id, old, new, new_process) {
+        let escrow = match self.prepare_warm(id, old, new, new_process) {
             Ok(escrow) => escrow,
             Err(e) => return Outcome::BeforeCommit(e),
         };
@@ -354,7 +353,7 @@ impl HandoverBroker {
         };
         let cleanup = if !reaped
             && old_process
-                .reap(Duration::from_millis(self.old_exit_timeout_ms), true)
+                .reap(Duration::from_millis(self.limits.old_exit_timeout_ms), true)
                 .is_err()
         {
             Cleanup::Failed(CleanupFailure::Reap)
@@ -365,6 +364,7 @@ impl HandoverBroker {
     }
 
     fn prepare_warm(
+        &self,
         id: u64,
         old: &mut Endpoint,
         new: &mut Endpoint,
@@ -387,7 +387,7 @@ impl HandoverBroker {
                 return Err(e);
             }
         };
-        let escrow = match LauncherEscrow::collect(old, id, room, end) {
+        let escrow = match LauncherEscrow::collect(self.limits, old, id, room, end) {
             Ok(escrow) => escrow,
             Err(e) => {
                 new_process
@@ -418,7 +418,7 @@ impl HandoverBroker {
         old: &mut Endpoint,
         process: &mut impl Custody,
     ) -> Outcome {
-        let escrow = match self.prepare_export(&group, id, target, old) {
+        let mut escrow = match self.prepare_export(&group, id, target, old) {
             Ok(escrow) => escrow,
             Err(e) => return Outcome::BeforeCommit(e),
         };
@@ -429,6 +429,7 @@ impl HandoverBroker {
             return Outcome::lost_at_fence();
         }
         let count = escrow.items.len() as u32;
+        escrow.expires = Instant::now() + Duration::from_millis(self.limits.escrow_ttl_ms);
         self.held.insert(group, escrow);
         Outcome::Decided(HandoverDecision::Held(count), Cleanup::Pending)
     }
@@ -448,7 +449,7 @@ impl HandoverBroker {
         }
         let end = Instant::now() + Duration::from_millis(OFFER_MS);
         old.compatible(end)?;
-        LauncherEscrow::collect(old, id, u32::MAX, end).inspect_err(|e| {
+        LauncherEscrow::collect(self.limits, old, id, u32::MAX, end).inspect_err(|e| {
             if !matches!(e, Refused::Rejected(_)) {
                 old.abort(id, e);
             }
@@ -470,6 +471,7 @@ impl HandoverBroker {
         new: &mut Endpoint,
         process: &mut impl Custody,
     ) -> Claim {
+        self.expire(Instant::now());
         if !new.claimant {
             return self.refused_claim(group, id, Refused::Failed);
         }

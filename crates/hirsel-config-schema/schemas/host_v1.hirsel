@@ -25,6 +25,7 @@ pub type Host {
     evolve: Option[EvolveSettings],
     restart: Option[RestartSettings],
     gc: Option[GcSettings],
+    handover: Option[HandoverSettings],
     places: Option[PlacesSettings],
     edge: Option[EdgeSettings],
     certs: Option[CertSettings],
@@ -34,6 +35,21 @@ pub type Host {
     bucket: Option[BucketCredentials],
     journal: Option[JournalSettings],
     wake: Option[WakeSettings],
+}
+
+pub type HandoverSettings {
+    /// Defaults to 4096. Accepts 1 through 4096. Caps sockets and listeners in one offer. Both participants still need descriptor headroom.
+    max_sockets: Option[u64],
+    /// Defaults to 65536. Accepts 1 through 65536. Caps application state in bytes for each socket or listener.
+    max_socket_state_bytes: Option[u64],
+    /// Defaults to 16777216. Accepts 1 through 16777216. Caps the sum of application state bytes across one batch.
+    max_total_state_bytes: Option[u64],
+    /// Defaults to 500. Accepts 1 through 18446744073709. Bounds the wait in milliseconds for the predecessor fence before forced reap.
+    fence_timeout_ms: Option[u64],
+    /// Defaults to 2000. Accepts 1 through 18446744073709. Bounds the grace period in milliseconds for a fenced warm predecessor to exit after activation. The launcher then terminates and reaps it.
+    old_exit_timeout_ms: Option[u64],
+    /// Defaults to 30000. Accepts 1 through 18446744073709. Limits how long the launcher keeps an unclaimed batch in milliseconds after reap. Expiry closes the sockets.
+    escrow_ttl_ms: Option[u64],
 }
 
 pub type RegistryReadiness {

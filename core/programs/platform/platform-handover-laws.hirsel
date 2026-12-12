@@ -1,0 +1,315 @@
+fn handover_deploy(mut r: Rig, recorded: bool) -> launcher.Child waits {
+    let spec = NewGroup(
+        name: "g",
+        tenant: "t",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        memory: None,
+        assembly: image(),
+        activation: 1,
+        args: list.new(),
+        record: if recorded { Some(operator.Record(retention_s: 60)) } else { None },
+    )
+    let reqs = must(add_group(mut r.h, spec), "handover group")
+    pump(mut r, take reqs)
+    op_wake(mut r, "g")
+    answer_opened(mut r, "g", 1)
+    let old = last(r, "g")
+    let mut summary = summary_of(1, 1, launcher.no_grants())
+    summary.bindings = [launcher.Binding(
+        kind: Handover,
+        slot: 0,
+        param: "h",
+        values: ["Handover"],
+        policy: None,
+        hub: None,
+    )]
+    summary.dedicated = Some("Handover")
+    admit_new(mut r, take summary, "")
+    assembled_new(mut r)
+    held_to_export(mut r, old, preview_answer(image_two(), release_two()))
+    let go = export_to_import(mut r, old)
+    assert(list.len(go) == 2)
+    if recorded {
+        let Start(launch) = clone(go[0]) else {
+            fail("recorded deploy must drain")
+        }
+        assert(option.is_some(launch.recording) && command_kind(go[1]) == 2)
+    } else {
+        assert(command_kind(go[0]) == 2)
+        let ExportToEscrow(owner, id, hash) = clone(go[1]) else {
+            fail("missing export")
+        }
+        assert(owner == old && id == 2 && Some(hash) == inline_hash(image_two()))
+    }
+    pump(mut r, take go)
+    take old
+}
+
+fn escrow_exit(mut r: Rig, old: launcher.Child) waits {
+    let events = launcher.end(mut r.f, old, Code(0), None)
+    for e in events {
+        let event: launcher.Event = match e {
+            Ended(c, fin) => HandoverEnded(clone(c), clone(fin), 2, EscrowHeld(2)),
+            _ => clone(e),
+        }
+        let requests = apply(mut r, Got(take event))
+        pump(mut r, take requests)
+    }
+}
+
+fn expect_claim(mut r: Rig, activation: u64, assembly: Bytes) -> launcher.Child waits {
+    let new = last(r, "g")
+    let mut booted = false
+    for req in r.asked {
+        if let StartClaim(launch) = req {
+            if launcher.role_of(launch.mode) == new.role && launch.assembly == assembly {
+                booted = true
+            }
+        }
+        if let ClaimEscrow(..) = req {
+            fail("claim before Store open")
+        }
+    }
+    assert(booted && !selected_for_serving(r, new))
+    place_answers(mut r, activation)
+    assert(list.any(r.asked, fn(q: launcher.Request) -> bool {
+        match q {
+            ClaimEscrow(child, token) => child == new && token == 2,
+            _ => false,
+        }
+    }))
+    assert(!selected_for_serving(r, new))
+    take new
+}
+
+fn activate_claim(mut r: Rig, new: launcher.Child) waits {
+    let wrong = apply(mut r, Got(HandoverClaimed(clone(new), 9, 2)))
+    assert(list.len(wrong) == 0)
+    let requests = apply(mut r, Got(HandoverClaimed(clone(new), 2, 2)))
+    pump(mut r, take requests)
+    let mut accepted = false
+    let mut routed = false
+    for req in r.asked {
+        match req {
+            Command(c, HostStoreAccepted) if c == new => { accepted = true },
+            SelectServing(c, gen) if c == new => {
+                assert(accepted && !routed && new.role == Serving(gen))
+                routed = true
+            },
+            _ => (),
+        }
+    }
+    assert(routed)
+}
+
+@test
+fn handover_store_cut(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4)
+    let old = handover_deploy(mut r, false)
+    answer(mut r, old, CutInstalled(2, true))
+    assert(last(r, "g") == old && is_dirty(r, "g", 1))
+    list.clear(mut r.asked)
+    escrow_exit(mut r, old)
+    let new = expect_claim(mut r, 2, image_two())
+    activate_claim(mut r, new)
+    assert(installed_new(r, 2))
+    close_rig(take r)
+    Ok(())
+}
+
+@test
+fn handover_reopen_old(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4)
+    let old = handover_deploy(mut r, false)
+    list.clear(mut r.asked)
+    // Reap races the install answer. The NEW probe reports OLD under LOCK.
+    escrow_exit(mut r, old)
+    let probe = last(r, "g")
+    assert(probe != old && serving_at(r, "g", 2, image_two()))
+    place_answers(mut r, 1)
+    assert(has_failed(r) && rooted_at(r, image(), 1))
+    finish(mut r, probe, Code(1), None)
+    let reopened = expect_claim(mut r, 1, image())
+    assert(reopened != probe && reopened != old)
+    activate_claim(mut r, reopened)
+    close_rig(take r)
+    Ok(())
+}
+
+@test
+fn handover_retained_and_lost(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    for retained in [true, false] {
+        let mut r = rig(c, rnd, 4)
+        let old = handover_deploy(mut r, false)
+        answer(mut r, old, CutInstalled(2, true))
+        let kill = apply(mut r, Got(HandoverCleanupFailed(clone(old), 2, EscrowHeld(2), Reap)))
+        assert(list.len(kill) == 1 && match kill[0] { Kill(c) => c == old, _ => false })
+        pump(mut r, take kill)
+        assert(last(r, "g") == old)
+        list.clear(mut r.asked)
+        finish(mut r, old, Signal(9), None)
+        let new = expect_claim(mut r, 2, image_two())
+        let result: launcher.Event = if retained {
+            HandoverClaimRetained(clone(new), 2, HandoverRejected("busy"))
+        } else {
+            HandoverClaimLost(clone(new), 2)
+        }
+        let discard = apply(mut r, Got(take result))
+        assert(list.len(discard) == 1 && match discard[0] { Kill(c) => c == new, _ => false })
+        pump(mut r, take discard)
+        list.clear(mut r.asked)
+        finish(mut r, new, Signal(9), None)
+        if retained {
+            let again = expect_claim(mut r, 2, image_two())
+            assert(again != new)
+            activate_claim(mut r, again)
+        } else {
+            assert(option.is_none(vol_read(r.h, "g").claim))
+            for req in r.asked {
+                if let StartClaim(_) = req {
+                    fail("a lost batch must never be retried")
+                }
+            }
+        }
+        close_rig(take r)
+    }
+    Ok(())
+}
+
+@test
+fn handover_recorded_drain(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4)
+    let old = handover_deploy(mut r, true)
+    answer(mut r, old, CutInstalled(2, true))
+    assert(installed_new(r, 2))
+    for req in r.asked {
+        if let StartClaim(_) | ExportToEscrow(..) | ClaimEscrow(..) | WarmOverlap(..) = req {
+            fail("recording attempted live handover")
+        }
+    }
+    close_rig(take r)
+    Ok(())
+}
+
+fn stateless_launch(gen: u64) -> launcher.Launch {
+    launcher.Launch(
+        group: group_of("g", 1),
+        assembly: if gen == 1 { image() } else { image_two() },
+        args: [],
+        mode: ServingMode(gen, launcher.Serve(
+            activation: 0,
+            idle: 0,
+            candidate: None,
+            store_id: None,
+            witness: None,
+            move_envelope: b"",
+            room: RequiredRoom(Process),
+            horizon: [],
+            recipe: None,
+            classes: [],
+            hub_bindings: b"",
+        )),
+        recording: None,
+        generation: [0u8; 32],
+        place: None,
+        seat: None,
+        memory: None,
+        net_allowances: None,
+        core_allowances: None,
+    )
+}
+
+@test
+fn handover_warm_overlap() -> Result[(), ()] {
+    let old = stateless_launch(1)
+    let new = stateless_launch(2)
+    let bindings: List[launcher.Binding] = [launcher.Binding(
+        kind: Handover,
+        slot: 0,
+        param: "h",
+        values: ["Handover"],
+        policy: None,
+        hub: None,
+    )]
+    let mut out: List[launcher.Request] = list.new()
+    assert(option.is_none(replace_stateless(old, new, [], mut out)))
+    let mut recorded = clone(new)
+    recorded.recording = Some(launcher.Recording(id: bytes_of(16, 0)))
+    assert(option.is_none(replace_stateless(old, recorded, bindings, mut out)))
+    assert(list.len(out) == 0)
+    for result in 0 .. 3u64 {
+        list.clear(mut out)
+        let mut op = option.unwrap(replace_stateless(old, new, bindings, mut out))
+        let StartClaim(boot) = clone(out[0]) else {
+            fail("missing warm claim")
+        }
+        let ServingMode(2, spec) = view boot.mode else {
+            fail("wrong warm generation")
+        }
+        assert(spec.candidate == Some(1))
+        let a = clone(op.old)
+        let b = clone(op.new)
+        overlap_event(mut op, Launched(clone(a), Started), mut out)
+        overlap_event(mut op, Launched(clone(b), Started), mut out)
+        overlap_event(mut op, Launched(clone(b), Started), mut out)
+        overlap_event(mut op, HandoverRefused(clone(a), 99, VersionMismatch), mut out)
+        assert(list.len(out) == 2)
+        let WarmOverlap(from, to, 2) = clone(out[1]) else {
+            fail("missing warm overlap")
+        }
+        assert(from == a && to == b)
+        list.clear(mut out)
+        if result == 0 {
+            overlap_event(mut op, HandoverCleanupFailed(clone(a), 2, Activated(3), Reap), mut out)
+            assert(list.len(out) == 2)
+            let Kill(owner) = clone(out[0]) else { fail("missing cleanup") }
+            let SelectServing(selected, 2) = clone(out[1]) else { fail("missing route") }
+            assert(owner == a && selected == b)
+        } else {
+            if result == 1 {
+                overlap_event(mut op, HandoverRefused(clone(a), 2, VersionMismatch), mut out)
+            } else {
+                let fin = launcher.End(status: Code(0), report: None, readable: false, oom_kills: None, ordered_stop: false)
+                overlap_event(mut op, HandoverEnded(clone(a), fin, 2, ActivationLost), mut out)
+            }
+            assert(list.len(out) == 1)
+            let Kill(discarded) = clone(out[0]) else { fail("routed without activation") }
+            assert(discarded == b)
+        }
+    }
+    Ok(())
+}
+
+@test
+fn handover_export_refused(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    for installed_first in [true, false] {
+        let mut r = rig(c, rnd, 4)
+        let old = handover_deploy(mut r, false)
+        if installed_first {
+            answer(mut r, old, CutInstalled(2, true))
+        }
+        let stale = apply(mut r, Got(HandoverRefused(clone(old), 3, VersionMismatch)))
+        assert(list.len(stale) == 0)
+        let refused = apply(mut r, Got(HandoverRefused(clone(old), 2, VersionMismatch)))
+        pump(mut r, take refused)
+        if !installed_first {
+            answer(mut r, old, CutInstalled(2, true))
+        }
+        assert(last(r, "g") == old)
+        let Stop(stopped) = clone(r.asked[list.len(r.asked) - 1]) else {
+            fail("export refusal did not drain")
+        }
+        assert(stopped == old)
+        list.clear(mut r.asked)
+        finish(mut r, old, Code(0), None)
+        assert(installed_new(r, 2))
+        let Start(ordinary) = clone(r.asked[0]) else {
+            fail("export refusal attempted a claim")
+        }
+        assert(ordinary.assembly == image_two())
+        close_rig(take r)
+    }
+    Ok(())
+}

@@ -18,23 +18,21 @@ type Reader: send {
     to: Sender[platform.Input]
 }
 
-fn read_event(mut input: ReadHalf) -> Option[launcher.Event] waits {
-    let Some(body) = launcher.read_frame(mut input, Never) else {
-        return None
-    }
-    let codec: std.codec.Codec[launcher.Event] = std.codec.of()
-    match std.codec.decode(codec, body) {
-        Ok(take e) => Some(take e),
-        _ => None
-    }
-}
-
-// Posts each event in stream order, then `Lost` when the session ends or sends a frame that
-// does not decode.
+// A protocol error is distinct from transport loss. Report the tag without logging payloads.
 fn read_events(take seed: Reader) -> () waits {
     let Reader(input: take input, to: take to) = take seed
     let mut r = take input
-    while let Some(take e) = read_event(mut r) {
+    let codec: std.codec.Codec[launcher.Event] = std.codec.of()
+    while let Some(take body) = launcher.read_frame(mut r, Never) {
+        let Ok(take e) = std.codec.decode(codec, body) else {
+            let mut at = 0u64
+            let tag = match std.codec.take_u32(body, mut at) {
+                Ok(n) => Some(n),
+                Error(_) => None,
+            }
+            let _ = channel.send(to, MalformedEvent(tag))
+            return
+        }
         if let Error(_) = channel.send(to, Got(take e)) {
             return
         }
@@ -646,6 +644,14 @@ pub fn main(
     while sent {
         let next = match channel.receive(from) {
             Ok(Lost) => break,
+            Ok(MalformedEvent(tag)) => {
+                let line = match tag {
+                    Some(n) => "invalid launcher event with tag \(n)\n",
+                    None => "truncated launcher event tag\n",
+                }
+                let _ = stderr.write(err, take line)
+                break
+            },
             Ok(JournalJoined(session, take rd, take wr)) => {
                 if journal_connected == Some(session) {
                     if let Some(take prior) = replace(mut journal_active, None) {

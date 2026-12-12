@@ -1,0 +1,319 @@
+// The Store's decision and custody of the sockets are independent. In particular,
+// a failed export cannot revoke PlaceInstalled. OLD's generation and the candidate's
+// reserved generation identify one export, even across a drift retry.
+type Transfer =
+    DrainSockets
+    | ExportingSockets(Option[runner.HostReply])
+    | AcrossReap(u32)
+
+fn grants_handover(bindings: List[launcher.Binding]) -> bool {
+    for binding in bindings {
+        if binding.kind == Handover {
+            return true
+        }
+    }
+    false
+}
+
+fn escrow_target(g: GroupRow, granted: bool, assembly: Bytes) -> Option[Inline[u8, 32]] {
+    if !granted || option.is_some(g.record) || option.is_some(g.capture_gen)
+        || option.is_none(g.store_id) {
+        return None
+    }
+    if let Some(Pool(_)) = g.room {
+        return None
+    }
+    // A verified Handover binding itself requires a dedicated executable.
+    inline_hash(assembly)
+}
+
+fn exporting_cut(h: Host, c: launcher.Child, id: u64) -> Option[Cut] {
+    let Serving(gen) = c.role else {
+        return None
+    }
+    let cut = cut_of(h, c.group.name)?
+    if c.group.incarnation != cut.incarnation || gen != cut.old || id != cut.candidate {
+        return None
+    }
+    match cut.transfer {
+        ExportingSockets(_) => Some(take cut),
+        _ => None,
+    }
+}
+
+fn export_decided(
+    mut h: Host,
+    c: launcher.Child,
+    id: u64,
+    decision: launcher.HandoverDecision,
+    reaped: bool,
+    mut out: List[launcher.Request],
+) -> bool {
+    let Some(take found) = exporting_cut(h, c, id) else {
+        return false
+    }
+    let mut cut = take found
+    if let ExportingSockets(Some(PlaceInstalled(version, _))) = cut.transfer {
+        if version == cut.activation {
+            cut.pending = CutCommit
+        }
+    }
+    cut.transfer = match decision {
+        EscrowHeld(count) => AcrossReap(count),
+        _ => DrainSockets,
+    }
+    set_cut(mut h, c.group.name, Some(take cut))
+    if !reaped {
+        // Cleanup failure is not an exit. Only Ended may release the Store barrier.
+        list.push(mut out, Kill(clone(c)))
+    }
+    true
+}
+
+fn handover_refused(
+    mut h: Host,
+    c: launcher.Child,
+    id: u64,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    let Some(take found) = exporting_cut(h, c, id) else {
+        claim_decided(mut h, c, id, Consumed, mut out)
+        return
+    }
+    let mut cut = take found
+    let attempt = cut.attempt
+    let answer = replace(mut cut.transfer, DrainSockets)
+    set_cut(mut h, c.group.name, Some(take cut))
+    if let ExportingSockets(Some(reply)) = answer {
+        cutover_result(mut h, c, attempt, reply, now, mut out)
+    }
+}
+
+type ClaimPhase = BootingClaim | ClaimSent | AwaitClaimExit | ReopeningClaim
+
+type SocketClaim {
+    child: launcher.Child,
+    id: u64,
+    count: u32,
+    phase: ClaimPhase,
+    retried: bool,
+}
+
+fn socket_claim(c: launcher.Child, id: u64, count: u32) -> SocketClaim {
+    SocketClaim(child: clone(c), id: id, count: count, phase: BootingClaim, retried: false)
+}
+
+// Only the Store-selected launch can receive a held batch. Recovery chooses the
+// assembly and activation first, including on an immediate reopen after rejection.
+fn start_selected(mut v: Vol, take request: launcher.Request, mut out: List[launcher.Request]) {
+    let Some(take held) = replace(mut v.claim, None) else {
+        list.push(mut out, take request)
+        return
+    }
+    let Start(take launch) = take request else {
+        fail("expected a serving launch")
+    }
+    if option.is_some(launch.recording) || !launcher.same_group(held.child.group, launch.group) {
+        list.push(mut out, Start(take launch))
+        return
+    }
+    let child = launcher.Child(group: clone(launch.group), role: launcher.role_of(launch.mode))
+    let mut claim = take held
+    claim.child = take child
+    claim.phase = BootingClaim
+    v.claim = Some(take claim)
+    list.push(mut out, StartClaim(take launch))
+}
+
+fn claim_opened(mut h: Host, c: launcher.Child, mut out: List[launcher.Request]) {
+    let mut v = vol_read(h, c.group.name)
+    let Some(take found) = replace(mut v.claim, None) else {
+        return
+    }
+    if !launcher.same_child(c, found.child) {
+        return
+    }
+    let BootingClaim = found.phase else {
+        return
+    }
+    list.push(mut out, ClaimEscrow(clone(c), found.id))
+    let mut claim = take found
+    claim.phase = ClaimSent
+    v.claim = Some(take claim)
+    vol_put(mut h, c.group.name, take v)
+}
+
+type ClaimResult = Delivered(u32) | Retained | Consumed
+
+fn claim_decided(
+    mut h: Host,
+    c: launcher.Child,
+    id: u64,
+    result: ClaimResult,
+    mut out: List[launcher.Request],
+) {
+    let Serving(gen) = c.role else {
+        return
+    }
+    let mut v = vol_read(h, c.group.name)
+    let Some(take found) = replace(mut v.claim, None) else {
+        return
+    }
+    if id != found.id || !launcher.same_child(c, found.child) {
+        return
+    }
+    let ClaimSent = found.phase else {
+        return
+    }
+    match result {
+        Delivered(n) if n == found.count => {
+            if serves_ready(h, c.group.name, gen) {
+                list.push(mut out, Command(clone(c), HostStoreAccepted))
+                list.push(mut out, SelectServing(clone(c), gen))
+            }
+        },
+        _ => {
+            let mut claim = take found
+            claim.phase = match result {
+                Retained if !claim.retried => ReopeningClaim,
+                _ => AwaitClaimExit,
+            }
+            v.claim = Some(take claim)
+            list.push(mut out, Kill(clone(c)))
+        },
+    }
+    vol_put(mut h, c.group.name, take v)
+}
+
+// A pre-claim crash leaves escrow with the broker. Retry only after the actual
+// exit and only once, with a fresh serving generation and the original escrow id.
+fn claim_stopped(mut h: Host, c: launcher.Child, retryable: bool) {
+    let mut v = vol_read(h, c.group.name)
+    let Some(take claim) = replace(mut v.claim, None) else {
+        return
+    }
+    if !launcher.same_child(c, claim.child) {
+        return
+    }
+    let retry = match claim.phase {
+        BootingClaim | ReopeningClaim => !claim.retried,
+        _ => false,
+    }
+    if retryable && retry && option.is_none(v.deposed) {
+        v.reprobe = true
+        let mut next = take claim
+        next.retried = true
+        v.claim = Some(take next)
+    }
+    vol_put(mut h, c.group.name, take v)
+}
+
+// A process-only owner supplies both dedicated launches and the successor's
+// verified bindings. Catalog deploys always have a Store, even at genesis.
+// A missing Store ID in a serving launch is never permission to overlap it.
+pub type ReplaceWithHandover {
+    old: launcher.Child,
+    new: launcher.Child,
+    id: u64,
+    phase: OverlapPhase,
+}
+
+pub type OverlapPhase = BootingOverlap | OfferingOverlap | OverlapActivated(u32)
+    | OverlapRefused | OverlapLost
+
+fn dedicated_process(l: launcher.Launch) -> Option[u64] {
+    if option.is_some(l.recording) || option.is_some(l.seat) || option.is_some(l.place) {
+        return None
+    }
+    match l.mode {
+        ServingMode(gen, launcher.Serve(
+            room: RequiredRoom(Process),
+            store_id: None,
+            witness: None,
+            ..
+        )) => Some(gen),
+        _ => None,
+    }
+}
+
+/// Begin an explicitly stateless replacement. None leaves the ordinary drain
+/// schedule in charge. The launcher checks both actual images and their versions.
+pub fn replace_stateless(
+    old: launcher.Launch,
+    successor: launcher.Launch,
+    bindings: List[launcher.Binding],
+    mut out: List[launcher.Request],
+) -> Option[ReplaceWithHandover] {
+    let first = dedicated_process(old)?
+    let next = dedicated_process(successor)?
+    if next <= first || !launcher.same_group(old.group, successor.group)
+        || !grants_handover(bindings) {
+        return None
+    }
+    let mut launch = clone(successor)
+    let ServingMode(_, take spec) = clone(launch.mode) else {
+        return None
+    }
+    let mut serve = take spec
+    serve.candidate = Some(first)
+    launch.mode = ServingMode(next, take serve)
+    list.push(mut out, StartClaim(take launch))
+    Some(ReplaceWithHandover(
+        old: launcher.Child(group: clone(old.group), role: Serving(first)),
+        new: launcher.Child(group: clone(old.group), role: Serving(next)),
+        id: next,
+        phase: BootingOverlap,
+    ))
+}
+
+/// Apply the broker decision once. The owner still handles child exit accounting.
+/// A cleanup failure preserves activation but requires a separate reap.
+pub fn overlap_event(
+    mut replace_op: ReplaceWithHandover,
+    event: launcher.Event,
+    mut out: List[launcher.Request],
+) {
+    let offering = match replace_op.phase {
+        BootingOverlap => false,
+        OfferingOverlap => true,
+        _ => return,
+    }
+    let decision = match event {
+        Launched(c, Started) if !offering && c == replace_op.new => {
+            replace_op.phase = OfferingOverlap
+            list.push(mut out, WarmOverlap(clone(replace_op.old), clone(c), replace_op.id))
+            return
+        },
+        Refused(c, _) | Ended(c, _) | Launched(c, Exited(_)) if c == replace_op.new => {
+            replace_op.phase = OverlapRefused
+            return
+        },
+        Ended(c, _) if c == replace_op.old => {
+            replace_op.phase = OverlapLost
+            list.push(mut out, Kill(clone(replace_op.new)))
+            return
+        },
+        HandoverRefused(c, id, _) if offering && id == replace_op.id && c == replace_op.old => {
+            replace_op.phase = OverlapRefused
+            list.push(mut out, Kill(clone(replace_op.new)))
+            return
+        },
+        HandoverEnded(c, _, id, result) if offering && id == replace_op.id && c == replace_op.old => result,
+        HandoverCleanupFailed(c, id, result, _) if offering && id == replace_op.id && c == replace_op.old => {
+            list.push(mut out, Kill(clone(c)))
+            result
+        },
+        _ => return,
+    }
+    match decision {
+        Activated(count) => {
+            replace_op.phase = OverlapActivated(count)
+            list.push(mut out, SelectServing(clone(replace_op.new), replace_op.id))
+        },
+        _ => {
+            replace_op.phase = OverlapLost
+            list.push(mut out, Kill(clone(replace_op.new)))
+        },
+    }
+}

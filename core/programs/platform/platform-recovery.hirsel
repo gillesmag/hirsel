@@ -1130,7 +1130,9 @@ fn placed_accept(
                 return false
             }
         }
-        if is_current || option.is_none(active_upgrade(h, name)) {
+        if is_current && option.is_some(vol_read(h, name).claim) {
+            claim_opened(mut h, c, mut out)
+        } else if is_current || option.is_none(active_upgrade(h, name)) {
             list.push(mut out, Command(clone(c), HostStoreAccepted))
             if is_current {
                 list.push(mut out, SelectServing(clone(c), gen))
@@ -1446,6 +1448,7 @@ fn reconcile(
         v.control = None
         v.class_install = None
         v.cut = None
+        v.claim = None
         v.prep = None
         v.prep_retry_at = None
         v.prep_retry_count = 0u64
@@ -1501,6 +1504,7 @@ fn reconcile(
                     },
                 )
                 let cut = Cut(
+                    transfer: DrainSockets,
                     control: true,
                     cold: false,
                     attempt: d.attempt,
@@ -1650,6 +1654,7 @@ fn reconcile(
                 }
             }
             let cut = Cut(
+                transfer: DrainSockets,
                 control: option.is_some(d.cold_due),
                 cold: false,
                 attempt: d.attempt,
@@ -1774,6 +1779,7 @@ fn resume_cuts(
             continue
         }
         let p = Prep(
+            handover: false,
             control: option.is_some(d.cold_due),
             attempt: d.attempt,
             retry_of: d.retry_of,
@@ -1877,6 +1883,7 @@ fn resume_cuts(
             }
             let cold = count != operator.dedicated(g.core_allowances)
             let cut = Cut(
+                transfer: DrainSockets,
                 control: option.is_some(d.cold_due),
                 cold: cold,
                 attempt: d.attempt,

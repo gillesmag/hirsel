@@ -206,6 +206,7 @@ fn roll_class_child(
         None,
         launcher.no_grants(),
         list.new(),
+        false,
         None,
         None,
         Some(clone(built.selection)),
