@@ -1,0 +1,392 @@
+// test-runner: crates/hirsel-rt-sim/tests/handover/replay.py
+
+type Admission: cross =
+    Normal
+    | NoNet
+    | TightCeiling
+    | NoClock
+    | SmallBudget
+    | ExpireClaim
+    | Decline
+    | ExpireOffer
+
+type Job: cross {
+    h: Handover,
+    n: Net,
+    c: Clock,
+    stamped: bool,
+    reject: Admission,
+    reset: bool
+}
+
+fn read_batch(take incoming: List[handover.HandoverEntry], stamped: bool, reset: bool) waits {
+    let mut items = take incoming
+    assert(list.len(items) == 2)
+    let Listening(
+        listener: take listener,
+        local: _,
+        state: take label,
+    ) = option.unwrap(list.pop(mut items)) else {
+        assert(false)
+        return
+    }
+    assert(label == b"listener")
+    let mut l = take listener
+    let (take queued, _) = result.unwrap(host.accept(mut l, Never))
+    let _ = take queued
+    let Stream(
+        socket: take socket,
+        origin: _,
+        local: _,
+        peer: _,
+        state: take prefix,
+    ) = option.unwrap(list.pop(mut items)) else {
+        assert(false)
+        return
+    }
+    assert(prefix == b"old")
+    let (take read, take write) = net.split(take socket)
+    let mut r = take read
+    let mut data: Bytes = list.with_capacity(32)
+    if reset {
+        let Error(Reset) = host.recv_bounded(mut r, mut data, 32, Never) else {
+            assert(false)
+            return
+        }
+        return
+    }
+    if stamped {
+        let (size, stamp) = result.unwrap(host.recv_stamped(mut r, mut data, 32, Never))
+        assert(size == 3 && option.unwrap(stamp).quality == Coalesced)
+    } else {
+        assert(result.unwrap(host.recv_bounded(mut r, mut data, 32, Never)) == 3)
+    }
+    assert(data == b"new")
+    assert(result.unwrap(host.recv_bounded(mut r, mut data, 32, Never)) == 0)
+    let _ = take write
+}
+
+fn candidate(take job: Job) -> u64 waits {
+    let Job(h, n, c, stamped, reject, reset) = take job
+    let grant = if let NoNet = reject {
+        result.unwrap(net.narrow(n, []))
+    } else if let TightCeiling = reject {
+        result
+            .unwrap(net.narrow(
+            n,
+            [
+                Rule(
+                    dir: Listen,
+                    prefix: V4(127, 0, 0, 1),
+                    bits: 32,
+                    ports: (0, 65535),
+                    reach: Any,
+                ),
+                SocketCeiling(
+                    max_recv_bytes: 4095,
+                    max_send_bytes: 65536,
+                    max_busy_poll_us: 0,
+                    allow_tcp_tuning: true,
+                    allow_sw_stamps: true,
+                    allow_hw_stamps: false,
+                ),
+            ],
+        ))
+    } else {
+        n
+    }
+    let clock: Option[Clock] = if let NoClock = reject {
+        None
+    } else {
+        Some(c)
+    }
+    let until: Until = if let ExpireClaim = reject {
+        At(c, 0)
+    } else {
+        Never
+    }
+    let answer = handover.claim(h, grant, clock, until)
+    let Error(AlreadyClaimed) = handover.claim(h, n, Some(c), Never) else {
+        assert(false)
+        return 9
+    }
+    match take answer {
+        Ok(Claimed(id: _, items: take items)) => {
+            read_batch(take items, stamped, reset)
+            1
+        },
+        Error(Aborted) => 2,
+        Error(Exhausted) => 3,
+        Error(BrokerLost) => 4,
+        Error(Denied) => 5,
+        Error(TimedOut) => 6,
+        _ => 9,
+    }
+}
+
+type Peer: cross {
+    socket: Socket,
+    n: Net,
+    addr: Addr
+}
+
+fn send(take peer: Peer) -> u64 waits {
+    let Peer(socket: take s, n, addr) = take peer
+    let (take r, take w) = net.split(take s)
+    let mut writer = take w
+    let sent = host.send_pair(mut writer, b"new", b"", Never)
+    let _ = take writer
+    let queued = host.connect(n, addr, Never)
+    let _ = take r
+    if result.is_ok(queued) && result.is_ok(sent) {
+        1
+    } else {
+        0
+    }
+}
+
+fn run(
+    t: Tasks,
+    h: Handover,
+    n: Net,
+    c: Clock,
+    mode: std.sim.handover.Mode,
+    fault: std.sim.handover.Fault,
+    stamped: bool,
+    reject: Admission,
+) waits {
+    let budget: u64 = if let SmallBudget = reject {
+        4096
+    } else {
+        65536
+    }
+    result.unwrap(std.sim.handover.configure(n, SetAllowances(tcp_kernel_bytes: budget)))
+    result.unwrap(std.sim.handover.start(n, mode, fault))
+    let mut opts = net.tcp_defaults()
+    opts.recv_bytes = 4096
+    if stamped {
+        opts
+            .stamps = Some(Stamps(
+            clock: c,
+            domain: Software,
+            mask: TimestampMask(
+                rx: true,
+                tx_sched: false,
+                tx_sw: false,
+                tx_hw: false,
+                tx_ack: false,
+            ),
+        ))
+    }
+    let (take listener, addr) = result.unwrap(host.listen_with(n, net.localhost(0), 4, opts))
+    let mut l = take listener
+    let client = result.unwrap(host.connect(n, addr, Never))
+    let (take server, _) = result.unwrap(host.accept(mut l, Never))
+    let (take cr, take cw) = net.split(take client)
+    let mut writer = take cw
+    let (take r, take w) = net.split(take server)
+    let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(8)
+    let mut shared = result.unwrap(host.shared_receive(tx, 7))
+    result.unwrap(host.shared_add(mut shared, take r, 1))
+    result.unwrap(host.shared_add_writer(mut shared, take w, 1))
+    assert(result.unwrap(host.send_pair(mut writer, b"old", b"", Never)) == 3)
+    let mut prefix: Bytes = list.with_capacity(16)
+    let (key, size) = result.unwrap(host.shared_take(mut shared, mut prefix))
+    assert(key == 1 && size == 3)
+    let reader = result.unwrap(host.shared_detach_reader(mut shared, 1, mut prefix))
+    let sender = result.unwrap(host.shared_detach_writer(mut shared, 1))
+    let socket = result.unwrap(net.join(take reader, take sender))
+    let client2 = result.unwrap(net.join(take cr, take writer))
+    if let VersionSkew = fault {
+        let Error(VersionMismatch) = handover.wait_request(h, Never) else {
+            assert(false)
+            return
+        }
+        return
+    }
+    let req = result.unwrap(handover.wait_request(h, Never))
+    if let Decline = reject {
+        result.unwrap(handover.decline(h, req.id, "declined"))
+        let Error(StaleRequest) = handover.begin(h, req) else {
+            assert(false)
+            return
+        }
+        return
+    }
+    let mut batch = result.unwrap(handover.begin(h, req))
+    result.unwrap(handover.stage_socket(mut batch, take socket, take prefix))
+    let mut tag: Bytes = list.new()
+    list.append(mut tag, b"listener")
+    result.unwrap(handover.stage_listener(mut batch, take l, take tag))
+    let reset = match fault {
+        ResetInEscrow => true,
+        _ => false
+    }
+    let new = result
+        .unwrap(task.spawn_unit(t, bytes 262144, Job(h, n, c, stamped, reject, reset), candidate))
+    let peer = result
+        .unwrap(task.spawn_unit(t, bytes 131072, Peer(socket: take client2, n, addr), send))
+    let before = host.mono_ns(c)
+    let until: Until = if let ExpireOffer = reject {
+        At(c, 0)
+    } else {
+        Never
+    }
+    let outcome = handover.commit(h, take batch, until)
+    if let HangOldAtCommit = fault {
+        assert(host.mono_ns(c) >= before + 500_000_000)
+    }
+    let across = match mode {
+        EscrowAcrossReap => true,
+        WarmOverlap => false
+    }
+    if !across {
+        if let LingerOld = fault {
+            assert(host.mono_ns(c) >= before + 2_000_000_000)
+        }
+    }
+    let expired = match reject {
+        ExpireOffer => true,
+        _ => false
+    }
+    let rejected = match reject {
+        Normal | ExpireOffer => false,
+        _ => true
+    }
+        || match fault {
+            KillNewBeforePrepared | RejectMemory => true,
+            _ => false,
+        }
+    let lose = match fault {
+        KillOldDuringOffer | KillNewAfterCommit | DropBrokerBetweenFencedAndActivate => true,
+        DropBrokerBeforeCommit => stamped,
+        _ => false,
+    }
+    let rollback = expired
+        || match fault {
+            ExhaustFdHeadroom => true,
+            DropBrokerBeforeCommit => !stamped,
+            _ => rejected && !across,
+        }
+    match take outcome {
+        Ok(Committed) => assert(!rollback && !matches_precommit_loss(fault)),
+        Ok(RolledBack(reason: why, items: take items)) => {
+            assert(rollback)
+            match why {
+                HeadroomExhausted => assert(
+                    match fault {
+                        ExhaustFdHeadroom => true,
+                        _ => false
+                    },
+                ),
+                BrokerLost => assert(
+                    match fault {
+                        DropBrokerBeforeCommit => true,
+                        _ => false
+                    },
+                ),
+                SuccessorFailed => assert(
+                    expired
+                        || match reject {
+                            ExpireClaim => true,
+                            _ => false
+                        }
+                        || match fault {
+                            KillNewBeforePrepared => true,
+                            _ => false
+                        },
+                ),
+                SuccessorRejected(detail: _) => assert(rejected),
+                _ => assert(false),
+            }
+            read_batch(take items, stamped, reset)
+        },
+        Error(_) => assert(lose && matches_precommit_loss(fault)),
+    }
+    let outcome_new = result.unwrap(task.join(take new))
+    if rejected {
+        let expected: u64 = match reject {
+            SmallBudget => 3,
+            ExpireClaim => 6,
+            Normal => match fault {
+                KillNewBeforePrepared => 2,
+                _ => 3
+            },
+            _ => 5,
+        }
+        assert(outcome_new == expected)
+        if across {
+            let reopened = result
+                .unwrap(task.spawn_unit(
+                t,
+                bytes 262144,
+                Job(h, n, c, stamped, reject: Normal, reset: false),
+                candidate,
+            ))
+            assert(result.unwrap(task.join(take reopened)) == 1)
+        }
+    } else if lose || rollback {
+        assert(outcome_new == 2 || outcome_new == 4)
+    } else {
+        assert(outcome_new == 1)
+    }
+    let sent = result.unwrap(task.join(take peer))
+    assert(lose || reset || sent == 1)
+}
+
+fn matches_precommit_loss(fault: std.sim.handover.Fault) -> bool {
+    match fault {
+        KillOldDuringOffer | DropBrokerBeforeCommit => true,
+        _ => false,
+    }
+}
+
+@test
+fn handover_l3(tasks: Tasks, h: Handover, n: Net, c: Clock) -> Result[(), ()] waits {
+    let modes: List[std.sim.handover.Mode] = [WarmOverlap, EscrowAcrossReap]
+    let faults: List[
+        std.sim.handover.Fault,
+    ] = [
+        Healthy,
+        KillOldInEscrow,
+        HangOldAtCommit,
+        KillNewBeforePrepared,
+        DropBrokerBeforeCommit,
+        DropBrokerBetweenFencedAndActivate,
+        VersionSkew,
+        ExhaustFdHeadroom,
+        ForceForeignOld,
+        KillOldDuringOffer,
+        KillNewAfterCommit,
+        RejectMemory,
+        LingerOld,
+        ResetInEscrow,
+    ]
+    for stamped in [true, false] {
+        let os: std.sim.handover.OsProfile = if stamped {
+            Linux
+        } else {
+            Darwin
+        }
+        result.unwrap(std.sim.handover.configure(n, SetOsProfile(os)))
+        for mode in modes {
+            for fault in faults {
+                run(tasks, h, n, c, mode, fault, stamped, Normal)
+            }
+            let cases: List[
+                Admission,
+            ] = [NoNet, TightCeiling, NoClock, SmallBudget, ExpireClaim, Decline, ExpireOffer]
+            for reject in cases {
+                if (
+                    match reject {
+                        NoClock => stamped,
+                        _ => true
+                    }
+                ) {
+                    run(tasks, h, n, c, mode, Healthy, stamped, reject)
+                }
+            }
+        }
+    }
+    Ok(())
+}

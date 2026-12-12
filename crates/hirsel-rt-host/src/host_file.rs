@@ -371,7 +371,7 @@ pub struct Files {
     pub tls_hellos: LazyMap<Box<crate::tls_server::Hello>>,
     /// Unit-local `WorldSimNet` socket/listener keys -> world-unique `SimObjectId`.
     #[cfg(feature = "sim-world")]
-    pub sim_sockets: LazyMap<hirsel_rt_kernel::sim_hooks::SimObjectId>,
+    pub sim_sockets: crate::sim_world::SimSocketTable,
     #[cfg(feature = "sim-world")]
     pub(crate) next_sim_socket: u64,
     pub registry: Registry,
@@ -708,7 +708,7 @@ impl Files {
             tls_writes: Default::default(),
             tls_hellos: Default::default(),
             #[cfg(feature = "sim-world")]
-            sim_sockets: LazyMap::default(),
+            sim_sockets: Default::default(),
             #[cfg(feature = "sim-world")]
             next_sim_socket: 0,
             #[cfg(feature = "record")]

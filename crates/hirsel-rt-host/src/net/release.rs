@@ -68,6 +68,12 @@ pub unsafe extern "C" fn hirsel_core_socket_drop(context: *mut Context, key: u64
             }
             return;
         }
+        #[cfg(feature = "sim-world")]
+        if key & crate::sim_world::SIM_NET_TAG != 0 && hirsel_rt_kernel::sim_hooks::is_active() {
+            // Escrow withdrew OLD, or a dormant adoption failed before activation.
+            (*files).tcp_routes.remove(&(key & !3));
+            return;
+        }
         #[cfg(feature = "record")]
         let source = match (*files).net_tape {
             Some(tape) => tape.source(key),

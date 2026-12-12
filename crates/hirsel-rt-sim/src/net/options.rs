@@ -197,7 +197,8 @@ impl WorldSimNet {
         stamp_clock: Option<SimClockId>,
         allowances: Option<&mut SimAllowances>,
     ) -> Result<SocketAddr, IoError> {
-        let charge = match allowances {
+        let mut allowances = allowances;
+        let charge = match allowances.as_deref_mut() {
             Some(a) => check_tcp_open_allowances(a, &opts)?,
             None => {
                 if !validate_tcp_options(&opts) {
@@ -206,14 +207,20 @@ impl WorldSimNet {
                 0
             }
         };
+        let in_use = || {
+            if let Some(a) = allowances {
+                a.release_tcp(charge);
+            }
+            NET_ERR_IN_USE
+        };
         let actual = if wanted.port() == 0 {
             let Some(port) = self.alloc_ephemeral_port(wanted.ip()) else {
-                return Err(NET_ERR_IN_USE);
+                return Err(in_use());
             };
             SocketAddr::new(wanted.ip(), port)
         } else {
             if self.find_listener(wanted).is_some() {
-                return Err(NET_ERR_IN_USE);
+                return Err(in_use());
             }
             wanted
         };
@@ -326,7 +333,7 @@ impl WorldSimNet {
         if let Some(SimTcpEndpoint::Listener(l)) = self.sockets.get_mut(&listener_id) {
             l.queued.push_back(server_id);
             match l.owner {
-                SimNetOwner::InTransit => {
+                SimNetOwner::Escrowed(_) | SimNetOwner::InTransit => {
                     l.pending_edge = l.pending_edge.union(Ready::READABLE);
                 }
                 SimNetOwner::Unit(u) => {
@@ -358,6 +365,9 @@ impl WorldSimNet {
             let Some(SimTcpEndpoint::Listener(l)) = self.sockets.get_mut(&listener_id) else {
                 return Err(NET_ERR_RESET);
             };
+            if matches!(l.owner, SimNetOwner::Escrowed(_)) {
+                return Err(NET_ERR_DENIED);
+            }
             let Some(server_id) = l.queued.pop_front() else {
                 if token != 0 && !l.accept_waiters.iter().any(|w| w.token == token) {
                     l.accept_waiters.push(SimNetWaiter {
@@ -823,7 +833,7 @@ impl WorldSimNet {
             s.stall_timeout = None;
             s.keepalive_timeout = None;
             match s.owner {
-                SimNetOwner::InTransit | SimNetOwner::Detached => {
+                SimNetOwner::Escrowed(_) | SimNetOwner::InTransit | SimNetOwner::Detached => {
                     s.pending_edge = s.pending_edge.union(Ready::READABLE).union(Ready::WRITABLE);
                 }
                 SimNetOwner::Unit(u) => {

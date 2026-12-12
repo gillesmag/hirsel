@@ -18,6 +18,7 @@ pub mod coordinator;
 pub mod fs;
 #[cfg(test)]
 mod fs_tests;
+pub mod handover;
 pub mod hooks;
 pub mod net;
 #[cfg(test)]

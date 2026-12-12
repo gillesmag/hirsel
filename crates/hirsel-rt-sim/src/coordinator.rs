@@ -727,8 +727,15 @@ impl SimCoordinator {
         self.in_flight.clear();
     }
 
+    pub(crate) fn check_handover(&self) {
+        self.world
+            .handover
+            .check(&self.world.net, &self.world.allowances);
+    }
+
     /// Record a crossing point observed on the active simulated worker.
     pub fn record_crossing(&mut self, point: CrossingPoint) {
+        self.check_handover();
         self.step_count += 1;
         self.last_crossing = Some(point);
         if let Some(id) = self.current_unit

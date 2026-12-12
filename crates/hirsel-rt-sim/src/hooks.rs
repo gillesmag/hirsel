@@ -231,7 +231,15 @@ fn hook_now_world_ns() -> u64 {
 }
 
 fn hook_on_unit_spawned(key: UnitKey) -> SimUnitId {
-    with_active(|state| state.coordinator.register_unit_for_key(key))
+    with_active(|state| {
+        let c = &mut state.coordinator;
+        let child = c.register_unit_for_key(key);
+        if let Some(parent) = c.current_unit {
+            let root = c.world.handover.root(parent);
+            c.world.handover.roots.insert(child, root);
+        }
+        child
+    })
 }
 
 fn hook_unit_id_for_key(key: UnitKey) -> Option<SimUnitId> {
@@ -428,6 +436,7 @@ pub fn with_active_world<R>(f: impl FnOnce(&mut crate::clock::SimWorld) -> R) ->
     })
 }
 
+mod handover;
 mod providers;
 mod tcp_options;
 use providers::*;
@@ -492,6 +501,7 @@ fn hook_park_receiver() {
 }
 
 static SIM_HOOKS_TABLE: SimHooks = SimHooks {
+    handover: handover::dispatch,
     on_crossing: hook_on_crossing,
     next_unit_id: hook_next_unit_id,
     next_object_id: hook_next_object_id,
@@ -692,6 +702,7 @@ impl SimDriver for SessionDriver {
     }
 
     fn next_step(&mut self) -> SimNext {
+        with_active(|state| state.coordinator.check_handover());
         enum Action {
             Run(UnitKey, SimUnitId),
             Deliver(ArrivalLaneKey, Option<SimArrival>),

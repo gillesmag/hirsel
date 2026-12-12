@@ -70,13 +70,11 @@ pub(super) fn hook_net_accept(
         let unit = state.coordinator.current_unit;
         let owner = unit.map_or(SimNetOwner::Detached, SimNetOwner::Unit);
         let world = &mut state.coordinator.world;
-        let accepted = world.net.accept_with(
-            SimSocketId(id),
-            owner,
-            token,
-            unit,
-            Some(&mut world.allowances),
-        )?;
+        let (net, allowances) = world.tcp_scope(unit);
+        let accepted = net.accept_with(SimSocketId(id), owner, token, unit, Some(allowances))?;
+        if let Some((id, _)) = accepted {
+            world.remember_charge(id, unit);
+        }
         Ok(accepted.map(|(peer_id, addr)| (peer_id.0, SimNetAddr::from(addr))))
     });
     if let Ok(Some((peer_id, _))) = res {
@@ -240,9 +238,15 @@ pub(super) fn hook_net_release(id: SimObjectId, part: u8) {
     let wakes = with_active(|state| {
         let (wakes, cancels) = {
             let world = &mut state.coordinator.world;
-            world
-                .net
-                .release_with_allowances(SimSocketId(id), part, Some(&mut world.allowances))
+            let sock = SimSocketId(id);
+            let unfunded = world.handover.unfunded.remove(&sock);
+            let payer = world.handover.payer.get(&sock).copied();
+            let (net, allowances) = world.tcp_scope(payer);
+            let events = net.release_with_allowances(sock, part, (!unfunded).then_some(allowances));
+            if net.socket_meta(sock).is_none_or(|m| m.kernel_charge == 0) {
+                world.handover.payer.remove(&sock);
+            }
+            events
         };
         apply_deadline_updates(&mut state.coordinator, Vec::new(), cancels);
         wakes
@@ -457,6 +461,18 @@ pub(super) fn hook_net_control(root: &str, path: &str) -> Result<bool, IoError> 
         "sim-world-ctrl" => {
             let parts: Vec<&str> = root.split(' ').collect();
             let (applied, crossing_kind) = with_active(|state| match parts.as_slice() {
+                ["handover", args @ ..] => {
+                    let unit = state.coordinator.current_unit.unwrap_or_default();
+                    let world = &mut state.coordinator.world;
+                    let ok = world.handover.control(unit, args, &mut world.allowances);
+                    (
+                        ok,
+                        Some(CrossingKind::WorldProviderOp(
+                            WorldProviderKind::Net,
+                            SimObjectId(0),
+                        )),
+                    )
+                }
                 ["net-config", q, f, lat] => {
                     let (Ok(queue_bytes), Ok(fragment_bytes), Ok(latency_ns)) =
                         (q.parse::<u64>(), f.parse::<u64>(), lat.parse::<u64>())

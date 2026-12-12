@@ -325,6 +325,7 @@ static TEST_HOOKS: SimHooks = SimHooks {
     net_release: stub_net_release,
     net_detach: stub_net_detach,
     net_attach: stub_net_attach,
+    handover: |_| Err(2),
     net_control: stub_net_control,
     udp_create: stub_udp_create,
     udp_local_addr: stub_udp_addr,

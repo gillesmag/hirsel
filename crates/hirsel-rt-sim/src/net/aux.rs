@@ -53,7 +53,7 @@ impl WorldSimNet {
             if let Some(SimTcpEndpoint::Stream(s)) = self.sockets.get_mut(&target_id) {
                 s.reset = true;
                 match s.owner {
-                    SimNetOwner::InTransit | SimNetOwner::Detached => {
+                    SimNetOwner::Escrowed(_) | SimNetOwner::InTransit | SimNetOwner::Detached => {
                         s.pending_edge =
                             s.pending_edge.union(Ready::READABLE).union(Ready::WRITABLE);
                     }
@@ -102,6 +102,9 @@ impl WorldSimNet {
         let Some(ep) = self.sockets.get_mut(&id) else {
             return false;
         };
+        if matches!(ep.owner(), SimNetOwner::Escrowed(_)) {
+            return false;
+        }
         ep.set_owner(SimNetOwner::InTransit);
         match ep {
             SimTcpEndpoint::Listener(l) => {
@@ -152,6 +155,9 @@ impl WorldSimNet {
         let Some(ep) = self.sockets.get_mut(&id) else {
             return Ready::EMPTY;
         };
+        if matches!(ep.owner(), SimNetOwner::Escrowed(_)) {
+            return Ready::EMPTY;
+        }
         ep.set_owner(SimNetOwner::Unit(new_owner));
         if is_stream {
             if let SimTcpEndpoint::Stream(s) = ep {
@@ -310,6 +316,10 @@ impl WorldSimNet {
             0
         };
         if local_done {
+            // FIN may keep this pipe alive long after the broker discarded it.
+            if matches!(local.owner, SimNetOwner::Escrowed(_)) {
+                local.owner = SimNetOwner::Detached;
+            }
             if let Some(a) = allowances {
                 a.release_tcp(refund);
             }
@@ -339,6 +349,8 @@ impl WorldSimNet {
             if peer_done {
                 self.sockets.remove(&id);
                 self.sockets.remove(&peer_id);
+                self.audit.remove(&id);
+                self.audit.remove(&peer_id);
             }
         }
         (wakes, cancels)
@@ -492,7 +504,7 @@ impl WorldSimNet {
         let mut wakes = Vec::new();
         if let Some(SimTcpEndpoint::Stream(peer)) = self.sockets.get_mut(&peer_id) {
             match peer.owner {
-                SimNetOwner::InTransit => {
+                SimNetOwner::Escrowed(_) | SimNetOwner::InTransit => {
                     peer.pending_edge = peer.pending_edge.union(Ready::READABLE);
                 }
                 SimNetOwner::Unit(u) => {
@@ -541,7 +553,7 @@ impl WorldSimNet {
         let mut wakes = Vec::new();
         if let Some(SimTcpEndpoint::Stream(s)) = self.sockets.get_mut(&id) {
             match s.owner {
-                SimNetOwner::InTransit => {
+                SimNetOwner::Escrowed(_) | SimNetOwner::InTransit => {
                     s.pending_edge = s.pending_edge.union(Ready::WRITABLE);
                 }
                 SimNetOwner::Unit(u) => {
@@ -660,5 +672,39 @@ impl WorldSimNet {
             }
         }
         wakes
+    }
+}
+
+impl WorldSimNet {
+    pub(crate) fn escrow(&mut self, id: SimSocketId, request: u64, unit: SimUnitId) {
+        assert_eq!(self.sockets[&id].owner(), SimNetOwner::Unit(unit));
+        if let SimTcpEndpoint::Stream(s) = &self.sockets[&id] {
+            let peer = s.peer;
+            for stream in [peer, id] {
+                if let Some(SimTcpEndpoint::Stream(pipe)) = self.sockets.get(&stream) {
+                    self.audit
+                        .entry(stream)
+                        .or_insert_with(|| audit::StreamAudit::from_pipe(pipe));
+                }
+            }
+        }
+        assert!(self.detach_for_crossing(id));
+        self.sockets
+            .get_mut(&id)
+            .unwrap()
+            .set_owner(SimNetOwner::Escrowed(request));
+    }
+
+    pub(crate) fn leave_escrow(
+        &mut self,
+        id: SimSocketId,
+        request: u64,
+        unit: SimUnitId,
+        key: u64,
+    ) -> Ready {
+        let ep = self.sockets.get_mut(&id).unwrap();
+        assert_eq!(ep.owner(), SimNetOwner::Escrowed(request));
+        ep.set_owner(SimNetOwner::InTransit);
+        self.attach_after_crossing(id, unit, key)
     }
 }

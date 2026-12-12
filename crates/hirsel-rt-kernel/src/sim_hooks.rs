@@ -113,6 +113,8 @@ pub enum CrossingKind {
     WorldProviderOp(WorldProviderKind, SimObjectId),
     /// Deterministic step-slice preemption preventing CPU-bound starvation.
     StepSlice,
+    #[cfg(feature = "sim-world")]
+    HandoverStep(HandoverStep),
 }
 
 /// One cross-Unit synchronization event observed by the simulator.
@@ -195,6 +197,7 @@ mod active {
     /// Callbacks installed by `hirsel-rt-sim` on the single simulated worker thread.
     #[derive(Clone, Copy)]
     pub struct SimHooks {
+        pub handover: fn(SimHandoverOp) -> Result<SimHandoverReply, u8>,
         pub on_crossing: fn(CrossingPoint),
         pub next_unit_id: fn() -> SimUnitId,
         pub next_object_id: fn() -> SimObjectId,
@@ -799,5 +802,88 @@ mod tests {
         let mut seqs = [SimEventSeq(10), SimEventSeq(0), SimEventSeq(3)];
         seqs.sort();
         assert_eq!(seqs, [SimEventSeq(0), SimEventSeq(3), SimEventSeq(10)]);
+    }
+}
+
+#[cfg(feature = "sim-world")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HandoverStep {
+    HelloExchanged,
+    RequestDelivered,
+    OfferPreflight,
+    OfferEscrowed,
+    DeliverReady,
+    PreparedAck,
+    CommitSent,
+    FencedOrReaped,
+    ActivateSent,
+    AbortSent,
+    ReapStarted,
+    OldExited,
+}
+
+#[cfg(feature = "sim-world")]
+#[derive(Clone, Debug)]
+pub struct SimHandoverItem {
+    pub socket: SimObjectId,
+    pub key: u64,
+    pub origin: hirsel_core_net::handover_wire::Origin,
+    pub local: std::net::SocketAddr,
+    pub peer: Option<std::net::SocketAddr>,
+    pub state: Vec<u8>,
+}
+
+#[cfg(feature = "sim-world")]
+pub enum SimHandoverOp {
+    Bind(u64, SimObjectId),
+    Unbind(SimObjectId),
+    Request,
+    Begin(u64),
+    Stage(u64, SimHandoverItem),
+    Preflight(u64),
+    Offer(u64),
+    Fenced(u64),
+    Decline(u64),
+    CancelClaim,
+    Claim {
+        rules: Vec<hirsel_core_net::Rule>,
+        ceiling: Option<hirsel_core_net::tcp_options::SocketCeiling>,
+        clock: Option<SimClockId>,
+    },
+    Meta(usize),
+    Adopt(usize, u64),
+    Prepared(u64),
+    Reject(u64),
+}
+
+#[cfg(feature = "sim-world")]
+pub enum SimHandoverReply {
+    Done,
+    Request(u64),
+    Claim(u64, usize),
+    Item(SimHandoverItem),
+    Withdraw(Vec<(u64, SimObjectId)>),
+    Attach(Vec<(u64, SimObjectId, crate::units::Ready)>, Option<u8>),
+    Rollback(u8),
+}
+
+#[cfg(feature = "sim-world")]
+pub fn handover(op: SimHandoverOp) -> Result<SimHandoverReply, u8> {
+    (active::current_hooks().ok_or(2u8)?.handover)(op)
+}
+
+/// Park a synchronous guest broker call on its Unit stack, just as a crossing
+/// yield does. The next Unit must never inherit the suspended task's funding.
+#[cfg(feature = "sim-world")]
+pub fn park_handover(deadline: Option<u64>) {
+    let task = crate::tasks::current_task();
+    if !task.is_null() {
+        crate::tasks::leave_task_tls_for_sim();
+        crate::funding::Funding::unbind();
+    }
+    crate::units::sim::park_current_turn(deadline);
+    if !task.is_null() {
+        // SAFETY: this turn resumes on the same stack with the task still pinned.
+        unsafe { crate::tasks::resume_task_tls_for_sim(task) };
     }
 }

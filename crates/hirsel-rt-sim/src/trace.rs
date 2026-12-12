@@ -204,6 +204,7 @@ fn encode_crossing_kind(kind: hirsel_rt_kernel::sim_hooks::CrossingKind) -> (u8,
         CrossingKind::RegisterRead(o) => (14, o.0),
         CrossingKind::SharedLastRelease(o) => (15, o.0),
         CrossingKind::WorldProviderOp(k, o) => (16 + k as u8, o.0),
+        CrossingKind::HandoverStep(step) => (34, step as u64),
         CrossingKind::StepSlice => (32, 0),
         CrossingKind::RegisterLastRelease(o) => (33, o.0),
     }

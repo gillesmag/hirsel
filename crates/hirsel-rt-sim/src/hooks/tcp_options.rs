@@ -80,15 +80,18 @@ pub(super) fn hook_net_listen_with(
             .current_unit
             .map_or(SimNetOwner::Detached, SimNetOwner::Unit);
         let world = &mut state.coordinator.world;
-        let bound = world.net.listen_with(
+        let unit = state.coordinator.current_unit;
+        let (net, allowances) = world.tcp_scope(unit);
+        let bound = net.listen_with(
             SimSocketId(id),
             owner,
             SocketAddr::from(addr),
             backlog,
             opts,
             stamp_clock,
-            Some(&mut world.allowances),
+            Some(allowances),
         )?;
+        world.remember_charge(SimSocketId(id), unit);
         Ok((id, SimNetAddr::from(bound)))
     });
     if let Ok((id, _)) = res {
@@ -114,7 +117,9 @@ pub(super) fn hook_net_connect_with(
             .current_unit
             .map_or(SimNetOwner::Detached, SimNetOwner::Unit);
         let world = &mut state.coordinator.world;
-        let (remote, wakes) = world.net.connect_with(
+        let unit = state.coordinator.current_unit;
+        let (net, allowances) = world.tcp_scope(unit);
+        let (remote, wakes) = net.connect_with(
             SimSocketId(client_id),
             SimSocketId(server_id),
             owner,
@@ -122,8 +127,9 @@ pub(super) fn hook_net_connect_with(
             public,
             opts,
             stamp_clock,
-            Some(&mut world.allowances),
+            Some(allowances),
         )?;
+        world.remember_charge(SimSocketId(client_id), unit);
         Ok((client_id, SimNetAddr::from(remote), wakes))
     });
     match res {

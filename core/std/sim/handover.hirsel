@@ -1,0 +1,58 @@
+/// NET-21 runs one replacement at a time in a simulated world. The caller of
+/// start is OLD. A fresh Unit calls handover.claim as the candidate. After
+/// rejection across reap a fresh Unit can claim again as reopened OLD.
+pub type Mode: cross = WarmOverlap | EscrowAcrossReap
+
+pub type OsProfile: cross = Linux | Darwin
+
+pub type Fault: cross =
+    Healthy
+    | KillOldInEscrow
+    | HangOldAtCommit
+    | KillNewBeforePrepared
+    | DropBrokerBeforeCommit
+    | DropBrokerBetweenFencedAndActivate
+    | VersionSkew
+    | ExhaustFdHeadroom
+    | ForceForeignOld
+    | KillOldDuringOffer
+    | KillNewAfterCommit
+    | ResetInEscrow
+    | LingerOld
+    | RejectMemory
+
+pub type Setting: cross = SetAllowances(tcp_kernel_bytes: u64) | SetOsProfile(OsProfile)
+
+pub fn configure(n: Net, setting: Setting) -> Result[(), NetError] waits {
+    match setting {
+        SetAllowances(
+            tcp_kernel_bytes: limit,
+        ) => sim.control.send_world(n, "handover allow \(limit)"),
+        SetOsProfile(Linux) => sim.control.send_world(n, "handover os linux"),
+        SetOsProfile(Darwin) => sim.control.send_world(n, "handover os darwin"),
+    }
+}
+
+pub fn start(n: Net, mode: Mode, fault: Fault) -> Result[(), NetError] waits {
+    let path = match mode {
+        WarmOverlap => "warm",
+        EscrowAcrossReap => "reap",
+    }
+    let kind = match fault {
+        Healthy => "none",
+        KillOldInEscrow => "kill-old",
+        HangOldAtCommit => "hang",
+        KillNewBeforePrepared => "kill-new",
+        DropBrokerBeforeCommit => "drop-before",
+        DropBrokerBetweenFencedAndActivate => "drop-after",
+        VersionSkew => "skew",
+        ExhaustFdHeadroom => "fds",
+        ForceForeignOld => "foreign",
+        KillOldDuringOffer => "partial",
+        KillNewAfterCommit => "late",
+        ResetInEscrow => "reset",
+        LingerOld => "linger",
+        RejectMemory => "memory",
+    }
+    sim.control.send_world(n, "handover start \(path) \(kind)")
+}

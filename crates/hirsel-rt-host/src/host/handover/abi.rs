@@ -1,6 +1,8 @@
 //! Private Core builtins. All output storage is admitted by the typed caller.
 //! No fd, registry key or Clock designation is encoded into a byte payload.
 use super::*;
+#[cfg(feature = "sim-world")]
+mod sim;
 use crate::{
     entry::capability_provider_and_handle,
     host_file::{Files, files},
@@ -132,6 +134,16 @@ pub unsafe extern "C" fn hirsel_core_host_handover_exchange(
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(ctx);
         let out = &mut *reply;
+        #[cfg(feature = "sim-world")]
+        if hirsel_rt_kernel::sim_hooks::is_active() {
+            return result(sim::exchange(
+                &mut *files(ctx),
+                action,
+                id,
+                out,
+                check(ctx, site, kind, clock, deadline),
+            ));
+        }
         if action == 0 {
             return result(
                 wait::run(ctx, site, kind, clock, deadline).and_then(|req| request(out, req)),
@@ -203,6 +215,18 @@ pub unsafe extern "C" fn hirsel_core_host_handover_claim(
     // SAFETY: grant operands and their rules remain pinned by this run.
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(ctx);
+        #[cfg(feature = "sim-world")]
+        if hirsel_rt_kernel::sim_hooks::is_active() {
+            if let Err(e) = check(ctx, site, kind, timer, deadline)() {
+                return result(sim::cancel_claim(e.into()));
+            }
+            return result(sim::claim(
+                ctx,
+                n,
+                (has_clock != 0).then_some(clock),
+                &mut *reply,
+            ));
+        }
         result((|| {
             let mut c = client()?;
             if !c.incoming || LAUNCH_RECORDING.load(Ordering::Acquire) {
@@ -274,7 +298,7 @@ fn inspect(
     }
     #[cfg(feature = "sim-world")]
     if files.sim_sockets.contains_key(&key) {
-        return Err(Error::UnsupportedSocket);
+        return sim::inspect(files, key, listener, id, state, out);
     }
     let (fd, options, abandoned) = files
         .sockets
@@ -347,6 +371,10 @@ pub unsafe extern "C" fn hirsel_core_host_handover_meta(
 ) -> Outcome {
     // SAFETY: exclusive output buffer pinned through return.
     let out = unsafe { &mut *out };
+    #[cfg(feature = "sim-world")]
+    if hirsel_rt_kernel::sim_hooks::is_active() {
+        return result(sim::meta(action, index, out));
+    }
     result((|| {
         let mut c = client()?;
         if action == 0 {
@@ -384,6 +412,10 @@ pub unsafe extern "C" fn hirsel_core_host_handover_adopt(
     let invalid = || hirsel_rt_kernel::run_stop::stop_static(b"HandoverClaim");
     // SAFETY: the private claim loop holds all operands through return.
     unsafe {
+        #[cfg(feature = "sim-world")]
+        if hirsel_rt_kernel::sim_hooks::is_active() {
+            return sim::adopt(ctx, n, index, listener != 0, &mut *out);
+        }
         let item = client()
             .ok()
             .and_then(|mut c| c.escrow.as_mut()?.incoming.get_mut(index as usize)?.take())

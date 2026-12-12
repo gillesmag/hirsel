@@ -608,6 +608,7 @@ impl WorldSimClock {
 /// lifetime and zero process-wide mutable globals.
 pub struct SimWorld {
     pub clock: WorldSimClock,
+    pub handover: crate::handover::SimHandoverBroker,
     pub net: crate::net::WorldSimNet,
     pub udp: crate::udp::WorldSimUdp,
     pub fs: crate::fs::WorldSimFs,
@@ -618,6 +619,7 @@ impl SimWorld {
     pub fn new(root_seed: u64) -> Self {
         Self {
             clock: WorldSimClock::new(root_seed),
+            handover: Default::default(),
             net: crate::net::WorldSimNet::new(root_seed),
             udp: crate::udp::WorldSimUdp::new(root_seed),
             fs: crate::fs::WorldSimFs::new(root_seed),

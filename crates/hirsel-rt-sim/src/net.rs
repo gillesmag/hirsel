@@ -92,6 +92,8 @@ pub enum SimNetOwner {
     /// Bytes arriving while `InTransit` buffer cleanly in the pipe and accumulate
     /// `pending_edge` for immediate replay upon `attach` in the receiving Unit.
     InTransit,
+    /// Fenced by the broker until activation or rollback. The peer pipe remains live.
+    Escrowed(u64),
     /// No Unit currently bound (e.g. listener backlog entry prior to `accept`).
     Detached,
 }
@@ -185,6 +187,7 @@ pub struct SimTcpStream {
     pub kernel_charge: u64,
     pub tx_byte_cursor: u32,
     pub bytes_sent: u64,
+    pub black_holed_bytes: u64,
     pub bytes_acked: u64,
     pub bytes_received: u64,
     pub retransmits: u64,
@@ -233,6 +236,7 @@ impl SimTcpStream {
             kernel_charge,
             tx_byte_cursor: 0,
             bytes_sent: 0,
+            black_holed_bytes: 0,
             bytes_acked: 0,
             bytes_received: 0,
             retransmits: 0,
@@ -290,6 +294,8 @@ pub struct WorldSimNet {
     tls_outcomes: BTreeMap<String, Result<SimTlsHandshake, SimTlsFailure>>,
     sockets: BTreeMap<SimSocketId, SimTcpEndpoint>,
     flights: BTreeMap<(u64, SimEventSeq), SimFlight>,
+    // Independent FIFO oracle for handover streams. Only armed on escrow.
+    audit: BTreeMap<SimSocketId, audit::StreamAudit>,
     shared_sets: BTreeMap<SimObjectId, shared::SimSharedSet>,
     pending_shared_readies: Vec<hirsel_rt_kernel::readiness::Readies>,
     secret_sends: u64,
@@ -312,6 +318,7 @@ impl WorldSimNet {
             tls_outcomes: BTreeMap::new(),
             sockets: BTreeMap::new(),
             flights: BTreeMap::new(),
+            audit: BTreeMap::new(),
             shared_sets: BTreeMap::new(),
             pending_shared_readies: Vec::new(),
             secret_sends: 0,
@@ -518,7 +525,9 @@ impl WorldSimNet {
         caller_unit: Option<SimUnitId>,
     ) -> Result<bool, IoError> {
         let (peer_id, local_addr, local_reset) = match self.sockets.get(&id) {
-            Some(SimTcpEndpoint::Stream(s)) => (s.peer, s.local_addr, s.reset),
+            Some(SimTcpEndpoint::Stream(s)) if !matches!(s.owner, SimNetOwner::Escrowed(_)) => {
+                (s.peer, s.local_addr, s.reset)
+            }
             _ => return Err(NET_ERR_RESET),
         };
         let (peer_addr, peer_reset, landed, flying, fin_visible) = match self.sockets.get(&peer_id)
@@ -573,7 +582,9 @@ impl WorldSimNet {
         caller_unit: Option<SimUnitId>,
     ) -> Result<(Option<(usize, u64)>, Vec<SimNetWake>), IoError> {
         let (peer_id, local_addr, local_reset) = match self.sockets.get(&id) {
-            Some(SimTcpEndpoint::Stream(s)) => (s.peer, s.local_addr, s.reset),
+            Some(SimTcpEndpoint::Stream(s)) if !matches!(s.owner, SimNetOwner::Escrowed(_)) => {
+                (s.peer, s.local_addr, s.reset)
+            }
             _ => return Err(NET_ERR_RESET),
         };
         let (peer_addr, peer_reset, landed, flying, fin_visible) = match self.sockets.get(&peer_id)
@@ -641,11 +652,14 @@ impl WorldSimNet {
                     break;
                 }
             }
+            if let Some(audit) = self.audit.get_mut(&peer_id) {
+                audit.read(&buf[..take_n], newest_land_ns);
+            }
             // Opening queue room (and satisfying `notsent_lowat`) wakes any blocked writer on `peer`.
             if peer.is_writable(pipe_cap) {
                 notify_peer_shared_writable = true;
                 match peer.owner {
-                    SimNetOwner::InTransit => {
+                    SimNetOwner::Escrowed(_) | SimNetOwner::InTransit => {
                         peer.pending_edge = peer.pending_edge.union(Ready::WRITABLE);
                     }
                     SimNetOwner::Unit(u) => {
@@ -701,14 +715,16 @@ impl WorldSimNet {
     ) -> Result<(Option<(usize, Option<SimFlight>)>, Vec<SimNetWake>), IoError> {
         let (peer_id, local_addr, local_reset, local_black_holed, queued, notsent_lowat) =
             match self.sockets.get(&id) {
-                Some(SimTcpEndpoint::Stream(s)) => (
-                    s.peer,
-                    s.local_addr,
-                    s.reset,
-                    s.black_holed,
-                    s.outgoing.len(),
-                    s.options.notsent_lowat as usize,
-                ),
+                Some(SimTcpEndpoint::Stream(s)) if !matches!(s.owner, SimNetOwner::Escrowed(_)) => {
+                    (
+                        s.peer,
+                        s.local_addr,
+                        s.reset,
+                        s.black_holed,
+                        s.outgoing.len(),
+                        s.options.notsent_lowat as usize,
+                    )
+                }
                 _ => return Err(NET_ERR_RESET),
             };
         let (peer_addr, peer_reset, peer_read_closed) = match self.sockets.get(&peer_id) {
@@ -754,6 +770,7 @@ impl WorldSimNet {
         };
         if local_black_holed {
             if let Some(SimTcpEndpoint::Stream(sender)) = self.sockets.get_mut(&id) {
+                sender.black_holed_bytes += sent as u64;
                 sender.tx_byte_cursor = sender.tx_byte_cursor.wrapping_add(sent as u32);
                 sender.bytes_sent = sender.bytes_sent.saturating_add(sent as u64);
             }
@@ -761,6 +778,12 @@ impl WorldSimNet {
         }
 
         let latency = self.config.latency_ns;
+        if let Some(audit) = self.audit.get_mut(&id) {
+            audit.sent(prefix, tail, sent);
+            if latency == 0 {
+                audit.landed(sent, now_world_ns);
+            }
+        }
         if let Some(SimTcpEndpoint::Stream(sender)) = self.sockets.get_mut(&id) {
             let from_prefix = sent.min(prefix.len());
             sender.outgoing.extend(&prefix[..from_prefix]);
@@ -800,6 +823,9 @@ impl WorldSimNet {
         };
         let (peer_id, sender_ip) = match self.sockets.get_mut(&flight.sender) {
             Some(SimTcpEndpoint::Stream(s)) => {
+                if let Some(audit) = self.audit.get_mut(&flight.sender) {
+                    audit.landed(flight.count, arrive_at_ns);
+                }
                 let remaining_in_flight = s.outgoing.len().saturating_sub(s.landed);
                 let landed_now = flight.count.min(remaining_in_flight);
                 s.landed += landed_now;
@@ -815,6 +841,7 @@ impl WorldSimNet {
     }
 }
 
+mod audit;
 mod aux;
 pub mod options;
 pub mod shared;

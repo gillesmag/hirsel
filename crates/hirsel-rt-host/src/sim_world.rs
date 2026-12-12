@@ -517,3 +517,37 @@ unsafe extern "C" fn sim_fs_abort(
 ) -> Outcome {
     sim_hooks::fs_abort(request, token, reason)
 }
+
+/// Report table mutations independently of WorldSimNet ownership transitions.
+#[derive(Default)]
+pub struct SimSocketTable(crate::host_file::LazyMap<SimObjectId>);
+
+impl std::ops::Deref for SimSocketTable {
+    type Target = crate::host_file::LazyMap<SimObjectId>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl SimSocketTable {
+    pub fn insert(&mut self, key: u64, id: SimObjectId) -> Option<SimObjectId> {
+        let old = self.0.insert(key, id);
+        assert!(old.is_none());
+        let _ = sim_hooks::handover(sim_hooks::SimHandoverOp::Bind(key, id));
+        old
+    }
+
+    pub(crate) fn remove(&mut self, key: &u64) -> Option<SimObjectId> {
+        let id = self.0.remove(key)?;
+        let _ = sim_hooks::handover(sim_hooks::SimHandoverOp::Unbind(id));
+        Some(id)
+    }
+
+    pub(crate) fn drain_values(&mut self) -> Vec<SimObjectId> {
+        let ids = self.0.drain_values();
+        for &id in &ids {
+            let _ = sim_hooks::handover(sim_hooks::SimHandoverOp::Unbind(id));
+        }
+        ids
+    }
+}
