@@ -65,6 +65,8 @@ type Pipe {
     info: Endpoint,
     outgoing: Bytes,
     landed: u64,
+    // The peer inherits its RX mask at open. TcpOptionUpdate cannot change it.
+    stamp_landings: bool,
     land_stamps: Deque[(u64, u64)]
 }
 
@@ -79,6 +81,8 @@ type State {
     next_id: u64,
     ephemeral: u64,
     secret_sends: u64,
+    // Pipe drained by the current receive. Socket IDs start at one.
+    freed_pipe: u64,
     start_mono_ns: u64,
     tcp_reserved_bytes: u64,
     // How many resolves of each scripted name the run has answered.
@@ -285,6 +289,13 @@ fn clock_stamp_ns(clock: Clock, start_mono_ns: u64) -> u64 noalloc {
         0u64
     }
     int.saturating_add(int.saturating_mul(host.wall_ms(clock), 1000000u64), elapsed)
+}
+
+fn rx_enabled(stamps: Option[TimestampConfig]) -> bool noalloc {
+    match stamps {
+        Some(st) => st.mask.rx,
+        None => false,
+    }
 }
 
 fn any_tx_mask(stamps: Option[TimestampConfig]) -> bool noalloc {
@@ -512,7 +523,14 @@ fn listen_with(
     }
 }
 
-fn pipe(peer: u64, addr: Addr, room: u64, opts: TcpOptionConfig, kernel_charge: u64) -> Pipe {
+fn pipe(
+    peer: u64,
+    addr: Addr,
+    room: u64,
+    opts: TcpOptionConfig,
+    kernel_charge: u64,
+    peer_stamps: Option[TimestampConfig],
+) -> Pipe {
     Pipe(
         info: Endpoint(
             peer: peer,
@@ -531,6 +549,7 @@ fn pipe(peer: u64, addr: Addr, room: u64, opts: TcpOptionConfig, kernel_charge: 
         ),
         outgoing: list.with_capacity(room),
         landed: 0,
+        stamp_landings: rx_enabled(peer_stamps),
         land_stamps: deque.new(),
     )
 }
@@ -582,8 +601,8 @@ fn connect_with(
     let client = state.next_id
     let peer = client + 1
     let local = Addr(ip: ip, port: int.truncate(1024 + (state.ephemeral % 64512)))
-    let first = pipe(peer, local, n.config.queue_bytes, opts, charge)
-    let second = pipe(client, addr, n.config.queue_bytes, listener_opts, 0u64)
+    let first = pipe(peer, local, n.config.queue_bytes, opts, charge, listener_opts.stamps)
+    let second = pipe(client, addr, n.config.queue_bytes, listener_opts, 0u64, opts.stamps)
     map.reserve(mut state.pipes, 2)
     if sim.control.answer(mut s, take c, Socket(client, addr)) {
         state.next_id += 2
@@ -781,25 +800,34 @@ fn fin_visible(e: Endpoint) -> bool noalloc {
     e.write_closed && !e.black_holed
 }
 
-fn consume_land_stamps(mut stamps: Deque[(u64, u64)], count: u64) -> u64 {
+fn preview_land_stamp(stamps: Deque[(u64, u64)], count: u64) -> u64 noalloc {
     let mut rem = count
-    let mut newest = 0u64
+    for i in 0u64 .. deque.len(stamps) {
+        let entry = option.unwrap(deque.get(stamps, i))
+        let (chunk, ts) = entry
+        if chunk >= rem {
+            return ts
+        }
+        rem -= chunk
+    }
+    0u64
+}
+
+fn consume_land_stamps(mut stamps: Deque[(u64, u64)], count: u64) {
+    let mut rem = count
     while rem > 0u64 {
         let Some((chunk, ts)) = deque.pop_front(mut stamps) else {
             break
         }
-        newest = ts
         if chunk > rem {
             deque.push_front(mut stamps, (chunk - rem, ts))
-            rem = 0u64
-        } else {
-            rem -= chunk
+            break
         }
+        rem -= chunk
     }
-    newest
 }
 
-fn receive_mode(
+fn receive(
     n: Network,
     mut state: State,
     mut plan: sim.world.Plan,
@@ -813,15 +841,10 @@ fn receive_mode(
     let Some(local) = endpoint(state, id) else {
         return reject(mut s, take c, Reset)
     }
-    if stamped {
-        let has_rx = match local.opts.stamps {
-            Some(st) => st.mask.rx,
-            None => false,
-        }
-        if !has_rx {
-            return reject(mut s, take c, Other(22u32))
-        }
+    if stamped && !rx_enabled(local.opts.stamps) {
+        return reject(mut s, take c, Other(22u32))
     }
+    let mut newest_ts = 0u64
     let count = {
         let Some(source) = map.get(state.pipes, local.peer) else {
             return reject(mut s, take c, Reset)
@@ -844,30 +867,12 @@ fn receive_mode(
             0u64
         } else {
             let prefix_count = 1 + sim.world.pick(mut plan, limit)
-            provide.fill(mut s, mut c, list.slice(source.outgoing, 0, prefix_count))
+            let filled = provide.fill(mut s, mut c, list.slice(source.outgoing, 0, prefix_count))
+            if stamped && filled != 0 {
+                newest_ts = preview_land_stamp(source.land_stamps, filled)
+            }
+            filled
         }
-    }
-    let mut newest_ts = 0u64
-    if count != 0u64 {
-        let _ = map.update(
-            mut state.pipes,
-            local.peer,
-            scoped fn(mut source: Pipe) {
-                let mut rem = count
-                let n_stamps = deque.len(source.land_stamps)
-                for i in 0u64 .. n_stamps {
-                    let Some(entry) = deque.get(source.land_stamps, i) else {
-                        break
-                    }
-                    let (chunk, ts) = entry
-                    newest_ts = ts
-                    if chunk >= rem {
-                        break
-                    }
-                    rem -= chunk
-                }
-            },
-        )
     }
     let reply: NetReply = if stamped {
         let rx_stamp: Option[RxStamp] = if count == 0u64 {
@@ -890,13 +895,16 @@ fn receive_mode(
         Count(count)
     }
     if sim.control.answer(mut s, take c, reply) && count != 0 {
+        state.freed_pipe = local.peer
         let _ = map.update(
             mut state.pipes,
             local.peer,
             scoped fn(mut source: Pipe) {
                 list.drop_prefix(mut source.outgoing, count)
                 source.landed -= count
-                let _ = consume_land_stamps(mut source.land_stamps, count)
+                if source.stamp_landings {
+                    consume_land_stamps(mut source.land_stamps, count)
+                }
             },
         )
         let _ = map.update(
@@ -908,18 +916,6 @@ fn receive_mode(
         )
     }
     None
-}
-
-fn receive(
-    n: Network,
-    mut state: State,
-    mut plan: sim.world.Plan,
-    id: u64,
-    room: u64,
-    mut s: Served[NetOp],
-    take call: Call[NetOp],
-) -> Option[Call[NetOp]] {
-    receive_mode(n, mut state, mut plan, id, room, false, mut s, take call)
 }
 
 /// NET-1 readiness: answered once the half's next receive would not wait, as
@@ -959,7 +955,7 @@ fn ready(
 }
 
 // A send is answered at once; its bytes arrive the link's latency later.
-fn transmit_mode(
+fn transmit(
     n: Network,
     mut state: State,
     mut plan: sim.world.Plan,
@@ -1012,10 +1008,11 @@ fn transmit_mode(
     if limit == 0 {
         return Some(take c)
     }
-    let mut data: Bytes = list.with_capacity(offered)
-    provide.payload(c, 1, mut data)
-    provide.payload(c, 2, mut data)
-    if list.len(data) != offered {
+    let mut data: Bytes = list.with_capacity(limit)
+    let omitted = provide.payload_prefix(c, 1, limit, mut data)
+    let remaining = limit - list.len(data)
+    let rest = provide.payload_prefix(c, 2, remaining, mut data)
+    if list.len(data) + omitted + rest != offered {
         return reject(mut s, take c, Aborted)
     }
     let sent = 1 + sim.world.pick(mut plan, limit)
@@ -1041,7 +1038,9 @@ fn transmit_mode(
                     if latency == 0 {
                         dest.landed += sent
                         dest.info.bytes_acked += sent
-                        deque.push_back(mut dest.land_stamps, (sent, ts_now))
+                        if dest.stamp_landings {
+                            deque.push_back(mut dest.land_stamps, (sent, ts_now))
+                        }
                     }
                 }
             },
@@ -1085,7 +1084,9 @@ fn land(n: Network, mut state: State, clock: Clock, mut s: Served[NetOp]) {
             scoped fn(mut p: Pipe) {
                 p.landed += arrived.count
                 p.info.bytes_acked += arrived.count
-                deque.push_back(mut p.land_stamps, (arrived.count, land_ts))
+                if p.stamp_landings {
+                    deque.push_back(mut p.land_stamps, (arrived.count, land_ts))
+                }
             },
         )
         if let Some(sender) = endpoint(state, arrived.pipe) {
@@ -1579,34 +1580,23 @@ fn attempt(
             socket: id,
             room: room,
             ..,
-        ) => receive(n, mut state, mut plan, id, room, mut port, take c),
+        ) => receive(n, mut state, mut plan, id, room, false, mut port, take c),
         RecvStamped(
             socket: id,
             room: room,
             ..,
-        ) => receive_mode(n, mut state, mut plan, id, room, true, mut port, take c),
+        ) => receive(n, mut state, mut plan, id, room, true, mut port, take c),
         Ready(socket: id) => ready(n, mut state, id, mut port, take c),
         Send(
             socket: id,
             prefix: prefix,
             tail: tail,
-        ) => transmit_mode(
-            n,
-            mut state,
-            mut plan,
-            clock,
-            id,
-            prefix,
-            tail,
-            false,
-            mut port,
-            take c,
-        ),
+        ) => transmit(n, mut state, mut plan, clock, id, prefix, tail, false, mut port, take c),
         SendStamped(
             socket: id,
             prefix: prefix,
             tail: tail,
-        ) => transmit_mode(n, mut state, mut plan, clock, id, prefix, tail, true, mut port, take c),
+        ) => transmit(n, mut state, mut plan, clock, id, prefix, tail, true, mut port, take c),
         TcpSetOption(
             socket: id,
             update: update,
@@ -1678,25 +1668,28 @@ fn same_waiter(old: NetOp, incoming: NetOp) -> bool noalloc {
 // With no cuts configured, a waiting Send has filled its pipe. Landing
 // bytes changes their visibility, but only a receive can free that space.
 // Readiness and receive use a different linear half and cannot withdraw it.
-fn dispatch_directly(n: Network, pending: Deque[Call[NetOp]], incoming: NetOp) -> bool noalloc {
-    let count = deque.len(pending)
-    if count == 0 {
-        return true
+fn blocked_send(
+    n: Network,
+    pending: Deque[Call[NetOp]],
+    incoming: NetOp,
+) -> Option[(u64, NetOp)] noalloc {
+    if deque.len(pending) != 1 || interrupted(n) {
+        return None
     }
-    if count == 1 && !interrupted(n) {
-        match incoming {
-            Ready(..) | Recv(..) | RecvStamped(..) => {
-                if let Some(c) = deque.front(pending) {
-                    match provide.net_op(c) {
-                        Send(..) | SendStamped(..) => return true,
-                        _ => (),
-                    }
-                }
-            },
-            _ => ()
-        }
+    match incoming {
+        Ready(..) | Recv(..) | RecvStamped(..) => {
+            let Some(c) = deque.front(pending) else {
+                return None
+            }
+            let op = provide.net_op(c)
+            match op {
+                Send(socket: id, ..) => Some((id, op)),
+                SendStamped(socket: id, ..) => Some((id, op)),
+                _ => None,
+            }
+        },
+        _ => None,
     }
-    false
 }
 
 /// Serves a port until the run reaches quiescence with no pending timers.
@@ -1718,6 +1711,7 @@ pub fn serve(
         next_id: 1,
         ephemeral: ephemeral,
         secret_sends: 0,
+        freed_pipe: 0,
         start_mono_ns: host.mono_ns(clock),
         tcp_reserved_bytes: 0,
         resolves: map.new(),
@@ -1762,19 +1756,36 @@ pub fn serve(
                 sim.control.reply_change(mut port, take c, applied)
             }
             wake_all_ready(net, mut state, mut port)
-        } else if dispatch_directly(net, pending, op) {
+        } else if deque.is_empty(pending) {
+            if let Some(
+                take waiting,
+            ) = attempt(net, mut state, mut plan, clock, mut port, op, take incoming) {
+                deque.push_back(mut pending, take waiting)
+            }
+            continue
+        } else if let Some((writer, send)) = blocked_send(net, pending, op) {
+            state.freed_pipe = 0
             if let Some(
                 take waiting,
             ) = attempt(net, mut state, mut plan, clock, mut port, op, take incoming) {
                 deque.push_back(mut pending, take waiting)
                 continue
             }
-            if deque.len(pending) == 0 {
-                continue
-            }
             if let Ready(..) = op {
                 continue
             }
+            if state.freed_pipe != writer {
+                // Preserve the clock sample of the otherwise blocked retry.
+                let _ = host.mono_ns(clock)
+                continue
+            }
+            let c = option.unwrap(deque.pop_front(mut pending))
+            if let Some(
+                take waiting,
+            ) = attempt(net, mut state, mut plan, clock, mut port, send, take c) {
+                deque.push_back(mut pending, take waiting)
+            }
+            continue
         } else {
             for _ in 0 .. deque.len(pending) {
                 let c = option.unwrap(deque.pop_front(mut pending))

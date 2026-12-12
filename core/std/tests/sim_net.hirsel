@@ -60,6 +60,56 @@ fn sim_full_send_read_and_close(tasks: Tasks) -> bool waits {
     a == 1 && b == 1 && withdrawn && ready_at == 10 && got == 1 && data == b"a" && settled
 }
 
+fn serve_mixed_reads(take input: (Tasks, Net, Clock, Served[NetOp])) waits {
+    let (tasks, network, clock, take port) = take input
+    let link = sim.net.new(sim.net.Config(queue_bytes: 4, fragment_bytes: 3, latency_ns: 10))
+    let max = 18446744073709551615u64
+    let script = sim.world.Script(tail: None, streams: [[0, max, max, max, max]])
+    let mut plan = sim.world.plan_from(script, 0)
+    let _ = sim.net.serve(tasks, network, link, mut plan, clock, take port)
+}
+
+// Only the listener requests stamps. The plain read consumes part of the
+// first landing, then a stamped read crosses into the second landing.
+// expect: run sim_mixed_reads_across_pair_fragments(tasks) = true
+fn sim_mixed_reads_across_pair_fragments(tasks: Tasks) -> bool waits {
+    let (world, c) = sim.world.new(1, 0, 0)
+    let (n, port) = provide.net(bytes 4096)
+    let driver = task.spawn(tasks, bytes 65536, take world, drive_clock)
+    let server = task.spawn(tasks, bytes 65536, (tasks, n, c, take port), serve_mixed_reads)
+    let mut opts = net.tcp_defaults()
+    opts
+        .stamps = Some(Stamps(
+        clock: c,
+        domain: Software,
+        mask: TimestampMask(rx: true, tx_sched: false, tx_sw: false, tx_hw: false, tx_ack: false),
+    ))
+    let (listener, addr) = result.unwrap(host.listen_with(n, net.localhost(0), 1, opts))
+    let mut l = take listener
+    let (unused_read, writer) = net.split(result.unwrap(host.connect(n, addr, Never)))
+    let (accepted, _) = result.unwrap(host.accept(mut l, Never))
+    let (reader, unused_write) = net.split(take accepted)
+    let mut w = take writer
+    let mut r = take reader
+    assert(result.unwrap(host.send_pair(mut w, b"a", b"bcdef", Never)) == 3)
+    host.sleep_until(c, 1)
+    assert(result.unwrap(host.send_pair(mut w, b"de", b"f", Never)) == 1)
+    host.sleep_until(c, 11)
+    let mut data: Bytes = list.with_capacity(4)
+    assert(result.unwrap(host.recv_bounded(mut r, mut data, 2, At(c, 20))) == 2)
+    let (got, stamp) = result.unwrap(host.recv_stamped(mut r, mut data, 2, At(c, 20)))
+    assert(got == 2 && data == b"abcd")
+    assert(stamp == Some(RxStamp(domain: Software, quality: Coalesced, ns: 11u64)))
+    let _ = take unused_read
+    let _ = take unused_write
+    let _ = take w
+    let _ = take r
+    let _ = take l
+    result.unwrap(task.join(take server))
+    result.unwrap(task.join(take driver))
+    true
+}
+
 fn transfer(mut w: WriteHalf, mut r: ReadHalf, data: Bytes, until: Until) waits {
     assert(result.unwrap(host.send_pair(mut w, data, b"", until)) == 1)
     let mut received: Bytes = list.with_capacity(1)
