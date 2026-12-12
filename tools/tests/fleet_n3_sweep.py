@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import gzip
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -141,6 +143,35 @@ def run_corpus_sweep(
     return subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
 
 
+def check_replays(rows: list[dict]) -> None:
+    def prefix(row):
+        receipt, = re.findall(r"^corpus-prefix p(\d+) (\S+)$", row["stdout"], re.MULTILINE)
+        return receipt
+
+    # Seeds 1..8 discover all eight point tags, with some shared protocol prefixes.
+    base = {r["seed"]: prefix(r) for r in rows if r["phase"] == "base"}
+    if set(base) != set(range(1, 9)) or any(int(tag) != seed % 8 for seed, (tag, _) in base.items()):
+        raise SystemExit(f"fleet_n3_sweep: unexpected base prefixes: {base}")
+    replayed = Counter()
+    swept = Counter()
+    for row in rows:
+        if row["phase"] == "prefix_replay":
+            tail, = re.findall(r"^replay-tail (\d+)$", row["stdout"], re.MULTILINE)
+            if int(tail) != row["tail_seed"] or prefix(row) != base[row["seed"]]:
+                raise SystemExit(f"fleet_n3_sweep: wrong replay receipt: {row}")
+            replayed[row["seed"], int(tail)] += 1
+        elif row["phase"] == "fault_sweep":
+            point, words = prefix(row)
+            if int(point) != row["fault_point"]:
+                raise SystemExit(f"fleet_n3_sweep: wrong fault point: {row}")
+            swept[words.split(":")[0], int(point)] += 1
+    if replayed != Counter((seed, seed * 1009 + i) for seed in base for i in range(1, 4)):
+        raise SystemExit(f"fleet_n3_sweep: unexpected prefix replays: {replayed}")
+    protocols = {words.split(":")[0] for _, words in base.values()}
+    if swept != Counter((proto, point) for proto in protocols for point in range(8)):
+        raise SystemExit(f"fleet_n3_sweep: unexpected fault sweeps: {swept}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
@@ -153,6 +184,15 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="hirsel-fleet-n3-") as scratch:
         work = Path(scratch)
         binary = compile_law(args.compiler.resolve(), args.runtime.resolve(), work, env)
+
+        # Seed 1 reconstructs point 1. These explicit words instead select point 0.
+        replay = subprocess.run(
+            [binary], cwd=work, capture_output=True, text=True, timeout=300,
+            env={"HIRSEL_TEST_SIM_SEED": "1", "HIRSEL_LAWS": str(work / "replay-laws"),
+                 "LAW_SIM_MODE": "prefix-replay", "LAW_SIM_PREFIX": "1,2:3", "LAW_SIM_TAIL_SEED": "42"},
+        )
+        if replay.returncode or not {"corpus-prefix p0 1,2:3", "replay-tail 42"} <= set(replay.stdout.splitlines()):
+            raise SystemExit(f"fleet_n3_sweep: explicit prefix replay failed: {replay}")
 
         # 1. Positive sweep: base seeds + witness-driven prefix replay + single-draw fault sweep.
         pos_results = work / "positive.jsonl"
@@ -174,6 +214,7 @@ def main() -> int:
         sweep_n = sum(r.get("phase") == "fault_sweep" for r in pos_rows)
         if base_n != 8 or replay_n < 8 or sweep_n < 8:
             raise SystemExit(f"fleet_n3_sweep: unexpected positive counts: {base_n}/{replay_n}/{sweep_n}")
+        check_replays(pos_rows)
         hit = {label for r in pos_rows for label, count in (r.get("witnesses") or {}).items() if count > 0}
         missing = sorted(set(REQUIRED_WITNESSES) - hit)
         if missing:

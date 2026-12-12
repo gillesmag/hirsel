@@ -212,68 +212,25 @@ class StoreCrashSimGateTest(unittest.TestCase):
             self.assertIn(expected_repro, summary_text)
 
     def test_zero_executed_cached_and_malformed_verdicts_fail_loudly(self):
+        witnesses = {"crash sim trace world=9 1:commit/go 2:cut/power": 1,
+                     "crash sim reached fault power cut@2": 1}
+        body = dict(definition=gate.TEST_DEFINITION, passed=True, seed=5, source="executed",
+                    status=0, timed_out=False, laws=[dict(callee="sometimes", witnessed=witnesses)])
+        summary = dict(passed=1, cached=0, failed=0, not_run=0, timed_out=0)
+
+        def report(**changes):
+            return encode_verdict(dict(passed=True, summary=summary, tests=[body | changes]))
+
+        self.assertTrue(gate.evaluate_report(0, report(), 5)[0])
+        self.assertEqual(gate.trace_receipt(report()), ("crash sim trace world=9 1:commit/go 2:cut/power", "power cut@2"))
         cases = [
-            ("empty-stdout", ""),
-            ("zero-tests", encode_verdict({"passed": True, "summary": {"passed": 0}, "tests": []})),
-            (
-                "cached-pass",
-                encode_verdict(
-                    {
-                        "passed": True,
-                        "summary": {"cached": 1, "failed": 0, "not_run": 0, "passed": 1, "timed_out": 0},
-                        "tests": [
-                            {
-                                "definition": gate.TEST_DEFINITION,
-                                "passed": True,
-                                "seed": 5,
-                                "source": "cached",
-                                "status": 0,
-                                "timed_out": False,
-                            }
-                        ],
-                    }
-                ),
-            ),
-            (
-                "wrong-seed",
-                encode_verdict(
-                    {
-                        "passed": True,
-                        "summary": {"cached": 0, "failed": 0, "not_run": 0, "passed": 1, "timed_out": 0},
-                        "tests": [
-                            {
-                                "definition": gate.TEST_DEFINITION,
-                                "passed": True,
-                                "seed": 6,
-                                "source": "executed",
-                                "status": 0,
-                                "timed_out": False,
-                            }
-                        ],
-                    }
-                ),
-            ),
-            (
-                "timed-out",
-                encode_verdict(
-                    {
-                        "passed": True,
-                        "summary": {"cached": 0, "failed": 0, "not_run": 0, "passed": 1, "timed_out": 0},
-                        "tests": [
-                            {
-                                "definition": gate.TEST_DEFINITION,
-                                "passed": True,
-                                "seed": 5,
-                                "source": "executed",
-                                "status": 0,
-                                "timed_out": True,
-                            }
-                        ],
-                    }
-                ),
-            ),
+            ("empty-stdout", "", "invalid JSON"),
+            ("zero-tests", encode_verdict(dict(passed=True, summary={"passed": 0}, tests=[])), "expected 1 test body, got 0"),
+            ("cached-pass", report(source="cached"), "test was not freshly executed (source='cached')"),
+            ("wrong-seed", report(seed=6), "seed mismatch: expected 5, got 6"),
+            ("timed-out", report(timed_out=True), "test timed out"),
         ]
-        for label, payload in cases:
+        for label, payload, reason in cases:
             with self.subTest(case=label), tempfile.TemporaryDirectory(prefix="crash-sim-gate-bad-") as tmp:
                 work = Path(tmp)
                 runtime = work / "libhirsel_core_rt.a"
@@ -286,6 +243,7 @@ class StoreCrashSimGateTest(unittest.TestCase):
                         env={},
                     )
                 self.assertEqual(code, 1, label)
+                self.assertIn(reason, stdout.getvalue())
                 self.assertIn("STORE CRASH SIM: FAIL", stdout.getvalue())
                 self.assertIn(f"repro: {gate.repro_line(5)}", stdout.getvalue())
 

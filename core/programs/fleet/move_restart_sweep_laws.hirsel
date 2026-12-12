@@ -889,6 +889,7 @@ fn fleet_move_prefix_restart_sweep(
         ) = n3_run_case(tasks, clock, seed, take branch, Some(boundary), bug)
         assert(branch_cont != base_cont)
         n3_record_v1_probes(branch_witnesses)
+        let _ = stdout.write(out, "replay-tail \(alt_tail)\n")
     } else if mode == "" && bug == BugNone {
         // Every base seed also checks deterministic two-provider prefix replay:
         // identical durable boundary state with a varied tail continuation.

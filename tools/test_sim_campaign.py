@@ -91,12 +91,17 @@ printf 'hirsel-laws-observation 4\nwitness\t100\t6465707468\ncase-coverage\t1\t1
     def test_ranges_are_contiguous_from_the_first_seed_and_split_without_overlap(self):
         ranges = campaign["contiguous"](5, [2, 3, 1])
         self.assertEqual(ranges, [(5, 7), (7, 10), (10, 11)])
+        expected = [(index, seed) for index, (start, stop) in enumerate(ranges) for seed in range(start, stop)]
         for parts in (1, 2, 4, 9):
             with self.subTest(parts=parts):
-                seeds = [seed for pieces in campaign["split"](ranges, parts)
-                         for index, start, stop in pieces for seed in range(start, stop)
-                         if ranges[index][0] <= seed < ranges[index][1]]
-                self.assertEqual(sorted(seeds), list(range(5, 11)))
+                actual = []
+                for pieces in campaign["split"](ranges, parts):
+                    for index, start, stop in pieces:
+                        self.assertIn(index, range(len(ranges)))
+                        low, high = ranges[index]
+                        self.assertTrue(low <= start < stop <= high, (index, start, stop))
+                        actual.extend((index, seed) for seed in range(start, stop))
+                self.assertCountEqual(actual, expected)
         with self.assertRaisesRegex(ValueError, "past u64"):
             campaign["contiguous"](2**64, [1])
 
@@ -191,7 +196,13 @@ raise SystemExit(subprocess.call(job["command"], shell=True, cwd=manifest.parent
             binary = law(root, "fleet_n3", r'''
 mode="${LAW_SIM_MODE:-}"
 point="${LAW_SIM_FAULT_POINT:-$((HIRSEL_TEST_SIM_SEED % 3))}"
-prefix="${LAW_SIM_PREFIX:-10,20:$point}"
+# Only discovery emits a prefix. Replay must receive it, even at the same seed.
+if [ -z "$mode" ]; then
+    prefix="10,$((HIRSEL_TEST_SIM_SEED % 2)):$point"
+else
+    prefix="${LAW_SIM_PREFIX:?}"
+    printf 'received %s %s %s %s\n' "$mode" "$prefix" "${LAW_SIM_TAIL_SEED:--}" "${LAW_SIM_FAULT_POINT:--}"
+fi
 if [ -n "${LAW_SIM_FLEET_N3_BUG:-}" ] && [ "$point" = "2" ]; then
     if [ "$LAW_SIM_FLEET_N3_BUG" = "forget_open_permit" ]; then
         echo 'Fail("fleet.restart violation seed=1 point=2 class=forgotten-open-permit") at fleet/move_restart_sweep_laws.hirsel:400:13' >&2
@@ -219,9 +230,20 @@ printf 'fault-points 3\ncorpus-prefix p%s %s\n' "$point" "$prefix"
             self.assertEqual(ran.returncode, 0, ran.stderr)
             rows = [json.loads(line) for line in pos.read_text().splitlines()]
             self.assertEqual(sum(r["phase"] == "base" for r in rows), 3)
-            self.assertEqual(sum(r["phase"] == "prefix_replay" for r in rows), 6)
-            self.assertEqual(sum(r["phase"] == "fault_sweep" for r in rows), 3)
-            self.assertEqual(sorted(r["fault_point"] for r in rows if r["phase"] == "fault_sweep"), [0, 1, 2])
+            prefixes = {1: "10,1:1", 2: "10,0:2", 3: "10,1:0"}
+            self.assertCountEqual(
+                [(r["corpus_seed"], r["tail_seed"], r["stdout"].splitlines()[0])
+                 for r in rows if r["phase"] == "prefix_replay"],
+                [(seed, tail, f"received prefix-replay {prefix} {tail} -")
+                 for seed, prefix in prefixes.items() for tail in (seed * 1009 + 1, seed * 1009 + 2)],
+            )
+            # Seeds 1 and 3 share a protocol prefix. Sweep the first representative of each.
+            self.assertCountEqual(
+                [(r["corpus_seed"], r["fault_point"], r["stdout"].splitlines()[0])
+                 for r in rows if r["phase"] == "fault_sweep"],
+                [(seed, point, f"received fault-sweep {prefixes[seed]} - {point}")
+                 for seed in (1, 2) for point in range(3)],
+            )
             self.assertIn("witnesses=3/3 failures=0", ran.stderr)
 
             for bug, expected_class in (
