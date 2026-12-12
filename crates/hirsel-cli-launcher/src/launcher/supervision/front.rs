@@ -36,6 +36,8 @@ pub(super) struct Fronts {
     ingress: Option<Ingress>,
     /// The transfer that accepts on each group's listener.
     accepting: FxHashMap<Group, Accepting>,
+    // Readers have no listener and cannot answer a holder Link.
+    readers: FxHashMap<u64, Child>,
     /// The certificate rows the running ingress last reported refused, for a host's `Hello`.
     refused: Vec<EdgeRefused>,
     /// Each Link order the ingress has not answered: the caller and its `places` request.
@@ -137,6 +139,41 @@ impl ChildSupervisor {
                             .is_none_or(|conn| !conn.offering_front())
                 })
             })
+    }
+
+    pub(super) fn sync_child_front(&mut self, child: &Child) {
+        let Role::Reader(generation) = child.role else {
+            return self.sync_front(&child.group);
+        };
+        if !self.attachable(child) {
+            return;
+        }
+        let Some(ingress) = self.fronts.ingress.as_mut().filter(|i| i.ready()) else {
+            return;
+        };
+        let Some(process) = self
+            .children
+            .get_mut(child)
+            .and_then(|k| k.process.as_mut())
+        else {
+            return;
+        };
+        let FrontEnd::Accepted(stream, sockets) = &process.front else {
+            return;
+        };
+        match ingress.attach(
+            None,
+            stream,
+            generation,
+            *sockets,
+            Route::Reader(&child.group.name),
+        ) {
+            Ok(transfer) => {
+                self.fronts.readers.insert(transfer, child.clone());
+                process.front = FrontEnd::Sent(*sockets);
+            }
+            Err(_) => self.signal(child, libc::SIGTERM),
+        }
     }
 
     /// Move the group's Front toward its selected child.
@@ -273,6 +310,22 @@ impl ChildSupervisor {
 
     /// A serving child ended: its Front group ends with its stream.
     pub(super) fn front_ended(&mut self, child: &Child) {
+        if matches!(child.role, Role::Reader(_)) {
+            if let Some(process) = self
+                .children
+                .get_mut(child)
+                .and_then(|k| k.process.as_mut())
+            {
+                process.front = FrontEnd::Absent;
+            }
+            if let Some((&transfer, _)) = self.fronts.readers.iter().find(|(_, c)| *c == child) {
+                self.fronts.readers.remove(&transfer);
+                if let Some(ingress) = &mut self.fronts.ingress {
+                    ingress.withdraw(transfer);
+                }
+            }
+            return;
+        }
         if self
             .fronts
             .accepting
@@ -369,6 +422,7 @@ impl ChildSupervisor {
                 self.place_linked(ticket, &[5], out);
             }
             self.fronts.accepting.clear();
+            self.fronts.readers.clear();
             // A new ingress proves every row again and reports its own refusals.
             if !std::mem::take(&mut self.fronts.refused).is_empty() {
                 out.push(ChildNotice::Event(Event::EdgeRowsRefused(Vec::new())));
@@ -420,6 +474,13 @@ impl ChildSupervisor {
                     }),
                 ),
             };
+            if let Some(reader) = self.fronts.readers.remove(&transfer) {
+                if let Some(reason) = capacity {
+                    out.push(ChildNotice::Event(Event::Refused(reader.clone(), reason)));
+                }
+                self.signal(&reader, libc::SIGTERM);
+                continue;
+            }
             let Some(group) = self
                 .fronts
                 .accepting
@@ -444,6 +505,15 @@ impl ChildSupervisor {
             self.sync_front(&group);
         }
         if ready && !was_ready {
+            let readers: Vec<_> = self
+                .children
+                .keys()
+                .filter(|child| matches!(child.role, Role::Reader(_)))
+                .cloned()
+                .collect();
+            for reader in readers {
+                self.sync_child_front(&reader);
+            }
             let groups: Vec<Group> = self
                 .listeners
                 .iter()

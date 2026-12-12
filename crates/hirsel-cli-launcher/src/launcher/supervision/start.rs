@@ -203,6 +203,35 @@ impl ChildSupervisor {
                 return StartCheck::Refused(Refusal::Mismatch);
             }
         }
+        if let Mode::Reader(generation, _) = launch.mode {
+            let Some((place, _)) = launch.place else {
+                return StartCheck::Refused(Refusal::Mismatch);
+            };
+            if generation == 0
+                || launch.memory.unwrap_or_default() == 0
+                || !launch.seat.as_ref().is_some_and(|(seat, _)| {
+                    let suffix = format!("place/{place}/");
+                    seat.prefix == suffix || seat.prefix.ends_with(&format!("/{suffix}"))
+                })
+            {
+                return StartCheck::Refused(Refusal::Mismatch);
+            }
+            // No Claim operation, even transiently. A reader uses a dedicated
+            // executable and has no writer's descriptor or handover channel.
+            return match images.resolve(launch.assembly.as_slice().try_into().unwrap()) {
+                Ok(image)
+                    if image.place
+                        && !image.recording
+                        && image.edge.is_none()
+                        && image.services.handover.is_none()
+                        && image.place().is_none() =>
+                {
+                    StartCheck::Ready(ChildProgram::Application(image, false))
+                }
+                Ok(_) => StartCheck::Refused(Refusal::Mismatch),
+                Err(why) => StartCheck::Refused(Refusal::Image(why)),
+            };
+        }
         let candidate = match &launch.mode {
             Mode::Serving(_, serve) => serve.candidate,
             _ => None,
@@ -333,7 +362,10 @@ impl ChildSupervisor {
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
     ) -> Option<StartResult> {
-        let scratch = self.scratch_of(&launch.group);
+        let mut scratch = self.scratch_of(&launch.group);
+        if let Mode::Reader(generation, _) = launch.mode {
+            scratch.push(format!("reader-{generation}"));
+        }
         Some(match program {
             ChildProgram::Application(image, claimant) => {
                 Self::apply_launched_recipe(&mut launch, &image);
@@ -631,6 +663,9 @@ impl ChildSupervisor {
     }
 
     pub(in crate::launcher) fn signal(&mut self, child: &Child, signal: i32) {
+        if matches!(child.role, Role::Reader(_)) {
+            self.front_ended(child);
+        }
         if self.deliver_signal(child, signal) && signal == libc::SIGTERM {
             self.note_ordered_stop(child);
         }

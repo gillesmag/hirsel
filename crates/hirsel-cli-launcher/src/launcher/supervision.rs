@@ -374,7 +374,9 @@ impl ChildSupervisor {
             *self.group_serving.entry(child.group.clone()).or_insert(0) += 1;
             self.sync_listener_watch(&child.group)?;
         }
-        self.inc_place(child, place);
+        if !matches!(child.role, Role::Reader(_)) {
+            self.inc_place(child, place);
+        }
         Ok(())
     }
 
@@ -643,7 +645,7 @@ impl ChildSupervisor {
         if draining {
             self.deselect_serving(child);
         } else if opened || front_delivered {
-            self.sync_front(&child.group);
+            self.sync_child_front(child);
         }
         true
     }
@@ -871,7 +873,7 @@ impl ChildSupervisor {
             conn.watch()?;
         }
         if self.finish_open(child) || attached {
-            self.sync_front(&child.group);
+            self.sync_child_front(child);
         }
         Ok(())
     }

@@ -3,6 +3,17 @@
 
 use super::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Role {
+    Install(u64),
+    Serving(u64),
+    Describe(Attempt),
+    Preview(Attempt),
+    Prepare(Attempt),
+    StoreControl(u64),
+    Reader(u64),
+}
+
 impl Wire for Attempt {
     fn put(&self, w: &mut Writer) {
         w.u64(self.hi);
@@ -38,6 +49,7 @@ impl Wire for Role {
             Self::Preview(a) => (w.u32(3), a.put(w)).1,
             Self::Prepare(a) => (w.u32(4), a.put(w)).1,
             Self::StoreControl(g) => (w.u32(5), w.u64(g)).1,
+            Self::Reader(g) => (w.u32(6), w.u64(g)).1,
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -48,6 +60,7 @@ impl Wire for Role {
             3 => Self::Preview(Attempt::get(r)?),
             4 => Self::Prepare(Attempt::get(r)?),
             5 => Self::StoreControl(r.u64()?),
+            6 => Self::Reader(r.u64()?),
             _ => return Err(malformed("role tag")),
         })
     }

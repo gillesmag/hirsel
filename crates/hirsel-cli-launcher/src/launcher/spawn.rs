@@ -401,6 +401,10 @@ pub(super) fn spawn_child(
         && matches!(&launch.mode, Mode::Install(..) | Mode::Serving(..));
     let holds_store = place_store && launch.seat.is_none();
     let (workdir, shown) = match (&image.edge, launch.place, dev_workdir) {
+        _ if matches!(launch.mode, Mode::Reader(..)) => {
+            std::fs::create_dir_all(scratch)?;
+            (platform::open_cwd(scratch)?, scratch.to_owned())
+        }
         (None, Some(_), Some(path)) => (platform::open_cwd(path)?, path.to_owned()),
         (Some(edge), _, _) => {
             std::fs::create_dir_all(&edge.state)?;
@@ -513,8 +517,10 @@ pub(super) fn spawn_child(
     // "Child modes") gets its own `places` stream, relayed alike (RUNNER-SPEC §14.5). None
     // of these modes has an inherited slot, so the stream takes the first. Describe and
     // preview bind no grant.
-    if !matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..))
-        && let Some(params) = &image.services.places
+    if !matches!(
+        launch.mode,
+        Mode::Describe(_) | Mode::Preview(..) | Mode::Reader(..)
+    ) && let Some(params) = &image.services.places
     {
         let (ours, theirs) = UnixStream::pair()?;
         let slot = Application::Places;
@@ -554,7 +560,12 @@ pub(super) fn spawn_child(
         );
     }
     let mut rights = Vec::new();
-    if !image.sealed.is_empty() && !matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..)) {
+    if !image.sealed.is_empty()
+        && !matches!(
+            launch.mode,
+            Mode::Describe(_) | Mode::Preview(..) | Mode::Reader(..)
+        )
+    {
         if launch.recording.is_some() {
             return Err(io::Error::other(
                 "recorded starts cannot receive secret rights",
@@ -564,6 +575,48 @@ pub(super) fn spawn_child(
     }
     match &launch.mode {
         Mode::StoreControl(..) => unreachable!("a Store control launch has no app image"),
+        Mode::Reader(generation, activation) => {
+            // A seated Front without --hirsel-wake is a follower. No Store
+            // directory, worker credential, signer, journal or move envelope.
+            let (place, _) = launch.place.expect("validated reader Place");
+            let (seat, _) = launch.seat.as_ref().expect("validated reader seat");
+            let mut resolver = image.services.resolver.clone();
+            super::net_allowances::apply_child_network_settings(
+                &mut command,
+                scratch,
+                launch.net_allowances.as_ref(),
+            )?;
+            let source = super::seat::Credentials::Sealed(format!("fleet_reader_{place}"));
+            rights.extend(super::seat::bucket_rights(
+                seat,
+                Some(&source),
+                &mut resolver,
+                state,
+            )?);
+            command.arg(format!("--hirsel-generation={generation}"));
+            command.args(&image.prefix).arg(&n_place);
+            launch_arguments(
+                &mut command,
+                format!("--hirsel-activation={activation}"),
+                &launch.args,
+            );
+            command
+                .env("HIRSEL_CONTROL_FD", "4")
+                .env("HIRSEL_SCRATCH", scratch)
+                .env("HIRSEL_HOST_PID", host_pid.to_string());
+            let (ours, theirs) = UnixStream::pair()?;
+            let control = if resolver.needed() {
+                resolver.start(&mut command, Some(&theirs))?
+            } else {
+                theirs
+            };
+            slots.push((
+                above_launch_slots(control.as_raw_fd())?,
+                Application::Control,
+            ));
+            front = Some(front_session_pair(&mut slots, Application::Front)?);
+            endpoint = Some(Conn::new(poll, ours)?);
+        }
         Mode::Serving(generation, serve) => {
             if reattach_front {
                 command.env(FRONT_REATTACH_ENV, host_pid.to_string());
@@ -860,6 +913,11 @@ pub(super) fn spawn_child(
                 secret_delivery,
                 reattach_front,
                 opening: match &launch.mode {
+                    Mode::Reader(_, activation) => Some(super::store_open::ServingOpen {
+                        version: (*activation != 0).then_some(*activation),
+                        store: None,
+                        n_place: image.n_place,
+                    }),
                     Mode::Serving(_, serve) => Some(super::store_open::ServingOpen {
                         version: (serve.activation != 0).then_some(serve.activation),
                         store: serve.store_id,
@@ -887,107 +945,8 @@ pub(super) fn spawn_child(
     }
 }
 
-/// Run a Packed Place's grant-free Describe or Preview in a one-shot helper.
-#[cfg_attr(
-    test,
-    expect(
-        clippy::too_many_arguments,
-        reason = "packed inspection launch context"
-    )
-)]
-fn spawn_packed_inspection(
-    poll: &Readiness,
-    cgroup_root: Option<&Path>,
-    workdir: BorrowedFd<'_>,
-    launch: &Launch,
-    n_place: u64,
-    packed: &super::PackedRelease,
-    pack_host: Option<&Path>,
-    #[cfg(test)] stderr: Option<&File>,
-) -> io::Result<(StartOutcome, PreparedChild)> {
-    let program = match pack_host {
-        Some(path) => path.to_path_buf(),
-        None => crate::operator_cli::installed("pack_host")
-            .map_err(|why| io::Error::other(format!("pack host helper: {why}")))?,
-    };
-    let mut command = crate::child_env::command(&program, crate::child_env::Kind::Helper);
-    let null = File::options().read(true).write(true).open("/dev/null")?;
-    let (flag, input) = if let Mode::Preview(_, old) = &launch.mode {
-        let mut input = tempfile::tempfile()?;
-        input.write_all(old)?;
-        input.rewind()?;
-        ("--preview", Some(input))
-    } else {
-        ("--describe", None)
-    };
-    command
-        .arg(flag)
-        .arg(&packed.code)
-        .arg(packed.root.hash.to_string())
-        .arg(packed.root.len.to_string())
-        .arg(packed.decoded_bytes.to_string())
-        .arg(&packed.module)
-        .arg(n_place.to_string());
-    let out = tempfile::tempfile()?;
-    #[cfg(test)]
-    let stderr_override = stderr;
-    #[cfg(not(test))]
-    let stderr_override: Option<&File> = None;
-    let (stderr_tail, stderr_write) = if stderr_override.is_some() {
-        (None, None)
-    } else {
-        let (tail, write) = super::stderr_tail::StderrTail::pipe(poll)?;
-        (Some(tail), Some(write))
-    };
-    let stderr_fd = match &stderr_write {
-        Some(write) => write.as_raw_fd(),
-        None => stderr_override.unwrap_or(&null).as_raw_fd(),
-    };
-    let slots = vec![
-        (
-            above_launch_slots(input.as_ref().unwrap_or(&null).as_raw_fd())?,
-            Stdio::Stdin,
-        ),
-        (above_launch_slots(out.as_raw_fd())?, Stdio::Stdout),
-        (above_launch_slots(stderr_fd)?, Stdio::Stderr),
-    ];
-    let prepared = prepare(&command, FdTable::program(slots)?)?;
-    drop(stderr_write);
-    let group = cgroup_root
-        .map(|root| cgroup::Group::create(root, &launch.child()))
-        .transpose()?;
-    let outcome = (|| {
-        let directory = group.as_ref().map(cgroup::Group::directory).transpose()?;
-        platform::begin(&prepared, workdir, directory.as_ref(), false)
-    })();
-    match outcome {
-        Ok(outcome) => Ok((
-            outcome,
-            PreparedChild {
-                handover: None,
-                opener: None,
-                secret_delivery: None,
-                reattach_front: false,
-                opening: None,
-                endpoint: None,
-                front: None,
-                answer: Some((out, n_place)),
-                install_target: None,
-                triggers: None,
-                cgroup: group,
-                places: None,
-                telemetry: None,
-                stderr: stderr_tail,
-            },
-        )),
-        Err(error) => {
-            if let Some(group) = group {
-                cleanup_cgroup(group)?;
-            }
-            Err(error)
-        }
-    }
-}
+mod inspection;
+use inspection::spawn_packed_inspection;
 
 pub(crate) use super::net_allowances::write_child_network_settings;
 

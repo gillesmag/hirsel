@@ -39,7 +39,10 @@ fn set_readers(
 }
 
 fn plan_current(h: Host, plan: operator.ReaderPlan) -> bool {
-    if plan.sample > h.observed_mono_ns || h.observed_mono_ns - plan.sample >= READER_SAMPLE_NS {
+    if enrolled(h) != Some(plan.node)
+        || h.node.incarnation != plan.incarnation
+        || plan.sample > h.observed_mono_ns
+        || h.observed_mono_ns - plan.sample >= READER_SAMPLE_NS {
         return false
     }
     let (resident, _) = node_planned_bytes(h)
@@ -66,7 +69,8 @@ fn accept_readers(
     mut h: Host,
     plan: operator.ReaderPlan,
     signature: Bytes,
-) -> Result[operator.Answer, Refused] {
+    mut out: List[launcher.Request],
+) -> Result[operator.Answer, Refused] waits {
     if enrolled(h) != Some(plan.node)
         || h.node.incarnation != plan.incarnation
         || !fleet_signed(h, operator.reader_plan_message(plan), signature) {
@@ -80,7 +84,36 @@ fn accept_readers(
     if !plan_current(h, plan) {
         return Error(Denied("expired or unfunded Fleet reader plan"))
     }
+    let mut launches: List[(operator.ReaderGeneration, launcher.Launch)] = list.new()
+    let mut names: Map[String, ()] = map.new()
+    for reader in plan.readers {
+        if reader.place == 0 || reader.generation == 0 || map.contains(names, reader.group) {
+            return Error(Denied("invalid reader identity"))
+        }
+        map.insert(mut names, clone(reader.group), ())
+        if let Some(take start) = reader_launch(h, reader)? {
+            list.push(mut launches, (clone(reader), take start))
+        }
+    }
     h.reader_plan = Some(clone(plan))
+    for (reader, launch) in launches {
+        if !map.contains(h.reader_runs, reader.group) {
+            map.insert(
+                mut h.reader_runs,
+                clone(reader.group),
+                ReaderRun(
+                    child: launcher.Child(
+                        group: clone(launch.group),
+                        role: Reader(reader.generation),
+                    ),
+                    assignment: clone(reader),
+                    assembly: clone(launch.assembly),
+                    stopping: false,
+                ),
+            )
+            list.push(mut out, Start(clone(launch)))
+        }
+    }
     Ok(ReadersAnswer(clone(plan.readers)))
 }
 
@@ -144,4 +177,176 @@ pub fn serve_attached(
         take mailbox,
         Some(take routing),
     )
+}
+
+// A reader is tracked independently of the holder's Vol, wake row and claim.
+// A renewed snapshot retries an exited or previously unavailable replica.
+type ReaderRun {
+    child: launcher.Child,
+    assignment: operator.ReaderGeneration,
+    assembly: Bytes,
+    stopping: bool,
+}
+
+fn reader_launch(
+    h: Host,
+    r: operator.ReaderGeneration,
+) -> Result[Option[launcher.Launch], Refused] waits {
+    let Some(g) = group_row(h, r.group)? else {
+        return Ok(None)
+    }
+    if option.is_some(g.retiring)
+        || option.is_some(g.record)
+        || place_planned_bytes(g) > r.resident_limit {
+        return Ok(None)
+    }
+    let Some(coords) = fleet_bucket(h) else {
+        return Ok(None)
+    }
+    let bucket = fleet_place_bucket(
+        s3.Bucket(
+            endpoint: clone(coords.endpoint),
+            aws_region: clone(coords.aws_region),
+            bucket: clone(coords.name),
+            prefix: clone(coords.prefix),
+            style: Path,
+        ),
+        r.place,
+    )
+    let seat = launcher.Seat(
+        endpoint: clone(bucket.endpoint),
+        aws_region: clone(bucket.aws_region),
+        bucket: clone(bucket.bucket),
+        prefix: clone(bucket.prefix),
+    )
+    Ok(Some(launcher.Launch(
+        group: group_of(r.group, g.incarnation),
+        assembly: clone(g.assembly),
+        args: clone(g.args),
+        mode: ReaderMode(r.generation, g.activation),
+        recording: None,
+        generation: launch_generation(g.assets),
+        place: Some((r.place, h.node.incarnation)),
+        seat: Some((take seat, clone(g.tenant))),
+        memory: Some(r.resident_limit),
+        net_allowances: clone(g.net_allowances),
+        core_allowances: clone(g.core_allowances),
+    )))
+}
+
+fn withdraw_readers(mut h: Host, mut out: List[launcher.Request]) waits {
+    let mut desired: Map[String, operator.ReaderGeneration] = map.new()
+    for assignment in local_readers(h) {
+        map.insert(mut desired, clone(assignment.group), clone(assignment))
+    }
+    let mut stopped: List[String] = list.new()
+    for (name, run) in h.reader_runs {
+        if run.stopping {
+            continue
+        }
+        let current = match map.get(desired, name) {
+            Some(r) if r == run.assignment => match group_row(h, name) {
+                Ok(
+                    Some(g),
+                ) => g.incarnation == run.child.group.incarnation
+                    && g.assembly == run.assembly
+                    && option.is_none(g.retiring),
+                _ => false,
+            },
+            _ => false,
+        }
+        if !current {
+            list.push(mut out, Stop(clone(run.child)))
+            list.push(mut stopped, clone(name))
+        }
+    }
+    for name in stopped {
+        let _ = map.update(
+            mut h.reader_runs,
+            name,
+            scoped fn(mut run: ReaderRun) {
+                run.stopping = true
+            },
+        )
+    }
+}
+
+fn reader_event(mut h: Host, e: launcher.Event, mut out: List[launcher.Request]) -> bool waits {
+    let child = match e {
+        Launched(c, _) | Refused(c, _) | Ended(c, _) | Placed(c, _) => c,
+        _ => return false,
+    }
+    let Reader(_) = child.role else {
+        return false
+    }
+    let name = view child.group.name
+    let current = match map.get(h.reader_runs, name) {
+        Some(run) => launcher.same_child(run.child, child),
+        None => false,
+    }
+    match e {
+        Ended(_, _) | Launched(_, Exited(_)) => {
+            if current {
+                let _ = map.remove(mut h.reader_runs, name)
+            }
+            list.push(mut out, Acknowledge(clone(child)))
+        },
+        Refused(_, FrontCapacity(..)) => (),
+        Refused(_, _) => if current {
+            let _ = map.remove(mut h.reader_runs, name)
+        },
+        Placed(_, PlaceOpened(ready)) if current && reader_ready(h, child, ready) => {
+            list.push(mut out, Command(clone(child), HostStoreAccepted))
+        },
+        Placed(_, _) => {
+            if current {
+                let _ = map.update(
+                    mut h.reader_runs,
+                    name,
+                    scoped fn(mut run: ReaderRun) {
+                        run.stopping = true
+                    },
+                )
+            }
+            list.push(mut out, Stop(clone(child)))
+        },
+        _ => (),
+    }
+    true
+}
+
+fn reader_ready(h: Host, child: launcher.Child, ready: runner.PlaceReady) -> bool waits {
+    let Some(run) = map.get(h.reader_runs, child.group.name) else {
+        return false
+    }
+    if run.stopping || !list.contains(local_readers(h), run.assignment) {
+        return false
+    }
+    let Ok(Some(g)) = group_row(h, child.group.name) else {
+        return false
+    }
+    let co: std.codec.Codec[runner.PlaceRead] = std.codec.of()
+    let Ok(read) = std.codec.decode(co, ready.read) else {
+        return false
+    }
+    if (read.store_hi, read.store_lo) != (ready.store_hi, ready.store_lo)
+        || list.len(read.binding) != 32
+        || option.is_none(read.n_place) {
+        return false
+    }
+    if let Some(id) = g.store_id {
+        if id != (ready.store_hi, ready.store_lo) {
+            return false
+        }
+    }
+    if option.is_some(g.open_binding) && !matches_binding(g.open_binding, read) {
+        return false
+    }
+    g.incarnation == child.group.incarnation
+        && g.assembly == run.assembly
+        && option.is_none(g.retiring)
+        && ready.version != 0
+        && (g.activation == 0 || g.activation == ready.version)
+        && ready.ingress_sockets != 0
+        && option.is_none(read.claim)
 }

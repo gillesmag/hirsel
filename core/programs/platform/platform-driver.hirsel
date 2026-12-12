@@ -1661,6 +1661,17 @@ pub fn timers(h: Host) -> Timers waits {
         }
     }
     let mut mono: Option[u64] = hub_timer(h, capture_timer(h, fork_job_timer(h)))
+    if let Some(plan) = view h.reader_plan {
+        let expiry = int.saturating_add(plan.sample, READER_SAMPLE_NS)
+        if expiry > h.observed_mono_ns && map.len(h.reader_runs) != 0 {
+            mono = Some(
+                match mono {
+                    Some(at) => order.min(at, expiry),
+                    None => expiry,
+                },
+            )
+        }
+    }
     for (name, v) in h.vol {
         if let Some(adm) = v.admit {
             if let Some(deadline) = active_admission_deadline(adm) {

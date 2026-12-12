@@ -350,6 +350,7 @@ pub enum Mode {
     /// The export directory's name and the deploy's value-codec `Fates`.
     Prepare(Attempt, String, Vec<u8>),
     StoreControl(u64, StoreControl),
+    Reader(u64, u64),
 }
 
 impl Mode {
@@ -361,6 +362,7 @@ impl Mode {
             Self::Preview(a, _) => Role::Preview(a),
             Self::Prepare(a, _, _) => Role::Prepare(a),
             Self::StoreControl(g, _) => Role::StoreControl(g),
+            Self::Reader(g, _) => Role::Reader(g),
         }
     }
 
@@ -481,6 +483,11 @@ impl Wire for Mode {
                 w.bytes(export.as_bytes());
                 w.bytes(fates);
             }
+            Self::Reader(g, activation) => {
+                w.u32(6);
+                w.u64(*g);
+                w.u64(*activation);
+            }
             Self::StoreControl(g, selected) => {
                 w.u32(5);
                 w.u64(*g);
@@ -532,6 +539,7 @@ impl Wire for Mode {
             3 => Self::Preview(Attempt::get(r)?, r.bytes()?),
             4 => Self::Prepare(Attempt::get(r)?, r.string()?, r.bytes()?),
             5 => Self::StoreControl(r.u64()?, StoreControl::get(r)?),
+            6 => Self::Reader(r.u64()?, r.u64()?),
             _ => return Err(malformed("mode tag")),
         })
     }

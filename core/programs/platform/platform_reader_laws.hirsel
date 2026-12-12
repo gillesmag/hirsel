@@ -153,5 +153,90 @@ fn catalog_reader_policy_and_assignments(c: Clock, rnd: Random) -> Result[(), ()
     assert(list.len(before.assignments) == 1 && list.len(after.assignments) == 1)
     let held = after.assignments[0]
     assert(held.group == "m" && held.place == 3 && held.incarnation == 1 && held.generation == 2)
+    // A group with a locally admitted image can also serve as a reader.
+    // Send signed frames on the Fleet listener and inspect actual child orders.
+    let mut local = operator.ReaderPlan(
+        node: 7,
+        incarnation: 1,
+        sample: r.now.mono_ns,
+        readers: [
+            operator.ReaderGeneration(
+                group: "m",
+                place: 4,
+                holder: 9,
+                resident_limit: 4096,
+                generation: 22,
+            ),
+        ],
+    )
+    let rejected = fleet_signed_by_key(rnd, operator.reader_plan_message(local))
+    local.readers[0].place = 5
+    let bad = operator.ask_bytes(ReaderPlanAsk(clone(local), take rejected))
+    assert(list.len(link_asked(mut r.h, 900, bad, r.now)) == 0)
+    assert(map.len(r.h.reader_runs) == 0)
+    local.readers[0].place = 4
+    let signed = fleet_signed_by_key(rnd, operator.reader_plan_message(local))
+    let body = operator.ask_bytes(ReaderPlanAsk(clone(local), take signed))
+    let starts = link_asked(mut r.h, 901, body, r.now)
+    assert(list.len(starts) == 1)
+    let Start(start) = view starts[0] else {
+        fail("missing reader start")
+    }
+    let ReaderMode(22, 1) = start.mode else {
+        fail("reader took holder mode")
+    }
+    let Some((seat, _)) = view start.seat else {
+        fail("missing reader seat")
+    }
+    assert(seat.prefix == "f/place/4/" && start.place == Some((4, 1)))
+    assert(start.memory == Some(4096) && start.assembly == g.assembly)
+    let child = launcher.Child(group: clone(name), role: Reader(22))
+    r.now.mono_ns += 1
+    local.sample = r.now.mono_ns
+    let renewal = fleet_signed_by_key(rnd, operator.reader_plan_message(local))
+    let renew = operator.ask_bytes(ReaderPlanAsk(clone(local), take renewal))
+    assert(list.len(link_asked(mut r.h, 902, renew, r.now)) == 0)
+    let mut proof = runner.PlaceReady(
+        version: 1,
+        store_hi: 1,
+        store_lo: 2,
+        release: release_at(1),
+        ready_ns: r.now.mono_ns,
+        ingress_sockets: 2,
+        read: opened_read(1, 2),
+        describe: list.new(),
+    )
+    let stale = launcher.Child(group: clone(name), role: Reader(21))
+    let denied = event(mut r.h, Placed(clone(stale), PlaceOpened(clone(proof))), r.now)
+    let Stop(old) = view denied[0] else {
+        fail("stale reader accepted")
+    }
+    assert(list.len(denied) == 1 && launcher.same_child(old, stale))
+    let accept = event(mut r.h, Placed(clone(child), PlaceOpened(clone(proof))), r.now)
+    let Command(who, HostStoreAccepted) = view accept[0] else {
+        fail("reader not accepted")
+    }
+    assert(list.len(accept) == 1 && launcher.same_child(who, child))
+    let expiry = local.sample + READER_SAMPLE_NS
+    assert(option.unwrap(timers(r.h).mono_ns) <= expiry)
+    r.now.mono_ns = expiry
+    let stops = tick(mut r.h, r.now)
+    assert(list.len(stops) == 1)
+    let Stop(stopped) = view stops[0] else {
+        fail("reader expired without Stop")
+    }
+    assert(launcher.same_child(child, stopped))
+    assert(list.len(tick(mut r.h, r.now)) == 0)
+    proof.read = claim_read(1, 2u8)
+    let late = event(mut r.h, Placed(clone(child), PlaceOpened(take proof)), r.now)
+    let Stop(ended_child) = view late[0] else {
+        fail("withdrawn reader accepted")
+    }
+    assert(list.len(late) == 1 && launcher.same_child(ended_child, child))
+    let NodeAnswer(final_node) = observe_answer(mut r, NodeAsk) else {
+        fail("missing ledger")
+    }
+    assert(list.len(final_node.assignments) == 1 && final_node.assignments[0].place == 3)
+    assert(final_node.assignments[0].generation == 2 && before.reserved == final_node.reserved)
     Ok(())
 }

@@ -72,9 +72,13 @@ fn seat_journal() -> SeatJournal {
 }
 
 type SeatOpener: send =
-    Inherited(OpenSeat, SeatJournal)
+    Inherited(
+        OpenSeat,
+        SeatJournal,
+        fn(Tasks, Clock, Random, s3.LaneConfig, u64) -> Result[s3.Client, store.Error] waits,
+    )
     | SimulatedSeat(
-        Box[ServedSeat],
+        Option[Box[ServedSeat]],
         fn(
             take ServedSeat,
             take SeatTuning,
@@ -83,6 +87,13 @@ type SeatOpener: send =
             Clock,
             Random,
         ) -> OpenedSeat waits,
+        fn(
+            take ServedSeat,
+            SeatTuning,
+            Tasks,
+            Clock,
+            Random,
+        ) -> Result[s3.Client, store.Error] waits,
     )
 
 type BucketNotCurrentFn = fn(
@@ -177,7 +188,7 @@ pub fn streamed_bucket_backing(take streamed: StreamedBacking) -> Backing {
 
 pub fn seat(take tuning: SeatTuning) -> Backing {
     Backing(
-        source: Seat(take tuning, Inherited(open_seat, seat_journal())),
+        source: Seat(take tuning, Inherited(open_seat, seat_journal(), helper_seat_client)),
         share: None,
         settle_for_fork: Some(store.settle_for_fork),
     )
@@ -231,7 +242,7 @@ pub fn backing_kind(backing: Backing) -> store.Kind {
         StreamedBucket(..) => StreamedBucket(Relayed(false)),
         Seat(
             tuning,
-            Inherited(_, journal),
+            Inherited(_, journal, _),
         ) if option.is_some(journal.frames)
             && option.is_some(journal.control)
             && option.is_some(journal.object) => StreamedBucket(Relayed(true)),
@@ -444,6 +455,19 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send, A: send](
     flight: Option[FlightConfig],
     on_ready: scoped fn(u64),
 ) -> Result[Ended, StartError] waits {
+    // A dedicated Fleet reader has a private seat and Front but no writer wake.
+    // Dispatch before constructing a head, opening a Db or binding claim grants.
+    if fields.seated && !fields.wake && installed_reader_startup(p.startup) {
+        let ServingRegistries(sessions: take entries, ..) = take registries
+        return serve_installed_reader(
+            take entries,
+            settings,
+            take p,
+            n_place,
+            take options,
+            take follower_plan,
+        )
+    }
     let t = p.telemetry
     let ended = serve_place_until_end(
         take registries,
@@ -543,11 +567,20 @@ fn open_selected_for(
                 Inherited(
                     open,
                     take journal,
+                    _,
                 ) => open(take tuning, take journal, options, tasks, clock, random, managed_auth)?,
                 SimulatedSeat(
                     take simulated,
                     open,
-                ) => open(box.unbox(take simulated), take tuning, options, tasks, clock, random)?,
+                    _,
+                ) => open(
+                    box.unbox(option.unwrap(take simulated)),
+                    take tuning,
+                    options,
+                    tasks,
+                    clock,
+                    random,
+                )?,
             }
             let guard = match take relay {
                 Some(take r) => Some(JournalGuard(take r)),

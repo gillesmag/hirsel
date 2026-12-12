@@ -302,6 +302,13 @@ pkg_v1.Package(
                 ),
             ),
             (
+                "hirsel.ai/fleet@1/laws/signed_reader_catches_up_without_taking_the_holder_claim",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceAll([Dir("."), Clock, Telemetry, Tasks])),
+                ),
+            ),
+            (
                 "hirsel.ai/fleet@1/laws/lost_runner_claim_precedes_destination_open",
                 TestRun(
                     root_limit: Some(536870912),

@@ -361,6 +361,7 @@ pub opaque type Host {
     t: Tables,
     vol: Map[String, Vol],
     reader_plan: Option[operator.ReaderPlan],
+    reader_runs: Map[String, ReaderRun],
     eviction_candidates: Map[String, ()],
     queue: List[Queued],
     probes: u64,
@@ -1583,6 +1584,9 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         if class_assets_event(mut h, a, e, mut out) {
             return turned(mut h, take out)
         }
+    }
+    if reader_event(mut h, e, mut out) {
+        return turned(mut h, take out)
     }
     match take e {
         AssetsAccepted(_) | PackagesStaged(_) => (),

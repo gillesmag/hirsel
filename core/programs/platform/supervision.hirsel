@@ -472,7 +472,7 @@ pub fn ready_frame(
         return Error("unexpected second PlaceOpened")
     }
     validate_open(expected, ready)?
-    if let Serving(_) = c.role {
+    if let Serving(_) | Reader(_) = c.role {
         map.insert(mut opens.proofs, clone(c), clone(ready))
     }
     Ok(())

@@ -4232,6 +4232,22 @@ for the public route, `00 01 ‖ u64le(transfer)` for the holder attached under 
 transfer, or one status byte: `3` the host found no Place, `5` the host could not be
 asked or the directory stopped, `10` too many waiters on the key, `20` the cutoff passed first.
 
+A Fleet reader uses its own child role and generation (launcher role and mode tag
+6). The signed plan names the group, Place, holder and resident limit. The group
+must have a dedicated Place image admitted on this host. The launcher resolves
+the private seat credential `sealed:fleet_reader_<place>` from the host vault,
+where `<place>` is the decimal Fleet Place number. Provision it with read-only
+access to that Place's bucket prefix. An absent credential refuses the start.
+The reader receives a separate scratch directory, lifecycle stream and Front
+stream. It receives no Store directory, journal slot, move envelope or wake word.
+
+A seated installed child without a wake opens a follower. It checks the current
+release against its registered image and any selected nonzero activation after
+catch-up. Its `PlaceOpened` carries no claim. After acceptance the launcher sends
+only the Front stream under the group key with role 1. The ingress registers it
+when the reader publishes Routes. Withdrawal, expiry or loss ends only that
+transfer. The holder (role 0) stays selected throughout.
+
 The launcher attaches a group's selected serving child once that child's Store is
 accepted, and never before the ingress has answered its challenge. It starts every
 serving child with `--hirsel-generation=<child generation>`<!-- doc-ref: external --> and orders the attachment

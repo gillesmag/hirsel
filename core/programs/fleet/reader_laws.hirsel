@@ -288,3 +288,153 @@ fn attach_front_group(
     )
     (take rd, take wr, take group)
 }
+
+// A stages the release and holds the claim. B has the same image but has
+// never had a writer. Observe its first Front frame and the bucket head,
+// then exercise the normal signed move to B in the same world.
+@test
+fn signed_reader_catches_up_without_taking_the_holder_claim(
+    tasks: Tasks,
+    tel: Telemetry,
+) -> Result[(), ()] waits {
+    let _ = run_move_seats(tasks, tel, None, ReadBeforeMove, None)
+    Ok(())
+}
+
+fn reader_orders(
+    mut h: SeatHost,
+    world: SeatWorld,
+    assigned: bool,
+) -> List[platform.launcher.Request] waits {
+    let now = seat_now(world.time)
+    let mut plan = platform.operator.ReaderPlan(
+        node: 2,
+        incarnation: platform.host_incarnation(h.catalog),
+        sample: now.mono_ns,
+        readers: list.new(),
+    )
+    if assigned {
+        list.push(
+            mut plan.readers,
+            platform.operator.ReaderGeneration(
+                group: "moving",
+                place: CLAIM_PLACE,
+                holder: 1,
+                resident_limit: SEAT_TASK_BYTES,
+                generation: 33,
+            ),
+        )
+    }
+    let signer = fleet_signer(provide.random(9711))
+    let mut signature: Bytes = list.with_capacity(64)
+    assert(
+        result
+            .unwrap(secret.sign(
+            signer.key,
+            Ed25519,
+            signer.random,
+            platform.operator.reader_plan_message(plan),
+            mut signature,
+        ))
+            == 64,
+    )
+    let ask = platform.operator.ask_bytes(ReaderPlanAsk(take plan, take signature))
+    let effects = platform.link_asked(mut h.catalog, 41, ask, now)
+    let mut answered = false
+    for sent in platform.outgoing(mut h.catalog, now.mono_ns) {
+        if sent.conn == 41 {
+            match sent.answer {
+                ReadersAnswer(active) => {
+                    assert((list.len(active) == 1) == assigned)
+                    answered = true
+                },
+                ErrorAnswer(_, reason) => fail(clone(reason)),
+                _ => fail("unexpected reader plan answer"),
+            }
+        }
+    }
+    assert(answered)
+    take effects
+}
+
+fn witness_reader_before_move(mut h: SeatHost, world: SeatWorld, first: RunningSeat) waits {
+    let orders = reader_orders(mut h, world, true)
+    assert(list.len(orders) == 1)
+    let OpeningSeat(
+        child: take child,
+        input: take input,
+        output: take output,
+        front: take socket,
+        job: take job,
+        ..,
+    ) = start_seat(mut h, orders, world, 9723)
+    let Reader(33) = child.role else {
+        fail("not an assigned reader")
+    }
+    let mut reader = take input
+    let mut writer = take output
+    let Some(raw) = platform.launcher.read_frame(mut reader, Never) else {
+        match task.join(take job) {
+            Ok(Error(why)) => fail(runner.start_text(why)),
+            _ => fail("reader exited before catch-up"),
+        }
+    }
+    let codec: std.codec.Codec[runner.HostReply] = std.codec.of()
+    let reply = result.unwrap(std.codec.decode(codec, raw))
+    let PlaceOpened(proof) = view reply else {
+        fail("missing reader open")
+    }
+    assert(proof.version == first.version)
+    let co: std.codec.Codec[runner.PlaceRead] = std.codec.of()
+    let read = result.unwrap(std.codec.decode(co, proof.read))
+    assert(option.is_none(read.claim))
+    assert(read.store_hi == first.store_id.hi && read.store_lo == first.store_id.lo)
+    let validated = platform.launcher.place_reply(mut h.launcher, child, clone(reply))
+    let accepted = seat_event(mut h.catalog, mut h.driver, validated, world.time)
+    assert(list.len(accepted) == 1)
+    let Command(who, HostStoreAccepted) = view accepted[0] else {
+        fail("reader refused")
+    }
+    assert(platform.launcher.same_child(who, child))
+    send_seat_command(mut writer, HostStoreAccepted)
+    let (take from, take to) = net.split(take socket)
+    let mut front = take from
+    let due = At(world.time, std.clock.deadline_after_ms(host.mono_ns(world.time), CLAIM_MS))
+    let Some(frame) = runner.read_frame(mut front, 262144, due) else {
+        drop(take to)
+        match task.join(take job) {
+            Ok(Error(why)) => fail(runner.start_text(why)),
+            _ => fail("reader did not publish Routes"),
+        }
+    }
+    let tag: u32 = list.word_le(frame, 0u64)
+    assert(tag == 23)
+    let routes: std.codec.Codec[List[(String, String)]] = std.codec.of()
+    let paths = result.unwrap(std.codec.decode(routes, list.slice(frame, 4, list.len(frame))))
+    assert(
+        paths
+            == [
+                ("GET", "/hirsel"),
+                ("GET", "/hirsel/status"),
+                ("HEAD", "/hirsel/status"),
+                ("GET", "/hirsel/manifest.json"),
+                ("HEAD", "/hirsel/manifest.json"),
+            ],
+    )
+    // The next signed plan must use a later host sample, even on a zero-latency link.
+    host.sleep_until(world.time, host.mono_ns(world.time) + 1)
+    let withdrawal = reader_orders(mut h, world, false)
+    assert(list.len(withdrawal) == 1)
+    let Stop(stopped) = view withdrawal[0] else {
+        fail("reader not withdrawn")
+    }
+    assert(platform.launcher.same_child(stopped, child))
+    drop(take to)
+    drop(take front)
+    let _ = result.unwrap(result.unwrap(task.join(take job)))
+    let mut observer = claim_client(world.endpoint, world.time, world.tasks, 0)
+    let (_, head) = result.unwrap(live.place_head(mut observer, Some(first.store_id), CLAIM_MS))
+    assert(head.pair.epoch == first.head.pair.epoch)
+    assert(live.head_claim(head.pair).holder == live.head_claim(first.head.pair).holder)
+    assert(option.is_none(result.unwrap(platform.group_place(h.catalog, "moving"))))
+}

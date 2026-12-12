@@ -21,15 +21,7 @@ pub struct Group {
     pub incarnation: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Role {
-    Install(u64),
-    Serving(u64),
-    Describe(Attempt),
-    Preview(Attempt),
-    Prepare(Attempt),
-    StoreControl(u64),
-}
+pub use child_wire::Role;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Child {

@@ -590,6 +590,7 @@ fn open_reserved(
         t: take t,
         vol: map.new(),
         reader_plan: None,
+        reader_runs: map.new(),
         eviction_candidates: map.new(),
         queue: list.new(),
         probes: 0u64,

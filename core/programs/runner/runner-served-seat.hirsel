@@ -16,6 +16,29 @@ pub type SeatStartup: send {
     seat: ServedSeat
 }
 
+fn served_seat_client(
+    take source: ServedSeat,
+    tuning: SeatTuning,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> Result[s3.Client, store.Error] waits {
+    let ServedSeat(endpoint, bucket: take bucket, credentials: take credentials) = take source
+    Ok(
+        s3.start_simulated(
+            endpoint,
+            tasks,
+            take bucket,
+            take credentials,
+            clock,
+            random,
+            tuning.lanes,
+            std.clock.deadline_after_ms(host.mono_ns(clock), tuning.op_ms),
+        )
+            ?=> Remote,
+    )
+}
+
 fn open_served_seat(
     take source: ServedSeat,
     take tuning: SeatTuning,
@@ -24,19 +47,9 @@ fn open_served_seat(
     clock: Clock,
     random: Random,
 ) -> OpenedSeat waits {
-    let ServedSeat(endpoint, bucket: take bucket, credentials: take credentials) = take source
-    let SeatTuning(lanes, level: take level, op_ms, cache) = take tuning
-    let client = s3.start_simulated(
-        endpoint,
-        tasks,
-        take bucket,
-        take credentials,
-        clock,
-        random,
-        lanes,
-        std.clock.deadline_after_ms(host.mono_ns(clock), op_ms),
-    )
-        ?=> |problem| Start(Open(Store(Remote(take problem))))
+    let client = served_seat_client(take source, tuning, tasks, clock, random)
+        ?=> |take problem| Start(Open(Store(take problem)))
+    let SeatTuning(level: take level, op_ms, cache, ..) = take tuning
     let authority = seat_authority(take client, level, op_ms, cache)
     Ok((open_remote(take authority, opening, tasks, clock, random, op_ms)?, None))
 }
@@ -70,7 +83,7 @@ pub fn serve_simulated_seat[G: send, H: shareable + inert + send, S: send, A: se
     let mut p = local_place_run(take cfg)
     p.front_sockets = front_sockets
     if let Seat(_, mut open) = p.backing.source {
-        open = SimulatedSeat(box.new(take source), open_served_seat)
+        open = SimulatedSeat(Some(box.new(take source)), open_served_seat, served_seat_client)
     } else {
         return Error(NoSeat)
     }

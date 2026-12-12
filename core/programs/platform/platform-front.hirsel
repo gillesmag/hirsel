@@ -407,6 +407,9 @@ fn turned(mut h: Host, take out: List[launcher.Request]) -> List[launcher.Reques
             if committed && h.routes_dirty {
                 sync_edge_routes(mut h, false, mut reqs)
             }
+            if map.len(h.reader_runs) != 0 {
+                withdraw_readers(mut h, mut reqs)
+            }
             evict_quiescent(mut h)
             take reqs
         },

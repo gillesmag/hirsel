@@ -70,12 +70,12 @@ fn seated(mode: Mode) -> Request {
     Request::Start(start)
 }
 
-// The expected bytes are shared with core/programs/platform/launcher_wire.hirsel. They
-// were derived from core/std/api/codec.md's format by an encoder written apart from
-// both implementations.
+// An independent encoder derived these vectors from core/std/api/codec.md.
+// The same bytes appear in core/programs/platform/launcher_wire.hirsel.
 #[test]
 fn session_vectors() {
     let requests = [
+        (seated(Mode::Reader(11, 4)), "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f010000000100000061060000000b00000000000000040000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000ad0000000000000002000000000000000100000013000000687474703a2f2f3132372e302e302e313a34320900000075732d656173742d31050000006472696c6c10000000666c6565742f706c6163652f3137332f0400000061636d650100000000000010000000000000000000000000".into()),
         (Request::ReadHubBindings(serving()), "2800000001000000670300000000000000010000000700000000000000".into()),
         (Request::Hello, "00000000".to_owned()),
         (

@@ -28,8 +28,8 @@ pub type Group: codec + key + send {
     incarnation: u64
 }
 
-// A child's role. The store-holding roles take the group's next `gen`; the others are
-// keyed by their deploy attempt (§14.1).
+// Store holders take the group's next generation. Fleet assigns a reader's
+// generation independently. The other roles name a deploy attempt (§14.1).
 pub type Role: codec + key + send =
     Install(u64)
     | Serving(u64)
@@ -37,6 +37,7 @@ pub type Role: codec + key + send =
     | Preview(Attempt)
     | Prepare(Attempt)
     | StoreControl(u64)
+    | Reader(u64)
 
 // A child's identity, (group, incarnation, gen or attempt, role).
 pub type Child: codec + key + send {
@@ -120,6 +121,8 @@ pub type Mode: codec + send =
     | PreviewMode(Attempt, Bytes)
     | PrepareMode(Attempt, String, Bytes)
     | StoreControlMode(u64, runner.StoreControl)
+    // An assigned read replica. No move envelope, journal slot or claimant.
+    | ReaderMode(u64, u64)
 
 // A recorded serving launch: the 16-byte recording ID whose catalog pin the host made
 // durable before this start. The launcher writes its tape to `recordings/<ID hex>.tape` in
@@ -774,6 +777,7 @@ pub fn role_of(m: Mode) -> Role noalloc {
         PreviewMode(a, _) => Preview(a),
         PrepareMode(a, _, _) => Prepare(a),
         StoreControlMode(g, _) => StoreControl(g),
+        ReaderMode(g, _) => Reader(g),
     }
 }
 
@@ -828,6 +832,7 @@ pub fn same_child(a: Child, b: Child) -> bool noalloc {
     match (a.role, b.role) {
         (Install(x), Install(y)) => x == y,
         (Serving(x), Serving(y)) => x == y,
+        (Reader(x), Reader(y)) => x == y,
         (Describe(x), Describe(y)) => same_attempt(x, y),
         (Preview(x), Preview(y)) => same_attempt(x, y),
         (Prepare(x), Prepare(y)) => same_attempt(x, y),
@@ -1029,6 +1034,17 @@ fn send_open(mut f: Fake, take action: supervision.OpenInput) -> List[supervisio
 
 fn prepare_open(mut f: Fake, child: Child, launch: Launch) {
     let expected = match launch.mode {
+        ReaderMode(_, activation) => {
+            let Some(n_place) = map.get(f.image_places, launch.assembly) else {
+                return
+            }
+            let version = if activation == 0 {
+                None
+            } else {
+                Some(activation)
+            }
+            supervision.Opening(version, store_id: None, n_place)
+        },
         ServingMode(_, serve) => {
             let Some(n_place) = map.get(f.image_places, launch.assembly) else {
                 return

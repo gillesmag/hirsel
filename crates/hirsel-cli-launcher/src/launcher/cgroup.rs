@@ -112,6 +112,7 @@ fn recover_until(root: &Path, deadline: Instant) -> io::Result<()> {
 fn child_name(child: &Child) -> String {
     let (role, key) = match child.role {
         Role::Install(generation) => ("install", u128::from(generation)),
+        Role::Reader(generation) => ("reader", u128::from(generation)),
         Role::Serving(generation) => ("serving", u128::from(generation)),
         Role::Describe(attempt) => ("describe", u128::from_le_bytes(attempt.bytes())),
         Role::Preview(attempt) => ("preview", u128::from_le_bytes(attempt.bytes())),
@@ -136,7 +137,7 @@ fn is_child_name(name: &str) -> bool {
     };
     if !matches!(
         role,
-        "install" | "serving" | "describe" | "preview" | "prepare" | "control"
+        "install" | "serving" | "reader" | "describe" | "preview" | "prepare" | "control"
     ) {
         return false;
     }

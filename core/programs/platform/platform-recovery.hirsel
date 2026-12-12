@@ -1464,6 +1464,10 @@ fn reconcile(
     let mut ends: List[(launcher.Child, launcher.End, bool)] = list.new()
     for s in children {
         let c = s.child
+        if let Reader(_) = c.role {
+            stop_or_ack(c, s.phase, mut out)
+            continue
+        }
         let Some(group) = current(h, c) else {
             stop_or_ack(c, s.phase, mut out);
             continue

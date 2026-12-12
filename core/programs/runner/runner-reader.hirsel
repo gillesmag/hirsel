@@ -498,18 +498,49 @@ pub fn run_reader[G: send, H: shareable + inert + send](
     let mut follower = take f
     let began = host.mono_ns(c)
     let first = store.fresh(mut follower, clock.deadline_after_ms(began, config.op_ms)) ?=> Follow
+    let h = {
+        let mut declaration = store.declare_follower(follower)
+        let made = (code.callable(schema))(mut declaration) ?=> Follow
+        store.seal_follower(follower, take declaration) ?=> Follow
+        take made
+    }
+    run_caught_up_reader(
+        take follower,
+        take first,
+        began,
+        place,
+        n_place,
+        take h,
+        take inbox,
+        take mail,
+        c,
+        tasks,
+        n_publisher,
+        config,
+    )
+}
+
+// Keep the identity check and the publisher on the same captured snapshot.
+fn run_caught_up_reader[G: send, H: shareable + inert + send](
+    take follower: store.Follower,
+    take first: store.Snapshot,
+    began: u64,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64,
+    take h: H,
+    take inbox: Receiver[TailInput],
+    take mail: Mailbox,
+    c: Clock,
+    tasks: Tasks,
+    n_publisher: u64,
+    config: ReaderConfig,
+) -> Result[(), ReaderError] waits {
     let Some(take witness) = store.reader_hold_witness(follower) else {
         return Error(Follow(Unsupported(1u64)))
     }
     let checkpoint = option.unwrap(store.follower_hold_scope(follower)).checkpoint
     let Some(trunk) = store.follower_branch(follower, "main") else {
         return Error(Follow(Missing("main")))
-    }
-    let h = {
-        let mut declaration = store.declare_follower(follower)
-        let made = (code.callable(schema))(mut declaration) ?=> Follow
-        store.seal_follower(follower, take declaration) ?=> Follow
-        take made
     }
     let released = store.version(first)
     let published = latest.new(arc.new(checkpoint))
@@ -559,4 +590,325 @@ pub fn run_reader[G: send, H: shareable + inert + send](
         Some(take problem) => Error(Follow(take problem)),
         None => Ok(()),
     }
+}
+
+fn installed_reader_startup(startup: PlaceStartup) -> bool noalloc {
+    if let InstalledStartup(_) = startup {
+        true
+    } else {
+        false
+    }
+}
+
+// A reader has no head. The calling task owns the tail so a retired or
+// reclaimed capture always tears down the Wire and its Front registration.
+fn serve_installed_reader[G: send, H: shareable + inert + send, S: send, A: send](
+    take entries: Registry[G, H],
+    settings: operator.BoundPlace,
+    take p: PlaceRun[G, H, S, A],
+    n_place: u64,
+    take opening: store.Opening,
+    take capture: Option[store.FollowerPlan],
+) -> Result[Ended, StartError] waits {
+    let mut config = take p
+    let tasks = config.tasks
+    let time = config.clock
+    let random = config.random
+    let (take supplied, op_ms) = if let Seat(tuning, mut source) = config.backing.source {
+        let client = match source {
+            Inherited(_, journal, connect) => {
+                if option.is_some(journal.frames)
+                    || option.is_some(journal.control)
+                    || option.is_some(journal.object) {
+                    return Error(NoSeat)
+                }
+                connect(tasks, time, random, tuning.lanes, tuning.op_ms)
+            },
+            SimulatedSeat(mut sim, _, connect) => {
+                let supplied = option.unwrap(replace(mut sim, None))
+                connect(box.unbox(take supplied), tuning, tasks, time, random)
+            },
+        }
+            ?=> |take problem| Open(Store(take problem))
+        (store.object_authority(take client, tuning.level, tuning.op_ms), tuning.op_ms)
+    } else {
+        return Error(NoSeat)
+    }
+    let mut authority = take supplied
+    let plan = match take capture {
+        Some(take fixed) => take fixed,
+        None => store.selected_follower_plan(mut authority, opening)
+            ?=> |take problem| Open(Store(take problem)),
+    }
+    let Some(budget) = store.service_bytes([clone(plan)]) else {
+        return Error(Missing("reader service budget"))
+    }
+    let service = store.follower_service(tasks, budget) ?=> |take problem| Open(Store(take problem))
+    let result = serve_reader_capture(
+        take entries,
+        settings,
+        take config,
+        n_place,
+        service,
+        plan,
+        take authority,
+        op_ms,
+    )
+    store.close_follower_service(take service) ?=> |take problem| Open(Store(take problem))
+    take result
+}
+
+type InstalledReaderWire[G: send, H: shareable + inert + send]: send {
+    listener: PlaceFront,
+    tail: Sender[TailInput],
+    publisher: PublisherPost,
+    binding: Option[BindGrant[G]],
+    entries: Registry[G, H],
+    n_place: u64,
+    sample: StreamTime,
+    config: WireConfig,
+    window: operator.Window,
+    sessions: u64,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    target: String,
+}
+
+fn installed_reader_wire[G: send, H: shareable + inert + send](
+    take job: InstalledReaderWire[G, H],
+) waits {
+    let InstalledReaderWire(
+        listener: take listener,
+        tail: take tail,
+        publisher: take publisher,
+        binding: take binding,
+        entries: take entries,
+        n_place,
+        sample: take sample,
+        config: take config,
+        window,
+        sessions,
+        clock,
+        random,
+        tasks,
+        target: take target,
+    ) = take job
+    let _ = serve_reader_wire(
+        take listener,
+        tail,
+        publisher,
+        take binding,
+        take entries,
+        n_place,
+        sample,
+        take config,
+        window,
+        sessions,
+        clock,
+        random,
+        tasks,
+        take target,
+    )
+    let _ = channel.send(tail, TailClose)
+}
+
+fn serve_reader_capture[G: send, H: shareable + inert + send, S: send, A: send](
+    take entries: Registry[G, H],
+    settings: operator.BoundPlace,
+    take p: PlaceRun[G, H, S, A],
+    n_place: u64,
+    service: store.FollowerService,
+    plan: store.FollowerPlan,
+    take authority: store.Authority,
+    op_ms: u64,
+) -> Result[Ended, StartError] waits {
+    let (n_publisher, _) = place_app_reservation(settings, p.publisher_bytes, p.http)?
+    let PlaceRun(
+        startup: take initial,
+        selection: take selection,
+        schema,
+        session: take session,
+        clock: time,
+        tasks,
+        random,
+        place,
+        max_sessions,
+        grants: take given,
+        wire: take wire,
+        sizes,
+        ..,
+    ) = take p
+    let InstalledStartup(
+        ServingStartup(
+            fields: take fields,
+            front: take socket,
+            lifecycle: LifecycleStartup(stream: take control, ..),
+            ..,
+        ),
+    ) = take initial else {
+        return Error(NoSeat)
+    }
+    let Current(expected) = selection else {
+        return Error(Missing("reader activation"))
+    }
+    if fields.generation == 0 || list.len(fields.move_envelope) != 0 {
+        return Error(Missing("reader assignment"))
+    }
+    let owner = store.follower_owner(service) ?=> |take problem| Open(Store(take problem))
+    let slot = store.follower_slot(owner, plan) ?=> |take problem| Open(Store(take problem))
+    let mut family = store.followers()
+    let mut f = store.follower(mut family, take slot, take authority, time, None)
+        ?=> |take problem| Open(Store(take problem))
+    let began = host.mono_ns(time)
+    let first = store.fresh(mut f, clock.deadline_after_ms(began, op_ms))
+        ?=> |take problem| Open(Store(take problem))
+    let (
+        version,
+        take captured,
+        take description,
+    ) = read_follower_release(f, 0) ?=> |take problem| Open(Store(take problem))
+    let local = describe_of(entries, n_place, list.new(), release_image(fields))
+    let digest = identity_digest(local) ?=> |take problem| Open(Place(take problem))
+    if version == 0
+        || (expected != 0 && version != expected)
+        || captured.binding != digest
+        || captured.n_place != Some(n_place) {
+        return Error(Open(IdentityUnknown))
+    }
+    let h = {
+        let mut declaration = store.declare_follower(f)
+        let made = (code.callable(schema))(mut declaration)
+            ?=> |take problem| Open(Store(take problem))
+        store.seal_follower(f, take declaration) ?=> |take problem| Open(Store(take problem))
+        take made
+    }
+    let Some(branch) = store.follower_branch(f, "main") else {
+        return Error(Missing("main"))
+    }
+    let position = store.applied(f, branch) ?=> |take problem| Open(Store(take problem))
+    let sockets = place_front_sockets(max_sessions, 0) ?=> hosting_shortage
+    let funding = place_front_funding(max_sessions, 0, session.socket.max_frame)
+        ?=> hosting_shortage
+    let mut sizing = clone(session)
+    sizing.n_service += reader_relay_funding(sizing.socket.max_frame)
+    let room = serving_bytes(sizing, max_sessions) ?=> hosting_shortage
+    let mail = mailbox(PUBLISHER_INBOX, RowsOnly) ?=> hosting_shortage
+    let mut read = take captured
+    read.claim = None
+    let ready = PlaceReady(
+        version,
+        store_hi: read.store_hi,
+        store_lo: read.store_lo,
+        release: clone(fields.revision),
+        ready_ns: host.mono_ns(time),
+        ingress_sockets: sockets,
+        read: encode_place_read(read) ?=> |take problem| Open(Store(take problem)),
+        describe: match take description {
+            Some(take raw) => take raw,
+            None => list.new()
+        },
+    )
+    let (take input, take output) = net.split(take control)
+    let mut rd = take input
+    let mut wr = take output
+    if !send_control(mut wr, PlaceOpened(take ready)) {
+        return Error(StopLost)
+    }
+    let Some(HostFrame(HostStoreAccepted)) = read_control(mut rd, 4, false, time, 0) else {
+        return Error(StopLost)
+    }
+    let window = operator.call_window(settings)
+    let sample = StreamTime(
+        queue_limits: (
+            option.unwrap_or(sizes.stream_window_count, 64),
+            option.unwrap_or(sizes.stream_window_bytes, store.VALUE_LIMIT),
+        ),
+        now_ms: host.wall_ms(time),
+        retention_ms: option.unwrap_or(sizes.stream_retention_ms, store.STREAM_RETENTION_MS),
+        stream_max: option.unwrap_or(sizes.streams_max, window.calls),
+        caller_max: option.unwrap_or(sizes.streams_per_caller_max, 256),
+        position,
+    )
+    // Only the bind mint belongs on a reader. Calls and attempts run on the holder.
+    let mut grants = take given
+    if let Some(mut g) = grants {
+        g.claim = None
+        g.call = None
+        g.attempt = None
+    }
+    let starting = place_grant_start(take grants, wire)
+    let binding = grant_binds(starting, wire)
+    if option.is_some(wire) && option.is_none(binding) {
+        return Error(Open(BindNoGrant))
+    }
+    let (tail, inbox): (Sender[TailInput], Receiver[TailInput]) = channel.new(PUBLISHER_INBOX)
+    let (
+        take listener,
+        take front,
+    ) = start_reader_front(
+        Connected(take socket),
+        tasks,
+        fields.generation,
+        max_sessions,
+        funding,
+        channel.sender(tail),
+    )?
+    let running = match take starting {
+        Some(take mint) => Some(start_grants(tasks, h, take mint)),
+        None => None,
+    }
+    let job = InstalledReaderWire(
+        listener: take listener,
+        tail: take tail,
+        publisher: post(mail),
+        binding: take binding,
+        entries: take entries,
+        n_place,
+        sample: take sample,
+        config: take session,
+        window,
+        sessions: max_sessions,
+        clock: time,
+        random: random,
+        tasks: tasks,
+        target: clone(fields.target),
+    )
+    let result: Result[
+        Ended,
+        StartError,
+    ] = match task.try_spawn(tasks, bytes room, take job, installed_reader_wire) {
+        Ok(take serving) => {
+            let config = ReaderConfig(
+                poll_ms: op_ms,
+                wait_ms: order.max(1, window.reclaim_ns / 1000000),
+                op_ms,
+            )
+            let ended = run_caught_up_reader(
+                take f,
+                take first,
+                began,
+                place,
+                n_place,
+                take h,
+                take inbox,
+                take mail,
+                time,
+                tasks,
+                n_publisher,
+                config,
+            )
+            let _ = task.cancel_join(take serving)
+            match take ended {
+                Ok(()) => Ok(Stopped(None)),
+                Error(Follow(take problem)) => Error(Open(Store(take problem))),
+                Error(Registered(take problem)) => Error(Open(Place(take problem))),
+                Error(Publisher) => Error(Open(PublisherStopped)),
+            }
+        },
+        Error((cap, _)) => Error(hosting_shortage(cap)),
+    }
+    finish_front_sessions(take front)
+    stop_grants(take running)
+    take result
 }

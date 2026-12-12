@@ -63,7 +63,7 @@ fn fleet_operator(
             answer_observation(mut h, conn, take observed)
         },
         ReaderPlanAsk(plan, signature) => {
-            let observed = accept_readers(mut h, plan, signature)
+            let observed = accept_readers(mut h, plan, signature, mut out)
             answer_observation(mut h, conn, take observed)
         },
         NodeAsk => {
