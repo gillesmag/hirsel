@@ -845,28 +845,28 @@ fn registry_admin_completes_without_stdin_or_a_terminal() {
     use std::process::Stdio;
 
     let dir = tempfile::tempdir().unwrap();
-    let cases: &[(&[&str], i32, bool, Option<&str>)] = &[
-        (&["scope", "--help"], 0, true, None),
-        (&["whoami", "--help"], 0, true, None),
-        (&["watch", "--help"], 0, true, None),
-        (&["watch"], 2, false, Some("usage")),
-        (&["enroll", "--help"], 0, true, None),
-        (&["grant", "--help"], 0, true, None),
-        (&["revoke", "--help"], 0, true, None),
-        (&["ci", "init", "--help"], 0, true, None),
-        (&["recover", "--help"], 0, true, None),
-        (&["retire", "--help"], 0, true, None),
-        (&["retire", "bad"], 2, false, Some("usage")),
-        (&["reinstate", "--help"], 0, true, None),
-        (&["reinstate", "bad"], 2, false, Some("usage")),
-        (&["advise", "--help"], 0, true, None),
-        (&["advise", "bad"], 2, false, Some("usage")),
-        (&["takedown", "--help"], 0, true, None),
-        (&["takedown", "bad"], 2, false, Some("usage")),
-        (&["scope", "../invalid"], 2, false, Some("usage")),
+    let cases: &[(&[&str], i32)] = &[
+        (&["scope", "--help"], 0),
+        (&["whoami", "--help"], 0),
+        (&["watch", "--help"], 0),
+        (&["watch"], 2),
+        (&["enroll", "--help"], 0),
+        (&["grant", "--help"], 0),
+        (&["revoke", "--help"], 0),
+        (&["ci", "init", "--help"], 0),
+        (&["recover", "--help"], 0),
+        (&["retire", "--help"], 0),
+        (&["retire", "bad"], 2),
+        (&["reinstate", "--help"], 0),
+        (&["reinstate", "bad"], 2),
+        (&["advise", "--help"], 0),
+        (&["advise", "bad"], 2),
+        (&["takedown", "--help"], 0),
+        (&["takedown", "bad"], 2),
+        (&["scope", "../invalid"], 2),
     ];
     let mut failures = Vec::new();
-    for (words, exit, ok, code) in cases {
+    for (words, exit) in cases {
         let args = ["registry"]
             .into_iter()
             .chain(words.iter().copied())
@@ -885,10 +885,23 @@ fn registry_admin_completes_without_stdin_or_a_terminal() {
             });
         }
         let (status, stdout, stderr) = super::capture(command);
-        let object = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&stdout);
-        let contract = object.as_ref().is_ok_and(|object| {
-            object.get("ok").and_then(serde_json::Value::as_bool) == Some(*ok)
-                && object.get("code").and_then(serde_json::Value::as_str) == *code
+        let reply = serde_json::from_str::<serde_json::Value>(&stdout);
+        let contract = reply.as_ref().is_ok_and(|reply| {
+            reply["v"] == 2
+                && reply["exit"] == *exit
+                && reply["outcome"]["effect"] == "none"
+                && if *exit == 0 {
+                    reply["command"] == "help"
+                        && reply["result"]["name"] == args[..args.len() - 2].join(" ")
+                        && reply["exit_class"] == "ok"
+                        && reply["outcome"]["kind"] == "Observed"
+                        && reply.get("error") == Some(&serde_json::Value::Null)
+                } else {
+                    reply["command"] == format!("registry {}", words[0])
+                        && reply["exit_class"] == "invalid"
+                        && reply["outcome"]["kind"] == "Invalid"
+                        && reply["error"]["code"] == "invalid_input"
+                }
         });
         if status != Some(*exit) || !contract {
             failures.push(format!("{args:?} exited {status:?}: {stdout}{stderr}"));

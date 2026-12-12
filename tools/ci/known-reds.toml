@@ -134,20 +134,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "585c2a940f3a"
 
-[reds."//:hirsel-cli-unittest-shard-1"]
-# Reds in run 47573347536 (base 98a873ee): launcher::ingress::tests::
-# ingress_loss_formats_exit_status_and_sigkill_reasons and
-# launcher::laws::end_samples_listener_before_watch. Shard-1 also runs about 420 s (cause
-# not found).
-ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
-owner = "Compiler"
-first_red = "4b6eef37a08a"
-
-[reds."//:hirsel-driver-tests-test-command"]
-ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
-owner = "Compiler"
-first_red = "f177cd1f6de0"
-
 [reds."//:hirsel-pack-test-pack_export_abi"]
 # mixed_place::recipe_edits::{installed,source}_recipe_leaf_edits: the edit-6 TextFixups
 # bound and Spans pow2 partition crossings (Item 2) are fixed; the label stays red on

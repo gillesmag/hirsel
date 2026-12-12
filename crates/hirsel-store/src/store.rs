@@ -305,12 +305,19 @@ struct Shared {
     root: PathBuf,
     trust: Trust,
     packs: std::sync::Mutex<Option<packs::Packs>>,
+    // A scratch check's records may outlive the image producer through a
+    // retained check product or body. Keep the directory until the last handle.
+    scratch: Option<tempfile::TempDir>,
 }
 
 impl Shared {
     /// The pack directory `root`, shared with every handle on it open in
     /// this process.
     fn of(root: PathBuf, trust: Trust) -> Arc<Self> {
+        Self::acquire(root, trust, None)
+    }
+
+    fn acquire(root: PathBuf, trust: Trust, scratch: Option<tempfile::TempDir>) -> Arc<Self> {
         let mut open = Self::open().lock().unwrap();
         let at = (root, trust);
         if let Some(shared) = open.get(&at).and_then(std::sync::Weak::upgrade) {
@@ -321,6 +328,7 @@ impl Shared {
             root: at.0.clone(),
             trust,
             packs: Default::default(),
+            scratch,
         });
         open.insert(at, Arc::downgrade(&shared));
         shared
@@ -356,7 +364,10 @@ impl Drop for Shared {
     fn drop(&mut self) {
         // A cache's commit is best effort; a product's writer commits
         // (`Store::commit`) and sees its error.
-        if let Some(packs) = self.packs.get_mut().unwrap() {
+        // No reader can reopen a scratch product after its last handle.
+        if self.scratch.is_none()
+            && let Some(packs) = self.packs.get_mut().unwrap()
+        {
             let _ = packs.commit();
         }
     }
@@ -428,7 +439,7 @@ impl Store {
     /// (`collect::claim`): `cache clean`, which takes the lock exclusive,
     /// never runs while it is open.
     fn open(root: &Path, trust: Trust) -> io::Result<Self> {
-        let mut store = Self::flat(root, None, trust);
+        let mut store = Self::flat(root, Some(Shared::of(root.join(PACKS), trust)));
         let mut directories = fs::DirBuilder::new();
         std::os::unix::fs::DirBuilderExt::mode(directories.recursive(true), 0o700);
         if trust == Trust::Cache {
@@ -459,13 +470,13 @@ impl Store {
         Ok(product)
     }
 
-    fn flat(root: &Path, records: Option<Arc<check_records::Records>>, trust: Trust) -> Self {
+    fn flat(root: &Path, own: Option<Arc<Shared>>) -> Self {
         Self {
             root: root.to_owned(),
-            own: records
+            records: own
                 .is_none()
-                .then(|| Shared::of(root.join(PACKS), trust)),
-            records,
+                .then(|| Arc::new(check_records::Records::new())),
+            own,
             overlay: false,
             image: false,
             shipped: None,
@@ -474,17 +485,21 @@ impl Store {
         }
     }
 
+    /// An empty product store whose directory belongs to its shared packs.
+    pub fn temporary_product() -> io::Result<Self> {
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path().to_owned();
+        let packs = Shared::acquire(root.join(PACKS), Trust::Product, Some(scratch));
+        Ok(Self::flat(&root, Some(packs)))
+    }
+
     /// Open a flat record directory without creating it.
     pub fn flat_reader(root: &Path) -> Self {
-        Self::flat(root, None, Trust::Cache)
+        Self::flat(root, Some(Shared::of(root.join(PACKS), Trust::Cache)))
     }
 
     pub fn for_package_check() -> Self {
-        Self::flat(
-            Path::new(""),
-            Some(Arc::new(check_records::Records::new())),
-            Trust::Product,
-        )
+        Self::flat(Path::new(""), None)
     }
     pub fn image(root: &Path) -> io::Result<Self> {
         let mut store = Self::pinned(root)?;

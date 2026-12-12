@@ -70,8 +70,8 @@ impl Driver {
         // Check in a scratch store so the published image holds only its own
         // reachable pages and body records (no program index or layer markers).
         let store_path = std::mem::take(&mut request.store);
-        let scratch = tempfile::tempdir()?;
-        request.store = scratch.path().to_owned();
+        let checked = Store::temporary_product()?;
+        request.store = checked.root().to_owned();
         let mut product = self.check(request, meter)?;
         let Some(library) = product.library.clone() else {
             return Ok(ProducedPackage::Retained(product, None));
@@ -85,7 +85,6 @@ impl Driver {
             return Ok(ProducedPackage::Retained(product, None));
         }
         let store = Store::cas_artifact(&store_path)?;
-        let checked = Store::cas_artifact(scratch.path())?;
         for package in &mut inputs.packages {
             package.sources.clear();
         }
@@ -133,7 +132,7 @@ impl Driver {
                 }
                 definitions.insert(path, body.record);
             }
-            drop((checked, scratch));
+            drop(checked);
             store.commit_image(std::iter::empty())?;
             crate::store::packs::settle::settle_packs();
             crate::working_sets::release_unused_pages();
@@ -147,7 +146,7 @@ impl Driver {
                 }
                 definitions.insert(path.clone(), body.record);
             }
-            drop((checked, scratch));
+            drop(checked);
             if retain_product && let Some(owned) = Arc::get_mut(&mut product) {
                 for body in owned.definitions.values_mut() {
                     if let Some(body) = Arc::get_mut(body) {

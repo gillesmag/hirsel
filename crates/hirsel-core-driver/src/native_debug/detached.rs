@@ -215,6 +215,9 @@ fn deliver(
             image,
         )?,
     };
+    // The debug companion is staged first. Report a blocked executable
+    // directory before attempting to create its debug subdirectories.
+    crate::executable::output_directory(path)?;
     let target = identity.path(path);
     if let Identity::Uuid(_) = identity {
         write_dsym(&target, image, debug)?;

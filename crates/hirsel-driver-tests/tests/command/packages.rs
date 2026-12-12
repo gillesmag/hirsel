@@ -75,16 +75,15 @@ fn package_known_roots() {
     let law = PackageLaw::new();
     let (status, stdout, stderr) = law.run(&["pack", "jx", "--out", "jx.hpkg"]);
     assert_eq!(status, Some(2), "{stdout}\n{stderr}");
-    assert!(stdout.is_empty(), "{stdout}");
+    assert_eq!(
+        stdout,
+        "pack Invalid (effect none, exit 2)\nfield arguments\n"
+    );
     assert_eq!(
         stderr,
-        concat!(
-            "hirsel: invalid_input: unknown option `--out` for pack; use help pack\n",
-            "field arguments\n",
-            "pack (exit 2)  {\"effect\":\"none\",\"kind\":\"Invalid\"}\n",
-            "retry none\n",
-        )
+        "hirsel: invalid_input: unknown option `--out` for pack; use help pack\n"
     );
+    assert!(!law.path("jx.hpkg").exists());
     law.library("jx", "fixture.test/json", "1.0.0", PACKAGE_X_SOURCE, "");
     law.library("jy", "fixture.test/json", "1.0.1", PACKAGE_Y_SOURCE, "");
     for (dir, root) in [("jx", PACKAGE_X), ("jy", PACKAGE_Y)] {
@@ -134,10 +133,21 @@ fn package_l60_pack_refuses_a_minimum_below_its_closure() {
         "pkg_v1.Package(name: \"fixture.test/dep\", version: \"1.0.0\", min_hirsel: \"0.5.0\", charge: ChargeV1, sources: [(\"dep.hirsel\", \"dep\")], dependencies: [])\n",
     );
     law.write("dep/dep.hirsel", "pub fn one() -> u64 { 1u64 }\n");
+    law.write(
+        "lib/lib.hirsel",
+        "pub fn two() -> u64 { dep.one() + 1u64 }\n",
+    );
     let packed = PackageLaw::pass(law.run(&["pack", "dep", "-o", "lib/dep.hpkg"]));
-    let dep = packed.trim_end().rsplit(' ').next().unwrap().to_owned();
-    law.library("lib", "fixture.test/lib", "1.0.0", "pub fn two() -> u64 { dep.one() + 1u64 }\n",
-        &format!("dependencies: [(\"dep\", Published(package: \"fixture.test/dep\", major: 1, root: \"{dep}\", locator: Archive(\"dep.hpkg\"), authority: []))],"));
+    let dep = packed.split_whitespace().last().unwrap();
+    law.write(
+        "lib/hirsel.hcfg",
+        format!(
+            r#"pkg_v1.Package(name: "fixture.test/lib", version: "1.0.0", min_hirsel: "0.4.4",
+                charge: ChargeV1, sources: [("lib.hirsel", "lib")],
+                dependencies: [("dep", Published(package: "fixture.test/dep", major: 1,
+                    root: "{dep}", locator: Archive("dep.hpkg"), authority: []))])"#
+        ),
+    );
     PackageLaw::refuse(
         law.run(&["pack", "lib", "-o", "lib.hpkg"]),
         concat!(
@@ -148,6 +158,12 @@ fn package_l60_pack_refuses_a_minimum_below_its_closure() {
     );
     assert!(!law.path("lib.hpkg").exists());
     assert!(!law.path("lib/hirsel.lock").exists());
+    let stored: Vec<_> = std::fs::read_dir(law.path("packages"))
+        .unwrap()
+        .flat_map(|shard| std::fs::read_dir(shard.unwrap().path()).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(stored, [law.path(&package_entry("packages", dep))]);
 }
 
 #[test]

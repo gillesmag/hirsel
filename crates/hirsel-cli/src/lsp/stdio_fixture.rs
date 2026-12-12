@@ -131,16 +131,24 @@ pub(super) fn compare_cli(
             .unwrap_or(&[])
             .iter()
             .map(|cause| {
-                assert_eq!(cause["site"]["module"], "main.hirsel");
+                let (file, text) = match cause["site"]["module"].as_str().unwrap() {
+                    "main.hirsel" => ("app/main.hirsel", APP),
+                    "fixture.test/lib@1/lib.hirsel" => ("lib/lib.hirsel", LIB_BAD),
+                    module => panic!("unexpected diagnostic source {module}"),
+                };
                 json!({
                     "location": {
-                        "uri": file_uri(&workspace.join("app/main.hirsel")),
-                        "range": byte_range(APP, &cause["site"]["span"], encoding)
+                        "uri": file_uri(&workspace.join(file)),
+                        "range": byte_range(text, &cause["site"]["span"], encoding)
                     },
                     "message": cause["role"].as_str().unwrap().replace('_', " ")
                 })
             })
             .collect();
+        if diagnostic["rule"] == "LANG-11" {
+            let lib = file_uri(&workspace.join("lib/lib.hirsel"));
+            assert!(roles.iter().any(|role| role["location"]["uri"] == lib));
+        }
         assert_eq!(
             live.get("relatedInformation").cloned().unwrap_or(json!([])),
             json!(roles)
