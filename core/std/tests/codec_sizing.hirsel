@@ -173,3 +173,52 @@ fn derived_inline_fields() -> bool {
         && fixed_round_trip(empty, [], b"")
         && codec.least(empty) == 0
 }
+
+type Packet: codec {
+    id: u16,
+    payload: Bytes,
+    final: bool,
+    extra: List[u8]
+}
+
+// Both byte counts contribute even when the first field already exceeds max.
+// Truncation inside a byte payload points at its count, not the end of input.
+// expect: run bounded_packet() = true
+fn bounded_packet() -> bool {
+    let c: codec.Codec[Packet] = codec.of()
+    let x = Packet(id: 0x1234, payload: b"ab", final: true, extra: b"z")
+    let wire = b"\x34\x12\x02\x00\x00\x00ab\x01\x01\x00\x00\x00z"
+    let mut out: Bytes = list.with_capacity(15)
+    list.push(mut out, 0x5au8)
+    for end in 0u64 .. 14 {
+        let trial = bound bytes 0 {
+            codec.encode_bounded(c, mut out, x, end)
+        }
+        let Ok(Error(InsufficientSpace(14))) = trial else {
+            return false
+        }
+        if out != b"Z" || list.capacity(out) != 15 {
+            return false
+        }
+        let prefix = list.slice(wire, 0, end)
+        let Error(Truncated(decoded)) = codec.decode(c, prefix) else {
+            return false
+        }
+        let Error(Truncated(checked)) = codec.validate(c, prefix) else {
+            return false
+        }
+        let offsets: Inline[u64, 14] = [0, 0, 2, 2, 2, 2, 2, 2, 8, 9, 9, 9, 9, 9]
+        if decoded != offsets[end] || checked != decoded {
+            return false
+        }
+    }
+    let fit = bound bytes 0 {
+        codec.encode_bounded(c, mut out, x, 14)
+    }
+    let Ok(Ok(())) = fit else {
+        return false
+    }
+    out == b"Z\x34\x12\x02\x00\x00\x00ab\x01\x01\x00\x00\x00z"
+        && check_size(c, x)
+        && check_size(c, Packet(id: 0, payload: b"", final: false, extra: b""))
+}

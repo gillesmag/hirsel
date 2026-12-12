@@ -224,9 +224,19 @@ pub fn append_bounded[T](
     x: T,
     max: u64,
 ) -> Result[(), codec.BoundedEncodeError] {
-    let n = match count(e, x) {
+    append_sized(e, mut out, x, max, count(e, x))
+}
+
+pkg fn append_sized[T](
+    e: StaticFn[fn(T, Sink) -> Result[(), codec.EncodeError]],
+    mut out: Bytes,
+    x: T,
+    max: u64,
+    length: Result[u64, codec.EncodeError],
+) -> Result[(), codec.BoundedEncodeError] {
+    let n = match length {
         Ok(size) => size,
-        Error(err) => return Error(Unencodable(take err))
+        Error(err) => return Error(Unencodable(err))
     }
     if n > max || n > list.capacity(out) - list.len(out) {
         return Error(InsufficientSpace(n))

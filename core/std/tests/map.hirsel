@@ -472,3 +472,61 @@ fn put_clear_and_reuse() -> bool {
         None => false,
     }
 }
+
+// The grouped probe flood fixture shares a home group under the evaluator's
+// zero key. Erasing its first lane must not hide a displaced key on upsert.
+// expect: run displaced_upsert() = true
+fn displaced_upsert() -> bool {
+    let keys: List[
+        u64,
+    ] = [
+        0,
+        140883,
+        151652,
+        192736,
+        206662,
+        247746,
+        378425,
+        524579,
+        565695,
+        578480,
+        621772,
+        635359,
+        693531,
+        790020,
+        808295,
+        825431,
+        843110,
+    ]
+    let mut m: Map[u64, u64] = map.new()
+    for i in 0u64 .. 17 {
+        map.insert(mut m, keys[i], i + 1)
+    }
+    let trial = bound bytes 0 {
+        let removed = map.remove(mut m, keys[0])
+        map.insert(mut m, keys[16], 88)
+        map.insert(mut m, keys[0], 99)
+        removed == Some(1u64) && map.len(m) == 17
+    }
+    if !result.unwrap(trial) {
+        return false
+    }
+    map.reserve(mut m, 64)
+    let mut next = 1u64
+    for (k, v) in m {
+        if next < 16 && (k != keys[next] || v != next + 1) {
+            return false
+        }
+        if next == 16 && (k != keys[16] || v != 88) {
+            return false
+        }
+        if next == 17 && (k != keys[0] || v != 99) {
+            return false
+        }
+        if map.get_or(m, k, 0) != v {
+            return false
+        }
+        next += 1
+    }
+    next == 18
+}

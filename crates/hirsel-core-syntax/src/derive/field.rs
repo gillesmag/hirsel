@@ -75,6 +75,32 @@ impl<'a> Gen<'a> {
         self.function(out, &header, &body);
     }
 
+    /// For the same records as the validator, LEAST includes every scalar and
+    /// count prefix. Only the byte payloads vary. Check them in wire order.
+    pub(super) fn leaf_size(&mut self, out: &mut String, least: &str) {
+        let Body::Record(fields) = &self.decl.body else {
+            return;
+        };
+        let mut body = format!("    let mut size$ = {least}u64\n");
+        for field in fields.iter().filter(|f| !f.removed) {
+            if matches!(field.ty, Ty::List("u8", ..)) {
+                writeln!(
+                    body,
+                    "    size$ += int.widen({}checked_count(list.len(x$.{}))?)",
+                    self.sink_module(),
+                    field.name
+                )
+                .unwrap();
+            }
+        }
+        body.push_str("    Ok(size$)\n");
+        let header = format!(
+            "fn {}$size{}(x$: {}) -> Result[u64, {}EncodeError]",
+            self.decl.name, self.generics, self.ty, self.c
+        );
+        self.function(out, &header, &body);
+    }
+
     pub(super) fn put(&mut self, ty: &Ty<'a>, v: &str) -> String {
         let c = self.c;
         let mut stmt = match *ty {

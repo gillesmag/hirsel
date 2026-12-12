@@ -49,9 +49,11 @@ A descending key inverts the bytes as they are written. `encode_key` returns uni
 `Result[T, DecodeError]`.
 
 **Exact length and bounded append.** `encoded_len(c, x) -> Result[u64, EncodeError]`
-runs the same encoder as `encode`, counting bytes without allocating. Its count
-is the number of bytes a successful `encode(c, mut out, x)` appends to any
-prefix. A count beyond the range of `u64` raises `Overflow` during counting.
+counts bytes without allocating. For `Bytes` and derived records of fixed-width
+scalars and byte lists, it adds the fixed widths and checked payload lengths
+directly. Other codecs run their encoder against a counting sink. The result
+is the number of bytes a successful `encode(c, mut out, x)` appends to any prefix.
+A count beyond the range of `u64` raises `Overflow` during counting.
 A value the encoder refuses has the same `EncodeError` when counted.
 
 `encode_bounded(c, mut out, x, max) -> Result[(), BoundedEncodeError]`

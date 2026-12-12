@@ -117,13 +117,23 @@ fn first_lane(bits: u64) -> u64 noalloc {
 fn probe[K: key, V](m: Map[K, V], k: K, p: u64, inserting: bool) -> Probe noalloc {
     let mask = group_mask(m)
     let tag = p >> 57
-    let bucket_mask = mask << 4
-    let mut base = (p & mask) << 4
+    let mut group = p & mask
+    let mut matches = group_match(m, group, tag)
+    // A home-group hit needs neither the probe sequence nor a vacancy.
+    // On a tag collision keep the other lanes, including those past an EMPTY.
+    if matches != 0 {
+        let lane: u64 = int.widen(int.trailing_zeros(matches))
+        let bucket = (group << 4) | lane
+        let entry = bucket_entry(m, bucket)
+        if candidate_equal(slot_key(m, entry), k) {
+            return Found(entry, bucket)
+        }
+        matches = matches & int.wrapping_sub(matches, 1)
+    }
     let mut n: u64 = 0
     let mut first_free: u64 = 18446744073709551615
     loop {
-        let group = base >> 4
-        let mut matches = group_match(m, group, tag)
+        let base = group << 4
         while matches != 0 {
             let lane = first_lane(matches)
             let bucket = base | lane
@@ -147,7 +157,8 @@ fn probe[K: key, V](m: Map[K, V], k: K, p: u64, inserting: bool) -> Probe noallo
         if !more_groups(m, n, mask) {
             break
         }
-        base = int.wrapping_add(base, n << 4) & bucket_mask
+        group = int.wrapping_add(group, n) & mask
+        matches = group_match(m, group, tag)
     }
     if first_free == 18446744073709551615 {
         Crowded

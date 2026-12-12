@@ -600,12 +600,14 @@ impl<'a> Gen<'a> {
             "code.describe({name}$encode), code.describe({name}$decode), code.describe({name}$schema), {least}"
         );
         let empty = empty.as_deref().unwrap_or("false");
-        let make = format!("{c}storage_make({args}, {empty})");
         let make = if self.can_validate_fields() {
             self.validator(out);
-            format!("{c}storage_checked({make}, code.describe({name}$validate))")
+            self.leaf_size(out, &least);
+            format!(
+                "{c}storage_checked({args}, code.describe({name}$validate), code.describe({name}$size))"
+            )
         } else {
-            make
+            format!("{c}storage_make({args}, {empty})")
         };
         let body = format!("{lets}    {make}\n");
         self.function(out, &header, &body);

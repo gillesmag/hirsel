@@ -43,7 +43,12 @@ pub opaque type Codec[T]: shareable + send {
     smallest: u64,
     empty: bool,
     structural: bool,
-    validator: Option[StaticFn[fn(Bytes, mut u64) -> Result[(), DecodeError]]],
+    leaf: Option[Leaf[T]],
+}
+
+type Leaf[T]: shareable + send {
+    validate: StaticFn[fn(Bytes, mut u64) -> Result[(), DecodeError]],
+    size: StaticFn[fn(T) -> Result[u64, EncodeError]],
 }
 
 /// An opaque codec from its parts.
@@ -72,7 +77,7 @@ pub fn make_derived[T](
         smallest: n,
         empty: empty,
         structural: false,
-        validator: None,
+        leaf: None,
     )
 }
 
@@ -90,25 +95,37 @@ fn storage_make[T](
         smallest: n,
         empty: empty,
         structural: true,
-        validator: None,
+        leaf: None,
     )
 }
 
+// Bytes and derived records of scalars and Bytes are inhabited. Their encoders
+// emit only exact-width writes and reservation hints, with no user callbacks.
 fn storage_checked[T](
-    take c: Codec[T],
+    e: StaticFn[fn(T, Sink) -> Result[(), EncodeError]],
+    d: StaticFn[fn(Bytes, mut u64) -> Result[T, DecodeError]],
+    w: StaticFn[fn(mut Schema, Codec[T]) -> Result[(), EncodeError]],
+    n: u64,
     check: StaticFn[fn(Bytes, mut u64) -> Result[(), DecodeError]],
+    size: StaticFn[fn(T) -> Result[u64, EncodeError]],
 ) -> Codec[T] noalloc {
-    let mut checked = take c
-    checked.validator = Some(check)
-    take checked
+    Codec(
+        encoder: e,
+        decoder: d,
+        describer: w,
+        smallest: n,
+        empty: false,
+        structural: true,
+        leaf: Some(Leaf(validate: check, size)),
+    )
 }
 
 /// Checks a whole encoding, including its trailing boundary. A record of scalar and byte fields checks its
 /// fields in wire order without constructing the record. Other codecs run their decoder.
 pub fn validate[T](c: Codec[T], b: Bytes) -> Result[(), DecodeError] {
-    if let Some(check) = c.validator {
+    if let Some(leaf) = c.leaf {
         let mut at = 0u64
-        (code.callable(check))(b, mut at)?
+        (code.callable(leaf.validate))(b, mut at)?
         if at != list.len(b) {
             return Error(Trailing(at))
         }
@@ -182,8 +199,11 @@ pub fn encode[T](c: Codec[T], mut out: Bytes, x: T) -> Result[(), EncodeError] {
     codec_sink.append(c.encoder, mut out, x)
 }
 
-/// Exact append length in bytes. Counting runs the encoder without allocating.
+/// Exact append length in bytes, without allocating.
 pub fn encoded_len[T](c: Codec[T], x: T) -> Result[u64, EncodeError] {
+    if let Some(leaf) = c.leaf {
+        return (code.callable(leaf.size))(x)
+    }
     codec_sink.count(c.encoder, x)
 }
 
@@ -194,7 +214,7 @@ pub fn encode_bounded[T](
     x: T,
     max: u64,
 ) -> Result[(), BoundedEncodeError] {
-    codec_sink.append_bounded(c.encoder, mut out, x, max)
+    codec_sink.append_sized(c.encoder, mut out, x, max, encoded_len(c, x))
 }
 
 /// Decodes all of b against c's own schema: exactly the bytes encode produces.
@@ -741,8 +761,20 @@ pub fn of_list[E: codec]() -> Codec[List[E]] noalloc {
 /// The codec of Bytes (List[u8]), which `of` resolves to at List[u8]: the u32 count, then
 /// the bytes, moved in bulk. Its bytes, charges, failures and schema are of_list's at u8.
 pub fn of_bytes() -> Codec[Bytes] noalloc {
-    let c = storage_make(codec_sink.write_bytes, take_bytes, describe_bytes, 4, false)
-    storage_checked(take c, validate_bytes)
+    storage_checked(
+        codec_sink.write_bytes,
+        take_bytes,
+        describe_bytes,
+        4,
+        validate_bytes,
+        size_bytes,
+    )
+}
+
+fn size_bytes(b: Bytes) -> Result[u64, EncodeError] noalloc {
+    let n = list.len(b)
+    let _ = codec_sink.checked_count(n)?
+    Ok(4 + n)
 }
 
 fn validate_bytes(b: Bytes, mut at: u64) -> Result[(), DecodeError] noalloc {
