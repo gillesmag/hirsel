@@ -461,6 +461,7 @@ pub fn main(
         )),
         edge_keks: Some(number(argv, 21)?),
         fleet: Some(platform.FleetSettings(
+            region: fleet_listen(argv, 52),
             listen: fleet_listen(argv, 25),
             bucket_credential: fleet_listen(argv, 30),
             background: match args.get(argv, 43u64) {
@@ -581,10 +582,10 @@ pub fn main(
     let mut journal_active: Option[Task[()]] = None
     let mut h = take h0
     platform.set_hub_clock(mut h, c)
-    // The diagnostic host receives this trailing setting after the network bounds.
-    let trace_pid = if args.get(argv, 52u64) == Some("wake-phases") {
+    // The diagnostic host receives this trailing setting after the Fleet region.
+    let trace_pid = if args.get(argv, 53u64) == Some("wake-phases") {
         platform.trace_wakes(mut h, c)
-        Some(number(argv, 53u64)?)
+        Some(number(argv, 54u64)?)
     } else {
         None
     }

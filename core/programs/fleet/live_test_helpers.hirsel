@@ -9,6 +9,7 @@ pub fn test_coordinates() -> platform.operator.BucketCoordinates {
 
 pub fn test_fleet_settings() -> platform.FleetSettings {
     platform.FleetSettings(
+        region: Some("eu-west"),
         listen: None,
         bucket_credential: Some("fixture"),
         background: None,

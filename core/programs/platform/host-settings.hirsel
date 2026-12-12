@@ -69,6 +69,8 @@ pub type PlacesSettings: cross {
 // the Catalog's shared scheduler (1..=64, default 1). `score_window_s`: `fleet.score.window_s`
 // (60..=86400, default 3600). `capacity_bytes`: host Store memory budget reported to Fleet.
 pub type FleetSettings: cross {
+    /// Operator label pinned at enrollment for regional reader placement.
+    region: Option[String],
     listen: Option[String],
     bucket_credential: Option[String],
     background: Option[u64],

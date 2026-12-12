@@ -215,6 +215,7 @@ pub fn poll_node(n: Net, c: Clock) -> Option[(u64, live.Gauge)] waits {
         return None
     }
     let gauge = live.Gauge(
+        region: clone(status.region),
         awake: clone(status.awake),
         wanted_bytes: status.wanted_bytes,
         capacity_bytes: status.capacity_bytes,

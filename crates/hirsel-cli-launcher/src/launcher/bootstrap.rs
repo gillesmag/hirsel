@@ -91,6 +91,7 @@ pub(super) struct CatalogSettings<'a> {
     pub(super) max_places: u64,
     pub(super) idle_ms: u64,
     pub(super) fleet_listen: Option<&'a str>,
+    pub(super) fleet_region: Option<&'a str>,
     pub(super) streamed: bool,
     pub(super) mode: CatalogMode,
 }
@@ -150,6 +151,7 @@ impl<I: super::Images> super::Launcher<I> {
             } else {
                 "0"
             }),
+            OsString::from(settings.fleet_region.unwrap_or("-")),
         ]);
         crate::host::wsl_storage::create_store_dir_all(&state.join("catalog"))?;
         self.supervisor.broker.limits = policy.handover;
@@ -445,12 +447,16 @@ mod tests {
             assert!(resolve(&rows).is_err(), "{rows:?}");
         }
         let file = tempfile::NamedTempFile::new().unwrap();
-        let document = "host_v1.Host(max_places:Some(2),operator:Some(OperatorSettings(reply_bytes:Some(127))))";
+        let document = "host_v1.Host(fleet:Some(FleetSettings(region:Some(\"eu-west\"))),max_places:Some(2),operator:Some(OperatorSettings(reply_bytes:Some(127))))";
         std::fs::write(file.path(), document).unwrap();
         let host =
             hirsel_config_schema::read_file::<hirsel_config_schema::host_v1::Host>(file.path())
                 .unwrap();
         assert_eq!(host.max_places, Some(2));
+        assert_eq!(
+            host.fleet.as_ref().unwrap().region.as_deref(),
+            Some("eu-west")
+        );
         assert_eq!(
             HostPolicy::resolve(&mut Assignments::default(), Some(&host))
                 .unwrap()

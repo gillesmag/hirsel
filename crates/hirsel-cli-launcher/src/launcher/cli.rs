@@ -97,6 +97,21 @@ pub fn run(
     } else {
         None
     };
+    let fleet_region = settings::merge(
+        "host.fleet.region",
+        settings.take("host.fleet.region"),
+        file.as_mut()
+            .and_then(|host| host.fleet.as_mut())
+            .and_then(|fleet| fleet.region.take()),
+    )?;
+    if let Some(region) = &fleet_region {
+        if bootstrap_spec.is_none() {
+            return Err("host.fleet.region requires --operator-listen or LISTEN_FDS".into());
+        }
+        if region.is_empty() || region.len() > 128 || region == "-" {
+            return Err("host.fleet.region requires a 1..128 byte label other than '-'".into());
+        }
+    }
     // The Fleet link helper's UDP address (fleet.md FLT-10); the host runs the helper.
     let fleet_listen = settings::merge(
         settings::FLEET_LISTEN,
@@ -440,6 +455,7 @@ pub fn run(
                 max_places,
                 idle_ms,
                 fleet_listen: fleet_listen.as_deref(),
+                fleet_region: fleet_region.as_deref(),
                 streamed,
                 mode: if development {
                     bootstrap::CatalogMode::Development

@@ -385,6 +385,7 @@ fn open_seat_catalog(
     let mut settings = platform.settings(Some(4), Some(60000))
     settings
         .fleet = Some(platform.FleetSettings(
+        region: None,
         listen: None,
         bucket_credential: Some("Fleet seat Cred sealed:bucket kdf"),
         background: None,

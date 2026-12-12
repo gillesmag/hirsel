@@ -1092,7 +1092,8 @@ pub type Node: codec + send {
     // The host's journal helper has published its recovered stream plan.
     journal_ready: bool,
     dedicated_total: u32,
-    net: NodeNetCapabilities
+    net: NodeNetCapabilities,
+    region: Option[String],
 }
 
 // One duty a Store owes (STORE-SPEC §1.16) and its cause. `for_ms` is the time since the

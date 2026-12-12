@@ -421,6 +421,7 @@ fn move_onto_dirty_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut config = settings(Some(4u64), Some(1000u64))
     config
         .fleet = Some(FleetSettings(
+        region: None,
         listen: None,
         bucket_credential: Some("file"),
         background: None,
@@ -633,6 +634,7 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut config = settings(Some(3u64), Some(1000u64))
     config
         .fleet = Some(FleetSettings(
+        region: Some("eu-west"),
         listen: None,
         bucket_credential: Some("Fleet seat Cred sealed:bucket kdf"),
         background: None,
@@ -656,6 +658,7 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     expect(
         fresh.enrolled == None
+            && fresh.region == None
             && fresh.incarnation == 1u64
             && fresh.max_places == 3u64
             && fresh.places == 0u64
@@ -684,7 +687,10 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
     ) = observe_answer(mut r, EnrollAsk(7u64, join_seed(), clone(pin), clone(sig))) else {
         fail("node: enrollment refused")
     }
-    expect(named.enrolled == Some(7u64), "node: the enrollment answer names no node")
+    expect(
+        named.enrolled == Some(7u64) && named.region == Some("eu-west"),
+        "node: the enrollment answer names no node",
+    )
     let other = match observe_answer(
         mut r,
         EnrollAsk(
@@ -753,12 +759,13 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
             && ledger.assignments[0u64].generation == 2u64,
         "node: the ledger does not list m's assignment",
     )
-    let mut r2 = restart_with(take r, config)
+    let mut r2 = restart(take r, 3u64)
     let NodeAnswer(reopened) = observe_answer(mut r2, NodeAsk) else {
         fail("node: no ledger after a restart")
     }
     expect(
         reopened.enrolled == Some(7u64)
+            && reopened.region == Some("eu-west")
             && reopened.incarnation == 2u64
             && reopened.reserved == 0u64
             && list.len(reopened.reservations) == 0u64
@@ -919,6 +926,7 @@ fn fleet_genesis_floor_survives_group_creation(c: Clock, rnd: Random) -> Result[
     let mut config = settings(Some(4u64), Some(1000u64))
     config
         .fleet = Some(FleetSettings(
+        region: None,
         listen: None,
         bucket_credential: Some("file"),
         background: None,
@@ -1118,6 +1126,7 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     let mut config = settings(Some(4u64), Some(1000u64))
     config
         .fleet = Some(FleetSettings(
+        region: None,
         listen: None,
         bucket_credential: Some("file"),
         background: None,
@@ -1749,6 +1758,7 @@ fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut bad_zero = bucket_settings()
     bad_zero
         .fleet = Some(FleetSettings(
+        region: None,
         listen: None,
         bucket_credential: Some("file"),
         background: Some(0u64),
@@ -1759,6 +1769,7 @@ fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut bad_hi = bucket_settings()
     bad_hi
         .fleet = Some(FleetSettings(
+        region: None,
         listen: None,
         bucket_credential: Some("file"),
         background: Some(65u64),

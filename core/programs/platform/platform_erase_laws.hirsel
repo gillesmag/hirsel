@@ -57,6 +57,7 @@ fn catalog_remove_follows_designation(c: Clock, rnd: Random) -> Result[(), ()] w
     let mut config = settings(Some(4u64), Some(1000u64))
     config
         .fleet = Some(FleetSettings(
+        region: None,
         listen: None,
         bucket_credential: Some("file"),
         background: None,
@@ -173,6 +174,7 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
     let mut config = settings(Some(4u64), Some(1000u64))
     config
         .fleet = Some(FleetSettings(
+        region: None,
         listen: None,
         bucket_credential: Some("file"),
         background: None,

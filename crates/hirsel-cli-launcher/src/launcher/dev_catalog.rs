@@ -109,6 +109,7 @@ impl Launcher<DevImages> {
                 max_places: 1,
                 idle_ms: hirsel_config_schema::host_v1::DEFAULT_IDLE_MS,
                 fleet_listen: None,
+                fleet_region: None,
                 streamed: true,
                 mode: bootstrap::CatalogMode::PackageDev,
             },

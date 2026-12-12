@@ -5,7 +5,8 @@
 // must verify under and whose bucket coordinates are the only ones the host uses.
 type Enrollment: codec + send {
     node: u64,
-    seed: operator.Seed
+    seed: operator.Seed,
+    region: Option[String] = None,
 }
 
 // The node this host runs as (RUNNER-SPEC §14.12.1): its enrollment, and its incarnation,
@@ -216,7 +217,7 @@ fn enroll_turn(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refuse
         }
     }
     let row = NodeRow(
-        enrolled: Some(Enrollment(node: node, seed: clone(seed))),
+        enrolled: Some(Enrollment(node, seed: clone(seed), region: clone(h.policy.region))),
         incarnation: h.node.incarnation,
     )
     let r = {
@@ -357,6 +358,10 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
     let (resident_bytes, wanted_bytes) = node_planned_bytes(h)
     Ok(NodeAnswer(operator.Node(
         enrolled: enrolled(h),
+        region: match h.node.enrolled {
+            Some(e) => clone(e.region),
+            None => None,
+        },
         incarnation: h.node.incarnation,
         max_places: c.max_places,
         places: meta.dirty,

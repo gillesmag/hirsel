@@ -42,6 +42,7 @@ fn returning_seat_starts_in_a_new_directory(c: Clock, rnd: Random) -> Result[(),
     let mut config = settings(Some(4u64), Some(1000u64))
     config
         .fleet = Some(FleetSettings(
+        region: None,
         listen: None,
         bucket_credential: Some("file"),
         background: None,

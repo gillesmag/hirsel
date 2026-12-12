@@ -292,6 +292,7 @@ fn node_view_planned_bytes_decay_deploy_hold_and_bucket_log(
         let mut cfg = settings(Some(4u64), Some(1000u64))
         cfg
             .fleet = Some(FleetSettings(
+            region: None,
             listen: None,
             bucket_credential: None,
             background: None,
@@ -304,6 +305,7 @@ fn node_view_planned_bytes_decay_deploy_hold_and_bucket_log(
         let mut cfg = settings(Some(4u64), Some(1000u64))
         cfg
             .fleet = Some(FleetSettings(
+            region: None,
             listen: None,
             bucket_credential: None,
             background: None,
@@ -316,6 +318,7 @@ fn node_view_planned_bytes_decay_deploy_hold_and_bucket_log(
     let mut cfg = settings(Some(4u64), Some(1000u64))
     cfg
         .fleet = Some(FleetSettings(
+        region: None,
         listen: None,
         bucket_credential: Some("file"),
         background: None,

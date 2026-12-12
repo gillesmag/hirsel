@@ -537,7 +537,13 @@ fn open_reserved(
     let made = store.run(
         mut db,
         None,
-        (store.copy_env(limits), store.copy_env(t), take fresh, take fresh_instance),
+        (
+            store.copy_env(limits),
+            store.copy_env(t),
+            take fresh,
+            take fresh_instance,
+            store.copy_env(first.region),
+        ),
         fn(mut tx, call_env) -> Result[(NodeRow, Bytes, Bytes), Refused] {
             if let Some(counts) = st(store.fetch(tx, call_env.1.meta, 0u64))? {
                 if counts.dirty > call_env.0.max_places {
@@ -567,7 +573,13 @@ fn open_reserved(
                     clone(call_env.3)
                 },
             }
-            Ok((next_node(mut tx, call_env.1)?, take seed, take instance))
+            let node = next_node(mut tx, call_env.1)?
+            if let Some(e) = node.enrolled {
+                if option.is_some(call_env.4) && e.region != call_env.4 {
+                    return Error(Denied("host.fleet.region differs from enrollment"))
+                }
+            }
+            Ok((take node, take seed, take instance))
         },
     )
     let mut h = Host(

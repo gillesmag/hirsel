@@ -54,6 +54,7 @@ pub type NodeCoreCapabilities: codec + key + send {
 /// host's journal stream; it does not affect placement or health. `net` carries the host's
 /// volatile network capabilities for `NetAllowances` placement admission.
 pub type Gauge: codec + key + send {
+    region: Option[String],
     awake: List[(runner.AwakeWhy, u64)],
     wanted_bytes: u64,
     capacity_bytes: u64,
@@ -65,6 +66,7 @@ pub type Gauge: codec + key + send {
 /// The gauge of a host that has not read its node view.
 pub fn no_gauge() -> Gauge {
     Gauge(
+        region: None,
         awake: list.new(),
         wanted_bytes: 0,
         capacity_bytes: 0,

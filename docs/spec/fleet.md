@@ -1532,6 +1532,15 @@ An enrolled catalog key can therefore create, on its own node only, up to
 controller recomputes. It cannot name another node, another group's Place, or a number
 already issued or removed.
 
+### Reader regions
+
+The host operator sets an optional case-sensitive `host.fleet.region` in
+`host_v1.Host` or with `--set`. It occupies 1 to 128 UTF-8 bytes in the Fleet report.
+The launcher reserves `-` for no label. The Catalog pins the label at enrollment
+and reports it in `NodeAnswer` across restarts. A conflicting startup setting
+refuses the open. Fleet reads this label from the current incarnation's authenticated
+`MoveReport`. The label grants no authority and is independent of the Bucket's AWS region.
+
 ### The bucket's coordinates are pinned at enrollment
 
 The bucket's coordinates are public and have one source, the Fleet.
