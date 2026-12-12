@@ -33,6 +33,7 @@ pub type HeadInput: send =
     | RecoveryTick
     | StoreUnhealthy
     | InboxEnded
+    | CrossHeadAnonymousHello(u64, u64, Caller, core.Client[HeadToServe])
     | ReadStreamTime(Sender[StreamTime], Option[store.Position])
     | ReadStreamLatest(LatestAsk)
     | CheckQueueWrite(Box[QueueWriteRequest])
@@ -109,6 +110,23 @@ pub opaque type ReaderHoldAdmission: send {
 }
 
 type HeadWait = AwaitInput | AwaitHeld | HeadDone(bool)
+
+fn head_stream_time(db: store.Db) -> StreamTime {
+    let branch = store.main_branch(db)
+    let (stream_max, caller_max) = store.stream_caps(db)
+    StreamTime(
+        queue_limits: store.queue_window_caps(db),
+        now_ms: store.keyed_time(db),
+        retention_ms: store.stream_retention_ms(db),
+        stream_max,
+        caller_max,
+        position: store.Position(
+            store: branch.store,
+            branch: branch.id,
+            version: store.main_commit_version(db),
+        ),
+    )
+}
 
 fn serve_head[G: send, H: shareable + inert + send](
     mut head: Head[G, H],
@@ -461,11 +479,21 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 }
                 continue
             },
+            Some(CrossHeadAnonymousHello(row_id, req_id, take caller, take to_serve)) => {
+                let sample = stream_time_payload(head_stream_time(head.db))
+                send_cross_bind_answer(
+                    to_serve,
+                    row_id,
+                    req_id,
+                    CrossBindOk(take caller, None, None, Some(sample)),
+                )
+                continue
+            },
             Some(ReadStreamTime(to, bookmark)) => {
-                let branch = store.main_branch(head.db)
                 // A plausible bound can name a commit still awaiting release. Order its
                 // admission after that release so the publisher cannot serve an older image.
                 if let Some(at) = bookmark {
+                    let branch = store.main_branch(head.db)
                     if at.store == branch.store
                         && at.branch == branch.id
                         && at.version <= store.main_commit_version(head.db)
@@ -476,23 +504,8 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                         }
                     }
                 }
-                let (stream_max, caller_max) = store.stream_caps(head.db)
                 // try_send-drop-ok: requester-owned reply; failure means it gave up
-                let _ = channel.try_send(
-                    to,
-                    StreamTime(
-                        queue_limits: store.queue_window_caps(head.db),
-                        now_ms: store.keyed_time(head.db),
-                        retention_ms: store.stream_retention_ms(head.db),
-                        stream_max,
-                        caller_max,
-                        position: store.Position(
-                            store: branch.store,
-                            branch: branch.id,
-                            version: store.main_commit_version(head.db),
-                        ),
-                    ),
-                )
+                let _ = channel.try_send(to, head_stream_time(head.db))
                 continue
             },
             // A read of the stream's latest completed position (STORE-SPEC §1.8): it admits,

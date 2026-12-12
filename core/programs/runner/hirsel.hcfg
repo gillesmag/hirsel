@@ -1146,6 +1146,10 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(268435456)),
             ),
             (
+                "runner@1/runner_calls/w3_1_anonymous_welcome_funds_first_write",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
                 "runner@1/runner_calls/w3_1_l61_posted_watermark_fence",
                 TestRun(root_limit: Some(536870912)),
             ),

@@ -375,6 +375,122 @@ fn w3_1_dial(
     Ok(take conn)
 }
 
+// Send the pending put straight after Placed. There is no Window round trip.
+@test
+fn w3_1_anonymous_welcome_funds_first_write(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    let place = w3_1_start_place(
+        None,
+        false,
+        clock,
+        random,
+        tasks,
+        net,
+        trace_sink,
+        4u64,
+        4194304u64,
+        runner.Stop(lag_ms: 0u64, grace_ms: 60000u64),
+        None,
+        false,
+    )?
+    {
+        let std.wsock.Connected(
+            reader: take r,
+            writer: take w,
+            outgoing: take out,
+            ..,
+        ) = result.unwrap(std.wsock.local_client(place.dialer, place.socket, clock, random, None))
+        let mut reader = take r
+        let mut writer = take w
+        let mut outgoing = take out
+        // 48 bytes for StreamStart and 16 for W31Kv.
+        let want = runner.WindowWant(calls: 1u32, byte_count: 64u64, head_bytes: 64u32)
+        let codec: std.codec.Codec[runner.Frame] = std.codec.of()
+        let mut payload: Bytes = list.new()
+        let hello: runner.Frame = Hello(wire_client.wants([w3_1_put_key()]), want, None)
+        result.unwrap(std.codec.encode(codec, mut payload, hello))
+        let before = host.wall_ms(clock)
+        result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, payload, clock))
+        let Welcome(
+            take caller,
+            epoch,
+            grant,
+            frame_max,
+            budget,
+            take deployment,
+            take target,
+            n_place,
+            birth,
+            retention,
+            domain,
+            branch,
+            limits,
+        ) = result
+            .unwrap(wire_client.receive(mut reader, mut writer, mut outgoing, clock, Never)) else {
+            return Error("missing anonymous Welcome")
+        }
+        let status = latest.read(place.status)
+        assert(fresh_anonymous(caller) && epoch == 1u64)
+        assert(
+            grant
+                == runner.CallCredit(
+                    calls: 1u64,
+                    byte_count: 64u64,
+                    share_calls: 1u32,
+                    share_bytes: 64u64,
+                ),
+        )
+        assert(int.widen(frame_max) == place.socket.max_frame && budget == 1048576u64)
+        // With no assets, the deployment digest is the executable digest.
+        assert(deployment == status.digest && target == status.target && n_place == status.n_place)
+        assert(
+            before <= birth
+                && birth <= host.wall_ms(clock)
+                && retention == store.STREAM_RETENTION_MS,
+        )
+        assert((domain.hi, domain.lo) == status.store_id && branch == 0u32)
+        // Store default window covers the maximum reply, entry head and 255 chunk rows.
+        assert(
+            limits.positions == 64u32
+                && limits.retained_bytes == 16711680u64 + 983040u64 + 255u64 * 158u64
+                && limits.item_bytes >= 64u32,
+        )
+        let Placed(
+            Ready(0u32),
+        ) = result
+            .unwrap(wire_client.receive(mut reader, mut writer, mut outgoing, clock, Never)) else {
+            return Error("missing put slot")
+        }
+        let stream = store.StreamId(t: birth, n: 17u64)
+        let call = runner.single_call(stream, 0u64, 0u32, 60000u32, w3_1_kv_arg(4u64, 91u64))
+        list.clear(mut payload)
+        result.unwrap(std.codec.encode(codec, mut payload, call))
+        result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, payload, clock))
+        loop {
+            match result
+                .unwrap(wire_client.receive(mut reader, mut writer, mut outgoing, clock, Never)) {
+                Credit(..) => (),
+                Batch(_, _, _, _, take done, _, _, _) => {
+                    assert(list.len(done) == 1u64 && done[0].stream == stream && done[0].p == 0u64)
+                    assert(w3_1_decode_u64(clone(done[0].outcome))? == 91u64)
+                    break
+                },
+                _ => return Error("unexpected first write reply"),
+            }
+        }
+    }
+    let _ = channel.send(place.stop, ())
+    match w3_1_join_place(take place) {
+        Ok(Ok(_)) => Ok(()),
+        _ => Error("Place failed to stop cleanly"),
+    }
+}
+
 @test
 fn w3_1_large_wire_query_replies_keep_serve_relay_alive(
     clock: Clock,
@@ -907,6 +1023,8 @@ fn w3_1_l33_cross_unit_owner_transfer(
     let shared_cred = b"\x07"
     let c_old = w3_1_dial(place, tasks, clock, random, Some(fixture.token(shared_cred)))?
     let c_new = w3_1_dial(place, tasks, clock, random, Some(fixture.token(shared_cred)))?
+    assert(c_old.caller == store.Caller(issuer: 2u8, subject: clone(shared_cred)))
+    assert(c_new.caller == c_old.caller)
     let q_stream = wire_client.mint_stream(random, host.wall_ms(clock))
     let binding = store.queue_binding([51u8; 16], [52u8; 16])
 

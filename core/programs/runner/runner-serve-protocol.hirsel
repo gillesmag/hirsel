@@ -886,23 +886,22 @@ fn copy_cross_head_port(p: CrossHeadPort) -> CrossHeadPort {
 
 // ---- 5. Codec helpers ----
 
+fn stream_time_payload(t: StreamTime) -> StreamTimePayload {
+    StreamTimePayload(
+        queue_max: t.queue_limits.0,
+        queue_bytes: t.queue_limits.1,
+        now_ms: t.now_ms,
+        retention_ms: t.retention_ms,
+        stream_max: t.stream_max,
+        caller_max: t.caller_max,
+        position: t.position,
+    )
+}
+
 fn encode_stream_time_payload(t: StreamTime) -> Bytes {
     let codec: std.codec.Codec[StreamTimePayload] = std.codec.of()
     let mut out: Bytes = list.new()
-    result
-        .unwrap(std.codec.encode(
-        codec,
-        mut out,
-        StreamTimePayload(
-            queue_max: t.queue_limits.0,
-            queue_bytes: t.queue_limits.1,
-            now_ms: t.now_ms,
-            retention_ms: t.retention_ms,
-            stream_max: t.stream_max,
-            caller_max: t.caller_max,
-            position: t.position,
-        ),
-    ))
+    result.unwrap(std.codec.encode(codec, mut out, stream_time_payload(t)))
     take out
 }
 

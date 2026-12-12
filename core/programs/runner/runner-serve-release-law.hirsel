@@ -174,3 +174,89 @@ fn w3_1_ordered_release_keeps_companions() -> Result[(), String] waits {
     }
     Ok(())
 }
+
+// Hold Head still while Root dispatches. A helper would have to remain live
+// waiting for the sample, even if it eventually produced the same answer.
+@test
+fn w3_1_anonymous_hello_direct_head(
+    tasks: Tasks,
+    random: Random,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    let (time, take control) = provide.clock(0u64, 1000u64)
+    let mut wall = take control
+    let mut rig = w3c_rig(tasks, time, random, trace_sink)
+    let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let (
+        serve,
+        replies,
+    ): (core.Client[HeadToServe], Inbox[HeadToServe]) = result.unwrap(conn.new(1u64, bytes 4096u64))
+    let mut rows: Map[u64, RootRowLease] = map.new()
+    let mut helpers: List[Task[()]] = list.new()
+    let registration: Option[Registry[(), W3cHandles]] = None
+    let caller = option.unwrap(anonymous_caller(random))
+    assert(handle_serve_to_head(
+        CrossBindAsk(17u64, 29u64, None, clone(caller), false, None),
+        mut rows,
+        mut helpers,
+        to,
+        serve,
+        None,
+        None,
+        registration,
+        tasks,
+        time,
+    ))
+    if list.len(helpers) != 0u64 {
+        let _ = task.cancel_join(option.unwrap(list.pop(mut helpers)))
+        return Error("anonymous Hello spawned a bind helper")
+    }
+    clock.set_wall(mut wall, 2000u64)
+    drop(take to)
+    let mut tables: Option[triggers.Tables] = None
+    let mut failed: Option[(SessionId, CloseCause)] = None
+    let _ = result
+        .unwrap(serve_head(mut rig.head, take inbox, place_order(), None, mut tables, mut failed))
+    let Ok(CrossBindAnswered(17u64, 29u64, take raw)) = conn.try_receive(replies) else {
+        return Error("missing correlated Head answer")
+    }
+    let (
+        Ok(LiveBinding(binding: BoundCaller(caller: take who, expires_at_ms: None), guard: None)),
+        Some(sample),
+    ) = decode_cross_bind_answer(raw, None) else {
+        return Error("expected an unguarded anonymous binding and Head sample")
+    }
+    let branch = store.main_branch(rig.head.db)
+    assert(who == caller && sample.position.store == branch.store)
+    assert(sample.position.branch == branch.id && sample.position.version == 1u64)
+    assert(sample.now_ms == 2000u64)
+    assert(sample.retention_ms == store.stream_retention_ms(rig.head.db))
+    assert(sample.queue_limits == store.queue_window_caps(rig.head.db))
+    assert((sample.stream_max, sample.caller_max) == store.stream_caps(rig.head.db))
+
+    // A bookmark must still reach ReadStreamTime, where Head fences unreleased commits.
+    let (bookmarked, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    assert(handle_serve_to_head(
+        CrossBindAsk(18u64, 30u64, None, clone(caller), false, Some(sample.position)),
+        mut rows,
+        mut helpers,
+        bookmarked,
+        serve,
+        None,
+        None,
+        registration,
+        tasks,
+        time,
+    ))
+    let Ok(ReadStreamTime(take reply, Some(at))) = channel.receive(requests) else {
+        return Error("bookmark bypassed the release fence")
+    }
+    assert(at.store == branch.store && at.branch == branch.id && at.version == 1u64)
+    result.unwrap(channel.send(reply, sample))
+    result.unwrap(task.join(option.unwrap(list.pop(mut helpers))))
+    let Ok(CrossBindAnswered(18u64, 30u64, take second)) = conn.try_receive(replies) else {
+        return Error("missing bookmarked answer")
+    }
+    assert(second == raw)
+    Ok(())
+}

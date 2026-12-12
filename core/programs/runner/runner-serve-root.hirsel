@@ -629,6 +629,31 @@ fn handle_serve_to_head[G: send, H: shareable + inert + send](
             }
         },
         CrossBindAsk(row_id, req_id, take credential, take anonymous, ingress, bookmark) => {
+            // Only a fresh anonymous session can skip both binding and the bookmark fence.
+            // Keep the Serve generation's own return connection and correlation IDs.
+            if !ingress
+                && option.is_none(bind_grant)
+                && option.is_none(credential)
+                && option.is_none(bookmark) {
+                let ask = CrossHeadAnonymousHello(
+                    row_id,
+                    req_id,
+                    take anonymous,
+                    conn.client(to_serve),
+                )
+                if let Error(
+                    Closed(CrossHeadAnonymousHello(_, _, take caller, _)),
+                ) = channel.send(head_to, take ask) {
+                    // As for a closed stream_time reply, the owner sees no Head sample.
+                    send_cross_bind_answer(
+                        to_serve,
+                        row_id,
+                        req_id,
+                        CrossBindOk(take caller, None, None, None),
+                    )
+                }
+                return true
+            }
             let binding = if ingress {
                 None
             } else {
@@ -652,10 +677,7 @@ fn handle_serve_to_head[G: send, H: shareable + inert + send](
             if let Ok(take h) = task.try_spawn(tasks, bytes allowance, take job, run) {
                 list.push(mut helpers, take h)
             } else {
-                let codec: std.codec.Codec[CrossBindAnswerPayload] = std.codec.of()
-                let mut raw: Bytes = list.new()
-                result.unwrap(std.codec.encode(codec, mut raw, CrossBindErr(Unavailable)))
-                let _ = conn.send(to_serve, CrossBindAnswered(row_id, req_id, take raw))
+                send_cross_bind_answer(to_serve, row_id, req_id, CrossBindErr(Unavailable))
             }
         },
         CrossWatchProbeAsk(probe_id, take key) => {
@@ -813,17 +835,7 @@ fn run_root_bind_job[G: send](take job: RootBindJob[G]) waits {
             ),
         ) => {
             let sample = match stream_time(head_to, bookmark) {
-                Some(
-                    t,
-                ) => Some(StreamTimePayload(
-                    queue_max: t.queue_limits.0,
-                    queue_bytes: t.queue_limits.1,
-                    now_ms: t.now_ms,
-                    retention_ms: t.retention_ms,
-                    stream_max: t.stream_max,
-                    caller_max: t.caller_max,
-                    position: t.position,
-                )),
+                Some(t) => Some(stream_time_payload(t)),
                 None => None,
             }
             let watch_key = match take guard {
@@ -834,6 +846,15 @@ fn run_root_bind_job[G: send](take job: RootBindJob[G]) waits {
         },
         Error(take refusal) => CrossBindErr(take refusal),
     }
+    send_cross_bind_answer(to_serve, row_id, req_id, take answer)
+}
+
+fn send_cross_bind_answer(
+    to_serve: core.Client[HeadToServe],
+    row_id: u64,
+    req_id: u64,
+    take answer: CrossBindAnswerPayload,
+) waits {
     let codec: std.codec.Codec[CrossBindAnswerPayload] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut raw, take answer))
