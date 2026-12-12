@@ -721,6 +721,40 @@ fn direct_blob_directory_cut_adopts_resident_edges(
 }
 
 @test
+fn direct_blob_directory_close_after_checkpoint(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let dir = disk_test_directory(d)
+    let opts = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut db = open_funded(tasks, dir, c, r, opts)?
+    let mut schema = declare(db, Migrate)?
+    let files = declare_blobs(
+        mut schema,
+        "direct",
+        std.codec.key_u64(),
+        BlobLimits(chunk: 4096, max: 8192),
+    )?
+    let _ = seal(mut db, take schema)?
+    let cut = checkpoint(mut db)?
+    durable(mut db, cut)?
+
+    // Close must adopt the new direct pack even though the prior index has no chunk.
+    let upload = blob_law_begin(mut db, files)?
+    let _ = blob_law_append(mut db, files, upload, 0, 1, 4096)?
+    let named = blob_law_attach(mut db, files, 11, upload)?
+    close(take db)?
+    let mut opened = open_funded(tasks, dir, c, r, opts)?
+    let rd = reader(opened)?
+    let held = snapshot(opened)
+    blob_law_require(blob_info(rd, held, files, 11u64)? == Some(clone(named)), "reopened blob")?
+    blob_law_reads(rd, held, files, named, blob_law_widths(1, 4096, 0))?
+    close(take opened)
+}
+
+@test
 fn direct_blob_bucket_cut_adopts_resident_edges(
     c: Clock,
     r: Random,

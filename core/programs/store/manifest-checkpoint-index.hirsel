@@ -1482,8 +1482,8 @@ pub fn check_checkpoint_root(
     disk_io(host.close(take file))
 }
 
-// A resealed Directory foundation has no prior index. Verify inherited
-// frames against their recovered pointers before indexing their new wire bytes.
+// Resealed foundations and newly adopted direct blobs lack an indexed digest.
+// Verify the frame against its pointer before indexing its wire bytes.
 fn unindexed_frame_digest(
     d: Dir,
     id: types.StoreKey,
@@ -1608,9 +1608,15 @@ pub fn write_checkpoint_index(
     let mut rows = std.omap.range(locations.frames.values, Unbounded, Unbounded)
     // Unbounded: consumes each located stamp of the selected generation once.
     while let Some((stamp, row)) = std.omap.next(mut rows) forever {
+        // The index is the last pack of its cut. A later class-4 pack was
+        // adopted from the journal and must be authenticated at its own place.
+        let inherited = match locations.checkpoint {
+            Some(root) if row.class == 4 && row.place.pack > root.pack => None,
+            _ => locations.checkpoint,
+        }
         let frame = if let Some(digest) = row.wire_digest {
             CheckpointFrame(place: row.place, class: row.class, digest)
-        } else if let Some(root) = locations.checkpoint {
+        } else if let Some(root) = inherited {
             let path = paged_pack_path(root.pack)?
             if option.is_none(prior) {
                 let mut file = open_checkpoint_index(d, id, root)?
