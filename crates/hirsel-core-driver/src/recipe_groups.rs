@@ -4,7 +4,6 @@ use crate::instances::{Adapter, CodeSignatures, InstanceMeta, InstanceSet};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::{BodyRef, InlineGroup};
 use hirsel_core_ir::{Identity, address::GroupPlan};
-use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -18,9 +17,10 @@ pub(crate) struct ReleaseTable {
     pub(super) image: Option<ContentHash>,
     /// Interned source files referenced by `rows`: `(path, digest, requested)`.
     pub(super) files: Vec<(Arc<str>, ContentHash, bool)>,
-    pub(super) rows: FxHashMap<Identity, Box<UnitRow>>,
+    /// In instance order. A warm walk merges the two sorted sequences.
+    pub(super) rows: Vec<Box<UnitRow>>,
     /// Each group frame's class: its inline row, or none for a group object.
-    pub(super) classes: FxHashMap<ContentHash, Option<InlineGroup>>,
+    pub(super) classes: Vec<(ContentHash, Option<InlineGroup>)>,
     pub(super) groups: Option<Groups>,
 }
 
@@ -29,6 +29,7 @@ pub(crate) struct ReleaseTable {
 /// body, function and value hashes, and the files its anchored items are in.
 /// Equal inputs make an equal annex, as sites resolve by file path and offset.
 pub(super) struct UnitRow {
+    pub(super) identity: Identity,
     /// None for a glue instance, which has no published definition.
     pub(super) record: Option<ContentHash>,
     pub(super) body: ContentHash,

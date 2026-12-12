@@ -36,7 +36,7 @@ impl CheckProduct {
         let image = self.image.as_ref().map(|image| image.identity);
         let reusable =
             table.is_some() && preparation != UnitPreparation::Eager && coverage.is_none();
-        let (mut previous, previous_files) = match table.as_deref_mut() {
+        let (previous, previous_files) = match table.as_deref_mut() {
             Some(table) if reusable && table.image == image => (
                 std::mem::take(&mut table.rows),
                 std::mem::take(&mut table.files),
@@ -45,10 +45,11 @@ impl CheckProduct {
                 table.image = image;
                 table.rows.clear();
                 table.files.clear();
-                (FxHashMap::default(), Vec::new())
+                (Vec::new(), Vec::new())
             }
-            _ => (FxHashMap::default(), Vec::new()),
+            _ => (Vec::new(), Vec::new()),
         };
+        let mut previous = previous.into_iter().peekable();
         let factory_of = |identity: &Identity| {
             self.serving_selection
                 .as_ref()
@@ -93,8 +94,9 @@ impl CheckProduct {
             let row = match (reusable, index) {
                 (true, Some(index)) if identity != entry && factory_of(identity).is_none() => {
                     let meta = materialized.meta(identity);
+                    while previous.next_if(|row| row.identity < *identity).is_some() {}
                     previous
-                        .remove(identity)
+                        .next_if(|row| row.identity == *identity)
                         .filter(|row| row.same_instance(meta))
                         .and_then(|row| {
                             if row.files.iter().all(|&file| valid_files[file as usize]) {
@@ -229,10 +231,12 @@ impl CheckProduct {
             at.dedup();
             at.into_boxed_slice()
         };
-        let unit_row = |instance: &crate::instances::InstanceBody,
+        let unit_row = |identity: &Identity,
+                        instance: &crate::instances::InstanceBody,
                         anchored: &[DefPath],
                         memo: ContentHash,
                         made: Option<Made>| UnitRow {
+            identity: identity.clone(),
             record: instance.product.as_ref().map(|product| product.record),
             body: instance.body,
             function: instance.function,
@@ -253,7 +257,7 @@ impl CheckProduct {
         let mut raw_bodies = BTreeMap::new();
         let mut deferred_bodies: FxHashMap<ContentHash, (u32, Arc<crate::instances::RecipeWalk>)> =
             FxHashMap::default();
-        let mut next = FxHashMap::with_capacity_and_hasher(instances.len(), Default::default());
+        let mut next = Vec::with_capacity(instances.len());
         for (idx, ((identity, anchored), kept)) in
             instances.iter().zip(&anchored).zip(kept).enumerate()
         {
@@ -263,7 +267,7 @@ impl CheckProduct {
                         *file = prev_to_next[*file as usize];
                     }
                     memos.insert(identity.clone(), (row.memo, memo));
-                    next.insert(identity.clone(), row);
+                    next.push(row);
                     continue;
                 }
                 Some((None, mut row)) => {
@@ -283,7 +287,7 @@ impl CheckProduct {
                         (materialized.recipe_table[identity], Arc::clone(prior)),
                     );
                     codes.push((identity, made.code));
-                    next.insert(identity.clone(), row);
+                    next.push(row);
                     continue;
                 }
                 None => (),
@@ -306,7 +310,7 @@ impl CheckProduct {
                 )?;
                 raw_bodies.insert(made.code.body.hash, (body.clone(), bytes));
                 codes.push((identity, made.code));
-                next.insert(identity.clone(), row);
+                next.push(row);
                 continue;
             }
             let instance = materialized
@@ -323,10 +327,7 @@ impl CheckProduct {
                     {
                         memos.insert(identity.clone(), (key, memo));
                         if reusable {
-                            next.insert(
-                                identity.clone(),
-                                Box::new(unit_row(instance, anchored, key, None)),
-                            );
+                            next.push(Box::new(unit_row(identity, instance, anchored, key, None)));
                         }
                         continue;
                     }
@@ -397,15 +398,13 @@ impl CheckProduct {
                 let rebind = moved
                     .contains(&idx)
                     .then(|| (instance.code.clone(), Arc::clone(&instance.pass.sites)));
-                next.insert(
-                    identity.clone(),
-                    Box::new(unit_row(
-                        instance,
-                        anchored,
-                        key,
-                        Some(Made { code, rebind }),
-                    )),
-                );
+                next.push(Box::new(unit_row(
+                    identity,
+                    instance,
+                    anchored,
+                    key,
+                    Some(Made { code, rebind }),
+                )));
             }
             raw_bodies.insert(code.body.hash, (instance.code.clone(), annex_bytes));
             codes.push((identity, code));
@@ -452,19 +451,22 @@ impl CheckProduct {
                 ..
             } = table;
             let plan = &plan.as_ref().unwrap().plan;
-            let mut seen = FxHashMap::with_capacity_and_hasher(classes.len(), Default::default());
-            for (hash, bytes) in plan.frames() {
-                let class = match classes.remove(&hash) {
-                    Some(class) => class,
-                    None => classify(hash, bytes)?,
-                };
-                match &class {
+            // GroupPlan keeps frame order across body edits. A changed
+            // graph can reorder frames, so always compare the content hash.
+            let mut count = 0;
+            for (i, (hash, bytes)) in plan.frames().enumerate() {
+                if i == classes.len() {
+                    classes.push((hash, classify(hash, bytes)?));
+                } else if classes[i].0 != hash {
+                    classes[i] = (hash, classify(hash, bytes)?);
+                }
+                match &classes[i].1 {
                     Some(inline) => inline_groups.push(inline.clone()),
                     None => groups.push(store.put_addressed(ObjectKind::Group, hash, bytes)?),
                 }
-                seen.insert(hash, class);
+                count += 1;
             }
-            *classes = seen;
+            classes.truncate(count);
             plan.addresses()
         } else {
             let mut pending = Vec::new();

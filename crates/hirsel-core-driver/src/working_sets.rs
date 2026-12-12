@@ -790,6 +790,11 @@ pub(crate) static COMPOSED_IMAGES: Memo<ContentHash, Arc<crate::image::CoreImage
 pub(crate) static PUBLISHED_PACKS: Memo<ContentHash, hirsel_core_ir::release_recipe::ObjectRef> =
     Memo::for_dev();
 
+pub(crate) static CHUNK_RANGES: WorkingMemo<
+    (),
+    Arc<Mutex<crate::code_admission::packed::ChunkRanges>>,
+> = WorkingMemo::for_dev();
+
 /// The release units and address plan of an entry's last local build, by
 /// its unit index key. Each holds one closure: a build replaces its rows.
 pub(crate) static RELEASE_TABLES: WorkingMemo<
@@ -950,6 +955,7 @@ fn release_tier(tier: ShedTier, drop: &dyn Fn(SetId, u64) -> bool) {
             REPLAY_WALKS.0.release(drop);
             RELEASE_TABLES.0.release(drop);
             PUBLISHED_PACKS.release(drop);
+            CHUNK_RANGES.0.release(drop);
             CONSTANTS.release(drop);
             SOURCE_HASHES.release(drop);
             SOURCE_LAYOUTS.release(drop);

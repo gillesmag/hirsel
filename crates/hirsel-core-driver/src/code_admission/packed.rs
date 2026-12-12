@@ -1,7 +1,7 @@
 //! Zstd-framed pooled closure packing and bounded streaming unpacking.
 //! Packed chunks are stored under `ObjectKind::Body` in `CodeStore` and transferred
 //! over the existing control socket protocol with zero wire-tag changes.
-use super::ObjectKind;
+use super::{BodySource, ObjectKind};
 use crate::code_store::CodeStore;
 use crate::instances::BodyCode;
 pub(crate) use hirsel_code_admission::packed::decode_pack;
@@ -84,6 +84,39 @@ pub(crate) fn pack_bodies(
     })
 }
 
+/// Chunks are contiguous in body-hash order. When one member changes,
+/// recover its unchanged neighbours from the old chunk instead of repeating
+/// specialization. Keep only the upper bound and object ref per chunk.
+#[derive(Default)]
+pub(crate) struct ChunkRanges {
+    ends: Vec<ContentHash>,
+    packs: Vec<ObjectRef>,
+}
+
+impl ChunkRanges {
+    fn payload(&self, source: &BodySource, body: ObjectRef, annex: ObjectRef) -> Option<Payload> {
+        let index = self.ends.partition_point(|end| *end < body.hash);
+        self.packs.get(index)?;
+        let pair = hirsel_core_ir::release_recipe::BodyRef {
+            body,
+            annex,
+            pack: Some(index.try_into().ok()?),
+        };
+        // This is a hint, potentially from another store or an evicted
+        // generation. Only the current publication decides both references.
+        let sites = source.read_annex(&pair).ok()?;
+        if ObjectKind::Annex.hash(&sites) != annex.hash {
+            return None;
+        }
+        let bytes = source.read_body(&pair).ok()?;
+        if ObjectKind::Body.hash(&bytes) != body.hash {
+            return None;
+        }
+        crate::meter::trace::count("recipe neighbours unpacked", 1);
+        Some((Arc::<[u8]>::from(bytes).into(), sites.into()))
+    }
+}
+
 /// Like [`pack_bodies`], resolving absent payloads only for chunks that miss
 /// `PUBLISHED_PACKS` (or whose published pack is absent from `store`).
 pub(crate) fn pack_bodies_with(
@@ -95,6 +128,21 @@ pub(crate) fn pack_bodies_with(
     if items.is_empty() {
         return Ok((Vec::new(), BTreeMap::new()));
     }
+    let ranges = (crate::working_sets::retaining() && !store.is_cache())
+        .then(|| crate::working_sets::CHUNK_RANGES.previous_or_default());
+    let previous = ranges.as_ref().map(|slot| {
+        let prior = std::mem::take(&mut *slot.lock().unwrap());
+        let source = BodySource::store(store.clone(), None, &prior.packs);
+        (prior, source)
+    });
+    let mut load_missing = |body, annex| {
+        if let Some((prior, source)) = &previous
+            && let Some(payload) = prior.payload(source, body, annex)
+        {
+            return Ok(payload);
+        }
+        load_missing(body, annex)
+    };
     items.sort_unstable_by_key(|(body, ..)| body.hash);
     let mut chunks: Vec<(ObjectRef, Vec<ContentHash>)> = Vec::new();
     let mut members = Vec::new();
@@ -126,6 +174,13 @@ pub(crate) fn pack_bodies_with(
         chunks.push(pack_chunk(store, &items, members, &mut load_missing)?);
     }
 
+    if let Some(slot) = ranges {
+        let (ends, packs) = chunks
+            .iter()
+            .map(|(pack, hashes)| (*hashes.last().expect("nonempty chunk"), *pack))
+            .unzip();
+        *slot.lock().unwrap() = ChunkRanges { ends, packs };
+    }
     // Order pack chunks canonically by ascending ObjectRef hash.
     chunks.sort_unstable_by_key(|(object, _)| object.hash);
     let mut packs = Vec::with_capacity(chunks.len());

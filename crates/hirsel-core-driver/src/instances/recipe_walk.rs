@@ -205,22 +205,14 @@ impl RecipeWalk {
         &self.children_pool[start..start + entry.children_len as usize]
     }
 
-    pub(crate) fn children_of(&self, idx: u32) -> Vec<Identity> {
-        let entry = &self.entries[idx as usize];
-        let local = self.entry_children(entry);
-        let foreign = self.foreign_children.get(&idx).map(|f| &**f).unwrap_or(&[]);
-        let mut children = Vec::with_capacity(local.len() + foreign.len());
-        children.extend(
-            local
-                .iter()
-                .map(|&child| self.entries[child as usize].identity.clone()),
-        );
-        children.extend(foreign.iter().cloned());
-        if !foreign.is_empty() {
-            children.sort_unstable();
-            children.dedup();
-        }
-        children
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn children_of(&self, idx: u32) -> (&[u32], &[Identity]) {
+        let local = self.entry_children(self.entry(idx as usize));
+        let foreign = self.foreign_children.get(&idx).map_or(&[][..], Box::as_ref);
+        (local, foreign)
     }
 
     /// Build the next walk summary from a completed, accepted walk.

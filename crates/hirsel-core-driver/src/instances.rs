@@ -939,7 +939,15 @@ impl CheckProduct {
         let merge = |walk: &mut Walk<'_>, key: &Identity, stepped| {
             Ok(walk.instances.merge(&mut walk.resolver, key, stepped))
         };
-        let result = crate::instance_walk::walk(roots, limit, jobs, &mut walk, prepare, merge);
+        let result = crate::instance_walk::walk(
+            roots,
+            limit,
+            jobs,
+            &mut walk,
+            recipe_prior.map(Arc::as_ref),
+            prepare,
+            merge,
+        );
         let (result, next_walk) = match result {
             Ok(mut reached) => {
                 if !walk.instances.foreign.is_empty() {

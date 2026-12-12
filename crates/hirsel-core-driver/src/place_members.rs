@@ -367,15 +367,14 @@ impl Members {
         for (hash, fact) in computed {
             by_hash.insert(hash, fact);
         }
-        if self.retain {
-            for (&hash, fact) in &by_hash {
-                self.facts.insert(hash, fact.clone());
-            }
-        }
-        Ok(units
+        let facts = units
             .values()
             .map(|unit| by_hash[&unit.code.body.hash].clone())
-            .collect())
+            .collect();
+        if self.retain {
+            self.facts = by_hash;
+        }
+        Ok(facts)
     }
 
     /// The view contracts of `units`. They are a function of the units that
@@ -416,7 +415,7 @@ impl Members {
         prior: Option<&PlaceLink>,
         environment: ContentHash,
         (store, published): (&Store, Option<&crate::code_admission::BodySource>),
-        mut units: Vec<(usize, Identity, Unit, &Facts)>,
+        units: Vec<(usize, Identity, Unit, &Facts)>,
         options: &NativeOptions,
         contracts: &Arc<ViewContracts>,
     ) -> Result<Vec<(Identity, PlaceMember, Arc<binding::Bound>)>, NativeStop> {
@@ -444,41 +443,59 @@ impl Members {
         // Annex misses open the same packs as body misses. Prepare them by
         // pack too, but keep each member's slot in the original link order.
         let mut placed: Vec<_> = (0..units.len()).map(|_| None).collect();
-        units.sort_unstable_by_key(|(index, _, unit, _)| (unit.code.pack, *index));
+        if self.retain {
+            self.shapes.reserve(units.len());
+            self.by_pair.reserve(units.len());
+            self.units.reserve(units.len());
+        }
+        // A retained member needs no pack I/O. Compact just the misses in
+        // place before ordering them, leaving hits in canonical link order.
+        let mut pending = units
+            .into_iter()
+            .filter_map(|(index, identity, unit, facts)| {
+                let body = unit.code.body.hash;
+                let annex = unit.code.annex.hash;
+                if let Some(link) = fast_prior
+                    && let Some(&key) = link.by_pair.get(&(body, annex))
+                    && let Some(hit) = link.units.get(&key)
+                    && hit.body == body
+                    && hit.annex == annex
+                    && hit.optimized == crate::native::options::optimized(options, &identity)
+                    && *hit.builtins == *unit.builtins
+                    && *hit.values == *unit.values
+                {
+                    let optimized = hit.optimized;
+                    if self.retain
+                        && let Some(&shape) = link.shapes.get(&annex)
+                    {
+                        self.shapes.insert(annex, shape);
+                    }
+                    placed[index] = Some((
+                        identity,
+                        key,
+                        optimized,
+                        Some(UnitProduct {
+                            body,
+                            annex,
+                            builtins: Arc::clone(&hit.builtins),
+                            values: Arc::clone(&hit.values),
+                            member: PlaceMember::Loaded(hit.member.clone()),
+                            sites: hit.sites.clone(),
+                            definitions: UnitDefs::Retained(Arc::clone(&hit.definitions)),
+                        }),
+                    ));
+                    None
+                } else {
+                    Some((index, identity, unit, facts))
+                }
+            })
+            .collect::<Vec<_>>();
+        pending.sort_unstable_by_key(|(index, _, unit, _)| (unit.code.pack, *index));
         let mut misses = Vec::new();
-        for (index, identity, unit, facts) in units {
+        for (index, identity, unit, facts) in pending {
             let body = unit.code.body.hash;
             let annex = unit.code.annex.hash;
             let optimized = crate::native::options::optimized(options, &identity);
-            if let Some(link) = fast_prior
-                && let Some(&key) = link.by_pair.get(&(body, annex))
-                && let Some(hit) = link.units.get(&key)
-                && hit.annex == annex
-                && hit.optimized == optimized
-                && *hit.builtins == *unit.builtins
-                && *hit.values == *unit.values
-            {
-                if self.retain
-                    && let Some(&shape) = link.shapes.get(&annex)
-                {
-                    self.shapes.insert(annex, shape);
-                }
-                placed[index] = Some((
-                    identity,
-                    key,
-                    optimized,
-                    Some(UnitProduct {
-                        body,
-                        annex,
-                        builtins: Arc::clone(&hit.builtins),
-                        values: Arc::clone(&hit.values),
-                        member: PlaceMember::Loaded(hit.member.clone()),
-                        sites: hit.sites.clone(),
-                        definitions: UnitDefs::Retained(Arc::clone(&hit.definitions)),
-                    }),
-                ));
-                continue;
-            }
             // The annex binds unit-local site ordinals. Their final locations
             // and all transitive revision words are supplied by this recipe's
             // support.

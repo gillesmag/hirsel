@@ -1,6 +1,7 @@
 //! One instance's walk step: prepared on a worker against a frozen set and
 //! resolver, then merged into the set in identity order.
 use super::*;
+use crate::instance_walk::Reads;
 
 /// The instance walk's state: the closures its instances' arguments name and
 /// the set it fills. Instances read it while a level is prepared and the
@@ -24,7 +25,6 @@ pub(crate) enum Stepped {
     RecipeTable {
         entry: u32,
         target_inputs: bool,
-        children: Vec<Identity>,
     },
     /// An instance walked over instance records: its key and store, its
     /// record on a hit, and its body unless the hit is all the set keeps.
@@ -55,8 +55,8 @@ impl InstanceSet {
         resolver: &mut Resolver,
         key: &Identity,
         stepped: Stepped,
-    ) -> Vec<Identity> {
-        match stepped {
+    ) -> Reads {
+        Reads::Fresh(match stepped {
             Stepped::Foreign => {
                 self.foreign.insert(key.clone());
                 Vec::new()
@@ -73,11 +73,10 @@ impl InstanceSet {
             Stepped::RecipeTable {
                 entry,
                 target_inputs,
-                children,
             } => {
                 self.target_inputs |= target_inputs;
                 self.recipe_table.insert(key.clone(), entry);
-                children
+                return Reads::Retained(entry);
             }
             Stepped::Record { key: at, hit, made } => {
                 self.keys.insert(key.clone(), at);
@@ -93,7 +92,7 @@ impl InstanceSet {
                 }
             }
             Stepped::Made(made) => self.add_made(resolver, key, *made),
-        }
+        })
     }
     fn add_made(&mut self, resolver: &mut Resolver, key: &Identity, made: Made) -> Vec<Identity> {
         let Made {
@@ -146,7 +145,10 @@ impl CheckProduct {
     ) -> Result<Vec<Identity>, InstanceStop> {
         let stepped =
             self.instance_prepare(key, limit, instances, records, None, resolver, &|_, _| {})?;
-        Ok(instances.merge(resolver, key, stepped))
+        let Reads::Fresh(children) = instances.merge(resolver, key, stepped) else {
+            unreachable!("a single instance has no prior recipe walk")
+        };
+        Ok(children)
     }
     /// Walk one instance: its record on a hit, else its materialised body
     /// (both when the set materialises hits). It reads `instances`' settings
@@ -187,7 +189,6 @@ impl CheckProduct {
                     return Ok(Stepped::RecipeTable {
                         entry: idx,
                         target_inputs: entry.target_inputs,
-                        children: prior.children_of(idx),
                     });
                 }
             }

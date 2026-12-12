@@ -9,7 +9,7 @@
 //! pass the limit, or that a recursive argument chain trips, is the one
 //! reported. A parent is the least identity of the earliest level that read
 //! the instance, so chains are the same at any job count.
-use crate::instances::InstanceStop;
+use crate::instances::{InstanceStop, RecipeWalk};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::Identity;
 use rustc_hash::FxHashMap;
@@ -28,6 +28,9 @@ const NONE: u32 = u32::MAX;
 #[derive(Default)]
 struct Pool {
     ids: FxHashMap<Arc<Identity>, u32>,
+    // Previous row to current pool id. New edges into the old graph
+    // and replayed edges must intern a common child exactly once.
+    previous: Vec<u32>,
     identities: Vec<Arc<Identity>>,
     /// The first instance that read each one, or [`NONE`] for a root.
     parents: Vec<u32>,
@@ -41,10 +44,32 @@ struct Pool {
 
 impl Pool {
     /// `identity`'s id, and whether it is new to the walk.
-    fn intern(&mut self, identity: &Identity) -> (u32, bool) {
+    fn intern(&mut self, identity: &Identity, prior: Option<&RecipeWalk>) -> (u32, bool) {
+        if let Some(prior) = prior
+            && let Some(row) = prior.lookup(identity)
+        {
+            return self.intern_row(prior, row);
+        }
         if let Some(&id) = self.ids.get(identity) {
             return (id, false);
         }
+        let id = self.add(identity);
+        self.ids
+            .insert(Arc::clone(&self.identities[id as usize]), id);
+        (id, true)
+    }
+
+    fn intern_row(&mut self, prior: &RecipeWalk, row: u32) -> (u32, bool) {
+        let id = self.previous[row as usize];
+        if id != NONE {
+            return (id, false);
+        }
+        let id = self.add(&prior.entry(row as usize).identity);
+        self.previous[row as usize] = id;
+        (id, true)
+    }
+
+    fn add(&mut self, identity: &Identity) -> u32 {
         let id = u32::try_from(self.identities.len()).expect("fewer than 2^32 instances");
         let identity = Arc::new(identity.clone());
         let counted =
@@ -62,11 +87,10 @@ impl Pool {
         } else {
             NONE
         };
-        self.ids.insert(Arc::clone(&identity), id);
         self.identities.push(identity);
         self.parents.push(NONE);
         self.definition.push(definition);
-        (id, true)
+        id
     }
 
     fn identity(&self, id: u32) -> &Identity {
@@ -136,9 +160,15 @@ pub fn collect_instances(
         limit,
         1,
         &mut (),
+        None,
         |_, _| Ok(()),
-        |_, key, ()| dependencies(key),
+        |_, key, ()| dependencies(key).map(Reads::Fresh),
     )
+}
+
+pub(crate) enum Reads {
+    Fresh(Vec<Identity>),
+    Retained(u32),
 }
 
 /// The instances `roots` reach: each is `prepare`d on up to `jobs` workers,
@@ -150,13 +180,17 @@ pub(crate) fn walk<S: Sync, P: Send>(
     limit: usize,
     jobs: usize,
     state: &mut S,
+    prior: Option<&RecipeWalk>,
     prepare: impl Fn(&S, &Identity) -> Result<P, InstanceStop> + Sync,
-    mut merge: impl FnMut(&mut S, &Identity, P) -> Result<Vec<Identity>, InstanceStop>,
+    mut merge: impl FnMut(&mut S, &Identity, P) -> Result<Reads, InstanceStop>,
 ) -> Result<Vec<Identity>, InstanceStop> {
-    let mut pool = Pool::default();
+    let mut pool = Pool {
+        previous: vec![NONE; prior.map_or(0, RecipeWalk::len)],
+        ..Pool::default()
+    };
     let mut frontier = Vec::new();
     for root in roots {
-        let (id, new) = pool.intern(&root);
+        let (id, new) = pool.intern(&root, prior);
         if new {
             frontier.push(id);
         }
@@ -222,12 +256,29 @@ pub(crate) fn walk<S: Sync, P: Send>(
                 || merge(state, &key, prepared),
             )
             .map_err(|stop| located(&pool, id, stop))?;
-            for read in &reads {
-                let (child, new) = pool.intern(read);
+            let mut discover = |pool: &mut Pool, (child, new): (u32, bool)| {
                 if new {
                     pool.parents[child as usize] = id;
                     next.push(child);
                 }
+            };
+            // Only the next frontier is ordered. Edges of this parent can
+            // arrive in either order without affecting chains or stops.
+            let fresh = match &reads {
+                Reads::Fresh(children) => children.as_slice(),
+                Reads::Retained(row) => {
+                    let prior = prior.expect("retained edges belong to a prior walk");
+                    let (local, foreign) = prior.children_of(*row);
+                    for &row in local {
+                        let found = pool.intern_row(prior, row);
+                        discover(&mut pool, found);
+                    }
+                    foreign
+                }
+            };
+            for read in fresh {
+                let found = pool.intern(read, prior);
+                discover(&mut pool, found);
             }
         }
         for &id in &frontier {
@@ -320,6 +371,7 @@ mod tests {
                 limit,
                 jobs,
                 &mut (),
+                None,
                 |_, key| {
                     let wait = key
                         .closures
@@ -330,7 +382,7 @@ mod tests {
                     std::thread::sleep(std::time::Duration::from_micros(200 * wait as u64));
                     Ok(edges(key))
                 },
-                |_, _, reads| Ok(reads),
+                |_, _, reads| Ok(super::Reads::Fresh(reads)),
             )
         };
         for jobs in [1, 4] {

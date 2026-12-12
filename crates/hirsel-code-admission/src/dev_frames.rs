@@ -18,15 +18,15 @@ fn key(object: &ObjectRef) -> Key {
     (object.hash, object.len)
 }
 
-#[derive(Clone)]
 struct AnnexSummary {
+    key: Key,
     has_entry_params: bool,
     has_error_desc: bool,
     export_decl: Option<hirsel_core_ir::normal::ExportDeclaration>,
 }
 
-#[derive(Clone)]
 struct CachedBody {
+    annex: AnnexSummary,
     identity: Identity,
     signature: ContentHash,
     slots: Arc<[SlotContract]>,
@@ -62,8 +62,9 @@ struct CachedInstalledBody {
 #[derive(Default)]
 pub struct DevFrames {
     groups: FxHashMap<Key, Arc<CachedGroup>>,
-    bodies: FxHashMap<Key, CachedBody>,
-    annexes: FxHashMap<(Key, Key), AnnexSummary>,
+    // A canonical recipe lists each body once. The WF verdict belongs
+    // to the body alone, while replay must match its annex as well.
+    bodies: FxHashMap<Key, Arc<CachedBody>>,
     installed_bodies: FxHashMap<PairKey, Arc<CachedInstalledBody>>,
     values: FxHashMap<Key, (ContentHash, ContentHash, StaticValue)>,
     /// The exact recipe member table of each pack object whose chunk verified.
@@ -116,7 +117,6 @@ impl<'a> Frames<'a> {
 
     pub(super) fn merge_bodies(&mut self, other: DevFrames) {
         self.next.bodies.extend(other.bodies);
-        self.next.annexes.extend(other.annexes);
         self.next.installed_bodies.extend(other.installed_bodies);
         if self.next.entry.is_none() {
             self.next.entry = other.entry;
@@ -240,7 +240,7 @@ impl<'a> Frames<'a> {
         )? {
             return Ok(summary);
         }
-        if let Some((cached, annex)) = self.reusable(pair) {
+        if let Some(cached) = self.reusable(pair) {
             if self.reread {
                 let wire_scratch = budget.scratch();
                 load(ObjectKind::Body, &pair.body, &wire_scratch).map_err(|e| {
@@ -255,7 +255,6 @@ impl<'a> Frames<'a> {
                 idx,
                 pair,
                 cached,
-                annex,
                 recipe,
                 budget,
                 supports_tag,
@@ -333,14 +332,13 @@ impl<'a> Frames<'a> {
         }
         // A repacked member can keep its verified pair. Authenticate its
         // current bytes before using the facts from its previous pack.
-        if let Some((cached, annex)) = self.reusable(pair) {
+        if let Some(cached) = self.reusable(pair) {
             drop((body_bytes, wire_scratch));
             self.replayed_packed_pairs += 1;
             return self.replay(
                 idx,
                 pair,
                 cached,
-                annex,
                 recipe,
                 budget,
                 supports_tag,
@@ -521,7 +519,13 @@ impl<'a> Frames<'a> {
         if self.previous.is_some() {
             self.next.bodies.insert(
                 core_key,
-                CachedBody {
+                Arc::new(CachedBody {
+                    annex: AnnexSummary {
+                        key: annex_key,
+                        has_entry_params,
+                        has_error_desc,
+                        export_decl: export_decl.clone(),
+                    },
                     identity: identity.clone(),
                     signature,
                     slots: slots.clone(),
@@ -531,15 +535,7 @@ impl<'a> Frames<'a> {
                     function_count,
                     engine_row,
                     wf_ok,
-                },
-            );
-            self.next.annexes.insert(
-                pair_key,
-                AnnexSummary {
-                    has_entry_params,
-                    has_error_desc,
-                    export_decl: export_decl.clone(),
-                },
+                }),
             );
         }
 
@@ -569,13 +565,14 @@ impl<'a> Frames<'a> {
     /// holds. A constant-slot body's facts precede its binding, which
     /// [`Frames::bound_before`] replays. The Serve entry replays only from
     /// its retained decode.
-    fn reusable(&self, pair: &BodyRef) -> Option<(&'a CachedBody, &'a AnnexSummary)> {
+    fn reusable(&self, pair: &BodyRef) -> Option<&'a Arc<CachedBody>> {
         let prior = self.previous?;
         let pair_key = (key(&pair.body), key(&pair.annex));
         let cached = prior.bodies.get(&pair_key.0)?;
-        let annex = prior.annexes.get(&pair_key)?;
+        let annex = &cached.annex;
         let entry = || prior.entry.as_ref().is_some_and(|e| e.pair == pair_key);
-        (cached.wf_ok && (!annex.has_entry_params || entry())).then_some((cached, annex))
+        (cached.wf_ok && annex.key == pair_key.1 && (!annex.has_entry_params || entry()))
+            .then_some(cached)
     }
 
     /// Ask the engine the remembered questions of `pair` in body order and
@@ -585,8 +582,7 @@ impl<'a> Frames<'a> {
         &mut self,
         idx: usize,
         pair: &BodyRef,
-        cached: &CachedBody,
-        annex: &AnnexSummary,
+        cached: &Arc<CachedBody>,
         recipe: &Recipe,
         budget: &Debit<'_>,
         supports_tag: &mut impl FnMut(EngineTag) -> bool,
@@ -594,6 +590,7 @@ impl<'a> Frames<'a> {
         first_engine_err: &mut Option<AdmissionError>,
         entry_candidate: &mut Option<(usize, DecodedBody, Arc<Annex>)>,
     ) -> Result<BodySummary, AdmissionError> {
+        let annex = &cached.annex;
         engine::visit_installed(&cached.engine_row, |req| {
             check_requirement(
                 req,
@@ -620,10 +617,7 @@ impl<'a> Frames<'a> {
             self.next.entry = Some(entry.clone());
         }
         let core_key = key(&pair.body);
-        self.next.bodies.insert(core_key, cached.clone());
-        self.next
-            .annexes
-            .insert((core_key, key(&pair.annex)), annex.clone());
+        self.next.bodies.insert(core_key, Arc::clone(cached));
         Ok(BodySummary {
             identity: cached.identity.clone(),
             signature: cached.signature,
@@ -701,14 +695,13 @@ impl<'a> Frames<'a> {
                     Some(pair.body.hash),
                 )
             })?;
-            let (cached, annex) = self
+            let cached = self
                 .reusable(pair)
                 .expect("checked above against unchanged previous frames");
             slots[idx] = Some(self.replay(
                 idx,
                 pair,
                 cached,
-                annex,
                 recipe,
                 budget,
                 supports_tag,
@@ -925,7 +918,6 @@ impl DevFrames {
     pub(super) fn capped(mut self) -> Self {
         cap_fx_rows(&mut self.groups, GENERATION_ROWS);
         cap_fx_rows(&mut self.bodies, GENERATION_ROWS);
-        cap_fx_rows(&mut self.annexes, GENERATION_ROWS);
         cap_fx_rows(&mut self.installed_bodies, GENERATION_ROWS);
         cap_fx_rows(&mut self.values, GENERATION_ROWS);
         cap_fx_rows(&mut self.packs, GENERATION_ROWS);

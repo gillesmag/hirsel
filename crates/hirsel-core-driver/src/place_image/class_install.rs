@@ -50,8 +50,8 @@ pub(super) fn ordinary(
     source: &Arc<BodySource>,
 ) -> ExportClosure<AdmittedModule> {
     let body_set: FxHashSet<ContentHash> = bodies.iter().copied().collect();
-    let mut units = BTreeMap::new();
-    let mut addresses = BTreeMap::new();
+    let mut units = Vec::with_capacity(bodies.len());
+    let mut addresses = Vec::with_capacity(bodies.len());
     let mut unit_iter = serving.units.iter().peekable();
     for (id, &address) in serving.addresses.iter() {
         while unit_iter.peek().is_some_and(|(uid, _)| *uid < id) {
@@ -60,16 +60,16 @@ pub(super) fn ordinary(
         if let Some(&(_, u)) = unit_iter.peek().filter(|(uid, _)| *uid == id) {
             unit_iter.next();
             if body_set.contains(&u.code.body.hash) {
-                units.insert(id.clone(), stored(source, u));
-                addresses.insert(id.clone(), address);
+                units.push((id.clone(), stored(source, u)));
+                addresses.push((id.clone(), address));
             }
-        } else {
-            addresses.insert(id.clone(), address);
         }
     }
+    // Both vectors follow serving identity order. The helper pass adds
+    // builtin addresses for both ordinary and runtime projections.
     ExportClosure {
-        units,
-        addresses: Arc::new(addresses),
+        units: units.into_iter().collect(),
+        addresses: Arc::new(addresses.into_iter().collect()),
     }
 }
 
@@ -79,7 +79,7 @@ fn stored(source: &Arc<BodySource>, unit: &AssemblyUnit<()>) -> AssemblyUnit<Adm
         values: unit.values.clone(),
         builtins: unit.builtins.clone(),
         dependencies: Vec::new(),
-        builtin_identities: unit.builtin_identities.clone(),
+        builtin_identities: Vec::new(),
         has_pack_exports: unit.has_pack_exports,
         annex: unit.annex.for_source(source),
         module: AdmittedModule::new(source.clone(), unit.code, unit.values.clone()),
@@ -94,21 +94,20 @@ struct ReverseCallers<'a> {
 }
 
 impl<'a> ReverseCallers<'a> {
-    fn build(serving: &'a ExportClosure<()>) -> Self {
+    fn build(serving: &'a ExportClosure<()>, out: &mut BTreeMap<Identity, ContentHash>) -> Self {
         let n = serving.units.len();
         let mut ids = Vec::with_capacity(n);
         let mut addr_to_idx = FxHashMap::with_capacity_and_hasher(n, Default::default());
-        let mut addr_iter = serving.addresses.iter().peekable();
-        for (idx, (id, _)) in serving.units.iter().enumerate() {
-            ids.push(id);
-            while addr_iter.peek().is_some_and(|(aid, _)| *aid < id) {
-                addr_iter.next();
-            }
-            if let Some(&(_, &at)) = addr_iter.peek().filter(|(aid, _)| *aid == id) {
-                addr_iter.next();
-                addr_to_idx.insert(at, idx);
+        let mut units = serving.units.keys().peekable();
+        for (id, &at) in serving.addresses.iter() {
+            if let Some(unit) = units.next_if(|unit| *unit == id) {
+                addr_to_idx.insert(at, ids.len());
+                ids.push(unit);
+            } else {
+                out.insert(id.clone(), at);
             }
         }
+        debug_assert_eq!(ids.len(), n);
         let mut counts = vec![0u32; n];
         let mut total = 0usize;
         for unit in serving.units.values() {
@@ -180,22 +179,29 @@ pub(super) fn project(
     let mut retained = retained;
     let prior = retained.as_deref_mut().map(std::mem::take);
     let mut next = Helpers::default();
-    let mut by_address =
-        FxHashMap::with_capacity_and_hasher(serving.addresses.len(), Default::default());
-    let out_addresses = Arc::make_mut(&mut out.addresses);
-    let mut unit_iter = serving.units.keys().peekable();
-    for (id, &at) in serving.addresses.iter() {
-        by_address.insert(at, id);
-        while unit_iter.peek().is_some_and(|uid| *uid < id) {
-            unit_iter.next();
-        }
-        if unit_iter.peek().is_some_and(|uid| *uid == id) {
-            unit_iter.next();
-        } else {
-            out_addresses.insert(id.clone(), at);
+    let callers = ReverseCallers::build(serving, Arc::make_mut(&mut out.addresses));
+    // Both private helpers specialize the same predicates. They differ
+    // only in the values substituted for those predicates.
+    let predicate = |id: &Identity| {
+        let checked = toolchain.binary_search(&id.definition.0.package).is_ok();
+        [
+            (Helper::Install, "class_install_projection"),
+            (Helper::Prepare, "prepare_projection"),
+        ]
+        .into_iter()
+        .find(|(_, name)| crate::placement::runner_member(&id.definition, name, checked))
+        .map(|(role, _)| role)
+    };
+    let mut changed = BTreeSet::new();
+    let mut pending = vec![main, &placement.factory.identity];
+    pending.extend(serving.units.keys().filter(|id| predicate(id).is_some()));
+    while let Some(id) = pending.pop() {
+        if changed.insert(id) {
+            for &caller_idx in callers.callers_of(serving.addresses[id]) {
+                pending.push(callers.ids[caller_idx as usize]);
+            }
         }
     }
-    let callers = ReverseCallers::build(serving);
     let mut project = |helper| {
         project_helper(
             helper,
@@ -203,8 +209,9 @@ pub(super) fn project(
             placement,
             toolchain,
             serving,
-            &by_address,
             &callers,
+            &changed,
+            &|id| predicate(id).map(|role| role == helper),
             source,
             out,
             (prior.as_ref(), &mut next),
@@ -228,34 +235,14 @@ fn project_helper<'a>(
     placement: &wire::Placement,
     toolchain: &[hirsel_core_ids::PackageId],
     serving: &'a ExportClosure<()>,
-    by_address: &FxHashMap<ContentHash, &'a Identity>,
     callers: &ReverseCallers<'a>,
+    changed: &BTreeSet<&'a Identity>,
+    predicate: &impl Fn(&Identity) -> Option<bool>,
     source: &Arc<BodySource>,
     out: &mut ExportClosure<AdmittedModule>,
     (prior, next): (Option<&Helpers>, &mut Helpers),
 ) -> Result<Identity, NativeStop> {
     let factory = &placement.factory.identity;
-    let predicate = |id: &Identity| {
-        let checked = toolchain.binary_search(&id.definition.0.package).is_ok();
-        [
-            (Helper::Install, "class_install_projection"),
-            (Helper::Prepare, "prepare_projection"),
-        ]
-        .into_iter()
-        .find(|(_, name)| crate::placement::runner_member(&id.definition, name, checked))
-        .map(|(role, _)| role == helper)
-    };
-    let mut changed_fast = FxHashSet::default();
-    let mut pending = vec![main, factory];
-    pending.extend(serving.units.keys().filter(|id| predicate(id).is_some()));
-    while let Some(id) = pending.pop() {
-        if changed_fast.insert(id) {
-            for &caller_idx in callers.callers_of(serving.addresses[id]) {
-                pending.push(callers.ids[caller_idx as usize]);
-            }
-        }
-    }
-    let changed: BTreeSet<_> = changed_fast.iter().copied().collect();
     let scope = key(
         "hirsel.place-helper-scope.v1",
         &(
@@ -276,14 +263,14 @@ fn project_helper<'a>(
             continue;
         }
         let unit = &serving.units[id];
-        if !changed_fast.contains(id) {
+        if !changed.contains(id) {
             if out.units.contains_key(id) {
                 continue;
             }
             pending.extend(
                 unit.dependencies
                     .iter()
-                    .filter_map(|at| by_address.get(at).copied()),
+                    .filter_map(|at| callers.addr_to_idx.get(at).map(|&i| callers.ids[i])),
             );
             addresses.insert(id.clone(), serving.addresses[id]);
             out.units.insert(id.clone(), stored(source, unit));
@@ -308,8 +295,8 @@ fn project_helper<'a>(
                 unit,
                 &private_id,
                 factory,
-                &predicate,
-                &changed,
+                predicate,
+                changed,
                 source,
             )?),
         };
@@ -336,7 +323,7 @@ fn project_helper<'a>(
                 values: unit.values.clone(),
                 builtins: unit.builtins.clone(),
                 dependencies: Vec::new(),
-                builtin_identities: unit.builtin_identities.clone(),
+                builtin_identities: Vec::new(),
                 has_pack_exports: row
                     .module
                     .functions

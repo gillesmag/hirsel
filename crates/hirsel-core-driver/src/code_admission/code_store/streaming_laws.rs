@@ -323,9 +323,20 @@ fn an_edited_member_reencodes_only_its_pack_chunk() {
     };
     let dir = tempfile::tempdir().unwrap();
     let store = CodeStore::new(dir.path());
-    let (before, _) = pack_body_bytes(&store, items(usize::MAX)).unwrap();
+    let original = items(usize::MAX);
+    let (before, initial) = pack_body_bytes(&store, original.clone()).unwrap();
     assert!(before.len() >= 4, "{} chunks", before.len());
-    let (after, assignment) = pack_body_bytes(&store, items(7)).unwrap();
+    let edited = original
+        .iter()
+        .position(|(body, ..)| {
+            initial
+                .values()
+                .filter(|&&pack| pack == initial[&body.hash])
+                .count()
+                > 1
+        })
+        .expect("a shared chunk");
+    let (after, assignment) = pack_body_bytes(&store, items(edited)).unwrap();
     let kept = after.iter().filter(|pack| before.contains(pack)).count();
     assert_eq!((after.len(), kept), (before.len(), before.len() - 1));
 
@@ -334,7 +345,22 @@ fn an_edited_member_reencodes_only_its_pack_chunk() {
     let request = crate::working_sets::DevRequest::begin();
     pack_body_bytes(&resident, items(usize::MAX)).unwrap();
     crate::meter::trace::begin();
-    let (warm, warm_assignment) = pack_body_bytes(&resident, items(7)).unwrap();
+    let current = items(edited);
+    let deferred = current
+        .iter()
+        .map(|(body, annex, ..)| (*body, *annex, None))
+        .collect();
+    let mut rebuilt = Vec::new();
+    let (warm, warm_assignment) =
+        crate::code_admission::packed::pack_bodies_with(&resident, deferred, |body, annex| {
+            let (expected, sites, code, bytes) = &current[edited];
+            assert_eq!((body, annex), (*expected, *sites));
+            rebuilt.push(body);
+            Ok((code.clone().into(), bytes.clone()))
+        })
+        .unwrap();
+    assert_eq!(rebuilt, [current[edited].0]);
+    assert!(crate::meter::trace::work("recipe neighbours unpacked") > 0);
     let encoded = crate::meter::trace::work("recipe packs encoded");
     drop(request);
     assert_eq!((warm, warm_assignment, encoded), (after, assignment, 1));
