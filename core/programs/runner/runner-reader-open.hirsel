@@ -26,6 +26,42 @@ pub fn serve_reader_wire[G: send, H: shareable + inert + send](
     tasks: Tasks,
     take target: String,
 ) -> Result[u64, std.wsock.Error] waits {
+    serve_reader_wire_with_digest(
+        take listener,
+        tail,
+        publisher_to,
+        take binding,
+        take entries,
+        n_place,
+        sample,
+        take configuration,
+        window,
+        sessions,
+        time,
+        random,
+        tasks,
+        take target,
+        launch_deployment(),
+    )
+}
+
+fn serve_reader_wire_with_digest[G: send, H: shareable + inert + send](
+    take listener: PlaceFront,
+    tail: Sender[TailInput],
+    publisher_to: PublisherPost,
+    take binding: Option[BindGrant[G]],
+    take entries: Registry[G, H],
+    n_place: u64,
+    sample: StreamTime,
+    take configuration: WireConfig,
+    window: operator.Window,
+    sessions: u64,
+    time: Clock,
+    random: Random,
+    tasks: Tasks,
+    take target: String,
+    take deployment: Bytes,
+) -> Result[u64, std.wsock.Error] waits {
     let mut config = take configuration
     let head = {
         let fence = view listener.fence
@@ -54,7 +90,7 @@ pub fn serve_reader_wire[G: send, H: shareable + inert + send](
         return Error(Network(Reset))
     }
     config.n_service += reader_relay_funding(config.socket.max_frame)
-    let digest: Arc[Bytes] = arc.new(launch_deployment())
+    let digest: Arc[Bytes] = arc.new(take deployment)
     let origin = wire_service_generation(config, time, tasks, take target, take digest)
     let make: scoped[view] fn(
         bool,

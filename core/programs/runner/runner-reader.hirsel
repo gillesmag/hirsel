@@ -673,6 +673,7 @@ type InstalledReaderWire[G: send, H: shareable + inert + send]: send {
     random: Random,
     tasks: Tasks,
     target: String,
+    deployment: Bytes,
 }
 
 fn installed_reader_wire[G: send, H: shareable + inert + send](
@@ -693,8 +694,9 @@ fn installed_reader_wire[G: send, H: shareable + inert + send](
         random,
         tasks,
         target: take target,
+        deployment: take deployment,
     ) = take job
-    let _ = serve_reader_wire(
+    let _ = serve_reader_wire_with_digest(
         take listener,
         tail,
         publisher,
@@ -709,6 +711,7 @@ fn installed_reader_wire[G: send, H: shareable + inert + send](
         random,
         tasks,
         take target,
+        take deployment,
     )
     let _ = channel.send(tail, TailClose)
 }
@@ -873,6 +876,7 @@ fn serve_reader_capture[G: send, H: shareable + inert + send, S: send, A: send](
         random: random,
         tasks: tasks,
         target: clone(fields.target),
+        deployment: deployment_digest(serving_executable(fields), serving_assets(fields)),
     )
     let result: Result[
         Ended,
