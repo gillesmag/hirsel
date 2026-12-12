@@ -374,6 +374,63 @@ fn front_forfeit(mut row: Box[FrontRow], window: Bytes) -> bool noalloc {
     true
 }
 
+// Preflight and scratch reservation belong to the same decode, even when the
+// last byte of a partial message arrives with the start of another frame.
+fn front_row_next(
+    mut row: Box[FrontRow],
+    data: Bytes,
+    mut cursor: u64,
+    mut spare: u64,
+) -> (std.websocket.Event, CreditAmount) {
+    let maximum = row.maximum
+    let fixed = order.min(maximum, std.wsock.RECEIVE_LOAN_BYTES)
+    // A Call sent behind the Hello is judged against the grant its Welcome issues.
+    // Until then it may fill no more than the fixed loan.
+    let stated = row.stated
+    let remaining = if !row.hello {
+        NO_CREDIT
+    } else if stated {
+        CreditAmount(
+            calls: int.saturating_sub(row.granted.calls, row.spent.calls),
+            byte_count: int.saturating_sub(row.granted.byte_count, row.spent.byte_count),
+        )
+    } else {
+        CreditAmount(
+            calls: int.widen(CALLS_MAX),
+            byte_count: int.saturating_sub(fixed, CALL_FRAME_HEADER_BYTES),
+        )
+    }
+    let held = row.scratch
+    let mut reserve = false
+    let decoded = std.websocket.next_admitted(
+        mut row.decoder,
+        data,
+        mut cursor,
+        scoped fn(prefix: u64, have: u64, total: u64, text: bool) -> Result[u64, u16] {
+            let limit = wire_preflight(prefix, have, total, text, remaining, maximum)?
+            let tag: u32 = int.truncate(prefix)
+            if have >= 4u64 && tag != 1u32 {
+                if total <= fixed {
+                    return Ok(fixed)
+                }
+                if !held && !reserve {
+                    if spare < maximum {
+                        return Error(1013u16)
+                    }
+                    reserve = true
+                }
+                return Ok(maximum)
+            }
+            Ok(limit)
+        },
+    )
+    if reserve {
+        row.scratch = true
+        spare -= maximum
+    }
+    (take decoded, remaining)
+}
+
 // Decode this session's next bytes. A message the grant does not cover, a text
 // or malformed frame and an unknown tag end this session alone; the bytes of
 // other sessions in the same take are untouched. None when the Place is gone.
@@ -382,12 +439,15 @@ fn front_row_decode(
     session: u64,
     mut row: Box[FrontRow],
     data: Bytes,
+    start: u64,
+    sampled: Option[u64],
+    take first: Option[(std.websocket.Event, CreditAmount)],
     out: Sender[FrontIn],
 ) -> Option[bool] {
-    let mut cursor = 0u64
+    let mut cursor = start
     let maximum = row.maximum
-    let fixed = order.min(maximum, std.wsock.RECEIVE_LOAN_BYTES)
-    let mut cached_now: Option[u64] = None
+    let mut cached_now = sampled
+    let mut pending = take first
     loop {
         if row.state != Live {
             if row.told {
@@ -419,50 +479,10 @@ fn front_row_decode(
                 return front_dismiss(mut group, session, mut row, Slow, Some(1001u16), false, out)
             }
         }
-        // A Call sent behind the Hello is judged against the grant its Welcome issues.
-        // Until then it may fill no more than the fixed loan.
         let stated = row.stated
-        let remaining = if !row.hello {
-            NO_CREDIT
-        } else if stated {
-            CreditAmount(
-                calls: int.saturating_sub(row.granted.calls, row.spent.calls),
-                byte_count: int.saturating_sub(row.granted.byte_count, row.spent.byte_count),
-            )
-        } else {
-            CreditAmount(
-                calls: int.widen(CALLS_MAX),
-                byte_count: int.saturating_sub(fixed, CALL_FRAME_HEADER_BYTES),
-            )
-        }
-        let held = row.scratch
-        let spare = group.scratch_left
-        let mut reserve = false
-        let decoded = std.websocket.next_admitted(
-            mut row.decoder,
-            data,
-            mut cursor,
-            scoped fn(prefix: u64, have: u64, total: u64, text: bool) -> Result[u64, u16] {
-                let limit = wire_preflight(prefix, have, total, text, remaining, maximum)?
-                let tag: u32 = int.truncate(prefix)
-                if have >= 4u64 && tag != 1u32 {
-                    if total <= fixed {
-                        return Ok(fixed)
-                    }
-                    if !held && !reserve {
-                        if spare < maximum {
-                            return Error(1013u16)
-                        }
-                        reserve = true
-                    }
-                    return Ok(maximum)
-                }
-                Ok(limit)
-            },
-        )
-        if reserve {
-            row.scratch = true
-            group.scratch_left -= maximum
+        let (take decoded, remaining) = match replace(mut pending, None) {
+            Some(take event) => take event,
+            None => front_row_next(mut row, data, mut cursor, mut group.scratch_left),
         }
         if std.websocket.incomplete(row.decoder) {
             if assembly == None {
@@ -618,6 +638,21 @@ fn front_row_decode(
 
 type FrontPieceSource = SharedPiece | RelayedPiece | LocalPiece
 
+fn front_pause_piece(mut row: Box[FrontRow], source: FrontPieceSource) -> bool {
+    if row.state == Live && row.credit == 0u64 && map.len(row.hashes.partial) != 0u64 {
+        // The Start already paid for its pieces. Leave further bytes at the transport
+        // until Serve can take a message instead of accumulating uncovered frames.
+        row.paused_piece = Some(source)
+        return true
+    }
+    false
+}
+
+type FrontPieceRead =
+    MoreBytes(u64)
+    | PausedBytes
+    | DrainBytes(Option[(std.websocket.Event, CreditAmount)])
+
 // Return the next transport loan for a surviving row after it decodes this piece.
 fn front_row_bytes(
     mut group: FrontGroup,
@@ -626,22 +661,54 @@ fn front_row_bytes(
     source: FrontPieceSource,
     out: Sender[FrontIn],
 ) -> bool waits {
-    let Some(take held) = map.remove(mut group.rows, session) else {
-        return true
+    // A continuation that still needs bytes keeps its heap slot and its decoder
+    // in the map. Only return the loan or drain an owned event after the borrow.
+    let clock = group.clock
+    let mut spare = group.scratch_left
+    let mut cursor = 0u64
+    let mut sampled: Option[u64] = None
+    let read = {
+        let deadlines = view group.deadlines
+        map.update(
+            mut group.rows,
+            session,
+            scoped fn(mut row: Box[FrontRow]) -> FrontPieceRead {
+                let Some(i) = row.timer else {
+                    return DrainBytes(None)
+                }
+                if row.state != Live {
+                    return DrainBytes(None)
+                }
+                let now = host.mono_ns(clock)
+                sampled = Some(now)
+                if now >= deadlines[i].at {
+                    return DrainBytes(None)
+                }
+                let (take event, remaining) = front_row_next(mut row, data, mut cursor, mut spare)
+                if let Need = event {
+                    if std.websocket.incomplete(row.decoder) {
+                        if front_pause_piece(mut row, source) {
+                            return PausedBytes
+                        }
+                        return MoreBytes(row.shared_key)
+                    }
+                }
+                DrainBytes(Some((take event, remaining)))
+            },
+        )
     }
-    let mut row = take held
+    group.scratch_left = spare
+    let first = match take read {
+        None => return true,
+        Some(PausedBytes) => return true,
+        Some(MoreBytes(key)) => return front_next_piece(mut group, session, key, source, out),
+        Some(DrainBytes(take ready)) => take ready,
+    }
+    let mut row = option.unwrap(map.remove(mut group.rows, session))
     let id = row.connection
-    let kept = front_row_decode(mut group, session, mut row, data, out)
+    let kept = front_row_decode(mut group, session, mut row, data, cursor, sampled, take first, out)
     let key = row.shared_key
-    let pause = kept == Some(true)
-        && row.state == Live
-        && row.credit == 0u64
-        && map.len(row.hashes.partial) != 0u64
-    if pause {
-        // The Start already paid for its pieces. Leave further bytes at the transport
-        // until Serve can take a message instead of accumulating uncovered frames.
-        row.paused_piece = Some(source)
-    }
+    let pause = kept == Some(true) && front_pause_piece(mut row, source)
     map.insert(mut group.rows, session, take row)
     match kept {
         None => false,
@@ -1209,7 +1276,11 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
         }
         map.insert(mut group.rows, session, take row)
         if live {
-            if !close_queued {
+            if close_queued {
+                // The writer pump already ran. A silent peer supplies no next
+                // event to write Close 1001 before its linger expires.
+                earliest = now
+            } else {
                 let _ = stop_front_client(mut group, id)
             }
         } else {

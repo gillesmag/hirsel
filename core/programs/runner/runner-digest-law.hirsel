@@ -576,3 +576,59 @@ fn front_retired_digest_table_charge(n: Net, c: Clock, tasks: Tasks) -> Result[(
     let _ = task.cancel_join(take group)
     Ok(())
 }
+
+// An isolated malformed Call returns its unused Head half immediately. The
+// other half belongs to the refusal until the writer confirms its Batch.
+@test
+fn single_refusal_holds_credit_until_sent(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    sink: Telemetry,
+) -> Result[(), String] waits {
+    let mut rig = w3c_rig(tasks, clock, random, sink)
+    let stream = w3c_stream(rig, 17u32)
+    let digest = wire_law_digest(rig.owner, 0u32, b"")
+    let (release, returned): (Sender[CreditRelease], Receiver[CreditRelease]) = channel.new(4u64)
+    let mut parts: Deque[CreditParts] = deque.new()
+    deque.push_back(
+        mut parts,
+        credit_parts(release, 7u64, 13u64, CALL_ITEM_HEADER_BYTES, 296u64, Some(digest)),
+    )
+    let generation = rig.owner.seat.place_generation
+    let (take owned, take shared, _writes) = digest_law_seat(mut rig, 1u64, generation)
+    let mut row = take owned
+    let call = single_call(stream, 0u64, 0u32, 10000u32, list.new())
+    let Go(
+        None,
+    ) = wire_owner_input(mut row, shared, take call, host.mono_ns(clock), take parts, None) else {
+        return Error("the owner deferred or bypassed the malformed Call")
+    }
+    digest_law_restore(mut rig, take row, take shared)
+    assert(list.len(rig.work.state.requests.posts) == 0u64)
+    let Error(Empty) = channel.try_receive(rig.requests) else {
+        return Error("a malformed call reached Head")
+    }
+    let batch = option.unwrap(result.unwrap(wire_take_output(rig.owner, mut rig.work)))
+    assert(w3c_answer(batch, 0u64, stream, 0u64, Refused(Malformed(Bad(kind: 0u32, at: 0u64)))))
+    for sent in [false, true] {
+        if sent {
+            wire_sent(mut rig.owner, mut rig.work)
+        }
+        let Ok(CallReleased(part)) = channel.try_receive(returned) else {
+            return Error("missing credit half")
+        }
+        assert(
+            part.epoch == 7u64
+                && part.sequence == 13u64
+                && part.byte_count == 48u32
+                && part.reply_max == 296u32,
+        )
+        let Error(Empty) = channel.try_receive(returned) else {
+            return Error("early or duplicate credit return")
+        }
+    }
+    assert(rig.owner.calls.refusals == 0u64)
+    w3c_close(take rig)
+    Ok(())
+}

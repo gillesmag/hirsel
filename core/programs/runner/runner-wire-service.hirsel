@@ -632,78 +632,78 @@ fn wire_plan_call[G: send, H: shareable + inert + send](
         at: at,
     ) = take pending
     let index: u64 = int.widen(wire_slot)
-    let (caller, key): (Caller, Bytes) = match s.seat.handshake {
-        Open(caller, entries) => {
-            if index >= list.len(entries) {
-                return Ok(PlanRefusal(stream, p, NoEntry))
-            }
-            if let Neither = entries[index].1 {
-                return Ok(PlanRefusal(stream, p, NoEntry))
-            }
-            (clone(caller), clone(entries[index].0))
-        },
-        _ => return Error(1008u16),
+    let Open(caller, entries) = view s.seat.handshake else {
+        return Error(1008u16)
+    }
+    if index >= list.len(entries) {
+        return Ok(PlanRefusal(stream, p, NoEntry))
+    }
+    if let Neither = entries[index].1 {
+        return Ok(PlanRefusal(stream, p, NoEntry))
     }
     let Some(hashed) = digest else {
         return Error(1008u16)
     }
+    let key: View[Bytes] = entries[index].0
     if !wire_origin_allows(r, key, s.seat.ingress) {
         return Ok(PlanRefusal(stream, p, NotAllowed))
     }
-    let mut entries: List[Bytes] = list.new()
-    let copied_entry: Bytes = clone(key)
-    let key_copy = take copied_entry
-    list.push(mut entries, take key_copy)
+    // The open slot names exactly the permitted key. Recheck it against this
+    // Registry, then validate the borrowed argument before owning a Send.
+    let now = host.mono_ns(s.origin.clock)
+    let ordinal = registered_ordinal(r, key)
+    if option.is_none(ordinal) && !map.contains(r.t.gone, key) {
+        return Ok(PlanRefusal(stream, p, NoEntry))
+    }
     let context = admitted(
-        take caller,
+        clone(caller),
         None,
-        take entries,
+        list.new(),
         at,
-        host.mono_ns(s.origin.clock),
+        now,
         s.budget,
         order.max(list.len(arg), s.origin.frame_max),
     )
-    let want = CallWant(
-        digest: hashed,
-        key: take key,
-        stream: stream,
-        p: p,
-        arg: take arg,
-        deadline_ms: deadline_ms,
-    )
-    match prepare(r, context, take want) {
-        Ok(take sent) => {
-            let ordinal = resolved_ordinal(r, sent.key, sent.ordinal)
-            let backing: Bytes = list.with_capacity(ordinal_reply_max(r, ordinal, sent.key))
-            let run = match ordinal_recovery(r, ordinal) {
-                Some(Recovered) => Durable,
-                Some(_) => return Ok(PlanRefusal(stream, p, Malformed(Bad(kind: 6u32, at: 0u64)))),
-                None => match ordinal_adapter(r, ordinal) {
-                    Some(Compute(_)) => Computed(call(r, sent.key, sent.arg)),
-                    Some(Granted(launch)) => match s.head {
-                        ReaderHead(_) => Launched,
-                        CrossHead(port) => if port.has_call_grants {
-                            list.push(mut s.calls.launches, launch());
-                            Launched
-                        } else {
-                            Uncallable
-                        },
-                        LifecycleHead(_) => match s.grants {
-                            Some(grant) if call_grant_allows(grant, r, sent.key) => {
-                                list.push(mut s.calls.launches, launch());
-                                Launched
-                            },
-                            _ => Uncallable,
-                        },
+    let deadline = match validate_admitted_call_ordinal(
+        r,
+        context,
+        ordinal,
+        arg,
+        int.widen(deadline_ms),
+    ) {
+        Ok(end) => end,
+        Error(take why) => return Ok(PlanRefusal(stream, p, take why)),
+    }
+    let maximum = ordinal_reply_max(r, ordinal, key)
+    let mut sent = prepare_send(context, maximum, clone(key), stream, p, take arg, deadline, hashed)
+    sent.ordinal = ordinal_hint(ordinal)
+    let backing: Bytes = list.with_capacity(maximum)
+    let run = match ordinal_recovery(r, ordinal) {
+        Some(Recovered) => Durable,
+        Some(_) => return Ok(PlanRefusal(stream, p, Malformed(Bad(kind: 6u32, at: 0u64)))),
+        None => match ordinal_adapter(r, ordinal) {
+            Some(Compute(_)) => Computed(call(r, sent.key, sent.arg)),
+            Some(Granted(launch)) => match s.head {
+                ReaderHead(_) => Launched,
+                CrossHead(port) => if port.has_call_grants {
+                    list.push(mut s.calls.launches, launch());
+                    Launched
+                } else {
+                    Uncallable
+                },
+                LifecycleHead(_) => match s.grants {
+                    Some(grant) if call_grant_allows(grant, r, sent.key) => {
+                        list.push(mut s.calls.launches, launch());
+                        Launched
                     },
-                    None => Durable,
                     _ => Uncallable,
                 },
-            }
-            Ok(PlannedCall(take sent, stream, take backing, take run, at))
+            },
+            None => Durable,
+            _ => Uncallable,
         },
-        Error(take why) => Ok(PlanRefusal(stream, p, take why)),
     }
+    Ok(PlannedCall(take sent, stream, take backing, take run, at))
 }
 
 fn wire_apply_plan[G: send](
@@ -1298,6 +1298,7 @@ fn wire_service_allocate[G: send, H: shareable + inert + send](
         RebindSession(_) => Ok(Rebound(wire_digest_slots(s, keys))),
         PlanCall => {
             let queued = replace(mut s.calls.pending, list.new())
+            let single = list.len(queued) == 1u64
             let mut plans: Deque[ServicePlan] = deque.new()
             let mut needs_owner = false
             for take call_item in queued {
@@ -1322,6 +1323,11 @@ fn wire_service_allocate[G: send, H: shareable + inert + send](
                         at,
                     )?,
 
+                }
+                if single {
+                    if let PlanRefusal(..) = planned {
+                        return Ok(take planned)
+                    }
                 }
                 if let PlannedCall(_, _, _, Launched, _) = planned {
                     needs_owner = true

@@ -1570,7 +1570,7 @@ fn front_assembly_wire_layout() -> Result[(), ()] {
 }
 
 fn front_assembly_fragment() -> Bytes {
-    let mut frame = framed_law_frame(2u8, b"\x00\x00\x00\x00a")
+    let mut frame = framed_law_frame(2u8, b"\x00\x00\x00\x00\x00\x00\x00\x00a")
     list.append(mut frame, framed_law_frame(137u8, b"p"))
     take frame
 }
@@ -1631,7 +1631,11 @@ fn front_assembly_orders_and_cancels(watchdog: Clock, tasks: Tasks) -> Result[()
     let Some(Messages(spans, data)) = row_law_receive_until(mut law, until) else {
         return Error("the final byte before expiry did not complete the message")
     }
-    assert(list.len(spans) == 1u64 && spans[0u64].0 == renewed && data == b"\x00\x00\x00\x00ab")
+    assert(
+        list.len(spans) == 1u64
+            && spans[0u64].0 == renewed
+            && data == b"\x00\x00\x00\x00\x00\x00\x00\x00ab",
+    )
     let Some(Control(next_ping, 9u8, _)) = row_law_receive_until(mut law, until) else {
         return Error("the second fragment did not reach the renewed row")
     }
@@ -1643,7 +1647,9 @@ fn front_assembly_orders_and_cancels(watchdog: Clock, tasks: Tasks) -> Result[()
     }
     assert(first == short)
     let mut drain: Bytes = list.with_capacity(4u64)
-    assert(result.unwrap(host.recv_bounded(mut short_reader, mut drain, 4u64, until)) == 0u64)
+    assert(read_exact(mut short_reader, mut drain, 4u64, until))
+    assert(drain == b"\x88\x02\x03\xe9")
+    list.clear(mut drain)
 
     assert(edge_law_send_all(mut long_writer, framed_law_frame(128u8, b"c"), until))
     let Some(Messages(long_spans, long_data)) = row_law_receive_until(mut law, until) else {
@@ -1652,7 +1658,7 @@ fn front_assembly_orders_and_cancels(watchdog: Clock, tasks: Tasks) -> Result[()
     assert(
         list.len(long_spans) == 1u64
             && long_spans[0u64].0 == long
-            && long_data == b"\x00\x00\x00\x00ac",
+            && long_data == b"\x00\x00\x00\x00\x00\x00\x00\x00ac",
     )
 
     core.clock.advance_to(mut time, 19999999u64)
@@ -1660,6 +1666,13 @@ fn front_assembly_orders_and_cancels(watchdog: Clock, tasks: Tasks) -> Result[()
         return Error("the next partial message did not get its own deadline")
     }
     assert(last == renewed)
+    assert(read_exact(mut renew_reader, mut drain, 4u64, until))
+    assert(drain == b"\x88\x02\x03\xe9")
+    list.clear(mut drain)
+    // The peers stay silent through their respective 1000 ms close waits.
+    core.clock.advance_to(mut time, 1010000000u64)
+    assert(result.unwrap(host.recv_bounded(mut short_reader, mut drain, 4u64, until)) == 0u64)
+    core.clock.advance_to(mut time, 1019999999u64)
     assert(result.unwrap(host.recv_bounded(mut renew_reader, mut drain, 4u64, until)) == 0u64)
     let FramedLaw(group: take group, ..) = take law
     let _ = task.cancel_join(take group)
@@ -1736,17 +1749,30 @@ fn front_assembly_local_storage(watchdog: Clock, tasks: Tasks) -> Result[(), Str
         return Error("the holding dial's partial message never armed")
     }
     assert(held == first)
-    for _ in 0u64 .. 2048u64 {
+    for cycle in 0u64 .. 2048u64 {
         result.unwrap(conn.send(sending, front_assembly_fragment()))
         let Some(Control(id, 9u8, _)) = local_guard_receive_until(reports, until) else {
             return Error("the cycling dial did not get its Ping")
         }
         assert(id == cycling)
-        result.unwrap(conn.send(sending, framed_law_frame(128u8, b"b")))
+        let last = framed_law_frame(128u8, b"b")
+        if cycle == 0u64 {
+            // Split the continuation header and mask across transport loans.
+            for (lo, hi) in [(0u64, 2u64), (2u64, 6u64), (6u64, 7u64)] {
+                let piece: Bytes = clone(list.slice(last, lo, hi))
+                result.unwrap(conn.send(sending, take piece))
+            }
+        } else {
+            result.unwrap(conn.send(sending, take last))
+        }
         let Some(Messages(spans, data)) = local_guard_receive_until(reports, until) else {
             return Error("the cycling dial did not complete its message")
         }
-        assert(list.len(spans) == 1u64 && spans[0u64].0 == cycling && data == b"\x00\x00\x00\x00ab")
+        assert(
+            list.len(spans) == 1u64
+                && spans[0u64].0 == cycling
+                && data == b"\x00\x00\x00\x00\x00\x00\x00\x00ab",
+        )
     }
     let sample = result.unwrap(front_group_measure(control, until))
     assert(sample.rows == 2u64 && sample.row_deadlines == 1u64)
@@ -1755,6 +1781,8 @@ fn front_assembly_local_storage(watchdog: Clock, tasks: Tasks) -> Result[(), Str
         return Error("the silent local dial did not wake at its deadline")
     }
     assert(id == first)
+    assert(result.unwrap(conn.receive_until(holder, until)) == b"\x88\x02\x03\xe9")
+    core.clock.advance_to(mut time, 1010000000u64)
     let Error(Closed) = conn.receive_until(holder, until) else {
         return Error("the timed-out dial transport stayed open")
     }

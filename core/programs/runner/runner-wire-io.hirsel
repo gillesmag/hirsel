@@ -741,7 +741,14 @@ fn wire_apply_call_input[C: send](
                 return Ok((take immediate, deque.new()))
             }
             work.state.requests.plan_call = false
-            allocate(mut service.context, PlanCall)?
+            let planned = allocate(mut service.context, PlanCall)?
+            // A lone refusal skips PlannedCalls. Give it the same owner's credit
+            // here so its V1 mark still holds the loan until writer completion.
+            if let PlanRefusal(..) = planned {
+                let popped = deque.pop_front(mut work.state.requests.call_credits)
+                work.state.requests.active_credit = popped
+            }
+            take planned
         },
         BatchPlans(take pending) => PlannedCalls(take pending, true),
     }
