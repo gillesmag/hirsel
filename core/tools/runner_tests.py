@@ -118,6 +118,10 @@ def charged(args, root, work, engine, module, modes, figure, cc=None, entry=None
                '--logical-charge-report', str(charges), '-o', str(binary)]
     if module in ('runner_rss', 'runner_cover'):
         command += ['--grant', 'Tasks', '--grant', 'Telemetry', '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535']
+    if module == 'runner_rss':
+        # L4 compares whole-run peaks exactly; parallel workers let the client's socket read
+        # overlap the head's transaction in some runs and not others.
+        command += ['--set', 'build.workers=1']
     if engine == 'llvm':
         command.extend(['--release', '--set', 'build.root_limit=67108864'])
     if cc or args.cc:
