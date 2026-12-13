@@ -1,24 +1,65 @@
+/// The Store registration allowance `default_policy` gives: 16 MiB (DRV-5 "Sizing and identity").
+pub const DEFAULT_STORE_ALLOWANCE: u64 = 16777216
+
+/// What a Place's Store phases are sized by (DRV-5): its Store settings, its trigger
+/// declarations and its registration allowance. A pure value: no directory, credential,
+/// network grant, listener, Wire, mint or member. Install, class install, prepare and the
+/// Store operations reserve their Store from it and the selected backing alone.
+pub type StorePolicy: send {
+    settings: store.Settings,
+    triggers: triggers.Entries,
+    /// The registration allowance, in bytes. `1 <= allowance <= effective executable root`,
+    /// checked once by `store_access`.
+    allowance: u64,
+}
+
+/// Normal Store settings, no triggers and a 16,777,216-byte allowance.
+pub fn default_policy() -> StorePolicy {
+    StorePolicy(
+        settings: store.default_settings(),
+        triggers: triggers.empty_entries(),
+        allowance: DEFAULT_STORE_ALLOWANCE,
+    )
+}
+
 // What a Store-only phase reaches: install, class install, prepare and the Store operations.
-// The selected backing, the pure registration, schema and trigger declarations, and the
+// The selected backing, the pure registration and schema, the Store policy, and the
 // Store-opening grants Clock, Random and Tasks. No Net, listener, telemetry, Wire, mint,
 // grant or member: a Store-only phase cannot reach a serving input through this record.
+// Only `store_access` builds one, so its policy's allowance is already admitted.
 type StoreAccess[G: send, H: shareable + inert + send]: send {
     backing: Backing,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
-    triggers: triggers.Entries,
+    policy: StorePolicy,
     tasks: Tasks,
     clock: Clock,
     random: Random,
 }
 
-// The Store-only projection of a launch's configuration. Every serving field drops here,
-// before the phase opens its Store.
+// The one allowance check: `1 <= allowance <= root`, where root is the calling task's byte
+// grant (the executable root for an entry). A zero allowance is one that was not given.
+fn admit_allowance(allowance: u64) -> Result[u64, StartError] {
+    if allowance == 0u64 {
+        return Error(Missing("allowance"))
+    }
+    let (_, root) = current_byte_grant()
+    if allowance > root {
+        return Error(hosting_shortage(Capacity(requested: allowance, available: root)))
+    }
+    Ok(allowance)
+}
+
+// The Store-only projection of a launch's configuration at the phase's effective allowance.
+// Every serving field drops here, before the phase sizes or opens its Store.
 fn store_access[G: send, H: shareable + inert + send, S: send, A: send](
     take p: PlaceRun[G, H, S, A],
-) -> StoreAccess[G, H] {
+    allowance: u64,
+) -> Result[StoreAccess[G, H], StartError] {
+    let admitted = admit_allowance(allowance)?
     let PlaceRun(
         backing: take backing,
+        sizes: take sizes,
         place: place,
         schema: schema,
         triggers: take declared,
@@ -32,13 +73,36 @@ fn store_access[G: send, H: shareable + inert + send, S: send, A: send](
         ServeTriggers(Some(TriggerConfig(entries: take listed, ..))) => take listed,
         ServeTriggers(None) => triggers.empty_entries(),
     }
-    StoreAccess(
+    Ok(StoreAccess(
         backing: take backing,
         place: place,
         schema: schema,
-        triggers: take entries,
+        policy: StorePolicy(settings: take sizes, triggers: take entries, allowance: admitted),
         tasks: tasks,
         clock: clock,
         random: random,
-    )
+    ))
+}
+
+// The Store Opening of a Store-only phase, from its access alone. `held` is what the calling
+// task holds of the Place's activation (the allowance when it registered, else nothing).
+// The phase runs operate's own state and, for a persistent backing, one transfer batch
+// beside its Store; no head, Front, Wire, room, mint or HTTP term (RUNNER-SPEC §12.1
+// "Launch modes").
+fn reserve_offline_store[G: send, H: shareable + inert + send](
+    access: StoreAccess[G, H],
+    held: u64,
+    report: scoped fn(store.Shortage, Capacity) -> () waits,
+) -> Result[store.Opening, StartError] waits {
+    let sizes = access.policy.settings
+    let transfer = host_transfer_bytes(access.backing, sizes) ?=> hosting_shortage
+    let operating = add_place_bytes(OPERATE_OWN_BYTES, transfer) ?=> hosting_shortage
+    let (
+        take options,
+        _,
+        _,
+        _,
+        _,
+    ) = fund_place_store(operating, 0u64, held, access.backing, access.clock, sizes, true, report)?
+    Ok(take options)
 }

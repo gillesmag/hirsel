@@ -9,25 +9,15 @@ pub fn prepare_place[G: send, H: shareable + inert + send, A: send](
 ) -> Result[Ended, StartError] waits {
     let p = store_run(take setup)
     let n_place = launch_n_place(p.n_place)
-    let (
-        take options,
-        _,
-        _,
-        _,
-        _,
-    ) = reserve_place_store(
-        shape_of(placed(p.place, n_place)),
-        operator.defaults(),
-        p,
+    let access = store_access(take p, n_place)?
+    let options = reserve_offline_store(
+        access,
         n_place,
-        n_place,
-        true,
         scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
             report_store_shortage(Some(errors), short, cap)
         },
     )?
-    let held = p.n_place
-    prepare_placed(store_access(take p), take options, held, take attempt, take image, take fates)
+    prepare_placed(take access, take options, n_place, take attempt, take image, take fates)
 }
 
 // The fates arrive as the launch's value-codec bytes; ones that do not decode,
@@ -79,7 +69,7 @@ fn prepare_setup[G: send, H: shareable + inert + send](
         schema: schema,
         clock: clock,
         tasks: tasks,
-        triggers: take entries,
+        policy: StorePolicy(triggers: take entries, ..),
         ..,
     ) = take p
     let Disk(scratch, ..) = view backing.source else {
@@ -166,25 +156,16 @@ fn run_packed_prepare[G: send, H: shareable + inert + send, A: send](
         attempt: take attempt,
         ..,
     ) = take fields
-    let (
-        take options,
-        _,
-        _,
-        _,
-        _,
-    ) = reserve_place_store(
-        shape_of(placed(p.place, n_place)),
-        operator.defaults(),
-        p,
+    let access = store_access(take p, n_place) ?=> Start
+    let options = reserve_offline_store(
+        access,
         n_place,
-        n_place,
-        true,
         scoped fn(_short: store.Shortage, _cap: Capacity) -> () {},
     )
         ?=> Start
     let image = ReleaseImage(revision: take revision, digest: clone(digest), target: take target)
     let setup = prepare_setup(
-        store_access(take p),
+        take access,
         take options,
         n_place,
         take attempt,

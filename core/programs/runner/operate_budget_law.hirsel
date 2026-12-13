@@ -1418,3 +1418,87 @@ fn room_zero_relay_reports_n_relay(
     ready_cfg.session = place_wire_for_root(ready_cfg, 134217728u64) ?=> |e| start_text(e)
     open_sized_place(take ready_cfg, 0u64)
 }
+
+fn offline_opening(take access: StoreAccess[(), ()]) -> Result[(), StartError] waits {
+    let held = access.policy.allowance
+    let _ = reserve_offline_store(
+        access,
+        held,
+        scoped fn(_short: store.Shortage, _cap: Capacity) -> () {},
+    )?
+    Ok(())
+}
+
+fn policy_access(c: Clock, r: Random, tasks: Tasks) -> StoreAccess[(), ()] {
+    StoreAccess(
+        backing: memory_backing(),
+        place: code.describe(empty_place),
+        schema: code.describe(empty_schema),
+        policy: default_policy(),
+        tasks: tasks,
+        clock: c,
+        random: r,
+    )
+}
+
+/// bug: install, prepare, class install and the Store operations sized their Store from the
+/// serving configuration (head, Front, Wire pool, rooms, HTTP), so an offline phase could not
+/// run without one and was refused at the serving grant.
+/// oracle: RUNNER-SPEC §12.1 "Launch modes" and DRV-5: with `default_policy()` and no serving
+/// input, the phase prices operate's own 256 KiB, the 64 KiB keep, the 16 MiB allowance it
+/// holds and the Memory writer's 2 MiB + 12816 + 8192 (as `startup_binding_grant`). A child
+/// granted exactly that opens; one byte less is refused naming it.
+@test
+fn offline_store_policy(c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
+    let writer = 2 * 1048576u64 + 12816u64 + 8192u64
+    let need = 262144u64 + 65536u64 + 16777216u64 + writer
+    let short = task.spawn(tasks, bytes need - 1u64, policy_access(c, r, tasks), offline_opening)
+    let refused = result.unwrap(task.join(take short))
+    let Error(problem) = view refused else {
+        return Error("an offline phase opened one byte under its minimum")
+    }
+    let Full(capacity) = view problem else {
+        return Error(start_text(problem))
+    }
+    if capacity.grant != HostingTask || capacity.minimum != need {
+        return Error(start_text(problem))
+    }
+    let exact = task.spawn(tasks, bytes need, policy_access(c, r, tasks), offline_opening)
+    match result.unwrap(task.join(take exact)) {
+        Ok(()) => Ok(()),
+        Error(problem) => Error(start_text(problem)),
+    }
+}
+
+/// bug: a zero allowance, or one above the executable root, reached registration and the Store.
+/// oracle: DRV-5 "Sizing and identity": `1 <= allowance <= effective executable root`, with
+/// the root read from `runtime.root_limit()`. Zero is an allowance not given. `store_access`
+/// runs this check and builds the only `StoreAccess`, so no phase checks it again.
+@test
+fn store_policy_allowance_bounds() -> Result[(), String] {
+    let root = runtime.root_limit()
+    let Error(Missing(field)) = admit_allowance(0u64) else {
+        return Error("a zero allowance was admitted")
+    }
+    if field != "allowance" {
+        return Error(field)
+    }
+    for allowance in [1u64, root] {
+        match admit_allowance(allowance) {
+            Ok(kept) if kept == allowance => {},
+            Ok(kept) => return Error("allowance \(allowance) became \(kept)"),
+            Error(problem) => return Error(start_text(problem)),
+        }
+    }
+    let over = admit_allowance(root + 1u64)
+    let Error(Full(capacity)) = view over else {
+        return Error("an allowance above the root was admitted")
+    }
+    if capacity.grant != ExecutableRoot
+        || capacity.requested != root + 1u64
+        || capacity.available != root
+        || capacity.minimum != root + 1u64 {
+        return Error(start_text(Full(clone(capacity))))
+    }
+    Ok(())
+}

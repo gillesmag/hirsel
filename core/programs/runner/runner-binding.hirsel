@@ -673,16 +673,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: se
 ) -> Result[Ended, StartError] waits {
     let mut p = take config
     if stores_only(launch, p.selection) {
-        let shape = activation_shape(made)
-        return store_launch(
-            launch,
-            shape,
-            head_owner(activation_owners(mut made)),
-            take p,
-            report,
-            kept,
-            settings,
-        )
+        return store_launch(launch, head_owner(activation_owners(mut made)), take p, report, kept)
     }
     let n_place = if launch.n_place_explicit {
         launch.n_place
@@ -774,12 +765,10 @@ fn stores_only(launch: LaunchEnv, selection: Selection) -> bool {
 // and takes no Front, so a factory that reaches it stays inside the serving mask (PACK-7).
 fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](
     launch: LaunchEnv,
-    shape: Shape[G],
     take head: Result[Registry[G, H], RegisterError],
     take p: PlaceRun[G, H, S, A],
     report: Option[Stderr],
     kept: u64,
-    settings: operator.BoundPlace,
 ) -> Result[Ended, StartError] waits {
     let n_place = if launch.n_place_explicit {
         launch.n_place
@@ -793,13 +782,19 @@ fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](
         (None, None) => None,
     }
     store_op_header(launch.store_op)?
-    let sized_store = reserve_place_store(
-        shape,
-        settings,
-        p,
-        n_place,
+    let selected: Selection = clone(p.selection)
+    let access = match store_access(take p, n_place) {
+        Ok(take admitted) => take admitted,
+        Error(take e) => {
+            if let Some(_) = install {
+                return finish_install(Error(take e))
+            }
+            return Error(take e)
+        },
+    }
+    let sized_store = reserve_offline_store(
+        access,
         kept,
-        true,
         scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
             if let DryRun = launch.store_op {
                 let _ = launch_emit(string.as_bytes(shortage_text(short, cap)))
@@ -808,8 +803,8 @@ fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](
             }
         },
     )
-    let (take options, _, _, _, _) = match take sized_store {
-        Ok(take reservation) => take reservation,
+    let options = match take sized_store {
+        Ok(take opening) => take opening,
         Error(take e) => {
             if let Some(_) = install {
                 return finish_install(Error(take e))
@@ -817,8 +812,6 @@ fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](
             return Error(take e)
         },
     }
-    let selected: Selection = clone(p.selection)
-    let access = store_access(take p)
     if operates(launch.store_op) {
         return run_store_op(access, take options, n_place, launch.store_op)
     }
