@@ -293,7 +293,7 @@ fn test_fork_directory_founder_refuses_successor(
     deploy_result(b6_put_at(mut advancing, child_rows, 2, b"successor", B6_T0 + 2000))?
     let advanced = version(snapshot(advancing))
     assert(advanced > point.main_version)
-    deploy_result(close(take advancing))?
+    deploy_result(close_without_cut(take advancing))?
     let (_, take installed) = deploy_result(read_page_manifest_file(child))?
     assert(installed.generation == 1 && installed.first_live == 1)
     let first = deploy_result(failure_result_from_rep(manifest.journal_path(1, "")))?
