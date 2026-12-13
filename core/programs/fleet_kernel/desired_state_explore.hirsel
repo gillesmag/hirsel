@@ -1,0 +1,595 @@
+pub type Claim: plain + key = First | Second | Third
+
+pub type Step: plain + key =
+    Edit(u64, u64)
+    | Move(u64, u64, u64)
+    | Cas(Claim)
+    | Read
+    | Resign(u64, u64, u64, u64)
+    | Crash
+    | Restart
+
+type Seen = std.model.Seen[register_model.RegLabel, register_model.RegObs]
+
+const NODES: u64 = 3
+
+const FIXED_GENERATIONS: u64 = 5
+
+const OPEN_GENERATIONS: u64 = 3
+
+type Fixture {
+    st: move_kernel.State,
+    reg: move_kernel.HeadView,
+    faulty: bool,
+    crashed: bool,
+    last: List[move_kernel.Action],
+    claims: List[move_kernel.ClaimAuth],
+    tried: List[bool],
+    outstanding: List[move_kernel.ClaimAuth],
+    desired_node: u64,
+    desired_generation: u64,
+    edited_under_permit: bool,
+    edit_then_restart: bool,
+    attempted: List[Step],
+    trace: List[Seen]
+}
+
+fn fixture(faulty: bool) -> Fixture {
+    let reg = genesis_head()
+    Fixture(
+        st: move_kernel.init_state(200, 1, 1, 1, reg),
+        reg: reg,
+        faulty: faulty,
+        crashed: false,
+        last: list.new(),
+        claims: list.new(),
+        tried: list.new(),
+        outstanding: list.new(),
+        desired_node: 1,
+        desired_generation: 0,
+        edited_under_permit: false,
+        edit_then_restart: false,
+        attempted: list.new(),
+        trace: list.new(),
+    )
+}
+
+fn claim_index(c: Claim) -> u64 {
+    match c {
+        First => 0,
+        Second => 1,
+        Third => 2,
+    }
+}
+
+fn claim_name(i: u64) -> Claim {
+    if i == 0 {
+        First
+    } else if i == 1 {
+        Second
+    } else {
+        Third
+    }
+}
+
+fn menu(fx: Fixture, open: bool) -> List[Step] {
+    let mut out: List[Step] = list.new()
+    if fx.crashed {
+        list.push(mut out, Restart)
+        return take out
+    }
+    let generations = if open {
+        OPEN_GENERATIONS
+    } else {
+        FIXED_GENERATIONS
+    }
+    for node in 1u64 ..= NODES {
+        for generation in 1u64 ..= generations {
+            list.push(mut out, Edit(node, generation))
+        }
+    }
+    let incarnations = if open {
+        1u64
+    } else {
+        NODES
+    }
+    for node in 1u64 ..= NODES {
+        for incarnation in 1u64 ..= incarnations {
+            for generation in 1u64 ..= generations {
+                list.push(mut out, Move(node, incarnation, generation))
+            }
+        }
+    }
+    if !open {
+        for i in 0 .. list.len(fx.claims) {
+            if !fx.tried[i] {
+                list.push(mut out, Cas(claim_name(i)))
+            }
+        }
+        list.push(mut out, Read)
+        let node = fx.st.incumbent_node
+        let from = fx.st.incumbent_incarnation
+        for generation in 1u64 ..= FIXED_GENERATIONS + 1 {
+            list.push(mut out, Resign(node, from, from + 1, generation))
+        }
+    }
+    list.push(mut out, Crash)
+    take out
+}
+
+fn show_step(s: Step, mut out: String) {
+    match s {
+        Edit(n, g) => string.push(mut out, "Edit(\(n), \(g))"),
+        Move(n, i, g) => string.push(mut out, "Move(\(n), \(i), \(g))"),
+        Cas(c) => string.push(mut out, "Cas(\(claim_index(c)))"),
+        Read => string.push(mut out, "Read"),
+        Resign(n, f, t, g) => string.push(mut out, "Resign(\(n), \(f), \(t), \(g))"),
+        Crash => string.push(mut out, "Crash"),
+        Restart => string.push(mut out, "Restart"),
+    }
+}
+
+fn failure(fx: Fixture, code: String, detail: String) -> String {
+    let mut out = string.from(code)
+    string.push(mut out, ": ")
+    string.push(mut out, detail)
+    string.push(mut out, " after [")
+    let mut sep = ""
+    for s in fx.attempted {
+        string.push(mut out, sep)
+        show_step(s, mut out)
+        sep = ", "
+    }
+    string.push(mut out, "]")
+    take out
+}
+
+fn reg_permit_attempt(head: move_kernel.HeadView) -> u64 {
+    match head.origin {
+        Some(o) => o.permit_attempt.lo,
+        None => 0,
+    }
+}
+
+fn reg_origin_attempt(head: move_kernel.HeadView) -> u64 {
+    match head.origin {
+        Some(o) => o.attempt.lo,
+        None => 0,
+    }
+}
+
+fn seen(
+    label: register_model.RegLabel,
+    epoch: u64,
+    attempt: u64,
+    permit_attempt: u64,
+    class: u8,
+) -> Seen {
+    std.model.Seen(
+        hint: label,
+        seen: register_model.RegObs(
+            epoch: epoch,
+            attempt: attempt,
+            permit_attempt: permit_attempt,
+            class: class,
+        ),
+    )
+}
+
+fn issued_claims(actions: List[move_kernel.Action]) -> List[move_kernel.ClaimAuth] {
+    let mut out: List[move_kernel.ClaimAuth] = list.new()
+    for act in actions {
+        if let EmitOutbox(entry) = act {
+            if let IssueClaim(_, _, _, auth) = entry.cmd {
+                list.push(mut out, auth)
+            }
+        }
+    }
+    take out
+}
+
+fn kernel_step(mut fx: Fixture, ev: move_kernel.Event) {
+    let (next, actions) = move_kernel.step(clone(fx.st), ev)
+    fx.st = next
+    fx.last = actions
+}
+
+fn drop_edited_permits(mut st: move_kernel.State) {
+    list.clear(mut st.open_permits)
+    let mut kept: List[move_kernel.OutboxEntry] = list.new()
+    for entry in st.outbox {
+        if let IssueClaim(_, _, _, _) = entry.cmd {} else {
+            list.push(mut kept, entry)
+        }
+    }
+    st.outbox = kept
+}
+
+fn same_claims(a: List[move_kernel.ClaimAuth], b: List[move_kernel.ClaimAuth]) -> bool {
+    if list.len(a) != list.len(b) {
+        return false
+    }
+    for x in a {
+        let mut hit = false
+        for y in b {
+            if x == y {
+                hit = true
+            }
+        }
+        if !hit {
+            return false
+        }
+    }
+    true
+}
+
+fn observe_issue(mut fx: Fixture, node: u64, generation: u64) -> Result[(), String] {
+    let issued = issued_claims(fx.last)
+    if list.len(issued) > 1 {
+        return Error(failure(fx, "claim-burst", "one request issued several claims"))
+    }
+    for auth in issued {
+        let Some(expect) = auth.expect else {
+            return Error(failure(fx, "claim-shape", "a Permit claim carried no expected head"))
+        }
+        if list.len(fx.claims) >= 3 {
+            return Error(failure(fx, "claim-bound", "more claims than the fixture names"))
+        }
+        list.push(mut fx.claims, auth)
+        list.push(mut fx.tried, false)
+        list.push(mut fx.outstanding, auth)
+        list.push(
+            mut fx.trace,
+            seen(
+                LAuth,
+                expect.epoch,
+                auth.attempt.lo,
+                reg_permit_attempt(fx.reg),
+                register_model.CLASS_PERMIT,
+            ),
+        )
+        if generation > fx.desired_generation {
+            fx.desired_generation = generation
+            fx.desired_node = node
+        }
+    }
+    Ok(())
+}
+
+fn observe_settle(mut fx: Fixture) {
+    let mut won = false
+    let mut settled: List[move_kernel.Id16] = list.new()
+    for act in fx.last {
+        match act {
+            Observe(ObsSettledWon(attempt, _, _)) => {
+                won = true
+                list.push(mut settled, attempt)
+            },
+            Observe(ObsSettledDead(attempt, _)) => list.push(mut settled, attempt),
+            _ => {},
+        }
+    }
+    if list.len(settled) == 0 {
+        return
+    }
+    let mut still: List[move_kernel.ClaimAuth] = list.new()
+    for auth in fx.outstanding {
+        let mut gone = false
+        for attempt in settled {
+            if auth.attempt == attempt {
+                gone = true
+            }
+        }
+        if !gone {
+            list.push(mut still, auth)
+        }
+    }
+    if list.len(still) == 0 {
+        fx.edited_under_permit = false
+    }
+    fx.outstanding = still
+    let label: register_model.RegLabel = if won {
+        LSettleWon
+    } else {
+        LSettleDead
+    }
+    let class = if won {
+        register_model.CLASS_PERMIT
+    } else {
+        register_model.CLASS_CONTINUE
+    }
+    list.push(
+        mut fx.trace,
+        seen(
+            label,
+            fx.reg.pair.epoch,
+            reg_origin_attempt(fx.reg),
+            reg_permit_attempt(fx.reg),
+            class,
+        ),
+    )
+}
+
+fn attempt(mut fx: Fixture, s: Step) -> Result[(), String] {
+    list.push(mut fx.attempted, s)
+    match s {
+        Edit(node, generation) => {
+            kernel_step(mut fx, DesiredEdit(node, generation))
+            if generation > fx.desired_generation {
+                fx.desired_node = node
+                fx.desired_generation = generation
+                if list.len(fx.outstanding) != 0 {
+                    fx.edited_under_permit = true
+                }
+            }
+        },
+        Move(node, incarnation, generation) => {
+            kernel_step(mut fx, RequestMove(node, incarnation, generation, 1))
+            observe_issue(mut fx, node, generation)?
+        },
+        Cas(c) => {
+            let i = claim_index(c)
+            fx.tried[i] = true
+            let auth = fx.claims[i]
+            match open_head(mut fx.reg, auth) {
+                Ok(
+                    head,
+                ) => list.push(
+                    mut fx.trace,
+                    seen(
+                        LCasWon,
+                        head.pair.epoch,
+                        auth.attempt.lo,
+                        reg_permit_attempt(head),
+                        register_model.CLASS_PERMIT,
+                    ),
+                ),
+                Error(
+                    _,
+                ) => list.push(
+                    mut fx.trace,
+                    seen(
+                        LCasSuperseded,
+                        fx.reg.pair.epoch,
+                        auth.attempt.lo,
+                        reg_permit_attempt(fx.reg),
+                        register_model.CLASS_PERMIT,
+                    ),
+                ),
+            }
+            fx.last = list.new()
+        },
+        Read => {
+            let head = fx.reg
+            kernel_step(mut fx, HeadRead(head))
+            observe_settle(mut fx)
+        },
+        Resign(node, from, to, generation) => {
+            kernel_step(mut fx, OrderResigned(node, from, to, generation))
+            for act in fx.last {
+                if let Observe(ObsOrderResigned(_, _, g)) = act {
+                    if g > fx.desired_generation {
+                        fx.desired_node = node
+                        fx.desired_generation = g
+                    }
+                }
+            }
+        },
+        Crash => {
+            kernel_step(mut fx, Crash)
+            fx.crashed = true
+        },
+        Restart => {
+            if fx.faulty && fx.edited_under_permit {
+                drop_edited_permits(mut fx.st)
+            }
+            kernel_step(mut fx, Restart)
+            fx.crashed = false
+            let replayed = issued_claims(fx.last)
+            if list.len(fx.outstanding) != 0 && fx.edited_under_permit {
+                fx.edit_then_restart = true
+            }
+            if !same_claims(replayed, fx.outstanding) {
+                let code = if list.len(replayed) < list.len(fx.outstanding) {
+                    "permit-lost"
+                } else {
+                    "permit-phantom"
+                }
+                return Error(failure(fx, code, "restart did not replay exactly the open permits"))
+            }
+        },
+    }
+    if fx.st.desired_node != fx.desired_node || fx.st.desired_generation != fx.desired_generation {
+        return Error(failure(
+            fx,
+            "desired-drift", "kernel desired (\(fx.st.desired_node), \(fx.st.desired_generation)) is not (\(fx.desired_node), \(fx.desired_generation))",
+        ))
+    }
+    Ok(())
+}
+
+fn plan_failure(fx: Fixture, e: explore.plan.Error) -> String {
+    match e {
+        Empty(index) => failure(fx, "plan-empty", "no legal step at \(index)"),
+        Diverged(index) => failure(fx, "plan-diverged", "required step \(index) is not legal"),
+        Unused(
+            index,
+            remaining,
+        ) => failure(fx, "plan-unused", "\(remaining) steps left from \(index)"),
+    }
+}
+
+fn drive(mut fx: Fixture, take plan: explore.plan.Plan[Step], open: bool) -> Result[(), String] {
+    let mut p = take plan
+    loop {
+        let choices = menu(fx, open)
+        let chosen = match explore.plan.next(mut p, choices) {
+            Ok(Some(s)) => s,
+            Ok(None) => break,
+            Error(e) => return Error(plan_failure(fx, e)),
+        }
+        attempt(mut fx, chosen)?
+    }
+    match explore.plan.finish(p) {
+        Ok(()) => Ok(()),
+        Error(e) => Error(plan_failure(fx, e)),
+    }
+}
+
+fn run_exact(mut fx: Fixture, take steps: List[Step]) -> Result[(), String] {
+    drive(mut fx, explore.plan.exact(take steps), false)
+}
+
+fn settle_and_reconcile(mut fx: Fixture) -> Result[(), String] {
+    if fx.crashed {
+        run_exact(mut fx, [Restart])?
+    }
+    run_exact(mut fx, [Cas(First), Read])?
+    if fx.st.incumbent_node != 2 || list.len(fx.outstanding) != 0 {
+        return Error(failure(fx, "permit-unsettled", "the first permit did not settle as won"))
+    }
+    if fx.desired_node != fx.st.incumbent_node {
+        let node = fx.desired_node
+        let generation = fx.desired_generation
+        run_exact(mut fx, [Move(node, 1, generation), Cas(Second), Read])?
+    }
+    if fx.st.incumbent_node != fx.desired_node || list.len(fx.st.open_permits) != 0 {
+        return Error(failure(fx, "unreconciled", "the seat did not reach the desired node"))
+    }
+    if let Error(_) = register_model.check_trace_conforms(4, 3, fx.trace) {
+        return Error(failure(fx, "register-model", "issued claims do not conform"))
+    }
+    Ok(())
+}
+
+fn explore_run(mut fx: Fixture, take words: List[u64]) -> Result[(), String] {
+    run_exact(mut fx, [Edit(2, 1), Move(2, 1, 1)])?
+    drive(mut fx, explore.plan.generated(take words), true)?
+    settle_and_reconcile(mut fx)
+}
+
+fn explore_case(words: List[u64], faulty: bool) -> Result[Fixture, String] {
+    let mut fx = fixture(faulty)
+    explore_run(mut fx, clone(words))?
+    Ok(fx)
+}
+
+fn must[T](take r: Result[T, String]) -> T {
+    match take r {
+        Ok(v) => v,
+        Error(e) => fail(take e),
+    }
+}
+
+fn explore_words() -> std.prop.Gen[List[u64]] {
+    let word = std.prop.make(
+        fn(mut s: std.prop.Source) -> u64 {
+            std.prop.word(mut s)
+        },
+        fn(w: u64, mut out: String) {
+            string.push(mut out, "\(w)")
+        },
+    )
+    std.prop.list_of(take word, 0, 10)
+}
+
+fn permit_drop_regression() -> List[Step] {
+    [Edit(1, 2), Crash, Restart]
+}
+
+fn explore_config() -> std.prop.Config {
+    let mut cfg = std.prop.config()
+    cfg.cases = 300
+    cfg.case_bytes = 33554432
+    cfg
+}
+
+fn permit_lost(e: String) -> bool {
+    string.starts_with(e, "permit-lost: ")
+}
+
+@test
+fn desired_state_exploration_keeps_permits_across_restart() -> Result[(), ()] {
+    std.prop.check_coverage(
+        explore_config(),
+        explore_words(),
+        fn(words: List[u64]) -> Result[(), String] {
+            let fx = explore_case(words, false)?
+            let _ = std.prop.sometimes("edit under permit then restart", fx.edit_then_restart)
+            Ok(())
+        },
+        "edit under permit then restart",
+    )?
+    let reach = std.prop.search(
+        explore_config(),
+        explore_words(),
+        fn(words: List[u64]) -> Result[(), String] {
+            let fx = explore_case(words, false)?
+            if fx.edit_then_restart {
+                return Error(string.from("reached"))
+            }
+            Ok(())
+        },
+    )
+    let Falsified(_) = reach else {
+        fail("generated exploration never restarted under an edited permit")
+    }
+    Ok(())
+}
+
+@test
+fn desired_state_exploration_catches_a_dropped_permit() -> Result[(), ()] {
+    let outcome = std.prop.search(
+        explore_config(),
+        explore_words(),
+        fn(words: List[u64]) -> Result[(), String] {
+            match explore_case(words, true) {
+                Ok(_) => Ok(()),
+                Error(e) => {
+                    if !permit_lost(e) {
+                        fail(take e)
+                    }
+                    Error(e)
+                },
+            }
+        },
+    )
+    let Falsified(found) = outcome else {
+        fail("exploration missed the dropped permit")
+    }
+    let values = std.prop.tape_values(found)
+    let Some(
+        (take words, take consumed),
+    ) = std.prop.draw_resumed(explore_config(), explore_words(), values, 0, 0) else {
+        fail("the found case did not regenerate")
+    }
+    if consumed != values {
+        fail("the found case regenerated from a different tape")
+    }
+    let mut found_fx = fixture(true)
+    let Error(found_e) = explore_run(mut found_fx, take words) else {
+        fail("the found case passed on a fresh faulty fixture")
+    }
+    if !permit_lost(found_e) || !found_fx.edit_then_restart {
+        fail(take found_e)
+    }
+    let mut faulty = fixture(true)
+    must(run_exact(mut faulty, [Edit(2, 1), Move(2, 1, 1)]))
+    let Error(e) = run_exact(mut faulty, permit_drop_regression()) else {
+        fail("the saved example did not reproduce the dropped permit")
+    }
+    if !permit_lost(e) || !faulty.edit_then_restart {
+        fail(take e)
+    }
+    let mut clean = fixture(false)
+    must(run_exact(mut clean, [Edit(2, 1), Move(2, 1, 1)]))
+    must(run_exact(mut clean, permit_drop_regression()))
+    if !clean.edit_then_restart {
+        fail("the saved example did not restart under an edited permit")
+    }
+    must(settle_and_reconcile(mut clean))
+    if clean.st.incumbent_node != 1 {
+        fail("the saved example did not reconcile to the edited node")
+    }
+    Ok(())
+}

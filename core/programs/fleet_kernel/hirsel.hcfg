@@ -17,11 +17,18 @@ pkg_v1.Package(
         ("std", Toolchain(package: "std", major: 1, authority: [])),
     ],
     tests: Some(Tests(
+        dependencies: Some([
+            (
+                "explore",
+                Path(package: "hirsel.ai/explore", major: 1, path: "../explore", authority: []),
+            ),
+        ]),
         sources: [
             ("register_model_laws.hirsel", "register_model"),
             ("move_world_laws.hirsel", "move_world"),
             ("move_liveness_laws.hirsel", "move_world"),
             ("laws.hirsel", "laws"),
+            ("desired_state_explore.hirsel", "laws"),
             ("roster_laws.hirsel", "laws"),
         ],
         root_limit: Some(134217728),
