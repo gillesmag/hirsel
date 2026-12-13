@@ -343,7 +343,9 @@ pub fn try_compress_commit_zstd1(mut zstd: JournalZstdEncoder, logical: Bytes) -
         return false
     }
     list.clear(mut zstd.out)
-    if let Error(_) = list.try_reserve(mut zstd.out, limit) {
+    // A full-width reserve keeps the buffer at its planned size; growth from a
+    // smaller one could double it.
+    if let Error(_) = list.try_reserve(mut zstd.out, ZSTD1_WIRE_MAX) {
         return false
     }
     let mut encoder = match replace(mut zstd.encoder, None) {

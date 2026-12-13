@@ -181,7 +181,9 @@ fn put_journal_zstd(mut db: Db, take zstd: manifest.JournalZstdEncoder) {
 // `wire <= ZSTD1_WIRE_MAX`). Runs outside the caller's `bound bytes` and
 // `bound steps` in `settle_draft`.
 fn compress_draft_frame[R, A](mut db: Db, mut ran: Ran[R, A]) {
-    if !is_disk(db) || pages.draft_has_chunks(ran.edits) {
+    if !is_disk(db)
+        || pages.draft_has_chunks(ran.edits)
+        || !journal_zstd_funded(disk_state(db).options.resident_limit) {
         return
     }
     let frame_len = match ran.frame {
