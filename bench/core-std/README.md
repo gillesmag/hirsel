@@ -16,6 +16,10 @@ same corpus and the same fold over the outputs:
 Every case prints `READY`, waits on a gate byte, runs `iters` iterations, prints `DONE <ns>`, and
 ends with `RESULT <iters> <bytes> <checksum> <extra>`.
 
+Before a pair is parity-checked or scored, each arm must time exactly one positive READY/DONE
+region, print all four RESULT fields, and run the configured `iters`, and both arms must report the
+same RESULT bytes. A pair that fails invalidates its own row only.
+
 The kit build (`root//bench/perf-canary:board-core-std`) refuses a kit whose arms disagree.
 Checksum cases must match exactly. A case whose output bytes differ by design is checked against
 an independent decoder:
@@ -32,3 +36,6 @@ To run locally against a built kit:
 
     python3 bench/core-std/core_std_bench.py check KIT
     python3 bench/core-std/core_std_bench.py measure KIT --out WORK --samples 5
+
+Both take `--only ID...`; an empty, unknown or partly unknown list is refused. `check` and `measure`
+print the executed count and every invalid row, and exit nonzero when any row is invalid.

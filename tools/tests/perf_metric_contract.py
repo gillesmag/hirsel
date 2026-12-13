@@ -1,7 +1,10 @@
 """Offline producer and decision tests for the nightly performance board."""
 
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+import io
+import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -41,22 +44,6 @@ class MetricContractTest(unittest.TestCase):
             counters["cycles:u"] = [[100, 100]]
         return sample | {"pmu_times_ns": counters if pmu_times else {}}
 
-    def test_core_std_observation_meets_the_row_contract_and_fails_a_checksum_split(self):
-        # Bug: the producer emits metrics the nightly cannot compare, inverts the ratio, or admits a case
-        # whose arms computed different results.
-        def timed(kit, case, perf, work):
-            sota = [1, 64, 7, 0]
-            hirsel = [1, 64, 8 if case["id"] == "crc32" else 7, 0]
-            return {"hirsel": {"result": hirsel, "op_ns": 3000}, "sota": {"result": sota, "op_ns": 2000}}
-        with (tempfile.TemporaryDirectory() as root, mock.patch.object(core_std_bench, "time_case", side_effect=timed)):
-            (Path(root) / "kit").mkdir()
-            rows = core_std_bench.observe(Path(root) / "kit", Path(root) / "out")
-        self.assertEqual(set(rows), set(core_std_bench.ROWS))
-        self.assertEqual(rows["core-std/crc32"]["outcome"], "invalid-oracle")
-        reading = rows["core-std/sha256"]
-        self.assertEqual(reading, {"outcome": "ok", "metrics": {"wall": 1.5, "hirsel_ns": 3000, "sota_ns": 2000}})
-        nightly.verify_metric_contract("core-std/sha256", reading["metrics"])
-
     def test_collected_instructions_without_a_comparator_are_refused(self):
         row_metrics = nightly.row_metrics(ROW)
         del row_metrics["instructions"]
@@ -67,6 +54,124 @@ class MetricContractTest(unittest.TestCase):
     def test_declared_instructions_without_a_producer_are_refused(self):
         with self.assertRaisesRegex(ValueError, "awfy/Richards: .*without producer output.*instructions"):
             nightly.verify_metric_contract(ROW, {name: value for name, value in RATIO.items() if name != "instructions"})
+
+
+ARM_SCRIPT = """#!/bin/sh
+iters=$2; gate=$3; regions=1; ns=%(ns)d; bytes=64; checksum=7; extra=0; dump=; result=
+case "$1" in
+%(cases)s
+esac
+i=0
+while [ "$i" -lt "$regions" ]; do
+  echo READY; head -c 1 "$gate" >/dev/null
+  echo "DONE $ns"; head -c 1 "$gate" >/dev/null
+  i=$((i + 1))
+done
+if [ "$4" = dump ] && [ -n "$dump" ]; then echo "DUMP $dump"; fi
+echo "RESULT ${result:-$iters $bytes $checksum $extra}"
+"""
+# A writer case whose output differs by design: equal JSON documents, different bytes, checksum and length.
+WRITER = {"hirsel": 'checksum=11; extra=7; dump=%s' % b'{"a":1}'.hex(),
+          "sota": 'checksum=12; extra=8; dump=%s' % b'{"a": 1}'.hex()}
+
+
+class CoreStdObserverTest(unittest.TestCase):
+    """Synthetic arms driven through the real gate FIFO, observer and CLI."""
+
+    def kit(self, hirsel=None, sota=None):
+        """A kit whose arms pass every case except the `{case: sh overrides}` given per arm."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        kit = Path(temporary.name) / "kit"
+        kit.mkdir()
+        for arm, ns, extra in (("hirsel", 3000, hirsel or {}), ("sota", 2000, sota or {})):
+            overrides = {"json-writer": WRITER[arm]} | extra
+            image = kit / core_std_bench.ARMS[arm]
+            image.write_text(ARM_SCRIPT % {"ns": ns, "cases": "\n".join(
+                f"  {case}) {body};;" for case, body in overrides.items())})
+            image.chmod(0o755)
+        (kit / core_std_bench.FILL).write_bytes(bytes(64))
+        (kit / "text.bin").write_bytes(b"text")  # parity loads the corpus for every non-checksum oracle
+        return kit
+
+    def main(self, *argv):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (mock.patch.object(sys, "argv", ["core_std_bench.py", *map(str, argv)]),
+              redirect_stdout(stdout), redirect_stderr(stderr)):
+            try:
+                code = core_std_bench.main()
+            except SystemExit as exit_:
+                code = exit_.code
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_nightly_observation_invalidates_only_the_affected_rows(self):
+        # Bug: one bad pair wipes the whole night, an arm that computed a different checksum or timed two
+        # regions is scored, or a by-design output difference (checked by its own oracle) fails its row.
+        kit = self.kit(hirsel={"crc32": "checksum=8", "xxh3": "regions=2"})
+        rows = core_std_bench.observe(kit, kit.parent / "out")
+        self.assertEqual(tuple(rows), core_std_bench.ROWS)
+        self.assertEqual({row for row, value in rows.items() if value["outcome"] != "ok"},
+                         {"core-std/crc32", "core-std/xxh3"})
+        self.assertIn("checksums differ", rows["core-std/crc32"]["reason"])
+        self.assertIn("timed 2 regions", rows["core-std/xxh3"]["reason"])
+        ok = {"outcome": "ok", "metrics": {"wall": 1.5, "hirsel_ns": 3000, "sota_ns": 2000}}
+        for row in ("core-std/sha256", "core-std/json-writer"):
+            self.assertEqual(rows[row], ok)
+            nightly.verify_metric_contract(row, rows[row]["metrics"])
+
+    def test_local_comparison_refuses_each_invalid_pair_and_exits_nonzero(self):
+        # Bug: a pair with the wrong iteration count, unequal work, no or duplicate timing regions, an
+        # empty region or a short RESULT line gets a ratio, or the local run exits 0 while incomplete.
+        bad = {"crc32": ("iters=$((iters + 1))", "ran 57 iterations, configured 56"),
+               "crc32c": ("bytes=65", "unequal work: bytes 65 vs 64"),
+               "xxh3": ("regions=2", "timed 2 regions, expected exactly one"),
+               "sha512": ("regions=0", "timed 0 regions, expected exactly one"),
+               "sha3-256": ("ns=0", "timed region is not positive (0 ns)"),
+               "hex": ('result="$iters 64 7"', "is not <iters> <bytes> <checksum> <extra>")}
+        iters = {case["id"]: case["iters"] for case in core_std_bench.CASES}
+        bad["crc32"] = (bad["crc32"][0], f"ran {iters['crc32'] + 1} iterations, configured {iters['crc32']}")
+        kit = self.kit(hirsel={case: body for case, (body, _) in bad.items()})
+        only = ["sha256", "json-writer", *bad]
+        report = kit.parent / "rows.json"
+        code, stdout, _ = self.main("measure", kit, "--out", kit.parent / "out", "--samples", 2,
+                                    "--json", report, "--only", *only)
+        self.assertEqual(code, 1)
+        rows = json.loads(report.read_text())
+        self.assertEqual(set(rows), {f"core-std/{case}" for case in only})
+        self.assertIn(f"Executed {len(only)} of {len(only)} case(s); {len(bad)} incomplete or invalid:", stdout)
+        for case, (_, reason) in bad.items():
+            self.assertEqual(rows[f"core-std/{case}"]["outcome"], "invalid-oracle")
+            self.assertIn(reason, rows[f"core-std/{case}"]["reason"])
+            self.assertIn(f"- `core-std/{case}`: ", stdout)
+        self.assertEqual(rows["core-std/json-writer"]["metrics"]["wall"], 1.5)
+
+        code, stdout, _ = self.main("measure", kit, "--out", kit.parent / "valid", "--samples", 2,
+                                    "--only", "sha256", "json-writer")
+        self.assertEqual((code, "Executed 2 of 2 case(s); 0 incomplete or invalid:" in stdout), (0, True))
+
+    def test_parity_check_keeps_its_oracles_and_refuses_a_wrong_count(self):
+        # Bug: the check admits an arm that ran the wrong iteration count, or compares a by-design
+        # output difference by checksum instead of its independent decoder.
+        kit = self.kit(sota={"sha256": "iters=2"})
+        code, stdout, _ = self.main("check", kit, "--only", "json-writer", "sha256")
+        self.assertEqual(code, 1)
+        self.assertIn("ok   json-writer", stdout)
+        self.assertIn("DIFF sha256 sha256 sota ran 2 iterations, configured 1", stdout)
+        self.assertIn("executed 2 case(s), 1 invalid", stdout)
+        self.assertEqual(self.main("check", kit, "--only", "json-writer")[0], 0)
+
+    def test_only_refuses_empty_unknown_and_mixed_lists_before_running(self):
+        # Bug: an empty `--only` silently runs every case, or a typo runs a subset and exits 0.
+        kit = self.kit()
+        for command in (["check", kit], ["measure", kit, "--out", kit.parent / "out"]):
+            for only, message in (([], "got none"), ([""], "unknown: ''"), (["bogus"], "unknown: 'bogus'"),
+                                  (["sha256", "bogus"], "unknown: 'bogus'")):
+                with self.subTest(command=command[0], only=only):
+                    code, stdout, stderr = self.main(*command, "--only", *only)
+                    self.assertEqual(code, 2)
+                    self.assertIn(message, stderr)
+                    self.assertEqual(stdout, "")
+        self.assertFalse((kit.parent / "out").exists())
 
 
 class FramesTimingTest(unittest.TestCase):

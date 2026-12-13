@@ -5,6 +5,10 @@ Each case runs as one child per arm (`core-std-hirsel`, `core-std-sota`) from th
 A child prints READY, waits on the gate, runs `iters` iterations, prints `DONE <ns>`, and ends with
 `RESULT <iters> <bytes> <checksum> <extra>`. The nightly board times both arms of every case in the
 same pair and reports the Hirsel/SOTA wall ratio; `scorecard` prints the same table for a local run.
+
+Before a pair is scored or parity-checked, each arm must have timed exactly one positive region, printed
+all four RESULT fields, and run the configured iterations, and both arms must have done equal work
+(the same RESULT bytes). A pair that fails any of these invalidates its own row only.
 """
 import argparse
 import gzip
@@ -65,6 +69,40 @@ def child(kit, arm, case, iters, gate, dump=False):
     return [kit / ARMS[arm], case, iters, gate_arg, *(['dump'] if dump else [])]
 
 
+def selected(only):
+    """The cases `--only` names, in cases.json order; refuse an empty, unknown or partly unknown list."""
+    if only is None:
+        return CASES
+    ids = [case['id'] for case in CASES]
+    unknown = [name for name in only if name not in ids]
+    if not only or unknown:
+        raise ValueError('--only needs one or more known case ids'
+                         + (f"; unknown: {', '.join(repr(name) for name in unknown)}" if unknown else '; got none'))
+    return [case for case in CASES if case['id'] in only]
+
+
+def require_pair(case, iters, results, regions, ns):
+    """Refuse a timed pair before scoring. `results`, `regions` and `ns` map each arm to its RESULT
+    fields, timed READY/DONE region count and summed region ns."""
+    for arm in ARMS:
+        if regions[arm] != 1:
+            raise ValueError(f"{case['id']} {arm} timed {regions[arm]} regions, expected exactly one")
+        if ns[arm] <= 0:
+            raise ValueError(f"{case['id']} {arm} timed region is not positive ({ns[arm]} ns)")
+        if len(results[arm]) != 4 or min(results[arm]) < 0:
+            raise ValueError(f"{case['id']} {arm} RESULT {results[arm]} is not <iters> <bytes> <checksum> <extra>")
+        if results[arm][0] != iters:
+            raise ValueError(f"{case['id']} {arm} ran {results[arm][0]} iterations, configured {iters}")
+    if results['hirsel'][1] != results['sota'][1]:
+        raise ValueError(f"{case['id']} arms did unequal work: bytes {results['hirsel'][1]} vs {results['sota'][1]}")
+
+
+def done_regions(stdout):
+    """(region count, summed ns) of the DONE lines in an ungated child's `stdout`."""
+    ns = [int(line.split()[1]) for line in stdout.splitlines() if line.startswith('DONE ')]
+    return len(ns), sum(ns)
+
+
 def dump_of(stdout):
     rows = [line.split()[1] if len(line.split()) > 1 else '' for line in stdout.splitlines()
             if line.startswith('DUMP')]
@@ -76,10 +114,12 @@ def dump_of(stdout):
 def parity(kit, case, outputs):
     """Return None when both arms agree on `case`, else the reason they do not."""
     kind, results = case['parity'], {arm: structures_bench.last(out, 'RESULT') for arm, out in outputs.items()}
-    if any(r[0] != CHECK_ITERS for r in results.values()):
-        return f'iteration count {results}'
-    if results['hirsel'][1] != results['sota'][1]:
-        return f'bytes differ {results}'
+    timed = {arm: done_regions(out) for arm, out in outputs.items()}
+    try:
+        require_pair(case, CHECK_ITERS, results, {arm: t[0] for arm, t in timed.items()},
+                     {arm: t[1] for arm, t in timed.items()})
+    except ValueError as error:
+        return str(error)
     if kind == 'checksum':
         return None if results['hirsel'][2] == results['sota'][2] else f'checksum differs {results}'
     dumps = {arm: dump_of(out) for arm, out in outputs.items()}
@@ -113,20 +153,22 @@ def parity(kit, case, outputs):
     raise ValueError(f'unknown parity kind {kind}')
 
 
-def check(kit, only=None):
-    """Parity-check every case at CHECK_ITERS; return the list of (case, reason) mismatches."""
+def check(kit, cases=CASES):
+    """Parity-check each of `cases` at CHECK_ITERS; return the list of (case, reason) mismatches."""
     bad = []
-    for case in CASES:
-        if only and case['id'] not in only:
-            continue
+    for case in cases:
         dump = case['parity'] != 'checksum'
-        outputs = {arm: run(child(kit, arm, case['id'], CHECK_ITERS, FILL, dump), cwd=kit,
-                            capture_output=True, text=True).stdout for arm in ARMS}
-        reason = parity(kit, case, outputs)
+        try:
+            outputs = {arm: run(child(kit, arm, case['id'], CHECK_ITERS, FILL, dump), cwd=kit,
+                                capture_output=True, text=True).stdout for arm in ARMS}
+            reason = parity(kit, case, outputs)
+        except (RuntimeError, OSError, ValueError, IndexError) as error:
+            reason = ' '.join(str(error).split())[-400:] or 'failed'
         print(('ok   ' if reason is None else 'DIFF ') + case['id'] + ('' if reason is None else f' {reason}'),
               flush=True)
         if reason is not None:
             bad.append((case['id'], reason))
+    print(f'core-std check: executed {len(cases)} case(s), {len(bad)} invalid', flush=True)
     return bad
 
 
@@ -188,23 +230,24 @@ def inputs(kit, locked):
     return {row: (digest((row, METHOD)), None) for row in ROWS}
 
 
-def observe(kit, output, samples=1, perf=None):
-    """Time every case of `kit`, both arms per sample; {row: board sample}. A failed case fails its row only."""
+def observe(kit, output, samples=1, perf=None, cases=CASES):
+    """Time each of `cases` in `kit`, both arms per sample; {row: board sample}. A failed case fails its row only."""
     run_kit = output / 'kit'
     shutil.copytree(kit, run_kit, symlinks=True, ignore=shutil.ignore_patterns('gate'))
     run_kit.chmod(0o755)  # a stored kit is read-only; the gate FIFO is made in the copy
     rows = {}
-    for case in CASES:
+    for case in cases:
         row = f"core-std/{case['id']}"
         try:
             readings = [time_case(run_kit, case, perf, output / 'work' / case['id']) for _ in range(samples)]
+            for r in readings:
+                require_pair(case, case['iters'], {arm: r[arm]['result'] for arm in ARMS},
+                             {arm: r[arm]['regions'] for arm in ARMS}, {arm: r[arm]['op_ns'] for arm in ARMS})
             if any(r[arm]['result'] != readings[0][arm]['result'] for r in readings for arm in ARMS):
                 raise RuntimeError('result changed between samples')
             if readings[0]['hirsel']['result'][2] != readings[0]['sota']['result'][2] and case['parity'] == 'checksum':
                 raise RuntimeError(f"checksums differ {readings[0]['hirsel']['result']} {readings[0]['sota']['result']}")
             wall = {arm: int(statistics.median(r[arm]['op_ns'] for r in readings)) for arm in ARMS}
-            if min(wall.values()) <= 0:
-                raise RuntimeError(f'empty timed region {wall}')
             rows[row] = dict(outcome='ok', metrics=dict(wall=wall['hirsel'] / wall['sota'], hirsel_ns=wall['hirsel'],
                                                         sota_ns=wall['sota']))
         except (RuntimeError, OSError, ValueError, IndexError) as error:
@@ -212,12 +255,13 @@ def observe(kit, output, samples=1, perf=None):
     return rows
 
 
-def scorecard(rows):
-    """Markdown table of `rows` ({row: board row}) plus the ranked > 1.25x shortlist."""
+def scorecard(rows, cases=CASES):
+    """Markdown table of `cases` in `rows` ({row: board row}), the ranked > 1.25x shortlist, and the
+    executed count with every incomplete or invalid row."""
     lines = ['| # | Case | Domain | Hirsel | SOTA | Hirsel ns | SOTA ns | Ratio | Target | Tag |',
              '|---|---|---|---|---|---:|---:|---:|---:|---|']
     short = []
-    for i, case in enumerate(CASES, 1):
+    for i, case in enumerate(cases, 1):
         row = rows.get(f"core-std/{case['id']}", {})
         m = row.get('metrics', {})
         r = m.get('wall')
@@ -232,7 +276,17 @@ def scorecard(rows):
     lines += ['', '## Shortfalls above 1.25x, worst first', '']
     lines += [f"{n}. `{c['id']}` {r:.3f}x vs {c['sota']} (target {c['target']}, {c['tag']})"
               for n, (r, c) in enumerate(short, 1)] or ['None.']
+    failed = incomplete(rows, cases)
+    executed = sum(1 for case in cases if f"core-std/{case['id']}" in rows)
+    lines += ['', f'Executed {executed} of {len(cases)} case(s); {len(failed)} incomplete or invalid:', '']
+    lines += [f'- `{row}`: {reason}' for row, reason in failed] or ['None.']
     return '\n'.join(lines) + '\n'
+
+
+def incomplete(rows, cases=CASES):
+    """[(row, reason)] for each of `cases` without an ok reading in `rows`."""
+    return [(row, rows[row].get('reason', rows[row]['outcome']) if row in rows else 'not executed')
+            for row in (f"core-std/{case['id']}" for case in cases) if rows.get(row, {}).get('outcome') != 'ok']
 
 
 def main():
@@ -247,17 +301,22 @@ def main():
     p.add_argument('--hirsel', type=Path, required=True)
     p = sub.add_parser('check', help='parity-check a kit')
     p.add_argument('kit', type=Path)
-    p.add_argument('--only', nargs='*')
+    p.add_argument('--only', nargs='*', help='case ids to check (default: all)')
     p = sub.add_parser('measure', help='time a kit and write the scorecard')
     p.add_argument('kit', type=Path)
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--samples', type=int, default=5)
     p.add_argument('--perf')
     p.add_argument('--json', type=Path)
+    p.add_argument('--only', nargs='*', help='case ids to time (default: all)')
     p = sub.add_parser('calibrate', help='print SOTA-arm wall per case at its configured iters')
     p.add_argument('kit', type=Path)
     p.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
+    try:
+        cases = selected(getattr(args, 'only', None))
+    except ValueError as error:
+        parser.error(str(error))
     if args.command == 'hirsel':
         a = json.loads(args.artifacts.read_text())
         build_hirsel(a['compiler'], a['runtime'], ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang',
@@ -265,12 +324,13 @@ def main():
     elif args.command == 'kit':
         finish_kit(args.kit, args.sota, args.hirsel)
     elif args.command == 'check':
-        return 1 if check(args.kit, args.only) else 0
+        return 1 if check(args.kit, cases) else 0
     elif args.command == 'measure':
-        rows = observe(args.kit, args.out, samples=args.samples, perf=args.perf)
+        rows = observe(args.kit, args.out, samples=args.samples, perf=args.perf, cases=cases)
         if args.json:
             args.json.write_text(json.dumps(rows, indent=1))
-        print(scorecard(rows))
+        print(scorecard(rows, cases))
+        return 1 if incomplete(rows, cases) else 0
     elif args.command == 'calibrate':
         for case in CASES:
             got = time_case(args.kit, case, None, args.out / case['id'])
