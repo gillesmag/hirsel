@@ -200,10 +200,14 @@ fn failed_stream_keeps_its_full_reservation_and_completed_bytes_do_not_move() {
 
 #[test]
 fn compact_reservations_closed_copies_and_indexes_fail_at_each_and_all_later_admissions() {
-    let mut runs = 0;
     for warm in [false, true] {
         for later in [false, true] {
-            for k in 1..=4 {
+            for (k, expected_free) in [
+                (1, 128),
+                (2, if later { 112 } else { 64 }),
+                (3, 104),
+                (4, 56),
+            ] {
                 let ctx = context::new(128);
                 if warm {
                     let mut previous = OpenRegion::new(&ctx);
@@ -211,8 +215,16 @@ fn compact_reservations_closed_copies_and_indexes_fail_at_each_and_all_later_adm
                 }
                 ctx.current.inject(k, later);
                 let mut region = OpenRegion::new(&ctx);
-                let mut retained = 0;
-                if let Ok(_blob) = region.allocate(&ctx, 16 + 64, charge::region(64)) {
+                let first = region.allocate(&ctx, 16 + 64, charge::region(64));
+                if k == 1 {
+                    assert!(first.is_err(), "warm={warm}, later={later}, k={k}");
+                    assert_eq!(
+                        ctx.current.attempts(),
+                        1,
+                        "warm={warm}, later={later}, k={k}"
+                    );
+                } else {
+                    let _blob = first.expect("first reservation should succeed for k >= 2");
                     // SAFETY: this fixture's completed source uses twelve bytes.
                     unsafe {
                         object_abi::hirsel_core_region_lower_charge(
@@ -222,24 +234,37 @@ fn compact_reservations_closed_copies_and_indexes_fail_at_each_and_all_later_adm
                             charge::region(12).unwrap(),
                         );
                     }
-                    retained += 16;
-                    if region.allocate(&ctx, 16 + 1, charge::region(1)).is_ok() {
-                        retained += 8;
-                    }
+                    let copy = region.allocate(&ctx, 16 + 1, charge::region(1));
+                    assert_eq!(copy.is_ok(), k != 2, "warm={warm}, later={later}, k={k}");
                     // An index of the source is independent of whether copying
                     // its subtree succeeded: Nth-only may resume, all-later may not.
-                    if region.allocate(&ctx, 48, charge::seq_index(3)).is_ok() {
-                        retained += 48;
-                    }
+                    let index = region.allocate(&ctx, 48, charge::seq_index(3));
+                    assert_eq!(
+                        index.is_ok(),
+                        k == 4 || (k == 2 && !later),
+                        "warm={warm}, later={later}, k={k}"
+                    );
+                    assert_eq!(
+                        ctx.current.attempts(),
+                        3,
+                        "warm={warm}, later={later}, k={k}"
+                    );
                 }
-                assert_eq!(ctx.available(), 128 - retained);
+                assert_eq!(
+                    ctx.available(),
+                    expected_free,
+                    "warm={warm}, later={later}, k={k}"
+                );
                 drop(region);
-                assert_eq!(ctx.available(), 128);
-                runs += 1;
+                assert_eq!(ctx.available(), 128, "warm={warm}, later={later}, k={k}");
+                assert_eq!(
+                    ctx.current.records(),
+                    1,
+                    "warm={warm}, later={later}, k={k}"
+                );
             }
         }
     }
-    assert_eq!(runs, 16);
 }
 
 #[test]

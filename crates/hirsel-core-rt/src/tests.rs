@@ -123,25 +123,23 @@ fn exact_charge_overflow_refuses_even_an_empty_maximum_limit() {
 
 #[test]
 fn own_clone_prefixes_fail_at_each_and_all_later_admissions() {
-    let mut runs = 0;
+    let sizes = [8u64, 16, 24, 32, 40];
     for later in [false, true] {
         for k in 1..=6 {
             let ctx = context::new(256);
             ctx.current.inject(k, later);
-            let mut prefix = Vec::new();
-            for n in [8, 16, 24, 32, 40] {
-                match Block::new(&ctx, Some(n), n as usize, 8) {
-                    Ok(b) => prefix.push(b),
-                    Err(_) => break,
-                }
-            }
+            let mut prefix: Vec<_> = sizes
+                .into_iter()
+                .map_while(|n| Block::new(&ctx, Some(n), n as usize, 8).ok())
+                .collect();
+            let expected = (k - 1).min(sizes.len());
+            let charged: u64 = sizes[..expected].iter().sum();
+            assert_eq!((prefix.len(), ctx.available()), (expected, 256 - charged));
+            assert_eq!(ctx.current.attempts(), k.min(sizes.len()));
             while prefix.pop().is_some() {}
-            assert_eq!(ctx.available(), 256);
-            assert_eq!(ctx.current.records(), 1);
-            runs += 1;
+            assert_eq!((ctx.available(), ctx.current.records()), (256, 1));
         }
     }
-    assert_eq!(runs, 12);
 }
 
 #[test]

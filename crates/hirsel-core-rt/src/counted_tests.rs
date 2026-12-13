@@ -157,31 +157,40 @@ fn exact_rc_and_arc_share_release_and_both_unwrap_event_orders() {
 
 #[test]
 fn counted_creation_refusals_preserve_source_and_descendant_charges() {
-    let mut runs = 0;
     for later in [false, true] {
         for k in 1..=4 {
             let mut ctx = context::new(128);
             ctx.current.inject(k, later);
-            if let Ok(source) = Block::new(&ctx, Some(24), 24, 8) {
-                let before = ctx.available();
-                match Block::new(&ctx, Some(16), 16, 8) {
-                    Ok(node) => {
-                        let node = node.into_raw();
-                        // SAFETY: new node with one holder and no initialized children.
-                        unsafe {
-                            counted::initialize(node, false);
-                            release_leaf(&mut ctx, node, false);
-                        }
+            let source = Block::new(&ctx, Some(24), 24, 8);
+            if k == 1 {
+                assert!(source.is_err(), "later={later}, k={k}");
+                assert_eq!(ctx.available(), 128, "later={later}, k={k}");
+                assert_eq!(ctx.current.attempts(), 1, "later={later}, k={k}");
+            } else {
+                let source = source.expect("source allocation should succeed for k >= 2");
+                assert_eq!(ctx.available(), 104, "later={later}, k={k}");
+                let node = Block::new(&ctx, Some(16), 16, 8);
+                if k == 2 {
+                    assert!(node.is_err(), "later={later}, k={k}");
+                    assert_eq!(ctx.available(), 104, "later={later}, k={k}");
+                } else {
+                    let node = node.expect("node allocation should succeed for k >= 3");
+                    assert_eq!(ctx.available(), 88, "later={later}, k={k}");
+                    let node = node.into_raw();
+                    // SAFETY: new node with one holder and no initialized children.
+                    unsafe {
+                        counted::initialize(node, false);
+                        release_leaf(&mut ctx, node, false);
                     }
-                    Err(_) => assert_eq!(ctx.available(), before),
+                    assert_eq!(ctx.available(), 104, "later={later}, k={k}");
                 }
+                assert_eq!(ctx.current.attempts(), 2, "later={later}, k={k}");
                 drop(source);
             }
-            assert_eq!(ctx.available(), 128);
-            runs += 1;
+            assert_eq!(ctx.available(), 128, "later={later}, k={k}");
+            assert_eq!(ctx.current.records(), 1, "later={later}, k={k}");
         }
     }
-    assert_eq!(runs, 8);
 }
 
 #[test]

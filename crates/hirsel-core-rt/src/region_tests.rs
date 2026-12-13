@@ -57,7 +57,6 @@ fn partial_refund_follows_allocation_payer_and_close_refunds_only_the_tail_balan
 
 #[test]
 fn failed_region_prefixes_remain_charged_until_close_at_every_admission() {
-    let mut runs = 0;
     for warm in [false, true] {
         for later in [false, true] {
             for k in 1..=7 {
@@ -69,25 +68,60 @@ fn failed_region_prefixes_remain_charged_until_close_at_every_admission() {
                 }
                 ctx.current.inject(k, later);
                 let mut region = Region::open(&ctx);
-                let mut retained = 0;
+                let mut completed = 0;
                 for _ in 0..6 {
                     if region.allocate(&ctx, 8, 8, Some(8)).is_err() {
                         break;
                     }
-                    retained += 8;
+                    completed += 1;
                 }
-                assert_eq!(ctx.available(), 128 - retained);
+                let expected_completed = (k - 1).min(6);
+                let expected_retained = 8 * expected_completed as u64;
+                assert_eq!(
+                    completed, expected_completed,
+                    "warm={warm}, later={later}, k={k}"
+                );
+                assert_eq!(
+                    ctx.available(),
+                    128 - expected_retained,
+                    "warm={warm}, later={later}, k={k}"
+                );
+                assert_eq!(
+                    ctx.current.attempts(),
+                    k.min(6),
+                    "warm={warm}, later={later}, k={k}"
+                );
                 drop(region);
-                assert_eq!(ctx.available(), 128);
+                assert_eq!(ctx.available(), 128, "warm={warm}, later={later}, k={k}");
+                assert_eq!(
+                    ctx.current.attempts(),
+                    k.min(6),
+                    "warm={warm}, later={later}, k={k}"
+                );
                 // No failure cleanup admission and no allocation record retained.
+                // The zero-charge probe is attempt k+1 (attempt 7 when k=7): it fails
+                // at k=7, and after an earlier refusal succeeds only in one-shot mode.
                 let b = Block::new(&ctx, Some(0), 1, 8);
+                assert_eq!(
+                    b.is_ok(),
+                    k <= 6 && !later,
+                    "warm={warm}, later={later}, k={k}"
+                );
+                assert_eq!(
+                    ctx.current.attempts(),
+                    k.min(6) + 1,
+                    "warm={warm}, later={later}, k={k}"
+                );
                 drop(b);
-                assert_eq!(ctx.current.records(), 1);
-                runs += 1;
+                assert_eq!(ctx.available(), 128, "warm={warm}, later={later}, k={k}");
+                assert_eq!(
+                    ctx.current.records(),
+                    1,
+                    "warm={warm}, later={later}, k={k}"
+                );
             }
         }
     }
-    assert_eq!(runs, 28);
 }
 
 #[test]
