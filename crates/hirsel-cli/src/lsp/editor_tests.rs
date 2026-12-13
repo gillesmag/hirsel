@@ -2,6 +2,9 @@
 //! editor: what the compiler offers, what the editor renders.
 use super::*;
 
+#[path = "package_mode_tests.rs"]
+mod package_mode_tests;
+
 #[test]
 fn stdio_shadow_references_and_rename_select_one_declaration() {
     let app_source = format!("{P1_APP}fn shadow(n: u64) -> u64 {{ let n = n + 1; n }}\n");
