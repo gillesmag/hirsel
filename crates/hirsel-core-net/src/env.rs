@@ -121,6 +121,63 @@ fn covers(pattern: &str, name: &str) -> bool {
     }
 }
 
+/// APP-4: one invocation's reserved `Env` names, each set to a value or explicitly cleared.
+/// A launch applies it after inheritance, so a cleared name never carries an unrelated
+/// value from the invoker's environment and a set one replaces it. Sorted by name, each
+/// name once. Whether the program's `Env` grant covers each name is the launch's check.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ReservedEnv(Vec<(String, Option<Vec<u8>>)>);
+
+/// Why a reserved binding was refused before any launch.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ReservedEnvRefusal {
+    /// Empty, or holding `=`, `,`, `*` or NUL.
+    Name(String),
+    /// A value holding NUL, which no environment can carry.
+    Value(String),
+    /// Two assignments to one name, even equal ones.
+    Conflict(String),
+}
+
+impl std::fmt::Display for ReservedEnvRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Name(name) => write!(f, "invalid reserved Env name {name:?}"),
+            Self::Value(name) => write!(f, "reserved Env {name} has a NUL in its value"),
+            Self::Conflict(name) => write!(f, "reserved Env {name} is assigned more than once"),
+        }
+    }
+}
+
+impl ReservedEnv {
+    /// No reserved name.
+    pub const EMPTY: Self = Self(Vec::new());
+
+    pub fn new(
+        bindings: impl IntoIterator<Item = (String, Option<Vec<u8>>)>,
+    ) -> Result<Self, ReservedEnvRefusal> {
+        let mut rows: Vec<(String, Option<Vec<u8>>)> = Vec::new();
+        for (name, value) in bindings {
+            if !valid_env_name(&name) {
+                return Err(ReservedEnvRefusal::Name(name));
+            }
+            if value.as_ref().is_some_and(|v| v.contains(&0)) {
+                return Err(ReservedEnvRefusal::Value(name));
+            }
+            match rows.binary_search_by(|(n, _)| n.as_str().cmp(&name)) {
+                Ok(_) => return Err(ReservedEnvRefusal::Conflict(name)),
+                Err(at) => rows.insert(at, (name, value)),
+            }
+        }
+        Ok(Self(rows))
+    }
+
+    /// Each name and its value, `None` when the name is cleared.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, Option<&[u8]>)> {
+        self.0.iter().map(|(n, v)| (n.as_str(), v.as_deref()))
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EnvSnapshot {
     pub patterns: EnvPatterns,

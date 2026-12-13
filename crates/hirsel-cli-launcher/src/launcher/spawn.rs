@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 use std::ffi::{CString, OsStr};
 use std::fs::File;
 use std::io::{self, Seek, Write};
+
+/// A hosted launch's inputs come from its release; no invocation reserves an `Env` name.
+static NO_RESERVED_ENV: hirsel_core_net::ReservedEnv = hirsel_core_net::ReservedEnv::EMPTY;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::net::UnixStream;
@@ -466,6 +469,7 @@ pub(super) fn spawn_child(
     } else {
         crate::child_env::application(
             image.env.as_ref(),
+            &NO_RESERVED_ENV,
             workdir.as_fd(),
             &shown,
             (image.place && launch.seat.is_none() && launch.place.is_none()).then_some(scratch),

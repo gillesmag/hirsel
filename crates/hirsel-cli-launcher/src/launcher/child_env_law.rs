@@ -570,3 +570,87 @@ fn children_inherit_only_their_allowlist() {
     assert!(built.status.success());
     check("compiler", names(&built.stdout), inherited(&COMPILER));
 }
+
+const RESERVED_LAW: &str =
+    "launcher::laws::child_env_law::reserved_env_overrides_or_clears_the_invokers_value";
+
+/// APP-4: an absent optional link clears its reserved name even when the invoker's shell
+/// holds one, a supplied link replaces the shell's value, the arguments are untouched, and
+/// a name outside the `Env` grant or one the launcher owns refuses before any start.
+#[test]
+fn reserved_env_overrides_or_clears_the_invokers_value() {
+    use hirsel_core_net::{EnvPatterns, ReservedEnv, ReservedEnvRefusal};
+    if std::env::var_os(ROLE).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", RESERVED_LAW, "--nocapture"])
+            .env(ROLE, "reserved")
+            .env("APPLINK_ABSENT", "shell")
+            .env("APPLINK_BOUND", "shell")
+            .env("APPLINK_OTHER", "kept")
+            .status()
+            .unwrap();
+        assert!(status.success(), "the launcher process failed: {status}");
+        return;
+    }
+    let patterns = EnvPatterns::parse("APPLINK_*,TMPDIR,XDG_*").unwrap();
+    let reserved = ReservedEnv::new([
+        ("APPLINK_ABSENT".to_owned(), None),
+        (
+            "APPLINK_BOUND".to_owned(),
+            Some(b"tcp://127.0.0.1:4100".to_vec()),
+        ),
+    ])
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let work = fs::File::open(dir.path()).unwrap();
+    let kind = crate::child_env::application(
+        Some(&patterns),
+        &reserved,
+        std::os::fd::AsFd::as_fd(&work),
+        dir.path(),
+        None,
+    )
+    .unwrap();
+    let out = crate::child_env::command("/bin/sh", kind)
+        .args([
+            "-c",
+            r#"printf '%s|%s|%s|%s' "${APPLINK_ABSENT-unset}" "$APPLINK_BOUND" "$APPLINK_OTHER" "$1""#,
+            "sh",
+            "user arg",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "unset|tcp://127.0.0.1:4100|kept|user arg"
+    );
+
+    let refuses = |name: &str, patterns: Option<&EnvPatterns>| {
+        let one = ReservedEnv::new([(name.to_owned(), Some(b"v".to_vec()))]).unwrap();
+        let error = crate::child_env::check_reserved(patterns, &one).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "{name}");
+    };
+    refuses("OTHER_NAME", Some(&patterns));
+    refuses("APPLINK_BOUND", None);
+    refuses("TMPDIR", Some(&patterns));
+    refuses("XDG_STATE_HOME", Some(&patterns));
+    refuses(
+        "HIRSEL_NETWORK_SETTINGS",
+        Some(&EnvPatterns::parse("*").unwrap()),
+    );
+    assert_eq!(
+        ReservedEnv::new([
+            ("A".to_owned(), None),
+            ("A".to_owned(), Some(b"x".to_vec()))
+        ]),
+        Err(ReservedEnvRefusal::Conflict("A".into()))
+    );
+    assert_eq!(
+        ReservedEnv::new([("A=B".to_owned(), None)]),
+        Err(ReservedEnvRefusal::Name("A=B".into()))
+    );
+    assert_eq!(
+        ReservedEnv::new([("A".to_owned(), Some(b"x\0y".to_vec()))]),
+        Err(ReservedEnvRefusal::Value("A".into()))
+    );
+}

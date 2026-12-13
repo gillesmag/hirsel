@@ -2,7 +2,7 @@
 //! environments"): built from nothing plus the names its kind reads, never the launcher's
 //! environment with some names taken out. A name the launcher sets for one child (its
 //! descriptors, scratch, image, rights) is set by the code that starts that child.
-use hirsel_core_net::EnvPatterns;
+use hirsel_core_net::{EnvPatterns, ReservedEnv};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
@@ -17,9 +17,11 @@ pub enum Kind<'a> {
     /// The launcher's own `hirsel` building submitted source.
     Compiler,
     /// An admitted application image binding its grants (install, prepare, serving), with
-    /// the patterns of its `Env` grant if it has one, and its own XDG directories.
+    /// the patterns of its `Env` grant if it has one, the invocation's reserved `Env`
+    /// binding (APP-4), and its own XDG directories.
     Application {
         env: Option<&'a EnvPatterns>,
+        reserved: &'a ReservedEnv,
         xdg_home: &'a Path,
         scratch_xdg: bool,
     },
@@ -164,12 +166,35 @@ pub(crate) fn make_scratch_xdg(scratch: &Path) -> std::io::Result<()> {
     make_xdg_bases(dir.as_fd(), scratch)
 }
 
+/// Refuses, before any start, a reserved name the `Env` grant does not cover (a binding
+/// never widens it) or one the launcher sets or passes on itself.
+pub(crate) fn check_reserved(
+    env: Option<&EnvPatterns>,
+    reserved: &ReservedEnv,
+) -> std::io::Result<()> {
+    for (name, _) in reserved.entries() {
+        let owned = [RUNTIME, WORKER]
+            .iter()
+            .any(|list| list.iter().any(|(listed, _)| *listed == name))
+            || XDG_BASES.iter().any(|(listed, _)| *listed == name);
+        if owned || !env.is_some_and(|env| env.covers(name)) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("reserved Env {name} is outside the program's Env grant"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn application<'a>(
     env: Option<&'a EnvPatterns>,
+    reserved: &'a ReservedEnv,
     workdir: std::os::fd::BorrowedFd<'_>,
     shown: &'a Path,
     scratch: Option<&'a Path>,
 ) -> std::io::Result<Kind<'a>> {
+    check_reserved(env, reserved)?;
     if let Some(home) = scratch {
         make_scratch_xdg(home)?;
     } else {
@@ -177,6 +202,7 @@ pub(crate) fn application<'a>(
     }
     Ok(Kind::Application {
         env,
+        reserved,
         xdg_home: scratch.unwrap_or(shown),
         scratch_xdg: scratch.is_some(),
     })
@@ -258,11 +284,19 @@ pub fn command(program: impl AsRef<OsStr>, kind: Kind) -> Command {
         }
     }
     if let Kind::Application {
+        reserved,
         xdg_home,
         scratch_xdg,
         ..
     } = kind
     {
+        use std::os::unix::ffi::OsStrExt;
+        for (name, value) in reserved.entries() {
+            match value {
+                Some(value) => command.env(name, OsStr::from_bytes(value)),
+                None => command.env_remove(name),
+            };
+        }
         if scratch_xdg {
             command.env(hirsel_rt_host::entry::APPLICATION_XDG_HOME, xdg_home);
         }

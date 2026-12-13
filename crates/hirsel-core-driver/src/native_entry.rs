@@ -32,6 +32,8 @@ pub(crate) mod testing {
     pub use super::sites::{RuntimeUses, check_linked_sites};
 }
 #[cfg(test)]
+mod child_call_class_law;
+#[cfg(test)]
 mod recording_slots_law;
 pub(crate) mod slab_host;
 mod start;
