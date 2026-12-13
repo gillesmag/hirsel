@@ -114,7 +114,16 @@ fn table(
         }
         bytes[at + v3::IMPORT_RESULT_TAG] = import.result;
         let mut text = |bytes: &[u8]| {
-            data::bytes(object, None, if bytes.is_empty() { vec![0] } else { bytes.to_vec() }, 1)
+            data::bytes(
+                object,
+                None,
+                if bytes.is_empty() {
+                    vec![0]
+                } else {
+                    bytes.to_vec()
+                },
+                1,
+            )
         };
         let namespace = text(import.namespace.as_bytes())?;
         let field = text(import.field.as_bytes())?;
@@ -174,7 +183,11 @@ fn invoke(
         loan: Loan::Mut,
     };
     let params = std::iter::once(memory)
-        .chain(import.lanes().map(|lane| Param::Value(Ty::Scalar(lane.scalar()))))
+        .chain(
+            import
+                .lanes()
+                .map(|lane| Param::Value(Ty::Scalar(lane.scalar()))),
+        )
         .collect();
     let results = (import.result())
         .map(|lane| hirsel_core_ir::Result_::Value(Ty::Scalar(lane.scalar())))

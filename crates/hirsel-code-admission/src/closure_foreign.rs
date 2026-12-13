@@ -148,7 +148,10 @@ pub(super) fn checked_reach(
     load_body: &mut impl FnMut(
         usize,
         &Debit<'_>,
-    ) -> Result<std::sync::Arc<hirsel_core_ir::normal::DecodedBody>, AdmissionError>,
+    ) -> Result<
+        std::sync::Arc<hirsel_core_ir::normal::DecodedBody>,
+        AdmissionError,
+    >,
     budget: &Debit<'_>,
 ) -> Result<Option<String>, AdmissionError> {
     use hirsel_core_ir::address::Binding;
@@ -166,7 +169,9 @@ pub(super) fn checked_reach(
             .ok_or(AdmissionError::Missing(row.body))?;
         let scratch = budget.scratch();
         let decoded = load_body(body, &scratch)?;
-        if let Some(refusal) = hirsel_core_ir::release_recipe::guest_import::forbidden_call(&decoded.module) {
+        if let Some(refusal) =
+            hirsel_core_ir::release_recipe::guest_import::forbidden_call(&decoded.module)
+        {
             return Ok(Some(refusal));
         }
         drop((decoded, scratch));

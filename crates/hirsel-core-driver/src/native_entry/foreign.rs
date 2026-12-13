@@ -558,9 +558,11 @@ fn slot(
     f.store(zero, result, 0);
     let descriptor = f.address(descriptor);
     let status = match runtime {
-        Runtime::Foreign => {
-            f.value_call("hirsel_core_foreign_call", I8, &[ctx, descriptor, words, result, site])?
-        }
+        Runtime::Foreign => f.value_call(
+            "hirsel_core_foreign_call",
+            I8,
+            &[ctx, descriptor, words, result, site],
+        )?,
         // A contained call's host state is unit, so null (FFI-15).
         Runtime::Contained => {
             let state = f.constant(0);

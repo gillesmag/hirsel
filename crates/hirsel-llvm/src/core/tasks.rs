@@ -435,7 +435,9 @@ impl FunctionEmitter<'_> {
                 &[K],
                 &[ptr(CONTEXT), zeroext(Type::I32, args[0].clone())],
             ),
-            RtOp::GuestTrap => self.call_c_symbol(contained_v3::GUEST_TRAP_SYMBOL, &[K], &[ptr(CONTEXT)]),
+            RtOp::GuestTrap => {
+                self.call_c_symbol(contained_v3::GUEST_TRAP_SYMBOL, &[K], &[ptr(CONTEXT)])
+            }
             RtOp::CauseNext => self.native_call(hirsel_core_cause_next, &[P], &[p(&args[0])]),
             RtOp::CauseValue => self.native_call(hirsel_core_cause_value, &[P], &[p(&args[0])]),
             RtOp::MapHashBytes => self.map_hash(

@@ -206,7 +206,11 @@ fn contained_apple_recipe_admits_macos_and_refuses_ios() {
     let (first, second) = (recipe(), recipe());
     stop_resident(&runtime, law.dir.path(), server);
     let root = PackageLaw::pass(first);
-    assert_eq!(PackageLaw::pass(second), root, "the unchanged program's second recipe");
+    assert_eq!(
+        PackageLaw::pass(second),
+        root,
+        "the unchanged program's second recipe"
+    );
     let root = crate::native::recipe_build::parse_root(root.trim()).unwrap();
     let store = CodeStore::new(law.path("code-store"));
     let bytes = std::fs::read(store.path(ObjectKind::Recipe, root)).unwrap();
@@ -332,7 +336,8 @@ fn open() {{
     let refused = |engine: &str, expected: &dyn Fn(&str) -> bool, what: &str| {
         let (status, output, error) = build(engine);
         assert_eq!(status, Some(2), "{what}\n{output}\n{error}");
-        let mut refusals = (error.lines()).map(|line| line.strip_prefix("hirsel: ").unwrap_or(line));
+        let mut refusals =
+            (error.lines()).map(|line| line.strip_prefix("hirsel: ").unwrap_or(line));
         assert!(refusals.any(expected), "{what}: {error}");
         assert!(!law.path("image").exists(), "{what}: an image was written");
     };
@@ -416,7 +421,11 @@ fn open() {{
         const TARGET: &str = "hirsel.ai/wasm_laws@1/wasi";
         for (module, name, reason) in [
             ("env", "getenv", "the namespace is not bound".to_owned()),
-            (WASI, "path_open", "wasi has no function \"path_open\"".to_owned()),
+            (
+                WASI,
+                "path_open",
+                "wasi has no function \"path_open\"".to_owned(),
+            ),
             (
                 WASI,
                 "proc_exit",
@@ -426,7 +435,9 @@ fn open() {{
             (
                 WASI,
                 "stateful",
-                format!("{TARGET}/stateful takes host state, which contained imports do not admit yet"),
+                format!(
+                    "{TARGET}/stateful takes host state, which contained imports do not admit yet"
+                ),
             ),
             (WASI, "waiting", format!("{TARGET}/waiting is waits")),
             (

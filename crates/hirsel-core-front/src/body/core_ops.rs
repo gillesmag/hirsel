@@ -28,8 +28,9 @@ mod secret_kdf;
 mod secret_key;
 mod shared_runtime;
 mod startup;
-mod stop;
 mod stdin_secret;
+mod stop;
+mod string_shorten;
 mod target_unsupported;
 mod task_control;
 mod tcp_options;
@@ -209,18 +210,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Kernel::Unique => self
                 .runtime_row(RtOp::DestId, &[], n)
                 .map(|values| values[0]),
-            Kernel::FailCauses | Kernel::GuestExit | Kernel::GuestTrap => self.stop(kernel, vals, n),
-            Kernel::StringShorten => {
-                // A String's carrier is the List[u8] row's (stride 1, no bound).
-                let carrier = self.list_carrier(scalar(Scalar::U8), n)?;
-                let header = vals[0]?;
-                let new_len = vals[1]?;
-                let cur_len = self.carrier_word(header, carrier, SeqWord::Len, n);
-                let fits = self.list_compare(CompareOp::Le, new_len, cur_len, n);
-                self.require_invariant(fits, n);
-                self.set_carrier_word(header, carrier, SeqWord::Len, new_len, n);
-                None
+            Kernel::FailCauses | Kernel::GuestExit | Kernel::GuestTrap => {
+                self.stop(kernel, vals, n)
             }
+            Kernel::StringShorten => self.string_shorten(vals, n),
             Kernel::CarrierView => self.runtime_carrier_view(vals[0]?, result, n),
             Kernel::CarrierMove => {
                 self.consume(vals[0], n);

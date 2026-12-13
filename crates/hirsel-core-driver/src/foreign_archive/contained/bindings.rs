@@ -62,7 +62,9 @@ impl Bindings for Live<'_> {
                     None => Some("a call without a checked body".to_owned()),
                     Some(body) => match body.ir() {
                         Err(error) => Some(format!("an undecodable body ({error})")),
-                        Ok(module) => hirsel_core_ir::release_recipe::guest_import::forbidden_call(module),
+                        Ok(module) => {
+                            hirsel_core_ir::release_recipe::guest_import::forbidden_call(module)
+                        }
                     },
                 }
             };
@@ -139,7 +141,12 @@ impl CheckProduct {
             hirsel_guard::jobs(),
             &|_, _| {},
         )
-        .map_err(|stop| format!("FFI-12: the import targets of {} do not walk: {stop}", leaf.module))?;
+        .map_err(|stop| {
+            format!(
+                "FFI-12: the import targets of {} do not walk: {stop}",
+                leaf.module
+            )
+        })?;
         let mut live = Live {
             product: self,
             package: &leaf.module.0.package,
