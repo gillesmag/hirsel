@@ -402,6 +402,7 @@ fn draw(context: &mut Context) -> u64 {
 }
 
 /// The fiber is leaving the CPU: it holds no credit while it does not run.
+#[inline(never)]
 pub fn suspend(context: &mut Context) {
     if matches!(context.step_bounds.last(), Some(Bound::Shared(_))) {
         flush(context);

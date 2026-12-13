@@ -4,6 +4,7 @@ use crate::readiness::quiescence::Decision;
 
 /// # Safety
 /// Called on the active fiber, with no Rust references held to scheduler/task state.
+#[inline(never)]
 pub unsafe fn checkpoint() {
     // SAFETY: this passes the same active fiber and pinned state.
     unsafe {
