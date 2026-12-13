@@ -1380,6 +1380,13 @@ fn p2_shared_scan_unit(take req: P2SharedScanReq) -> Result[u64, Error] waits {
     Ok(seen)
 }
 
+fn p2_open_options(resident: u64) -> Result[OpenPlan, Error] {
+    let mut overrides = default_settings()
+    overrides.resident_limit = Some(resident)
+    overrides.shared_cache_bytes = Some(READER_PIN_MIN)
+    Ok(bind_settings(Directory, 2147483648, overrides) ?=> |_| Missing("tiered test sizing"))
+}
+
 @test
 fn test_probe_p2_tiered_concurrent_nway_scans_and_writer_pin_room(
     d: Dir,
@@ -1395,7 +1402,7 @@ fn test_probe_p2_tiered_concurrent_nway_scans_and_writer_pin_room(
         dir,
         c,
         r,
-        l70_source_plan(l70_open_options(floor)?, 260 + row_count * 512),
+        l70_source_plan(p2_open_options(floor)?, 260 + row_count * 512),
     )?
     let _ = law_table(mut db, "p2_rows", std.codec.key_u64(), std.codec.of_bytes())?
     let tbl = table(mut db, "p2_rows", std.codec.key_u64(), std.codec.of_bytes())?
@@ -1423,11 +1430,11 @@ fn test_probe_p2_tiered_concurrent_nway_scans_and_writer_pin_room(
     close(take db)?
 
     // Reopen at Tiered floor so all leaves are Cold and cache/writer/reader partitions are active.
-    let mut db = open_funded(tasks, dir, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, dir, c, r, p2_open_options(floor)?)?
     let s_cold = snapshot(db)
 
     // Probe A: Acquire maximum admitted concurrent `Db` Readers up to the shared reader pin ceiling.
-    // `l70_open_options(floor)` has finite shared reader room (`cache_bytes - writer_pin_bytes`),
+    // `p2_open_options(floor)` has finite shared reader room (`cache_bytes - writer_pin_bytes`),
     // so admitting Readers until `Full(Cache)` proves pin-room cap enforcement!
     let mut admitted_readers: List[Reader] = list.new()
     let mut hit_cache_cap = false
