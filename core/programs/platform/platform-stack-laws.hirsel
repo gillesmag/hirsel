@@ -1595,3 +1595,169 @@ fn stack_resume_uses_saved_revision(c: Clock, rnd: Random) -> Result[(), ()] wai
     unplug(mut r5)
     Ok(())
 }
+
+// How many cutovers the host forwarded to `ch` since the rig opened, and whether every one
+// was attempt `a`'s own cutover rather than a new one.
+fn stack_law_cutovers(r: Rig, ch: launcher.Child, a: launcher.Attempt) -> (u64, bool) {
+    let mut n = 0u64
+    let mut same = true
+    for q in r.asked {
+        if let Command(child, HostCutover(token, ..)) = q {
+            if child == ch {
+                n += 1u64
+                same = same && token == attempt_bytes(a)
+            }
+        }
+    }
+    (n, same)
+}
+
+// How many serving children of group `name` the rig's launcher started.
+fn stack_law_runs(r: Rig, name: String) -> u64 {
+    let mut n = 0u64
+    for s in r.starts {
+        if s.group.name == name {
+            if let Serving(_) = s.role {
+                n += 1u64
+            }
+        }
+    }
+    n
+}
+
+fn stack_law_unresolved(p: Option[operator.Phase]) -> bool {
+    match p {
+        Some(PendingPhase(_, _)) => true,
+        Some(UndecidedPhase(_, _, _)) => true,
+        _ => false
+    }
+}
+
+// After a restart, the job whose cutover is unanswered is reported unresolved, is neither
+// admitted nor started again, cannot take a result, and keeps its dependent blocked; the host
+// only asks OLD again, once, for the answer to the same cutover.
+fn stack_law_still_unanswered(
+    mut r: Rig,
+    saved: Bytes,
+    job: operator.StackRoot,
+    api: operator.StackRoot,
+    runs: u64,
+    old: launcher.Child,
+    a: launcher.Attempt,
+    conn: u64,
+) waits {
+    let base = admits(r)
+    let rows = stack_law_receipts(mut r, saved)
+    let again = stack_law_send(mut r, job)
+    let blocked = stack_law_send(mut r, api)
+    let candidate = stack_law_selection(rows[0u64].candidate)
+    send(
+        mut r,
+        conn,
+        StackJobResultAsk(
+            clone(saved),
+            request_id(831u64),
+            take candidate,
+            operator.StackJobResult(receipt: image(), succeeded: true),
+        ),
+    )
+    expect(
+        stack_law_unresolved(clone(rows[0u64].phase))
+            && option.is_none(rows[0u64].job)
+            && stack_law_unresolved(phase_on(r, again))
+            && errored(r, blocked, BusyClass)
+            && errored(r, conn, ConflictClass)
+            && admits(r) == base
+            && stack_law_runs(r, "job") == runs
+            && stack_law_cutovers(r, old, a) == (1u64, true),
+        "a restart repeated, resolved or completed the unanswered job cutover",
+    )
+    hang_up(mut r, again)
+}
+
+// APP-8: the host is interrupted while a job's cutover is unanswered. The restarted host
+// neither admits nor starts the job again, reports it unresolved, refuses a result for it and
+// keeps its dependent blocked, across a second restart too; OLD's answer, arriving after the
+// restarts, installs the job once, and only then does its result unblock the dependent.
+@test
+fn stack_restart_keeps_unanswered_job_cutover_unresolved(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 8u64)
+    for name in ["job", "api"] {
+        add(mut r, name, "t")
+    }
+    let mut job = stack_law_root_with(r, "job", 831u64, image_two(), b"v1", list.new())
+    job.job = true
+    let api = stack_law_root_with(
+        r,
+        "api",
+        832u64,
+        image_two(),
+        b"v1",
+        [stack_law_edge("job", StackCompletedJob)],
+    )
+    send(
+        mut r,
+        430u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "release",
+            previous: None,
+            parallel: 2u64,
+            roots: [clone(job), clone(api)],
+        )),
+    )
+    let saved = stack_law_saved(r, 430u64)
+    let j = stack_law_send(mut r, job)
+    let a = r.a
+    stack_law_admit(mut r, a, "")
+    let old = stack_law_prepare(mut r, "job", a)
+    let forwarded = stack_law_receipts(mut r, saved)
+    expect(
+        stack_law_cutovers(r, old, a) == (1u64, true)
+            && stack_law_unresolved(clone(forwarded[0u64].phase)),
+        "the job's cutover was not forwarded",
+    )
+    hang_up(mut r, j)
+    let runs = stack_law_runs(r, "job")
+    let mut r1 = stack_law_restart(take r)
+    stack_law_still_unanswered(mut r1, saved, job, api, runs, old, a, 440u64)
+    let mut r2 = stack_law_restart(take r1)
+    stack_law_still_unanswered(mut r2, saved, job, api, runs, old, a, 441u64)
+    // OLD's answer to that cutover arrives now.
+    let base = admits(r2)
+    answer(mut r2, old, CutInstalled(2u64, true))
+    answer_opened(mut r2, "job", 2u64)
+    let installed = stack_law_receipts(mut r2, saved)
+    let replay = stack_law_send(mut r2, job)
+    let still_blocked = stack_law_send(mut r2, api)
+    expect(
+        is_installed(clone(installed[0u64].phase))
+            && is_installed(phase_on(r2, replay))
+            && errored(r2, still_blocked, BusyClass)
+            && admits(r2) == base
+            && stack_law_runs(r2, "job") == runs,
+        "the late answer did not install the job exactly once",
+    )
+    let job_candidate = stack_law_selection(installed[0u64].candidate)
+    send(
+        mut r2,
+        442u64,
+        StackJobResultAsk(
+            clone(saved),
+            request_id(831u64),
+            take job_candidate,
+            operator.StackJobResult(receipt: image(), succeeded: true),
+        ),
+    )
+    let api_conn = stack_law_send(mut r2, api)
+    expect(
+        option.is_none(error_on(r2, 442u64))
+            && option.is_some(phase_on(r2, api_conn))
+            && admits(r2) == base + 1u64,
+        "the resolved job's result did not unblock its dependent",
+    )
+    unplug(mut r2)
+    Ok(())
+}
