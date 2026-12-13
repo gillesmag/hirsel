@@ -4,10 +4,10 @@ use hirsel_core_front::{Emitter, Program, TyKind};
 use hirsel_core_resolve::SourceId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 /// The two private roots of a packed serving image and their checked Store schema.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct PlaceSelection {
     pub registration: ExportSelection,
     pub factory: ExportSelection,
@@ -32,17 +32,38 @@ pub struct PackExportDecl {
     pub spelling: Option<String>,
     pub waits: bool,
     pub module: Arc<hirsel_core_ir::Module>,
+    normal: Arc<OnceLock<(Weak<hirsel_core_ir::Module>, ContentHash)>>,
     pub(crate) activation: Option<hirsel_core_front::PackActivation>,
 }
 
 impl PackExportDecl {
     pub(crate) fn adapter_hash(&self) -> ContentHash {
-        hirsel_core_ir::normal::encode(&self.module, self.adapter).hash()
+        // Sealed modules are shared across checks. The weak reference also
+        // distinguishes a replacement of the public module on a clone.
+        let encode = || hirsel_core_ir::normal::encode(&self.module, self.adapter).hash();
+        let (module, hash) = self
+            .normal
+            .get_or_init(|| (Arc::downgrade(&self.module), encode()));
+        if module.as_ptr() == Arc::as_ptr(&self.module) {
+            *hash
+        } else {
+            encode()
+        }
     }
 
     pub fn is_callable(&self) -> bool {
         self.activation.is_none()
     }
+}
+
+/// Generated adapters depend on declarations and the selected roots. Placement
+/// comes from the checked Serve body, so recover it on every request.
+pub(crate) struct Adapters {
+    key: ContentHash,
+    pack: BTreeMap<ExportSelection, PackExportDecl>,
+    replay: BTreeMap<DefPath, PackExportDecl>,
+    schema: Option<(hirsel_core_materialize::Child, Vec<u8>)>,
+    declarations: BTreeMap<DefPath, hirsel_core_ir::normal::ExportDeclaration>,
 }
 
 fn bind_entries(
@@ -51,27 +72,12 @@ fn bind_entries(
     entry: Option<&DefPath>,
     exports: Option<&BTreeMap<String, ProgramExport>>,
     pack: &[ExportSelection],
+    selection: Option<&PlaceSelection>,
 ) -> io::Result<()> {
-    let selection = entry
-        .map(|path| placement(result, path))
-        .transpose()?
-        .flatten();
-    result.native_entry = entry.map(|e| crate::native::bind_entry(p, e, false));
-    let mut fail_calls = BTreeMap::new();
-    result.tripwire_inventory = Arc::new(p.tripwires(|path, calls| {
-        fail_calls.insert(path.clone(), calls);
-    }));
-    result.fail_calls = Arc::new(fail_calls);
-    result.tripwires = Arc::default();
     for f in p.fns.base_len()..p.fns.len() {
-        if p.fns[f].is_test {
-            let path = p.fns[f].path.clone();
-            let (path, decl) = crate::native::bind_entry(p, &path, true);
-            result.test_entries.insert(path, decl);
-        }
         bind(result, p, f, entry, exports, pack, None);
     }
-    if let Some(place) = &selection {
+    if let Some(place) = selection {
         let invalid = || {
             io::Error::other("Serve registration, schema and factory do not form a typed placement")
         };
@@ -133,7 +139,6 @@ fn bind_entries(
         );
         result.pack_schema = Some((rows.pop().ok_or_else(invalid)?, name));
     }
-    result.serving_selection = selection;
     Ok(())
 }
 
@@ -222,6 +227,7 @@ fn bind(
                     spelling: meta.spelling,
                     waits: meta.waits,
                     module: Arc::new(em.module),
+                    normal: Arc::default(),
                     activation,
                 },
             );
@@ -251,8 +257,69 @@ pub(crate) fn check(
     entry: Option<&DefPath>,
     pack: &[ExportSelection],
     test_sources: impl Iterator<Item = SourceId>,
+    retained: Option<(ContentHash, &mut Option<Adapters>)>,
 ) -> io::Result<()> {
-    bind_entries(product, program, entry, exports, pack)?;
+    let selection = entry
+        .map(|path| placement(product, path))
+        .transpose()?
+        .flatten();
+    product.native_entry = entry.map(|e| crate::native::bind_entry(program, e, false));
+    let mut fail_calls = BTreeMap::new();
+    product.tripwire_inventory = Arc::new(program.tripwires(|path, calls| {
+        fail_calls.insert(path.clone(), calls);
+    }));
+    product.fail_calls = Arc::new(fail_calls);
+    product.tripwires = Arc::default();
+    let mut implemented = Vec::new();
+    for f in program.fns.base_len()..program.fns.len() {
+        if retained.is_some() {
+            implemented.push(program.fns[f].body.is_some());
+        }
+        if program.fns[f].is_test {
+            let path = program.fns[f].path.clone();
+            let (path, decl) = crate::native::bind_entry(program, &path, true);
+            product.test_entries.insert(path, decl);
+        }
+    }
+    let retained = match retained {
+        Some((shape, slot)) if product.accepted() => {
+            let key = crate::native::key(
+                "hirsel.dev-export-adapters.v1",
+                &(shape, entry, exports, pack, &selection, implemented),
+            )?;
+            if let Some(hit) = slot.as_ref().filter(|hit| hit.key == key) {
+                product.pack_exports.clone_from(&hit.pack);
+                product.replay_adapters.clone_from(&hit.replay);
+                product.pack_schema.clone_from(&hit.schema);
+                product.export_declarations.clone_from(&hit.declarations);
+                product.serving_selection = selection;
+                return Ok(());
+            }
+            Some((key, slot))
+        }
+        _ => None,
+    };
+    bind_entries(product, program, entry, exports, pack, selection.as_ref())?;
+    product.serving_selection = selection;
+    check_roles(exports, program, product, test_sources)?;
+    if let Some((key, slot)) = retained {
+        *slot = Some(Adapters {
+            key,
+            pack: product.pack_exports.clone(),
+            replay: product.replay_adapters.clone(),
+            schema: product.pack_schema.clone(),
+            declarations: product.export_declarations.clone(),
+        });
+    }
+    Ok(())
+}
+
+fn check_roles(
+    exports: Option<&BTreeMap<String, ProgramExport>>,
+    program: &Program<'_>,
+    product: &mut CheckProduct,
+    test_sources: impl Iterator<Item = SourceId>,
+) -> io::Result<()> {
     let Some(exports) = exports else {
         return Ok(());
     };
@@ -337,6 +404,7 @@ pub(crate) fn check(
                         spelling: None,
                         waits: true,
                         module: Arc::new(emitter.module),
+                        normal: Arc::default(),
                         activation: None,
                     },
                 );

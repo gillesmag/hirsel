@@ -70,6 +70,9 @@ fn held_place(definitions: BTreeMap<ContentHash, place_objects::Held>) -> PlaceD
 
 #[derive(Clone)]
 struct Product {
+    key: ContentHash,
+    shape: ContentHash,
+    facts: Arc<Facts>,
     body: ContentHash,
     annex: ContentHash,
     optimized: bool,
@@ -123,10 +126,9 @@ type Contracts = (Vec<(Identity, ContentHash)>, Arc<ViewContracts>);
 #[derive(Default)]
 pub struct PlaceLink {
     pub(super) admission: crate::code_admission::DevFrames,
-    units: FxHashMap<ContentHash, Product>,
-    by_pair: FxHashMap<(ContentHash, ContentHash), ContentHash>,
-    shapes: FxHashMap<ContentHash, ContentHash>,
-    facts: FxHashMap<ContentHash, Arc<Facts>>,
+    /// Last Serve projection's body hashes in identity order.
+    pub(super) order: Vec<ContentHash>,
+    units: Vec<Product>,
     contracts: Option<Contracts>,
     support: FxHashMap<ContentHash, Member>,
     pub(super) sources: Option<ProjectionSources>,
@@ -188,7 +190,7 @@ pub(super) struct Roots {
 /// File contents reach only the encoded table's digests.
 pub(super) struct ProjectionSources {
     target: hirsel_core_layout::Target,
-    bound: BTreeMap<Identity, Arc<binding::Bound>>,
+    bound: Vec<(Identity, Arc<binding::Bound>)>,
     /// The table's files, in row order, and each one's digest.
     files: Vec<String>,
     digests: Vec<ContentHash>,
@@ -201,7 +203,7 @@ impl ProjectionSources {
     pub(super) fn for_members(
         previous: Option<Self>,
         target: hirsel_core_layout::Target,
-        bound: BTreeMap<Identity, Arc<binding::Bound>>,
+        bound: Vec<(Identity, Arc<binding::Bound>)>,
         files: &[wire::SourceRow],
         reads: &Reads,
     ) -> Result<Self, NativeStop> {
@@ -224,7 +226,8 @@ impl ProjectionSources {
                 None => mark("Place site table: members, sites or files differ"),
             },
         }
-        let mut map = binding::projected_sources(&bound, files)?;
+        let mut map =
+            binding::projected_sources(bound.iter().map(|(id, row)| (id, &**row)), files)?;
         let encoded = crate::native_entry::encode_module_sources(&map)
             .map_err(|e| NativeStop::Module(e.to_string()))?;
         let symbols = crate::native_entry::emit_site_symbols(target, &mut map)
@@ -246,7 +249,7 @@ impl ProjectionSources {
     /// difference, and a file with no row, to the full projection.
     fn redigested(
         &self,
-        bound: &BTreeMap<Identity, Arc<binding::Bound>>,
+        bound: &[(Identity, Arc<binding::Bound>)],
         files: &[wire::SourceRow],
     ) -> Option<Vec<(usize, ContentHash)>> {
         if self.bound.len() != bound.len() {
@@ -271,10 +274,7 @@ impl ProjectionSources {
 #[derive(Default)]
 pub(super) struct Members {
     retain: bool,
-    units: FxHashMap<ContentHash, Product>,
-    by_pair: FxHashMap<(ContentHash, ContentHash), ContentHash>,
-    shapes: FxHashMap<ContentHash, ContentHash>,
-    facts: FxHashMap<ContentHash, Arc<Facts>>,
+    units: Vec<Product>,
     contracts: Option<Contracts>,
     support: FxHashMap<ContentHash, Member>,
     definitions: FxHashMap<(bool, ContentHash), Member>,
@@ -334,6 +334,15 @@ impl Reads {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Previous<'a>(Vec<Option<&'a Product>>);
+
+impl Previous<'_> {
+    fn at(&self, index: usize) -> Option<&Product> {
+        self.0.get(index).copied().flatten()
+    }
+}
+
 impl Members {
     pub(super) fn new(retain: bool) -> Self {
         Self {
@@ -342,66 +351,66 @@ impl Members {
         }
     }
 
-    /// The facts of the unit whose body is `body`, read from `module` only
-    /// when the previous recipe had no unit of that body.
-    pub(super) fn facts(
-        &mut self,
-        prior: Option<&PlaceLink>,
-        body: ContentHash,
-        module: &crate::code_admission::AdmittedModule,
-    ) -> Result<Arc<Facts>, NativeStop> {
-        let facts = match prior.and_then(|p| p.facts.get(&body)) {
-            Some(hit) => hit.clone(),
-            None => Arc::new(Facts::compute(&module.transient())?),
+    /// Reuse the prior row at this position when its body matches. Index
+    /// the previous bodies only if an edit has moved or replaced a member.
+    pub(super) fn previous<'a>(
+        prior: Option<&'a PlaceLink>,
+        units: &BTreeMap<Identity, Unit>,
+    ) -> Previous<'a> {
+        let Some(link) = prior else {
+            return Previous(Vec::new());
         };
-        if self.retain {
-            self.facts.insert(body, facts.clone());
-        }
-        Ok(facts)
+        let mut by_body = None;
+        let rows = units
+            .values()
+            .enumerate()
+            .map(|(index, unit)| {
+                let hash = unit.code.body.hash;
+                link.units
+                    .get(index)
+                    .filter(|row| row.body == hash)
+                    .or_else(|| {
+                        by_body
+                            .get_or_insert_with(|| {
+                                link.units
+                                    .iter()
+                                    .map(|row| (row.body, row))
+                                    .collect::<FxHashMap<_, _>>()
+                            })
+                            .get(&hash)
+                            .copied()
+                    })
+            })
+            .collect();
+        Previous(rows)
     }
 
-    /// The facts of every unit in `units`, reusing `prior` hits and computing
-    /// unique misses in pack order across `hirsel_guard::in_order` workers.
+    /// The facts of every unit, computing only unique misses in pack order.
     pub(super) fn facts_all(
-        &mut self,
-        prior: Option<&PlaceLink>,
+        previous: &Previous<'_>,
         units: &BTreeMap<Identity, Unit>,
     ) -> Result<Vec<Arc<Facts>>, NativeStop> {
-        let mut by_hash: FxHashMap<ContentHash, Arc<Facts>> =
-            FxHashMap::with_capacity_and_hasher(units.len(), Default::default());
-        let mut misses: Vec<(
-            Option<u32>,
-            ContentHash,
-            &crate::code_admission::AdmittedModule,
-        )> = Vec::new();
-        let mut seen_miss: FxHashSet<ContentHash> = FxHashSet::default();
-        for unit in units.values() {
-            let hash = unit.code.body.hash;
-            if by_hash.contains_key(&hash) || seen_miss.contains(&hash) {
-                continue;
+        let mut facts = Vec::with_capacity(units.len());
+        let mut misses = Vec::new();
+        let mut seen = FxHashSet::default();
+        for (index, unit) in units.values().enumerate() {
+            let hit = previous.at(index).map(|row| Arc::clone(&row.facts));
+            if hit.is_none() && seen.insert(unit.code.body.hash) {
+                misses.push((unit.code.pack, unit.code.body.hash, &unit.module));
             }
-            if let Some(hit) = prior.and_then(|p| p.facts.get(&hash)) {
-                by_hash.insert(hash, hit.clone());
-            } else {
-                seen_miss.insert(hash);
-                misses.push((unit.code.pack, hash, &unit.module));
-            }
+            facts.push(hit);
         }
         misses.sort_by_key(|(pack, _, _)| *pack);
         let computed = hirsel_guard::in_order(misses, |(_, hash, module)| {
             Ok::<_, NativeStop>((hash, Arc::new(Facts::compute(&module.transient())?)))
-        })?;
-        for (hash, fact) in computed {
-            by_hash.insert(hash, fact);
-        }
-        let facts = units
-            .values()
-            .map(|unit| by_hash[&unit.code.body.hash].clone())
-            .collect();
-        if self.retain {
-            self.facts = by_hash;
-        }
-        Ok(facts)
+        })?
+        .into_iter()
+        .collect::<FxHashMap<_, _>>();
+        Ok(facts
+            .into_iter()
+            .zip(units.values())
+            .map(|(hit, unit)| hit.unwrap_or_else(|| Arc::clone(&computed[&unit.code.body.hash])))
+            .collect())
     }
 
     /// The view contracts of `units`. They are a function of the units that
@@ -442,7 +451,7 @@ impl Members {
         prior: Option<&PlaceLink>,
         environment: ContentHash,
         (store, published): (&Store, Option<&crate::code_admission::BodySource>),
-        units: Vec<(usize, Identity, Unit, &Facts)>,
+        (units, facts, previous): (BTreeMap<Identity, Unit>, &[Arc<Facts>], Previous<'_>),
         options: &NativeOptions,
         contracts: &Arc<ViewContracts>,
     ) -> Result<Vec<(Identity, PlaceMember, Arc<binding::Bound>)>, NativeStop> {
@@ -471,20 +480,18 @@ impl Members {
         // pack too, but keep each member's slot in the original link order.
         let mut placed: Vec<_> = (0..units.len()).map(|_| None).collect();
         if self.retain {
-            self.shapes.reserve(units.len());
-            self.by_pair.reserve(units.len());
             self.units.reserve(units.len());
         }
-        // A retained member needs no pack I/O. Compact just the misses in
-        // place before ordering them, leaving hits in canonical link order.
+        // Stream hits straight into link order. Only misses need a separate
+        // buffer to visit each pack together.
         let mut pending = units
             .into_iter()
-            .filter_map(|(index, identity, unit, facts)| {
+            .enumerate()
+            .filter_map(|(index, (identity, unit))| {
                 let body = unit.code.body.hash;
                 let annex = unit.code.annex.hash;
-                if let Some(link) = fast_prior
-                    && let Some(&key) = link.by_pair.get(&(body, annex))
-                    && let Some(hit) = link.units.get(&key)
+                if fast_prior.is_some()
+                    && let Some(hit) = previous.at(index)
                     && hit.body == body
                     && hit.annex == annex
                     && hit.optimized == crate::native::options::optimized(options, &identity)
@@ -492,14 +499,10 @@ impl Members {
                     && *hit.values == *unit.values
                 {
                     let optimized = hit.optimized;
-                    if self.retain
-                        && let Some(&shape) = link.shapes.get(&annex)
-                    {
-                        self.shapes.insert(annex, shape);
-                    }
                     placed[index] = Some((
                         identity,
-                        key,
+                        hit.key,
+                        hit.shape,
                         optimized,
                         Some(UnitProduct {
                             body,
@@ -513,27 +516,24 @@ impl Members {
                     ));
                     None
                 } else {
-                    Some((index, identity, unit, facts))
+                    Some((index, identity, unit))
                 }
             })
             .collect::<Vec<_>>();
-        pending.sort_unstable_by_key(|(index, _, unit, _)| (unit.code.pack, *index));
+        pending.sort_unstable_by_key(|(index, _, unit)| (unit.code.pack, *index));
         let mut misses = Vec::new();
-        for (index, identity, unit, facts) in pending {
+        for (index, identity, unit) in pending {
             let body = unit.code.body.hash;
             let annex = unit.code.annex.hash;
             let optimized = crate::native::options::optimized(options, &identity);
             // The annex binds unit-local site ordinals. Their final locations
             // and all transitive revision words are supplied by this recipe's
             // support.
-            let imports = contracts.bind(&facts.uses);
-            let shape = match prior.and_then(|p| p.shapes.get(&annex)) {
-                Some(shape) => *shape,
+            let imports = contracts.bind(&facts[index].uses);
+            let shape = match previous.at(index).filter(|hit| hit.annex == annex) {
+                Some(hit) => hit.shape,
                 None => binding::emission_shape(&unit.annex)?,
             };
-            if self.retain {
-                self.shapes.insert(annex, shape);
-            }
             let key = super::key(
                 "hirsel.place-unit.v3",
                 &(
@@ -545,7 +545,7 @@ impl Members {
                     &imports,
                 ),
             )?;
-            let product = match prior.and_then(|p| p.units.get(&key)) {
+            let product = match previous.at(index).filter(|hit| hit.key == key) {
                 Some(hit) if hit.annex == annex => Some(UnitProduct {
                     body,
                     annex,
@@ -603,7 +603,7 @@ impl Members {
                     values_arc,
                 ));
             }
-            placed[index] = Some((identity, key, optimized, product));
+            placed[index] = Some((identity, key, shape, optimized, product));
         }
         misses.sort_by_key(|(_, _, _, _, pending, _, _, _)| pending.pack());
         let warm = fast_prior.filter(|_| misses.len() <= hirsel_guard::jobs());
@@ -679,7 +679,7 @@ impl Members {
         )?;
         let emitted_count = emitted.len();
         for (index, product) in emitted {
-            placed[index].as_mut().expect("prepared miss").3 = Some(product);
+            placed[index].as_mut().expect("prepared miss").4 = Some(product);
         }
         drop(cleanups);
         if let Some(source) = published {
@@ -694,8 +694,8 @@ impl Members {
         collect_for_place(warm);
         self.emitted += emitted_count;
         let mut members = Vec::with_capacity(placed.len());
-        for slot in placed {
-            let (identity, key, optimized, product) = slot.expect("every slot was prepared");
+        for (index, slot) in placed.into_iter().enumerate() {
+            let (identity, key, shape, optimized, product) = slot.expect("every slot was prepared");
             let product = product.expect("every miss was emitted");
             if self.retain {
                 let loaded = product.member.into_loaded(store, &self.reads)?;
@@ -735,20 +735,19 @@ impl Members {
                     PlaceMember::Loaded(loaded.clone()),
                     product.sites.clone(),
                 ));
-                self.by_pair.insert((product.body, product.annex), key);
-                self.units.insert(
+                self.units.push(Product {
                     key,
-                    Product {
-                        body: product.body,
-                        annex: product.annex,
-                        optimized,
-                        builtins: product.builtins,
-                        values: product.values,
-                        member: loaded,
-                        sites: product.sites,
-                        definitions: retained_defs,
-                    },
-                );
+                    shape,
+                    facts: Arc::clone(&facts[index]),
+                    body: product.body,
+                    annex: product.annex,
+                    optimized,
+                    builtins: product.builtins,
+                    values: product.values,
+                    member: loaded,
+                    sites: product.sites,
+                    definitions: retained_defs,
+                });
             } else {
                 match product.definitions {
                     UnitDefs::Retained(defs) => {
@@ -776,14 +775,11 @@ impl Members {
         &mut self,
         prior: Option<&mut PlaceLink>,
         target: hirsel_core_layout::Target,
-        revisions: &[(String, [u8; 32])],
+        revisions: &[(Identity, ContentHash)],
     ) -> Result<Member, NativeStop> {
-        let emit = || {
-            crate::native_entry::emit_revision_carriers(target, revisions)
-                .map_err(|error| NativeStop::Module(error.to_string()))
-        };
         let Some(prior) = prior else {
-            return self.reads.decode(&emit()?).map_err(NativeStop::Module);
+            let (_, bytes) = super::place_revisions::emit(target, revisions)?;
+            return self.reads.decode(&bytes).map_err(NativeStop::Module);
         };
         let retained = match prior.revisions.take() {
             Some((mut carriers, member)) => match carriers.replace(target, revisions) {
@@ -802,8 +798,7 @@ impl Members {
         let (carriers, member) = match retained {
             Some(retained) => retained,
             None => {
-                let carriers =
-                    super::place_revisions::Carriers::capture(target, revisions, emit()?)?;
+                let carriers = super::place_revisions::Carriers::capture(target, revisions)?;
                 let member = self
                     .reads
                     .decode(carriers.bytes())
@@ -850,17 +845,11 @@ impl Members {
             }
         }
         cap_fx(&mut self.definitions, GENERATION_ROWS);
-        cap_fx(&mut self.units, GENERATION_ROWS);
-        self.by_pair.retain(|_, key| self.units.contains_key(key));
-        cap_fx(&mut self.shapes, GENERATION_ROWS);
-        cap_fx(&mut self.facts, GENERATION_ROWS);
+        self.units.truncate(GENERATION_ROWS);
         cap_fx(&mut self.support, GENERATION_ROWS);
         next.cleanup_environment = Some(environment);
         next.definitions = self.definitions;
         next.units = self.units;
-        next.by_pair = self.by_pair;
-        next.shapes = self.shapes;
-        next.facts = self.facts;
         next.contracts = self.contracts;
         next.support = self.support;
     }

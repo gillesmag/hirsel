@@ -357,6 +357,23 @@ fn dev_workspace_edit_sequence_matches_fresh_artifacts_and_linked_code() {
                 "{name}: derived body keys"
             );
         }
+        if matches!(
+            name,
+            "application body" | "dependency body" | "update caller"
+        ) {
+            let export = crate::ExportSelection::plain(
+                DefPath::from_full("local/app@1/calc/total").unwrap(),
+            );
+            let prior: &Arc<CheckProduct> = active_product.as_ref().unwrap();
+            assert_eq!(
+                Arc::ptr_eq(
+                    &prior.pack_exports[&export].module,
+                    &warm.pack_exports[&export].module
+                ),
+                name != "update caller",
+                "{name}: reuse only with unchanged declarations"
+            );
+        }
         if warm.accepted() {
             active = build.candidate();
             active_product = Some(Arc::clone(&warm));

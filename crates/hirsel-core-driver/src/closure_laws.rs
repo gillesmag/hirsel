@@ -856,6 +856,9 @@ fn main() -> Result[(), ()] {
             assert!(recipe_hits > 0, "{label}: expected recipe walk hits");
             assert!(kept_units > 0, "{label}: no release units kept");
         }
+        if matches!(label, "line shift" | "shift helper" | "restore helper") {
+            assert_eq!(crate::meter::trace::work("release roots rebound"), 1);
+        }
         if label == "restore helper" {
             assert!(crate::meter::trace::work("release units rebound") > 0);
         }

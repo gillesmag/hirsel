@@ -16,7 +16,7 @@ impl CheckProduct {
         preparation: UnitPreparation,
         coverage: Option<&hirsel_core_ir::coverage::Scope>,
     ) -> Result<Released<'a>, NativeStop> {
-        use super::recipe_groups::{Made, ReleaseTable, UnitRow};
+        use super::recipe_groups::{Made, ReleaseTable, RootBody, UnitRow};
         use rustc_hash::FxHashMap;
         let _phase = crate::meter::trace::span("release units");
         let entry = &roots[0];
@@ -36,6 +36,16 @@ impl CheckProduct {
         let image = self.image.as_ref().map(|image| image.identity);
         let reusable =
             table.is_some() && preparation != UnitPreparation::Eager && coverage.is_none();
+        let mut previous_roots = BTreeMap::new();
+        let mut next_roots = BTreeMap::new();
+        let retain_roots = reusable && preparation == UnitPreparation::EntryOnly;
+        if let Some(table) = table.as_deref_mut() {
+            if retain_roots && table.image == image {
+                previous_roots = std::mem::take(&mut table.roots);
+            } else {
+                table.roots.clear();
+            }
+        }
         let (previous, previous_files) = match table.as_deref_mut() {
             Some(table) if reusable && table.image == image => (
                 std::mem::take(&mut table.rows),
@@ -153,6 +163,17 @@ impl CheckProduct {
                 anchored.push(sites.anchored_items());
                 continue;
             }
+            let root = retain_roots && (identity == entry || factory_of(identity).is_some());
+            if root
+                && materialized.recipe_row_at(idx, identity).is_some()
+                && let Some(prior) = previous_roots.remove(identity)
+                && prior.matches(materialized.meta_at(idx, identity))
+            {
+                crate::meter::trace::count("release roots rebound", 1);
+                anchored.push(prior.sites.anchored_items());
+                next_roots.insert(identity.clone(), prior);
+                continue;
+            }
             let body = match materialized.get_opt(identity) {
                 Some(body) => body,
                 None => {
@@ -162,6 +183,21 @@ impl CheckProduct {
                     deferred.entry(idx).or_insert(built)
                 }
             };
+            if root
+                && let Some(product) = &body.product
+                && product.record != ContentHash::default()
+            {
+                next_roots.insert(
+                    identity.clone(),
+                    RootBody {
+                        record: product.record,
+                        function: body.function,
+                        body: body.body,
+                        code: body.code.clone(),
+                        sites: Arc::clone(&body.pass.sites),
+                    },
+                );
+            }
             anchored.push(body.anchored_items()?);
         }
         let items = anchored.iter().flatten().cloned().collect::<Vec<_>>();
@@ -325,9 +361,12 @@ impl CheckProduct {
                 next.push(row);
                 continue;
             }
-            let instance = materialized
-                .get_opt(identity)
-                .unwrap_or_else(|| &deferred[&idx]);
+            let instance = || {
+                materialized
+                    .get_opt(identity)
+                    .unwrap_or_else(|| &deferred[&idx])
+            };
+            let meta = materialized.meta_at(idx, identity);
             let keep_unit = preparation != UnitPreparation::EntryOnly || identity == entry;
             let factory = factory_of(identity);
             let memo = match (index, &files) {
@@ -339,7 +378,13 @@ impl CheckProduct {
                     {
                         memos.insert(identity.clone(), (key, memo));
                         if reusable {
-                            next.push(Box::new(unit_row(identity, instance, anchored, key, None)));
+                            next.push(Box::new(unit_row(
+                                identity,
+                                instance(),
+                                anchored,
+                                key,
+                                None,
+                            )));
                         }
                         continue;
                     }
@@ -351,7 +396,7 @@ impl CheckProduct {
             // has its anchors.
             let coverage = match coverage {
                 Some(scope) => {
-                    let module = instance.transient_ir()?;
+                    let module = instance().transient_ir()?;
                     Some(
                         hirsel_core_ir::coverage::unit_decisions(&module, scope)
                             .map_err(NativeStop::Coverage)?,
@@ -361,19 +406,23 @@ impl CheckProduct {
             };
             // The materialised module is `retain`'s canonical decoding of
             // `instance.code`, so its annex is read off without encoding again.
-            let (mut annex, module) = if !keep_unit {
-                (instance.annex(&sources)?, None)
-            } else if preparation != UnitPreparation::Eager && identity != entry {
-                (
-                    instance.annex(&sources)?,
-                    Some(UnitModule::Encoded(
-                        instance.code.clone(),
-                        instance.values.clone(),
-                    )),
-                )
+            let (mut annex, body, module) = if preparation == UnitPreparation::EntryOnly
+                || (preparation != UnitPreparation::Eager && identity != entry)
+            {
+                let (annex, body) = match next_roots.get(identity) {
+                    Some(root) => (root.sites.annex(&sources), &root.code),
+                    None => (instance().annex(&sources)?, &instance().code),
+                };
+                let module =
+                    keep_unit.then(|| UnitModule::Encoded(body.clone(), meta.values.clone()));
+                (annex, body, module)
             } else {
-                let (annex, module) = instance.prepare_assembly(&sources)?;
-                (annex, Some(UnitModule::Decoded(Box::new(module))))
+                let (annex, module) = instance().prepare_assembly(&sources)?;
+                (
+                    annex,
+                    &instance().code,
+                    Some(UnitModule::Decoded(Box::new(module))),
+                )
             };
             if let Some(declaration) = factory {
                 annex.3 = Some(declaration.clone());
@@ -391,14 +440,14 @@ impl CheckProduct {
             let annex_bytes: Arc<[u8]> = annex.encode().into();
             let code = if write_loose {
                 BodyRef::loose(
-                    store.put_shared(ObjectKind::Body, instance.body, &instance.code.shared())?,
+                    store.put_shared(ObjectKind::Body, meta.body, &body.shared())?,
                     store.put(ObjectKind::Annex, &annex_bytes)?,
                 )
             } else {
                 BodyRef::loose(
                     ObjectRef {
-                        hash: instance.body,
-                        len: instance.code.len() as u64,
+                        hash: meta.body,
+                        len: body.len() as u64,
                     },
                     ObjectRef {
                         hash: ObjectKind::Annex.hash(&annex_bytes),
@@ -409,16 +458,16 @@ impl CheckProduct {
             if let Some(key) = memo.filter(|_| reusable) {
                 let rebind = moved
                     .contains(&idx)
-                    .then(|| (instance.code.clone(), Arc::clone(&instance.pass.sites)));
+                    .then(|| (body.clone(), Arc::clone(&instance().pass.sites)));
                 next.push(Box::new(unit_row(
                     identity,
-                    instance,
+                    instance(),
                     anchored,
                     key,
                     Some(Made { code, rebind }),
                 )));
             }
-            raw_bodies.insert(code.body.hash, (instance.code.clone(), annex_bytes));
+            raw_bodies.insert(code.body.hash, (body.clone(), annex_bytes));
             codes.push((identity, code));
             if let Some(module) = module {
                 units.insert(
@@ -426,9 +475,9 @@ impl CheckProduct {
                     Unit {
                         code,
                         module,
-                        values: instance.values.clone(),
+                        values: meta.values.clone(),
                         annex: Arc::new(annex),
-                        builtins: instance_builtins(instance),
+                        builtins: instance_builtins(meta.slots, meta.signatures.slots.len()),
                         memo,
                         coverage,
                     },
@@ -445,6 +494,7 @@ impl CheckProduct {
                 crate::meter::trace::count("release table rows", next.len() as u64);
                 table.files = next_files;
                 table.rows = next;
+                table.roots = next_roots;
             }
             if !table
                 .groups

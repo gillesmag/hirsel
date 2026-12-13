@@ -245,7 +245,11 @@ impl VerifiedRelease {
             options.codegen = hirsel_core_ids::CodegenProfile::Speed;
         }
         let phase = crate::meter::trace::span("Place verified projection");
-        let ordinary = self.place_bodies().expect("verified Place projection");
+        let ordinary = self
+            .place_bodies()
+            .expect("verified Place projection")
+            .into_iter()
+            .collect();
         let main = self
             .recipe()
             .serve()
@@ -256,18 +260,26 @@ impl VerifiedRelease {
         // Reuse the authenticated pack bytes through emission, decoding only
         // the chunks the current pass needs.
         let _hold = source.hold_request();
-        let serving = self.serving(retained.is_some());
-        let mut export = class_install::ordinary(&serving, &ordinary, &source);
+        let mut export = self.serving(
+            retained.is_some(),
+            retained.as_deref_mut().map(|link| &mut link.order),
+            |module| module,
+        );
+        let mut extra = crate::code_admission::ExportClosure {
+            units: BTreeMap::new(),
+            addresses: Arc::default(),
+        };
         let helpers = class_install::project(
             &main,
             &placement,
             &self.recipe().toolchain,
-            &serving,
+            (&export, Some(&ordinary)),
             &source,
-            &mut export,
+            &mut extra,
             retained.as_deref_mut().map(|link| &mut link.helpers),
         )?;
-        drop(serving);
+        class_install::select(&mut export, &ordinary, extra);
+        drop(ordinary);
         drop(phase);
         let root = self.root();
         let toolchain = self.recipe().toolchain.clone();
@@ -456,17 +468,7 @@ fn assemble_place_closure(
         ..Default::default()
     };
     let store = Store::cas(&options.cas)?;
-    let revisions = export
-        .addresses
-        .iter()
-        .map(|(id, address)| {
-            (
-                hirsel_core_ir::revision_symbol(id.digest()),
-                hirsel_core_ir::code_revision(*address).0,
-            )
-        })
-        .collect::<Vec<_>>();
-    drop(export.addresses);
+    let revisions: Vec<_> = Arc::unwrap_or_clone(export.addresses).into_iter().collect();
     let (objects, symbols, sites, compiled, use_retained) = if options.backend == Backend::Llvm {
         let phase = crate::meter::trace::span("Place partitioned LLVM emission");
         let mut ordered: Vec<_> = export.units.into_iter().collect();
@@ -605,17 +607,18 @@ fn assemble_place_closure(
         (PlaceInputs::Cold(objects), symbols, sites, compiled, false)
     } else {
         let phase = crate::meter::trace::span("Place member emission");
+        let previous = place_members::Members::previous(retained.as_deref(), &export.units);
         let facts: Vec<_> = if let Some(mut precomputed) = precomputed_facts {
             export
                 .units
                 .iter()
                 .map(|(id, unit)| match precomputed.remove(id) {
                     Some(facts) => Ok(facts),
-                    None => members.facts(retained.as_deref(), unit.code.body.hash, &unit.module),
+                    None => place_members::Facts::compute(&unit.module.transient()).map(Arc::new),
                 })
                 .collect::<Result<_, NativeStop>>()?
         } else {
-            members.facts_all(retained.as_deref(), &export.units)?
+            place_members::Members::facts_all(&previous, &export.units)?
         };
         let contracts = members.contracts(retained.as_deref(), &export.units, &facts)?;
         if let Some(source) = &body_source {
@@ -624,18 +627,11 @@ fn assemble_place_closure(
         for facts in &facts {
             activation::merge_bindings(&mut table, &facts.bindings)?;
         }
-        let units = export
-            .units
-            .into_iter()
-            .zip(&facts)
-            .enumerate()
-            .map(|(index, ((identity, unit), facts))| (index, identity, unit, &**facts))
-            .collect();
         let placed = members.units(
             retained.as_deref(),
             environment,
             (&store, body_source.as_deref()),
-            units,
+            (export.units, &facts, previous),
             &options,
             &contracts,
         )?;

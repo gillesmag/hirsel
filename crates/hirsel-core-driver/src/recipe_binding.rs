@@ -10,7 +10,6 @@ use hirsel_core_ir::{
     release_recipe::SourceRow,
     source::SourceMap,
 };
-use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -220,7 +219,7 @@ pub(in crate::native) fn std_sources(
             .flat_map(|annex| annex.sites())
             .map(|site| (site.file.as_ref(), site.line, site.column)),
         files,
-        &BTreeMap::<Identity, Bound>::new(),
+        std::iter::empty(),
         &BTreeMap::new(),
         &FilePoints::new(),
     )?
@@ -229,13 +228,13 @@ pub(in crate::native) fn std_sources(
 
 /// Assemble the source map after emitting and releasing the projected bodies,
 /// whose files' digests are `files`.
-pub(super) fn projected_sources(
-    bound: &BTreeMap<Identity, Arc<Bound>>,
+pub(super) fn projected_sources<'a>(
+    bound: impl Iterator<Item = (&'a Identity, &'a Bound)> + Clone,
     files: &[SourceRow],
 ) -> Result<SourceMap, NativeStop> {
     let points = bound
-        .values()
-        .flat_map(|row| row.points.iter())
+        .clone()
+        .flat_map(|(_, row)| row.points.iter())
         .map(|(file, line, column)| (file.as_str(), *line, *column));
     Ok(source_plan(points, files, bound, &BTreeMap::new(), &BTreeMap::new())?.finish())
 }
@@ -258,7 +257,7 @@ pub(super) fn projected_positions(
             digest: ContentHash::default(),
         })
         .collect();
-    projected_sources(bound, &rows)
+    projected_sources(bound.iter().map(|(id, row)| (id, &**row)), &rows)
 }
 
 /// A program's bound source map, and its key when it is remembered
@@ -312,10 +311,10 @@ impl Sources {
 /// items of each unit's binding in `bound` and of each memo bound as their
 /// sites. A file's digest is its row in `files`, or `extra`'s; a site whose
 /// file has neither is refused.
-fn source_plan<'a>(
+fn source_plan<'a, 'b>(
     sites: impl Iterator<Item = (&'a str, u32, u32)>,
     files: &[SourceRow],
-    bound: &BTreeMap<Identity, impl Borrow<Bound>>,
+    bound: impl IntoIterator<Item = (&'b Identity, &'b Bound)>,
     memos: &Hits,
     extra: &FilePoints,
 ) -> Result<crate::source_delta::SourcePlan, NativeStop> {
@@ -356,11 +355,8 @@ fn source_plan<'a>(
         }
     }
     let bindings = bound
-        .iter()
-        .map(|(identity, bound)| {
-            let bound = bound.borrow();
-            (identity, &bound.points[..], &bound.anchored[..])
-        })
+        .into_iter()
+        .map(|(identity, bound)| (identity, &bound.points[..], &bound.anchored[..]))
         .chain(
             memos
                 .iter()

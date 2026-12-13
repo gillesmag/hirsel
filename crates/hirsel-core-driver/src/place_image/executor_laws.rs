@@ -284,7 +284,7 @@ fn llvm_packed_module_refuses_single_unit_loop() {
             None,
             ContentHash([0; 32]),
             (&store, None),
-            Vec::new(),
+            (Default::default(), &[], Default::default()),
             &options,
             &std::sync::Arc::new(ViewContracts::default()),
         )

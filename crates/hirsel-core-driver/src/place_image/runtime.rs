@@ -134,7 +134,7 @@ impl crate::code_admission::RuntimeRelease {
             &main.identity,
             placement,
             &self.recipe().toolchain,
-            &self.closure.export,
+            (&self.closure.export, None),
             &body_source,
             &mut export,
             None,

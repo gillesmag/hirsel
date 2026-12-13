@@ -199,7 +199,7 @@ impl Publication {
         limits: &AdmissionLimits,
     ) -> Result<Self, AdmissionError> {
         let mut verified = admit_local(compiler, store, root, limits, &NativeSemantics)?;
-        let export = verified.serving(false);
+        let export = verified.serving(false, None, |_| ());
         let source = verified.source();
         let archives = std::mem::take(&mut verified.link_archives);
         let recipe_len = verified.recipe_bytes().len() as u64;

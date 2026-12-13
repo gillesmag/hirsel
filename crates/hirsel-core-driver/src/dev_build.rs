@@ -12,6 +12,7 @@ pub struct Session {
     packages: hirsel_pkg::installed::PackageCache,
     workspace: hirsel_pkg::package_workspace::WorkspaceCache,
     pub(crate) parse: ParseCache,
+    pub(crate) adapters: Option<crate::program_exports::Adapters>,
     pub(crate) bodies: Option<bodies::Bodies>,
     pub(crate) signatures: hirsel_core_front::SignatureCache,
     pub(crate) rows: crate::reuse::FileRows,
@@ -30,6 +31,7 @@ impl Default for Session {
             headers: Default::default(),
             signatures: Default::default(),
             bodies: None,
+            adapters: None,
             rows: Default::default(),
             declared: None,
         }

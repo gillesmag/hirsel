@@ -130,6 +130,48 @@ fn runtime_place_projection_reads_each_selected_pack_once() {
     let root = store
         .put(ObjectKind::Recipe, &fixture.recipe.encode())
         .unwrap();
+    // A previous generation can lack a new body and contain a retired one.
+    // The verified projection must still match independent pack-order assembly.
+    let mut warm = crate::code_admission::admit_local(
+        hirsel_compiler_id::IDENTITY,
+        &store,
+        root.hash,
+        &limits(),
+        &NativeSemantics,
+    )
+    .unwrap();
+    let loads = warm.source().pack_loads();
+    let mut order = vec![bodies[2], ContentHash::default(), bodies[0]];
+    let mut export = warm.serving(true, Some(&mut order), |module| module);
+    assert_eq!(
+        order,
+        serving
+            .units
+            .values()
+            .map(|u| u.code.body.hash)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(export.addresses, serving.addresses);
+    let include = bodies.iter().copied().collect();
+    class_install::select(
+        &mut export,
+        &include,
+        ExportClosure {
+            units: BTreeMap::new(),
+            addresses: Arc::default(),
+        },
+    );
+    assert_eq!(export.addresses, projected.addresses);
+    assert_eq!(
+        export
+            .units
+            .keys()
+            .map(|id| id.definition.0.name.clone())
+            .collect::<Vec<_>>(),
+        canonical_order
+    );
+    assert_eq!(warm.source().pack_loads(), loads);
+
     let verified = crate::code_admission::admit_local_serving(
         hirsel_compiler_id::IDENTITY,
         &store,

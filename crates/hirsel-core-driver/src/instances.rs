@@ -22,7 +22,6 @@ pub(crate) use materialise::{Bindings, Materialised, bind_values};
 use materialise::{MaterializedModule, materialise};
 pub(crate) use recipe_walk::{InstanceMeta, RecipeWalk};
 pub(crate) use shared::Shared;
-use step::Walk;
 use view_results::Views;
 
 /// The records-free walk's units, retained until their consumer finishes. Native
@@ -921,76 +920,5 @@ impl CheckProduct {
             observe,
         )
         .0
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn instances_observed_recipe(
-        &self,
-        roots: impl IntoIterator<Item = Identity>,
-        limit: InstanceLimit,
-        instances: &mut InstanceSet,
-        records: Option<(&Records, Expand<'_>)>,
-        recipe_prior: Option<&Arc<RecipeWalk>>,
-        capture_recipe_walk: bool,
-        store_teardown: bool,
-        jobs: usize,
-        observe: &(dyn Fn(&Identity, &'static str) + Sync),
-    ) -> (Result<Vec<Identity>, InstanceStop>, Option<Arc<RecipeWalk>>) {
-        instances.teardown_constructor = store_teardown
-            .then(|| DefPath::from_full(hirsel_core_ir::law::STORE_EMPTY_DB).unwrap());
-        instances.recipe_prior = recipe_prior.cloned();
-        let mut walk = Walk {
-            resolver: Resolver::default(),
-            instances,
-            recipe_prior: recipe_prior.map(Arc::as_ref),
-        };
-        let prepare = |walk: &Walk<'_>, key: &Identity, row: Option<u32>| {
-            self.instance_prepare(
-                key,
-                limit,
-                walk.instances,
-                records,
-                walk.recipe_prior,
-                row,
-                &walk.resolver,
-                observe,
-            )
-        };
-        let merge = |walk: &mut Walk<'_>, key: &Identity, stepped| {
-            Ok(walk.instances.merge(&mut walk.resolver, key, stepped))
-        };
-        let result = crate::instance_walk::walk(
-            roots,
-            limit,
-            jobs,
-            &mut walk,
-            recipe_prior.map(Arc::as_ref),
-            prepare,
-            merge,
-        );
-        let (result, next_walk) = match result {
-            Ok(mut reached) => {
-                if !walk.instances.foreign.is_empty() {
-                    reached.retain(|identity| !walk.instances.foreign.contains(identity));
-                }
-                let next_walk = capture_recipe_walk.then(|| {
-                    let verifier = store_teardown.then(|| self.store_teardown_def()).flatten();
-                    RecipeWalk::build(
-                        self.image.as_ref().map(|i| i.identity),
-                        store_teardown,
-                        verifier,
-                        &reached,
-                        walk.instances,
-                        recipe_prior,
-                        &walk.resolver,
-                    )
-                });
-                (Ok(reached), next_walk)
-            }
-            Err(stop) => (Err(stop), None),
-        };
-        drop(walk);
-        self.shared.prune();
-        (result, next_walk)
     }
 }

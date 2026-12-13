@@ -8,16 +8,36 @@ use std::collections::HashMap;
 
 pub(super) struct Carriers {
     target: Target,
-    rows: Vec<(String, usize)>,
+    rows: Vec<(Identity, ContentHash, usize)>,
     bytes: Vec<u8>,
+}
+
+type Emission = (Vec<(String, [u8; 32])>, Vec<u8>);
+
+pub(super) fn emit(
+    target: Target,
+    addresses: &[(Identity, ContentHash)],
+) -> Result<Emission, NativeStop> {
+    let revisions: Vec<_> = addresses
+        .iter()
+        .map(|(id, address)| {
+            (
+                hirsel_core_ir::revision_symbol(id.digest()),
+                hirsel_core_ir::code_revision(*address).0,
+            )
+        })
+        .collect();
+    let bytes = crate::native_entry::emit_revision_carriers(target, &revisions)
+        .map_err(|error| NativeStop::Module(error.to_string()))?;
+    Ok((revisions, bytes))
 }
 
 impl Carriers {
     pub(super) fn capture(
         target: Target,
-        revisions: &[(String, [u8; 32])],
-        bytes: Vec<u8>,
+        addresses: &[(Identity, ContentHash)],
     ) -> Result<Self, NativeStop> {
+        let (revisions, bytes) = emit(target, addresses)?;
         let invalid = || NativeStop::Module("invalid emitted revision carrier".into());
         let file = object::File::parse(bytes.as_slice()).map_err(|_| invalid())?;
         let mut wanted: HashMap<_, _> = revisions
@@ -54,10 +74,10 @@ impl Carriers {
         if !wanted.is_empty() {
             return Err(invalid());
         }
-        let rows = revisions
+        let rows = addresses
             .iter()
             .zip(offsets)
-            .map(|((name, _), at)| (name.clone(), at))
+            .map(|((id, address), at)| (id.clone(), *address, at))
             .collect();
         Ok(Self {
             target,
@@ -66,28 +86,29 @@ impl Carriers {
         })
     }
 
-    /// Write `revisions` over the carriers of the same symbols and say
-    /// whether a word changed. `None` when the target or a symbol differs.
+    /// Unchanged identities have the same symbols. Only a changed address
+    /// needs a new revision word. Check all identities before patching any.
     pub(super) fn replace(
         &mut self,
         target: Target,
-        revisions: &[(String, [u8; 32])],
+        addresses: &[(Identity, ContentHash)],
     ) -> Option<bool> {
         if self.target != target
-            || self.rows.len() != revisions.len()
+            || self.rows.len() != addresses.len()
             || self
                 .rows
                 .iter()
-                .zip(revisions)
-                .any(|((name, _), (next, _))| name != next)
+                .zip(addresses)
+                .any(|((id, _, _), (next, _))| id != next)
         {
             return None;
         }
         let mut changed = false;
-        for ((_, at), (_, value)) in self.rows.iter().zip(revisions) {
-            let row = &mut self.bytes[*at..*at + 32];
-            if *row != value[..] {
-                row.copy_from_slice(value);
+        for ((_, old, at), (_, address)) in self.rows.iter_mut().zip(addresses) {
+            if old != address {
+                *old = *address;
+                self.bytes[*at..*at + 32]
+                    .copy_from_slice(&hirsel_core_ir::code_revision(*address).0);
                 changed = true;
             }
         }
@@ -108,15 +129,30 @@ mod tests {
         for triple in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
             let target = Target::from_triple(triple).unwrap();
             let mut revisions = vec![
-                (String::from("h_first_revision"), [1; 32]),
-                (String::from("h_second_revision"), [2; 32]),
+                (
+                    Identity::plain(DefPath::from_full("app@1/main/first").unwrap()),
+                    ContentHash([1; 32]),
+                ),
+                (
+                    Identity::plain(DefPath::from_full("app@1/main/second").unwrap()),
+                    ContentHash([2; 32]),
+                ),
             ];
-            let emit = |rows: &[(String, [u8; 32])]| {
-                crate::native_entry::emit_revision_carriers(target, rows).unwrap()
+            let emit = |rows: &[(Identity, ContentHash)]| {
+                let symbols: Vec<_> = rows
+                    .iter()
+                    .map(|(id, address)| {
+                        (
+                            hirsel_core_ir::revision_symbol(id.digest()),
+                            hirsel_core_ir::code_revision(*address).0,
+                        )
+                    })
+                    .collect();
+                crate::native_entry::emit_revision_carriers(target, &symbols).unwrap()
             };
-            let mut carriers = Carriers::capture(target, &revisions, emit(&revisions)).unwrap();
+            let mut carriers = Carriers::capture(target, &revisions).unwrap();
             for value in [0, 7, 255, 2] {
-                revisions[1].1 = [value; 32];
+                revisions[1].1 = ContentHash([value; 32]);
                 assert_eq!(carriers.replace(target, &revisions), Some(true));
                 assert_eq!(carriers.bytes(), emit(&revisions));
             }

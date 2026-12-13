@@ -52,13 +52,15 @@ const NONE: u32 = u32::MAX;
 /// The walk's dense pool: a `u32` per instance identity and per counted
 /// definition, each interned once, and the walk's state indexed by them.
 #[derive(Default)]
-struct Pool {
+struct Pool<'a> {
+    prior: Option<&'a RecipeWalk>,
     ids: FxHashMap<Arc<Identity>, u32>,
     // Previous row to current pool id. New edges into the old graph
     // and replayed edges must intern a common child exactly once.
     previous: Vec<u32>,
     rows: Vec<u32>,
-    identities: Vec<Arc<Identity>>,
+    /// Only new identities need interning. Prior rows borrow the walk's names.
+    identities: Vec<Option<Arc<Identity>>>,
     /// The first instance that read each one, or [`NONE`] for a root.
     parents: Vec<u32>,
     /// The counted definition of each instance, or [`NONE`]: only a generic,
@@ -69,28 +71,30 @@ struct Pool {
     by_definition: Vec<u32>,
 }
 
-impl Pool {
+impl Pool<'_> {
     /// `identity`'s id, and whether it is new to the walk.
-    fn intern(&mut self, identity: &Identity, prior: Option<&RecipeWalk>) -> (u32, bool) {
-        if let Some(prior) = prior
+    fn intern(&mut self, identity: &Identity) -> (u32, bool) {
+        if let Some(prior) = self.prior
             && let Some(row) = prior.lookup(identity)
         {
-            return self.intern_row(prior, row);
+            return self.intern_row(row);
         }
         if let Some(&id) = self.ids.get(identity) {
             return (id, false);
         }
         let id = self.add(identity, NONE);
-        self.ids
-            .insert(Arc::clone(&self.identities[id as usize]), id);
+        let identity = Arc::new(identity.clone());
+        self.ids.insert(Arc::clone(&identity), id);
+        self.identities[id as usize] = Some(identity);
         (id, true)
     }
 
-    fn intern_row(&mut self, prior: &RecipeWalk, row: u32) -> (u32, bool) {
+    fn intern_row(&mut self, row: u32) -> (u32, bool) {
         let id = self.previous[row as usize];
         if id != NONE {
             return (id, false);
         }
+        let prior = self.prior.expect("a prior row has a recipe walk");
         let id = self.add(&prior.entry(row as usize).identity, row);
         self.previous[row as usize] = id;
         (id, true)
@@ -99,7 +103,6 @@ impl Pool {
     fn add(&mut self, identity: &Identity, row: u32) -> u32 {
         self.rows.push(row);
         let id = u32::try_from(self.identities.len()).expect("fewer than 2^32 instances");
-        let identity = Arc::new(identity.clone());
         let counted =
             !identity.closures.is_empty() && !hirsel_core_front::is_glue(&identity.definition);
         let definition = if counted {
@@ -115,14 +118,21 @@ impl Pool {
         } else {
             NONE
         };
-        self.identities.push(identity);
+        self.identities.push(None);
         self.parents.push(NONE);
         self.definition.push(definition);
         id
     }
 
     fn identity(&self, id: u32) -> &Identity {
-        &self.identities[id as usize]
+        let index = id as usize;
+        self.identities[index].as_deref().unwrap_or_else(|| {
+            &self
+                .prior
+                .expect("retained identity")
+                .entry(self.rows[index] as usize)
+                .identity
+        })
     }
 
     /// `id`'s chain of definitions from its root.
@@ -189,7 +199,8 @@ pub fn collect_instances(
         1,
         &mut (),
         None,
-        |_, _, _| Ok(()),
+        |_, _, _| Ok(None),
+        |_, _| Ok(()),
         |_, key, ()| dependencies(key).map(Reads::Fresh),
     )
 }
@@ -203,22 +214,30 @@ pub(crate) enum Reads {
 /// reading `state`, then `merge`d with what it prepared into `state`, serially
 /// in identity order within its level, giving the instances it reads. The
 /// result is sorted.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn walk<S: Sync, P: Send>(
     roots: impl IntoIterator<Item = Identity>,
     limit: InstanceLimit,
     jobs: usize,
     state: &mut S,
     prior: Option<&RecipeWalk>,
-    prepare: impl Fn(&S, &Identity, Option<u32>) -> Result<P, InstanceStop> + Sync,
+    reuse: impl Fn(&S, &Identity, u32) -> Result<Option<P>, InstanceStop>,
+    prepare: impl Fn(&S, &Identity) -> Result<P, InstanceStop> + Sync,
     mut merge: impl FnMut(&mut S, &Identity, P) -> Result<Reads, InstanceStop>,
 ) -> Result<Vec<Identity>, InstanceStop> {
+    let count = prior.map_or(0, RecipeWalk::len);
     let mut pool = Pool {
-        previous: vec![NONE; prior.map_or(0, RecipeWalk::len)],
+        prior,
+        previous: vec![NONE; count],
+        rows: Vec::with_capacity(count),
+        parents: Vec::with_capacity(count),
+        definition: Vec::with_capacity(count),
+        identities: Vec::with_capacity(count),
         ..Pool::default()
     };
     let mut frontier = Vec::new();
     for root in roots {
-        let (id, new) = pool.intern(&root, prior);
+        let (id, new) = pool.intern(&root);
         if new {
             frontier.push(id);
         }
@@ -258,22 +277,44 @@ pub(crate) fn walk<S: Sync, P: Send>(
                 });
             }
         }
-        let keys: Vec<(u32, Arc<Identity>)> = frontier
-            .iter()
-            .map(|&id| (id, Arc::clone(&pool.identities[id as usize])))
-            .collect();
+        // A retained edge needs only a validity check. Queue just the misses,
+        // keeping each hit in its frontier slot. If a check fails, earlier
+        // misses still have priority over it in the diagnostic order.
+        let mut hits = Vec::new();
+        let mut keys = Vec::new();
+        let mut refusal = None;
+        if prior.is_some() {
+            hits.reserve(frontier.len());
+            for &id in &frontier {
+                let row = pool.rows[id as usize];
+                let hit = if row == NONE {
+                    None
+                } else {
+                    match reuse(state, pool.identity(id), row) {
+                        Ok(hit) => hit,
+                        Err(stop) => {
+                            refusal = Some((id, stop));
+                            break;
+                        }
+                    }
+                };
+                if hit.is_none() {
+                    keys.push(id);
+                }
+                hits.push(hit);
+            }
+        } else {
+            keys.extend_from_slice(&frontier);
+        }
         let workers = hirsel_guard::Pool {
             threads: jobs,
             stack: hirsel_guard::JOB_STACK,
         };
-        let prepared = hirsel_guard::in_order_on(workers, keys, |(id, key)| {
+        let prepared = hirsel_guard::in_order_on(workers, keys, |id| {
+            let key = pool.identity(id);
             hirsel_guard::with_memory_context(
                 format!("instantiating function {}", key.definition.0.name),
-                || {
-                    let row = pool.rows[id as usize];
-                    prepare(&*state, &key, (row != NONE).then_some(row))
-                        .map_err(|stop| LevelStop::Stop(id, stop))
-                },
+                || prepare(&*state, key).map_err(|stop| LevelStop::Stop(id, stop)),
             )
         });
         let prepared = match prepared {
@@ -287,12 +328,22 @@ pub(crate) fn walk<S: Sync, P: Send>(
                 });
             }
         };
+        if let Some((id, stop)) = refusal {
+            return Err(located(&pool, id, stop));
+        }
         let mut next = Vec::new();
-        for (&id, prepared) in frontier.iter().zip(prepared) {
-            let key = Arc::clone(&pool.identities[id as usize]);
+        let mut prepared = prepared.into_iter();
+        let mut hits = hits.into_iter();
+        for &id in &frontier {
+            let work = hits
+                .next()
+                .flatten()
+                .or_else(|| prepared.next())
+                .expect("frontier slot");
+            let key = pool.identity(id);
             let reads = hirsel_guard::with_memory_context(
                 format!("instantiating function {}", key.definition.0.name),
-                || merge(state, &key, prepared),
+                || merge(state, key, work),
             )
             .map_err(|stop| located(&pool, id, stop))?;
             let mut discover = |pool: &mut Pool, (child, new): (u32, bool)| {
@@ -309,14 +360,14 @@ pub(crate) fn walk<S: Sync, P: Send>(
                     let prior = prior.expect("retained edges belong to a prior walk");
                     let (local, foreign) = prior.children_of(*row);
                     for &row in local {
-                        let found = pool.intern_row(prior, row);
+                        let found = pool.intern_row(row);
                         discover(&mut pool, found);
                     }
                     foreign
                 }
             };
             for read in fresh {
-                let found = pool.intern(read, prior);
+                let found = pool.intern(read);
                 discover(&mut pool, found);
             }
         }
@@ -329,22 +380,25 @@ pub(crate) fn walk<S: Sync, P: Send>(
         reached += frontier.len();
         frontier = next;
     }
-    if prior.is_some() && pool.ids.is_empty() {
-        // There are no new identities, but an edit may have removed some.
-        let mut identities: Vec<_> = pool.identities.into_iter().map(Some).collect();
-        return Ok(pool
-            .previous
-            .into_iter()
-            .filter(|&id| id != NONE)
-            .map(|id| Arc::unwrap_or_clone(identities[id as usize].take().unwrap()))
-            .collect());
+    let mut reached = Vec::with_capacity(reached);
+    if let Some(prior) = prior {
+        // Retained identities are already sorted, including after removals.
+        for (row, id) in pool.previous.into_iter().enumerate() {
+            if id != NONE {
+                reached.push(prior.entry(row).identity.clone());
+            }
+        }
+        if pool.ids.is_empty() {
+            return Ok(reached);
+        }
     }
     drop(pool.ids);
-    let mut reached: Vec<Identity> = pool
-        .identities
-        .into_iter()
-        .map(Arc::unwrap_or_clone)
-        .collect();
+    reached.extend(
+        pool.identities
+            .into_iter()
+            .flatten()
+            .map(Arc::unwrap_or_clone),
+    );
     reached.sort_unstable();
     Ok(reached)
 }
@@ -421,7 +475,8 @@ mod tests {
                 jobs,
                 &mut (),
                 None,
-                |_, key, _| {
+                |_, _, _| Ok(None),
+                |_, key| {
                     let wait = key
                         .closures
                         .first()

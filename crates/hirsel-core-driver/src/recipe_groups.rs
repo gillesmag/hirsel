@@ -19,9 +19,26 @@ pub(crate) struct ReleaseTable {
     pub(super) files: Vec<(Arc<str>, ContentHash, bool)>,
     /// In instance order. A warm walk merges the two sorted sequences.
     pub(super) rows: Vec<Box<UnitRow>>,
+    pub(super) roots: BTreeMap<Identity, RootBody>,
     /// Each group frame's class: its inline row, or none for a group object.
     pub(super) classes: Vec<(ContentHash, Option<InlineGroup>)>,
     pub(super) groups: Option<Groups>,
+}
+
+/// Entry and factory annexes carry request-specific declarations. Retain
+/// only the unbound code and sites of these roots, never their annexes.
+pub(super) struct RootBody {
+    pub(super) record: ContentHash,
+    pub(super) function: hirsel_core_ir::FuncId,
+    pub(super) body: ContentHash,
+    pub(super) code: crate::instances::BodyCode,
+    pub(super) sites: Arc<crate::instances::CompactSites>,
+}
+
+impl RootBody {
+    pub(super) fn matches(&self, meta: InstanceMeta<'_>) -> bool {
+        meta.record == Some(self.record) && meta.body == self.body && meta.function == self.function
+    }
 }
 
 /// A release unit's inputs and what its preparation made. These are the

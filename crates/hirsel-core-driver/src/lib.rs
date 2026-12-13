@@ -865,6 +865,8 @@ impl Driver {
                 entry.as_ref(),
                 pack,
                 test_sources.clone(),
+                dev.as_mut()
+                    .map(|(build, _)| (publication.shape, &mut build.session.adapters)),
             ) {
                 return Err(checked::RejectedCheck::with_product(result, error));
             }

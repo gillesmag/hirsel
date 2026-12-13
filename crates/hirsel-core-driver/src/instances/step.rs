@@ -144,16 +144,8 @@ impl CheckProduct {
         records: Option<(&Records, Expand<'_>)>,
         resolver: &mut Resolver,
     ) -> Result<Vec<Identity>, InstanceStop> {
-        let stepped = self.instance_prepare(
-            key,
-            limit,
-            instances,
-            records,
-            None,
-            None,
-            resolver,
-            &|_, _| {},
-        )?;
+        let stepped =
+            self.instance_prepare(key, limit, instances, records, None, resolver, &|_, _| {})?;
         let Reads::Fresh(children) = instances.merge(resolver, key, stepped) else {
             unreachable!("a single instance has no prior recipe walk")
         };
@@ -170,7 +162,6 @@ impl CheckProduct {
         instances: &InstanceSet,
         records: Option<(&Records, Expand<'_>)>,
         recipe_prior: Option<&RecipeWalk>,
-        prior_row: Option<u32>,
         resolver: &Resolver,
         observe: &(dyn Fn(&Identity, &'static str) + Sync),
     ) -> Result<Stepped, InstanceStop> {
@@ -185,21 +176,6 @@ impl CheckProduct {
                     definition: key.definition.clone(),
                     message: "foreign code requires a native build".into(),
                 });
-            }
-            if records.is_none()
-                && let Some((prior, idx)) = recipe_prior.zip(prior_row)
-            {
-                let target = instances
-                    .target
-                    .unwrap_or_else(|| crate::reachability::default_target().into());
-                let entry = prior.entry(idx as usize);
-                if self.recipe_entry_valid(key, entry, prior, instances, target)? {
-                    observe(key, "recipe-table");
-                    return Ok(Stepped::RecipeTable {
-                        entry: idx,
-                        target_inputs: entry.target_inputs,
-                    });
-                }
             }
             if let Some((_, expand)) = records
                 && let Some(i) = expand.entry(key)
@@ -527,5 +503,99 @@ impl CheckProduct {
             }
             Ok(Stepped::Made(Box::new(finish(prepared, views)?)))
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn instances_observed_recipe(
+        &self,
+        roots: impl IntoIterator<Item = Identity>,
+        limit: InstanceLimit,
+        instances: &mut InstanceSet,
+        records: Option<(&Records, Expand<'_>)>,
+        recipe_prior: Option<&Arc<RecipeWalk>>,
+        capture_recipe_walk: bool,
+        store_teardown: bool,
+        jobs: usize,
+        observe: &(dyn Fn(&Identity, &'static str) + Sync),
+    ) -> (Result<Vec<Identity>, InstanceStop>, Option<Arc<RecipeWalk>>) {
+        instances.teardown_constructor = store_teardown
+            .then(|| DefPath::from_full(hirsel_core_ir::law::STORE_EMPTY_DB).unwrap());
+        instances.recipe_prior = recipe_prior.cloned();
+        let mut walk = Walk {
+            resolver: Resolver::default(),
+            instances,
+            recipe_prior: recipe_prior.map(Arc::as_ref),
+        };
+        let reuse = |walk: &Walk<'_>, key: &Identity, row: u32| {
+            let instances = &*walk.instances;
+            let prior = walk
+                .recipe_prior
+                .expect("a retained row belongs to a prior walk");
+            if records.is_some() || self.is_foreign(&key.definition) {
+                return Ok(None);
+            }
+            self.check_columns_instance(&key.definition)?;
+            let target = instances
+                .target
+                .unwrap_or_else(|| crate::reachability::default_target().into());
+            let entry = prior.entry(row as usize);
+            if !self.recipe_entry_valid(key, entry, prior, instances, target)? {
+                return Ok(None);
+            }
+            observe(key, "start");
+            observe(key, "recipe-table");
+            Ok(Some(Stepped::RecipeTable {
+                entry: row,
+                target_inputs: entry.target_inputs,
+            }))
+        };
+        let prepare = |walk: &Walk<'_>, key: &Identity| {
+            self.instance_prepare(
+                key,
+                limit,
+                walk.instances,
+                records,
+                walk.recipe_prior,
+                &walk.resolver,
+                observe,
+            )
+        };
+        let merge = |walk: &mut Walk<'_>, key: &Identity, stepped| {
+            Ok(walk.instances.merge(&mut walk.resolver, key, stepped))
+        };
+        let result = crate::instance_walk::walk(
+            roots,
+            limit,
+            jobs,
+            &mut walk,
+            recipe_prior.map(Arc::as_ref),
+            reuse,
+            prepare,
+            merge,
+        );
+        let (result, next_walk) = match result {
+            Ok(mut reached) => {
+                if !walk.instances.foreign.is_empty() {
+                    reached.retain(|identity| !walk.instances.foreign.contains(identity));
+                }
+                let next_walk = capture_recipe_walk.then(|| {
+                    let verifier = store_teardown.then(|| self.store_teardown_def()).flatten();
+                    RecipeWalk::build(
+                        self.image.as_ref().map(|i| i.identity),
+                        store_teardown,
+                        verifier,
+                        &reached,
+                        walk.instances,
+                        recipe_prior,
+                        &walk.resolver,
+                    )
+                });
+                (Ok(reached), next_walk)
+            }
+            Err(stop) => (Err(stop), None),
+        };
+        drop(walk);
+        self.shared.prune();
+        (result, next_walk)
     }
 }

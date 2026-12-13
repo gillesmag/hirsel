@@ -43,37 +43,28 @@ fn private(id: &Identity, helper: Helper) -> Identity {
     id
 }
 
-/// Keep the ordinary factory and registration inputs lazy on the verified build path.
-pub(super) fn ordinary(
-    serving: &ExportClosure<()>,
-    bodies: &[ContentHash],
-    source: &Arc<BodySource>,
-) -> ExportClosure<AdmittedModule> {
-    let body_set: FxHashSet<ContentHash> = bodies.iter().copied().collect();
-    let mut units = Vec::with_capacity(bodies.len());
-    let mut addresses = Vec::with_capacity(bodies.len());
-    let mut unit_iter = serving.units.iter().peekable();
-    for (id, &address) in serving.addresses.iter() {
-        while unit_iter.peek().is_some_and(|(uid, _)| *uid < id) {
-            unit_iter.next();
-        }
-        if let Some(&(_, u)) = unit_iter.peek().filter(|(uid, _)| *uid == id) {
-            unit_iter.next();
-            if body_set.contains(&u.code.body.hash) {
-                units.push((id.clone(), stored(source, u)));
-                addresses.push((id.clone(), address));
-            }
-        }
-    }
-    // Both vectors follow serving identity order. The helper pass adds
-    // builtin addresses for both ordinary and runtime projections.
-    ExportClosure {
-        units: units.into_iter().collect(),
-        addresses: Arc::new(addresses.into_iter().collect()),
-    }
+/// Keep the ordinary members in the verified Serve maps. The helper
+/// traversal has collected the extra units, builtins and carried revisions.
+pub(super) fn select(
+    serving: &mut ExportClosure<AdmittedModule>,
+    ordinary: &FxHashSet<ContentHash>,
+    extra: ExportClosure<AdmittedModule>,
+) {
+    serving
+        .units
+        .retain(|_, unit| ordinary.contains(&unit.code.body.hash));
+    let mut ids = serving.units.keys().peekable();
+    let addresses = Arc::make_mut(&mut serving.addresses);
+    addresses.retain(|id, _| ids.next_if(|unit| *unit == id).is_some());
+    debug_assert!(ids.next().is_none());
+    addresses.extend(Arc::unwrap_or_clone(extra.addresses));
+    serving.units.extend(extra.units);
 }
 
-fn stored(source: &Arc<BodySource>, unit: &AssemblyUnit<()>) -> AssemblyUnit<AdmittedModule> {
+fn stored(
+    source: &Arc<BodySource>,
+    unit: &AssemblyUnit<impl Sized>,
+) -> AssemblyUnit<AdmittedModule> {
     AssemblyUnit {
         code: unit.code,
         values: unit.values.clone(),
@@ -88,13 +79,18 @@ fn stored(source: &Arc<BodySource>, unit: &AssemblyUnit<()>) -> AssemblyUnit<Adm
 
 struct ReverseCallers<'a> {
     ids: Vec<&'a Identity>,
+    ordinary: Option<&'a FxHashSet<ContentHash>>,
     addr_to_idx: FxHashMap<ContentHash, usize>,
     offsets: Vec<u32>,
     edges: Vec<u32>,
 }
 
 impl<'a> ReverseCallers<'a> {
-    fn build(serving: &'a ExportClosure<()>, out: &mut BTreeMap<Identity, ContentHash>) -> Self {
+    fn build(
+        serving: &'a ExportClosure<impl Sized>,
+        out: &mut BTreeMap<Identity, ContentHash>,
+        ordinary: Option<&'a FxHashSet<ContentHash>>,
+    ) -> Self {
         let n = serving.units.len();
         let mut ids = Vec::with_capacity(n);
         let mut addr_to_idx = FxHashMap::with_capacity_and_hasher(n, Default::default());
@@ -138,6 +134,7 @@ impl<'a> ReverseCallers<'a> {
         }
         Self {
             ids,
+            ordinary,
             addr_to_idx,
             offsets,
             edges,
@@ -158,7 +155,7 @@ pub(super) fn project(
     main: &Identity,
     placement: &wire::Placement,
     toolchain: &[hirsel_core_ids::PackageId],
-    serving: &ExportClosure<()>,
+    (serving, ordinary): (&ExportClosure<impl Sized>, Option<&FxHashSet<ContentHash>>),
     source: &Arc<BodySource>,
     out: &mut ExportClosure<AdmittedModule>,
     retained: Option<&mut Helpers>,
@@ -179,7 +176,7 @@ pub(super) fn project(
     let mut retained = retained;
     let prior = retained.as_deref_mut().map(std::mem::take);
     let mut next = Helpers::default();
-    let callers = ReverseCallers::build(serving, Arc::make_mut(&mut out.addresses));
+    let callers = ReverseCallers::build(serving, Arc::make_mut(&mut out.addresses), ordinary);
     // Both private helpers specialize the same predicates. They differ
     // only in the values substituted for those predicates.
     let predicate = |id: &Identity| {
@@ -234,7 +231,7 @@ fn project_helper<'a>(
     [main, preflight]: [&'a Identity; 2],
     placement: &wire::Placement,
     toolchain: &[hirsel_core_ids::PackageId],
-    serving: &'a ExportClosure<()>,
+    serving: &'a ExportClosure<impl Sized>,
     callers: &ReverseCallers<'a>,
     changed: &BTreeSet<&'a Identity>,
     predicate: &impl Fn(&Identity) -> Option<bool>,
@@ -264,7 +261,11 @@ fn project_helper<'a>(
         }
         let unit = &serving.units[id];
         if !changed.contains(id) {
-            if out.units.contains_key(id) {
+            if callers
+                .ordinary
+                .is_some_and(|bodies| bodies.contains(&unit.code.body.hash))
+                || out.units.contains_key(id)
+            {
                 continue;
             }
             pending.extend(
@@ -340,7 +341,7 @@ fn project_helper<'a>(
 fn project_member(
     helper: Helper,
     id: &Identity,
-    unit: &AssemblyUnit<()>,
+    unit: &AssemblyUnit<impl Sized>,
     private_id: &Identity,
     factory: &Identity,
     predicate: &impl Fn(&Identity) -> Option<bool>,

@@ -235,10 +235,10 @@ pub(crate) struct ExportClosure<M> {
     pub addresses: Arc<BTreeMap<Identity, ContentHash>>,
 }
 
-enum Projection {
+enum Projection<'a> {
     Eager,
     LazyAnnexes,
-    LazyServe,
+    LazyServe(Option<&'a mut Vec<ContentHash>>),
 }
 
 impl VerifiedRelease {
@@ -258,7 +258,12 @@ impl VerifiedRelease {
     /// (a dev request, whose retained products answer for unchanged members and
     /// whose source holds the request's packs); otherwise every annex is decoded
     /// here, in pack order.
-    pub(crate) fn serving(&mut self, lazy: bool) -> ExportClosure<()> {
+    pub(crate) fn serving<M>(
+        &mut self,
+        lazy: bool,
+        order: Option<&mut Vec<ContentHash>>,
+        module: impl FnMut(AdmittedModule) -> M,
+    ) -> ExportClosure<M> {
         let main = self
             .recipe
             .exports
@@ -268,9 +273,9 @@ impl VerifiedRelease {
         let groups = std::mem::take(&mut self.export_groups[main]);
         self.project_groups(
             groups,
-            |_| (),
+            module,
             if lazy {
-                Projection::LazyServe
+                Projection::LazyServe(order)
             } else {
                 Projection::Eager
             },
@@ -343,7 +348,7 @@ impl VerifiedRelease {
         &mut self,
         groups: Vec<usize>,
         mut module: impl FnMut(AdmittedModule) -> M,
-        projection: Projection,
+        projection: Projection<'_>,
     ) -> ExportClosure<M> {
         let serve_id = self.recipe.serve().map(|e| e.identity.clone());
         let mut bodies: rustc_hash::FxHashMap<_, _> = self
@@ -361,12 +366,36 @@ impl VerifiedRelease {
             }
         }
         drop(bodies);
-        // Only lazy Serve does no pack I/O. Sort its indices once to bulk-load
-        // both identity maps. Other callers can read modules in the callback
-        // even with lazy annexes, so visit each pack together.
-        if matches!(projection, Projection::LazyServe) {
-            members
-                .sort_unstable_by(|a, b| self.bodies[a.2].identity.cmp(&self.bodies[b.2].identity));
+        let eager = matches!(projection, Projection::Eager);
+        // A body edit usually leaves the identity order intact. Visit the
+        // surviving hashes in their previous order, then append new members.
+        // The adaptive sort still compares the admitted identities themselves.
+        // Other projections can do I/O in the callback even with lazy annexes.
+        if let Projection::LazyServe(order) = projection {
+            if let Some(order) = order {
+                if !order.is_empty() {
+                    let mut current = rustc_hash::FxHashMap::with_capacity_and_hasher(
+                        members.len(),
+                        Default::default(),
+                    );
+                    for row in members.drain(..) {
+                        current.insert(self.recipe.bodies[row.2].body.hash, row);
+                    }
+                    members.extend(order.iter().filter_map(|hash| current.remove(hash)));
+                    members.extend(current.into_values());
+                }
+                members.sort_by(|a, b| self.bodies[a.2].identity.cmp(&self.bodies[b.2].identity));
+                order.clear();
+                order.extend(
+                    members
+                        .iter()
+                        .map(|row| self.recipe.bodies[row.2].body.hash),
+                );
+            } else {
+                members.sort_unstable_by(|a, b| {
+                    self.bodies[a.2].identity.cmp(&self.bodies[b.2].identity)
+                });
+            }
         } else {
             members.sort_by_key(|&(_, _, ordinal)| self.recipe.bodies[ordinal].pack);
         }
@@ -412,7 +441,7 @@ impl VerifiedRelease {
             let values: Vec<_> = constant_slots.into_iter().zip(values).collect();
             let annex = if serve_id.as_ref() == Some(&identity) {
                 AdmittedAnnex::decoded(Arc::clone(&self.serve_entry.1))
-            } else if !matches!(projection, Projection::Eager) {
+            } else if !eager {
                 AdmittedAnnex::stored(Arc::clone(&self.source), code, function_count, export_decl)
             } else {
                 AdmittedAnnex::read(&self.source, &code, function_count)
@@ -651,7 +680,7 @@ impl AdmissionStore {
                     let pass = Arc::new(ServingClosure {
                         root,
                         limits: *limits,
-                        export: verified.serving(true),
+                        export: verified.serving(true, None, |_| ()),
                         place,
                         requirements: observed.1.into_inner(),
                     });

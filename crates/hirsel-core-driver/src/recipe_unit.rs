@@ -174,7 +174,7 @@ pub(in crate::native) fn prepare_std_unit(
         module: UnitModule::Encoded(instance.code.clone(), instance.values.clone()),
         values: instance.values.clone(),
         annex: Arc::new(annex),
-        builtins: instance_builtins(instance),
+        builtins: instance_builtins(&instance.slots, instance.signatures.slots.len()),
         memo: None,
         coverage: None,
     };
@@ -196,10 +196,10 @@ pub(in crate::native) fn prepare_std_unit(
     })
 }
 
-pub(super) fn instance_builtins(instance: &crate::instances::InstanceBody) -> Vec<u32> {
+pub(super) fn instance_builtins(slots: &[Identity], external: usize) -> Vec<u32> {
     // The normal form puts external call slots (one signature each) first.
     // A checked wrapper can have a name in the builtin table too.
-    instance.slots[instance.signatures.slots.len()..]
+    slots[external..]
         .iter()
         .filter_map(|identity| builtin_semantics_number(&identity.definition))
         .collect()
