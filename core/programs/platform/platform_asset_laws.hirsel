@@ -496,7 +496,8 @@ fn asset_only_upgrade_selects_the_new_generation(c: Clock, rnd: Random) -> Resul
 fn adopting_a_local_restore_keeps_its_generation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     for version in [1u64, 2u64] {
         let mut r = rig(c, rnd, 4u64)
-        add(mut r, "parent", "t")
+        // The adopted registration is tenant "t"; the parent's tenant differs.
+        add(mut r, "parent", "ci")
         let desc = describe_of(image())
         let generation = digest_of(b"parent release")
         let binding = option.unwrap(binding_of(desc))

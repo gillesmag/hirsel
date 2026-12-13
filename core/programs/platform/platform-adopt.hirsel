@@ -131,10 +131,11 @@ fn prepare_adopted_launch(
     )))
 }
 
+// The adopted group may belong to another tenant: asset trees are host-wide
+// content-addressed roots, and the restore already carried the parent's whole Store.
 fn local_restored_assets(
     tx: store.Tx,
     t: Tables,
-    tenant: String,
     adopted: AdoptedLaunch,
 ) -> Result[Option[Bytes], Refused] {
     let mut groups = store.range(tx, t.groups, Unbounded, Unbounded) ?=> |e| Store(take e)
@@ -142,8 +143,7 @@ fn local_restored_assets(
         if parent.store_id != Some((adopted.parent.hi, adopted.parent.lo)) {
             continue
         }
-        if parent.tenant != tenant
-            || parent.activation != adopted.intent.activation
+        if parent.activation != adopted.intent.activation
             || parent.assembly != adopted.intent.assembly {
             return Error(Denied("the Catalog does not hold the restored release"))
         }
@@ -235,7 +235,7 @@ fn install_first(
                 let mut g = found
                 g.assembly = clone(call_env.3)
                 g.assets = match call_env.6 {
-                    Some(adopted) => local_restored_assets(tx, call_env.5, g.tenant, adopted)?,
+                    Some(adopted) => local_restored_assets(tx, call_env.5, adopted)?,
                     None => match st(store.fetch(tx, call_env.5.requests, call_env.1.request))? {
                         Some(row) => clone(row.assets),
                         None => None,
