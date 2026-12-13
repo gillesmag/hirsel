@@ -75,6 +75,8 @@ struct Session {
     id: String,
     counter: u64,
     active: Option<Value>,
+    /// Each SDK output's published release and outstanding failure.
+    sdk: Value,
     receipts: VecDeque<Receipt>,
     stopping: bool,
 }
@@ -181,6 +183,7 @@ impl State {
                 id: format!("{}-{}", std::process::id(), started.as_nanos()),
                 counter: 0,
                 active: None,
+                sdk: Value::Null,
                 receipts: VecDeque::new(),
                 stopping: false,
             })),
@@ -229,6 +232,10 @@ impl State {
 
     pub(super) fn active(&self, active: Option<Value>) {
         self.session.lock().unwrap().active = active;
+    }
+
+    pub(super) fn sdk(&self, status: Value) {
+        self.session.lock().unwrap().sdk = status;
     }
 
     pub(super) fn served(&self, served: Option<served::Served>) {
@@ -303,6 +310,7 @@ fn summary(state: &Session, receipt: Option<&Receipt>) -> Value {
         Receipt::value,
     );
     value["active"] = json!(state.active);
+    value["sdk"] = state.sdk.clone();
     value["stopping"] = json!(state.stopping);
     value
 }

@@ -45,6 +45,11 @@ mod directory;
 mod link;
 #[path = "dev_proxy.rs"]
 mod proxy;
+#[path = "dev_sdk.rs"]
+mod sdk_outputs;
+#[cfg(test)]
+#[path = "dev_sdk_tests.rs"]
+mod sdk_outputs_tests;
 #[path = "dev_served.rs"]
 pub(crate) mod served;
 #[path = "dev_session.rs"]
@@ -180,7 +185,7 @@ struct Supervisor<'a> {
     active: Option<Serving>,
     locator: directory::Locator,
     announced: bool,
-    sdk_image: Option<Vec<u8>>,
+    sdk: sdk_outputs::Outputs,
     control: control::State,
     telemetry: telemetry::Session,
     compiler: Arc<std::sync::Mutex<Option<compiler::Compiler>>>,
@@ -387,7 +392,7 @@ impl<'a> Supervisor<'a> {
         if !self.options.json {
             let origin = format!("http://{}", self.public);
             println!("Open {origin}/");
-            if self.sdk_image.is_some() {
+            if self.sdk.complete() {
                 crate::cli_tools::place_starter::announce_sign_in(
                     &self.options.server,
                     &origin,
@@ -403,27 +408,23 @@ impl<'a> Supervisor<'a> {
         if self.options.sdk.is_empty() {
             return Ok(());
         }
-        let Some(describe) = self
-            .active
-            .as_ref()
-            .and_then(|active| active.image.describe.as_ref())
-        else {
-            return self.lifecycle(
-                "SdkFailed",
-                serde_json::json!({"error":"SDK output requires a Runner Place"}),
-            );
+        let release = self.active.as_ref().and_then(|active| {
+            let image = &active.image;
+            image
+                .describe
+                .as_ref()
+                .map(|describe| (image.reference.identity, describe))
+        });
+        let failures = match release {
+            Some((identity, describe)) => self.sdk.publish(&self.options.sdk, identity, describe),
+            None => self
+                .sdk
+                .refuse(&self.options.sdk, "SDK output requires a Runner Place"),
         };
-        // Both remote clients verify the executable digest during the handshake.
-        if self.sdk_image.as_ref() == Some(&describe.digest) {
-            return Ok(());
+        self.control.sdk(self.sdk.status(&self.options.sdk));
+        for failure in failures {
+            self.lifecycle("SdkFailed", failure)?;
         }
-        for output in &self.options.sdk {
-            if let Err(error) = output.write(describe) {
-                self.lifecycle("SdkFailed", serde_json::json!({"error":error.to_string()}))?;
-                return Ok(());
-            }
-        }
-        self.sdk_image = Some(describe.digest.clone());
         Ok(())
     }
 
@@ -935,7 +936,7 @@ fn serve_place(
         telemetry,
         compiler: compiler_handle,
         link: link_address,
-        sdk_image: None,
+        sdk: sdk_outputs::Outputs::new(options.sdk.len()),
         places: std::cell::OnceCell::new(),
         admission: Default::default(),
     };
