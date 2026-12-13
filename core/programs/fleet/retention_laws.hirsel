@@ -1,12 +1,5 @@
-// Retirement with a window (9431 SPEC §4.4–§4.7, §8 Laws 9–11 and 13): a bound Place
-// removed under a horizon policy is pinned to `Retained(E)` on its tombstone's receipt and
-// erased only at E, by the real Store erase on the loopback bucket. Fleet time is the
-// cluster's `fleet_ms`, days after T0, the wall clock at the law's start.
-
 const DAY_MS: u64 = 86400000
 
-// The controller's pumps in one `move_step`, reading Fleet time from `cl.fleet_ms` (the
-// wall clock when None). Without `pump_moves` the `RetainedDue` step still runs.
 fn controller_steps(mut cl: MoveCluster, clock: Clock) waits {
     let fleet_now = match cl.fleet_ms {
         Some(t) => Some(t),
@@ -45,13 +38,11 @@ fn controller_steps(mut cl: MoveCluster, clock: Clock) waits {
     }
 }
 
-// A policy revision these laws decide: its days and its commit time C after T0.
 type LawRevision {
     days: u32,
     at_ms: u64
 }
 
-// The policy scope of the laws' Place 2.
 fn law_scope() -> Bytes {
     let codec: std.codec.Codec[live.ScopeSubject] = std.codec.of()
     let mut out: Bytes = list.new()
@@ -59,7 +50,6 @@ fn law_scope() -> Bytes {
     out
 }
 
-// Decide `r` for the laws' scope at T0 + C. Answers every revision signed so far.
 fn law_decide(
     mut cl: MoveCluster,
     t0: u64,
@@ -98,9 +88,6 @@ fn law_decide_for(
     take signed
 }
 
-// Place 2 deployed to node 2 at incarnation 7. The law creates its Store, commits rows
-// 1 to 8, installs `installed` (revisions of the laws' scope) with a cut, and closes it;
-// the controller binds the head it reads. The catalogs of both nodes attest under `public`.
 fn retained_genesis(
     mut cl: MoveCluster,
     clock: Clock,
@@ -253,7 +240,6 @@ fn retained_genesis_with_prior(
     take prior
 }
 
-// The Place's immutable scope in its control row, as Placement fixes it (9431 SPEC §4.1).
 fn law_place_scope(mut cl: MoveCluster, scope: Bytes) waits {
     let reader = result.unwrap(store.reader(cl.db))
     let Some(
@@ -279,8 +265,6 @@ fn law_place_scope(mut cl: MoveCluster, scope: Bytes) waits {
     result.unwrap(store.durable(mut cl.db, done.ticket))
 }
 
-// Remove Place 2 at Fleet time T0 + `signed_ms`. Answers node 2's Detach order and claim,
-// whose `Retirement` names the laws' scope and that time.
 fn retained_detach(
     mut cl: MoveCluster,
     clock: Clock,
@@ -319,7 +303,6 @@ fn retained_detach_for(
     (take order, take detach)
 }
 
-// The eraser's install of the terminal tombstone under `retirement`. Answers its pair.
 fn retained_install(
     cl: MoveCluster,
     clock: Clock,
@@ -345,7 +328,6 @@ fn retained_install(
     take pair
 }
 
-// The removal's phase as the waiting remove reads it.
 fn removal_phase(mut cl: MoveCluster) -> live.RemovalPhase waits {
     let RemovalRecorded(_, phase, _) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("the removal record was lost")
@@ -353,7 +335,6 @@ fn removal_phase(mut cl: MoveCluster) -> live.RemovalPhase waits {
     phase
 }
 
-// Step until the remove answers `Retained`, forcing each erase pass. Answers `until_ms`.
 fn await_retained(mut cl: MoveCluster, clock: Clock, random: Random) -> u64 waits {
     let start = host.mono_ns(clock)
     loop {
@@ -366,7 +347,6 @@ fn await_retained(mut cl: MoveCluster, clock: Clock, random: Random) -> u64 wait
     }
 }
 
-// Six forced erase passes, after which the removal must still be `Erasing`.
 fn stays_pending(mut cl: MoveCluster, clock: Clock, random: Random, why: String) waits {
     for _ in 0u64 .. 6 {
         cl.control.erases_sent_ns = 0
@@ -378,7 +358,6 @@ fn stays_pending(mut cl: MoveCluster, clock: Clock, random: Random, why: String)
     }
 }
 
-// The persisted erase order and its claim, once it is the `FinishErase` designation.
 fn finish_designation(cl: MoveCluster) -> Option[(live.EraseDelivery, platform.EraseClaim)] waits {
     let reader = result.unwrap(store.reader(cl.db))
     let snap = store.snapshot(cl.db)
@@ -395,7 +374,6 @@ fn finish_designation(cl: MoveCluster) -> Option[(live.EraseDelivery, platform.E
     Some((take job, take claim))
 }
 
-// At Fleet time E − 1 ms, six scheduler passes designate nothing.
 fn before_retained_due(mut cl: MoveCluster, clock: Clock, random: Random, end_ms: u64) waits {
     cl.fleet_ms = Some(end_ms - 1u64)
     for _ in 0u64 .. 6 {
@@ -417,7 +395,6 @@ fn designated_at(
     designate_at_due(mut cl, clock, random, end_ms)
 }
 
-// The first due pass designates FinishErase with a retired proof exactly at E.
 fn designate_at_due(
     mut cl: MoveCluster,
     clock: Clock,
@@ -447,7 +424,6 @@ fn designate_at_due(
     (take job, take claim)
 }
 
-// The real Store erase under the designation, by a client of Place 2.
 fn retained_erase(
     cl: MoveCluster,
     clock: Clock,
@@ -467,9 +443,6 @@ fn retained_erase(
     law_finish_erase(mut client, req, clone(job.claim))
 }
 
-// One case of Law 9: `revisions` decided before the Place is created, the first
-// `installed` of them installed in it, `late` decided after the `Retirement` was signed
-// at R − 1 day, the pin at R and E by hand.
 fn window_case(
     network: Net,
     clock: Clock,
@@ -569,8 +542,6 @@ fn days(n: u64) -> u64 {
     n * DAY_MS
 }
 
-/// bug: E is taken from one side only (Store's end or Fleet's), or counted from the tombstone's time rather than from the scope's revisions and the retired HORIZON record, so the erase lands inside a window.
-/// oracle: 9431 SPEC §8 Law 9's worked cases, E by hand from STORE-SPEC §12.3 "The end": (a) r1 (1, 10), r2 (30, 50), r3 (1, 95), r1 installed, R 100: E 125; (b) r1 (30, 10), r2 (1, 50), r1 installed, R 100: E 130; (c) the same revisions both installed, R 60: E 80; (d) r1 (1, 10) installed, the `Retirement` signed at 99, r2 (30, 99.5), R 100: E 130; (e) no revision and no record, R 100: E 100, designated at once. The waiting remove answers `Retained { until_ms = E }`, no designation exists after passes at E − 1 ms, the first pass at E designates with a retired proof at E, and the real `finish_place_erase` accepts it.
 @test
 fn fleet_retained_place_is_erased_only_after_both_ends(
     network: Net,
@@ -631,8 +602,6 @@ fn fleet_retained_place_is_erased_only_after_both_ends(
     Ok(())
 }
 
-// A cluster with r1 (1 day at day 10) decided and installed, Place 2 removed at day 99
-// and Fleet time at R = day 100. Answers T0 and the Detach claim.
 fn one_day_window(
     mut cl: MoveCluster,
     clock: Clock,
@@ -759,10 +728,6 @@ fn competing_receipts(
     move_done(take cl)
 }
 
-/// bug: Fleet pins a receipt other than the installed tombstone's, or accepts the wrong Retirement.
-/// oracle: Two valid receipts carry different serving heads. Only the installed pair's receipt
-/// unblocks the pin, with its digest, whether its key sorts before or after its competitor's.
-/// A tombstone carrying a signed Retirement one millisecond off the order stays Erasing.
 @test
 fn fleet_removal_settles_only_on_the_tombstones_receipt(
     network: Net,
@@ -792,7 +757,6 @@ fn fleet_removal_settles_only_on_the_tombstones_receipt(
     move_done(take cl2)
 }
 
-// Every request the controller's bucket clients have submitted.
 fn controller_requests(monitors: List[s3.RequestMonitor], ops: List[s3.Operation]) -> u64 {
     let mut jobs = 0u64
     for m in monitors {
@@ -825,7 +789,6 @@ fn every_operation() -> List[s3.Operation] {
     ]
 }
 
-// A fresh controller reads the existing removal and scheduling rows.
 fn reopen_monitored(mut cl: MoveCluster, clock: Clock, random: Random) waits {
     cl
         .control = result
@@ -855,8 +818,6 @@ fn reopen_monitored(mut cl: MoveCluster, clock: Clock, random: Random) waits {
     result.unwrap(live.places_open(mut cl.control, mut cl.deliveries, cl.db))
 }
 
-/// bug: the wake is in memory and lost, so a retained Place is never erased; or the erase waits on a node that is gone; or a restart designates early; or the successor cannot sign for the key the HORIZON record pinned at its first install, so the Place can never be erased.
-/// oracle: 9431 SPEC §4.5 and §8 Law 11. r1 (1 day) is installed and R is day 100, so E is day 101. Inside the window the controller restarts, a successor Control and Deliveries take over on the control Store, and node 2, which received the Detach order, is revoked. Passes at E − 1 ms designate nothing; the first pass at E designates `FinishErase` to node 1 with a retired proof at E verified under the Fleet key the record pinned before the takeover, and the real `finish_place_erase` erases. The controller's bucket clients submit no request between the pin and E.
 @test
 fn fleet_retained_place_survives_controller_and_node_loss(
     directory: Dir,
@@ -938,8 +899,6 @@ fn fleet_retained_place_survives_controller_and_node_loss(
     Ok(())
 }
 
-/// bug: the janitor's entry is created at the tombstone, so a sweep deletes a retained Place's objects inside its window.
-/// oracle: 9431 SPEC §4.6 and §8 Law 13. After the pin no `fleet.tombstone_sweeps` entry exists; the janitor restarted inside the window and run at a time past E sweeps nothing; the controller's bucket clients submit no LIST and no DELETE before the designation; every object the Place held at the pin reads back at the designation, after which the entry exists.
 @test
 fn fleet_janitor_has_no_entry_before_the_designation(
     network: Net,
@@ -985,10 +944,6 @@ fn fleet_janitor_has_no_entry_before_the_designation(
     move_done(take cl)
 }
 
-/// bug: the production removal pumps use a nonzero wall clock as authority to pin or designate.
-/// oracle: With an untrusted wall reading past E, a pending terminal head stays unpinned.
-/// After a controlled pin at R, the same wrappers issue no finish order or janitor entry while
-/// the synchronized lower bound is unavailable.
 @test
 fn fleet_removal_requires_synchronized_time(
     network: Net,
@@ -1049,10 +1004,6 @@ fn fleet_removal_requires_synchronized_time(
     move_done(take cl)
 }
 
-/// bug: pinning excludes a committed longer scope policy whose time is ahead of the bound,
-/// or a retirement designation signs the newest revision below its committed time.
-/// oracle: The pin waits a millisecond for the longer policy and records R + 30 days.
-/// The designation waits a millisecond for the next policy's committed time and signs at C.
 @test
 fn fleet_removal_waits_for_the_scope_time_floor(
     network: Net,
@@ -1097,9 +1048,6 @@ fn retention_name(size: u64, letter: u8) -> String {
     result.unwrap(string.from_utf8(take name))
 }
 
-/// bug: A maximum-size EraseOrder never reaches its replacement on the Fleet link.
-/// oracle: The designated replacement receives the whole signed order and an identical resend.
-/// It erases with the received claim and settles the controller over the same authenticated link.
 @test
 fn fleet_delivers_a_fragmented_erase_order(
     network: Net,
@@ -1188,7 +1136,6 @@ fn fleet_delivers_a_fragmented_erase_order(
         .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
     let req = law_retiring_removal(client, detach, Some(clone(pair)))
     law_finish_erase(mut client, req, raw)
-    // Lose the first eraser after the receipt DELETE and before completion.
     let _ = take client
     let mut replacement = result
         .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
@@ -1236,9 +1183,6 @@ fn fleet_delivers_a_fragmented_erase_order(
     move_done(take cl)
 }
 
-/// bug: A move already authorized before removal can win the head while the first Detach is in flight.
-/// oracle: After reopening the controller, only a new designation over the winning serving pair
-/// can install and pin a terminal head. The older order fails both before and after that install.
 @test
 fn fleet_removal_refreshes_after_a_delayed_move(
     network: Net,
@@ -1312,9 +1256,6 @@ fn reject_stale_detach(
     }
 }
 
-/// bug: Even all verified non-use receipts leave a frozen grant inventory blocking FinishErase.
-/// oracle: FinishErase needs both E and proof for each grant on the exact unfounded tombstone.
-/// Neither a 404 with complete proofs nor the tombstone at E with partial or stale proofs suffices.
 @test
 fn fleet_nonuse_waits_for_the_unfounded_witness_and_due_time(
     network: Net,
@@ -1439,9 +1380,6 @@ fn send_law_nonuse(
     relay_stream_proof(mut cl, clock, random, coverage, sig)
 }
 
-/// bug: Fleet acknowledges a Hub's authenticated retirement request without starting removal.
-/// oracle: The old child pins once after restart and replay, while ensuring the same application
-/// key again in the same class leaves the fresh Store and route intact.
 @test
 fn fleet_consumes_the_hubs_class_removal_after_restart(
     network: Net,

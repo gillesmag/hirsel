@@ -1,8 +1,3 @@
-// Laws of the controller's Placement round: every Placement and want of a round is committed,
-// the round waits once for durability, and only then is any of it published (9424 SPEC §2.5).
-
-// The loop's handling of an operator's Placement of Place `place` on `node`, its answer held
-// under `id`. Nothing may be answered yet: the round names no earlier command for the Place.
 fn stage(
     mut cl: MoveCluster,
     clock: Clock,
@@ -29,7 +24,6 @@ fn stage(
     }
 }
 
-// Whether the controller's status lists `place` on any node.
 fn status_lists(mut cl: MoveCluster, place: u64) -> bool waits {
     let FleetRecord(_, _, nodes, _) = operator_ask(mut cl, FleetStatus) else {
         fail("the controller did not answer its status")
@@ -56,7 +50,6 @@ fn fleet_status_owed(mut cl: MoveCluster, node: u64) -> u64 waits {
     fail("the controller's status did not list the member")
 }
 
-// FLT-4: a link's latest MoveReport supplies that node's owed count, including a clear.
 @test
 fn fleet_status_reports_owed_per_node(
     network: Net,
@@ -65,7 +58,6 @@ fn fleet_status_reports_owed_per_node(
     tasks: Tasks,
 ) -> Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
-    // We send the worker's reports ourselves, but take the real authenticated link path.
     cl.offline1 = true
     let mut gauge = live.no_gauge()
     for count in [3u64, 0u64] {
@@ -84,8 +76,6 @@ fn fleet_status_reports_owed_per_node(
     Ok(())
 }
 
-/// bug: A Placement or a host's want of a batched turn is named outside the controller before the turn's one durable wait, so a controller that crashes in the wait loses a Place a host was sent, granted or listed; a later Placement of the turn reads capacity from the published rows and is admitted to a node an earlier one filled; or a restart before the wait issues a want's Place a second time.
-/// oracle: 9424 SPEC §7 law 20 and §2.5 "Commit and publish". Node 2 offers 1 slot. One round of the controller loop's own `round_open` and `round_command` takes host 1's wants for kid-a and kid-b and Placements of Places 1 and 2 on node 2, answering neither operator. Before `round_close`, `DeployRecord` of each answers `NoDeploy`, the status lists none, and stepping the cluster sends host 1 no grant and no Order. `round_close` answers operator 1 `PlacementAccepted(2, 7)` and then operator 2 `PlacementDenied(FullClass)`, node 2's one slot having gone to Place 1; host 1 then receives a grant for each want at the hand-computed numbers and the Orders (kid-a, 301078693341802122) and (kid-b, 18353592387764345594) at node 1, incarnation 6, generation 1, and the status lists both and Place 1, not Place 2. A second round takes the wants for kid-c and kid-d and the controller restarts before it closes: sent again, each is granted once at its hand-computed number, ordered at generation 1, and node 1 holds 4 host-requested Places.
 @test
 fn fleet_answers_no_placement_before_its_batch_is_durable(
     network: Net,
@@ -167,7 +157,6 @@ fn fleet_answers_no_placement_before_its_batch_is_durable(
     move_done(take cl)
 }
 
-// Step the cluster until the controller holds `count` wants for its next turn.
 fn await_queued(mut cl: MoveCluster, clock: Clock, random: Random, count: u64) waits {
     let start = host.mono_ns(clock)
     while list.len(cl.deliveries.wants) < count {
@@ -176,8 +165,6 @@ fn await_queued(mut cl: MoveCluster, clock: Clock, random: Random, count: u64) w
     }
 }
 
-// Step the cluster until host 1 holds the Order (group, place, node 1, incarnation 6,
-// generation 1), and no other Order for `place`.
 fn await_order(mut cl: MoveCluster, clock: Clock, random: Random, group: String, place: u64) waits {
     let start = host.mono_ns(clock)
     while orders_for(cl, group, place) == 0 {
@@ -186,7 +173,6 @@ fn await_order(mut cl: MoveCluster, clock: Clock, random: Random, group: String,
     }
 }
 
-// The controller restarts from its Store: the turn it held is gone with its memory.
 fn reopen_controller(mut cl: MoveCluster, random: Random) waits {
     live.control_detach_heads(mut cl.control)
     cl

@@ -205,7 +205,6 @@ fn transform(take t: Transform) -> Result[TransformResult, m1.support.Error] wai
         if t.variant == "cancel-receive" {
             let _ = channel.try_send(t.ready, ())
             wait_cancel_gate(t.cancel_gate)
-            // Cancellation wins at the next receive, even when the last sender closed.
         }
     }
     Ok(TransformResult(completed, error: None, retained: None))

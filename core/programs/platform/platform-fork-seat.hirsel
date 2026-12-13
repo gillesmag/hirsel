@@ -1,4 +1,3 @@
-// Foreground lookups and background probes accept the same seating proof.
 fn cache_seated_fork(
     mut h: Host,
     class: ClassId,
@@ -11,9 +10,6 @@ fn cache_seated_fork(
     }
 }
 
-// A ChildSeated answer to the Hub lookup turns a privately seated Bucket fork
-// into a group. The Fleet already holds P under the restored order, so the group
-// takes that seat and the founder's claim; its first wake opens the founded head.
 fn cache_bucket_fork(
     mut h: Host,
     class: ClassId,
@@ -78,7 +74,6 @@ fn cache_bucket_fork(
                     .is_ok(approved_fork_point(line, job.handoff.grant.template, plan.point)) {
                 return Error(Denied("fork seat no longer matches the Hub lookup"))
             }
-            // A sibling leaves its parent serving: only the child's Store and Place are unique.
             {
                 let mut peers = store.range(tx, t.groups, Unbounded, Unbounded)
                     ?=> |e| Store(take e)
@@ -131,7 +126,6 @@ fn cache_bucket_fork(
             let Some(order) = view founder.order else {
                 return Error(Unknown)
             }
-            // The restored order stands where an ordinary seat keeps its Order signature.
             let class_seat = operator.ClassSeatBinding(
                 place: q.place,
                 catalog: q.node,
@@ -170,8 +164,6 @@ fn cache_bucket_fork(
     decided(mut h, take made)
 }
 
-// The published child owns P from here: the founder ledger, number and source
-// rows go, and only the reader's scratch drain stays charged.
 fn settle_bucket_fork(
     mut tx: store.Tx,
     t: Tables,

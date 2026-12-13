@@ -1,14 +1,3 @@
-// Online store backup through a live serving place (STORE-SPEC §15.4).
-// The operator sends `BackupAsk(name)` on operator.sock; when the group has a Ready
-// serving place and no deploy or backup in flight, the host forwards `HostBackup(attempt)`
-// to that place without stopping it and relays `PlaceBackedUp` back as `BackupAnswer`.
-// When the registered group is cold (no running serving child), the host answers
-// `BackupOfflineAnswer` so the CLI backs up the stopped store in the group's directory
-// (launch.md "Group directories") directly.
-// `SnapshotAsk(name)` takes the same slot: the host forwards `HostSnapshot` and relays
-// `PlaceSnapshot(bytes)` as `SnapshotAnswer`. A cold group's snapshot is refused with
-// a pointer to its group's directory, which `hirsel store snapshot DIR --release EXE` reads
-// offline.
 fn empty_vol() -> Vol {
     Vol(
         claim: None,
@@ -40,7 +29,6 @@ fn empty_vol() -> Vol {
     )
 }
 
-// The volatile state of one group, by value: read it, change it, put it back.
 fn vol_read(h: Host, name: String) -> Vol {
     match map.get(h.vol, name) {
         Some(v) => clone(v),
@@ -61,7 +49,6 @@ type BackupWait {
     incarnation: u64,
     gen: u64,
     attempt: launcher.Attempt,
-    // A catalog snapshot, not a backup.
     snapshot: bool,
 }
 

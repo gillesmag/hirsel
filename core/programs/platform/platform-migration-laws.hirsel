@@ -1,10 +1,3 @@
-// Populated Platform `open(Migrate)` verification law (VA-09/16):
-// populates legacy `platform.groups` (with `LegacyRoom` + `routed` secondary index),
-// legacy `platform.class_names` (`u8`), former `platform.class_children`, and companion
-// catalog tables, then runs `platform.open` (`Migrate` + `seal`), verifies all primary rows
-// and secondary index lookups remain intact and accurate, and verifies a second `open`
-// (already migrated) is idempotent.
-
 fn legacy_routed_group(_name: String, row: LegacyGroupRow) -> Result[List[u8], Capacity] {
     if option.is_none(row.class) && option.is_none(row.retiring) && list.len(row.assembly) != 0u64 {
         Ok([0u8])
@@ -131,7 +124,6 @@ fn check_migrated_catalog(h: Host) -> Result[(), ()] waits {
     expect(list.len(uninstalled_row.assembly) == 0u64, "VA-09/16: uninstalled assembly changed")
     expect(option.is_none(uninstalled_row.room), "VA-09/16: uninstalled room changed")
 
-    // Secondary index `routed_groups` must contain exactly the three routed groups in order.
     let mut idx = result.unwrap(store.find(reader, snap, h.t.routed_groups, Unbounded, Unbounded))
     let mut routed_names: List[String] = list.new()
     let mut routed_rooms: List[Option[runner.ResolvedRoom]] = list.new()
@@ -152,7 +144,6 @@ fn check_migrated_catalog(h: Host) -> Result[(), ()] waits {
         "VA-09/16: routed_groups secondary index payloads did not carry evolved rooms",
     )
 
-    // `routing_table` reads through `routed_groups` and must match the exact 3 routed groups.
     let routes = must(routing_table(h), "VA-09/16: routing_table")
     expect(list.len(routes) == 3u64, "VA-09/16: routing_table count mismatch")
     expect(
@@ -165,7 +156,6 @@ fn check_migrated_catalog(h: Host) -> Result[(), ()] waits {
         "VA-09/16: routing_table entries mismatch",
     )
 
-    // `platform.class_names` evolved `u8` -> `u64` (1u64), and `platform.class_children` was dropped.
     let issued = result.unwrap(store.get(reader, snap, h.t.class_names, clone(class_id)))
     expect(issued == Some(1u64), "VA-09/16: class_names did not evolve u8 -> 1u64")
     expect(
@@ -173,7 +163,6 @@ fn check_migrated_catalog(h: Host) -> Result[(), ()] waits {
         "VA-09/16: former table platform.class_children survived migration",
     )
 
-    // The same old columns belong to different attempts on either side of import.
     let Some(retry) = result.unwrap(store.get(reader, snap, h.t.deploys, "alpha")) else {
         fail("lost legacy retry")
     }
@@ -200,7 +189,6 @@ fn check_migrated_catalog(h: Host) -> Result[(), ()] waits {
         p.attempt.lo == 2 && p.candidate == 3 && p.activation == 3 && p.digest32 == [9u8; 32],
         "legacy Pending lost its current cut",
     )
-    // Non-evolved tables kept their populated rows intact.
     expect(
         result.unwrap(store.get(reader, snap, h.t.name_generations, "alpha")) == Some(1u64),
         "VA-09/16: name_generations row for alpha lost",
@@ -232,8 +220,6 @@ fn platform_open_migrate_preserves_populated_rows_and_indexes(
     let opts = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, at, c, rnd, opts))
 
-    // Declare pre-migration tables: LegacyGroupRow + routed index, legacy u8 class_names,
-    // former class_children, plus companion tables.
     let mut decl = result.unwrap(store.declare(db, Migrate))
     let deploy_codec: std.codec.Codec[LegacyDeployRow] = std.codec.of()
     let deploys = result
@@ -278,7 +264,6 @@ fn platform_open_migrate_preserves_populated_rows_and_indexes(
     let sealed = result.unwrap(store.seal(mut db, take decl))
     result.unwrap(store.durable(mut db, sealed))
 
-    // Populate rows and verify pre-migration secondary index before closing.
     let committed = store.run(
         mut db,
         None,
@@ -453,7 +438,6 @@ fn platform_open_migrate_preserves_populated_rows_and_indexes(
     }
     result.unwrap(store.durable(mut db, done.ticket))
 
-    // Confirm pre-migration secondary index has the 3 routed groups before upgrade.
     let pre_reader = result.unwrap(store.reader(db))
     let pre_snap = store.snapshot(db)
     let mut pre_idx = result
@@ -465,7 +449,6 @@ fn platform_open_migrate_preserves_populated_rows_and_indexes(
     expect(pre_count == 3u64, "VA-09/16: pre-migration routed index count mismatch")
     let _ = result.unwrap(store.close(take db))
 
-    // Reopen through the same migration and checkpoint hydration path as the host.
     let reopened_db = result.unwrap(store.open(tasks, at, c, rnd, opts))
     let (take h1, _) = match open(take reopened_db, rnd, settings(Some(4u64), Some(1000u64))) {
         Ok(take pair) => take pair,
@@ -474,7 +457,6 @@ fn platform_open_migrate_preserves_populated_rows_and_indexes(
     }
     check_migrated_catalog(h1)?
 
-    // Close and reopen a second time to verify migrated rows and indexes survive restart cleanly.
     let _ = result.unwrap(store.close(close(take h1)))
     let restarted_db = result.unwrap(store.open(tasks, at, c, rnd, opts))
     let (

@@ -1,18 +1,3 @@
-// Module store_desk: `libexec/hirsel/store_desk`, the Directory source of the Store desk
-// (STORE-SPEC §15.9). The driver opens the store directory and passes it as fd 8, the first
-// inherited slot; the grant names it ReadOnlyDir, so no write reaches the store. The helper
-// captures the store with `open_read_only` and answers the desk's read frames
-// (`store.desk_frame`) at that one Snapshot.
-//
-// - `serve`: request frames on stdin, one reply frame each on stdout, until stdin ends.
-// - `rows`, `inspect` and `stats`: clients of the same frames in this process. Each request
-//   is encoded and answered through `store.desk_local`, the bytes a socket would carry.
-// - `served-rows`, `served-inspect` and `served-stats`: the same clients over a served
-//   source (`group:NAME`). The helper opens no store: it writes each request frame to the
-//   driver, which asks the host on its operator socket and writes the reply frame to stdin.
-//   Stdout then carries records, a tag byte and a big-endian u32 length before each body:
-//   RECORD_TEXT is output for the driver's stdout and RECORD_ASK a request frame's body.
-/// Rows a `store rows` page asks for, and the bytes after its first row.
 const PAGE_ROWS: u64 = 1024
 
 const PAGE_BYTES: u64 = 1048576
@@ -27,31 +12,23 @@ const RECORD_DATA: u8 = 3
 
 const RECORD_ASK_FROM: u8 = 4
 
-/// One exchange with a source.
 type Ask = scoped fn(
     store.desk_frame.Request,
 ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits
 
-/// One source: its capture and a session over one Snapshot of it. A Directory's Stats
-/// describe the directory; a timeline mount's are its catalog's exact sizes.
 type Source {
     capture: store.ReadOnly,
     session: store.DeskSession,
     mounted: bool
 }
 
-/// Why `stats --memory BYTES` opened nothing.
 type Unopened = StoreRefusal(store.Error) | Underfunded(Shortfall)
 
-/// A `--memory` below the least share a read-only open of this Store admits.
 type Shortfall {
     requested: u64,
     minimum: u64
 }
 
-/// Opens at the least share the Store's own sizing funds for this capture
-/// (`store.read_only_opening`). A journal tail past the last cut that replays above the
-/// recorded account refuses `Full(Resident)`; the retry is funded at its replayed account.
 fn open_source(d: Dir, c: Clock) -> Result[Source, store.Error] waits {
     let capture = match store.open_read_only(d, c, store.read_only_opening(d)?) {
         Ok(take captured) => take captured,
@@ -63,8 +40,6 @@ fn open_source(d: Dir, c: Clock) -> Result[Source, store.Error] waits {
     source_of(take capture)
 }
 
-/// Opens at `memory`, the share `stats --memory` names. Below the least share the Store
-/// admits it is `Underfunded`, decided before the open reserves anything.
 fn open_source_given(d: Dir, c: Clock, memory: u64) -> Result[Source, Unopened] waits {
     let least = store.read_only_opening(d) ?=> |e| StoreRefusal(e)
     if memory < least.share {
@@ -100,7 +75,6 @@ fn hex_text(raw: Bytes) -> String {
     text
 }
 
-/// Where a verb writes: its output lines, and the line that says why it refused.
 fn refused(err: scoped fn(String) waits, name: String) -> Result[(), Exit] waits {
     err("hirsel store: refused: \(name)\n")
     Error(Exit(status: 1u8))
@@ -134,8 +108,6 @@ fn say(out: Stdout, line: String) -> Result[(), Exit] waits {
     }
 }
 
-// Stats is the Directory's own: the describe capture's collection sizes and storage lines.
-// With `values` the capture also counts each table's out-of-line values (`stats --values`).
 fn directory_stats(d: Dir, c: Clock, values: bool) -> store.desk_frame.Reply waits {
     let purpose: store.Purpose = if values {
         Values
@@ -224,8 +196,6 @@ fn directory_stats(d: Dir, c: Clock, values: bool) -> store.desk_frame.Reply wai
     }
 }
 
-// `stats --values`: a table's out-of-line count (AP8), and a note when most of a Tiered
-// table's values are out of line, since each such value is its own pager frame.
 fn values_lines(entry: store.DescribeEntry, out: u64) -> List[String] {
     let form = match entry.form {
         SeqTableForm => "seq_table",
@@ -282,7 +252,6 @@ fn storage_line(fact: store.DescribeLine) -> String {
     }
 }
 
-/// One exchange with the source in this process.
 fn exchange(
     d: Dir,
     c: Clock,
@@ -324,7 +293,6 @@ fn state_text(state: store.desk_frame.State) -> String {
     }
 }
 
-// One collection line, as `store inspect` and `store stats` have printed it.
 fn collection_line(
     form: store.desk_frame.Form,
     table: String,
@@ -465,8 +433,6 @@ fn stats(
     }
 }
 
-// The key forms `store rows` reads and prints. A key schema is version 4, a four-byte
-// definition count, then its root type; an atom root of no definitions is one opcode.
 type KeyForm = Unsigned(u8) | Signed(u8) | Truth | Text | Raw
 
 fn key_form(schema: Bytes) -> KeyForm {
@@ -493,7 +459,6 @@ fn key_form(schema: Bytes) -> KeyForm {
     }
 }
 
-// A key's text: an atom by its value, any other key as `0x` and its ordered key bytes.
 fn key_text(form: KeyForm, raw: Bytes, json: bool) -> String {
     let text = match form {
         Unsigned(_) => match std.codec.decode_key(std.codec.key_u64(), raw) {
@@ -573,7 +538,6 @@ fn key_narrow(form: KeyForm, raw: Bytes) -> Option[String] {
     }
 }
 
-// A key the operator typed, as ordered key bytes: an atom key's value, or `0x` and hex.
 fn key_bytes(form: KeyForm, text: String) -> Option[Bytes] {
     let mut out: Bytes = list.new()
     let raw = string.as_bytes(text)
@@ -633,8 +597,6 @@ fn key_bytes(form: KeyForm, text: String) -> Option[Bytes] {
     Some(take out)
 }
 
-// A stored value as JSON: the codec bytes walked by the schema its number names, or `0x` and
-// the stored bytes when the catalog keeps no such schema (an index payload).
 fn value_json(col: store.desk_frame.Collection, stored: Bytes) -> Result[String, ()] {
     if list.len(stored) < 2 {
         return Error(())
@@ -663,7 +625,6 @@ type RowsArgs {
     json: bool
 }
 
-// `first` is the COLLECTION operand's place in argv.
 fn rows_args(argv: Args, first: u64) -> Option[RowsArgs] {
     let Some(collection) = args.get(argv, first) else {
         return None
@@ -806,7 +767,6 @@ fn next_key(k: Bytes) -> Bytes {
     take out
 }
 
-// `serve`: each request frame on stdin is answered by one reply frame on stdout.
 fn serve(d: Dir, c: Clock, source: Source, input: Stdin, out: Stdout) -> Result[(), Exit] waits {
     let mut buffer: Bytes = list.new()
     let mut chunk: Bytes = list.with_capacity(65536)
@@ -847,7 +807,6 @@ fn serve(d: Dir, c: Clock, source: Source, input: Stdin, out: Stdout) -> Result[
     }
 }
 
-// One record on a served client's stdout.
 fn record(out: Stdout, tag: u8, body: Bytes) -> Result[(), Exit] waits {
     let mut framed: Bytes = list.with_capacity(list.len(body) + 5)
     list.push(mut framed, tag)
@@ -860,7 +819,6 @@ fn record(out: Stdout, tag: u8, body: Bytes) -> Result[(), Exit] waits {
     }
 }
 
-// The next reply frame's body from the driver; None when stdin ended or failed first.
 fn reply_frame(input: Stdin, mut buffer: Bytes) -> Option[Bytes] waits {
     let mut chunk: Bytes = list.with_capacity(65536)
     loop {
@@ -883,8 +841,6 @@ fn reply_frame(input: Stdin, mut buffer: Bytes) -> Option[Bytes] waits {
     }
 }
 
-// A verb over a served source. The driver has printed why when it ends stdin instead of
-// answering, so that exit prints nothing more.
 fn served(
     verb: String,
     input: Stdin,
@@ -973,11 +929,8 @@ fn served(
     Error(Exit(status: 2u8))
 }
 
-// `stats [--memory BYTES] [--values]`, in that order. No other verb takes either.
 type StatsArgs {
-    // The share the capture opens with.
     memory: Option[u64],
-    // Count each table's out-of-line values.
     values: bool
 }
 
@@ -1007,8 +960,6 @@ fn stats_args(verb: String, argv: Args) -> Result[StatsArgs, ()] {
     Ok(take parsed)
 }
 
-// Resolve the cut's code before replay assembly. The selected physical token
-// and branch are passed back so dispatch cannot silently choose a different cut.
 fn replay_point(d: Dir, argv: Args, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
     let Some(raw) = args.get(argv, 1) else {
         return replay_point_refused(err, "ReplaySelector")
@@ -1126,7 +1077,6 @@ pub fn main(
         return stats(ask, print, complain)
     }
     if verb == "diff" {
-        // `latest` against `latest`: two captures of the Directory, merged by key.
         let a = diff_args(argv, 1)?
         let second = match open_source(d, c) {
             Ok(take s) => take s,

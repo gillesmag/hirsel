@@ -1,14 +1,5 @@
-// Module platform, source by content (launch.md "Source by content"): a source request names
-// its files by SHA-256 in a manifest, and the host receives only the blobs the group's set
-// lacks, checks each against its digest and assembles the launcher's tree from the set.
-// Blobs live in `blobs`, keyed by the group's incarnation and the digest; the group's
-// installed manifest and its one unfinished request root them, and the transaction that
-// ends a request deletes the rest.
-// The most keys in one Need part the host sends.
 const NEED_PART: u64 = 4096u64
 
-// A source request's blobs still on their way: the needed files, one per digest in manifest
-// order, the one being received and its bytes so far, and the admission they lead to.
 type Receive {
     manifest: launcher.Manifest,
     wanted: List[launcher.ManifestFile],
@@ -29,8 +20,6 @@ fn digest_of(b: Bytes) -> Bytes {
     out
 }
 
-// A blob's key: the group's incarnation, 8 bytes big-endian, then the 32-byte digest. Every
-// key has 40 bytes, so one group's blobs are one range.
 fn blob_key(incarnation: u64, digest: Bytes) -> Bytes {
     let mut k: Bytes = list.with_capacity(40u64)
     let mut i = 8u64
@@ -50,7 +39,6 @@ fn blob_bound(incarnation: u64, fill: u8) -> Bytes {
     blob_key(incarnation, digest)
 }
 
-// The manifest a recorded source input names; none for another input.
 fn manifest_in(input: operator.Input) -> Option[launcher.Manifest] {
     match input {
         SourceInput(b) => launcher.recorded_manifest(b),
@@ -58,9 +46,6 @@ fn manifest_in(input: operator.Input) -> Option[launcher.Manifest] {
     }
 }
 
-// The launcher input an attested or publication input relays. An attested recipe is first
-// admitted from the launcher's code store; the host asks its operator for it only when the
-// store lacks it.
 fn relayed_input(input: operator.Input) -> Option[launcher.Input] {
     match input {
         AttestedInput(r) => Some(Publication(clone(r))),
@@ -70,8 +55,6 @@ fn relayed_input(input: operator.Input) -> Option[launcher.Input] {
     }
 }
 
-// The files of manifest m whose bytes the group's blob set lacks, one per digest, in
-// manifest order. An empty file is never needed: its bytes are known.
 fn lacking(
     h: Host,
     incarnation: u64,
@@ -98,8 +81,6 @@ fn lacking(
     Ok(out)
 }
 
-// The launcher tree manifest m assembles from the group's blob set, in manifest order, or
-// the class and text that fail its request.
 fn assembled_tree(
     h: Host,
     incarnation: u64,
@@ -142,10 +123,6 @@ fn assembled_tree(
     Ok(out)
 }
 
-// Opens request d's admission of `requested` under attempt `a`, after the template of each
-// class of the group that has no image. A source first answers its owner `Need` with the
-// blobs the group's set lacks, in parts, and receives them; with none lacking it admits at
-// once, from the set.
 fn open_input(
     mut h: Host,
     name: String,
@@ -240,7 +217,6 @@ fn open_input(
     vol_put(mut h, name, take v)
 }
 
-// Admits request d's source, assembled from the group's set.
 fn admit_source(
     mut h: Host,
     name: String,
@@ -277,7 +253,6 @@ fn admit_source(
     }
 }
 
-// Whether group `name`'s admission is receiving a source's blobs.
 fn receiving(h: Host, name: String) -> bool {
     match vol_read(h, name).admit {
         Some(adm) => option.is_some(adm.receive),
@@ -285,7 +260,6 @@ fn receiving(h: Host, name: String) -> bool {
     }
 }
 
-// Ends the receiving admission of request d and fails it.
 fn refuse_blobs(mut h: Host, name: String, d: Bytes, why: String) waits {
     let mut v = vol_read(h, name)
     v.admit = None
@@ -300,8 +274,6 @@ fn path_text(head: String, path: String, tail: String) -> String {
     out
 }
 
-// Stores one received blob, if request d is still unfinished: d's row then names it, so
-// the blob is rooted from the transaction that writes it.
 fn keep_blob(
     mut h: Host,
     d: Bytes,
@@ -329,9 +301,6 @@ fn keep_blob(
     decided(mut h, take made)
 }
 
-// Data for request d's source: the needed blobs back to back in Need order, each exactly
-// its manifest length. Each blob is hashed when complete and stored when it matches; a
-// mismatch or a byte past the last fails d Invalid, naming the path.
 fn received(mut h: Host, name: String, d: Bytes, chunk: Bytes) waits {
     let mut v = vol_read(h, name)
     let Some(take adm) = replace(mut v.admit, None) else {
@@ -386,8 +355,6 @@ fn received(mut h: Host, name: String, d: Bytes, chunk: Bytes) waits {
     vol_put(mut h, name, take v)
 }
 
-// EndInput for request d's source: every needed blob arrived, so the tree is assembled from
-// the set and admitted; a short input fails d Invalid, naming the file it stopped in.
 fn end_received(
     mut h: Host,
     name: String,
@@ -433,7 +400,6 @@ fn end_received(
     )
 }
 
-// The digests that request d's manifest names, added to `kept`.
 fn keep_named(mut kept: Map[Bytes, ()], take input: Option[Bytes]) -> Result[(), Refused] {
     let Some(b) = input else {
         return Ok(())
@@ -447,7 +413,6 @@ fn keep_named(mut kept: Map[Bytes, ()], take input: Option[Bytes]) -> Result[(),
     Ok(())
 }
 
-// Deletes every blob of the group's incarnation whose digest `kept` lacks.
 fn sweep_blobs(
     mut tx: store.Tx,
     t: Tables,
@@ -481,8 +446,6 @@ fn sweep_blobs(
     Ok(())
 }
 
-// The sweep of the transaction that ends a request of group `name`'s incarnation: a blob
-// stays while the group's installed manifest or its unfinished request names it.
 fn sweep_group_blobs(
     mut tx: store.Tx,
     t: Tables,
@@ -510,8 +473,6 @@ fn sweep_group_blobs(
     sweep_blobs(mut tx, t, incarnation, kept)
 }
 
-// A standalone declaration keys its only row by qualified package name. Stack
-// declarations key their rows by the group names supplied by the operator.
 fn desired_member_key[in a](
     name: String,
     index: std.json.ObjectIndex[in a],
@@ -538,11 +499,6 @@ fn desired_member_key[in a](
     Some(string.from(key))
 }
 
-// What a `hirsel.deploy.desired.v1` declaration says about group `name`. Untagged: the bytes
-// are not such a declaration. Unreadable: they carry its tag but are not exactly
-// `[tag, {rows}]` with distinct row keys. NoRow: no row is `name`'s. Else that row's JSON.
-// Every reader of a group's reviewed row takes this one parser, so they agree on what a
-// well-formed declaration is.
 type DesiredMember = Untagged | Unreadable | NoRow | MemberRow(String)
 
 fn desired_member(name: String, desired: Bytes) -> DesiredMember {
@@ -629,9 +585,6 @@ fn desired_member(name: String, desired: Bytes) -> DesiredMember {
     }
 }
 
-// The canonical desired bytes for group `name`, so sibling changes in a multi-member Stack
-// do not invalidate unchanged members: its reviewed row, or `desired` verbatim when no row
-// of a well-formed declaration is `name`'s.
 fn member_desired(name: String, desired: Bytes) -> Bytes {
     match desired_member(name, clone(desired)) {
         MemberRow(take row) => string.into_bytes(take row),
@@ -639,11 +592,6 @@ fn member_desired(name: String, desired: Bytes) -> Bytes {
     }
 }
 
-// Whether group `name` is, or on its registration becomes, a Fleet Bucket Place: it holds a
-// Fleet seat, a restored Place awaits its seat, or it is a root without a Store that waits for
-// its Order on a Fleet bucket host (a new name is such a root). A group whose Store is its
-// directory, or a standalone Bucket, is not, whatever bucket the host holds. A read that
-// fails answers false.
 fn fleet_place_backed(h: Host, name: String) -> bool waits {
     let Ok(reader) = store.reader(h.db) else {
         return false
@@ -669,10 +617,6 @@ fn fleet_place_backed(h: Host, name: String) -> bool waits {
     bucket_host && option.is_none(g.store_id)
 }
 
-// A registration's retention policy, for a creation and each release (9431 SPEC §4.1).
-// A Fleet Bucket Place keeps a reclaim horizon (`pitr_days > 0`), including for roots that
-// declare Place classes; a Directory Store never has a horizon and refuses `pitr_days`, on a
-// Fleet bucket host as on any other.
 fn registration_policy_refusal(
     h: Host,
     spec: operator.Registration,
@@ -753,8 +697,6 @@ fn desired_case(node: std.json.Json, name: String, arity: u64) -> bool {
     actual == name && seq.len(fields) == arity
 }
 
-// Canonical digest of a single group's full desired release state: host bindings,
-// Place classes, Foreign/Exec approval lines, and its own desired catalog row.
 fn release_desired_digest(
     name: String,
     spec: operator.Registration,
@@ -802,8 +744,6 @@ fn installed_recipe_of(r: RequestRow) -> Bytes {
     }
 }
 
-// Returns `Some((recipe, desired_digest))` when group `name` is already active at the
-// exact desired release requested by a Begin, with no pending class template rollout.
 fn group_already_at(
     h: Host,
     name: String,
@@ -866,7 +806,6 @@ fn group_already_at(
     Some((clone(row.recipe), take desired_digest))
 }
 
-// The manifest, recipe and desired-state digest request d installs.
 fn select_input(mut g: GroupRow, tx: store.Tx, t: Tables, d: Bytes) -> Result[(), Refused] {
     let Some(r) = st(store.fetch(tx, t.requests, d))? else {
         g.source = None
@@ -912,7 +851,6 @@ fn select_input(mut g: GroupRow, tx: store.Tx, t: Tables, d: Bytes) -> Result[()
     Ok(())
 }
 
-// Every blob key of group incarnation `incarnation`, for the laws.
 fn blob_keys(h: Host, incarnation: u64) -> List[Bytes] waits {
     let read_handle = result.unwrap(store.reader(h.db))
     let mut out: List[Bytes] = list.new()
@@ -934,9 +872,6 @@ fn blob_keys(h: Host, incarnation: u64) -> List[Bytes] waits {
     out
 }
 
-// The input and approvals a recorded Begin or Register admits: the operator input, whether a
-// Begin's source asks for the law gate, and the Foreign and Exec lines. Every repeated
-// admission reads them here, so it is gated exactly as the first.
 fn admission_ask(body: Bytes) -> Option[(operator.Input, bool, List[String], List[String])] {
     match operator.decode_ask(body) {
         Some(BeginAsk(_, _, input, foreign, exec, _, _)) => {

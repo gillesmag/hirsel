@@ -5,7 +5,6 @@ type AcceptFaultServer: send {
     report: Sender[(u64, u64, u64)]
 }
 
-/// Consecutive Exhausted replies before the accept that succeeds.
 const ACCEPT_EXHAUSTED_RUN: u64 = 3u64
 
 fn serve_accept_faults(take job: AcceptFaultServer) waits {
@@ -26,7 +25,6 @@ fn serve_accept_faults(take job: AcceptFaultServer) waits {
                 accepts += 1u64
                 let now = host.mono_ns(clock)
                 if accepts >= 2u64 && accepts <= ACCEPT_EXHAUSTED_RUN + 1u64 {
-                    // The gap after each Exhausted reply is one backoff.
                     let gap = now - last
                     shortest = if accepts == 2u64 {
                         gap
@@ -41,7 +39,6 @@ fn serve_accept_faults(take job: AcceptFaultServer) waits {
                 } else if accepts == ACCEPT_EXHAUSTED_RUN + 1u64 {
                     let _ = provide.reply(mut port, take c, provide.net_reply(UnixSocket(2u64)))
                 } else {
-                    // Non-Exhausted error keeps its current exit behaviour.
                     let _ = provide.reply(mut port, take c, provide.net_reply(Failed(Other(9u32))))
                     let _ = channel.send(report, (accepts, shortest, longest))
                 }
@@ -63,8 +60,6 @@ fn serve_accept_faults(take job: AcceptFaultServer) waits {
     }
 }
 
-/// A run of Exhausted accepts backs off ~50 ms each and keeps the platform operator accept loop alive;
-/// a subsequent non-Exhausted error still ends the loop.
 @test
 fn accept_operators_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
     let (take world, clock) = std.sim.world.new(1u64, 0u64, 1700000000000u64)
@@ -101,14 +96,11 @@ fn accept_operators_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
         fail("missing accept fault report")
     }
     assert(accepts == ACCEPT_EXHAUSTED_RUN + 2u64)
-    // Each backoff is the 50 ms the loop sleeps: at least that, and well under 100 ms.
     assert(shortest >= 50000000u64)
     assert(longest < 100000000u64)
     Ok(())
 }
 
-/// A run of Exhausted accepts backs off ~50 ms each and keeps the platform journal accept loop alive;
-/// a subsequent non-Exhausted error still ends the loop.
 @test
 fn accept_journal_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
     let (take world, clock) = std.sim.world.new(2u64, 0u64, 1700000000000u64)
@@ -148,7 +140,6 @@ fn accept_journal_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
         fail("missing accept fault report")
     }
     assert(accepts == ACCEPT_EXHAUSTED_RUN + 2u64)
-    // Each backoff is the 50 ms the loop sleeps: at least that, and well under 100 ms.
     assert(shortest >= 50000000u64)
     assert(longest < 100000000u64)
     Ok(())

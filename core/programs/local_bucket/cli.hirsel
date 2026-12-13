@@ -1,10 +1,3 @@
-// Standalone loopback HTTP S3 daemon entrypoint for `local_bucket` (9425 / 9426).
-// Reads startup configuration and role credentials over stdin (never argv/env), starts
-// the concurrent keep-alive `local_bucket` server on `127.0.0.1:<port>`, emits
-// `READY <port> <endpoint>`, and serves line-oriented admin commands (`PING`, `SNAPSHOT`,
-// `FORK`, `USE`, `REWIND`, `DELETE_SNAPSHOT`, `LEDGER_COUNT`, `SHUTDOWN`) until
-// `SHUTDOWN` or stdin EOF, cleanly closing the `store@1` Directory before exit.
-
 fn write_stdout_line(out: Stdout, text: String) -> Result[(), Exit] waits {
     let mut line = string.from(text)
     string.push(mut line, "\n")

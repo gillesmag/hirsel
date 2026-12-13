@@ -1,22 +1,5 @@
-// An exhaustive std.model of the DNS drain reducer `steering.turn` against an abstract
-// drain spec written over the provider's change history (K8), for two addresses.
-//
-// The spec: a drain is acknowledged only when every configured address is absent from
-// the zone and the change that removed it is INSYNC. The zone admits one removing change
-// per address and nothing in a drain adds an address back, so this is "each address
-// withdrawn exactly once, and never acknowledged before INSYNC".
-//
-// The environment is Route 53 as documented: a change is visible at once and PENDING until
-// it goes INSYNC at any later moment, and every change is INSYNC within the propagation
-// bound. A provider reply may be lost after the change was applied (or not applied), a
-// Store write may be refused, the pump may have withdrawn an address before the drain
-// (its change id kept in memory or lost), and the controller may crash between any two
-// effects, keeping only the durable record and the zone. The model drives the real
-// `steering.turn` and plays the shell's part: it performs each effect and feeds back the
-// answer, and keeps the shell's propagation timer.
 type Timer: key = Unarmed | Armed | Elapsed
 
-// change: 0 none, 1 PENDING, 2 INSYNC.
 type Zone: key {
     present: bool,
     change: u8
@@ -88,7 +71,6 @@ fn change_index(c: certs.DnsChange) -> u64 {
     fail("drain model: a change the zone never issued")
 }
 
-// Feeds one input to the reducer and performs its effects as the shell does.
 fn drive(mut w: World, input: steering.DrainInput) {
     let (take next, take effects) = steering.turn(replace(mut w.drain, steering.idle()), input)
     w.drain = take next
@@ -116,7 +98,6 @@ fn drive(mut w: World, input: steering.DrainInput) {
     }
 }
 
-// The shell's timer: the first absent answer arms it; it reports elapsed once.
 fn absent_elapsed(mut w: World, k: u64) -> bool {
     match w.timers[k] {
         Elapsed => {
@@ -151,7 +132,6 @@ fn drain_actions(w: World, mut out: List[Act]) {
     match w.call {
         NoCall => {
             list.push(mut out, Begin)
-            // The pump withdraws a host only while no drain record holds it.
             if w.durable == None {
                 for k in 0 .. ADDRESSES {
                     if w.zone[k].present {
@@ -183,7 +163,6 @@ fn drain_actions(w: World, mut out: List[Act]) {
     }
 }
 
-// A crash keeps only the durable record and the zone.
 fn crash(mut n: World) {
     n.drain = steering.idle()
     n.running = false
@@ -219,7 +198,6 @@ fn drain_step(w: World, a: Act) -> World {
         Sync(k) => {
             n.zone[k].change = 2u8
         },
-        // Every change is INSYNC within the propagation bound.
         Elapse(k) => {
             n.timers[k] = Elapsed
             if n.zone[k].change == 1u8 {
@@ -235,7 +213,6 @@ fn drain_step(w: World, a: Act) -> World {
             drive(mut n, Persisted(true))
         },
         StoreRefused => drive(mut n, Persisted(false)),
-        // The write commits and the controller crashes before it reads the answer.
         CommitCrash => {
             let StoreCall(take record) = clone(n.call) else {
                 fail("drain model: no Store write")
@@ -286,7 +263,6 @@ fn drain_step(w: World, a: Act) -> World {
     take n
 }
 
-// The spec: acknowledged only once every address is absent and its removing change INSYNC.
 fn acked_only_when_insync(prev: World, a: Act, next: World) -> bool {
     if prev.acked || !next.acked {
         return true
@@ -311,12 +287,10 @@ fn acked_by_propagation_bound(w: World) -> bool {
     w.acked && w.timed
 }
 
-// A drain resumed from a durable Synced record is acknowledged without a provider call.
 fn acked_from_synced_record(prev: World, a: Act, next: World) -> bool {
     a == Begin && prev.durable == Some(Synced) && next.acked
 }
 
-// A removing change the drain awaited is seen INSYNC.
 fn awaited_insync(prev: World, a: Act, next: World) -> bool {
     match prev.call {
         WaitCall(k) => a == Polled && prev.zone[k].change == 2u8,
@@ -428,8 +402,6 @@ fn drain_model() -> std.model.Model[World, Act] {
     )
 }
 
-/// bug: A drain is acknowledged while Route 53 still reports a removing change PENDING (the 9349 bug: a retry reads the address already gone after a lost reply, a restart or a pump withdrawal, and counts it withdrawn), or an address is never withdrawn, under a crash at any persist or provider boundary.
-/// oracle: The abstract drain spec over the zone's change history: at acknowledgement every address is absent and its removing change INSYNC. std.model closes every interleaving of the real reducer with lost replies, refused writes, pump withdrawals, INSYNC timing and crashes.
 @test
 fn steering_drain_reducer_closed() -> Result[(), ()] {
     std.model.check(

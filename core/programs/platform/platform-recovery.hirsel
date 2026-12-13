@@ -2,9 +2,6 @@ pub type Binding: codec + send {
     identity: Bytes,
     n_place: u64,
     host_entries: Option[List[runner.HostExport]] = None,
-    // The release's verified ChildCall approvals, from the summary it was admitted with.
-    // A Describe does not carry them: a binding rebuilt from one keeps them only for the
-    // same release identity.
     called: List[launcher.Binding],
 }
 
@@ -94,7 +91,6 @@ fn start_current(found: u64, selected: launcher.Selection) -> String {
     take out
 }
 
-// Record the first accepted PlaceOpened before any decision that depends on the store.
 fn record_store(
     mut h: Host,
     name: String,
@@ -139,7 +135,6 @@ fn record_store(
                     intent.activation = call_env.3.version
                     st(store.put(mut tx, call_env.4.restored_groups, found.incarnation, intent))?
                 }
-                // A genesis install completes on its first authoritative open.
                 if call_env.0 && found.activation == 0u64 {
                     finish_store_wait(mut tx, call_env.4, call_env.2, found, call_env.3.version)?
                 }
@@ -151,8 +146,6 @@ fn record_store(
                         None => true
                     }
                     if newest {
-                        // A new pair takes a fresh attempt for the group's Continue over it
-                        // (RUNNER-SPEC §14.6 "The group's claim").
                         let changed = match g.store_claim {
                             Some((_, prior)) => prior != pair,
                             None => true,
@@ -162,8 +155,6 @@ fn record_store(
                             g.claim_attempt = clone(call_env.8)
                         }
                     }
-                    // The Store is past the pair the move's permit expects, so the permit can
-                    // never apply again: a later start must not present it.
                     if let Some(expected) = permit_epoch(g.moved) {
                         if pair.0 > expected {
                             g.moved = list.new()
@@ -192,8 +183,6 @@ fn record_store(
             },
         )
     }
-    // A restore exposes routes. Ordinary Store identity, claims, activation
-    // and request completion leave the routing projection unchanged.
     if accepting_restore {
         decided(mut h, take made)
     } else {
@@ -201,8 +190,6 @@ fn record_store(
     }
 }
 
-// Whether the group's active request waits for its Store to open: a creation, or a policy
-// cutover waiting for its r+1 receipt.
 fn awaits_store(h: Host, name: String) -> bool waits {
     let Ok(reader) = store.reader(h.db) else {
         return false
@@ -217,7 +204,6 @@ fn awaits_store(h: Host, name: String) -> bool waits {
     }
 }
 
-// Completes the group's active request that waits for its Store to open.
 fn finish_store_wait(
     mut tx: store.Tx,
     t: Tables,
@@ -241,9 +227,6 @@ fn finish_store_wait(
     Ok(())
 }
 
-// Ends the group's active request that waits for its Store to open when its start failed
-// or could not be made: Installed, as committed, with the start failure as its pause
-// (launch.md "Registering a group"). A later start that opens the Store finds it done.
 fn start_failed(mut h: Host, name: String, why: String) waits {
     let made = {
         let t = view h.t
@@ -306,9 +289,6 @@ fn deposed_text(epoch: u64, holder: Bytes) -> String {
     take out
 }
 
-// RUNNER-SPEC §14.6: a Deposed run parks its assignment. Its end starts no
-// §14.5 retry, arrivals and ticks start nothing while the row is failing, and
-// only an operator wake launches it again.
 fn park_deposed(mut h: Host, name: String, epoch: u64, holder: Bytes) {
     let mut v = vol_read(h, name)
     let why = deposed_text(epoch, holder)
@@ -320,8 +300,6 @@ fn park_deposed(mut h: Host, name: String, epoch: u64, holder: Bytes) {
     vol_put(mut h, name, take v)
 }
 
-// Whether `role` is the group's only live store-holding generation on this host
-// (9424 SPEC §4.2 "Own-claim recovery and adoption").
 fn only_live_store_holder(v: Vol, role: launcher.Role) -> bool {
     let run_other = match (view v.run, role) {
         (Some(r), Serving(gen)) => r.gen != gen,
@@ -360,11 +338,6 @@ fn only_live_store_holder(v: Vol, role: launcher.Role) -> bool {
     !run_other && !control_other && !install_other && !cut_other
 }
 
-// A start's PlaceDeposed (RUNNER-SPEC §14.6, 9424 SPEC §4.2): the group adopts the head
-// only when the reporting generation is the group's sole live store-holding generation on
-// this host and the head is its own lost claim (true). While another holder lives on this
-// host, nothing is adopted; a foreign deposer parks the assignment, while an own-claim
-// deposer leaves the live owner unparked so the deposed generation ends as a failed start.
 fn place_deposed_for(
     mut h: Host,
     name: String,
@@ -402,7 +375,6 @@ fn place_deposed_for(
     false
 }
 
-// A serving start's PlaceDeposed (RUNNER-SPEC §14.6).
 fn place_deposed(
     mut h: Host,
     name: String,
@@ -415,7 +387,6 @@ fn place_deposed(
     place_deposed_for(mut h, name, incarnation, Serving(gen), epoch, holder, origin)
 }
 
-// The end of a parked Deposed run (park_deposed): no §14.5 retry, no reprobe.
 fn end_deposed(mut h: Host, name: String, take v: Vol) {
     let mut w = take v
     w.retry_at = None
@@ -424,9 +395,6 @@ fn end_deposed(mut h: Host, name: String, take v: Vol) {
     vol_put(mut h, name, take w)
 }
 
-// A cutover OLD answered Drift (its store moved past the export), or a deposed
-// runner's end: both conflict with the store's state. Any other refusal is OLD's
-// diagnostic of an invalid import.
 fn abort_class(why: String) -> operator.Class {
     if why == "drift" || string.starts_with(why, "Deposed ") {
         ConflictClass
@@ -518,10 +486,6 @@ fn index_release(
     st(store.put(mut tx, t.activations, (g.incarnation, activation), assembly))
 }
 
-// Apply the Roots rule (launch.md "Durable publication"): the group keeps the selected
-// release and the previous one, and drops every older one. The previous release is OLD
-// when NEW is selected, NEW when the store installed it and OLD is selected, and otherwise
-// the one superseded last, which is NEW only if it was retained before this attempt.
 fn select_release(
     mut tx: store.Tx,
     t: Tables,
@@ -547,7 +511,6 @@ fn select_release(
         clone(d.old_binding)
     }
     g.activation = activation
-    // NEW's source becomes the installed manifest, which roots its blobs.
     if new {
         if let Some(request) = d.request {
             select_input(mut g, tx, t, request)?
@@ -570,7 +533,6 @@ fn select_release(
     } else if installed {
         Some(clone(d.assembly))
     } else {
-        // NEW never activated: the previous release is the one superseded last.
         if !d.new_retained {
             drop_retained(mut g, d.assembly)
         }
@@ -581,7 +543,6 @@ fn select_release(
             None
         }
     }
-    // launch.md: a host roots current and previous only; every older one goes here.
     g.retained = list.new()
     if let Some(take root) = take previous {
         if root != active {
@@ -771,8 +732,6 @@ fn report_recovery(
                             if g.activation == call_env.4
                                 && g.assembly == assembly
                                 && launch_generation(g.assets) == generation {
-                                // A replay before the end's acknowledgement still finishes the
-                                // adoption that this start already committed.
                                 return Ok(
                                     match prior {
                                         Adopted(
@@ -1096,8 +1055,6 @@ fn placed(
     placed_rest(mut h, c, g, name, gen, reply, now, mut out)
 }
 
-// Records an accepted open's Store and admits the generation: the Store's acceptance, and
-// routing for the running generation. False when the open was refused and its child killed.
 fn placed_accept(
     mut h: Host,
     c: launcher.Child,
@@ -1164,9 +1121,6 @@ fn placed_rest(
     if let Some(take p) = take preparing {
         if !p.control && p.old == gen {
             if is_holding(p) {
-                // A woken or relaunched OLD's open is its run's first: applied as such, then
-                // the hold is asked for (RUNNER-SPEC §14.3 "The hold"). A reply to `HostHold`
-                // itself is not a run-open refusal.
                 let hold_reply = p.hold_asked
                     && match reply {
                         PlaceHeld(_) | PlaceRefused(_) => true,
@@ -1185,8 +1139,6 @@ fn placed_rest(
     cut_or_run_placed(mut h, c, g, name, gen, reply, now, mut out)
 }
 
-// A serving start's reply to the group's open cutover, to a deferred one (kept for its
-// retry), or to the group's running start.
 fn cut_or_run_placed(
     mut h: Host,
     c: launcher.Child,
@@ -1211,8 +1163,6 @@ fn cut_or_run_placed(
                         cut.opened = true
                         set_cut(mut h, name, Some(take cut))
                     },
-                    // A deposed start is applied once the deferred decision lands, as if it
-                    // had arrived after it (`retry_pending_vol_ops`).
                     PlaceDeposed(
                         epoch,
                         holder,
@@ -1233,9 +1183,6 @@ fn cut_or_run_placed(
                             finish_ended_cut(mut h, name, take cut, now, mut out)
                         }
                     },
-                    // RUNNER-SPEC §14.6: the candidate's open was refused. The cutover
-                    // fails and never counts as opened; the group adopts its own lost
-                    // claim, or the assignment parks.
                     PlaceDeposed(epoch, holder, origin) => {
                         let _ = place_deposed(
                             mut h,
@@ -1260,12 +1207,9 @@ fn cut_or_run_placed(
                 }
             } else if gen == cut.old {
                 match reply {
-                    // The launcher can refuse to forward a cutover to a missing endpoint.
                     PlaceRefused(
                         why,
                     ) if !cut.held => abort_cut(mut h, name, g, take cut, why, now, mut out),
-                    // OLD lost the store, held or not: OLD's end then parks, unless the
-                    // head is the group's own lost claim.
                     PlaceDeposed(epoch, holder, origin) => {
                         let _ = place_deposed(
                             mut h,
@@ -1374,8 +1318,6 @@ fn cut_or_run_placed(
                         v.cause = Some(string.from(why))
                         vol_put(mut h, name, take v)
                     },
-                    // The start's own lost claim is adopted, and its end launches the next
-                    // generation at once, outside backoff (fleet.md FLT-2).
                     PlaceDeposed(epoch, holder, origin) => {
                         if place_deposed(mut h, name, g.incarnation, gen, epoch, holder, origin) {
                             let mut v = vol_read(h, name)
@@ -1392,8 +1334,6 @@ fn cut_or_run_placed(
     }
 }
 
-// A Dirty row with nothing running, deciding, waiting to retry or parked: only a probe
-// starts it again.
 fn launch_idle(v: Vol) -> bool {
     option.is_none(v.control)
         && option.is_none(v.run)
@@ -1402,9 +1342,6 @@ fn launch_idle(v: Vol) -> bool {
         && option.is_none(v.deposed)
 }
 
-// Restart and reconnect (§14.5): adopt the authoritative children and pending-deploy
-// candidates the inventory names, stop the rest, probe each Dirty row left without a child,
-// and wake each readable listener and each passed due time.
 fn reconcile(
     mut h: Host,
     children: List[launcher.ChildState],
@@ -1418,7 +1355,6 @@ fn reconcile(
         binds(mut h, mut out)
         h.binds_sent = true
     } else {
-        // A reconnect sends no binds: nothing is left to wait for.
         h.binding = map.new()
     }
     sync_edge_routes(mut h, true, mut out)
@@ -1459,7 +1395,6 @@ fn reconcile(
         v.reprobe = false
         v.cause = None
         v.deposed = None
-        // The launcher replays each running child's last `PlaceOwed` after this inventory.
         v.owed = list.new()
         vol_put(mut h, name, take v)
     }
@@ -1557,8 +1492,6 @@ fn reconcile(
                 if let Exited(_) = s.phase {
                     list.push(mut out, Acknowledge(clone(c)))
                 } else {
-                    // Hold the Dirty slot until this child really exits. Inventory contains at
-                    // most one live member of this pair because the successor waits for Ended.
                     set_run(
                         mut h,
                         name,
@@ -1701,9 +1634,6 @@ fn reconcile(
             _ => 0u64,
         }
         ended(mut h, c, e, now, mut out)
-        // An authoritative child that ended without a clean report while no host watched
-        // left its row Dirty with no child: the start its end applied is the restart's
-        // probe of that row (§14.5).
         if unclean {
             if let Some(next) = run_gen(h, name) {
                 if next > gen {
@@ -1726,7 +1656,6 @@ fn reconcile(
             launch_or_retry(mut h, name, true, now.mono_ns, mut out)
         }
     }
-    // An ending class goes on from its index (launch.md "Retiring the Hub or a class").
     let _ = classes_drive(mut h, None, mut out)
     resume_class_drops(mut h, now, mut out)
     roll_live_class(mut h, None, mut out)
@@ -1735,22 +1664,13 @@ fn reconcile(
         let _ = wake_cause(mut h, g.name, Arrival, now, mut out)
     }
     due_wakes(mut h, now, mut out)
-    // The host starts `certs@1` at every open; an adopted or failing one is left as it is.
     if h.policy.certs {
         let _ = wake_cause(mut h, CERTS_GROUP, Arrival, now, mut out)
     }
-    // The launcher's inventory names no helper, so the host asks again: a helper already
-    // running for this incarnation is left as it is.
     h.link.running = false
     start_link(mut h, now.mono_ns, mut out)
 }
 
-// A new session resumes each Pending deploy row (§14.5). With the candidate known, the
-// identical cutover command is sent again: the launcher forwards it if it never did, stays
-// silent while OLD holds it, and otherwise returns OLD's saved answer or Uncertain. With
-// OLD running and no candidate, the candidate's Start goes out again first. With neither,
-// nothing proves the install: the row is Undecided and the group is probed. A cutover the
-// launcher holds for no Pending row is acknowledged.
 fn resume_cuts(
     mut h: Host,
     held: List[launcher.CutoverKey],
@@ -1774,9 +1694,6 @@ fn resume_cuts(
             }
         }
     }
-    // A Preparing row proves no cutover was sent (ADVICE step 6). OLD, if it still runs, may
-    // hold the export or a kept import: it is sent HostAbort, and the row records the
-    // failure once OLD answers or ends. With OLD gone, nothing holds either.
     for (name, d) in preps {
         let Ok(Some(g)) = group_row(h, name) else {
             continue
@@ -1860,8 +1777,6 @@ fn resume_cuts(
             let Ok(take seat) = launch_seat(h, name, g.incarnation) else {
                 continue
             }
-            // The class bounds are resolved before the cut resumes (G-96 #8): a refusal fails
-            // the deploy and aborts OLD's attempt, and an unreadable registry resumes nothing.
             let classes = match selected_hub_grants(h, name, d.binding) {
                 Ok(take cs) => take cs,
                 Error(e) => {

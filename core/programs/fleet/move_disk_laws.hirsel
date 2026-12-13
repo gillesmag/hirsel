@@ -215,11 +215,6 @@ fn continue_seat(
     (take selected, take child)
 }
 
-/// bug: Opening a controller ignores its move limits or drops outstanding commands
-/// to make a smaller outbox fit.
-/// oracle: The same stored row has three commands and one settled ID. The default
-/// preserves both. A configured outbox of three and zero history keeps all three
-/// commands and no settled IDs. A bound of two refuses by key without altering the row.
 @test
 fn fleet_move_controller_open_binds_limits(
     clock: Clock,

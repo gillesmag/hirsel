@@ -1,7 +1,3 @@
-// K10 CALM advisory state kernel: monotone join-semilattice for volatile heartbeats
-// and per-key range route generations. Strictly separated from fenced move authority.
-// Heartbeats are keyed by node and routes by range, so no two keys share an entry and
-// merge is a keywise join: commutative, associative and idempotent.
 pub type RouteEntry: codec + key + send {
     range_id: u64,
     generation: u64,
@@ -19,12 +15,10 @@ pub fn empty_advisory() -> AdvisoryState {
     AdvisoryState(issuer_epoch: 0, seq: 0, heartbeats: map.new(), routes: map.new())
 }
 
-/// Monotone range-merge generation rule (FLT-4): max(parent_a, parent_b) + 1.
 pub fn merged_range_generation(parent_a: u64, parent_b: u64) -> u64 {
     order.max(parent_a, parent_b) + 1
 }
 
-/// Total lexicographic join on `(generation, owner_node)` for one range's entries.
 fn route_join(a: RouteEntry, b: RouteEntry) -> RouteEntry {
     if b.generation > a.generation {
         b
@@ -37,19 +31,16 @@ fn route_join(a: RouteEntry, b: RouteEntry) -> RouteEntry {
     }
 }
 
-/// Monotonically raise a node's heartbeat.
 pub fn set_heartbeat(mut s: AdvisoryState, node_id: u64, beat: u64) {
     if beat > heartbeat(s, node_id) {
         map.insert(mut s.heartbeats, node_id, beat)
     }
 }
 
-/// The latest heartbeat of `node_id`, or 0 when none was heard.
 pub fn heartbeat(s: AdvisoryState, node_id: u64) -> u64 {
     map.get_or(s.heartbeats, node_id, 0u64)
 }
 
-/// Monotonically update a range route using `route_join`.
 pub fn set_route(mut s: AdvisoryState, entry: RouteEntry) {
     let joined = match route(s, entry.range_id) {
         Some(old) => route_join(old, entry),
@@ -58,12 +49,10 @@ pub fn set_route(mut s: AdvisoryState, entry: RouteEntry) {
     map.insert(mut s.routes, entry.range_id, joined)
 }
 
-/// The route entry of `range_id`, never another range's.
 pub fn route(s: AdvisoryState, range_id: u64) -> Option[RouteEntry] {
     option.copied(map.get(s.routes, range_id))
 }
 
-/// Keywise join-semilattice merge: associative, commutative and idempotent.
 pub fn merge(a: AdvisoryState, b: AdvisoryState) -> AdvisoryState {
     let issuer_epoch = order.max(a.issuer_epoch, b.issuer_epoch)
     let seq = if a.issuer_epoch > b.issuer_epoch {

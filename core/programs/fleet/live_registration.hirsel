@@ -1,5 +1,3 @@
-// The authenticated datagram supplies node and incarnation. A key withdrawn
-// at version V keeps that version so a delayed older announcement cannot undo it.
 fn registration_key(node: u64, key: platform.operator.RegistrationKey) -> Bytes {
     let co: std.codec.Codec[(u64, platform.operator.RegistrationKey)] = std.codec.of()
     let mut raw: Bytes = list.new()
@@ -70,8 +68,6 @@ fn register_host(
     Ok(())
 }
 
-// Each RPC contains one part of a catalog answer and fits the 1,024-byte link body.
-// Both the digest and the next offset are needed: delayed ACKs can belong to a prior row.
 const REGISTRATION_PART: u64 = 960u64
 
 pub type RegistrationOffer {
@@ -114,8 +110,6 @@ type RegistrationInput {
     raw: Bytes
 }
 
-// A stream root alone can occupy a full RPC. Keep one partial signed frame per peer.
-// Grants and proof requests retry, so a dropped or displaced partial can start again.
 pub type StreamFrames {
     partial: Map[u64, RegistrationInput]
 }
@@ -164,7 +158,6 @@ pub fn stream_frame(
 
 type PartResult = More(u64) | Complete(Bytes)
 
-// The Fleet listener's maximum answer frame also bounds its one partial row per host.
 pub const REGISTRATION_FRAME: u64 = 1048576u64
 
 fn receive_registration(
@@ -215,8 +208,6 @@ fn accept_registration(
     register_host(mut db, c.tables, node, incarnation, row)
 }
 
-// Registration supplies the same class seat over the new authenticated Catalog link.
-// Reload a cold Place only when its acknowledged order actually needs renewal.
 fn renew_class_order(
     mut c: Control,
     mut d: Deliveries,
@@ -241,8 +232,6 @@ fn renew_class_order(
     Ok(())
 }
 
-// A founder has no link to itself. Consume a due registration before advancing
-// its inventory, and acknowledge only after the same writes as a linked host.
 fn founder_registration(
     mut d: Deliveries,
     mut c: Control,
@@ -272,8 +261,6 @@ fn founder_registration(
     Ok(())
 }
 
-// What lets a Catalog's class seat stand: the Place's ordinary signed Order, or the
-// restored order a founded fork's Catalog finished with.
 type SeatAuthority: send = SeatOrder(Order) | SeatForkOrder(platform.operator.ForkFinish)
 
 fn record_class_seat(
@@ -300,8 +287,6 @@ fn record_class_seat(
     if !ed25519.verify(public, platform.operator.class_seat_message(binding), seat.signature) {
         return Ok(false)
     }
-    // The Place's scope never changes, so its signed Order names the one this controller holds.
-    // A founded fork holds P under the restored order instead, which binds the same seat.
     let held = store.get(reader, snap, d.tables.orders, binding.place) ?=> |_| Storage
     let forked = store.get(reader, snap, tables.fork_orders, binding.place) ?=> |_| Storage
     let authority: SeatAuthority = match (take held, take forked) {
@@ -425,8 +410,6 @@ fn record_class_seat(
     Ok(done.value)
 }
 
-// Accepted requests survive restart. The removal row, once committed, keeps
-// retries from opening a new generation while the exact request waits for its pin.
 fn class_removal_step(
     mut c: Control,
     mut d: Deliveries,

@@ -1,5 +1,3 @@
-// The controller service identity is stable across machines. The Bucket writer
-// grant is installed separately on each authorized controller.
 type SharedControl {
     root: s3.Bucket,
     credential: Cred,
@@ -9,15 +7,12 @@ type SharedControl {
     jitter_ms: u64
 }
 
-// The restricted controller's election timing.
 const BEAT_MS: u64 = 1000u64
 
 const WINDOW_MS: u64 = 6000u64
 
 const JITTER_MS: u64 = 1000u64
 
-// The external control prefix follows the founder flag. An empty pair of StoreId words
-// authorizes opening the new prefix allocated and persisted by the founding launcher.
 fn shared_control(argv: Args, fleet: live.FleetBucket, credential: Cred) -> Option[SharedControl] {
     let prefix = argument(argv, 11u64)?
     let hi_text = args.get(argv, 12u64)?
@@ -78,8 +73,6 @@ fn control_client(
     )
 }
 
-// The election's timing and the Store it claims. A controller reads them from
-// SharedControl; a law states its own.
 pub type Election {
     expected: store.StoreId,
     beat_ms: u64,
@@ -119,8 +112,6 @@ fn open_shared_control(
     }
 }
 
-// The persisted fresh prefix belongs exclusively to this founder until it publishes
-// the StoreId. A restart during genesis reopens that prefix under the same controller lock.
 fn found_control[L](
     link: L,
     connect: fn(L, Net, Tasks, Clock, Random) -> Result[s3.Client, store.Error] waits,
@@ -137,17 +128,10 @@ fn found_control[L](
     Ok((take db, take inspector))
 }
 
-// G-82 (SPEC 9424 §12): a Fleet bucket keeps every overwritten or deleted object as a
-// noncurrent version for at least `fleet.bucket.recover_days`, so its owner can restore a
-// Place after a runner's credential is abused. The controller checks it at every start
-// and every `BUCKET_CHECK_NS` after.
 pub const BUCKET_CHECK_NS: u64 = 3600000000000u64
 
-// The most `fleet.bucket.recover_days` accepts; the least is 1 (G-84: no waiver).
 const RECOVER_DAYS_MAX: u64 = 3650u64
 
-// What the check reads: the bucket's name for the refusal text, the Fleet prefix the
-// lifecycle rules must keep, and `fleet.bucket.recover_days`.
 pub type BucketGuard: send {
     bucket: String,
     prefix: String,
@@ -156,7 +140,6 @@ pub type BucketGuard: send {
 
 pub type BucketInspection: send = BucketVersioning | BucketLifecycle
 
-// The §12.2 row a bucket fails, with the operation and cause when inspection fails.
 pub type BucketWhy: send =
     KeepsNoVersions
     | NeverFrees
@@ -168,12 +151,6 @@ pub type BucketWhy: send =
 
 pub type ControlOpen = Unsafe(BucketWhy) | Unopened(store.Error)
 
-/// SPEC 9424 §12.2 rows 1 to 4, in order, read with the controller's credential. A
-/// covering rule must expire noncurrent versions with no newer-versions count and remove
-/// expired delete markers; no rule that reaches the prefix may expire a noncurrent
-/// version sooner than `recover_days`, nor expire a current object. Last, no rule that
-/// reaches the code prefix may transition an object there (fleet.md FLT-6 (3)): a restore
-/// reads a release's closure from it at any time, and nothing is ever deleted there.
 pub fn check_bucket(
     mut client: s3.Client,
     g: BucketGuard,
@@ -210,8 +187,6 @@ pub fn check_bucket(
     if list.len(rules.current_expiry) > 0 {
         return Error(ExpiresCurrent(clone(rules.current_expiry[0])))
     }
-    // A rule that reaches the code prefix also reaches the Fleet prefix, so the rules read
-    // above hold every one; an expiry of a current object there was refused just now.
     let code = code_prefix(g.prefix)
     for rule in rules.rules {
         if !string.starts_with(code, rule.prefix) && !string.starts_with(rule.prefix, code) {
@@ -229,16 +204,12 @@ pub fn check_bucket(
     Ok(())
 }
 
-/// The bucket prefix a Fleet's release closures live under: `code/` below the Fleet prefix
-/// (fleet.md FLT-6; RUNNER-SPEC §14.12.4).
 pub fn code_prefix(fleet_prefix: String) -> String {
     let mut out = string.from(fleet_prefix)
     string.push(mut out, "code/")
     take out
 }
 
-/// Exit code for a bucket refusal at start, founding or takeover: 75 (retry) when an
-/// inspection did not answer, and 78 for every definite refusal (§12.2).
 pub fn bucket_exit(why: BucketWhy) -> u8 noalloc {
     match why {
         InspectionFailed(..) => 75u8,
@@ -299,7 +270,6 @@ fn inspection_error(inspection: BucketInspection, e: s3.Error) -> String {
     }
 }
 
-/// The refusal text of §12.2 for `why`.
 pub fn bucket_text(g: BucketGuard, why: BucketWhy) -> String {
     let mut out = string.from("the Fleet bucket ")
     string.push(mut out, g.bucket)
@@ -339,7 +309,7 @@ pub fn bucket_text(g: BucketGuard, why: BucketWhy) -> String {
         InspectionDenied(inspection) => {
             let op = inspection_operation(inspection)
             let permission = inspection_permission(inspection)
-            // Hirsel gap: the S3 client's Denied omits the response's exact status and code.
+            // The S3 client's Denied omits the response's exact status and code.
             string.push(
                 mut out, " cannot be inspected: S3 denied \(op) (HTTP 401 or 403); check \(permission) on the controller credential",
             )
@@ -353,7 +323,6 @@ pub fn bucket_text(g: BucketGuard, why: BucketWhy) -> String {
     take out
 }
 
-// `fleet.bucket.recover_days` as the launcher passes it: 1 through 3650 days.
 fn recover_days_arg(argv: Args, at: u64) -> Option[u64] {
     let text = argument(argv, at)?
     let Ok(days) = int.parse_uint(text, 10u32) else {
@@ -365,9 +334,6 @@ fn recover_days_arg(argv: Args, at: u64) -> Option[u64] {
     Some(days)
 }
 
-// The controller's start on its bucket: §12.2's check runs before the election reads the
-// head, again before an Adopt claim writes under the prefix, and again after a win
-// before the controller writes or admits Placements.
 fn open_checked[L](
     link: L,
     connect: fn(L, Net, Tasks, Clock, Random) -> Result[s3.Client, store.Error] waits,
@@ -384,8 +350,6 @@ fn open_checked[L](
     elect_controller_checked(link, connect, e, Some(clone(g)), n, tasks, c, r)
 }
 
-// A single-box controller's launcher already owns STATE exclusively. Open the
-// control prefix directly: initial genesis and every reopen use Store's head CAS.
 fn open_single_control(
     fleet: live.FleetBucket,
     credential: Cred,
@@ -443,16 +407,6 @@ fn open_control_writer(
     )
 }
 
-// A standby's watch over the control head, as a pure reducer. The shell feeds each
-// answer back, performs each effect `elect` returns, and stops on Serve or Quit. Every
-// decision of the election is here; the shell only reads the head, draws, sleeps and
-// opens the Store.
-//
-// The first observation starts suspicion. Any change of claim or committed progress, or
-// an observer interval longer than two beats, starts a new window of `window_ms` plus a
-// jitter draw. Once a window passes with no reset, the standby sends its Adopt claim
-// conditioned on both witnesses of its last observation, so a beat committed after that
-// GET still vetoes the takeover.
 pub type Watch: key {
     prior: Option[(store.Claim, u64)],
     due: u64,
@@ -460,19 +414,14 @@ pub type Watch: key {
     phase: WatchPhase
 }
 
-// Drawing and Adopting hold the observation's start and end, in monotonic nanoseconds,
-// for the pace that follows.
 pub type WatchPhase: key = Looking | Drawing(u64, u64) | Adopting(u64, u64)
 
-// Observed: one head GET that began at `start` and answered at `now`. HeadFailed: the GET
-// failed; the flag says whether the failure is retriable. Drawn: the jitter word.
 pub type WatchInput: key =
     Observed(store.Claim, u64, u64, u64)
     | HeadFailed(bool)
     | Drawn(u64)
     | Claimed(ClaimAnswer)
 
-// Outrun: the head moved since the GET, so the Adopt CAS was refused before any write.
 pub type ClaimAnswer: key = Adopted | Outrun | Unclaimed
 
 pub type WatchEffect: key = Look | Pause(u64) | Draw | Contend(store.Claim, u64) | Serve | Quit
@@ -481,7 +430,6 @@ pub fn watch_idle() -> Watch {
     Watch(prior: None, due: 0u64, next_healthy: 0u64, phase: Looking)
 }
 
-// The next GET waits for one beat from the start of the last.
 fn pace(e: Election, mut w: Watch, start: u64, now: u64, mut out: List[WatchEffect]) {
     let next = std.clock.deadline_after_ms(start, e.beat_ms)
     if next > now {
@@ -540,9 +488,6 @@ pub fn elect(e: Election, take watch: Watch, input: WatchInput) -> (Watch, List[
     (take w, take out)
 }
 
-// The shell of the election: it performs `elect`'s effects and feeds each answer back.
-// `connect` opens one client to the control prefix: the observer once, and a fresh
-// claimant for each Adopt.
 fn elect_controller[L](
     link: L,
     connect: fn(L, Net, Tasks, Clock, Random) -> Result[s3.Client, store.Error] waits,
@@ -681,10 +626,6 @@ fn elect_controller_checked[L](
     }
 }
 
-// §12.2 "In flight", on the controller's bucket inspector client: a definite failure sets
-// the Fleet Unprotected with its rule's text, a check that passes clears it, and an
-// inspection that does not answer changes nothing and is logged once for the period.
-// Existing Places keep serving either way.
 fn recheck_bucket(
     mut control: live.Control,
     mut inspector: s3.Client,

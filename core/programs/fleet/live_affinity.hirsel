@@ -1,13 +1,3 @@
-// Co-location affinity enforcement for Fleet placement, moves, drains and recovery
-// (docs/spec/fleet.md FLT-4 "Co-location affinity", G-125 HC-7).
-//
-// `PreferSameHost` prefers the anchor's host when capacity allows and never blocks
-// placement, moves, drains or failover. `RequireSameHost` and `RequireSamePackHost` are
-// hard invariants: incompatible `RequireSamePackHost` edges (any `Process` seat or
-// distinct `runner.ResolvedRoom`s) are refused, and any single-Place or partial move
-// that would split a hard-affinity pair is vetoed before cut. Moving a closed
-// hard-affinity unit together to one host with capacity for every member commits all
-// permits in one atomic controller Store transaction.
 fn is_hard_affinity(kind: platform.operator.AffinityKind) -> bool noalloc {
     match kind {
         PreferSameHost => false,
@@ -68,7 +58,6 @@ fn charge_affinity(mut c: Control, row: PlaceRow, up: bool) {
     }
 }
 
-// Read a live (non-removed, non-staging) PlaceRow from `c.hot` or `fleet.places`.
 fn live_place_row(
     c: Control,
     db: store.Db,
@@ -111,7 +100,6 @@ fn preferred_anchor_node(
     Ok(Some(anchor_row.kernel.incumbent_node))
 }
 
-// Validate a new Placement's affinity edge and return `(preferred_node, required_node)`.
 fn resolve_new_placement_affinity(
     c: Control,
     db: store.Db,
@@ -149,8 +137,6 @@ fn resolve_new_placement_affinity(
     Ok((None, Some(a.kernel.incumbent_node)))
 }
 
-// True when `partner` is already seated on `target` (with no open permit away) or has an
-// open permit already moving it to `target`.
 fn partner_at_target(partner: PlaceRow, target: u64) -> bool {
     if partner.kernel.incumbent_node == target && list.len(partner.kernel.open_permits) == 0u64 {
         return true
@@ -166,8 +152,6 @@ fn partner_at_target(partner: PlaceRow, target: u64) -> bool {
     false
 }
 
-// Check that moving `place` (with `row`) to `target` while `co_moving` moves to `target`
-// in the same atomic commit preserves every live hard affinity edge (outgoing and incoming).
 fn check_move_affinity(
     c: Control,
     db: store.Db,
@@ -218,8 +202,6 @@ fn check_move_affinity(
     Ok(())
 }
 
-// Compute `(preferred_node, required_node)` for a single-Place operator move Placement,
-// vetoing before target selection when moving `place` alone would split a hard edge.
 fn resolve_single_move_affinity(
     c: Control,
     db: store.Db,
@@ -289,7 +271,6 @@ fn resolve_single_move_affinity(
     Ok((preferred, required))
 }
 
-// Validate a class child's `PlaceWant` affinity edge on `from`. Returns true if refused.
 fn want_affinity_refused(
     c: Control,
     db: store.Db,
@@ -323,8 +304,6 @@ fn want_affinity_refused(
     Ok(false)
 }
 
-// The closed connected component of live Places linked to `seed` by hard affinity edges
-// (`RequireSameHost` / `RequireSamePackHost`), sorted in Place order.
 pub fn hard_unit_places(c: Control, db: store.Db, seed: u64) -> Result[List[u64], MoveError] waits {
     let mut visited: List[u64] = list.new()
     let mut queue: List[u64] = list.new()
@@ -357,9 +336,6 @@ pub fn hard_unit_places(c: Control, db: store.Db, seed: u64) -> Result[List[u64]
     Ok(take visited)
 }
 
-// Recovery target selection respecting hard co-location edges: hard-affinity Places never
-// silently split onto a different host when a primary target dies; `PreferSameHost`
-// prefers its anchor's host when eligible and falls back to any eligible host.
 fn affinity_recovery_target(
     c: Control,
     hub: host_links.HostLinks,
@@ -420,8 +396,6 @@ fn affinity_recovery_target(
     Ok(None)
 }
 
-// Atomically commit a closed set of PlaceRows in one controller Store transaction and
-// update `Control.load`, `Control.pool_members`, hard-affinity indexes and `Control.hot`.
 fn commit_places(
     mut c: Control,
     mut db: store.Db,
@@ -472,10 +446,6 @@ fn commit_places(
     Ok(())
 }
 
-/// Authorize a co-located unit move of `places` to `target`. Refuses before cut if `places`
-/// is empty, names an unknown Place, would split any hard affinity edge, violates
-/// `RequireSamePackHost` Room compatibility, lacks head or capacity for every member, or
-/// if any member already has an open move. All permits commit in one controller transaction.
 pub fn request_co_move(
     mut c: Control,
     mut d: Deliveries,
@@ -638,11 +608,6 @@ fn unit_demand_for(
     Ok(Some((total, cores)))
 }
 
-// Drain starts: attempt at most `DRAIN_STARTS` moves per turn from `c.drain_from`,
-// counting every attempt (permitted or refused) so a failing Place does not starve others.
-// A Place with live hard affinity edges (`RequireSameHost` / `RequireSamePackHost`) moves
-// only with its whole hard-affinity unit onto a destination that can seat every member.
-// Drain never silently degrades a Place onto a host lacking its `NetAllowances`.
 fn drain_start_step(
     mut c: Control,
     mut d: Deliveries,

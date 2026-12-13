@@ -1,6 +1,3 @@
-// Focused Fleet laws for `hirsel-place-data/1` (mutually-pinned reliable QUIC Place-data
-// streams), `hirsel-fleet-5` zero-stream datagram isolation, route authority & tenure checks,
-// and `RemoteRoute` producer wiring into `runner.FrontDirectory`.
 type PlaceDataTestHost {
     hub: host_links.HostLinks,
     socket: UdpSocket,
@@ -101,8 +98,6 @@ fn pd_await_ready(mut a: PlaceDataTestHost, mut b: PlaceDataTestHost, clock: Clo
     }
 }
 
-/// bug: `hirsel-fleet-5` grants streams, drops lossy `Advanced` hints under bulk Place-data load, or lets bulk Place-data starve Fleet control or the reserved control stream.
-/// oracle: On live pinned loopback QUIC hosts, `try_open_fleet_stream` on `hirsel-fleet-5` returns `Transport(Limit)`, oversized datagrams return `BadFrame`, and even while `hirsel-place-data/1` data streams hit `Transport(Limit)` on send budget, `hirsel-place-data/1`'s reserved control stream delivers `ControlPing(42)` and `hirsel-fleet-5` delivers lossy `PlaceHint` datagrams without blocking.
 @test
 fn place_data_fleet_stays_zero_stream_and_hint_lossy(
     network: Net,
@@ -123,7 +118,6 @@ fn place_data_fleet_stays_zero_stream_and_hint_lossy(
     let mut root = pd_host(clock, random, 0, 5, take k0, take s0, clone(roster), pd_cfg)
     let mut peer = pd_host(clock, random, 1, 6, take k1, take s1, take roster, pd_cfg)
     pd_await_ready(mut root, mut peer, clock)
-    // (a) `hirsel-fleet-5` stays strictly zero-stream datagram-only.
     if let Error(Transport(Limit)) = host_links.try_open_fleet_stream(mut peer.hub, 0) {
         ()
     } else {
@@ -141,7 +135,6 @@ fn place_data_fleet_stays_zero_stream_and_hint_lossy(
     } else {
         fail("hirsel-fleet-5 admitted a datagram larger than 1,024 B")
     }
-    // Admit one Place-data session and saturate its data send budget until Transport(Limit).
     let tenure = pd_tenure(3, 0x11)
     let auth = pd_auth(1, 0, clone(b"tok-1"))
     result
@@ -190,7 +183,6 @@ fn place_data_fleet_stays_zero_stream_and_hint_lossy(
     if !hit_limit {
         fail("Place-data finite send budget did not bound queued bulk data")
     }
-    // While data send budget is full, the reserved control stream AND hirsel-fleet-5 hints still send!
     result.unwrap(host_links.place_data_send_control(mut peer.hub, 0, ControlPing(42u64)))
     let hint_pos = store.Position(
         store: store.StoreId(hi: 7u64, lo: 9u64),
@@ -223,8 +215,6 @@ fn place_data_fleet_stays_zero_stream_and_hint_lossy(
     Ok(())
 }
 
-/// bug: Unpinned peer opens `hirsel-place-data/1`, stream or per-Place share limits are bypassed, frames reorder, or a stream reset kills sibling streams or replays.
-/// oracle: Unpinned host is refused. With `streams: 4` and `per_place_streams: 2`, `place-a` caps at 2 streams while `place-b` admits a 3rd and the 4th stream stays reserved for control. Ordered frame sequences arrive intact on all streams; resetting stream 1 delivers `PlaceDataSessionReset` for stream 1 only, frees its slot, and leaves streams 2 and 3 delivering frames with zero replay.
 @test
 fn place_data_pinned_streams_grants_ordering_and_reset_loss(
     network: Net,
@@ -317,7 +307,6 @@ fn place_data_pinned_streams_grants_ordering_and_reset_loss(
             credential: list.new(),
         ),
     ))
-    // 3rd session for place-a must hit per_place_streams = 2.
     if let Error(
         PlaceData(PlaceDataPlaceStreamLimit),
     ) = host_links.place_data_open_session(
@@ -336,7 +325,6 @@ fn place_data_pinned_streams_grants_ordering_and_reset_loss(
     } else {
         fail("per-Place stream share cap was not enforced")
     }
-    // Quiet place-b can still open its own stream (stream 3 of 3 data streams).
     let st_b1 = result
         .unwrap(host_links.place_data_open_session(
         mut peer.hub,
@@ -350,7 +338,6 @@ fn place_data_pinned_streams_grants_ordering_and_reset_loss(
             credential: list.new(),
         ),
     ))
-    // 4th data stream must hit PlaceDataStreamLimit (1 stream strictly reserved for control).
     if let Error(
         PlaceData(PlaceDataStreamLimit),
     ) = host_links.place_data_open_session(
@@ -397,9 +384,7 @@ fn place_data_pinned_streams_grants_ordering_and_reset_loss(
         }
         check_time(clock, admit_start, "three sessions did not admit")
     }
-    // Reserved control stream still works while all data streams are occupied.
     result.unwrap(host_links.place_data_send_control(mut peer.hub, 0, ControlPing(77u64)))
-    // Send ordered sequences on st_a1 and st_a2.
     for i in 0u8 .. 8u8 {
         let mut msg: Bytes = clone(b"A1:")
         list.push(mut msg, i)
@@ -451,7 +436,6 @@ fn place_data_pinned_streams_grants_ordering_and_reset_loss(
             fail("st_a2 frames arrived out of order")
         }
     }
-    // Reset st_a1: must cause ordinary per-session loss for st_a1 only, leaving st_a2 & st_b1 intact.
     result.unwrap(host_links.place_data_reset_session(mut peer.hub, 0, st_a1, 9u64))
     result.unwrap(host_links.place_data_send_frame(mut peer.hub, 0, st_a2, clone(b"A2:after")))
     result.unwrap(host_links.place_data_send_frame(mut peer.hub, 0, st_b1, clone(b"B1:after")))
@@ -483,15 +467,12 @@ fn place_data_pinned_streams_grants_ordering_and_reset_loss(
         }
         check_time(clock, reset_start, "stream reset or sibling continuation did not arrive")
     }
-    // Sending on reset st_a1 must fail locally (never transport replay).
     if let Ok(()) = host_links.place_data_send_frame(mut peer.hub, 0, st_a1, clone(b"replay")) {
         fail("reset stream admitted another frame")
     }
     Ok(())
 }
 
-/// bug: A roster pin alone admits a Place-data session, stale tenure is accepted, `Denied` falls back, or a tenure bump fails to reset old sessions and send `ControlTenureRevoke`.
-/// oracle: An enrolled peer without route authority gets `PlaceDataDenied` (and `after_remote_refusal(Denied, true)` refuses without fallback); wrong token gets `PlaceDataDenied`; stale epoch and wrong holder get `PlaceDataStaleTenure`; live tenure admits; updating tenure resets the active session and sends `ControlTenureRevoke` on the reserved control stream.
 @test
 fn place_data_auth_stale_tenure_and_revocation_refused(
     network: Net,
@@ -530,7 +511,6 @@ fn place_data_auth_stale_tenure_and_revocation_refused(
         clone(b"vault"),
         clone(tenure5),
     ))
-    // Authorize ONLY node 1; node 2 has a valid roster pin but NO route authority.
     result.unwrap(host_links.place_data_authorize_route(mut root.hub, b"vault", 1, clone(auth1)))
     let st_unauth = result
         .unwrap(host_links.place_data_open_session(
@@ -602,7 +582,6 @@ fn place_data_auth_stale_tenure_and_revocation_refused(
             if let PlaceDataSessionRefused(node: 0, stream: s, why: PlaceDataDenied) = ev {
                 if s == st_unauth {
                     got_unauth = true
-                    // No fallback from Denied even if public_authorized is true.
                     if runner.after_remote_refusal(Denied, true) != RefuseRemote(Denied) {
                         fail("Denied permitted a fallback")
                     }
@@ -622,7 +601,6 @@ fn place_data_auth_stale_tenure_and_revocation_refused(
         }
         check_time(clock, ref_start, "unauthorized or stale-tenure refusals did not arrive")
     }
-    // Now open with live tenure5 + valid auth1 -> admitted!
     let st_live = result
         .unwrap(host_links.place_data_open_session(
         mut peer1.hub,
@@ -650,7 +628,6 @@ fn place_data_auth_stale_tenure_and_revocation_refused(
         }
         check_time(clock, live_start, "valid session did not admit")
     }
-    // Advance target tenure to epoch 6 -> resets st_live and emits ControlTenureRevoke(vault, 5).
     let tenure6 = pd_tenure(6, 0x66)
     result
         .unwrap(host_links.place_data_register_target(
@@ -688,8 +665,6 @@ fn place_data_auth_stale_tenure_and_revocation_refused(
     Ok(())
 }
 
-/// bug: `RemoteRoute` is advertised before a `hirsel-place-data/1` link exists, fails to wire `FrontDirectory` write-leg dials over `hirsel-place-data/1`, or fails to withdraw on target tenure revocation.
-/// oracle: Before `hirsel-place-data/1` connects, `sync_remote_routes` advertises nothing in `FrontDirectory` and `dial_front_place` refuses `Unavailable`. Once connected, `FrontDirectory` advertises `RemoteRoute(0)`, `dial_front_place` opens a `hirsel-place-data/1` session stream carrying ordered bidirectional frames, `deliver_place_hints` delivers `hirsel-fleet-5` lossy hints, and withdrawing target tenure on node 0 revokes and removes `RemoteRoute(0)` on node 1.
 @test
 fn place_data_remote_route_producer_end_to_end(
     network: Net,
@@ -721,7 +696,6 @@ fn place_data_remote_route_producer_end_to_end(
             auth: clone(auth),
         ),
     )
-    // Phase 1: Before hirsel-place-data/1 connects, NO RemoteRoute is advertised.
     place_data_remote.sync_remote_routes(mut client, peer.hub, reader_dir, tasks)
     let due0 = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64))
     if runner.front_directory_remote_holder(reader_dir, clone(b"orders"), due0) != None {
@@ -734,7 +708,6 @@ fn place_data_remote_route_producer_end_to_end(
     } else {
         fail("dial_front_place succeeded before a reliable binding existed")
     }
-    // Phase 2: Bring up hirsel-place-data/1 and register target on node 0.
     pd_await_ready(mut root, mut peer, clock)
     result
         .unwrap(host_links.place_data_register_target(
@@ -748,7 +721,6 @@ fn place_data_remote_route_producer_end_to_end(
     if runner.front_directory_remote_holder(reader_dir, clone(b"orders"), due1) != Some(0u64) {
         fail("RemoteRoute(0) was not advertised after hirsel-place-data/1 connected")
     }
-    // Spawn a dial through reader_dir -> RemoteRoute(0) -> hirsel-place-data/1 -> node 0.
     let (dial_done_tx, dial_done_rx): (Sender[bool], Receiver[bool]) = channel.new(1u64)
     let dial_task = task.spawn(
         tasks,
@@ -845,7 +817,6 @@ fn place_data_remote_route_producer_end_to_end(
         take hint_group,
     ) = attach_front_group(AttachReader, reader_dir, network, clock, tasks)
     let mut hint_in = take incoming_hint
-    // Phase 3: Lossy Advanced hint travels over hirsel-fleet-5 and forwards into reader_dir.
     let hint_pos = store.Position(
         store: store.StoreId(hi: 1u64, lo: 2u64),
         branch: 0u32,
@@ -880,7 +851,6 @@ fn place_data_remote_route_producer_end_to_end(
     let _ = task.join(take hint_group)
     let check_holder = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 2000))
     assert(runner.front_directory_remote_holder(reader_dir, b"orders", check_holder) == Some(0))
-    // Phase 4: Withdrawing target tenure on node 0 revokes and removes RemoteRoute(0) on node 1.
     host_links.place_data_withdraw_target(mut root.hub, b"orders")
     let withdraw_start = host.mono_ns(clock)
     loop {

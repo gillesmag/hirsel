@@ -1,8 +1,3 @@
-// Law 26 (SPEC 9424 §7, §12.2, G-82): a Fleet runs only on a bucket that keeps
-// versions, and Fleet never purges one. Each case founds the control Store on a
-// simulated bucket, stops its controller, and starts a standby through
-// `open_checked`, the function the controller's `main` opens a Bucket control
-// Store with. The rig's request log is the oracle for what the standby sent.
 const BV_FLEET_PREFIX: String = "fleet/"
 
 fn bv_guard(recover_days: u64) -> BucketGuard {
@@ -12,8 +7,6 @@ fn bv_guard(recover_days: u64) -> BucketGuard {
 const BV_VERSIONED: String =
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?><VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Status>Enabled</Status></VersioningConfiguration>"
 
-// A versioned bucket whose lifecycle is the covering 7-day rule `cover`, with `extra` in
-// that rule after its expiries, followed by the rules in `more`.
 fn bv_lifecycle(extra: String, more: String) -> s3.sim.Protection {
     s3.sim.Answers(
         versioning: s3.sim.Answer(status: 200, body: BV_VERSIONED),
@@ -25,14 +18,10 @@ fn bv_lifecycle(extra: String, more: String) -> s3.sim.Protection {
 }
 
 type Started {
-    // None when the standby opened the control Store.
     refused: Option[BucketWhy],
     report: s3.sim.Report
 }
 
-// Found the control Store on a bucket with `p`, close the founder, start a standby on
-// it with `recover_days`, and, when it opens, erase the control Store as a seat erase
-// does: plain deletes of every object, the head last.
 fn start_on(take p: s3.sim.Protection, recover_days: u64, tasks: Tasks, c: Clock) -> Started waits {
     let mut spec = elect_spec(list.new())
     spec.protection = take p
@@ -75,8 +64,6 @@ fn start_on(take p: s3.sim.Protection, recover_days: u64, tasks: Tasks, c: Clock
     Started(refused, report: s3.bucket.finish(take bucket))
 }
 
-// A refused standby read the bucket's two settings and nothing else: no head read, no
-// claim and no object write under the prefix.
 fn refused_with(
     take p: s3.sim.Protection,
     recover_days: u64,
@@ -103,9 +90,6 @@ fn refused_with(
     }
 }
 
-/// oracle: A policy error, an invalid XML response and an access denial refuse
-/// controller startup before it reads the head or writes a claim. Only the
-/// access denial gives the operator an IAM hint.
 @test
 fn fleet_bucket_inspection_distinguishes_malformed_policy_from_access_denied(
     c: Clock,
@@ -150,20 +134,6 @@ fn fleet_bucket_inspection_distinguishes_malformed_policy_from_access_denied(
     Ok(())
 }
 
-/// oracle: SPEC 9424 §12.2's table and law 26. A standby on a bucket whose versioning is
-/// `Suspended` or off; with no covering noncurrent expiry (none at all, only a
-/// newer-versions count, delete markers kept, or a tag-filtered rule); whose noncurrent
-/// expiry is below `fleet.bucket.recover_days` (3 days against 7, the default 7 against 8,
-/// or a covering 7-day rule undercut by a deeper 1-day rule); with a rule that expires
-/// current objects; with a rule that transitions objects under `fleet/code/` (FLT-6 (3));
-/// or whose inspections are denied or unanswered, is refused with its
-/// §12.2 text (exit 78 for definite refusals, 75 for unanswered inspection) and sends only
-/// the two inspections. A protected bucket at 7 days opens, and after a seat erase of the
-/// Store the bucket was sent no delete by version ID (which a protected bucket answers 403)
-/// and no request on the bucket itself but the reads of its settings and listings. A host's
-/// purge probe (§12.3) passes a seat credential denied 403 `AccessDenied`, refuses one that
-/// may purge, rejects a non-`AccessDenied` 403 as `Unanswered`, and runs its cleanup delete
-/// under a fresh deadline so no probe object remains current even after an expired probe.
 @test
 fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let versions = "the Fleet bucket bucket does not keep versions: enable bucket versioning"
@@ -199,9 +169,6 @@ fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Resu
         tasks,
         c,
     )
-    // FLT-6 (3): a rule that transitions objects under the code prefix, current or
-    // noncurrent, whether it names `fleet/code/` or covers the whole bucket, is refused; a
-    // transition that reaches only the Places' prefix is not about code and opens.
     refused_with(
         bv_lifecycle(
             "",
@@ -236,8 +203,6 @@ fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Resu
     if let Some(why) = view tiered.refused {
         fail("a transition under fleet/place/ only was refused: \(bucket_text(bv_guard(7), why))")
     }
-    // Covering 7-day rule plus a deeper 1-day rule under the Fleet prefix:
-    // `shortest_noncurrent_days` (1) overrides the covering 7-day rule.
     let deeper_short = s3.sim.Answers(
         versioning: s3.sim.Answer(
             status: 200,
@@ -278,7 +243,6 @@ fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Resu
             erased += 1
         }
     }
-    // The erase ran: the Store's objects went by plain deletes.
     assert(erased > 0)
     let purge_text = "the bucket credential may delete versions: deny s3:DeleteObjectVersion to it"
     assert(fleet_janitor.PURGE_REFUSAL == purge_text)
@@ -301,8 +265,6 @@ fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Resu
     ) else {
         fail("the probe accepted a 403 whose S3 code was not AccessDenied")
     }
-    // Even if `erase_version` exhausts the probe's deadline, the cleanup plain delete gets
-    // its own fresh deadline and still removes the probe object.
     let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
     list.push(
         mut holds,
@@ -336,9 +298,6 @@ fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Resu
     Ok(())
 }
 
-// Run the host's purge probe with a seat credential on a bucket with `p`. Either way the
-// probe's key is gone from the bucket's current objects afterwards: its last step is a
-// plain delete.
 fn probe_on(
     take p: s3.sim.Protection,
     tasks: Tasks,
@@ -524,8 +483,6 @@ fn serve_bucket_proxy(take job: BucketProxy) waits {
                 let mut chunk: Bytes = list.with_capacity(8192)
                 match host.recv_bounded(mut ps.input, mut chunk, 4096, Never) {
                     Ok(got) => {
-                        // Hold the checkpoint response past the cut deadline only
-                        // after the bucket has received and answered the GET.
                         if delayed == Some(socket) {
                             delayed = None
                             stalls -= 1
@@ -699,10 +656,6 @@ fn takeover_standby(take s: TakeoverStandby) -> Option[BucketWhy] waits {
     }
 }
 
-/// oracle: SPEC 9424 §12.2 and law 26 (must-fix 1). A standby that starts on a
-/// protected bucket, observes the founder, and sees versioning suspended before the
-/// founder stops refuses at takeover with the §12.2 text and writes nothing under the
-/// prefix.
 @test
 fn standby_takeover_refuses_when_versioning_suspended(
     c: Clock,
@@ -763,10 +716,6 @@ fn standby_takeover_refuses_when_versioning_suspended(
     Ok(())
 }
 
-/// oracle: SPEC 9424 §12.2. Founding refuses before writing when bucket versioning is
-/// suspended, and the hourly re-check of a founded bucket can set and clear Unprotected.
-/// bug: One lost checkpoint GET after the StoreId pin aborted founding. Under the
-/// same claim the schema must publish exactly once after the bucket recovers.
 @test
 fn direct_control_refuses_unsafe_bucket_and_rechecks(
     c: Clock,
@@ -829,13 +778,11 @@ fn direct_control_refuses_unsafe_bucket_and_rechecks(
     let mut client = take inspector
     let id = store.identity(db)
     let before = result.unwrap(store.head_view(mut client, Some(id), 5000))
-    // Two lost replies exhaust the bounded retry without publishing anything.
     let Error(Remote(Retriable(Deadline))) = controller_schema(mut db, Migrate) else {
         fail("a sustained checkpoint outage must surface the deadline")
     }
     let refused = result.unwrap(store.head_view(mut client, Some(id), 5000))
     assert(refused.claim == before.claim && refused.progress == before.progress)
-    // The third lost reply leaves the next attempt a working connection.
     let (_, take table, take sent, _, _, _) = match controller_schema(mut db, Migrate) {
         Ok(take handles) => take handles,
         Error(e) => fail("direct founding could not declare its schema: \(store.refusal_text(e))"),
@@ -889,11 +836,6 @@ fn direct_control_refuses_unsafe_bucket_and_rechecks(
     Ok(())
 }
 
-/// oracle: SPEC 9424 §12.3 and law 26 (standalone bucket seat without `host.journal`).
-/// A host with `host.bucket.cred` and no `host.journal` probes under `<fleet>/place/0/`
-/// before opening a standalone seat, restores the Place's prefix, refuses a purging or
-/// unversioned bucket, and never writes under the Place's own prefix or leaves a probe
-/// object behind.
 @test
 fn standalone_seat_probe_refuses_purge_credential(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let place_prefix = "fleet/place/7/"

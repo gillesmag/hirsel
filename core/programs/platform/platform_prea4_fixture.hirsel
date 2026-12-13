@@ -1,8 +1,4 @@
-// Pre-A4 Catalog Directory Stores (Store Format 25) carrying the pre-A4 Fleet enrollment,
-// assignment, worker_bucket, and class schemas (`platform.node`, `platform.assignments`,
-// `platform.worker_bucket`, `platform.bucket_places`, `platform.bucket_attachment`,
-// `platform.class_names`, `platform.class_children`), regenerated at Store Format 25 from
-// `487b1740^` schemas. Each file is lowercase hex, with a run of N zero bytes written `zN.`.
+// Pre-A4 Catalog Directory Stores (Store Format 25): lowercase hex with a run of N zero bytes written `zN.`.
 fn prea4_catalog_files(which: String) -> List[(String, String)] {
     let mut files: List[(String, String)] = list.new()
     if which == "class-free" {
@@ -139,7 +135,6 @@ fn prea4_catalog_files(which: String) -> List[(String, String)] {
     take files
 }
 
-// The bytes of a `prea4_catalog_files` entry.
 fn prea4_fixture_bytes(text: String) -> Bytes {
     let raw = string.as_bytes(text)
     let mut out: Bytes = list.new()

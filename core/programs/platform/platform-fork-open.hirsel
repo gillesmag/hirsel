@@ -1,4 +1,3 @@
-// The durable result of Open selects the staged generation or the parent exactly once.
 fn opened_cut_names(names: List[String]) -> bool {
     if list.len(names) == 0 || list.len(names) > 4096 {
         return false
@@ -95,8 +94,6 @@ fn observe_cut_open(
     save_bucket_source(mut tx, t, tag, row)
 }
 
-// Once Fleet has answered, lack of capacity can delay a reseal. A retry stays
-// on the selected parent path even if a new pin appears in the meantime.
 fn settle_cut_parent(
     mut tx: store.Tx,
     t: Tables,

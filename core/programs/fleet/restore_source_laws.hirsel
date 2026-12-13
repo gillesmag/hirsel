@@ -1,10 +1,3 @@
-// A Place as a restore source, Fleet's half (9431 SPEC §9 RS, §8 Law 15): the restore
-// principal's policy covers `place/<P>/` and the code prefix and nothing else, and a
-// retired source's coordinates are the removal row's.
-
-// The policy for Place 2 of bucket `fleet-move` under prefix `fleet/`, written by hand from
-// 9431 SPEC §3.5's credentials table: GetObject on the Place and the code prefix, the
-// prefix list on the Place, no write and no other Place.
 const RESTORE_POLICY_2: String =
     "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"RestoreRead\",\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\"],\"Resource\":[\"arn:aws:s3:::fleet-move/fleet/place/2/*\",\"arn:aws:s3:::fleet-move/fleet/code/*\"]},{\"Sid\":\"RestoreList\",\"Effect\":\"Allow\",\"Action\":[\"s3:ListBucket\"],\"Resource\":[\"arn:aws:s3:::fleet-move\"],\"Condition\":{\"StringLike\":{\"s3:prefix\":[\"fleet/place/2/*\"]}}}]}"
 
@@ -12,7 +5,6 @@ fn restore_of(mut cl: MoveCluster, place: u64) -> live.OperatorAnswer waits {
     operator_ask(mut cl, RestoreFrom(place))
 }
 
-// Place 2's source: its prefixes and the hand-written policy. Answers the retired part.
 fn checked_source(mut cl: MoveCluster, why: String) -> Option[live.RetiredSource] waits {
     let RestoreSourceRecord(take source) = restore_of(mut cl, 2) else {
         fail(clone(why))
@@ -27,8 +19,6 @@ fn checked_source(mut cl: MoveCluster, why: String) -> Option[live.RetiredSource
     take retired
 }
 
-/// bug: the restore credential lacks GET on `code/`, so a restore fails after its child is founded; or it reaches another Place; or a retired source is taken from a LISTed receipt or from anything but Fleet's removal row.
-/// oracle: 9431 SPEC §3.5 and §8 Law 15. A live source: the policy equals the hand-written allow list (GetObject on `fleet/place/2/*` and `fleet/code/*`, the list on `fleet/place/2/` only), with no retired part; an unplaced Place and an unpinned removal are no source. A retired source: its pair, digest and length equal the removal row's, the digest and length are the xxh3 and length of the bytes at the receipt's name, that name is the pair's, and the controller's bucket clients submit no request while answering.
 @test
 fn fleet_restore_reads_the_place_and_the_code_only(
     network: Net,
@@ -102,14 +92,9 @@ fn fleet_restore_reads_the_place_and_the_code_only(
     move_done(take cl)
 }
 
-// Place 2's policy with its pool `fleet/packs/<fleet>/<tag>/`, written by hand from G-124
-// v1.3 D-35: GetObject on the pool root beside the Place and the code prefix, and the prefix
-// list on the Place alone.
 const RESTORE_POLICY_2_POOLED: String =
     "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"RestoreRead\",\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\"],\"Resource\":[\"arn:aws:s3:::fleet-move/fleet/place/2/*\",\"arn:aws:s3:::fleet-move/fleet/code/*\",\"arn:aws:s3:::fleet-move/fleet/packs/0123456789abcdef0123456789abcdef/fedcba9876543210fedcba9876543210/*\"]},{\"Sid\":\"RestoreList\",\"Effect\":\"Allow\",\"Action\":[\"s3:ListBucket\"],\"Resource\":[\"arn:aws:s3:::fleet-move\"],\"Condition\":{\"StringLike\":{\"s3:prefix\":[\"fleet/place/2/*\"]}}}]}"
 
-/// bug: a pooled Place's restore credential cannot read its packs, reads the whole `packs/` tree or another custody's pool, or may list the pool.
-/// oracle: G-124 v1.3 D-35, hand-written: GetObject on exactly `<pool root>*` beside the Place and the code prefix, and ListBucket on the Place prefix alone.
 @test
 fn fleet_restore_policy_reads_only_its_pool() -> Result[(), ()] {
     let root = "fleet/packs/0123456789abcdef0123456789abcdef/fedcba9876543210fedcba9876543210/"

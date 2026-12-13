@@ -1,31 +1,16 @@
-// The Fleet's pack-pool GC and its cut pins (G-124 §3.5, v1.3 §9 and D-31, Arroyo C4 with
-// the OC8 guard). A cut pin is a `fleet.cut_pins` row keyed by `(tenant_tag, cut_key)`, with
-// `cut_key` the first 16 bytes of the cut's root. Its objects live under
-//   <fleet_prefix>cuts/<fleet_tag>/<tenant_tag>/<cut_key>/<generation>/
-// where `generation` comes from `fleet.cut_generation` and is never reused: a `cut_key` is
-// reused after its row expires, and the generation keeps an old row's delete off the objects a
-// newer row of the same key owns.
-
-/// Default `fleet.gc.grace_ms`: an unmarked object is deleted only once two sightings at
-/// least this far apart agree (G-124 D-13).
 pub const PACK_GC_GRACE_MS: u64 = 900000
 
-/// Default `fleet.gc.staging_deadline_ms`: a `Staging` cut pin flips to `Pinned` only
-/// before `created_ms` plus this (Arroyo C4).
 pub const CUT_STAGING_DEADLINE_MS: u64 = 60000
 
-/// Default `fleet.gc.max_deletes`: the DELETEs one GC round may issue (Arroyo C4 uses 32).
 pub const PACK_GC_MAX_DELETES: u64 = 32
 
-/// Default `fleet.gc.cut_quota_bytes`: the budget bytes one tenant's cut pins may charge.
 pub const CUT_QUOTA_BYTES: u64 = 1073741824
 
-/// The longest a cut may stay pinned (G-124 D-8): 30 days.
 pub const MAX_PIN_MS: u64 = 2592000000
 
 const CUT_TAG_BYTES: u64 = 16
 
-/// The GC's bound settings. `pack_gc_config` is the only way to make one.
+/// Construct only through `pack_gc_config`.
 pub type PackGcConfig {
     grace_ms: u64,
     staging_deadline_ms: u64,
@@ -33,8 +18,7 @@ pub type PackGcConfig {
     cut_quota_bytes: u64
 }
 
-/// Bind the GC settings, refusing a grace no longer than the staging deadline: a dead
-/// stager's objects would be swept as rowless while its row could still flip (Arroyo OC8).
+/// Refuse grace <= staging_deadline so a dead stager's objects cannot be swept as rowless while its row can still flip.
 pub fn pack_gc_config(
     grace_ms: u64,
     staging_deadline_ms: u64,
@@ -52,14 +36,9 @@ pub fn pack_gc_config(
 
 pub type CutState: codec + key + send = Staging | Pinned
 
-/// One cut pin (G-124 §3.5 `cut_pins`). `Staging` charges its tenant but roots nothing;
-/// `Pinned` roots the cut until `until_ms`. The cut's id is `store.restore_point_cut(point)`,
-/// and the point carries the code references a founder needs (ruling §2.2).
 pub type CutPin: codec + send {
-    // The 16-byte tenant tag (v1.3 D-30).
     tenant: Bytes,
     point: store.RestorePoint,
-    // The Stage's nonce, and the parent Place the stager copies from.
     request: Inline[u8, 16],
     place: u64,
     scope: Inline[u8, 32],
@@ -74,48 +53,34 @@ pub type CutPin: codec + send {
 }
 
 pub type CutRefusal: send =
-// Over the tenant's cut quota, `budget_bytes` or the object cap: `Full(CutBudget)` (tag 22).
     CutBudget
-    // A row of this `cut_key` is live.
     | CutBusy
-    // `until_ms <= now_ms`: `Target(Past)`.
     | CutPast
-    // `until_ms` past `now_ms + MAX_PIN_MS`, or past a live pin's: `Target(Future)`.
     | CutFuture
-    // No cut derivable from the point, or bytes that disagree with its root.
     | CutDamaged
-    // An `Own` parent: no tenant pool to pin in.
     | CutUnsupported
     | CutExpired
     | CutMissing
     | CutStorage
 
-/// A pin that lapsed at `until_ms`, kept so a `Find` of its id answers 21 (ruling §3.4).
 pub type CutLapse: codec + send {
     cut: places.CutId,
     scope: Inline[u8, 32],
     lapsed_ms: u64
 }
 
-/// One generation of a cut pin's `(tenant_tag, cut_key)`.
 pub type CutGeneration: codec + key + send {
     tenant: Bytes,
     key: Bytes,
     generation: u64
 }
 
-/// The most objects one cut's chain may hold (ruling 1.4 step 5); past it a copy refuses
-/// `Budget`. It bounds the name list a flip takes.
 pub const CUT_STAGE_MAX_OBJECTS: u64 = 4096
 
-/// One pump call ends after the first object that crosses this many milliseconds.
 pub const CUT_STAGE_STEP_MS: u64 = 250
 
-/// One pump call copies at most this many objects.
 pub const CUT_STAGE_STEP_OBJECTS: u64 = 16
 
-/// The turn client with its prefix at one generation's directory, `cuts/<fleet_tag>/` and
-/// `cut_dir` of `at`.
 fn cut_dir_client(mut c: Control, fleet: Bytes, at: CutGeneration) -> Option[s3.Client] waits {
     let root = clone(c.heads.root)?
     let Ok(dir) = store.cut_pool_base(root.prefix, fleet) else {
@@ -130,7 +95,6 @@ fn cut_dir_client(mut c: Control, fleet: Bytes, at: CutGeneration) -> Option[s3.
     Some(take client)
 }
 
-/// The turn client with its prefix at the Fleet's `cuts/<fleet_tag>/`.
 fn cut_client(mut c: Control, fleet: Bytes) -> Option[s3.Client] waits {
     let root = clone(c.heads.root)?
     let Ok(base) = store.cut_pool_base(root.prefix, fleet) else {
@@ -144,9 +108,7 @@ fn cut_client(mut c: Control, fleet: Bytes) -> Option[s3.Client] waits {
     Some(take client)
 }
 
-/// Write the `Staging` row of the cut `point` names, charged to its tenant, before any of
-/// its objects. The stager copies them under the generation's `cut_dir`, then calls
-/// `cut_pin_flip`.
+/// Must commit before copying any cut objects; call `cut_pin_flip` once all objects exist.
 pub fn cut_pin_stage(
     c: Control,
     mut db: store.Db,
@@ -264,10 +226,6 @@ pub fn cut_pin_stage(
     Ok(CutGeneration(tenant: clone(tenant), key: take key, generation))
 }
 
-/// Flip a `Staging` cut to `Pinned` once every one of `names` exists under its directory.
-/// The transaction refuses unless the row is still this generation's `Staging` row and
-/// `now_ms < created_ms + staging_deadline_ms`, so a stager that wakes past its deadline
-/// cannot root objects the GC may already treat as rowless.
 pub fn cut_pin_flip(
     mut c: Control,
     mut db: store.Db,
@@ -345,7 +303,6 @@ pub fn cut_pin_flip(
     Ok(())
 }
 
-// Every object under `dir` (relative to the client's prefix) and its size.
 fn cut_list(mut client: s3.Client, dir: String) -> Result[Map[String, u64], s3.Error] waits {
     let mut found: Map[String, u64] = map.new()
     let mut after = string.new()
@@ -372,10 +329,6 @@ fn cut_list(mut client: s3.Client, dir: String) -> Result[Map[String, u64], s3.E
     }
 }
 
-/// Delete the rows of cut pins past their end at `now_ms`, releasing their charge: a
-/// `Staging` row past `created_ms + staging_deadline_ms` (a dead stager) or a `Pinned` row
-/// past `until_ms`, which leaves a lapse in the same transaction. Rows go before objects;
-/// the returned generations are then `cut_pins_erase`'s to delete.
 pub fn cut_pins_expire(
     c: Control,
     mut db: store.Db,
@@ -442,9 +395,6 @@ fn cut_pin_ended(row: CutPin, deadline_ms: u64, now_ms: u64) -> bool {
     }
 }
 
-/// Delete the objects of rowless cut generations, at most `budget` of them. Each delete stays
-/// inside its own generation's directory, so a newer row of the same `cut_key` keeps its
-/// objects. What is left falls to the rowless sweep. The DELETEs sent.
 pub fn cut_pins_erase(
     mut c: Control,
     fleet: Bytes,
@@ -476,32 +426,24 @@ pub fn cut_pins_erase(
     Ok(sent)
 }
 
-/// Default `fleet.gc.lists_per_s`: the LIST pages a second the rowless cut sweep spends.
 pub const PACK_GC_LISTS_PER_S: u64 = 10
 
 const GC_COMMIT_ROWS: u64 = 64
 
 const GC_POOL_PAGE: u32 = 64
 
-/// What one GC round did.
 pub type GcRound {
-    // DELETEs and upload aborts sent; together never more than `max_deletes`.
     deleted: u64,
     aborted: u64,
-    // The pinned pools, by tag in hex, whose roots could not all be read.
     frozen: List[String]
 }
 
-// One pinned pool's marks: its frozen state, the pack names its Places reach, and each live
-// writer's directory with its MANIFEST's next pack (including uploads and attached tails).
 type PoolMarks {
     frozen: bool,
     names: Map[String, ()],
     guards: List[(String, u64)]
 }
 
-/// The pool pins (G-124 v1.3 D-34), by the Place whose head roots each: the 16-byte `pool`
-/// of every Place row, every removal row and every `fork_holds` row.
 pub fn pack_gc_pins(c: Control, db: store.Db) -> Result[Map[u64, Bytes], MoveError] waits {
     let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
@@ -538,8 +480,6 @@ fn gc_hex(tag: Bytes) -> String {
     take hex
 }
 
-// Read every pinned Place's head. A Place marks only inside its pinned pool; one whose roots
-// cannot all be read freezes that pool and no other.
 fn gc_marks(
     mut c: Control,
     db: store.Db,
@@ -591,9 +531,6 @@ fn gc_marks(
     Ok(take pools)
 }
 
-// GC root 2 (ruling 2.4): the packs every `Pinned` cut's staged chain names, read from the
-// controller's own copy, never from a listing or the parent Place. A pin whose copy cannot be
-// read freezes its pool for the round; a `Staging` row roots nothing.
 fn gc_cut_marks(
     mut c: Control,
     db: store.Db,
@@ -650,7 +587,6 @@ fn gc_cut_marks(
     Ok(())
 }
 
-// A pack name's sequence number: `<writer hex32>/p-<seq, 20 digits>-...`.
 fn gc_pack_seq(name: String, at: u64) -> Option[u64] {
     let raw = string.as_bytes(name)
     let from = at + 2
@@ -668,8 +604,6 @@ fn gc_pack_seq(name: String, at: u64) -> Option[u64] {
     Some(n)
 }
 
-// Whether a pack key under `packs/<fleet_tag>/` is rooted: its pool is frozen, a pinned
-// Place reaches it, or it is a live writer's pack at or past that writer's next pack.
 fn gc_pack_kept(pools: Map[String, PoolMarks], key: String) -> Option[bool] {
     let tag_len = 2 * CUT_TAG_BYTES
     let raw = string.as_bytes(key)
@@ -700,11 +634,9 @@ fn gc_pack_kept(pools: Map[String, PoolMarks], key: String) -> Option[bool] {
     Some(false)
 }
 
-// The sighting rows this round keeps or adds, and the DELETEs and aborts it may still send.
 type GcSweep {
     before: Map[Bytes, u64],
     after: Map[Bytes, u64],
-    // Kinds whose listing this round did not finish: their old rows stay.
     partial: List[u8],
     budget: u64
 }
@@ -716,8 +648,6 @@ fn gc_sighting(kind: u8, key: String) -> Bytes {
     take row
 }
 
-// An unrooted object's turn: true when it was first seen at least `grace_ms` ago and the
-// round may still delete; otherwise its first sighting is kept or recorded.
 fn gc_due(mut sweep: GcSweep, take row: Bytes, now_ms: u64, grace_ms: u64) -> bool {
     let first = option.unwrap_or(option.copied(map.get(sweep.before, row)), now_ms)
     if now_ms >= first && now_ms - first >= grace_ms && sweep.budget > 0 {
@@ -728,7 +658,6 @@ fn gc_due(mut sweep: GcSweep, take row: Bytes, now_ms: u64, grace_ms: u64) -> bo
     false
 }
 
-// Reap a bounded number of immutable leaves after the last pin or hold drops.
 fn reap_cut_index(c: Control, mut db: store.Db) -> Result[(), MoveError] waits {
     let reader = store.reader(db) ?=> |_| Storage
     let mut refs = store.scan(
@@ -802,11 +731,6 @@ fn reap_cut_index(c: Control, mut db: store.Db) -> Result[(), MoveError] waits {
     Ok(())
 }
 
-/// One GC round at `now_ms` for the Fleet keyed `fleet`: expire and erase cut pins, then
-/// mark every pinned Place's roots and delete what stayed unrooted across two sightings at
-/// least `grace_ms` apart, under `packs/<fleet_tag>/` (objects and pending uploads) and under
-/// `cuts/<fleet_tag>/` (rowless generations). The round sends at most `max_deletes` DELETEs
-/// and aborts. The GC is the only principal that lists or aborts pool uploads (D-36).
 pub fn pack_gc_round(
     mut c: Control,
     mut db: store.Db,
@@ -857,7 +781,6 @@ pub fn pack_gc_round(
     Ok(take round)
 }
 
-// Discover the Fleet's pool directories one page at a time. Frozen pools need no object LIST.
 fn gc_packs(
     mut client: s3.Client,
     pools: Map[String, PoolMarks],
@@ -938,8 +861,6 @@ fn gc_pool_packs(
     }
 }
 
-// Multipart sightings carry the key and opaque ID. A new upload of the same key
-// starts its own grace period.
 fn gc_uploads(
     mut client: s3.Client,
     pools: Map[String, PoolMarks],
@@ -1005,9 +926,6 @@ fn gc_uploads(
     }
 }
 
-// Rowless cut generations under `cuts/<fleet_tag>/`, listed under the GC's LIST ceiling. A
-// generation whose `(tenant_tag, cut_key)` row is this generation's is owned; the rest is
-// deleted on two sightings `grace_ms` apart.
 fn gc_rowless_cuts(
     mut c: Control,
     db: store.Db,
@@ -1063,7 +981,6 @@ fn gc_rowless_cuts(
     }
 }
 
-// Whether `key` (`<tenant>/<cut_key>/<generation>/<name>`) lies in an owned generation.
 fn gc_cut_owned(owned: Map[String, ()], key: String) -> bool {
     let raw = string.as_bytes(key)
     let mut slashes = 0u64
@@ -1090,8 +1007,6 @@ fn gc_sightings(c: Control, db: store.Db) -> Result[Map[Bytes, u64], MoveError] 
     Ok(take seen)
 }
 
-// Write the round's sightings: new first sightings, and drop every old row the round
-// deleted, found rooted, or no longer listed, except under a kind it did not finish listing.
 fn gc_commit(c: Control, mut db: store.Db, take sweep: GcSweep) -> Result[(), MoveError] waits {
     let mut writes: List[(Bytes, Option[u64])] = list.new()
     for (row, first) in sweep.before {
@@ -1140,10 +1055,8 @@ fn gc_commit(c: Control, mut db: store.Db, take sweep: GcSweep) -> Result[(), Mo
     Ok(())
 }
 
-/// Default `fleet.gc.period_ms`: one GC round a minute.
 pub const PACK_GC_PERIOD_MS: u64 = 60000
 
-/// Run a GC round when one is due by the wall clock.
 pub fn pack_gc_pump(
     mut c: Control,
     d: Deliveries,

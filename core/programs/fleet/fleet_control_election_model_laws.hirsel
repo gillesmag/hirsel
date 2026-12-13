@@ -1,26 +1,3 @@
-// An exhaustive std.model of the Fleet controller election reducer `fleet_control.elect`
-// against FLT-3 (docs/spec/fleet.md) and proofs/fleet/FleetControl.tla, for one incumbent
-// and one standby.
-//
-// The world plays the shell's part for the standby: it performs every effect the real
-// `elect` returns and feeds the answer back. The objects@1 head is the environment: every
-// head write is a compare-and-swap decided when it applies, as in the TLA's Apply, and its
-// reply may be lost. The incumbent commits beats under its claim (a refused beat deposes
-// it), and a controller that leads answers maintenance checks from a GET that shows its own
-// claim. The jitter draw is a model choice over 0, `jitter_ms`, `jitter_ms + 1` and the
-// largest word, so a draw is taken modulo `jitter_ms + 1` and never shortens the window.
-// The standby may stall between GETs for any number of ticks, and a GET may fail retriably.
-//
-// The laws are written from the TLA and FLT-3, not from `elect`. The world keeps its own
-// record of what the standby observed and when (ghost fields). An unbroken run is a
-// sequence of observations of one (claim, progress), each within two beats of the last
-// (the observer's healthy interval); a retriable failure or a refused Adopt ends it.
-//
-// Bounds: the clock stops at TICKS milliseconds, the incumbent sends at most BEATS beats,
-// and a standby that wins leads without beating. One standby: a second one meets the first
-// only at the head CAS, which is the environment here and FleetControl.tla's subject, and
-// it multiplies the space (719k states at four ticks). Restarting an exited controller (the
-// TLA's Restart) is not modelled.
 const BEAT_MS: u64 = 1u64
 
 const WINDOW_MS: u64 = 2u64
@@ -53,8 +30,6 @@ fn draws() -> List[u64] {
     out
 }
 
-// The head register and its ETag. holder 1 is the incumbent; a standby that wins writes
-// holder 2 + its seat.
 type Head: key {
     epoch: u64,
     holder: u8,
@@ -62,12 +37,8 @@ type Head: key {
     version: u64
 }
 
-// Ready(wake): the next GET may start at `wake`. Claiming: an Adopt is in flight with the
-// expectations the reducer chose. Leading: this standby won and leads under `epoch`.
 type At: key = Ready(u64) | Drawing | Claiming(store.Claim, u64) | Leading(u64) | Exited
 
-// Ghost: the standby's last observation (epoch, holder, progress, time) and the start of
-// its unbroken run, plus the progress its window watched when it sent its Adopt.
 type Seat: key {
     watch: fleet_control.Watch,
     at: At,
@@ -76,8 +47,6 @@ type Seat: key {
     watched: u64
 }
 
-// An applied head write: its epoch, writer (0 the incumbent, 1 + seat a standby), kind,
-// the progress its window watched and the progress it replaced.
 type Write: key {
     epoch: u64,
     writer: u64,
@@ -123,7 +92,6 @@ fn claim_of(h: Head) -> store.Claim {
     store.Claim(epoch: h.epoch, holder: take holder)
 }
 
-// Feeds one input to the standby's reducer and performs its effects as the shell does.
 fn feed(mut w: World, i: u64, input: fleet_control.WatchInput) {
     let (
         take next,
@@ -148,7 +116,6 @@ fn feed(mut w: World, i: u64, input: fleet_control.WatchInput) {
             },
             Contend(claim, progress) => {
                 w.seats[i].at = Claiming(clone(claim), progress)
-                // The progress the window watched, from the world's own record.
                 if let Some(last) = w.seats[i].last {
                     w.seats[i].watched = last.2
                 }
@@ -219,7 +186,6 @@ fn election_actions(w: World, mut out: List[Act]) {
     }
 }
 
-// The incumbent's beat: an If-Match PUT against its own last ETag.
 fn beat(mut n: World) -> bool {
     n.beats = n.beats + 1u64
     if n.head.version != n.etag {
@@ -243,7 +209,6 @@ fn beat(mut n: World) -> bool {
     true
 }
 
-// The Adopt CAS: applied only when the head still holds both expectations.
 fn adopt(mut n: World, i: u64) -> bool {
     let Claiming(expect, progress) = clone(n.seats[i].at) else {
         fail("election model: no Adopt in flight")
@@ -271,7 +236,6 @@ fn adopt(mut n: World, i: u64) -> bool {
     true
 }
 
-// The world's record of one observation, by the run rule in the header.
 fn record(mut n: World, i: u64) {
     let seen = (n.head.epoch, n.head.holder, n.head.progress, n.t)
     let continues = match n.seats[i].last {
@@ -298,7 +262,6 @@ fn election_step(w: World, a: Act) -> World {
         Beat => {
             let _ = beat(mut n)
         },
-        // The PUT is decided and its reply lost: the incumbent exits either way.
         BeatLost => {
             let _ = beat(mut n)
             n.incumbent = false
@@ -328,7 +291,6 @@ fn election_step(w: World, a: Act) -> World {
             }
             feed(mut n, i, Claimed(answer))
         },
-        // The CAS is decided and its reply lost: the standby exits.
         ApplyLost(i) => {
             let _ = adopt(mut n, i)
             feed(mut n, i, Claimed(Unclaimed))
@@ -350,7 +312,6 @@ fn writers_of(w: World, epoch: u64, mut out: List[u64]) {
     }
 }
 
-// TLA OneActorPerEpoch: at most one controller writes or answers current per epoch.
 fn one_actor_per_epoch(prev: World, a: Act, next: World) -> bool {
     for epoch in 1u64 .. next.head.epoch + 1u64 {
         let mut actors: List[u64] = list.new()
@@ -362,7 +323,6 @@ fn one_actor_per_epoch(prev: World, a: Act, next: World) -> bool {
     true
 }
 
-// TLA DeposedWritesNothing: applied head writes never go back in epoch.
 fn deposed_writes_nothing(prev: World, a: Act, next: World) -> bool {
     for k in 1 .. list.len(next.log) {
         if next.log[k - 1u64].epoch > next.log[k].epoch {
@@ -372,7 +332,6 @@ fn deposed_writes_nothing(prev: World, a: Act, next: World) -> bool {
     true
 }
 
-// TLA AdoptReplacesWatchedHead: every applied Adopt replaced the progress its window watched.
 fn adopt_replaces_watched_head(prev: World, a: Act, next: World) -> bool {
     for e in next.log {
         if e.adopt && e.replaced != e.watched {
@@ -382,7 +341,6 @@ fn adopt_replaces_watched_head(prev: World, a: Act, next: World) -> bool {
     true
 }
 
-// TLA LeadersHoldDistinctEpochs: two controllers that both lead hold different epochs.
 fn leaders_hold_distinct_epochs(prev: World, a: Act, next: World) -> bool {
     let mut epochs: List[u64] = list.new()
     if next.incumbent {
@@ -399,8 +357,6 @@ fn leaders_hold_distinct_epochs(prev: World, a: Act, next: World) -> bool {
     true
 }
 
-// FLT-3 and the TLA's Claim guard: a standby sends an Adopt only after a full window of
-// unbroken observations of one head, and conditions it on both witnesses of the last one.
 fn adopt_after_full_window(prev: World, a: Act, next: World) -> bool {
     let Observe(i) = a else {
         return true
@@ -428,7 +384,6 @@ fn deposed_beat_refused(w: World) -> bool {
     w.deposed
 }
 
-// An Adopt is refused because a beat landed after the GET it was conditioned on.
 fn adopt_outrun(prev: World, a: Act, next: World) -> bool {
     match a {
         Apply(i) => match next.seats[i].at {
@@ -439,7 +394,6 @@ fn adopt_outrun(prev: World, a: Act, next: World) -> bool {
     }
 }
 
-// An Adopt sent only after the full jitter: the run lasted window plus jitter.
 fn adopt_after_full_jitter(prev: World, a: Act, next: World) -> bool {
     let Observe(i) = a else {
         return false
@@ -450,7 +404,6 @@ fn adopt_after_full_jitter(prev: World, a: Act, next: World) -> bool {
     next.t - next.seats[i].run_from >= WINDOW_MS + JITTER_MS
 }
 
-// An observation of an unchanged head after an unhealthy interval restarts the run.
 fn stall_restarts_window(prev: World, a: Act, next: World) -> bool {
     let Observe(i) = a else {
         return false
@@ -560,8 +513,6 @@ fn election_model() -> std.model.Model[World, Act] {
     )
 }
 
-/// bug: A standby sends its Adopt before a full healthy window of one unchanged head (a reset that ignores committed progress, an unhealthy interval, or a jitter draw that shortens the window), or conditions it on anything but its last observation, so a live incumbent is deposed.
-/// oracle: FLT-3's takeover rule and FleetControl.tla's invariants, over the world's own record of each observation; std.model closes every interleaving of the real `elect` with beats, lost replies, stalls, failed reads and every jitter draw.
 @test
 fn control_election_reducer_closed() -> Result[(), ()] {
     std.model.check(

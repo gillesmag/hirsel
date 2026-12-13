@@ -1,12 +1,3 @@
-// M2b slice 3: a journal of recorded calls, replayed by re-execution.
-// Record mode runs each call and appends an entry; replay mode runs it again and
-// compares it with the entry at the cursor (Temporal's replay check). A provider
-// read (the clock) is the exception: replay returns the recorded value and asks
-// the host nothing. An entry names its function by a `StaticFn` (PROG-9), never by a
-// typed-in string. Library code, never std.
-//
-// One StaticFn type per callable type: a recorded call, the clock read and the sleep
-// have three, so the entry's code is a sum of the three.
 pub type Code =
     Call(StaticFn[Recorded])
     | Now(StaticFn[fn(Clock) -> u64 noalloc])
@@ -25,25 +16,19 @@ pub type Journal {
     limit: u64
 }
 
-// Where replay left the record: the entry index, or the allocation that was refused.
 pub type Diverged = Missing(u64) | Code(u64) | Arg(u64) | Outcome(u64) | Extra(u64) | Full(Capacity)
 
-// The callable a journal records: plain, so it captures nothing, and without
-// capabilities its outcome depends only on its argument (CAP-6).
 pub type Recorded = fn(Bytes) -> Result[Bytes, Capacity]
 
-// A journal in record mode; each recorded call runs under `bound bytes limit`.
 pub fn recording(limit: u64) -> Journal {
     Journal(entries: list.new(), replay: false, at: 0, limit)
 }
 
-// Switches to replay from the first entry.
 pub fn rewind(mut j: Journal) {
     j.replay = true
     j.at = 0
 }
 
-// Replay must consume every entry: a shorter run is Extra at the first one left.
 pub fn finish(j: Journal) -> Result[(), Diverged] {
     if j.replay && j.at < list.len(j.entries) {
         return Error(Extra(j.at))
@@ -92,7 +77,6 @@ fn u64_bytes(x: u64) -> Result[Bytes, Diverged] {
     Ok(b)
 }
 
-// Outcome bytes: tag 0 and the result's bytes, or tag 1 and the refused Capacity.
 fn outcome_bytes(r: Result[Bytes, Capacity]) -> Result[Bytes, Diverged] {
     let mut b: Bytes = list.new()
     match r {
@@ -115,8 +99,6 @@ fn record(mut j: Journal, code: Code, arg: Bytes, take outcome: Bytes) -> Result
     Ok(())
 }
 
-// The replay check common to every recorded operation: the entry at the cursor
-// must exist and name the same code and argument. Returns its index and advances.
 fn same(a: Code, b: Code) -> bool {
     match (a, b) {
         (Call(x), Call(y)) => x == y,
@@ -143,8 +125,6 @@ fn expect(mut j: Journal, code: Code, arg: Bytes) -> Result[u64, Diverged] {
     Ok(i)
 }
 
-// Runs the call named by `s` under the journal's bound. A refused allocation is an
-// outcome, recorded and compared like a result; only a mismatch is Diverged.
 pub fn call(
     mut j: Journal,
     s: StaticFn[Recorded],
@@ -175,7 +155,6 @@ pub fn call(
     Ok(r)
 }
 
-// A recorded clock read. Replay returns the recorded value and asks the host nothing.
 pub fn now(mut j: Journal, c: Clock) -> Result[u64, Diverged] {
     let s = code.describe(host.wall_ms)
     let empty: Bytes = list.new()
@@ -195,8 +174,6 @@ pub fn now(mut j: Journal, c: Clock) -> Result[u64, Diverged] {
     Ok(t)
 }
 
-// A recorded relative sleep. Replay checks the duration and does not wait (CAP-8 at
-// library level: the completion is the record).
 pub fn sleep(mut j: Journal, c: Clock, ns: u64) -> Result[(), Diverged] waits {
     let s = code.describe(std.clock.sleep_ns)
     let arg = u64_bytes(ns)?
@@ -208,9 +185,7 @@ pub fn sleep(mut j: Journal, c: Clock, ns: u64) -> Result[(), Diverged] waits {
     record(mut j, Sleep(s), arg, list.new())
 }
 
-// A failure's outcome bytes: tag 2 and its primary cause's kind (byte 8 retired),
-// with the text of a `Fail`. `for` over a `Causes` yields the primary cause first (SEM-6).
-// The site is left out: it names an operation in this build, not a value to compare.
+// Omit the site: it names a build operation, not a comparable value.
 fn failure_bytes(causes: Causes) -> Result[Bytes, Diverged] {
     let mut b: Bytes = list.new()
     put_u8(mut b, 2)?
@@ -234,9 +209,6 @@ fn failure_bytes(causes: Causes) -> Result[Bytes, Diverged] {
     Ok(b)
 }
 
-// `call` for a callee that may fail: the call runs inside `isolate` (FAIL-16), so a
-// failure is an outcome, recorded as its primary cause and compared like the others:
-// a replay that fails with another cause is Outcome. The caller gets the Causes.
 pub fn call_isolated(
     mut j: Journal,
     s: StaticFn[Recorded],

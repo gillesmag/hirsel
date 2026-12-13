@@ -1,6 +1,5 @@
 const CLASS_RETIREMENT: String = "remove the Place class child through its Hub"
 
-// The store's disposition the operator's retirement names, as the catalog records it.
 fn disposition_of(disposal: operator.Disposal) -> Disposition {
     match disposal {
         KeepDisposal => Keep,
@@ -8,8 +7,6 @@ fn disposition_of(disposal: operator.Disposal) -> Disposition {
     }
 }
 
-// Hold a retirement for approval, bound to the catalog's exact incarnation. Its decision
-// states what becomes of the store.
 fn propose_retirement(
     mut h: Host,
     conn: u64,
@@ -68,7 +65,6 @@ fn propose_retirement(
         launcher.no_grants(),
         operator.no_triggers(),
     )
-    // Retiring a Hub ends its classes: the decision states each and its children.
     let params = match retirement_params(h, subject.name) {
         Ok(take counts) => take counts,
         Error(e) => {
@@ -160,9 +156,6 @@ fn approve_retirement(
     let mut row: RequestRow = clone(proposal)
     row.status = Done(RetiringPhase)
     let held = (store.copy_env(h.t), store.copy_env(d), take row)
-    // A Hub: the approval's commit marks its classes ending, and the Hub is retired after
-    // the last of their children with the store disposition this retirement names
-    // (launch.md "Retiring the Hub or a class").
     let marked = {
         let hub = (
             store.copy_env(h.t),
@@ -218,9 +211,6 @@ fn approve_retirement(
     committed
 }
 
-// The launcher answered `Retired`: the drained group's rows go in one transaction, with the
-// deletion its store owes (§14.5 "Removing a group", step 3). On a transient Store refusal,
-// keep the one-shot retirement pending on `Vol` so `tick()` re-drives it.
 fn finish_retire(
     mut h: Host,
     grp: launcher.Group,
@@ -310,9 +300,6 @@ fn clear_retire_pending(mut h: Host, name: String) {
     }
 }
 
-// The stores whose deletion is owed, in name order (§14.5 step 3). A `Delete` retirement
-// commits its entry with the removal of the group's rows, so a crash at any point of the
-// deletion leaves the entry for the next start, and deleting again is harmless.
 fn deletions(h: Host) -> Result[List[String], Refused] waits {
     let reader = result.unwrap(store.reader(h.db))
     let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.deleting, Unbounded, Unbounded))?
@@ -323,7 +310,6 @@ fn deletions(h: Host) -> Result[List[String], Refused] waits {
     Ok(take out)
 }
 
-// Asks the store's holder to delete the store `name` owes, if it owes one (§14.5 step 4).
 fn ask_deletion(h: Host, name: String, mut out: List[launcher.Request]) waits {
     let reader = result.unwrap(store.reader(h.db))
     if let Ok(Some(_)) = store.get(reader, store.snapshot(h.db), h.t.deleting, name) {
@@ -331,7 +317,6 @@ fn ask_deletion(h: Host, name: String, mut out: List[launcher.Request]) waits {
     }
 }
 
-// The store of `name` is gone: nothing of it is left to delete, so its entry goes.
 fn store_deleted(mut h: Host, name: String) -> Result[(), Refused] waits {
     let done = {
         let t = view h.t
@@ -348,9 +333,6 @@ fn store_deleted(mut h: Host, name: String) -> Result[(), Refused] waits {
     decided(mut h, take done)
 }
 
-// An operator unload (§14.4 "Unload"): a drain of the group's live serving child. The end
-// it reports is applied as any other end, so a cut run (no clean report) is retried at
-// once and a clean stop writes Clean. A group with no live child is answered `Missing`.
 pub fn unload(mut h: Host, name: String) -> Result[List[launcher.Request], Refused] waits {
     let g = group_row(h, name)? ?=> |_| Unknown
     if let Some(_) = g.retiring {

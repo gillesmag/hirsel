@@ -1,5 +1,3 @@
-// Recover the original allocation attempt from the accepted seat after its
-// PlaceWant has left the due queue. Fleet resolves that seat to its current holder.
 type BucketForkSource: codec + send {
     destination: String,
     class: ClassId,
@@ -176,8 +174,6 @@ fn current_source_query(
     Ok(take q)
 }
 
-// Each pass examines one durable attempt. A busy or moved holder cannot starve
-// another attempt. The link starts over from the first row after a restart.
 fn fork_source_need(h: Host, after: Option[Bytes]) -> Result[operator.Answer, Refused] waits {
     let rd = st(store.reader(h.db))?
     let lower: store.Bound[Bytes] = match after {
@@ -280,8 +276,6 @@ fn fork_source_observed(
                             parent.settled = None
                         }
                         if option.is_some(prior.pinned) {
-                            // Plan uses the immutable point. Only the serving holder
-                            // of the read grant changes after a wake.
                             parent.issued = Some(take child)
                         } else {
                             parent.issued = Some(clone(child))
@@ -512,7 +506,6 @@ fn bucket_selection(
     Ok(Some((take select, take cmd)))
 }
 
-// A retry reads the saved point and child identity. It cannot reselect Latest.
 fn bucket_fork_point_read(
     mut h: Host,
     attempt: launcher.Attempt,
@@ -541,7 +534,6 @@ fn note_bucket_fork_refusal(mut h: Host, step: String, why: places.ForkRefused, 
     bucket_failed(mut h.bucket_log, take label, place, h.observed_mono_ns)
 }
 
-// The pin opens the founder ledger row in its own transaction.
 fn pin_bucket_point(
     mut h: Host,
     attempt: launcher.Attempt,
@@ -561,7 +553,6 @@ fn pin_bucket_point(
     if list.slice(raw, 0, 32) != digest_of(plan_bytes(select)) {
         return Ok(false)
     }
-    // The digest alone: the host has no scoped Bucket broker, so no retry can read.
     let outcome: runner.BucketForkSelectionResult = if list.len(raw) == 32 {
         SelectionRefused(Unsupported)
     } else {
@@ -613,12 +604,10 @@ fn pin_bucket_point(
                 refused = Some(take refusal)
             } else {
                 match runner.fork_point_cut(job.handoff.intent.at, point) {
-                    // The founder check: a point that is not the named cut never pins.
                     Error(why) => {
                         work.refusal = Some(runner.fork_refused_reply(why))
                         refused = Some(take why)
                     },
-                    // A resolve ends at its cut: no child identity, no founder.
                     Ok(cut) if resolving => {
                         resolved = Some((cut, take point))
                     },

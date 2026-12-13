@@ -1,10 +1,3 @@
-// FLT-3 shared controller election (docs/spec/fleet.md, proofs/fleet/FleetControl.tla)
-// against the S3 simulator. The incumbent reaches the Bucket through the primary
-// address, which a wire cut can sever; the standby runs the real `elect_controller`
-// loop through the spare address. Each law reads the Bucket's own record of applied
-// requests: at most one controller writes per claim epoch, the winning Adopt replaces
-// the incumbent's last applied head and lands at least a full window after it, and no
-// head PUT or overwriting PUT from the deposed incumbent applies after the Adopt.
 const ELECT_PREFIX: String = "fleet/control/"
 
 const ELECT_HEAD: String = "fleet/control/head"
@@ -15,7 +8,6 @@ const ELECT_WINDOW_MS: u64 = 1500
 
 const ELECT_JITTER_MS: u64 = 50
 
-// Beats the incumbent commits before it stops, after the standby starts observing.
 const ELECT_BEATS: u64 = 3
 
 type SimLink: send {
@@ -82,8 +74,6 @@ type Incumbent {
     time: Clock
 }
 
-// The incumbent founds the control Store, declares its schema, commits its
-// incarnation and keeps the claim it won.
 pub fn open_retention_control(
     at: live.PlaceBucket,
     tasks: Tasks,
@@ -142,7 +132,6 @@ pub fn retention_signer(keys: Dir, random: Random) -> Option[live.Signer] waits 
     read_signer(keys, random)
 }
 
-// The incumbent declares its schema and commits its own incarnation.
 fn found_incumbent(bucket: s3.bucket.Bucket, tasks: Tasks) -> Incumbent waits {
     let link = SimLink(endpoint: bucket.endpoint, host: "s3.test", seed: 11)
     let client = result
@@ -195,12 +184,9 @@ type Standby: send {
 type Won: send {
     incarnation: u64,
     claim: store.Claim,
-    // The roster the new controller loaded before serving.
     roster: fleet_kernel.roster.Roster
 }
 
-// The standby runs the controller's own election, then opens its schema and
-// commits the next incarnation, as `run_controller` does after a takeover.
 fn stand_by(take s: Standby) -> Won waits {
     let link = SimLink(endpoint: s.endpoint, host: "spare.test", seed: 21)
     let e = Election(
@@ -246,9 +232,6 @@ fn start_standby(bucket: s3.bucket.Bucket, tasks: Tasks, i: Incumbent) -> Task[W
     task.spawn(tasks, bytes 67108864, take s, stand_by)
 }
 
-// The successor holds the next claim epoch under a fresh holder, and the
-// incarnation after the deposed one, so the deposed controller's receipts
-// (stamped with its own incarnation) answer StaleController.
 fn check_successor(i: Incumbent, won: Won) {
     let old = clone(i.claim)
     assert(won.claim.epoch == old.epoch + 1 && won.claim.holder != old.holder)
@@ -269,18 +252,12 @@ fn head_write(report: s3.sim.Report, request: u64) -> s3.sim_history.HeadWrite {
 }
 
 type Takeover {
-    // Positions in the Bucket's application order.
     adopt: u64,
     last_beat: u64,
-    // The keys of the deposed incumbent's PUTs that the Bucket applied after the
-    // Adopt, and how many deposed PUTs followed its first refused head PUT.
     deposed_applied: List[String],
     after_refusal: u64
 }
 
-// No head PUT from the deposed incumbent applies after the Adopt, the Adopt
-// lands a full window after the last applied beat, and it replaces exactly
-// that beat's head.
 fn audit(report: s3.sim.Report) -> Takeover {
     let mut adopt: Option[u64] = None
     let mut last_beat: Option[u64] = None
@@ -325,7 +302,6 @@ fn audit(report: s3.sim.Report) -> Takeover {
     Takeover(adopt: a, last_beat: b, deposed_applied: take deposed_applied, after_refusal)
 }
 
-// Head PUTs the founding incumbent sends before the standby starts.
 fn founding_puts(c: Clock, tasks: Tasks) -> u64 waits {
     let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
     let inc = found_incumbent(bucket, tasks)
@@ -344,7 +320,6 @@ fn founding_puts(c: Clock, tasks: Tasks) -> u64 waits {
 fn race_holds(adopt: u64, adopt_first: bool) -> List[s3.sim.Hold] {
     let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
     let hold = if adopt_first {
-        // The Adopt waits for the incumbent's racing beat to arrive and lands first.
         s3.sim.Hold(
             method: "PUT",
             key: ELECT_HEAD,
@@ -354,7 +329,6 @@ fn race_holds(adopt: u64, adopt_first: bool) -> List[s3.sim.Hold] {
             then: Apply,
         )
     } else {
-        // The Adopt waits until the incumbent's racing beat has landed.
         s3.sim.Hold(
             method: "PUT",
             key: ELECT_HEAD,
@@ -381,8 +355,6 @@ fn race_holds(adopt: u64, adopt_first: bool) -> List[s3.sim.Hold] {
     take holds
 }
 
-// The incumbent stops after ELECT_BEATS beats. Once the standby's Adopt PUT
-// arrives, the incumbent commits one more beat that races it.
 fn race(c: Clock, tasks: Tasks, base: u64, adopt_first: bool) waits {
     let adopt = base + ELECT_BEATS + 1
     let bucket = s3.bucket.start(tasks, c, elect_spec(race_holds(adopt, adopt_first)))
@@ -393,8 +365,6 @@ fn race(c: Clock, tasks: Tasks, base: u64, adopt_first: bool) waits {
     let raced = beat_once(mut inc)
     assert(raced != adopt_first)
     if !adopt_first {
-        // The refused Adopt only restarts the standby's window: it stays a
-        // standby while the incumbent keeps beating.
         beat_for(mut inc, 2 * (ELECT_WINDOW_MS + ELECT_JITTER_MS) / ELECT_BEAT_MS)
     }
     let won = result.unwrap(task.join(take standby))
@@ -404,8 +374,6 @@ fn race(c: Clock, tasks: Tasks, base: u64, adopt_first: bool) waits {
     let _ = store.close(take db)
     let report = s3.bucket.finish(take bucket)
     let t = audit(report)
-    // Head PUTs refused around the takeover; refusals after the first deposed
-    // one are the deposed incumbent's later beats.
     let mut refused = 0u64
     for i in 0 .. list.len(report.requests) {
         let r = report.requests[i]
@@ -414,7 +382,6 @@ fn race(c: Clock, tasks: Tasks, base: u64, adopt_first: bool) waits {
         }
         assert(r.status == 412)
         if i < t.adopt {
-            // The refused Adopt was decided right after the racing beat.
             assert(!adopt_first && from_spare(report, r.request))
             let prior = report.requests[i - 1]
             assert(prior.method == "PUT" && prior.key == ELECT_HEAD && prior.applied)
@@ -423,7 +390,6 @@ fn race(c: Clock, tasks: Tasks, base: u64, adopt_first: bool) waits {
         } else if refused == 0 || !adopt_first {
             assert(!from_spare(report, r.request))
             if adopt_first {
-                // The racing beat is refused right after the Adopt lands.
                 assert(i == t.adopt + 1)
                 refused += 1
             }
@@ -432,10 +398,6 @@ fn race(c: Clock, tasks: Tasks, base: u64, adopt_first: bool) waits {
     assert(refused == 1)
 }
 
-/// FLT-3: the incumbent's beat races the standby's Adopt CAS. When the Adopt
-/// lands first the beat is refused and the incumbent is deposed; when the beat
-/// lands first the Adopt is refused, the standby keeps waiting a full window
-/// while the beats continue, and adopts only after they stop.
 @test
 fn control_election_beat_races_adopt(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let base = founding_puts(c, tasks)
@@ -444,9 +406,6 @@ fn control_election_beat_races_adopt(c: Clock, tasks: Tasks) -> Result[(), ()] w
     Ok(())
 }
 
-/// FLT-3: an incumbent that stalls for less than the window and resumes keeps
-/// its claim. One that stalls past the window while still running is deposed:
-/// its next beat is refused.
 @test
 fn control_election_stalled_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
@@ -462,7 +421,6 @@ fn control_election_stalled_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()] 
     let _ = store.close(take db)
     let report = s3.bucket.finish(take bucket)
     let t = audit(report)
-    // The standby sent no head PUT before the Adopt that won.
     for i in 0 .. t.adopt {
         let r = report.requests[i]
         assert(!(r.method == "PUT" && r.key == ELECT_HEAD && from_spare(report, r.request)))
@@ -470,9 +428,6 @@ fn control_election_stalled_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()] 
     Ok(())
 }
 
-/// FLT-3 under asymmetric isolation: the incumbent's last beat reaches the
-/// Bucket, but its reply and every later request are lost. The standby measures
-/// its window from that applied beat, and its Adopt replaces exactly that head.
 @test
 fn control_election_isolated_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let base = founding_puts(c, tasks)
@@ -500,7 +455,6 @@ fn control_election_isolated_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()]
     let _ = store.close(take db)
     let report = s3.bucket.finish(take bucket)
     let t = audit(report)
-    // The last applied beat is the one whose reply was lost.
     let mut puts = 0u64
     for i in 0 .. list.len(report.requests) {
         let r = report.requests[i]
@@ -515,8 +469,6 @@ fn control_election_isolated_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()]
     Ok(())
 }
 
-// Two enrolled nodes, the second revoked: rows the incumbent commits before the
-// takeover, which the successor must load from the Store rather than rebuild.
 fn enroll_rows(mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster]) waits {
     for node in 2 .. 4u64 {
         let _ = result
@@ -547,9 +499,6 @@ fn row_listen(node: u64) -> fleet_kernel.roster.Listen {
     )
 }
 
-// FLT-3 "uses the persisted roster" (docs/spec/fleet.md): exactly enroll_rows'
-// rows. An invitation is row revision 1 at incarnation 0, Invited; a revocation
-// writes the next revision and keeps the row as a tombstone.
 fn check_roster(r: fleet_kernel.roster.Roster) {
     let mut rows = 0u64
     for (_, _) in r.rows {
@@ -598,8 +547,6 @@ fn read_cell(mut db: store.Db, cell: store.Cell[u64]) -> Option[u64] waits {
     done.value
 }
 
-// A fresh controller adopts the Store through the spare address and loads it
-// from the head: (beat, incarnation, roster).
 fn adopt_and_read(
     bucket: s3.bucket.Bucket,
     tasks: Tasks,
@@ -645,14 +592,6 @@ fn adopt_and_read(
     state
 }
 
-// A refused commit's one allowed write. An advance is one entry create, then one
-// head replace (STORE-SPEC §12.3), so a deposed holder may upload its entry,
-// `e-<position>-<entry_epoch>-<digest>`, before its head CAS is refused. The
-// entry is stamped with the deposed claim's epoch, and the Bucket applied no
-// other PUT of its key: it overwrote nothing. Created after the Adopt and named
-// by no deposed head (the audit admits none after the Adopt), it is off the
-// chain every reader follows (§12.5), a fenced holder's orphan that
-// reclaim rule 2 erases (§12.6).
 fn orphan_entry(report: s3.sim.Report, adopt: u64, key: String, epoch: u64) {
     let Some(name) = string.strip_prefix(key, "\(ELECT_PREFIX)e-") else {
         fail("a deposed controller applied a PUT other than an entry create: \(key)")
@@ -675,12 +614,6 @@ fn orphan_entry(report: s3.sim.Report, adopt: u64, key: String, epoch: u64) {
     assert(puts == 1)
 }
 
-/// FLT-3: a deposed controller that is still running issues receipts after its
-/// successor's Adopt. Its first commit ends Superseded or Fenced and latches:
-/// later receipts send nothing. The successor and a fresh controller after it
-/// load the roster the incumbent committed. The Store a fresh controller loads holds the
-/// successor's state. After the Adopt the Bucket applies no deposed head PUT and
-/// no overwriting PUT: at most the refused commit's one fresh, unreferenced entry.
 @test
 fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
@@ -718,7 +651,6 @@ fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] w
     let epoch = inc.claim.epoch
     let Incumbent(db: take db, ..) = take inc
     let _ = store.close(take db)
-    // The incumbent committed ELECT_BEATS beats; the successor committed incarnation 2.
     let (beat, incarnation, roster) = adopt_and_read(bucket, tasks, expected)
     assert(beat == Some(ELECT_BEATS) && incarnation == Some(won.incarnation))
     check_roster(roster)
@@ -732,8 +664,6 @@ fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] w
     Ok(())
 }
 
-/// oracle: FLT-3. Direct founding writes its control schema and roster to the bucket.
-/// A successor opening the pinned StoreId recovers the founder's durable state.
 @test
 fn direct_control_founding_preserves_roster(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
@@ -783,15 +713,6 @@ fn law1_signer(random: Random) -> (live.Signer, Bytes) {
     (option.unwrap(live.signer(take key, take public, random)), take pub_copy)
 }
 
-/// bug: Across a controller takeover, a successor whose clock is behind the predecessor's
-/// durable reservation signs a `HorizonTime` below a time the predecessor already signed, or
-/// a deposed controller extends its reservation after the Adopt, violating obligation 3.
-/// oracle: 9431 SPEC §4.2 and §8 Law 1. With simulated clocks and a real S3-backed control
-/// Store takeover (`elect_controller`), every signed proof verifies under the Fleet key, same-ms
-/// asks reuse identical signature bytes, within a tenure backward clock steps do not decrease
-/// signed time, the deposed incumbent signs up to `reserved_ms` and is fenced past it, the
-/// successor answers `TimeUnavailable` while `now < reserved_ms`, and once `now >= reserved_ms`
-/// the successor's first signed time is at or above `reserved_ms` and every predecessor proof.
 @test
 fn fleet_time_never_decreases_across_takeover(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
@@ -845,7 +766,6 @@ fn fleet_time_never_decreases_across_takeover(c: Clock, tasks: Tasks) -> Result[
     let scope_b = b"scope/b"
     live.set_horizon_revision(mut inc_ctrl, clone(scope_a), 1u64)
 
-    // 1. Incumbent signs at t0 = 1_700_000_000_000, reserving 1_700_000_005_000 durably.
     let t0 = 1700000000000u64
     let r0 = live.answer_horizon_times(
         mut inc_ctrl,
@@ -864,7 +784,6 @@ fn fleet_time_never_decreases_across_takeover(c: Clock, tasks: Tasks) -> Result[
     let reserved = option.unwrap(live.horizon_reserved_ms(inc_ctrl))
     assert(reserved == t0 + 5000u64)
 
-    // Same millisecond reuses exact signed bytes; backward clock stays monotonic.
     let r0_dup = live.answer_horizon_times(
         mut inc_ctrl,
         inc_del,
@@ -885,7 +804,6 @@ fn fleet_time_never_decreases_across_takeover(c: Clock, tasks: Tasks) -> Result[
     }
     assert(proof_back.time.time_ms == t0)
 
-    // 2. Standby elects and takes over the control Store.
     let inc_claim = result.unwrap(store.claim_of(inc_db))
     let _ = inc_claim
     let _ = beat
@@ -941,7 +859,6 @@ fn fleet_time_never_decreases_across_takeover(c: Clock, tasks: Tasks) -> Result[
     live.set_horizon_revision(mut succ_ctrl, clone(scope_a), 1u64)
     assert(live.horizon_reserved_ms(succ_ctrl) == Some(reserved))
 
-    // 3. Successor whose clock is behind predecessor's reservation answers TimeUnavailable.
     let s_early = live.answer_horizon_times(
         mut succ_ctrl,
         succ_del,
@@ -951,7 +868,6 @@ fn fleet_time_never_decreases_across_takeover(c: Clock, tasks: Tasks) -> Result[
     )
     assert(s_early[0u64].answer == HorizonTimeUnavailable)
 
-    // 4. Deposed incumbent keeps signing up to its reservation, then is fenced past it.
     let mut max_inc_time = t0
     let t_deposed_ok = reserved - 500u64
     let d_ok = live.answer_horizon_times(
@@ -976,7 +892,6 @@ fn fleet_time_never_decreases_across_takeover(c: Clock, tasks: Tasks) -> Result[
     )
     assert(d_past[0u64].answer == HorizonTimeUnavailable)
 
-    // 5. Successor reaches `reserved`: commits new reservation and signs >= reserved >= max_inc_time.
     let s_ok = live.answer_horizon_times(
         mut succ_ctrl,
         succ_del,
@@ -997,13 +912,6 @@ fn fleet_time_never_decreases_across_takeover(c: Clock, tasks: Tasks) -> Result[
     Ok(())
 }
 
-/// bug: `committed_at_ms` C of revision r + 1 is earlier than a `HorizonTime` signed under r
-/// (when a reservation is ahead of the clock or a deposed controller keeps signing under r), or
-/// a controller signs under r after r + 1 committed, letting a holder expire a base early.
-/// oracle: 9431 SPEC §4.3 (D3, obligations 1 & 2) and §8 Law 2. Over both cases (same tenure
-/// with reservation ahead of clock, and takeover where deposed incumbent signs under r after
-/// successor commits r + 1): every proof naming r has `time_ms <= C(r + 1)`, every proof naming
-/// r + 1 has `time_ms >= C(r + 1)`, and in one tenure no proof names r after r + 1 committed.
 @test
 fn fleet_policy_commit_time_bounds_the_revision_below(
     c: Clock,
@@ -1058,7 +966,6 @@ fn fleet_policy_commit_time_bounds_the_revision_below(
     ))
     let scope = platform.operator.encode_horizon_scope(HorizonGroupScope("app", 1u64))
 
-    // Case 1: same tenure, reservation ahead of clock when r + 1 commits.
     let t0 = 1700000100000u64
     let r1_list = result
         .unwrap(live.decide_horizon_policy(
@@ -1088,7 +995,6 @@ fn fleet_policy_commit_time_bounds_the_revision_below(
     let res1 = option.unwrap(live.horizon_reserved_ms(inc_ctrl))
     assert(res1 == t0 + 5000u64)
 
-    // Decide rev 2 at t0 + 1000 while reservation is ahead at t0 + 5000.
     let r2_list = result
         .unwrap(live.decide_horizon_policy(
         mut inc_ctrl,
@@ -1103,7 +1009,6 @@ fn fleet_policy_commit_time_bounds_the_revision_below(
     let c2 = r2_list[1u64].policy.committed_at_ms
     assert(c2 == res1 && p1.time.time_ms <= c2)
 
-    // In the same tenure after rev 2 committed, before C(2): TimeUnavailable (never rev 1).
     let before_c2 = live.answer_horizon_times(
         mut inc_ctrl,
         inc_del,
@@ -1113,7 +1018,6 @@ fn fleet_policy_commit_time_bounds_the_revision_below(
     )
     assert(before_c2[0u64].answer == HorizonTimeUnavailable)
 
-    // At C(2): signs rev 2 with time_ms >= C(2) within res1; at C(2) + 1 extends reservation.
     let at_c2 = live.answer_horizon_times(
         mut inc_ctrl,
         inc_del,
@@ -1139,7 +1043,6 @@ fn fleet_policy_commit_time_bounds_the_revision_below(
     let res2 = option.unwrap(live.horizon_reserved_ms(inc_ctrl))
     assert(res2 == c2 + 1u64 + 5000u64)
 
-    // Case 2: takeover — successor commits rev 3 while deposed incumbent still signs under rev 2.
     let _ = beat
     let cfg = Election(
         expected,
@@ -1191,7 +1094,6 @@ fn fleet_policy_commit_time_bounds_the_revision_below(
         take succ_signer,
     ))
 
-    // Successor commits rev 3 at c2 + 1000 (< res2): C(3) must be res2.
     let r3_list = result
         .unwrap(live.decide_horizon_policy(
         mut succ_ctrl,
@@ -1206,7 +1108,6 @@ fn fleet_policy_commit_time_bounds_the_revision_below(
     let c3 = r3_list[2u64].policy.committed_at_ms
     assert(c3 == res2)
 
-    // Deposed incumbent can still sign under rev 2 up to res2 == C(3), then is fenced past it.
     let dep_ok = live.answer_horizon_times(
         mut inc_ctrl,
         inc_del,
@@ -1228,7 +1129,6 @@ fn fleet_policy_commit_time_bounds_the_revision_below(
     )
     assert(dep_fenced[0u64].answer == HorizonTimeUnavailable)
 
-    // Successor answers TimeUnavailable before C(3), and signs rev 3 with time >= C(3) at C(3).
     let succ_early = live.answer_horizon_times(
         mut succ_ctrl,
         succ_del,

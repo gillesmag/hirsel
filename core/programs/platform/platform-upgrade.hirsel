@@ -80,8 +80,6 @@ fn upgrade_check(tx: store.Tx, t: Tables, row: RequestRow, control: bool) -> Res
     Error(Denied("the class no longer approves both templates"))
 }
 
-// Preparing can be denied on its clearing transaction. A cleared cutover still needs
-// the two templates for its install and recovery, so narrowing waits for its outcome.
 fn check_narrowing_cutovers(
     tx: store.Tx,
     t: Tables,
@@ -490,7 +488,6 @@ fn control_target_held(h: Host, name: String, assembly: Bytes) -> bool waits {
         && template_allowed(line.published[i], line.asset_bytes, line.ceiling, roots)
 }
 
-// Delivered Fleet-signed horizon policies for a Place's pinned `scope` (9431 SPEC §4.3, D6).
 fn delivered_horizon_policies(
     h: Host,
     scope: Bytes,
@@ -513,9 +510,6 @@ fn receive_horizon_policies(
     Ok(HorizonPoliciesAnswer)
 }
 
-/// Deliver a scope's whole Fleet-signed `HorizonPolicy` revision list (`1..=n`) to this host's
-/// Catalog (9431 SPEC §4.3, D6). Every revision is verified under the pinned Fleet assignment
-/// key; existing revisions must match byte-equal and the list only grows monotonically.
 pub fn deliver_horizon_policies(
     mut h: Host,
     scope: Bytes,
@@ -583,8 +577,6 @@ pub fn deliver_horizon_policies(
     Ok(())
 }
 
-// `recipe` is the exact R of the release the control owner activates: an upgrade's held
-// template. The launch site adds the seat's whole signed horizon list (`control_mode`).
 fn control_selection(
     group: GroupRow,
     witness: Option[u64],
@@ -615,17 +607,12 @@ fn control_selection(
     ))
 }
 
-// A Store-control launch's mode: the selection under the scope's whole signed horizon list
-// the launch's seat carries, as a serving start's (9431 SPEC §4.3, D6).
 fn control_mode(gen: u64, take selected: runner.StoreControl, seat: LaunchSeat) -> launcher.Mode {
     let mut sent = take selected
     sent.horizon = clone(seat.horizon)
     StoreControlMode(gen, take sent)
 }
 
-// A bare launcher has lost both ends of a pending cut. Read its witness under the same
-// Directory lock or Fleet seat claim, including when OLD is revoked. Neither application
-// runs for this read.
 fn probe_control(
     mut h: Host,
     name: String,
@@ -633,7 +620,6 @@ fn probe_control(
     d: DeployRow,
     mut out: List[launcher.Request],
 ) -> Result[(), Refused] waits {
-    // The probe reads a witness and activates nothing, so it names no recipe.
     let Undecided(_, p) = d.outcome else {
         return Error(Missing("control probe cut"))
     }
@@ -912,7 +898,6 @@ fn select_upgrade(
     Ok(())
 }
 
-// A crash can split recording the request from recording its Preparing deploy.
 fn interrupt_unstarted_upgrades(mut h: Host) waits {
     let reader = result.unwrap(store.reader(h.db))
     let Ok(

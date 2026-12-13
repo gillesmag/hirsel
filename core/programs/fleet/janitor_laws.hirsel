@@ -251,10 +251,6 @@ fn janitor_requests_between(report: s3.sim.Report, at: u64) -> List[(String, Str
     fail("janitor request log is missing a marker")
 }
 
-/// bug: A settled visit spends more than one LIST, or a new controller spends the predecessor's budget again.
-/// oracle: The service sees one LIST for a settled probe with debris, no LIST at the same time
-/// after restart, then one LIST for the entry after the durable cursor once a second elapses.
-/// The debris has returned to backoff and its later visit erases the orphan.
 @test
 fn fleet_janitor_visits_every_settled_tombstone(
     directory: Dir,
@@ -323,11 +319,6 @@ fn fleet_janitor_visits_every_settled_tombstone(
     Ok(())
 }
 
-/// bug: An unusable namespace holds the cursor, or a due backlog takes more than one journal
-/// frame and no entry can be updated.
-/// oracle: At one LIST per second 12 and 13 are visited in order, and the round wraps after a
-/// restart. The request log shows no visit to 11. A real framed control Store rejects the
-/// backlog as one transaction, then the production janitor durably updates all its entries.
 @test
 fn fleet_janitor_passes_an_unusable_entry_in_bounded_commits(
     directory: Dir,
@@ -411,9 +402,6 @@ fn fleet_janitor_passes_an_unusable_entry_in_bounded_commits(
     Ok(())
 }
 
-/// bug: S3 retries a settled LIST before the settled budget has refilled.
-/// oracle: At one LIST per second, the object service drops the first LIST reply
-/// and sees only one LIST until the next eligible pass.
 @test
 fn fleet_janitor_retry_obeys_settled_list_ceiling(
     directory: Dir,
@@ -448,7 +436,6 @@ fn fleet_janitor_retry_obeys_settled_list_ceiling(
     Ok(())
 }
 
-// The Fleet key the cut-pin laws use, and a tenant tag and root of their own.
 fn gc_fleet() -> Bytes {
     let mut key: Bytes = list.new()
     list.fill(mut key, 32u64, 7u8)
@@ -461,8 +448,6 @@ fn gc_tag(fill: u8, len: u64) -> Bytes {
     take tag
 }
 
-// A restore point whose base manifest digest is `fill` repeated: its cut root, and so its
-// `cut_key`, differs for each fill.
 fn cut_point(fill: u8) -> store.RestorePoint {
     store.RestorePoint(
         token: store.RestoreToken(
@@ -513,7 +498,6 @@ fn cut_stage(
     )
 }
 
-// A client at one cut generation's directory, as its stager writes it.
 fn cut_stager(
     law: JanitorLaw,
     tasks: Tasks,
@@ -543,10 +527,6 @@ fn cut_row(law: JanitorLaw, at: live.CutGeneration) -> Option[live.CutPin] waits
     ))
 }
 
-/// bug: The GC binds a grace no longer than the staging deadline, so a stager still inside its
-/// deadline has its objects swept as rowless.
-/// oracle: Arroyo C4/OC8: binding needs `grace_ms > staging_deadline_ms`. Grace 60 000 and
-/// 59 999 against a 60 000 ms deadline are refused; 60 001 binds.
 @test
 fn fleet_gc_config_refuses_grace_within_staging_deadline() -> Result[(), ()] {
     assert(!(result.is_ok(live.pack_gc_config(60000, 60000, 32, 1024))))
@@ -558,12 +538,6 @@ fn fleet_gc_config_refuses_grace_within_staging_deadline() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: A stager that wakes after `created_ms + staging_deadline_ms` flips its cut to `Pinned`
-/// and roots objects the GC already treats as a dead stager's.
-/// oracle: Arroyo C4: the flip transaction needs `now_ms < created_ms + staging_deadline_ms`,
-/// 60 000 ms by default. Cut A, staged at t0 with both objects written, is refused at
-/// t0 + 60 000 and its row stays `Staging`; cut B, staged at t0 the same way, flips at
-/// t0 + 59 999 with `staged_bytes` 3, the hand-summed sizes 1 + 2.
 @test
 fn fleet_gc_late_stager_cannot_pin(
     directory: Dir,
@@ -625,12 +599,6 @@ fn fleet_gc_late_stager_cannot_pin(
     Ok(())
 }
 
-/// bug: The delete of an expired cut removes the objects a newer `Staging` row of the same
-/// `cut_key` (the reused first 16 bytes of the same root) owns.
-/// oracle: G-124 §3.5 and Arroyo C4. Cut generation 1 is pinned until t0 + 1000 and expires
-/// there, its row going first. The same root is staged again at t0 + 1000 as generation 2 and
-/// writes the same names before generation 1's delete runs. That delete sends 2 DELETEs, both
-/// generation 1's; generation 2's objects survive with their bytes, and its row is `Staging`.
 @test
 fn fleet_gc_cut_delete_spares_a_newer_stage_of_its_key(
     directory: Dir,
@@ -694,7 +662,6 @@ fn fleet_gc_cut_delete_spares_a_newer_stage_of_its_key(
     Ok(())
 }
 
-// A fork reservation for `place` whose child offers pool `tag`: the GC's `fork_holds` pin.
 fn gc_hold(place: u64, take tag: Bytes) -> platform.operator.ForkReservation {
     platform.operator.ForkReservation(
         cut: None,
@@ -717,7 +684,6 @@ fn gc_hold(place: u64, take tag: Bytes) -> platform.operator.ForkReservation {
     )
 }
 
-// Put (Some) or drop (None) the `fork_holds` row of `place`.
 fn gc_set_hold(
     mut law: JanitorLaw,
     place: u64,
@@ -755,7 +721,6 @@ fn gc_set_hold(
     result.unwrap(store.durable(mut law.db, done.ticket))
 }
 
-// A client at pool `tag`'s root under the law Fleet's `packs/<fleet_tag>/`.
 fn gc_pool(law: JanitorLaw, tasks: Tasks, random: Random, tag: Bytes) -> s3.Client waits {
     let base = result.unwrap(store.pack_pool_base("", gc_fleet()))
     janitor_client(law.objects, tasks, random, result.unwrap(store.pack_pool_root(base, tag)))
@@ -769,12 +734,6 @@ fn gc_round_at(mut law: JanitorLaw, now_ms: u64) waits {
     let _ = result.unwrap(live.pack_gc_round(mut law.control, mut law.db, gc_fleet(), now_ms))
 }
 
-/// bug: The GC ignores `fork_holds` pins and sweeps a pool a reserved fork child is filling,
-/// or it sweeps an unrooted pack before two sightings `gc_grace` apart.
-/// oracle: G-124 §3.5 and v1.3 D-34: a `fork_holds` row's `pool` is a pin, and a pinned Place
-/// whose head cannot be read (a fork child has none yet) freezes its pool. The pack survives
-/// rounds at t0 and t0 + 900 000. With the row gone, it is first seen unrooted at
-/// t1 = t0 + 900 001, survives t1 + 899 999 and is gone at t1 + 900 000.
 @test
 fn fleet_gc_fork_hold_pins_its_pool_until_two_unpinned_sightings(
     directory: Dir,
@@ -805,11 +764,6 @@ fn fleet_gc_fork_hold_pins_its_pool_until_two_unpinned_sightings(
     Ok(())
 }
 
-/// bug: One Place whose head cannot be read freezes every pool in the round, or none.
-/// oracle: G-124 v1.3 §9: an unreadable root freezes only its own Place's pool. Place 1's
-/// head is 64 garbage bytes and pins pool A; Place 2's head is a removal tombstone, which
-/// roots nothing, and pins pool B. After rounds at t0 and t0 + 900 000, A's pack is kept and
-/// B's is deleted.
 @test
 fn fleet_gc_unreadable_root_freezes_only_its_pool(
     directory: Dir,
@@ -842,8 +796,6 @@ fn fleet_gc_unreadable_root_freezes_only_its_pool(
     Ok(())
 }
 
-/// The service sees two pages of Fleet-level discovery, one object LIST for the
-/// unfrozen pool on the second page and one upload LIST. The frozen pool is kept.
 @test
 fn fleet_gc_discovers_pool_prefixes_across_pages(
     directory: Dir,
@@ -862,7 +814,6 @@ fn fleet_gc_discovers_pool_prefixes_across_pages(
     law_store(mut pool_b, gc_pack(1), b"orphan")
     let base = result.unwrap(store.pack_pool_base("", gc_fleet()))
     let mut root = janitor_client(law.objects, tasks, random, base)
-    // Direct objects share the S3 page limit with common prefixes.
     for i in 0u64 .. 64u64 {
         law_store(mut root, "0-\(i)", b"outside a pool")
     }
@@ -890,8 +841,6 @@ fn fleet_gc_discovers_pool_prefixes_across_pages(
     Ok(())
 }
 
-/// Seventeen stale uploads share one key and span an upload listing page. A new
-/// upload of the same key can still complete after the GC aborts all seventeen.
 @test
 fn fleet_gc_ages_each_multipart_upload_id(
     directory: Dir,
@@ -942,10 +891,6 @@ fn fleet_gc_ages_each_multipart_upload_id(
     Ok(())
 }
 
-/// bug: A GC round sends more DELETEs than `fleet.gc.max_deletes`.
-/// oracle: Arroyo C4: each round sends at most `max_deletes` DELETEs and aborts. With the bound
-/// at 2 and five unpinned packs first seen at t0, the rounds at t0 + 900 000, + 900 001 and
-/// + 900 002 send 2, 2 and 1 DELETEs, counted at the service.
 @test
 fn fleet_gc_round_keeps_to_its_delete_bound(
     directory: Dir,
@@ -984,8 +929,6 @@ fn fleet_gc_round_keeps_to_its_delete_bound(
     Ok(())
 }
 
-// Stage the cut of `cut_point(fill)` for `tenant`, write its two objects and pin it at
-// `now_ms + 1`.
 fn cut_pinned(
     mut law: JanitorLaw,
     tasks: Tasks,
@@ -1065,15 +1008,6 @@ fn cut_lapse_rows(law: JanitorLaw, tenant: Bytes) -> u64 waits {
     n
 }
 
-/// bug: The lapse table grows without bound, or a `Find` answers 21 for a pin that was never
-/// made, for one dropped past the bound, past 30 days, or for a key pinned again.
-/// oracle: Slice 2b ruling §3.4: at most 64 lapses a tenant, oldest dropped; a lapse older
-/// than `MAX_PIN_MS` answers `Absent`; a flip deletes the lapse at its key. Tenant A pins 65
-/// cuts (fills 10..74) until t0 + 1000 + i and each expires at its own `until_ms`: 64 rows
-/// remain, fill 10 answers `Absent`, fills 11 and 74 `Lapsed`. Tenant B's one lapse, written
-/// first, still answers `Lapsed` and keeps its row. Fill 200 was never pinned: `Absent`. Fill
-/// 11 at its lapse time plus 2 592 000 000 ms: `Absent`. Fill 74 pinned again: `Pinned`, and
-/// A holds 63 lapses.
 @test
 fn fleet_cut_lapses_stay_bounded_and_answer_only_a_lapsed_pin(
     directory: Dir,
@@ -1113,7 +1047,6 @@ fn fleet_cut_lapses_stay_bounded_and_answer_only_a_lapsed_pin(
     Ok(())
 }
 
-/// A pin and its lapse only answer the scope from the original Stage.
 @test
 fn fleet_cut_pin_and_lapse_hide_other_scopes(
     directory: Dir,
@@ -1170,12 +1103,6 @@ fn fleet_cut_pin_and_lapse_hide_other_scopes(
     Ok(())
 }
 
-/// bug: A re-resolve of a pinned cut with a later `until_ms` extends the pin (HC-3 A), or a
-/// replay of the same Stage after a lost reply stages a new generation.
-/// oracle: Slice 2b ruling §1.6 and contract §3.5 "Nothing extends a pin". Fill 3 is pinned
-/// as generation 1 until t0 + 5000. A Stage until t0 + 5000 or t0 + 4000 answers
-/// `Pinned(1, t0 + 5000)`; until t0 + 5001 answers `Refused(Future)` and the row still ends
-/// at t0 + 5000. A `Staging` row of fill 4 answers `Pending`; fill 5, with no row, None.
 @test
 fn fleet_cut_pin_never_extends_and_replays_its_generation(
     directory: Dir,
@@ -1249,8 +1176,6 @@ fn fleet_cut_pin_never_extends_and_replays_its_generation(
     Ok(())
 }
 
-// The cut-staging law's parent: a pooled HORIZON Place at `place/9/` in the janitor bucket,
-// signed with RFC 8032 §7.1 TEST 1 (checkpoints) and TEST 2 (horizon policy); never real keys.
 type CutLawSigner {
     key: Secret,
     pubkey: Bytes
@@ -1369,7 +1294,6 @@ fn cut_law_write(mut db: store.Db, items: store.Table[u64, u64], key: u64, value
     result.unwrap(store.durable(mut db, done.ticket))
 }
 
-// Every object name under `client`'s prefix.
 fn cut_law_names(mut client: s3.Client) -> List[String] waits {
     let due = s3.deadline_after_ms(client, 15000)
     let mut found: List[s3.Entry] = list.with_capacity(int.widen(s3.LIST_PAGE_MAX))
@@ -1384,7 +1308,6 @@ fn cut_law_names(mut client: s3.Client) -> List[String] waits {
     take out
 }
 
-/// An indexed base outside MARK.retained remains mountable after the Fleet sweeps its pool.
 @test
 fn fleet_gc_marks_indexed_horizon_bases(
     directory: Dir,
@@ -1413,7 +1336,6 @@ fn fleet_gc_marks_indexed_horizon_bases(
     let ticket = result.unwrap(store.checkpoint(mut db))
     result.unwrap(store.durable(mut db, ticket))
     let first = store.version(store.snapshot(db))
-    // More cuts than both MARK.retained (2) and the HORIZON tail (16) can hold.
     for version in 2u64 .. 20 {
         cut_law_write(mut db, items, 1, version * 10)
         let ticket = result.unwrap(store.checkpoint(mut db))
@@ -1497,7 +1419,6 @@ fn gc_stream_service(law: JanitorLaw, tasks: Tasks, random: Random) -> store.Jou
     ))
 }
 
-/// A streamed Place's checkpoint and uncheckpointed direct pack both survive GC.
 @test
 fn fleet_gc_reclaims_with_an_attached_stream(
     directory: Dir,
@@ -1603,7 +1524,6 @@ fn fleet_gc_reclaims_with_an_attached_stream(
     Ok(())
 }
 
-// The parent's cut at its second commit, as a worker mounting it selects it.
 fn cut_law_point(
     objects: s3.bucket.Bucket,
     clock: Clock,
@@ -1675,13 +1595,6 @@ fn cut_law_point(
     take picked
 }
 
-/// bug: The stager writes a staged object whose bytes differ from the parent's, or the GC
-/// ignores a `Pinned` cut and sweeps a pack only that cut reaches (or keeps a pack it does not).
-/// oracle: G-124 S3b cut-staging ruling, rulings 1 and 2 and laws (a) and (e). Every staged
-/// object equals the parent object of its name, and their lengths sum to the row's
-/// `staged_bytes`. The parent's pool has no root-1 row, so after rounds at t0 and t0 + grace
-/// exactly the packs `store.cut_reach` names for the cut remain (the store law proves that set
-/// restores the cut); after the pin's `until_ms` they are swept too.
 @test
 fn fleet_cut_stage_copies_its_cut_and_pins_only_its_packs(
     directory: Dir,
@@ -1844,7 +1757,6 @@ fn cut_answer(
     live.cut_pin_answer(mut law.control, mut law.db, tenant, stage, place, now_ms)
 }
 
-// The row at `tenant`'s `key` and the tenant's charge.
 fn cut_key_state(law: JanitorLaw, tenant: Bytes, key: Bytes) -> (Option[live.CutPin], u64) waits {
     let reader = result.unwrap(store.reader(law.db))
     let snap = store.snapshot(law.db)
@@ -1854,14 +1766,6 @@ fn cut_key_state(law: JanitorLaw, tenant: Bytes, key: Bytes) -> (Option[live.Cut
     (take row, option.unwrap_or(charged, 0u64))
 }
 
-/// bug: A Stage stages a cut its parent's head does not retain, so its `Staging` row roots
-/// packs GC may already have deleted; or a copier's refusal is never answered, is answered
-/// twice, or leaves its row or charge behind.
-/// oracle: G-124 S3b cut-staging ruling 1.4 steps 7 and 8, 1.5 and 1.6. Place 8 holds no
-/// head, so it retains no cut: `Missing`, with no row and no charge. A 64-byte budget is
-/// smaller than the parent's unit entry, so the copy refuses `Budget`: its row and charge go,
-/// the next Stage under its nonce hears `Budget`, and the one after stages again. The pinned
-/// row then answers its own generation and `until_ms`.
 @test
 fn fleet_cut_pin_answer_stages_only_a_retained_cut_and_reports_its_copy_refusal(
     directory: Dir,
@@ -1939,8 +1843,6 @@ fn fleet_cut_pin_answer_stages_only_a_retained_cut_and_reports_its_copy_refusal(
     Ok(())
 }
 
-// A signed hold survives cut expiry. Fleet inspects the actual child and its
-// Runner release before it accepts a signed finish for that reservation.
 @test
 fn fleet_inspects_a_published_child_after_cut_expiry(
     dir: Dir,

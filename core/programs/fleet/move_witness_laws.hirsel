@@ -48,7 +48,6 @@ fn nondecreasing(epochs: List[u64], first: u64, last: u64) -> bool {
     true
 }
 
-// The controller's rows and the head pair of each of the first `places` Places.
 fn durable_bytes(
     cl: MoveCluster,
     network: Net,
@@ -85,10 +84,6 @@ fn domain_host_round(
         .unwrap(live.control_pump_at(mut ctl, mut deliveries, mut db, mut hosts[0].hub, real, None))
 }
 
-/// bug: Direct silence or one witness freezes the whole Fleet, or a majority of independent
-/// authenticated probe timeouts never reaches the permit gate.
-/// oracle: Seven pinned endpoints. Four members share a domain. Two independent outside
-/// witnesses remain reachable while first two, then three, target members stop driving IO.
 @test
 fn zone_majority_over_authenticated_links(
     network: Net,
@@ -186,7 +181,6 @@ fn zone_majority_over_authenticated_links(
             0u64
         }
         if second == 6 {
-            // The controller has issued its pair. The real witnesses have not run yet.
             tick(mut hosts[0], real)
             result
                 .unwrap(live.control_pump_at(
@@ -219,8 +213,6 @@ fn zone_majority_over_authenticated_links(
             }
             assert(list.len(host_links.probe_answers(hosts[0].hub)) == 0)
         }
-        // Roster polls run every 10 ms of transport time. Drive at least a full
-        // poll round while the boot-clock sample remains fixed.
         let until = host.mono_ns(real) + 30000000u64
         while host.mono_ns(real) < until {
             domain_host_round(mut hosts, real, stopped, mut ctl, mut db, mut deliveries)

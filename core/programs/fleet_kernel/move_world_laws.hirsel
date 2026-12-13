@@ -2,16 +2,12 @@ fn bounds() -> std.model.Bounds {
     std.model.Bounds(depth: 48, states: 500000, step_steps: 200000, step_bytes: 16777216)
 }
 
-/// bug: Lose FLT-2 refinement on an outbox, restart, delivery, or competing claim edge.
-/// oracle: Every reachable transition refines reg_step and the exact search closes with protocol witnesses.
 @test
 fn move_world_closes(out: Stdout) -> Result[(), ()] waits {
     explore_closed(out, FAULT_EPOCHS, true)
     Ok(())
 }
 
-/// bug: Lose FLT-2 refinement across later transfers and local restarts.
-/// oracle: The same world closes at five epochs without faults.
 @test
 fn move_world_closes_at_five_epochs(out: Stdout) -> Result[(), ()] waits {
     explore_closed(out, CLEAN_EPOCHS, false)
@@ -43,8 +39,6 @@ fn explore_closed(out: Stdout, max_epoch: u64, faults: bool) waits {
     }
 }
 
-/// bug: Run a primary after a persisted ClaimUndecided and restart as if no permit were open.
-/// oracle: The same model must reject the extra primary at RegisterSimulation.
 @test
 fn move_world_rejects_second_primary_after_restart() -> Result[(), ()] {
     let Failed(failure) = std.model.explore(model(FAULT_EPOCHS, true, true), bounds()) else {

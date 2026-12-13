@@ -1,17 +1,3 @@
-// Module store_desk: Bucket Place source of the Store desk (STORE-SPEC §15.9,
-// §15.3 "The Replay mount"). Runs inside `libexec/hirsel/bucket_tool` under the
-// scoped read-only Place and code credentials. Never founds a child, writes no
-// object or RESTORE_ORIGIN, holds no lease and never issues LIST.
-//
-// - `desk-rows SELECTOR COLLECTION [flags]`
-// - `desk-inspect SELECTOR [--schema]`
-// - `desk-stats SELECTOR`
-// - `desk-diff SELECTOR SELECTOR COLLECTION|- KIND|- EXPLAIN JSON`
-// - `desk-export SELECTOR FORMAT SINCE... [COLLECTION...]`
-//
-// SELECTOR is three operands: `latest - -`, `boundary TOKEN -`,
-// `version BRANCH V` or `at BRANCH MS`.
-
 type DeskSelector = DeskLatest | DeskTarget(store.RestoreTarget, u32)
 
 type DeskVerb = DeskRows(RowsArgs) | DeskInspect(bool) | DeskStats
@@ -113,9 +99,6 @@ fn place_token_line(
     }
 }
 
-// The refusal of a selector that did not resolve Present: its outcome, then
-// the nearest valid boundaries (§15.9 "Selectors"). Nothing is rounded and
-// nothing falls back to `latest`.
 fn place_outcome_refused(
     err: scoped fn(String) waits,
     outcome: store.RestoreResolution,
@@ -175,8 +158,6 @@ fn export_point_boundary(
     Ok(ExportBoundary(branch: point.branch, version: point.version, token: Some(take token)))
 }
 
-/// Runs `rows`, `inspect` or `stats` against a Bucket Place (serving or
-/// retired) through the §15.3 Replay mount.
 pub fn place_desk_verb(
     mut src: store.RestoreSource,
     selector: DeskSelector,
@@ -206,8 +187,6 @@ pub fn place_desk_verb(
     }
 }
 
-/// Runs `diff --from FIRST --to SECOND` against a Bucket Place through the
-/// §15.3 Replay mount pair (`changes` on one shared base, `merge` across bases).
 pub fn place_desk_diff(
     mut src: store.RestoreSource,
     first: DeskSelector,
@@ -236,8 +215,6 @@ pub fn place_desk_diff(
     diff_print(from_session, to_session, shared, a, out, err)
 }
 
-/// Runs full or incremental (`--since`) `export` against a Bucket Place through
-/// the §15.3 Replay mount.
 pub fn place_desk_export(
     mut src: store.RestoreSource,
     selector: DeskSelector,
@@ -309,7 +286,6 @@ pub fn place_desk_export(
     export_full_with_id(ask, Some(store_id), boundary, a, send, err)
 }
 
-/// CLI entrypoint for Bucket Place desk commands inside `bucket_tool`.
 pub fn place_desk_command(
     net: Net,
     tasks: Tasks,

@@ -1,8 +1,3 @@
-// Module places_harness (package platform): the `places` harness provider of `hirsel test`
-// and `hirsel dev` (launch.md "Launcher services", 9424 §11.3). It keeps the Hub's class
-// registry (`hirsel.runner.place_classes` and `hirsel.runner.place_children`) in a Memory
-// Store answered by `runner`'s own place registry operations, and keeps open-class template
-// approvals / publications in a Memory `platform.Host`.
 type Input: send = Joined(Socket) | Asked(Bytes, Sender[Bytes])
 
 type Accepter: send {
@@ -16,11 +11,8 @@ type Conn: send {
     to: Sender[Input]
 }
 
-// The largest request frame: a key and a seed at their largest settings, with room for a
-// narrowed scope.
 const FRAME_BYTES: u64 = 33554432u64
 
-// The Hub every class belongs to; the harness serves one.
 const HUB: String = "hub"
 
 fn accept(take seed: Accepter) -> () waits {
@@ -64,7 +56,6 @@ fn write_frame(mut output: WriteHalf, body: Bytes) -> bool waits {
     true
 }
 
-// Answers one connection's frames in order until it closes or sends a frame out of bounds.
 fn serve(take seed: Conn) -> () waits {
     let Conn(seed_grant: take seed_grant, socket: take socket, to: take to) = take seed
     let (take input, take output) = net.split(take socket)
@@ -112,7 +103,6 @@ fn serve(take seed: Conn) -> () waits {
     }
 }
 
-// The Hub's and every class's image digest: the harness starts no process from either.
 fn image() -> Bytes {
     let mut b: Bytes = list.with_capacity(32u64)
     for _ in 0 .. 32u64 {
@@ -170,8 +160,6 @@ fn harness_field(b: Bytes, mut at: u64) -> Option[Bytes] {
     Some(take out)
 }
 
-// The class tail `param ‖ scope ‖ template ‖ partition`, and whether a partition label
-// is present; the label itself is checked by the Runner and Catalog parsers.
 fn harness_parse_tail(
     frame: Bytes,
     mut at: u64,
@@ -244,7 +232,6 @@ fn denied_text(why: String) -> Bytes {
     take out
 }
 
-// Ensures the class at `param` is approved in both the catalog Host and the Hub Store registry.
 fn class_at(
     mut h: platform.Host,
     mut hub_db: store.Db,
@@ -307,7 +294,6 @@ fn answer(
         ) = harness_parse_tail(frame, mut at) else {
             return platform.place_unavailable()
         }
-        // No harness class seats a scoped partition, so a partitioned grant is Denied.
         if partitioned {
             return tag_reply(4u8)
         }
@@ -372,7 +358,6 @@ fn answer(
         ) = harness_parse_tail(frame, mut at) else {
             return platform.place_unavailable()
         }
-        // No harness class seats a scoped partition, so a partitioned grant is Denied.
         if partitioned {
             return tag_reply(4u8)
         }
@@ -435,7 +420,6 @@ fn answer(
         ) = harness_parse_tail(frame, mut at) else {
             return platform.place_unavailable()
         }
-        // No harness class seats a scoped partition, so a partitioned grant is Denied.
         if partitioned {
             return tag_reply(4u8)
         }
@@ -478,7 +462,6 @@ fn answer(
         ) = harness_parse_tail(frame, mut at) else {
             return platform.place_unavailable()
         }
-        // No harness class seats a scoped partition, so a partitioned grant is Denied.
         if partitioned {
             return tag_reply(4u8)
         }
@@ -518,7 +501,6 @@ fn answer(
         ) = harness_parse_tail(frame, mut at) else {
             return platform.place_unavailable()
         }
-        // No harness class seats a scoped partition, so a partitioned grant is Denied.
         if partitioned {
             return tag_reply(4u8)
         }
@@ -651,7 +633,6 @@ pub fn main(
     while let Ok(take next) = channel.receive(from) {
         match take next {
             Joined(take s) => {
-                // A harness without room for one more connection closes it.
                 if let Ok(
                     take t,
                 ) = task.try_spawn(

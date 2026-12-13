@@ -1,8 +1,3 @@
-// Laws of an open class's template authority over its registry (9443 #10): the Catalog admits
-// a Hub's `ensure` only under a template the class holds, and a publication never evicts a
-// template a registered child that never woke still names.
-
-// An `ensure` of `key` naming the template of recipe `recipe`.
 fn ensure_naming(key: String, recipe: u8) -> Bytes {
     let mut b: Bytes = list.new()
     list.push(mut b, 1u8)
@@ -21,11 +16,6 @@ fn answered_tag(r: Rig, hub: launcher.Child, n: u64, tag: u8) -> bool {
     open_place_answer(r, hub, n) == Some(bytes_of(1u64, tag))
 }
 
-// The Hub's runner asks the Catalog to admit each `ensure`: one naming no template, or one
-// the class does not hold, is refused and registers nothing, and one asked while a
-// publication may evict a template asks again. With one template slot, a child registered
-// on the held template that never woke keeps it: the next publication answers
-// `Full(Templates(1))` and the child still starts.
 @test
 fn open_registry_follows_the_template_authority(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -89,8 +79,6 @@ fn open_publish_tree(source: String, grants: List[String]) -> Bytes {
     open_publish_held(source, grants, list.new())
 }
 
-// A publish of `source` as the Hub's runner relays it, naming `held` as the templates the
-// Hub's registered children hold.
 fn open_publish_held(source: String, grants: List[String], held: List[Bytes]) -> Bytes {
     open_release_request(source, grants, held, b"")
 }
@@ -195,10 +183,6 @@ fn registered_child_upgrade_is_busy_before_genesis(c: Clock, rnd: Random) -> Res
     Ok(())
 }
 
-// G-122 Cut 3: a Hub template is held only under the compiler's receipt for its own tree, and
-// a pin the class does not approve only when that receipt proves it a self-supplied
-// zero-authority library. Red when a receipt for another tree is read as this one's, or an
-// unapproved pin is held without that proof, or a proven one still needs approval.
 @test
 fn open_template_holds_only_its_own_receipt(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -274,12 +258,10 @@ fn pinned_publish_bytes(recipe: u8, root: u8, usage: u8) -> Bytes {
     out
 }
 
-// A lock pin of the law package `law.test/pin` at `root`.
 fn pin(root: u8, usage: places.PinUse) -> places.PinRow {
     places.PinRow(id: "law.test/pin", root: hash_of(bytes_of(32u64, root)), usage: usage)
 }
 
-// The publish attempt of the Hub's source the launcher was last asked to admit.
 fn pending_publish(r: Rig) -> launcher.Attempt {
     let Some((a, HubSource(..))) = last_admit(r) else {
         fail("the launcher must receive the Hub's source")
@@ -287,7 +269,6 @@ fn pending_publish(r: Rig) -> launcher.Attempt {
     a
 }
 
-// The compiler's receipt for pending publish `a` built into recipe `recipe`, pinning `rows`.
 fn law_evidence(
     r: Rig,
     a: launcher.Attempt,
@@ -308,8 +289,6 @@ fn law_evidence(
     )
 }
 
-// Answers publish `a` with a green verified recipe `recipe` whose summary holds `grants` and
-// `bindings`, under `evidence`.
 fn admit_publish(
     mut r: Rig,
     a: launcher.Attempt,
@@ -332,8 +311,6 @@ fn admit_publish(
     feed(mut r, take events)
 }
 
-// Answers the Hub's pending publish with a green verified recipe `recipe` whose summary holds
-// `grants` and `bindings`, under its own tree's receipt pinning `rows`. Gives the attempt.
 fn open_publish_admitted(
     mut r: Rig,
     recipe: u8,
@@ -366,8 +343,6 @@ fn finish_open_publish_with(
     feed(mut r, take built)
 }
 
-// `finish_open_publish_with` for a template with no grants or bindings whose receipt pins
-// `row` alone.
 fn finish_pinned(mut r: Rig, recipe: u8, take row: places.PinRow) waits {
     finish_open_publish_with(mut r, recipe, 20u64, launcher.no_grants(), [], [take row])
 }
@@ -635,7 +610,6 @@ fn same_backend_publishes_two_class_owned_release_trees(
     Ok(())
 }
 
-// Template admission `a` assembles as `key` and passes its describe check.
 fn template_built(mut r: Rig, a: launcher.Attempt, key: Bytes) waits {
     let reply = result.unwrap(runner.encode_describe(describe_of(key)))
     let packed = list.any(

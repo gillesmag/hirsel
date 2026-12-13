@@ -1,21 +1,3 @@
-// Module local (package store): the platform host with an in-process launcher
-// (RUNNER-SPEC §14.9). One task owns a `platform.Host` and runs each group's serving child
-// as a linked place task in this process, through runner.operate, instead of as a
-// launched process. The host decides every start, stop, wake and backoff exactly as it
-// does for launched groups; this module only carries its requests out and reports each
-// child's phases and end back to it as launcher events.
-//
-// Every group here is first-party: its place is linked code, made by the
-// one factory the host was given. A child's end is reported only after operate has
-// returned, so after the child's store is closed: a group never has two heads.
-//
-// The host is also the catalog of keyed sessions: session `id` is the group `s<id>`, and
-// its key and id rows commit in the transaction that adds or removes the group, so the
-// sessions and the groups never disagree. A create seeds the session's store first; one
-// that dies before its commit leaves a directory the next create of that id clears.
-// What a factory's `make` gets to build its PlaceConfig from. The launcher replaces the
-// config's backing, selection, idle bound and wire session count with the host's (§14.9).
-// `name` is the group being started, so a place can name itself to the services it is given.
 pub type Supplied: send {
     name: String,
     tasks: Tasks,
@@ -25,8 +7,6 @@ pub type Supplied: send {
     telemetry: Telemetry
 }
 
-// The constructor ties the plain maker to its concrete PlaceConfig. Its
-// dispatch stays in the actor; only the maker and a copied seed enter a shard.
 pub opaque type Factory[T: cross]: send {
     launch: own[send] fn(take ShardLaunch[T], take Deaths, Tasks, u64) -> Result[Task[()], Refused],
     copy_seed: fn(T) -> T,
@@ -37,21 +17,16 @@ pub type Unloaded: send {
     ended: Result[runner.Ended, runner.StartError]
 }
 
-// What the host has seen of a session since it started: its place's starts and ends, and
-// the nudges a front sent after it changed the session.
 pub type Marks: codec + send {
     ups: u64,
     downs: u64,
     nudges: u64
 }
 
-// Seeds a new session's store, migrated and open, before its group is added.
 pub type Seed = own[send] fn(mut store.Db) -> Result[(), String] waits
 
 pub type PinProof = runner.PinProof
 
-// A bounded projection over a live Place's named pin, run inside the Place's shard unit
-// with a Snapshot and Reader from the live head without cold-reopening the Store.
 pub type PinRead: shareable + cross {
     arg: Bytes,
     read: StaticFn[fn(store.Reader, store.Snapshot, Bytes) -> Result[Bytes, String] waits],
@@ -121,23 +96,16 @@ pub opaque type Door: send {
     to: Sender[In]
 }
 
-// A host's inbox, made before the host so that its seed can hold a door to it.
 pub opaque type Doorway: send {
     to: Sender[In],
     inbox: Receiver[In]
 }
 
-// A lease is a view of one child's status and, once the child is Ready, its dialer: a
-// place here binds no listener and is reached in process (RUNNER-SPEC §14.11). It does not
-// hold the child; the host drains an idle child whether or not a lease on it lives, and a
-// dial after that drain reads as the place's close.
 pub opaque type Lease: send {
     status: Latest[runner.Status],
     dialer: Option[std.wsock.Dialer]
 }
 
-// The host task's own bytes on top of the place budget, its catalog store and the store a
-// create seeds: its timers, inboxes and the bookkeeping of each child and session.
 const LOCAL_BYTES: u64 = 1048576u64
 
 const NEXT_ID: u64 = 0u64
@@ -147,17 +115,12 @@ type PlaceSizing: cross {
     need: u64,
 }
 
-// A Place on a host with a journal service writes through its slot, so it is
-// quoted as streamed (STORE-SPEC §12.11.12).
 fn place_sizing(backing: PlaceBacking, streamed: bool, input: store.Opening) -> PlaceSizing {
     let options = result.unwrap(store.writer_sizes(input))
     let mut sizes: store.Settings = clone(input.settings)
     sizes.resident_limit = Some(options.resident_limit)
     sizes.pack_bytes = Some(options.pack_bytes)
     sizes.group_bytes = Some(int.widen(options.group_bytes))
-    // Each Place is a small store (STORE-SPEC §11.1 AP4a): it records the
-    // small limits at genesis, so its frame, cut and recovery terms are a
-    // few hundred KiB instead of 16 MiB each.
     if let None = sizes.limits {
         sizes.limits = Some(store.small_place_limits())
     }
@@ -189,7 +152,6 @@ pub type ColdCheck: send {
     check: StaticFn[fn(store.ReadOnly, store.Caller) -> Result[bool, store.Error] waits],
 }
 
-// A read of a session's store, run in the host while no child of the session holds it.
 pub type ColdRead: send {
     arg: Bytes,
     read: StaticFn[fn(store.ReadOnly, Bytes) -> Result[Bytes, String] waits]
@@ -222,7 +184,6 @@ type In: send =
     | Peek(u64, Sender[Result[Lease, Refused]])
     | Unload(u64, Sender[Result[Unloaded, Refused]])
     | Nudge(u64)
-    // A shard's watcher reported a failure in the actor's `deaths`.
     | ShardEnded
     | Marked(u64, Sender[Marks])
     | WatchMarks(u64, Sender[()], Sender[u64])
@@ -235,7 +196,6 @@ type In: send =
     | Halt(Sender[List[Unloaded]])
     | Janitor
 
-// The actor owns a child's stop client, mirror, and reservation.
 type Kid {
     child: launcher.Child,
     place: Option[(u64, u64)],
@@ -258,7 +218,6 @@ type Catalog: send {
     meta: store.Table[u64, u64]
 }
 
-// The durable catalog as the host opened it; every later change commits with a group's.
 type Sessions {
     catalog: Catalog,
     by_id: Map[u64, Bytes],
@@ -271,23 +230,18 @@ type Actor {
     driving: platform.LocalDriver,
     shards: List[Shard],
     next_job: u64,
-    // The job whose start a shard is deciding; admissions are serialized.
     admitting: Option[u64],
-    // Each failed shard's index and cause, from its watcher.
     deaths: Receiver[(u64, String)],
     pending: List[Launch],
     root: Dir,
     backing: PlaceBacking,
     net: Net,
     journal: Option[store.JournalService],
-    // Each session workdir's Dir, narrowed once: a Dir holds its host descriptor until the
-    // run ends (core.md, DirOp), so every start, refusal, wake and cold read reuses it.
     workdirs: Map[String, Dir],
     options: store.Opening,
     sizing: PlaceSizing,
     max_sessions: u64,
     s: Sessions,
-    // Each session's marks since the host started, who watches them and who waits for its next end.
     marks: Map[u64, Marks],
     watching: Map[u64, Map[u64, Sender[()]]],
     next_watch: u64,
@@ -299,8 +253,6 @@ type Actor {
     kids: List[Kid],
     serving: Map[String, launcher.Child],
     routes: List[(String, AccessReply)],
-    // Groups whose serving start this launcher refused while applying the host's requests,
-    // with the answer each one's waiting routes get if the host does not start it again.
     refused: List[(String, Refused)],
     unloads: List[(String, Sender[Result[Unloaded, Refused]])],
     removes: List[(String, Sender[Result[(), Refused]])],
@@ -320,7 +272,6 @@ type Begin[T: cross]: send {
     ready: Sender[Result[(), Refused]]
 }
 
-// ---- names ----
 pub fn name_of(id: u64) -> String {
     let mut s = string.from("s")
     string.push(mut s, "\(id)")
@@ -348,7 +299,6 @@ type Forward: send {
     to: Sender[In]
 }
 
-// ---- the launcher side ----
 fn now(a: Actor) -> platform.Now {
     platform.Now(wall_ms: host.wall_ms(a.clock), mono_ns: host.mono_ns(a.clock))
 }
@@ -404,15 +354,12 @@ fn group_has_kid(a: Actor, name: String) -> bool noalloc {
 
 fn stop_kid(mut k: Kid) {
     k.stopping = true
-    // The stop is the `()` sent; a closed connection alone ends the Place as a failure.
     if let Some(take stopping) = replace(mut k.stop, None) {
         // try_send-drop-ok: one-shot stop; the first one is enough
         let _ = conn.try_send(stopping, ())
     }
 }
 
-// Carries out a Start of a serving child: the group's store at root/<group name>, the
-// activation the host names, and the host's idle bound.
 fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]) waits {
     let launcher.Launch(
         group: take group,
@@ -561,8 +508,6 @@ fn local_store_directory(mut a: Actor, name: String) -> Result[Dir, Refused] wai
     Ok(dir)
 }
 
-// The session's workdir root/<leaf of name>, narrowed only the first time it is used. Its
-// entry goes when the directory does: a Delete's close and a create of the same id.
 fn workdir_of(mut a: Actor, name: String) -> Option[Dir] waits {
     if let Some(d) = map.get(a.workdirs, name) {
         return Some(d)
@@ -575,8 +520,6 @@ fn workdir_of(mut a: Actor, name: String) -> Option[Dir] waits {
     Some(d)
 }
 
-// Admissions are serialized because placement uses the exact charges already
-// accepted. The actor keeps serving other requests while a shard decides.
 fn dispatch_start(mut a: Actor) waits {
     while option.is_none(a.admitting) && list.len(a.pending) != 0u64 {
         let mut launch = list.remove(mut a.pending, 0u64)
@@ -638,10 +581,6 @@ fn admit_place(
     apply(mut a, take reqs)
 }
 
-// A serving start this launcher refuses is reported to the host as `PackCapacity` for
-// transient shard capacity exhaustion (`Full`) or `Spawn` for other start failures, and its
-// group's waiting routes are answered with `why` once the host has applied the refusal,
-// unless the host started the group again at once (§14.9 "Ends").
 fn refuse_start(
     mut a: Actor,
     take child: launcher.Child,
@@ -685,10 +624,6 @@ fn retire(mut a: Actor, take g: launcher.Group, mut events: List[launcher.Event]
     list.push(mut a.retiring, take g)
 }
 
-// Deletes the store a `Delete` retirement owes (§14.5 "Removing a group", step 4): the
-// session's workdir on Disk, every object under its prefix in a Bucket. Deleting what is
-// already gone succeeds, and `StoreDeleted` answers only once nothing of the store is left,
-// so the host asks again at its next start for a deletion cut anywhere.
 fn delete_store(mut a: Actor, take name: String, mut events: List[launcher.Event]) waits {
     let gone = match a.backing {
         DiskBacking => {
@@ -717,10 +652,6 @@ fn delete_store(mut a: Actor, take name: String, mut events: List[launcher.Event
     }
 }
 
-// Removes the Place tenancy leaf `places/<P>/<I>` beneath `root` without following any
-// link, and removes `places/<P>` when empty. Returns true only once the leaf is gone; a
-// zero Place or incarnation, a link or non-directory at `places/<P>`, or an I/O failure
-// returns false.
 pub fn drop_place_dir(root: Dir, place: u64, incarnation: u64) -> bool waits {
     if place == 0u64 || incarnation == 0u64 {
         return false
@@ -766,7 +697,6 @@ pub fn drop_place_dir(root: Dir, place: u64, incarnation: u64) -> bool waits {
     gone
 }
 
-// Answers `PlaceDropped` only once the leaf is gone and no live child works in it.
 fn drop_place(mut a: Actor, place: u64, incarnation: u64, mut events: List[launcher.Event]) waits {
     for k in a.kids {
         if k.place == Some((place, incarnation)) {
@@ -778,10 +708,6 @@ fn drop_place(mut a: Actor, place: u64, incarnation: u64, mut events: List[launc
     }
 }
 
-// A removed group's listener closes, after the host asked for its store's deletion when it
-// retired it Delete.
-// Sends one answer on a dedicated capacity-1 RPC reply channel: never full; Closed means the
-// caller stopped waiting.
 fn reply_once[T: send](to: Sender[T], take value: T) {
     match channel.try_send(to, take value) {
         Ok(()) => (),
@@ -809,10 +735,6 @@ fn closed(mut a: Actor, take g: launcher.Group) {
     a.removes = take kept
 }
 
-// One host request, carried out in this process. Admission, assembly, collection and
-// cutover belong to launched groups; a group here has no deploy, so the host never asks
-// for them, and each is answered as a launcher that has none would answer it.
-// The digest of a Bucket fork dispatch alone: refused, never retried, here.
 fn unbrokered(dispatch: Bytes) -> Bytes {
     let d = std.sha256.hash(dispatch)
     let mut out: Bytes = list.with_capacity(32u64)
@@ -844,7 +766,6 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         },
         Bind(take g, take address) => list.push(mut events, Bound(take g, take address)),
         Close(take g) => closed(mut a, take g),
-        // A session's store is named by its id, which is its workdir and its Bucket prefix.
         DeleteStore(take name) => delete_store(mut a, take name, mut events),
         Start(take l) => start(mut a, take l, mut events),
         Stop(take c) => if let Some(i) = kid_index(a, c) {
@@ -853,8 +774,6 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         SuspendServing(take c) => if let Some(i) = kid_index(a, c) {
             stop_kid(mut a.kids[i])
         },
-        // A place task cannot be cut without its drain: a kill is the drain, which ends at
-        // the place's own grace deadline (§14.9).
         Kill(take c) => if let Some(i) = kid_index(a, c) {
             stop_kid(mut a.kids[i])
         },
@@ -890,11 +809,8 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         ),
         CutoverAck(_, _) => (),
         SelectServing(take c, cut) => select_serving(mut a, take c, cut),
-        // A place task here has no `places` stream, so nothing is ever asked of the host.
         PlacesAnswered(_, _, _) => (),
-        // No Front here shares a directory, so no key is ever sought.
         PlaceFound(_, _) => (),
-        // An in-process host has no `host.fleet.listen`, so it asks for no link helper.
         StartLink(_, _, _, _) => (),
         StageAssets(_, take attempt, ..)
             | StagePackages(
@@ -942,7 +858,6 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         StartJournal(..) => (),
         JournalDecision(..) => (),
         DevResult(..) | DrainForkReader(..) | ReapFork(..) | ForkLinkDecision(..) => (),
-        // No Bucket broker in process: the fork is terminally Unsupported here.
         ReadForkPoint(
             _,
             _,
@@ -986,8 +901,6 @@ fn apply_events(mut a: Actor, take events: List[launcher.Event]) -> List[launche
     take reqs
 }
 
-// Carries out the host's requests and applies the events they produce until the host
-// asks for nothing more, then rearms its timers and answers the routes it can.
 fn apply(mut a: Actor, take reqs: List[launcher.Request]) waits {
     let mut todo = take reqs
     while list.len(todo) > 0u64 {
@@ -1014,8 +927,6 @@ fn lease_of(k: Kid) -> Lease {
     Lease(status: latest.handle(k.status), dialer: take dialing)
 }
 
-// A child a lease may name: accepted by the host, not asked to stop and not draining by
-// its own idle stop. A route that finds the child draining waits for the next one.
 fn serves(k: Kid) -> bool {
     if !k.store_accepted {
         return false
@@ -1029,8 +940,6 @@ fn serves(k: Kid) -> bool {
     }
 }
 
-// A route is answered once the host has accepted a child of its group as Ready, and is
-// refused when its group is gone.
 fn answer_routes(mut a: Actor) waits {
     let mut kept: List[(String, AccessReply)] = list.new()
     while let Some((take name, take reply)) = list.pop(mut a.routes) {
@@ -1074,9 +983,6 @@ fn routed(a: Actor, name: String) -> bool noalloc {
     false
 }
 
-// A child reached Ready: the launcher reports the store it opened and the claim pair it
-// opened it under, as a hosted place does on its private endpoint. A store other than the
-// one the host recorded for the group is reported as a mismatch and the child is stopped.
 fn on_up(mut a: Actor, i: u64, take dialing: std.wsock.Dialer) waits {
     if a.kids[i].ready {
         return
@@ -1118,10 +1024,6 @@ fn on_up(mut a: Actor, i: u64, take dialing: std.wsock.Dialer) waits {
     apply(mut a, take reqs)
 }
 
-// How a hosted place's process would have ended: a clean stop exits 0 with its wake
-// report, a stop before Ready exits 0 without one, a forced drain or a failed start exits
-// 1. A start refused because the store is at another activation is answered first, as a
-// hosted place answers it on its private endpoint.
 fn end_of(
     ended: Result[runner.Ended, runner.StartError],
     readable: bool,
@@ -1156,8 +1058,6 @@ fn end_of(
     }
 }
 
-// What the routes waiting on a group get when its start failed: `Full` when operate's
-// sizing refused the start, as when this launcher refuses it (§14.2, §14.9 "Ends").
 fn start_refused(e: runner.StartError) -> Refused {
     match e {
         Open(_) => Failed(runner.start_text(e)),
@@ -1175,11 +1075,6 @@ fn start_refused(e: runner.StartError) -> Refused {
     }
 }
 
-// A child ended, after operate returned. A route waiting on its group makes a clean end
-// readable, so the host starts the next child at once (§14.3). A start that failed refuses
-// the routes waiting on its group only when the host does not start the group again at
-// once: a first failure is retried at once, and a start at 0 refused because genesis had
-// already run relaunches at the store's activation (§14.5 "Genesis").
 fn on_down(mut a: Actor, i: u64, take ended: Result[runner.Ended, runner.StartError]) waits {
     let k = list.remove(mut a.kids, i)
     let name = string.from(k.child.group.name)
@@ -1247,9 +1142,6 @@ fn report_retired(mut a: Actor, name: String, mut events: List[launcher.Event]) 
     a.retiring = take kept
 }
 
-// A failed shard's task ended with every place it ran (their handles were the shard's), so
-// the start it was deciding, the pin ops it held and its places are answered here: none of
-// them will hear from the shard again.
 fn shards_ended(mut a: Actor) waits {
     while let Ok((index, take why)) = channel.try_receive(a.deaths) {
         a.shards[index].failed = Some(string.from(why))
@@ -1282,7 +1174,6 @@ fn shards_ended(mut a: Actor) waits {
     }
 }
 
-// A queued start has no shard yet.
 fn queued(a: Actor, job: u64) -> bool noalloc {
     for l in a.pending {
         if l.job == job {
@@ -1331,7 +1222,6 @@ fn declared[K, V](
     store.finish(mut d, take table)
 }
 
-// The host store holds the session catalog beside the host's tables: one declaration.
 fn open_sessions(
     mut db: store.Db,
     max_places: u64,
@@ -1555,13 +1445,10 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         halting: false,
         unloaded: list.new(),
     )
-    // Hello is answered with an empty inventory, so the host starts every Dirty group and
-    // every passed due time (§14.5).
     apply(mut a, take hello)
     dispatch_start(mut a)
     let _ = channel.send(ready, Ok(()))
     let mut halted: Option[Sender[List[Unloaded]]] = None
-    // A Streamed host runs its janitor every `idle_poll_ms`; dropping the alarm cancels it.
     let mut janitor: Option[Task[()]] = match janitor_ms {
         Some(ms) => Some(janitor_alarm(tasks, clock, ms, me)),
         None => None,

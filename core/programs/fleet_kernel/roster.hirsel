@@ -1,6 +1,3 @@
-// One durable Fleet controller serializes edits. A row revision orders committed
-// updates for its node, including the terminal revocation. Pins and IDs are never reused:
-// a revoked row stays as a tombstone under its node but no longer counts as a member.
 pub type Status: codec + key + send = Invited | Serving | Draining | Revoked
 
 pub type Pin: codec + key + send {
@@ -55,7 +52,6 @@ pub fn socket_addr(a: Listen) -> Addr {
     )
 }
 
-/// A canonical ASCII enrollment label, zero-padded so roster rows remain copyable.
 pub opaque type Domain: codec + key + send via Inline[
     u8,
     63,
@@ -144,7 +140,7 @@ pub fn lookup(r: Roster, node: u64) -> Option[Member] {
     option.copied(map.get(r.rows, node))
 }
 
-/// The rows that are not revoked. Tombstones never count against a member bound.
+/// Excludes revoked tombstones, which never count against a member bound.
 pub fn live(r: Roster) -> u64 {
     let mut n = 0u64
     for (_, m) in r.rows {
@@ -155,8 +151,6 @@ pub fn live(r: Roster) -> u64 {
     n
 }
 
-// Called with controller-authenticated rows only. Equal revisions must name the
-// same commit. A conflicting enrollment cannot evict a live row or a tombstone.
 pub fn apply(mut r: Roster, m: Member) -> Result[(), RosterError] {
     if m.revision == 0 || m.listen.port == 0 {
         return Error(Conflict)
@@ -182,8 +176,7 @@ pub fn apply(mut r: Roster, m: Member) -> Result[(), RosterError] {
     Ok(())
 }
 
-/// Operator enrollment binds the pinned key to a new node before any network join.
-/// A known node, revoked or not, is never enrolled again; `members` bounds the live rows.
+/// A known node (revoked or not) is never enrolled again; `members` bounds live rows only.
 pub fn enroll(
     mut r: Roster,
     members: u64,

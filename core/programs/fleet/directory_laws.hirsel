@@ -1,11 +1,3 @@
-// Laws for the dedicated `Directory[K]` Place library (docs/spec/fleet.md FLT-5, rules D1-D6).
-// Covers:
-//   1. Two holders never both believe they hold term t (or overlapping authority) across a suspend / clock pause.
-//   2. A directory takeover waits W = ceil(L_max * (1+d)/(1-d)) on the replacement's boot_ns before granting a new term,
-//      while same-term renewals resume immediately and durable Place state survives takeover (D1, D4).
-//   3. A drift beyond d (config, declared, or observed via std.sim.world.drifting) is refused with DriftExceeded (D5).
-/// bug: Use monotonic mono_ns instead of suspend-inclusive boot_ns for leases, letting a paused old holder and a new holder both believe they hold authority after suspend.
-/// oracle: docs/spec/fleet.md FLT-5 D2/D3/D6 across std.sim.world.pause_at and opposite-sign drift bounds ±d.
 @test
 fn sim_directory_no_dual_holders_across_suspend(
     tasks: Tasks,
@@ -14,7 +6,6 @@ fn sim_directory_no_dual_holders_across_suspend(
     let ms: u64 = 1000000
     let lease_ns: u64 = 1000 * ms
     let drift_ppm: u64 = 200
-    // Exact W = ceil(1_000_000_000 * 1_000_200 / 999_800) = 1_000_400_081 ns.
     let expected_w: u64 = 1000400081
     let w = result.unwrap(lease_directory.lease_wait_ns(lease_ns, drift_ppm, Nanoseconds))
     if w != expected_w {
@@ -23,13 +14,10 @@ fn sim_directory_no_dual_holders_across_suspend(
     let (take world_in, clk_world) = std.sim.world.new(30561, 0, 0)
     let mut world = take world_in
     let mut clocks = std.sim.world.clocks(mut world)
-    // Worst-case opposite-sign drift within ±d: Directory runs fast (+200 ppm), Holder A runs slow (-200 ppm).
     let (_, clk_dir) = std.sim.world.drifting(mut clocks, 0, 0, 200)
     let (idx_a, clk_a) = std.sim.world.drifting(mut clocks, 0, 0, -200)
     let (_, clk_b) = std.sim.world.drifting(mut clocks, 0, 0, 0)
-    // Suspend Holder A for 1,200 ms across [100ms, 1300ms): its mono_ns freezes, while its boot_ns keeps advancing!
     std.sim.world.pause_at(mut clocks, idx_a, 100 * ms, 1300 * ms)
-    // Open a real durable Directory[u64] Place backed by store.Db.
     let mut db = result
         .unwrap(store.memory(
         clk_dir,
@@ -62,7 +50,6 @@ fn sim_directory_no_dual_holders_across_suspend(
     }
     let _ = result.unwrap(store.durable(mut db, initialized.ticket))
     let session = initialized.value
-    // Partition isolation check: key 1000 is outside [0, 999] -> OutOfPartition.
     let oop = lease_directory.durable_claim(
         mut db,
         handles,
@@ -84,7 +71,6 @@ fn sim_directory_no_dual_holders_across_suspend(
     if let Error(OutOfPartition) = oop {} else {
         fail("Directory[K] accepted key outside its keyspace partition")
     }
-    // At t=0: Holder A claims room 42 -> term 1.
     let a_send = std.clock.boot_ns(clk_a)
     let a_mono_start = host.mono_ns(clk_a)
     let grant_a = result
@@ -134,15 +120,12 @@ fn sim_directory_no_dual_holders_across_suspend(
     if !lease_directory.holder_holds_lease(lease_a, std.clock.boot_ns(clk_a)) {
         fail("Holder A should hold term 1 at t=0")
     }
-    // Drive clocks in a background driver task across Holder A's suspend window.
     let driver = task.spawn(
         tasks,
         bytes 65536,
         SimClockDriver(clocks: take clocks, tasks),
         run_sim_clocks,
     )
-    // At t = 900ms (Holder A is suspended, directory boot_ns ~ 900.18ms < W):
-    // Holder B tries to claim room 42 -> MUST be refused Held!
     host.sleep_until(clk_world, 900 * ms)
     let early_b = lease_directory.durable_claim(
         mut db,
@@ -165,8 +148,6 @@ fn sim_directory_no_dual_holders_across_suspend(
     if let Error(Held(_)) = early_b {} else {
         fail("Directory granted term 2 before W elapsed")
     }
-    // At t = 1,001ms: Directory boot_ns (~1,001.2ms) >= W, so Directory grants term 2 to Holder B.
-    // Meanwhile Holder A's boot_ns (~1,000.8ms) >= 1,000ms -> Holder A MUST ALREADY consider its lease expired!
     host.sleep_until(clk_world, 1001 * ms)
     let b_send = std.clock.boot_ns(clk_b)
     let grant_b = result
@@ -217,13 +198,9 @@ fn sim_directory_no_dual_holders_across_suspend(
     if !lease_directory.holder_holds_lease(lease_b, std.clock.boot_ns(clk_b)) {
         fail("Holder B should hold term 2")
     }
-    // Advance past Holder A's suspend [100ms, 1300ms) -> t = 1,350ms: Holder A wakes up!
     host.sleep_until(clk_world, 1350 * ms)
     let a_mono_after = host.mono_ns(clk_a)
     let a_boot_after = std.clock.boot_ns(clk_a)
-    // Confirm the suspend actually froze mono_ns (< lease_ns) while boot_ns kept counting (>= lease_ns)!
-    // A plausible bad implementation using mono_ns would see (a_mono_after - a_mono_start) < lease_ns
-    // and wrongly believe Holder A still holds term 1 concurrently with Holder B's term 2!
     if a_mono_after - a_mono_start >= lease_ns {
         fail("test setup: pause_at did not freeze Holder A mono_ns below lease_ns")
     }
@@ -235,7 +212,6 @@ fn sim_directory_no_dual_holders_across_suspend(
             "DUAL HOLDER BUG: paused Holder A still believes it holds term 1 while Holder B holds term 2",
         )
     }
-    // Also check Holder A's stale renewal of term 1 is refused Stale(2).
     let stale_renew = lease_directory.durable_renew(
         mut db,
         handles,
@@ -263,14 +239,11 @@ fn sim_directory_no_dual_holders_across_suspend(
     Ok(())
 }
 
-/// bug: Grant a new term immediately after a Directory[K] Place takeover without waiting W = ceil(L_max*(1+d)/(1-d)) on the replacement host's boot_ns, or stall same-term incumbent renewals during quarantine.
-/// oracle: docs/spec/fleet.md FLT-5 D1/D3/D4 durable takeover quarantine with SFU profile (L = 24s, d = 1,000 ppm, W = 24_048_048_049 ns).
 @test
 fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()] waits {
     let ms: u64 = 1000000
     let sfu_l: u64 = 24000000000u64
     let drift_ppm: u64 = lease_directory.DEFAULT_DRIFT_PPM
-    // Exact W for SFU profile: ceil(24_000_000_000 * 1_001_000 / 999_000) = 24_048_048_049 ns.
     let expected_w: u64 = 24048048049
     let w = result.unwrap(lease_directory.lease_wait_ns(sfu_l, drift_ppm, Nanoseconds))
     if w != expected_w {
@@ -279,12 +252,10 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     let (take world_in, clk_world) = std.sim.world.new(30562, 0, 0)
     let mut world = take world_in
     let mut clocks = std.sim.world.clocks(mut world)
-    // Old directory host D1 starts at boot_ns = 500s; replacement host D2 starts at unrelated boot_ns = 5s!
     let (_, clk_d1) = std.sim.world.drifting(mut clocks, 500000 * ms, 0, 0)
     let (idx_d2, clk_d2) = std.sim.world.drifting(mut clocks, 5000 * ms, 0, 200)
     let (_, clk_a) = std.sim.world.drifting(mut clocks, 10000 * ms, 0, -200)
     let (_, clk_b) = std.sim.world.drifting(mut clocks, 20000 * ms, 0, 0)
-    // Even if replacement D2 pauses briefly during quarantine, D2's boot_ns still advances accurately.
     std.sim.world.pause_at(mut clocks, idx_d2, 2000 * ms, 4000 * ms)
     let mut db = result
         .unwrap(store.memory(
@@ -318,7 +289,6 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     }
     let _ = result.unwrap(store.durable(mut db, initialized.ticket))
     let sess1 = initialized.value
-    // D1 grants room 7 to Holder A (term 1, L = 24s) -> durable L_max becomes 24s.
     let a_send1 = std.clock.boot_ns(clk_a)
     let _ = result
         .unwrap(lease_directory.durable_claim(
@@ -363,7 +333,6 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
         SimClockDriver(clocks: take clocks, tasks),
         run_sim_clocks,
     )
-    // At t = 1s: D1 crashes; replacement host D2 takes over the durable Directory[u64] Place!
     host.sleep_until(clk_world, 1000 * ms)
     let d2_takeover_boot = std.clock.boot_ns(clk_d2)
     let sess2 = result.unwrap(lease_directory.durable_takeover(mut db, handles, d2_takeover_boot))
@@ -372,8 +341,6 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
             "D4: takeover session did not set dir_epoch=2 and quarantine_until = takeover_boot + W(L_max, d)",
         )
     }
-    // D4 Rule: During quarantine (at t = 5s, only 4s after takeover):
-    //   (a) Same-term renewal by existing incumbent A resumes IMMEDIATELY!
     host.sleep_until(clk_world, 5000 * ms)
     let a_send2 = std.clock.boot_ns(clk_a)
     let renew_a = result
@@ -397,7 +364,6 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
         fail("D4: same-term renewal failed during takeover quarantine")
     }
     let lease_a = result.unwrap(lease_directory.holder_accept_grant(holder, a_send2, renew_a))
-    //   (b) Conflicting new-term claim on room 8 (or room 7) MUST be refused Quarantined!
     let q_res = lease_directory.durable_claim(
         mut db,
         handles,
@@ -423,7 +389,6 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     } else {
         fail("D4 VIOLATION: new term granted during takeover quarantine")
     }
-    // At t = 25,043 ms, D2's +200 ppm clock has advanced 24,047.8086 ms since takeover, less than W.
     host.sleep_until(clk_world, 25043 * ms)
     let still_q = lease_directory.durable_claim(
         mut db,
@@ -446,7 +411,6 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     if let Error(Quarantined(_)) = still_q {} else {
         fail("D4 VIOLATION: new term granted before full W elapsed (missing drift factor)")
     }
-    // At t = 25,044 ms, D2 has advanced 24,048.8088 ms. Quarantine has lifted and room 8 can be claimed.
     host.sleep_until(clk_world, 25044 * ms)
     let ok_8 = result
         .unwrap(lease_directory.durable_claim(
@@ -470,7 +434,6 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     if ok_8.term != 1 || ok_8.dir_epoch != 2 {
         fail("new term claim on room 8 failed after quarantine wait W")
     }
-    // Room 7 is still held by A, which renewed at t = 5 s for 24 s.
     let held_7 = lease_directory.durable_claim(
         mut db,
         handles,
@@ -492,7 +455,6 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     if let Error(Held(_)) = held_7 {} else {
         fail("room 7 renewed during quarantine was prematurely stolen before its new W elapsed")
     }
-    // At t = 29.05 s, A's renewed lease and D2's exclusion wait have elapsed. B can claim term 2.
     host.sleep_until(clk_world, 29050 * ms)
     if lease_directory.holder_holds_lease(lease_a, std.clock.boot_ns(clk_a)) {
         fail("Holder A still believed renewed lease was valid after W elapsed")
@@ -523,14 +485,11 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     Ok(())
 }
 
-/// bug: Accept a partition config or lease holder whose clock drift exceeds the fleet bound d, allowing unsafe lease overlap.
-/// oracle: docs/spec/fleet.md FLT-5 D5 drift refusal across config validation, declared drift, and observed std.sim.world.drifting clocks.
 @test
 fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
     let ms: u64 = 1000000
     let lease_ns: u64 = 5000 * ms
     let d_limit: u64 = 200
-    // 1. Config drift beyond MAX_DRIFT_PPM or >= PPM MUST be refused.
     if let Error(
         DriftExceeded(_, _),
     ) = lease_directory.lease_wait_ns(
@@ -564,7 +523,6 @@ fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
     ) {} else {
         fail("sim_directory_new accepted excessive drift_ppm")
     }
-    // 2. Valid partition with d = 200 ppm; test hosts with in-bound drift vs out-of-bound drift in std.sim.world.
     let (take world_in, clk_world) = std.sim.world.new(30563, 0, 0)
     let mut world = take world_in
     let mut clocks = std.sim.world.clocks(mut world)
@@ -588,7 +546,6 @@ fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
         100u64,
         std.clock.boot_ns(clk_dir),
     ))
-    // 2a. Declared drift beyond d is refused immediately at claim.
     let bad_decl = lease_directory.sim_directory_claim(
         mut dir,
         std.clock.boot_ns(clk_dir),
@@ -612,7 +569,6 @@ fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
     } else {
         fail("D5: Directory accepted claim declaring drift beyond d")
     }
-    // 2b. Three hosts claim keys at t=0 claiming drift <= d; two actually drift at ±5000 ppm (25x over d!).
     let _ = result
         .unwrap(lease_directory.sim_directory_claim(
         mut dir,
@@ -672,7 +628,6 @@ fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
     )
     host.sleep_until(clk_world, 2000 * ms)
     let dir_now = std.clock.boot_ns(clk_dir)
-    // Good host (-150 ppm vs dir +100 ppm: both within ±200 ppm) renews cleanly!
     let ok_good = result
         .unwrap(lease_directory.sim_directory_renew(
         mut dir,
@@ -695,7 +650,6 @@ fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
     if ok_good.term != 1 || ok_good.seq != 1 {
         fail("in-bound drifting host failed to renew")
     }
-    // Slow-drifting host (-5000 ppm, beyond d=200 ppm) MUST be refused DriftExceeded!
     let ref_slow = lease_directory.sim_directory_renew(
         mut dir,
         dir_now,
@@ -721,7 +675,6 @@ fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
     } else {
         fail("D5 VIOLATION: Directory accepted slow host drifting at -5000 ppm beyond d=200 ppm")
     }
-    // Fast-drifting host (+5000 ppm, beyond d=200 ppm) MUST be refused DriftExceeded!
     let ref_fast = lease_directory.sim_directory_renew(
         mut dir,
         dir_now,
@@ -747,7 +700,6 @@ fn sim_directory_refuses_drift_beyond_d(tasks: Tasks) -> Result[(), ()] waits {
     } else {
         fail("D5 VIOLATION: Directory accepted fast host drifting at +5000 ppm beyond d=200 ppm")
     }
-    // Regressed boot clock on good host MUST also be refused DriftExceeded!
     let ref_regress = lease_directory.sim_directory_renew(
         mut dir,
         dir_now + 1000 * ms,
@@ -818,8 +770,6 @@ fn regression_renew(seq: u64, holder_boot_ns: u64) -> lease_directory.RenewReq[u
     )
 }
 
-/// bug: Repeating a renewal extends the lease despite reusing an accepted sequence.
-/// oracle: FLT-5 D6 refuses every sequence at or below the last accepted sequence.
 @test
 fn directory_refuses_repeated_renewal() -> Result[(), ()] {
     let cfg = regression_config()
@@ -840,8 +790,6 @@ fn directory_refuses_repeated_renewal() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: A claim alone grants forwarding time before a successful renewal.
-/// oracle: CAS-5 and FLT-5 D6 give zero forwarding time on a reservation.
 @test
 fn directory_claim_reserves_without_granting_time() -> Result[(), ()] {
     let session = lease_directory.DirSession(
@@ -872,8 +820,6 @@ fn directory_claim_reserves_without_granting_time() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: A term or writer epoch wraps at the end of the u64 range.
-/// oracle: FLT-5 D3 requires refusal before either increment can overflow.
 @test
 fn directory_term_does_not_wrap() -> Result[(), ()] {
     let meta = regression_meta()
@@ -898,8 +844,6 @@ fn directory_term_does_not_wrap() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: Reopening a writer wraps the durable directory epoch at u64::MAX.
-/// oracle: FLT-5 D3 requires refusal when the next epoch is unrepresentable.
 @test
 fn directory_epoch_does_not_wrap() -> Result[(), ()] {
     let mut meta = regression_meta()
@@ -910,8 +854,6 @@ fn directory_epoch_does_not_wrap() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: Releasing a renewed incumbent during quarantine discards its new exclusion.
-/// oracle: FLT-5 D3/D4/D6 require the successor to wait for both the quarantine and the renewed exclusion.
 @test
 fn directory_quarantine_renewal_preserves_exclusion_on_release() -> Result[(), ()] {
     let mut meta = regression_meta()

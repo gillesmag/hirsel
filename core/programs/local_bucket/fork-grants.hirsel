@@ -1,5 +1,3 @@
-// Access keys installed by the private host control pipe. A restart drops the
-// in-memory grants. Revocation is serialized with dispatch by the engine task.
 pub type ForkGrant: codec + send = Scratch(Bytes) | StoreOpener(u64)
 
 pub type ForkGrantRequest: codec + send {

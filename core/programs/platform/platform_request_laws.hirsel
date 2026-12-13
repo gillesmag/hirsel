@@ -1,9 +1,3 @@
-// L49 `operator_request_identity` (launch.md "The operator socket"): a deploy is named by
-// its client's 16-byte request ID D, durably. A Begin retried with the same D after the host
-// is lost gets the recorded outcome and admits nothing; the same D with other content is a
-// Conflict; an upload whose connection closes before its end releases its attempt, and the
-// same Begin admits again under a fresh attempt; Status(D) still reports an installed
-// request after a later deploy of the group.
 @test
 fn operator_request_identity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -42,7 +36,6 @@ fn operator_request_identity(c: Clock, rnd: Random) -> Result[(), ()] waits {
         admits(b) == 2u64 && !same_attempt(a1, b.a),
         "L49: the repeated Begin did not admit again under a fresh attempt",
     )
-    // The second request reaches its own deploy row; the first's Status is unchanged.
     let mut ev: List[launcher.Event] = list.new()
     list.push(mut ev, Admitted(b.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), ""))
     feed(mut b, take ev)
@@ -56,7 +49,6 @@ fn operator_request_identity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// The Begin input that deploys `input` without the law gate.
 fn ungated(input: operator.Input) -> operator.BeginInput {
     match input {
         RecoveredInput(_) => fail("a restored child requires a fresh registration"),
@@ -83,8 +75,6 @@ fn wake_host_ordered_suspend_skips_backoff(c: Clock, rnd: Random) -> Result[(), 
             pump(mut r, take reqs)
             finish(mut r, child, Signal(signal), None)
             expect(is_dirty(r, "ordered", 2u64), "ordered end must reopen the Dirty Store")
-            // The replacement is killed within the drain grace period. This is its birth's
-            // first unordered end, so the next start needs no tick or advance of the clock.
             crash(mut r, "ordered")
             expect(is_dirty(r, "ordered", 3u64), "ordered end charged restart backoff")
             crash(mut r, "ordered")
@@ -269,8 +259,6 @@ fn operator_capture_crash_restores_ordinary(c: Clock, rnd: Random) -> Result[(),
     Ok(())
 }
 
-// The same private state path can acquire a new catalog while old receipts survive.
-// Check the guard at host dispatch, including a Begin that could otherwise reserve D.
 @test
 fn replaced_catalog(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] waits {
     let mut prefix = string.with_capacity(64u64)
@@ -335,8 +323,6 @@ fn original_subject(r: Rig, d: Bytes, name: String) -> operator.Precondition wai
     must(subject_of(r.h, name), "read target")
 }
 
-// Registers `spec` under request `d` with NEW attested, on a new connection; the rig's
-// attempt becomes the one the host assigned. Gives the connection.
 fn register_as(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 waits {
     register_input_as(mut r, d, take spec, AttestedInput(image_two()))
 }
@@ -372,8 +358,6 @@ fn register_input_as(
     conn
 }
 
-// Reserve the journal's remaining room with an open keyed claim. The claim's admission
-// frame stays below the checkpoint threshold, so the boundary has no background cut race.
 fn exhaust_catalog_journal(mut db: store.Db, limit: u64) -> store.ClaimCompletion waits {
     let key = store.ClaimKey(
         op: b"fixture",
@@ -522,7 +506,6 @@ fn catalog_refusal_ends_attachment(
     Ok(())
 }
 
-// A group g serving at gen 1 whose release memory allowance is `memory`, by `author`.
 fn admission_case(c: Clock, rnd: Random, memory: Option[u64], author: Author) -> Rig waits {
     let mut r = rig(c, rnd, 4u64)
     let spec = NewGroup(
@@ -543,17 +526,8 @@ fn admission_case(c: Clock, rnd: Random, memory: Option[u64], author: Author) ->
     r
 }
 
-// L48 `deploy_admission_policy` (launch.md "Publish and assemble"): the host relays a
-// deploy's admission and decides its approvals from the verified summary before the image
-// is assembled. OLD and NEW serve side by side through the cutover, so their root limits
-// together must fit the group's memory; a nonempty grant diff holds the request until a
-// person decides on exactly that diff; nonempty approval text needs the operator's confirmation of exactly that text;
-// an untrusted author publishes source only. A refused admission is released and leaves no
-// Preparing row, no helper child and no Assemble. A slow upload waits while another group's
-// child end and a collection go through the host.
 @test
 fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    // Overlap memory: 60 + 50 > 100 is refused; 50 + 50 fits.
     let mut r = admission_case(c, rnd, Some(100u64), Trusted)
     admit_new(mut r, summary_of(60u64, 50u64, launcher.no_grants()), "")
     expect(
@@ -576,11 +550,6 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     admit_new(mut r, summary_of(50u64, 50u64, launcher.no_grants()), "")
     expect(asked_of(r, 4u64) == 1u64, "memory: an admission that fits is assembled")
-    // A grant diff against OLD's recipe (one Net rule gained): the request releases its
-    // attempt and waits for a person's decision on exactly that diff, naming the authority,
-    // and nothing is assembled until then. The owner may leave; a decision on another diff
-    // is refused; the exact approval, on any connection, repeats the admission, which the
-    // same diff then passes.
     let mut r2 = admission_case(c, rnd, None, Trusted)
     let net = grants_of("Net=tcp:example.org:443", "")
     let owner = begin_new(mut r2)
@@ -626,7 +595,6 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut second2, Admitted(r2.a, image_two(), summary_of(1u64, 1u64, clone(net)), ""))
     feed(mut r2, take second2)
     expect(asked_of(r2, 4u64) == 1u64, "grant: the approved diff was not assembled")
-    // A refusal fails the request; a later Begin supersedes one still waiting.
     let mut r7 = admission_case(c, rnd, None, Trusted)
     let _ = begin_new(mut r7)
     let no_d: Bytes = clone(r7.req)
@@ -654,8 +622,6 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
         is_failed(status_of(mut r7, sup_d), DeniedClass) && admits(r7) == 3u64,
         "grant: a later Begin did not supersede the request awaiting a decision",
     )
-    // Approval text: no Assemble until the operator confirms exactly that text; then the
-    // assembled deploy is Preparing, its reservation released and OLD's describe started.
     let mut r3 = admission_case(c, rnd, None, Trusted)
     admit_new(mut r3, summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib")
     expect(asked_of(r3, 4u64) == 0u64, "confirm: assembled before the confirmation")
@@ -674,7 +640,6 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
         }
     }
     expect(shown, "confirm: the operator was not sent the display for verified R")
-    // A hash of other text is refused and ends the exchange, which releases the attempt.
     let first = r3.conn
     let d3: Bytes = clone(r3.req)
     let a3 = r3.a
@@ -683,7 +648,6 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
         asked_of(r3, 4u64) == 0u64 && errored(r3, first, DeniedClass) && asked_of(r3, 5u64) == 2u64,
         "confirm: a different text confirmed, or its closed exchange kept the attempt",
     )
-    // The same Begin again repeats the admission under a fresh attempt.
     let before = r3.a
     let again: Bytes = clone(r3.req)
     let _ = begin_with(mut r3, again, AttestedInput(image_two()))
@@ -702,8 +666,6 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let a4 = r3.a
     send(mut r3, c3, ConfirmAsk(d4, a4, digest_bytes("foreign: lib")))
     expect(asked_of(r3, 4u64) == 1u64, "confirm: the hash of the exact text assembles")
-    // A complete input whose owner left before the display: nobody can confirm it, so the
-    // attempt is released, and the same Begin is shown the display under a fresh attempt.
     let mut r6 = admission_case(c, rnd, None, Trusted)
     let gone = begin_new(mut r6)
     recipe_missed(mut r6, gone, b"recipe")
@@ -748,9 +710,6 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
         still_preparing(r3) && helpers_started(r3) == 1u64,
         "confirm: the held deploy did not prepare after its row is durable",
     )
-    // A slow upload: the verifier asked for objects in two parts and half are sent; another
-    // group's child ends and a collection runs while the attempt waits for the rest. The
-    // admission keeps its Need parts and still relays the remaining bytes.
     let mut r5 = admission_case(c, rnd, None, Trusted)
     add(mut r5, "k", "t")
     op_wake(mut r5, "k")
@@ -786,7 +745,6 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
         }
     }
     expect(
-        // The root's recipe Need, then the two relayed parts.
         needs == 3u64 && option.is_none(error_on(r5, up)),
         "slow upload: the operator was not relayed both Need parts",
     )
@@ -812,7 +770,6 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     expect(sent == 12u64, "slow upload: the host did not relay both chunks and the end")
     unplug(mut r5)
-    // An untrusted author attests nothing.
     let mut r4 = admission_case(c, rnd, None, Untrusted)
     let denied = begin_new(mut r4)
     expect(
@@ -897,13 +854,8 @@ fn observe_group(mut r: Rig, name: String) -> operator.Precondition waits {
     fail("expected PreconditionAnswer")
 }
 
-// An abandoned post-approval creation expires once unowned past its admission deadline
-// and frees its name, tenant quota slot and listener. Observation never fails a
-// Held creation, and a carried-over group without a name_generations row still reports
-// its incarnation.
 @test
 fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    // 1. ObserveGroupAsk reclaims an abandoned post-approval creation after restart past deadline.
     let mut r = rig(c, rnd, 4u64)
     let cap = must(set_quota(mut r.h, "t", workload_quota(1u64, 1u64, None, None), r.now), "quota")
     pump(mut r, take cap)
@@ -912,13 +864,11 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let inc1 = option.unwrap(must(group_row(r.h, "abandoned"), "reserved group")).incarnation
     hang_up(mut r, c1)
     let mut b = restart(take r, 4u64)
-    // Before deadline: reservation still holds.
     let before = observe_group(mut b, "abandoned")
     expect(
         before.predecessor == Some(0u64) && before.generation == inc1 && !closed(b, "abandoned"),
         "abandoned creation expired before deadline",
     )
-    // Past deadline: ObserveGroupAsk expires d1 and frees name, quota and listener.
     b.now = Now(wall_ms: b.now.wall_ms + 600000u64, mono_ns: b.now.mono_ns)
     let after = observe_group(mut b, "abandoned")
     expect(
@@ -933,15 +883,12 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
         option.is_none(must(group_row(b.h, "abandoned"), "group")) && closed(b, "abandoned"),
         "expired creation leaked group or listener",
     )
-    // Re-registering the same name, tenant (quota=1) and listener under a new D succeeds.
     let d2 = request_id(102u64)
     let _ = register_as(mut b, d2, registration("abandoned"))
     expect(admits(b) == 1u64, "re-registration after expiry failed to reclaim quota/name")
-    // Old D with a different intent is still a Conflict.
     let conflict = register_as(mut b, d1, other_registration("abandoned"))
     expect(errored(b, conflict, ConflictClass), "expired D accepted a different intent")
     unplug(mut b)
-    // 2. RegisterAsk directly also reclaims an abandoned past-deadline creation.
     let mut r2 = rig(c, rnd, 4u64)
     let cap2 = must(
         set_quota(mut r2.h, "t", workload_quota(1u64, 1u64, None, None), r2.now),
@@ -981,7 +928,6 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let _ = register_as(mut r2, request_id(105u64), registration("direct"))
     expect(admits(r2) == 2u64, "re-register after direct expiry did not succeed")
     unplug(mut r2)
-    // 3. ObserveGroupAsk does not fail a Held registering request past deadline.
     let mut r3 = rig(c, rnd, 4u64)
     let d_held = request_id(106u64)
     let c_held = register_as(mut r3, d_held, registration("held-reg"))
@@ -1005,7 +951,6 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "ObserveGroupAsk failed a Held registering request",
     )
     unplug(mut r3)
-    // 4. Carried-over catalog without name_generations still reports the group's incarnation.
     let mut r4 = rig(c, rnd, 4u64)
     add(mut r4, "legacy", "t")
     let legacy_inc = option.unwrap(must(group_row(r4.h, "legacy"), "legacy")).incarnation
@@ -1417,9 +1362,6 @@ fn workload_retains_exit_of_the_selected_generation(c: Clock, rnd: Random) -> Re
     Ok(())
 }
 
-// `ps` and `status` project a parked Place from the host catalog (launch.md "Observing
-// workloads"): observing a group whose place stopped clean sends the launcher nothing, leaves
-// its wake row Clean (no wake, no Dirty lease) and still reports the group, as Cold.
 @test
 fn observing_a_parked_place_leaves_it_parked(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -1468,10 +1410,6 @@ fn already_at_on(r: Rig, conn: u64) -> Option[(Bytes, Bytes)] {
     None
 }
 
-// B8 idempotence receipt: once a group installs `(recipe, desired_digest)`, a repeated
-// Begin with a new request ID returns `AlreadyAt` with zero admission and no RequestRow,
-// while `--request-id` dedup still replays the original installed request, and any change
-// to recipe, desired catalog bytes, or Foreign/Exec approvals admits normally.
 @test
 fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -1483,11 +1421,9 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
     answer(mut r, old, CutInstalled(2u64, true))
     let first: Bytes = clone(r.req)
     expect(is_installed(phase_on(r, r.conn)), "B8: initial deploy did not install")
-    // Restart to confirm installed recipe & desired_digest survive durably in the catalog.
     let mut b = restart(take r, 4u64)
     let expected_spec = fixture_policy(b, "g")
     let expected_digest = release_desired_digest("g", expected_spec, list.new(), list.new())
-    // 1. New request ID with identical (recipe, desired_digest) -> AlreadyAt, 0 admits, no RequestRow.
     let dup_id = request_id(901u64)
     let dup_conn = begin_with(mut b, dup_id, AttestedInput(image_two()))
     let Some((got_recipe, got_digest)) = already_at_on(b, dup_conn) else {
@@ -1499,13 +1435,11 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
     )
     send(mut b, 902u64, StatusAsk(clone(dup_id)))
     expect(errored(b, 902u64, UnknownRequestClass), "B8: AlreadyAt created a redundant RequestRow")
-    // 2. Original request ID still replays InstalledPhase (--request-id dedup preserved).
     let replay = begin_with(mut b, first, AttestedInput(image_two()))
     expect(
         is_installed(phase_on(b, replay)) && admits(b) == 0u64,
         "B8: original request ID did not replay Installed",
     )
-    // 3. Changing desired catalog bytes triggers a normal admission (not AlreadyAt).
     let mut changed_spec = fixture_policy(b, "g")
     changed_spec.desired = b"changed desired policy"
     let target_desired = must(subject_of(b.h, "g"), "read subject")
@@ -1530,7 +1464,6 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
     )
     hang_up(mut b, desired_conn)
     b.now = Now(wall_ms: b.now.wall_ms + DEFAULT_ADMISSION_MS + 1u64, mono_ns: b.now.mono_ns)
-    // 4. Changing Foreign/Exec approvals triggers a normal admission (not AlreadyAt).
     let target_foreign = must(subject_of(b.h, "g"), "read subject")
     let mut foreign_lines: List[String] = list.new()
     list.push(mut foreign_lines, "Foreign=app@1/main/I")
@@ -1556,7 +1489,6 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
     )
     hang_up(mut b, foreign_conn)
     b.now = Now(wall_ms: b.now.wall_ms + DEFAULT_ADMISSION_MS + 1u64, mono_ns: b.now.mono_ns)
-    // 5. Changing recipe triggers a normal admission (not AlreadyAt).
     let changed_recipe_conn = begin_with(mut b, request_id(905u64), AttestedInput(image_three()))
     expect(
         option.is_none(already_at_on(b, changed_recipe_conn)) && admits(b) == 3u64,
@@ -1789,9 +1721,6 @@ fn operator_quota_clear_retries_queued_wake(c: Clock, rnd: Random) -> Result[(),
     Ok(())
 }
 
-// A Store has no managed archive: a Register, a Begin and a saved Stack root that name
-// pitr_days are refused as InvalidRetention before anything is recorded, even when the
-// reviewed member asks for the same days.
 @test
 fn pitr_registration_is_refused(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -1862,7 +1791,6 @@ fn pitr_registration_is_refused(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// A Stack whose roots each register a new group that keeps 30 days of PITR history.
 fn pitr_register_stack(r: Rig) -> operator.Ask waits {
     let mut roots: List[operator.StackRoot] = list.new()
     let mut i = 0u64
@@ -1902,7 +1830,6 @@ fn pitr_register_stack(r: Rig) -> operator.Ask waits {
     ))
 }
 
-// The RecipeKey Needs the host has sent on `conn`.
 fn recipe_needs(r: Rig, conn: u64) -> u64 {
     let mut n = 0u64
     for x in got_on(r, conn) {
@@ -1917,9 +1844,6 @@ fn recipe_needs(r: Rig, conn: u64) -> u64 {
     n
 }
 
-// The launcher's code store lacks the root R the current attested admission names, so the
-// host asks the operator on `conn` for R exactly once. The operator streams `recipe`, and
-// the admission reopens as Attested under the same attempt with its objects still to upload.
 fn recipe_missed(mut r: Rig, conn: u64, recipe: Bytes) waits {
     let a = r.a
     let d = clone(r.req)
@@ -1937,10 +1861,6 @@ fn recipe_missed(mut r: Rig, conn: u64, recipe: Bytes) waits {
     expect(streamed, "the streamed root was not admitted as Attested under its attempt")
 }
 
-// Bug: the host took every non-busy Invalid for a missing recipe, so a recipe the launcher
-// holds but refuses was fetched from the operator and refused again. Law: the launcher
-// refuses request `conn`'s attested root with `why`, and the host fails it at once without
-// asking for the recipe.
 fn recipe_refused(mut r: Rig, conn: u64, why: String) waits {
     let before = recipe_needs(r, conn)
     let a = r.a
@@ -1948,9 +1868,6 @@ fn recipe_refused(mut r: Rig, conn: u64, why: String) waits {
     expect(recipe_needs(r, conn) == before, "the host asked for a recipe the launcher refused")
 }
 
-// L51 `genesis_start_failure_ends_wait` (launch.md "Registering a group"): the genesis start
-// ends before its Store opens, and so does its immediate retry. The registration is
-// Installed with the start failure instead of waiting for a later start.
 @test
 fn genesis_start_failure_ends_wait(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)

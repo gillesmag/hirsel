@@ -1,5 +1,3 @@
-// Outstanding controller requests and witness-side target probes are both bounded
-// by membership. The envelope supplies the identity of every sender.
 type WitnessSlot {
     probe: disruption.Probe,
     deadline: u64,

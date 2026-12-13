@@ -1,8 +1,3 @@
-// L53 `untrusted_source_admission` (launch.md "What an untrusted author submits", "Publish
-// and assemble" step 1): an untrusted author's source is checked by the host before any
-// compile. A tree granting Foreign or Exec, and any source for a recording group, is
-// Denied without an Admit; bytes that are no tree are Invalid; a plain tree goes to Admit,
-// and a refused compile fails the request Uncompiled with the checker's diagnostics.
 @test
 fn untrusted_source_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = admission_case(c, rnd, None, Untrusted)
@@ -38,7 +33,6 @@ fn untrusted_source_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
         ),
         "untrusted: a refused compile did not fail the request Uncompiled with its diagnostics",
     )
-    // A recording group's source is refused before any compile.
     let mut rec = rig(c, rnd, 4u64)
     let spec = NewGroup(
         name: "g",
@@ -65,10 +59,6 @@ fn untrusted_source_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// `gated_source_admission` (launch.md "The law gate"): a Begin source's gate asks the
-// launcher to run the tree's tests before it admits. A gated source goes to Admit with the
-// gate set, and a Red verdict fails the request with class Red and the failing tests and
-// assembles nothing.
 @test
 fn gated_source_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = admission_case(c, rnd, None, Trusted)
@@ -104,10 +94,6 @@ fn gated_source_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// `begin_source_limits` (launch.md "Source by content", "Limits"): a source Begin's
-// manifest is valid exactly at 1 MiB and Invalid one byte over it, and its files are
-// valid exactly at 4 MiB in all and Invalid one byte over that. The launcher-side tree
-// limit (5 MiB) is covered beside the launcher that enforces it.
 @test
 fn begin_source_limits(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = admission_case(c, rnd, None, Trusted)
@@ -184,9 +170,6 @@ fn operator_settings_keep_socket_and_launcher_bounds_separate() -> Result[(), ()
     Ok(())
 }
 
-// A manifest whose codec length is exactly `bytes`, padded in one grant string.
-// The empty manifest is 21 bytes (five u32 fields plus one package byte); one grant
-// adds its four-byte length beside its bytes, so the pad is `bytes - 25`.
 fn padded_manifest(n: u64) -> operator.Input {
     let mut grants: List[String] = list.new()
     let mut grant = string.new()
@@ -206,7 +189,6 @@ fn padded_manifest(n: u64) -> operator.Input {
     SourceInput(take out)
 }
 
-// Split the content so neither file alone exceeds the limit.
 fn source_content(n: u64) -> operator.Input {
     let mut files: List[(String, Bytes)] = list.new()
     list.push(mut files, file("a.hirsel", bytes_of(n - 2u64, 97u8)))
@@ -214,14 +196,12 @@ fn source_content(n: u64) -> operator.Input {
     manifest_input(list.new(), take files)
 }
 
-// A source input: a manifest of no files publishing with `grant`.
 fn source_of(grant: String) -> operator.Input {
     let mut grants: List[String] = list.new()
     list.push(mut grants, string.from(grant))
     manifest_input(take grants, list.new())
 }
 
-// A source input whose manifest names `files`, in path order, by digest and length.
 fn manifest_input(take grants: List[String], files: List[(String, Bytes)]) -> operator.Input {
     let mut named: List[launcher.ManifestFile] = list.new()
     for (path, content) in files {
@@ -251,8 +231,6 @@ fn file(path: String, content: Bytes) -> (String, Bytes) {
     (string.from(path), clone(content))
 }
 
-// The blob digests connection `conn` was asked for, over every Need part, and whether the
-// last part came.
 fn needed_on(r: Rig, conn: u64) -> (List[Bytes], bool) {
     let mut keys: List[Bytes] = list.new()
     let mut done = false
@@ -269,7 +247,6 @@ fn needed_on(r: Rig, conn: u64) -> (List[Bytes], bool) {
     (keys, done)
 }
 
-// The tree the latest Admit carried, if it carried a source.
 fn admitted_tree(r: Rig) -> Option[launcher.Tree] {
     let mut out: Option[launcher.Tree] = None
     for q in r.asked {
@@ -283,7 +260,6 @@ fn admitted_tree(r: Rig) -> Option[launcher.Tree] {
     out
 }
 
-// Sends `chunk` and then, when `end`, EndInput for the rig's latest request.
 fn upload(mut r: Rig, chunk: Bytes, end: bool) waits {
     let conn = r.conn
     let d: Bytes = clone(r.req)
@@ -296,7 +272,6 @@ fn upload(mut r: Rig, chunk: Bytes, end: bool) waits {
     }
 }
 
-// The rig's admitted source deploy goes through to Installed, as `prepared` drives NEW.
 fn install_admitted(mut r: Rig, old: launcher.Child) waits {
     let mut events: List[launcher.Event] = list.new()
     list.push(
@@ -351,11 +326,6 @@ fn both_bytes(a: Bytes, b: Bytes) -> Bytes {
     out
 }
 
-// `source_by_content` (launch.md "Source by content"): a Begin names its files by digest,
-// and the host asks only for the blobs the group's set lacks, once per digest; an empty
-// file is never asked for. The blobs may cross Data frames; the Admit carries the tree
-// assembled from them. Once the source is installed, a second Begin of the unchanged tree
-// is answered AlreadyAt, and a changed tree of held blobs is asked for nothing and admits.
 @test
 fn source_by_content(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = admission_case(c, rnd, None, Trusted)
@@ -406,8 +376,6 @@ fn source_by_content(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     install_admitted(mut r, old)
     expect(is_installed(phase_on(r, first)), "content: the source deploy was not Installed")
-    // The group already runs this tree: the second Begin is answered AlreadyAt without
-    // asking for a blob or admitting again.
     let second = begin_with(mut r, request_id(62u64), input)
     let (again, _) = needed_on(r, second)
     let mut already = false
@@ -420,7 +388,6 @@ fn source_by_content(c: Clock, rnd: Random) -> Result[(), ()] waits {
         already && list.len(again) == 0u64 && admits(r) == 1u64,
         "content: a second Begin of the unchanged tree was not answered AlreadyAt without blobs",
     )
-    // A changed tree of the blobs the group already holds is asked for none and admits.
     let mut moved: List[(String, Bytes)] = list.new()
     list.push(mut moved, file("m/a.hirsel", a_bytes))
     list.push(mut moved, file("m/c.hirsel", b_bytes))
@@ -434,10 +401,6 @@ fn source_by_content(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// `source_blob_checked` (launch.md "Source by content"): each blob is hashed when its last
-// byte arrives. Bytes that do not match the digest fail the request Invalid naming the path,
-// a byte past the last needed blob fails it the same way, and an input that ends within a
-// blob is Invalid; none is sent to Admit.
 @test
 fn source_blob_checked(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = admission_case(c, rnd, None, Trusted)
@@ -485,11 +448,6 @@ fn source_blob_checked(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// `source_blobs_rooted_across_crash` (launch.md "Source by content", catalog crash law): a
-// blob is committed with its request unfinished, so it is rooted from the transaction that
-// writes it. After a crash between Data and Installed the blob is still there and still
-// rooted; when the request then fails, its own blob goes in that transaction while the
-// installed source's blobs, including one the failed request also named, stay.
 @test
 fn source_blobs_rooted_across_crash(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = admission_case(c, rnd, None, Trusted)
@@ -616,7 +574,6 @@ fn source_refusals(c: Clock, rnd: Random) waits {
         helper_child(old, PreviewMode(a, list.new())),
         preview_answer(image_two(), release_two()),
     )
-    // OLD holds the attempt, so each refusal aborts it and is recorded on its answer.
     old_says(mut r, old, PlaceAborted)
     expect(
         phase_failed(
@@ -655,7 +612,6 @@ fn source_refusals(c: Clock, rnd: Random) waits {
     source_admitted(mut r, launcher.no_grants())
     assembled_new(mut r)
     let mut newer = describe_answer()
-    // Describe's u32 layout follows its four-byte marker.
     let mut at = 4u64
     let supported = result.unwrap(std.codec.take_u32(newer, mut at))
     let layout = supported + 1u32

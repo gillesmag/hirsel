@@ -14,8 +14,6 @@ fn has_seed_binding(bindings: List[launcher.Binding]) -> bool {
     )
 }
 
-// Seed is fetched during grant construction, including before a packed child's Started.
-// Resolve the exact execution that is being started and the assembly it was assigned.
 fn seed_assignment(
     h: Host,
     c: launcher.Child,

@@ -157,7 +157,6 @@ fn restored_report(
     restored_report_of(registered, registered.child, desc, claim)
 }
 
-// The open of `opened`, whose read evidence names the same Store as the report.
 fn restored_report_of(
     registered: store.Restored,
     opened: store.StoreId,
@@ -426,8 +425,6 @@ fn test_la11_host_adopts_restored_child(
             report.release = image_two()
         }
         if case == 3 {
-            // Same Store, release contract and claim. The worker reports the
-            // Describe of a different admitted executable.
             report.describe = result.unwrap(runner.encode_describe(describe_of(image_two())))
         }
         let replies = apply(mut fixture, Got(Placed(clone(ch), PlaceOpened(clone(report)))))
@@ -437,7 +434,6 @@ fn test_la11_host_adopts_restored_child(
         )
         expect(restored_routed(fixture.h) == (case == 4), "route did not follow durable acceptance")
         if case == 4 {
-            // The launcher replays the child's retained PlaceOpened after the host's Hello.
             let mut recovered_host = restart(take fixture, 2)
             expect(
                 saw_accept(recovered_host.asked),
@@ -497,7 +493,6 @@ fn assemble_prefix_of(r: Rig, a: launcher.Attempt) -> Option[Option[launcher.Cod
     take found
 }
 
-// Compare two `Option[CodePrefix]` values field-by-field (`CodePrefix` is not `key`).
 fn same_code_prefix(
     take a: Option[launcher.CodePrefix],
     take b: Option[launcher.CodePrefix],
@@ -526,16 +521,11 @@ fn assemble_matches(
     }
 }
 
-// 9431 CP item 4: every `Assemble` sender passes `None` on a non-bucket host and
-// `Some(CodePrefix)` with `<prefix>code/` and up to two prior assemblies on an enrolled
-// bucket host; a `CodeMissing` failure ends the deploy in `StoreClass` without recording
-// a release.
 @test
 fn assemble_carries_code_prefix_and_refuses_code_missing(
     c: Clock,
     rnd: Random,
 ) -> Result[(), ()] waits {
-    // 0. Non-bucket host passes None.
     let mut plain = rig(c, rnd, 4u64)
     add(mut plain, "g", "t")
     admit_new(mut plain, summary_of(10u64, 10u64, launcher.no_grants()), "")
@@ -554,8 +544,6 @@ fn assemble_carries_code_prefix_and_refuses_code_missing(
     list.push(mut expected_prior, image())
     list.push(mut expected_prior, image_three())
 
-    // 1. Enrolled bucket host: `admitted` passes `seat` + `[current, retained]`; `CodeMissing`
-    // fails in `StoreClass` and leaves the group unchanged with no deploy row recorded.
     let mut r = rig(c, rnd, 4u64)
     must(enroll(mut r.h, 7u64, join_seed()), "enroll")
     add(mut r, "g", "t")
@@ -592,7 +580,6 @@ fn assemble_carries_code_prefix_and_refuses_code_missing(
         "CodeMissing did not fail in StoreClass without recording a release",
     )
 
-    // 2. `confirm` passes `seat` + `[current, retained]`.
     admit_new(mut r, summary_of(10u64, 10u64, launcher.no_grants()), "confirm me")
     let req2 = clone(r.req)
     let conn2 = decide_on(mut r, clone(req2), launcher.no_grants(), Approve(runner.fate.none()))
@@ -612,7 +599,6 @@ fn assemble_carries_code_prefix_and_refuses_code_missing(
     )
     feed(mut r, [AdmissionFailed(a2, CodeMissing(image_two(), "denied"))])
 
-    // 3. `template_admitted` (fixed class template) passes `seat` and no prior on first build.
     let mut r3 = rig(c, rnd, 4u64)
     r3.h.journal.enabled = true
     must(enroll(mut r3.h, 7u64, join_seed()), "enroll template hub")
@@ -624,8 +610,6 @@ fn assemble_carries_code_prefix_and_refuses_code_missing(
     )
     feed(mut r3, [AdmissionFailed(a3, CodeMissing(image_two(), "denied"))])
 
-    // 4. `publish_admitted` (open class template) passes `seat`; `CodeMissing` answers
-    // Unavailable (`5u8`).
     let mut r4 = bucket_rig(c, rnd)
     stream_host(mut r4)
     must(enroll(mut r4.h, 7u64, join_seed()), "enroll open hub")
@@ -649,7 +633,6 @@ fn assemble_carries_code_prefix_and_refuses_code_missing(
         "open publish CodeMissing did not answer Unavailable",
     )
 
-    // A seated host refuses to capture its running Bucket Place.
     let mut r5 = bucket_rig(c, rnd)
     must(enroll(mut r5.h, 7u64, join_seed()), "enroll capture host")
     add(mut r5, "g", "t")

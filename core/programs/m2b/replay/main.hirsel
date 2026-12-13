@@ -1,7 +1,3 @@
-// M2b slice 3 cases. Each case returns a hand-derived u64 (core/corpus/m2b/replay/SPEC.md);
-// main runs the case named by its first argument and prints the value.
-// A divergence is reported as kind * 100 + entry index: Missing 1, Code 2, Arg 3,
-// Outcome 4, Extra 5; Full (an unexpected Capacity) is 999.
 fn double(b: Bytes) -> Result[Bytes, Capacity] {
     let mut out: Bytes = list.new()
     list.append(mut out, b)
@@ -15,7 +11,6 @@ fn triple(b: Bytes) -> Result[Bytes, Capacity] {
     Ok(out)
 }
 
-// Asks for more than any journal bound in these cases admits.
 fn big(b: Bytes) -> Result[Bytes, Capacity] {
     let mut out: Bytes = list.new()
     list.try_reserve(mut out, 100000)?
@@ -54,8 +49,6 @@ fn ok(take r: Result[Bytes, Capacity]) -> Result[Bytes, m2b.journal.Diverged] {
     }
 }
 
-// Two recorded calls, a recorded clock read and a recorded sleep. Returns the
-// second call's length and the clock reading.
 fn session(
     mut j: m2b.journal.Journal,
     c: Clock,
@@ -77,7 +70,6 @@ fn recorded(c: Clock) -> Result[m2b.journal.Journal, m2b.journal.Diverged] waits
     Ok(j)
 }
 
-// Record, then replay the same session: same outcomes, same clock reading, all consumed.
 pub fn roundtrip(c: Clock) -> Result[u64, m2b.journal.Diverged] waits {
     let mut j = m2b.journal.recording(65536)
     let (n0, t0) = session(mut j, c, "ab", double)?
@@ -90,7 +82,6 @@ pub fn roundtrip(c: Clock) -> Result[u64, m2b.journal.Diverged] waits {
     Ok(list.len(j.entries) * 1000 + n1)
 }
 
-// Entry 1's outcome altered in the journal: replay re-runs double and disagrees.
 pub fn outcome(c: Clock) -> Result[u64, m2b.journal.Diverged] waits {
     let mut j = recorded(c)?
     let (code1, arg1) = match list.get(j.entries, 1) {
@@ -114,21 +105,18 @@ fn copy_bytes(b: Bytes) -> Result[Bytes, m2b.journal.Diverged] {
     Ok(out)
 }
 
-// Replay calls triple where double was recorded: a different identity at entry 1.
 pub fn changed_code(c: Clock) -> Result[u64, m2b.journal.Diverged] waits {
     let mut j = recorded(c)?
     let _ = session(mut j, c, "ab", triple)?
     Ok(0)
 }
 
-// Replay with another argument for entry 0.
 pub fn changed_arg(c: Clock) -> Result[u64, m2b.journal.Diverged] waits {
     let mut j = recorded(c)?
     let _ = session(mut j, c, "xy", double)?
     Ok(0)
 }
 
-// Replay stops after one call: entry 1 is left over.
 pub fn extra(c: Clock) -> Result[u64, m2b.journal.Diverged] waits {
     let mut j = recorded(c)?
     let arg = text("ab")?
@@ -137,7 +125,6 @@ pub fn extra(c: Clock) -> Result[u64, m2b.journal.Diverged] waits {
     Ok(0)
 }
 
-// Replay goes one call past the four recorded entries.
 pub fn missing(c: Clock) -> Result[u64, m2b.journal.Diverged] waits {
     let mut j = recorded(c)?
     let _ = session(mut j, c, "ab", double)?
@@ -146,8 +133,6 @@ pub fn missing(c: Clock) -> Result[u64, m2b.journal.Diverged] waits {
     Ok(0)
 }
 
-// The recorded clock value is set to 7, which no host reading here gives: replay
-// returns 7, so it read the journal and not the host.
 pub fn clock(c: Clock) -> Result[u64, m2b.journal.Diverged] {
     let mut j = m2b.journal.recording(65536)
     let _ = m2b.journal.now(mut j, c)?
@@ -177,8 +162,6 @@ pub fn clock(c: Clock) -> Result[u64, m2b.journal.Diverged] {
     Ok(t)
 }
 
-// A 200 ms sleep is waited when recorded and not when replayed. Measured on the wall
-// clock, which a sleep cannot move without waiting.
 pub fn sleep(c: Clock) -> Result[u64, m2b.journal.Diverged] waits {
     let wait: u64 = 200000000
     let mut j = m2b.journal.recording(65536)
@@ -202,8 +185,6 @@ pub fn sleep(c: Clock) -> Result[u64, m2b.journal.Diverged] waits {
     Ok(waited + skipped)
 }
 
-// A call refused by the journal's bound is recorded as that Capacity, and replay
-// meets the same refusal.
 pub fn refused() -> Result[u64, m2b.journal.Diverged] {
     let mut j = m2b.journal.recording(65536)
     let arg = text("ab")?
@@ -221,7 +202,6 @@ pub fn refused() -> Result[u64, m2b.journal.Diverged] {
     }
 }
 
-// PROG-9's own example bytes for double, compared through code.identity.
 pub fn identity() -> Result[u64, m2b.journal.Diverged] {
     let mut want: Bytes = list.new()
     list.push(mut want, 3u8)
@@ -250,9 +230,6 @@ fn le(x: u64) -> Result[Bytes, m2b.journal.Diverged] {
     Ok(b)
 }
 
-// The measured workload: n calls of double on k's 8 little-endian bytes recorded,
-// then all replayed. Returns the entry count plus the first outcome byte of each
-// replayed call (k mod 256).
 pub fn bench(n: u64) -> Result[u64, m2b.journal.Diverged] {
     let id: StaticFn[m2b.journal.Recorded] = code.describe(double)
     let mut j = m2b.journal.recording(65536)
@@ -358,8 +335,6 @@ pub fn main(out: Stdout, c: Clock, argv: Args) -> Result[(), Exit] waits {
     }
 }
 
-// Cross-package generic StaticFn dispatch: these helpers live in package lib,
-// while the function item and callers remain in package app.
 fn repeat(b: Bytes) -> Result[Bytes, Capacity] {
     Ok(list.new())
 }

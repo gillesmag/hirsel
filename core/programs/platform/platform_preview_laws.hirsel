@@ -1,6 +1,3 @@
-// Laws of the platform host's deploy preview and its decision (launch.md "Deploy preview";
-// RUNNER-SPEC §14.7: L48's decision half and L54) over the faked launcher.
-// A grant diff of at most one added and one removed line; "" is none.
 fn grants_of(added: String, removed: String) -> launcher.Grants {
     let mut g = launcher.no_grants()
     if added != "" {
@@ -12,7 +9,6 @@ fn grants_of(added: String, removed: String) -> launcher.Grants {
     g
 }
 
-// Whether `p` awaits a decision on exactly the diff `added` and `removed` name.
 fn awaits(p: Option[operator.Phase], added: String, removed: String) -> bool {
     match p {
         Some(AwaitDecision(x)) => same_grants(x.grants, grants_of(added, removed)),
@@ -20,9 +16,6 @@ fn awaits(p: Option[operator.Phase], added: String, removed: String) -> bool {
     }
 }
 
-// The operator decides request d's grant diff on a new connection: the decision the host
-// shows (an empty Admission-stage one when it shows none) with its grants replaced by `diff`,
-// under `verdict`. Gives the connection.
 fn decide_on(
     mut r: Rig,
     d: Bytes,
@@ -48,8 +41,6 @@ fn decide_on(
     decide_with(mut r, d, take shown, take verdict)
 }
 
-// The operator sends Decide(d, decision, verdict) on a new connection; the rig's
-// attempt becomes any the host assigned. Gives the connection.
 fn decide_with(
     mut r: Rig,
     d: Bytes,
@@ -72,7 +63,6 @@ fn decide_with(
     conn
 }
 
-// The prepare child's trigger report: one held Transact trigger with fate `chosen`.
 fn trigger_report_of(chosen: Option[places.HeldFate]) -> Bytes {
     let c: std.codec.Codec[runner.TriggerReport] = std.codec.of()
     let mut rows: List[runner.TriggerScanRow] = list.new()
@@ -98,7 +88,6 @@ fn trigger_report_of(chosen: Option[places.HeldFate]) -> Bytes {
     out
 }
 
-// A settled report: its one held group is released.
 fn trigger_answer() -> Bytes {
     trigger_report_of(Some(Release))
 }
@@ -113,7 +102,6 @@ fn imports_of(r: Rig) -> u64 {
     n
 }
 
-// The fates bytes of every prepare child the host started, in order.
 fn prepare_fates(r: Rig) -> List[Bytes] {
     let mut out: List[Bytes] = list.new()
     for q in r.asked {
@@ -126,12 +114,6 @@ fn prepare_fates(r: Rig) -> List[Bytes] {
     out
 }
 
-// L54 (v2.81): a report whose held group has no fate aborts OLD's export once and holds the
-// deploy for the operator's decision on that report (RUNNER-SPEC §14.6, launch.md
-// "Holds and decisions"); nothing is imported and OLD serves on. A Decide
-// that approves the shown decision with `all` Release repeats the admission, its prepare
-// child gets the hand-encoded `Fates(all: Some(Release), entries: [])`, and the same
-// request is Installed.
 fn unsettled_deploy(c: Clock, rnd: Random) waits {
     let mut u = rig(c, rnd, 4u64)
     add(mut u, "g", "t")
@@ -248,7 +230,6 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
     unplug(mut u)
 }
 
-// One exported entry: Transact, `identity` and code revision `revision`.
 fn entry_of(identity: u8, revision: u8) -> runner.Exported {
     let described = runner.Described(
         kind: Transact,
@@ -267,12 +248,6 @@ fn entry_of(identity: u8, revision: u8) -> runner.Exported {
     )
 }
 
-// L54 `deploy_preview` (launch.md "Deploy preview"): the deploy's report shows what NEW
-// changes. OLD exports entries 1 and 2 at revision 1, and NEW, an edit that swaps the
-// tool entry 2 reaches and adds entry 3, exports 1 at revision 1, 2 at revision 2 and 3:
-// the entry diff is exactly 1 unchanged, 2 changed, 3 added, and entry 4, which only OLD
-// exports, removed. The prepare child's trigger report is the report's, row for row, and
-// a prepare child that exits 0 without one fails the deploy.
 @test
 fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -397,7 +372,6 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
         && rows[0u64].path == bytes_of(4u64, 7u8)
         && rows[0u64].fate == Some(Release)
     expect(triggers_ok, "L54: the report does not carry the prepare child's trigger report")
-    // A prepare child that exits 0 without its report fails the deploy before OLD imports.
     let mut q = rig(c, rnd, 4u64)
     add(mut q, "g", "t")
     op_wake(mut q, "g")
@@ -420,7 +394,6 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// The tag of an entry change: 0 added, 1 removed, 2 changed, 3 unchanged.
 fn change_tag(c: operator.EntryChange) -> u64 {
     match c {
         EntryAdded => 0u64,
@@ -466,7 +439,6 @@ fn old_serves(r: Rig) -> bool waits {
     }
 }
 
-// A held path needs an actual choice before readmission, including after host restart.
 @test
 fn slice2_missing_fate(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -503,7 +475,6 @@ fn slice2_missing_fate(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// A fresh attempt cannot inherit approval for a different display or migration row.
 @test
 fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = admission_case(c, rnd, None, Trusted)
@@ -614,14 +585,12 @@ fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// A registration of group `name` whose document declares `classes`.
 fn hub_with_class(name: String, take classes: List[operator.ClassLine]) -> operator.Registration {
     let mut spec = registration(name)
     spec.classes = take classes
     spec
 }
 
-// Sends a Register of `spec` under request `d` on a new connection. Gives the connection.
 fn propose(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 waits {
     r.conns += 1u64
     let conn = r.conns
@@ -642,7 +611,6 @@ fn propose(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 waits 
     conn
 }
 
-// The class rows of `hub`, in parameter order.
 fn class_rows(r: Rig, hub: String) -> List[(String, ClassRow)] waits {
     let reader = result.unwrap(store.reader(r.h.db))
     let mut rows = result
@@ -663,8 +631,6 @@ fn class_rows(r: Rig, hub: String) -> List[(String, ClassRow)] waits {
     out
 }
 
-// Sends a Begin of NEW to the registered group `spec.name`, carrying `spec`, under request
-// `d` on a new connection. Gives the connection.
 fn redeploy(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 waits {
     r.conns += 1u64
     let conn = r.conns
@@ -687,7 +653,6 @@ fn redeploy(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 waits
     conn
 }
 
-// Group `name`, serving, with the approved `repos_class` line recorded as its class row.
 fn live_hub(mut r: Rig, name: String) waits {
     add(mut r, name, "t")
     let _ = must(
@@ -700,7 +665,6 @@ fn live_hub(mut r: Rig, name: String) waits {
     )
 }
 
-// Whether `rows` is exactly the approved `repos_class` line.
 fn holds_repos_line(rows: List[(String, ClassRow)]) -> bool {
     if list.len(rows) != 1u64 {
         return false
@@ -714,16 +678,6 @@ fn holds_repos_line(rows: List[(String, ClassRow)]) -> bool {
         && c.memory == line.memory
 }
 
-// L2 `class_never_widens` (launch.md "Place classes", "The class line"; DESIGN §7), the
-// approval, hold, refusal and malformed-line arms. The oracle is the decision log: the class
-// line a Hub's group holds is one the operator's approved decision showed, fact for fact.
-// A registration with a class holds before anything is reserved, and its grant diff is the
-// class line written out here by hand. A refusal, or an approval of a decision that hides
-// the line, leaves no group. An approval of the shown decision registers the Hub and records
-// the line as its class row, with a secret the host draws per approval. Two classes on one
-// parameter, a class with no parameter, and a bound above u32::MAX are refused before a
-// decision. A later deploy carries the document: an unchanged line proceeds, and a changed
-// line holds at a class decision before anything is admitted.
 @test
 fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -734,7 +688,6 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let Some(AwaitDecision(shown)) = status_of(mut r, refused_d) else {
         fail("L2: a registration with a Place class did not hold for a decision")
     }
-    // The spec's preview of the class (launch.md "The class line"), written out by hand.
     let line =
         "Places `repos`: up to 5000 children, charged to tenant `t`\n    code: pinned recipe 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\n    ceiling:\n      Clock\n      Tasks\n    runs: Pool(`t`): births of every class that runs in `t` share a PID, memory and seed exposure, side channels and crash fate. Up to 64 serving pack hosts on this host, shared with other pools. Each child has its own Store.\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
     expect(
@@ -753,7 +706,6 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
             && option.is_none(must(group_row(r.h, "hub"), "row")),
         "L2: a refused class registered its Hub",
     )
-    // An approval of a decision that hides the class line approves nothing.
     let hidden_d = request_id(32u64)
     let _ = propose(mut r, hidden_d, hub_with_class("hub", clone(approved)))
     let _ = decide_on(mut r, hidden_d, launcher.no_grants(), Approve(runner.fate.none()))
@@ -769,14 +721,11 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
         option.is_some(must(group_row(r.h, "hub"), "row")),
         "L2: an approval of the shown class line did not register the Hub",
     )
-    // The approval's commit records the line as the Hub's one class row (red when approval
-    // records no row).
     let hub_rows = class_rows(r, "hub")
     expect(
         holds_repos_line(hub_rows),
         "L2: an approved creation did not leave exactly its class line's row",
     )
-    // A second Hub approving the same line gets its own class tag distinct from `hub`'s.
     let other_d = request_id(35u64)
     let _ = propose(mut r, other_d, hub_with_class("hub2", clone(approved)))
     let Some(AwaitDecision(other)) = status_of(mut r, other_d) else {
@@ -789,7 +738,6 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
             && runner.place_class_tag("hub2", "repos") != runner.place_class_tag("hub", "repos"),
         "L2: two Hubs approving one class line shared a class tag",
     )
-    // Malformed class lines are refused before any decision.
     let mut twice: List[operator.ClassLine] = clone(approved)
     list.push(mut twice, repos_class())
     let dup = propose(mut r, request_id(33u64), hub_with_class("dup", take twice))
@@ -804,8 +752,6 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
             && option.is_none(must(request_row(r.h, request_id(33u64)), "row")),
         "L2: a duplicate or unnamed class line was not refused before a decision",
     )
-    // A bound wider than a class row's u32 is refused before anything is reserved (red when
-    // the bound is first narrowed at approval).
     let mut wide = repos_class()
     wide.children = 4294967296u64
     let mut wides: List[operator.ClassLine] = list.new()
@@ -817,8 +763,6 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
             && option.is_none(must(group_row(r.h, "wide"), "row")),
         "L2: a class bound above u32::MAX was not refused before reservation",
     )
-    // A redeploy whose document repeats the recorded line needs no decision for it (red when
-    // every carried line holds).
     live_hub(mut r, "same")
     let before_same = admits(r)
     let same_conn = redeploy(mut r, request_id(37u64), hub_with_class("same", clone(approved)))
@@ -826,9 +770,6 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
         option.is_none(error_on(r, same_conn)) && admits(r) == before_same + 1u64,
         "L2: a redeploy with an unchanged class line did not proceed to admission",
     )
-    // A redeploy that changes one class line holds at a class decision that shows the new line
-    // and the line it replaces, and admits nothing until approval (red when Begin's document
-    // is not compared with the class rows).
     live_hub(mut r, "moved")
     let recorded = class_rows(r, "moved")
     let mut wider = repos_class()
@@ -876,7 +817,6 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// The last Admit the rig's launcher was sent: its attempt and input.
 fn last_admit(r: Rig) -> Option[(launcher.Attempt, launcher.Input)] {
     let mut found: Option[(launcher.Attempt, launcher.Input)] = None
     for q in r.asked {
@@ -899,9 +839,6 @@ fn asked_assemble(r: Rig, a: launcher.Attempt) -> bool {
     )
 }
 
-// Registers Hub `name` under request d with the `repos` class of template `template` and
-// approves the decision shown. Gives the attempt of the template admission the approval
-// opened.
 fn approve_hub(mut r: Rig, d: Bytes, name: String, template: Bytes) -> launcher.Attempt waits {
     let mut line = repos_class()
     line.code = Pinned(clone(template))
@@ -935,7 +872,6 @@ fn template_assembles(mut r: Rig, a: launcher.Attempt, key: Bytes) waits {
     feed(mut r, take events)
 }
 
-// The describe child the host started for template admission `a` of assembly `key`.
 fn template_describer(r: Rig, a: launcher.Attempt, key: Bytes) -> Option[launcher.Child] {
     let mut found: Option[launcher.Child] = None
     for q in r.asked {
@@ -950,8 +886,6 @@ fn template_describer(r: Rig, a: launcher.Attempt, key: Bytes) -> Option[launche
     take found
 }
 
-// Whether the Hub's one class records image `key` under a dedicated executor reaching
-// `dedicated`, or under a packed one when `dedicated` is "".
 fn class_image_is(r: Rig, hub: String, key: Bytes, dedicated: String) -> bool waits {
     let rows = class_rows(r, hub)
     if list.len(rows) != 1u64 {
@@ -967,17 +901,9 @@ fn class_image_is(r: Rig, hub: String, key: Bytes, dedicated: String) -> bool wa
     }
 }
 
-// L2 `class_never_widens`, the template arm (launch.md "The class line": "Approval assembles
-// the template", "The executor is decided once", "No nesting"). The template grant lines are
-// written by hand and the executor and refusal are derived from them by the spec. Approving
-// a class admits its template before the Hub's own release and records the assembled image
-// with the executor the template's own grants select. A template that declares `Places` is
-// refused as Invalid, naming the class parameter, and leaves no Hub and no class row.
 @test
 fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
-    // Packed: a template reaching only Clock and Tasks (red when the executor is constant
-    // Dedicated, or when approval opens the Hub's admission before its template's).
     let packed_t = bytes_of(32u64, 21u8)
     let packed_a = approve_hub(mut r, request_id(41u64), "packed", clone(packed_t))
     template_grants(mut r, packed_a, clone(packed_t), repos_bindings())
@@ -996,7 +922,6 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
         hub_admit && admits(r) == before + 1u64,
         "L2: the Hub's own admission did not follow its template's assembly",
     )
-    // A sealed Secret stays in the Room approved for this template.
     let secret_t = bytes_of(32u64, 23u8)
     let mut sealed = repos_bindings()
     list.push(mut sealed, bound(Secret, 2u32, "token", ["TOKEN", "read"], None))
@@ -1017,8 +942,6 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "L2: a template reaching Secret did not record a packed image",
     )
     env_executor_preview(mut r)
-    // Nesting: a template declaring its own `Places` parameter (red when the template's grants
-    // are not checked for Places).
     let nest_t = bytes_of(32u64, 25u8)
     let nest_d = request_id(43u64)
     let nest_a = approve_hub(mut r, clone(nest_d), "nest", clone(nest_t))
@@ -1043,7 +966,6 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// Open class line on `repos` (launch.md "Open classes"): Clock/Random/Tasks, `templates` max.
 fn open_class(templates: u32) -> operator.ClassLine {
     operator.ClassLine(
         param: "repos",
@@ -1064,7 +986,6 @@ fn open_class(templates: u32) -> operator.ClassLine {
     )
 }
 
-// Group `name`, serving, with the approved `open_class(2000)` line recorded as its class row.
 fn live_open_hub(mut r: Rig, name: String) waits {
     add(mut r, name, "t")
     let _ = must(
@@ -1250,7 +1171,6 @@ fn open_publish_templates_full(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// Whether connection `conn` was refused as Invalid with exactly `why`.
 fn invalid_with(r: Rig, conn: u64, why: String) -> bool {
     list.any(
         got_on(r, conn),
@@ -1263,17 +1183,9 @@ fn invalid_with(r: Rig, conn: u64, why: String) -> bool {
     )
 }
 
-// L2 `class_never_widens`, the open line arm (launch.md "Open classes", "The line"). The
-// preview line and the refusal texts are written out here from the spec. An open line holds
-// at registration with its full preview line and approves without admitting any template. An
-// open line holds only Clock, Random and Tasks by its type; the verified ceiling on what a
-// published template binds is `open_template_kind_ceiling`. A deploy that changes an open line's facts holds at a class decision.
-// A deploy that changes a line between a recipe and Open, either way, is refused Invalid and
-// admits nothing.
 @test
 fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
-    // The preview line (red when an open line is shown as a fixed one).
     let mut lines: List[operator.ClassLine] = list.new()
     list.push(mut lines, open_class(2000u32))
     let open_d = request_id(52u64)
@@ -1288,8 +1200,6 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
         list.len(shown.grants.added) == 1u64 && shown.grants.added[0u64] == line,
         "L2: the decision did not show the open class line in full",
     )
-    // Approval records the open line and admits only the Hub's own release (red when approval
-    // admits a template for an open class).
     let _ = decide_with(mut r, open_d, take shown, Approve(runner.fate.none()))
     let hub_admit = match last_admit(r) {
         Some((_, Publication(root))) => root == image_two(),
@@ -1303,8 +1213,6 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
             && option.is_none(rows[0u64].1.image),
         "L2: approving an open class admitted a template",
     )
-    // A changed open line holds; an unchanged one proceeds (red when a changed fact is not
-    // compared).
     live_open_hub(mut r, "open")
     let mut same: List[operator.ClassLine] = list.new()
     list.push(mut same, open_class(2000u32))
@@ -1343,7 +1251,6 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
             && admits(r) == held_before + 1u64,
         "L2: the open class change waited for a fixed image",
     )
-    // Recipe to Open and back (red when the reshape is shown as an ordinary change).
     live_hub(mut r, "fixed")
     live_open_hub(mut r, "unfixed")
     let mut to_open: List[operator.ClassLine] = list.new()
@@ -1577,7 +1484,6 @@ fn cold_open_child_moves(c: Clock, rnd: Random) -> Result[(), ()] waits {
         list.len(gens(recovered, name)) == 0u64,
         "an application ran to resolve the uncertain install",
     )
-    // Both releases use the same test Describe. Only this cut's prepared digest proves install.
     let mut read = option.unwrap(read_place(cutover_read(2u64)))
     read.binding = result.unwrap(runner.identity_digest(describe_of(image())))
     let mut wrong: runner.PlaceRead = clone(read)
@@ -1655,7 +1561,6 @@ fn open_child_key(r: Rig, hub: launcher.Child, reply: u64) -> String {
     string.from(key)
 }
 
-// The attempt of the deploy preparing for OLD's group.
 fn open_prep_attempt(r: Rig, old: launcher.Child) -> launcher.Attempt {
     match prep_of(r.h, old.group.name) {
         Some(p) => p.attempt,
@@ -2094,7 +1999,6 @@ fn started_under(r: Rig, group: String, assembly: Bytes) -> bool {
     false
 }
 
-// L2's rollout arm observes the operator decision, launcher Starts and Front wake.
 @test
 fn class_rollout_approved_template(
     d: Dir,

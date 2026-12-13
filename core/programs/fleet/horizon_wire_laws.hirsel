@@ -1,11 +1,3 @@
-// Law 0 (9431 SPEC §8): signing-byte vectors for Fleet's three HORIZON records
-// (`HorizonPolicy`, `HorizonTime` with `retired` false and true, and `Retirement` with
-// `final_days` Some and None). Every expected byte sequence was hand-encoded in Python
-// from STORE-SPEC §12.6's table and the three domain tags under RFC 8032 §7.1 TEST 1,
-// never copied from an implementation's output. Checked on both sides: the Fleet signer
-// (`live.sign_horizon_policy`, `live.sign_horizon_time`, `live.sign_retirement`) and the
-// Store verifiers (`store.format.horizon_*_verified`, `store.format.retirement_verified`).
-
 fn hw_joined(parts: List[Bytes]) -> Bytes {
     let mut out: Bytes = list.new()
     for part in parts {
@@ -14,17 +6,14 @@ fn hw_joined(parts: List[Bytes]) -> Bytes {
     take out
 }
 
-// RFC 8032 §7.1 TEST 1 seed (32 bytes).
 fn hw_seed1() -> Bytes {
     b"\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60"
 }
 
-// RFC 8032 §7.1 TEST 1 public key (pinned `fleet`).
 fn hw_pub1() -> Bytes {
     b"\xd7\x5a\x98\x01\x82\xb1\x0a\xb7\xd5\x4b\xfe\xd3\xc9\x64\x07\x3a\x0e\xe1\x72\xf3\xda\xa6\x23\x25\xaf\x02\x1a\x68\xf7\x07\x51\x1a"
 }
 
-// RFC 8032 §7.1 TEST 2 public key (foreign key).
 fn hw_pub2() -> Bytes {
     b"\x3d\x40\x17\xc3\xe8\x43\x89\x5a\x92\xb7\x0a\xa7\x4d\x1b\x7e\xbc\x9c\x98\x2c\xcf\x2e\xc4\x96\x8c\xc0\xcd\x55\xf1\x2a\xf4\x66\x0c"
 }
@@ -205,8 +194,6 @@ fn hw_retirement_sig(final_days: Option[u32]) -> Bytes {
     }
 }
 
-/// bug: Fleet signs HorizonPolicy, HorizonTime or Retirement with a tag, field order, or framing that differs from STORE-SPEC §12.6, so each side's own round trip passes while Store refuses Fleet's signed records.
-/// oracle: 9431 SPEC §8 Law 0 and STORE-SPEC §12.6. Hand-encoded Python vectors under RFC 8032 §7.1 TEST 1 match `store.format.*_message`, are produced byte-for-byte by `live.sign_horizon_policy` / `live.sign_horizon_time` / `live.sign_retirement`, verify under `store.format.*_verified` for `(pub1, "place/a")`, and are refused for a foreign key, wrong scope, or mutated field.
 @test
 fn horizon_signing_vectors_match_fleet_signer_and_store_verifier(random: Random) -> Result[(), ()] {
     let seed = result.unwrap(secret.seal(hw_seed1(), "seed(ed25519)"))
@@ -284,7 +271,6 @@ fn horizon_signing_vectors_match_fleet_signer_and_store_verifier(random: Random)
         }
     }
 
-    // Also verify `live.sign_*` refuses a record whose `fleet` does not match the signer's key.
     let mut wrong_fleet = hw_policy()
     wrong_fleet.fleet = hw_pub2()
     if live.sign_horizon_policy(s, take wrong_fleet) != None {
@@ -293,9 +279,6 @@ fn horizon_signing_vectors_match_fleet_signer_and_store_verifier(random: Random)
     Ok(())
 }
 
-/// Wire round-trip check for the Wave 3 Fleet/Platform variants added by 9431 W:
-/// `Wire.HorizonTimes`, `Wire.HorizonTimesAnswer`, `EraseClaim` with `SignedRetirement` and
-/// `FinishEraseDesignation`, `RemovalPhase.Retained`, and `PlaceRow.scope`.
 @test
 fn horizon_wire_types_round_trip() -> Result[(), ()] {
     let signed_time = store.format.SignedHorizonTime(

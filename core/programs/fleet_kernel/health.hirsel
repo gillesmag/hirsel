@@ -1,5 +1,3 @@
-// Heartbeats and suspicions are volatile controller observations (FLT-3/4).
-// They never grant membership, change a lease or commit a store transaction.
 pub const DIRECT_NS: u64 = 6000000000
 
 pub const SESSION_NS: u64 = 30000000000
@@ -73,7 +71,6 @@ pub fn reset_observation(mut state: Freshness, node: u64) {
     map.insert(mut state.nodes, node, s)
 }
 
-/// Drop everything observed of a revoked node.
 pub fn forget(mut state: Freshness, node: u64) {
     let _ = map.remove(mut state.nodes, node)
 }

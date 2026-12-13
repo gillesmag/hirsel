@@ -119,8 +119,6 @@ fn reserve_fork(
     Ok(Some(Reserved(clone(q), decision, take proof)))
 }
 
-// A malformed signed request receives no receipt. A well-formed request whose
-// pin lapsed receives a signed lapse. Both decisions precede any ledger write.
 fn write_fork_hold(
     mut tx: store.Tx,
     e: (ControlTables, HostRequest, platform.operator.ForkReservation, Option[u64]),
@@ -180,8 +178,6 @@ fn write_fork_hold(
     Ok(Some(ForkHeld))
 }
 
-// A Catalog reopen advances the authenticated link incarnation. The new
-// session signs the same intent and may name its current stream in the same root.
 fn renewed_fork(
     old: platform.operator.ForkReservation,
     next: platform.operator.ForkReservation,
@@ -363,8 +359,6 @@ fn abort_fork(
     Ok(Some(Aborted(clone(q), generation, take proof)))
 }
 
-// A finished private order occupies its reservation as an incumbent. The
-// reserved total includes held Places, so the single slot remains occupied.
 fn charge_fork(mut c: Control, node: u64, seated: bool, up: bool) {
     shift(
         mut c.load,

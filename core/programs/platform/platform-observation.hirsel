@@ -1,4 +1,3 @@
-// Keep the catalog snapshot and its clock while the launcher reads the selected children.
 fn sample_child(h: Host, row: operator.Workload, mut children: List[launcher.Child]) {
     if let Some(gen) = run_gen(h, row.group.name) {
         list.push(mut children, launcher.Child(group: clone(row.group), role: Serving(gen)))

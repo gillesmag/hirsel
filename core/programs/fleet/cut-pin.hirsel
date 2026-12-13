@@ -1,13 +1,5 @@
-// Fleet's side of the cut pin pair (G-124 S3b slice 2b ruling §1.6, §3.1, §3.4): the answer a
-// Stage gets from the row already at its key, a Find's answer, the lapse table that tells an
-// expired pin (21) from one never made (13), and the end of a `Staging` row whose copier
-// refused.
-
-/// The most lapses one tenant keeps (ruling §3.4). Past it the oldest is dropped, and a `Find`
-/// of its id answers `Absent`.
 pub const CUT_LAPSE_MAX: u64 = 64
 
-/// Delete the row at `at` and refund its `budget_bytes` to its tenant's charge.
 pub fn cut_pin_drop(
     mut tx: store.Tx,
     tables: ControlTables,
@@ -28,8 +20,6 @@ pub fn cut_pin_drop(
     Ok(())
 }
 
-/// Record the lapse at `at`, keeping the tenant inside its bounds: lapses older than
-/// `MAX_PIN_MS` at `lapse.lapsed_ms` are deleted, and at `CUT_LAPSE_MAX` the oldest goes.
 pub fn cut_lapse_put(
     mut tx: store.Tx,
     lapses: store.Table[(Bytes, Bytes), CutLapse],
@@ -88,9 +78,6 @@ fn cut_pin_rows(
     Ok((take row, take lapse))
 }
 
-/// Fleet's answer to a `Find` of `id` in `tenant`'s pool at `now_ms` (ruling §3.1), compared
-/// on all 101 bytes: a `Pinned` row of `id` answers `Pinned`, a lapse of `id` inside
-/// `MAX_PIN_MS` answers `Lapsed`, and anything else, a `Staging` row included, `Absent`.
 pub fn cut_pin_find(
     c: Control,
     db: store.Db,
@@ -121,9 +108,6 @@ pub fn cut_pin_find(
     Ok(Absent)
 }
 
-/// The answer a Stage of `id` until `until_ms` gets from the row already at its key (ruling
-/// §1.6), or None when there is none and the caller stages. A pin never extends (HC-3 A): a
-/// later `until_ms` than a live pin's refuses `Future` and leaves the row as it is.
 pub fn cut_pin_held(
     c: Control,
     db: store.Db,
@@ -148,8 +132,6 @@ pub fn cut_pin_held(
     Ok(Some(Pinned(pin.generation, pin.until_ms, clone(pin.point))))
 }
 
-/// The wire refusal a Fleet refusal answers with (ruling §1.7). A deadline that lapsed with
-/// no storage fault is `Budget`; a busy key is never a refusal (it answers `Pending`).
 pub fn cut_pin_refusal(why: CutRefusal) -> platform.operator.CutPinRefusal {
     match why {
         CutBudget | CutExpired | CutBusy => Budget,
@@ -162,10 +144,6 @@ pub fn cut_pin_refusal(why: CutRefusal) -> platform.operator.CutPinRefusal {
     }
 }
 
-/// End the `Staging` row of exactly `staged` after its copier refused (ruling §1.4 step 7):
-/// the row and its charge go in one transaction, then the generation's objects, at most
-/// `max_deletes` of them; what is left is the rowless sweep's. False when the row is gone or
-/// is no longer this generation's `Staging` row.
 pub fn cut_pin_abandon(
     mut c: Control,
     mut db: store.Db,
@@ -200,8 +178,6 @@ pub fn cut_pin_abandon(
     Ok(ended)
 }
 
-/// One cut copy in flight (ruling 1.4 step 3): the generation it fills, the parent Place it
-/// reads, the request nonce its refusal is remembered under, the walk, and the names copied.
 pub type CutCopy {
     staged: CutGeneration,
     place: u64,
@@ -212,7 +188,6 @@ pub type CutCopy {
     names: List[String]
 }
 
-/// The refusals a copy can end with, the parent's own retention check included.
 pub fn cut_copy_refusal(take why: store.CutFault) -> CutRefusal {
     match why {
         CutOverBudget => CutBudget,
@@ -222,10 +197,6 @@ pub fn cut_copy_refusal(take why: store.CutFault) -> CutRefusal {
     }
 }
 
-/// Begin staging the cut `point` names, for `tenant`, from the parent Place `place` (ruling
-/// 1.3 to 1.5): the parent's current head must still retain the cut's base, the `Staging`
-/// row is written with the same `now_ms`, and a copy the pump advances starts. The packs are
-/// named under `tenant`'s pool, which must be the parent's pack home.
 pub fn cut_stage_begin(
     mut c: Control,
     mut db: store.Db,
@@ -291,7 +262,6 @@ pub fn cut_stage_begin(
     Ok(take staged)
 }
 
-/// The refusal a copy for the request `nonce` ended with, taken once (ruling 1.6, first row).
 pub fn cut_outcome_take(
     mut c: Control,
     nonce: Inline[u8, 16],
@@ -300,7 +270,6 @@ pub fn cut_outcome_take(
     Some(why)
 }
 
-/// Answer a Stage after its parent has passed eligibility.
 pub fn cut_pin_answer(
     mut c: Control,
     mut db: store.Db,
@@ -347,7 +316,6 @@ pub fn cut_pin_answer(
     }
 }
 
-/// Read the staged names with controller authority, then recheck the pin generation.
 pub fn cut_pin_open(
     mut c: Control,
     db: store.Db,
@@ -391,8 +359,6 @@ pub fn cut_pin_open(
     )))
 }
 
-// Remember why the copy for `nonce` ended; past `CUT_LAPSE_MAX` entries the oldest goes. A
-// lost entry costs one more staging attempt and nothing else (ruling 1.4 step 8).
 fn cut_outcome_put(mut c: Control, nonce: Inline[u8, 16], why: platform.operator.CutPinRefusal) {
     if map.len(c.cut_outcomes) >= CUT_LAPSE_MAX {
         let mut oldest: Option[(Inline[u8, 16], u64)] = None
@@ -414,8 +380,6 @@ fn cut_outcome_put(mut c: Control, nonce: Inline[u8, 16], why: platform.operator
     map.insert(mut c.cut_outcomes, nonce, (order, why))
 }
 
-// Read the copy's next object from the parent Place and PUT it, byte for byte, under its
-// generation's directory. False once the chain is read.
 fn cut_copy_step(
     mut c: Control,
     mut db: store.Db,
@@ -453,9 +417,6 @@ fn cut_copy_step(
     Ok(true)
 }
 
-/// Advance the oldest cut copy in flight (ruling 1.4 step 2): one call ends after
-/// `CUT_STAGE_STEP_OBJECTS` objects or the first object that crosses `CUT_STAGE_STEP_MS`.
-/// A read chain flips its row; a refusal ends the row at once and is remembered by nonce.
 pub fn cut_stage_pump(
     mut c: Control,
     fleet: Bytes,

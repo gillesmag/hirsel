@@ -1,14 +1,7 @@
-// The Catalog and Fleet cut pin pair (G-124 S3b slice 2b, ruling §5). A `Stage` asks Fleet to
-// pin a `Promotable` cut its worker selected; a `Find` asks the pin state of an exact
-// `(tenant_tag, CutId)` before the Catalog answers 13 for a `Cut(id)` selector. Both are
-// signed as the fork source pair is: the Catalog over `CUT_PIN_REQUEST ‖ codec(query)`, Fleet
-// over `CUT_PIN_REPLY ‖ codec(query, state)`.
-
 pub type CutFind: codec + key + send {
     fleet: Bytes,
     node: u64,
     incarnation: u64,
-    // The 16-byte pool tag from the journal helper's custody offer.
     tenant: Bytes,
     cut: places.CutId,
     scope: Inline[u8, 32],
@@ -44,13 +37,10 @@ pub type CutPinRefusal: codec + key + send =
     | Storage
 
 pub type CutPinState: codec + key + send =
-// The row's generation, `until_ms` and point.
     Pinned(u64, u64, store.RestorePoint)
     | Opened(CutOpened)
     | Pending
-    // Answers a `Find` or `Open`: a pin of this id lapsed inside the lapse bounds.
     | Lapsed
-    // Answers a `Find` or `Open`: no live pin and no lapse of this id.
     | Absent
     | Refused(CutPinRefusal)
 

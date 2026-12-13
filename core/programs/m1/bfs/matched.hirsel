@@ -19,7 +19,6 @@ fn run(
     if from >= n || to >= n {
         return Error(m1.support.error("InvalidVertex"))
     }
-    // Validate the entire edge input before allocating search state.
     let edge_start = at
     while at < string.byte_len(input) {
         let row = m1.support.line(input, mut at)

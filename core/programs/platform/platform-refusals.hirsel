@@ -1,4 +1,3 @@
-// Why the platform host refuses a request, and the operator class and text it answers with.
 pub type Limit: send =
     Count(u64)
     | Live(String, u64)
@@ -7,10 +6,6 @@ pub type Limit: send =
     | TenantStorage(u64)
     | DeployRate
 
-// `WrongIncarnation(current)`: a fleet message signed for another process of this node.
-// `Stale(recorded)`: an assignment generation below the one the catalog holds (§14.12.2).
-// `Place(recorded)`: an order naming another Place than the one the catalog holds for the
-// group, or a Place another group of this host holds (fleet.md FLT-10).
 pub type Refused: send =
     Full(Limit)
     | Busy(u64)
@@ -139,14 +134,12 @@ fn refused(
         Held => unsuccessful(mut h, name, "held", true, now, mut out),
         Image(e) => unsuccessful(mut h, name, e, true, now, mut out),
         FrontCapacity(..) => {
-            // The serving child is still held until its Ended. That event owns the retry.
             let mut v = vol_read(h, name)
             v.cause = Some(refusal_text(why))
             vol_put(mut h, name, take v)
         },
         Spawn(e) => unsuccessful(mut h, name, e, true, now, mut out),
         PackCapacity(_) => unsuccessful(mut h, name, refusal_text(why), true, now, mut out),
-        // These do not change with a retry: the group is failing until an operator acts.
         UnknownGroup => unsuccessful(mut h, name, "unknown group", false, now, mut out),
         Mismatch => unsuccessful(mut h, name, "mismatch", false, now, mut out),
         Unbuilt(e) => unsuccessful(mut h, name, e, false, now, mut out),

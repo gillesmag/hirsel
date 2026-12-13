@@ -56,7 +56,6 @@ type ServingDirectory {
     address: Addr
 }
 
-// Serving once Ready, or how the Place ended before it served.
 fn directory_open(
     take backing: runner.Backing,
     clock: Clock,
@@ -255,8 +254,6 @@ fn directory_renew(
     ))
 }
 
-/// bug: Let a caller's own boot origin or a supplied writer session determine lease eligibility.
-/// oracle: The wire replies use boot instant 500 s and the epoch created at the Place's first writer open.
 @test
 fn head_stamp_provenance(
     random: Random,
@@ -289,8 +286,6 @@ fn head_stamp_provenance(
     Ok(())
 }
 
-/// bug: Reopen without a durable takeover, or treat a previous writer's boot deadline as current.
-/// oracle: The new writer has epoch 2 and waits exactly ceil(24 s * 1_001_000 / 999_000).
 @test
 fn writer_open_quarantine(
     parent: Dir,
@@ -324,7 +319,6 @@ fn writer_open_quarantine(
         reported_drift_ppm: 1000,
         max_rtt_ns: 0,
     )
-    // The Place releases the reply only once the renew is durable (H3). The relay loses it.
     runner.fixture.relay_cut(relay)
     if let Error(
         LocallyUnknown,
@@ -336,7 +330,6 @@ fn writer_open_quarantine(
     ) {} else {
         fail("L78: a lost renew reply was not reported LocallyUnknown")
     }
-    // H3 released the lost renew outcome after commit. A contender still observes the lease.
     let mut witness = directory_connect(tasks, first.address, caller, random, net)
     if let Error(
         Held(_),
@@ -378,7 +371,6 @@ fn writer_open_quarantine(
         fail("L78: an unheld key did not become eligible at the takeover deadline")
     }
     runner.client.close(take contender)
-    // Claim only (D6): the claimant of key 8 is gone and never renews, and the writer stays open.
     let mut successor = directory_connect(tasks, second.address, caller, random, net)
     clock.advance_to(mut ticks, 37048048048u64)
     if let Error(
@@ -475,8 +467,6 @@ fn move_bucket_backing(
     ))
 }
 
-/// bug: A live move that installs the successor anywhere but the Place's `objects@1` head leaves the previous host able to acknowledge writes, or loses a write it acknowledged.
-/// oracle: FLT-2: the permit installs epoch 2 and settles Won from one head read; the lease host 1 acknowledged at sequence 1 renews on host 2 at term 1, sequence 2; host 1's next write is not acknowledged and its restart under its own pair ends Deposed naming the epoch 2 pair.
 @test
 fn moved_place_refuses_old_writer(
     clock: Clock,
@@ -505,7 +495,6 @@ fn moved_place_refuses_old_writer(
         MoveBucket(listener: take listener, service: take service, clock: clock),
         move_bucket_serve,
     )
-    // Host 1 creates the Place and acknowledges one write.
     let first = directory_start(
         move_bucket_backing(net, at.port, key, None),
         clock,
@@ -530,7 +519,6 @@ fn moved_place_refuses_old_writer(
             max_rtt_ns: 5000000000u64,
         ),
     ))
-    // The controller reads the head and authorizes the move to host 2.
     let mut heads = result
         .unwrap(s3.start(
         net,
@@ -561,7 +549,6 @@ fn moved_place_refuses_old_writer(
         }
     }
     let auth = option.unwrap(permit)
-    // Host 2 opens the same Store under the permit while host 1 still serves.
     let second = directory_start(
         move_bucket_backing(net, at.port, key, Some(live.head_auth(auth))),
         clock,
@@ -581,7 +568,6 @@ fn moved_place_refuses_old_writer(
     if !won || moved.pair.epoch != 2 {
         fail("the permit did not settle Won at epoch 2 from the Place's head")
     }
-    // The previous holder cannot acknowledge another write.
     if let Ok(
         runner.client.Replied(answer: Returned(Ok(_)), ..),
     ) = runner.client.call(
@@ -595,7 +581,6 @@ fn moved_place_refuses_old_writer(
     runner.client.close(take one)
     let ServingDirectory(running: take deposed, ..) = take first
     let _ = task.cancel_join(take deposed)
-    // Its local restart presents its own pair and ends Deposed with no write.
     let retry = fleet_kernel.move_kernel.ClaimAuth(
         expect: Some(genesis.pair),
         attempt: fleet_kernel.move_kernel.id16_from_u64(99),
@@ -620,7 +605,6 @@ fn moved_place_refuses_old_writer(
     if after.pair != moved.pair {
         fail("the deposed host's restart changed the head")
     }
-    // The acknowledged write moved with the Place.
     let mut two = directory_connect(tasks, second.address, clock, random, net)
     let kept = result
         .unwrap(directory_renew(

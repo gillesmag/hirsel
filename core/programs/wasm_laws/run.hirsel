@@ -1,6 +1,3 @@
-// The contained run laws' program (docs/spec/foreign.md, "Contained laws").
-// Each mode prints one line per observation; the driver's law compares them
-// with the values the spec derives.
 fn say(out: Stdout, text: String) waits {
     result.unwrap(stdout.write_line(out, text))
 }
@@ -17,7 +14,6 @@ fn word(n: i32) -> u64 {
     int.truncate(wide)
 }
 
-// The primary cause of an isolated call, as one line: "ok", the Fail text, or "other".
 fn primary[R](take outcome: Result[Result[R, Causes], Capacity]) -> String {
     match take outcome {
         Ok(Ok(_)) => string.from("ok"),
@@ -70,7 +66,6 @@ resource type FailBox {
     fail("x")
 }
 
-// A handle held where an isolated body can reach it.
 resource type Held {
     f: Foreign[laws.Box],
     p: foreign.Ptr[laws.Cell]
@@ -90,7 +85,6 @@ fn held(f: Foreign[laws.Box]) -> Held {
     }
 }
 
-// A resource whose finalizer reports whether its loan kept four zeros.
 resource type Kept: send {
     d: Bytes,
     tx: Sender[bool]
@@ -193,7 +187,6 @@ fn traps(f: Foreign[laws.Box], out: Stdout) waits {
 }
 
 fn handles(f: Foreign[laws.Box], out: Stdout) waits {
-    // FW13: a handle of a discarded instance, used twice.
     let h = held(f)
     say(
         out,
@@ -219,7 +212,6 @@ fn handles(f: Foreign[laws.Box], out: Stdout) waits {
             },
         )),
     )
-    // A box made before a trap and dropped after it.
     say(
         out,
         primary(isolate(
@@ -236,7 +228,6 @@ fn handles(f: Foreign[laws.Box], out: Stdout) waits {
         )),
     )
     number(out, "FW13 count", native.count(f))
-    // FW26: a handle of the old generation beside a live one at its address.
     let old = held(f)
     let _ = isolate(
         fn() -> i32 {
@@ -268,17 +259,12 @@ fn make_free(take f: Foreign[laws.Box]) -> u64 {
     word(native.free(f, p))
 }
 
-// FW31: an instance that leaves its slot dirty: its counter at 1 and 0xAB
-// in pages 1 to 17 after growing 16 pages.
 fn dirty(take f: Foreign[laws.Box]) -> u64 {
     let _ = native.count(f)
     let _ = native.grow(f, 16)
     int.widen(native.fill_mem(f, 1114112))
 }
 
-// FW31: the next instance, made in the slot `dirty` left, under its own
-// grant: a fresh counter, zero bytes, its initial 2 pages, and room for one
-// page more under the bound of its initial 131,104 bytes plus one page.
 fn clean(take f: Foreign[laws.Box]) -> u64 {
     match (
         bound bytes 196640 {
@@ -365,13 +351,10 @@ fn signals(f: Foreign[laws.Box], tasks: Tasks, out: Stdout) waits {
     let (started, ready): (Sender[()], Receiver[()]) = channel.new(1)
     let a = task.spawn(tasks, bytes 1048576, (f, out, started), faults)
     let _ = result.unwrap(channel.receive(ready))
-    // FAIL-17 ends a child task with JoinError. Exhaust the main task's stack
-    // to observe the process-level status and diagnostic while the guest faults.
     number(out, "FW28 returned", deep(1))
     let _ = task.join(take a)
 }
 
-// One bounded call's result: "ok N" or "out N" for OutOfTime(steps: N, ..).
 fn stepped(out: Stdout, label: String, take r: Result[u64, OutOfTime]) waits {
     let mut s = string.from(label)
     match take r {
@@ -442,7 +425,6 @@ fn steps(f: Foreign[laws.Box], out: Stdout) waits {
             int.widen(native.fill_mem(f, 65536))
         },
     )
-    // FW24: a handle made before the stop, used after it.
     let h = held(f)
     stepped(
         out,
@@ -462,7 +444,6 @@ fn steps(f: Foreign[laws.Box], out: Stdout) waits {
     )
 }
 
-// The smallest bound in [1, 2^20] at which `fits(n)` holds, which holds at 2^20.
 fn least(f: Foreign[laws.Box], fits: fn(Foreign[laws.Box], u64) -> bool) -> u64 {
     let mut lo = 1u64
     let mut hi = 1048576u64
@@ -477,7 +458,6 @@ fn least(f: Foreign[laws.Box], fits: fn(Foreign[laws.Box], u64) -> bool) -> u64 
     lo
 }
 
-// Each attempt starts from a live instance, so no attempt pays an instantiation.
 fn spin_fits(f: Foreign[laws.Box], n: u64) -> bool {
     let _ = native.count(f)
     result.is_ok((
@@ -584,7 +564,6 @@ fn grower(take f: Foreign[laws.Box]) -> u64 {
 }
 
 fn bytes_law(f: Foreign[laws.Box], tasks: Tasks, out: Stdout) waits {
-    // FW10: in a fresh instance, a refused grow then an admitted one.
     let _ = isolate(
         fn() -> i32 {
             native.trap(f, 1)
@@ -602,7 +581,6 @@ fn bytes_law(f: Foreign[laws.Box], tasks: Tasks, out: Stdout) waits {
         },
         Error(_) => say(out, "FW10 bound refused"),
     }
-    // A fresh instance's 131,104 bytes against 65,536.
     let _ = isolate(
         fn() -> i32 {
             native.trap(f, 1)
@@ -624,7 +602,6 @@ fn bytes_law(f: Foreign[laws.Box], tasks: Tasks, out: Stdout) waits {
         )),
     )
     number(out, "FW10 count", native.count(f))
-    // A child's 16 pages come back when it ends.
     match (
         bound bytes 4194304 {
             let child = task.spawn(tasks, bytes 2097152, f, grower)

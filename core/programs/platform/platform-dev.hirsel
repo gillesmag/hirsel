@@ -1,5 +1,3 @@
-// A package dev session supplies locally built images. The Catalog owns their
-// launch generations, the selected Store and the journal claim.
 const DEV_GROUP: String = "dev"
 
 type DevLaunchRow: codec + send {
@@ -7,7 +5,6 @@ type DevLaunchRow: codec + send {
     staged: Option[runner.HostCommand]
 }
 
-// The dev launcher serves isolated classes through its bound loopback listeners.
 pub fn enable_loopback_origins(mut h: Host) {
     h.loopback_origins = true
     h.routes_dirty = true
@@ -75,8 +72,6 @@ fn dev_register_group(
     }
     let g = group_row(h, DEV_GROUP)? ?=> |_| Unknown
     if option.is_none(group_place(h, DEV_GROUP)?) {
-        // This Catalog belongs to a one-Place local Fleet. All retries request
-        // the same controller order for this incarnation.
         let mut request: Bytes = b"pkg-dev\x00"
         list.put_word_le(mut request, g.incarnation)
         forward_placement(

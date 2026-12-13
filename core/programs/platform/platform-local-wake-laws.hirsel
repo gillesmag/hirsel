@@ -1,5 +1,3 @@
-// Laws for in-process `platform.local` capacity refusals vs genuine spawn/crash backoff.
-
 fn local_test_spec(name: String) -> NewGroup {
     NewGroup(
         name: string.from(name),
@@ -28,10 +26,6 @@ fn local_test_child(reqs: List[launcher.Request]) -> Result[launcher.Child, Stri
     Error("expected a Start request")
 }
 
-// Transient shard capacity refusal (`PackCapacity`) must NOT charge exponential crash
-// backoff, must NOT mark the group failing, must NOT arm a retry timer, and must release
-// the freshly claimed Dirty slot so subsequent wakes succeed immediately. Genuine spawn
-// failures (`Spawn`) must still charge exponential crash backoff.
 @test
 fn local_pack_capacity_refusal_never_charges_backoff(
     c: Clock,
@@ -59,7 +53,6 @@ fn local_pack_capacity_refusal_never_charges_backoff(
         "add g2",
     )
 
-    // Repeated PackCapacity refusals on g1 must never charge crash backoff or leak Dirty slots.
     for round in 0 .. 5u64 {
         let wake_reqs = must(local_wake(mut h, "g1", now), "wake g1")
         let child = local_test_child(wake_reqs)?
@@ -86,7 +79,6 @@ fn local_pack_capacity_refusal_never_charges_backoff(
         }
     }
 
-    // Once capacity is available, g1 wakes and opens immediately with zero backoff.
     let wake_ok = must(local_wake(mut h, "g1", now), "wake g1 after capacity clears")
     let c1 = local_test_child(wake_ok)?
     let _ = local_event(mut h, Launched(clone(c1), Started), now)
@@ -105,7 +97,6 @@ fn local_pack_capacity_refusal_never_charges_backoff(
         return Error("g1 did not become cleanly Ready after prior PackCapacity refusals")
     }
 
-    // Control: genuine Spawn refusal on g2 still charges exponential crash backoff.
     let wake_g2 = must(local_wake(mut h, "g2", now), "wake g2")
     let c2_first = local_test_child(wake_g2)?
     let retry_reqs = local_event(mut h, Refused(take c2_first, Spawn("exec failed")), now)

@@ -1,13 +1,3 @@
-// 3-host `hirsel fleet sim` law suite (docs/spec/fleet.md FLT-2, FLT-3, FLT-4, FLT-8).
-// Uses std.sim.message (hold_until/fire/repro) and std.sim.world (drifting/pause_at/drive).
-// Covers:
-//   - Three stale-open races from blueprint §2.1 (delayed A->B after C wins epoch 9,
-//     deposed local retry duel, attached-stream janitor claiming back moved Place).
-//   - Lost head write (H) reply before CLAIM (settled read-only via HeadView + ORIGIN).
-//   - Sieve stale-controller laws and scoped takeover barrier under clock pause.
-//   - Acto desired-state edit laws (mid-move edits, rollbacks, stale edits, freeze, crash/restart).
-/// bug: Round up a subpacket cap, truncate the ingress share early, admit a link using only the sender's rates, or open a live link the rates refuse.
-/// oracle: With a 50 ms slack and 63 incoming peers, one 1200 byte packet needs 24,192,000 ingress bits/s. At 32 s, 63 * 2000 + 62 bits/s yields 4001 bytes, not 4000. Live, a controller enrolled at 25,804,799 ingress bits/s is one bit/s short of a 1280 byte packet: both ends report BelowPacket, no Compute link to it opens, and its Fleet links stay up.
 @test
 fn compute_rate_refusal(network: Net, clock: Clock, random: Random) -> Result[(), ()] waits {
     let mut rows = fleet_kernel.roster.empty()
@@ -79,7 +69,6 @@ fn compute_rate_refusal(network: Net, clock: Clock, random: Random) -> Result[()
     let mut settled: Option[u64] = None
     while settled == None || host.mono_ns(clock) < option.unwrap(settled) {
         live_round(mut live, clock)
-        // Once the admitted pair is linked, any dial toward the controller has had its turn.
         if settled == None
             && host_links.compute_connected(live.b.hub, 2)
             && host_links.compute_connected(live.c.hub, 1) {
@@ -116,8 +105,6 @@ fn compute_rate_refusal(network: Net, clock: Clock, random: Random) -> Result[()
     Ok(())
 }
 
-/// bug: Charge a grant the transport refused, leak a refused offer's hold, keep minting on a blocked shard, treat a locally refused exchange as sent, queue part of a refused frame, or never report room again.
-/// oracle: The same grant can be admitted later; the offer's hold returns immediately, with no new credit until writable; three unsent exchanges end in RefusedCapacity without clearing any earlier ambiguity. Live, with a 16 KiB send budget the first frame that does not fit is refused whole, Writable follows, the same frame is then admitted, and the peer reads exactly the admitted frames in order.
 @test
 fn compute_transport_backpressure(
     network: Net,
@@ -176,8 +163,6 @@ fn compute_transport_backpressure(
     Ok(())
 }
 
-/// bug: Treat an unknown kind, oversized header or invalid SEM-10 body as a message, or read beyond one frame.
-/// oracle: Only kinds 0..2 decode; incomplete input needs more bytes; malformed input refuses; a coalesced valid suffix is left unread.
 @test
 fn compute_stream_framing() -> Result[(), ()] {
     let c: std.codec.Codec[bool] = std.codec.of()
@@ -235,8 +220,6 @@ fn compute_stream_framing() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: A reset leaves credits live on a dead desk stream, reclaims a checkout that already started, or never reaches the peer's Compute side.
-/// oracle: The matching reset refunds every offer exactly once; the desk cannot grant them and the running checkout survives. A different desk session cannot withdraw those offers. Live, a desk stream reset with code 9 reaches the peer as ComputeReset on that stream with code 9, and the reset stream admits no further frame.
 @test
 fn compute_desk_stream_reset(network: Net, clock: Clock, random: Random) -> Result[(), ()] waits {
     placement_sim.check_desk_stream_reset()
@@ -284,8 +267,6 @@ fn compute_desk_stream_reset(network: Net, clock: Clock, random: Random) -> Resu
     Ok(())
 }
 
-/// bug: Release Compute into a busy uplink, violate a receiver's per-link share, release more than one burst at a time, or delay Fleet control past its slack.
-/// oracle: With all 63 incoming links saturated, every release starts at an empty uplink, the ingress envelope holds over all arrival intervals, and every heartbeat and renewal meets its deadline. Ignoring the egress clock must fail the uplink check. Live, a controller enrolled at 25,804,800 ingress bits/s admits 51,200 bytes/s per link in 1280 byte bursts, and a worker enrolled at 819,200 egress bits/s sends 102,400 bytes/s across both its links in 2560 byte bursts; arrivals stay within those rates after three bursts of allowance.
 @test
 fn compute_control_liveness(network: Net, clock: Clock, random: Random) -> Result[(), ()] waits {
     if let Error(fault) = placement_sim.check_control_liveness(false) {
@@ -394,7 +375,6 @@ fn make_host(node_id: u64, pair: Option[fleet_kernel.move_kernel.HeadPair]) -> H
     )
 }
 
-// The Place head as its genesis open installed it: epoch 1, holder 1.
 fn genesis_head() -> fleet_kernel.move_kernel.HeadView {
     let orig = fleet_kernel.move_kernel.OriginFrame(
         epoch: 1,
@@ -412,8 +392,6 @@ fn genesis_head() -> fleet_kernel.move_kernel.HeadView {
     )
 }
 
-// One writer open of `head` under the shared admission rule. Each physical open
-// draws a fresh holder (FLT-2), numbered by the epoch it installs.
 fn open_head(
     mut head: fleet_kernel.move_kernel.HeadView,
     auth: fleet_kernel.move_kernel.ClaimAuth,
@@ -442,8 +420,6 @@ fn find_issued_claim(
     None
 }
 
-// Execute a single objects@1 writer open on the simulated shared bucket register.
-// Enforces ClaimAuth precondition before any write, fresh holder per open, and ORIGIN O1/O3.
 fn sim_open_writer(
     mut reg: fleet_kernel.move_kernel.HeadView,
     mut host: HostState,
@@ -462,8 +438,6 @@ fn sim_open_writer(
     }
 }
 
-/// bug: Let a delayed A->B move steal epoch 9 from C, let deposed A local retries duel, or let an in-flight janitor claim back a moved Place.
-/// oracle: docs/spec/fleet.md FLT-2 three stale-open races under std.sim.message holds and clock pauses.
 @test
 fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] waits {
     let (take w, clk_ctrl) = std.sim.world.new(3045, 1000, 0)
@@ -472,10 +446,8 @@ fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] 
     let (idx_a, clk_a) = std.sim.world.drifting(mut clocks, 1000, 0, 50)
     let (_, clk_b) = std.sim.world.drifting(mut clocks, 1000, 0, -50)
     let (_, clk_c) = std.sim.world.drifting(mut clocks, 1000, 0, 25)
-    // Freeze host A's clock during takeover window [100, 500) to simulate a paused incumbent.
     std.sim.world.pause_at(mut clocks, idx_a, 100, 500)
     let mut reg = genesis_head()
-    // Advance Place to epoch 8 on host A (node 1) via local Continue restarts.
     for k in 2 .. 9u64 {
         let cont = fleet_kernel.move_kernel.ClaimAuth(
             expect: Some(reg.pair),
@@ -492,13 +464,11 @@ fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] 
     let mut host_b = make_host(2, None)
     let mut host_c = make_host(3, None)
     let mut st = fleet_kernel.move_kernel.init_state(1, 1, 1, 1, reg)
-    // Hold B's A->B move_claim and A's in-flight janitor until C has won epoch 9.
     let mut q: std.sim.message.Queue[WirePayload] = std.sim.message.new()
     std.sim.message.hold_until(mut q, 0, 2, "move_claim", "c_won_epoch_9")
     std.sim.message.hold_until(mut q, 1, 1, "janitor_claim", "c_won_epoch_9")
     let mut repro_line = string.new()
     std.sim.message.repro(q, mut repro_line, clocks)
-    // Controller authorizes A -> B expecting (8, h8), then recovery contender C expecting (8, h8).
     let (st1, acts1) = fleet_kernel.move_kernel.step(take st, RequestMove(2, 1, 1, 1))
     st = take st1
     let Some(auth_b) = find_issued_claim(acts1) else {
@@ -508,11 +478,9 @@ fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] 
         mut q,
         std.sim.message.Message(from: 0, to: 2, name: "move_claim", value: WireClaim(auth_b)),
     )
-    // B's move_claim MUST be held right now.
     if let Some(_) = std.sim.message.receive(mut q, 2) {
         fail("move_claim to B was not held by std.sim.message")
     }
-    // A's janitor starts in-flight while head was still epoch 8, held until after C wins.
     let janitor_auth = fleet_kernel.move_kernel.ClaimAuth(
         expect: Some(epoch8_pair),
         attempt: fleet_kernel.move_kernel.id16_from_u64(5001),
@@ -527,7 +495,6 @@ fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] 
             value: WireJanitor(janitor_auth),
         ),
     )
-    // Recovery contender C receives its claim immediately and wins epoch 9!
     let (st2, acts2) = fleet_kernel.move_kernel.step(take st, RequestRecovery(3, 1, 1, 1))
     st = take st2
     let Some(auth_c) = find_issued_claim(acts2) else {
@@ -558,9 +525,7 @@ fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] 
     if st.incumbent_node != 3 || list.len(st.open_permits) != 0 {
         fail("kernel did not settle C as epoch 9 incumbent")
     }
-    // Release held messages now that C owns epoch 9.
     std.sim.message.fire(mut q, "c_won_epoch_9")
-    // Race 1: Delayed A -> B move arrives; MUST be refused Superseded((9, h9)).
     let Some(msg_b) = std.sim.message.receive(mut q, 2) else {
         fail("held B move_claim did not release after fire")
     }
@@ -575,7 +540,6 @@ fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] 
     } else {
         fail("delayed A->B move stole epoch 9 from C")
     }
-    // Race 2: Drive clocks across A's pause; A wakes with stale pair (8, h8) and tries local retries -> refused + parked.
     let driver = task.spawn(
         tasks,
         bytes 65536,
@@ -616,7 +580,6 @@ fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] 
     if !host_a.parked_deposed || host_a.retry_attempts != 1 {
         fail("Deposed end cause did not stop A's retry duel on first refusal")
     }
-    // Race 3: Held janitor on A fires after C won epoch 9 -> MUST be refused Superseded.
     let Some(msg_j) = std.sim.message.receive(mut q, 1) else {
         fail("held janitor_claim did not release")
     }
@@ -630,15 +593,12 @@ fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] 
     } else {
         fail("attached-stream janitor claimed back moved Place")
     }
-    // Final register head must still be epoch 9 owned by C.
     if reg.pair != head9.pair {
         fail("stale race mutated epoch 9 head")
     }
     Ok(())
 }
 
-/// bug: Lose or mis-settle a move whose head replace H applied before CLAIM or whose reply was lost.
-/// oracle: docs/spec/fleet.md FLT-2 read-only HeadView + ORIGIN settlement across both orders (H wins + B Continue, and A janitor wins before H).
 @test
 fn sim_lost_head_write_before_claim_settles_readonly(tasks: Tasks) -> Result[(), ()] waits {
     let (take w, clk0) = std.sim.world.new(3046, 0, 0)
@@ -646,10 +606,7 @@ fn sim_lost_head_write_before_claim_settles_readonly(tasks: Tasks) -> Result[(),
     let mut clocks = std.sim.world.clocks(mut world)
     let (_, clk_b) = std.sim.world.drifting(mut clocks, 0, 0, 0)
     let mut q: std.sim.message.Queue[WirePayload] = std.sim.message.new()
-    // Hold B's reply to controller until after read-only HeadView settlement completes.
     std.sim.message.hold_until(mut q, 2, 0, "claim_reply", "settled_readonly")
-    // Case A: B's H applies, reply & CLAIM are lost, B even does a local Continue restart (epoch 3),
-    // and one read-only HeadRead still settles X as Won(2)!
     let mut reg = genesis_head()
     let mut host_b = make_host(2, None)
     let mut st = fleet_kernel.move_kernel.init_state(2, 1, 1, 1, reg)
@@ -659,7 +616,6 @@ fn sim_lost_head_write_before_claim_settles_readonly(tasks: Tasks) -> Result[(),
         fail("expected ClaimAuth for B")
     }
     let out_b = sim_open_writer(mut reg, mut host_b, auth_b)
-    // B's reply is held (lost in flight before CLAIM).
     std.sim.message.send(
         mut q,
         std.sim.message.Message(
@@ -672,7 +628,6 @@ fn sim_lost_head_write_before_claim_settles_readonly(tasks: Tasks) -> Result[(),
     if let Some(_) = std.sim.message.receive(mut q, 0) {
         fail("claim_reply should be held")
     }
-    // Controller receives ClaimUndecided (timeout/lost reply); permit stays open and emits ReadHead.
     let (
         st2,
         _,
@@ -681,7 +636,6 @@ fn sim_lost_head_write_before_claim_settles_readonly(tasks: Tasks) -> Result[(),
     if list.len(st.open_permits) != 1 {
         fail("ClaimUndecided must keep permit open")
     }
-    // Before controller reads head, B locally restarts (Continue -> epoch 3), copying permit_attempt (O3).
     let b_cont = fleet_kernel.move_kernel.ClaimAuth(
         expect: Some(reg.pair),
         attempt: fleet_kernel.move_kernel.id16_from_u64(1001),
@@ -691,7 +645,6 @@ fn sim_lost_head_write_before_claim_settles_readonly(tasks: Tasks) -> Result[(),
     if h3.pair.epoch != 3 {
         fail("expected epoch 3 after B Continue")
     }
-    // Single read-only HeadRead settles X as Won at permit_epoch=2 even though HEAD.epoch=3!
     let (st3, acts3) = fleet_kernel.move_kernel.step(take st, HeadRead(reg))
     st = take st3
     let mut saw_won_at_2 = false
@@ -706,7 +659,6 @@ fn sim_lost_head_write_before_claim_settles_readonly(tasks: Tasks) -> Result[(),
         fail("read-only HeadRead failed to settle lost-H + Continue as Won(2)")
     }
     std.sim.message.fire(mut q, "settled_readonly")
-    // Late duplicate reply arrives after settlement -> safely ignored (K13).
     let Some(late_reply) = std.sim.message.receive(mut q, 0) else {
         fail("late reply did not release")
     }
@@ -717,7 +669,6 @@ fn sim_lost_head_write_before_claim_settles_readonly(tasks: Tasks) -> Result[(),
     if list.len(acts4) != 1 || st4.incumbent_node != 2 {
         fail("late reply after settlement should be ignored cleanly")
     }
-    // Case B: Opposite order — A's janitor wins epoch 2 before B's held H arrives; HeadRead settles X Dead.
     let mut reg2 = genesis_head()
     let mut st_b = fleet_kernel.move_kernel.init_state(3, 1, 1, 1, reg2)
     let (st_b1, acts_b1) = fleet_kernel.move_kernel.step(take st_b, RequestMove(2, 1, 1, 1))
@@ -758,30 +709,23 @@ fn sim_lost_head_write_before_claim_settles_readonly(tasks: Tasks) -> Result[(),
     Ok(())
 }
 
-/// bug: Let a stale controller bypass takeover fencing or let one slow incumbent stall unrelated Places across a scoped barrier.
-/// oracle: Sieve stale-controller laws and docs/spec/fleet.md FLT-3/FLT-4 scoped takeover barrier.
 @test
 fn sim_sieve_stale_controller_and_scoped_barrier(tasks: Tasks) -> Result[(), ()] waits {
     let (take w, clk_c2) = std.sim.world.new(3047, 0, 0)
     let mut world = take w
     let mut clocks = std.sim.world.clocks(mut world)
     let (idx_c1, clk_c1) = std.sim.world.drifting(mut clocks, 0, 0, 0)
-    // Pause old Controller 1 during [50, 7000) while Controller 2 takes over and runs a 6000ns barrier window.
     std.sim.world.pause_at(mut clocks, idx_c1, 50, 7000)
     let mut reg_p1 = genesis_head()
     let mut reg_p2 = genesis_head()
-    // Place 1 sits on slow/unreported host A (1); Place 2 sits on healthy host B (2).
     let mut p1 = fleet_kernel.move_kernel.init_state(101, 1, 1, 1, reg_p1)
     let mut p2 = fleet_kernel.move_kernel.init_state(102, 1, 2, 1, reg_p2)
-    // Controller 2 (epoch 2) takes over both Places.
     let (p1a, _) = fleet_kernel.move_kernel.step(take p1, ControllerTakeover(2, 1, reg_p1))
     p1 = take p1a
     let (p2a, _) = fleet_kernel.move_kernel.step(take p2, ControllerTakeover(2, 2, reg_p2))
     p2 = take p2a
-    // Host B responds promptly to Controller 2's probe; host A is silent.
     let (p2b, _) = fleet_kernel.move_kernel.step(take p2, IncumbentProbeOk(2, 1, reg_p2, 2))
     p2 = take p2b
-    // Scoped barrier law: Place 2 on healthy host B can move IMMEDIATELY while Place 1 on silent host A stays blocked!
     let (p1_try, p1_acts) = fleet_kernel.move_kernel.step(take p1, RequestMove(3, 1, 1, 1))
     p1 = take p1_try
     if find_issued_claim(p1_acts) != None || list.len(p1.open_permits) != 0 {
@@ -798,7 +742,6 @@ fn sim_sieve_stale_controller_and_scoped_barrier(tasks: Tasks) -> Result[(), ()]
     if p2.incumbent_node != 3 {
         fail("Place 2 failed to move while Place 1 was in barrier")
     }
-    // Drive clocks past Controller 2's barrier window (6000) and then past Controller 1's pause (7000).
     let driver = task.spawn(
         tasks,
         bytes 65536,
@@ -813,7 +756,6 @@ fn sim_sieve_stale_controller_and_scoped_barrier(tasks: Tasks) -> Result[(), ()]
     if c1_still_paused != 50 || c1_resumed <= 50 {
         fail("pause_at did not freeze and resume stale Controller 1")
     }
-    // Stale Controller 1 wakes up and attempts stale takeover (epoch 1) and stale probe (epoch 1) -> MUST be ignored.
     let (p1_stale1, _) = fleet_kernel.move_kernel.step(take p1, ControllerTakeover(1, 1, reg_p1))
     let (
         p1_stale2,
@@ -823,7 +765,6 @@ fn sim_sieve_stale_controller_and_scoped_barrier(tasks: Tasks) -> Result[(), ()]
     if p1.controller_epoch != 2 || p1.barrier == BarrierClear {
         fail("Sieve violation: stale Controller 1 altered epoch 2 controller or cleared barrier")
     }
-    // BarrierWindow(2) timeout fires on Controller 2 -> clears barrier -> budgeted repair moves Place 1 to C (3).
     let (p1_clear, _) = fleet_kernel.move_kernel.step(take p1, Timeout(BarrierWindow(2)))
     let (p1_mv, p1_mv_acts) = fleet_kernel.move_kernel.step(take p1_clear, RequestMove(3, 1, 1, 1))
     let Some(p1_auth) = find_issued_claim(p1_mv_acts) else {

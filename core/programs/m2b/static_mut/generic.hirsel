@@ -1,5 +1,3 @@
-// RUNNER-SPEC section 1 probe: the generic transact adapter calls a StaticFn whose type has a
-// mut parameter. Reduced from p04.
 type Tx {
     writes: u64
 }

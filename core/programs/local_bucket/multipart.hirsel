@@ -1,6 +1,3 @@
-// Multipart upload operations (`ListMultipartUploads`, `CreateMultipartUpload`,
-// `UploadPart`, `CompleteMultipartUpload` with atomic CAS, `AbortMultipartUpload`).
-
 type ListUploadsEnv {
     uploads: store.Table[UploadKey, UploadRow],
     bucket: String,

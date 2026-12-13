@@ -128,7 +128,6 @@ fn operations(
                 edits + 1,
                 variant,
             )?
-            // Reserve history before publication. Moving the previous descriptor list copies no text.
             let needed = list.len(history) + 1
             list.reserve(mut history, needed)
             let old = replace(mut current, take next)

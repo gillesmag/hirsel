@@ -1,8 +1,3 @@
-// Slice 1 laws for `local_bucket`: storage engine (inline vs staged blobs), atomic CAS,
-// exact Content-Length, 501 refusal, Garage ListObjectsV2, two-table prefix creds + SigV4,
-// versioning & expiry, multipart uploads, A5 fault/ledger hooks, A6 snapshot/fork/rewind,
-// and persistence across restart.
-
 fn derive_test_key(
     key: Secret,
     prefix: Bytes,
@@ -148,9 +143,6 @@ fn expect_proof(key: Secret, req_auth: String, resp: local_bucket.WireResponse) 
     assert(got == expected)
 }
 
-/// Law 1: Atomic CAS (`If-None-Match: *`, `If-Match` match/mismatch/missing-404/delete-marker-404),
-/// non-recurring ETags across ABA writes, exact Content-Length verification, and inline vs staged blob
-/// storage (> 8 KiB) with persistence across close + reopen.
 @test
 fn law_cas_inline_blob_and_restart(
     root: Dir,
@@ -164,7 +156,6 @@ fn law_cas_inline_blob_and_restart(
     let cfg = local_bucket.default_config("fleet-bkt", "us-east-1", ak, secret.share(key))
     let mut eng = result.unwrap(local_bucket.open(tasks, dir, c, r, take cfg))
 
-    // 1. If-Match on never-written key returns 404 NoSuchKey (matching AWS S3 & s3.sim).
     let mut h_im: List[(String, String)] = list.new()
     list.push(mut h_im, (string.from("if-match"), string.from("\"deadbeef-1\"")))
     let r_miss = result
@@ -183,7 +174,6 @@ fn law_cas_inline_blob_and_restart(
     assert(r_miss.status == 404u16)
     assert(string.find(body_text(eng, r_miss), 0, "<Code>NoSuchKey</Code>") != None)
 
-    // 2. If-None-Match: * creates inline head (<= 8 KiB).
     let mut h_inm: List[(String, String)] = list.new()
     list.push(mut h_inm, (string.from("if-none-match"), string.from("*")))
     let req1 = signed_wire(
@@ -203,7 +193,6 @@ fn law_cas_inline_blob_and_restart(
     let ver1 = map_str(r1.headers, "x-amz-version-id")
     assert(string.byte_len(ver1) > 0u64)
 
-    // 3. Second If-None-Match: * fails with 412 PreconditionFailed.
     let r2 = result
         .unwrap(local_bucket.dispatch(
         mut eng,
@@ -220,7 +209,6 @@ fn law_cas_inline_blob_and_restart(
     assert(r2.status == 412u16)
     assert(string.find(body_text(eng, r2), 0, "<Code>PreconditionFailed</Code>") != None)
 
-    // 4. If-Match with stale ETag fails 412; matching ETag succeeds and produces a fresh ETag.
     let r3 = result
         .unwrap(local_bucket.dispatch(
         mut eng,
@@ -253,10 +241,8 @@ fn law_cas_inline_blob_and_restart(
     ))
     assert(r4.status == 200u16)
     let etag2 = map_str(r4.headers, "ETag")
-    // Non-recurring ETag even when identical bytes are written (ABA protection).
     assert(etag2 != etag1)
 
-    // 5. Exact Content-Length mismatch is rejected with 400 before touching state.
     let mut bad_req = signed_wire(
         ak,
         key,
@@ -270,8 +256,6 @@ fn law_cas_inline_blob_and_restart(
     let r_bad_cl = result.unwrap(local_bucket.dispatch(mut eng, take bad_req))
     assert(r_bad_cl.status == 400u16)
 
-    // 6. Plain DELETE installs a delete marker; If-Match on deleted key returns 404 NoSuchKey,
-    //    and If-None-Match: * treats delete marker as absent and succeeds (§12.4).
     let r_del = result
         .unwrap(local_bucket.dispatch(
         mut eng,
@@ -321,7 +305,6 @@ fn law_cas_inline_blob_and_restart(
     assert(r_recreate.status == 200u16)
     let etag_reborn = map_str(r_recreate.headers, "ETag")
 
-    // 7. Large blob (> 8 KiB) staged to blobs/ file, supports Range GET, and survives restart.
     let big_payload = filled_bytes(24576u64, 17u8)
     let r_big = result
         .unwrap(local_bucket.dispatch(
@@ -359,7 +342,6 @@ fn law_cas_inline_blob_and_restart(
     let slice_bytes = result.unwrap(local_bucket.materialize_body(eng, r_slice.body))
     assert(slice_bytes == list.slice(big_payload, 100u64, 200u64))
 
-    // Close and reopen: inline head, staged blob, and ETags must all persist.
     result.unwrap(local_bucket.close(take eng))
     let cfg2 = local_bucket.default_config("fleet-bkt", "us-east-1", ak, secret.share(key))
     let mut eng2 = result.unwrap(local_bucket.open(tasks, dir, c, r, take cfg2))
@@ -395,9 +377,6 @@ fn law_cas_inline_blob_and_restart(
     Ok(())
 }
 
-/// Law 2: Garage-style `ListObjectsV2` — exact UTF-8 byte order (`a` vs `a/b`, `a.b/x` < `a/x`),
-/// `prefix`, `start-after`, `[`/`]` base64 `continuation-token` pagination, exact `max-keys` boundary,
-/// `max-keys=0`, and `delimiter` + `CommonPrefixes` prefix-skip.
 @test
 fn law_list_objects_v2_garage_semantics(
     root: Dir,
@@ -411,7 +390,6 @@ fn law_list_objects_v2_garage_semantics(
     let cfg = local_bucket.default_config("bkt", "us-east-1", ak, secret.share(key))
     let mut eng = result.unwrap(local_bucket.open(tasks, dir, c, r, take cfg))
 
-    // Insert keys that expose POSIX-path bugs (`a` alongside `a/b`, `a.b/1` < `a/1`).
     let mut keys: List[String] = list.new()
     list.push(mut keys, string.from("a"))
     list.push(mut keys, string.from("a.b/1"))
@@ -440,7 +418,6 @@ fn law_list_objects_v2_garage_semantics(
         assert(resp.status == 200u16)
     }
 
-    // Page 2 items at a time using continuation-token; verify strict lexicographic order.
     let mut collected: List[String] = list.new()
     let mut token: Option[String] = None
     let mut pages = 0u64
@@ -477,7 +454,6 @@ fn law_list_objects_v2_garage_semantics(
             break
         }
     }
-    // Exact 8 items / 2 per page = 4 pages (no spurious 5th empty page thanks to page_size+1!).
     assert(pages == 4u64)
     assert(list.len(collected) == 8u64)
     assert(collected[0u64] == "a")
@@ -489,7 +465,6 @@ fn law_list_objects_v2_garage_semantics(
     assert(collected[6u64] == "b/2")
     assert(collected[7u64] == "c")
 
-    // Delimiter `/` at root yields Keys `a`, `c` and CommonPrefixes `a.b/`, `a/`, `b/`.
     let r_delim = result
         .unwrap(local_bucket.dispatch(
         mut eng,
@@ -514,7 +489,6 @@ fn law_list_objects_v2_garage_semantics(
     assert(string.find(dxml, 0u64, "<CommonPrefixes><Prefix>b/</Prefix></CommonPrefixes>") != None)
     assert(string.find(dxml, 0u64, "<Key>a/1</Key>") == None)
 
-    // `start-after=a/1` with `prefix=a/` starts strictly after `a/1`.
     let r_after = result
         .unwrap(local_bucket.dispatch(
         mut eng,
@@ -534,7 +508,6 @@ fn law_list_objects_v2_garage_semantics(
     assert(string.find(axml, 0u64, "<Key>a/2</Key>") != None)
     assert(string.find(axml, 0u64, "<Key>a/sub/x</Key>") != None)
 
-    // `max-keys=0` returns empty non-truncated page.
     let r_zero = result
         .unwrap(local_bucket.dispatch(
         mut eng,
@@ -557,8 +530,6 @@ fn law_list_objects_v2_garage_semantics(
     Ok(())
 }
 
-/// Law 3: Two-table prefix credentials (FLT-6 L1) + SigV4 + 501 refusal on STREAMING-AWS4-* and
-/// unimplemented S3 routes + version-purge denial for seat creds.
 @test
 fn law_prefix_credentials_and_501_refusals(
     root: Dir,
@@ -622,7 +593,6 @@ fn law_prefix_credentials_and_501_refusals(
     )
     let mut eng = result.unwrap(local_bucket.open(tasks, dir, c, r, take cfg))
 
-    // Control writes `code/rel1` and inspects `?versioning` and `?lifecycle`.
     let r_code = result
         .unwrap(local_bucket.dispatch(
         mut eng,
@@ -668,8 +638,6 @@ fn law_prefix_credentials_and_501_refusals(
     assert(r_lc.status == 200u16)
     assert(string.find(body_text(eng, r_lc), 0u64, "<NoncurrentDays>7</NoncurrentDays>") != None)
 
-    // SEAT1 can write/read/plain-delete under `place/1/`, read `code/rel1`,
-    // MUST be denied: delete on `code/rel1`, write on `place/2/`, `?versioning`, and `?versionId=` purge.
     let r_s_put = result
         .unwrap(local_bucket.dispatch(
         mut eng,
@@ -763,7 +731,6 @@ fn law_prefix_credentials_and_501_refusals(
     ))
     assert(r_s_purge.status == 403u16)
 
-    // RESTORE can read `place/1/head` and list `place/`, but cannot write or delete.
     let r_res_get = result
         .unwrap(local_bucket.dispatch(
         mut eng,
@@ -793,7 +760,6 @@ fn law_prefix_credentials_and_501_refusals(
     ))
     assert(r_res_put.status == 403u16)
 
-    // Wrong signing secret fails SigV4 with 403 SignatureDoesNotMatch.
     let r_bad_sig = result
         .unwrap(local_bucket.dispatch(
         mut eng,
@@ -809,7 +775,6 @@ fn law_prefix_credentials_and_501_refusals(
     ))
     assert(r_bad_sig.status == 403u16)
 
-    // STREAMING-AWS4-* and unimplemented routes return 501 NotImplemented.
     let mut streaming_headers: Map[String, String] = map.new()
     map.insert(
         mut streaming_headers,
@@ -862,8 +827,6 @@ fn law_prefix_credentials_and_501_refusals(
     Ok(())
 }
 
-/// Law 4: A5 fault/hold/ledger hooks, A6 snapshot/fork/rewind + blob preservation,
-/// multipart upload lifecycle, and noncurrent version expiry.
 @test
 fn law_faults_ledger_snapshot_rewind_and_expiry(
     root: Dir,
@@ -877,7 +840,6 @@ fn law_faults_ledger_snapshot_rewind_and_expiry(
     let cfg = local_bucket.default_config("bkt", "us-east-1", ak, secret.share(key))
     let mut eng = result.unwrap(local_bucket.open(tasks, dir, c, r, take cfg))
 
-    // Put inline + staged blob, then take snapshot `s1`.
     let big1 = filled_bytes(16384u64, 33u8)
     let p1 = result
         .unwrap(local_bucket.dispatch(
@@ -901,7 +863,6 @@ fn law_faults_ledger_snapshot_rewind_and_expiry(
     assert(p2.status == 200u16)
     result.unwrap(local_bucket.snapshot(mut eng, "s1"))
 
-    // Mutate main: overwrite inline, delete blob, add extra key.
     let _ = result
         .unwrap(local_bucket.dispatch(
         mut eng,
@@ -934,7 +895,6 @@ fn law_faults_ledger_snapshot_rewind_and_expiry(
         ),
     ))
 
-    // A5: fault injection (`SlowDown` -> 503) and hold (`HoldDenyAccess` -> 403), verified in ledger.
     local_bucket.push_fault(mut eng, SlowDown)
     let r_503 = result
         .unwrap(local_bucket.dispatch(
@@ -962,7 +922,6 @@ fn law_faults_ledger_snapshot_rewind_and_expiry(
     local_bucket.clear_faults(mut eng)
     assert(list.len(local_bucket.ledger(eng)) >= 7u64)
 
-    // Multipart upload: create, upload 2 parts (one > 8 KiB), list, complete, verify GET.
     let r_init = result
         .unwrap(local_bucket.dispatch(
         mut eng,
@@ -1029,7 +988,6 @@ fn law_faults_ledger_snapshot_rewind_and_expiry(
     list.append(mut expected_multi, part2_data)
     assert(result.unwrap(local_bucket.materialize_body(eng, r_mget.body)) == expected_multi)
 
-    // Noncurrent expiry with `s1` preserved keeps `s1`'s blob alive!
     let mut keep_branches: List[String] = list.new()
     list.push(mut keep_branches, string.from("s1"))
     let future_ms = int.saturating_add(
@@ -1040,7 +998,6 @@ fn law_faults_ledger_snapshot_rewind_and_expiry(
     assert(exp.expired_versions >= 2u64)
     assert(exp.expired_markers >= 1u64)
 
-    // A6: Rewind main back to `s1` — inline is `v1`, `k/blob` is back with exact bytes, `k/extra` is gone!
     result.unwrap(local_bucket.rewind(mut eng, "s1"))
     let g_in = result
         .unwrap(local_bucket.dispatch(
@@ -1069,9 +1026,6 @@ fn law_faults_ledger_snapshot_rewind_and_expiry(
     Ok(())
 }
 
-/// Law 5 (Hirsel #1): opening a `local_bucket` whose index Store MANIFEST was written
-/// by an older format refuses with `Store(NewStore(FormatWord(found, 25)))` and
-/// `engine_error_text` surfaces the found vs expected format rather than bare `"store error"`.
 @test
 fn law_stale_store_format_reports_actionable_error(
     root: Dir,
@@ -1082,7 +1036,6 @@ fn law_stale_store_format_reports_actionable_error(
     let dir = make_dir(root, "lb-stale-fmt-")
     let _ = result.unwrap(host.mkdir(dir, "index"))
     let index_dir = result.unwrap(host.open_dir(dir, "index"))
-    // Valid Format-12 MANIFEST HEADER frame (magic "HIRSTORE", format word 12, valid CRC).
     let header_words: Inline[
         u64,
         9,

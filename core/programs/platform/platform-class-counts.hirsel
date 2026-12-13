@@ -1,6 +1,3 @@
-// The operator's snapshot comes from the current Hub, identified by serving generation.
-// Approval repeats the read and fences those Registry records before the Catalog marks
-// its classes ending.
 type CountPurpose =
     HoldClassCounts
     | HoldRetirementCounts
@@ -51,9 +48,6 @@ fn class_count_scope(
     Ok(take scope)
 }
 
-// What each counted class needs at the Hub: the classes a decision ends, each with the live
-// children the operator was shown (`dropped` ones before any were shown), then the classes
-// whose Room or partition bound a deploy's line changes (`class_room_wants`).
 fn class_count_wants(
     dropped: List[String],
     shown: List[operator.ClassCount],
@@ -72,7 +66,6 @@ fn class_count_wants(
     take wants
 }
 
-// Why a counted class refuses its Room change, if it does (G-122 §2).
 fn room_want_refusal(
     param: String,
     count: runner.RegistryCount,
@@ -266,8 +259,6 @@ fn apply_class_counts(
     }
     let conn = waiting.conn
     let d = clone(waiting.request)
-    // A class decision's count reads every class it ends and every class whose Room or bound
-    // it changes; only the ended ones are the decision's shown counts.
     let mut counts: List[operator.ClassCount] = list.new()
     let mut ended: List[String] = list.new()
     for i in 0u64 .. list.len(params) {

@@ -6,8 +6,6 @@ fn historical_template_mismatch_releases_the_single_worker(
     exercise_directory_capture(c, rnd, TemplateMismatch)
 }
 
-// The holder exported and exited before the launcher kept its capture receipt.
-// The launcher refuses the replayed command; the refusal ends the job.
 @test
 fn lost_capture_receipt_releases_the_single_worker(c: Clock, rnd: Random) -> Result[(), ()] waits {
     exercise_directory_capture(c, rnd, LostCaptureReceipt)
@@ -18,9 +16,6 @@ fn foreign_image_binding_releases_the_single_worker(c: Clock, rnd: Random) -> Re
     exercise_directory_capture(c, rnd, ForeignBinding)
 }
 
-// G-124 D-29: `fork_at` on a Directory home. Tag 7 resolves the label's version of r-1
-// through its holder's capture and a selector that founds nothing, and a fork at that
-// `Cut` pins the point the cut names.
 @test
 fn directory_home_resolves_a_label_and_forks_its_cut(
     c: Clock,
@@ -37,7 +32,6 @@ fn resolve_directory_label(
     serial: u64,
     binding: Inline[u8, 32],
 ) waits {
-    // A second worker and job capture, so the fork runs beside the answered resolve.
     let limits = operator.QuotaLimits(
         groups: 8,
         live: 8,
@@ -135,9 +129,6 @@ fn resolve_directory_label(
             fail("a resolve started a founder")
         }
     }
-    // Store (1, 2), branch 0, the backup boundary (kind 0; ordinal 1, digest 7, unit 2,
-    // epoch 1, unit digest 11, frame end 3), then root = SHA-256(le64 15 ‖
-    // "hirsel.cut.root" ‖ le64 117 ‖ those 69 bytes ‖ [7; 48]), computed outside Hirsel.
     let mut cut: Bytes = b"\x01\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00"
     list.append(mut cut, b"\x00\x00\x00\x00\x00")
     list.append(
@@ -154,7 +145,6 @@ fn resolve_directory_label(
     list.append(mut resolved, clone(cut))
     open_place_ask(mut r, hub, 73, take resolve)
     assert(open_place_answer(r, hub, 73) == Some(take resolved))
-    // The fork at that cut selects through its own capture and pins the named point.
     let Ok(id) = places.cut_id_of_bytes(cut) else {
         fail("the resolved cut does not decode")
     }
@@ -209,7 +199,6 @@ fn resolve_directory_label(
     expect(pinned, "the fork at the resolved cut did not pin its point")
 }
 
-// A private fork frame's template, then its explicit absent partition.
 fn append_fork_test_tail(mut frame: Bytes, template: Option[Bytes]) {
     match view template {
         Some(key) => {
@@ -344,7 +333,6 @@ fn refuse_lost_capture(
     )
 }
 
-// The refused job's reaper runs and the tenant's fork charge returns to zero.
 fn expect_fork_released(mut r: Rig, holder: launcher.Child, job: runner.ForkHandoff) waits {
     let tag = clone(bytebuf.view_inline(job.intent.attempt, 0, 16))
     let mut reaped = false

@@ -1,5 +1,3 @@
-// Catalog checks the installed source at admission, dispatch and reply release. The
-// Launcher owns the target execution's immutable descriptor across Catalog attachments.
 type CalledGrant: codec + key + send {
     hub: launcher.Group,
     activation: u64,
@@ -24,7 +22,6 @@ type PendingCall: send {
     end_ns: u64,
     local_end: u64,
     arg: Bytes,
-    // A `0c` link: the argument is the relay packet and the Hub answers its scope.
     link: bool,
     charged: u64,
     refreshed: bool,
@@ -63,7 +60,6 @@ pub fn set_hub_clock(mut h: Host, clock: Clock) {
     h.calls.origin = runner.lifecycle_origin(clock)
 }
 
-// The old session's owned pins are finished before its ledger is forgotten.
 fn begin_hub_session(
     mut h: Host,
     children: List[launcher.ChildState],
@@ -309,7 +305,6 @@ fn hub_ready_child(h: Host, grant: CalledGrant) -> Option[launcher.Child] {
     Some(child_of(grant.hub.name, grant.hub.incarnation, run.gen))
 }
 
-// A forwarded ticket still owns its worker credit when the source has stopped waiting.
 fn class_has_hub_workers(h: Host, class: ClassId) -> bool noalloc {
     if owned_worker_in(h, class) {
         return true
@@ -352,10 +347,8 @@ fn group_has_hub_workers(h: Host, name: String) -> bool noalloc {
     false
 }
 
-// Every serving launch installs the default source window; no setting changes it.
 const HUB_SOURCE_WINDOW: u64 = 8u64
 
-// Whether request `n` of a serving source is new; one at or below its last is a replay.
 fn hub_request_fresh(h: Host, child: launcher.Child, n: u64) -> Result[bool, u8] {
     let Serving(gen) = child.role else {
         return Error(4u8)
@@ -395,10 +388,6 @@ fn issue_hub_call(
     admit_hub_call(mut h, child, n, parameter, list.len(packet), take call, mut out)
 }
 
-// A `0c` link to a Place (G-131 §4.1): `0c ‖ end_ns ‖ birth[41] ‖ field(base) ‖ tail`, the
-// tail's first word naming the delegated slot. The target Hub decides its scope as a call
-// on that slot whose argument is the whole packet, and answers a bare `00` or one of
-// `{3, 4, 5, 10, 20}`.
 fn issue_hub_link(
     mut h: Host,
     child: launcher.Child,
@@ -480,14 +469,9 @@ fn admit_hub_call(
             count += 1u64
         }
     }
-    // A cancelled or abandoned call keeps its place until released.
     if from_source >= HUB_SOURCE_WINDOW {
         return Error(10u8)
     }
-    // Reserve what this flight holds until release, before any wake: the argument here and
-    // in the target's command, the largest reply at the target and on the relay, the plan
-    // copy, and the ticket, index and envelope words. Encoding copies end within one serial
-    // Catalog turn, so they are not per flight. A cancellation retains this credit.
     let charge = 2u64 * packet_len + 2u64 * 65537u64 + list.len(plan_bytes(grant)) + 1024u64
     if count >= 32u64 || calls_in_flight(h) >= 1024u64 || charge > 268435456u64 - h.calls.bytes {
         return Error(10u8)
@@ -526,8 +510,6 @@ fn admit_hub_call(
     Ok(())
 }
 
-// The source stopped waiting on request `n`. A call not yet forwarded ends here, never
-// dispatched; a forwarded one asks its target to stop and still owes its answer.
 fn cancel_hub_call(mut h: Host, child: launcher.Child, n: u64, mut out: List[launcher.Request]) {
     let mut manager: Option[runner.HubTicket] = None
     for (ticket, link) in h.calls.manager_links {
@@ -591,9 +573,6 @@ fn release_hub_call(mut h: Host, id: u64, take reply: Bytes, mut out: List[launc
     list.push(mut out, PlacesAnswered(clone(call.child), call.n, take body))
 }
 
-// A `0c` link is answered only a bare `00` or one of `{3, 4, 5, 10, 20}` (G-131 §4.2): an
-// open has no effect, so it is never in doubt, and the Hub's scope check carries no answer.
-// A deadline stays `20`; anything else outside the set, a `00 ‖ R` included, is `5`.
 fn link_status(take reply: Bytes) -> Bytes {
     if list.len(reply) == 1u64 {
         match reply[0u64] {
@@ -735,8 +714,6 @@ fn verify_call(h: Host, call: PendingCall, target: launcher.Child) -> Result[(),
     Ok(())
 }
 
-// A newly published template may postdate the Hub's serving generation. Verify
-// its exact row in the table for a fresh launch before replacing a live Hub.
 fn refresh_published_binding(
     mut h: Host,
     target: launcher.Child,
@@ -885,7 +862,6 @@ fn installed_hub_bindings(
     }
 }
 
-// The command that carries a dispatched call: a `0c` link's scope, or an ordinary call.
 fn hub_command(
     link: bool,
     ticket: runner.HubTicket,
@@ -1045,8 +1021,6 @@ fn hub_answer(
     )
 }
 
-// A call left its worker: class drops, cut drains, relaunches and queued wakes that waited
-// on its classes or groups go on. `hub` is the Hub whose class drop resumes.
 fn calls_released(
     mut h: Host,
     take classes: List[ClassId],

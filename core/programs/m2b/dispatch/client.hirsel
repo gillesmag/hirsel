@@ -1,7 +1,3 @@
-// M2b slice 4 client (package client). `main <case>` sends request 0 and prints a value
-// for its reply (core/corpus/m2b/dispatch/SPEC.md); `main measure` sends requests 0..99
-// and prints the sum of their values, then its opens and sleeps. The solo cases run the
-// client role alone against a reply the case pre-fills (dispatch_client/SPEC.md).
 const PERIOD_NS: u64 = 1000000
 
 const BUDGET_MS: u64 = 10000
@@ -30,7 +26,6 @@ fn push(mut b: Bytes, x: u8) -> Result[(), m2b.spool.Failure] {
     Ok(())
 }
 
-// A function the server does not register.
 fn triple(b: Bytes) -> Result[Bytes, Capacity] {
     Ok(list.new())
 }
@@ -40,7 +35,6 @@ fn frame(name: String) -> Result[Option[Bytes], m2b.spool.Failure] {
         return Ok(Some(m2b.spool.request(rpc.handlers.double, text("ab")?)?))
     }
     if name == "typed" {
-        // repeat("ab", 3): the count as 8 little-endian bytes, then "ab".
         let mut arg: Bytes = list.new()
         push(mut arg, 3)?
         let mut i: u64 = 1
@@ -55,7 +49,6 @@ fn frame(name: String) -> Result[Option[Bytes], m2b.spool.Failure] {
         return Ok(Some(m2b.spool.request(triple, text("ab")?)?))
     }
     if name == "bad" {
-        // A request header and a version the server does not know.
         let mut b: Bytes = list.new()
         push(mut b, 72)?
         push(mut b, 81)?
@@ -78,8 +71,6 @@ fn send(
     Ok(Some(m2b.spool.call(d, c, seq, f, PERIOD_NS, BUDGET_MS, mut s)?))
 }
 
-// The reply "abab" is already in the spool: the client publishes request 0, finds the
-// reply on its first attempt, and request 0 is left for a server, whole.
 fn prefilled(d: Dir, c: Clock) -> Result[u64, m2b.spool.Failure] waits {
     let mut s = m2b.spool.stats()
     m2b.spool.publish(d, "r", 0, m2b.spool.reply_bytes(Done(text("abab")?))?, mut s)?
@@ -106,10 +97,6 @@ pub fn case_solo_reply(d: Dir, c: Clock) -> u64 waits {
     }
 }
 
-// Polls for a reply nobody writes, for 20 ms of wall-clock time. Each sleep_until waits
-// a 1 ms poll interval (core.md), so the sleeps fit in the time that passed: value 1 when
-// the poll timed out with elapsed + 1 >= sleeps (the + 1 for the millisecond reading).
-// A sleep that does not wait makes thousands of sleeps in 20 ms: value 0.
 pub fn case_poll_waits(d: Dir, c: Clock) -> u64 waits {
     let mut s = m2b.spool.stats()
     let start = host.wall_ms(c)
@@ -125,7 +112,6 @@ pub fn case_poll_waits(d: Dir, c: Clock) -> u64 waits {
     }
 }
 
-// core.md: rename replaces a regular file at `to`.
 pub fn case_replace(d: Dir) -> u64 waits {
     let Ok(one) = text("1") else {
         return 900
@@ -153,7 +139,6 @@ pub fn case_replace(d: Dir) -> u64 waits {
     }
 }
 
-/// 0 for Ok, then NotFound 1, Denied 2, Exists 3, Closed 4, Other 5.
 fn io(r: Result[(), IoError]) -> u64 {
     match r {
         Ok(()) => 0,
@@ -165,7 +150,6 @@ fn io(r: Result[(), IoError]) -> u64 {
     }
 }
 
-// core.md's other rename sentences, one digit each (rename_refusals in SPEC.md).
 pub fn case_rename_refusals(d: Dir) -> u64 waits {
     let Ok(one) = text("1") else {
         return 900

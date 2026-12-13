@@ -5,27 +5,17 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/fleet/move_laws.hirsel": {
-    "lines": 2441,
+    "lines": 2282,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
-  "core/programs/platform/local-laws.hirsel": {
-    "lines": 2098,
-    "raise_revision": 2,
-    "reason": "30474: a StreamPlan names its lane pool"
-  },
-  "core/programs/platform/platform_laws.hirsel": {
-    "lines": 2088,
-    "raise_revision": 2,
-    "reason": "9387: VC-04 GroupRow.assets records the served asset generation"
-  },
   "core/programs/platform/platform_preview_laws.hirsel": {
-    "lines": 2312,
+    "lines": 2215,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/client-events-law.hirsel": {
-    "lines": 2481,
+    "lines": 2479,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -60,12 +50,12 @@
     "reason": "30614: the inert place relay carries its flag through each protocol's relay"
   },
   "core/programs/runner/runner-front-h3.hirsel": {
-    "lines": 2198,
+    "lines": 2166,
     "raise_revision": 3,
     "reason": "30614: the inert place relay carries its flag through each protocol's relay"
   },
   "core/programs/runner/runner-reader-relay-law.hirsel": {
-    "lines": 2139,
+    "lines": 2123,
     "raise_revision": 2,
     "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
@@ -75,12 +65,12 @@
     "reason": "30387 sweep B: a try_send drop marker that cannot share its statement's line"
   },
   "core/programs/runner/runner_owner_laws.hirsel": {
-    "lines": 2502,
+    "lines": 2496,
     "raise_revision": 4,
     "reason": "runner-rebind-30385: a publisher join records its HTTP plan, so a switch resets only replaced app HTTP reads"
   },
   "core/programs/runner/session-laws.hirsel": {
-    "lines": 2404,
+    "lines": 2400,
     "raise_revision": 2,
     "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
@@ -95,7 +85,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store_declare_laws.hirsel": {
-    "lines": 2173,
+    "lines": 2157,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -163,7 +153,7 @@
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-driver/src/callable_variants.rs": {
-    "lines": 1045,
+    "lines": 1032,
     "raise_revision": 2,
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
@@ -173,12 +163,12 @@
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-eval/src/instructions.rs": {
-    "lines": 1007,
+    "lines": 1003,
     "raise_revision": 1,
     "reason": "CoreIR provenance slice 5: carrier deref, storage bounds, delete At::Untyped"
   },
   "crates/hirsel-core-front/src/body/calls.rs": {
-    "lines": 1481,
+    "lines": 1477,
     "raise_revision": 11,
     "reason": "CoreIR v11 ownership slice 4: stale borrows, written-through views and counted uniqueness (G-93)"
   },
@@ -193,7 +183,7 @@
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
   "crates/hirsel-core-front/src/body/core_ops.rs": {
-    "lines": 2463,
+    "lines": 2451,
     "raise_revision": 19,
     "reason": "CoreIR v11 ownership slice 3: value modes, ownership acts and escape rules (G-93)"
   },
@@ -213,7 +203,7 @@
     "reason": "COREIR-OWNERSHIP 8c: map group writes go through the owning carrier, bounded by a map_groups view made at the map's capacity (GroupCap)"
   },
   "crates/hirsel-core-front/src/body/mod.rs": {
-    "lines": 2484,
+    "lines": 2479,
     "raise_revision": 21,
     "reason": "CoreIR v11 ownership slice 4: stale borrows, written-through views and counted uniqueness (G-93)"
   },
@@ -228,7 +218,7 @@
     "reason": "CoreIR v11 ownership slice 4: stale borrows, written-through views and counted uniqueness (G-93)"
   },
   "crates/hirsel-core-front/src/body/templates.rs": {
-    "lines": 1015,
+    "lines": 1012,
     "raise_revision": 2,
     "reason": "CoreIR v11 ownership slice 5: the element ledger of owning carriers (G-93)"
   },
@@ -268,7 +258,7 @@
     "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
   },
   "crates/hirsel-core-ir/src/returnable.rs": {
-    "lines": 1345,
+    "lines": 1321,
     "raise_revision": 8,
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
@@ -361,7 +351,7 @@
     "lines": 1080
   },
   "crates/hirsel-core-rt/src/tests.rs": {
-    "lines": 1034
+    "lines": 1032
   },
   "crates/hirsel-core-syntax/src/parser.rs": {
     "lines": 1129,
@@ -407,7 +397,7 @@
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
   "crates/hirsel-llvm/src/core/mod.rs": {
-    "lines": 1879,
+    "lines": 1876,
     "raise_revision": 14,
     "reason": "CoreIR provenance slice 5: carrier deref, storage bounds, delete At::Untyped"
   },

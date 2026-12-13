@@ -1,26 +1,5 @@
-// Live move of a `Directory[u64]` Place between Fleet hosts (docs/spec/fleet.md
-// FLT-2, FLT-8). A Place is one `objects@1` Store in a bucket every host can reach.
-// The only fence is that Store's head: a host serves a Place while the writer it
-// opened is the head's holder, and a move is one conditioned claim on the head.
-//
-// Order of one move: the controller makes a permit durable and sends `MoveClaim`
-// to the destination, the destination opens the Store under the permit and serves,
-// and the controller settles from a read of the head. The previous holder is told
-// nothing. Its next commit fails at the head, and it stops serving.
-//
-// A destination whose claim installed the head and which then serves nothing (its
-// takeover transaction failed, or its process ended) continues that head when the
-// controller's `Continue` claim names the attempt in the head's `ORIGIN` (FLT-2
-// "Takeover recovery").
-//
-// Every verb is one authenticated roster datagram. Datagrams may be lost, repeated
-// or reordered, so each handler is idempotent by `(place, attempt)`.
-//
-// A Place is named by its Fleet Place number, a u64 above 0 that the controller never
-// reuses (fleet.md FLT-10). Nothing here holds a fixed table of Places.
 const RESEND_NS: u64 = 2000000
 
-// A worker repeats its report at this period, and at once after durable progress.
 const REPORT_NS: u64 = 100000000
 
 pub type MoveError: codec + key + send =
@@ -42,17 +21,10 @@ pub type MoveError: codec + key + send =
     | NetAllowance
     | NetCapability
 
-/// Reported in each host Place worker's volatile incarnation report (fleet.md FLT-4).
 pub type NodeCoreCapabilities: codec + key + send {
     dedicated_total: u32
 }
 
-/// What a host's node view says about the Places it runs, carried by its `MoveReport`: per
-/// reason, the Places that stayed awake past their idle deadline (SPEC 9424 §11.9), and the
-/// planned bytes it wants against its Store memory budget, which a move target's score reads
-/// (FLT-4 "Destination choice"). `owed_count` includes every serving generation and the
-/// host's journal stream; it does not affect placement or health. `net` carries the host's
-/// volatile network capabilities for `NetAllowances` placement admission.
 pub type Gauge: codec + key + send {
     region: Option[String],
     sample: u64,
@@ -65,7 +37,6 @@ pub type Gauge: codec + key + send {
     cores: NodeCoreCapabilities
 }
 
-/// The gauge of a host that has not read its node view.
 pub fn no_gauge() -> Gauge {
     Gauge(
         region: None,
@@ -80,14 +51,12 @@ pub fn no_gauge() -> Gauge {
     )
 }
 
-/// A host gauge reporting explicit network capabilities alongside empty awake/memory fields.
 pub fn gauge_with_net(net: platform.operator.NodeNetCapabilities) -> Gauge {
     let mut gauge = no_gauge()
     gauge.net = net
     take gauge
 }
 
-/// One scope's answer in `Wire.HorizonTimesAnswer` (9431 §4.2).
 pub type HorizonTimeEntry: codec + key + send {
     scope: Bytes,
     answer: runner.HorizonTimeAnswer
@@ -96,7 +65,6 @@ pub type HorizonTimeEntry: codec + key + send {
 pub type Wire: codec + key + send =
     MoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth, u64)
     | MoveOpened(u64, fleet_kernel.move_kernel.Id16)
-    // Slots, progress, gauge and elapsed sample age in nanoseconds.
     | MoveReport(u64, u64, Gauge, u64)
     | Assign(u64, Order, Bytes)
     | Assigned(u64, u64, Outcome)
@@ -106,21 +74,15 @@ pub type Wire: codec + key + send =
     | FenceGenesis(GenesisRecipient, u64, Bytes)
     | ErasedPlace(GenesisRecipient, u64, Bytes)
     | EraseOrder(Order, Bytes, Bytes)
-    // A catalog's signed request for a stream grant, and the controller's signed grant.
     | StreamAsk(platform.operator.StreamGrant)
     | StreamGranted(platform.operator.StreamGrant)
     | StreamNonUseOrder(platform.operator.StreamCoverage, Bytes)
     | StreamUnused(platform.operator.StreamCoverage, Bytes)
     | StreamPart(Inline[u8, 32], u64, u64, Bytes)
-    // A catalog's signed want for a class child's Place, and the controller's signed refusal
-    // of one. A granted want is answered by `StreamGranted` and then `Assign`.
     | PlaceAsk(platform.operator.PlaceWant)
     | PlaceRefused(platform.operator.PlaceRefusal)
-    // A host's request for fresh Fleet HorizonTime proofs for a list of scopes, and the
-    // controller's answer (9431 §4.2).
     | HorizonTimes(u64, List[Bytes])
     | HorizonTimesAnswer(u64, List[HorizonTimeEntry])
-    // A seat opens only after the Catalog durably stores these policies for its signed scope.
     | HorizonOrder(Bytes, Bytes, Bytes)
     | HorizonReleaseAsk(platform.operator.HorizonRelease)
     | HorizonReleaseReply(Bytes, platform.operator.HorizonReleaseResult)
@@ -139,8 +101,6 @@ pub type Wire: codec + key + send =
     | ForkInspected(platform.operator.ForkInspection, platform.operator.ForkInspectionResult, Bytes)
     | ReaderPlanOrder(platform.operator.ReaderPlan, Bytes)
 
-/// Where a host opens Places' Stores: `bucket` is the Fleet's bucket at its root prefix, and
-/// Place P's Store is `platform.fleet_place_bucket(bucket, P)`.
 pub type PlaceBucket {
     net: Net,
     bucket: s3.Bucket,
@@ -152,9 +112,6 @@ pub type PlaceBucket {
     sizes: store.Settings
 }
 
-/// The bucket a Fleet's Places live in, as the `fleet.bucket.*` settings name it
-/// (docs/operator-settings.md) and the launcher delivers it to the controller: its bucket
-/// rights' Net, coordinates and credential. `bucket.prefix` is the Fleet's own prefix.
 pub type FleetBucket {
     net: Net,
     bucket: s3.Bucket,
@@ -163,7 +120,6 @@ pub type FleetBucket {
     session_token: String
 }
 
-/// Place `place`'s Store in the Fleet bucket `at`, opened as `at` is.
 pub fn place_at(at: PlaceBucket, place: u64) -> PlaceBucket {
     PlaceBucket(
         net: at.net,
@@ -177,14 +133,12 @@ pub fn place_at(at: PlaceBucket, place: u64) -> PlaceBucket {
     )
 }
 
-// A Place this host serves: the writer it opened and the head pair that open installed.
 type Held {
     db: store.Db,
     head: s3.Client,
     part: lease_directory.DirectoryHandles[u64],
     session: lease_directory.DirSession,
     pair: fleet_kernel.move_kernel.HeadPair,
-    // The permit this open consumed. None for a genesis open.
     attempt: Option[fleet_kernel.move_kernel.Id16],
     checked_at: u64
 }
@@ -193,13 +147,9 @@ pub type Worker {
     controller: u64,
     tasks: Tasks,
     fleet: PlaceBucket,
-    // The Places this host serves, by Place number.
     held: Map[u64, Held],
-    // The last permit the head refused, by Place number.
     refused: Map[u64, fleet_kernel.move_kernel.Id16],
-    // Period of this host's own head read for each Place it holds.
     check_ns: u64,
-    // Place slots this host offers, and its durable commits in this incarnation.
     slots: u64,
     progress: u64,
     reported: Option[u64],
@@ -208,7 +158,6 @@ pub type Worker {
     cores: NodeCoreCapabilities
 }
 
-/// Best-effort send. The transport is lossy, so a failed send is one more loss.
 pub fn send(mut hub: host_links.HostLinks, dst: u64, nonce: u64, msg: Wire) {
     let co: std.codec.Codec[Wire] = std.codec.of()
     let mut raw: Bytes = list.new()
@@ -225,7 +174,6 @@ pub fn decode(data: Bytes) -> Option[Wire] {
     }
 }
 
-/// A client of one Place's bucket, for a writer open or for head reads.
 pub fn place_client(
     at: PlaceBucket,
     tasks: Tasks,
@@ -250,9 +198,6 @@ pub fn place_client(
     )
 }
 
-/// A worker that holds no Place. `fleet` is the Fleet's bucket, in which Place P's Store is
-/// the prefix `<prefix>place/<P>/`, `slots` is the number of Places this host offers to hold
-/// (FLT-4 capacity), and `check_ns` is how often it reads the head of a Place it holds.
 pub fn open_worker(
     controller: u64,
     slots: u64,
@@ -281,13 +226,11 @@ pub fn worker_set_cores(mut w: Worker, cores: NodeCoreCapabilities) {
     w.reported = None
 }
 
-/// Configure the volatile network capabilities this worker reports in its `MoveReport`.
 pub fn worker_set_net(mut w: Worker, net: platform.operator.NodeNetCapabilities) {
     w.net = net
     w.reported = None
 }
 
-/// The head pair under which this host serves `place`.
 pub fn holding(w: Worker, place: u64) -> Option[fleet_kernel.move_kernel.HeadPair] {
     match map.get(w.held, place) {
         Some(h) => Some(h.pair),
@@ -328,7 +271,6 @@ fn place_schema(
     Ok(take handles)
 }
 
-// Record an opened writer as this host's tenure of the Place.
 fn hold(
     mut w: Worker,
     place: u64,
@@ -361,7 +303,6 @@ fn hold(
     Ok(pair)
 }
 
-// Stop serving a Place. The writer is closed without a claim on the head.
 fn drop_place(mut w: Worker, place: u64) waits {
     if let Some(take old) = map.remove(mut w.held, place) {
         close_held(take old)
@@ -373,8 +314,6 @@ fn close_held(take old: Held) waits {
     let _ = store.close(take db)
 }
 
-/// Create a Place's Store from this host as its first holder. Answers the head
-/// pair the Store drew, which the controller reads from the head itself.
 pub fn worker_genesis(
     mut w: Worker,
     clock: Clock,
@@ -409,12 +348,8 @@ pub fn worker_genesis(
     hold(mut w, place, take db, take part, done.value, None, clock, random)
 }
 
-// What one writer open under a claim came to.
 type Takeover = Serving | Unopened | Refused(store.Claim, Option[store.Origin])
 
-// Open the Place's Store under `auth` and take it over. The open is the conditioned
-// claim: Store installs epoch + 1 only over the claim's expected pair. One transaction
-// then bumps the directory epoch, which starts the D4 quarantine.
 fn take_over(
     mut w: Worker,
     clock: Clock,
@@ -454,7 +389,6 @@ fn take_over(
     Ok(Serving)
 }
 
-// The destination becomes holder under the claim it was handed.
 fn claim_place(
     mut w: Worker,
     mut hub: host_links.HostLinks,
@@ -481,7 +415,6 @@ fn claim_place(
     if refused_before || (!reopen && map.len(w.held) >= w.slots) {
         return Ok(None)
     }
-    // A recovery permit names this host's own pair: it reopens under the permit.
     drop_place(mut w, place)
     match take_over(mut w, clock, random, place, auth)? {
         Serving => send(mut hub, w.controller, 0, MoveOpened(place, auth.attempt)),
@@ -494,11 +427,6 @@ fn claim_place(
     Ok(None)
 }
 
-// The controller's `Continue` claim says the head is this node's own, under the claim
-// name `auth.attempt`. A worker that does not hold the Place reads the head and, when
-// its claim name is that attempt, continues the pair it read under the same attempt
-// (FLT-2 "Takeover recovery"). `auth.expect` is only what the controller last read.
-// No slot is charged: slots bound permits, and the head already names this host.
 fn continue_place(
     mut w: Worker,
     clock: Clock,
@@ -528,12 +456,6 @@ fn continue_place(
     Ok(())
 }
 
-/// Open `place`, the Place the host recorded from the group's signed order (fleet.md FLT-10),
-/// as a serving launch's move envelope allows (RUNNER-SPEC §14.6): under the
-/// `Permit` or `Continue` claim it carries and under nothing else. A launch with an empty
-/// envelope, or one that carries `Adopt`, opens nothing, so this host serves nothing of
-/// the Place. A refused open answers the head that refused it, the pair and ORIGIN the
-/// launch's runner reports to its host as `PlaceDeposed`.
 pub fn worker_launch(
     mut w: Worker,
     mut hub: host_links.HostLinks,
@@ -589,7 +511,6 @@ fn run_op(
     }
 }
 
-/// Apply one authenticated datagram. `from` is the link-pinned sender.
 pub fn worker_message(
     mut w: Worker,
     mut hub: host_links.HostLinks,
@@ -616,9 +537,6 @@ pub fn worker_message(
     Ok(())
 }
 
-/// Serve a typed Place request from the authenticated peer at the requested epoch.
-/// A write the Store refuses is not acknowledged: this host is no longer the head's
-/// holder, and it stops serving the Place.
 pub fn worker_place(
     mut w: Worker,
     mut hub: host_links.HostLinks,
@@ -663,8 +581,6 @@ pub fn worker_place(
     Ok(())
 }
 
-/// Report this host's offered slots and progress, and read the head of each Place
-/// it holds: a head that names another pair ends this host's tenure.
 pub fn worker_poll(
     mut w: Worker,
     mut hub: host_links.HostLinks,
@@ -704,11 +620,8 @@ pub fn worker_poll(
     Ok(())
 }
 
-/// One whole of a move score, in parts per million (FLT-4 "Destination choice").
 pub const SCORE_ONE: u64 = 1000000
 
-/// What a move target's score reads of one member: the Places it holds and, from its
-/// current incarnation's gauge, the planned bytes it wants and its Store memory budget.
 pub type ScoreView {
     node: u64,
     held: u64,
@@ -718,9 +631,6 @@ pub type ScoreView {
     preferred_anchor: bool
 }
 
-// A member's move score in parts of `SCORE_ONE`: the larger of its wanted bytes against its
-// budget and its Places against `fleet.place.host_max`. A member with no budget scores on its
-// count alone.
 fn move_score(v: ScoreView, host_max: u64) -> u64 noalloc {
     let count = int.saturating_mul(v.held, SCORE_ONE) / host_max
     if v.capacity_bytes == 0 {
@@ -734,8 +644,6 @@ fn move_score(v: ScoreView, host_max: u64) -> u64 noalloc {
     }
 }
 
-/// Prefer a soft-affinity anchor host while below `max_ppm`; below the preferred threshold,
-/// reuse the destination Room when possible.
 pub fn lowest_score(
     views: List[ScoreView],
     host_max: u64,
@@ -769,7 +677,6 @@ pub fn lowest_score(
     }
 }
 
-// `node`'s score view from the controller's count and its current incarnation's gauge.
 fn score_view_prefer(
     c: Control,
     hub: host_links.HostLinks,
@@ -808,9 +715,6 @@ fn score_view(
     score_view_prefer(c, hub, node, room, None)
 }
 
-// The eligible node other than `leaving` with at least `slots_needed` free slots, matching
-// network capabilities/allowances for `demand`, and the lowest move score, preferring
-// `preferred` when eligible.
 fn destination_for_slots(
     c: Control,
     hub: host_links.HostLinks,
@@ -864,7 +768,6 @@ fn destination_for_unit(
     destination_for_slots(c, hub, leaving, room, slots_needed, None, demand, cores)
 }
 
-// The eligible node other than `leaving` with a free slot and the lowest move score.
 fn destination(
     c: Control,
     hub: host_links.HostLinks,
@@ -888,18 +791,15 @@ pub fn node_charged_cores(c: Control, node: u64) -> u32 noalloc {
 }
 
 // The widened sum cannot wrap even when either operand is u32.MAX.
-// An incumbent or existing permit already contributes its demand.
 fn cores_fit(c: Control, node: u64, caps: NodeCoreCapabilities, demand: u32) -> bool noalloc {
     platform.operator.cores_fit(node_charged_cores(c, node), demand, caps.dedicated_total)
 }
 
-/// Current in-memory additive `(charged_tcp_kernel_bytes, charged_udp_kernel_bytes)` for `node`.
 pub fn node_charged_net(c: Control, node: u64) -> (u64, u64) noalloc {
     let n = load_of(c, node)
     (n.charged_tcp_kernel_bytes, n.charged_udp_kernel_bytes)
 }
 
-/// Configure the network capabilities reported for the controller's own founder node.
 pub fn set_founder_net(mut c: Control, net: platform.operator.NodeNetCapabilities) {
     c.founder_net = net
 }
@@ -932,11 +832,6 @@ fn combine_net_allowances(
     ))
 }
 
-// Enforce the four NetAllowances eligibility predicates (docs/spec/fleet.md FLT-4):
-//   - demand.busy_poll_us <= node.net.busy_poll_us_max  (else NetCapability / InvalidClass)
-//   - !demand.hw_timestamps || node.net.hw_timestamps   (else NetCapability / InvalidClass)
-//   - charged_tcp + demand.tcp <= tcp_total             (else NetAllowance / FullClass)
-//   - charged_udp + demand.udp <= udp_total             (else NetAllowance / FullClass)
 fn check_net_eligibility(
     c: Control,
     node: u64,
@@ -983,8 +878,6 @@ fn node_net_eligible(
     }
 }
 
-// Eligibility check when `node` already carries `demand` in `Control.load` (incumbent or open
-// permit during move recovery): re-checks capabilities and total bounds without double-charging.
 fn node_net_eligible_charged(
     c: Control,
     node: u64,

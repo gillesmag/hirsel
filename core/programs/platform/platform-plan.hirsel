@@ -1,12 +1,7 @@
-// A group registers until its first release is assembled: its catalog row exists and its
-// listener is bound, but it has no wake row, so nothing wakes it (launch.md "Registering a
-// group").
 fn registering(h: Host, name: String) -> bool waits {
     option.is_none(wake_row(h, name))
 }
 
-// A name retains its last allocated incarnation after removal. Both ordinary
-// registration and restore adoption allocate in the same catalog transaction.
 fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] waits {
     let snap = store.snapshot(h.db)
     let rd = result.unwrap(store.reader(h.db))
@@ -35,7 +30,6 @@ fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] w
     Ok(take subject)
 }
 
-// The group's installed policy, including the retention declared by its desired release.
 fn installed_policy(name: String, g: GroupRow) -> operator.Registration {
     let trusted = match g.author {
         Trusted => true,
@@ -64,21 +58,15 @@ fn installed_policy(name: String, g: GroupRow) -> operator.Registration {
     )
 }
 
-// Classes have their own approval. A Begin can replace the desired revision only
-// when the existing host bindings will still implement its group policy.
 fn same_bindings(name: String, g: GroupRow, spec: operator.Registration) -> bool {
     let installed = installed_policy(name, g)
     let mut proposed = group_policy(spec)
     proposed.desired = clone(g.desired)
     proposed.pitr_days = installed.pitr_days
-    // A grant belongs to the reviewed release. Its value enters the decision
-    // and is installed atomically with the release, never at Begin.
     proposed.core_allowances = clone(installed.core_allowances)
     plan_bytes(proposed) == plan_bytes(installed)
 }
 
-// A registration's group policy: its Place classes are the class table's facts, not the
-// group row's, so the policy digest leaves them out.
 fn group_policy(spec: operator.Registration) -> operator.Registration {
     operator.Registration(
         name: string.from(spec.name),
@@ -114,11 +102,8 @@ fn matches_subject(h: Host, expected: operator.Precondition) -> bool waits {
     }
 }
 
-// Recheck the original predecessor at admission and at install. A creation now
-// owns the reserved, still-empty incarnation described by its original spec.
 fn subject_still_current(h: Host, row: RequestRow) -> bool waits {
     if let Hub(..) = row.principal {
-        // The clearing transaction compares the child's incarnation and authoritative launch.
         return true
     }
     match operator.decode_ask(row.begin) {
@@ -217,8 +202,6 @@ fn plan_answer(h: Host, d: Bytes, row: RequestRow, facts: operator.Decision) -> 
     PlanAnswer(take plan, take hash)
 }
 
-// Fails the active request of a registering group when it is Open, unowned, has no
-// admission or deploy, and is past its admission deadline. Never touches a Held request.
 fn expire_registering(mut h: Host, name: String, now: Now) waits {
     if !h.binds_sent {
         return
@@ -257,8 +240,6 @@ fn expire_registering(mut h: Host, name: String, now: Now) waits {
     )
 }
 
-// The host's approval shows the entire class ceiling before admitting its code, and what its
-// births share on a host holding at most `pack` pack host processes.
 fn class_line(c: operator.ClassLine, tenant: String, hub: String, pack: u64) -> String {
     let source = match c.code {
         Pinned(recipe) => "pinned recipe \(hex_of(recipe))",
@@ -454,7 +435,6 @@ fn class_room(c: operator.ClassLine, tenant: String, hub: String) -> operator.Cl
     }
 }
 
-// A grant kind's name in the recipe's grant names.
 fn kind_name(k: launch_grant.GrantKind) -> String {
     let name = match k {
         Dir => "Dir",
@@ -523,7 +503,6 @@ fn push_preview_value(mut out: String, value: String) {
     string.push(mut out, value)
 }
 
-// A binding's exact value, with named parameters for per-parameter grants.
 fn binding_scope(b: launcher.Binding) -> operator.CeilingBinding {
     let parameter = match b.kind {
         Secret | Cred | Places | Hub | ChildCall => Some(string.from(b.param)),
@@ -542,8 +521,6 @@ fn core_count(values: List[String]) -> Option[u32] {
     }
 }
 
-// Each bound scope must be approved. The child's own Store and seed are identity-bound
-// inputs. Every Net rule is independently approved, in its canonical form.
 fn unapproved_binding(
     ceiling: operator.ClassCeiling,
     bindings: List[launcher.Binding],
@@ -627,7 +604,6 @@ fn class_approvals(
     )
 }
 
-// The grant diff a registration's classes add to its empty authority, sorted.
 fn class_grants(
     classes: List[operator.ClassLine],
     tenant: String,
@@ -749,8 +725,6 @@ fn class_refusal(
     None
 }
 
-// The class row facts of an approved line. `class_refusal` bounded `children` before anything
-// was reserved.
 fn approved_line(c: operator.ClassLine) -> ClassLine {
     ClassLine(
         code: clone(c.code),
@@ -766,7 +740,6 @@ fn approved_line(c: operator.ClassLine) -> ClassLine {
     )
 }
 
-// The approved class lines of Hub `hub`.
 fn approved_classes(hub: String, lines: List[operator.ClassLine]) -> List[(ClassId, ClassLine)] {
     let mut out: List[(ClassId, ClassLine)] = list.new()
     for c in lines {
@@ -778,8 +751,6 @@ fn approved_classes(hub: String, lines: List[operator.ClassLine]) -> List[(Class
     out
 }
 
-// A new creation proposal records the observed absence. The name, listener and
-// quota are reserved only after the operator approves this stage.
 fn register(
     mut h: Host,
     conn: u64,
@@ -938,8 +909,6 @@ fn register(
     say(mut h, conn, state_answer(d, proposal, p), true)
 }
 
-// Creation consent consumes the observed absence in the same transaction that
-// reserves the name, incarnation, tenant quota and original request.
 fn create_approved(
     mut h: Host,
     conn: u64,
@@ -1044,8 +1013,6 @@ fn create_approved(
                 st(store.put(mut tx, call_env.5.meta, 0u64, meta))?
                 st(store.put(mut tx, call_env.5.name_generations, call_env.3.name, g.incarnation))?
                 st(store.put(mut tx, call_env.5.groups, call_env.3.name, g))?
-                // The approved class lines become the Hub's class rows in the commit that
-                // registers it (launch.md "The class line").
                 for (class, line) in call_env.6 {
                     class_put(mut tx, call_env.5, class, line, None)?
                 }
@@ -1109,11 +1076,6 @@ fn create_approved(
     )
 }
 
-// A class decision's approval (launch.md "The class line"): one commit records the
-// document's class lines, ends each class it drops and reopens the deploy with a fresh
-// attempt, whose admission then runs as any Begin's. True when the Hub's count fence must
-// stay: a dropped class drains, and a class whose Room or partition bound changes (`moves`)
-// must found no birth under its old line before the serving Hub is replaced (G-122 §2).
 fn classes_approved(
     mut h: Host,
     conn: u64,
@@ -1262,7 +1224,6 @@ fn classes_approved(
     dropping || moves
 }
 
-// A registering group's catalog row: no assembly yet, activation 0.
 fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
     let author: Author = if spec.trusted {
         Trusted
@@ -1311,8 +1272,6 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
     )
 }
 
-// A drop records its approval before retiring any child. The Hub's own deploy
-// starts only after the final child retires and its class row is gone.
 fn resume_class_drop(mut h: Host, hub: String, now: Now, mut out: List[launcher.Request]) waits {
     let reader = result.unwrap(store.reader(h.db))
     let Ok(Some(d)) = store.get(reader, store.snapshot(h.db), h.t.active, hub) else {
@@ -1404,9 +1363,6 @@ fn resume_class_drops(mut h: Host, now: Now, mut out: List[launcher.Request]) wa
     }
 }
 
-// Records request d's terminal phase and ends it as the group's active request.
-// The same transaction deletes every blob of the request's group that neither the installed
-// manifest nor an unfinished request names (launch.md "Source by content").
 fn finish_request(
     mut tx: store.Tx,
     t: Tables,
@@ -1435,8 +1391,6 @@ fn finish_request(
     Ok(())
 }
 
-// Writes the group's deploy row; an Installed or Failed outcome is also its request's
-// terminal phase, in the same transaction.
 fn put_deploy(
     mut tx: store.Tx,
     t: Tables,

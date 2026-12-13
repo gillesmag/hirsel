@@ -1,5 +1,3 @@
-// M2b slice 1 cases. Each case returns a hand-derived u64 (core/corpus/m2b/table/SPEC.md);
-// main runs the case named by its first argument and prints the value.
 fn account(id: u64, owner: String, balance: i64) -> Result[m2b.table.Account, Capacity] {
     Ok(m2b.table.Account(id, owner: string.from(owner), balance))
 }
@@ -19,7 +17,6 @@ fn same(a: m2b.table.Account, b: m2b.table.Account) -> bool {
     a.id == b.id && a.balance == b.balance && a.owner == b.owner
 }
 
-// Three rows encoded into one buffer in key order, then decoded back in order.
 pub fn roundtrip() -> Result[u64, Capacity] {
     let mut t = m2b.table.accounts()
     fill(mut t, account(1, "ann", 10)?)?
@@ -67,7 +64,6 @@ fn refused(t: m2b.table.Table[m2b.table.Account], b: Bytes) -> u64 {
     }
 }
 
-// Five malformed encodings decode to None without moving `at`; the intact one decodes.
 pub fn malformed() -> Result[u64, Capacity] {
     let t = m2b.table.accounts()
     let mut good: Bytes = list.new()
@@ -101,9 +97,6 @@ pub fn malformed() -> Result[u64, Capacity] {
     Ok(n * 10 + whole)
 }
 
-// The table's first growth (4 rows, 4 x 64 = 256 bytes) is charged inside a 512-byte
-// bound; the fifth put needs 8 x 64 = 512 more and is refused with 256 available. The
-// table is unchanged and the row comes back; outside the bound the put succeeds.
 pub fn capacity() -> Result[u64, Capacity] {
     let mut t = m2b.table.accounts()
     let mut rows: List[m2b.table.Account] = list.new()
@@ -154,7 +147,6 @@ pub fn capacity() -> Result[u64, Capacity] {
     Ok(c.requested * 1000 + c.available)
 }
 
-// The measured workload: n rows put, each encoded into one buffer, all decoded back.
 pub fn bench(n: u64) -> Result[u64, Capacity] {
     let mut t = m2b.table.accounts()
     let mut k: u64 = 0
@@ -182,7 +174,6 @@ pub fn bench(n: u64) -> Result[u64, Capacity] {
     Ok(sum)
 }
 
-// A case's value; 999 stands for an unexpected Capacity, which no case expects.
 fn value(take r: Result[u64, Capacity]) -> u64 {
     match take r {
         Ok(v) => v,
@@ -190,7 +181,6 @@ fn value(take r: Result[u64, Capacity]) -> u64 {
     }
 }
 
-// The entries the evaluator runs; main runs the same functions natively.
 pub fn case_roundtrip() -> u64 {
     value(roundtrip())
 }

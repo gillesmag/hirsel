@@ -60,9 +60,6 @@ fn configured_host(
     take h
 }
 
-// Exercise the controller's authenticated registration and MoveReport handlers
-// with a real settled holder. Read the resulting plan and the holder's Store
-// independently of the placement algorithm.
 @test
 fn fleet_reader_generations(
     network: Net,
@@ -161,8 +158,6 @@ fn fleet_reader_generations(
     move_done(take cl)
 }
 
-// Inspect the signed order on the target peer, then apply those very bytes
-// at the Catalog's restricted Fleet listener.
 fn receive_reader_plan(
     mut cl: MoveCluster,
     mut target: platform.Host,
@@ -221,9 +216,6 @@ fn observe_readers(
     clone(plan.readers)
 }
 
-// A real Front group with a connected Place stream. First publish Routes
-// and wait for an acknowledged CutSessions behind the publication. Then
-// the peer datagram must arrive at the reader as a Hint frame.
 fn attach_front_group(
     role: platform.AttachRole,
     directory: runner.FrontDirectory,
@@ -289,9 +281,6 @@ fn attach_front_group(
     (take rd, take wr, take group)
 }
 
-// A stages the release and holds the claim. B has the same image but has
-// never had a writer. Observe its first Front frame and the bucket head,
-// then exercise the normal signed move to B in the same world.
 @test
 fn signed_reader_catches_up_without_taking_the_holder_claim(
     tasks: Tasks,
@@ -421,7 +410,6 @@ fn witness_reader_before_move(mut h: SeatHost, world: SeatWorld, first: RunningS
                 ("HEAD", "/hirsel/manifest.json"),
             ],
     )
-    // The next signed plan must use a later host sample, even on a zero-latency link.
     host.sleep_until(world.time, host.mono_ns(world.time) + 1)
     let withdrawal = reader_orders(mut h, world, false)
     assert(list.len(withdrawal) == 1)

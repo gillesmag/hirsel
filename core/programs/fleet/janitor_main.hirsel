@@ -1,5 +1,3 @@
-// A host stream, its private catalog session, and the per-Place slot pumps all
-// belong to this helper incarnation. Only the catalog decides which Place to open.
 pub type Credential: send = StaticKey(String, Secret) | Refreshing(Cred)
 
 pub type Rights: send {
@@ -23,13 +21,10 @@ type Host {
     input: ReadHalf,
     output: WriteHalf,
     service: store.JournalService,
-    // `<fleet prefix>packs/`: every pool root a slot may carry starts with it (D-34 rule 6).
     pool_lead: String,
     cut_lead: String,
     peers: List[Task[()]],
-    // The codec of the owed list last sent to the catalog host on this connection.
     owed_sent: Bytes,
-    // Bucket failures, logged as one line per `BUCKET_LOG_NS` (SPEC 9424 §11.9).
     failures: cli_support.BucketLog
 }
 
@@ -100,9 +95,6 @@ fn owed_bytes(owed: List[store.Owed]) -> Bytes {
     body
 }
 
-// Sends the stream's owed work when it differs from the last list sent (fleet.md "Owed
-// work"), in parts of at most `OWED_PART` entries. A list the service cannot answer
-// waits for the next poll.
 fn report_owed(mut h: Host) -> Result[(), ()] waits {
     let Ok(take owed) = store.journal_owed(mut h.service) else {
         return Ok(())
@@ -227,8 +219,6 @@ fn give(
     if !slot_pool_admitted(h, verified, tenant, pool) {
         return Error("catalog bound a pool this custody does not hold")
     }
-    // The seat holds no checkpoint key: this helper signs its base MANIFESTs, for its
-    // bound Store only, and only with the custody of the Place's tenant (STORE-SPEC §15.3).
     let sign = match runner.journal_custody_signer() {
         Some((take custody, custody_tenant)) if custody_tenant == tenant => Some(take custody),
         _ => None,
@@ -236,8 +226,6 @@ fn give(
     if verified != prefix {
         return Error("catalog bound a different Place prefix")
     }
-    // The service serves the seat's object link with the slot's two grants
-    // before it gives the slot out (§12.11.12).
     let runner.JournalStreams(
         data: take data,
         control: take control,
@@ -276,10 +264,6 @@ fn give(
     Error("journal slot transfer ended")
 }
 
-// Serve one fork transfer's links on the terms the Catalog sent (fleet.md "Fork links"),
-// acknowledging each part until the last, then answer whether they were served. Every
-// part carries the first part's pool; a pool root this custody does not hold under
-// this Fleet's base is refused `Malformed` (G-124 v1.3 §5.2, D-34 rule 6).
 fn serve_fork(
     mut h: Host,
     transfer: u64,
@@ -446,17 +430,12 @@ fn word(argv: Args, index: u64) -> Option[u64] {
 
 pub const PURGE_REFUSAL: String = runner.PURGE_REFUSAL
 
-/// What the seat credential's purge probe found short of the required denial.
 pub type ProbeWhy = runner.ProbeWhy
 
-/// SPEC 9424 §12.3: with the credential runners are handed, write `key` twice, delete the
-/// first version by its version ID, and require 403 `AccessDenied`; then delete the probe
-/// plainly under its own deadline.
 pub fn probe_purge(mut c: s3.Client, key: String, op_ms: u64) -> Result[(), ProbeWhy] waits {
     runner.probe_purge(mut c, key, op_ms)
 }
 
-/// The probe's key for this host, named by its host stream's ID.
 pub fn probe_key(hi: u64, lo: u64) -> String {
     let mut key = string.from("place/0/probe-")
     string.push(mut key, "\(hi)")
@@ -518,7 +497,6 @@ pub fn serve(
     let lanes = s3.LaneConfig(requested_lanes: count, lane_bytes)
     let mut object = client(tasks, c, r, endpoint_net, home, home.prefix, credential, lanes, op_ms)
         ?=> |_| Exit(status: 74)
-    // The lane pool's client: the seats' object links ride its lanes.
     let Some(pool_count) = plan.pool.lanes else {
         return Error(Exit(status: 64))
     }
@@ -527,7 +505,6 @@ pub fn serve(
         ?=> |_| Exit(status: 74)
     let stream_root = string.from(plan.prefix)
     let (stream_hi, stream_lo) = (plan.sid.hi, plan.sid.lo)
-    // A host whose seat credential may purge versions does not start as a bucket host.
     let probed = probe_purge(mut object, probe_key(stream_hi, stream_lo), op_ms)
     match probed {
         Ok(()) => (),
@@ -567,8 +544,6 @@ pub fn serve(
         owed_sent: owed_bytes(list.new()),
         failures: cli_support.bucket_log("hirsel fleet janitor"),
     )
-    // The catalog admits a stream operation only under the controller's grant for this plan.
-    // It offers this custody's pool tag for Places of the custody's tenant (G-124 v1.3 D-34).
     let custody = journal_custody_pool()
     let Ok(Done) = ask(mut h, Plan(take stream_root, stream_hi, stream_lo, take custody)) else {
         return Error(Exit(status: 75))
@@ -588,9 +563,6 @@ fn pool_lead(fleet_prefix: String) -> String {
     take lead
 }
 
-// D-34 rule 6: a slot root is served only for the custody's own tenant, under its own
-// tag, below this Fleet's `packs/`, and clear of the Place prefix. The slot refuses a
-// root that overlaps the stream root.
 fn slot_pool_admitted(h: Host, place: String, tenant: String, pool: Option[String]) -> bool {
     let Some(root) = pool else {
         return true
@@ -604,8 +576,6 @@ fn slot_pool_admitted(h: Host, place: String, tenant: String, pool: Option[Strin
         && !string.starts_with(place, root)
 }
 
-// Whether `root` is this custody's pool under this Fleet's base (D-34 rule 6). The
-// service refuses a root over the Place, the code prefix or the stream root.
 fn pool_root_admitted(h: Host, root: String) -> bool {
     let Some((_, tag)) = journal_custody_pool() else {
         return false
@@ -613,8 +583,6 @@ fn pool_root_admitted(h: Host, root: String) -> bool {
     store.pack_pool_owned(root, tag) && string.starts_with(root, h.pool_lead)
 }
 
-// The helper's custody tenant and its 16 B pool tag (G-124 v1.3 D-30), or None with no
-// custody or one whose scope names no pool.
 fn journal_custody_pool() -> Option[(String, Bytes)] {
     let (take sign, tenant) = runner.journal_custody_signer()?
     let scope = store.checkpoint_identity(take sign)?

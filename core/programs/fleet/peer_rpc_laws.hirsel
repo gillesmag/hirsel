@@ -51,8 +51,6 @@ fn await_decode_refusal(
     }
 }
 
-/// bug: Fleet silently drops undecodable frames on admitted links, or counts traffic ineligible for decoding.
-/// oracle: On real pinned QUIC links, two malformed envelopes and one malformed eligible Place body count once each. Pin and identity refusals, routing rejections, expiry, and a valid Place request preserve their outcomes.
 @test
 fn fleet_receive_decode_failures(
     network: Net,

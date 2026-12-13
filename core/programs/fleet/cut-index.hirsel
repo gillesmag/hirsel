@@ -1,7 +1,3 @@
-// Controller-private evidence for the base of a staged cut. Each LOCATE leaf
-// has one directory entry (last sequence, row count, SHA-256 of exact rows).
-// The Stage walk admits at most 4096 objects, so the directory is at most
-// 196608 bytes even when the rows themselves span many Store values.
 pub type CutIndex: codec + key + send {
     tenant: Bytes,
     cut: places.CutId,
@@ -42,7 +38,6 @@ fn release_cut_index(
     store.put(mut tx, refs, generation, take owners)
 }
 
-/// Append a verified, nonempty LOCATE leaf during the controller's Stage walk.
 pub fn append_cut_leaf(
     c: Control,
     mut db: store.Db,
@@ -64,8 +59,6 @@ pub fn append_cut_leaf(
     Ok(count)
 }
 
-// Charge partial builds and completed indexes alike. Reaping refunds the
-// charge when it deletes the last leaf and the directory for this generation.
 fn save_cut_leaf(
     c: Control,
     mut db: store.Db,
@@ -111,7 +104,6 @@ fn save_cut_leaf(
     take saved
 }
 
-// Find the first sequence >= seq in a sorted fixed-width record array.
 fn cut_lower_bound(raw: Bytes, width: u64, offset: u64, seq: u64) -> u64 {
     let mut lo = 0u64
     let mut hi = list.len(raw) / width
@@ -135,8 +127,6 @@ fn spend_fork_work(room: core.Cell[u64], n: u64) -> Result[(), store.types.Failu
     Ok(())
 }
 
-/// Verify an ordered subset of canonical LOCATE rows in a single controller
-/// snapshot. Read a leaf only when the child retains a row in it.
 pub fn cut_index_members(
     db: store.Db,
     t: ControlTables,

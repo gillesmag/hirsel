@@ -1,6 +1,3 @@
-// The scope the controller pins on group `name`'s Place (9431 SPEC §4.1), read from this
-// catalog's rows as the forwarding catalog and the want do: a root's own group at its row's
-// incarnation, a class child's Hub at its row's incarnation and its class line's.
 fn scope_for(h: Host, name: String) -> Bytes waits {
     let g = option.unwrap(must(group_row(h, name), "scope: group row"))
     let Some(class) = view g.class else {
@@ -17,7 +14,6 @@ fn scope_for(h: Host, name: String) -> Bytes waits {
     ))
 }
 
-// Launch an assigned root so the test asks through its actual signed scope.
 fn law_horizon_place(mut r: Rig, rnd: Random, name: String, place: u64) waits {
     add(mut r, name, "t")
     let scope = scope_for(r.h, name)
@@ -47,7 +43,6 @@ fn law_horizon_place(mut r: Rig, rnd: Random, name: String, place: u64) waits {
     expect(option.is_none(error_on(r, conn)), "the host refused the test Place's assignment")
 }
 
-// Laws 3 & 4 (9431 SPEC §4.2 D4, §8): host HorizonTime ask ordering and coalescing.
 fn law_horizon_need(mut r: Rig) -> Option[(u64, List[Bytes])] waits {
     let n = list.len(r.got)
     link_send(mut r, 2000u64 + n, HorizonTimeNeedAsk)
@@ -114,14 +109,6 @@ fn horizon_commands(
     take out
 }
 
-/// bug: The host answers a child's `PlaceHorizonTimeAsk` from a `HorizonTimes` request sent
-/// before the ask arrived or from a cached proof, dating a row before its base was published.
-/// oracle: 9431 SPEC §4.2 (D4) and §8 Law 3. Controller clock steps T1 -> T2 -> T3 between
-/// requests. Ask 1 (scope A) triggers request 1; Ask 2 (scope A) and Ask 3 (scope B) arrive
-/// while request 1 is in flight (no second request leaves while 1 is in flight); delivering T1
-/// answers only Ask 1; request 2 carries both scopes [A, B] and delivering T2 answers Ask 2
-/// and Ask 3 with T2; Ask 4 arriving after T2 is held is NOT answered from cache and triggers
-/// request 3 answered with T3.
 @test
 fn host_answers_a_time_ask_from_a_later_request(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = bucket_rig(c, rnd)
@@ -137,7 +124,6 @@ fn host_answers_a_time_ask_from_a_later_request(c: Clock, rnd: Random) -> Result
     let t2 = 1700000002000u64
     let t3 = 1700000003000u64
 
-    // 1. Ask 1 arrives on scope A -> request 1 leaves host.
     let immediate1 = apply(mut r, Got(Placed(clone(ca), PlaceHorizonTimeAsk(1u64))))
     expect(
         list.len(horizon_commands(immediate1)) == 0u64,
@@ -148,7 +134,6 @@ fn host_answers_a_time_ask_from_a_later_request(c: Clock, rnd: Random) -> Result
     }
     expect(scopes1 == [clone(scope_a)], "Law 3: request 1 did not ask for scope A")
 
-    // 2. While request 1 is in flight, Ask 2 (scope A) and Ask 3 (scope B) arrive.
     let _ = apply(mut r, Got(Placed(clone(ca), PlaceHorizonTimeAsk(2u64))))
     let _ = apply(mut r, Got(Placed(clone(cb), PlaceHorizonTimeAsk(3u64))))
     expect(
@@ -156,7 +141,6 @@ fn host_answers_a_time_ask_from_a_later_request(c: Clock, rnd: Random) -> Result
         "Law 3: second request left host while request 1 was in flight",
     )
 
-    // 3. Deliver request 1 (T1): ONLY Ask 1 is answered; Asks 2 & 3 wait for request 2.
     let cmds1 = horizon_commands(law_horizon_deliver(
         mut r,
         req1,
@@ -170,7 +154,6 @@ fn host_answers_a_time_ask_from_a_later_request(c: Clock, rnd: Random) -> Result
         "Law 3: request 1 did not answer only Ask 1 with T1",
     )
 
-    // 4. Request 2 leaves carrying both scopes [A, B]; delivering T2 answers Ask 2 and Ask 3.
     let Some((req2, scopes2)) = law_horizon_need(mut r) else {
         fail("Law 3: host did not emit request 2 for waiting asks")
     }
@@ -197,7 +180,6 @@ fn host_answers_a_time_ask_from_a_later_request(c: Clock, rnd: Random) -> Result
         "Law 3: request 2 did not answer Ask 2 and Ask 3 with T2",
     )
 
-    // 5. Ask 4 arrives after T2 was delivered: never answered from held T2; triggers request 3 -> T3.
     let immediate4 = apply(mut r, Got(Placed(clone(ca), PlaceHorizonTimeAsk(4u64))))
     expect(
         list.len(horizon_commands(immediate4)) == 0u64,
@@ -222,12 +204,6 @@ fn host_answers_a_time_ask_from_a_later_request(c: Clock, rnd: Random) -> Result
     Ok(())
 }
 
-/// bug: Concurrent time asks from K children inside one round trip send K controller requests
-/// instead of coalescing into a single follow-up request.
-/// oracle: 9431 SPEC §4.2 (D4) and §8 Law 4. Ask 1 puts request 1 in flight; K = 10 asks
-/// arrive while request 1 is in flight; polling sends 0 extra requests; after request 1 returns,
-/// request 2 carries the deduplicated scopes once and answers all 10 asks; exactly 2 requests
-/// leave the host in total.
 @test
 fn host_coalesces_concurrent_time_asks_into_two_requests(
     c: Clock,
@@ -249,7 +225,6 @@ fn host_coalesces_concurrent_time_asks_into_two_requests(
     }
     requests_sent += 1u64
 
-    // K = 10 asks arrive inside one round trip while request 1 is in flight.
     for i in 0 .. 5u64 {
         let _ = apply(mut r, Got(Placed(clone(ca), PlaceHorizonTimeAsk(10u64 + i))))
         let _ = apply(mut r, Got(Placed(clone(cb), PlaceHorizonTimeAsk(20u64 + i))))
@@ -301,15 +276,6 @@ fn host_coalesces_concurrent_time_asks_into_two_requests(
     Ok(())
 }
 
-/// bug: The ordinary operator socket takes the host's `HorizonTimes` slot or answers its asks:
-/// an operator's `HorizonTimeNeedAsk` puts request 1 in flight where the Fleet relay never
-/// sees it, and an operator's `HorizonTimeDeliverAsk` answers a child's ask with a proof no
-/// controller sent for it.
-/// oracle: 9431 SPEC §4.2 D4: proofs come only from a request the relay sent on the
-/// peer-authenticated Fleet link. On the operator socket both asks are refused `Denied`, no
-/// child receives a `HostHorizonTime`, and nothing is in flight: the relay's
-/// `HorizonTimeNeedAsk` on the Fleet link listener then takes request 1 for scope A, and its
-/// delivery answers Ask 1.
 @test
 fn operator_socket_cannot_carry_horizon_time(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = bucket_rig(c, rnd)
@@ -472,20 +438,12 @@ fn law_deliver_policies(
     }
 }
 
-/// bug: A launch carries only the newest horizon policy revision instead of the scope's whole
-/// signed list `1..=n`, so a Place that slept through revisions 2 and 3 fails `Missing("revision")`
-/// at wake.
-/// oracle: 9431 SPEC §4.3 (D6) and §8 Law 6. A Fleet Bucket-seated Place starts under revision 1,
-/// sleeps while revisions 2 and 3 are delivered to its scope, and wakes: its first launch carries
-/// `[rev 1]`, and its wake launch carries `[rev 1, rev 2, rev 3]` byte-equal in order, each
-/// verified under the pinned Fleet assignment key. (Live Store install arm awaits S&R B2.)
 @test
 fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     r.h.policy.bucket_credential = Some("fixture")
     must(enroll(mut r.h, 7u64, join_seed()), "enroll")
 
-    // Fleet Bucket host accepts pitr_days even with Place classes declared (§4.1, §5.2 HP).
     expect(
         option.is_none(registration_policy_refusal(r.h, horizon_registration())),
         "Law 6: Fleet Bucket host refused pitr_days",
@@ -498,7 +456,6 @@ fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits 
     let p2 = law6_signed_policy(rnd, clone(scope), 2u64, 30u32, 1700000400000u64, 2u64)
     let p3 = law6_signed_policy(rnd, clone(scope), 3u64, 1u32, 1700000500000u64, 3u64)
 
-    // 1. Deliver revision 1 and assign the Bucket Place: first ServingMode launch carries [p1].
     law_deliver_policies(mut r, clone(scope), [clone(p1)])
     let assignment = Assignment(
         group: "g",
@@ -516,7 +473,6 @@ fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits 
     expect(h1 == [clone(p1)], "Law 6: first launch did not carry [rev 1]")
     pump(mut r, take assign_reqs)
 
-    // 2. Child goes to sleep while revisions 2 and 3 are decided and delivered.
     let child1 = last(r, "g")
     let _ = apply(
         mut r,
@@ -533,7 +489,6 @@ fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits 
     )
     law_deliver_policies(mut r, clone(scope), [clone(p1), clone(p2), clone(p3)])
 
-    // 3. Wake after sleeping through revisions 2 and 3: launch carries [p1, p2, p3] in order.
     let wake2_reqs = must(wake(mut r.h, "g", r.now), "wake 2")
     let Some(h2) = launched_serve_horizon(wake2_reqs) else {
         fail("Law 6: second wake did not emit a ServingMode launch")
@@ -551,8 +506,6 @@ fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits 
     Ok(())
 }
 
-// The ordinary Begin and prepare path must wait for the Fleet decision and launch with the
-// durable prefix. Dropping retention is itself a revision.
 @test
 fn deploy_waits_for_the_pinned_horizon_list(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = bucket_rig(c, rnd)

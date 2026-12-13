@@ -1,7 +1,3 @@
-// Laws of Store control on a Fleet Bucket seat (SPEC 9424 §4.2, §4.3, §7 laws 7, 8, and 12
-// Catalog half; SPEC 9431 §8 law 16). Oracles are the SPEC's rules verified by hand over the
-// platform law rig.
-
 fn seat_opened_reply(at: u64, epoch: u64, holder: Bytes, attempt: Bytes) -> runner.HostReply {
     let description = describe_of(image())
     let binding = result.unwrap(runner.identity_digest(description))
@@ -58,9 +54,6 @@ fn expect_continue_claim(raw: Bytes, epoch: u64, holder: Bytes, attempt: Bytes, 
     expect(matched, clone(why))
 }
 
-// A streamed bucket host with an open class `repos` on `hub`, two published templates
-// (81 = old, 82 = new), and one seated child parked after its first serving start
-// reported `(3, holder1)` on StoreId `(1, 2)`.
 fn seated_open_child_rig(c: Clock, rnd: Random) -> (Rig, launcher.Child, String, u64, Bytes) waits {
     let mut r = bucket_rig(c, rnd)
     stream_host(mut r)
@@ -104,8 +97,6 @@ fn find_control_launch(r: Rig, name: String) -> (launcher.Launch, u64, runner.St
     take hit
 }
 
-/// bug: Store control on a seated open-class child refuses as Directory-only, drops the Place/seat or Continue claim, fails to record the owner's opened claim pair, launches the post-cutover serving child without its seat or updated claim, or allows upgrade while a Place drop is owed.
-/// oracle: SPEC 9424 §4.2, §4.3, and §7 law 7: the parked seated child's upgrade emits StoreControlMode with place=(P,1), seat prefix "f/place/<P>/", and Continue over (3, H1) under the row's claim_attempt; journal_bind admits StoreControl and blocks closing while control is live; PlaceOpened with (4, H2) records (gen, (4, H2)) and a fresh claim_attempt; cutover launches the seated serving child at activation 2 with Continue over (4, H2) and routes to it. An owed place_drops row answers Busy.
 @test
 fn seated_open_class_child_upgrades_via_store_control(
     c: Clock,
@@ -121,7 +112,6 @@ fn seated_open_class_child_upgrades_via_store_control(
     )
     let attempt1 = clone(before.claim_attempt)
 
-    // SPEC §4.2: a child whose place_drops row is owed answers Busy(0).
     let added_drop = {
         let t = view r.h.t
         store.run(
@@ -143,7 +133,6 @@ fn seated_open_class_child_upgrades_via_store_control(
     )
     feed(mut r, [PlaceDropped(place, 0u64)])
 
-    // Upgrade the parked seated child through Store control.
     list.clear(mut r.asked)
     open_place_ask(mut r, hub, 4u64, open_upgrade_request(name, 82u8, 1u8))
     let (ctrl_launch, ctrl_gen, selected) = find_control_launch(r, name)
@@ -166,7 +155,6 @@ fn seated_open_class_child_upgrades_via_store_control(
     )
 
     let owner = launcher.Child(group: clone(ctrl_launch.group), role: StoreControl(ctrl_gen))
-    // Journal admission accepts StoreControl and blocks closing while control is live.
     let bound_id = must(journal_bind(mut r.h, clone(owner), place, None), "law 7: journal_bind")
     expect(
         bound_id == store.StoreId(hi: 1u64, lo: 2u64),
@@ -187,7 +175,6 @@ fn seated_open_class_child_upgrades_via_store_control(
         "law 7: journal_close_claim allowed closing while StoreControl was live",
     )
 
-    // StoreControl opens the Store at (4, H2); Catalog records it and draws a fresh attempt.
     let holder2 = bytes_of(16u64, 0x42u8)
     old_says(mut r, owner, seat_opened_reply(1u64, 4u64, clone(holder2), clone(attempt1)))
     let mid = option.unwrap(must(group_row(r.h, name), "group row after control open"))
@@ -199,7 +186,6 @@ fn seated_open_class_child_upgrades_via_store_control(
     )
     let attempt2 = clone(mid.claim_attempt)
 
-    // Drive snapshot -> preview -> export -> prepare -> import -> cutover commit.
     old_says(mut r, owner, PlaceSnapshot(list.new()))
     let mut preview: Option[launcher.Attempt] = None
     for q in r.asked {
@@ -225,7 +211,6 @@ fn seated_open_class_child_upgrades_via_store_control(
     )
     open_install(mut r, owner, attempt)
 
-    // commit_cut launches the new seated serving child with Continue over (4, H2).
     let starts = serving_launches(r, name)
     expect(list.len(starts) == 2u64, "law 7: cutover did not launch the new serving child")
     let next_launch = clone(starts[1u64])
@@ -267,8 +252,6 @@ fn seated_open_class_child_upgrades_via_store_control(
     Ok(())
 }
 
-/// bug: a wake cause arriving during Store control is dropped, starts a concurrent serving child, or starts with the pre-control claim pair instead of the pair the control owner opened.
-/// oracle: SPEC 9424 §4.2 gap 12 and §7 law 8: PlaceSought during v.control answers Waking, queues the group, and starts no serving child; when Store control aborts and ends, retry_queue emits exactly one seated serving launch carrying Continue over the pair (4, H2) the control owner recorded.
 @test
 fn wake_during_seated_store_control_starts_after_it(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (take setup, hub, name, place, holder1) = seated_open_child_rig(c, rnd)
@@ -277,8 +260,6 @@ fn wake_during_seated_store_control_starts_after_it(c: Clock, rnd: Random) -> Re
     let attempt1 = clone(before.claim_attempt)
     list.clear(mut r.asked)
 
-    // Start an upgrade whose triggers will stay unsettled so Store control aborts and ends
-    // (proving retry_queue in ended, not commit_cut, starts the queued wake).
     open_place_ask(mut r, hub, 4u64, open_upgrade_request(name, 82u8, 0u8))
     let (ctrl_launch, ctrl_gen, _) = find_control_launch(r, name)
     let owner = launcher.Child(group: clone(ctrl_launch.group), role: StoreControl(ctrl_gen))
@@ -292,7 +273,6 @@ fn wake_during_seated_store_control_starts_after_it(c: Clock, rnd: Random) -> Re
     )
     let attempt2 = clone(mid.claim_attempt)
 
-    // Arrival during v.control answers Waking, queues the group, and sends no serving launch.
     let waiting = apply(mut r, Got(PlaceSought(string.from(name))))
     expect(
         list.any(
@@ -315,7 +295,6 @@ fn wake_during_seated_store_control_starts_after_it(c: Clock, rnd: Random) -> Re
         "law 8: PlaceSought during Store control started a serving launch while control lived",
     )
 
-    // Abort the upgrade cleanly and end Store control.
     old_says(mut r, owner, PlaceSnapshot(list.new()))
     let mut preview: Option[launcher.Attempt] = None
     for q in r.asked {
@@ -377,11 +356,8 @@ fn wake_during_seated_store_control_starts_after_it(c: Clock, rnd: Random) -> Re
     Ok(())
 }
 
-/// bug: a deposed second start adopts the live Store-control owner's head or parks the live owner, or a sole live Store-control owner fails to adopt its own lost claim or fails to park on a foreign deposer.
-/// oracle: SPEC 9424 §4.2 gap 11 and §7 law 12 (Catalog half): when a second serving start reports PlaceDeposed matching own_claim while v.control is live, Catalog records no new pair, does not park v.deposed, and ends the deposed serving start as a failed start without launching over the owner. When StoreControl is the sole live store holder, own-claim PlaceDeposed adopts (epoch, holder) with a fresh attempt without parking, whereas a foreign PlaceDeposed records no pair and parks the assignment.
 @test
 fn seated_store_control_deposed_adoption_rule(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    // Part A: another store-holding generation (v.control) lives -> never adopt, never park.
     let (take setup_a, hub_a, name_a, _, holder1_a) = seated_open_child_rig(c, rnd)
     let mut ra = take setup_a
     let row_a = option.unwrap(must(group_row(ra.h, name_a), "part A group row"))
@@ -394,7 +370,6 @@ fn seated_store_control_deposed_adoption_rule(c: Clock, rnd: Random) -> Result[(
         "law 12: v.control not set for live Store-control owner",
     )
 
-    // Inject a concurrent serving generation (simulating two lower layers failing together).
     let rival_gen = 99u64
     let rival = launcher.Child(group: clone(ctrl_launch_a.group), role: Serving(rival_gen))
     set_run(
@@ -459,7 +434,6 @@ fn seated_store_control_deposed_adoption_rule(c: Clock, rnd: Random) -> Result[(
     )
     unplug(mut ra)
 
-    // Part B: sole live StoreControl adopts own lost claim and parks on a foreign deposer.
     let (take setup_b, hub_b, name_b, _, _) = seated_open_child_rig(c, rnd)
     let mut rb = take setup_b
     let row_b = option.unwrap(must(group_row(rb.h, name_b), "part B group row"))
@@ -495,7 +469,6 @@ fn seated_store_control_deposed_adoption_rule(c: Clock, rnd: Random) -> Result[(
         "law 12: failed upgrade after own-claim adopt did not restore Clean",
     )
 
-    // Foreign deposer on a sole live StoreControl parks the assignment and adopts nothing.
     list.clear(mut rb.asked)
     open_place_ask(mut rb, hub_b, 5u64, open_upgrade_request(name_b, 82u8, 1u8))
     let (ctrl_launch_b2, ctrl_gen_b2, _) = find_control_launch(rb, name_b)
@@ -535,8 +508,6 @@ fn law16_policy(
     store.format.SignedHorizonPolicy(policy: take policy, signature: take signature)
 }
 
-/// bug: Store control on a child under a horizon policy omits the scope's signed list, the opening recipe needed to install a first horizon, or the recipe for the new activation.
-/// oracle: SPEC 9431 §6 (R1b), §4.3 (D6) and §8 law 16: the parked child opens with template 81's recipe and upgrades to template 82's, both taken by hand from the fixture. The control and post-cutover serving launches carry revisions 1 and 2 byte-for-byte.
 @test
 fn seated_store_control_upgrade_under_a_horizon(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (take setup, hub, name, _, holder1) = seated_open_child_rig(c, rnd)
@@ -608,8 +579,6 @@ fn seated_store_control_upgrade_under_a_horizon(c: Clock, rnd: Random) -> Result
     Ok(())
 }
 
-// G-96 fix 5: a serving Bucket child upgrading under an installed HORIZON must receive
-// the scope's signed horizon list and the upgraded template's recipe on HostCutover.
 @test
 fn seated_serving_upgrade_under_a_horizon(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = bucket_rig(c, rnd)

@@ -1,4 +1,3 @@
-// Module store_desk: shared argument helpers and key-ordered diff engine (STORE-SPEC §15.9).
 fn desk_usage() -> Exit {
     Exit(status: 2u8)
 }
@@ -27,7 +26,6 @@ type DiffArgs {
     json: bool
 }
 
-// `first` is the COLLECTION operand's place in argv; KIND, EXPLAIN and JSON follow it.
 fn diff_args(argv: Args, first: u64) -> Result[DiffArgs, Exit] {
     let collection = desk_operand(argv, first)?
     let kind = desk_operand(argv, first + 1)?
@@ -86,7 +84,6 @@ fn json_text(s: String) -> String {
     take quoted
 }
 
-// Whether two stored values differ in their schema number alone.
 fn schema_only(a: Bytes, b: Bytes) -> bool {
     if list.len(a) != list.len(b) || list.len(a) < 2 {
         return false
@@ -105,7 +102,6 @@ fn schema_number(stored: Bytes) -> u16 {
     low | (high << 8)
 }
 
-// One diff line, or None when `--kind` drops it.
 fn diff_line(
     a: DiffArgs,
     name: String,
@@ -190,9 +186,6 @@ fn diff_line(
     Ok(Some(take line))
 }
 
-// Prints what differs between two sessions. `shared` says the `to` session carries `from`'s
-// Snapshot as its base, so a collection in both is read by `ChangesPage`; every other
-// collection, and every collection of an unshared pair, is a merge of two key-ordered scans.
 fn diff_print(
     from: store.DeskSession,
     to: store.DeskSession,

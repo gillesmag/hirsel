@@ -1,6 +1,3 @@
-// Laws of Fleet co-location affinity edges (`PreferSameHost`, `RequireSameHost`,
-// `RequireSamePackHost`, docs/spec/fleet.md FLT-4 "Co-location affinity", G-125 HC-7).
-
 fn affinity_placement(
     id: u8,
     place: u64,
@@ -83,14 +80,6 @@ fn wait_settled_on(mut cl: MoveCluster, clock: Clock, random: Random, place: u64
     }
 }
 
-/// bug: Fleet admits an impossible `RequireSamePackHost` edge across distinct resolved Rooms
-/// (static or scoped `PoolId`) or targeting a `Process` seat, or accepts an invalid anchor.
-/// oracle: G-125 HC-7 and FLT-4 "Co-location affinity". With anchor 1 in `Pool(Static("a"))`
-/// and anchor 2 in `Process` on node 1, Placements requiring `SamePackHost(1)` in
-/// `Pool(Static("b"))`, in a `Scoped` pool, or in `Process` are refused `AffinityIncompatible`
-/// without writing any Place row; `RequireSamePackHost(2)` from a packed Room is refused
-/// `AffinityIncompatible`; self/zero/unknown anchors are refused `AffinityIncompatible`; and a
-/// host `PlaceWant` with an impossible `RequireSamePackHost` edge is refused `AffinityRefused`.
 @test
 fn fleet_affinity_rejects_impossible_same_pack_host(
     network: Net,
@@ -220,7 +209,6 @@ fn fleet_affinity_rejects_impossible_same_pack_host(
     if result.unwrap(live.control_bytes(cl.db, cl.control)) != before {
         fail("refused affinity Placements mutated fleet.places")
     }
-    // Same resolved Room succeeds and automatically binds onto anchor 1's host (node 1).
     let Deployed(
         1,
         6,
@@ -238,7 +226,6 @@ fn fleet_affinity_rejects_impossible_same_pack_host(
     ) else {
         fail("matching PackHost Room did not deploy onto anchor 1's host")
     }
-    // A class child want with an impossible `RequireSamePackHost` is refused `AffinityRefused`.
     let key = want_key(mut cl, random)
     let mut bad_want = platform.operator.PlaceWant(
         request: unhex(KID_A),
@@ -285,14 +272,6 @@ fn fleet_affinity_rejects_impossible_same_pack_host(
     move_done(take cl)
 }
 
-/// bug: Normal `FleetMove` silently splits a `RequireSameHost` or `RequireSamePackHost` pair,
-/// or misses a cold dependent after quiescence eviction.
-/// oracle: G-125 HC-7 and FLT-4 "Co-location affinity". Pair (1, 2) has `RequireSameHost(1)`
-/// and pair (3, 4) has `RequireSamePackHost(3)` in the same `Scoped` Room, all on node 1.
-/// Every solo move of 1, 2, 3, or 4 to node 2 (via `request_move`, `PlaceCommand`, or a
-/// partial `MoveUnit`) is refused `AffinitySplit` before cut with byte-identical
-/// `control_bytes` and zero incoming permits on node 2. After evicting Place 2 cold via
-/// `control_settle`, moving anchor 1 alone is still vetoed `AffinitySplit`.
 @test
 fn fleet_move_vetoes_splitting_hard_affinity_pair_before_cut(
     network: Net,
@@ -300,7 +279,6 @@ fn fleet_move_vetoes_splitting_hard_affinity_pair_before_cut(
     random: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    // (a) RequireSameHost pair (1, 2) on node 1, including cold-dependent eviction check.
     {
         let mut cl = move_cluster(network, clock, random, tasks)
         let Deployed(
@@ -361,7 +339,6 @@ fn fleet_move_vetoes_splitting_hard_affinity_pair_before_cut(
             fail("vetoed RequireSameHost moves mutated fleet.places")
         }
         assert(drain_of(cl, 2).incoming_permits == 0 && drain_of(cl, 1).held == 2)
-        // Wait for Taken outcomes so Place 2 can be evicted cold, then verify cold veto.
         let start = host.mono_ns(clock)
         while deploy_outcome(mut cl, 2) != Some(Taken) {
             move_step(mut cl, clock, random)
@@ -374,7 +351,6 @@ fn fleet_move_vetoes_splitting_hard_affinity_pair_before_cut(
         }
         move_done(take cl)?
     }
-    // (b) RequireSamePackHost pair (3, 4) in identical ScopedPool on node 1.
     let mut cl = move_cluster(network, clock, random, tasks)
     let scoped_room = test_scoped_room("proj-1")
     let Deployed(
@@ -424,13 +400,6 @@ fn fleet_move_vetoes_splitting_hard_affinity_pair_before_cut(
     move_done(take cl)
 }
 
-/// bug: A co-located hard-affinity pair cannot move together as one unit when destination
-/// capacity allows, or splits under drain when the destination has only one free slot.
-/// oracle: G-125 HC-7 and FLT-4 "Co-location affinity". (a) With node 2 offering 1 slot,
-/// `MoveUnit([1, 2], 2)` refuses `TargetFull` before cut and `DrainNode(1)` leaves both
-/// Places on node 1. (b) With node 2 offering >= 2 slots, `MoveUnit([1, 2], 2)` moves both
-/// Places together to node 2 where both settle; draining node 2 then moves the whole pair
-/// back to node 1 together and completes the drain.
 @test
 fn fleet_co_move_and_drain_keep_hard_affinity_pair_colocated(
     network: Net,
@@ -439,7 +408,6 @@ fn fleet_co_move_and_drain_keep_hard_affinity_pair_colocated(
     tasks: Tasks,
 ) -> Result[(), ()] waits {
     let scoped_room = test_scoped_room("proj-co")
-    // (a) Destination capacity 1 cannot host a 2-Place hard unit: refuses without splitting.
     {
         let mut tight = move_cluster_offering(network, clock, random, tasks, 1)
         let Deployed(
@@ -485,7 +453,6 @@ fn fleet_co_move_and_drain_keep_hard_affinity_pair_colocated(
         assert(!st.completed && st.held == 2 && drain_of(tight, 2).incoming_permits == 0)
         move_done(take tight)?
     }
-    // (b) With capacity for the whole unit, MoveUnit and DrainNode move the pair together.
     let mut cl = move_cluster(network, clock, random, tasks)
     let Deployed(
         1,
@@ -524,7 +491,6 @@ fn fleet_co_move_and_drain_keep_hard_affinity_pair_colocated(
     wait_settled_on(mut cl, clock, random, 1, 2)
     wait_settled_on(mut cl, clock, random, 2, 2)
     assert(drain_of(cl, 2).held == 2 && drain_of(cl, 1).held == 0)
-    // Draining node 2 moves the hard-affinity pair back to node 1 together.
     let DrainAccepted(_, _) = operator_ask(mut cl, DrainNode(2)) else {
         fail("fixture: DrainNode(2) was not accepted")
     }
@@ -538,15 +504,6 @@ fn fleet_co_move_and_drain_keep_hard_affinity_pair_colocated(
     move_done(take cl)
 }
 
-/// bug: `PreferSameHost` fails to prefer the anchor's host when capacity allows, blocks
-/// placement when capacity forces separation, or blocks moving the anchor.
-/// oracle: G-125 HC-7 and FLT-4 "Co-location affinity". (a) `lowest_score` picks the
-/// preferred anchor host while below `max_ppm` even at higher score, and falls back when the
-/// preferred host reaches `max_ppm`. (b) With node 2 offering 1 slot and holding anchor 1,
-/// placing Place 2 with `PreferSameHost(1)` degrades gracefully to node 1 instead of refusing.
-/// (c) With node 1 holding anchor 1 and free capacity, placing Place 3 with `PreferSameHost(1)`
-/// co-locates on node 1 even though node 2 is empty; moving anchor 1 alone to node 2 then
-/// succeeds because `PreferSameHost` is best-effort.
 @test
 fn fleet_prefer_same_host_prefers_anchor_and_degrades_gracefully(
     network: Net,
@@ -554,14 +511,12 @@ fn fleet_prefer_same_host_prefers_anchor_and_degrades_gracefully(
     random: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    // (a) Score ranking with soft anchor preference and graceful fallback above max_ppm.
     let mut pref_views = law_views((0, 0, 1000), (5, 0, 1000), None)
     pref_views[1].preferred_anchor = true
     assert(live.lowest_score(pref_views, 10, 1000000, 2000000) == Some(2u64))
     let mut full_pref = law_views((2, 0, 1000), (20, 0, 1000), None)
     full_pref[1].preferred_anchor = true
     assert(live.lowest_score(full_pref, 10, 1000000, 2000000) == Some(1u64))
-    // (b) Anchor on full node 2 (1 slot): PreferSameHost(1) gracefully lands on node 1.
     {
         let mut tight = move_cluster_offering(network, clock, random, tasks, 1)
         let Deployed(
@@ -592,8 +547,6 @@ fn fleet_prefer_same_host_prefers_anchor_and_degrades_gracefully(
         }
         move_done(take tight)?
     }
-    // (c) Anchor on node 1 with free slots: PreferSameHost(1) co-locates on node 1 even
-    // though node 2 has 0 load, and moving anchor 1 alone to node 2 is NOT blocked.
     let mut cl = move_cluster(network, clock, random, tasks)
     let Deployed(
         1,

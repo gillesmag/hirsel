@@ -1,5 +1,3 @@
-// G-96 #12. Both destructive decisions count children whose keys the Catalog has
-// never seen. A prior approval cannot end the class after the count changes.
 @test
 fn class_retirement_counts_never_woken_children(
     d: Dir,
@@ -226,8 +224,6 @@ fn count_law_reply(
     fail("#12: Catalog did not ask the Hub for its authoritative counts")
 }
 
-// Other Catalog laws model the launcher. Their retirement-ordering assertions
-// give the authoritative count at the lifecycle boundary.
 fn answer_law_count(
     mut r: Rig,
     hub: launcher.Child,
@@ -248,8 +244,6 @@ fn answer_law_count(
     )
 }
 
-// Answers the Catalog's count of one class as a Hub holding `count` would: the Catalog must
-// ask with `wants`, and the Hub fences only a count that meets them.
 fn answer_class_count(
     mut r: Rig,
     hub: launcher.Child,
@@ -349,8 +343,6 @@ fn class_drop_drains_before_hub_deploy(c: Clock, rnd: Random) -> Result[(), ()] 
     Ok(())
 }
 
-// The Room `hub`'s class `repos` resolves to: the approved line its next deploy cuts over
-// to, if one waits, else its current line.
 fn repos_room(r: Rig) -> operator.ClassRoom waits {
     let rows = class_rows(r, "hub")
     expect(list.len(rows) == 1u64, "the Hub lost its class")
@@ -361,8 +353,6 @@ fn repos_room(r: Rig) -> operator.ClassRoom waits {
     class_room(line, "t", "hub")
 }
 
-// Redeploys `hub` with `line` under request `n` while its Hub holds `count` of `repos`, and
-// gives the held decision, or None when the hold is refused as Denied with nothing held.
 fn room_hold(
     mut r: Rig,
     hub: launcher.Child,
@@ -383,10 +373,6 @@ fn room_hold(
     None
 }
 
-// Approves the held decision `shown` of request `n` while the Hub holds `count` of `repos`,
-// which must be asked to fence at `want`. True when the class line was approved. An approved
-// change keeps the Hub's fence, so the serving Hub founds nothing under the old line before
-// it is replaced; a refused one releases it.
 fn room_approve(
     mut r: Rig,
     hub: launcher.Child,
@@ -418,11 +404,6 @@ fn births(live: u32, owed: u32, pools: u32) -> runner.RegistryCount {
     runner.RegistryCount(live, owed, pools)
 }
 
-// G-122 §2: a class line that moves its class to another Room is refused while any birth of
-// the class is live, pending or owes retirement in the old Room, at the hold and again at the
-// approval, and is approved once the Hub holds none. The Rooms are hand-derived: `repos` is a
-// Pinned line with no `room`, so it runs in its tenant's pool `t`, and the change asks for
-// Process. The counts are the Hub's authoritative answer, which the law gives.
 @test
 fn class_room_change_refused_while_births_hold_it(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -460,10 +441,6 @@ fn class_room_change_refused_while_births_hold_it(c: Clock, rnd: Random) -> Resu
     Ok(())
 }
 
-// G-122 §2: lowering a scoped class's `max_pools` below the partitions its births hold is
-// refused at the hold and at the approval; lowering it to exactly that usage is approved
-// with births live, and raising it asks the Hub nothing. Usage is the Hub's registered
-// partition count, which the law gives.
 @test
 fn max_pools_narrowing_refused_below_usage(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)

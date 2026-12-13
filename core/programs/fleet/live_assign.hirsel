@@ -1,21 +1,9 @@
-// Signed delivery of a Place's assignment to its host (docs/spec/fleet.md FLT-4
-// "Deploy delivery"). The controller signs the order once, commits it with the Place
-// row, and repeats the same datagram on the host's Fleet link until the host answers.
-// The host verifies the signature under the Fleet key it pinned at enrollment
-// (RUNNER-SPEC §14.12.2), so the link and whatever relays the order are untrusted.
-/// Longest group name a deploy names, in bytes. An order must fit one link datagram.
 pub const GROUP_BYTES: u64 = 128
 
 const ASSIGN_RESEND_NS: u64 = 50000000
 
 const SIGNER_PROBE: String = "hirsel fleet assignment key"
 
-/// What the host is asked to run: `group` as Fleet Place `place` on `node` at its
-/// `incarnation`, at this `generation` of the group. These are the fields the signature
-/// covers, so a host takes its group's Place, and with it the Store's prefix, from the
-/// signed order alone (fleet.md FLT-10). `scope` is the Place's encoded
-/// `platform.operator.HorizonScope`, pinned when the Place is created and carried unchanged
-/// by every later order of it (9431 SPEC §4.1).
 pub type Order: codec + key + send {
     group: String,
     place: u64,
@@ -25,17 +13,14 @@ pub type Order: codec + key + send {
     scope: Bytes
 }
 
-/// The host's answer to an order. `Refusal` carries the host's own words.
 pub type Outcome: codec + key + send = Taken | Refusal(String)
 
-/// The durable delivery row of one Place.
 pub type Delivery: codec + key + send {
     order: Order,
     signature: Bytes,
     outcome: Option[Outcome]
 }
 
-/// The Fleet's Ed25519 assignment key. Only the controller holds one.
 pub type Signer {
     key: Secret,
     public: Bytes,
@@ -49,22 +34,16 @@ pub type DeliveryTables {
     placements: store.Table[Bytes, PlacementReceipt],
     catalog_keys: store.Table[u64, Bytes],
     worker_recipients: store.Table[u64, Bytes],
-    // The stream inventory: the highest assignment generation granted to each entry.
     streams: store.Table[platform.operator.StreamEntry, u64],
     nonuse: store.Table[platform.operator.StreamEntry, NonUseEvidence]
 }
 
-/// Delivery rows keyed by Place number, as the controller's Place table is.
 pub type WorkerSeal {
     recovery: Bytes,
     input: Stdin,
     output: Stdout
 }
 
-/// Where the controller reads its synchronized UTC lower bound (9431 SPEC §4.2).
-/// `ClockUnsynchronized` signs no time; `ClockFromLauncher` asks the launcher's kernel clock bound over the
-/// sealer pipe; `ClockFromWall` takes the host wall clock as the bound, which only a law's
-/// simulated clock may do.
 pub type TimeSource = ClockUnsynchronized | ClockFromLauncher(Stdin, Stdout) | ClockFromWall
 
 pub type Deliveries {
@@ -74,21 +53,15 @@ pub type Deliveries {
     signer: Signer,
     tables: DeliveryTables,
     removals: store.Table[u64, Removal],
-    // The local catalog's stream need cursor and when it was last asked.
     frames: StreamFrames,
     stream_cursor: u64,
     stream_asked_ns: u64,
-    // Hosts' Place wants not yet taken by a turn, and when the local catalog was last asked.
     wants: List[QueuedWant],
     place_asked_ns: u64,
     hot: Map[u64, Delivery],
-    // New Places committed into the current turn that are not yet durable and published.
     staging: Map[u64, bool],
     sent_at: Map[u64, u64],
-    // When each Place's open move was last sent to its destination host.
     moved_at: Map[u64, u64],
-    // Per host link, the last `HorizonTimes` request answered: (incarnation, request, answer).
-    // A retry of it is answered these bytes again without signing anew (D4).
     horizon_answered: Map[u64, (u64, u64, List[HorizonTimeEntry])],
     fork_source_cursor: Option[Bytes],
     cut_pin_cursor: Option[Bytes],
@@ -122,7 +95,6 @@ pub fn sign_remove(s: Signer, o: Order, claim: Bytes) -> Option[Bytes] {
     sign_bytes(s, platform.remove_message(host_assignment(o), claim))
 }
 
-/// Sign a `HorizonPolicy` under STORE-SPEC §12.6's domain tag and encoding.
 pub fn sign_horizon_policy(
     s: Signer,
     take policy: store.format.HorizonPolicy,
@@ -134,7 +106,6 @@ pub fn sign_horizon_policy(
     Some(store.format.SignedHorizonPolicy(policy: take policy, signature: take sig))
 }
 
-/// Sign a `HorizonTime` under STORE-SPEC §12.6's domain tag and encoding.
 pub fn sign_horizon_time(
     s: Signer,
     take time: store.format.HorizonTime,
@@ -146,7 +117,6 @@ pub fn sign_horizon_time(
     Some(store.format.SignedHorizonTime(time: take time, signature: take sig))
 }
 
-/// Sign a `Retirement` under STORE-SPEC §12.6's domain tag and encoding.
 pub fn sign_retirement(
     s: Signer,
     take retirement: store.format.Retirement,
@@ -166,8 +136,7 @@ fn sign_bytes(s: Signer, message: Bytes) -> Option[Bytes] {
     }
 }
 
-/// A signer for the PKCS#8 Ed25519 `key` whose public key is `public`. None when the
-/// pair does not sign and verify, so a controller never starts with a key no host pinned.
+/// Returns None if `key` and `public` fail a sign/verify self-check.
 pub fn signer(take key: Secret, take public: Bytes, random: Random) -> Option[Signer] {
     let s = Signer(key: take key, public: take public, random)
     let probe = string.as_bytes(SIGNER_PROBE)
@@ -178,7 +147,6 @@ pub fn signer(take key: Secret, take public: Bytes, random: Random) -> Option[Si
     Some(take s)
 }
 
-/// The Fleet's assignment public key, as hosts pin it.
 pub fn fleet_key(d: Deliveries) -> Bytes {
     clone(d.signer.public)
 }
@@ -239,8 +207,7 @@ pub fn recipient_declare(mut d: store.Declare) -> Result[store.Table[u64, Bytes]
     store.finish(mut d, take table)
 }
 
-/// Open the delivery state without scanning `orders`; `places_open` populates `hot`
-/// for non-quiescent Places after both `control_open` and `delivery_open` run.
+/// Does not scan `orders`; call `places_open` after both `control_open` and `delivery_open`.
 pub fn delivery_open(
     _db: store.Db,
     removals: store.Table[u64, Removal],
@@ -274,7 +241,6 @@ pub fn delivery_open(
     ))
 }
 
-/// The delivery of `place`, if it was ever deployed (hot entry, else committed row).
 pub fn delivery(d: Deliveries, db: store.Db, place: u64) -> Option[Delivery] waits {
     if let Some(row) = map.get(d.hot, place) {
         return Some(clone(row))
@@ -313,7 +279,6 @@ fn stamp(m: Map[u64, u64], place: u64) -> u64 {
     }
 }
 
-// A refusal can release the placement row, but the signed order may still arrive.
 fn put_delivery(
     mut tx: store.Tx,
     tables: DeliveryTables,
@@ -350,7 +315,6 @@ fn save_delivery(
     Ok(())
 }
 
-// Prepare both rows before the request, Place and signed order commit together.
 fn assignment_rows(
     c: Control,
     d: Deliveries,
@@ -403,7 +367,6 @@ fn assignment_rows(
         ),
         origin: None,
     )
-    // The kernel starts at the order's generation, so the first move is signed above it.
     let (
         take kernel,
         _,
@@ -426,7 +389,6 @@ fn assignment_rows(
     Ok((take row, take sent))
 }
 
-// The new Order and its incumbent generation become durable together, before delivery.
 fn resign_order(
     mut d: Deliveries,
     mut c: Control,
@@ -435,9 +397,6 @@ fn resign_order(
     incarnation: u64,
 ) -> Result[Option[Delivery], MoveError] waits {
     let place = row.order.place
-    // The Place row's kernel takes the re-sign first, above both the Order's and its
-    // own desired generation, so it moves with the Order; when it refuses (a move is
-    // open, or it seats another node) no Order is signed.
     let Some(take held) = hot_row(c, place) else {
         return Ok(None)
     }
@@ -482,7 +441,6 @@ fn resign_order(
         return Error(Storage)
     }
     let renewed = Delivery(order: take order, signature: take signature, outcome: None)
-    // The incumbent's generation follows the Order it now holds (FLT-10 stream grants).
     let env = (
         store.copy_env(d.tables),
         store.copy_env(renewed),
@@ -512,14 +470,6 @@ fn resign_order(
     Ok(Some(take renewed))
 }
 
-/// Repeat the order of every unanswered delivery to its host. When the host has since
-/// joined under a later incarnation, no order signed for the earlier one can be
-/// accepted, so the order is signed again for the roster's incarnation and committed
-/// before it is sent. A Place row's kernel first steps `OrderResigned` at a generation
-/// above both the order's and the kernel's desired one, and the edited row commits in the
-/// same transaction, so the seat the new order names is the one the kernel holds and
-/// desires. When the kernel refuses (a move is open, or it seats another node), the
-/// order is not signed again.
 pub fn delivery_pump(
     mut d: Deliveries,
     mut c: Control,
@@ -617,9 +567,6 @@ pub fn delivery_pump(
                     save_delivery(mut d, mut db, place, take row)?
                 }
             } else if let Some(ErrorAnswer(class, words)) = answer {
-                // The link helper relays only a final refusal; the local catalog answers
-                // every one, so finality is read here by the same rule. Only a
-                // host-requested Place ends on it: its host has spent the number.
                 if platform.operator.order_refusal_final(class)
                     && host_requested_place(c, db, place)? {
                     row.outcome = Some(Refusal(clone(words)))
@@ -639,8 +586,6 @@ pub fn delivery_pump(
     Ok(())
 }
 
-// Empty lists need no Catalog write. Otherwise the relay must confirm durable delivery before
-// it hands the bundled order to the Catalog, on every resend of that order.
 fn order_horizon_policies(
     c: Control,
     d: Deliveries,
@@ -673,12 +618,6 @@ fn send_order(
     send_stream(mut hub, node, HorizonOrder(clone(scope), take policies, take raw))
 }
 
-/// Send every open move of a deployed Place to its destination host: the Place's group
-/// assigned to the permitted host incarnation at the permit's generation, with the claim
-/// the kernel issued as the move envelope, signed as one message. The host starts the
-/// group under that claim and no other (RUNNER-SPEC §14.12.2), so a relay can neither
-/// drop the claim from the start nor attach another. The permit row is already durable
-/// (K11); the signature is made again for each send and stored nowhere.
 pub fn move_pump(
     mut d: Deliveries,
     c: Control,
@@ -735,20 +674,12 @@ pub fn move_pump(
     Ok(())
 }
 
-// A Place row nothing has touched since its deploy: still on the ordered host, bound to
-// no Store, with no permit.
 fn untouched(row: PlaceRow, order: Order) -> bool {
     row.head_store == None
         && row.kernel.incumbent_node == order.node
         && list.len(row.kernel.open_permits) == 0
 }
 
-/// Record the host's answer to its order. `from` and `incarnation` are link-pinned, and
-/// only the ordered host at the ordered incarnation and generation is heard. A refusal of
-/// a host-requested Place starts its removal, so its number stays spent: its host has
-/// moved on to its next request. A refusal of an operator's Place no Store was ever found
-/// for removes its row in the answer's transaction, so the host's slot is free and the
-/// Place can be deployed again.
 pub fn delivery_message(
     mut d: Deliveries,
     mut c: Control,
@@ -804,8 +735,6 @@ pub fn delivery_message(
     order_refused(mut d, mut c, mut db, place, take answered)
 }
 
-/// Whether `place` was issued for a host's want (fleet.md FLT-10 "A class child asks for its
-/// Place").
 fn host_requested_place(c: Control, db: store.Db, place: u64) -> Result[bool, MoveError] waits {
     let reader = store.reader(db) ?=> |_| Storage
     let found = store.get(reader, store.snapshot(db), c.tables.host_requested, place)
@@ -813,10 +742,6 @@ fn host_requested_place(c: Control, db: store.Db, place: u64) -> Result[bool, Mo
     Ok(found != None)
 }
 
-// The host finally refused the Place's Order. A host-requested Place is removed: the host
-// may hold a grant for it, and its number stays spent through the `removals` row (fleet.md
-// FLT-10 "Removing a Place"). An operator's Place, which nothing touched since its deploy,
-// is freed, so its host's slot returns and it can be placed again.
 fn order_refused(
     mut d: Deliveries,
     mut c: Control,
@@ -856,8 +781,6 @@ fn order_refused(
     Ok(())
 }
 
-/// Host side: the order in a datagram from the controller, with its Place and signature.
-/// The host's link endpoint hands it to the platform host and makes no decision itself.
 pub fn assign_order(from: u64, controller: u64, data: Bytes) -> Option[(u64, Order, Bytes)] {
     if from != controller {
         return None
@@ -868,8 +791,6 @@ pub fn assign_order(from: u64, controller: u64, data: Bytes) -> Option[(u64, Ord
     }
 }
 
-/// Host side: the move in a datagram from the controller: its Place, order, claim and
-/// signature. The host's link endpoint hands it to the platform host unread.
 pub fn move_order(from: u64, controller: u64, data: Bytes) -> Option[(u64, Order, Bytes, Bytes)] {
     if from != controller {
         return None
@@ -885,7 +806,6 @@ pub fn move_order(from: u64, controller: u64, data: Bytes) -> Option[(u64, Order
     }
 }
 
-/// Host side: send the platform host's answer to an order back to the controller.
 pub fn assign_answer(
     mut hub: host_links.HostLinks,
     controller: u64,
@@ -896,7 +816,6 @@ pub fn assign_answer(
     send(mut hub, controller, 0, Assigned(place, generation, take outcome))
 }
 
-/// The controller's roster row as a join seed carries it.
 pub fn seed_bytes(row: fleet_kernel.roster.Member) -> Bytes {
     let co: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
     let mut body: Bytes = list.new()
@@ -904,8 +823,6 @@ pub fn seed_bytes(row: fleet_kernel.roster.Member) -> Bytes {
     body
 }
 
-/// The roster a host's link endpoint starts from: the enrolled seed's controller row alone.
-/// None when the bytes are not one roster row.
 pub fn controller_roster(controller: Bytes) -> Option[(u64, fleet_kernel.roster.Roster)] {
     let co: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
     let Ok(row) = std.codec.decode(co, controller) else {

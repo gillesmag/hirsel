@@ -1,4 +1,3 @@
-// Module platform (hot-deploy cutover, admission request lifecycle, and recording pins).
 fn retryable_store_error(e: Refused) -> bool {
     match e {
         Store(Poisoned(_)) => false,
@@ -53,8 +52,6 @@ fn store_retry_timer(h: Host, mono: Option[u64]) -> Option[u64] {
     earliest
 }
 
-// A launch the Store refused is tried again on `tick()`. Its backoff counts refusals only:
-// crash backoff (`v.count`) is left as it was.
 fn schedule_launch_retry(mut h: Host, name: String, now_ns: u64) {
     let mut v = vol_read(h, name)
     v.refusals = int.saturating_add(v.refusals, 1u64)
@@ -62,9 +59,6 @@ fn schedule_launch_retry(mut h: Host, name: String, now_ns: u64) {
     vol_put(mut h, name, take v)
 }
 
-// A due launch retry. As for a deferred cut, the deadline is cleared before the attempt:
-// a launch that fails for good leaves no past retry deadline, and a Store refusal schedules
-// the next one.
 fn retry_launch(mut h: Host, name: String, now_ns: u64, mut out: List[launcher.Request]) waits {
     let mut v = vol_read(h, name)
     v.retry_at = None
@@ -72,7 +66,6 @@ fn retry_launch(mut h: Host, name: String, now_ns: u64, mut out: List[launcher.R
     launch_or_retry(mut h, name, false, now_ns, mut out)
 }
 
-// A launch that failed on a Store refusal is retried; any other failure is left as it is.
 fn launch_or_retry(
     mut h: Host,
     name: String,
@@ -84,7 +77,6 @@ fn launch_or_retry(
         if retryable_store_error(err) {
             schedule_launch_retry(mut h, name, now_ns)
         } else if let Some(p) = prep_of(h, name) {
-            // A deploy waiting for its hold has no OLD left to hold: it fails.
             if !p.control && is_holding(p) {
                 prep_fail(
                     mut h,
@@ -299,9 +291,6 @@ fn retry_pending_vol_ops(mut h: Host, now: Now, mut out: List[launcher.Request])
         let decision = replace(mut cut.pending, CutOpen)
         cut.retry_at = None
         let parked = replace(mut cut.deposed, list.new())
-        // The stored cut is open again before the decision runs: a decision that fails
-        // without deferring leaves it open, as on its first attempt, and never leaves a
-        // past retry deadline behind.
         set_cut(mut h, name, Some(clone(cut)))
         match take decision {
             CutOpen => set_cut(mut h, name, Some(take cut)),
@@ -328,7 +317,6 @@ fn retry_pending_vol_ops(mut h: Host, now: Now, mut out: List[launcher.Request])
         }
         release_open_acks(mut h, name, mut out)
         replay_deposed(mut h, name, take parked, now, mut out)
-        // As after a launcher event: a class rollout waiting on this cut goes on.
         roll_class_child(mut h, name, None, mut out)
     }
     for name in due_preps {
@@ -485,8 +473,6 @@ fn finish_ended_cut(
     }
 }
 
-// The store installed the deploy's activation: NEW's assembly becomes the group's root,
-// OLD's is retained, and the deploy is Installed.
 fn install_new(
     mut tx: store.Tx,
     t: Tables,
@@ -509,8 +495,6 @@ fn install_new(
     Ok(take grp)
 }
 
-// §14.3 "Commit": OLD answered Installed(v), or the candidate opened the store at v and OLD
-// has ended. The row moves to `Dirty(c)` with the deploy outcome in one transaction.
 fn commit_cut(
     mut h: Host,
     name: String,
@@ -526,8 +510,6 @@ fn commit_cut(
         return
     }
     if cut.cold && !cut.control && !cut.old_ended {
-        // Keep the launcher's saved Installed answer until reap. A reconnect
-        // replays it from Pending without ever starting an overlapping NEW.
         if let DrainSockets = cut.transfer {
             list.push(mut out, Stop(child_of(name, cut.incarnation, cut.old)))
         }
@@ -555,8 +537,6 @@ fn commit_cut(
                 return
             },
         }
-        // The class bounds are resolved before the install commits (G-96 #8): a refusal aborts
-        // the cut, and an unreadable registry commits nothing.
         let classes = match class_deploy_row(h, name) {
             Ok(Some(d)) if pending_matches(d, cut) => selected_hub_grants(h, name, d.binding),
             Ok(_) => Error(Missing("cutover candidate")),
@@ -699,8 +679,6 @@ fn commit_cut(
     ))
     clear_parked_bytes(mut h, name)
     vol_put(mut h, name, take v)
-    // The candidate's recorded end applies to the row this commit wrote, never to a later
-    // read that could fail.
     if let Some(e) = cut.candidate_end {
         if installed.incarnation == cut.incarnation {
             apply_end(mut h, name, installed, candidate, e, now, mut out)
@@ -708,8 +686,6 @@ fn commit_cut(
     }
 }
 
-// §14.3 "Abort": OLD answered Refused, or Drift. The candidate is discarded and the row
-// stays `Dirty(g)`.
 fn abort_cut(
     mut h: Host,
     name: String,
@@ -757,7 +733,6 @@ fn fail_deploy(
     decided(mut h, take made)
 }
 
-// The failure is durable: OLD drops the attempt, and the candidate is stopped.
 fn discard_cut(
     mut h: Host,
     name: String,
@@ -788,10 +763,6 @@ fn discard_cut(
     }
 }
 
-// A drift retry returns the deploy to Preparing at a fresh attempt and drops
-// its candidate. Row builds spend their round budget and OLD resumes serving.
-// Other plans keep the original deadline and may retry once. The durable
-// attempt makes redelivery of an old cutover answer harmless.
 fn drift(
     mut h: Host,
     name: String,
@@ -859,7 +830,6 @@ fn drift(
         list.push(mut out, Stop(child_of(name, g.incarnation, c)))
     }
     let attempt = outcome_attempt(retry.outcome)
-    // The hold names the attempt every later abort names: a serving OLD takes the retry's.
     if !cut.control {
         list.push(mut out, Command(child_of(name, g.incarnation, cut.old), hold_command(attempt)))
     }
@@ -870,8 +840,6 @@ fn drift(
             HostExport(attempt_bytes(attempt), option.is_none(retry.row_history)),
         ),
     )
-    // A request row that cannot be read gives no fates, which can only hold the retry for
-    // the operator, never settle a held run another way.
     let retry_held = match view retry.request {
         Some(request) => match deploy_held(h, request) {
             Ok(take f) => take f,
@@ -919,9 +887,6 @@ fn drift(
     vol_put(mut h, name, take v)
 }
 
-// §14.3 "Undecided": neither OLD's answer nor the candidate's open proves the install.
-// Both ends are discarded and the group is probed at a new generation, first with NEW's
-// assembly at the deploy's activation (`probe_pair`).
 fn undecided(
     mut h: Host,
     name: String,
@@ -1001,8 +966,6 @@ fn cutover_result(
         cut.ack_new = cut.ack_new || option.is_some(cut.candidate_end)
     }
     cut.held = false
-    // Neither an install answer nor an uncertain cut is a reap. Keep the answer
-    // until the broker reports the outcome, or replay it on a pre-commit refusal.
     if let ExportingSockets(_) = cut.transfer {
         cut.transfer = ExportingSockets(Some(clone(reply)))
         set_cut(mut h, name, Some(take cut))
@@ -1030,14 +993,11 @@ fn cutover_result(
     release_open_acks(mut h, name, mut out)
 }
 
-// A deferred cut whose group is gone ends without a decision; the ends it parked leave.
 fn drop_cut(mut h: Host, name: String, take cut: Cut, mut out: List[launcher.Request]) {
     ack_held_ends(name, cut, mut out)
     set_cut(mut h, name, None)
 }
 
-// The `PlaceDeposed` answers a deferred cut kept, applied as if they arrived after its
-// decision: to the cut if it is open again, else to the group's run.
 fn replay_deposed(
     mut h: Host,
     name: String,
@@ -1063,9 +1023,6 @@ fn replay_deposed(
     }
 }
 
-// A cut left open and no longer held (waiting for the candidate to open or end, or after a
-// decision that failed without deferring) acknowledges the ends it parked. A deferred cut
-// keeps `ack_old`/`ack_new` so they leave only after `CutoverAck` commits on `tick()`.
 fn release_open_acks(mut h: Host, name: String, mut out: List[launcher.Request]) {
     if let Some(take rem) = cut_of(h, name) {
         let mut remaining = take rem
@@ -1078,7 +1035,6 @@ fn release_open_acks(mut h: Host, name: String, mut out: List[launcher.Request])
     }
 }
 
-// Why request d's admission cannot start now for group `name`, if it cannot.
 fn admission_refusal(
     h: Host,
     name: String,
@@ -1098,8 +1054,6 @@ fn admission_refusal(
     if !sorted_unique(foreign) || !sorted_unique(exec) {
         return Some((InvalidClass, "Foreign and Exec lines are sorted and without duplicates"))
     }
-    // Submitted source is checked here, before the launcher compiles it: its grants are
-    // part of the recipe it publishes (launch.md "What an untrusted author submits").
     let manifest: Option[launcher.Manifest] = match input {
         SourceInput(b) => {
             let checked = if recorded {
@@ -1164,7 +1118,6 @@ fn request_row(h: Host, d: Bytes) -> Result[Option[RequestRow], Refused] waits {
     st(store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.requests, d))
 }
 
-// The admission of request d, if the host runs one.
 fn admission_of(h: Host, name: String, d: Bytes) -> Option[Admitting] {
     match vol_read(h, name).admit {
         Some(adm) if adm.request == d => match adm.stage {
@@ -1180,7 +1133,6 @@ fn admission_of(h: Host, name: String, d: Bytes) -> Option[Admitting] {
     }
 }
 
-// The owner of request d, if one is attached.
 fn owner_of(h: Host, d: Bytes) -> Option[u64] noalloc {
     match map.get(h.owners, d) {
         Some(c) => Some(c),
@@ -1196,9 +1148,6 @@ fn fresh_attempt(mut tx: store.Tx, t: Tables) -> Result[launcher.Attempt, Refuse
     Ok(a)
 }
 
-// Fails request d durably before it reached a deploy row.
-// A failed registration also removes its group, which never had a wake row, and its class
-// rows, in the same transaction, and the group's listener is closed.
 fn fail_request(mut h: Host, d: Bytes, class: operator.Class, why: String) waits {
     let made = {
         let t = view h.t
@@ -1268,7 +1217,6 @@ fn fail_request(mut h: Host, d: Bytes, class: operator.Class, why: String) waits
             }
         },
         Error(e) => {
-            // End the attachment before the transport closes, so detach leaves its work alone.
             let _ = map.remove(mut h.shown, d)
             if let Some(conn) = map.remove(mut h.owners, d) {
                 refuse(
@@ -1281,9 +1229,6 @@ fn fail_request(mut h: Host, d: Bytes, class: operator.Class, why: String) waits
     }
 }
 
-// Whether the group's active request, other than d, still holds the group: running, or
-// attached, or awaiting input before its deadline. One that lost its input past its
-// deadline fails here.
 fn active_holds(mut h: Host, name: String, d: Bytes, now: Now) -> bool waits {
     let Ok(
         Some(other),
@@ -1327,7 +1272,6 @@ fn active_holds(mut h: Host, name: String, d: Bytes, now: Now) -> bool waits {
     false
 }
 
-// Wakes a cold group, then opens request d's admission; a wake that cannot start fails d.
 fn admit_request(
     mut h: Host,
     name: String,
@@ -1342,7 +1286,6 @@ fn admit_request(
     now: Now,
     mut out: List[launcher.Request],
 ) waits {
-    // A registering group has no place to wake: its admission has no OLD.
     let genesis = registering(h, name)
     if !genesis && option.is_none(run_gen(h, name)) {
         if let Error(e) = wake_cause(mut h, name, Operator, now, mut out) {
@@ -1366,9 +1309,6 @@ fn admit_request(
     )
 }
 
-// An identical Begin for a known D. While another connection owns it, this one gets the
-// snapshot and closes. A request still running is observed; one that lost its input gets a
-// fresh attempt and repeats admission from byte zero, under its original deadline.
 fn reattach(
     mut h: Host,
     conn: u64,
@@ -1391,7 +1331,6 @@ fn reattach(
     let name = string.from(r.group.name)
     let _ = map.remove(mut h.shown, d)
     map.insert(mut h.owners, clone(d), conn)
-    // A request awaiting a decision is shown its phase and waits for a Decide.
     match r.status {
         Held(_) => return,
         DrainingClasses => return,
@@ -1467,8 +1406,6 @@ fn reattach(
     )
 }
 
-// The group of request d's upload under attempt `a`, when connection `conn` owns it and
-// its input is still open.
 fn upload_of(h: Host, conn: u64, d: Bytes, a: launcher.Attempt) -> Option[String] waits {
     if owner_of(h, d) != Some(conn) {
         return None
@@ -1502,7 +1439,6 @@ fn digest_bytes(text: String) -> Bytes {
     out
 }
 
-// Confirm(D, A, hash): the owner confirms the display whose UTF-8 SHA-256 is `hash`.
 fn confirm(
     mut h: Host,
     conn: u64,
@@ -1548,9 +1484,6 @@ fn confirm(
     list.push(mut out, Assemble(a, code_prefix(h, take prior)))
 }
 
-// The operator connection `conn` closed. A request it owned whose input or confirmation was
-// still missing loses its admission: the launcher releases the attempt, and an identical
-// Begin repeats it under a fresh one. A complete input goes on without its observer.
 pub fn detach(mut h: Host, conn: u64) -> List[launcher.Request] waits {
     let _ = map.remove(mut h.sampling, conn)
     backup_detach(mut h, conn)
@@ -1573,9 +1506,6 @@ pub fn detach(mut h: Host, conn: u64) -> List[launcher.Request] waits {
         let Some(adm) = admission_of(h, name, d) else {
             continue
         }
-        // A source still receiving its blobs has no launcher attempt to release; the blobs
-        // that arrived stay rooted by the unfinished request. An attested root still in
-        // admission before assembly ends with its owner, who may still be asked for the recipe.
         let unstreamed = match adm.recipe_fetch {
             Some(tf) => !tf.streamed && option.is_none(adm.template),
             None => false,
@@ -1599,7 +1529,6 @@ pub fn detach(mut h: Host, conn: u64) -> List[launcher.Request] waits {
     out
 }
 
-// Where the group's latest admission stands, if it has had one since the host started.
 pub fn deploy_admission(h: Host, name: String) -> Option[AdmitStage] {
     match vol_read(h, name).admit {
         Some(d) => Some(clone(d.stage)),
@@ -1607,7 +1536,6 @@ pub fn deploy_admission(h: Host, name: String) -> Option[AdmitStage] {
     }
 }
 
-// The attempt of an admission the launcher still runs.
 fn running_admission(v: Vol) -> Option[launcher.Attempt] {
     match v.admit {
         Some(d) => match d.stage {
@@ -1621,9 +1549,6 @@ fn running_admission(v: Vol) -> Option[launcher.Attempt] {
     }
 }
 
-// A new launcher session cancelled every running admission. Its request keeps waiting for
-// input; an attached owner is told to send the same Begin again, which repeats admission
-// under a fresh attempt.
 fn interrupted(mut h: Host, name: String) {
     let mut v = vol_read(h, name)
     if option.is_none(running_admission(v)) {
@@ -1645,7 +1570,6 @@ fn interrupted(mut h: Host, name: String) {
     }
 }
 
-// The group whose running admission is attempt `a`.
 fn admitting_group(h: Host, a: launcher.Attempt) -> Option[String] {
     for (name, v) in h.vol {
         if let Some(x) = running_admission(v) {
@@ -1693,7 +1617,6 @@ fn helper_launch(
     take mode: launcher.Mode,
     take backing: LaunchSeat,
 ) -> launcher.Request {
-    // Only a mode that opens the Store carries the seat.
     let opens = match view mode {
         InstallMode(_, _, _) => true,
         StoreControlMode(_, _) => true,
@@ -1769,8 +1692,6 @@ pub fn deploy_outcome(h: Host, name: String) -> Option[DeployOutcome] waits {
     }
 }
 
-// Makes a recording pin durable. The host calls this before it starts the recorded
-// serving process, so a recording never runs without the pin that names its assembly.
 pub fn keep_pin(
     mut h: Host,
     id: Bytes,
@@ -1817,8 +1738,6 @@ fn keep_pin_turn(
     decided(mut h, take made)
 }
 
-// An operator removes a recording pin. Replay of that recording then finds it `Gone`, even
-// while another root keeps its image.
 pub fn forget_pin(mut h: Host, id: Bytes) -> Result[(), Refused] waits {
     let r = forget_pin_turn(mut h, id)
     turned_result(mut h, take r)
@@ -1840,9 +1759,6 @@ fn forget_pin_turn(mut h: Host, id: Bytes) -> Result[(), Refused] waits {
     decided(mut h, take made)
 }
 
-// The pin lookup replay makes first (launch.md "Host assembly"): `Found(assembly)` while
-// `now` is before the expiry, in Unix seconds, and `Gone` from the expiry on or when no
-// pin exists. A store error is an error, never `Gone`.
 pub fn resolve_pin(h: Host, id: Bytes, now: u64) -> Result[operator.Resolved, Refused] waits {
     Ok(pin_answer(
         st(store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.pins, id))?,
@@ -1850,7 +1766,6 @@ pub fn resolve_pin(h: Host, id: Bytes, now: u64) -> Result[operator.Resolved, Re
     ))
 }
 
-// The one pin rule both owners apply: the live host and the offline reader.
 fn pin_answer(p: Option[Pin], now: u64) -> operator.Resolved {
     match p {
         Some(found) if now < found.expires => Found(clone(found.assembly)),

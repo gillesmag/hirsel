@@ -149,8 +149,6 @@ fn saw(events: Receiver[String], want: String) -> bool {
     }
 }
 
-/// A provider refusal keeps the node serving. Drain observes withdrawal before accepting
-/// the move, while the two-host record set retains the other host.
 @test
 fn fleet_drain_withdraws_dns_first(
     network: Net,

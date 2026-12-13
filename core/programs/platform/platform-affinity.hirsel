@@ -1,11 +1,3 @@
-// Co-location affinity compatibility and seat checks at preview, start, placement and move
-// acceptance (G-125 HC-7, launch.md "Co-location affinity", fleet.md FLT-4).
-//
-// `PreferSameHost` is best-effort and never blocks preview, start, failover or moves.
-// `RequireSameHost` requires co-location with the approved anchor on the same host.
-// `RequireSamePackHost` requires co-location in the same PackHost process, which is
-// impossible for any `Process` seat or across distinct resolved `runner.ResolvedRoom`s.
-// Residency never promises a latency SLO; hardware loss may make a hard edge unavailable.
 pub fn affinity_room_refusal(
     kind: operator.AffinityKind,
     subject_room: runner.ResolvedRoom,
@@ -33,7 +25,6 @@ fn affinity_is_hard(kind: operator.AffinityKind) -> bool noalloc {
     }
 }
 
-// Preview and registration compatibility check for a group's declared affinity edge.
 fn group_affinity_refusal(
     h: Host,
     spec: operator.Registration,
@@ -71,7 +62,6 @@ fn group_affinity_refusal(
     None
 }
 
-// Start-time seat and Room check before waking or launching a serving child.
 fn check_start_affinity(h: Host, name: String, g: GroupRow) -> Result[(), Refused] waits {
     let Some(edge) = view g.affinity else {
         return Ok(())
@@ -103,7 +93,6 @@ fn check_start_affinity(h: Host, name: String, g: GroupRow) -> Result[(), Refuse
     Ok(())
 }
 
-// Transaction-side check when accepting a Fleet assignment or move order on this host.
 fn check_accept_affinity_in_tx(
     tx: store.Tx,
     t: Tables,
@@ -137,8 +126,6 @@ fn check_accept_affinity_in_tx(
     Ok(())
 }
 
-// True when `found` carries a hard co-location edge whose anchor is not yet seated on this host.
-// `accept` records the seat (`AcceptedOnly`) without launching the child until its anchor seats.
 fn hard_affinity_anchor_unseated_in_tx(
     tx: store.Tx,
     t: Tables,
@@ -153,7 +140,6 @@ fn hard_affinity_anchor_unseated_in_tx(
     Ok(option.is_none(st(store.fetch(tx, t.assignments, edge.anchor))?))
 }
 
-// Resolves a forwarded Placement's affinity edge against the Catalog's anchor group and Room.
 fn stamp_placement_affinity(
     h: Host,
     name: String,
@@ -222,8 +208,6 @@ fn stamp_placement_affinity(
     Ok(None)
 }
 
-// Resolves a class child's PlaceWant affinity edge at one snapshot, or refuses impossible
-// hard edges before asking Fleet.
 fn want_affinity_in_snap(
     h: Host,
     reader: store.Reader,

@@ -1,5 +1,3 @@
-// M2b slice 3 cases for a recorded call that fails, run inside `isolate` (FAIL-16).
-// Each case returns a hand-derived u64 (core/corpus/m2b/replay_fail/SPEC.md).
 fn divide(b: Bytes) -> Result[Bytes, Capacity] {
     let _ = 1 / list.len(b)
     Ok(list.new())
@@ -30,7 +28,6 @@ fn failed(take r: Result[Result[Bytes, Capacity], Causes]) -> u64 {
     }
 }
 
-// A call that fails with Division is recorded as a failure, and replay fails the same way.
 pub fn fails() -> Result[u64, m2b.journal.Diverged] {
     let mut j = m2b.journal.recording(65536)
     let empty: Bytes = list.new()
@@ -51,9 +48,6 @@ pub fn fails() -> Result[u64, m2b.journal.Diverged] {
     Ok(list.len(j.entries) * 10000 + a * 1000 + b * 100 + outcome)
 }
 
-// A journal recorded by an older body of divide (PROG-9: a body change keeps the
-// identity) that failed with Overflow: entry 0's outcome is set to the Overflow failure
-// (tag 2, kind 1). Replay fails with Division: Outcome(0).
 pub fn cause_changed() -> Result[u64, m2b.journal.Diverged] {
     let mut j = m2b.journal.recording(65536)
     let empty: Bytes = list.new()

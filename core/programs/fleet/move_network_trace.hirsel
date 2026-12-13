@@ -1,6 +1,3 @@
-// The fixture records at the durable controller row, authenticated launch, and
-// register boundaries. The seat law independently checks the register's
-// applied writes and conditional tags against the heads read here.
 type SeatProtocolEvent =
     GenesisRead(fleet_kernel.move_kernel.HeadView)
     | PermitStored(fleet_kernel.move_kernel.PermitRow)
@@ -73,7 +70,6 @@ fn project_seat_protocol(
     for event in tape {
         match event {
             GenesisRead(found) => {
-                // V1 starts after the controller has bound the genesis head.
                 assert(head == None && found.pair.epoch == 1)
                 head = Some(found)
             },
@@ -205,8 +201,6 @@ fn project_seat_protocol(
                 list.clear(mut open_permits)
                 list.push(mut actions, ReadHead(Commit))
             },
-            // Transport effects and failed reads have no V1 action. Losing the
-            // Runner's reply is not a ClaimUndecided received by the controller.
             HeadReadRefused
                 | MoveFrozen
                 | ClaimReplyLost
@@ -284,8 +278,6 @@ fn check_seat_protocol(
     )
     seat_witness(out, "Missing Fleet V1 witnesses:\n\(missing)")
 
-    // Negative control over the already accepted trace. The real first action
-    // stays in place. At step 2 the wrong attempt has no pending CAS.
     if negative {
         let ExecCas(attempt) = actions[1] else {
             fail("negative control needs an observed CAS at step 2")

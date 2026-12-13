@@ -1,14 +1,9 @@
-// The bearer contains a fresh Ed25519 seed. Its public key identifies the invitation
-// in the controller Store. The redeeming host signs the same request with both keys.
-// Neither the bearer nor its seed goes on the network.
 pub type JoinToken: codec + send {
     seed: platform.operator.Seed,
     expiry_ms: u64,
     secret_seed: Bytes
 }
 
-// A spent invitation names the one binding it admitted and the answer it gave, so a
-// host that lost the reply presents the same proof again and reads the same receipt.
 pub type InviteRow: codec + send {
     expiry_ms: u64,
     seed_digest: Bytes,
@@ -18,7 +13,6 @@ pub type InviteRow: codec + send {
 
 pub type InviteState: codec + send = Open | Spent(JoinBinding, JoinReceipt) | Withdrawn
 
-// Every field the bearer and host signatures cover besides the invitation itself.
 pub type JoinBinding: codec + key + send {
     pin: fleet_kernel.roster.Pin,
     listen: fleet_kernel.roster.Listen,
@@ -234,8 +228,6 @@ pub fn join_request(
     }
 }
 
-// A public invitation key can withdraw only an open bearer. A retry of a
-// committed withdrawal reads its tombstone; a spent seat retains its receipt.
 fn withdraw_invitation(
     mut db: store.Db,
     table: store.Table[Bytes, InviteRow],
@@ -279,8 +271,6 @@ fn withdraw_invitation(
     }
 }
 
-// Commit the revocation before acknowledging it. A revoked seat returns the same
-// answer on retry, and a seat that has joined is refused.
 fn revoke_invited(
     mut hub: host_links.HostLinks,
     mut db: store.Db,
@@ -296,12 +286,6 @@ fn revoke_invited(
     }
 }
 
-// The token and the host key independently authorize this exact listen address and pin.
-// The controller allocates above the highest durable node, including tombstones. A spent
-// invitation answers its own binding again as a read and refuses every other binding;
-// once its seat is revoked it answers `Roster(Removed)`.
-// None means the outcome is unknown: the controller sends no verdict, and the host's
-// retry with the same binding reads whatever committed.
 pub fn redeem(
     mut db: store.Db,
     mut hub: host_links.HostLinks,
@@ -474,8 +458,6 @@ pub fn redeem(
     }
 }
 
-// A spent invitation whose seat the operator revoked answers no enrollment: the
-// revoked node never joins, so its receipt is not read back.
 fn seat_revoked(roster: Option[fleet_kernel.roster.Roster], node: u64) -> bool {
     let Some(r) = roster else {
         return false
@@ -486,8 +468,6 @@ fn seat_revoked(roster: Option[fleet_kernel.roster.Roster], node: u64) -> bool {
     }
 }
 
-// The attestation is a function of the stored receipt and binding, so the first answer
-// and every replay of it carry the same bytes.
 fn joined(
     d: Deliveries,
     binding: JoinBinding,
@@ -505,8 +485,6 @@ fn joined(
     Some(Joined(receipt.node, take signature, clone(receipt.recovery), clone(receipt.envelope)))
 }
 
-// Only the trusted controller owns this pipe. The launcher accepts one public
-// recipient and returns the worker credential as a BB-6 ciphertext envelope.
 fn worker_envelope(
     sealer: Option[WorkerSeal],
     recipient: Bytes,
@@ -519,8 +497,7 @@ fn worker_envelope(
     Some((clone(found.recovery), take envelope))
 }
 
-/// The controller's synchronized UTC lower bound in ms (9431 SPEC §4.2), or None when the
-/// host clock is unsynchronized or unavailable. A nonzero wall clock alone is never a bound.
+/// Synchronized UTC lower bound in ms, or None when unsynchronized; a nonzero wall clock alone is never a bound.
 pub fn fleet_time(d: Deliveries, clock: Clock) -> Option[u64] waits {
     match d.time_source {
         ClockUnsynchronized => None,
@@ -542,7 +519,6 @@ pub fn fleet_time(d: Deliveries, clock: Clock) -> Option[u64] waits {
     }
 }
 
-/// Law seam: take the (simulated) host wall clock as the synchronized lower bound.
 pub fn trust_wall_clock(mut d: Deliveries) {
     d.time_source = ClockFromWall
 }

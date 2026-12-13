@@ -1,18 +1,8 @@
-// Module jwtbind (RUNNER-SPEC §15): a place's session binding over std.jwt. It verifies JWTs
-// from one issuer, either asymmetric ones against a public key set that is static or fetched by
-// one refresher task, or HMAC ones against verify-only sealed keys, and maps a verified token to
-// Caller(issuer byte, sub). It names no product, provider or claim beyond RFC 7519's registered
-// claims. Each key source has its own entry point and each key family its own grant and bind,
-// so a place's call graph reaches only the authority its own source needs: a static public set
-// reaches neither Net nor Secret.
-// A sealed HMAC key named by kid. Its only use is verify (TLS-5), so the place cannot mint.
 pub type MacKey: send {
     kid: String,
     key: Secret
 }
 
-// A remote source carries the Net and Trust its refresher fetches with; static_verifier and
-// mac_verifier never fetch, so they take neither.
 pub type RemoteSource: send {
     url: String,
     net: Net,
@@ -41,7 +31,6 @@ pub type Seed: shareable + send {
     confirmed_until_mono_ns: u64
 }
 
-// Why verifier refused its configuration (§15.2). A misconfigured place does not start.
 pub type ConfigError: send =
     EmptyIss
     | EmptyAud
@@ -62,36 +51,27 @@ pub type ConfigError: send =
     | FetchMs
     | Full(Capacity)
 
-// The jwtbind part of a public-key place's bind G (§15.1): the verifier's seed handle. A bind
-// mint copies it per bind with share_public.
 pub type PublicGrant: send {
     seed: Latest[Seed]
 }
 
-// The jwtbind part of a Mac place's bind G (§15.1): its seed and its sealed keys. A bind mint
-// copies it per bind with share_mac.
 pub type MacGrant: send {
     seed: Latest[Seed],
     mac: List[MacKey]
 }
 
-// The published seed and, for a remote source, the refresher. Dropping a PublicVerifier
-// cancels its refresher (CONC-8), so a place keeps it for as long as it serves.
+// Dropping a PublicVerifier cancels its refresher, so keep it alive while serving.
 pub opaque type PublicVerifier {
     root: Latest[Seed],
     refresher: Option[Task[()]]
 }
 
-// A Mac issuer's one seed and its keys.
 pub opaque type MacVerifier {
     root: Latest[Seed],
     mac: List[MacKey]
 }
 
-// J4 (§15.9) measured one bind of an RS256 token over an RSA-8192 key, through a spawned child
-// as the runner binds, on the evaluator and Cranelift alike: at max_token 8192, 14,384 bytes and
-// 65,669 steps; at the ceiling std.jwt.MAX_TOKEN (65536), 114,736 bytes and 516,821 steps. Both
-// constants cover the ceiling about twice over, rounded up to a power of two.
+// Sized to ~2x the worst-case RS256/RSA-8192 bind at std.jwt.MAX_TOKEN (65536).
 pub const BIND_BYTES: u64 = 262144
 
 pub const BIND_STEPS: u64 = 1048576
@@ -114,13 +94,10 @@ const RETRY_FIRST_MS: u64 = 5000u64
 
 const NEVER: u64 = 0xffffffffffffffffu64
 
-// GUESS: keys a Mac issuer holds at once; two cover a rotation's overlap (§15.2).
 const MAC_KEYS_MAX: u64 = 4u64
 
-// GUESS: the refresher's pool (one connection), a MAX_JWKS body and its parsed set.
 const REFRESH_BYTES: u64 = 16777216u64
 
-// §15.2's defaults: no typ, leeway 60 s, max_token 8192, max_life 3600 s.
 pub fn issuer_defaults(
     take iss: String,
     take aud: String,
@@ -139,8 +116,6 @@ pub fn issuer_defaults(
     )
 }
 
-// §15.2's defaults: every 300 s; stale after 2 h (SpacetimeDB's 7,200 s entry expiry); a
-// fetch's deadline 10 s. All GUESS.
 pub fn remote_defaults(take url: String, net: Net, take trust: Trust) -> RemoteSource {
     RemoteSource(
         url: take url,
@@ -183,8 +158,6 @@ fn check_issuer(i: Issuer) -> Result[(), ConfigError] {
     Ok(())
 }
 
-// An issuer is asymmetric or symmetric, never both (§15.2 "Keys"): every algorithm in allow
-// must be HMAC exactly when the keys are Mac keys.
 fn check_family(allow: std.jwt.Allow, mac: bool) -> Result[(), ConfigError] {
     let refusal = if mac {
         Asymmetric
@@ -202,7 +175,6 @@ fn check_family(allow: std.jwt.Allow, mac: bool) -> Result[(), ConfigError] {
     Ok(())
 }
 
-// RFC 7518 §3.2: an HMAC key at least as long as the hash, which is also the tag's length.
 fn mac_alg(a: std.jwt.Alg) -> (JwsMacAlg, u64) {
     match a {
         Hs384 => (Sha384, 48u64),
@@ -211,8 +183,6 @@ fn mac_alg(a: std.jwt.Alg) -> (JwsMacAlg, u64) {
     }
 }
 
-// The runtime's own answers decide: a key that can make a tag, or cannot verify, is KeyUse;
-// one an allowed algorithm calls short is ShortKey.
 fn check_mac_key(key: Secret, allow: std.jwt.Allow) -> Result[(), ConfigError] {
     let (first, _) = mac_alg(allow.first)
     match secret.jws_hmac_sign(key, first, b"") {
@@ -282,7 +252,6 @@ fn check_remote(r: RemoteSource) -> Result[(), ConfigError] {
     Ok(())
 }
 
-// A JWK Set document as a usable public set: jwks_public's refusal, or no usable key, fails it.
 fn usable(text: String) -> Result[std.jwt.PublicKeys, ConfigError] {
     let keys = match std.jwt.jwks_public(text) {
         Ok(take k) => take k,
@@ -294,7 +263,6 @@ fn usable(text: String) -> Result[std.jwt.PublicKeys, ConfigError] {
     Ok(take keys)
 }
 
-// TLS-10's proof of use for a JWKS: the parsed set holds a usable key.
 fn holds_usable_key(keys: std.jwt.PublicKeys) -> Result[(), std.rotate.ProofError] {
     if std.jwt.public_len(keys) == 0u64 {
         return Error(Refused(string.from("no usable key")))
@@ -302,7 +270,6 @@ fn holds_usable_key(keys: std.jwt.PublicKeys) -> Result[(), std.rotate.ProofErro
     Ok(())
 }
 
-// Checks the configuration, then parses and publishes a static public JWK Set once.
 pub fn static_verifier(
     take issuer: Issuer,
     jwks: String,
@@ -323,8 +290,6 @@ pub fn static_verifier(
     Ok(PublicVerifier(root: take root, refresher: None))
 }
 
-// Checks the configuration, then starts the refresher and waits for its first fetch (bounded
-// by fetch_ms).
 pub fn remote_verifier(
     take issuer: Issuer,
     take source: RemoteSource,
@@ -339,8 +304,6 @@ pub fn remote_verifier(
     Ok(take v)
 }
 
-// Checks the configuration, then publishes one seed with no public set, valid for ever, and
-// keeps the keys for mac_grant.
 pub fn mac_verifier(
     take issuer: Issuer,
     take keys: List[MacKey],
@@ -361,7 +324,6 @@ pub fn mac_verifier(
     Ok(MacVerifier(root: take root, mac: take keys))
 }
 
-// The verifier's part of a place's bind G, which the place puts in its bind mint's seed.
 pub fn public_grant(v: PublicVerifier) -> PublicGrant {
     PublicGrant(seed: latest.handle(v.root))
 }
@@ -370,8 +332,6 @@ pub fn mac_grant(v: MacVerifier) -> MacGrant {
     MacGrant(seed: latest.handle(v.root), mac: share_keys(v.mac))
 }
 
-// A bind mint's per-bind copy of a grant: a latest.handle and, for Mac, a secret.share of each
-// key.
 pub fn share_public(g: PublicGrant) -> PublicGrant {
     PublicGrant(seed: latest.handle(g.seed))
 }
@@ -391,8 +351,7 @@ type Refresher: send {
     every_attempt: bool
 }
 
-// Starts the refresher without the https check, so laws can serve a JWKS over loopback http.
-// With watch, the returned receiver gets every later fetch's outcome too.
+// Skips the https check so tests can serve a JWKS over loopback http.
 fn start_remote(
     take issuer: Issuer,
     take source: RemoteSource,
@@ -426,7 +385,6 @@ fn start_remote(
         Ok(take t) => take t,
         Error((cap, _)) => return Error(Full(cap)),
     }
-    // The first fetch ends within fetch_ms (its deadline); either way the place starts.
     let _ = channel.receive(from)
     let watched = if watch {
         Some(take from)
@@ -454,7 +412,6 @@ fn jitter_ms(random: Random, every_ms: u64) -> u64 {
     n % span
 }
 
-// min(every_ms, 5 s × 2^n) after the n-th consecutive failure, n from 0.
 fn retry_ms(every_ms: u64, failures: u64) -> u64 {
     let shift = if failures > 40u64 {
         40u64
@@ -469,8 +426,6 @@ fn retry_ms(every_ms: u64, failures: u64) -> u64 {
     }
 }
 
-// One GET of the source: a 200 whose body jwks_public accepts with a usable key publishes a
-// new seed whole, stamped from this success's mono reading; anything else publishes nothing.
 fn refresh_once(
     cl: std.http_client.Client,
     issuer: Issuer,
@@ -556,7 +511,6 @@ fn refresh_loop(take job: Refresher) -> () waits {
     }
 }
 
-// RFC 6750 §2.1: "Bearer" (ASCII case-insensitive) and one space, or the bare token.
 fn strip_scheme(credential: Bytes) -> View[Bytes] in credential {
     let n = list.len(credential)
     if n >= 7u64 && credential[6u64] == 0x20u8 {
@@ -580,8 +534,6 @@ fn strip_scheme(credential: Bytes) -> View[Bytes] in credential {
     list.slice(credential, 0u64, n)
 }
 
-// RFC 7515 §4.1.9: a typ with no "/" means "application/" followed by it; compared ASCII
-// case-insensitively.
 fn media_type(t: String) -> String {
     let mut out = string.new()
     if let Some(_) = string.find(t, 0u64, "/") {
@@ -603,7 +555,6 @@ fn typ_matches(want: Option[String], got: Option[String]) -> bool {
     }
 }
 
-// A Mac issuer's keys as a std.jwt set, each picked by its kid.
 fn mac_set(keys: List[MacKey]) -> std.jwt.HmacKeys {
     let mut out: List[std.jwt.HmacKey] = list.with_capacity(list.len(keys))
     for k in keys {
@@ -612,7 +563,6 @@ fn mac_set(keys: List[MacKey]) -> std.jwt.HmacKeys {
     std.jwt.hmac_keys(take out)
 }
 
-// §15.3 step 2: the credential without its scheme, as a token within max_token and ASCII.
 fn token_of(i: Issuer, credential: Bytes) -> Result[String, runner.BindRefusal] {
     let raw = strip_scheme(credential)
     if list.len(raw) > i.max_token {
@@ -640,16 +590,12 @@ fn rules_of(i: Issuer, now_secs: u64) -> std.jwt.Rules {
     )
 }
 
-// What verify_public and verify_mac answer for a token they accept (RUNNER-SPEC §15.3): the
-// issuer's Caller, the session expiry, and every verified claim, registered and custom, as
-// std.jwt read them. A binding keeps the caller and expiry; an admit hook can read the claims.
 pub type Verified: send {
     caller: store.Caller,
     expires_at_ms: u64,
     claims: std.jwt.Claims
 }
 
-// §15.4: the verified sub, verbatim, as a Caller's subject.
 fn subject_of(c: std.jwt.Claims) -> Result[Bytes, runner.BindRefusal] {
     let Some(sub) = view c.sub else {
         return Error(Rejected)
@@ -662,7 +608,6 @@ fn subject_of(c: std.jwt.Claims) -> Result[Bytes, runner.BindRefusal] {
     Ok(clone(string.as_bytes(sub)))
 }
 
-// §15.3 from the typ check on, and §15.4: a verified token as the issuer's Caller.
 fn caller_of(
     i: Issuer,
     take jwt: std.jwt.Jwt,
@@ -693,13 +638,11 @@ fn caller_of(
     ))
 }
 
-// A binding's answer: the verified Caller and its expiry, without the claims.
 fn bound(take v: Verified) -> runner.BindAnswer[runner.BoundCaller] {
     let Verified(caller: take caller, expires_at_ms: expires_at_ms, claims: _) = take v
     Named(runner.BoundCaller(caller: take caller, expires_at_ms: Some(expires_at_ms)))
 }
 
-// A public-key place's binding: a verified token names its Caller (RUNNER-SPEC §3 "Binding").
 pub fn bind_public(
     g: PublicGrant,
     credential: Bytes,
@@ -707,7 +650,6 @@ pub fn bind_public(
     Ok(bound(verify_public(g, credential)?))
 }
 
-// A Mac place's binding: a verified token names its Caller (RUNNER-SPEC §3 "Binding").
 pub fn bind_mac(
     g: MacGrant,
     credential: Bytes,
@@ -715,8 +657,6 @@ pub fn bind_mac(
     Ok(bound(verify_mac(g, credential)?))
 }
 
-// §15.3 for a public-key issuer. The first refusal is the answer; only a missing or stale set
-// and a kid miss on an unconfirmed set are Unavailable.
 pub fn verify_public(g: PublicGrant, credential: Bytes) -> Result[Verified, runner.BindRefusal] {
     let s = latest.read(g.seed)
     let wall_ms = host.wall_ms(s.clock)
@@ -741,8 +681,6 @@ pub fn verify_public(g: PublicGrant, credential: Bytes) -> Result[Verified, runn
     caller_of(s.issuer, take jwt, now_secs)
 }
 
-// §15.3 for a Mac issuer. Its keys never change, so nothing is Unavailable: a kid miss is
-// Rejected.
 pub fn verify_mac(g: MacGrant, credential: Bytes) -> Result[Verified, runner.BindRefusal] {
     let s = latest.read(g.seed)
     let wall_ms = host.wall_ms(s.clock)

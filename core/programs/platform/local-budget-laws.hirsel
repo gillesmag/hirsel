@@ -1,4 +1,3 @@
-// Runner §3.1 and §14.9: the shard and the wire pool each admit against their own budget.
 const SMALL_PLACE_BUDGET: u64 = 4194304u64
 
 fn small_put(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
@@ -40,8 +39,6 @@ fn small_dialed_place(
     Ok(take config)
 }
 
-// Reserve 64 KiB per Registry and for publisher staging, and the exact wire pool that funds
-// one default call window (Runner §3.1 "The place window W").
 fn funded_small_place(
     take supplied: local.Supplied,
 ) -> Result[runner.PlaceConfig[(), Hd, (), ()], Capacity] {
@@ -180,7 +177,6 @@ pub fn law_local_small_place_budget(
     }
     let _ = runner.wire_client.close(take client)
     let _ = take held
-    // Each k returns k from the write and k + 1000 from the read.
     let expected = 2u64 * (31u64 * 32u64 / 2u64) + 32u64 * 1000u64
     if !end_local(parent, take run) {
         return Error("2890: the small place did not stop gracefully")
@@ -209,10 +205,6 @@ fn failing_place(
     fail("the place's maker failed")
 }
 
-// §14.9 "Ends": a start that fails while its shard decides it (here a `fail` in the
-// place's maker) answers the route waiting on it with a named failure that carries the
-// cause, and the session still stops. Wrong implementation: the shard's task ends, nothing
-// answers the admission it held, and the route and the stop wait forever.
 pub fn law_local_start_fail(
     parent: Dir,
     clock: Clock,

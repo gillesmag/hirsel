@@ -1,4 +1,3 @@
-// ---- the door's requests ----
 fn refused_of(r: platform.Refused) -> Refused {
     match r {
         Full(_) => Full,
@@ -22,8 +21,6 @@ fn capacity_text(mut s: String, kind: String, c: Capacity) {
     string.push(mut s, "\(kind) needs \(c.requested) bytes, has \(c.available)")
 }
 
-// A store error, named so a refused create or start says which store and which bound or
-// fault refused it.
 fn store_text(which: String, e: store.Error) -> String {
     let mut s = string.from(which)
     match e {
@@ -66,11 +63,8 @@ fn group_spec(name: String) -> platform.NewGroup {
     )
 }
 
-// What a seeding open found. `Seeded` carries the pair the seed's open claimed the store
-// under, which the session's group records as its claim; a Disk store has none.
 type Seeding = Seeded(Option[store.Claim]) | PastGenesis
 
-// The object authority of one session's Place: a client of its own at the session's prefix.
 fn session_authority(a: Actor, b: LocalBucket) -> Result[store.Authority, Refused] waits {
     let place = s3.Bucket(
         endpoint: string.from(b.endpoint),
@@ -104,13 +98,6 @@ fn session_authority(a: Actor, b: LocalBucket) -> Result[store.Authority, Refuse
     Ok(store.object_authority(take client, string.from(b.level), b.op_ms))
 }
 
-// The host's stream janitor (STORE-SPEC §12.11.6 A4, fleet.md FLT-2 "The janitor's claim"),
-// run every `idle_poll_ms` of a Streamed host. Each ask the service raised names a Place by
-// its prefix under this host's root, so by its group. The host carries out an ask only for a
-// group with no child, and only when the group's row holds a `Continue` claim over the ask's
-// pair: the janitor then opens and closes the Place under that claim's attempt, and the
-// group's next start adopts the janitor's pair by the own-claim rule. Every other ask is
-// dropped; the service raises it again while its cause lasts.
 fn run_janitor(mut a: Actor) waits {
     let asks = match a.journal {
         Some(mut svc) => match store.journal_janitor_asks(mut svc) {
@@ -136,7 +123,6 @@ fn run_janitor(mut a: Actor) waits {
     }
 }
 
-// The listed session an ask's prefix names, if it is one of this host's.
 fn janitor_group(a: Actor, asked: store.JanitorAsk) -> Option[String] {
     let root = match a.backing {
         BucketBacking(b) => bucket_root_prefix(b.prefix),
@@ -159,8 +145,6 @@ fn janitor_group(a: Actor, asked: store.JanitorAsk) -> Option[String] {
     }
 }
 
-// One ask carried out. A refusal leaves the Place as it was: `Superseded` says another
-// holder owns it now, and anything else is asked again at a later tick.
 fn janitor_close(mut a: Actor, take attempt: Bytes, asked: store.JanitorAsk) waits {
     let mut opening: store.Opening = clone(a.options)
     opening.kind = Bucket(Relayed(false))
@@ -178,13 +162,7 @@ fn janitor_close(mut a: Actor, take attempt: Bytes, asked: store.JanitorAsk) wai
     }
 }
 
-// Seeds a session's store. On Bucket a prefix keeps what an earlier seed of the same id
-// committed before a failure or crash left it unlisted, so a store past genesis
-// (version 0, STORE-SPEC §12.3) is never seeded again: `PastGenesis`, and the create moves
-// to the next id.
 fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[Seeding, Refused] waits {
-    // A Place's store records the limits its runner opens it with (STORE-SPEC
-    // §11.1 AP4a), so the seeding open makes it with the Place's limits.
     let mut opening: store.Opening = clone(a.options)
     opening.settings.limits = a.sizing.sizes.limits
     let bucket_session: Option[LocalBucket] = match a.backing {
@@ -219,7 +197,6 @@ fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[Seeding, Refused
         },
         Some(take b) => {
             let authority = match a.journal {
-                // A streamed session's slot is its whole Authority (§12.11.1).
                 Some(mut svc) => {
                     let slot = match store.journal_slot(mut svc, string.from(b.prefix)) {
                         Ok(take s) => take s,
@@ -310,7 +287,6 @@ fn remove_listed(
     )
 }
 
-// A create is idempotent by its key, and an id is never reused once committed.
 fn on_create(mut a: Actor, take key: Bytes, take seed: Seed) -> Result[u64, Refused] waits {
     if let Some(id) = map.get(a.s.by_key, key) {
         return Ok(id)
@@ -342,8 +318,6 @@ fn on_create(mut a: Actor, take key: Bytes, take seed: Seed) -> Result[u64, Refu
     Ok(id)
 }
 
-// Unlists a session and removes its group in one commit. The answer comes when the host
-// has closed the group, after its child, if any, has drained, and its store is deleted.
 fn on_delete(mut a: Actor, id: u64, take reply: Sender[Result[(), Refused]]) waits {
     let key: Bytes = match map.get(a.s.by_id, id) {
         Some(k) => clone(k),
@@ -383,7 +357,6 @@ fn on_listing(a: Actor) -> List[u64] {
     ids
 }
 
-// The group of a listed session; a session not listed is Unknown.
 fn listed(a: Actor, id: u64) -> Result[String, Refused] {
     if map.contains(a.s.by_id, id) {
         Ok(name_of(id))
@@ -392,7 +365,6 @@ fn listed(a: Actor, id: u64) -> Result[String, Refused] {
     }
 }
 
-// ---- marks ----
 fn marks_of(a: Actor, id: u64) -> Marks {
     match map.get(a.marks, id) {
         Some(m) => Marks(ups: m.ups, downs: m.downs, nudges: m.nudges),
@@ -404,8 +376,6 @@ fn put_marks(mut a: Actor, id: u64, take m: Marks) {
     map.insert(mut a.marks, id, take m)
     if let Some(watchers) = map.get(a.watching, id) {
         for (_, to) in watchers {
-            // Wake-only notice: marks hold cumulative counts, so a full channel already has a
-            // pending wake and a closed channel means the watcher left.
             // wake-only: a pending wake already wakes the receiver
             let _ = channel.try_send(to, ())
         }
@@ -493,9 +463,6 @@ fn on_unwatch(mut a: Actor, id: u64, token: u64) {
     }
 }
 
-// Wakes the group (§14.3, an operator request) and answers when the host has a Ready child
-// for it. A route during a child's drain waits for the next child, which the drain's end
-// starts because the route makes it readable.
 fn on_route(mut a: Actor, id: u64, take reply: AccessReply) waits {
     let name = match listed(a, id) {
         Ok(take n) => take n,
@@ -529,8 +496,6 @@ fn on_peek(a: Actor, id: u64) -> Result[Lease, Refused] waits {
     }
 }
 
-// The local actor owns all child starts. A cold read runs in that actor after
-// the prior child has closed its store and before any next child can open it.
 fn check_cold(mut a: Actor, name: String, check: ColdCheck) -> Result[(), Refused] waits {
     if group_has_kid(a, name) {
         return Error(Busy)
@@ -567,8 +532,6 @@ fn run_read(mut a: Actor, name: String, r: ColdRead) -> Result[Bytes, Refused] w
     }
 }
 
-// A read waits while a child of the session lives. It runs once that child has closed
-// the store, before the host can start the next, so it never reads beside a head.
 fn on_read(mut a: Actor, id: u64, take r: ColdRead, take reply: ReadReply) waits {
     let name = match listed(a, id) {
         Ok(take n) => take n,
@@ -611,9 +574,6 @@ fn refuse_reads(mut a: Actor, name: String) {
     a.reads = take kept
 }
 
-// True when the group already has a live child booting (queued or starting, not stopping or
-// draining). Concurrent `access(..., wake: true)` callers coalesce onto `a.routes` instead of
-// hitting `check_cold` and receiving `Busy`.
 fn kid_booting(a: Actor, name: String) -> bool {
     for k in a.kids {
         if k.child.group.name == name && !k.stopping {

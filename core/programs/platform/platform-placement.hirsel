@@ -1,5 +1,3 @@
-// Only the authenticated operator dispatch queues placements. The Fleet link
-// listener grants the worker its Node view and signed orders only.
 pub type PlacementCall: send = PlaceCall(u64, operator.Placement)
 
 pub type PlacementLane: send {
@@ -14,8 +12,6 @@ pub fn attach_placement(mut h: Host, take queue: Sender[PlacementCall]) {
     h.placement = Some(take queue)
 }
 
-// The forwarded Placement names this catalog's own root group, so its scope is that group at
-// its row's incarnation (9431 SPEC §4.1), whatever scope the operator sent.
 fn forward_placement(mut h: Host, conn: u64, command: operator.Placement) waits {
     let g = match group_row(h, command.group) {
         Ok(Some(take g)) => take g,
@@ -68,8 +64,6 @@ fn forward_placement(mut h: Host, conn: u64, command: operator.Placement) waits 
     }
 }
 
-// This worker can wait for the local controller without delaying the catalog's
-// launcher, deadline and lifecycle events. Loss of the reply leaves the ID retryable.
 pub fn placement_loop(take lane: PlacementLane) waits {
     while let Ok(take call) = channel.receive(lane.calls) {
         let until: Until = At(

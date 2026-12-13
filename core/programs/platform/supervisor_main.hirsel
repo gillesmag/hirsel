@@ -1,7 +1,3 @@
-// The private channel has one request in flight. Its version, sequence and
-// operation IDs scope every response to this launcher and its operation.
-// A runner proof occupies its own bounded frame. Its registered child and the
-// request sequence travel in the preceding frame.
 pub type Call: codec + send = Dispatch(supervision.Input) | Opened(u64, launcher.Child)
 
 pub type Request: codec + send {

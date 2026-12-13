@@ -1,4 +1,3 @@
-// Controller-local evidence. The only durable value is the trip latch.
 pub const TICK: u64 = 1000000000
 
 pub const WINDOW: u64 = 6000000000
@@ -114,8 +113,6 @@ fn fresh(p: Peer, now: u64) -> bool {
     }
 }
 
-// Peers are in node order. Prefer two different witness domains before using
-// two independently authenticated members of the same external domain.
 fn select_pair(target: Peer, peers: List[Peer], now: u64) -> Option[Pair] {
     let at = target.heard?
     let mut first: Option[Peer] = None
@@ -166,7 +163,6 @@ fn accept(mut o: Observer, answer: Answer) {
     map.insert(mut o.pairs, p.target.node, pair)
 }
 
-// A permit request may discover a stalled observer before its next scheduled tick.
 pub fn check_lag(mut o: Observer, now: u64) -> bool {
     if now - o.last_tick <= 2 * TICK {
         return false
@@ -286,7 +282,6 @@ pub fn sample(
     o.status.suspect = 0
     o.status.unknown = 0
     o.status.insufficient = false
-    // Visit domains in stable order of their first member.
     for p in peers {
         let Some(value) = map.remove(mut domains, p.domain) else {
             continue

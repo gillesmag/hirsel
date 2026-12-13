@@ -5,8 +5,6 @@ type HandInstall: codec {
     bare: Bytes
 }
 
-// Offline fixture for the native T1 history. The previous host created this catalog
-// and accepted OLD's store ID. A real host reopens the resulting Dirty row.
 pub fn hand_install_catalog(
     dir: Dir,
     c: Clock,
@@ -198,7 +196,6 @@ fn failed_outcome(outcome: DeployOutcome) -> bool {
     }
 }
 
-// The read evidence of a persistent open of Store hi:lo running image().
 fn opened_read(hi: u64, lo: u64) -> Bytes {
     let description = describe_of(image())
     let read = runner.PlaceRead(
@@ -244,7 +241,6 @@ fn cutover_read(store_at: u64) -> Bytes {
     take raw
 }
 
-// A group serving at gen 1 and a deploy prepared but not yet sent: its Start and cutover.
 fn cut_case(c: Clock, rnd: Random) -> (Rig, launcher.Child, List[launcher.Request]) waits {
     let mut r = rig(c, rnd, 4u64)
     add(mut r, "g", "t")
@@ -345,7 +341,6 @@ fn trace_probe(c: Clock, rnd: Random, shared: bool, retain_r: bool) -> Rig waits
     )
 }
 
-// `old_claim` is the claim Preparing pinned for OLD: a Bucket OLD holds one, a Directory OLD none.
 fn trace_probe_authority(
     c: Clock,
     rnd: Random,
@@ -433,7 +428,6 @@ fn trace_replayed(c: Clock, rnd: Random, report: bool) -> Rig waits {
 }
 
 fn release_recovery_traces(c: Clock, rnd: Random) waits {
-    // Both records match the hand install. The failed outcome selects OLD.
     let mut r = trace_marked(c, rnd)
     trace_current(mut r, 12u64, trace_read(1u8, 1048576u64))
     expect(
@@ -441,7 +435,6 @@ fn release_recovery_traces(c: Clock, rnd: Random) waits {
         "T1: adoption did not relaunch OLD at 12",
     )
     expect(collection_keeps(mut r, false, true), "T1: failed deploy retained NEW after adoption")
-    // The adopted start dies before its open, then the store advances to an unmatched release.
     let adopted = last(r, "g")
     finish(mut r, adopted, Code(1i32), None)
     expect(
@@ -480,7 +473,6 @@ fn release_recovery_traces(c: Clock, rnd: Random) waits {
         "T2: an unreported end did not supply its exit status",
     )
     let _ = take without_report
-    // The bare, wrong-allowance and misordered native installs all report this identity.
     let mut unmatched = restart_bare(trace_marked(c, rnd), 4u64)
     trace_current(mut unmatched, 12u64, trace_read(4u8, 524288u64))
     expect(rooted_at(unmatched, image(), 3u64), "T1: an unmatched install moved OLD's selection")
@@ -540,13 +532,6 @@ fn release_recovery_traces(c: Clock, rnd: Random) waits {
     )
 }
 
-// RUNNER-SPEC §14.6 Deposed: a run whose open was refused Superseded(pair)
-// parks its assignment. Its end starts no §14.5 retry, and an arrival, the retry
-// clock and an inventory replay after a host restart start nothing. (The park
-// is volatile: once the host has seen the end, a host restart probes once, and
-// that probe is refused Superseded before any write and parks again.) On an
-// outstanding cut, a Deposed candidate or OLD fails the deploy as a conflict,
-// never as an opened candidate, and the group parks the same way.
 @test
 fn deposed_parks_assignment_and_stops_retry_duel(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -574,8 +559,6 @@ fn deposed_parks_assignment_and_stops_retry_duel(c: Clock, rnd: Random) -> Resul
         launches(r, "g") == 1u64,
         "Deposed: an arrival or the retry clock relaunched the parked assignment",
     )
-    // The host restarts after it saw the end: one probe, refused Superseded
-    // before any write, parks again and starts nothing more.
     let mut probed = restart(take r, 4u64)
     expect(launches(probed, "g") == 1u64, "Deposed: a host restart did not probe exactly once")
     let probe = last(probed, "g")
@@ -588,8 +571,6 @@ fn deposed_parks_assignment_and_stops_retry_duel(c: Clock, rnd: Random) -> Resul
         launches(probed, "g") == 1u64,
         "Deposed: the restarted host's probe started a §14.5 retry",
     )
-    // The child reports Deposed and ends while no host watches: the restart's
-    // inventory replays its answer and end, and the group parks without a probe.
     let mut lost = rig(c, rnd, 4u64)
     add(mut lost, "g", "t")
     op_wake(mut lost, "g")
@@ -611,8 +592,6 @@ fn deposed_parks_assignment_and_stops_retry_duel(c: Clock, rnd: Random) -> Resul
     Ok(())
 }
 
-// A Deposed candidate (or OLD) on an outstanding cut: the deploy is Failed as a
-// conflict, the cut is gone and the group is parked, never cut over.
 fn deposed_cut_fails(c: Clock, rnd: Random, candidate: bool) waits {
     let (take setup, old, go) = cut_case(c, rnd)
     let mut r = take setup
@@ -640,7 +619,6 @@ fn deposed_cut_fails(c: Clock, rnd: Random, candidate: bool) waits {
     expect(list.len(r.starts) == starts, "Deposed cut: OLD's end started a retry")
 }
 
-// Read the actual final lifecycle frame emitted by the fenced, joined Place.
 pub fn arm_reported_wake(
     c: Clock,
     rnd: Random,

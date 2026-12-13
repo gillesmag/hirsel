@@ -1,8 +1,3 @@
-// Immutable staged blob storage under `<root>/blobs/`.
-// Blobs > INLINE_MAX_BYTES are written to an exclusive temp file, synced (when fsync=true),
-// atomically renamed to their immutable blob ID, and directory-synced.
-// `ListObjectsV2` never scans this directory; it reads only the `store@1` index.
-
 const TMP_PREFIX: String = ".hirsel-tmp-"
 
 fn ensure_dir(root: Dir, name: String) -> Result[Dir, EngineError] waits {
@@ -19,7 +14,6 @@ fn ensure_dir(root: Dir, name: String) -> Result[Dir, EngineError] waits {
     }
 }
 
-/// Formats a unique immutable blob filename `b<seq>-<16-hex-digest>`.
 pub fn make_blob_id(seq: u64, digest: Inline[u8, 32]) -> String {
     let mut out = string.with_capacity(40u64)
     string.push(mut out, "b")
@@ -31,9 +25,6 @@ pub fn make_blob_id(seq: u64, digest: Inline[u8, 32]) -> String {
     take out
 }
 
-/// Stages an immutable blob file atomically in `blobs_dir`.
-/// When `fsync` is true, uses `std.file.replace` (`mkstemp` + write + `fdatasync` + `rename` + `sync_dir`).
-/// When `fsync` is false, uses `mkstemp` + write + `rename` without sync barriers.
 pub fn write_blob(
     blobs_dir: Dir,
     blob_id: String,
@@ -69,7 +60,6 @@ pub fn write_blob(
     Ok(())
 }
 
-/// Reads an entire blob file into memory.
 pub fn read_blob_all(
     blobs_dir: Dir,
     blob_id: String,
@@ -78,7 +68,6 @@ pub fn read_blob_all(
     read_blob_range(blobs_dir, blob_id, 0u64, expected_size)
 }
 
-/// Reads `[offset, offset + length)` from a blob file.
 pub fn read_blob_range(
     blobs_dir: Dir,
     blob_id: String,
@@ -117,7 +106,6 @@ pub fn read_blob_range(
     Ok(take out)
 }
 
-/// Builds a `std.http_writer.FileSpan` for zero-copy HTTP response streaming of a blob range.
 pub fn blob_file_span(
     blobs_dir: Dir,
     blob_id: String,
@@ -139,12 +127,10 @@ pub fn blob_file_span(
     ))
 }
 
-/// Removes one blob file, ignoring `NotFound`.
 pub fn remove_blob_best_effort(blobs_dir: Dir, blob_id: String) waits {
     let _ = host.remove(blobs_dir, blob_id)
 }
 
-/// Startup sweep: removes leftover `.hirsel-tmp-*` staging files in `blobs_dir` and any files in `tmp_dir`.
 pub fn sweep_staging_orphans(blobs_dir: Dir, tmp_dir: Dir) -> Result[u64, EngineError] waits {
     let mut removed = 0u64
     let mut entries: List[std.dir.Entry] = list.new()

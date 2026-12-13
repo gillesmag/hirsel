@@ -1,5 +1,3 @@
-// Platform host laws for online store backup through a running serving place
-// (STORE-SPEC §15.4).
 fn backup_commands(r: Rig) -> u64 {
     let mut n = 0u64
     for q in r.asked {
@@ -29,7 +27,6 @@ fn stop_commands(r: Rig, name: String) -> u64 {
 @test
 fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 2u64)
-    // Register a group; while cold, BackupAsk answers BackupOfflineAnswer.
     let spec = NewGroup(
         name: "g",
         tenant: "t",
@@ -53,7 +50,6 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
         BackupOfflineAnswer => (),
         _ => fail("cold backup did not return BackupOfflineAnswer"),
     }
-    // Wake the group and bring its serving place to Ready.
     op_wake(mut r, "g")
     let live = last(r, "g")
     let ready = runner.PlaceReady(
@@ -67,19 +63,16 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
         describe: list.new(),
     )
     old_says(mut r, live, PlaceOpened(ready))
-    // Send BackupAsk while Ready: host forwards HostBackup without stopping the child.
     r.conns += 1u64
     let online_conn = r.conns
     send(mut r, online_conn, BackupAsk("g"))
     expect(backup_commands(r) == 1u64, "host did not forward HostBackup to serving child")
     expect(stop_commands(r, "g") == 0u64, "host stopped or killed the serving place for backup")
-    // A second concurrent BackupAsk while the first is in flight is refused BusyClass.
     r.conns += 1u64
     let busy_conn = r.conns
     send(mut r, busy_conn, BackupAsk("g"))
     expect(errored(r, busy_conn, BusyClass), "concurrent backup was not refused Busy")
     expect(backup_commands(r) == 1u64, "concurrent backup forwarded a second HostBackup")
-    // Place replies PlaceBackedUp -> host answers BackupAnswer on online_conn.
     old_says(mut r, live, PlaceBackedUp(11u64, 22u64, 42u64, "backup-abc123"))
     let online_got = got_on(r, online_conn)
     expect(list.len(online_got) == 1u64, "online backup should get one answer")
@@ -97,7 +90,6 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
         _ => fail("online backup did not return BackupAnswer"),
     }
     expect(stop_commands(r, "g") == 0u64, "serving place was stopped after online backup")
-    // Operator hangup mid-backup clears the slot so a subsequent backup can run.
     r.conns += 1u64
     let dropped_conn = r.conns
     send(mut r, dropped_conn, BackupAsk("g"))
@@ -120,7 +112,6 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
         ) => expect(head == 43u64 && name == "backup-def456", "wrong BackupAnswer after hangup"),
         _ => fail("backup after hangup did not return BackupAnswer"),
     }
-    // Unknown group refuses UnknownGroupClass.
     r.conns += 1u64
     let missing_conn = r.conns
     send(mut r, missing_conn, BackupAsk("nope"))
@@ -133,7 +124,6 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
     Ok(())
 }
 
-// The `HostDesk` commands the rig's launcher was sent, as (ask, by the operator, pin, frame).
 fn desk_commands(r: Rig) -> List[(u64, bool, u64, Bytes)] {
     let mut sent: List[(u64, bool, u64, Bytes)] = list.new()
     for q in r.asked {
@@ -148,19 +138,12 @@ fn desk_commands(r: Rig) -> List[(u64, bool, u64, Bytes)] {
     take sent
 }
 
-// One frame from connection `conn` of the Fleet link listener.
 fn link_send(mut r: Rig, conn: u64, a: operator.Ask) waits {
     let mut reqs = link_asked(mut r.h, conn, operator.ask_bytes(a), r.now)
     hang_ups(mut r, mut reqs)
     pump(mut r, take reqs)
 }
 
-// L-D12 (RUNNER-SPEC §14.13 "Authority"): the host stamps `DeskOperator` on a desk frame,
-// so it answers one only on the operator socket. The same frame on the Fleet link
-// listener, which the Fleet endpoint's relay holds, is refused `Denied` and reaches no
-// place. On the operator socket it goes to the serving place as the operator's, the
-// place's reply comes back on that connection, and two frames of one pin, collection and
-// plan are one log record with their counts added.
 @test
 fn host_desk_answers_only_the_operator_socket(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 2u64)

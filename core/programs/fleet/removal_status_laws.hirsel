@@ -1,5 +1,3 @@
-/// The timeout uses the last complete report, including each historical stream while its
-/// catalog is offline. The root is JSON-escaped and the full two-word stream ID survives.
 @test
 fn removal_reports_outstanding_streams() -> Result[(), ()] {
     let entry = platform.operator.StreamEntry(
@@ -52,7 +50,6 @@ fn removal_reports_outstanding_streams() -> Result[(), ()] {
     Ok(())
 }
 
-/// `fleet status` names the bucket the controller runs with.
 @test
 fn status_reports_the_effective_bucket() -> Result[(), ()] {
     let bucket = platform.operator.BucketCoordinates(

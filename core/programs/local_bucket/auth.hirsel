@@ -1,6 +1,3 @@
-// Two-table prefix credentials (FLT-6 L1), SigV4 authentication, `x-hirsel-sim-proof`,
-// and `STREAMING-AWS4-*` / `aws-chunked` 501 detection.
-
 fn derive_sigv4_key(
     key: Secret,
     prefix: Bytes,
@@ -10,13 +7,10 @@ fn derive_sigv4_key(
     secret.derive_hmac_sha256(key, prefix, data, uses)
 }
 
-/// Result of authenticating an incoming S3 request.
 type AuthOutcome: send =
     Authed(access_key: String, proof: String, principal_idx: u64)
     | AuthFailed(status: u16, code: String)
 
-/// Returns true if the request uses AWS streaming/chunked payload signing (`STREAMING-AWS4-*`
-/// or `aws-chunked`), which `local_bucket` explicitly refuses with `501 NotImplemented`.
 pub fn is_streaming_aws4(headers: Map[String, String]) -> bool {
     if let Some(sha) = map.get(headers, "x-amz-content-sha256") {
         if string.starts_with(sha, "STREAMING-AWS4-") {
@@ -36,7 +30,6 @@ pub fn is_streaming_aws4(headers: Map[String, String]) -> bool {
     false
 }
 
-/// Extracts `(access_key_id, date_yyyymmdd, region)` from an `Authorization` header.
 fn parse_sigv4_credential(auth: String) -> Option[(String, String, String)] {
     let (_, after_prefix) = string.split_once(auth, "AWS4-HMAC-SHA256 Credential=")?
     let (cred_scope, _) = string.split_once(after_prefix, ", SignedHeaders=")?
@@ -58,8 +51,6 @@ fn find_principal(principals: List[Principal], access_key: String) -> Option[u64
     None
 }
 
-/// Authenticates `req` against `principals` using AWS SigV4 and computes the loopback
-/// `x-hirsel-sim-proof` tag so `s3.Client` verifies the response over `http://127.0.0.1`.
 fn authenticate_request(
     principals: List[Principal],
     aws_region: String,
@@ -132,9 +123,6 @@ fn grant_allows_op(grant: PrefixGrant, perm: Permission) -> bool noalloc {
     }
 }
 
-/// Checks whether `principal` holds `perm` for `(bucket, key_or_prefix)`.
-/// For object operations `key_or_prefix` is the full object key; for `ListObjectsV2` /
-/// `ListMultipartUploads` it is the requested `prefix` (must lie inside a granted prefix).
 pub fn principal_authorized(
     principal: Principal,
     bucket: String,
@@ -158,10 +146,6 @@ pub fn principal_authorized(
     false
 }
 
-/// Checks whether `principal` holds any read, write, or inspect grant on `bucket` (at any prefix).
-/// Bucket-level existence/location checks (`HeadBucket`, `GetBucketLocation`) require bucket
-/// membership rather than a root `""` prefix grant so prefix-scoped Fleet worker/seat/restore
-/// credentials can pass `store@1` §12.2 loopback endpoint proof.
 pub fn principal_has_bucket_access(principal: Principal, bucket: String) -> bool {
     for grant in principal.grants {
         if !grant_matches_bucket(grant, bucket) {
@@ -174,9 +158,6 @@ pub fn principal_has_bucket_access(principal: Principal, bucket: String) -> bool
     false
 }
 
-/// Parses a path-style S3 request target `/<bucket>[/<key>][?<query>]` into
-/// `(bucket_name, virtual_target_for_sim_wire)`.
-/// Returns `None` if malformed or missing bucket segment.
 pub fn parse_path_style(raw_target: String) -> Option[(String, String)] {
     let octets = string.as_bytes(raw_target)
     let n = list.len(octets)
@@ -194,13 +175,11 @@ pub fn parse_path_style(raw_target: String) -> Option[(String, String)] {
         return None
     }
     if slash_pos == q_pos {
-        // `/<bucket>` or `/<bucket>?<query>` -> `/` or `/?<query>`
         let mut target = string.from("/")
         if q_pos < n {
             string.push(mut target, string.slice(raw_target, q_pos, n))
         }
         return Some((take bucket, take target))
     }
-    // `/<bucket>/<key...>[?<query>]` -> `/<key...>[?<query>]`
     Some((take bucket, string.from(string.slice(raw_target, slash_pos, n))))
 }

@@ -1,5 +1,3 @@
-// A removal claim bound to Store (1, 2) at its genesis claim (epoch 1, holder 0x11 x16).
-// FinishErase carries the pinned terminal pair (epoch 2, holder 0x22 x16).
 fn law_erase_claim(designation: u64, erase_step: EraseStep) -> Bytes {
     let mut holder: Bytes = list.new()
     let mut pinned_holder: Bytes = list.new()
@@ -35,7 +33,6 @@ fn law_erase_claim(designation: u64, erase_step: EraseStep) -> Bytes {
     raw
 }
 
-// Whether the catalog dispatched exactly `raw` to its launcher for Place 2 at generation 2.
 fn law_remove(mut h: Host, rnd: Random, a: Assignment, raw: Bytes) -> Result[bool, Refused] waits {
     let sig = fleet_signed_by_key(rnd, remove_message(a, raw))
     let mut out: List[launcher.Request] = list.new()
@@ -49,8 +46,6 @@ fn law_remove(mut h: Host, rnd: Random, a: Assignment, raw: Bytes) -> Result[boo
     Ok(dispatched)
 }
 
-/// bug: the catalog takes a delayed or repeated designation for a newer one, so an old eraser's order rolls the recorded job back and its completion finishes the newer job; or after a restart it dispatches an order signed for the node's previous incarnation.
-/// oracle: fleet.md FLT-10 "Designating the eraser" (9267 SLICES §2). Designation 2 dispatches; designation 4 (a return to the same node) replaces it and dispatches; delayed designations 2 and 3 are `Denied` and dispatch nothing; the completion of designation 2 leaves the job open, so designation 4 dispatches again. After a restart (incarnation 2) designation 4 signed for incarnation 1 is `WrongIncarnation(2)`, and designation 5 signed for incarnation 2 dispatches.
 @test
 fn catalog_remove_follows_designation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
@@ -101,7 +96,6 @@ fn catalog_remove_follows_designation(c: Clock, rnd: Random) -> Result[(), ()] w
     let Ok(true) = law_remove(mut h, rnd, first, law_erase_claim(4, Detach)) else {
         fail("a delayed designation rolled back or completed the newer job")
     }
-    // Completing Detach must never sign RemoveReceiptAnswer.
     let _ = event(mut h, SeatStoreDeleted(2, 2, law_erase_claim(4, Detach)), now)
     let detach_sig = fleet_signed_by_key(rnd, remove_message(first, law_erase_claim(4, Detach)))
     let detach_replay: operator.Ask = RemoveAsk(
@@ -119,7 +113,6 @@ fn catalog_remove_follows_designation(c: Clock, rnd: Random) -> Result[(), ()] w
             fail("Detach completion signed RemoveReceiptAnswer")
         }
     }
-    // A FinishErase without a pinned terminal pair is refused.
     let mut unpinned_holder: Bytes = list.new()
     for _ in 0 .. 16u64 {
         list.push(mut unpinned_holder, 17u8)
@@ -158,7 +151,6 @@ fn catalog_remove_follows_designation(c: Clock, rnd: Random) -> Result[(), ()] w
     ) = law_remove(mut restarted, rnd, first, law_erase_claim(4, Detach)) else {
         fail("a restarted catalog ran a designation signed for its previous incarnation")
     }
-    // A stale-incarnation SeatStoreDeleted after restart cannot mark the prior incarnation's job done.
     let _ = event(mut restarted, SeatStoreDeleted(2, 2, law_erase_claim(4, Detach)), now)
     let mut second: Assignment = clone(first)
     second.incarnation = 2u64

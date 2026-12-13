@@ -1,4 +1,3 @@
-// Logical-worker phase of the fleet scale simulator. Times are virtual microseconds.
 const WORKER_RTT: u64 = 100
 
 const MEAN_LIFETIME: u64 = 1000000
@@ -11,7 +10,6 @@ const PRINCIPAL: u64 = 1
 
 const RUN: u64 = 1
 
-// The Script providers the workload and the post-heal faults draw from.
 const ARRIVAL_DRAWS: u64 = 1
 
 const LIFETIME_DRAWS: u64 = 2
@@ -236,7 +234,6 @@ fn attempt(seq: u64) -> compute.protocol.Attempt {
     )
 }
 
-/// Drive the same admission results that a full link send budget reports to the reducers.
 pub fn check_transport_backpressure() {
     let mut world = new_world(1, 2, 1, false, None)
     let first = option.unwrap(pop(mut world, PRIMARY, 1, 0, 1))
@@ -372,9 +369,6 @@ fn check_refused_exchanges(credit: compute.protocol.Credit[u64, u64], ambiguous:
     fail("refused invocation did not finish")
 }
 
-// A saturated 63-to-one path: every other member of a Fleet at the default bound of 64. The independently simulated FIFO receives each
-// burst at egress completion plus a fixed propagation delay. Control is sent
-// at its own periodic deadlines, even when the egress clock is busy.
 const CONTROL_EGRESS_BPS: u64 = 100000000
 
 const CONTROL_SENDERS: u64 = 63
@@ -499,8 +493,6 @@ pub fn check_control_liveness(bypass_egress: bool) -> Result[(), ControlFault] {
         ingress_end = order.max(ingress_end, p.at)
             + int.div_ceil(p.count * 8000000000, CONTROL_INGRESS_BPS)
         if let Some(sent) = p.sent {
-            // Without Compute, 63 simultaneous 120-byte packets drain in <2 ms,
-            // including sender serialization and propagation.
             if ingress_end - sent > 2000000 + CONTROL_SLACK_NS {
                 return Error(Deadline)
             }
@@ -635,8 +627,6 @@ fn erlang_b(capacity: u64, traffic: f64) -> f64 {
     b
 }
 
-// Inverse CDF for the exponential distribution, rounded to microseconds.
-// The draw is a uniform 53-bit fraction in [0, 1).
 fn exponential(mut draws: std.sim.world.Plan, mean: f64) -> u64 {
     let fraction: f64 = float.from_int(std.sim.world.pick(mut draws, 1u64 << 53))
     let u = fraction * (1.0 / 9007199254740992.0)
@@ -712,8 +702,6 @@ fn trial(cfg: Config, script: std.sim.world.Script) -> Trial {
     }
     let total = warmup + cfg.samples
     if let Burst = cfg.workload {
-        // Fable's bound under the explicit service envelope here. W = f_i
-        // and the deadline covers one complete service round, with no retires.
         let cycles = burst_deadline(cfg) / (cfg.desk_rtt + WORKER_RTT)
         r
             .burst_bound = order.min(
@@ -878,7 +866,6 @@ pub type RecoveryInput: codec =
     | Deadline
 
 pub type RecoveryFailure: codec {
-    // The drawn faults that reproduce the failure.
     prefix: FaultPrefix,
     step: u64,
     at_us: u64,
@@ -918,7 +905,6 @@ fn recovery_failure(
 pub fn recovery_diagnostic(failure: RecoveryFailure) -> String {
     let mut capture: Option[
         std.sim.trace.Tape[RecoveryFailure, Never, ()],
-        // The event's FaultPrefix reproduces the failure; the run has no seed.
     ] = Some(result.unwrap(std.sim.trace.start(0)))
     result.unwrap(std.sim.trace.record(mut capture, failure, list.new(), ()))
     let tape = option.unwrap(take capture)
@@ -931,8 +917,6 @@ fn safety_failure(audit: RecoveryAudit, take reason: String, input: RecoveryInpu
     fail(recovery_diagnostic(recovery_failure(audit, take reason, clone(input))))
 }
 
-// Independent ledger for this one cold, pure slot. Observe each reducer input and
-// emitted action, so a later replay or custody reset cannot hide an earlier fault.
 fn audit_worker(
     mut audit: RecoveryAudit,
     input: RecoveryInput,
@@ -952,7 +936,6 @@ fn audit_worker(
             }
         },
         CustodyEmpty(_, _) => {
-            // The fixture delivers this once, after the matching launcher fence.
             audit.child = None
             audit.started = false
         },
@@ -1119,7 +1102,6 @@ fn recover_desk(prefix: FaultPrefix, suppress_reoffer: bool) -> Result[Recovery,
         let Admitted(child, _) = redeem(mut world, a_grant, attempt(1)) else {
             fail("the original grant did not start its child")
         }
-        // The child still has DETECT_US of bounded work when the network heals.
         enqueue(mut queue, HEAL_US + DETECT_US, RetireChild(child))
         for _ in 0 .. held_replays {
             enqueue(mut queue, HEAL_US + LINK_US, ReplayAtWorker)
@@ -1128,8 +1110,6 @@ fn recover_desk(prefix: FaultPrefix, suppress_reoffer: bool) -> Result[Recovery,
     } else {
         false
     }
-    // If the original create was lost, recovery requires a handoff of the
-    // stranded offer. An occupied slot can only reoffer after actual retirement.
     let (desk, reoffer_bound) = if occupied_at_heal {
         (PRIMARY, DETECT_US + LINK_US)
     } else {
@@ -1167,8 +1147,6 @@ fn recover_desk(prefix: FaultPrefix, suppress_reoffer: bool) -> Result[Recovery,
         },
         DemandAtDesk,
     )
-    // The heap delivers every ready event by (time, send order). A deadline
-    // applies even when the queue drains or only later inputs remain.
     while let Some((now, seq)) = heap.pop(mut queue.times) {
         if now > obligation.deadline_us && r.reoffered_us == 0 {
             return Error(missed_reoffer(mut world, obligation))
@@ -1196,7 +1174,6 @@ fn recover_desk(prefix: FaultPrefix, suppress_reoffer: bool) -> Result[Recovery,
                     ),
                 )
                 enqueue(mut queue, now + LINK_US, OfferAtDesk(take actions))
-                // The old dispatcher retries its lost create after rotation.
                 replay(mut world, a_grant, 1, mut r)
             },
             RetireChild(child) => {
@@ -1243,7 +1220,6 @@ fn recover_desk(prefix: FaultPrefix, suppress_reoffer: bool) -> Result[Recovery,
                     audit.pending = None
                 }
                 replay(mut world, g, 2, mut r)
-                // An abandon delayed past the start must not refund a child.
                 let _ = worker_event(mut world, 0, Withdraw(g))
                 replay(mut world, a_grant, 3, mut r)
                 replay(mut world, g, 3, mut r)
@@ -1275,8 +1251,6 @@ fn recover_desk(prefix: FaultPrefix, suppress_reoffer: bool) -> Result[Recovery,
     Ok(r)
 }
 
-/// Draws the duplicate offers, the held replays and whether the original
-/// create is lost, in that order, each word picking index 0 at 0.
 pub fn check_post_heal(
     script: std.sim.world.Script,
     suppress_reoffer: bool,
@@ -1421,7 +1395,6 @@ pub type Scenario: codec + key + send {
 
 pub type Gate: codec + key + send {
     hosts: u64,
-    // The run's Script as `std.sim.world.show_script` prints it.
     script: String,
     cases: List[Scenario],
     desk_recovery: Recovery

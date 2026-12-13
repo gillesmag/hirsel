@@ -131,8 +131,6 @@ fn prepare_adopted_launch(
     )))
 }
 
-// A local parent still holds its selected release. Compare the Store, activation,
-// assembly and binding in the transaction that installs the adopted group.
 fn local_restored_assets(
     tx: store.Tx,
     t: Tables,
@@ -277,8 +275,6 @@ fn install_first(
                     pause: NotStarted,
                     preview: clone(call_env.9),
                 )
-                // Every first install completes when its Place opens the Store
-                // (`record_store`), so the Installed phase always carries a store identity.
                 let Some(
                     found_request,
                 ) = st(store.fetch(tx, call_env.5.requests, call_env.1.request))? else {

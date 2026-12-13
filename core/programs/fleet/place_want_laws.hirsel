@@ -1,9 +1,3 @@
-// Laws of a host's want for a class child's Place (9424 SPEC §2.5, §2.8; fleet.md FLT-10 "A
-// class child asks for its Place"). Host 1 (node 1, incarnation 6) asks; its catalog key is
-// enrolled by the law. Each request and Place number below is SPEC §2.2's formula worked by
-// hand (Python hashlib) for the Fleet key FLEET_PUBLIC, node 1, group incarnation 1 and
-// attempt 0.
-
 const KID_A: String = "6d261f87318c02ac103d45e916088bda"
 
 const KID_A_PLACE: u64 = 301078693341802122
@@ -20,8 +14,6 @@ const KID_D: String = "d08e4bfc65a2ee86f4993abfe8a88fa1"
 
 const KID_D_PLACE: u64 = 6978329651286745448
 
-// Hand-derived (Python hashlib, SPEC §2.2) for FLEET_PUBLIC, founder node 0, group
-// incarnation 1 and attempt 0.
 const KID_0A: String = "902650fd974c4cd3861891c9a3a8244c"
 
 const KID_0A_PLACE: u64 = 10434867480598295416
@@ -34,11 +26,8 @@ const KID_0C: String = "48f980d19ca369f21ea76e438337f24d"
 
 const KID_0C_PLACE: u64 = 565547029354574454
 
-// Ten of the controller's 50 ms resend periods.
 const TEN_RESENDS_NS: u64 = 500000000
 
-// One round of the controller's loop with no operator command: it takes the held wants and
-// closes, as the loop does after its pumps.
 fn want_turn(mut cl: MoveCluster, clock: Clock) waits {
     let mut round: live.PlaceRound[
         u8,
@@ -54,7 +43,6 @@ fn want_turn(mut cl: MoveCluster, clock: Clock) waits {
     ))
 }
 
-// Keep each grant, refusal and genesis fence the controller sent host 1.
 fn capture1(
     mut frames: live.StreamFrames,
     mut wires: List[live.Wire],
@@ -83,17 +71,14 @@ fn capture1(
     }
 }
 
-// A root group's scope at incarnation 1, as a forwarding catalog stamps its Placement.
 fn root_scope(group: String) -> Bytes {
     platform.operator.encode_horizon_scope(HorizonGroupScope(string.from(group), 1u64))
 }
 
-// The scope of a child of class `p` under Hub "hub" at incarnation 1, as a catalog's want names.
 fn class_scope() -> Bytes {
     platform.operator.encode_horizon_scope(HorizonClassScope("hub", 1u64, "p", 1u64))
 }
 
-// Enroll a fresh catalog attestation key for node 1 and return it.
 fn want_key(mut cl: MoveCluster, random: Random) -> Secret waits {
     let mut public: Bytes = list.with_capacity(32)
     let key = law_attestation(random, mut public)
@@ -101,7 +86,6 @@ fn want_key(mut cl: MoveCluster, random: Random) -> Secret waits {
     take key
 }
 
-// A want for `group` at `request` and `place`, naming `node` and `incarnation`, signed by `key`.
 fn want_for_host(
     key: Secret,
     random: Random,
@@ -141,7 +125,6 @@ fn want_for_host(
     take asked
 }
 
-// Host 1's want for `group` at `request` and `place`, naming `node`, signed by `key`.
 fn want_of(
     key: Secret,
     random: Random,
@@ -163,12 +146,10 @@ fn signed_want(
     want_of(key, random, group, request, place, 1)
 }
 
-// Host 1 sends the want over its link, as its helper does.
 fn send_want(mut cl: MoveCluster, w: platform.operator.PlaceWant) {
     live.send_stream(mut cl.b.hub, 0, PlaceAsk(clone(w)))
 }
 
-// The stream entry host 1's wants name for `place`.
 fn entry_of(place: u64) -> platform.operator.StreamEntry {
     platform.operator.StreamEntry(
         place,
@@ -180,8 +161,6 @@ fn entry_of(place: u64) -> platform.operator.StreamEntry {
     )
 }
 
-// The grants host 1 received for `place`. Each must verify under the Fleet key, at
-// generation 1, for host 1's own entry.
 fn grants_for(cl: MoveCluster, place: u64) -> List[platform.operator.StreamGrant] {
     let mut out: List[platform.operator.StreamGrant] = list.new()
     for wire in cl.wires1 {
@@ -208,8 +187,6 @@ fn grants_for(cl: MoveCluster, place: u64) -> List[platform.operator.StreamGrant
     out
 }
 
-// The reasons of the refusals host 1 received for `request`. Each must verify under the
-// Fleet key.
 fn refusals_of(cl: MoveCluster, request: String) -> List[platform.operator.PlaceWhy] {
     let mut out: List[platform.operator.PlaceWhy] = list.new()
     for wire in cl.wires1 {
@@ -230,7 +207,6 @@ fn refusals_of(cl: MoveCluster, request: String) -> List[platform.operator.Place
     out
 }
 
-// Step the cluster until host 1 holds `count` grants for `place`.
 fn await_grants(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, count: u64) waits {
     let start = host.mono_ns(clock)
     while list.len(grants_for(cl, place)) < count {
@@ -239,8 +215,6 @@ fn await_grants(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, c
     }
 }
 
-// Step the cluster until host 1 holds refusal number `index` of `request`, counting from 0
-// in arrival order, and return its reason.
 fn await_refusal(
     mut cl: MoveCluster,
     clock: Clock,
@@ -256,7 +230,6 @@ fn await_refusal(
     refusals_of(cl, request)[index]
 }
 
-// Whether the controller's Store holds a Place row, and a `host_requested` row, for `place`.
 fn issued_rows(cl: MoveCluster, place: u64) -> (bool, bool) waits {
     let reader = result.unwrap(store.reader(cl.db))
     let snap = store.snapshot(cl.db)
@@ -265,7 +238,6 @@ fn issued_rows(cl: MoveCluster, place: u64) -> (bool, bool) waits {
     (row != None, asked != None)
 }
 
-// Node 1's count of host-requested Places not yet `Removed`.
 fn held_count(cl: MoveCluster) -> u64 waits {
     let reader = result.unwrap(store.reader(cl.db))
     let snap = store.snapshot(cl.db)
@@ -275,7 +247,6 @@ fn held_count(cl: MoveCluster) -> u64 waits {
     }
 }
 
-// The Order the controller stored for `place`, its generation and its stream grant's.
 fn stored_generations(cl: MoveCluster, place: u64) -> (u64, u64) waits {
     let reader = result.unwrap(store.reader(cl.db))
     let snap = store.snapshot(cl.db)
@@ -292,8 +263,6 @@ fn stored_generations(cl: MoveCluster, place: u64) -> (u64, u64) waits {
     (sent.order.generation, granted)
 }
 
-// How many Orders host 1 received for `place`; each must be (group, place, node 1,
-// incarnation 6, generation 1).
 fn orders_for(cl: MoveCluster, group: String, place: u64) -> u64 {
     let mut n = 0u64
     for o in cl.orders1 {
@@ -315,8 +284,6 @@ fn orders_for(cl: MoveCluster, group: String, place: u64) -> u64 {
     n
 }
 
-/// bug: A repeated want creates a second Place or a second Order for the same request, the stream grant is missing from the Placement, or a want is answered again after its host took the Order.
-/// oracle: 9424 SPEC §7 law 16, §2.2 and §2.5. Host 1 sends the want for kid-a twice. The controller holds one Place row at the hand-computed number 301078693341802122, its Order at generation 1, its `streams` row at generation 1 and a node count of 1; host 1 receives two equal grants that verify under the Fleet key for its entry at generation 1, and the Order (kid-a, that Place, node 1, incarnation 6, generation 1). Once host 1 answers `Taken`, the same want sent a third time is answered nothing over ten resend periods.
 @test
 fn fleet_places_a_class_child_at_its_requested_number_once(
     network: Net,
@@ -382,7 +349,6 @@ fn fleet_places_a_class_child_at_its_requested_number_once(
     move_done(take cl)
 }
 
-/// oracle: a restarted Catalog's inventory reaffirms the same class child's Place with a current Order and one host slot.
 @test
 fn fleet_renews_a_taken_class_order_after_catalog_restart(
     network: Net,
@@ -485,8 +451,6 @@ fn fleet_renews_a_taken_class_order_after_catalog_restart(
     move_done(take cl)
 }
 
-/// bug: A host names a Place number of its choosing, another node, or a request it did not derive, and takes an operator's or another host's number; or a want its catalog did not sign is issued.
-/// oracle: 9424 SPEC §7 law 17 and §2.5's drop list. Four wants from host 1's link: kid-a's request at kid-b's number; kid-a's naming node 2; kid-a signed by a key that is not node 1's; and kid-b's request under the group name kid-a, whose number is kid-b's (no attempt of kid-a makes it). Over ten resend periods none leaves a Place or `host_requested` row at either number, raises node 1's count or is answered. kid-a's own want, sent after, is granted at its number.
 @test
 fn fleet_refuses_a_place_want_it_cannot_recompute(
     network: Net,
@@ -498,7 +462,6 @@ fn fleet_refuses_a_place_want_it_cannot_recompute(
     let key = want_key(mut cl, random)
     let mut other: Bytes = list.with_capacity(32)
     let stranger = law_attestation(random, mut other)
-    // Each in a window of its own: wants of one request held together keep only the last.
     for bad in [
         signed_want(key, random, "kid-a", KID_A, KID_B_PLACE),
         want_of(key, random, "kid-a", KID_A, KID_A_PLACE, 2),
@@ -519,8 +482,6 @@ fn fleet_refuses_a_place_want_it_cannot_recompute(
     move_done(take cl)
 }
 
-/// bug: A runaway or hostile host key mints Places without bound, a `Full` is recorded so the same want stays refused after the cap rises, a want is issued while the Fleet bucket is Unprotected, or a host frees its slots by refusing its own Orders.
-/// oracle: 9424 SPEC §7 law 18, D13, D17 and §12. With `fleet.place.host_max` 2, kid-a and kid-b are granted and kid-c is answered a refusal that verifies under the Fleet key with `Full`, leaving no Place or `host_requested` row. With the cap at 3 and the controller Unprotected, the same kid-c want is answered `Unprotected` and leaves no row; once the controller is protected again it is granted. Host 1 then refuses its Orders: each Place gets a `removals` row, and kid-d's want is still answered `Full` with node 1's count at 3.
 @test
 fn fleet_caps_the_places_a_host_may_request(
     network: Net,
@@ -568,7 +529,6 @@ fn fleet_caps_the_places_a_host_may_request(
     move_done(take cl)
 }
 
-// Whether the controller's Store holds a `removals` row for `place`.
 fn removing(cl: MoveCluster, place: u64) -> bool waits {
     let reader = result.unwrap(store.reader(cl.db))
     let Some(
@@ -580,7 +540,6 @@ fn removing(cl: MoveCluster, place: u64) -> bool waits {
     true
 }
 
-// Whether the controller recorded host 1's `Taken` for `place`.
 fn answered_taken(cl: MoveCluster, place: u64) -> bool waits {
     let Some(sent) = live.delivery(cl.deliveries, cl.db, place) else {
         return false
@@ -588,8 +547,6 @@ fn answered_taken(cl: MoveCluster, place: u64) -> bool waits {
     sent.outcome == Some(Taken)
 }
 
-/// bug: A host-requested Place whose Order its host finally refused is freed, so its number can be issued again at generation 1 under the host's genesis floor, or its Order is resent for ever.
-/// oracle: 9424 SPEC §7 law 19, D14 and §2.8. Host 1 is granted kid-a and refuses its Order. The controller writes a `removals` row for the Place and sends host 1 a `FenceGenesis` for it; over ten resend periods after, host 1 receives no further Order for it; and kid-a's want sent again is answered a refusal that verifies under the Fleet key with `Taken`.
 @test
 fn fleet_removes_a_place_its_host_did_not_want(
     network: Net,
@@ -621,7 +578,6 @@ fn fleet_removes_a_place_its_host_did_not_want(
     move_done(take cl)
 }
 
-// Whether host 1 was sent a genesis fence for `place`.
 fn fenced1(cl: MoveCluster, place: u64) -> bool {
     for wire in cl.wires1 {
         if let FenceGenesis(who, _, _) = wire {
@@ -751,8 +707,6 @@ fn held_count_of(cl: MoveCluster, node: u64) -> u64 waits {
     }
 }
 
-/// bug: `place_pump` fails to advance its due cursor, exceeds `fleet.place.batch`, or ignores its rate limit; `place_answer`'s local branch drops or mis-signs the founder's grant or refusal, or fails to clear `sent_at`; or `delivery_pump`'s local `ErrorAnswer` branch removes a host-requested Place on a transient `BusyClass` refusal, ignores a final `DeniedClass` refusal, or removes an operator-placed Place.
-/// oracle: 9424 SPEC §2.4, §2.5 and §2.8. Founder node 0 (incarnation 5) has `place_batch` 2 and `place_host_max` 1, with 3 due wants (kid-0a, kid-0b, kid-0c) at hand-derived numbers on its local catalog socket. `place_pump` sends `PlaceNeedAsk(0)` and `PlaceNeedAsk(1)` only, stopping at 2, and a second call inside `ASSIGN_RESEND_NS` sends none. Closing the round delivers a Fleet-signed `StreamGrantAsk` for kid-0a at generation 1, clears its `sent_at`, and delivers a Fleet-signed `PlaceRefusedAsk(Full)` for kid-0b while writing no row for kid-0b. `delivery_pump` then sends kid-0a's `AssignAsk`: a `BusyClass` `ErrorAnswer` records no outcome and no removal; after `ASSIGN_RESEND_NS`, a final `DeniedClass` `ErrorAnswer` writes `removals[KID_0A_PLACE]`, keeps node 0's count at 1, and stops further `AssignAsk`s. For an operator-placed Place 1 on node 0, a `DeniedClass` `ErrorAnswer` writes no removal and leaves its delivery unanswered.
 @test
 fn fleet_local_catalog_wants_and_order_refusal(
     network: Net,
@@ -763,9 +717,6 @@ fn fleet_local_catalog_wants_and_order_refusal(
     local_catalog_law(network, clock, random, tasks, false)
 }
 
-/// bug: Fleet never registers the founder Catalog's class seat, so bucket forks cannot find the source.
-/// oracle: the local Catalog supplies a signed seat from the founder's placement, which Fleet
-/// must durably register under the assigned Place and acknowledge to the Catalog.
 @test
 fn fleet_founder_registers_its_local_class_seat(
     network: Net,
@@ -877,7 +828,6 @@ fn local_catalog_law(
         serve_local_want_catalog,
     )
     host.sleep_until(clock, host.mono_ns(clock) + 60000000u64)
-    // Candidate 1: `place_pump` advances `after`, stops at `place_batch = 2`, and rate-limits.
     result.unwrap(live.place_pump(mut cl.deliveries, mut cl.control, mut cl.db, cl.root.hub, clock))
     result.unwrap(live.place_pump(mut cl.deliveries, mut cl.control, mut cl.db, cl.root.hub, clock))
     let Ok(0u64) = channel.try_receive(asks_rx) else {
@@ -892,7 +842,6 @@ fn local_catalog_law(
     if list.len(cl.deliveries.wants) != 2 {
         fail("place_pump did not queue exactly 2 wants")
     }
-    // Candidate 2: local branch of `place_answer` sends StreamGrantAsk and PlaceRefusedAsk.
     want_turn(mut cl, clock)
     let Ok(grant) = channel.try_receive(grants_rx) else {
         fail("place_answer did not deliver StreamGrantAsk to the local catalog")
@@ -936,8 +885,6 @@ fn local_catalog_law(
         let _ = task.cancel_join(take server)
         return move_done(take cl)
     }
-    // Candidate 3: `delivery_pump`'s local `ErrorAnswer` branch.
-    // Transient BusyClass leaves the Order pending and writes no removal.
     let _ = channel.send(replies_tx, ErrorAnswer(BusyClass, "reconciling"))
     result
         .unwrap(live.delivery_pump(
@@ -959,7 +906,6 @@ fn local_catalog_law(
     if pending0.outcome != None || removing(cl, KID_0A_PLACE) {
         fail("transient BusyClass ended or removed kid-0a")
     }
-    // After ASSIGN_RESEND_NS, final DeniedClass starts removal and keeps node 0's count at 1.
     host.sleep_until(clock, host.mono_ns(clock) + 60000000u64)
     let _ = channel.send(
         replies_tx,
@@ -982,7 +928,6 @@ fn local_catalog_law(
     if !removing(cl, KID_0A_PLACE) || held_count_of(cl, 0) != 1 {
         fail("final DeniedClass did not remove kid-0a while holding node 0's count")
     }
-    // No further AssignAsk is sent for the removed Place.
     host.sleep_until(clock, host.mono_ns(clock) + 60000000u64)
     result
         .unwrap(live.delivery_pump(
@@ -995,8 +940,6 @@ fn local_catalog_law(
     if let Ok(_) = channel.try_receive(assigns_rx) {
         fail("delivery_pump resent kid-0a after final DeniedClass removal")
     }
-    // Spend the founder catalog's advertised TCP byte. A local DeniedClass must
-    // not remove this operator-placed Place.
     let mut demand = platform.operator.default_net_allowances()
     demand.tcp_kernel_bytes = 1
     let placed = live.place_command(
@@ -1039,8 +982,6 @@ fn check_local_class_seat(
     to_catalog: Sender[platform.operator.RegistrationRow],
     acknowledgments: Receiver[u64],
 ) waits {
-    // The founder has no link to relay its Catalog's signed class seat. Its
-    // local pump must make that seat durable before acknowledging the due row.
     let order = option.unwrap(live.delivery(cl.deliveries, cl.db, KID_0A_PLACE))
     let binding = platform.operator.ClassSeatBinding(
         place: KID_0A_PLACE,
@@ -1098,8 +1039,6 @@ fn check_local_class_seat(
     )
 }
 
-// Place 2 recorded as host 1's request, holding one of node 1's `fleet.place.host_max`
-// slots, as a granted want leaves it.
 fn requested_by_host1(mut cl: MoveCluster) waits {
     let ran = result
         .unwrap(store.run(
@@ -1122,7 +1061,6 @@ fn requested_by_host1(mut cl: MoveCluster) waits {
     result.unwrap(store.durable(mut cl.db, done.ticket))
 }
 
-// Node 1's count of host-requested Places pinned and not yet `Removed`.
 fn retained_count(cl: MoveCluster) -> u64 waits {
     let reader = result.unwrap(store.reader(cl.db))
     let snap = store.snapshot(cl.db)
@@ -1132,8 +1070,6 @@ fn retained_count(cl: MoveCluster) -> u64 waits {
     }
 }
 
-/// bug: A host's slot is freed at `begin_removal`, so a host mints Places by refusing its own Orders; or only at `Removed`, so a class with churn is `Full` for a whole retention window; or retained Places are not capped at all.
-/// oracle: 9424 SPEC §7 law 18 as amended by 9431 D7, and 9431 SPEC §4.7's table by hand. Place 2 is host 1's request, bound under a one-day policy, with `fleet.place.host_max` 1. Removed and not yet pinned, kid-a's want is answered `Full` with nothing written. Pinned `Retained`, node 1's counts are 0 held and 1 retained, and kid-a is granted. With `host_max` 3 and `fleet.place.host_retained_max` 1, kid-b's want is answered `Full`.
 @test
 fn fleet_retained_place_holds_a_retained_slot(
     network: Net,

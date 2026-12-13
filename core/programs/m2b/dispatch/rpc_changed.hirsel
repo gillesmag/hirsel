@@ -1,5 +1,3 @@
-// rpc.hirsel with one change: `repeat`'s count is a u32, so its identity differs and a
-// server built from this source refuses a request for the old `repeat` (NoCode).
 pub fn double(b: Bytes) -> Result[Bytes, Capacity] {
     let mut out: Bytes = list.new()
     list.append(mut out, b)
@@ -18,8 +16,6 @@ pub fn repeat(b: Bytes, k: u32) -> Result[Bytes, Capacity] {
     Ok(out)
 }
 
-// repeat's wire form: the count as 8 little-endian bytes, then the bytes to repeat.
-// A malformed argument gives the empty result.
 fn repeat_wire(a: Bytes) -> Result[Bytes, Capacity] {
     let Some(k) = m2b.spool.get_u64(a, 0) else {
         return Ok(list.new())

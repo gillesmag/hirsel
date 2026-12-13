@@ -1,6 +1,3 @@
-// Record the identity before the first attachment can publish a head or batch. A
-// genesis retry receives its earlier identity. A Permit supplies the id of the
-// existing head after Store has checked its expected pair, before granting ATTACH.
 fn journal_bind(
     mut h: Host,
     child: launcher.Child,
@@ -104,9 +101,6 @@ fn journal_bind(
     }
     let id = decided(mut h, take made)?
     synced(mut h)?
-    // No batch need survive the genesis CAS. The serving request being held by the
-    // launcher still carries its old empty envelope. Refuse it and let the next
-    // generation take the freshly recorded Continue.
     if let Some(head) = observed {
         if option.is_none(head.origin)
             && journal_adopt_genesis(mut h, child.group, place, id, gen, head.pair)? {
@@ -117,8 +111,6 @@ fn journal_bind(
     Ok(id)
 }
 
-// The group's tenant: only that tenant's custody signs the Place's base MANIFESTs
-// (STORE-SPEC §15.3).
 fn journal_tenant(h: Host, name: String) -> Result[String, Refused] waits {
     let reader = st(store.reader(h.db))?
     let snap = store.snapshot(h.db)
@@ -126,8 +118,6 @@ fn journal_tenant(h: Host, name: String) -> Result[String, Refused] waits {
     Ok(string.from(g.tenant))
 }
 
-// The slot root of a granted pin (G-124 v1.3 §5.1): `None` for an empty pin, else the
-// pin's pool under this Fleet's base. The plan's tag never names a root (D-34 rule 5).
 fn journal_pool_root(h: Host, pin: Bytes) -> Result[Option[String], Refused] {
     if list.len(pin) == 0 {
         return Ok(None)
@@ -151,8 +141,6 @@ fn journal_cut_root(h: Host, find: operator.CutFind, generation: u64) -> Result[
     Ok(store.cut_dir_root(base, find.tenant, store.cut_key_of(find.cut), generation))
 }
 
-// The pool this Catalog offers for a Place of `tenant` (G-124 v1.3 D-34 rule 2): the
-// connected helper's custody tag when the custody's tenant is `tenant`, else empty.
 fn journal_pool_offer(h: Host, tenant: String) -> Bytes {
     match view h.journal.custody {
         Some((custody_tenant, tag)) if custody_tenant == tenant => clone(tag),
@@ -167,8 +155,6 @@ fn journal_candidate(h: Host, name: String, gen: u64) -> bool {
     }
 }
 
-// A rebuilt stream batch names only its Store. Resolve it through the assignment
-// ledger at one catalog snapshot. Only the enrollment supplies bucket coordinates.
 fn journal_place(
     h: Host,
     store_id: store.StoreId,
@@ -207,8 +193,6 @@ fn journal_place(
     Ok(take found)
 }
 
-// A genesis head has no ORIGIN. Its identity was generated and committed to this
-// assignment before the child could create the head with an absent-only CAS.
 fn journal_adopt_genesis(
     mut h: Host,
     group: launcher.Group,
@@ -264,8 +248,6 @@ fn journal_adopt_genesis(
     decided(mut h, take made)
 }
 
-// Called on the catalog loop after launcher inventory reconciliation. All new
-// slot admissions pass through this helper, which serializes them with the close.
 fn journal_close_claim(
     mut h: Host,
     store_id: store.StoreId,
@@ -334,19 +316,11 @@ type JournalState {
     offers: List[(u64, launcher.Child)],
     active: Option[(u64, launcher.Child)],
     closing: Option[(launcher.Group, u64)],
-    // The launcher's one fork transfer (`platform-fork-links`).
     fork: Option[ForkOffer],
     drain: Option[(Bytes, u64)],
-    // The connected helper's stream root and `HostStreamId`.
     plan: Option[(String, u64, u64)],
-    // The connected helper's custody tenant and 16 B pool tag, set with `plan` (G-124 v1.3
-    // D-34): the pool this Catalog offers for a Place of that tenant.
     custody: Option[(String, Bytes)],
-    // Missing predecessor coverage from a checked head observation, by Place.
-    // These requests confer no rights and a new observation can replace one.
     predecessor_needs: Map[u64, (operator.StreamEntry, u64)],
-    // The connected helper's owed list (fleet.md "Owed work"), and the parts of the one
-    // it is sending.
     owed: List[HeldDuty],
     owed_parts: List[store.Owed],
 }
@@ -369,8 +343,6 @@ fn journal_idle() -> JournalState {
     )
 }
 
-// The inventory entry a stream operation for `group` falls under on the connected helper's
-// plan, and the assignment generation its grant must carry.
 fn journal_stream(
     h: Host,
     group: String,
@@ -398,10 +370,6 @@ fn journal_stream(
     )))
 }
 
-// Whether `group` may use the helper's stream (fleet.md FLT-10 "Who could hold a pin"). The
-// controller's grant for this exact plan and assignment generation must be recorded, and
-// its first use is durable before the caller answers the helper.
-// With the predecessor it answers the pin the grant carries (D-34 rule 5): empty or a 16 B tag.
 fn journal_admit(
     mut h: Host,
     group: String,
@@ -522,7 +490,6 @@ fn journal_offer_ready(h: Host, group: String) -> Result[bool, Refused] waits {
     Ok(root_authorized_stream(seed.fleet_key, grant, entry, generation))
 }
 
-// The first queued offer whose group holds a grant. An offer without one waits in the queue.
 fn journal_granted_offer(mut h: Host) -> Option[u64] waits {
     for i in 0 .. list.len(h.journal.offers) {
         let name = string.from(h.journal.offers[i].1.group.name)
@@ -652,7 +619,6 @@ fn journal_request(
             let busy = option.is_some(h.journal.active)
                 || option.is_some(h.journal.closing)
                 || fork_in_service(h)
-            // A fork offer is answered first among waiting offers.
             let ready = if busy || option.is_some(h.journal.fork) {
                 None
             } else {

@@ -1,12 +1,3 @@
-// A deploy whose NEW assembly is published and synced (launch.md "Hot deploy"): its
-// admission was answered `Assembled`. The Preparing row is
-// durable before the attempt's reservation is released and before any helper runs; it
-// keeps the row `Dirty(g)` naming OLD, and for a cold group it is the wake that makes the row
-// `Dirty(g)` (RUNNER-SPEC §14.3, the Cold row). The host holds OLD up (`HostHold`), then runs
-// OLD's describe child, NEW's preview
-// child over OLD's exported list, OLD's export, NEW's prepare child on it and OLD's import,
-// checking each answer before the next step. `image` is NEW's image digest and `target`
-// and `n_place` the verified recipe's, which the preview must report.
 fn prepare(
     mut h: Host,
     name: String,
@@ -56,9 +47,6 @@ fn prepare(
     )
 }
 
-// Count the incumbent and any second generation already reserved by a
-// Preparing or Pending deploy. The launcher owns the physical leases through
-// reap, including starts or exits that the catalog has not heard about yet.
 fn stage_cores(h: Host, demand: u32) -> Result[(), Refused] waits {
     if demand == 0u32 {
         return Ok(())
@@ -120,7 +108,6 @@ fn prepare_release(
     if let Some(_) = g.retiring {
         return Error(Retiring)
     }
-    // The generation the operator request's `AssetsStaged` named; a class rollout has none.
     let assets: Option[Bytes] = match view request {
         Some((d, _)) => match request_row(h, d)? {
             Some(row) => clone(row.assets),
@@ -220,7 +207,6 @@ fn prepare_release(
                         )?
                         (gen, Some(due), false)
                     },
-                    // The Cold row of RUNNER-SPEC §14.3: the check, then wake first and act.
                     Clean(_) if waking => {
                         let (marked, gen) = mark_dirty(mut tx, call_env.10, call_env.5)?
                         pin_start(mut tx, call_env.10, marked, gen, marked.assembly, at_s)?
@@ -228,7 +214,6 @@ fn prepare_release(
                     },
                     _ => return Error(Busy(w.gen)),
                 }
-                // An unresolved deploy's row is the only record of its NEW root.
                 if let Some(prior) = st(store.fetch(tx, call_env.10.deploys, call_env.5))? {
                     match prior.outcome {
                         Installed(_) | ColdInstalled(..) => (),
@@ -296,7 +281,6 @@ fn prepare_release(
     if option.is_some(fetch_ns) {
         list.push(mut out, Release(attempt))
     }
-    // A serving OLD is held before any helper runs; a woken one once its open is accepted.
     let mut hold_asked = false
     let helper: Option[launcher.Child] = if let Some(selected) = view control {
         let seat = match take control_seat {
@@ -365,8 +349,6 @@ fn prepare_release(
     )
     set_prep(mut h, name, Some(take p))
     if woke {
-        // The row names the woken child: a launch the Store refused is retried as a relaunch,
-        // and any other failure fails the deploy.
         if let Error(err) = launch_woken_old(mut h, name, g, old, mut out) {
             if retryable_store_error(err) {
                 schedule_launch_retry(mut h, name, h.observed_mono_ns)
@@ -384,8 +366,6 @@ fn prepare_release(
     Ok(take out)
 }
 
-// Whether a deploy Begin on this cold group wakes it (RUNNER-SPEC §14.3, the Cold row), as
-// `wake_cause` would: a group Fleet has not placed here, or a class child, keeps `Busy`.
 fn deploy_wakes(h: Host, name: String, g: GroupRow) -> Result[bool, Refused] waits {
     let v = vol_read(h, name)
     if option.is_some(v.control)
@@ -402,7 +382,6 @@ fn deploy_wakes(h: Host, name: String, g: GroupRow) -> Result[bool, Refused] wai
     open_child_runnable(h, g)
 }
 
-// The serving launch of the generation a deploy Begin woke, as `activate` launches it.
 fn launch_woken_old(
     mut h: Host,
     name: String,
@@ -455,7 +434,6 @@ fn hold_command(attempt: launcher.Attempt) -> runner.HostCommand {
     HostHold(attempt_bytes(attempt))
 }
 
-// The serving OLD of a deploy in `Holding`, by generation: its clean end relaunches it.
 fn holds_old(h: Host, name: String, gen: u64) -> bool {
     match prep_of(h, name) {
         Some(p) => !p.control && p.old == gen && is_holding(p),
@@ -470,10 +448,6 @@ fn is_holding(p: Prep) -> bool noalloc {
     }
 }
 
-// OLD's reply while a deploy waits for its hold (RUNNER-SPEC §14.3 "The hold"). The open of
-// a woken or relaunched OLD has been applied to its run first, so its `HostStoreAccepted`
-// is already out. `PlaceHeld(false)` and the launcher's missing-endpoint refusal wait for
-// OLD's end, which relaunches it; any other refusal from a live OLD fails the deploy.
 fn hold_placed(
     mut h: Host,
     name: String,
@@ -489,7 +463,6 @@ fn hold_placed(
     }
     match reply {
         PlaceHeld(true) => {
-            // OLD holds from here, whatever an earlier reply cleared: every failure aborts it.
             p.hold_asked = true
             let Ok(Some(g)) = group_row(h, name) else {
                 prep_fail(
@@ -582,7 +555,6 @@ fn prep_fail_as(
     mut out: List[launcher.Request],
 ) waits {
     let mut q = take p
-    // Once OLD may hold this attempt, every failure aborts it, which releases the hold.
     let held = match q.stage {
         Aborting(_, _) => q.aborting,
         _ => q.hold_asked
@@ -610,7 +582,6 @@ fn prep_fail_as(
     prep_finish(mut h, name, take q)
 }
 
-// The abort is complete: the row records `Failed(why)` and the group may deploy again.
 fn prep_finish(mut h: Host, name: String, take p: Prep) waits {
     let waiting = match p.helper {
         Some(_) => true,
@@ -660,8 +631,6 @@ fn prep_finish(mut h: Host, name: String, take p: Prep) waits {
                 d.outcome = Failed(string.from(call_env.2), AttemptOnly(call_env.3))
                 d.preview = clone(call_env.5)
                 if call_env.6 {
-                    // The attempt ends, and in the same transaction its request holds for the
-                    // operator's decision on the report: it stays open and keeps the group.
                     if let Some(request) = d.request {
                         hold_prepared(mut tx, call_env.4, request, d.preview)?
                         return st(store.put(mut tx, call_env.4.deploys, call_env.0, d))
@@ -682,7 +651,6 @@ fn prep_finish(mut h: Host, name: String, take p: Prep) waits {
                 store_retry_delay_ns(h.policy, v.prep_retry_count),
             ))
         } else {
-            // Not retried: no deadline is left behind for `tick()`.
             v.prep_retry_at = None
             v.prep_retry_count = 0u64
         }
@@ -751,7 +719,6 @@ fn prep_description(
     }
 }
 
-// A helper child of a Preparing deploy answered on its standard output.
 fn answered(
     mut h: Host,
     c: launcher.Child,
@@ -830,7 +797,6 @@ fn answered(
             },
             Error(why) => prep_fail(mut h, name, take p, why, true, mut out),
         },
-        // The prepare child answers with its trigger report just before it ends.
         PrepareRunning(_) => match trigger_report(said) {
             Some(report) => {
                 p.preview.triggers = report
@@ -850,7 +816,6 @@ fn answered(
     }
 }
 
-// A helper child of a Preparing deploy ended (`why` its status) or was refused.
 fn helper_done(
     mut h: Host,
     c: launcher.Child,
@@ -929,8 +894,6 @@ fn prepare_reported(
     if succeeded && !p.scanned {
         prep_fail(mut h, name, take p, "prepare ended without its trigger report", true, mut out)
     } else if succeeded && needs_decision(h, name, p.preview.triggers) {
-        // RUNNER-SPEC §14.6 "No default": OLD's export is aborted once, nothing is
-        // imported, and the request holds for the operator's decision on the report.
         if option.is_some(active_upgrade(h, name)) {
             prep_fail(mut h, name, take p, "the trigger report is unsettled", true, mut out)
         } else {
@@ -1002,8 +965,6 @@ fn ready_to_cut(
     }
 }
 
-// OLD answered a command of a Preparing deploy. A notice, or an answer for another stage,
-// changes nothing.
 fn prep_placed(
     mut h: Host,
     name: String,
@@ -1049,7 +1010,6 @@ fn prep_placed(
                     role: launcher.role_of(mode),
                 ))
                 q.stage = Previewing(list.len(q.old_exported))
-                // NEW's helper runs NEW's release, so it serves NEW's generation.
                 list.push(
                     mut out,
                     helper_launch(
@@ -1115,7 +1075,6 @@ fn prep_placed(
                 ))
                 q.stage = PrepareRunning(head)
                 q.scanned = false
-                // NEW's helper runs NEW's release, so it serves NEW's generation.
                 list.push(
                     mut out,
                     helper_launch(
@@ -1159,7 +1118,6 @@ fn prep_placed(
     }
 }
 
-// Counts survive a fresh export and the transition through Pending.
 pub type RowHistory: codec + send {
     used: u64,
     pause_rows: u64,
@@ -1325,8 +1283,6 @@ fn handle_row_reply(
                 prep_fail(mut h, name, take p, "inconsistent round count", true, mut out)
                 return
             }
-            // A declined tail will be evaluated again after OLD resumes. Count its
-            // writes just once, including when this is the last allowed round.
             if let Some(mut counts) = p.rows {
                 if measure.applied || counts.used == counts.rounds {
                     record_heat(mut counts, measure.readers)
@@ -1366,7 +1322,6 @@ fn handle_row_reply(
             list.push(mut out, Command(take worker, runner.row_command(EndRows)))
         },
         (_, Some(RoundDrift), _) if was_drift_source => {
-            // OLD releases the lease and any pause before another export.
             p.stage = RowResetting
             list.push(mut out, Command(take owner, runner.row_command(ResetRows)))
         },
@@ -1378,9 +1333,6 @@ fn handle_row_reply(
     set_prep(mut h, name, Some(take p))
 }
 
-// OLD kept the import (ADVICE step 5): Pending replaces Preparing in one transaction that
-// re-checks the attempt and `Dirty(g)`, allocates the candidate's gen c and records
-// v = head + 1. Only then does the candidate start and OLD get the cutover.
 fn prep_pending(
     mut h: Host,
     name: String,
@@ -1467,8 +1419,6 @@ fn prep_pending(
             return
         },
     }
-    // A Hub's class bounds are resolved before the row goes Pending: a refused or unreadable
-    // registry fails the attempt and sends no cutover (G-96 #8).
     let Ok(candidate) = runner.decode_description(p.describe) else {
         prep_fail_as(mut h, name, take p, "invalid candidate Describe", InvalidClass, true, mut out)
         return
@@ -1623,8 +1573,6 @@ fn prep_pending(
     )
     if p.control || cold {
         list.push(mut out, take cutover)
-        // The import belongs to this open of OLD. Dispatch the write pause first.
-        // If reap races the answer the normal LOCK probe decides which image opens.
         if let Some(hash) = target {
             list.push(mut out, ExportToEscrow(child_of(name, g.incarnation, p.old), c, hash))
         }
@@ -1647,7 +1595,6 @@ fn prep_pending(
     list.push(mut out, take cutover)
 }
 
-// A deploy holds OLD up, checks OLD's describe and snapshot, then NEW's preview before export.
 type Stage =
     Holding
     | Describing
@@ -1678,7 +1625,6 @@ type Prep {
     old: u64,
     assembly: Bytes,
     recipe: Option[Bytes],
-    // NEW's asset generation, which NEW's helper and candidate starts serve.
     assets: Option[Bytes],
     image: Bytes,
     target: String,
@@ -1686,34 +1632,19 @@ type Prep {
     root_limit: u64,
     reviewed_sizing: Option[Bytes],
     stage: Stage,
-    // NEW's exact Describe bytes and release, from the preview's answer.
     describe: Bytes,
     release: Bytes,
-    // The helper child of this attempt that has not ended.
     helper: Option[launcher.Child],
-    // OLD was sent HostAbort and has neither answered PlaceAborted nor ended.
     aborting: bool,
-    // OLD was sent HostHold for this attempt and did not answer `PlaceHeld(false)` or a
-    // refusal: OLD may hold the attempt, so a failure sends HostAbort.
     hold_asked: bool,
-    // A drift retry's discarded candidate gen, still live: the launcher refuses a second
-    // candidate beside it (RUNNER-SPEC §14.3), so the retry's candidate starts after its end.
     discarded: Option[u64],
-    // OLD's exported list from its describe answer, which the entry diff compares NEW's to.
     old_exported: List[runner.Exported],
-    // The deploy's preview so far.
     preview: operator.Preview,
-    // The running prepare child has answered its trigger report.
     scanned: bool,
     required_entries: List[launcher.RequiredEntry],
     old_binding: Option[Binding],
-    // NEW's ChildCall approvals from its admitted summary.
     called: List[launcher.Binding],
-    // The Begin's `held`, or the fates an approved decision gave, which the prepare child
-    // settles held runs by.
     held: places.Fates,
-    // The deploy ends in a hold for the operator's decision, not a failure: OLD's export is
-    // aborted once and the request awaits a Decide on the report.
     holding: bool,
     rows: Option[RowHistory]
 }

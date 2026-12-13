@@ -1,4 +1,3 @@
-// Module cli_support (package fleet): shared CLI refusal formatting and TLS link identity loader.
 pub fn refuse(err: Stderr, prefix: String, text: String, status: u8) -> Exit waits {
     let mut line = string.from(prefix)
     string.push(mut line, ": ")
@@ -25,13 +24,8 @@ pub fn read_identity(d: Dir) -> Option[quic.handshake.Identity] waits {
     Some(Identity(chain: take chain, key: take key, alg: P256))
 }
 
-/// The window over which a process aggregates its bucket failures (SPEC 9424 §11.9).
 pub const BUCKET_LOG_NS: u64 = 10000000000
 
-/// One process's bucket failures since its last line: counts by error class and at most
-/// three example Place numbers. A window opens at the first flush that finds a failure and
-/// closes `BUCKET_LOG_NS` later with one line. `failing` says the last line reported
-/// failures; the first whole window with none after it logs one recovery line.
 pub type BucketLog {
     who: String,
     since_ns: Option[u64],
@@ -52,7 +46,7 @@ pub fn bucket_log(who: String) -> BucketLog {
     )
 }
 
-/// Count one bucket failure of `class` for `place` (0 when no Place is involved).
+/// Count one bucket failure for `place` (`0` when no Place is involved).
 pub fn bucket_failed(mut log: BucketLog, class: String, place: u64) {
     let mut kept: List[(String, u64)] = list.with_capacity(list.len(log.classes) + 1u64)
     let mut found = false
@@ -73,7 +67,6 @@ pub fn bucket_failed(mut log: BucketLog, class: String, place: u64) {
     }
 }
 
-/// The line due at `now_ns`, if any.
 pub fn bucket_line(mut log: BucketLog, now_ns: u64) -> Option[String] {
     if list.len(log.classes) == 0u64 {
         if !log.failing {
@@ -123,14 +116,12 @@ pub fn bucket_line(mut log: BucketLog, now_ns: u64) -> Option[String] {
     Some(take line)
 }
 
-/// Write the line due at `now_ns`, if any.
 pub fn bucket_flush(mut log: BucketLog, err: Stderr, now_ns: u64) waits {
     if let Some(take line) = bucket_line(mut log, now_ns) {
         let _ = stderr.write(err, take line)
     }
 }
 
-/// A store error's class in a bucket log line.
 pub fn bucket_class(e: store.Error) -> String {
     match e {
         Io(_) | Poisoned(_) => "io",

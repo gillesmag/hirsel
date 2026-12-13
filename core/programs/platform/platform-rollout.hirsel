@@ -22,8 +22,6 @@ fn class_targets(h: Host, name: String, rollout: Option[ClassSelection]) -> bool
     }
 }
 
-// An install with an unresolved Store outcome still needs its approved image
-// for recovery. A new approval can proceed once the child records the outcome.
 fn check_fixed_cutovers(tx: store.Tx, t: Tables, class: ClassId) -> Result[(), Refused] {
     let mut groups = store.range(tx, t.groups, Unbounded, Unbounded) ?=> |e| Store(take e)
     while let Some((name, g)) = st(store.next_in(tx, mut groups))? {
@@ -45,8 +43,6 @@ fn check_fixed_cutovers(tx: store.Tx, t: Tables, class: ClassId) -> Result[(), R
     Ok(())
 }
 
-// A never-started child can select the approved template in the transaction
-// allocating its first generation. A child with a Store uses the install path.
 fn class_first_start(
     mut tx: store.Tx,
     t: Tables,
@@ -182,7 +178,6 @@ fn roll_class_child(
         return
     }
     if option.is_none(operator.core_overlap(g.core_allowances, c.ceiling.cores)) {
-        // Reap the incumbent before the next wake runs start_cold_class_install.
         list.push(mut out, Stop(child_of(name, g.incarnation, run.gen)))
         return
     }
@@ -379,8 +374,6 @@ fn is_cold_class_install(h: Host, name: String, gen: u64) -> bool waits {
     }
 }
 
-// The install intent and its live slot commit before a replacement starts. A
-// reconnect repeats the intent under the same generation and Store predecessor.
 fn start_cold_class_install(
     mut h: Host,
     name: String,
@@ -481,10 +474,7 @@ fn start_cold_class_install(
                     recipe: None,
                     image: clone(env.2.digest),
                     old_assembly: clone(selected.assembly),
-                    // Hirsel gap: a class rollout carries no asset manifest, so a class
-                    // child is handed no tree and a read-only grant on a staged root opens
-                    // in the workdir: it refuses the start when that directory is absent
-                    // and serves whatever it holds, possibly an older tree, when present.
+                    // Class rollouts carry no asset manifest, so a staged root opens in workdir if present.
                     assets: None,
                     old_assets: clone(selected.assets),
                     old_binding: None,

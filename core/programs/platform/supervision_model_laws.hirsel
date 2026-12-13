@@ -1,44 +1,3 @@
-// An exhaustive std.model of the launcher supervisor's reducer `turn` over every `Input`.
-// The properties come from docs/spec/launch.md "The launcher" and its Collect and Launch
-// items, and are stated over the model's own record of what each input asked for, never
-// over `State`.
-//
-// - Exec pipe: a zero-byte EOF from the exec error pipe reports the child Started only if
-//   the launcher has observed neither its exit nor a pending KILL or TERM, counting an
-//   exit in the same batch as the EOF; otherwise the start ends Unconfirmed. An exec error
-//   reports a spawn refusal. Each operation is decided once, when its pipe ends.
-// - Start queue: a start waits in order of its first request, a duplicate request shares
-//   the queued start, a queued signal only grows (none, TERM, KILL), and a start leaves the
-//   queue only while fewer than 64 starts are in flight.
-// - Front: the latest selection per group incarnation; an older cut is refused, and a
-//   selection names a serving child of that cut. Only the selected child suspends it.
-// - Store claims: one Store holder per group, and a second only as the serving candidate
-//   that names the only holder's generation; a child without a Store role holds nothing.
-// - Collection fence: while the fence is held a release is deferred, and the end of the
-//   fence applies every deferred release once; a new session drops fence and releases.
-// - Cutover: a cutover is held by (OLD, attempt); the same attempt with another command is
-//   refused, a repeat replays the saved result, the first answer is saved and reported
-//   once, a lost OLD makes every unanswered cutover uncertain, and an acknowledgement
-//   releases the saved result.
-// - Inventory and opening: a child is listed from its reservation until its end is
-//   acknowledged (a refused pending start is dropped); one PlaceOpened answers each
-//   expected opening, and only a serving child keeps its opening proof; while the proof is
-//   held an answer is not recorded, and the Store is accepted only when the proof is
-//   delivered to a started child.
-//
-// Each input family runs from its own initial state (a lane). The world keeps a mirror of
-// every field of `State`; each step rebuilds the real State from the mirror, runs `turn`
-// and lowers the result, and `inputs_touch_only_their_part` requires that an input changes
-// no field outside its family's part (Hello changes nothing). Inputs of different
-// families therefore commute, and the lanes together cover every interleaving without a
-// product of their spaces.
-//
-// Bounds: two exec operations; two queued children over 63 or 64 starts in flight; one
-// group with serving generations 1 and 2, Store control 1 and a describe child; two
-// collection attempts; one OLD with one well-formed and one malformed cutover token; and
-// the inventory of a serving child and of a describe child, each in its own lane, so an
-// input naming one child is not checked against the other's row. The End batch of 256
-// deferred releases is not reached.
 type Obs: key =
     Register(u64, u8, bool)
     | Sig(u64, u8)
@@ -62,7 +21,6 @@ type Obs: key =
     | Snap
     | OpenIn(u8, u8)
 
-// 0 NonePending, 1 Term, 2 Kill.
 type Row: key {
     op: u64,
     signal: u8,
@@ -78,7 +36,6 @@ type Facts: key {
 
 type Eff: key = Promoted(u64) | Drained(u64) | Refused(u64) | Killed(u64)
 
-// Every field of State, in map order; non-key values as their canonical encoding.
 type Mirror: key {
     selected: List[(launcher.Group, u64)],
     expected: List[(launcher.Child, Bytes)],
@@ -92,8 +49,6 @@ type Mirror: key {
     pending: List[Row]
 }
 
-// The model's own record of one inventory child: 0 absent, 1 Pending, 2 Started, 3
-// Exited; the expected opening 0 none, 1 matching, 2 another activation.
 type Kid: key {
     phase: u8,
     answered: bool,
@@ -102,7 +57,6 @@ type Kid: key {
     proof: bool
 }
 
-// The model's own record of the held cutover of attempt A: its command and saved answer.
 type HeldRecord: key {
     command: u8,
     answer: Option[u8]
@@ -127,7 +81,6 @@ type Sup: key {
 
 const OPS: u64 = 2u64
 
-// The operation of every input outside the exec family.
 const OP: u64 = 9u64
 
 const FULL: u64 = 64u64
@@ -170,7 +123,6 @@ fn attempt(k: u8) -> launcher.Attempt {
     launcher.Attempt(hi: 7u64, lo: int.widen(k))
 }
 
-// 0 Serving(1), 1 Serving(2), 2 StoreControl(1), 3 Describe.
 fn kid(k: u8) -> launcher.Child {
     let role: launcher.Role = if k == 0u8 {
         Serving(1u64)
@@ -193,7 +145,6 @@ fn kid_of(c: launcher.Child) -> u8 {
     fail("supervision model: a child outside the model")
 }
 
-// Cutover tokens: 0 attempt A (16 bytes), 1 malformed.
 fn sm_token(k: u8) -> Bytes {
     let mut out: Bytes = list.new()
     if k == 0u8 {
@@ -205,7 +156,6 @@ fn sm_token(k: u8) -> Bytes {
     take out
 }
 
-// 0 and 1: two cutovers of attempt A; 2: a cutover with a malformed token; 3: not a cutover.
 fn sm_command(k: u8) -> runner.HostCommand {
     if k == 0u8 {
         HostCutover(sm_token(0u8), b"n", 1u64, false, list.new(), None, [0; 32])
@@ -218,7 +168,6 @@ fn sm_command(k: u8) -> runner.HostCommand {
     }
 }
 
-// 0 installed, 1 drift.
 fn sm_outcome(k: u8) -> runner.CutoverAnswer {
     if k == 0u8 {
         CutInstalled(1u64, false)
@@ -319,7 +268,6 @@ fn collection_input(kind: u8, a: u8) -> CollectionInput {
     }
 }
 
-// kind: 0 Route, 1 Forwarded, 2 Answer, 3 Lost, 4 Ack, 5 Keys.
 fn cut_input(kind: u8, x: u8, y: u8) -> CutInput {
     let old = kid(0u8)
     if kind == 0u8 {
@@ -508,7 +456,6 @@ fn exec_actions(s: Sup, mut out: List[Obs]) {
             }
             continue
         }
-        // Signals and exits may still be reported after the pipe ended.
         list.push(mut out, Sig(op, 1u8))
         list.push(mut out, Sig(op, 2u8))
         list.push(mut out, Exit(op))
@@ -524,7 +471,6 @@ fn sup_actions(s: Sup, mut out: List[Obs]) {
     list.push(mut out, Greet)
     match s.lane {
         ExecLane => exec_actions(s, mut out),
-        // One in-flight start (operation 0) ends and registers again around the bound.
         QueueLane => {
             for k in 0 .. 2u8 {
                 for code in 0 .. 3u8 {
@@ -599,7 +545,6 @@ fn kid_slot(k: u8) -> u64 {
     }
 }
 
-// The model's own transition of its records, from the spec in the header.
 fn spec_step(mut n: Sup, o: Obs) {
     match o {
         Register(op, code, exited) => {
@@ -698,7 +643,6 @@ fn spec_step(mut n: Sup, o: Obs) {
     }
 }
 
-// Pops the head of the start queue while fewer than 64 starts are in flight.
 fn start_next(mut n: Sup) {
     if n.inflight < FULL && list.len(n.want) != 0u64 {
         let _ = list.remove(mut n.want, 0u64)
@@ -747,7 +691,6 @@ fn role_gen(r: launcher.Role) -> Option[u64] {
     }
 }
 
-// One Store holder, and a second only as the serving candidate naming the only holder.
 fn hold_allowed(n: Sup, k: u8, old: Option[u64]) -> bool {
     if list.len(n.holders) == 0u64 {
         return true
@@ -869,9 +812,6 @@ fn decisions(out: List[Eff]) -> List[Eff] {
     take kept
 }
 
-// The spec's EOF rule: Started only when neither an exit (including one in the EOF's own
-// batch) nor a pending KILL or TERM was observed; otherwise Unconfirmed. An exec error is
-// a refusal. Each is one decision for the ended operation.
 fn decides_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
     if prev.lane != ExecLane {
         return true
@@ -912,7 +852,6 @@ fn effect_op(e: Effect) -> u64 {
     }
 }
 
-// An effect always names the operation whose input produced it.
 fn effects_name_their_operation(prev: Sup, o: Obs, next: Sup) -> bool {
     let op = op_of(o)
     for e in effects(next) {
@@ -923,7 +862,6 @@ fn effects_name_their_operation(prev: Sup, o: Obs, next: Sup) -> bool {
     true
 }
 
-// The part of State each input family may change. Hello changes nothing.
 fn inputs_touch_only_their_part(prev: Sup, o: Obs, next: Sup) -> bool {
     let a = clone(prev.m)
     let b = clone(next.m)
@@ -972,8 +910,6 @@ fn spawned(next: Sup) -> List[(u8, u8)] {
     take out
 }
 
-// A start leaves the queue in the order of its first request, with its grown signal, and
-// only while fewer than 64 starts are in flight.
 fn queue_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
     if prev.lane != QueueLane {
         return true
@@ -1004,7 +940,6 @@ fn queue_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
     }
 }
 
-// The step reported exactly this one effect.
 fn is_effect(next: Sup, take e: Effect) -> bool {
     list.len(next.out) == 1u64 && next.out[0u64] == enc(e)
 }
@@ -1017,7 +952,6 @@ fn the_effect(next: Sup) -> Option[Effect] {
     Some(clone(out[0u64]))
 }
 
-// The latest selection per group incarnation; an older cut is refused.
 fn front_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
     if prev.lane != FrontLane {
         return true
@@ -1064,7 +998,6 @@ fn same_set(a: List[u8], b: List[u8]) -> bool {
     true
 }
 
-// While the fence is held a release is deferred; the fence's end applies each once.
 fn collection_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
     if prev.lane != FenceLane {
         return true
@@ -1096,8 +1029,6 @@ fn collection_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
     }
 }
 
-// The abstract shape of a cutover decision: 0 forward, 1 refused, 2 results by reply code,
-// 3 held keys.
 fn cut_shape(d: CutDecision) -> (u8, List[u8]) {
     match d {
         Forward => (0u8, list.new()),
@@ -1188,7 +1119,6 @@ fn cutover_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
     cut_shape(decision) == cut_wanted(prev, kind, x, y)
 }
 
-// A row as the model records it, from a reported ChildState.
 fn kid_row(row: launcher.ChildState) -> (u8, bool, bool) {
     let phase = match row.phase {
         Pending => 1u8,
@@ -1305,7 +1235,6 @@ fn drained_in_batch(prev: Sup, o: Obs, next: Sup) -> bool {
     }
 }
 
-// A queued start leaves with a signal that grew while it waited at the bound.
 fn queued_start_grew(prev: Sup, o: Obs, next: Sup) -> bool {
     match o {
         Abort(_) => false,
@@ -1423,7 +1352,6 @@ fn lane(l: Lane) -> Sup {
     }
     let mut m = empty_mirror()
     let mut inflight = 0u64
-    // The queue lane starts at the bound: 64 starts in flight, operation 0 among them.
     if l == QueueLane {
         for op in 0 .. FULL {
             list.push(mut m.pending, Row(op: op, signal: 0u8, exited: false))
@@ -1517,8 +1445,6 @@ fn supervision_model() -> std.model.Model[Sup, Obs] {
     )
 }
 
-/// bug: The supervisor decides an input against launch.md "The launcher": it promotes a child to Started on exec-pipe EOF after seeing its exit or a pending KILL or TERM, starts a queued child out of order, past 64 in flight or with a shrunken signal, accepts an older front cut, grants a third or unnamed Store holder, ends a release under the collection fence or loses a deferred one, replays a cutover under another command or reports an answer twice, or lists, answers or accepts an opening outside the inventory and proof rules; or an input changes state outside its own part.
-/// oracle: The model's own record of each input family, stated from launch.md "The launcher", Collect and Launch; std.model closes every interleaving of all 21 inputs within each family from its own initial state, and a frame law proves the families independent.
 @test
 fn supervision_turn_closed() -> Result[(), ()] {
     std.model.check(

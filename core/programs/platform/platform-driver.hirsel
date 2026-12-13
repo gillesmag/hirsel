@@ -1,12 +1,3 @@
-// The host's driver (§14.3 "Due times", §14.5): one queue of inputs, in which the
-// launcher's events arrive in stream order beside the due-time and backoff alarms. The
-// driver owns both waits: after every input it re-arms each on the host's current timer,
-// one wall-time alarm on the earliest unqueued due time or admission deadline, and one
-// monotonic alarm on the earliest backoff retry. Neither polls.
-// One input to the host's loop: a launcher event, a timer, the launcher session's end, an
-// operator connection accepted on operator.sock, one operator frame on connection `conn`,
-// that connection's end as read or written (its writer ended, flushed or failed), or one
-// answer frame's completion on connection `conn` with its byte length.
 pub type Input: send =
     Got(launcher.Event)
     | DueAt(u64)
@@ -42,7 +33,6 @@ pub fn driver(tasks: Tasks, c: Clock, take to: Sender[Input]) -> Driver {
     Driver(wall: None, mono: None, tasks: tasks, clock: c, to: take to)
 }
 
-// What each wait is armed on.
 pub fn armed(d: Driver) -> Timers {
     let wall = match d.wall {
         Some(a) => Some(a.at),
@@ -55,7 +45,6 @@ pub fn armed(d: Driver) -> Timers {
     Timers(wall_ms: wall, mono_ns: mono)
 }
 
-// Applies one input and re-arms both waits. A due or retry alarm is a tick at `now`.
 pub fn step(
     mut h: Host,
     mut d: Driver,
@@ -96,8 +85,6 @@ pub fn step(
     take out
 }
 
-// Re-arms both waits on the host's timers; the driver calls it after every input, and an
-// operator's request calls it after its commit.
 pub fn settle(mut d: Driver, h: Host) waits {
     let want = timers(h)
     let wall = replace(mut d.wall, None)
@@ -118,7 +105,6 @@ pub fn settle(mut d: Driver, h: Host) waits {
     }
 }
 
-// Keeps a wait already armed on `want`, and cancels any other.
 fn arm(take prior: Option[Armed], want: Option[u64]) -> Option[Armed] waits {
     let Some(take held) = take prior else {
         return None
@@ -137,9 +123,6 @@ pub fn stop(take d: Driver) waits {
     let _ = arm(take mono, None)
 }
 
-// Timer driver for an in-process `platform.local` host (§14.9): carries only
-// due-time and retry wakeups without pulling `platform.Input` or operator/fleet
-// dispatch into `local.Door`.
 pub opaque type LocalDriver {
     wall: Option[Armed],
     mono: Option[Armed],
@@ -740,8 +723,6 @@ fn local_launch_or_retry(
     }
 }
 
-// An unsuccessful start (§14.5 "Failing and backoff"): retried at once the first time,
-// then after the configured doubling delay. The row stays Dirty and keeps its slot.
 fn unsuccessful(
     mut h: Host,
     name: String,
@@ -781,8 +762,6 @@ fn retry_or_report_start(
             },
         }
     }
-    // The start is not retried at once: a request waiting for this group's Store to open
-    // ends now with the start failure instead of waiting for a later start.
     start_failed(mut h, name, why)
 }
 
@@ -992,10 +971,6 @@ fn local_ended(
     list.push(mut out, Acknowledge(clone(c)))
 }
 
-// Transient shard capacity refusal (`PackCapacity`) is not a crash: never charge crash
-// backoff, never mark the group failing, never emit an immediate retry `Start`, and release a
-// freshly-claimed `Dirty` slot back to `Clean(prior_due)`. A group that was already `Dirty`
-// before this launch stays `Dirty` (§14.4) and queues for retry once capacity frees up.
 fn local_capacity_refused(mut h: Host, name: String, gen: u64, now: Now) waits {
     let mut v = vol_read(h, name)
     let activated = replace(mut v.activated_due, None)
@@ -1288,9 +1263,6 @@ fn place_horizon_time_ask(
         list.push(mut out, Command(clone(c), HostHorizonTime(ask, HorizonTimeNoPolicy)))
         return
     }
-    // The scope is the one the Place's signed Order pinned, never one derived again from rows
-    // that change (9431 SPEC §4.1). A group with no Place has no policy; a Place row without a
-    // whole scope is answered unavailable, so the child keeps its history.
     let scope = match pinned_scope(h, name) {
         Ok(Some(take scope)) => take scope,
         Ok(None) => {
@@ -1508,8 +1480,6 @@ fn local_reconcile(
     local_due_wakes(mut h, now, mut out)
 }
 
-// Launcher events an in-process `platform.local` host produces (§14.9).
-// Narrower than `event`: no deploys, captures, classes, operator, fleet or GC.
 pub fn local_event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Request] waits {
     h.clock_s = now.wall_ms / 1000u64
     h.observed_ms = now.wall_ms
@@ -1630,8 +1600,6 @@ pub fn local_tick(mut h: Host, mut d: LocalDriver, now: Now) -> List[launcher.Re
     take reqs
 }
 
-// A revoked release cannot serve on a retry. Its fenced Store-control probe can
-// still resolve a cold cut while the deploy is undecided.
 fn retry_allowed(h: Host, name: String) -> bool waits {
     if due_template_held(h, name) && !class_wake_failed(h, name) {
         return true
@@ -1645,8 +1613,6 @@ fn retry_allowed(h: Host, name: String) -> bool waits {
     }
 }
 
-// The due-time wait follows the minimum of the due index without the queued rows; the
-// backoff timer follows the earliest retry (§14.3, §14.5).
 pub fn timers(h: Host) -> Timers waits {
     let read_handle = result.unwrap(store.reader(h.db))
     let mut wall: Option[u64] = None
@@ -1779,7 +1745,6 @@ fn expire_admissions(mut h: Host, now_ms: u64, mut out: List[launcher.Request]) 
     }
 }
 
-// Wakes every Clean row whose due time has passed, in due order.
 fn due_wakes(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
     let read_handle = result.unwrap(store.reader(h.db))
     let mut due: List[DueKey] = list.new()

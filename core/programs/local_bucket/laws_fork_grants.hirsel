@@ -1,6 +1,3 @@
-// Service-level grants for two simultaneous fork scratch attempts and a child's Store
-// opener. The control principal observes object contents independently of the
-// principals performing each request.
 @test
 fn fork_grants_isolate_scratch_and_opener(
     root: Dir,
@@ -74,7 +71,6 @@ fn fork_grants_isolate_scratch_and_opener(
         let response = fork_http(mut engine, "CTRL", control, "GET", path, false)
         assert(response.status == 200u16 && body_text(engine, response) == "data")
     }
-    // A scratch grant writes create-only: an endpoint ignoring conditions refuses it.
     local_bucket.push_fault(mut engine, IgnoreConditions)
     assert(fork_http(mut engine, "B", b, "PUT", bkey, true).status == 403u16)
     let kept = fork_http(mut engine, "CTRL", control, "GET", bkey, false)

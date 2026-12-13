@@ -3,9 +3,6 @@ pub type ShardSettings {
     place_task_bytes: Option[u64],
 }
 
-// `front_room` is each shard's part of `host.front_bytes`: the grants of the Fronts of
-// its live Places. A start debits its Place's Front grant from it and the Place's end
-// refunds it, beside the Place's charge to the shard's share of `host.place_bytes`.
 type ShardPolicy: cross {
     place_task_bytes: u64,
     front_room: u64,
@@ -28,8 +25,6 @@ fn shard_policy(
     if place_task_bytes == 0 || place_task_bytes > share {
         return Error(Failed("host.shards.place_task_bytes"))
     }
-    // Each shard funds at least one Front of a Place at `host.sessions` whose sockets carry
-    // the frame the default reply bounds fit.
     let least = runner.front_grant_bytes(sessions, 0u64, runner.wire_socket_frame_floor())
         ?=> |_| Failed("host.front_bytes")
     if front_room < least {
@@ -41,14 +36,12 @@ fn shard_policy(
 type LaunchBacking: cross =
     LaunchDisk(Dir)
     | LaunchBucket(LocalBucket)
-    // A streamed Place's slot is its whole bucket Authority, with its op_ms.
     | LaunchStreamedBucket(store.JournalSlot, u64, Option[store.CheckpointSign])
 
 type Launch: cross {
     job: u64,
     name: String,
     backing: LaunchBacking,
-    // The host's move envelope for this start: the claim on the group's row.
     claim: Bytes,
     sizing: PlaceSizing,
     version: u64,
@@ -105,14 +98,11 @@ type ShardSeed[
 
 type Shard {
     to: Client[ShardCommand],
-    // The watcher that starts the shard's task and joins it.
     watcher: Task[()],
     room: u64,
-    // Why the shard's task failed, once its watcher reported it; it then decides nothing.
     failed: Option[String],
 }
 
-// Where a shard's watcher reports the shard's failure.
 type Deaths: send {
     index: u64,
     deaths: Sender[(u64, String)],
@@ -157,8 +147,6 @@ type RunningPlace {
     writer: Option[runner.LiveWriter],
 }
 
-// Wakes the shard once a pin task ends, by any path, failure included. By then the task's
-// answer, or the closed empty slot of a task that has none, waits in its settle slot.
 resource type PinWake {
     req: u64,
     wake: Client[ShardCommand],
@@ -176,12 +164,10 @@ type PinProjectJob: send {
     reader: store.Reader,
     snap: store.Snapshot,
     read: PinRead,
-    // This task's own cap-1 slot, for its one answer.
     settle: Sender[Shared[runner.LivePinResult]],
     wake: Client[ShardCommand],
 }
 
-// A projection the shard spawned: its op and the slot its answer arrives in.
 type PinTask {
     req: u64,
     task: Task[()],
@@ -214,7 +200,6 @@ fn run_pin_project(take job: PinProjectJob) -> () waits {
         Ok(take out) => PinProjected(take out),
         Error(take why) => PinFailed(PinStore(take why)),
     }
-    // The slot is this task's own and takes its one answer; Closed means the shard has ended.
     match channel.try_send(settle, pin_result(take answer)) {
         Ok(()) => (),
         Error(Closed(_)) => (),
@@ -223,9 +208,6 @@ fn run_pin_project(take job: PinProjectJob) -> () waits {
     let _ = take guard
 }
 
-// Answers each ended pin task's op and joins the task: with the answer it left in its slot,
-// or PinCapacity for a task that ended without one (it ran out of its budget or failed).
-// False once `events` has closed.
 fn settle_pins(mut pins: List[PinTask], events: Client[runner.PlaceEvent]) -> bool waits {
     let mut i = 0u64
     while i < list.len(pins) {
@@ -259,7 +241,6 @@ type ForwardPlaces: send {
     to: Sender[In],
 }
 
-// The unseeded maker has nothing to copy across the unit boundary.
 pub fn factory[G: send, H: shareable + inert + send, S: send, A: shareable + send](
     make: fn(take Supplied) -> Result[runner.PlaceConfig[G, H, S, A], Capacity],
 ) -> Factory[()] {
@@ -282,7 +263,6 @@ fn shard_factory[T: cross, G: send, H: shareable + inert + send, S: send, A: sha
     make: Make[T, G, H, S, A],
     copy_seed: fn(T) -> T,
 ) -> Factory[T] {
-    // The shard runs as a unit under a watcher in the host's unit, which joins it.
     let launch = fn(
         take entry: ShardLaunch[T],
         take report: Deaths,
@@ -311,8 +291,6 @@ fn shard_factory[T: cross, G: send, H: shareable + inert + send, S: send, A: sha
     Factory(launch: take launch, copy_seed: copy_seed)
 }
 
-// Each helper has a separate control allowance for its root, connection and
-// registrations, plus room for the task headers and handles of its live places.
 fn shard_overhead(max_places: u64, shard: ShardPolicy) -> Result[u64, Refused] {
     let header = option.unwrap(charge.task(bytes[()], 0u64))
     let per_child = header
@@ -387,21 +365,12 @@ fn start_shards[T: cross](
     Ok((take shards, take forwarding))
 }
 
-// A watcher's own bytes beside the shard it starts: the joined causes' text until the
-// actor takes it.
 const SHARD_WATCH_BYTES: u64 = 16384u64
 
-// What each shard's watcher adds to the host's own bytes: its task and its own room.
 fn watch_overhead() -> u64 {
     option.unwrap(charge.task(bytes[()], 0u64)) + SHARD_WATCH_BYTES
 }
 
-// A shard's task that fails (a `fail` in a start's maker or in start_made, or in a pin op)
-// answers nothing more, and the places it ran end with it. Its watcher reports the failure,
-// so the actor answers the start, the pin ops and the places it held rather than waiting
-// on them. `deaths` has room for every shard's one report, so the report never waits; the
-// wake may be dropped when the actor's inbox is full, and the actor then reads the report
-// after the message it is handling.
 fn watch_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareable + send](
     take w: ShardWatch[T, G, H, S, A],
 ) -> () waits {
@@ -413,7 +382,6 @@ fn watch_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: share
     ) = take w
     let Deaths(index: index, deaths: take deaths, wake: take wake) = take report
     let run: fn(take ShardSeed[T, G, H, S, A]) -> () waits = run_shard
-    // A shard that could not start drops its ready client unsent, which start_shards reads.
     let Ok(take running) = task.spawn_unit(tasks, bytes allowance, take seed, run) else {
         return
     }
@@ -425,8 +393,6 @@ fn watch_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: share
     let mut why = string.from("local: the shard failed: ")
     string.push(mut why, cause)
     if let Ok(()) = channel.try_send(deaths, (index, take why)) {
-        // Wake-only notice: the death report is already queued in `deaths`; if the actor inbox
-        // is full, the actor drains `deaths` right after handling the message already queued.
         // wake-only: a pending wake already wakes the receiver
         let _ = channel.try_send(wake, ShardEnded)
     }
@@ -468,9 +434,6 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
         events: take events,
         ready: take ready,
     ) = take entry
-    // At most one completion per live place, one undecided Start, and queued live pin
-    // operations can wait here. A Start carries its session name and, for Bucket hosts, its
-    // bucket config and optional JournalSlot strings.
     let made: Result[
         (Client[ShardCommand], Inbox[ShardCommand]),
         Capacity,
@@ -486,9 +449,6 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
     let mut pin_tasks: List[PinTask] = list.new()
     let mut front_left = shard.front_room
     while let Ok(take cmd) = conn.receive(commands) {
-        // Every command but Shutdown first answers the pin tasks that have ended, so a
-        // dropped PinTaskDone wake is made up by the command that filled the inbox. On
-        // Shutdown the actor answers the open pin ops itself.
         let stopping = match view cmd {
             Shutdown => true,
             _ => false,
@@ -557,8 +517,6 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
                 if let Error(_) = conn.send(events, take admission) {
                     return
                 }
-                // Capacity-1 one-shot start gate: never full; Closed means the child failed before
-                // waiting on it.
                 match channel.try_send(start_to, ()) {
                     Ok(()) => (),
                     Error(Closed(_)) => (),
@@ -662,7 +620,6 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
                     },
                 }
             },
-            // A wake: the settle above has answered the task that sent it.
             PinTaskDone(_) => (),
             Shutdown => {
                 while let Some(take pin) = list.pop(mut pin_tasks) {
@@ -700,10 +657,6 @@ fn shard_writer(mut running: List[RunningPlace], job: u64) -> Option[runner.Live
     None
 }
 
-// Registers the Place once for this start, in the shard's own task, and moves that
-// activation to the place task. The registration's bytes stay with the shard, so the
-// start's charge counts them and the place task's grant does not. The place task's grant
-// also carries the Front's, which the shard's front room funds, not the start's charge.
 fn start_made[G: send, H: shareable + inert + send, S: send, A: shareable + send](
     take launch: Launch,
     take made: runner.PlaceConfig[G, H, S, A],

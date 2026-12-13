@@ -8,7 +8,6 @@ fn desk_law_ticket(
     fail("desk fixture did not commit")
 }
 
-// Every path below `d` with its kind, size, modification time and file bytes, in walk order.
 fn desk_law_tree(d: Dir) -> Bytes waits {
     let mut out: Bytes = list.new()
     let mut walker = std.dir.walk(d, None)
@@ -34,7 +33,6 @@ fn desk_law_tree(d: Dir) -> Bytes waits {
     take out
 }
 
-// A store of 40 rows, a cell and a log, checkpointed and closed: a Directory source.
 fn desk_law_store(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[Dir, store.Error] waits {
     let mut name = string.with_capacity(64)
     string.push(mut name, "desk-")
@@ -66,9 +64,6 @@ fn desk_law_store(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[Dir, stor
     Ok(dir)
 }
 
-// L-D7 (Directory half): every S2 verb, and every frame `serve` answers, succeeds against a
-// read-only directory fd and writes nothing. Oracles: the fd refuses a create, and the file
-// tree (paths, sizes, modification times and bytes) is the same before and after.
 @test
 fn desk_verbs_write_nothing(
     d: Dir,
@@ -214,8 +209,6 @@ fn desk_verbs_write_nothing(
     Ok(())
 }
 
-// T13: persisted scrub-round history appears in `hirsel store stats` with the exact operator
-// receipt line `last complete round: versions a..b, N bytes, E errors`.
 @test
 fn stats_prints_persisted_scrub_round(
     d: Dir,
@@ -318,8 +311,6 @@ fn desk_law_lines(lines: List[String]) -> String {
     take all
 }
 
-// A store whose 40-row table is Tiered and Cold on disk, written at the least share the Tiered
-// plan's floor funds (L70: r = 200,135,528, plus 1 MiB for the rows). Returns that share.
 fn desk_law_tiered_store(
     d: Dir,
     c: Clock,
@@ -356,11 +347,6 @@ fn desk_law_tiered_store(
     Ok((dir, written))
 }
 
-// V5 (a): `store stats` opens at the least share a read-only capture of this Store admits, not
-// a fixed 2 GiB. On a Tiered Store the old 2 GiB open admitted, that share opens, reads every
-// Cold row, and is at most the share the Store was written with. Oracles: the Store's own
-// admission predicate (one byte below the share is `Full(OpeningShare)` naming it), and the
-// hand-derived resident limit, 1 MiB, since 40 rows charge far less (§11.19 "Least funding").
 @test
 fn desk_least_share_opens_tiered(
     d: Dir,
@@ -425,13 +411,11 @@ fn desk_least_share_opens_tiered(
     Ok(())
 }
 
-// One transaction over `t`: each (key, raw width) puts that many bytes, and width 0 deletes.
 fn desk_values_write(
     mut db: store.Db,
     t: store.Table[u64, Bytes],
     take rows: List[(u64, u64)],
 ) -> Result[(), store.Error] waits {
-    // A Tiered table's transaction is bounded (§13.3).
     let wrote = store.run(
         mut db,
         Some(100000u64),
@@ -455,15 +439,6 @@ fn desk_values_write(
     desk_law_ticket(mut db, wrote)
 }
 
-// #28: `stats --values` counts each table's out-of-line values exactly (AP8) from the
-// Directory's Values capture: the cut's row trees, then the journal suffix after the cut.
-// Hand-derived: a raw `Bytes` value of 1,018 bytes is a 1,024-byte stored value and inline;
-// 1,019 bytes is out of line. Tiered "wide" holds keys 0..49 at the cut, the odd keys below 40
-// and keys 40..49 out of line: 30 of 50. After the cut key 50 goes in inline, key 51 out of
-// line, key 1 is overwritten inline, key 0 out of line, and out-of-line key 3 is deleted: 30 of
-// 51, most, so a note follows. Memory "narrow" holds 2 of 3 out of line at the cut and gains an
-// out-of-line key 3 after it: 3 of 4, most, but not Tiered, so no note. The writer closes first,
-// so the suffix is in the journal Describe reads.
 @test
 fn desk_stats_counts_out_of_line_values(
     d: Dir,
@@ -531,7 +506,6 @@ fn desk_stats_counts_out_of_line_values(
     let mut found = 0u64
     let mut folded = false
     for line in lines {
-        // The two commits after the cut are the suffix the count folds.
         folded = folded
             || string.starts_with(line, "journal: ") && string.ends_with(line, " 2 frames")
         if string.starts_with(line, "values ") || string.starts_with(line, "note: ") {
@@ -554,10 +528,6 @@ fn desk_stats_counts_out_of_line_values(
     Ok(())
 }
 
-// V5 (b): `stats --memory BYTES` below the least share is `Underfunded`, naming BYTES and that
-// share, before the open reserves anything; at or above it, BYTES is the share it opens with.
-// Oracle: the least share is the `requested` of the Store's own `Full(OpeningShare)` refusal one
-// byte below it.
 @test
 fn desk_memory_below_minimum_refuses(
     d: Dir,
@@ -589,11 +559,6 @@ fn desk_memory_below_minimum_refuses(
     Ok(())
 }
 
-// V5 (a), content: a Memory Store whose account is above the 1 MiB floor opens at a resident
-// limit of that account, the `account at cut` line `store stats` prints (the Store's Describe,
-// not the opening), and the share stays at most the 256 MiB it was written with. Rows written
-// after the cut sit in the journal tail and replay above that account; the open retries at the
-// replayed account and reads every row.
 @test
 fn desk_least_share_funds_the_account(
     d: Dir,
@@ -694,9 +659,6 @@ fn desk_least_share_funds_the_account(
     Ok(())
 }
 
-// ============================================================================
-// B7 Place fixture helpers and L-D3, L-D4, L-D5 laws (STORE-SPEC §15.3, §15.9)
-// ============================================================================
 const PLACE_DESK_OP_MS: u64 = 30000
 
 const PLACE_DESK_DAY_MS: u64 = 86400000
@@ -726,7 +688,6 @@ fn place_law_hex(hex: Bytes) -> Bytes {
     take out
 }
 
-// RFC 8032 §7.1 TEST 1 key (checkpoint signer in tests; never a real key).
 fn place_law_ck_signer() -> PlaceLawSigner {
     let seed_raw = place_law_hex(
         b"9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
@@ -737,7 +698,6 @@ fn place_law_ck_signer() -> PlaceLawSigner {
     PlaceLawSigner(key, pubkey)
 }
 
-// RFC 8032 §7.1 TEST 2 key (Fleet signer in tests; never a real key).
 fn place_law_fleet_signer() -> PlaceLawSigner {
     let seed_raw = place_law_hex(
         b"4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
@@ -992,9 +952,6 @@ fn place_law_put(
     desk_law_ticket(mut db, wrote)
 }
 
-// B6 oracle: restore `target` from `src` into a fresh Directory via
-// `store.restore_from_source`, open that child, and scan `items` as `KEY "VAL"\n`
-// lines (matching `store rows items`).
 fn place_law_restore_oracle_u64(
     d: Dir,
     c: Clock,
@@ -1104,11 +1061,6 @@ fn place_law_run_move_mount(
     store.open_place_mount(mut src, target)
 }
 
-// L-D3: On a Bucket Place (with retained bases, suffix commits between bases,
-// and a Tiered collection), `rows --at s` matches the exact scan of the child
-// that B6's `store.restore_from_source` publishes (never rounding to a
-// neighbouring base), writes no object, issues no LIST, holds no lease, and on
-// a mid-open `NotFound` re-reads `head` and returns `BelowFloor(floor)`.
 @test
 fn place_desk_mount_matches_restore_oracle(
     d: Dir,
@@ -1126,7 +1078,6 @@ fn place_desk_mount_matches_restore_oracle(
     let cold_c: store.TableDecl[u64, u64] = store.declare_table(mut schema, "cold")?
     let cold = store.finish(mut schema, take cold_c)?
     let _ = store.seal(mut db, take schema)?
-    // Base 1: items = {1: 10, 2: 20, 3: 30}, cold = {10: 100, 20: 200}.
     let w1 = store.run(
         mut db,
         None,
@@ -1149,8 +1100,6 @@ fn place_desk_mount_matches_restore_oracle(
     place_law_checkpoint(mut db)?
     let v_base1 = store.version(store.snapshot(db))
     std.clock.sleep_ns(c, 5000000)
-    // Suffix commit v_mid (strictly between Base 1 and Base 2):
-    // update 1 -> 11, delete 2, add 9 -> 90.
     let w_mid = store.run(
         mut db,
         Some(10000u64),
@@ -1165,7 +1114,6 @@ fn place_desk_mount_matches_restore_oracle(
     desk_law_ticket(mut db, w_mid)?
     let v_mid = store.version(store.snapshot(db))
     std.clock.sleep_ns(c, 5000000)
-    // Another commit before Base 2, then Base 2 checkpoint, then tip commit.
     place_law_put_bounded(mut db, items, 4u64, 40u64)?
     place_law_offer_time(db, fleet, r, PLACE_DESK_T0 + PLACE_DESK_HOUR_MS)?
     place_law_checkpoint(mut db)?
@@ -1174,7 +1122,6 @@ fn place_desk_mount_matches_restore_oracle(
     place_law_put_bounded(mut db, items, 5u64, 50u64)?
     let v_tip = store.version(store.snapshot(db))
     store.close(take db)?
-    // Resolve exact RestorePoints for v_base1, v_mid, v_base2 so we have exact `at` and `token`.
     let mut plan_src = place_law_source(sim, tasks, 20, "pA/", ck)
     let Ok(RestorePresent(pt_mid)) = store.plan_restore(mut plan_src, Version(0, v_mid)) else {
         fail("L-D3: plan_restore(v_mid) was not Present")
@@ -1186,7 +1133,6 @@ fn place_desk_mount_matches_restore_oracle(
         fail("L-D3: plan_restore(v_base2) was not Present")
     }
     place_law_drop_source(take plan_src)
-    // B6 oracle scans for v_base1, v_mid, v_base2 and Latest.
     let mut ora_src = place_law_source(sim, tasks, 22, "pA/", ck)
     let oracle_b1 = place_law_restore_oracle_u64(
         d,
@@ -1220,7 +1166,6 @@ fn place_desk_mount_matches_restore_oracle(
     if oracle_mid == oracle_b1 || oracle_mid == oracle_b2 {
         fail("L-D3 fixture: v_mid must differ from both neighbouring bases")
     }
-    // Now run desk verbs between markers so we prove ZERO PUT/DELETE/LIST.
     place_law_mark(sim, tasks, 30, "ld3-start")
     let mut desk_src = place_law_source(sim, tasks, 32, "pA/", ck)
     let selectors: List[
@@ -1267,7 +1212,6 @@ fn place_desk_mount_matches_restore_oracle(
             )
         }
     }
-    // Verify Tiered Cold rows, inspect, inspect --schema and stats through the mount.
     let mut cold_lines: List[String] = list.new()
     let mut extra_errs: List[String] = list.new()
     let cold_res = place_desk_verb(
@@ -1336,7 +1280,6 @@ fn place_desk_mount_matches_restore_oracle(
     let report = s3.bucket.finish(take sim)
     place_law_check_window_requests(report, "ld3-start", "ld3-end", false, "L-D3")
 
-    // Mid-open NotFound -> re-read `head` -> `BelowFloor(floor)` (never Corrupt).
     let sim_move = s3.bucket.start(tasks, c, s3.bucket.spec(3047302))
     let mut mdb = place_law_open_writer(sim_move, c, tasks, r, 40, "pM/", ck, fleet, 2)?
     let mut msc = store.declare(mdb, Migrate)?
@@ -1363,7 +1306,6 @@ fn place_desk_mount_matches_restore_oracle(
         s3.deadline_after_ms(obs, PLACE_DESK_OP_MS),
     )
     let _ = result.unwrap(take hf1)
-    // Resolve base 1 token so we know base 1's entry key and advance horizon past it.
     let mut ms1 = place_law_source(sim_move, tasks, 44, "pM/", ck)
     let Ok(RestorePresent(mpt1)) = store.plan_restore(mut ms1, Version(0, mv1)) else {
         fail("L-D3 move: base 1 not Present before reclaim")
@@ -1488,10 +1430,6 @@ type DeskDiffV1: codec was store_desk.DeskDiffV0 {
     extra: String = "v1"
 }
 
-// L-D4: On a Bucket Place, `diff` uses `plan changes` when both boundaries
-// share one base and `plan merge` across bases, and both plans print identical
-// lines (forward and reversed), including updates, deletes, trimmed Log spans
-// and schema-only changes.
 @test
 fn place_desk_diff_plans_agree(
     d: Dir,
@@ -1510,7 +1448,6 @@ fn place_desk_diff_plans_agree(
     let ev0 = store.declare_log(mut sc0, "events", std.codec.of_string(), Forever)?
     let cfg0 = store.declare_cell(mut sc0, "config", std.codec.of_u64())?
     let _ = store.seal(mut db, take sc0)?
-    // Checkpoint Base 1 before `wa` so both `wa` (ver_a) and `wb` (ver_b) share Base 1!
     place_law_checkpoint(mut db)?
     let wa = store.run(
         mut db,
@@ -1532,7 +1469,6 @@ fn place_desk_diff_plans_agree(
     )?
     desk_law_ticket(mut db, wa)?
     let ver_a = store.version(store.snapshot(db))
-    // Same base (Base 1) suffix commit `b`: update 1, delete 2, add 4, trim log < 2, append e3.
     let wb = store.run(
         mut db,
         None,
@@ -1552,7 +1488,6 @@ fn place_desk_diff_plans_agree(
     )?
     desk_law_ticket(mut db, wb)?
     let ver_b = store.version(store.snapshot(db))
-    // Evolve schema + checkpoint -> Base 2 -> commit `c`.
     let mut sc1 = store.declare(db, Migrate)?
     let c1: std.codec.Codec[DeskDiffV1] = std.codec.of()
     let ct1 = store.declare_table_with(mut sc1, "items", std.codec.key_u64(), take c1)?
@@ -1586,7 +1521,6 @@ fn place_desk_diff_plans_agree(
     let mut src = place_law_source(sim, tasks, 32, "pD/", ck)
     let diff_args_explain = DiffArgs(collection: None, kind: None, explain: true, json: false)
     let diff_args_plain = DiffArgs(collection: None, kind: None, explain: false, json: false)
-    // 1. Forward same-base diff (a -> b): plan changes == forced plan merge.
     let mut fwd_changes: List[String] = list.new()
     let mut errs: List[String] = list.new()
     if let Error(
@@ -1658,7 +1592,6 @@ fn place_desk_diff_plans_agree(
     place_law_drop_session(take fs_fwd)
     place_law_drop_session(take ts_fwd)
     place_law_drop_pair(take pair_fwd)
-    // 2. Reversed same-base diff (b -> a): plan changes == forced plan merge.
     let mut rev_changes: List[String] = list.new()
     if let Error(
         _,
@@ -1714,7 +1647,6 @@ fn place_desk_diff_plans_agree(
     place_law_drop_session(take fs_rev)
     place_law_drop_session(take ts_rev)
     place_law_drop_pair(take pair_rev)
-    // 3. Cross-base diff (a -> c): chooses `plan merge` and reports all changes.
     let mut cross_out: List[String] = list.new()
     if let Error(
         _,
@@ -1749,10 +1681,6 @@ fn place_desk_diff_plans_agree(
     Ok(())
 }
 
-// L-D5: Every non-`Present` outcome (`Past`, `Future`, `BelowFloor`, `NoData`,
-// `VersionAbsent`, `InGap`) refuses with its boundary evidence and reads ZERO
-// pack or locator objects after planning (and emits zero stdout); a Directory
-// refuses `--since` with `NoWindow`.
 @test
 fn place_desk_refusals_read_no_rows(
     d: Dir,
@@ -1768,7 +1696,6 @@ fn place_desk_refusals_read_no_rows(
     let created: store.TableDecl[u64, u64] = store.declare_table(mut schema, "items")?
     let items = store.finish(mut schema, take created)?
     let _ = store.seal(mut db, take schema)?
-    // Base 1 (to be reclaimed below horizon).
     place_law_put(mut db, items, 1u64, 10u64)?
     place_law_checkpoint(mut db)?
     let v_b1 = store.version(store.snapshot(db))
@@ -1777,8 +1704,6 @@ fn place_desk_refusals_read_no_rows(
         fail("L-D5: base 1 not Present before horizon advance")
     }
     place_law_drop_source(take src0)
-    // Base 2, then fork a branch after Base 2 so the fork's birth is covered
-    // even after Base 1 leaves the horizon.
     place_law_offer_time(db, fleet, r, PLACE_DESK_T0 + PLACE_DESK_HOUR_MS)?
     place_law_put(mut db, items, 2u64, 20u64)?
     place_law_checkpoint(mut db)?
@@ -1796,7 +1721,6 @@ fn place_desk_refusals_read_no_rows(
         },
     )?
     desk_law_ticket(mut db, wf)?
-    // Base 3 at T0 + 2h, then Base 4 at T0 + 2h + 2d so horizon moves past Base 1!
     place_law_offer_time(db, fleet, r, PLACE_DESK_T0 + 2 * PLACE_DESK_HOUR_MS)?
     place_law_put(mut db, items, 3u64, 30u64)?
     place_law_checkpoint(mut db)?
@@ -1819,7 +1743,6 @@ fn place_desk_refusals_read_no_rows(
     }
     place_law_drop_source(take plan_src)
     let floor_text = result.unwrap(store.encode_restore_token(floor_tok))
-    // Mark start: every call below must refuse with zero stdout and ZERO pack/locator reads!
     place_law_mark(sim, tasks, 30, "ld5-start")
     let mut src = place_law_source(sim, tasks, 32, "pR/", ck)
     let cases: List[
@@ -1917,7 +1840,6 @@ fn place_desk_refusals_read_no_rows(
             }
         }
     }
-    // Also verify `diff` where `--to` is non-Present reads zero packs.
     let mut diff_out: List[String] = list.new()
     let mut diff_err: List[String] = list.new()
     match place_desk_diff(
@@ -1939,10 +1861,8 @@ fn place_desk_refusals_read_no_rows(
     place_law_drop_source(take src)
     place_law_mark(sim, tasks, 34, "ld5-end")
     let report = s3.bucket.finish(take sim)
-    // forbid_packs = true: ZERO `p-` or `l-` GETs during all non-Present refusals!
     place_law_check_window_requests(report, "ld5-start", "ld5-end", true, "L-D5")
 
-    // Exact boundary formatting for `InGap` and `VersionAbsent`.
     let mut gap_lines: List[String] = list.new()
     let _ = place_outcome_refused(
         scoped fn(line: String) {

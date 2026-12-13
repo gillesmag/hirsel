@@ -251,7 +251,6 @@ fn restore_digest_arg(argv: Args, at: u64) -> Result[Inline[u8, 32], Exit] {
     Ok(digest)
 }
 
-// Called by the launcher on the Directory opened for the group's store.
 fn restore_receipt_at(target: store.RestoreTarget, argv: Args) -> Result[store.Restored, Exit] {
     let BranchBoundary(branch_id, token) = target else {
         return Error(usage())

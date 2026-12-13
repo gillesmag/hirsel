@@ -47,7 +47,6 @@ fn publication_action(
     Ok(())
 }
 
-// The distribution links this closed adapter directly into the retain receiver.
 pub fn retain(
     from: Dir,
     c: Clock,

@@ -1,5 +1,3 @@
-// The Catalog owns every upload. The Hub presents an opaque handle on each call.
-// Only the Catalog can name held generations on the launcher session.
 type ClassAssetSelection: codec + send {
     generation: Inline[u8, 32],
     bytes: u64,

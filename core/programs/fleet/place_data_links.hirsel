@@ -1,26 +1,14 @@
-/// Transport policy settings for the dedicated reliable `hirsel-place-data/1` QUIC service.
 pub type PlaceDataTransportSettings {
-    /// Defaults to 5,000 milliseconds. Zero refuses with PlaceDataIdleTime.
     max_idle_ms: Option[u32],
-    /// Defaults to 16 simultaneous Place-data peer connections. Zero refuses with PlaceDataConnections.
     max_connections: Option[u32],
-    /// Defaults to 1 MiB per link send budget. Values below 65,536 refuse with PlaceDataSendBytes.
     send_bytes: Option[u64],
-    /// Defaults to 64 bidirectional streams per link (1 reserved for control, remaining for sessions). Values below 2 refuse with PlaceDataStreams.
     streams: Option[u32],
-    /// Defaults to 16 concurrent admitted sessions per Place key on one link. Zero or values exceeding data streams refuse with PlaceDataPlaceStreams.
     per_place_streams: Option[u32],
-    /// Defaults to 64 KiB max frame payload. Zero or values exceeding data send budget refuse with PlaceDataFrameBytes.
     frame_bytes: Option[u32],
-    /// Defaults to 256 KiB of receive credit per stream. Zero refuses with PlaceDataStreamWindow.
     stream_window: Option[u64],
-    /// Defaults to 1 MiB of receive credit per link. Values below stream_window refuse with PlaceDataLinkWindow.
     link_window: Option[u64],
-    /// Defaults to 256 KiB aggregate Place-data release/read work per drive round. Values below 1,280 refuse with PlaceDataRoundBytes.
     round_bytes: Option[u64],
-    /// Defaults to 8 disjoint gaps.
     max_gaps: Option[u16],
-    /// Defaults to Cubic.
     congestion_controller: Option[quic.Controller],
 }
 
@@ -61,7 +49,6 @@ pub type PlaceDataError =
     | PlaceDataSessionNotReady
     | PlaceDataUnknownSession
 
-/// Events emitted by `hirsel-place-data/1` links. Nothing on a Place-data link becomes a Fleet `Incoming`.
 pub type PlaceDataEvent =
     PlaceDataUp(node: u64, incarnation: u64)
     | PlaceDataDown(node: u64)
@@ -81,7 +68,6 @@ pub type PlaceDataEvent =
     | PlaceDataSessionReset(node: u64, stream: quic.StreamId, code: u64)
     | PlaceDataWritable(node: u64, stream: quic.StreamId)
 
-/// Lossy `Advanced` hint delivered over `hirsel-fleet-5` datagrams. Carries no authority.
 pub type PlaceHintEvent {
     node: u64,
     incarnation: u64,
@@ -273,12 +259,10 @@ fn place_data_data_send_budget(policy: PlaceDataTransportPolicy) -> u64 noalloc 
     policy.send_bytes - policy.control_reserve_bytes
 }
 
-/// Move Place-data events gathered since the last call into `out`.
 pub fn place_data_events(mut h: HostLinks, mut out: List[PlaceDataEvent]) {
     out = replace(mut h.place_data.events, list.new())
 }
 
-/// Move lossy `Advanced` hints received over `hirsel-fleet-5` datagrams into `out`.
 pub fn place_hints(mut h: HostLinks, mut out: List[PlaceHintEvent]) {
     out = replace(mut h.place_data.hints, list.new())
 }
@@ -361,7 +345,6 @@ fn close_invalid_place_data(mut h: HostLinks) {
     }
 }
 
-/// Register a serving Place target and its durable holding tenure on this host.
 pub fn place_data_register_target(
     mut h: HostLinks,
     take key: Bytes,
@@ -388,7 +371,6 @@ pub fn place_data_register_target(
     Ok(())
 }
 
-/// Authorize a specific remote peer node to open `hirsel-place-data/1` sessions for `key`.
 pub fn place_data_authorize_route(
     mut h: HostLinks,
     key: Bytes,
@@ -410,7 +392,6 @@ pub fn place_data_authorize_route(
     Ok(())
 }
 
-/// Revoke `peer_node`'s route authority for `key` and reset its active sessions for `key`.
 pub fn place_data_revoke_route(mut h: HostLinks, key: Bytes, peer_node: u64) {
     if let Some(take held) = map.remove(mut h.place_data.targets, key) {
         let mut target = take held
@@ -420,7 +401,6 @@ pub fn place_data_revoke_route(mut h: HostLinks, key: Bytes, peer_node: u64) {
     reset_peer_place_sessions(mut h, peer_node, key, PLACE_DATA_RESET_UNAUTHORIZED)
 }
 
-/// Withdraw a serving Place target, resetting every active session for it and notifying peers.
 pub fn place_data_withdraw_target(mut h: HostLinks, key: Bytes) {
     if let Some(take old) = map.remove(mut h.place_data.targets, key) {
         revoke_place_data_tenure(mut h, key, old.tenure)
@@ -502,8 +482,7 @@ fn revoke_place_data_tenure(mut h: HostLinks, key: Bytes, old: PlaceDataTenure) 
     }
 }
 
-/// Send a control message on the peer link's reserved control stream.
-/// Control traffic uses its own reserved send budget and cannot be starved by bulk session data.
+/// Uses its own reserved send budget and cannot be starved by bulk session data.
 pub fn place_data_send_control(
     mut h: HostLinks,
     node: u64,
@@ -548,9 +527,6 @@ pub fn place_data_send_control(
     }
 }
 
-/// Open one ordered bidirectional session stream on `hirsel-place-data/1` toward `node`.
-/// Enforces finite stream count (excluding the reserved control stream), per-Place stream share,
-/// live roster/incarnation, explicit route authority, and target tenure.
 pub fn place_data_open_session(
     mut h: HostLinks,
     node: u64,
@@ -579,7 +555,6 @@ pub fn place_data_open_session(
         map.insert(mut h.place_data.links, node, take link)
         return Error(NotConnected)
     }
-    // Reserve 1 stream strictly for the control stream.
     let data_streams = h.place_data.policy.streams - 1
     if map.len(link.sessions) >= data_streams {
         map.insert(mut h.place_data.links, node, take link)
@@ -651,7 +626,6 @@ pub fn place_data_open_session(
     }
 }
 
-/// Send one ordered application payload frame on an admitted Place-data session stream.
 pub fn place_data_send_frame(
     mut h: HostLinks,
     node: u64,
@@ -713,7 +687,6 @@ pub fn place_data_send_frame(
     }
 }
 
-/// Cleanly close one Place-data session stream with `code`.
 pub fn place_data_close_session(
     mut h: HostLinks,
     node: u64,
@@ -747,7 +720,6 @@ pub fn place_data_close_session(
     Ok(())
 }
 
-/// Reset both directions of one Place-data session stream (ordinary per-session loss).
 pub fn place_data_reset_session(
     mut h: HostLinks,
     node: u64,
@@ -874,7 +846,6 @@ fn accept_place_data(mut h: HostLinks, c: quic.ConnectionHandle) -> bool {
     let mut control_pending = false
     let mut stream_kinds: Map[quic.StreamId, PlaceDataStreamKind] = map.new()
     if dialer(h, m.node) {
-        // The dialer opens the one reserved bidirectional control stream immediately.
         if let Ok(ctrl) = quic.open(mut h.ep, c, true) {
             let codec: std.codec.Codec[PlaceDataControl] = std.codec.of()
             if let Ok(
@@ -947,7 +918,6 @@ fn place_data_refill_reads(mut h: HostLinks) {
 }
 
 fn place_data_due_release(h: HostLinks) -> Option[u64] noalloc {
-    // Give links with reserved control frames priority over bulk data links.
     let mut ctrl_next: Option[u64] = None
     let mut ctrl_wrap: Option[u64] = None
     let mut next: Option[u64] = None
@@ -994,7 +964,6 @@ fn place_data_has_pending(h: HostLinks) -> bool noalloc {
     false
 }
 
-/// Release at most one bounded Place-data burst after Fleet control has committed.
 fn place_data_release_turn(
     mut h: HostLinks,
     clock: Clock,
@@ -1117,7 +1086,6 @@ fn place_data_on_stream_lost(
     }
     let is_control = link.control == Some(s)
     if is_control {
-        // Losing the reserved control stream invalidates the link.
         quic.close(mut h.ep, link.handle, 2, b"place-data control stream lost")
         list.push(mut h.place_data.events, PlaceDataDown(node))
         return
@@ -1128,7 +1096,6 @@ fn place_data_on_stream_lost(
     let _ = map.remove(mut link.rx_buffers, s)
     let _ = map.remove(mut link.stream_kinds, s)
     map.insert(mut h.place_data.links, node, take link)
-    // Ordinary per-session loss: never replay or affect sibling streams.
     list.push(mut h.place_data.events, PlaceDataSessionReset(node, stream: s, code))
 }
 
@@ -1165,7 +1132,6 @@ fn place_data_admit_open(
     let Some(target) = map.get(h.place_data.targets, open.place_key) else {
         return Error(PlaceDataUnavailable)
     }
-    // Actual route authority check: a roster pin alone is never sufficient.
     let Some(granted) = map.get(target.authorized, peer_node) else {
         return Error(PlaceDataDenied)
     }
@@ -1253,7 +1219,6 @@ fn place_data_on_readable(mut h: HostLinks, c: quic.ConnectionHandle, s: quic.St
         map.insert(mut h.place_data.links, node, take link)
         return
     }
-    // Determine stream kind from first byte if not yet known.
     let kind = match option.copied(map.get(link.stream_kinds, s)) {
         Some(k) => k,
         None => {

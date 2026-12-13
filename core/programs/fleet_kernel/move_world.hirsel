@@ -1,6 +1,3 @@
-// One Place, three nodes, fixed incarnations, and an atomic objects@1 head.
-// Election and node availability are outside this FLT-2 model. A head poll samples
-// the register on delivery, as does live_control's read-only settlement path.
 const PLACE: u64 = 7
 
 const FAULT_EPOCHS: u64 = 3
@@ -15,13 +12,10 @@ const FAULT_PERMITS: u64 = 2
 
 const CLEAN_PERMITS: u64 = 3
 
-/// First model-local ID assigned to a Continue attempt.
 pub const FIRST_CONTINUE: u64 = 1001
 
 pub type PersistCut: codec + key = Commit | BeforePersist | AfterPersist
 
-// Actions name attempts and nodes as they occur on a tape, without using queue
-// offsets or the ghost's allocation and search order.
 pub type WorldAction: codec + key =
     Start
     | Move(u64, PersistCut)
@@ -120,8 +114,6 @@ fn initial(max_epoch: u64, faults: bool) -> World {
 }
 
 fn policy() -> move_kernel.Policy {
-    // One slot beyond the two claim sends. Settled history is diagnostic and
-    // the kernel makes no decisions from it.
     result
         .unwrap(move_kernel.resolve(
         move_kernel.Settings(max_outbox: Some(3), max_history: Some(0), barrier_window_ms: None),
@@ -144,7 +136,6 @@ fn add_flight(mut s: World, target: u64, auth: move_kernel.ClaimAuth) {
 }
 
 fn publish(mut s: World, msg: Message) {
-    // Retransmission of an outstanding id or read demand is idempotent.
     if std.model.bag_count(s.net, msg) == 0 {
         std.model.bag_add(mut s.net, msg)
     }
@@ -155,7 +146,6 @@ fn release(mut s: World, actions: List[move_kernel.Action]) {
         match action {
             EmitOutbox(entry) => match entry.cmd {
                 IssueClaim(_, _, _, auth) => {
-                    // A replay of an already executed attempt is a duplicate.
                     if flight_index(s, auth.attempt.lo) != None {
                         publish(mut s, Claim(auth.attempt.lo))
                     }
@@ -278,7 +268,6 @@ fn persisted(
             return true
         }
     }
-    // live_control.head_seen also saves a newly observed head with no open permit.
     if let HeadRead(_) = ev {
         return before.known_head != after.known_head
     }
@@ -298,7 +287,6 @@ fn controller(mut s: World, ev: move_kernel.Event, cut: PersistCut, forget_permi
         return
     }
     if cut != BeforePersist {
-        // The persisted outbox, independently of Observe, creates a pending CAS.
         for entry in next.outbox {
             if entry.id >= s.kernel.next_outbox_id {
                 if let IssueClaim(target, _, _, auth) = entry.cmd {
@@ -380,8 +368,6 @@ fn actions(s: World, mut out: List[WorldAction]) {
                 if target == s.kernel.incumbent_node {
                     continue
                 }
-                // The live shell refreshes the head before a primary. Keep offering
-                // requests while permits are open to check the kernel's refusal.
                 if (permit_budget && s.kernel.known_head == s.head) || permits != 0 {
                     list.push(mut out, Move(target, Commit))
                     if may_crash(s, request(s, target, false)) {
@@ -431,7 +417,6 @@ fn actions(s: World, mut out: List[WorldAction]) {
                 }
             }
         }
-        // A retransmitted packet can arrive even after its permit has settled.
         if s.kernel.next_attempt_seq > 1 {
             list.push(mut out, Duplicate(s.kernel.next_attempt_seq - 1))
         }
@@ -628,7 +613,6 @@ fn show(act: WorldAction, mut out: String) {
     show_cut(cut, mut out)
 }
 
-/// The bounded V1 move protocol over the controller reducer and register.
 pub fn world_model(max_epoch: u64, faults: bool) -> std.model.Model[World, WorldAction] {
     model(max_epoch, faults, false)
 }

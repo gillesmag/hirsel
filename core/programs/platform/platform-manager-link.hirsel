@@ -1,5 +1,3 @@
-// A manager's link checks its own serving registry. Only the ticket and the authority
-// to release its answer survive dispatch. The launcher retains the birth and cutoff.
 type ManagerLink: send {
     child: launcher.Child,
     n: u64,

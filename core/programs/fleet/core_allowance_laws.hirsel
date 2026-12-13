@@ -1,4 +1,3 @@
-// FLT-4. Exercise controller transactions and the live MoveReport delivery path.
 fn core_placement(
     id: u8,
     place: u64,
@@ -27,8 +26,6 @@ fn core_offers(mut cl: MoveCluster, clock: Clock, random: Random, one: u32, two:
     }
 }
 
-/// bug: accepting Pool with positive cores, or ranking an unfunded node.
-/// oracle: InvalidRequest before any row changes, then automatic placement on node 2.
 @test
 fn fleet_core_allowances_require_process(
     network: Net,
@@ -52,8 +49,6 @@ fn fleet_core_allowances_require_process(
     move_done(take cl)
 }
 
-/// bug: batch, co-move or controller reconstruction loses an incumbent or permit debit.
-/// oracle: only two seats on node 1, one permit on node 2, and one refund at settlement.
 @test
 fn fleet_core_allowances_batch_move_restart(
     network: Net,
@@ -133,8 +128,6 @@ fn fleet_core_allowances_batch_move_restart(
     move_done(take cl)
 }
 
-/// bug: a drain forgets the Place's core grant.
-/// oracle: the drain remains held until the target reports a whole free core.
 @test
 fn fleet_core_allowances_drain(
     network: Net,
@@ -165,8 +158,6 @@ fn fleet_core_allowances_drain(
     move_done(take cl)
 }
 
-/// bug: changing core grants selects warm replacement, or Stage reuses OLD's reservation.
-/// oracle: both changes select cold, unchanged requires a full second slice before cutover.
 @test
 fn fleet_core_allowances_upgrade(
     network: Net,

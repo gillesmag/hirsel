@@ -79,7 +79,6 @@ pub fn recurse(n: u64) -> u64 {
     count(n)
 }
 
-// A described function's revision is read through its descriptor's carrier distance.
 pub fn revision_length(n: u64) -> u64 {
     match code.revision(code.describe(count)) {
         Some(revision) => list.len(revision) + n,
@@ -284,8 +283,6 @@ pub fn cycle_allocations(iterations: u64) -> u64 {
     total + list.capacity(large)
 }
 
-// Holds `n` small blocks live at once. The allocation law in the
-// `wasm_compute` example reads its Wasm fuel at two sizes.
 pub fn hold_blocks(n: u64) -> u64 {
     let mut held: List[Bytes] = list.with_capacity(n)
     let mut i: u64 = 0
@@ -297,10 +294,6 @@ pub fn hold_blocks(n: u64) -> u64 {
     list.len(held)
 }
 
-// Two freed blocks share one free list: `near` (984 bytes) sits at its head
-// and cannot hold `last` bytes, `far` (1100 bytes) sits behind it and can.
-// `fill` takes the rest of memory, so when `last` is asked for, `far` is the
-// only free block that fits.
 pub fn scattered_fit(fill: u64, last: u64) -> u64 {
     let s0: Bytes = list.with_capacity(16)
     let mut far: Bytes = list.with_capacity(1100)
@@ -321,8 +314,6 @@ pub fn scattered_fit(fill: u64, last: u64) -> u64 {
     total + list.capacity(far) + list.capacity(near)
 }
 
-// `n` blocks stay live while `scopes` byte bounds each return a block of
-// their own to the caller.
 pub fn retag_blocks(n: u64, scopes: u64) -> u64 {
     let mut held: List[Bytes] = list.with_capacity(n + scopes)
     let mut i: u64 = 0
@@ -460,8 +451,6 @@ pub fn native_fingerprint(out: Stdout) -> Result[(), Exit] waits {
     Ok(())
 }
 
-// The machine of the ABI law. Its one block is the cell storage, so held bytes
-// are eight times the list's capacity.
 pub type Tally {
     cells: List[u64]
 }
@@ -500,8 +489,6 @@ pub fn m5_sum(tally: Tally, take extra: List[u64]) -> u64 {
     list.sum(tally.cells) + list.sum(extra)
 }
 
-// Each failure crosses a live copy of the cells and a decoded argument. A
-// `how` above two is the length of the result before those two lengths.
 pub fn m6_fail(tally: Tally, how: u64, take extra: List[u64]) -> Bytes {
     let scratch: List[u64] = clone(tally.cells)
     if how == 0 {
@@ -519,8 +506,7 @@ pub fn m6_fail(tally: Tally, how: u64, take extra: List[u64]) -> Bytes {
     take out
 }
 
-// Keep the message and states in static or inline storage so the byte bound
-// covers the operation itself. A portable kernel has no guest allocations.
+// Keep message and states in static/inline storage so the byte bound covers only the operation.
 fn digest_budget(op: u64, cap: u64) -> bool {
     let input =
         b"01234567012345670123456701234567012345670123456701234567012345670123456701234567012345670123456701234567012345670123456701234567"
@@ -574,7 +560,6 @@ fn digest_budget(op: u64, cap: u64) -> bool {
 }
 
 pub fn digest_accounting() -> u64 {
-    // One call step, plus the work table's charge for a 128-byte input.
     let steps: Inline[u64, 11] = [2, 5, 2, 2, 2, 2, 1, 1, 1, 2, 2]
     for op in 0u64 .. 11 {
         let exact = steps[op]
@@ -663,7 +648,6 @@ fn payer_leaf(scoped_exit: bool) -> u64 {
 
 fn payer_held(mut hole: Bytes, depth: u64, scoped_exit: bool) -> u64 {
     if depth == 0 {
-        // Leave the first-fit allocator a hole before all the live blocks.
         hole = list.new()
         return payer_leaf(scoped_exit)
     }
@@ -671,7 +655,6 @@ fn payer_held(mut hole: Bytes, depth: u64, scoped_exit: bool) -> u64 {
     let mut frame: Bytes = list.new()
     list.push(mut frame, 1)
     let sum = payer_held(mut hole, depth - 1, scoped_exit)
-    // Keep a lent record as well as a disjoint heap block live during the call.
     let old = exchange_payer_frame(mut frame)
     sum + list.capacity(heap) + int.widen(old[0])
 }
@@ -687,7 +670,6 @@ pub fn payer_scale(depth: u64, scoped_exit: bool) -> u64 {
 
 pub fn payer_promotion() -> u64 {
     let grant = bound bytes 8 {
-        // The helper has no byte scope and lends its frame backing to replace.
         payer_owned_frame()
     }
     let mut promoted = result.unwrap(take grant)
@@ -737,9 +719,7 @@ pub fn payer_physical(arg: u64) {
     }
 }
 
-// A layout may name handles compute lacks (cli.md "Compute admission"). No
-// value of one exists, so its drop releases nothing and the fields after it
-// keep their offsets.
+// No value of UdpSocket exists here, so its drop releases nothing and later fields keep their offsets.
 type AbsentWire {
     sock: UdpSocket,
     rx: Bytes

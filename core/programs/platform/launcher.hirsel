@@ -1,35 +1,17 @@
-// Module launcher (package store): the control session between the platform host and the
-// launcher (docs/spec/launch.md "The launcher", RUNNER-SPEC v2.27 §14.5).
-//
-// One session runs at a time on the launcher's control socket. Each frame is a u32
-// little-endian length (at most 16 MiB, `MAX_FRAME`), then one value-codec `Request` (host to launcher) or `Event`
-// (launcher to host). Declared variant order fixes the u32 wire tags; the Rust launcher
-// (crates/hirsel-cli/src/launcher/session.rs) mirrors these types, and
-// launcher_wire.hirsel holds the byte vectors both sides check.
-//
-// `Fake` is the launcher's session rules without processes, for the platform host's
-// harness: it answers requests and lets a test end children and make listeners readable.
-// The largest launcher-control frame either side accepts. This is the launcher session
-// protocol's own bound, not the operator socket's.
 pub const MAX_FRAME: u64 = 16777216u64
 
 pub const MAX_MOVE_ENVELOPE: u64 = 4096u64
 
-// A deploy attempt: 16 bytes, `hi` then `lo`, each little-endian.
 pub type Attempt: codec + key + send {
     hi: u64,
     lo: u64
 }
 
-// A group by catalog name and incarnation (§14.1). No identity of an earlier incarnation
-// matches a later one.
 pub type Group: codec + key + send {
     name: String,
     incarnation: u64
 }
 
-// Store holders take the group's next generation. Fleet assigns a reader's
-// generation independently. The other roles name a deploy attempt (§14.1).
 pub type Role: codec + key + send =
     Install(u64)
     | Serving(u64)
@@ -39,7 +21,6 @@ pub type Role: codec + key + send =
     | StoreControl(u64)
     | Reader(u64)
 
-// A child's identity, (group, incarnation, gen or attempt, role).
 pub type Child: codec + key + send {
     group: Group,
     role: Role
@@ -58,7 +39,6 @@ pub type InstallKind: codec + send =
         Option[Bytes],
     )
 
-// The path-style Bucket the catalog composed from enrollment and the signed Place.
 pub type Seat: codec + send {
     endpoint: String,
     aws_region: String,
@@ -66,19 +46,11 @@ pub type Seat: codec + send {
     prefix: String
 }
 
-// Where an assembly's code closure goes before the launcher answers it (fleet.md FLT-6):
-// `seat` is the Fleet's coordinates at `<prefix>code/`, and `prior` names at most two
-// assemblies whose recipes, when present there, cover the members they list.
 pub type CodePrefix: codec + send {
     seat: Seat,
     prior: List[Bytes]
 }
 
-// One `Places` parameter of a Hub's signature: its parameter position, 5-byte class tag,
-// child bound, Catalog drop fence, and the host's resolved key and seed byte limits. Then
-// the class's name, its line's incarnation, its Room policy with the default pool already named, and the
-// owning Hub's tenant (empty without one) and group, which with the Hub's own Store scope
-// its partitioned pools (G-122 §2).
 pub type ClassBound: codec + send {
     param: u32,
     tag: Bytes,
@@ -96,8 +68,6 @@ pub type ClassBound: codec + send {
 
 pub type ServingRoom: codec + send = OwnerPool(String) | RequiredRoom(runner.ResolvedRoom)
 
-// A serving launch is a wake launch: `idle` is its nonzero idle time in milliseconds
-// (§14.4). `candidate` names OLD's `gen` when this child is a cutover's candidate (§14.3).
 pub type Serve: codec + send {
     activation: u64,
     idle: u64,
@@ -112,8 +82,6 @@ pub type Serve: codec + send {
     hub_bindings: Bytes,
 }
 
-// What the child runs, by mode (launch.md "Child modes"). Preview carries OLD's entry
-// list; prepare carries the export name OLD answered.
 pub type Mode: codec + send =
     InstallMode(u64, InstallKind, Bytes)
     | ServingMode(u64, Serve)
@@ -121,27 +89,12 @@ pub type Mode: codec + send =
     | PreviewMode(Attempt, Bytes)
     | PrepareMode(Attempt, String, Bytes)
     | StoreControlMode(u64, runner.StoreControl)
-    // An assigned read replica. No move envelope, journal slot or claimant.
     | ReaderMode(u64, u64)
 
-// A recorded serving launch: the 16-byte recording ID whose catalog pin the host made
-// durable before this start. The launcher writes its tape to `recordings/<ID hex>.tape` in
-// the group's directory (launch.md "Recording a group"); no path crosses this wire.
 pub type Recording: codec + send {
     id: Bytes
 }
 
-// `assembly` is the 32-byte name of the assembly record the child runs. The launcher derives
-// the group's directory from `group` (launch.md "Group directories"); no path crosses this
-// wire. `args` are the program's arguments after the runtime prefix.
-// `generation` is the staged tree's SHA-256 digest. The launcher opens the tree and hands
-// it to the child for its read-only directory grants. An all-zero digest selects no tree.
-// `place` is the Fleet Place and its seat incarnation, set on every launch of a group that has
-// an assignment row and `None` for a group with no Fleet seat. `seat` is the Bucket the
-// launch's Store opens on, set on every mode that opens the Store of a seated group and on a
-// standalone Bucket group's launches (launch.md "Group directories"). `memory` is the group's
-// release memory allowance (a class child's is its line's `memory_bytes`): no workspace widen
-// takes the child's root limit past it (packing.md "Packed Places"), and `None` states none.
 pub type Launch: codec + send {
     group: Group,
     assembly: Bytes,
@@ -156,11 +109,6 @@ pub type Launch: codec + send {
     core_allowances: Option[operator.CoreAllowances]
 }
 
-// What an admission verifies: a recipe R the host attests, streamed in `AdmitData`; a
-// publication R already in the launcher's code store; or source, a `Tree`'s codec bytes,
-// which the launcher publishes with the normal checker and then admits as a publication
-// (launch.md "Publish and assemble"). A source's bool asks for the law gate (launch.md
-// "The law gate"): its tests run in the publish scratch after H and before H is admitted.
 pub type Input: codec + send =
     Attested(Bytes, Bytes)
     | Publication(Bytes)
@@ -170,16 +118,11 @@ pub type Input: codec + send =
     | RecordingOf(Bytes)
     | ApprovedPublication(Bytes, Attempt)
 
-// Submitted source: the files of a workspace whose root holds its `hirsel.hcfg` and
-// `hirsel.lock`, the package directory to publish within it, and the `--grant` and `--dir`
-// values its recipe binds. Paths are relative, `/`-separated and plain. A Hub's
-// `places.Tree` is this tree with no `dirs` and no `required_entries`, and shares its files.
 pub type Tree: codec + send {
     package: String,
     grants: List[String],
     dirs: List[String],
     files: List[places.TreeFile],
-    // WIRE entries the host requires NEW to keep before import.
     required_entries: List[RequiredEntry]
 }
 
@@ -188,8 +131,6 @@ pub type RequiredEntry: codec + send {
     key: Bytes
 }
 
-// A source named by content (launch.md "Source by content"): the Tree's fields with each file
-// as its path, SHA-256 and length. `files` is sorted by path with no repeats.
 pub type Manifest: codec + send {
     package: String,
     grants: List[String],
@@ -214,10 +155,6 @@ pub type ManifestFile: codec + send {
     len: u64
 }
 
-// The single directory name a group's data lives under (launch.md "Group directories"):
-// `a`-`z`, `0`-`9`, `-` and `_` kept, every other byte written `=` and two lower-case hex
-// digits. Distinct names get distinct leaves, and no leaf is `.`, `..` or holds `/`. None
-// for an empty name or a leaf longer than a directory name may be.
 pub fn group_leaf(name: String) -> Option[String] {
     let raw = string.as_bytes(name)
     if list.len(raw) == 0u64 {
@@ -243,8 +180,6 @@ pub fn group_leaf(name: String) -> Option[String] {
     }
 }
 
-// Whether `path` is plain and relative: `/`-separated, with no empty, `.` or `..` component
-// and no NUL.
 fn plain_path(path: String) -> bool noalloc {
     let b = string.as_bytes(path)
     let n = list.len(b)
@@ -268,9 +203,6 @@ fn plain_path(path: String) -> bool noalloc {
     true
 }
 
-// The manifest `b` encodes, if it is one within its limits: files sorted by path with no
-// repeats, no file another's directory, every path plain, every digest 32 bytes, and the
-// lengths within the bound for a newly admitted tree.
 pub fn manifest_of(b: Bytes, source_bytes: u64, manifest_bytes: u64) -> Option[Manifest] {
     if list.len(b) > manifest_bytes {
         return None
@@ -288,7 +220,6 @@ pub fn manifest_of(b: Bytes, source_bytes: u64, manifest_bytes: u64) -> Option[M
         if !plain_path(f.path) || list.len(f.digest) != 32u64 || f.len > source_bytes - total {
             return None
         }
-        // An empty file's digest is SHA-256 of nothing: its bytes are never sent.
         if f.len == 0u64 {
             for k in 0 .. 32u64 {
                 if f.digest[k] != empty[k] {
@@ -308,7 +239,6 @@ pub fn manifest_of(b: Bytes, source_bytes: u64, manifest_bytes: u64) -> Option[M
         map.insert(mut paths, take key, ())
         i += 1u64
     }
-    // No file is a directory of another.
     for f in m.files {
         let pb = string.as_bytes(f.path)
         let mut prefix: Bytes = list.new()
@@ -324,8 +254,6 @@ pub fn manifest_of(b: Bytes, source_bytes: u64, manifest_bytes: u64) -> Option[M
     Some(m)
 }
 
-// The catalog stores only manifests checked at admission. Reopening or collecting
-// a retained manifest must preserve its contents across a policy change.
 pub fn recorded_manifest(b: Bytes) -> Option[Manifest] {
     let c: std.codec.Codec[Manifest] = std.codec.of()
     match std.codec.decode(c, b) {
@@ -334,45 +262,30 @@ pub fn recorded_manifest(b: Bytes) -> Option[Manifest] {
     }
 }
 
-// Whether a `--grant` value is one an untrusted author may not bind (FFI-1, EXEC-1).
 pub fn foreign_or_exec(grant: String) -> bool {
     string.starts_with(grant, "Foreign") || string.starts_with(grant, "Exec")
 }
 
-// Resource bounds for one Source admission's build and law-gate children
-// (launch.md "Open classes", "Bounds").
 pub type PublishLimits: codec + send {
     cpu_seconds: u64,
     memory_bytes: u64,
     wall_ms: u64
 }
 
-// Which child process of a Source publish reached a resource limit.
 pub type PublishChild: codec + send = BuildChild | GateChild | DescribeChild
 
-// Which resource limit stopped a publish child, with its configured bound.
 pub type PublishLimit: codec + send = CpuLimit(u64) | MemoryLimit(u64) | WallLimit(u64)
 
-// The host's policy for one admission: whether the image records, the approved Foreign
-// grants and Exec requests, the assembly a deploy
-// would replace, the package roots the group's source may link, and optional Source
-// publish child bounds overriding the host policy.
 pub type Approvals: codec + send {
     recording: bool,
     foreign: List[String],
     exec: List[String],
     old: Option[Bytes],
-    // The package roots the group may link (launch.md "Package roots per group"): a source
-    // whose `hirsel.lock` binds another fails as that root's absence from the store does.
     packages: List[Bytes],
     publish: Option[PublishLimits],
     room: Option[operator.ClassRoom]
 }
 
-// One object the launcher needs, by kind and 32-byte hash.
-// BlobKey names a source file's bytes by SHA-256; RecipeKey names a fixed-class template
-// recipe by its 32-byte digest. Only the host asks for either, on the operator socket
-// (launch.md "Source by content", "Approval assembles the template").
 pub type Wanted: codec + send =
     GroupKey(Bytes)
     | BodyKey(Bytes)
@@ -383,10 +296,6 @@ pub type Wanted: codec + send =
     | RecipeKey(Bytes)
     | AssetBlobKey(Bytes)
 
-// A grant diff (launch.md "Publish and assemble"): the sorted grant lines a new recipe
-// holds that the old one lacks, and the sorted lines of the old one it drops. A line is one
-// value of a Dir, Net, Env or Foreign grant, one whole Exec, Secret or Cred binding with its
-// policy, or one other capability by name.
 pub type Grants: codec + send {
     added: List[String],
     dropped: List[String]
@@ -400,7 +309,6 @@ pub fn grants_empty(g: Grants) -> bool {
     list.len(g.added) == 0u64 && list.len(g.dropped) == 0u64
 }
 
-// The bound authority and its parameter in the verified Serve entry.
 pub type Binding: codec + key + send {
     kind: launch_grant.GrantKind,
     slot: u32,
@@ -410,9 +318,6 @@ pub type Binding: codec + key + send {
     hub: Option[(Bytes, Bytes)] = None,
 }
 
-// What the host compares before `Assemble`: the new and old root limits, the grant diff
-// against the old recipe, and the new recipe's target and place allowance, which the host
-// checks NEW's preview against.
 pub type Summary: codec + send {
     root_limit: u64,
     old_root_limit: u64,
@@ -421,23 +326,16 @@ pub type Summary: codec + send {
     dedicated: Option[String],
     target: String,
     n_place: u64,
-    // A gated source's green verdict (launch.md "The law gate" step 5); None when ungated.
     gate: Option[Green],
     sizing: Option[Bytes]
 }
 
-// A green law gate: the SHA-256 of the source tree's codec bytes, the publication H its
-// tests were run against, and the launcher's toolchain identity.
 pub type Green: codec + send {
     tree: Bytes,
     root: Bytes,
     toolchain: Bytes
 }
 
-// The compiler's receipt for a Hub template (launch.md "Published source"): rules 1, the
-// SHA-256 of the public publish body, root lock, checked graphs, recipe and Green toolchain,
-// then one row per lock pin sorted by (id, root). Its bytes are
-// crates/hirsel-pkg/testdata/publication/root-evidence.hex's layout.
 pub type RootEvidence: codec + send {
     rules: u32,
     tree: Inline[u8, 32],
@@ -448,15 +346,6 @@ pub type RootEvidence: codec + send {
     rows: List[places.PinRow]
 }
 
-// Why an admission ended: a policy refusal printed as is, an invalid input or release,
-// a failed assembly, submitted source the checker refused (its diagnostics), a Source
-// publish child that reached its CPU, memory or wall-clock limit, a gated source whose
-// tests were not all green (one row per such test, with its outcome), a gate whose
-// resident compiler session was lost (never green and never durable, the request is
-// admitted again: launch.md "The law gate" step 4), or a packed Place assembly whose
-// import table violates PACK-7 (row index, symbol name, class name). MissingRecipe(R) says
-// the launcher's code store lacks publication root R, the one failure on which the host asks
-// the operator for R's recipe.
 pub type Failure: codec + send =
     Denied(String)
     | Invalid(String)
@@ -469,11 +358,8 @@ pub type Failure: codec + send =
     | ImageFull(u64)
     | AdmissionBusy
     | MissingRecipe(Bytes)
-    // The host could not put recipe R's closure at the Fleet's code prefix: the helper's
-    // reason, or the attempt's deadline. No release is recorded.
     | CodeMissing(Bytes, String)
 
-// A cutover the launcher forwarded to OLD and still holds, by (OLD, attempt).
 pub type CutoverKey: codec + key + send {
     old: Child,
     attempt: Attempt
@@ -481,63 +367,34 @@ pub type CutoverKey: codec + key + send {
 
 pub type Request: codec + send =
     Hello
-    // Hold the group's listener at this address, or bind it again after a launcher loss.
     | Bind(Group, String)
-    // Close a removed group's listener.
     | Close(Group)
     | Start(Launch)
-    // Stop a child by identity: a drain for a serving child, an end for the others.
     | Stop(Child)
     | Kill(Child)
-    // The host has applied this child's end; the launcher forgets it.
     | Acknowledge(Child)
-    // A command for a serving child's private endpoint (runner's host protocol).
     | Command(Child, runner.HostCommand)
     | Retire(Group)
-    // The attempt's pending row is durable or abandoned: end its reservation.
     | Release(Attempt)
     | CollectBegin
-    // The full root set: assembly record names.
     | Collect(List[Bytes])
-    // Begin admitting an attempt for a group under the host's approvals.
     | Admit(Group, Attempt, Input, Approvals, u64)
-    // The next bounded chunk of an attested admission's exchange bytes.
     | AdmitData(Attempt, Bytes)
-    // The attempt's input is complete; trailing or missing bytes fail it.
     | AdmitEnd(Attempt)
-    // Assemble the verified release after the host's checks; with a code prefix, answer
-    // only once its closure is there.
     | Assemble(Attempt, Option[CodePrefix])
-    // The host's decision on this cutover is durable: forget its saved result.
     | CutoverAck(Child, Attempt)
-    // The host could not read its roots: end the fence, remove nothing, and apply the
-    // releases it deferred. Answered `Collected(0)`.
     | CollectAbort
-    // Select the child for new Front sessions at this committed cut generation.
     | SelectServing(Child, u64)
-    // Delete the directory a `Delete` retirement owes, by the retired group's name (§14.5
-    // "Removing a group", step 4); the launcher derives the directory from the name. Answered `StoreDeleted` once nothing of the
-    // store is left; a deletion that fails is answered with nothing, and the host asks again at
-    // its next start.
     | DeleteStore(String)
-    // The answer to `PlacesAsked` with the same child and number: one `places` reply frame
-    // body, `tag ‖ payload` (RUNNER-SPEC §14.5 "The places relay").
     | PlacesAnswered(Child, u64, Bytes)
-    // The answer to `PlaceSought` for this key.
     | PlaceFound(String, Finding)
-    // Run the Fleet link helper `fleet_link` on this listen address for this node and
-    // incarnation, with the enrolled seed's roster row (fleet.md FLT-10). The launcher ends a
-    // helper of another incarnation first and leaves one of this incarnation running.
     | StartLink(String, u64, u64, Bytes)
-    // The whole edge routing table from the catalog (launch.md "The edge feed"), encoded as
-    // `runner.encode_edge_routes`.
     | EdgeRoutes(Bytes)
     | StartJournal(u64, String, String, String, String)
     | JournalDecision(u64, Child, Option[String])
     | SuspendServing(Child)
     | RestoreOperation(u64, Bytes)
     | EraseSeat(u64, u64, Seat, Bytes)
-    // Stage static-asset directories as an immutable generation for attempt A.
     | StageAssets(Group, Attempt, List[String], List[ManifestFile], u64, Option[ClassAssetReuse])
     | StageAssetsData(Attempt, Bytes)
     | StageAssetsEnd(Attempt)
@@ -545,22 +402,13 @@ pub type Request: codec + send =
     | ReadCapture(Attempt, u64, u64)
     | DropCapture(Attempt)
     | SampleWorkloads(u64, List[Child])
-    // Remove the Place directory `STATE/places/<P>/<I>/` of Place P at seat incarnation I.
-    // Answered `PlaceDropped(P, I)` once it is gone; a removal that fails is answered with
-    // nothing, and the host asks again at its next start.
     | DropPlace(u64, u64)
     | RunFork(Group, Group, Attempt, u64, Bytes)
     | DevResult(u64, Option[Child], String)
     | ReapFork(Child, Group, Attempt, u64, u64, u64, bool, bool)
     | ReadHubBindings(Child)
-    // A point reader for (source holder, target, attempt, generation, Place, tenant,
-    // assembly, selection, pool root). An empty pool root reads no pool (G-124 v1.3 §5.2).
     | ReadForkPoint(Child, Group, Attempt, u64, u64, String, Bytes, Bytes, String)
     | DrainForkReader(Option[Child], Group, Attempt, u64)
-    // One Bucket founder for (source holder, target, attempt, generation, parent Place,
-    // Place, tenant, assembly, keys, job, pool root). Place 0 plans on the parent with
-    // read-only keys and reads the pool root; Place P founds the reserved child with
-    // create rights on exactly `keys` and an empty pool root.
     | FoundBucketFork(
         Child,
         Group,
@@ -574,16 +422,10 @@ pub type Request: codec + send =
         Bytes,
         String,
     )
-    // Non-consuming bounded tail poll for one serving child: (conn, child, cursor, max_bytes).
     | TailTelemetry(u64, Child, Bytes, u64)
-    // The Catalog's decision on fork transfer T for (attempt, generation) (G-103 "Fork
-    // links"): None starts the fork worker on its links; Some drops every socket of T and
-    // answers the dispatch empty.
     | ForkLinkDecision(u64, Attempt, u64, Option[String])
     | FoundCutFork(Group, Attempt, u64, u64, String, Bytes, List[String], Bytes, String, String)
-    // Keep an admitted publication's lease while the operator considers the summary.
     | HoldAdmission(Attempt)
-    // Assemble a fixed-class template and Describe its admitted packed release.
     | AssembleDescribe(Attempt, Option[CodePrefix])
     | StagePackages(Attempt, List[PackageRoot], List[Inline[u8, 32]])
     | StartClaim(Launch)
@@ -591,17 +433,10 @@ pub type Request: codec + send =
     | ExportToEscrow(Child, u64, Inline[u8, 32])
     | ClaimEscrow(Child, u64)
 
-// What the host says of a key under which no Place is live (launch.md "Place routes"): no
-// Place is registered under it (never registered, or removed), the Place is registered and
-// the host does not wake it, or the host is waking it and it registers once it serves.
 pub type Finding: codec + send = Unregistered | Unwakeable | Waking
 
 pub type Status: codec + send = Code(i32) | Signal(i32) | Unconfirmed
 
-// A child's end. `report` is the wake report received on its private lifecycle stream, if any: a
-// `Stopped(next_due)` sends Some(next_due). `readable` is the listener sample the
-// launcher took after the child ended and before it sent this end (§14.3).
-// `ordered_stop` records a stop or drain ordered for this serving generation.
 pub type End: codec + send {
     status: Status,
     report: Option[Option[u64]],
@@ -618,12 +453,6 @@ pub type WorkloadSample: codec + send {
 
 pub type TailOutcome: codec + send = TailRecords(Bytes, bool, Bytes) | TailUnavailable | TailStopped
 
-// Hello lists each accepted, unstarted child as Pending, including queued starts.
-// On Linux, an empty exec-error pipe permits Started only while the launcher
-// has observed neither an exit nor a pending TERM or KILL for this start.
-// An exit or signal in the same batch counts. The launcher retains one
-// Unconfirmed end after draining the group and releases the claim once.
-// Only the runner's ReadyFrame proves the serving image is running.
 pub type Phase: codec + send = Started | Exited(End) | Pending
 
 pub type Selection: codec + send {
@@ -652,10 +481,7 @@ pub type Refusal: codec + send =
     | PackCapacity(u64)
 
 pub type Event: codec + send =
-// The answer to Hello: every child the launcher has, every readable cold listener, and
-// every cutover it still holds.
     Inventory(List[ChildState], List[Group], List[CutoverKey])
-    // The answer to Start, and to a repeated Start with the same identity.
     | Launched(Child, Phase)
     | Refused(Child, Refusal)
     | Ended(Child, End)
@@ -664,85 +490,53 @@ pub type Event: codec + send =
     | BindFailed(Group, String)
     | Closed(Group)
     | Retired(Group)
-    // A serving child's private endpoint reply, or an install child's stdout result.
     | Placed(Child, runner.HostReply)
     | Fenced
     | Collected(u64)
-    // A describe or preview child's answer, read from its standard output after it exited 0
-    // and before its `Ended`.
     | Answered(Child, Bytes)
-    // The objects an attested admission still needs; `last` marks the set's final part.
     | Need(Attempt, List[Wanted], bool)
-    // The release R is verified, with its summary and the confirmation text to show.
     | Admitted(Attempt, Bytes, Summary, String)
-    // Publication through the assembly record is synced: assembly name, image digest, fetch
-    // and assembly times in nanoseconds. The launcher holds the attempt's reservation.
     | Assembled(Attempt, Bytes, Bytes, u64, u64)
     | AdmissionFailed(Attempt, Failure)
-    // OLD's answer to the cutover forwarded for this attempt, or Uncertain if OLD ended first.
     | CutoverResult(Child, Attempt, runner.HostReply)
     | RecoveredAssembly(Attempt, Bytes, Bytes, u64, u64, Bytes)
-    // Nothing is left of the store `DeleteStore` named for this group.
     | StoreDeleted(String)
-    // A Hub child's `places` request: its number on the child's stream, the name of the
-    // `Places` parameter at the frame's position, and the frame body as the child sent it.
     | PlacesAsked(Child, u64, String, Bytes)
-    // No Place is live under this key while a Front exchange waits on it.
     | PlaceSought(String)
-    // The link helper started for this incarnation ended; a helper that could not start ends
-    // with status 127.
     | LinkEnded(u64, End)
     | JournalConnected(u64)
     | JournalOffered(u64, Child)
     | JournalEnded(u64, End)
     | PublishAdmitted(Attempt, Bytes, Summary, RootEvidence)
     | PublishAssembled(Attempt, Bytes, u64, u64, Bytes)
-    // The Telemetry Unit exited 64. Hello replays the incident after Inventory.
     | TelemetryRefusedSettings
     | OperatorOffer(u64, Bytes, bool)
     | RestoreResult(u64, Bytes)
     | SeatStoreDeleted(u64, u64, Bytes)
-    // Missing 32-byte asset blob SHA-256 digests for `StageAssets` attempt A.
     | AssetsNeed(Attempt, List[Bytes], bool)
-    // The staged asset generation's digest, which a `Launch.generation` names.
     | AssetsStaged(Attempt, Bytes)
     | AssetsFailed(Attempt, String)
     | CapturePart(Attempt, u64, Bytes, bool)
     | CaptureFailed(Attempt, String)
     | WorkloadsSampled(u64, List[WorkloadSample])
-    // The ingress's whole set of refused certificate rows, each time it changes; Hello replays
-    // a non-empty set after Inventory (docs/spec/certs.md CERT-5).
     | EdgeRowsRefused(List[EdgeRefused])
-    // The sweep `Collect` started ended on an I/O error; the fence is released.
     | CollectFailed
-    // Nothing is left of the Place directory `DropPlace(P, I)` named.
     | PlaceDropped(u64, u64)
     | ForkRan(Attempt, u64, Bytes)
-    // Package dev requests travel on the same private session as child reports.
     | DevRegister(u64, String)
     | DevLaunch(u64, Bytes, List[String], Mode)
     | DevAccept(u64, Child, runner.PlaceReady)
     | DevEdit(u64, Child, runner.HostCommand)
     | ForkReaped(Option[Child], Group, Attempt, u64)
     | InstalledHubBindings(Child, Bytes)
-    // A Bucket point reader's and a founder's answers carry the digest of the dispatch,
-    // then the encoded runner result. Empty: not run now, retry. The digest alone: this
-    // host has no scoped Bucket broker, so the fork is terminally Unsupported here.
     | ForkPointRead(Attempt, u64, Bytes)
-    // For (attempt, generation, Place); the result is a runner.BucketFoundation.
     | BucketForkFounded(Attempt, u64, u64, Bytes)
-    // The child cancelled the numbered call it sent as `PlacesAsked` request n. The request
-    // is still answered.
     | PlacesCancelled(Child, u64)
     | TelemetryTailed(u64, TailOutcome)
-    // The launcher transferred fork transfer T's helper ends for (attempt, generation, Place)
-    // to the journal helper and holds the worker's ends. Place 0 is a point read or a
-    // founder plan; the closure names its assembly's code objects (empty for a found).
     | ForkLinkOffered(u64, Attempt, u64, u64, List[String])
     | AssetsAccepted(Attempt)
     | DescribedAssembly(Attempt, Bytes, Bytes, u64, u64, Bytes)
     | PackagesStaged(Attempt)
-    // Only a combined exit proves cleanup. A cleanup error preserves the decision.
     | HandoverEnded(Child, End, u64, HandoverDecision)
     | HandoverClaimed(Child, u64, u32)
     | HandoverRefused(Child, u64, HandoverRefusal)
@@ -761,8 +555,6 @@ pub type HandoverRefusal: codec + send =
     | HeadroomExhausted
     | Fence
 
-/// A certificate row the ingress did not install: its name, the certificate Place snapshot
-/// version whose answer carried it, and the reason.
 pub type EdgeRefused: codec + send {
     name: String,
     version: u64,
@@ -841,10 +633,6 @@ pub fn same_child(a: Child, b: Child) -> bool noalloc {
     }
 }
 
-// The fake launcher. Children never run: a test ends them with `end`, and makes a listener
-// readable with `connect` (a client waits in the backlog) or not with `accept`. It runs no
-// verifier: a test answers an admission's requests with `Need`, `Admitted`, `Assembled`
-// or `AdmissionFailed` itself.
 type Listener {
     group: Group,
     readable: bool,
@@ -917,12 +705,10 @@ pub fn cutover_reply(
     take events
 }
 
-// How many cutover commands reached a serving child.
 pub fn forwards(f: Fake) -> u64 noalloc {
     f.forwards
 }
 
-// The cutovers the fake still holds.
 pub fn held(f: Fake) -> u64 noalloc {
     supervision.held_cuts(f.supervisor)
 }
@@ -951,7 +737,6 @@ fn child_live(f: Fake, c: Child) -> bool noalloc {
     }
 }
 
-// The bytes the fake delivered when it started this child.
 pub fn move_envelope(f: Fake, child: Child) -> Option[Bytes] {
     match map.get(f.envelopes, child) {
         Some(envelope) => Some(clone(envelope)),
@@ -959,8 +744,6 @@ pub fn move_envelope(f: Fake, child: Child) -> Option[Bytes] {
     }
 }
 
-// The 32-byte recipe R the fake resolved from `Launch.assembly`'s assembly record and
-// handed to this child on its Store-opening launch (9431 §3.6).
 pub fn launched_recipe(f: Fake, child: Child) -> Option[Bytes] {
     match map.get(f.launched_recipes, child) {
         Some(recipe) => Some(clone(recipe)),
@@ -968,7 +751,6 @@ pub fn launched_recipe(f: Fake, child: Child) -> Option[Bytes] {
     }
 }
 
-// Whether the group has a live serving launch, so its listener is not watched.
 fn serving_live(f: Fake, g: Group) -> bool noalloc {
     for (_, kept) in supervision.children(f.supervisor) {
         if same_group(kept.child.group, g) && live(kept.phase) {
@@ -1001,20 +783,16 @@ pub fn restore_unavailable(conn: u64) -> Event {
     RestoreResult(conn, take body)
 }
 
-// The simulated actuator supplies the allowance of its verified image before Start.
 pub fn installed_image(mut f: Fake, take assembly: Bytes, n_place: u64) {
     map.insert(mut f.image_places, take assembly, n_place)
 }
 
-// Supplies the fixture's default allowance when it has no verified image for the assembly.
 pub fn default_image_allowance(mut f: Fake, assembly: Bytes, n_place: u64) {
     if !map.contains(f.image_places, assembly) {
         installed_image(mut f, clone(assembly), n_place)
     }
 }
 
-// The simulated assembly record's recipe R (None models an assembly record with no R,
-// which Store-opening launches refuse with no fallback; 9431 §3.6).
 pub fn installed_recipe(mut f: Fake, take assembly: Bytes, take recipe: Option[Bytes]) {
     map.insert(mut f.image_recipes, take assembly, take recipe)
 }
@@ -1069,7 +847,6 @@ fn prepare_open(mut f: Fake, child: Child, launch: Launch) {
     let _ = send_open(mut f, Expect(clone(child), take expected))
 }
 
-// Deliver a reply from this child's private endpoint to the simulated host.
 pub fn place_reply(mut f: Fake, child: Child, take reply: runner.HostReply) -> Event {
     match reply {
         PlaceOpened(ready) => {
@@ -1091,8 +868,6 @@ pub fn place_reply(mut f: Fake, child: Child, take reply: runner.HostReply) -> E
     Placed(clone(child), take reply)
 }
 
-// A successful simulated spawn registers the operation and supplies the same
-// empty error-pipe observation as the native actuator.
 fn spawn_effects(mut f: Fake, c: Child) -> List[supervision.Effect] {
     let op = f.next_spawn
     f.next_spawn += 1u64
@@ -1114,7 +889,6 @@ fn spawn_effects(mut f: Fake, c: Child) -> List[supervision.Effect] {
     take effects
 }
 
-// Answer one request. The returned events follow in stream order.
 pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
     let mut out: List[Event] = list.new()
     match take r {
@@ -1157,7 +931,6 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
             }
             push_event(mut out, Closed(take g))
         },
-        // The harness drives the broker answers explicitly, including failed cleanup.
         WarmOverlap(..) | ExportToEscrow(..) | ClaimEscrow(..) => (),
         Start(take launch) | StartClaim(take launch) => {
             let child = Child(group: clone(launch.group), role: role_of(launch.mode))
@@ -1345,12 +1118,9 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         CutoverAck(take c, a) => {
             let _ = supervision.cutover(mut f.supervisor, Ack(take c, a))
         },
-        // A test answers `StoreDeleted` itself, as a store's holder that finished would.
         DeleteStore(_) => (),
         PlacesAnswered(_, _, _) => (),
-        // A test reads the host's answer from the requests it returned.
         PlaceFound(_, _) => (),
-        // A test reads the start from the requests it returned and answers `LinkEnded`.
         StartLink(_, _, _, _) => (),
         StageAssets(..) | StagePackages(..) => (),
         StageAssetsData(_, _) => (),
@@ -1378,14 +1148,12 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
             push_event(mut out, InstalledHubBindings(clone(child), take raw))
         },
         EraseSeat(..) => (),
-        // A test answers `PlaceDropped` itself, as `StoreDeleted`.
         DropPlace(_, _) => (),
         RestoreOperation(conn, _) => push_event(mut out, restore_unavailable(conn)),
     }
     take out
 }
 
-// Whether a new exchange would go to this child.
 pub fn routes_to(f: Fake, c: Child) -> bool noalloc {
     let Serving(gen) = c.role else {
         return false
@@ -1402,7 +1170,6 @@ pub fn routes_to(f: Fake, c: Child) -> bool noalloc {
         && row.store_accepted
 }
 
-// The fake can keep a startup reply while the host has no session.
 pub fn remember_place_answer(mut f: Fake, c: Child, take answer: runner.HostReply) {
     if child_live(f, c) {
         supervision.record(mut f.supervisor, Answered(clone(c), take answer))
@@ -1417,8 +1184,6 @@ fn note_fake_stop(mut f: Fake, c: Child) {
     }
 }
 
-// A live child ends. The fake samples the listener first and sends the end with it, and
-// only then watches the listener again (§14.3), so an `Arrived` can only follow the end.
 pub fn end(mut f: Fake, c: Child, status: Status, report: Option[Option[u64]]) -> List[Event] {
     let mut out: List[Event] = list.new()
     if !child_live(f, c) {
@@ -1454,7 +1219,6 @@ pub fn end(mut f: Fake, c: Child, status: Status, report: Option[Option[u64]]) -
     take out
 }
 
-// A client connects to the group's listener and waits in its backlog.
 pub fn connect(mut f: Fake, g: Group) -> List[Event] {
     let mut out: List[Event] = list.new()
     let Some(l) = find_listener(f, g) else {
@@ -1468,7 +1232,6 @@ pub fn connect(mut f: Fake, g: Group) -> List[Event] {
     take out
 }
 
-// The group's serving child accepted every waiting connection.
 pub fn accept(mut f: Fake, g: Group) {
     if let Some(l) = find_listener(f, g) {
         f.listeners[l].readable = false
@@ -1484,17 +1247,14 @@ fn finish_collection(mut f: Fake) {
     }
 }
 
-// Whether a collection fence is held.
 pub fn fenced(f: Fake) -> bool noalloc {
     supervision.fenced(f.supervisor)
 }
 
-// Read one launcher-control frame.
 pub fn read_frame(mut input: ReadHalf, until: Until) -> Option[Bytes] waits {
     runner.read_frame(mut input, MAX_FRAME, until)
 }
 
-// Write one launcher-control frame.
 pub fn send_frame(mut output: WriteHalf, body: Bytes, until: Until) -> bool waits {
     runner.send_frame(mut output, body, MAX_FRAME, until)
 }

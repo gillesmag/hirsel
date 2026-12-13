@@ -1,34 +1,19 @@
-// The tombstone janitor's pass (9431 SPEC §4.9): an entry backs off until it is settled,
-// settled entries share a ceiling of LISTs a second and are visited in key order from the
-// durable `fleet.sweep_cursor`, and a round the ceiling stretches past the period is owed.
-
-/// Default initial interval (ms) for recurring tombstone debris sweeps.
 pub const TOMBSTONE_SWEEP_INITIAL_MS: u64 = 1000
 
-/// Default steady-state period (ms) for recurring tombstone debris sweeps.
 pub const TOMBSTONE_SWEEP_PERIOD_MS: u64 = 60000
 
-/// Default `tombstone_sweep_lists_per_s`: the LISTs a second spent on settled entries.
 pub const TOMBSTONE_SWEEP_LISTS_PER_S: u64 = 10
 
 const MILLI: u64 = 1000
 
-/// The bytes of a janitor commit kept for everything but its entry rows: the journal frame
-/// head, the commit header and the cursor write.
 const SWEEP_COMMIT_RESERVE: u64 = 4096
 
-// A row's charge beyond its encoded value: the put's opcode, key and length words.
 const SWEEP_PUT_ROOM: u64 = 64
 
-/// The settled ceiling starts empty on restart. The durable cursor carries the round.
 pub type SweepCeiling {
     lists_per_s: u64,
-    // Unspent settled LISTs in thousandths, refilled at `lists_per_s` a second up to one
-    // second's worth.
     tokens_milli: u64,
     refilled_ms: Option[u64],
-    // A full round's length when the ceiling stretches it past `tombstone_sweep_period_ms`,
-    // and the value last reported.
     owed_ms: Option[u64],
     reported_ms: Option[u64]
 }
@@ -37,13 +22,11 @@ pub fn sweep_ceiling(lists_per_s: u64) -> SweepCeiling {
     SweepCeiling(lists_per_s, tokens_milli: 0, refilled_ms: None, owed_ms: None, reported_ms: None)
 }
 
-/// The bytes a janitor commit charges for writing `row`.
 fn sweep_row_bytes(row: TombstoneSweep) -> u64 {
     let codec: std.codec.Codec[TombstoneSweep] = std.codec.of()
     SWEEP_PUT_ROOM + result.unwrap(std.codec.encoded_len(codec, row))
 }
 
-/// One pass: the Places it listed, in order, and how many of those sweeps completed.
 pub type SweepPass {
     listed: List[u64],
     swept: u64
@@ -68,8 +51,6 @@ fn refill(mut s: SweepCeiling, now_ms: u64) {
     }
 }
 
-// The length of one round of `count` settled entries under the ceiling, owed when it
-// exceeds the period.
 fn note_round(mut s: SweepCeiling, count: u64, period_ms: u64) {
     let rate = std.order.max(s.lists_per_s, 1u64)
     let round_ms = int.saturating_mul(count, MILLI) / rate
@@ -80,7 +61,6 @@ fn note_round(mut s: SweepCeiling, count: u64, period_ms: u64) {
     }
 }
 
-/// The report due when the owed round changed since the last one, if any.
 pub fn sweep_owed_line(mut c: Control) -> Option[String] {
     if c.sweep.owed_ms == c.sweep.reported_ms {
         return None
@@ -104,8 +84,6 @@ pub fn sweep_owed_line(mut c: Control) -> Option[String] {
     Some(take line)
 }
 
-/// Sweep the due tombstoned Places in `fleet.tombstone_sweeps` at `now_ms`; the number of
-/// sweeps completed.
 pub fn tombstone_sweep_at(
     mut c: Control,
     mut db: store.Db,
@@ -114,15 +92,6 @@ pub fn tombstone_sweep_at(
     Ok(tombstone_sweep_pass(mut c, mut db, now_ms)?.swept)
 }
 
-/// One janitor pass at `now_ms`. Each entry still backing off is visited at its own due
-/// time, uncapped, and erases what it lists. Settled entries, those whose interval reached
-/// the period, are visited in key order after `fleet.sweep_cursor`, wrapping, while the
-/// ceiling holds a LIST; a due one is charged for its single-attempt LIST. Debris returns
-/// the entry to the initial interval, so the erase follows as backing-off
-/// work. A clean visit doubles the interval up to the period. An entry whose namespace is
-/// not the controller's is deferred a period without a request and passes the cursor.
-/// Updates commit in batches the control Store's frame admits, each with the cursor it
-/// reached.
 pub fn tombstone_sweep_pass(
     mut c: Control,
     mut db: store.Db,
@@ -179,15 +148,12 @@ pub fn tombstone_sweep_pass(
     Ok(take pass)
 }
 
-// The updates and cursor of the pending commit and the space its rows take.
 type SweepBatch {
     updates: List[(u64, TombstoneSweep)],
     row_bytes: u64,
     cursor: Option[u64]
 }
 
-// Visit one entry and gather its update, committing the batch first when the update would
-// pass the frame. False when no turn client is free, which ends the pass.
 fn sweep_visit(
     mut c: Control,
     mut db: store.Db,
@@ -270,7 +236,6 @@ fn sweep_visit(
     Ok(true)
 }
 
-// Commit the gathered updates and cursor in one transaction, then start an empty batch.
 fn sweep_commit(
     c: Control,
     mut db: store.Db,

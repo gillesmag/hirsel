@@ -1,7 +1,3 @@
-// N6. The same client-side sample runs against local_bucket and the live
-// store-chaos endpoints. Each PUT uses a distinct one-byte holder identity.
-// The provider chooses the opaque new validator. Only the old validator
-// decides admission, and GET must return the installed body and tag together.
 type ProviderHead = (u8, Option[s3.ETag])
 
 type ProviderCall = ProviderGet | ProviderPut(Option[s3.ETag], ProviderHead)
@@ -91,7 +87,6 @@ fn provider_finish(
             Some(meta.etag)
         },
         Ok(Mismatch) => None,
-        // A transport failure or ambiguous reply cannot qualify a provider.
         Error(_) => fail("provider lincheck: no definite conditional PUT reply"),
     }
     list.push(
@@ -100,8 +95,6 @@ fn provider_finish(
     )
 }
 
-// Issue both operations on independent S3 clients before receiving either
-// reply. The first GET overlaps the outstanding PUT. The second follows both.
 fn provider_race(
     mut rows: List[ProviderRow],
     time: Clock,
@@ -140,8 +133,6 @@ fn provider_lincheck(time: Clock, mut a: s3.Client, mut b: s3.Client) waits {
         Incomplete(_) => fail("provider lincheck: exhausted search budget"),
     }
 
-    // Keep every real interval and read. Change only the fenced writer's
-    // acknowledgement and require the checker to identify that exact PUT.
     assert(rows[stale].3 == ProviderWrote(false))
     rows[stale].3 = ProviderWrote(true)
     let NotLinearizable(conflict) = provider_check(rows) else {

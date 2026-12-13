@@ -1,6 +1,3 @@
-// RUNNER-SPEC section 1 probe: a transact entry `fn(mut Tx, take A) -> Result[R, E]`
-// registered by its StaticFn and erased into an owning closure that takes `mut Tx`.
-// `Tx` here is a local stand-in with the store's kind (scoped: it holds a view).
 scoped type Tx {
     base: View[Bytes],
     writes: u64

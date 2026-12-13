@@ -1,6 +1,3 @@
-// The controller is the sole writer for one configured edge name. The roster decides
-// which configured addresses may be published. A durable withdrawal intent suppresses
-// re-publication while a refused or interrupted drain is retried.
 pub type Status: codec + send =
     Unconfigured
     | Pending
@@ -16,28 +13,16 @@ pub type Edge: send {
     addresses: List[Ip]
 }
 
-// Where one configured address of a draining host stands. Started: a withdrawal call
-// may have reached the provider and no reply was recorded. Awaiting: the provider
-// accepted the change and has not reported it applied at every name server. Gone: the
-// address is withdrawn at every name server.
 pub type AddressStep: codec + key + send = Unsent | Started | Awaiting(certs.DnsChange) | Gone
 
-// One address of a draining host and where its withdrawal stands.
 pub type AddressDrain: codec + key + send {
     ip: Ip,
     step: AddressStep
 }
 
-// The durable withdrawal of one node, kept in `fleet.dns_withdrawal` until its drain
-// commits. Underway holds one step per configured address of the host, each naming its
-// address. Synced is reached only once every removing change is applied (INSYNC).
 pub type Withdrawal: codec + key + send = Underway(List[AddressDrain]) | Synced
 
-// Route 53's documented propagation bound. A drain that finds an address already gone
-// without a change it can await (an earlier reply was lost, or a pump withdrawal's change
-// did not survive a restart) cannot tell when that change was submitted: it waits this
-// long before the address counts as withdrawn. A synchronous provider (Cloudflare) has
-// applied every change it accepted and waits 0.
+// Route 53 propagation bound when an address is already gone with no change ID to await.
 pub const ROUTE53_PROPAGATION_MS: u64 = 60000u64
 
 pub type State {
@@ -48,8 +33,6 @@ pub type State {
     pending: Map[u64, Withdrawal],
     loose: Map[Ip, AddressStep],
     settling: Map[Ip, u64],
-    // How long an address found gone with no change to await is held before it counts
-    // as withdrawn: ROUTE53_PROPAGATION_MS on Route 53, 0 on a synchronous provider.
     propagation_ms: u64,
     status: Map[u64, Status],
     next: u64,
@@ -120,7 +103,6 @@ pub fn status(s: State, node: u64) -> Status {
     }
 }
 
-// Writes the node's withdrawal record, or deletes it, and makes the write durable.
 fn remember(
     mut s: State,
     mut db: store.Db,
@@ -164,8 +146,6 @@ fn remember(
     true
 }
 
-// Publishes or withdraws a host outside a drain. Nothing is persisted: a drain owns
-// its withdrawal through `before_drain`, which starts from the changes kept in `loose`.
 fn steer(mut s: State, i: u64, publish: bool) -> bool waits {
     let node = s.edges[i].node
     let clock = certs.address_clock(s.provider)
@@ -203,7 +183,6 @@ fn steer(mut s: State, i: u64, publish: bool) -> bool waits {
     true
 }
 
-// Whether the provider may have applied a call that ended with this error.
 fn reply_lost(error: certs.DnsError) -> bool {
     match error {
         Unanswered => true,
@@ -213,9 +192,6 @@ fn reply_lost(error: certs.DnsError) -> bool {
     }
 }
 
-// The provider answered that `ip` is already absent and no change of it can be awaited:
-// an earlier change may still propagate. Holds the address for the provider's
-// propagation bound from the first such answer.
 fn settled(mut s: State, ip: Ip, now: u64) -> bool {
     let known: Option[u64] = match map.get(s.settling, ip) {
         Some(due) => Some(clone(due)),
@@ -236,29 +212,16 @@ fn settled(mut s: State, ip: Ip, now: u64) -> bool {
     true
 }
 
-// One drain attempt as a pure reducer. The shell feeds `Start`, performs each effect
-// `turn` returns and feeds its answer back until `Finish`. Every decision of the drain is
-// here; the shell only calls the Store, the provider and the propagation timer.
-// `steps` holds one step per configured address. `erred` is set once a provider error
-// has been reported for this attempt.
 pub type Drain: key {
     steps: List[AddressDrain],
     phase: Phase,
     erred: bool
 }
 
-// Intent: the Started record is being made durable before any call. Sending(k) and
-// Waiting(k): the call for address k is out. Saving(done): the attempt's result is being
-// made durable; `done` when every address is Gone.
 pub type Phase: key = Idle | Intent | Sending(u64) | Waiting(u64) | Saving(bool)
 
-// The provider's answer to a withdrawal. Absent: the address is already gone and no change
-// was written; the flag says whether the propagation bound has passed since the first such
-// answer.
 pub type Reply = Accepted(certs.DnsChange) | Absent(bool) | Refused(certs.DnsError)
 
-// Start carries the node's durable record and, for each configured address, the change
-// the pump already made withdrawing it.
 pub type DrainInput =
     Start(Option[Withdrawal], List[(Ip, Option[AddressStep])])
     | Persisted(bool)
@@ -277,8 +240,6 @@ pub fn idle() -> Drain {
     Drain(steps: list.new(), phase: Idle, erred: false)
 }
 
-// The step recorded for each configured address, else the change the pump already made
-// withdrawing it, else Unsent.
 fn merged(
     recorded: List[AddressDrain],
     addresses: List[(Ip, Option[AddressStep])],
@@ -313,8 +274,6 @@ fn sendable(step: AddressStep) -> bool {
     }
 }
 
-// Sends the next withdrawal not yet answered at or after `from`. After a provider error
-// no further address is sent and nothing is awaited.
 fn send_next(mut d: Drain, from: u64, mut out: List[DrainEffect]) {
     if !d.erred {
         for k in from .. list.len(d.steps) {
@@ -341,8 +300,6 @@ fn await_next(mut d: Drain, from: u64, mut out: List[DrainEffect]) {
     save(mut d, mut out)
 }
 
-// Only a change seen INSYNC, or an absent address held past the propagation bound, is
-// Gone; the drain is Synced only when every address is Gone.
 fn save(mut d: Drain, mut out: List[DrainEffect]) {
     let mut done = true
     for a in d.steps {
@@ -387,7 +344,6 @@ pub fn turn(take drain: Drain, input: DrainInput) -> (Drain, List[DrainEffect]) 
                 None => list.new(),
             }
             d = Drain(steps: merged(kept, addresses), phase: Intent, erred: false)
-            // Every address about to be sent is recorded Started before its call.
             let mut sending = false
             let mut started: List[AddressDrain] = list.with_capacity(list.len(d.steps))
             for a in d.steps {
@@ -441,8 +397,6 @@ pub fn turn(take drain: Drain, input: DrainInput) -> (Drain, List[DrainEffect]) 
                     list.push(mut out, Disarm(ip))
                     d.steps[k].step = Awaiting(clone(change))
                 },
-                // Only a change this controller saw go INSYNC, or the propagation bound,
-                // proves an address withdrawn everywhere.
                 Absent(elapsed) => {
                     d.steps[k].step = if elapsed {
                         Gone
@@ -478,9 +432,7 @@ pub fn turn(take drain: Drain, input: DrainInput) -> (Drain, List[DrainEffect]) 
     (take d, take out)
 }
 
-/// Returns false while the provider or Store refuses withdrawal, or while a removing
-/// change is not yet applied at every name server. The node stays in Serving until the
-/// caller can commit its drain. Performs the effects of `turn` and feeds back their answers.
+/// Returns false while withdrawal is incomplete; keep the node Serving until true.
 pub fn before_drain(mut s: State, mut db: store.Db, node: u64) -> bool waits {
     let Some(i) = edge_index(s, node) else {
         return true
@@ -543,8 +495,6 @@ pub fn after_drain(mut s: State, mut db: store.Db, node: u64) waits {
     }
 }
 
-/// Publishes at most one eligible host each turn. The cursor gives other hosts a chance
-/// when one update is refused. Draining and revoked members are never published.
 pub fn pump(mut s: State, hub: host_links.HostLinks, clock: Clock) waits {
     let count = list.len(s.edges)
     let now = host.mono_ns(clock)
@@ -566,7 +516,6 @@ pub fn pump(mut s: State, hub: host_links.HostLinks, clock: Clock) waits {
             }
             let _ = steer(mut s, i, true)
         } else if member.status == Draining || member.status == Revoked || health == Suspect {
-            // A drain's own withdrawal advances only through `before_drain`.
             if map.contains(s.pending, node) {
                 continue
             }

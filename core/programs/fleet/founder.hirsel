@@ -1,5 +1,3 @@
-// The founder's Catalog is a separate process at the controller's private local
-// socket. It proves its own identity using the same signed enrollment as a worker.
 fn local_catalog(
     clock: Clock,
     net: Net,

@@ -1,13 +1,3 @@
-// Module store_tool: `libexec/hirsel/store_tool`, the installed body of `hirsel store backup`
-// and `hirsel store restore` (STORE-SPEC §15.4). The driver opens both directories, makes
-// the target if it is absent, and passes them as fds 8 and 9, the first inherited slots;
-// the grants name them as /proc/self/fd/8 and /proc/self/fd/9.
-//
-// The backup entry captures fd 8 to fd 9. PITR planning reads fd 8.
-// Publication takes a pinned boundary and attempt and writes fd 9.
-//
-// `verify` locks the image on fd 8 and checks its packs and journal. It ignores fd 9, which
-// the driver points at fd 8.
 fn id_hex(hi: u64, lo: u64) -> String {
     let mut raw: Bytes = list.with_capacity(16)
     for word in [hi, lo] {
@@ -362,7 +352,6 @@ pub fn erase_seat(clock: Clock, random: Random, tasks: Tasks) -> Result[(), Exit
     )
 }
 
-// The private launcher supplies a read-only capture and one exclusive work directory.
 pub fn directory_fork(
     capture: Dir,
     target: Dir,
@@ -393,9 +382,6 @@ pub fn directory_fork(
     Ok(())
 }
 
-// The publish helper (fleet.md FLT-6): the job on standard input, the host's code store
-// read-only at `code`, and a client on the seat the launcher gave it, scoped to the code
-// prefix. Exit 0 means the recipe is at the prefix; a failure writes its reason to stdout.
 pub fn code_publish(
     code: Dir,
     clock: Clock,

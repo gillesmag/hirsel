@@ -1,7 +1,3 @@
-// Fleet verification N3: witness-driven prefix corpus and deterministic
-// single-draw restart/fault-point sweep over durable controller state
-// (`live.Control`, `live.Deliveries`, `store.Db` on `std.sim.fs`), verified
-// against the closed V1 world via `std.model.follow`.
 const N3_PROVIDERS: u64 = 2
 
 const N3_MAX_DRAWS: u64 = 8
@@ -360,9 +356,6 @@ fn n3_crash_and_restart(
     ) = fleet_kernel.move_kernel.step_with(f.control.policy, clone(expected_kernel), Crash)
     assert(crashed_state.crashed)
 
-    // Power-cut the simulated disk after the durable barrier, then reopen the
-    // controller Store and run production `control_open` + `delivery_open` +
-    // `places_open`.
     let N3ControllerFixture(
         disk: take old_disk,
         catalog_id,
@@ -426,8 +419,6 @@ fn n3_crash_and_restart(
         restarts: restarts + 1,
     )
 
-    // Deliberate V1 negative-control injection: simulate forgetting open
-    // permits across restart after an undecided claim.
     if after_undecided && bug != BugNone {
         let mut damaged = n3_hot_kernel(restarted)
         list.clear(mut damaged.open_permits)
@@ -448,7 +439,6 @@ fn n3_crash_and_restart(
         }
     }
 
-    // Verify kernel `Restart` replays every persisted outbox entry.
     let (
         recovered,
         restart_actions,
@@ -612,8 +602,6 @@ fn n3_run_case(
     expected_boundary: Option[N3PrefixBoundary],
     bug: N3BugMode,
 ) -> (N3PrefixBoundary, u64, u64, List[(String, u64)]) waits {
-    // Two-provider explicit-prefix acceptance invariant (a10d7332): both
-    // providers must reach the prefix boundary entirely on explicit script words.
     if std.sim.world.script_draw_index(script, N3_MAX_DRAWS, 0, 1) == None
         || std.sim.world.script_draw_index(script, N3_MAX_DRAWS, 1, 0) == None {
         fail("fleet.n3: truncated two-provider prefix")
@@ -665,7 +653,6 @@ fn n3_run_case(
         }
     }
 
-    // Post-boundary continuation draws come from the tail seed.
     let continuation_word = std.sim.world.pick_observed(
         mut proto_plan,
         mut feedback,
@@ -682,7 +669,6 @@ fn n3_run_case(
     )
 
     if fault_point == 0 {
-        // Point 0: clean primary move + settlement + Continue to epoch bound.
         let p1 = option.unwrap(n3_issue_primary(mut f, primary_target, Commit))
         assert(n3_exec_cas(mut f, n3_permit_auth(p1)))
         n3_read_head_settle(mut f, Commit, false)
@@ -690,8 +676,6 @@ fn n3_run_case(
         assert(n3_exec_cas(mut f, cont))
         n3_read_head_settle(mut f, Commit, false)
     } else if fault_point == 1 {
-        // Point 1: controller crash BEFORE primary permit persist -> restart
-        // restores exact genesis state -> retry move -> settle.
         let _ = n3_issue_primary(mut f, primary_target, BeforePersist)
         let next_f = n3_crash_and_restart(take f, fault_point, crash_word, bug, false)
         f = take next_f
@@ -699,17 +683,12 @@ fn n3_run_case(
         assert(n3_exec_cas(mut f, n3_permit_auth(p1)))
         n3_read_head_settle(mut f, Commit, false)
     } else if fault_point == 2 {
-        // Point 2: controller crash AFTER primary permit persist -> restart
-        // restores open permit & outbox and re-releases the committed permit.
         let p1 = option.unwrap(n3_issue_primary(mut f, primary_target, AfterPersist))
         let next_f = n3_crash_and_restart(take f, fault_point, crash_word, bug, false)
         f = take next_f
         assert(n3_exec_cas(mut f, n3_permit_auth(p1)))
         n3_read_head_settle(mut f, Commit, false)
     } else if fault_point == 3 {
-        // Point 3: ClaimUndecided persisted -> crash AFTER persist -> restart
-        // restores exact open permit -> second primary MUST be refused ->
-        // original primary wins CAS and settles Won.
         let p1 = option.unwrap(n3_issue_primary(mut f, primary_target, Commit))
         let _ = n3_step_controller(mut f, ClaimOutcome(p1.attempt, ClaimUndecided), AfterPersist)
         list.push(mut f.protocol, ClaimUndecidedObserved(p1.attempt, AfterPersist))
@@ -717,9 +696,6 @@ fn n3_run_case(
         f = take next_f
         let second = n3_issue_primary(mut f, recovery_target, Commit)
         if bug == BugSecondPrimaryModelFollow {
-            // In the model-follow negative control, the buggy controller
-            // forgot `open_permits` and issued an unauthorized second primary;
-            // executing its CAS must be rejected by `std.model.follow`.
             let p2 = option.unwrap(second)
             assert(n3_exec_cas(mut f, n3_permit_auth(p2)))
             n3_read_head_settle(mut f, Commit, false)
@@ -729,9 +705,6 @@ fn n3_run_case(
             n3_read_head_settle(mut f, Commit, false)
         }
     } else if fault_point == 4 {
-        // Point 4: competing recovery permit (Rule F1) persisted -> crash AFTER
-        // persist -> restart restores BOTH open permits -> one wins CAS, the
-        // other is superseded -> settle Won.
         let p1 = option.unwrap(n3_issue_primary(mut f, primary_target, Commit))
         let p2 = option.unwrap(n3_issue_recovery(mut f, recovery_target, AfterPersist))
         let next_f = n3_crash_and_restart(take f, fault_point, crash_word, bug, false)
@@ -745,10 +718,6 @@ fn n3_run_case(
         }
         n3_read_head_settle(mut f, Commit, false)
     } else if fault_point == 5 {
-        // Point 5: three pending CAS operations (primary + recovery + incumbent
-        // Continue) -> incumbent Continue wins -> both permits superseded ->
-        // crash BEFORE settlement persist -> restart restores both permits ->
-        // ReadHead settles Dead.
         let p1 = option.unwrap(n3_issue_primary(mut f, primary_target, Commit))
         let p2 = option.unwrap(n3_issue_recovery(mut f, recovery_target, Commit))
         let cont = n3_spawn_continue(mut f)
@@ -760,9 +729,6 @@ fn n3_run_case(
         f = take next_f
         n3_read_head_settle(mut f, Commit, true)
     } else if fault_point == 6 {
-        // Point 6: Timeout stutter + Duplicate stutter + Permit CAS + winner
-        // Continue before settlement -> crash BEFORE settlement persist ->
-        // restart restores pre-settlement open permit -> settle Won at epoch 3.
         let p1 = option.unwrap(n3_issue_primary(mut f, primary_target, Commit))
         let _ = n3_step_controller(mut f, Timeout(ClaimSettlement(p1.attempt)), Commit)
         list.push(mut f.protocol, TimeoutObserved(p1.attempt, Commit))
@@ -776,9 +742,6 @@ fn n3_run_case(
         f = take next_f
         n3_read_head_settle(mut f, Commit, false)
     } else {
-        // Point 7: Timeout persisted -> crash AFTER persist -> restart restores
-        // open permit & ReadHead outbox -> Permit CAS + winner Continue ->
-        // settle Won at epoch 3.
         let p1 = option.unwrap(n3_issue_primary(mut f, primary_target, Commit))
         let _ = n3_step_controller(mut f, Timeout(ClaimSettlement(p1.attempt)), AfterPersist)
         list.push(mut f.protocol, TimeoutObserved(p1.attempt, AfterPersist))
@@ -798,56 +761,35 @@ fn n3_run_case(
 
 fn n3_record_v1_probes(w: List[(String, u64)]) {
     let w1 = n3_has_witness(w, "reached epoch bound")
-    // vopr probe
     let _ = std.prop.sometimes("reached epoch bound", w1)
     let w2 = n3_has_witness(w, "two competing permits")
-    // vopr probe
     let _ = std.prop.sometimes("two competing permits", w2)
     let w3 = n3_has_witness(w, "three pending CAS operations")
-    // vopr probe
     let _ = std.prop.sometimes("three pending CAS operations", w3)
     let w4 = n3_has_witness(w, "Continue preserved Permit lineage")
-    // vopr probe
     let _ = std.prop.sometimes("Continue preserved Permit lineage", w4)
     let w5 = n3_has_witness(w, "Permit won with a competitor")
-    // vopr probe
     let _ = std.prop.sometimes("Permit won with a competitor", w5)
     let w6 = n3_has_witness(w, "CAS superseded")
-    // vopr probe
     let _ = std.prop.sometimes("CAS superseded", w6)
     let w7 = n3_has_witness(w, "duplicate stutter")
-    // vopr probe
     let _ = std.prop.sometimes("duplicate stutter", w7)
     let w8 = n3_has_witness(w, "read settled Won")
-    // vopr probe
     let _ = std.prop.sometimes("read settled Won", w8)
     let w9 = n3_has_witness(w, "read settled Dead")
-    // vopr probe
     let _ = std.prop.sometimes("read settled Dead", w9)
     let w10 = n3_has_witness(w, "proved winner after lost reply and restart")
-    // vopr probe
     let _ = std.prop.sometimes("proved winner after lost reply and restart", w10)
     let w11 = n3_has_witness(w, "timeout stutter")
-    // vopr probe
     let _ = std.prop.sometimes("timeout stutter", w11)
     let w12 = n3_has_witness(w, "crash before permit commit")
-    // vopr probe
     let _ = std.prop.sometimes("crash before permit commit", w12)
     let w13 = n3_has_witness(w, "restart released committed permit")
-    // vopr probe
     let _ = std.prop.sometimes("restart released committed permit", w13)
     let w14 = n3_has_witness(w, "undecided crash restart refused another primary")
-    // vopr probe
     let _ = std.prop.sometimes("undecided crash restart refused another primary", w14)
 }
 
-/// bug: Controller restart loses durable move state (such as an open permit after
-/// ClaimUndecided) or diverges from the closed V1 move protocol under single-draw
-/// restart/fault-point deviations and prefix-replay continuations.
-/// oracle: Every fault point 0..7 restores the exact pre-crash durable PlaceRow
-/// and controller bytes after a simulated disk power cut, preserves identical
-/// prefix-boundary state across distinct tail seeds, and conforms to the closed V1
-/// world via `std.model.follow`, covering all 14 V1 protocol witnesses across seeds.
 @test
 fn fleet_move_prefix_restart_sweep(
     tasks: Tasks,
@@ -891,8 +833,6 @@ fn fleet_move_prefix_restart_sweep(
         n3_record_v1_probes(branch_witnesses)
         let _ = stdout.write(out, "replay-tail \(alt_tail)\n")
     } else if mode == "" && bug == BugNone {
-        // Every base seed also checks deterministic two-provider prefix replay:
-        // identical durable boundary state with a varied tail continuation.
         let mut branch: std.sim.world.Script = clone(script)
         branch.tail = Some(int.wrapping_add(base_tail, 1))
         let (

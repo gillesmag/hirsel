@@ -1,16 +1,3 @@
-// G-122 §1: a serving Hub calls one FromHub entry of its own class child (`0a`). The Catalog
-// verifies the Hub's ChildCall slot and the birth's class before any lookup, reserves the
-// shared Hub call credit, pins the birth on the Hub's Head (26 → 35) and finishes every pin
-// it opened (28 → 37) before it answers the Hub. Owned calls share the 09 ledger's
-// windows, byte credit and session, so `Hello` closes both directions. A new session
-// finishes, without release, every pin it does not own: the old session's pins on each
-// source Hub the Inventory still runs, and any pin a 35 or 36 names that it does not know,
-// so a remove waiting on a dead session's pin is never wedged.
-
-// The call's progress. Pinning: 26 sent. Waking: the pin is live and a `Wake` call waits
-// for its cold birth to reach Ready. Reading: the pin is live (with its template) and
-// the target's installed ChildIn is read. Calling: 27 sent with its own ticket. Finishing: 28 sent; the answer goes out on 37, InDoubt if a requested release
-// was refused, or already went out (None).
 type OwnedStage: send =
     Pinning
     | Waking(Option[Inline[u8, 32]])
@@ -40,8 +27,6 @@ type OwnedCall: send {
     stage: OwnedStage,
 }
 
-// The owning Hub's current serving execution, by the Hub-side rules of `current_call_grant`
-// and the execution rules of `called_source`. A class child is never an owning Hub.
 fn owning_source(
     h: Host,
     child: launcher.Child,
@@ -110,9 +95,6 @@ fn owning_source(
     Ok((take row, take source))
 }
 
-// The stamp for `birth` through the Hub's installed ChildCall slot `(position, parameter)`,
-// with the slot. A wrong slot or a birth outside the slot's class is Denied before the birth
-// is looked up.
 fn owned_stamp(
     h: Host,
     child: launcher.Child,
@@ -149,9 +131,6 @@ fn owned_stamp(
     Ok((take stamp, take slot))
 }
 
-// The birth's current serving execution, by the child-side rules of `called_source`, and its
-// Store. A birth the Catalog has no Ready execution of is Unavailable: a call never wakes,
-// fills or relocates it here, and a cache that disagrees with the pinned template stops.
 fn owned_target(
     h: Host,
     stamp: runner.OwnerStamp,
@@ -201,7 +180,6 @@ fn owned_target(
     Ok((child_of(stamp.birth, row.incarnation, run.gen), store_id))
 }
 
-// Calls in flight from `source`, and to the birth `birth`, across both call directions.
 fn call_load(h: Host, source: launcher.Group, birth: String) -> (u64, u64) noalloc {
     let mut from_source = 0u64
     let mut at_target = 0u64
@@ -237,8 +215,6 @@ fn next_hub_ticket(mut h: Host) -> Option[runner.HubTicket] {
     Some((session, next))
 }
 
-// A dispatched owned call holds its source Hub, target birth and class as a worker until the
-// target answers or its execution ends.
 fn owned_worker_on(h: Host, name: String) -> bool noalloc {
     for (_, call) in h.calls.owned {
         if let Calling(d) = view call.stage {
@@ -323,8 +299,6 @@ fn issue_owned_call(
     if from_source >= HUB_SOURCE_WINDOW {
         return Error(10u8)
     }
-    // The 09 charge, with the stamp and slot in place of the grant: both packet copies, the
-    // largest reply at the target and on the relay, and the ticket and envelope words.
     let charge = 2u64 * list.len(packet)
         + 2u64 * 65537u64
         + list.len(plan_bytes(stamp))
@@ -360,9 +334,6 @@ fn issue_owned_call(
     Ok(())
 }
 
-// Before a new session forgets the old one's owned calls: each pin on a source Hub this
-// Inventory still runs is finished without release, and each dispatched target that still
-// runs is told to stop. Nothing is answered: the old session's Hub requests end with it.
 fn fence_old_owned_calls(
     h: Host,
     children: List[launcher.ChildState],
@@ -385,9 +356,6 @@ fn fence_old_owned_calls(
     }
 }
 
-// A 35 or 36 for a pin this session does not hold: a live pin is finished without release
-// so the Head never keeps it, and with it any remove it holds back. A repeated finish of a
-// pin the Head already closed is a no-op there.
 fn finish_unowned_pin(
     source: launcher.Child,
     ticket: runner.HubTicket,
@@ -431,8 +399,6 @@ fn set_owned_stage(mut h: Host, id: u64, take stage: OwnedStage) {
     map.insert(mut h.calls.owned, id, take call)
 }
 
-// Sends 28 for an open pin. The Hub hears `answer` once 37 arrives, or the InDoubt answer
-// when it asked to release a result the Head did not consent to; None went out already.
 fn finish_owned_call(
     mut h: Host,
     id: u64,
@@ -465,7 +431,6 @@ fn release_owned_call(
     }
 }
 
-// What a dispatched call holds as a worker: its class, the Hub and the birth, and the Hub.
 fn owned_worker_facts(h: Host, id: u64) -> Option[(List[ClassId], List[String], String)] {
     let call = map.get(h.calls.owned, id)?
     let Calling(d) = view call.stage else {
@@ -476,8 +441,6 @@ fn owned_worker_facts(h: Host, id: u64) -> Option[(List[ClassId], List[String], 
     Some(([take class], [string.from(hub), string.from(d.target.group.name)], take hub))
 }
 
-// The call left its target: its worker credit returns to cuts, class drops and relaunches
-// waiting on the Hub, the birth or the class.
 fn owned_worker_released(
     mut h: Host,
     take facts: Option[(List[ClassId], List[String], String)],
@@ -488,9 +451,6 @@ fn owned_worker_released(
     }
 }
 
-// 35: a refused pin holds nothing on the Head, so its code answers the Hub at once. A live
-// pin goes on only for a Ready birth whose FromHub export matches the slot; the installed
-// ChildIn is read before 27.
 fn owned_pin_answered(
     mut h: Host,
     source: launcher.Child,
@@ -551,8 +511,6 @@ type PinStep =
     | PinHeldNothing(u8)
     | PinFinish(u8)
 
-// The pinned call is still the one the Catalog verified: the same stamp through the same
-// slot of the Hub's current execution, to a Ready birth with the pinned template.
 fn owned_current(
     h: Host,
     call: OwnedCall,
@@ -575,10 +533,6 @@ fn owned_current(
     Ok(take target)
 }
 
-// `Wake` (G-122 §1): a pinned birth that is not Ready joins the normal child start. A
-// cached birth is a wake cause like any other; a birth with no Catalog row is looked up
-// through its Hub (`HostChild` → `PlaceChild`), which fills and wakes it. The call waits
-// for Ready within its deadline. A birth the wake leaves without a child is Unavailable.
 fn owned_wake(mut h: Host, birth: String, mut out: List[launcher.Request]) -> Result[(), u8] waits {
     let now = Now(wall_ms: h.observed_ms, mono_ns: h.observed_mono_ns)
     match group_row(h, birth) {
@@ -601,8 +555,6 @@ fn owned_wake(mut h: Host, birth: String, mut out: List[launcher.Request]) -> Re
     }
 }
 
-// The installed ChildIn row the slot calls, by entry name and exact codec schemas, once the
-// whole stamp matches what the target was launched with.
 fn owned_row(
     h: Host,
     call: OwnedCall,
@@ -649,8 +601,6 @@ fn owned_row(
     Error(4u8)
 }
 
-// The target's installed tables arrived: each owned call reading them sends 27 with a fresh
-// ticket, since the target admits tickets only in increasing order.
 fn owned_tables(
     mut h: Host,
     child: launcher.Child,
@@ -735,8 +685,6 @@ fn owned_tables(
     }
 }
 
-// 30 for an owned call. A ticketed pre-body refusal proves non-dispatch and keeps its code;
-// an admitted body's answer goes to the Hub only if the Head consents to release it.
 fn owned_call_answer(
     mut h: Host,
     id: u64,
@@ -777,8 +725,6 @@ fn owned_call_answer(
     owned_worker_released(mut h, take facts, mut out)
 }
 
-// 36: the Head is withdrawing the pin. Before 27 nothing ran, so the birth is Gone; after
-// 27 the target is told to stop, and the Head will not consent to release its answer.
 fn owned_closing(
     mut h: Host,
     source: launcher.Child,
@@ -805,7 +751,6 @@ fn owned_closing(
     }
 }
 
-// Asks the target to stop a dispatched call; the call still owes its 30.
 fn stop_owned_call(
     mut h: Host,
     id: u64,
@@ -821,7 +766,6 @@ fn stop_owned_call(
     set_owned_stage(mut h, id, Calling(take held))
 }
 
-// 37: the pin is closed. A release the Head refused answers InDoubt.
 fn owned_finished(
     mut h: Host,
     source: launcher.Child,
@@ -848,7 +792,6 @@ fn owned_finished(
     release_owned_call(mut h, id, answer, mut out)
 }
 
-// The owned replies (35, 36, 37) come only from the Hub execution the pin was sent to.
 fn owned_placed(
     mut h: Host,
     c: launcher.Child,
@@ -864,9 +807,6 @@ fn owned_placed(
     true
 }
 
-// The Hub stopped waiting on request `n`. Before 27 the pin is finished and the Hub hears
-// Unavailable, as for a 09 call never forwarded; after 27 the target is asked to stop and
-// the call still owes its answer.
 fn cancel_owned_call(mut h: Host, child: launcher.Child, n: u64, mut out: List[launcher.Request]) {
     let mut found: Option[(u64, Option[Dispatched])] = None
     for (id, call) in h.calls.owned {
@@ -908,7 +848,6 @@ fn owned_progress(h: Host, call: OwnedCall) -> OwnedProgress waits {
     let expired = h.observed_mono_ns >= call.local_end
     match view call.stage {
         Calling(d) => {
-            // An ended target execution is the fence: no 30 can follow.
             let Serving(target_gen) = d.target.role else {
                 return OwnedFenced
             }
@@ -933,8 +872,6 @@ fn owned_progress(h: Host, call: OwnedCall) -> OwnedProgress waits {
             Ok(_) => OwnedRefuse(5u8),
             Error(code) => OwnedRefuse(code),
         },
-        // A waking birth is read once Ready; one that stays cold meets the deadline. A
-        // rowless birth whose Hub lookup ended without a child is Unavailable at once.
         Waking(template) => match owned_current(h, call, template) {
             Ok(target) => OwnedRead(target, template),
             Error(code) if code == 5u8 && birth_waking(h, call.stamp.birth) => OwnedKeep,
@@ -944,7 +881,6 @@ fn owned_progress(h: Host, call: OwnedCall) -> OwnedProgress waits {
     }
 }
 
-// The birth still has a Catalog row to wake, or a Hub lookup that may fill one.
 fn birth_waking(h: Host, birth: String) -> bool waits {
     map.contains(h.sought_lookups, birth)
         || match group_row(h, birth) {
@@ -953,12 +889,6 @@ fn birth_waking(h: Host, birth: String) -> bool waits {
         }
 }
 
-// Expiry, withdrawal and loss. Before 27 a call answers its code and still closes its pin.
-// After 27 the Catalog withdraws a call whose slot, source or target is no longer the one
-// it pinned (slot or ceiling withdrawal, replacement, seat loss) by telling the target to
-// stop; an expired or orphaned caller hears InDoubt at once, and the credit and pin are
-// held until the target answers or its execution ends. A call whose Hub execution is gone
-// is dropped once nothing can still run for it, since nothing can answer it.
 fn schedule_owned_calls(mut h: Host, mut out: List[launcher.Request]) waits {
     let mut ids: List[u64] = list.new()
     for (id, _) in h.calls.owned {

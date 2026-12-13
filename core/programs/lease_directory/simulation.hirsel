@@ -1,4 +1,3 @@
-// In-memory Store substitute for callers exercising the same FLT-5 transitions in simulation.
 pub opaque type SimDirectory[K: key]: send {
     meta: PartitionMeta,
     session: DirSession,

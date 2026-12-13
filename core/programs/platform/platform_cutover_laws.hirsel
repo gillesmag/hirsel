@@ -1,12 +1,5 @@
-// L44 `cutover_survives_host_loss` (§14.5): the Pending row is durable before the
-// candidate's Start and the cutover, so a host lost at any point resumes the attempt with
-// the identical command and OLD installs once: lost before Start, before forwarding, during
-// the install, and after OLD's answer but before the commit. A launcher lost after OLD
-// installed leaves nothing that proves the install: the row is Undecided and probed. A
-// host lost while the deploy is Preparing sends no cutover and aborts OLD's export first.
 @test
 fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    // Before Start: nothing reached the launcher.
     let (r0, old, go) = cut_case(c, rnd)
     let _ = take go
     let mut a = restart(take r0, 4u64)
@@ -23,7 +16,6 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
         collection_keeps(mut a, true, true),
         "L44 before Start: a collection did not keep NEW's root and the retained OLD",
     )
-    // Before forwarding: the Start reached the launcher, the cutover did not.
     let (r1, old1, go1) = cut_case(c, rnd)
     let mut b = take r1
     let mut first: List[launcher.Request] = list.new()
@@ -43,7 +35,6 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
         collection_keeps(mut b2, true, true),
         "L44 before forwarding: a collection did not keep NEW's root and the retained OLD",
     )
-    // During the install: OLD holds the command when the host is lost.
     let (r2, old2, go2) = cut_case(c, rnd)
     let mut d = take r2
     pump(mut d, take go2)
@@ -61,8 +52,6 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
         collection_keeps(mut d2, true, true),
         "L44 during the install: a collection did not keep NEW's root and the retained OLD",
     )
-    // On reconnect the inventory carries OLD's end. The launcher queues NEW's cached
-    // Opened before it handles the resumed Cutover and returns the saved result.
     let (r3, old3, go3) = cut_case(c, rnd)
     let mut e = take r3
     pump(mut e, take go3)
@@ -135,8 +124,6 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
         collection_keeps(mut e, true, true),
         "L44 after the answer: a collection did not keep NEW's root and the retained OLD",
     )
-    // Both children ended while no host watched, after OLD's answer: their ends wait for
-    // the kept answer, which commits, and NEW's clean stop then writes Clean.
     let (r5, old5, go5) = cut_case(c, rnd)
     let mut q = take r5
     pump(mut q, take go5)
@@ -149,8 +136,6 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
         is_clean(q2, "g") && committed_once(q2),
         "L44 ends before the answer: the kept Installed did not commit before the ends applied",
     )
-    // OLD ended unanswered while no host watched: the kept Uncertain is OLD's end, and the
-    // candidate's open at v commits.
     let (r6, old6, go6) = cut_case(c, rnd)
     let mut u = take r6
     pump(mut u, take go6)
@@ -187,7 +172,6 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
         collection_keeps(mut u2, true, true),
         "L44 Uncertain: a collection did not keep NEW's root and the retained OLD",
     )
-    // Launcher lost after OLD installed: no child and no held answer survive.
     let (r4, old4, go4) = cut_case(c, rnd)
     let mut l = take r4
     pump(mut l, take go4)
@@ -201,7 +185,6 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
         launcher.forwards(l2.f) == 0u64 && gens(l2, "g") == one(3u64) && is_dirty(l2, "g", 3u64),
         "L44: after launcher loss the group was not probed once at a new gen without a cutover",
     )
-    // The store installed v = 2: the probe opens NEW's pair, and that open installs NEW.
     let mut at_new = take l2
     expect(
         collection_keeps(mut at_new, true, true),
@@ -227,8 +210,6 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
         collection_keeps(mut at_new, true, true),
         "L44 launcher loss, store at NEW: a collection did not keep NEW's root and the retained OLD",
     )
-    // The launcher was lost with the cutover forwarded and not yet installed: the store is at
-    // OLD's 1. NEW's probe is told so, OLD's pair is probed next, and its open abandons v.
     let (r7, _, go7) = cut_case(c, rnd)
     let mut n = take r7
     pump(mut n, take go7)
@@ -260,9 +241,6 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
         collection_keeps(mut at_old, false, true),
         "L44 launcher loss, store at OLD: a collection did not keep OLD's root alone after the abandon",
     )
-    // Lost while preparing: OLD exported and NEW's prepare child runs. The Preparing row
-    // proves no cutover was sent, so the new session starts no candidate and sends no
-    // cutover; it aborts OLD's export, and records the failure only on OLD's answer.
     let mut pr = rig(c, rnd, 4u64)
     add(mut pr, "g", "t")
     op_wake(mut pr, "g")
@@ -298,7 +276,6 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     op_wake(mut pv, "g")
     let old9 = last(pv, "g")
     to_export(mut pv, old9, preview_answer(image(), release_two()))
-    // OLD holds the attempt, so the failure aborts it and is recorded on OLD's answer.
     expect(
         asked_of(pv, 1u64) == 0u64 && asked_of(pv, 3u64) == 1u64 && still_preparing(pv),
         "L44 preview mismatch: OLD was asked to export, was not aborted, or the failure was recorded before OLD's answer",
@@ -315,10 +292,7 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// L44 recovery across the cold-Begin and `Holding` relaunch windows (30409 Q3 table).
 fn holding_loss_cases(c: Clock, rnd: Random) waits {
-    // 1) Host lost before the cold-Begin transaction: no deploy row, row stays Clean, and
-    // re-driving the request admits again, wakes the cold group, and commits.
     let due1 = T0 + 60000u64
     let mut r1 = rig(c, rnd, 4u64)
     add(mut r1, "g", "t")
@@ -358,9 +332,6 @@ fn holding_loss_cases(c: Clock, rnd: Random) waits {
     )
     close_rig(take b1)
 
-    // 2) Host lost after the cold-Begin transaction, before the Start reaches the launcher:
-    // Preparing old = g + 1, Dirty(g + 1), no child -> failed "interrupted", row probed, and
-    // that probe's clean stop writes Clean(next_due).
     let due2 = T0 + 60000u64
     let next_due2 = T0 + 120000u64
     let mut r2 = rig(c, rnd, 4u64)
@@ -397,8 +368,6 @@ fn holding_loss_cases(c: Clock, rnd: Random) waits {
     )
     close_rig(take b2)
 
-    // 3) Host lost before the rewake transaction: Preparing old = g, End(g) still in the
-    // launcher's inventory -> deploy fails interrupted and End(g) applies to Clean(due).
     let due3 = T0 + 90000u64
     let (base3, old3) = held_rig(c, rnd)
     let mut r3 = take base3
@@ -416,9 +385,6 @@ fn holding_loss_cases(c: Clock, rnd: Random) waits {
     )
     close_rig(take b3)
 
-    // 4) Host lost after the rewake transaction, before Start or End acknowledgement:
-    // Preparing old = g + 1, Dirty(g + 1), End(g) repeated -> End(g) is fenced (§14.4),
-    // deploy fails interrupted, and the row is probed.
     let due4 = T0 + 90000u64
     let next_due4 = T0 + 180000u64
     let (base4, old4) = held_rig(c, rnd)
@@ -459,9 +425,6 @@ fn holding_loss_cases(c: Clock, rnd: Random) waits {
     )
     close_rig(take b4)
 
-    // 5) Host lost after Start of g + 1, before (0: before PlaceOpened, 1: before PlaceHeld)
-    // and after (2: after PlaceHeld(true)) the hold grant: child g + 1 is adopted, sent
-    // HostAbort, and failure is recorded only on PlaceAborted.
     for phase in [0u64, 1u64, 2u64] {
         let (base5, old5) = held_rig(c, rnd)
         let mut r5 = take base5
@@ -514,8 +477,6 @@ type Pair {
 
 @test
 fn aborted_candidate_never_receives_a_serving_route(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    // A candidate can hold the prepared digest while its Store evidence names the wrong
-    // identity or allowance. Neither acknowledgement may leave the catalog in that case.
     for mismatch in 0 .. 3u64 {
         let (setup, _, go) = cut_case(c, rnd)
         let mut trial = take setup
@@ -601,8 +562,6 @@ fn aborted_candidate_never_receives_a_serving_route(c: Clock, rnd: Random) -> Re
     Ok(())
 }
 
-// A real Begin, admission and assembly through the first row import. The
-// preparer stays alive on its private control socket while OLD serves.
 fn row_deploy(c: Clock, rnd: Random, rounds: u64) -> (Rig, launcher.Child, launcher.Child) waits {
     let mut config = settings(Some(4u64), Some(1000u64))
     config
@@ -784,7 +743,6 @@ fn row_drift_reprepares_without_pause(c: Clock, rnd: Random) -> Result[(), ()] w
         unpaused && still_preparing(r) && rooted_at(r, image(), 1),
         "a drift at the cut did not restart outside the pause",
     )
-    // OLD's answer to the retry's hold moves nothing: the deploy still waits for its export.
     let aborts = asked_of(r, 3)
     old_says(mut r, old, PlaceHeld(true))
     expect(
@@ -830,8 +788,6 @@ fn row_renewal_and_interrupted_reset(c: Clock, rnd: Random) -> Result[(), ()] wa
     Ok(())
 }
 
-// A host whose catalog journal holds one frame past a checkpoint, so a law can fill it and
-// see real `Full(Journal)` refusals.
 fn tight_journal_rig(d: Dir, c: Clock, rnd: Random, tasks: Tasks, tag: String) -> (Rig, u64) waits {
     let mut prefix = string.with_capacity(64u64)
     string.push(mut prefix, "platform-tight-\(tag)-")
@@ -872,9 +828,6 @@ fn tight_cut_case(
     (take r, limit, old, take go)
 }
 
-// V-07: transient Store refusals (Full(Journal)) in commit_cut, undecided, abort_cut, and
-// mark_clean must never wedge v.cut or drop one-shot cutover/clean transitions; tick()
-// must re-drive them once Store room returns while preserving CutoverAck-before-Acknowledge.
 @test
 fn cutover_store_refusal_retries_via_tick(
     d: Dir,
@@ -882,8 +835,6 @@ fn cutover_store_refusal_retries_via_tick(
     rnd: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    // 1) commit_cut under Store refusal with held=true and a pending OLD end: neither
-    // CutoverAck nor Acknowledge may leave until commit succeeds on tick(), in order.
     let (take base1, limit1, old1, go1) = tight_cut_case(d, c, rnd, tasks, "commit")
     let mut a = take base1
     let deploy_conn = a.conn
@@ -909,7 +860,6 @@ fn cutover_store_refusal_retries_via_tick(
         fail("V-07 commit_cut: Store refusal wedged v.cut with no tick() retry timer")
     }
     expect(is_dirty(a, "g", 1u64), "V-07 commit_cut: moved generation despite Store refusal")
-    // Tick while journal is still full: stays pending and backs off.
     at_mono(mut a, retry1)
     let Some(retry2) = timers(a.h).mono_ns else {
         fail("V-07 commit_cut: lost pending commit while journal remained full")
@@ -952,8 +902,6 @@ fn cutover_store_refusal_retries_via_tick(
     let Rig(h: take host1, ..) = take a
     result.unwrap(store.close(close(take host1)))
 
-    // 2) undecided under Store refusal: both OLD and candidate end while journal is full;
-    // tick() must commit Undecided(ProbeNew), clear v.cut, and launch the probe at gen 3.
     let (take base2, limit2, old2, go2) = tight_cut_case(d, c, rnd, tasks, "undecided")
     let mut b = take base2
     pump(mut b, take go2)
@@ -985,8 +933,6 @@ fn cutover_store_refusal_retries_via_tick(
     let Rig(h: take host2, ..) = take b
     result.unwrap(store.close(close(take host2)))
 
-    // 3) abort_cut under Store refusal (class sibling): PlaceRefused while journal is full
-    // must retry via tick() and discard the cut cleanly.
     let (take base3, limit3, old3, go3) = tight_cut_case(d, c, rnd, tasks, "abort")
     let mut e = take base3
     pump(mut e, take go3)
@@ -1016,8 +962,6 @@ fn cutover_store_refusal_retries_via_tick(
     let Rig(h: take host3, ..) = take e
     result.unwrap(store.close(close(take host3)))
 
-    // 4) apply_end mark_clean under Store refusal (class sibling): clean stop with next_due
-    // while journal is full must retry via tick() and transition Dirty -> Clean(due).
     let (take base4, limit4) = tight_journal_rig(d, c, rnd, tasks, "clean")
     let mut m = take base4
     add(mut m, "g", "t")
@@ -1043,8 +987,6 @@ fn cutover_store_refusal_retries_via_tick(
     Ok(())
 }
 
-// Whether the host's monotonic timer names a deadline that has already passed: the driver
-// keeps such a wait armed, so no later backoff alarm ever fires.
 fn retry_deadline_passed(r: Rig) -> bool waits {
     match timers(r.h).mono_ns {
         Some(at) => at <= r.now.mono_ns,
@@ -1052,8 +994,6 @@ fn retry_deadline_passed(r: Rig) -> bool waits {
     }
 }
 
-// A deferred decision whose retry fails for good leaves no past retry deadline, which
-// would keep every later monotonic alarm from firing.
 @test
 fn deferred_retry_failing_for_good_leaves_no_past_deadline(
     d: Dir,
@@ -1061,8 +1001,6 @@ fn deferred_retry_failing_for_good_leaves_no_past_deadline(
     rnd: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    // A deferred drift whose deploy row was decided before the retry: the retry fails
-    // without deferring and must leave no past retry deadline behind.
     let (take base1, limit1, old1, go1) = tight_cut_case(d, c, rnd, tasks, "drift-gone")
     let mut x = take base1
     pump(mut x, take go1)
@@ -1100,8 +1038,6 @@ fn deferred_retry_failing_for_good_leaves_no_past_deadline(
     Ok(())
 }
 
-// A launch retry on `tick()` that fails for good leaves no past retry deadline: another
-// group's backoff alarm still fires.
 @test
 fn launch_retry_failing_for_good_leaves_no_past_deadline(
     d: Dir,
@@ -1124,7 +1060,6 @@ fn launch_retry_failing_for_good_leaves_no_past_deadline(
         fail("launch: a Store-refused relaunch left no tick() retry timer")
     }
     let _ = result.unwrap(store.conclude_claim(mut r.h.db, take claim, b"done"))
-    // The row is no longer Dirty, so the retried launch is refused for good.
     let made = {
         let t = view r.h.t
         store.run(
@@ -1143,7 +1078,6 @@ fn launch_retry_failing_for_good_leaves_no_past_deadline(
         !retry_deadline_passed(r),
         "launch: a launch retry that failed for good left a past retry deadline",
     )
-    // Another group's crash backoff still arms the host's alarm and fires.
     let k1 = last(r, "k")
     finish(mut r, k1, Code(1i32), None)
     let k2 = last(r, "k")
@@ -1162,7 +1096,6 @@ fn launch_retry_failing_for_good_leaves_no_past_deadline(
     Ok(())
 }
 
-// A drift answer whose Store write was refused re-prepares the deploy on `tick()`.
 @test
 fn deferred_drift_reprepares_on_tick(
     d: Dir,
@@ -1170,8 +1103,6 @@ fn deferred_drift_reprepares_on_tick(
     rnd: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    // A deferred drift re-prepares on tick(): the deploy is Preparing again, OLD is asked
-    // to export after the CutoverAck, and the cut is gone.
     let (take base2, limit2, old2, go2) = tight_cut_case(d, c, rnd, tasks, "drift")
     let mut y = take base2
     pump(mut y, take go2)
@@ -1219,8 +1150,6 @@ fn deferred_drift_reprepares_on_tick(
     Ok(())
 }
 
-// An end around a deferred decision, with OLD's answer not held, is acknowledged only
-// after that decision's CutoverAck.
 @test
 fn unheld_end_leaves_after_deferred_cutover_ack(
     d: Dir,
@@ -1228,8 +1157,6 @@ fn unheld_end_leaves_after_deferred_cutover_ack(
     rnd: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    // The candidate ends while OLD's answer is not held and its Undecided decision is
-    // deferred: its end leaves only after the CutoverAck, once.
     let (take base3, limit3, old3, go3) = tight_cut_case(d, c, rnd, tasks, "unheld")
     let mut z = take base3
     pump(mut z, take go3)
@@ -1276,8 +1203,6 @@ fn unheld_end_leaves_after_deferred_cutover_ack(
     Ok(())
 }
 
-// The immediate relaunch after a first crash, refused by the Store, is retried on
-// `tick()`.
 @test
 fn refused_crash_relaunch_retries_on_tick(
     d: Dir,
@@ -1285,8 +1210,6 @@ fn refused_crash_relaunch_retries_on_tick(
     rnd: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    // A first crash relaunches at once; when the Store refuses that launch, tick() must
-    // retry it.
     let (take base4, limit4) = tight_journal_rig(d, c, rnd, tasks, "relaunch")
     let mut w = take base4
     add(mut w, "g", "t")
@@ -1310,7 +1233,6 @@ fn refused_crash_relaunch_retries_on_tick(
     Ok(())
 }
 
-// A release of group g to `key` at activation `version`, through the ordinary cutover.
 fn release_g(mut r: Rig, id: u64, key: Bytes, version: u64) waits {
     let root = stack_law_root_with(
         r,
@@ -1333,10 +1255,6 @@ fn release_g(mut r: Rig, id: u64, key: Bytes, version: u64) waits {
     finish(mut r, old, Code(0i32), None)
 }
 
-// launch.md "Durable publication": a host roots the assembly records of the current and
-// previous activations only. After three releases the group retains exactly the previous
-// one, a collection names those two and neither older one, the previous activation still
-// resolves, and an older one is refused.
 @test
 fn host_keeps_current_and_previous_assemblies(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -1380,7 +1298,6 @@ fn host_keeps_current_and_previous_assemblies(c: Clock, rnd: Random) -> Result[(
     Ok(())
 }
 
-// How many `HostHold` commands the rig's launcher was sent.
 fn holds_sent(r: Rig) -> u64 {
     let mut n = 0u64
     for q in r.asked {
@@ -1391,8 +1308,6 @@ fn holds_sent(r: Rig) -> u64 {
     n
 }
 
-// Whether OLD was asked to hold under `attempt` before the retry export that names it: an
-// abort that names only the attempt it fails then releases the hold (L52).
 fn held_before_retry_export(r: Rig, attempt: launcher.Attempt) -> bool {
     let mut held = false
     let mut held_first = false
@@ -1407,7 +1322,6 @@ fn held_before_retry_export(r: Rig, attempt: launcher.Attempt) -> bool {
     held_first
 }
 
-// How many describe children the rig's launcher was asked to start.
 fn describes(r: Rig) -> u64 {
     let mut n = 0u64
     for l in r.sent {
@@ -1418,7 +1332,6 @@ fn describes(r: Rig) -> u64 {
     n
 }
 
-// The deploy row's OLD generation, and whether it keeps a cold due time.
 fn deploy_old(r: Rig) -> (u64, bool) waits {
     match store.get(
         result.unwrap(store.reader(r.h.db)),
@@ -1438,7 +1351,6 @@ fn has_failed(r: Rig) -> bool waits {
     }
 }
 
-// OLD's held deploy carried from its export to the commit, at OLD's store version 1.
 fn commits_from_hold(mut r: Rig, old: launcher.Child) waits {
     held_to_export(mut r, old, preview_answer(image_two(), release_two()))
     let go = export_to_import(mut r, old)
@@ -1451,11 +1363,6 @@ fn close_rig(take r: Rig) waits {
     result.unwrap(store.close(close(take host)))
 }
 
-// `deploy_wakes_cold_group` (RUNNER-SPEC §14.3, the Cold row): a Begin on a group whose
-// place is cold with `Clean(Some(t))` wakes it first: the row is `Dirty(g + 1)` with one
-// serving launch and the deploy row keeps no cold due time. OLD is held only once its open
-// is accepted, and described only once held; the deploy then commits. With no free place
-// the Begin is refused `Full` and the row stays `Clean`.
 @test
 fn deploy_wakes_cold_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let due = T0 + 60000u64
@@ -1492,7 +1399,6 @@ fn deploy_wakes_cold_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "cold: the woken deploy did not commit once",
     )
     close_rig(take r)
-    // No free place: the Begin is refused before anything starts.
     let mut f = rig(c, rnd, 1u64)
     cold_due(mut f, "g", "t", due)
     add(mut f, "h", "t")
@@ -1508,7 +1414,6 @@ fn deploy_wakes_cold_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// A deploy Begun on serving OLD at gen 1, opened at store version 1: OLD was asked to hold.
 fn held_rig(c: Clock, rnd: Random) -> (Rig, launcher.Child) waits {
     let mut r = rig(c, rnd, 4u64)
     add(mut r, "g", "t")
@@ -1521,14 +1426,8 @@ fn held_rig(c: Clock, rnd: Random) -> (Rig, launcher.Child) waits {
     (take r, old)
 }
 
-// `preparing_end_by_stage` (RUNNER-SPEC §14.3 "Preparing"): a clean end of OLD before its
-// hold is granted relaunches it in one transaction, the row never `Clean`; at every later
-// stage it fails the deploy. Once held, every failure aborts OLD and is recorded only on
-// `PlaceAborted` or OLD's end.
 @test
 fn preparing_end_by_stage(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    // Before the grant: unanswered (0), `PlaceHeld(false)` (1), `Refused` for a missing
-    // endpoint (2), and a relaunched OLD that ends again after it was asked again (3).
     for how in [0u64, 1u64, 2u64, 3u64] {
         let (base, old) = held_rig(c, rnd)
         let mut r = take base
@@ -1575,8 +1474,6 @@ fn preparing_end_by_stage(c: Clock, rnd: Random) -> Result[(), ()] waits {
         )
         close_rig(take r)
     }
-    // A Refused HostHold from a live OLD fails the deploy without waiting for an end or
-    // sending HostAbort.
     let (declined_base, live_old) = held_rig(c, rnd)
     let mut declined = take declined_base
     old_says(mut declined, live_old, PlaceRefused("Store acceptance required"))
@@ -1589,8 +1486,6 @@ fn preparing_end_by_stage(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "holding: a live OLD's Refused HostHold did not fail the deploy immediately without HostAbort",
     )
     close_rig(take declined)
-    // A retiring group's OLD is not relaunched: its clean end before the grant fails the
-    // deploy instead of leaving it waiting for a hold.
     let (leaving, stopped) = held_rig(c, rnd)
     let mut gone = take leaving
     let _ = must(remove(mut gone.h, "g", Delete), "retire")
@@ -1600,8 +1495,6 @@ fn preparing_end_by_stage(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "holding: a retiring OLD's clean end left the deploy waiting, or relaunched OLD",
     )
     close_rig(take gone)
-    // After the grant, OLD's clean end at each stage fails the deploy: describing (1),
-    // snapshotting (2), previewing (3), exporting (4), preparing (5) and importing (6).
     for stage in [1u64, 2u64, 3u64, 4u64, 5u64, 6u64] {
         let (base, old) = held_rig(c, rnd)
         let mut r = take base
@@ -1632,7 +1525,6 @@ fn preparing_end_by_stage(c: Clock, rnd: Random) -> Result[(), ()] waits {
         }
         expect(still_preparing(r), "stage \(stage): the deploy moved before OLD's end")
         finish(mut r, old, Code(0i32), Some(None))
-        // The running helper is stopped, and the failure is recorded at its end.
         if stage == 1u64 {
             finish(mut r, helper_child(old, DescribeMode(a)), Code(1i32), None)
         }
@@ -1654,8 +1546,6 @@ fn preparing_end_by_stage(c: Clock, rnd: Random) -> Result[(), ()] waits {
         )
         close_rig(take r)
     }
-    // Held, then the describe child fails: OLD is aborted, and the failure is recorded only
-    // on its `PlaceAborted` (0) or its clean end (1).
     for how in [0u64, 1u64] {
         let (base, old) = held_rig(c, rnd)
         let mut r = take base
@@ -1683,16 +1573,12 @@ fn preparing_end_by_stage(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// A deploy of NEW (image_two, target "t", one place) admitted and assembled, through OLD's
-// describe and the preview's answer `preview`, which the host checks before it asks OLD to
-// export.
 fn to_export(mut r: Rig, old: launcher.Child, take preview: Bytes) waits {
     admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "")
     assembled_new(mut r)
     held_to_export(mut r, old, take preview)
 }
 
-// From OLD's `PlaceHeld(true)` through the preview's answer `preview`.
 fn held_to_export(mut r: Rig, old: launcher.Child, take preview: Bytes) waits {
     let a = r.a
     old_says(mut r, old, PlaceHeld(true))
@@ -1701,15 +1587,11 @@ fn held_to_export(mut r: Rig, old: launcher.Child, take preview: Bytes) waits {
     helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())), take preview)
 }
 
-// The deploy prepared: OLD exports head 1, NEW's prepare child exits 0, and OLD keeps the
-// import. Gives what OLD's import answer asks for (the candidate's Start and the cutover),
-// not yet sent.
 fn prepared(mut r: Rig, old: launcher.Child) -> List[launcher.Request] waits {
     to_export(mut r, old, preview_answer(image_two(), release_two()))
     export_to_import(mut r, old)
 }
 
-// From OLD's export of head 1 through its import answer, as `prepared`.
 fn export_to_import(mut r: Rig, old: launcher.Child) -> List[launcher.Request] waits {
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
     let a = r.a

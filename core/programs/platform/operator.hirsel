@@ -1,28 +1,11 @@
-// Module operator (package store): the operator wire on STATE/operator.sock (docs/spec/
-// launch.md "The operator socket"). One connection carries one exchange: a Begin and the
-// deploy it subscribes to, a Register and the genesis it subscribes to, or one Status,
-// ResolvePin or LookupGroup and its one reply.
-//
-// Each frame is a u32 little-endian length (at most 16 MiB, `MAX_FRAME`), then one
-// value-codec `Ask` (operator to host) or `Answer` (host to operator). Declared variant
-// order fixes the u32 wire tags in each direction; the Rust CLI
-// (crates/hirsel-cli/src/operator.rs) mirrors these types, and operator_wire.hirsel
-// holds the byte vectors both sides check.
-//
-// D is the client's random 16-byte request ID, A a host-generated launcher.Attempt, and a
-// hash H is 32 bytes. A known D names the same group and input for its whole life.
 pub const MAX_FRAME: u64 = 16777216u64
 
-// The length prefix is outside the frame. A Part body adds its tag, total, offset
-// and byte count to the chunk.
 const FRAME_HEADER: u64 = 4u64
 
 const PART_HEADER: u64 = 24u64
 
 const PART_BYTES: u64 = MAX_FRAME - PART_HEADER
 
-// The diagnostics ceiling leaves the operator framing and part envelope out of
-// the diagnostic payload budget.
 pub const MAX_DIAGNOSTICS_BYTES: u64 = PART_BYTES - FRAME_HEADER
 
 pub fn frame_bytes(body: Bytes) -> u64 {
@@ -36,8 +19,6 @@ pub fn reply_wire_bytes(n: u64) -> u64 {
     n + ((n + PART_BYTES - 1u64) / PART_BYTES) * (FRAME_HEADER + PART_HEADER)
 }
 
-// A recorded group's tapes: each serving start writes `recordings/<recording ID in hex>.tape`
-// in the group's directory, and its pin lasts `retention_s` seconds from the start.
 pub type Record: codec + send {
     retention_s: u64
 }
@@ -56,9 +37,6 @@ pub type Front: codec + send {
     forward: Forward
 }
 
-// One Place class of a Hub's group document (launch.md "Place classes"): the Hub's `Places`
-// entry parameter it binds, its code and ceiling, the child bound, the release
-// memory allowance and the disposition at removal.
 pub type ClassLine: codec + send {
     param: String,
     code: Code,
@@ -75,62 +53,44 @@ pub type ClassLine: codec + send {
 
 pub type ClassOrigin: codec + send = Suffix(String)
 
-// A pinned recipe hash or the package roots and template budget for Hub publication.
 pub type Code: codec + send = Pinned(Bytes) | Published(List[Bytes], u32)
 
 pub type ClassRoom: codec + key + send = Pool(String) | Process | ScopedPool(max_pools: u32)
 
-// Only the typed grant authorizes Cores. Some(0) authorizes an explicit zero
-// request while None authorizes no Cores binding. The grant is also the Fleet debit.
 pub type ClassCeiling: codec + send {
     other: List[CeilingBinding],
     cores: Option[CoreAllowances]
 }
 
-// Values use the recipe's canonical encoding. Secret and Cred name the entry parameter
-// whose source and policy an operator approves.
 pub type CeilingBinding: codec + send {
     kind: launch_grant.GrantKind,
     parameter: Option[String],
     values: List[String]
 }
 
-// One static-asset file staged read-only under the group's working directory.
 pub type AssetFile: codec + send {
     path: String,
     digest: Bytes,
     len: u64
 }
 
-// Static-asset directories declared by `deploy.assets`, named by content.
-// `roots` are the plain relative `to` directories; `files` are sorted unique
-// paths under those roots with 32-byte SHA-256 digests and exact byte lengths.
 pub type AssetManifest: codec + send {
     roots: List[String],
     files: List[AssetFile]
 }
 
-// Co-location affinity strength and granularity to an approved anchor (fleet.md FLT-4
-// "Co-location affinity", launch.md "Co-location affinity", G-125 HC-7).
-// `PreferSameHost` is best-effort and never blocks placement, failover, or moves.
-// `RequireSameHost` and `RequireSamePackHost` are hard placement invariants: preview,
-// start, and moves must preserve them or refuse before cut. Residency never promises
-// a latency SLO; hardware loss may make a hard edge unavailable.
 pub type AffinityKind: codec + key + send = PreferSameHost | RequireSameHost | RequireSamePackHost
 
-// A Fleet deployment co-location edge to an approved anchor Place (`anchor > 0`).
 pub type PlaceAffinity: codec + key + send {
     kind: AffinityKind,
     anchor: u64
 }
 
-// A catalog-level deployment co-location edge to an approved anchor group name.
 pub type GroupAffinity: codec + key + send {
     kind: AffinityKind,
     anchor: String
 }
 
-// Whole physical cores reserved for a Place. An omitted allowance grants no cores.
 pub type CoreAllowances: codec + key + send {
     dedicated: u32
 }
@@ -142,14 +102,11 @@ pub fn dedicated(cores: Option[CoreAllowances]) -> u32 noalloc {
     }
 }
 
-// Shared by the controller ledger and the host before staging a second process.
 pub fn cores_fit(charged: u32, demand: u32, offered: u32) -> bool noalloc {
     let used: u64 = int.widen(charged)
     used + int.widen(demand) <= int.widen(offered)
 }
 
-// A changed grant cannot share a launch with its predecessor. For a warm
-// replacement the host must lease the full second slice before cutover.
 pub fn core_overlap(
     old: Option[CoreAllowances],
     next: Option[CoreAllowances],
@@ -160,9 +117,6 @@ pub fn core_overlap(
     Some(dedicated(next))
 }
 
-// Network resource allowances declared by a Place or Place class and enforced by
-// Fleet placement and the launcher (net.md NET-1a, fleet.md FLT-4, launch.md).
-// Default all-zero/false preserves full backwards compatibility.
 pub type NetAllowances: codec + key + send {
     tcp_kernel_bytes: u64,
     udp_kernel_bytes: u64,
@@ -196,11 +150,6 @@ pub fn net_allowances_forces_process(a: NetAllowances) -> bool noalloc {
     )
 }
 
-// A group the operator registers (launch.md "Registering a group"): its catalog name, the
-// tenant it is charged to, whether its author is a trusted publisher,
-// its listener address and release memory allowance (its Store is its group's directory,
-// launch.md "Group directories"), the program's arguments for every serving start, recording settings and the TLS front.
-// A Turn forward carries the Place's resolved place.turn.lifetime_max_s in seconds.
 pub type Registration: codec + send {
     name: String,
     tenant: String,
@@ -210,13 +159,9 @@ pub type Registration: codec + send {
     args: List[String],
     record: Option[Record],
     fronts: List[Front],
-    // The package roots the group's source may link (launch.md "Package roots per group").
     packages: List[Bytes],
-    // The group's Place classes, one per `Places` entry parameter, in document order.
     classes: List[ClassLine],
-    // Canonical desired catalog rows reviewed by the operator.
     desired: Bytes,
-    // Static-asset directories staged as an immutable generation before release cutover.
     assets: Option[AssetManifest],
     pitr_days: Option[u32],
     affinity: Option[GroupAffinity],
@@ -224,9 +169,6 @@ pub type Registration: codec + send {
     core_allowances: Option[CoreAllowances],
 }
 
-// What a Begin or Register deploys (launch.md "The operator socket"): an attested recipe R,
-// a publication R in the launcher's code store, or source, a `launcher.Manifest`'s codec
-// bytes, whose files the host receives by content (launch.md "Source by content").
 pub type Recovery: codec + send {
     parent: CatalogStore,
     child: CatalogStore,
@@ -241,42 +183,31 @@ pub type Recovery: codec + send {
     generation: String,
     attempt: String,
     assembly: Option[Bytes],
-    // None: a Directory child restored into the group's directory, which the launcher opens
-    // by the group's name.
     bucket: Option[RestoredBucket],
     code: Option[RestoreCode],
 }
 
-// A recipe selected by the restore and the host's read-only Place source profile.
 pub type RestoreCode: codec + send {
     recipe: Bytes,
     profile: String,
 }
 
-// A standalone Bucket child: where its Store lives and the absolute path of the host's Bucket
-// profile the launcher reads to inspect it.
 pub type RestoredBucket: codec + send {
     location: BucketCoordinates,
     profile: String,
 }
 
-// An attested input names its recipe by digest only. The host admits it from its launcher's
-// code store, and when that lacks the recipe it asks the operator for the bytes with
-// `Need [RecipeKey]`, streamed in bounded Data frames (launch.md "The operator socket").
 pub type Input: codec + send =
     AttestedInput(Bytes)
     | PublicationInput(Bytes)
     | SourceInput(Bytes)
     | RecoveredInput(Recovery)
 
-// What a Begin deploys: a Register's inputs, with a source carrying whether it asks for the
-// law gate (launch.md "The law gate"). Only a source can be gated, and a Register never is.
 pub type BeginInput: codec + send =
     AttestedBegin(Bytes)
     | PublicationBegin(Bytes)
     | SourceBegin(Bytes, bool)
 
-// A Begin input as the request deploys it, and whether its source asks for the law gate.
 pub fn begin_parts(input: BeginInput) -> (Input, bool) {
     match input {
         AttestedBegin(r) => (AttestedInput(clone(r)), false),
@@ -285,8 +216,6 @@ pub fn begin_parts(input: BeginInput) -> (Input, bool) {
     }
 }
 
-// The operator's verdict on a held request: an approval, with the fates of the held runs its
-// decision shows, or a refusal.
 pub type Verdict: codec + send = Approve(places.Fates) | Refuse
 
 pub type Bounds: codec + cross {
@@ -341,7 +270,6 @@ pub type StackDependency: codec + send {
 }
 
 pub type StackRoot: codec + send {
-    // The exact canonical BeginAsk or RegisterAsk already saved by the client.
     begin: Bytes,
     intent_digest: Bytes,
     dependencies: List[StackDependency],
@@ -419,7 +347,6 @@ pub type StackRollbackPlan: codec + send {
     roots: List[StackRollbackRoot]
 }
 
-// The identity established by the launcher or its inherited Unix listener.
 pub type Principal: codec + send = Uid(u32) | Key(Bytes) | HubClass(String, String)
 
 pub type QuotaRate: codec + send {
@@ -427,8 +354,6 @@ pub type QuotaRate: codec + send {
     window_ms: u64
 }
 
-// A tenant quota owner assigns this Catalog a share of each physical byte pool
-// and worker slots. A job receives both allowances before it can touch a Store.
 pub type ForkBudget: codec + send {
     capture_bytes: u64,
     reseal_bytes: u64,
@@ -456,40 +381,18 @@ pub type QuotaUsage: codec + send {
     fork_workers: u64,
 }
 
-// One operator request. Tags: 0 Begin, 1 Data, 2 EndInput, 3 Confirm, 4 Status,
-// 5 ResolvePin, 6 LookupGroup, 7 Register, 8 Decide, 9 Backup (operator.sock only), …,
-// 22 Snapshot.
 pub type Ask: codec + send =
-// Begin pins the observed group and input and carries the group's document, whose class
-// lines the host compares with its class rows. Foreign and Exec lines name the requested
-// bindings. A nonempty display still needs a decision and byte-exact confirmation.
     BeginAsk(Bytes, Precondition, BeginInput, List[String], List[String], Registration, bool)
-    // One nonempty chunk of an attested input's admission bytes, on the connection that owns A.
     | DataAsk(Bytes, launcher.Attempt, Bytes)
-    // The attested input is complete.
     | EndAsk(Bytes, launcher.Attempt)
-    // The operator checked, printed and flushed the display whose UTF-8 SHA-256 this is.
     | ConfirmAsk(Bytes, launcher.Attempt, Bytes)
-    // D's committed state, or UnknownRequest. Does no work.
     | StatusAsk(Bytes)
-    // The pin of a 16-byte recording ID at the host's wall clock.
     | ResolveAsk(Bytes)
-    // The registered incarnation of a group name.
     | LookupAsk(String)
-    // Propose a first release against an observed absence. Approval reserves the
-    // incarnation and opens admission against an empty authority baseline.
     | RegisterAsk(Bytes, Registration, Input, List[String], List[String], Precondition, bool)
-    // Decide(D, plan_digest, verdict): the operator's verdict on request D, which awaits one on
-    // exactly `decision` (launch.md "Holds and decisions"). An approval repeats D's admission under the
-    // approved set; when the decision shows a held group or an unmatched path its fates replace
-    // D's, and otherwise they are `fate.none()`. A refusal fails D Denied.
     | DecideAsk(Bytes, Bytes, Verdict)
-    // Backup(group): back up the named group's store through its running serving place, or
-    // answer BackupOffline when the group is cold (STORE-SPEC §15.4).
     | BackupAsk(String)
-    // Read the catalog StoreId. The connection remains open for the pinned exchange.
     | IdentifyAsk
-    // Compare the StoreId on the host that executes the enclosed request.
     | PinnedAsk(u64, u64, Bytes)
     | ObserveGroupAsk(String)
     | PlanAsk(Bytes)
@@ -498,28 +401,12 @@ pub type Ask: codec + send =
     | EventsAsk(launcher.Group, Option[EventPosition])
     | HistoricalAsk(String, Option[u64], u64)
     | RetireAsk(Bytes, Precondition, Disposal)
-    // Node: this host's fleet identity and place-slot ledger (RUNNER-SPEC §14.12). Does no work.
     | NodeAsk
-    // Record a controller-signed allocation after token redemption, then answer as Node.
     | EnrollAsk(u64, Seed, Bytes, Bytes)
-    // Assign(group, place, node, incarnation, generation, scope, signature): a signed assignment
-    // from fleet@1 (RUNNER-SPEC §14.12.2), relayed by the host's Fleet link endpoint. `scope` is
-    // the Place's encoded `HorizonScope` (9431 SPEC §4.1). The host verifies it under its pinned
-    // Fleet key, wakes the group, and answers as Node.
     | AssignAsk(String, u64, u64, u64, u64, Bytes, Bytes)
-    // Snapshot(group): the catalog snapshot of the named group's store, taken by its running
-    // serving place at its Store's head while it serves (STORE-SPEC §1.2 "The catalog snapshot").
     | SnapshotAsk(String)
-    // Move(group, place, node, incarnation, generation, scope, claim, signature): a signed move
-    // from fleet@1 (RUNNER-SPEC §14.12.2), relayed as Assign is, carrying the Place's scope
-    // unchanged. The host verifies it, wakes the group under the claim, and answers as Node.
     | MoveAsk(String, u64, u64, u64, u64, Bytes, Bytes, Bytes)
-    // Desk(group, incarnation, pin, frame): one Store desk read frame for the group's served
-    // store (RUNNER-SPEC §14.13), answered only on operator.sock. `incarnation` pins the
-    // group's incarnation when present. `pin` is 0 for a new snapshot, else the pin an earlier
-    // Desk answer gave. `frame` is the codec bytes of one `store.desk_frame.Request`.
     | DeskAsk(String, Option[u64], u64, Bytes)
-    // TapeCapture(group, incarnation, duration_ms): request an explicit, bounded recording.
     | TapeCaptureAsk(String, Option[u64], u64)
     | StackSaveAsk(StackPlan)
     | StackStatusAsk(Bytes)
@@ -538,29 +425,17 @@ pub type Ask: codec + send =
     | RemoveAsk(String, u64, u64, u64, u64, Bytes, Bytes)
     | StackRollbackAsk(Bytes)
     | OperatorKeysAsk
-    // StreamNeed(after): the next stream grant this catalog lacks, due starts first then a
-    // bounded scan of `assignment_places` after `after`, and the cursor reached.
     | StreamNeedAsk(u64)
-    // StreamGrant(grant): the controller's signed grant for one of this catalog's requests.
     | StreamGrantAsk(StreamGrant)
     | StreamNonUseAsk(StreamCoverage, Bytes)
     | TapeNextAsk(Bytes, u64)
-    // PlaceNeed(after): the first due Place want with a sequence above `after`, signed by this
-    // catalog (fleet.md FLT-10 "A class child asks for its Place").
     | PlaceNeedAsk(u64)
-    // PlaceRefused(refusal): the controller's signed refusal of one of this catalog's wants.
     | PlaceRefusedAsk(PlaceRefusal)
-    // RegistrationDue(after): the first due registration row with a sequence above `after`.
     | RegistrationDueAsk(u64)
-    // RegistrationDone(sequence): the controller acknowledged that due registration row.
     | RegistrationDoneAsk(u64)
-    // HorizonTimeNeed: poll for the next coalesced `HorizonTimes` request to send (9431 §4.2, D4).
     | HorizonTimeNeedAsk
-    // HorizonTimeDeliver(request_id, encoded_replies): deliver the controller's `HorizonTimesAnswer`.
     | HorizonTimeDeliverAsk(u64, Bytes)
-    // HorizonPolicies(scope, encoded_policies): persist the whole signed list before a launch.
     | HorizonPoliciesAsk(Bytes, Bytes)
-    // The local controller or the authenticated link relays a release request and its decision.
     | HorizonReleaseNeedAsk
     | HorizonReleaseReplyAsk(Bytes, HorizonReleaseResult)
     | QuotaGetAsk(String)
@@ -571,10 +446,7 @@ pub type Ask: codec + send =
     | ForkSeatNeedAsk(Option[Bytes])
     | ForkReserveReplyAsk(ForkReservation, ForkReserveResult, Bytes)
     | ForkAbortReplyAsk(ForkReservation, u64, Bytes)
-    // The Fleet's signed restored order (None) or its signed refusal of a FinishFork.
     | ForkFinishReplyAsk(ForkFinish, Option[ForkFinishWhy], Bytes)
-    // TelemetryTail(group, incarnation, cursor, max_bytes): bounded non-consuming live tail
-    // of the named group's serving telemetry ring.
     | TelemetryTailAsk(String, Option[u64], Bytes, u64)
     | CutPinNeedAsk(Option[Bytes])
     | CutPinReplyAsk(CutPinQuery, CutPinState, Bytes)
@@ -583,8 +455,6 @@ pub type Ask: codec + send =
     | ReaderPlanAsk(ReaderPlan, Bytes)
     | ReadersAsk
 
-// The Catalog derives the number by the same rule as an ordinary class want.
-// The signature travels alongside this canonical body on the authenticated link.
 pub type ForkCut: codec + key + send {
     cut: places.CutId,
     generation: u64,
@@ -607,8 +477,6 @@ pub type ForkReservation: codec + key + send {
     plan: Inline[u8, 32],
     binding: Inline[u8, 32],
     child: store.StoreId,
-    // The child's offered pool tag (G-124 v1.3 D-34): empty, or the 16 B tag of the
-    // reserving node's helper custody when the job's tenant is that custody's.
     pool: Bytes,
     cut: Option[ForkCut]
 }
@@ -618,8 +486,6 @@ pub type ForkReserveResult: codec + key + send =
     | ForkReserveRefused(PlaceWhy)
     | ForkCutLapsed
 
-// plan is the encoded, pinned ForkRestorePlan. The Catalog's receipt digest
-// binds its verified release and Describe to the order Fleet returns.
 pub type ForkInspection: codec + key + send {
     reservation: ForkReservation,
     plan: Bytes,
@@ -653,8 +519,6 @@ pub type ForkNumberRequest: codec + send =
     | FinishNumber(ForkFinish, Bytes)
     | InspectNumber(ForkInspection, Bytes)
 
-// The original child's Catalog asks where to settle its live Store. This reply
-// identifies a holder to contact; it carries no bucket or restore authority.
 pub type ForkSourceQuery: codec + key + send {
     fleet: Bytes,
     node: u64,
@@ -676,7 +540,6 @@ pub type ForkSourceState: codec + key + send =
     | ForkSourceUnavailable
     | ForkHolder(u64, u64, u64, u64)
 
-/// An admitted root release waiting for the controller's decision about its signed seat.
 pub type HorizonRelease: codec + key + send {
     request: Bytes,
     attempt: u64,
@@ -691,8 +554,6 @@ pub type HorizonReleaseResult: codec + key + send =
     | HorizonReleaseUnavailable
     | HorizonReleaseDenied
 
-/// One scope's answer delivered from `fleet_link` to the host Catalog (9431 §4.2).
-/// `answer` holds the codec-encoded `runner.HorizonTimeAnswer`.
 pub type HorizonTimeReply: codec + key + send {
     scope: Bytes,
     answer: Bytes
@@ -713,16 +574,12 @@ pub fn decode_horizon_time_replies(raw: Bytes) -> Option[List[HorizonTimeReply]]
     }
 }
 
-/// Policy subject encoded into a Place's immutable `scope` (9431 SPEC §4.1), matching
-/// `fleet.live.ScopeSubject`'s codec layout.
 pub type HorizonScope: codec + key + send =
     HorizonGroupScope(String, u64)
     | HorizonClassScope(String, u64, String, u64)
 
-/// The longest encoded scope (9431 SPEC §4.1).
 pub const HORIZON_SCOPE_BYTES: u64 = 254
 
-/// The subject an encoded scope names, when `raw` is a whole `HorizonScope` within its bound.
 pub fn decode_horizon_scope(raw: Bytes) -> Option[HorizonScope] {
     if list.len(raw) == 0u64 || list.len(raw) > HORIZON_SCOPE_BYTES {
         return None
@@ -756,8 +613,6 @@ pub fn decode_horizon_time_answer(raw: Bytes) -> Option[runner.HorizonTimeAnswer
     }
 }
 
-// The host's registration inventory contains only public placement metadata. A child
-// uses its group name as its PlaceKey. An open class has no fixed template hash.
 pub type RegistrationKey: codec + key + send =
     GroupRegistration(String)
     | ClassRegistration(String, String)
@@ -806,7 +661,6 @@ fn class_binding_message(take context: Bytes, binding: ClassSeatBinding) -> Byte
     take message
 }
 
-// An absent policy requests no readers. An unlabeled host matches Everywhere only.
 pub type Readers: codec + key + send = Regions(List[String]) | Everywhere
 
 pub type ReaderDemand: codec + key + send {
@@ -816,7 +670,6 @@ pub type ReaderDemand: codec + key + send {
     policy: Readers,
 }
 
-// No writer credentials, Store claims or handover state cross this boundary.
 pub type ReaderGeneration: codec + key + send {
     group: String,
     place: u64,
@@ -847,15 +700,12 @@ pub type RegistrationRow: codec + key + send {
     readers: Option[ReaderDemand],
 }
 
-// Place slots a move of `group` holds on this node at `generation` (§14.12.3).
 pub type NodeReservation: codec + send {
     group: String,
     generation: u64,
     capacity: u64
 }
 
-// The last assignment of `group` to this node, the Fleet Place it names and the node
-// incarnation that took it (§14.12.2).
 pub type NodeAssignment: codec + send {
     group: String,
     place: u64,
@@ -863,12 +713,6 @@ pub type NodeAssignment: codec + send {
     generation: u64
 }
 
-// A restored seat binds the assignment to the verified child and the exact
-// genesis pair that its first open must supersede.
-
-// One entry of the controller's stream inventory (fleet.md FLT-10 "Who could hold a pin"):
-// the catalog `incarnation` of `node` that an assignment of `place` named, and the stream
-// root and `HostStreamId` its journal helper runs.
 pub type StreamEntry: codec + key + send {
     place: u64,
     node: u64,
@@ -878,9 +722,6 @@ pub type StreamEntry: codec + key + send {
     stream_lo: u64
 }
 
-// One entry at one assignment generation. A catalog signs its request under its enrolled
-// key over the pool it offers. The controller signs the grant it committed under the Fleet
-// key over the Place's pin (G-124 v1.3 D-34): empty, or a 16 B tenant tag.
 pub type StreamGrant: codec + key + send {
     entry: StreamEntry,
     generation: u64,
@@ -888,7 +729,6 @@ pub type StreamGrant: codec + key + send {
     signature: Bytes
 }
 
-// domain ‖ six le64 words ‖ u8 len(pool) ‖ pool ‖ root.
 fn stream_message(domain: String, entry: StreamEntry, generation: u64, pool: Bytes) -> Bytes {
     let mut message = string.into_bytes(string.from(domain))
     for word in [
@@ -915,12 +755,10 @@ pub fn stream_grant_message(entry: StreamEntry, generation: u64, pool: Bytes) ->
     stream_message("hirsel fleet stream grant v3\x00", entry, generation, pool)
 }
 
-// Whether `pool` is a pool offer or pin's shape: empty or a 16 B tenant tag.
 pub fn pool_shape(pool: Bytes) -> bool {
     list.len(pool) == 0u64 || list.len(pool) == 16u64
 }
 
-// Every grant for this exact entry through its highest recorded assignment generation.
 pub type StreamCoverage: codec + key + send {
     fleet: Bytes,
     entry: StreamEntry,
@@ -939,12 +777,6 @@ pub fn stream_nonuse_message(coverage: StreamCoverage, receipt: bool) -> Bytes {
     take message
 }
 
-// A class child's request for its Place (fleet.md FLT-10 "A class child asks for its Place").
-// `request` and `place` are `place_request` and `place_number` of the child's group at its
-// current attempt; `node` and `incarnation` are the catalog's; `stream` is the root, high and
-// low words of the catalog's host stream; `scope` is the child's encoded `HorizonClassScope`
-// (hub, hub incarnation, class, class incarnation), which the controller pins on the Place row
-// and its Order (9431 SPEC §4.1). The catalog signs `place_want_message`.
 pub type PlaceWant: codec + key + send {
     request: Bytes,
     place: u64,
@@ -957,14 +789,12 @@ pub type PlaceWant: codec + key + send {
     scope: Bytes,
     room: runner.ResolvedRoom,
     affinity: Option[PlaceAffinity],
-    // The offered pool tag (G-124 v1.3 D-34), as in `StreamGrant`.
     pool: Bytes,
     signature: Bytes,
     net_allowances: Option[NetAllowances],
     core_allowances: Option[CoreAllowances]
 }
 
-// Why the controller refused a want. `Taken` spends the request's number; the others keep it.
 pub type PlaceWhy: codec + key + send =
     Taken
     | Full
@@ -973,22 +803,14 @@ pub type PlaceWhy: codec + key + send =
     | AffinityRefused
     | NetCapabilityRefused
 
-// The controller's refusal of one request, signed under the Fleet key over
-// `place_refusal_message`.
 pub type PlaceRefusal: codec + key + send {
     request: Bytes,
     why: PlaceWhy,
     signature: Bytes
 }
 
-// The attempts of one group incarnation: a request at `PLACE_ATTEMPT_SPAN` is never made, and
-// the controller searches attempts below it.
 pub const PLACE_ATTEMPT_SPAN: u32 = 1024u32
 
-// SHA-256("hirsel.place.request.v1" ‖ fleet_key ‖ le64(node) ‖ le32(len(group)) ‖ group
-// ‖ le64(group_incarnation) ‖ le32(attempt)), first 16 bytes. `fleet_key` is the 32-byte
-// Fleet public key the enrolled seed pins, `place_key` the child's PlaceKey (the group) and
-// `try_number` the attempt.
 pub fn place_request(
     fleet_key: Bytes,
     node: u64,
@@ -1009,8 +831,6 @@ pub fn place_request(
     clone(bytebuf.view_inline(digest, 0u64, 16u64))
 }
 
-// le64(SHA-256("hirsel.place.number.v1" ‖ request)[0..8]). A number of 0 is not a Place:
-// the asker takes the next attempt.
 pub fn place_number(request: Bytes) -> u64 {
     let mut message = string.into_bytes(string.from("hirsel.place.number.v1"))
     list.append(mut message, request)
@@ -1018,7 +838,6 @@ pub fn place_number(request: Bytes) -> u64 {
     list.word_le(bytebuf.view_inline(digest, 0u64, 32u64), 0u64)
 }
 
-// What the catalog signs: the domain, then the want's codec bytes with an empty signature.
 pub fn place_want_message(want: PlaceWant) -> Bytes {
     let mut unsigned = clone(want)
     unsigned.signature = list.new()
@@ -1028,8 +847,6 @@ pub fn place_want_message(want: PlaceWant) -> Bytes {
     take message
 }
 
-// What the controller signs: the domain, then the refusal's codec bytes with an empty
-// signature, so the message stays injective whatever `PlaceWhy` comes to carry.
 pub fn place_refusal_message(refusal: PlaceRefusal) -> Bytes {
     let mut unsigned = clone(refusal)
     unsigned.signature = list.new()
@@ -1039,8 +856,6 @@ pub fn place_refusal_message(refusal: PlaceRefusal) -> Bytes {
     take message
 }
 
-// Whether a host's refusal of an Order ends it. Only `BusyClass` and `StoreClass` leave the
-// Order to be delivered again; the link helper and the catalog read finality from here.
 pub fn order_refusal_final(class: Class) -> bool {
     match class {
         BusyClass => false,
@@ -1049,9 +864,6 @@ pub fn order_refusal_final(class: Class) -> bool {
     }
 }
 
-// Where a Fleet's Places live (fleet.md FLT-10 "The bucket's coordinates are pinned at
-// enrollment"): the controller's `fleet.bucket.endpoint`, `.aws_region`, `.name` and
-// `.prefix`. They are public: the credentials are the host's own settings.
 pub type BucketCoordinates: codec + key + send {
     endpoint: String,
     aws_region: String,
@@ -1059,16 +871,12 @@ pub type BucketCoordinates: codec + key + send {
     prefix: String
 }
 
-// The public seed carried in a join token and pinned at enrollment
-// (fleet.md FLT-10): the controller's roster row as fleet@1 encodes it, the Fleet's 32-byte
-// Ed25519 assignment public key, and the bucket coordinates the controller runs with.
 pub type Seed: codec + key + send {
     controller: Bytes,
     fleet_key: Bytes,
     bucket: BucketCoordinates
 }
 
-// The controller signs the allocated node, joining host pin and public seed.
 pub fn seed_digest(seed: Seed) -> Bytes {
     let co: std.codec.Codec[Seed] = std.codec.of()
     let mut body: Bytes = list.new()
@@ -1091,7 +899,6 @@ pub type NodeNetCapabilities: codec + key + send {
     hw_timestamps: bool
 }
 
-/// Default host network capabilities (zero explicit allowance / no busy-poll / no PHC).
 pub fn no_net_capabilities() -> NodeNetCapabilities noalloc {
     NodeNetCapabilities(
         tcp_kernel_bytes_total: 0u64,
@@ -1110,11 +917,7 @@ pub type Node: codec + send {
     reservations: List[NodeReservation],
     assignments: List[NodeAssignment],
     seed: Option[Seed],
-    // True while the host's `fleet_link` helper waits to start again because it found no
-    // link identity in `STATE/fleet`: `LinkIdentityMissing` (fleet.md FLT-10).
     link_identity_missing: bool,
-    // The host stream's owed work as its journal helper last reported it (fleet.md
-    // "Owed work"); empty on a host with no Fleet stream.
     stream_owed: List[Owing],
     asking: u64,
     asking_oldest_ms: u64,
@@ -1124,26 +927,19 @@ pub type Node: codec + send {
     wanted_bytes: u64,
     capacity_bytes: u64,
     awake: List[(runner.AwakeWhy, u64)],
-    // Owed duties across all serving generations and the host stream.
     owed_count: u64,
-    // The host's journal helper has published its recovered stream plan.
     journal_ready: bool,
     dedicated_total: u32,
     net: NodeNetCapabilities,
     region: Option[String],
 }
 
-// One duty a Store owes (STORE-SPEC §1.16) and its cause. `for_ms` is the time since the
-// host first held an entry for this duty, on its monotonic clock, aged at answer time as
-// `Workload.age_ms` is; a changed cause keeps it (RUNNER-SPEC §12.5 "Owed work to the host").
 pub type Owing: codec + send {
     duty: Duty,
     cause: OwedCause,
     for_ms: u64,
 }
 
-// `store.Duty` on the operator wire, in its declaration order; the platform maps each
-// variant by an exhaustive match, so a new Store duty is a change here.
 pub type Duty: codec + send =
     ReclaimDuty
     | CutDuty
@@ -1158,7 +954,6 @@ pub type Duty: codec + send =
     | StreamRegisterDuty
     | StreamSettleDuty(CatalogStore)
 
-// `store.OwedCause` on the operator wire, in its declaration order.
 pub type OwedCause: codec + send =
     PermanentCause
     | TransientCause
@@ -1233,8 +1028,6 @@ pub type Workload: codec + send {
     rss: Option[ResidentMemory],
     mailbox_depth: Option[MailboxDepth],
     last_exit: Option[WorkloadExit],
-    // The serving Store's owed work, in its `Attention.owed` order; empty when nothing is
-    // owed or no child serves. It changes no health.
     owed: List[Owing],
 }
 
@@ -1251,7 +1044,6 @@ pub type Lifecycle: codec + send =
     | OperationLifecycle(OperationPhase)
     | DeskLifecycle(DeskRead)
 
-/// What a desk frame read, by plan.
 pub type DeskPlan: codec + send =
     UnreadDeskPlan
     | CatalogDeskPlan
@@ -1261,9 +1053,6 @@ pub type DeskPlan: codec + send =
     | ChangesDeskPlan
     | StatsDeskPlan
 
-/// The operator's desk reads of one collection by one plan at one pin (RUNNER-SPEC §14.13
-/// "Log"): how many frames, the rows and the key and value bytes they answered, and how
-/// many were refused. It holds no key, value or bound.
 pub type DeskRead: codec + send {
     collection: String,
     plan: DeskPlan,
@@ -1274,11 +1063,6 @@ pub type DeskRead: codec + send {
     refused: u64
 }
 
-// A deployment planner supplies its stable request ID and the hosts allowed by its
-// spread policy. None permits every worker. An empty set permits none. `scope` is the
-// group's encoded `HorizonScope` (9431 SPEC §4.1): the catalog that forwards the Placement
-// sets it from its own group row, replacing whatever the operator sent, and the controller
-// pins it on a new Place and requires it equal on a move.
 pub type Placement: codec + key + send {
     request: Bytes,
     group: String,
@@ -1321,11 +1105,8 @@ pub type EventPage: codec + send {
     events: List[LifecycleEvent]
 }
 
-// What a pin lookup finds: the assembly a recording ran, or Gone for an absent, expired
-// or removed pin. A store error is an error, never Gone.
 pub type Resolved: codec + send = Found(Bytes) | Gone
 
-// How a write pause is known in an Installed report.
 pub type Pause: codec + send =
     NotStarted
     | AwaitWrite
@@ -1333,8 +1114,6 @@ pub type Pause: codec + send =
     | MeasurementLost
     | StartFailed(String)
 
-// How NEW changes one entry, by code identity (launch.md "Deploy preview"): an entry OLD
-// lacks, one NEW lacks, or one both export whose `code.revision` differs or is equal.
 pub type EntryChange: codec + send = EntryAdded | EntryRemoved | EntryChanged | EntryUnchanged
 
 pub type EntryLine: codec + send {
@@ -1344,11 +1123,6 @@ pub type EntryLine: codec + send {
     revision: Option[Bytes]
 }
 
-// A deploy's preview (launch.md "Deploy preview"): the grant diff against OLD's recipe,
-// every entry of OLD or NEW sorted by identity, and the prepare child's report of what NEW
-// does with each pending trigger, with each held group's fate and the unmatched held entry
-// paths, and the migration OLD reported for the PREPARED it bound (RUNNER-SPEC §14.3
-// "Preparing"). A part not yet computed when the deploy ended is empty.
 pub type SizingReview: codec + send {
     complete: bool,
     evidence: Bytes,
@@ -1376,8 +1150,6 @@ pub fn no_preview() -> Preview {
     )
 }
 
-// A deploy's timing and preview: fetch and assembly nanoseconds, the write pause, and the
-// preview.
 pub type Report: codec + send {
     fetch_ns: Option[u64],
     assemble_ns: Option[u64],
@@ -1385,12 +1157,6 @@ pub type Report: codec + send {
     preview: Preview,
 }
 
-// The error and failure classes. Tags 0 Protocol, 1 Denied, 2 UnknownRequest,
-// 3 UnknownGroup, 4 Conflict, 5 Busy, 6 Full, 7 Invalid, 8 Unassembled, 9 Store,
-// 10 Uncompiled, 11 NotInstalledAfterRecovery, 12 Exhausted, 13 Red (a gated source whose
-// tests were not all green), then the retention classes through 20 LifecycleDenied, then 21
-// LifecycleOwnerMissing and 22 LifecycleOwnerUnexpected (an enrollment's expected bucket
-// owner does not fit its endpoint).
 pub type Class: codec + send =
     ProtocolClass
     | DeniedClass
@@ -1416,9 +1182,6 @@ pub type Class: codec + send =
     | LifecycleOwnerMissingClass
     | LifecycleOwnerUnexpectedClass
 
-// Which facts a decision has computed: the admission facts only (grants, approvals), or
-// every fact after prepare. A class stage holds a deploy whose group document changes, adds
-// or drops a Place class line, before anything is admitted.
 pub type DecisionStage: codec + send =
     AdmissionStage
     | PreparedStage
@@ -1426,11 +1189,8 @@ pub type DecisionStage: codec + send =
     | RetirementStage(Disposal)
     | ClassStage
 
-// What a retirement does with the group's store (RUNNER-SPEC §14.5 "Removing a group", step
-// 3): keep its directory, detached from every group, or delete it.
 pub type Disposal: codec + send = KeepDisposal | DeleteDisposal
 
-// R's Foreign and Exec lines and the exact display text of a held request.
 pub type Approvals: codec + send {
     r: Bytes,
     foreign: List[String],
@@ -1438,25 +1198,17 @@ pub type Approvals: codec + send {
     text: String
 }
 
-// The migration PREPARED ships: `digest` is the SHA-256 of its 0x0082 payloads in order and
-// the 0x0083 inventory's sorted (id, kind) list; `changes` names each collection it touches.
 pub type Migration: codec + send {
     digest: Bytes,
     changes: List[String],
     plan_digest: Bytes
 }
 
-// A Place class the decision ends, by the Hub's entry parameter, and its registered
-// children (launch.md "Retiring the Hub or a class").
 pub type ClassCount: codec + send {
     param: String,
     children: u32
 }
 
-// What a held request awaits the operator's decision on (launch.md "Holds and decisions"): the
-// source tree's digest (None for an attested or publication input), the H its law gate ran
-// against (None when ungated), the stage, and each fact, where an empty part is clear.
-// `classes` names each Place class that approving ends.
 pub type Decision: codec + send {
     gate_toolchain: Option[Bytes],
     tree: Option[Bytes],
@@ -1477,7 +1229,6 @@ pub fn decision_bytes(d: Decision) -> Bytes {
     out
 }
 
-// Whether a decision shows a held group or an unmatched path, which its Decide must fate.
 pub fn shows_held(d: Decision) -> bool {
     if list.len(d.triggers.unmatched) > 0u64 {
         return true
@@ -1490,11 +1241,6 @@ pub fn shows_held(d: Decision) -> bool {
     false
 }
 
-// Where a request stands. Tags 0 AwaitInput(A), 1 Admitting(A), 2 AwaitConfirm(A),
-// 3 Assembling(A), 4 Preparing(A), 5 Pending(A, v), 6 Undecided(A, v, reason),
-// 7 Installed(v, assembly, report), 8 Failed(class, detail, report), 9 AwaitDecision(decision).
-// Installed and Failed are terminal. AwaitDecision holds no attempt: the request waits for
-// the operator's Decide on exactly that decision.
 pub type Phase: codec + send =
     AwaitInput(launcher.Attempt)
     | AdmittingPhase(launcher.Attempt)
@@ -1510,10 +1256,8 @@ pub type Phase: codec + send =
     | RetiredPhase
     | AwaitStorePhase(Report)
 
-// The launcher retains this report for its lifetime.
 pub type LauncherIncident: codec + send = TelemetryRefusedSettings()
 
-// One bounded, non-consuming page of live telemetry ring records for a serving group.
 pub type TelemetryTail: codec + send {
     group: launcher.Group,
     generation: Option[u64],
@@ -1522,25 +1266,15 @@ pub type TelemetryTail: codec + send {
     records: Bytes
 }
 
-// One host reply. Tags: 0 State, 1 Need, 2 Display, 3 Pin, 4 Error, 5 GroupInfo, 6 Part,
-// 7 Backup, 8 BackupOffline, …, 17 Snapshot.
 pub type Answer: codec + send =
-// State(D, principal, group, input, phase): a committed snapshot.
     StateAnswer(Bytes, Principal, launcher.Group, Input, Phase)
-    // Need(D, A, keys, last): one part of the verifier's missing set.
     | NeedAnswer(Bytes, launcher.Attempt, List[launcher.Wanted], bool)
-    // Display(D, A, R, text): the exact Foreign and Exec text to confirm for verified R.
     | DisplayAnswer(Bytes, launcher.Attempt, Bytes, String)
     | PinAnswer(Resolved)
     | ErrorAnswer(Class, String)
     | GroupAnswer(launcher.Group)
-    // Part(total, offset, bytes): one in-order chunk of an encoded reply larger than a frame.
     | PartAnswer(u64, u64, Bytes)
-    // Backup(group, store_hi, store_lo, head, export_name): a live place copied its backup image
-    // into its scratch directory under `export_name` and released its lease.
     | BackupAnswer(launcher.Group, u64, u64, u64, String)
-    // BackupOffline: the registered group has no running serving place; the CLI backs up its
-    // group's directory offline.
     | BackupOfflineAnswer
     | CatalogAnswer(u64, u64)
     | PreconditionAnswer(Precondition)
@@ -1550,10 +1284,7 @@ pub type Answer: codec + send =
     | EventsAnswer(EventPage)
     | HistoricalAnswer(Precondition, Bytes)
     | NodeAnswer(Node)
-    // Snapshot(group, bytes): the codec bytes of the group's `store.CatalogSnapshot`.
     | SnapshotAnswer(launcher.Group, Bytes)
-    // Desk(group, pin, reply): the pin the frame was answered at (0 when it was refused
-    // without one) and the codec bytes of the `store.desk_frame.Reply`.
     | DeskAnswer(launcher.Group, u64, Bytes)
     | StackSavedAnswer(Bytes)
     | StackStatusAnswer(Bytes, bool, List[StackReceipt])
@@ -1565,8 +1296,6 @@ pub type Answer: codec + send =
     | BoundsAnswer(Bounds)
     | RestoreAnswer(Bytes)
     | RemoveReceiptAnswer(Bytes)
-    // AlreadyAt(recipe, desired_digest): the group is already active at this exact
-    // release recipe and desired-state digest; no admission or operation was started.
     | AlreadyAtAnswer(Bytes, Bytes)
     | StackRollbackAnswer(StackRollbackPlan)
     | OperatorKeysAnswer(List[Bytes])
@@ -1675,7 +1404,6 @@ pub fn answer_frames(take body: Bytes) -> Option[List[Bytes]] {
     Some(take out)
 }
 
-// The canonical bytes of a Begin: what a later Begin with the same D must equal.
 pub fn ask_bytes(a: Ask) -> Bytes {
     let codec: std.codec.Codec[Ask] = std.codec.of()
     let mut out: Bytes = list.new()
@@ -1691,8 +1419,6 @@ pub fn send_frame(mut output: WriteHalf, body: Bytes, until: Until) -> bool wait
     runner.send_frame(mut output, body, MAX_FRAME, until)
 }
 
-// Open one operator exchange and read its first answer. Source Begin carries its whole
-// input, so a complete admission keeps running after this connection closes.
 pub fn exchange(
     network: Net,
     root: String,

@@ -1,5 +1,3 @@
-// The controller and two workers use pinned loopback QUIC links and one bucket.
-// Every step asserts that no two hosts serve one Place at the same head epoch.
 type Reply {
     node: u64,
     incarnation: u64,
@@ -9,14 +7,12 @@ type Reply {
     result: host_links.OpResult
 }
 
-// One order as host 1 received it from the controller.
 type Ordered {
     place: u64,
     order: live.Order,
     signature: Bytes
 }
 
-// One signed move as host 1 received it from the controller.
 type MovedOrder {
     order: live.Order,
     claim: Bytes,
@@ -33,19 +29,14 @@ type MoveCluster {
     control: live.Control,
     head_monitors: List[s3.RequestMonitor],
     deliveries: live.Deliveries,
-    // Every order host 1 received, and the answer it gives to each, if any.
     orders1: List[Ordered],
     answer1: Option[live.Outcome],
-    // Every signed move host 1 received, and every other controller message it was sent.
     moves1: List[MovedOrder],
     wires1: List[live.Wire],
     frames1: live.StreamFrames,
     w1: live.Worker,
     w2: live.Worker,
-    // Node 2's platform host, when it runs one. Worker 2 then opens a Place only under the
-    // move envelope of a serving launch that host sent.
     host2: Option[platform.Host],
-    // The serving child node 2's host last started.
     child2: Option[platform.launcher.Child],
     tasks: Tasks,
     network: Net,
@@ -57,11 +48,8 @@ type MoveCluster {
     replies: List[Reply],
     nonce: u64,
     pump_moves: bool,
-    // Whether each step runs a Placement turn over the hosts' held wants.
     pump_wants: bool,
     offline1: bool,
-    // Fleet time the controller's removal steps read, in Unix milliseconds; the wall
-    // clock when None.
     fleet_ms: Option[u64],
     spare_key: quic.handshake.Identity,
     initial: fleet_kernel.roster.Roster
@@ -69,7 +57,6 @@ type MoveCluster {
 
 const PLACES: u64 = 2
 
-// RFC 8032 §7.1 TEST 1 as the Fleet's assignment key, in PKCS#8.
 const FLEET_PKCS8: String =
     "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
 
@@ -85,8 +72,6 @@ fn move_cluster(network: Net, clock: Clock, random: Random, tasks: Tasks) -> Mov
     move_cluster_offering(network, clock, random, tasks, PLACES)
 }
 
-// A cluster whose worker 2 offers `slots2` place slots. Returns once the controller
-// holds a report from both workers.
 fn move_cluster_offering(
     network: Net,
     clock: Clock,
@@ -262,7 +247,6 @@ fn move_cluster_on(
     take cl
 }
 
-// `node` creates the Place's Store and the controller binds its row to that head.
 fn seed_place(
     mut cl: MoveCluster,
     clock: Clock,
@@ -290,8 +274,6 @@ fn seed_place(
     pair
 }
 
-// A platform host enrolled as `node` under the Fleet key, at `incarnation`, with `group`
-// registered and cold. Each open of its catalog is one incarnation.
 fn fleet_host(
     clock: Clock,
     random: Random,
@@ -302,8 +284,6 @@ fn fleet_host(
     configured_host(clock, random, node, incarnation, group, live.test_fleet_settings())
 }
 
-// Node 1 creates the Place's Store, and the controller deploys `group` as the Place to
-// node 1, so the Place is a platform group: a move of it is sent signed to the target's host.
 fn seed_group(
     mut cl: MoveCluster,
     clock: Clock,
@@ -471,8 +451,6 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                     ) = platform.assign_move(mut h, moved, claim, signature) else {
                         fail("node 2's host refused the controller's signed move")
                     }
-                    // The worker opens the Place the host recorded from the signed order, not
-                    // the datagram's unsigned Place number (fleet.md FLT-10).
                     let Ok(Some(place)) = platform.group_place(h, order.group) else {
                         fail("node 2's host recorded no Place for the moved group")
                     }
@@ -520,9 +498,6 @@ fn routed(cl: MoveCluster, place: u64) -> (u64, u64) waits {
     option.unwrap(live.route(cl.control, cl.db, place))
 }
 
-// One client operation over the wire. With no fixed route the client follows
-// the controller's route and repeats through `NotHolder`. With a fixed route it
-// returns the first reply. Each answer's serving epoch is appended to `epochs`.
 fn place_ask(
     mut cl: MoveCluster,
     clock: Clock,
@@ -586,7 +561,6 @@ fn room(key: u64) -> Bytes {
     string.into_bytes(take name)
 }
 
-// Keep every host running for the refusal's remaining wait.
 fn idle_until(mut cl: MoveCluster, clock: Clock, random: Random, wait_ns: u64) waits {
     let until = result.unwrap(lease_directory.deadline_ns(std.clock.boot_ns(clock), wait_ns))
     while std.clock.boot_ns(clock) < until {
@@ -594,7 +568,6 @@ fn idle_until(mut cl: MoveCluster, clock: Clock, random: Random, wait_ns: u64) w
     }
 }
 
-// Claim `expect + 1` for the client, waiting out a lease or a takeover quarantine.
 fn claim_key(
     mut cl: MoveCluster,
     clock: Clock,
@@ -629,7 +602,6 @@ fn claim_key(
     fail("unreachable")
 }
 
-// Every acknowledged `(key, term)` must read back from the place's holder.
 fn check_acked(
     mut cl: MoveCluster,
     clock: Clock,
@@ -654,7 +626,6 @@ fn check_acked(
     }
 }
 
-// Hand worker 1 a move datagram as if the link had delivered it from `from`.
 fn deliver_to_target(
     mut cl: MoveCluster,
     clock: Clock,
@@ -668,7 +639,6 @@ fn deliver_to_target(
     result.unwrap(live.worker_message(mut cl.w1, mut cl.b.hub, clock, random, from, raw))
 }
 
-// Step until worker 1 has read the moved head and stopped serving `place`.
 fn await_vacated(mut cl: MoveCluster, clock: Clock, random: Random, place: u64) waits {
     let start = host.mono_ns(clock)
     while live.holding(cl.w1, place) != None {
@@ -677,8 +647,6 @@ fn await_vacated(mut cl: MoveCluster, clock: Clock, random: Random, place: u64) 
     }
 }
 
-/// bug: A live move drops a row the previous holder already acknowledged, or acknowledges a write at an older head epoch after a newer one answered.
-/// oracle: FLT-8. The client's own record of acknowledged (key, term) pairs, taken before and during the move, reads back unchanged from worker 2 at epoch 2 under a holder other than the genesis one, worker 1 stops serving, and acknowledgements never return to an older head epoch.
 @test
 fn fleet_live_move_keeps_committed_keys(
     network: Net,
@@ -738,9 +706,6 @@ fn fleet_live_move_keeps_committed_keys(
     move_done(take cl)
 }
 
-/// bug: The controller records a move in its own rows while the Place's head still names the previous holder, so a holder the controller cannot reach keeps acknowledging writes after the move settled, or a write it acknowledged before the move is missing from the new holder.
-/// bug: The destination's platform host starts a moved group with no claim, or with one the Fleet did not sign for that start, so the moved Place is never served there: the move never settles and the Place's keys answer from no host.
-/// oracle: FLT-2 and RUNNER-SPEC §14.12.2. Place 1 is group `a`, deployed to node 1. Node 2 runs a platform host enrolled under the RFC 8032 §7.1 TEST 1 key at its link incarnation 7, and its worker opens a Place only under the move envelope of a serving launch that host sent. Node 1 is sent no move datagram and never reads the head itself. After `request_move(1, 2)` settles, the bucket's head for place 1 is epoch 2 with the permit's attempt as its origin and worker 2's pair, while worker 1 still believes it holds the genesis pair. A claim of key 9 sent to node 1 at epoch 1 is then answered `NotHolder`, node 1 stops holding the Place, key 9 is unknown on node 2, and the four (key, term) pairs node 1 acknowledged read back from node 2.
 @test
 fn fleet_move_deposes_previous_holder(
     network: Net,
@@ -800,8 +765,6 @@ fn fleet_move_deposes_previous_holder(
     move_done(take cl)
 }
 
-/// bug: The controller process opens its rows with no client for any Place's head, so it never reads a head: no row binds to its Store, and every move of a deployed Place is refused `NoHead`.
-/// oracle: FLT-2 and FLT-4 "The controller process". The controller is the one `live.control_start` returns for a Fleet whose bucket settings name the loopback bucket's root, as `hirsel fleet control` builds it, and the law attaches no client. Place 1 is group `a`, deployed to node 1 over the genesis head worker 1 wrote at `place/1/`. `request_move(1, 2)` is then answered with a permit attempt, and once it settles the bucket's head for place 1 is epoch 2, its origin that attempt under class `Permit`, and its pair the one worker 2 holds.
 @test
 fn fleet_move_under_started_controller(
     network: Net,
@@ -866,7 +829,6 @@ fn fleet_move_under_started_controller(
     move_done(take cl)
 }
 
-// The open a serving child reports to its host: the Store at `pair`, as the Runner reads it.
 fn opened_at(pair: fleet_kernel.move_kernel.HeadPair) -> runner.PlaceReady {
     let store.Claim(holder: take holder, ..) = live.head_claim(pair)
     let read = runner.PlaceRead(
@@ -893,8 +855,6 @@ fn opened_at(pair: fleet_kernel.move_kernel.HeadPair) -> runner.PlaceReady {
     )
 }
 
-/// bug: After a move's first start consumed its `Permit`, the destination's platform host restarts the group with no claim, or with the consumed `Permit` again, so the moved Place is served by no host once its first process ends.
-/// oracle: FLT-2 and RUNNER-SPEC §14.12.2. Place 1, group `a`, moves to node 2 as in `fleet_move_deposes_previous_holder`, and node 2's host is told that the move's start opened the Store at the moved head. That child then exits 1, so the host starts the group again at once, and worker 2 restarts as a fresh process that opens the Place only under that launch's envelope. The bucket's head is then epoch 3 with an `ORIGIN` of class `Continue` whose permit pair is (2, the move's attempt), worker 2 holds that head, and the four (key, term) pairs acknowledged before the move read back from node 2 at epoch 3.
 @test
 fn fleet_moved_place_restarts_under_continue(
     network: Net,
@@ -928,7 +888,6 @@ fn fleet_moved_place_restarts_under_continue(
     let mut h = option.unwrap(replace(mut cl.host2, None))
     let _ = platform.event(mut h, Launched(clone(first), Started), now)
     let _ = platform.event(mut h, Placed(clone(first), PlaceOpened(opened_at(moved))), now)
-    // The first process ends, and worker 2 comes back as a fresh process.
     cl.w2 = live.open_worker(0, PLACES, cl.tasks, fleet_bucket(network, cl.port, cl.key), 20000000)
     let again = platform.event(mut h, Ended(clone(first), exited(1i32)), now)
     cl.host2 = Some(take h)
@@ -980,7 +939,6 @@ fn fleet_moved_place_restarts_under_continue(
     move_done(take cl)
 }
 
-// The serving starts among a host's requests: each child with its launch's move envelope.
 fn serving_starts(
     requests: List[platform.launcher.Request],
 ) -> List[(platform.launcher.Child, Bytes)] {
@@ -1001,7 +959,6 @@ fn serving_starts(
     take out
 }
 
-// The one serving start among a host's requests, which the law requires.
 fn one_start(
     requests: List[platform.launcher.Request],
     why: String,
@@ -1023,8 +980,6 @@ fn exited(code: i32) -> platform.launcher.End {
     )
 }
 
-// Every object under place `place`'s prefix, by key and ETag: a PUT of any object, the
-// head's included, changes it.
 fn place_objects(
     cl: MoveCluster,
     network: Net,
@@ -1054,9 +1009,6 @@ fn place_objects(
     take out
 }
 
-// Place 1, group `a`, moves to node 2 with node 2's platform host deciding its starts, as in
-// `fleet_moved_place_restarts_under_continue`. Answers the acknowledged pairs and the move's
-// attempt once the move settled from the head.
 fn hosted_move(
     mut cl: MoveCluster,
     clock: Clock,
@@ -1079,13 +1031,10 @@ fn hosted_move(
     (take acked, attempt)
 }
 
-// A fresh process of worker 2: the one before it ended.
 fn fresh_worker2(mut cl: MoveCluster, network: Net) {
     cl.w2 = live.open_worker(0, PLACES, cl.tasks, fleet_bucket(network, cl.port, cl.key), 20000000)
 }
 
-// Worker 2 serves place 1 at `epoch` under a `Continue` whose permit pair is (2, the move's
-// attempt), the bucket's head is that pair, and every acknowledged key reads back there.
 fn continued_at(
     mut cl: MoveCluster,
     network: Net,
@@ -1124,8 +1073,6 @@ fn continued_at(
     }
 }
 
-/// bug: A restart's `Continue` claims the moved head and its process dies before the host records the pair, so every later start presents the same `Continue` over the pair the head has left, is refused `Superseded` by its own claim and parks: the Place is served by no host.
-/// oracle: FLT-2 "Own-claim recovery" and RUNNER-SPEC §14.6. Place 1 moves to node 2 and the move's start reports the moved head (epoch 2), so the host records that pair. That child exits 1, the host starts the group again at once, and a fresh worker 2 claims epoch 3 under that start's envelope; that start ends before reporting its open. After its backoff the host starts the group with the same envelope, and the fresh worker's open is refused by the epoch 3 head, whose `ORIGIN` is `Continue` with that envelope's attempt. Reported as `PlaceDeposed` with that `ORIGIN`, the host starts the group again as soon as the refused start ends, under a `Continue` over (3, the head's holder), and the worker then serves epoch 4 whose `ORIGIN` keeps the permit pair (2, the move's attempt) and the four acknowledged keys.
 @test
 fn fleet_own_continue_window_is_recovered(
     network: Net,
@@ -1160,7 +1107,6 @@ fn fleet_own_continue_window_is_recovered(
     let Some(claimed) = live.holding(cl.w2, 1) else {
         fail("fixture: the restart did not claim the head")
     }
-    // The restart's process dies before it reports the open.
     fresh_worker2(mut cl, network)
     let ended = platform.event(mut h, Ended(clone(second), exited(1i32)), now)
     if list.len(serving_starts(ended)) != 0 {
@@ -1215,8 +1161,6 @@ fn fleet_own_continue_window_is_recovered(
     move_done(take cl)
 }
 
-/// bug: The move's first start claims the head under the `Permit` and dies before the host records the pair, so the restart presents the same `Permit`, is refused `Superseded` by the head its own permit installed and parks: the moved Place is served by no host.
-/// oracle: FLT-2 "Own-claim recovery" and RUNNER-SPEC §14.6. Place 1 moves to node 2: the head is epoch 2 with an `ORIGIN` of class `Permit` and the move's attempt, and the host never hears the move's start opened. That child exits 1, the host starts the group again at once with the move's `Permit`, and a fresh worker 2's open is refused by that head. Reported as `PlaceDeposed` with that `ORIGIN`, the host starts the group again as soon as the refused start ends, under a `Continue` over (2, the head's holder), and the worker then serves epoch 3 whose `ORIGIN` has the permit pair (2, the move's attempt) and the four acknowledged keys.
 @test
 fn fleet_own_permit_window_is_recovered(
     network: Net,
@@ -1234,7 +1178,6 @@ fn fleet_own_permit_window_is_recovered(
     let now = platform.Now(wall_ms: 1000000u64, mono_ns: host.mono_ns(clock))
     let mut h = option.unwrap(replace(mut cl.host2, None))
     let _ = platform.event(mut h, Launched(clone(first), Started), now)
-    // The move's start dies before it reports the open.
     fresh_worker2(mut cl, network)
     let (
         second,
@@ -1281,8 +1224,6 @@ fn fleet_own_permit_window_is_recovered(
     move_done(take cl)
 }
 
-/// bug: Two hosts derive a group's `Continue` attempt from counters they share, the group's incarnation and the start's generation, so the host a Place moved away from finds its own attempt in the moved head's `ORIGIN`, adopts that head as its own lost claim and claims the Place back.
-/// oracle: FLT-2 "Own-claim recovery". Node 1 runs a platform host for group `a` at the same group incarnation as node 2's; its first start reports the genesis head and exits 1, so its second start presents a `Continue` over the genesis pair. Place 1 has moved to node 2, whose second start claimed epoch 3 under its own `Continue`. Node 1's start is refused, and its host, told `PlaceDeposed` with the head's `ORIGIN`, starts nothing more; every serving start it does send is forwarded to worker 1. The place's objects, by key and ETag, and its head are then the same as before node 1's second start.
 @test
 fn fleet_moved_place_is_never_reclaimed(
     network: Net,
@@ -1363,7 +1304,6 @@ fn fleet_moved_place_is_never_reclaimed(
     if head.pair.epoch != 3 {
         fail("fixture: the moved head is not node 2's Continue")
     }
-    // Node 1's first start ends, and its host starts the group again over the genesis pair.
     let (
         second1,
         envelope1,
@@ -1409,8 +1349,6 @@ fn fleet_moved_place_is_never_reclaimed(
     move_done(take cl)
 }
 
-// The generation of the open move of `place` out of `node`, as the controller's drain
-// evidence reports it.
 fn moving_generation(cl: MoveCluster, node: u64, place: u64) -> u64 {
     let Some(MovingOut(t)) = disposition_of(drain_of(cl, node), place) else {
         fail("fixture: the Place has no open move out of its holder")
@@ -1418,9 +1356,6 @@ fn moving_generation(cl: MoveCluster, node: u64, place: u64) -> u64 {
     t.generation
 }
 
-/// bug: Every move of a Place is signed at one generation, so a move back to a host that held the Place carries a generation that host already recorded: its platform host answers `Stale` or nothing, never starts the group, and the Place is served by no host there (S16-F2).
-/// bug: The controller refuses a Place numbered above a fixed slot count `UnknownPlace` (S16-F1).
-/// oracle: FLT-2, FLT-10 and RUNNER-SPEC §14.12.2: a host takes an order for a group only above the generation it recorded for it, so every signed order for a Place carries a generation above each earlier one. Place 100, group `a`, is deployed to node 1 at generation 1, whose platform host starts the group and, once the Place has moved away, sees its child stop idle. The Place moves to node 2 at generation 2 and back to node 1 at generation 3; the move back settles with the Place routed to node 1 at head epoch 3, and node 1's platform host, given the signed move back, starts the group once with exactly that move's claim as its envelope.
 @test
 fn fleet_round_trip_move_returns_to_its_first_host(
     network: Net,
@@ -1487,9 +1422,6 @@ fn fleet_round_trip_move_returns_to_its_first_host(
     if list.len(serving_starts(stopped)) != 0 {
         fail("fixture: node 1's host started the group again after it stopped idle")
     }
-    // Node 1's worker takes the Place without its platform host, so the claim can settle
-    // within the step that issues it: let the resend window of the move out lapse and send
-    // the signed move back before any step runs.
     let idle = host.mono_ns(clock)
     while host.mono_ns(clock) - idle < 60000000u64 {
         move_step(mut cl, clock, random)
@@ -1539,8 +1471,6 @@ fn fleet_round_trip_move_returns_to_its_first_host(
     move_done(take cl)
 }
 
-/// bug: A destination's claim installs the moved head and its process ends before it serves, because its takeover transaction failed or it died, so the head names a host that serves nothing: the controller has settled the move and sends no further claim, and the Place's keys answer from no host.
-/// oracle: FLT-2 "Takeover recovery". Place 1 moves from node 1 to node 2 by the controller's claim alone. As soon as worker 2 holds the moved head (epoch 2) it is replaced by a fresh process that holds nothing. Worker 2 then serves the Place at epoch 3, the bucket's head is that pair with an `ORIGIN` of class `Continue` under the move's attempt and the permit pair (2, the move's attempt), the controller routes the Place to (2, 3), node 1 holds nothing, the four (key, term) pairs acknowledged before the move read back along the controller's route, and a new key is granted there at term 1.
 @test
 fn fleet_failed_takeover_is_continued(
     network: Net,
@@ -1561,7 +1491,6 @@ fn fleet_failed_takeover_is_continued(
         move_step(mut cl, clock, random)
         check_time(clock, start, "fixture: worker 2 never claimed the moved head")
     }
-    // The destination's process ends after its claim installed the head.
     fresh_worker2(mut cl, network)
     let lost = host.mono_ns(clock)
     while routed(cl, 1) != (2, 3) || live.holding(cl.w2, 1) == None {
@@ -1591,8 +1520,6 @@ fn fleet_failed_takeover_is_continued(
     move_done(take cl)
 }
 
-/// bug: A Place's first holder ends before any move, so the head is the genesis one, which has no `ORIGIN`: the controller prompts only a head that has one, and the Place's keys answer from no host.
-/// oracle: FLT-2 "Takeover recovery". Node 1 creates place 1 and acknowledges four keys, and its worker is then replaced by a fresh process that holds nothing. Worker 1 then serves the Place at epoch 2, the bucket's head is that pair with an `ORIGIN` of class `Continue` whose attempt is the genesis pair's holder and whose permit pair is (0, zero), the controller routes the Place to (1, 2), the four (key, term) pairs read back along that route, and a new key is granted there at term 1.
 @test
 fn fleet_genesis_holder_is_continued(
     network: Net,
@@ -1607,7 +1534,6 @@ fn fleet_genesis_holder_is_continued(
     for key in 0u64 .. 4 {
         list.push(mut acked, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
     }
-    // The first holder's process ends.
     cl.w1 = live.open_worker(0, PLACES, cl.tasks, fleet_bucket(network, cl.port, cl.key), 20000000)
     let lost = host.mono_ns(clock)
     while routed(cl, 1) != (1, 2) || live.holding(cl.w1, 1) == None {
@@ -1633,8 +1559,6 @@ fn fleet_genesis_holder_is_continued(
     move_done(take cl)
 }
 
-/// bug: The controller reads a settled Place's head only when its holder says it opened. A group's restart on its platform host installs the next epoch and sends the controller nothing, or the word is lost, so the controller routes clients at the epoch it last read, where the holder answers `NotHolder`.
-/// oracle: FLT-2 "Takeover recovery": the controller reads every bound Place's head itself. Place 1, group `a`, moves to node 2 as in `fleet_moved_place_restarts_under_continue`, and the group's restart there claims epoch 3 under the host's `Continue`. The worker's word that it opened leaves on node 1's link, which the controller ignores. The controller then routes the Place to (2, 3), and the four (key, term) pairs acknowledged before the move read back along that route.
 @test
 fn fleet_restarted_place_is_routed_from_its_head(
     network: Net,
@@ -1682,8 +1606,6 @@ fn fleet_restarted_place_is_routed_from_its_head(
     move_done(take cl)
 }
 
-/// bug: A host whose process restarts offering fewer place slots than the Places whose heads name it charges the ones it has continued against the offer and ignores the controller's `Continue` for the rest, which no other host may serve.
-/// oracle: FLT-2 "Takeover recovery" and FLT-4 "Destination choice": a slot is charged where a permit is issued, and a `Continue` admits nothing. Places 1 and 2 move from node 1 to node 2, which offers two slots, and worker 2 is then replaced by a fresh process that offers one. Worker 2 serves both Places at epoch 3, the controller routes both to (2, 3), and the key acknowledged on each Place before its move reads back along that route.
 @test
 fn fleet_continue_is_not_charged_a_slot(
     network: Net,
@@ -1706,7 +1628,6 @@ fn fleet_continue_is_not_charged_a_slot(
             check_time(clock, start, "fixture: the move did not settle")
         }
     }
-    // Node 2's process ends, and the next one offers a single slot.
     cl.w2 = live.open_worker(0, 1, cl.tasks, fleet_bucket(network, cl.port, cl.key), 20000000)
     let lost = host.mono_ns(clock)
     while routed(cl, 1) != (2, 3)
@@ -1724,8 +1645,6 @@ fn fleet_continue_is_not_charged_a_slot(
     move_done(take cl)
 }
 
-/// bug: A consumed permit, a claim a peer other than the controller sent, a claim of another class or a permit for an older incarnation makes a host claim the head, or a stale client request is served.
-/// oracle: FLT-2 and FLT-8. After place 1 moves to node 2, each stale claim handed to worker 1 leaves it holding nothing, each stale client request is refused, and the encoded controller rows and both Places' heads are byte-identical before and after.
 @test
 fn fleet_stale_move_claims_change_nothing(
     network: Net,
@@ -1752,7 +1671,6 @@ fn fleet_stale_move_claims_change_nothing(
         fail("worker 2 does not hold the moved place")
     }
     let before = durable_bytes(cl, network, clock, random, 2)
-    // The consumed permit, repeated by the controller.
     deliver_to_target(
         mut cl,
         clock,
@@ -1764,7 +1682,6 @@ fn fleet_stale_move_claims_change_nothing(
             6,
         ),
     )
-    // A claim over the current pair that the controller did not send.
     let guess = fleet_kernel.move_kernel.Id16(lo: 2, hi: 1)
     deliver_to_target(
         mut cl,
@@ -1777,7 +1694,6 @@ fn fleet_stale_move_claims_change_nothing(
             6,
         ),
     )
-    // A continuation of a pair this host does not hold.
     deliver_to_target(
         mut cl,
         clock,
@@ -1808,7 +1724,6 @@ fn fleet_stale_move_claims_change_nothing(
         reported_drift_ppm: 200,
         payload: b"late",
     )
-    // The new holder answers every claim `Quarantined` until its takeover wait ends.
     let mut late = place_ask(mut cl, clock, random, 1, OpClaim(clone(stale)), None, mut epochs)
     if let Denied(Quarantined(until)) = late {
         idle_until(mut cl, clock, random, until)
@@ -1825,7 +1740,6 @@ fn fleet_stale_move_claims_change_nothing(
     if list.compare_bytes(before, durable_bytes(cl, network, clock, random, 2)) != Equal {
         fail("a refused request changed durable state")
     }
-    // A permit names one incarnation. The node restarts before it can claim.
     let _ = result
         .unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, false)))
     cl.pump_moves = false
@@ -1867,8 +1781,6 @@ fn drain_of(cl: MoveCluster, node: u64) -> live.DrainStatus {
     option.unwrap(live.drain_status(cl.control, cl.root.hub, node))
 }
 
-// Node 2 holds place 1 with one acknowledged key, and a permit to node 1 is
-// durable. No host has been stepped since, so the claim is not yet sent.
 fn begin_open_move(mut cl: MoveCluster, clock: Clock, random: Random) waits {
     let _ = seed_place(mut cl, clock, random, 1, 2)
     let mut epochs: List[u64] = list.new()
@@ -1887,8 +1799,6 @@ fn expect_recovery(mut cl: MoveCluster, clock: Clock, random: Random, node: u64)
     check_acked(mut cl, clock, random, 1, acked)
 }
 
-/// bug: Losing the primary target with its permit open leaves the permit open for ever and the Place unable to move.
-/// oracle: The source wins epoch two under a recovery permit over the same pair and serves the acknowledged row.
 @test
 fn fleet_settlement_dead_target(
     network: Net,
@@ -1904,8 +1814,6 @@ fn fleet_settlement_dead_target(
     move_done(take cl)
 }
 
-/// bug: A primary's new incarnation cannot claim the head, because the open permit names its old one.
-/// oracle: Once the new incarnation has rejoined, it wins epoch two under a recovery permit and reads the old row.
 @test
 fn fleet_settlement_restarted_target(
     network: Net,
@@ -1943,8 +1851,6 @@ fn fleet_settlement_restarted_target(
     move_done(take cl)
 }
 
-/// bug: Cordoning the only other placement node leaves the permit to it open for ever.
-/// oracle: The source wins a fresh epoch through F1 and its acknowledged data survives.
 @test
 fn fleet_settlement_two_node_cordon(
     network: Net,
@@ -1960,8 +1866,6 @@ fn fleet_settlement_two_node_cordon(
     move_done(take cl)
 }
 
-/// bug: Drain reports an empty target complete while its pre-cordon permit is still open.
-/// oracle: The incoming permit blocks completion before the target has claimed.
 @test
 fn fleet_settlement_drain_incoming(
     network: Net,
@@ -1981,8 +1885,6 @@ fn fleet_settlement_drain_incoming(
     move_done(take cl)
 }
 
-/// bug: An expired controller observation shuts down cross-host reads of an unmoved Place.
-/// oracle: After controller loss, the peer rejects control RPC and the holder returns the committed row at its cached epoch.
 @test
 fn fleet_settlement_static_serving(
     network: Net,
@@ -2030,8 +1932,6 @@ fn fleet_settlement_static_serving(
     fail("unreachable")
 }
 
-/// bug: A drain leaves a place on the draining node, picks the leaving node as target, loses acknowledged rows, or strands clients on the old holder.
-/// oracle: FLT-8. After `SetDrain(1)` both places route to worker 2 at epoch 2, worker 1 stops serving both, the client's acknowledged keys read back from worker 2, and the client is answered at epoch 1 and then epoch 2 with no failed request.
 @test
 fn fleet_drain_moves_every_place(
     network: Net,
@@ -2092,8 +1992,6 @@ fn disposition_of(status: live.DrainStatus, place: u64) -> Option[live.Dispositi
     None
 }
 
-/// bug: Drain gives a Place to the first serving node whatever its capacity, and reports one Boolean that cannot tell an accepted drain from a completed one.
-/// oracle: FLT-4. Worker 2 offers one slot and node 1 holds two Places. Before `SetDrain(1)` the record is not accepted; after it the record is accepted and never completed. Only place 1 gets a permit, it is `MovingOut` to node 2 at incarnation 7 until the head settles, and then node 1's record no longer lists it and counts one Place held. Place 2 stays `OnNode` at epoch 1 with no permit.
 @test
 fn fleet_drain_status_evidence(
     network: Net,
@@ -2161,8 +2059,6 @@ fn operator_ask(mut cl: MoveCluster, ask: live.OperatorAsk) -> live.OperatorAnsw
     live.operator(mut cl.control, mut cl.deliveries, mut cl.db, mut cl.root.hub, cl.cell, ask)
 }
 
-/// bug: `fleet drain` reports a drain done when the controller has only closed admission, a waiter that stopped polling cannot learn the outcome from its receipt, or a receipt is answered by a controller identity that did not issue it.
-/// oracle: FLT-4. Node 1 holds place 1. `DrainNode(1)` answers `DrainAccepted` by controller (0, 5) with the record accepted, not completed and one Place held; a repeat returns the same receipt. After the move runs with nobody reading, `DrainRecord` of that receipt answers a completed record that holds and lists no Place. The same receipt under controller incarnation 4 is answered `StaleController(0, 5)`.
 @test
 fn fleet_operator_drain_receipt(
     network: Net,
@@ -2208,8 +2104,6 @@ fn fleet_operator_drain_receipt(
     move_done(take cl)
 }
 
-/// bug: A drain of an enrolled node that has gone silent never completes, because the move waits on the silent holder, or it completes without the rows that holder acknowledged.
-/// oracle: FLT-2 and FLT-4. Node 1 holds place 1 with one acknowledged key and stops answering before the drain. The drain is accepted with the Place still held. Node 2 then claims the head with no word from node 1: the record of the same receipt reads completed, place 1 routes to (2, 2) and the acknowledged key reads back from node 2.
 @test
 fn fleet_operator_drain_silent_source(
     network: Net,
@@ -2245,8 +2139,6 @@ fn fleet_operator_drain_silent_source(
     move_done(take cl)
 }
 
-/// bug: A deploy that names a host is assigned there although the roster closed admission to it, or an unnamed deploy lands on a draining host because placement reads only free slots.
-/// oracle: FLT-4. Nodes 1 and 2 each offer two free slots; node 1 is drained. `Deploy(1, Some(1), "a")` answers `DeployRefused(TargetNotServing)` and no node holds place 1. `Deploy(1, None, "a")` answers `Deployed(2, 7)`, node 2 at its incarnation 7, and node 2's record holds one Place.
 @test
 fn fleet_deploy_skips_draining_host(
     network: Net,
@@ -2316,8 +2208,6 @@ fn relay_registration(
     }
 }
 
-/// Only the authenticated host's registry changes. After withdrawal, replaying an
-/// older announcement cannot restore the child or create an assignment.
 @test
 fn fleet_cold_registration_is_host_scoped(
     network: Net,

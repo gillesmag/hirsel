@@ -1,5 +1,3 @@
-// Reader plans are renewable snapshots. The sample comes from this host's monotonic
-// clock. A relay cannot refresh a lost assignment by replaying the same signed plan.
 pub const READER_SAMPLE_NS: u64 = 6000000000
 
 fn set_readers(
@@ -117,8 +115,6 @@ fn accept_readers(
     Ok(ReadersAnswer(clone(plan.readers)))
 }
 
-// Attach is scoped to one transferred stream. A reader publishes Routes
-// after catch-up. Runner drops just that registration on withdrawal or EOF.
 pub type AttachRole: key + send = AttachHolder | AttachReader
 
 pub type Attach: send {
@@ -179,8 +175,6 @@ pub fn serve_attached(
     )
 }
 
-// A reader is tracked independently of the holder's Vol, wake row and claim.
-// A renewed snapshot retries an exited or previously unavailable replica.
 type ReaderRun {
     child: launcher.Child,
     assignment: operator.ReaderGeneration,

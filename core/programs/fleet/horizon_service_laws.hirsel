@@ -1,19 +1,13 @@
-// Laws of the controller's `HorizonTimes` service and policy decisions at the Fleet link and
-// operator boundary (9431 SPEC §4.2, §4.3, D4). Host 1 (node 1) asks the controller (node 0)
-// over its peer-authenticated link, as `link_main`'s relay does.
-
 fn horizon_law_scope() -> Bytes {
     platform.operator.encode_horizon_scope(HorizonGroupScope("svc", 1u64))
 }
 
-// Host 1's link sends `HorizonTimes(id, [scope])` to the controller.
 fn ask_horizon_times(mut cl: MoveCluster, id: u64) {
     let mut scopes: List[Bytes] = list.new()
     list.push(mut scopes, horizon_law_scope())
     live.send_stream(mut cl.b.hub, 0u64, HorizonTimes(id, take scopes))
 }
 
-// Step the cluster until host 1 holds the controller's answer to request `id`; take it.
 fn await_horizon_answer(
     mut cl: MoveCluster,
     clock: Clock,
@@ -51,16 +45,6 @@ fn proof_time(entries: List[live.HorizonTimeEntry]) -> Option[u64] {
     }
 }
 
-/// bug: The controller takes any nonzero host wall clock as synchronized UTC, so with the
-/// kernel clock unsynchronized it still decides a horizon revision and signs `HorizonTime`
-/// proofs from an unbounded clock.
-/// oracle: 9431 SPEC §4.2 "The clock": `now` is the synchronized lower bound or unavailable;
-/// §4.3 "A decision needs time". The law's wall clock is nonzero and the controller has no
-/// synchronized source. `DecideHorizonPolicy(svc/1, 7 days)` at the operator boundary answers
-/// `HorizonPolicyRefused(PolicyTimeUnavailable)` and stores no revision; host 1's
-/// `HorizonTimes` for a scope at revision 1 answers `HorizonTimeUnavailable` and commits no
-/// reservation. With the clock source synchronized, the same decision is revision 1 and a new
-/// request is answered a signed proof.
 @test
 fn fleet_signs_no_horizon_time_without_a_synchronized_clock(
     network: Net,
@@ -112,13 +96,6 @@ fn fleet_signs_no_horizon_time_without_a_synchronized_clock(
     move_done(take cl)
 }
 
-/// bug: Host 1's link resends its outstanding `HorizonTimes` request after a lost answer and the
-/// controller processes the retry as a new request: it signs a second, later proof (and extends
-/// its reservation) for one request, so retries multiply controller work per host.
-/// oracle: 9431 SPEC §4.2 D4 and "Cost": one request per host in flight, one signature per scope
-/// per request. Request 20 is answered proof T1. After the wall clock has moved on, the same
-/// request 20 again (the link's retry) is answered byte-equal to the first. A new request 21 is
-/// a new ask: its proof is signed anew, at a time later than T1.
 @test
 fn fleet_answers_a_retried_horizon_request_once(
     network: Net,
@@ -155,8 +132,6 @@ fn fleet_answers_a_retried_horizon_request_once(
     move_done(take cl)
 }
 
-// The controller's regular placement and the authenticated release lane both carry the entire
-// decided prefix. The release drops PITR and a replay keeps the original response.
 @test
 fn fleet_delivers_the_pinned_horizon_prefix(
     network: Net,

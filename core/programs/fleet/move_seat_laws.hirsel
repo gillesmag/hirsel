@@ -644,7 +644,6 @@ fn select_seat(mut h: SeatHost, take starting: OpeningSeat, world: SeatWorld) ->
                 snapshot = take data
                 break
             },
-            // Runner also publishes mailbox depth on this lifecycle stream.
             PlaceMailboxDepth(_, _) => continue,
             PlaceRefused(reason) => fail("accepted Runner refused snapshot: \(reason)"),
             _ => fail("expected snapshot, got lifecycle reply tag \(later[0])"),
@@ -1186,9 +1185,6 @@ fn run_move_seats(
     claim_occurrence(report, matched, None)
 }
 
-/// bug: The catalog selects an unproved Seat, or advancing the holder loses a committed Wire write.
-/// oracle: The public client commits on A and reads the acknowledged bytes on B after Catalog
-/// accepts B's real Runner under the signed move. Both writers lie on one conditional head chain.
 @test
 fn signed_assignment_opens_selected_runner_seat(
     tasks: Tasks,
@@ -1198,9 +1194,6 @@ fn signed_assignment_opens_selected_runner_seat(
     Ok(())
 }
 
-/// bug: Losing a reply to the destination's claim exposes its front before the Store proves an open.
-/// oracle: In a fresh world B's matching CAS changes the provider head under the signed permit.
-/// B emits no lifecycle byte, its front is unselected, and cancelling its Runner preserves that head.
 @test
 fn lost_runner_claim_precedes_destination_open(
     tasks: Tasks,
@@ -1211,9 +1204,6 @@ fn lost_runner_claim_precedes_destination_open(
     Ok(())
 }
 
-/// bug: Reconnecting a surviving launcher delivers its retained old wait after a newer Seat serves.
-/// oracle: The real deposed probe remains in inventory until Catalog acknowledges it. The same
-/// launcher retains the successor's dirty obligation, selected front and public write service.
 @test
 fn retained_deposed_inventory_preserves_successor(
     tasks: Tasks,
@@ -1224,9 +1214,6 @@ fn retained_deposed_inventory_preserves_successor(
     Ok(())
 }
 
-/// bug: An overlapping deployment or delayed wait lets A publish after B takes the Store.
-/// oracle: A's real v2 stays pending until the held cutover reaches the surviving launcher.
-/// B recovers its applied Permit from disk and serves all acknowledged writes after A's exit.
 @test
 fn move_during_pending_deploy_survives_ambiguous_claim(
     tasks: Tasks,

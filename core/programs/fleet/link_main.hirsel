@@ -1,14 +1,3 @@
-// Module fleet_link (package fleet): a host's Fleet link endpoint, the helper the catalog
-// host starts through its launcher (docs/spec/fleet.md FLT-10 "The link endpoint is a
-// helper the host starts").
-//
-// The launcher runs it in the host's state directory: `fleet` holds the host's link
-// identity `key.der` and `cert.der`, and `fleet-link.sock` is the host's Fleet link listener.
-// Its launch words are the listen address, the node number and incarnation the host runs as,
-// the enrolled seed's roster row as hex, and `fleet.place.batch`. It joins the roster under
-// that node and incarnation and relays each signed order from the controller to the host and
-// the host's answer back. It holds no Fleet key and decides nothing: the host verifies every
-// order under the key it pinned at enrollment. When it ends, the host starts it again.
 const TURN_NS: u64 = 5000000u64
 
 const HOST_MS: u64 = 2000u64
@@ -17,13 +6,10 @@ const NODE_POLL_NS: u64 = 1000000000u64
 
 const REPORT_NS: u64 = 100000000u64
 
-// `fleet.place.batch`'s largest value (docs/operator-settings.md).
 const PLACE_BATCH_LIMIT: u64 = 1024u64
 
-// The controller's Order resend period (`ASSIGN_RESEND_NS`): an unanswered want is sent again.
 const PLACE_RESEND_NS: u64 = 50000000u64
 
-// A want in flight: its due sequence, request, Place and when it was last sent.
 type InFlight {
     seq: u64,
     request: Bytes,
@@ -31,7 +17,6 @@ type InFlight {
     sent_ns: u64
 }
 
-// Parse `fleet.place.batch`: 1 through `PLACE_BATCH_LIMIT`.
 fn parse_batch(text: String) -> Option[u64] {
     if string.byte_len(text) == 0u64 {
         return None
@@ -45,8 +30,6 @@ fn parse_batch(text: String) -> Option[u64] {
     Some(count)
 }
 
-// Fills the window of wants in flight from the host's due queue, above the highest sequence
-// in flight, and sends each one.
 fn send_wants(
     n: Net,
     c: Clock,
@@ -80,8 +63,6 @@ fn send_wants(
     }
 }
 
-// Sends again each want unanswered for `PLACE_RESEND_NS`, rebuilt from the current rows; one
-// whose entry is no longer due leaves the window.
 fn resend_wants(
     n: Net,
     c: Clock,
@@ -115,7 +96,6 @@ fn resend_wants(
     wants = take kept
 }
 
-// Drops the want for `place` from the window: the controller answered it with an Order.
 fn want_answered(mut wants: List[InFlight], place: u64) -> bool {
     let mut kept: List[InFlight] = list.new()
     let mut found = false
@@ -157,9 +137,6 @@ fn word(argv: Args, i: u64) -> Option[u64] {
     }
 }
 
-// The host's answer to one order, or None when the host gave none that settles it: a
-// host that does not answer, is reconciling or cannot write its catalog is asked again
-// with the controller's next resend.
 fn relay(n: Net, c: Clock, order: live.Order, signature: Bytes) -> Option[live.Outcome] waits {
     match ask_host(
         n,
@@ -184,10 +161,6 @@ fn relay(n: Net, c: Clock, order: live.Order, signature: Bytes) -> Option[live.O
     }
 }
 
-// Hands one move to the host. True when the host gave an answer that settles it; a host
-// that does not answer, is reconciling or cannot write its catalog is asked again with the
-// controller's next resend. The controller settles the move from the Place's head, so the
-// answer itself is not sent back.
 fn relay_move(n: Net, c: Clock, order: live.Order, claim: Bytes, signature: Bytes) -> bool waits {
     match ask_host(
         n,
@@ -209,7 +182,6 @@ fn relay_move(n: Net, c: Clock, order: live.Order, claim: Bytes, signature: Byte
     }
 }
 
-// Read capacity and move scoring inputs together from the host's current node view.
 pub fn poll_node(n: Net, c: Clock) -> Option[(u64, live.Gauge)] waits {
     let sample = host.mono_ns(c)
     let NodeAnswer(status) = ask_host(n, c, NodeAsk)? else {
@@ -219,7 +191,6 @@ pub fn poll_node(n: Net, c: Clock) -> Option[(u64, live.Gauge)] waits {
     Some((status.max_places, take gauge))
 }
 
-// A failed poll leaves the previous observation and its local boot time intact.
 pub type NodeSample = Unknown | Observed(u64, live.Gauge, u64)
 
 pub fn record_poll(mut sample: NodeSample, take poll: Option[(u64, live.Gauge)], sampled_at: u64) {
@@ -274,7 +245,6 @@ pub fn main(
     let Some((controller, take initial)) = live.controller_roster(row) else {
         return Error(refuse(err, "ROSTER-ROW expects a roster row as hex", 64u8))
     }
-    // The host shows this end as `LinkIdentityMissing`.
     let Some(take identity) = cli_support.read_identity(keys) else {
         return Error(refuse(err, "STATE/fleet needs key.der (PKCS#8 P-256) and cert.der", 66u8))
     }
@@ -305,16 +275,12 @@ pub fn main(
     }
     let mut socket = take udp
     let mut incoming: List[host_links.Incoming] = list.new()
-    // The last order the host settled and its answer, so a resend costs the host nothing.
     let mut settled: Option[(u64, u64, live.Outcome)] = None
-    // The last move the host answered, by Place and generation.
     let mut moved: Option[(u64, u64)] = None
     let mut cursor: Option[platform.operator.RegistrationKey] = None
     let mut pending: Option[live.RegistrationOffer] = None
-    // The due sequence of the pending registration row, when it came from the due queue.
     let mut pending_due: Option[u64] = None
     let mut wants: List[InFlight] = list.new()
-    // The controller places only on a host whose slots it heard lately (FLT-4 capacity).
     let mut sample: NodeSample = Unknown
     let mut checked = 0u64
     let mut reported = 0u64
@@ -518,7 +484,6 @@ pub fn main(
                         }
                         match replace(mut pending_due, None) {
                             Some(seq) => {
-                                // Due rows go back to back, each on the last one's ack.
                                 let _ = ask_host(n, c, RegistrationDoneAsk(seq))
                                 if let Some(
                                     RegistrationDueAnswer(Some((next, due_row))),
@@ -630,7 +595,6 @@ pub fn main(
         if host.mono_ns(c) - reported >= REPORT_NS {
             reported = host.mono_ns(c)
             report_node(mut hub, controller, sample, std.clock.boot_ns(c))
-            // The due queue drains before the inventory pass: wants, then due registration rows.
             send_wants(n, c, mut hub, controller, window, mut wants)
             if let None = pending {
                 if let Some(
@@ -657,7 +621,6 @@ pub fn main(
             if let Some(offer) = view pending {
                 live.send_registration(mut hub, controller, offer)
             }
-            // One missing stream grant per report, due starts first then a bounded scan.
             stream_cursor = match ask_host(n, c, StreamNeedAsk(stream_cursor)) {
                 Some(StreamNeedAnswer(got, next_cursor)) => {
                     if let Some(take request) = take got {
@@ -671,8 +634,6 @@ pub fn main(
     }
 }
 
-// The installer stages the signed enrollment before starting the service. This
-// exchange has no local operator grant and does not change the local catalog.
 pub fn redeem(
     keys: Dir,
     clock: Clock,
@@ -729,7 +690,6 @@ pub fn redeem(
         1048576u64,
         At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), HOST_MS)),
     ) else {
-        // Nothing has been sent to the controller yet, so the outcome is known.
         return Error(refuse(err, "catalog attestation key unavailable", 69))
     }
     let Some(
@@ -781,7 +741,6 @@ pub fn redeem(
         take answer
     }
     let verdicts: std.codec.Codec[live.JoinVerdict] = std.codec.of()
-    // The controller answered, so the outcome is not unknown: retrying reads its receipt.
     let verdict = std.codec.decode(verdicts, answer)
         ?=> |_| refuse(err, "undecodable Fleet enrollment verdict", 76)
     let (node, take signature, take recovery, take envelope) = match take verdict {

@@ -1,5 +1,3 @@
-// An outstanding request survives withdrawal until the Fleet accounts for the
-// number. A reply can be lost between the Fleet's charge and the Catalog write.
 type ForkNumber: codec + send =
     Candidate(u32)
     | IssuedNumber(operator.ForkReservation, Option[Bytes])
@@ -8,7 +6,6 @@ type ForkNumber: codec + send =
 fn forget_fork_number(mut tx: store.Tx, t: Tables, tag: Bytes) -> Result[(), Refused] {
     let _ = st(store.delete(mut tx, t.fork_numbers, tag))?
     let _ = st(store.delete(mut tx, t.bucket_fork_sources, tag))?
-    // Once the Fleet has the number back, its retirement owns every key under P.
     let _ = st(store.delete(mut tx, t.bucket_founders, tag))?
     Ok(())
 }
@@ -99,7 +96,6 @@ fn fork_number_action(
                 next.incarnation = inc
                 next.stream = (string.from(root), hi, lo)
             } else if option.is_some(proof) {
-                // A held number and a founded, admitted seat ask for the restored order.
                 let Some(f) = st(store.fetch(tx, t.bucket_founders, tag))? else {
                     return Ok(None)
                 }
@@ -183,7 +179,6 @@ fn fork_number_action(
         plan: store.fork_plan_digest(plan),
         binding: plan.point.binding,
         child: plan.child,
-        // The child's pool (G-124 v1.3 D-34 rule 2): the job's tenant is the child's.
         pool: match view custody {
             Some((tenant, tag)) if tenant == j.handoff.grant.tenant => clone(tag),
             _ => list.new(),

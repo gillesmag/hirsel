@@ -1,5 +1,3 @@
-// The Catalog exports the seated group's limit, and a reader plan never
-// acquires a seat or a claim. A stale plan cannot undo withdrawal.
 @test
 fn catalog_reader_policy_and_assignments(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut config = settings(Some(3u64), Some(1000u64))
@@ -153,8 +151,6 @@ fn catalog_reader_policy_and_assignments(c: Clock, rnd: Random) -> Result[(), ()
     assert(list.len(before.assignments) == 1 && list.len(after.assignments) == 1)
     let held = after.assignments[0]
     assert(held.group == "m" && held.place == 3 && held.incarnation == 1 && held.generation == 2)
-    // A group with a locally admitted image can also serve as a reader.
-    // Send signed frames on the Fleet listener and inspect actual child orders.
     let mut local = operator.ReaderPlan(
         node: 7,
         incarnation: 1,

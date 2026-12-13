@@ -1,21 +1,10 @@
-// A no-child resolve (G-124 D-29, Hub tag 7): the fork planners select a point of a
-// live parent and the Catalog answers its `CutId` instead of founding a child. A Bucket
-// home selects through the Fleet's point read; a Directory home through its holder's
-// capture and the private selector, which ends at `ForkSelected` and never founds.
-// The row owns one fork worker and one job's capture charge only while its selection
-// runs: the selection's end releases both and keeps the answer for the asker, so a
-// resolve its asker abandons holds no fork budget. Its name has a class child's
-// PlaceKey shape, so the launcher's point read and selector check it as they check a
-// fork destination; no group is ever made for it.
 type CutResolve: codec + send {
     job: ForkJob,
     mode: places.CutMode,
     pin: Option[operator.CutPinQuery],
-    // `[0] ‖ CutId`, or the fork refusal, once the selection ended.
     answer: Option[Bytes],
 }
 
-// One name per class line grant and resolve ask: a repeated ask finds the open row.
 fn resolve_name(ask: runner.CutResolveAsk, grant: runner.ForkGrant) -> String {
     let mut key = plan_bytes(ask)
     list.append(mut key, plan_bytes(grant))
@@ -27,7 +16,6 @@ fn resolve_key(name: String) -> Bytes {
     clone(bytebuf.view_inline(nonce, 0, 16))
 }
 
-// The fork job a Bucket fork source selects for: a fork's queued job, or a resolve's.
 fn selection_job(
     rd: store.Reader,
     snap: store.Snapshot,
@@ -41,8 +29,6 @@ fn selection_job(
     Ok((clone(open.job), true))
 }
 
-// The fork job a Directory capture or selector runs for: a fork's queued job, or a
-// resolve's (`true`) while its selection runs.
 fn directory_job(
     tx: store.Tx,
     t: Tables,
@@ -60,9 +46,6 @@ fn directory_job(
     Ok(Some((clone(open.job), true)))
 }
 
-// The private `0x82` resolve a Hub relays after admitting tag 7 as a fork of the same
-// parent. The answer is `[0] ‖ CutId` once the selection pinned a point, its refusal
-// once it refused, and `Busy` until then. The asker's answer ends the row.
 fn resolve_cut_asked(
     mut h: Host,
     child: launcher.Child,
@@ -105,7 +88,6 @@ fn resolve_cut_asked(
     if runner.place_key_tag(source) != Some(clone(approval.grant.class_tag)) {
         return place_tag(PLACE_DENIED)
     }
-    // An enrolled host's homes are Bucket homes; otherwise the live holder captures.
     let fleet = match h.node.enrolled {
         Some(e) => Some((e.node, clone(e.seed.fleet_key))),
         None => None,
@@ -187,7 +169,6 @@ fn resolve_cut_asked(
                     return Ok((b"\x0a", None))
                 }
                 if option.is_none(e.4) {
-                    // Each ask drives the holder's capture or the selector again.
                     let Some(work) = st(store.fetch(tx, t.directory_forks, nonce))? else {
                         release_cut_resolve(mut tx, t, w.destination)?
                         return Ok((place_unavailable(), None))
@@ -198,7 +179,6 @@ fn resolve_cut_asked(
                     release_cut_resolve(mut tx, t, w.destination)?
                     return Ok((place_unavailable(), None))
                 }
-                // A parent retired mid-selection leaves no query to observe.
                 let Some((incarnation, _)) = open.job.source else {
                     return Error(Unknown)
                 }
@@ -212,7 +192,6 @@ fn resolve_cut_asked(
                 release_cut_resolve(mut tx, t, w.destination)?
                 return Ok((b"\x0d", None))
             }
-            // The last answered resolve of this name is still draining its reader.
             if option.is_some(st(store.fetch(tx, t.fork_cleanup, nonce))?) {
                 return Ok((b"\x0a", None))
             }
@@ -233,12 +212,10 @@ fn resolve_cut_asked(
                 if let Promotable(..) = e.6 {
                     return Ok((b"\x12", None))
                 }
-                // A Bucket-backed home on a host with no Fleet has no selection leg.
                 if option.is_some(st(store.fetch(tx, t.standalone_buckets, source.incarnation))?)
                     || option.is_some(st(store.fetch(tx, t.assignments, name))?) {
                     return Ok((b"\x12", None))
                 }
-                // Charge nothing until a live holder can take the capture.
                 let Some(gen) = e.5 else {
                     return Ok((b"\x0a", None))
                 }
@@ -319,7 +296,6 @@ fn resolve_cut_asked(
     }
 }
 
-// A Directory selector's point ends its resolve: the cut it names, or why none.
 fn resolve_directory_point(
     mut tx: store.Tx,
     t: Tables,
@@ -343,8 +319,6 @@ fn resolve_directory_point(
     settle_cut_resolve(mut tx, t, name, answer)
 }
 
-// A refusal ends selection and releases its reservations. A handed fork keeps
-// the disposition on its order for the Hub even when its caller has left.
 fn save_bucket_source(
     mut tx: store.Tx,
     t: Tables,
@@ -373,7 +347,6 @@ fn save_bucket_source(
     st(store.put(mut tx, t.bucket_fork_sources, tag, clone(work)))
 }
 
-// The selection ended: the row keeps its answer and gives up what it held.
 fn settle_cut_resolve(
     mut tx: store.Tx,
     t: Tables,
@@ -392,7 +365,6 @@ fn settle_cut_resolve(
     st(store.put(mut tx, t.cut_resolves, resolve_key(name), take done))
 }
 
-// Ends a resolve, releasing an unanswered one's charges.
 fn release_cut_resolve(mut tx: store.Tx, t: Tables, name: String) -> Result[(), Refused] {
     let Some(open) = st(store.fetch(tx, t.cut_resolves, resolve_key(name)))? else {
         return Ok(())
@@ -404,8 +376,6 @@ fn release_cut_resolve(mut tx: store.Tx, t: Tables, name: String) -> Result[(), 
     Ok(())
 }
 
-// A resolve's selection rows go and its worker and capture charge are released, or
-// handed to the reaper when a capture, selector or point read may still be running.
 fn release_resolve_charges(mut tx: store.Tx, t: Tables, job: ForkJob) -> Result[(), Refused] {
     let tenant = view job.handoff.grant.tenant
     let nonce = bytebuf.view_inline(job.handoff.intent.attempt, 0, 16)
@@ -422,7 +392,6 @@ fn release_resolve_charges(mut tx: store.Tx, t: Tables, job: ForkJob) -> Result[
     Ok(())
 }
 
-// A retiring class line ends its open resolves with its queued forks.
 fn retire_cut_resolves(
     mut tx: store.Tx,
     t: Tables,

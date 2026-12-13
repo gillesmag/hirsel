@@ -344,9 +344,6 @@ fn stack_new_member(
             let Some(RegisterAsk(..)) = operator.decode_ask(root.begin) else {
                 return Error(StackConflict("unknown stack root \(subject.name)"))
             }
-            // The root registers through Register's own policy admission when it is
-            // dispatched. This is a check, not a reservation: the Stack is saved only when
-            // every creating root is admitted now, and Register checks again at dispatch.
             if let Some((kind, why)) = registration_policy_refusal(h, spec) {
                 return Error(StackRegistration(kind, take why))
             }
@@ -477,7 +474,6 @@ fn stack_save(mut h: Host, plan: operator.StackPlan) -> Result[operator.Answer, 
         if count == list.len(prior_revision.requests) && plan.parallel == prior_revision.parallel {
             let mut all_matched = true
             let mut recipe: Bytes = list.new()
-            // Each root contributes its recipe, desired policy and dependencies in order.
             let mut desired: Bytes = b"hirsel.host.stack.desired.v1"
             list.append(mut desired, digest_of(string.into_bytes(string.from(plan.name))))
             list.append(mut desired, plan_bytes(plan.parallel))
@@ -803,8 +799,6 @@ fn stack_status(h: Host, digest: Bytes) -> Result[operator.Answer, StackError] w
             },
             None => (None, None),
         }
-        // Legacy stack members can outlive the migration of their deploy row.
-        // Before the first new write, a retry still has the old saved selection.
         let candidate: Option[operator.StackSelection] = match phase {
             Some(PreparingPhase(_)) => None,
             _ => clone(member.candidate),
@@ -971,7 +965,6 @@ fn stack_deploy_receipt(
             generation: Some(d.old),
         ))
     }
-    // A retry has already published the discarded candidate in this same member.
     member.candidate = None
     if let Some(p) = current_cut(d.outcome) {
         let g = st(store.fetch(tx, t.groups, name))? ?=> |_| Unknown

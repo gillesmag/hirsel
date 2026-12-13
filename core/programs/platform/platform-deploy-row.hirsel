@@ -1,4 +1,3 @@
-// Only an imported attempt can supply a cutover command, probe or stack candidate.
 pub type PreparedCut: codec + send {
     attempt: launcher.Attempt,
     digest32: Inline[u8, 32],
@@ -6,7 +5,6 @@ pub type PreparedCut: codec + send {
     candidate: u64,
 }
 
-// A failure can precede import. Legacy retries can also retain only the previous ID.
 pub type AttemptEvidence: codec + send = AttemptOnly(launcher.Attempt) | WithCut(PreparedCut)
 
 pub type DeployOutcome: codec + send =
@@ -18,47 +16,30 @@ pub type DeployOutcome: codec + send =
     | ColdInstalling(launcher.Attempt, ColdInstall)
     | ColdInstalled(launcher.Attempt, u64)
 
-// A deploy attempt's record (launch.md "Hot deploy"). `Preparing` is durable before any
-// helper child or export command: it names NEW's assembly and image digest and OLD's gen,
-// and proves no cutover was sent. `Pending` replaces it in one transaction once OLD kept
-// the import, before the candidate's Start and the cutover command: it adds the activation
-// `activation` (the export's head + 1), the prepared digest `digest32` the cutover names, the
-// release and Describe the preview reported, and the candidate's gen. A new session re-sends
-// exactly that command (§14.5). A drift retry keeps the assembly, image, Describe and
-// release and records its previous attempt. Row builds also keep the round count.
 pub type DeployRow: codec + send {
-    // A class rollout runs under its Hub's approval and has no separate operator request.
     request: Option[Bytes],
     class_rollout: Option[ClassSelection],
     assembly: Bytes,
     recipe: Option[Bytes],
     image: Bytes,
     old_assembly: Bytes,
-    // NEW's and OLD's asset generations, as `assembly` and `old_assembly`.
     assets: Option[Bytes],
     old_assets: Option[Bytes],
     old_binding: Option[Binding],
     old_claim: Option[(u64, Bytes)],
-    // A cold owner reserves a live slot and removes the due index until the move decides.
     cold_due: Option[Option[u64]],
     binding: Option[Binding],
-    called: List[launcher.Binding], // NEW's admitted ChildCall approvals, which `binding` carries.
+    called: List[launcher.Binding],
     new_retained: bool,
     release: Bytes,
     old: u64,
     outcome: DeployOutcome,
     cutover_pause_ms: u64,
     row_history: Option[RowHistory],
-    // NEW's exact Describe bytes from the preview, which a retry's import names again.
     describe: Bytes,
-    // A drift retry retains the preceding cut under the attempt OLD paused under.
     retry_of: Option[AttemptEvidence],
-    // The launcher's fetch and assembly times for NEW.
     fetch_ns: Option[u64],
     assemble_ns: Option[u64],
-    // What the deploy changes (launch.md "Deploy preview"): the grant diff from admission,
-    // the entry diff from the preview child and the trigger report from the prepare child,
-    // each as far as the deploy got.
     preview: operator.Preview,
 }
 
@@ -125,7 +106,7 @@ type LegacyDeployRow: codec + send was platform.DeployRow {
     old_claim: Option[(u64, Bytes)],
     cold_due: Option[Option[u64]],
     binding: Option[Binding],
-    called: List[launcher.Binding], // NEW's admitted ChildCall approvals, which `binding` carries.
+    called: List[launcher.Binding],
     new_retained: bool,
     digest: Bytes,
     release: Bytes,
@@ -179,8 +160,6 @@ fn evolve_deploy(d: LegacyDeployRow) -> Result[DeployRow, ()] {
         LegacyInstalled => Installed(legacy_cut(d, d.attempt)?),
         LegacyColdInstalling(cold) => ColdInstalling(d.attempt, clone(cold)),
         LegacyFailed(why) => {
-            // A failed legacy retry may still contain the discarded triple. Its phase
-            // alone cannot prove the retry ever imported it.
             let evidence: AttemptEvidence = if d.candidate != 0 && option.is_none(d.retry_of) {
                 WithCut(legacy_cut(d, d.attempt)?)
             } else {

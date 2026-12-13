@@ -1,8 +1,3 @@
-// G-122 §2 laws of a class birth's Room at the Catalog's cache fill and fork grant, and the
-// fixture Room a law Hub hands with its fills.
-
-// The Room the Hub `hub` founds a partition-free birth of `param` in: the Runner's own
-// `birth_room` over the class bound its serving launch carries.
 fn hub_birth_room(r: Rig, param: String) -> runner.ResolvedRoom waits {
     for b in hub_bounds_now(r) {
         if b.name == param {
@@ -17,8 +12,6 @@ fn hub_birth_room(r: Rig, param: String) -> runner.ResolvedRoom waits {
     fail("the Hub carries no such class")
 }
 
-// Creates an open-class child's cache row on `r` as if `HostChild`/`PlaceChild(First)` ran,
-// returning its 41-char PlaceKey. Fails with `Error(Refused)` if the template is not held.
 fn fill_open_child(mut r: Rig, key: String, recipe: u8) -> Result[String, Refused] waits {
     fill_selected_child(mut r, key, bytes_of(32u64, recipe))
 }
@@ -42,9 +35,6 @@ fn fill_selected_child(mut r: Rig, key: String, selector: Bytes) -> Result[Strin
     Ok(take place)
 }
 
-// The fake Hub's view of the class `repos` at `tag` and `bound`: the Runner's fixture bound
-// with the Room policy the Catalog's line carries in the Hub's launch, so the births it
-// founds are the ones the Catalog caches. A line the launch no longer carries runs Process.
 fn hub_class(r: Rig, tag: Bytes, bound: u32) -> runner.PlaceClassBound waits {
     let mut b = runner.place_class(0u32, tag, bound)
     if let Ok(lines) = hub_class_bounds(r.h, "hub") {
@@ -75,9 +65,6 @@ fn denied_room(r: Result[(GroupRow, bool), Refused]) -> bool {
     }
 }
 
-// G-122 §2: the Catalog caches a birth only in the Room its class line resolves for its Hub,
-// and keeps it. The Room is hand-derived: a Pinned line without `room` runs in its tenant's
-// pool, `ci`. Another pool, or a refill of the cached birth under another Room, is Denied.
 @test
 fn class_fill_keeps_its_line_room(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 4u32)
@@ -105,10 +92,6 @@ fn class_fill_keeps_its_line_room(c: Clock, rnd: Random) -> Result[(), ()] waits
     Ok(())
 }
 
-// G-122 §2: a scoped birth's Room names its Hub's tenant and birth and the class's tag, fence
-// and incarnation; only the partition is the Hub's. The oracle is the Runner's `birth_room`
-// over the launch's class bound: the Catalog caches the birth it founds and denies one whose
-// owner names another tenant.
 @test
 fn class_fill_checks_a_scoped_birth_owner(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -172,7 +155,6 @@ fn class_fill_checks_a_scoped_birth_owner(c: Clock, rnd: Random) -> Result[(), (
     Ok(())
 }
 
-// A Hub's private fork grant check of `repos` at slot 0 with no template, naming `partition`.
 fn scoped_approval_frame(partition: Option[Bytes]) -> Bytes {
     let mut ask: Bytes = b"\x80"
     put_place_bytes(mut ask, runner.place_class_tag("hub", "repos"))
@@ -190,9 +172,6 @@ fn scoped_approval_frame(partition: Option[Bytes]) -> Bytes {
     take ask
 }
 
-// G-122 §2: a fork grant carries the Room its class line resolves in the partition the fork
-// names. The oracle is the Runner's `birth_room` over the Hub launch's class bound at the
-// granted Hub Store; an unnarrowed grant check on a scoped line is Denied.
 @test
 fn fork_grant_carries_the_scoped_partition_room(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -222,10 +201,6 @@ fn fork_grant_carries_the_scoped_partition_room(c: Clock, rnd: Random) -> Result
     Ok(())
 }
 
-// P3 Law 7 / launch.md "Network allowances": busy_poll_us > 0 or hw_timestamps forces
-// Room::Process (refusing explicit Pool/ScopedPool at preview), explicit tcp_kernel_bytes
-// alone stays permitted in Pool, preview displays every non-default NetAllowances field,
-// and changing any field produces a class diff holding for operator approval.
 @test
 fn class_net_allowances_forces_process_displays_preview_and_holds_on_change(
     c: Clock,
@@ -283,7 +258,6 @@ fn class_net_allowances_forces_process_displays_preview_and_holds_on_change(
         option.is_none(class_refusal([take pooled_ok], list.new())),
         "explicit tcp_kernel_bytes alone in Pool was refused",
     )
-    // Changing any NetAllowances field produces a class diff that holds for approval.
     let mut r = rig(c, rnd, 4u64)
     add(mut r, "hub", "ci")
     let _ = must(class_approve(mut r.h, repos(), approved_line(clone(implied_process))), "approve")
@@ -304,8 +278,6 @@ fn class_net_allowances_forces_process_displays_preview_and_holds_on_change(
     Ok(())
 }
 
-/// bug: an omitted or explicitly shared room admitted Handover until packed startup.
-/// oracle: an omitted room selects Process and both kinds of pool fail before admission.
 @test
 fn class_handover_requires_process(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -338,7 +310,6 @@ fn class_handover_requires_process(c: Clock, rnd: Random) -> Result[(), ()] wait
     Ok(())
 }
 
-// No string binding may grant cores, even if it repeats the typed count exactly.
 @test
 fn class_refuses_split_core_grants(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -369,8 +340,6 @@ fn class_refuses_split_core_grants(c: Clock, rnd: Random) -> Result[(), ()] wait
     Ok(())
 }
 
-// The catalog keeps the approved grant through image admission. The image may
-// narrow it to one core, but Fleet must still reserve the entire approved slice.
 @test
 fn class_core_ceiling_survives_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -427,8 +396,6 @@ fn class_core_grant_sets_fleet_debit(c: Clock, rnd: Random) -> Result[(), ()] wa
     Ok(())
 }
 
-/// bug: a child acquires more cores than approved, shares a process, or silently changes its ceiling.
-/// oracle: numeric narrowing succeeds, preview shows the count, and any increase needs a decision.
 @test
 fn class_core_allowances_ceiling_room_and_approval(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut line = repos_class()
@@ -472,8 +439,6 @@ fn approved_cores_image(mut r: Rig, count: u32, revision: u8) waits {
     approve_class_image(mut r, approved_line(line), take built)
 }
 
-/// bug: a class rollout cuts OLD without extra capacity or shares a changed grant.
-/// oracle: no outgoing request on shortfall, a cold Stop on change, a separate prepare when funded.
 @test
 fn class_core_allowances_stage_reserves_headroom(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -507,8 +472,6 @@ fn class_core_allowances_stage_reserves_headroom(c: Clock, rnd: Random) -> Resul
     Ok(())
 }
 
-/// bug: Begin rejects a reviewed core change as a group binding or overlaps OLD's lease.
-/// oracle: the decision names both counts and NEW starts only on OLD's End.
 @test
 fn root_core_allowances_change_waits_for_reap(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)

@@ -23,7 +23,6 @@ fn run(
     if from >= n || to >= n {
         return Error(m1.support.error("InvalidVertex"))
     }
-    // Parse and validate the entire edge input, once, before allocating search state.
     let mut edges: List[(u64, u64)] = list.new()
     while at < string.byte_len(input) {
         let row = m1.support.line(input, mut at)

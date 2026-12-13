@@ -55,9 +55,6 @@ pub type BucketAccess: send {
     credentials: std.cred.Credentials
 }
 
-// Recovery gives this helper only the code prefix and the restore reader right. Each
-// request is a tag (0 for the recipe, or an object frame tag), a hash and a byte bound.
-// Replies are a u64 length followed by recipe bytes or one AdmitData object frame.
 pub fn fetch_code(
     net: Net,
     tasks: Tasks,
@@ -165,7 +162,6 @@ pub type PlaceAccess: send {
     place_credentials: std.cred.Credentials,
     code_credentials: std.cred.Credentials,
     checkpoint: CheckpointAccess,
-    // The pool root of a Place pinned to a custody pool (G-124 v1.3 §5.3).
     pool: Option[String],
     retired: Option[RetiredAccess]
 }
@@ -284,8 +280,6 @@ fn horizon_bucket_read_stdin(input: Stdin) -> Result[Bytes, Exit] waits {
     }
 }
 
-/// `hirsel store horizon @PROFILE.json [--state DIR]`: read-only inspection of a
-/// Bucket Place (zero LISTs, zero writes/deletes).
 pub fn horizon_bucket_command(
     net: Net,
     tasks: Tasks,
@@ -533,8 +527,6 @@ fn read_bucket_fork_request(input: Stdin) -> Result[Bytes, Exit] waits {
     Ok(take raw)
 }
 
-// A point reader seats on its source Place and reads over its two fork links (G-103
-// C1); the launcher obtains the public checkpoint identity from its custody record.
 pub fn read_fork_point(
     c: Clock,
     r: Random,
@@ -575,9 +567,6 @@ pub fn read_fork_point(
     Ok(())
 }
 
-/// A point read on a source Place's `place` and `code` clients. `pool` is the root the
-/// Catalog's terms let the `place` link read (G-124 v1.3 §5.2): a source recorded
-/// `Pool` reads its packs there, and only if the root is this custody's.
 pub fn linked_fork_point(
     take place: s3.Client,
     take code: s3.Client,
@@ -595,7 +584,6 @@ pub fn linked_fork_point(
     runner.select_bucket_fork(mut source, job)
 }
 
-// A launcher's pool root, where an empty root is none.
 fn fork_pool(take root: String) -> Option[String] {
     if string.byte_len(root) == 0 {
         return None
@@ -609,8 +597,6 @@ fn fork_location(root: s3.Bucket, prefix: String) -> s3.Bucket {
     take loc
 }
 
-/// A founder's links: a plan reads the parent, its code closure and the parent's pool
-/// root when it has one; a found dispatch writes the reserved child alone.
 pub type FounderLinks =
     PlanLinks(s3.Client, s3.Client, Option[String])
     | CutLinks(s3.Client, s3.Client, String, String)
@@ -641,8 +627,6 @@ pub fn found_fork_bucket(
     if job.attempt != job.plan.attempt || job.generation == 0 {
         return Error(usage())
     }
-    // The launcher seats a plan on the parent, with a code link, and a found dispatch on
-    // the child's Place with its place link alone.
     let place = runner.fork_place_client(tasks, clock, random) ?=> |_| Exit(status: 75)
     let links = if s3.bucket_config(place).prefix == parent {
         let code = runner.fork_code_client(tasks, clock, random, take code) ?=> |_| Exit(status: 75)
@@ -680,7 +664,6 @@ pub fn found_fork_bucket(
     Ok(())
 }
 
-/// One founder step on its `links`: the plan on the parent, or the found on the child.
 pub fn linked_founder(
     tasks: Tasks,
     take links: FounderLinks,
@@ -743,7 +726,6 @@ pub fn linked_founder(
         },
         FoundLink(take client) => {
             let mut dst = take client
-            // A standalone child has no host stream yet.
             let names = store.RestoreNamespaces(
                 source_place: match view job.source {
                     FromParent => Some(fork_location(s3.bucket_config(dst), parent)),

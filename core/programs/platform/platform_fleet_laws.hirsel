@@ -1,13 +1,3 @@
-// Laws of the platform host's fleet seams (RUNNER-SPEC §14.12, §14.7), with their signed
-// vectors: Ed25519 over RFC 8032 test 1's key, signed offline with the RFC's reference code.
-// §14.12.1 `node_incarnation`: every open of the catalog is a new incarnation, durable before
-// the host answers, and the enrollment outlives restarts. Catches an incarnation kept only in
-// memory, or raised but not committed, under which a host restarted after a crash takes back
-// its old incarnation and accepts what was signed for the process that crashed. FLT-10: the
-// enrollment pins the whole join seed, so a second seed under the same Fleet key but other
-// bucket coordinates is `Denied` and the row still holds the first. Catches a host that
-// compares only the node or the key, whose Places would move to a prefix the controller
-// never reads.
 @test
 fn node_incarnation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 2u64)
@@ -43,12 +33,10 @@ fn node_incarnation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// The join seed this host enrolls with: the Fleet key below and a bucket at prefix `f/`.
 fn join_seed() -> operator.Seed {
     join_seed_under(fleet_key(), "f/")
 }
 
-// The same Fleet's key with the bucket at another prefix.
 fn moved_join_seed() -> operator.Seed {
     join_seed_under(fleet_key(), "g/")
 }
@@ -66,11 +54,6 @@ fn join_seed_under(key: Bytes, prefix: String) -> operator.Seed {
     )
 }
 
-// CERT-9 `certs_host_start`: a host whose launcher holds an edge KEK holds the group
-// `certs@1` from its first open and asks the launcher to start it under the built-in
-// assembly, once per open and never as a second group; a host with no KEK holds no such
-// group and starts nothing. Catches a host that serves TLS names with nothing started to
-// order their certificates, and one that starts a Place that can only end `KekMissing`.
 @test
 fn certs_host_start(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let keyed = Settings(
@@ -122,59 +105,42 @@ fn certs_host_start(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// The fleet's pinned key: RFC 8032 §7.1 TEST 1. The signatures below were made offline with
-// an RFC 8032 Ed25519 signer, checked against §7.1's TEST 1 vector, over
-// `assignment_message`'s bytes as §14.12.2 and fleet.md FLT-10 state them (context
-// "hirsel platform assignment v3"), each with the scope `scope_of(group)` names.
 fn fleet_key() -> Bytes {
     b"\xd7\x5a\x98\x01\x82\xb1\x0a\xb7\xd5\x4b\xfe\xd3\xc9\x64\x07\x3a\x0e\xe1\x72\xf3\xda\xa6\x23\x25\xaf\x02\x1a\x68\xf7\x07\x51\x1a"
 }
 
-// Group "a" as Place 1 to node 7 at incarnation 1, generation 1.
 fn signed_a_7_1_1() -> Bytes {
     b"\xee\x72\x14\xd4\x15\xcb\x2c\x64\xe9\xd8\x04\xf7\xc6\x95\x97\x4a\xc1\xf8\x6a\x4c\x35\x85\x70\xd1\xe3\xec\xf1\xf6\x67\x90\x29\xef\x07\xf8\x14\x75\x54\x86\xc0\xca\x96\xde\x40\xe7\x21\x48\xf1\xed\xe6\x16\x22\xee\x31\x8a\x57\x58\xab\xb8\x7d\xf8\xb9\x1e\xed\x04"
 }
 
-// A root group's scope, `HorizonGroupScope(name, 1)`. The signatures above and below were
-// made over its bytes as written by hand for "a": the tag 00 00 00 00, the name's length
-// 01 00 00 00, "a", then 1 as u64 little-endian.
 fn scope_of(name: String) -> Bytes {
     operator.encode_horizon_scope(HorizonGroupScope(string.from(name), 1u64))
 }
 
-// Another fleet's key: RFC 8032 §7.1 TEST 2.
 fn foreign_key() -> Bytes {
     b"\x3d\x40\x17\xc3\xe8\x43\x89\x5a\x92\xb7\x0a\xa7\x4d\x1b\x7e\xbc\x9c\x98\x2c\xcf\x2e\xc4\x96\x8c\xc0\xcd\x55\xf1\x2a\xf4\x66\x0c"
 }
 
-// Group "a" as Place 1 to node 7 at incarnation 1, generation 1, signed with TEST 2's key: a
-// valid signature over the right bytes, by a key this host did not pin.
 fn foreign_a_7_1_1() -> Bytes {
     b"\xf2\xcd\x60\xca\x18\xb8\x50\x6b\xf0\x36\xcb\x6f\xa9\xa7\xef\x09\x22\xcb\x1e\xe2\xce\x5f\xd9\xd7\x42\x0e\x2d\x1c\x55\x34\xda\x67\x55\x1a\x83\xae\x70\x64\x85\x21\x64\x2b\x6b\x11\x96\x6a\x99\x19\x60\xc2\x4d\x08\x67\x79\x69\x29\x9f\x37\xda\x2e\xd8\x1f\xbe\x03"
 }
 
-// Group "a" as Place 1 to node 7 at incarnation 2, generation 0.
 fn signed_a_7_2_0() -> Bytes {
     b"\x53\x67\x4f\xb3\x54\x1a\xae\xc9\x1b\x02\xa4\xae\x20\xc5\x32\xad\xd7\x47\xdb\x62\xce\xd3\x30\x7a\x1d\xfd\xcd\xd6\xa7\x06\xc8\x26\x0c\x59\x32\xb7\xa4\x84\xab\xfe\xc0\x3b\x3a\x8a\x5c\xa8\x96\xb8\x69\x5e\x7b\x13\x50\xa3\xb6\xc0\x7a\x82\x75\x9d\xa0\x5b\x06\x03"
 }
 
-// Group "a" as Place 1 to node 8 at incarnation 1, generation 1.
 fn signed_a_8_1_1() -> Bytes {
     b"\xe2\xb0\x81\x16\x34\x5d\xb7\x3e\xf1\xa9\x7a\x66\xcb\x00\x7b\xc8\x8a\x00\x9c\xa9\x06\x3f\xc2\x38\x1b\xf8\x6c\xfb\xf9\xf0\x9e\x63\xf6\x8c\xd6\x82\xe3\xc0\x3d\xd0\x13\x59\x0c\xd6\x35\x84\xbb\x02\x6a\xff\x0f\xbf\x1d\x42\x36\x6b\x37\x88\x71\x6d\x32\x9e\x4e\x0b"
 }
 
-// Group "a" to node 7 at incarnation 1, generation 1 under the layout without `place`
-// (context "hirsel platform assignment v1"): the signature a host before FLT-10 took.
 fn unplaced_a_7_1_1() -> Bytes {
     b"\x40\xa4\xde\xe5\xb1\xbc\xe3\x48\xf1\x53\xdb\x6a\x29\x9e\x00\x61\x48\x3a\x2a\x01\x9e\x77\x73\x79\x64\xbc\x38\xde\x08\xf7\x6f\xaa\x29\x1a\xff\x0c\xcb\x65\xa8\x0f\xa5\x4d\xf8\x09\xc8\xca\x40\x12\x23\x6c\x9a\x6d\xdc\x21\x3e\x95\x0c\x95\xdb\x7e\x89\xd9\x19\x06"
 }
 
-// Group "a" as Place 2 to node 7 at incarnation 1, generation 2.
 fn signed_a_place2_7_1_2() -> Bytes {
     b"\xd0\xc0\xdf\xf7\x33\xb2\x1d\x2d\x21\xdc\x4f\x95\x6c\x6a\x31\xce\x45\x7d\x98\x90\xb3\x0a\x9d\xf4\x9d\x45\x99\x43\xe1\x23\x75\x98\xea\x16\xb6\xab\xef\x0d\xba\x1c\xb2\xbe\x4c\xa7\xdb\x91\xed\x42\x87\x0a\x3d\xfe\x63\x41\x6e\x2e\x95\x5a\x33\x75\xc7\xcd\x09\x05"
 }
 
-// Group "b" as Place 1 to node 7 at incarnation 1, generation 1.
 fn signed_b_7_1_1() -> Bytes {
     b"\x66\xd8\x24\xd6\x30\x79\xdf\xc1\x60\x6a\xf4\xa1\x0e\x0c\xbf\x6b\x20\xe7\x78\xb9\xb5\x02\x15\xf8\x85\xe0\x32\x76\xff\xe3\xc0\x7f\xbc\x78\x2a\x68\x6c\x2a\x9b\x10\x06\xaa\x28\x42\x7e\xa7\xdc\xa3\x86\x71\x6b\x49\x12\xf7\xae\xb6\xf4\x11\x3a\xfd\xf3\xd8\x94\x0f"
 }
@@ -186,22 +152,6 @@ fn assigned(r: Result[List[launcher.Request], Refused]) -> Refused {
     }
 }
 
-// §14.12.2 `assignment_wake`: the host verifies under the key it pinned at enrollment, so an
-// assignment before enrollment, or one another fleet's key signed over the right bytes, is
-// `Denied`, and a second enrollment cannot replace the key. Catches a host that verifies
-// under a key its caller supplies, which accepts any fleet's assignment.
-// A signed assignment wakes its group once, a replay of the same
-// generation is a no-op, and after a restart the assignment signed for the crashed process is
-// refused `WrongIncarnation`. Catches a host that checks the signature but not the incarnation
-// it binds, so a replayed assignment from before a reboot wakes (or moves) a place on a host
-// fleet@1 has already reassigned; and a generation floor kept only in memory.
-// fleet.md FLT-10 "The signed order names the Place": a signature over the layout without
-// `place` is `Denied`, so no relay can bind the order to a Place the Fleet did not sign; and
-// once "a" holds Place 1, an order of "a" as Place 2 and an order of "b" as Place 1 are each
-// `Place(1)`, start nothing and leave "a"'s recorded generation at 1. Catches a host that
-// verifies the order without its Place, lets a group's Place change under it (its recorded
-// Store pair and move claim would then name another prefix), or lets two groups share one
-// Store's prefix.
 @test
 fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -371,11 +321,9 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// RFC 8032 §7.1 TEST 1's secret key in PKCS#8: the signer of `fleet_key()`.
 const FLEET_PKCS8: String =
     "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
 
-// `message` signed by the Fleet key this host pins at enrollment.
 fn fleet_signed_by_key(rnd: Random, message: Bytes) -> Bytes {
     let mut raw: Bytes = list.new()
     expect(std.hex.decode(mut raw, string.as_bytes(FLEET_PKCS8)), "move: the Fleet key")
@@ -389,8 +337,6 @@ fn fleet_signed_by_key(rnd: Random, message: Bytes) -> Bytes {
     out
 }
 
-// A move's claim: a `Permit` over the Store pair (epoch 1, holder 0x11 x16), drawn as attempt
-// 0x22 x16.
 fn permit_claim() -> Bytes {
     let mut holder: Bytes = list.new()
     let mut attempt: Bytes = list.new()
@@ -414,8 +360,6 @@ fn permit_claim() -> Bytes {
     raw
 }
 
-/// bug: a signed move to a group whose wake row is `Dirty` commits its assignment generation and drops its `Permit`, so every retry of that generation is a no-op and the group never launches under the move (S16-F3).
-/// oracle: RUNNER-SPEC §14.12.2 and fleet.md FLT-2: a signed genesis order starts Place 1 on node 7 at `Dirty(1)`. A signed generation 2 move is Busy and preserves the assignment and wake row. After the group stops Clean, the same signed move starts one child with the Permit and advances the assignment to generation 2.
 @test
 fn move_onto_dirty_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut config = settings(Some(4u64), Some(1000u64))
@@ -504,22 +448,18 @@ fn move_onto_dirty_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// Reserve 2 slots for "m" on node 7, incarnation 1, generation 1.
 fn reserve_m_1_2() -> Bytes {
     b"\xda\x09\x54\x6d\xaa\x40\x4e\xed\xb4\x92\xe8\x35\x86\xee\x20\x38\xd2\xd9\x09\x06\x94\x1c\x7f\x68\x51\x3d\x15\xf6\x38\xf4\xdd\xca\x86\x28\x34\xc5\x5f\x09\xdd\x94\x26\x83\xdf\x09\xe8\xd0\xf7\xef\x5b\xaf\x76\x45\x5f\xd2\xa6\x35\xb8\xa8\xa6\x46\x6e\x59\xf1\x05"
 }
 
-// Reserve 2 slots for "m" on node 7, incarnation 1, generation 2.
 fn reserve_m_2_2() -> Bytes {
     b"\x1c\x21\xf9\x6f\xb8\xc9\xc3\xf8\xa5\x69\xe6\x63\x92\x57\xaf\xce\xa8\x50\x38\x87\xb8\x23\x66\x31\xbd\x71\x2c\xe2\x44\x15\xd6\xf6\x9c\xde\x8a\xff\xc7\x5e\xd8\x21\xe3\x55\xf6\x5f\xb3\x9a\x33\x37\xb6\xf6\x6a\xc4\x08\xbe\x6b\x30\x78\x6c\xab\x6a\x0f\xf6\xce\x09"
 }
 
-// Reserve 2 slots for "n" on node 7, incarnation 1, generation 1.
 fn reserve_n_1_2() -> Bytes {
     b"\xab\xe6\x5e\x70\x6d\x69\x78\xf5\x72\xd3\x54\x9a\x1c\x45\x76\x33\xdf\xe5\x1f\x9c\x1e\xfa\x63\x5f\x13\x07\x13\x11\xf9\x84\x25\x00\xe6\x8d\x38\x0f\xd2\x0e\x4c\xc1\x5c\xbc\xd8\x47\x21\xf0\xc3\x88\x28\xf6\x4f\x64\x9a\x4c\x6d\xb8\x00\x8b\x2d\x1f\xab\xb8\x69\x0d"
 }
 
-// Reserve 1 slot for "n" on node 7, incarnation 1, generation 1.
 fn reserve_n_1_1() -> Bytes {
     b"\x9f\x76\xda\x6b\xf1\x3c\xec\x7c\x51\x1c\x6c\x93\x36\x0d\x60\x8d\x46\xb4\x29\x52\xc3\xd5\xee\x4d\x59\x38\x44\x63\x91\x50\x7d\x86\x98\xf8\x08\x1b\x26\x14\xfa\x02\xdf\xf6\x5e\x50\x46\xcb\xfa\x3f\xc9\xa3\x15\x21\x0f\x2c\x88\xa1\x43\x27\x13\x7c\x26\xec\xa1\x0a"
 }
@@ -535,10 +475,6 @@ fn reservation_slot(g: u64, c: u64) -> Reservation {
     Reservation(group: "m", node: 7u64, incarnation: 1u64, generation: g, capacity: c)
 }
 
-// §14.12.3 `reservation_generations`: with `max_places` 3, reservations and running places
-// share §14.2's slots. Catches a reservation double-booked across generations (a retried move
-// holding its slots twice), reservations the capacity check ignores, a reservation its
-// assignment does not release, and a reservation that outlives the incarnation it was made by.
 @test
 fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 3u64)
@@ -569,7 +505,6 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
         _ => false
     }
     expect(stale, "reservation: m gen 1 after gen 2 was not Stale(2)")
-    // m's assignment consumes its reservation: m takes 1 slot, 2 are free.
     add(mut r, "m", "t")
     add(mut r, "a", "t")
     let order_m = Assignment(
@@ -599,7 +534,6 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
         option.is_none(reserved(reserve(mut r.h, n1, reserve_n_1_1()))),
         "reservation: m's assignment did not release its reservation",
     )
-    // Two live Places and n's reservation fill the host.
     add(mut r, "b", "t")
     let mut order_b = Assignment(
         group: "b",
@@ -614,7 +548,6 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
         fail("b took a slot n holds")
     }
     expect(must(group_place(r.h, "b"), "b") == None, "the refused order wrote a seat")
-    // A restart frees n's reservation. On its new incarnation the same Place can start.
     let mut r2 = restart(take r, 3u64)
     r2.h.policy.bucket_credential = Some("fixture")
     order_b.incarnation = 2u64
@@ -627,8 +560,6 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-/// bug: `hirsel host show` reports free place slots that a move's reservation already holds, forgets an assignment or the incarnation that took it, or an operator enrollment replaces the NodeId the host already has.
-/// oracle: RUNNER-SPEC §14.12. With `max_places` 3: a new host answers unenrolled at incarnation 1 with nothing held. After `EnrollAsk(7)`, m's assignment at generation 2 (which consumes m's 2 reserved slots and starts m) and a 1-slot reservation for n, the ledger is node 7, 1 place, 1 reserved slot, n at (generation 1, capacity 1) and m at (incarnation 1, generation 2). `EnrollAsk(8)` is `DeniedClass`. After a restart the answer is incarnation 2 with no reservation and m's assignment still at incarnation 1.
 @test
 fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut config = settings(Some(3u64), Some(1000u64))
@@ -776,13 +707,6 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// A-L3 `challenge_any_host` (edge-front DESIGN §8, CERT-4): once a challenge is registered,
-// an HTTP-01 validation arriving at any host's port 80 answers with the key authorisation;
-// before it is registered and after it is cleared every host answers 404, and any other
-// request is redirected to https. Two hosts each run the edge's port 80 answerer over their
-// own directory, and the challenge reaches each directory as the certs feed delivers it.
-// Catches a validation reaching a host that does not hold the token. Oracle: RFC 8555 §8.1
-// key authorisation, the §8.3 example token and RFC 7638 §3.1's thumbprint, written out.
 const LAW_TOKEN: String = "evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA"
 
 const LAW_AUTHORIZATION: String =
@@ -795,7 +719,6 @@ fn run_law_port80(
     runner.serve_edge_http(take listener, directory, limits, None, clock, tasks)
 }
 
-// One request on its own connection, and everything the host sent before closing.
 fn law_port80(n: Net, c: Clock, at: Addr, target: String) -> Bytes waits {
     let until = At(c, host.mono_ns(c) + 10000000000u64)
     let Ok(socket) = host.connect(n, at, until) else {
@@ -822,7 +745,6 @@ fn law_port80(n: Net, c: Clock, at: Addr, target: String) -> Bytes waits {
             _ => return list.new(),
         }
     }
-    // A receive fills only spare capacity; every answer here is shorter than this.
     let mut reply: Bytes = list.with_capacity(4096u64)
     while let Ok(k) = host.recv_bounded(mut input, mut reply, 4096u64 - list.len(reply), until) {
         if k == 0u64 {
@@ -918,8 +840,6 @@ fn challenge_any_host(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
     Ok(())
 }
 
-// The recipient may receive its signed genesis assignment after a removal fence,
-// even when the group named by the assignment did not exist at fence time.
 @test
 fn fleet_genesis_floor_survives_group_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
@@ -1028,7 +948,6 @@ fn catalog_attestation_survives_restart(c: Clock, rnd: Random) -> Result[(), ()]
     Ok(())
 }
 
-// domain ‖ NUL ‖ six le64 words ‖ u8 len(pool) ‖ pool ‖ root (G-124 v1.3 D-34).
 fn law_stream_message(
     domain: String,
     place: u64,
@@ -1067,7 +986,6 @@ fn law_stream_grant(rnd: Random, lo: u64) -> operator.StreamGrant {
     )
 }
 
-// One journal helper ask on session 5, answered within the turn.
 fn law_journal(mut h: Host, take ask: journal_wire.Ask) -> journal_wire.Answer waits {
     let (to, from): (Sender[journal_wire.Answer], Receiver[journal_wire.Answer]) = channel.new(1)
     let _ = journal_request(mut h, 5u64, take ask, take to, 0u64)
@@ -1077,7 +995,6 @@ fn law_journal(mut h: Host, take ask: journal_wire.Ask) -> journal_wire.Answer w
     }
 }
 
-// A helper connected on session 5 under stream `(9, lo)` at root "streams/", offered `child`.
 fn law_journal_offer(mut h: Host, child: launcher.Child, lo: u64, now: Now) waits {
     let _ = event(mut h, JournalConnected(5u64), now)
     let Done = law_journal(mut h, Plan("streams", 9u64, lo, None)) else {
@@ -1118,8 +1035,6 @@ fn law_grant(mut h: Host, conn: u64, take grant: operator.StreamGrant, now: Now)
     let _ = outgoing(mut h, now.mono_ns)
 }
 
-/// bug: the catalog hands a Place's writer to the host's stream service before the controller has recorded that stream for the Place, or under a grant for another stream or a signature the Fleet key did not make; the stream then holds a Held row and a pin the removal inventory never lists, and final erase deletes the Store under it.
-/// oracle: fleet.md FLT-10 "Who could hold a pin". The catalog asks for a grant naming Place, node, catalog incarnation, stream root and HostStreamId, signed in its own domain. It admits a stream operation only under the Fleet-signed grant for that exact entry and assignment generation, records first use durably before admitting, reuses a matching grant after restart, and needs a new grant for a different stream.
 @test
 fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
@@ -1221,9 +1136,7 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     let Idle = law_journal(mut h, Next) else {
         fail("a saved grant without complete root authority admitted a Fleet slot")
     }
-    // The catalog's own request signature is not the Fleet's grant.
     law_grant(mut h, 41u64, clone(request), now)
-    // A Fleet-signed grant for another stream of the same root.
     law_grant(mut h, 42u64, law_stream_grant(rnd, 255u64), now)
     let Idle = law_journal(mut h, Next) else {
         fail("the catalog admitted a stream under a forged grant or another stream's grant")
@@ -1233,7 +1146,6 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
         fail("the catalog refused a stream the controller granted")
     }
     expect(prefix == "f/place/1/", "the granted stream attached another Place's prefix")
-    // The helper signs the Place's base MANIFESTs only with its group tenant's custody.
     let BoundSlot(
         Some(("f/place/1/", id, NoLivePredecessor, "t", None)),
     ) = law_journal(mut h, Bind(clone(child), 1, None)) else {
@@ -1527,10 +1439,6 @@ fn law_ack_due_registrations(mut r: Rig) -> u64 waits {
     acked
 }
 
-// SPEC 9424 law 24 (§8 C2): a start whose stream entry has no grant puts its need first as
-// `WantStream(place)` in `fleet_due` instead of waiting behind every lower Place number, and
-// the background `StreamNeedAsk` scan reads `assignment_places` from its cursor for at most
-// `STREAM_NEED_SCAN` (256) rows per ask, returning the cursor it reached.
 @test
 fn stream_need_is_driven_by_the_start_not_by_place_order(
     c: Clock,
@@ -1545,14 +1453,11 @@ fn stream_need_is_driven_by_the_start_not_by_place_order(
         answer_opened(mut r, name, 1u64)
         idle_stop(mut r, name, None)
     }
-    // Connect the journal helper now: Places 10, 20 and 30 all hold assignment rows with no
-    // stream grant, and none of them has started.
     enable_fleet_journal(mut r.h)
     let _ = event(mut r.h, JournalConnected(5u64), r.now)
     let Done = law_journal(mut r.h, Plan("streams", 9u64, 254u64, None)) else {
         fail("the catalog did not take its helper's plan")
     }
-    // Start Place 30 alone; Place 10 and Place 20 stay asleep.
     expect(found_waking(sought_as(mut r, "g30")), "g30 did not start")
     let (first_need, first_cursor) = law_stream_need_at(mut r.h, 50u64, 0u64, r.now)
     let Some(req30) = first_need else {
@@ -1565,7 +1470,6 @@ fn stream_need_is_driven_by_the_start_not_by_place_order(
             && first_cursor == 0u64,
         "a starting Place waited behind lower Place numbers, or moved the scan cursor",
     )
-    // Grant Place 30: its `WantStream` entry clears, and the scan walks 10 then 20 in order.
     law_grant(mut r.h, 51u64, law_stream_grant_for(rnd, 30u64, 9u64, 254u64), r.now)
     let (need10, cur10) = law_stream_need_at(mut r.h, 52u64, 0u64, r.now)
     let Some(req10) = need10 else {
@@ -1585,9 +1489,6 @@ fn stream_need_is_driven_by_the_start_not_by_place_order(
     )
     let (need_end, cur_end) = law_stream_need_at(mut r.h, 54u64, cur20, r.now)
     expect(option.is_none(need_end) && cur_end == 0u64, "scan did not wrap cursor to 0 at end")
-    // Bounded `STREAM_NEED_SCAN` (256): grant 10 and 20, then seed 255 granted Places
-    // (101..355) and one ungranted Place 400. Ask(0) examines 256 rows (10, 20, 30, 101..353)
-    // and returns (None, 353); Ask(353) finds 400 and returns (Some(400), 400).
     law_grant(mut r.h, 55u64, law_stream_grant_for(rnd, 10u64, 9u64, 254u64), r.now)
     law_grant(mut r.h, 56u64, law_stream_grant_for(rnd, 20u64, 9u64, 254u64), r.now)
     let mut bulk_grants: List[(u64, operator.StreamGrant)] = list.new()
@@ -1664,22 +1565,16 @@ fn stream_need_is_driven_by_the_start_not_by_place_order(
     Ok(())
 }
 
-// SPEC 9424 law 25 (§11.6): a Place with work outstanding (failure backoff, due
-// registration, unanswered want) is never evicted; once triple quiescence holds it goes
-// cold, its next arrival starts from cold defaults (count 0, no backoff), and `node_view`
-// reports `hot == 0` at the end.
 @test
 fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = fleet_class_rig(c, rnd)
     let place1 = seat_child(mut r, rnd, PLACE_R1)
     expect(law_node_hot(mut r) == 1u64, "seated running child was not reported hot")
-    // Child B asks for its Place and stays unanswered across Child A's retries and eviction.
     let _ = fill_fixed_child(mut r, PLACE_R2, "r-2", "seed")
     let Some(want2_before) = place_need_of(mut r, 0u64) else {
         fail("second child's want was not due")
     }
     expect(want2_before.group == PLACE_R2, "due want named another child")
-    // Child A fails twice: count 1 retries at once, count 2 arms backoff and stays hot.
     let f1 = last(r, PLACE_R1)
     finish(mut r, f1, Code(1i32), None)
     let f2 = last(r, PLACE_R1)
@@ -1696,26 +1591,20 @@ fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
             && law_node_hot(mut r) == 1u64,
         "failing child with armed backoff was evicted",
     )
-    // Backoff fires at the armed time, launching gen 3.
     at_mono(mut r, retry_ns)
     expect(list.len(serving_launches(r, PLACE_R1)) == 3u64, "armed retry did not fire at retry_at")
-    // Open and stop cleanly. While `DueRegister(PLACE_R1)` is unacknowledged, Term 2 keeps it
-    // hot; once acknowledged, triple quiescence evicts it.
     answer_opened(mut r, PLACE_R1, 0u64)
     idle_stop(mut r, PLACE_R1, None)
     expect(
         map.contains(r.h.vol, PLACE_R1) && law_node_hot(mut r) == 1u64,
         "child with unacknowledged DueRegister went cold",
     )
-    // Clear any stream need queued for `place1` so nothing else is in flight, then ack
-    // `DueRegister`.
     law_grant(mut r.h, 60u64, law_stream_grant_for(rnd, place1, 1u64, 2u64), r.now)
     expect(law_ack_due_registrations(mut r) == 1u64, "expected one due registration for PLACE_R1")
     expect(
         !map.contains(r.h.vol, PLACE_R1) && law_node_hot(mut r) == 0u64,
         "quiescent child did not go cold after its due registration was acknowledged",
     )
-    // Child B's unanswered want survived the entire interval.
     let Some(want2_mid) = place_need_of(mut r, 0u64) else {
         fail("unanswered want was lost across eviction")
     }
@@ -1723,8 +1612,6 @@ fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
         want2_mid.group == PLACE_R2 && want2_mid.request == want2_before.request,
         "unanswered want changed across eviction",
     )
-    // An arrival starts Child A from cold defaults: count 0, no backoff. One failure therefore
-    // counts as 1 and retries immediately (0 backoff) instead of re-arming the 2-failure delay.
     expect(found_waking(sought_as(mut r, PLACE_R1)), "cold child did not wake on arrival")
     let cold_started = vol_read(r.h, PLACE_R1)
     expect(
@@ -1740,7 +1627,6 @@ fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
         list.len(serving_launches(r, PLACE_R1)) == 5u64 && vol_read(r.h, PLACE_R1).count == 1u64,
         "cold child did not retry immediately after its first failure",
     )
-    // Clean stop again: goes cold at once, `hot == 0`, and Child B's want is still held.
     answer_opened(mut r, PLACE_R1, 0u64)
     idle_stop(mut r, PLACE_R1, None)
     expect(
@@ -1754,7 +1640,6 @@ fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
         want2_after.group == PLACE_R2 && want2_after.request == want2_before.request,
         "unanswered want changed at the end",
     )
-    // Also check the shared background scheduler's `host.fleet.background` bound.
     let mut bad_zero = bucket_settings()
     bad_zero
         .fleet = Some(FleetSettings(
@@ -1777,7 +1662,6 @@ fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
         capacity_bytes: None,
     ))
     expect(result.is_err(resolve(bad_hi)), "host.fleet.background=65 was accepted")
-    // Check `host.places.workspace` validation: bytes > 0, reserve < bytes (0 allowed), hold_ms > 0.
     let bad_ws_bytes = fleet_ws_settings(Some(0u64), None, None)
     expect(result.is_err(resolve(bad_ws_bytes)), "host.places.workspace.bytes=0 was accepted")
     let bad_ws_reserve = fleet_ws_settings(Some(4096u64), Some(4096u64), None)
@@ -1792,8 +1676,6 @@ fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
         result.is_ok(resolve(good_ws_zero_reserve)),
         "host.places.workspace with reserve=0 and bytes>0 was refused",
     )
-    // `host.places.pack_processes` is 0..=u32::MAX: zero disables packed starts and must not
-    // stop the Catalog.
     expect(result.is_ok(resolve(pack_settings(0u64))), "host.places.pack_processes=0 was refused")
     expect(
         result.is_err(resolve(pack_settings(4294967296u64))),
@@ -1834,8 +1716,6 @@ fn fleet_ws_settings(
     cfg
 }
 
-// The pre-index end-of-turn scan is the oracle. Compare the exact surviving
-// names, including turns where the last blocker went away without a Vol write.
 fn compare_cold_scan(mut h: Host) waits {
     let reader = result.unwrap(store.reader(h.db))
     let snap = store.snapshot(h.db)
@@ -1858,7 +1738,6 @@ fn randomized_cold_turns_match_full_scan(c: Clock, rnd: Random) -> Result[(), ()
     for i in 0 .. 12u64 {
         add(mut r, "cold-\(i)", "t")
     }
-    // A Dirty group without a run survives until a catalog-only clean commit.
     let mut out: List[launcher.Request] = list.new()
     must(wake_cause(mut r.h, "cold-0", Arrival, r.now, mut out), "activate")
     expect(!r.h.routes_dirty, "activation invalidated routes")

@@ -1,16 +1,3 @@
-// compute@1 create benchmark across three OS processes in three network
-// namespaces. Node 0 runs the credit desk, node 1 the dispatcher and its
-// callers, node 2 the worker. Every message is one authenticated roster
-// datagram on a pinned QUIC link.
-//
-// One create: the dispatcher states its demand to the desk, the desk grants a
-// credit, the dispatcher redeems it at the worker, the worker admits and starts
-// the slot and answers. The workload ends at once: the worker retires the slot,
-// mints its next credit and offers it to the desk. No user program is launched.
-//
-// Datagrams may still be lost. Demand is a versioned level, grants are numbered and
-// acknowledged by the next demand, creates repeat until answered, and offers
-// repeat until redeemed. Every repeat is idempotent in the compute kernels.
 const BENCH_PRINCIPAL: u64 = 1
 
 const BENCH_RUN: u64 = 1
@@ -33,10 +20,6 @@ const BENCH_SESSION: compute.worker.Session = compute.worker.Session(
     id: 1,
 )
 
-/// `BenchAssume(host, run, owner_epoch)`, `BenchOffer(offer)`,
-/// `BenchWant(ask, grants_received)`, `BenchGrant(number, credit)`,
-/// `BenchCreate(exchange, credit, attempt, retry, attempt_floor)`,
-/// `BenchCreated(exchange, result)`, `BenchStop`.
 type BenchWire: codec + send =
     BenchAssume(u64, u64, u64)
     | BenchOffer(compute.protocol.Offer[u64, u64])
@@ -96,9 +79,6 @@ fn desk_event(
     take actions
 }
 
-// The credit desk. It prints `desk_mark grants step_ns io_rounds` when its grant count
-// first reaches the warm-up count and again `creates` grants later. The harness
-// reads the process CPU time at both lines.
 fn bench_desk(
     mut root: TestHost,
     mut db: store.Db,
@@ -168,7 +148,6 @@ fn bench_desk(
                                     }
                                 }
                                 unacked = take kept
-                                // Grants still on the wire already answer part of this demand.
                                 let transit = issued - received
                                 let count = if ask.count > transit {
                                     ask.count - transit
@@ -286,7 +265,6 @@ fn bench_resources(n: u64) -> compute.resources.Vector {
     )
 }
 
-// Send each fresh offer to the desk and remember it until it is redeemed.
 fn bench_offer(
     mut hub: host_links.HostLinks,
     clock: Clock,
@@ -478,7 +456,6 @@ type BenchCaller {
     samples: List[u64]
 }
 
-// Feed one event to one invocation and carry out what its kernel asks for.
 fn bench_advance(
     mut d: BenchCaller,
     mut hub: host_links.HostLinks,
@@ -536,8 +513,6 @@ fn bench_advance(
     }
 }
 
-// The dispatcher and its callers: a closed loop of `concurrency` invocations.
-// A sample runs from the invocation's first kernel step to its `Finish`.
 fn bench_dispatcher(
     mut h: TestHost,
     clock: Clock,

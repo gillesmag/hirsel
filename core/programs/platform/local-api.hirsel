@@ -1,7 +1,3 @@
-// Module local (package store): the host's request API. Each call asks the host task
-// through its inbox and waits for the answer; `local` starts the task (local.hirsel).
-// What one session can hold in the host's catalog at once: its two catalog rows, with
-// a key at Store's ROW_KEY_LIMIT, and its group's rows (platform.undeployed_group_bytes).
 fn session_catalog_bytes() -> Option[u64] {
     let max = 18446744073709551615u64
     let mut longest: Bytes = list.with_capacity(store.ROW_KEY_LIMIT)
@@ -27,8 +23,6 @@ fn session_catalog_bytes() -> Option[u64] {
     int.checked_add(catalog_rows, platform.undeployed_group_bytes(group_spec(name_of(max)))?)
 }
 
-// The host's catalog store: the session store's options, with room in the resident
-// account for `max_places` sessions beside the host's own rows (§14.9 "Shape").
 fn catalog_options(options: store.Opening, max_places: u64) -> Option[store.Opening] {
     let per_session = session_catalog_bytes()?
     let mut o: store.Opening = clone(options)
@@ -51,8 +45,6 @@ fn catalog_options(options: store.Opening, max_places: u64) -> Option[store.Open
     Some(take o)
 }
 
-// The actor's own bytes for `max_places` sessions: the two catalog maps, with a key at
-// ROW_KEY_LIMIT, and the marks map.
 fn session_maps_bytes(max_places: u64) -> Option[u64] {
     let by_id = charge.map(bytes[u64], bytes[Bytes], max_places)?
     let by_key = charge.map(bytes[Bytes], bytes[u64], max_places)?
@@ -62,8 +54,6 @@ fn session_maps_bytes(max_places: u64) -> Option[u64] {
     int.checked_add(int.checked_add(by_id, by_key)?, int.checked_add(marks_map, keys)?)
 }
 
-// What a host spends: its places' budget, its catalog store, the store a create seeds,
-// any host stream service, and its own task, whose session maps grow to `max_places`.
 pub fn host_bytes(options: store.Opening, take input: Settings) -> Result[u64, Refused] {
     let partition = resolve_partition(take input)?
     partition_bytes(options, partition)
@@ -258,8 +248,6 @@ pub fn status(l: Lease) -> Latest[runner.Status] {
     latest.handle(l.status)
 }
 
-// The place's dialer, for `client.client_dial` or `wire_client.open_dial`: a lease a route
-// answers always has one; a peek of a child not yet Ready has none.
 pub fn dialer(l: Lease) -> Option[std.wsock.Dialer] {
     match l.dialer {
         Some(d) => Some(std.wsock.copy_dialer(d)),
@@ -277,8 +265,6 @@ fn ask[A: send](d: Door, take m: In, answer: Receiver[A], take stopped: A) -> A 
     }
 }
 
-// Creates the session `key` names, or finds it: a new one's store is migrated and seeded
-// before its group is added, and its id is the one its commit takes.
 pub fn create(d: Door, take key: Bytes, take seed: Seed) -> Result[u64, Refused] waits {
     let (
         reply,
@@ -287,8 +273,6 @@ pub fn create(d: Door, take key: Bytes, take seed: Seed) -> Result[u64, Refused]
     ask(d, Create(take key, take seed, take reply), answer, Error(Stopping))
 }
 
-// Unlists a session and removes its group, and answers once its child, if any, has
-// drained and its store is deleted.
 pub fn delete(d: Door, id: u64) -> Result[(), Refused] waits {
     let (
         reply,
@@ -302,7 +286,6 @@ pub fn listing(d: Door) -> List[u64] waits {
     ask(d, Listing(take reply), answer, list.new())
 }
 
-// Wakes a session if it is unloaded and answers a lease on its Ready child.
 pub fn route(d: Door, id: u64) -> Result[Lease, Refused] waits {
     let (reply, answer): (AccessReply, Receiver[Result[Option[Lease], Refused]]) = channel.new(1u64)
     match ask(d, Route(id, take reply), answer, Error(Stopping)) {
@@ -311,9 +294,6 @@ pub fn route(d: Door, id: u64) -> Result[Lease, Refused] waits {
     }
 }
 
-// A running child returns a lease for the caller's live authorization. For a
-// cold child, check its durable state before optionally starting it. None
-// acknowledges an allowed cold read that did not request a wake.
 pub fn access(
     d: Door,
     id: u64,
@@ -324,7 +304,6 @@ pub fn access(
     ask(d, Access(id, take check, wake, take reply), answer, Error(Stopping))
 }
 
-// A lease on the session's child only if it is Ready now; it never starts one (`Busy`).
 pub fn peek(d: Door, id: u64) -> Result[Lease, Refused] waits {
     let (
         reply,
@@ -333,7 +312,6 @@ pub fn peek(d: Door, id: u64) -> Result[Lease, Refused] waits {
     ask(d, Peek(id, take reply), answer, Error(Stopping))
 }
 
-// Drains the session's live child now, as an operator would, and answers how it ended.
 pub fn unload(d: Door, id: u64) -> Result[Unloaded, Refused] waits {
     let (
         reply,
@@ -342,7 +320,6 @@ pub fn unload(d: Door, id: u64) -> Result[Unloaded, Refused] waits {
     ask(d, Unload(id, take reply), answer, Error(Stopping))
 }
 
-// Tells the host that a front changed a session, so streams that follow it look again.
 pub fn nudge(d: Door, id: u64) -> () waits {
     let _ = channel.send(d.to, Nudge(id))
 }
@@ -352,8 +329,6 @@ pub fn marks(d: Door, id: u64) -> Marks waits {
     ask(d, Marked(id, take reply), answer, Marks(ups: 0u64, downs: 0u64, nudges: 0u64))
 }
 
-// The caller registers before sampling marks. A queued notification is enough
-// because marks contain the cumulative counts.
 pub fn watch_marks(d: Door, id: u64, notify: Sender[()]) -> Option[u64] waits {
     let (reply, answer): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     if let Error(_) = channel.send(d.to, WatchMarks(id, channel.sender(notify), take reply)) {
@@ -369,21 +344,16 @@ pub fn unwatch_marks(d: Door, id: u64, token: u64) -> () waits {
     let _ = channel.send(d.to, UnwatchMarks(id, token))
 }
 
-// Waits until the session's child has ended more than `after` times, and answers how many.
 pub fn await_down(d: Door, id: u64, after: u64) -> Result[u64, Refused] waits {
     let (reply, answer): (Downs, Receiver[Result[u64, Refused]]) = channel.new(1u64)
     ask(d, AwaitDown(id, after, take reply), answer, Error(Stopping))
 }
 
-// Runs `r` over the session's committed store once no child of it is live, and answers
-// what it read.
 pub fn read_cold(d: Door, id: u64, take r: ColdRead) -> Result[Bytes, Refused] waits {
     let (reply, answer): (ReadReply, Receiver[Result[Bytes, Refused]]) = channel.new(1u64)
     ask(d, Read(id, take r, take reply), answer, Error(Stopping))
 }
 
-// Durably sets (or replaces) the named application pin `name` at the live Place's current
-// head snapshot without cold-reopening the Store (RUNNER-SPEC §14.9).
 pub fn set_pin(d: Door, id: u64, take name: String) -> Result[PinProof, Refused] waits {
     let (
         reply,
@@ -392,7 +362,6 @@ pub fn set_pin(d: Door, id: u64, take name: String) -> Result[PinProof, Refused]
     ask(d, SetPin(id, take name, take reply), answer, Error(Stopping))
 }
 
-// Durably removes the named application pin `name` from the live Place's Store.
 pub fn unpin(d: Door, id: u64, take name: String) -> Result[(), Refused] waits {
     let (
         reply,
@@ -401,8 +370,6 @@ pub fn unpin(d: Door, id: u64, take name: String) -> Result[(), Refused] waits {
     ask(d, Unpin(id, take name, take reply), answer, Error(Stopping))
 }
 
-// Runs a bounded projection `r` over the live Place's named pin `name` in a budgeted task
-// (`budget` bytes charged to the child's shard and refunded on completion).
 pub fn project_pin(
     d: Door,
     id: u64,
@@ -420,8 +387,6 @@ pub fn project_pin(
     )
 }
 
-// Drains every live child through its graceful stop, applies each end to the host's
-// catalog and returns how each ended.
 pub fn stop(take l: Local) -> List[Unloaded] waits {
     let Local(to: take to, actor: take actor) = take l
     let (reply, answer): (Sender[List[Unloaded]], Receiver[List[Unloaded]]) = channel.new(1u64)

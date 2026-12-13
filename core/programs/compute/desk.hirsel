@@ -48,7 +48,6 @@ type Position: codec {
     index: u64
 }
 
-// A principal's head: its virtual-time tag and the ask it would be granted.
 type Head: codec {
     tag: u64,
     ask: Ask
@@ -82,11 +81,8 @@ pub type State[H: key + shareable, R: key + shareable]: codec {
     scale: u64,
     head_tags: Map[u64, Head],
     weights: Map[u64, u64],
-    // The connections with a positive demand for each (class, principal).
     demanders: Map[(u64, u64), Map[u64, ()]],
-    // The principals whose head a change may have moved since the last refresh.
     dirty: Map[u64, ()],
-    // Principals whose head eligibility a step recomputed, summed over steps.
     refreshed: u64
 }
 
@@ -213,7 +209,6 @@ fn touch[H: key + shareable, R: key + shareable](mut s: State[H, R], principal: 
     }
 }
 
-// A connection's grant room decides the heads of the principals it asks for.
 fn touch_asks[H: key + shareable, R: key + shareable](mut s: State[H, R], conn: Connection) {
     for (bucket, demand) in conn.asks {
         if demand.count != 0 {
@@ -496,7 +491,6 @@ fn set_demand[H: key + shareable, R: key + shareable](
             set_demander(mut s, key, ask.connection, now != 0)
             touch(mut s, ask.principal)
         } else if now != 0 && ask.version > old.version {
-            // A head's ask carries the demand version it answers.
             touch(mut s, ask.principal)
         }
         map.insert(mut s.connections, ask.connection, take conn)
@@ -585,12 +579,7 @@ fn eligible[H: key + shareable, R: key + shareable](
     None
 }
 
-// A head tag is stored as an exact numerator over the common denominator,
-// relative to the shard's virtual time. Advancing V subtracts the winning
-// numerator from the other tags. A new head starts at V, regardless of idle time.
-// Every change to a principal's pending demand, outstanding grants, ready
-// offers, or the grant room of a connection asking for it marks the principal
-// dirty, and a step recomputes the heads of its dirty principals only.
+// Head tags are exact numerators relative to shard virtual time; advancing V subtracts the winning numerator.
 fn update_tags[H: key + shareable, R: key + shareable](mut s: State[H, R]) {
     if map.len(s.dirty) == 0 {
         return

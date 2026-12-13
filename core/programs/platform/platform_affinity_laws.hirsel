@@ -1,7 +1,3 @@
-// Laws of Platform co-location affinity compatibility and seat checks at preview, start,
-// placement forwarding and Fleet order acceptance (G-125 HC-7, launch.md "Co-location
-// affinity", fleet.md FLT-4).
-
 fn affinity_scoped_room(label: String) -> runner.ResolvedRoom {
     let space = runner.OwnerSpace(
         tenant: "acme",
@@ -97,15 +93,6 @@ fn is_denied_class(c: Option[operator.Class]) -> bool {
     }
 }
 
-/// bug: Preview/registration admits an impossible `RequireSamePackHost` edge across distinct
-/// resolved Rooms or with a `Process` seat (recorded or explicit), or refuses valid
-/// `RequireSameHost` / `PreferSameHost` edges.
-/// oracle: G-125 HC-7 and launch.md "Co-location affinity". (a) `affinity_room_refusal`
-/// rejects `Process` on either side and distinct `Static`/`Scoped` `PoolId`s, and accepts
-/// identical `Pool(PoolId)`s. (b) At `RegisterAsk` preview, `RequireSamePackHost("anchor")`
-/// refuses `InvalidClass` for a distinct tenant Room, a recorded (`Process`) subject, or a
-/// recorded (`Process`) anchor, while matching Room succeeds; `RequireSameHost` across
-/// distinct Rooms succeeds; `PreferSameHost` to an unregistered remote anchor succeeds.
 @test
 fn platform_affinity_refuses_impossible_same_pack_host_at_preview(
     c: Clock,
@@ -137,7 +124,6 @@ fn platform_affinity_refuses_impossible_same_pack_host_at_preview(
     add(mut r, "anchor", "t1")
     add(mut r, "proc-anchor", "t1")
     set_group_room_and_affinity(mut r, "proc-anchor", Some(Process), None)
-    // Distinct tenant Rooms (`t2` vs `t1`) refuse RequireSamePackHost at preview.
     expect(
         is_invalid_class(try_register_preview(
             mut r,
@@ -152,7 +138,6 @@ fn platform_affinity_refuses_impossible_same_pack_host_at_preview(
         )),
         "distinct Rooms did not refuse RequireSamePackHost at preview",
     )
-    // Recorded subject (Process seat) refuses RequireSamePackHost at preview.
     expect(
         is_invalid_class(try_register_preview(
             mut r,
@@ -167,7 +152,6 @@ fn platform_affinity_refuses_impossible_same_pack_host_at_preview(
         )),
         "recorded Process subject did not refuse RequireSamePackHost at preview",
     )
-    // Process anchor refuses RequireSamePackHost at preview.
     expect(
         is_invalid_class(try_register_preview(
             mut r,
@@ -182,7 +166,6 @@ fn platform_affinity_refuses_impossible_same_pack_host_at_preview(
         )),
         "Process anchor did not refuse RequireSamePackHost at preview",
     )
-    // Matching packed Room accepts RequireSamePackHost at preview.
     expect(
         option
             .is_none(try_register_preview(
@@ -198,7 +181,6 @@ fn platform_affinity_refuses_impossible_same_pack_host_at_preview(
         )),
         "matching PackHost Room was refused at preview",
     )
-    // Distinct Rooms accept RequireSameHost at preview.
     expect(
         option
             .is_none(try_register_preview(
@@ -214,7 +196,6 @@ fn platform_affinity_refuses_impossible_same_pack_host_at_preview(
         )),
         "RequireSameHost across distinct Rooms was refused at preview",
     )
-    // PreferSameHost to an anchor not registered on this host is accepted (best-effort).
     expect(
         option
             .is_none(try_register_preview(
@@ -233,15 +214,6 @@ fn platform_affinity_refuses_impossible_same_pack_host_at_preview(
     Ok(())
 }
 
-/// bug: Start, Fleet assignment acceptance, or Placement forwarding fails to refuse an
-/// impossible `RequireSamePackHost` seat or an unseated `RequireSameHost` anchor, or blocks
-/// a `PreferSameHost` start.
-/// oracle: G-125 HC-7 and launch.md "Co-location affinity". On an enrolled bucket host:
-/// (a) A group with `RequireSamePackHost("anchor")` in a distinct `ScopedPool` or `Process`
-/// Room is refused at `wake_cause` (zero `Start` emitted), at `AssignAsk` (`DeniedClass`), and
-/// at `PlacementAsk` (`InvalidClass`). (b) A seated group with `RequireSameHost("anchor")`
-/// refuses start until `"anchor"` is seated on the same host, then starts cleanly. (c) A group
-/// with `PreferSameHost("remote")` starts cleanly even when `"remote"` is absent.
 @test
 fn platform_affinity_refuses_incompatible_start_and_move_accept(
     c: Clock,
@@ -268,7 +240,6 @@ fn platform_affinity_refuses_incompatible_start_and_move_accept(
         Some(Process),
         Some(operator.GroupAffinity(kind: RequireSamePackHost, anchor: "anchor")),
     )
-    // Start refuses both impossible RequireSamePackHost seats with zero launcher requests.
     let mut out: List[launcher.Request] = list.new()
     let Error(Denied(_)) = wake_cause(mut r.h, "bad-room", Operator, r.now, mut out) else {
         fail("start did not refuse RequireSamePackHost across distinct ScopedPools")
@@ -277,12 +248,10 @@ fn platform_affinity_refuses_incompatible_start_and_move_accept(
         fail("start did not refuse RequireSamePackHost on Process seat")
     }
     expect(list.len(out) == 0u64, "refused affinity start emitted launcher requests")
-    // Fleet AssignAsk refuses both with DeniedClass.
     let c1 = order_place(mut r, rnd, "bad-room", 501u64)
     expect(is_denied_class(error_on(r, c1)), "AssignAsk did not refuse distinct ScopedPool")
     let c2 = order_place(mut r, rnd, "bad-proc", 502u64)
     expect(is_denied_class(error_on(r, c2)), "AssignAsk did not refuse Process seat")
-    // Operator PlacementAsk refuses before forwarding to Fleet.
     let mut req_id: Bytes = list.new()
     list.fill(mut req_id, 16u64, 9u8)
     send(
@@ -302,7 +271,6 @@ fn platform_affinity_refuses_incompatible_start_and_move_accept(
         )),
     )
     expect(is_invalid_class(error_on(r, 301u64)), "PlacementAsk did not refuse distinct Room")
-    // RequireSameHost seated without its anchor refuses start; once anchor seats, start succeeds.
     add(mut r, "paired", "t")
     set_group_room_and_affinity(
         mut r,
@@ -326,7 +294,6 @@ fn platform_affinity_refuses_incompatible_start_and_move_accept(
         fail("start failed after RequireSameHost anchor seated on host")
     }
     expect(list.len(out) > 0u64, "valid RequireSameHost start emitted no launcher request")
-    // PreferSameHost to an absent anchor never blocks start.
     add(mut r, "soft", "t")
     set_group_room_and_affinity(
         mut r,

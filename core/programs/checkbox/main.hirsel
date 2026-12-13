@@ -1,6 +1,3 @@
-// Minimal headless perf-board and SDK test fixture for the checkbox workload.
-// The canonical standalone One Million Checkboxes showcase lives at
-// https://github.com/hirsel-lang/checkboxes.
 const N_PLACE: u64 = 1048576
 
 type Handles: shareable + send {
@@ -197,11 +194,8 @@ fn settings(a: Args) -> Result[Settings, Exit] {
     Ok(Settings(listen: listen, proxies: take proxies, origin: take origin))
 }
 
-// A stop admits for no extra time, then gives admitted work and open sessions this long.
 const STOP_GRACE_MS: u64 = 5000u64
 
-// runner.operate owns the place from store open to store close; a SIGINT or SIGTERM sends
-// on `stop` (runner.serve_main), which drains and closes the store.
 // This domain and issuer keep existing Checkbox caller-scoped replies reachable.
 fn checkbox_caller(
     _seed: (),
@@ -248,7 +242,6 @@ fn checkbox_bind_mint(_seed: (), _handles: Handles, _input: ()) -> Result[(), Ca
     Ok(())
 }
 
-// What an install and serving share. The serving arguments come in `serving`.
 fn config(
     n: Net,
     directory: Dir,
@@ -415,8 +408,6 @@ fn serve_board(take app: BenchmarkBoard) -> Result[(), Exit] waits {
     )
 }
 
-// The store runner's publisher, owner and reader use unit-local channels.
-// The benchmark moves the whole application into an owned unit.
 pub fn shipping_benchmark(
     n: Net,
     directory: Dir,

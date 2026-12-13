@@ -1,24 +1,8 @@
-// Module platform_main (package store): the platform host as a runnable place (docs/spec/
-// launch.md "The platform host"). The launcher starts it as its first group with its catalog
-// store as the granted Dir and the launcher's control socket as its one Unix endpoint.
-//
-// The launcher passes the control root and path, max_places, idle_ms, the operator socket,
-// the resolved operator, restart and GC settings, and `host.fleet.listen` or `-`.
-// The host opens its catalog, connects, sends `Hello`, and then runs one loop: a reader
-// task posts each launcher event into the driver's queue, beside the driver's due-time and
-// backoff alarms, an accept task posts each operator connection on operator.sock (beside
-// the control socket, the listener the launcher passed), and a reader per connection posts
-// its frames. Every request a step decides goes out in order, and then every operator
-// answer it decided (launch.md "The operator socket"). A lost session ends the host with
-// status 75; the launcher starts it again, and the new session's inventory reconciles
-// (RUNNER-SPEC §14.5). The host never changes its working directory: its grants name the
-// state directory as /proc/self/cwd.
 type Reader: send {
     input: ReadHalf,
     to: Sender[platform.Input]
 }
 
-// A protocol error is distinct from transport loss. Report the tag without logging payloads.
 fn read_events(take seed: Reader) -> () waits {
     let Reader(input: take input, to: take to) = take seed
     let mut r = take input
@@ -59,7 +43,6 @@ type Accepter: send {
     to: Sender[platform.Input]
 }
 
-// Posts each accepted operator connection; the listener admits only the operator's UID.
 fn accept_operators(take seed: Accepter) -> () waits {
     let Accepter(listener: take listener, clock, link, to: take to) = take seed
     let mut l = take listener
@@ -95,7 +78,6 @@ type Operator: send {
     to: Sender[platform.Input]
 }
 
-// Posts each frame of connection `conn` in order, then its end.
 fn read_operator(take seed: Operator) -> () waits {
     let Operator(conn: conn, peer: take peer, input: take input, to: take to) = take seed
     let mut r = take input
@@ -118,8 +100,6 @@ type Writer: send {
     to: Sender[platform.Input]
 }
 
-// Writes connection `conn`'s answers in order until the loop drops its sender or a write
-// fails, then posts `Flushed(conn)`; the write half closes as the task ends.
 fn write_operator(take seed: Writer) -> () waits {
     let Writer(conn: conn, output: take output, frames: take frames, to: take to) = take seed
     let mut w = take output
@@ -133,11 +113,8 @@ fn write_operator(take seed: Writer) -> () waits {
     let _ = channel.send(to, Flushed(conn))
 }
 
-// The Fleet link listener's socket in the state directory (launch.md "The Fleet link
-// listener").
 const LINK_SOCKET: String = "fleet-link.sock"
 
-// The Fleet journal helper's private catalog socket in the state directory.
 const JOURNAL_SOCKET: String = "fleet-journal.sock"
 
 type JournalAccepter: send {
@@ -235,11 +212,8 @@ fn joining(i: platform.Input) -> bool {
     }
 }
 
-// A connection reader's allowance: one largest frame and its header, with room to spare.
 const READER_BYTES: u64 = 17825792u64
 
-// One live operator connection: its reader while it reads, the sender to its writer while
-// answers may follow, and its writer.
 type Conn {
     reading: Option[Task[()]],
     frames: Option[Sender[Bytes]],
@@ -266,8 +240,6 @@ fn send_request(mut output: WriteHalf, r: launcher.Request) -> bool waits {
     launcher.send_frame(mut output, body, Never)
 }
 
-// One frame may be in the writer's mailbox or on the socket. Everything behind it stays
-// in the host's FIFO and is charged against the same byte budget until the writer reports it.
 fn send_pending(mut c: Conn) {
     if c.busy {
         return
@@ -312,8 +284,6 @@ fn queue_answer(mut c: Conn, reply: operator.Answer, reply_bytes: u64) -> bool {
     true
 }
 
-// A terminal answer closes the connection after the writer drains. A connection that
-// exceeds its byte budget is detached without blocking the host on its socket.
 fn answer(
     mut h: platform.Host,
     mut conns: Map[u64, Conn],
@@ -344,7 +314,6 @@ fn answer(
     out
 }
 
-// `host.fleet.listen` as the launcher passes it: the address, or `-` for none.
 fn fleet_listen(argv: Args, i: u64) -> Option[String] {
     match args.get(argv, i) {
         Some(s) if s != "-" => Some(string.from(s)),
@@ -357,10 +326,6 @@ fn number(argv: Args, i: u64) -> Result[u64, Exit] {
     Ok(int.parse_uint(s, 10u32) ?=> |_| Exit(status: 64u8))
 }
 
-// The installed offline pin reader, `libexec/hirsel/pin_reader ID` with its Dir at
-// STATE/catalog (launch.md "Replaying a recording"). The driver runs it only while it holds
-// STATE/launcher.lock and STATE/catalog/LOCK. It prints `found <assembly hex>` or `gone`
-// and exits 0; a usage error exits 64 and a catalog that cannot be read 74, never `gone`.
 pub fn read_pin(d: Dir, c: Clock, out: Stdout, argv: Args) -> Result[(), Exit] waits {
     let Some(text) = args.get(argv, 0u64) else {
         return Error(Exit(status: 64u8))
@@ -400,9 +365,6 @@ pub fn main(
     let Some(root) = args.get(argv, 0u64) else {
         return Error(Exit(status: 64u8))
     }
-    // The launcher starts this image a second time as its ingress Execution, with the
-    // arguments `ingress` and `host.wake.waiters` and the ingress rights in place of a
-    // control socket.
     if root == "ingress" && args.len(argv) == 2u64 {
         let waiters = number(argv, 1u64)?
         if waiters == 0u64 || waiters > 4096u64 {
@@ -544,7 +506,6 @@ pub fn main(
         Reader(input: take input, to: channel.sender(to)),
         read_events,
     )
-    // The Fleet link endpoint's own listener, bound after the operator's.
     let link_listener = match host.listen_unix(n, root, LINK_SOCKET, 16u16) {
         Ok(take l) => take l,
         Error(_) => return Error(Exit(status: 74u8))
@@ -563,7 +524,6 @@ pub fn main(
     } else {
         None
     }
-    // Defer accepting operator and link connections until the first Inventory reconciles.
     let mut operator_listener: Option[UnixListener] = Some(take listener)
     let mut link_unix: Option[UnixListener] = Some(take link_listener)
     let mut accepting: Option[Task[()]] = None
@@ -582,7 +542,6 @@ pub fn main(
     let mut journal_active: Option[Task[()]] = None
     let mut h = take h0
     platform.set_hub_clock(mut h, c)
-    // The diagnostic host receives this trailing setting after the Fleet region.
     let trace_pid = if args.get(argv, 53u64) == Some("wake-phases") {
         platform.trace_wakes(mut h, c)
         Some(number(argv, 54u64)?)
@@ -722,7 +681,6 @@ pub fn main(
                 let conn = next_conn
                 next_conn += 1u64
                 let (frames, queue): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
-                // A host without room for one more connection closes it; it never traps.
                 let Ok(
                     take reader,
                 ) = task.try_spawn(
@@ -774,7 +732,6 @@ pub fn main(
             Error(_) => break,
         }
         match next {
-            // The client closed: its writer drains what is queued and then ends.
             HungUp(conn) => {
                 let _ = map.update(
                     mut conns,

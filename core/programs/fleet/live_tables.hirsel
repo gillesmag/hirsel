@@ -1,7 +1,3 @@
-// The controller's control Store tables (fleet.md FLT-10), declared once at controller start.
-
-// A cut generation is never reused. Its checked LOCATE leaves live in the
-// controller Store, independently of the staged S3 objects.
 pub type ForkEvidence: codec + key + send = LiveParent | PinnedBase(CutIndex)
 
 pub type ForkHold: codec + key + send {
@@ -18,8 +14,6 @@ pub type ControlTables {
     erase_orders: store.Table[u64, EraseDelivery],
     detached: store.Table[u64, DetachedHead],
     tombstones: store.Table[u64, TombstoneSweep],
-    // The last settled janitor entry listed; the next round resumes after it (9431 SPEC
-    // §4.9).
     sweep_cursor: store.Cell[u64],
     revoked_buckets: store.Table[u64, u64],
     class_seats: store.Table[u64, platform.operator.SignedClassSeat],
@@ -34,11 +28,7 @@ pub type ControlTables {
     removal_due: store.Table[(u64, u64), u8],
     horizon_clock: store.Cell[u64],
     horizon_revisions: store.Table[(Bytes, u64), HorizonRevisionRow],
-    // Per `(scope, deploy request)`, the revision prefix length that request decided or
-    // found unchanged, so a replay returns that prefix (9431 SPEC §4.3 "Replay").
     horizon_requests: store.Table[(Bytes, Bytes), u64],
-    // Cut pins by `(tenant_tag, cut_key)` (G-124 §3.5), each tenant's charged budget bytes,
-    // and the last cut generation issued, which is never reused.
     cut_pins: store.Table[(Bytes, Bytes), CutPin],
     cut_charges: store.Table[Bytes, u64],
     cut_generation: store.Cell[u64],
@@ -46,11 +36,7 @@ pub type ControlTables {
     cut_index_refs: store.Table[u64, CutIndexOwners],
     cut_index_dirs: store.Table[u64, Bytes],
     cut_index_charges: store.Table[Bytes, u64],
-    // The lapse of each expired `Pinned` cut by `(tenant_tag, cut_key)`, at most
-    // `CUT_LAPSE_MAX` a tenant and none older than `MAX_PIN_MS` (slice 2b ruling §3.4).
     cut_lapses: store.Table[(Bytes, Bytes), CutLapse],
-    // The GC's first sighting (ms) of each unrooted object, keyed by a kind byte (`p` pack,
-    // `u` upload, `c` cut object) and its key under the Fleet's pool base.
     gc_sightings: store.Table[Bytes, u64]
 }
 

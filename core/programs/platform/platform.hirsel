@@ -1,6 +1,3 @@
-// Module platform (package store): the platform host (docs/spec/launch.md "The platform
-// host", RUNNER-SPEC §14). Decisions commit durably before launcher requests (§14.1);
-// in-memory state holds only rebuildable volatile tracking (§14.3, §14.5).
 pub type Wake: codec + send = Dirty(u64) | Clean(Option[u64])
 
 pub type WakeRow: codec + send {
@@ -19,8 +16,6 @@ pub type GroupRow: codec + send {
     fronts: List[operator.Front],
     memory: Option[u64],
     assembly: Bytes,
-    // The staged asset generation the installed release serves (`launcher.Launch.generation`);
-    // none for a release without `deploy.assets` and for groups no deploy installed here.
     assets: Option[Bytes],
     activation: u64,
     retained: List[Bytes],
@@ -28,27 +23,15 @@ pub type GroupRow: codec + send {
     store_id: Option[(u64, u64)],
     store_claim: Option[(u64, (u64, Bytes))],
     claim_attempt: Bytes,
-    // The move's `Permit` (§14.12.2) until the Store is recorded past it, else empty; `row_claim`.
     moved: Bytes,
     incarnation: u64,
     retiring: Option[Disposition],
-    // The program's arguments, passed to every serving start of the group.
     args: List[String],
-    // The generation reserved for a single recording start during handoff.
     capture_gen: Option[u64],
-    // Whether its serving starts are recorded, and where.
     record: Option[operator.Record],
-    // The package roots its source may link, set by Register (launch.md "Package roots per
-    // group").
     packages: List[Bytes],
-    // The manifest of the installed release's source; none when it was installed from an
-    // attested or publication input. It roots the group's blobs (launch.md "Source by
-    // content").
     source: Option[Bytes],
-    // The Place class this group is a child of (launch.md "Place classes"); none for a
-    // group an operator registered.
     class: Option[ClassId],
-    // A pre-A4 row decodes with neither: its class child is refused at its Hub's start.
     class_key: Bytes = b"",
     class_seed: Bytes = b"",
     class_template: Option[Bytes],
@@ -58,7 +41,6 @@ pub type GroupRow: codec + send {
     class_binding: Bytes,
     open_binding: Option[Binding],
     desired: Bytes,
-    // The installed release's 32-byte recipe hash and canonical member desired-state digest.
     recipe: Bytes,
     desired_digest: Bytes,
     class_called: Option[List[launcher.Binding]] = None,
@@ -68,9 +50,6 @@ pub type GroupRow: codec + send {
     readers: Option[operator.Readers] = None,
 }
 
-// Which of an Undecided deploy's two recorded pairs the group's next probe opens: NEW's
-// assembly at the deploy's activation first, OLD's after NEW was answered `PlaceCurrent`
-// naming OLD's activation (launch.md "When the host starts").
 pub type Probe: codec + send = ProbeNew | ProbeOld
 
 pub type ColdInstall: codec + send {
@@ -87,15 +66,6 @@ pub type RequestStatus: codec + send =
     | Done(operator.Phase)
     | DrainingClasses
 
-// An operator request's durable record (launch.md "The operator socket"), keyed by its
-// 16-byte request ID D and committed before any positive State or launcher request for it.
-// `begin` is the canonical bytes of its Begin: a Begin with the same D and other bytes is a
-// Conflict. `attempt` is the admission attempt last assigned to it, and `deadline_ms` the
-// wall time after which missing input fails admission. The terminal phase outlives later
-// deploys, removal and name reuse. Admissions use the `approved` grant diff. Its `fates`
-// replace the Begin's, and `shown` lists the held groups the decision covered. An admission
-// whose report holds another group holds again. `gate` records the tree digest, H and
-// toolchain of the latest green admission (launch.md "The law gate" step 5).
 pub type RequestRow: codec + send {
     principal: RequestPrincipal,
     begin: Bytes,
@@ -113,13 +83,9 @@ pub type RequestRow: codec + send {
     shown: List[runner.TriggerScanRow],
     gate: Option[launcher.Green],
     dedicated: bool,
-    // The asset generation the launcher staged for this request, once `AssetsStaged`.
     assets: Option[Bytes]
 }
 
-// A recording pin (launch.md "Host assembly"): the assembly record a recorded serving
-// process ran, kept as a root until `expires`, in Unix seconds. Keyed by the 16-byte
-// recording ID that the tape's Run routing block names.
 pub type Pin: codec + send {
     assembly: Bytes,
     expires: u64
@@ -165,7 +131,6 @@ type DueKey {
     name: String
 }
 
-// Wall time for the due index, monotonic time for backoff and the Ready reset.
 pub type Now: send {
     wall_ms: u64,
     mono_ns: u64
@@ -196,8 +161,6 @@ pub type Status: send {
     arrival_wakes: u64,
     queued: List[Queued],
     failing: List[Failing],
-    // Each certificate row the ingress did not install, with its snapshot version and reason;
-    // the name keeps serving its last proven row.
     edge_refused: List[launcher.EdgeRefused],
 }
 
@@ -243,7 +206,6 @@ type StoreRetries {
 type Cut {
     transfer: Transfer,
     control: bool,
-    // NEW must wait for OLD to release its CPU lease or fence its sockets.
     cold: bool,
     attempt: launcher.Attempt,
     incarnation: u64,
@@ -254,20 +216,13 @@ type Cut {
     old_ended: bool,
     opened: bool,
     candidate_end: Option[launcher.End],
-    // The launcher holds OLD's answer to this attempt's cutover (§14.5): until it returns
-    // it, ends are recorded and not acknowledged, and they decide nothing.
     held: bool,
-    // The release the preview reported for NEW: the candidate's open must report it.
     release: Bytes,
-    // Deferred cutover transition after a transient Store refusal, re-driven by `tick()`.
     pending: CutPending,
     retry_at: Option[u64],
     retry_count: u64,
-    // Ends withheld while `held` was true; acknowledged only after `CutoverAck` commits.
     ack_old: bool,
     ack_new: bool,
-    // `PlaceDeposed` answers (gen, epoch, holder, origin) that arrived while the decision
-    // was deferred, applied after it lands.
     deposed: List[(u64, u64, Bytes, Option[store.Origin])],
 }
 
@@ -279,17 +234,12 @@ type Vol {
     cut: Option[Cut],
     count: u64,
     retry_at: Option[u64],
-    // Store refusals of this group's launch in a row, apart from crash backoff's `count`.
     refusals: u64,
     failing: bool,
     failed_before_ready: Option[u64],
     last_exit: Option[operator.WorkloadExit],
     last: String,
-    // The probe was answered with the other pair's activation: its end starts the next
-    // probe at once, outside backoff.
     reprobe: bool,
-    // The running start's own refusal (§14.5 "Genesis"), kept for its end, which names
-    // only an exit status.
     cause: Option[String],
     deposed: Option[(u64, Bytes)],
     prep: Option[Prep],
@@ -300,54 +250,35 @@ type Vol {
     admit: Option[Admitting],
     backup: Option[BackupWait],
     last_hub_request: Option[(u64, u64)],
-    // Each serving child's last owed list (platform-owed.hirsel), by its generation.
     owed: List[HeldOwed],
-    // The serving child's last `PlaceAwake`, by its generation (platform-owed.hirsel).
     awake: Option[(u64, runner.AwakeWhy)],
-    // Prior due time from a fresh `local_activate` before the child opens; allows transient
-    // `PackCapacity` refusal to release the freshly-claimed `Dirty` slot back to `Clean`.
     activated_due: Option[Option[u64]],
 }
 
-// A collection the host runs (launch.md "Collect"): none, or asked for and not yet
-// answered `Collected` or `CollectFailed`.
 type Collecting = Unfenced | Fencing
 
-// One child's pending `PlaceHorizonTimeAsk` waiting for a `HorizonTimes` request sent after
-// its arrival (9431 SPEC §4.2, D4).
 type HorizonTimeAskRow {
     child: launcher.Child,
     ask: u64,
     scope: Bytes
 }
 
-// The single `HorizonTimes` request currently in flight for this host, and the exact asks
-// that arrived before it was sent.
 type HorizonTimeInFlight {
     request_id: u64,
     asks: List[HorizonTimeAskRow]
 }
 
-// Transient D4 coalescing state: at most one `HorizonTimes` request in flight per host;
-// asks arriving while one is in flight wait for the next request; no cached proof ever
-// answers an ask.
 type HorizonTimeState {
     next_request_id: u64,
     in_flight: Option[HorizonTimeInFlight],
     waiting: List[HorizonTimeAskRow]
 }
 
-// One in-flight class child lookup caused by Front `sought` (9424 §11.3): at most one
-// lookup per PlaceKey is in flight at a time. `asked` is None while waiting for a cold Hub
-// to reach `Ready`, and the attempt once `HostChild` was sent.
 type SoughtLookup {
     class: ClassId,
     asked: Option[LookupAsk]
 }
 
-// One `HostChild` attempt: the serving Hub child it went to, its number, which the Hub's
-// `PlaceChild` echoes, and the monotonic time after which it is abandoned unanswered. Only
-// the reply from that child with that number answers the lookup.
 type LookupAsk {
     child: launcher.Child,
     ask: u64,
@@ -368,32 +299,23 @@ pub opaque type Host {
     due_wakes: u64,
     arrival_wakes: u64,
     binds_sent: bool,
-    // The wall clock of the input being handled, in Unix seconds: a recording pin's start.
     clock_s: u64,
     observed_ms: u64,
     observed_mono_ns: u64,
     event_sequence: u64,
     launcher_incident: Option[operator.LauncherIncident],
-    // The certificate rows the ingress last reported refused (CERT-5), for `Status`.
     edge_refused: List[launcher.EdgeRefused],
     events: List[operator.LifecycleEvent],
     collecting: Collecting,
-    // The operator connection that owns each attached request, the phase last sent to it,
-    // and the answers not yet written.
     owners: Map[Bytes, u64],
     shown: Map[Bytes, Bytes],
     outbox: List[Sent],
     sampling: Map[u64, Sent],
-    // Requests decided where no request list is at hand (a failed registration's Close and
-    // Release), sent after the input that decided them.
     later: List[launcher.Request],
-    // The last decision of this turn, durable before anything the turn decided leaves;
-    // and whether a sync failed, after which nothing leaves.
     unsynced: Option[store.Ticket],
     failed: bool,
     next_backup: u64,
     captures: Map[String, Capture],
-    // The desk frames sent to serving places and not yet answered, by ask number.
     desks: Map[u64, DeskWait],
     next_desk: u64,
     publishes: List[ClassPublication],
@@ -401,19 +323,15 @@ pub opaque type Host {
     upgrades: Map[Bytes, List[PlaceCaller]],
     next_publish: u64,
     toolchain: Bytes,
-    // This open's node row: its incarnation is fixed for the life of the process.
     node: NodeRow,
     attestation_seed: Bytes,
     link: LinkState,
     placement: Option[Sender[PlacementCall]],
     store_retries: StoreRetries,
-    // The last encoded edge routing table sent to the launcher in this process.
     routes_sent: Option[Bytes],
     routes_dirty: bool,
     wake_trace: Option[WakeTrace],
     listeners: Map[String, (u64, String)],
-    // The groups whose restart Bind the launcher has not answered. The edge routing table
-    // waits for them, so a restart's binds send it once and not once per resolved listen.
     binding: Map[String, ()],
     journal: JournalState,
     cut_finds: List[CutFindWork],
@@ -425,16 +343,11 @@ pub opaque type Host {
     horizon_time: HorizonTimeState,
     horizon_releases: Map[Bytes, String],
     horizon_geneses: Map[Bytes, operator.HorizonRelease],
-    // Cleanly parked Places' `(planned_bytes, stopped_mono_ns)` until `fleet.score.window_s`
-    // passes (SPEC 9424 §11.7). Held here rather than in `Vol` so cold Places stay evicted.
+    // Held on Host rather than Vol so cold Places stay evicted until fleet.score.window_s passes.
     parked_bytes: Map[String, (u64, u64)],
-    // Aggregated bucket failures, flushed once per `BUCKET_LOG_NS` (SPEC 9424 §11.9).
     bucket_log: BucketLog,
-    // 16-byte instance drawn when this Catalog Store was created (9424 §11.3).
     catalog_instance: Bytes,
-    // In-flight HostChild lookups for unknown PlaceKeys matching a class tag (9424 §11.3).
     sought_lookups: Map[String, SoughtLookup],
-    // The last `HostChild` attempt number this host issued.
     lookup_asks: u64,
     class_count_waits: Map[String, ClassCountWait],
     calls: HubCalls,
@@ -446,9 +359,6 @@ fn fail_catalog(mut h: Host) {
     list.clear(mut h.later)
 }
 
-// Ends a host turn: one sync covers every decision of the turn, since the journal is a
-// FIFO prefix. A failed sync fails the host: nothing that turn or any later one decided
-// leaves, and the restart recovers the durable catalog.
 fn synced(mut h: Host) -> Result[(), Refused] waits {
     if h.failed {
         return Error(Missing("a durable catalog"))
@@ -475,7 +385,6 @@ fn turned_result[T](mut h: Host, take r: Result[T, Refused]) -> Result[T, Refuse
     take r
 }
 
-// The host's store, for a restart: the process ends and only the store survives.
 pub fn close(take h: Host) -> store.Db {
     let Host(db: take db, ..) = take h
     take db
@@ -485,13 +394,10 @@ fn group_of(name: String, incarnation: u64) -> launcher.Group {
     launcher.Group(name: string.from(name), incarnation: incarnation)
 }
 
-// The one place a Bind is built.
 fn child_of(name: String, incarnation: u64, gen: u64) -> launcher.Child {
     launcher.Child(group: group_of(name, incarnation), role: Serving(gen))
 }
 
-// The one cutover command an attempt sends to OLD, first and on every re-send. A retry's
-// cutover keeps the deadline of OLD's original write pause.
 fn cutover_command(
     name: String,
     incarnation: u64,
@@ -519,7 +425,6 @@ fn cutover_command(
     )
 }
 
-// The decision on the attempt is durable: the launcher forgets OLD's saved answer.
 fn cutover_ack(name: String, cut: Cut) -> launcher.Request {
     CutoverAck(deploy_owner(name, cut.incarnation, cut.old, cut.control), cut.attempt)
 }
@@ -549,8 +454,6 @@ fn set_cut(mut h: Host, name: String, take c: Option[Cut]) {
     vol_put(mut h, name, take v)
 }
 
-// A genesis launch selects version zero. After the Store accepts it, Inventory
-// carries that original selection and the group holds its committed activation.
 fn accepted_selection(
     selected: launcher.Selection,
     group: GroupRow,
@@ -599,7 +502,6 @@ fn dequeue(mut h: Host, name: String) {
     }
 }
 
-// One queue entry per group, with its earliest cause, in (cause time, name) order.
 fn enqueue(mut h: Host, name: String, since: u64) {
     let mut at = since
     if let Some(i) = queued_at(h, name) {
@@ -665,7 +567,6 @@ fn config_of(tx: store.Tx, t: Tables) -> Result[LiveLimits, Refused] {
     }
 }
 
-// §14.2: the capacity and tenant checks come before `Dirty`, in the transaction that writes it.
 fn mark_dirty(mut tx: store.Tx, t: Tables, name: String) -> Result[(GroupRow, u64), Refused] {
     let g = st(store.fetch(tx, t.groups, name))? ?=> |_| Unknown
     let w = st(store.fetch(tx, t.wake, name))? ?=> |_| Unknown
@@ -696,10 +597,6 @@ fn mark_dirty(mut tx: store.Tx, t: Tables, name: String) -> Result[(GroupRow, u6
     Ok((g, next))
 }
 
-// A new serving launch for a row that is already Dirty (a probe, a relaunch after a
-// readable end, a backoff retry): no check, because `dirty` does not change.
-// The pair a serving launch of an already Dirty row opens: the group's recorded assembly
-// and activation, or while its deploy is Undecided, the pair that deploy's probe selects.
 fn probe_pair(
     tx: store.Tx,
     t: Tables,
@@ -745,7 +642,6 @@ fn remark(mut tx: store.Tx, t: Tables, name: String) -> Result[(GroupRow, u64), 
     Ok((g, next))
 }
 
-// §14.4 "Only a clean Stopped writes Clean": the row must be Dirty(g) with the report's g.
 fn mark_clean(
     mut tx: store.Tx,
     t: Tables,
@@ -810,7 +706,6 @@ fn launch_dirty(
         return Ok(())
     }
     let now_s = h.clock_s
-    // A deploy waiting for its hold names the relaunched child as OLD (§14.3 "The hold").
     let holding: Option[(launcher.Attempt, u64)] = match prep_of(h, name) {
         Some(p) => if !p.control && is_holding(p) {
             Some((p.attempt, p.old))
@@ -978,7 +873,6 @@ fn launch_dirty(
     Ok(())
 }
 
-// A cold group's wake (§14.3, the Cold row): the check, `Dirty(gen + 1)`, a launch.
 fn activate(
     mut h: Host,
     name: String,
@@ -1025,8 +919,6 @@ fn activate(
             },
         )
     }
-    // Dirty, pins and stream needs have no route. Only a class child (excluded
-    // from routed_groups) can change assembly on first start.
     let (g, gen, queued_stream) = decided_route_neutral(mut h, take made)?
     if let Some((place, seq)) = queued_stream {
         due_stream_recorded(mut h, place, seq)
@@ -1067,7 +959,6 @@ fn activate(
 
 type Cause = Arrival | Due(u64) | Operator
 
-// What a wake does by the group's state (§14.3, the table).
 fn wake_cause(
     mut h: Host,
     name: String,
@@ -1082,8 +973,6 @@ fn wake_cause(
     wake_registered(mut h, name, g, cause, now, mut out)
 }
 
-// Use the row just read or committed in this turn. mark_dirty still checks the
-// authoritative group and wake rows in the transaction that creates the start.
 fn wake_registered(
     mut h: Host,
     name: String,
@@ -1096,8 +985,6 @@ fn wake_registered(
         return Error(Denied("the class no longer holds the child's template"))
     }
     check_start_affinity(h, name, g)?
-    // A root registered without a Store waits for its operator's Order. A class child on a
-    // bucket host with no assignment row asks for its Place below, after the checks.
     let unseated_child = option.is_some(fleet_bucket(h))
         && option.is_some(g.class)
         && option.is_none(group_place(h, name)?)
@@ -1218,7 +1105,6 @@ fn wake_registered(
     }
 }
 
-// Tries every queued wake in order, each independently (§14.3 "Queued wakes").
 fn retry_queue(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
     let entries: List[Queued] = clone(h.queue)
     for q in entries {
@@ -1228,8 +1114,6 @@ fn retry_queue(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
         dequeue(mut h, q.name)
         if let Error(err) = wake_cause(mut h, q.name, Due(q.since), now, mut out) {
             if retryable_store_error(err) {
-                // A row the wake already made Dirty retries its launch on `tick()`; a refused
-                // wake of a Clean row is left to its due time.
                 if let Some(WakeRow(wake: Dirty(_), ..)) = wake_row(h, q.name) {
                     schedule_launch_retry(mut h, q.name, now.mono_ns)
                 }
@@ -1238,7 +1122,6 @@ fn retry_queue(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
     }
 }
 
-// The authoritative child ended (§14.3 table, the last two columns; §14.4, §14.5).
 fn apply_end(
     mut h: Host,
     name: String,
@@ -1302,8 +1185,6 @@ fn apply_end(
                 launch_or_retry(mut h, name, false, now.mono_ns, mut out)
                 return
             }
-            // A deploy that has not been granted its hold is a wake cause (§14.3 "The hold").
-            // A relaunch that was refused failed the deploy: the end is then a clean stop.
             if holds_old(h, name, gen) {
                 launch_or_retry(mut h, name, false, now.mono_ns, mut out)
                 let after = vol_read(h, name)
@@ -1420,12 +1301,10 @@ fn ended(
     }
     backup_ended(mut h, name, c.group.incarnation, gen)
     desk_ended(mut h, name, c.group.incarnation, gen)
-    // OLD's end ends its export and any kept import: a Preparing deploy fails with it.
     let preparing = prep_of(h, name)
     let mut relaunches = false
     if let Some(take p) = take preparing {
         if p.old == gen && p.control == control {
-            // Before its hold is granted, OLD's clean end relaunches it in `apply_end`.
             relaunches = !control && is_holding(p) && option.is_some(clean_report(e))
             if !relaunches {
                 prep_fail(mut h, name, take p, "OLD ended before the cutover", false, mut out)
@@ -1464,8 +1343,6 @@ fn ended(
             if held {
                 return
             }
-            // A deferred decision parks the end: it is acknowledged only after the
-            // decision's `CutoverAck` commits on `tick()`.
             if let Some(take rem) = cut_of(h, name) {
                 if !cut_is_open(rem) {
                     let mut parked = take rem
@@ -1492,8 +1369,6 @@ fn ended(
                     note_clean_stop_bytes(mut h, name, run_bytes, now.mono_ns)
                 }
             }
-            // An end that relaunched nothing (a retiring or deposed group) leaves no OLD
-            // to hold: the deploy fails. A relaunch waiting for the Store is still due.
             if relaunches
                 && holds_old(h, name, gen)
                 && option.is_none(vol_read(h, name).retry_at)
@@ -1510,14 +1385,6 @@ fn ended(
     list.push(mut out, Acknowledge(clone(c)))
 }
 
-// §14.5 "Genesis": the group's genesis start installs the store's first activation under
-// LOCK before the host records it on that start's PlaceOpened, so a crash between them
-// leaves the store activated and the group at 0, and every start at 0 is refused
-// NotCurrent(Active(v)). The refusal names v: the group records it once, and the start's
-// end relaunches at v outside backoff. The open at v still proves it: that start compares
-// the store's Describe with its own and only its PlaceOpened records the store. A group
-// with a recorded activation never adopts, so a store another image activated keeps the
-// group failing with the refusal as its cause.
 fn adopt_genesis(mut h: Host, name: String, incarnation: u64, version: u64) -> bool waits {
     if version == 0u64 {
         return false
@@ -1834,7 +1701,6 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
     turned(mut h, take out)
 }
 
-// An operator request to a group: wake it first (§14.3); a full host answers `Full`.
 pub fn wake(mut h: Host, name: String, now: Now) -> Result[List[launcher.Request], Refused] waits {
     let r = wake_turn(mut h, name, now)
     turned_result(mut h, take r)
@@ -1846,8 +1712,6 @@ fn wake_turn(mut h: Host, name: String, now: Now) -> Result[List[launcher.Reques
     Ok(take out)
 }
 
-// §14.2 "Lowering the bound": below the current `dirty` is refused `Busy(dirty)`. A raise
-// retries the queue.
 pub fn set_max_places(
     mut h: Host,
     n: u64,

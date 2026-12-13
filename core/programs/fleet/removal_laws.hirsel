@@ -47,7 +47,6 @@ fn fleet_genesis_history_begins_at_catalog_creation(
             store.writer_opening(Memory, 16777216u64, store.default_settings()),
         )?
         if old {
-            // The previous controller's declaration, before the recipient ledger existed.
             let mut initial = store.declare(db, Migrate)?
             let co: std.codec.Codec[live.Delivery] = std.codec.of()
             let orders = store.declare_table_with(
@@ -119,8 +118,6 @@ fn fleet_removal_requires_complete_genesis_history(
     clock: Clock,
     random: Random,
 ) -> Result[(), store.Error] waits {
-    // An older catalog either predates the recipient ledger, or was sealed with its marker
-    // before the stream inventory existed.
     for (old, recipients) in [(true, false), (true, true), (false, false)] {
         let mut db = store.memory(
             clock,
@@ -216,7 +213,6 @@ fn fleet_bucket_revocation_requires_roster_revocation(
     let RemovalRecorded(2u64, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(21)) else {
         fail("fixture has no pending removal")
     }
-    // A premature declaration must never become effective at a later eviction.
     let MustRevokeNode(1u64) = operator_ask(mut cl, ConfirmBucketRevoked(1)) else {
         fail("accepted premature revocation")
     }
@@ -307,8 +303,6 @@ fn law_terminal_removal(
     )
 }
 
-// A bound eraser's request: the order's `Retirement` rides with it, so the install writes
-// the receipt the pin reads (9431 SPEC §4.4).
 fn law_retiring_removal(
     client: s3.Client,
     claim: platform.EraseClaim,
@@ -319,8 +313,6 @@ fn law_retiring_removal(
     req
 }
 
-// The eraser's `FinishErase` step for a bound Place: the gated `finish_place_erase` under
-// the designation the order carries.
 fn law_finish_erase(mut client: s3.Client, req: store.TerminalRemoval, payload: Bytes) waits {
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let job = result.unwrap(std.codec.decode(codec, payload))
@@ -361,7 +353,6 @@ fn unbound_removal_requires_catalog_and_absent_head(
         attempt: b"0123456789abcdef",
         class: Permit,
     )
-    // Install the real epoch-1 unbound tombstone on Place 2; Place 3 stays 404.
     let p2_client = result
         .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
     let p2_coords = law_bucket_coords(s3.bucket_config(p2_client))
@@ -510,7 +501,6 @@ fn unbound_removal_requires_catalog_and_absent_head(
     )
     let signed = platform.remove_receipt_message(a, raw)
     let genuine = law_deleted_message(who, 2, signed, catalog, random)
-    // A serving head (Place 1) never settles removal even with a genuine receipt.
     let occupied_place = live.GenesisRecipient(place: 1, node: 1, incarnation: 6)
     let mut occupied: platform.Assignment = clone(a)
     occupied.place = 1u64
@@ -529,7 +519,6 @@ fn unbound_removal_requires_catalog_and_absent_head(
     let RemovalRecorded(2u64, Erasing, _) = operator_ask(mut cl, RemovePlace(1)) else {
         fail("a genuine receipt settled while the controller observed a serving head")
     }
-    // A missing head / 404 (Place 3) never settles removal even with a genuine receipt.
     let missing_place = live.GenesisRecipient(place: 3, node: 1, incarnation: 6)
     let mut missing_a: platform.Assignment = clone(a)
     missing_a.place = 3u64
@@ -590,10 +579,6 @@ fn unbound_removal_requires_catalog_and_absent_head(
     move_done(take cl)
 }
 
-// Place 2 deployed to node 1 at incarnation 6 and generation 1 and never bound: no genesis
-// ran, so its head is absent. Its removal is recorded at
-// generation 2 against the issued assignment. Node 1's catalog attests, and node 2's when
-// `both`.
 fn unbound_removal(mut cl: MoveCluster, random: Random, both: bool) waits {
     let mut public: Bytes = list.with_capacity(32)
     let _ = law_attestation(random, mut public)
@@ -625,7 +610,6 @@ fn unbound_removal(mut cl: MoveCluster, random: Random, both: bool) waits {
     }
 }
 
-// The first signed order for Place 2 that host `node` receives at or above `designation`.
 fn erase_order_at(
     mut cl: MoveCluster,
     clock: Clock,
@@ -715,8 +699,6 @@ fn reopen_control(
     law_attach_heads(mut cl.control, network, cl.port, cl.key, tasks, clock, random)
 }
 
-/// bug: an issued but never-bound assignment's removal waits for a genesis receipt that never comes, or its first order is not the signed unbound install; or a controller restart after the designation is persisted but before it is sent mints a new attempt, so two erasers hold different claims for one removal.
-/// oracle: 9267 SLICES §2 and fleet.md FLT-10 "Designating the eraser". On a definite 404 the first order goes to the holder (node 1, incarnation 6) at generation 2, signed under the remove domain and not the move domain, with designation 1, step Detach, no Store, no expected claim or progress, a Permit and a 16-byte attempt. It is the persisted `erase_orders` row. A restart taken right after the pump persisted and sent it resends exactly that claim.
 @test
 fn unbound_erase_order_installs_on_absent_head(
     network: Net,
@@ -773,8 +755,6 @@ fn unbound_erase_order_installs_on_absent_head(
     move_done(take cl)
 }
 
-/// bug: reassignment reuses the designation number, or a return to a host that held an earlier designation sends that earlier number again, so the host cannot tell the newer order from a delayed one; or reassignment draws a new attempt.
-/// oracle: 9267 SLICES §2. With node 1 draining the designation moves to node 2 (incarnation 7) as designation 2; with node 1 back and node 2 draining it returns to node 1 (incarnation 6) as designation 3. Each order keeps generation 2, the step and the attempt, and each is the persisted row.
 @test
 fn erase_reassignment_advances_designation(
     network: Net,
@@ -816,8 +796,6 @@ fn erase_reassignment_advances_designation(
     move_done(take cl)
 }
 
-/// bug: an eraser that restarts in a new incarnation keeps the designation signed for its previous process, which its catalog refuses as `WrongIncarnation`, so the removal never progresses.
-/// oracle: 9267 SLICES §2 "On eraser restart, issue a new signed designation". Node 1 restarts at incarnation 9; the next order names incarnation 9 with designation 2 and the same attempt, and it is the persisted row.
 @test
 fn erase_eraser_restart_redesignates(
     network: Net,
@@ -854,8 +832,6 @@ fn erase_eraser_restart_redesignates(
     move_done(take cl)
 }
 
-/// bug: when genesis wins the conditional create against an unbound install order, the controller fails to issue a bound Permit for that winning Store and pair under the same attempt; or when a Place already pins a Store whose head is missing (404), the controller issues an unbound install order instead of refusing to record an erase order.
-/// oracle: 9267 SLICES §2. After genesis publishes a head for Place 2 while designation 1 is unbound, the controller reads and validates that head and persists designation 2 naming the winning StoreId and claim under designation 1's attempt. Separately, Place 3 with `head_store: Some(...)` and an absent bucket head stays `ReadyToErase` with no `erase_orders` row.
 @test
 fn erase_unbound_genesis_wins_and_missing_pinned_store_refused(
     network: Net,
@@ -960,9 +936,6 @@ fn bound_removal_rechecks_detached_head(
     bound_removal_case(network, clock, random, tasks, false)
 }
 
-// A Place bound by node 2's genesis writer, removed after that node is evicted and its
-// Bucket rights are revoked. Returns the removal generation, the first signed order as
-// node 1 received it, and its Detach claim.
 fn bound_removal_detach(
     mut cl: MoveCluster,
     network: Net,
@@ -986,8 +959,6 @@ fn bound_removal_detach(
     bound_removal_order(mut cl, clock, random)
 }
 
-// Place 2 deployed to node 2 at incarnation 7 and generation 1, its head bound by that
-// node's genesis writer. Both catalogs attest under `public`.
 fn bound_genesis(mut cl: MoveCluster, clock: Clock, random: Random, take public: Bytes) waits {
     let written = result
         .unwrap(store.run(
@@ -1155,8 +1126,6 @@ fn bound_removal_case(
     move_done(take cl)
 }
 
-/// bug: the controller or the eraser takes a head for the eraser's detached removal head because its epoch and ORIGIN match the removal permit, although a stream writer opened it under that permit and still holds it attached; the final erase then deletes a Store with a live stream attachment.
-/// oracle: FLT-10 "The eraser" step 2 and STORE-SPEC 12.11.8. A head that carries ATTACH is not the detached removal head: the controller issues no FinishErase order, the eraser's final step deletes nothing, and the Store's head stays readable.
 @test
 fn fleet_finish_erase_requires_stream_proofs(
     network: Net,
@@ -1192,7 +1161,6 @@ fn fleet_finish_erase_requires_stream_proofs(
         pool: store.StreamPool(lanes: Some(2u64), reserve: Some(1u64)),
     )
     let service_client = result.unwrap(live.place_client(fleet, tasks, clock, random))
-    // The pool needs more lanes than its one reserve lane.
     let mut pool_at = fleet_bucket(network, cl.port, cl.key)
     pool_at.lanes = s3.LaneConfig(requested_lanes: 2u64, lane_bytes: 1048576u64)
     let pool_client = result.unwrap(live.place_client(pool_at, tasks, clock, random))
@@ -1259,10 +1227,6 @@ fn fleet_finish_erase_requires_stream_proofs(
     move_done(take cl)
 }
 
-// A stream grant request for stream `(9, lo)` at root "streams", signed as the catalog signs
-// it (fleet.md FLT-10 "Who could hold a pin"): the request domain, a zero byte, then Place,
-// node, catalog incarnation, assignment generation and the two HostStreamId words as u64
-// little-endian, then the stream root.
 fn law_stream_request(
     random: Random,
     key: Secret,
@@ -1275,8 +1239,6 @@ fn law_stream_request(
     law_stream_at(random, key, place, node, incarnation, generation, lo, "streams/", list.new())
 }
 
-// The D-34 stream message, framed by hand: domain ‖ NUL ‖ place, node, incarnation,
-// generation, stream hi and lo as le64 ‖ u8 len(pool) ‖ pool ‖ root.
 fn law_stream_signed(domain: String, words: Inline[u64, 6], pool: Bytes, root: String) -> Bytes {
     let mut message = string.into_bytes(string.from(domain))
     list.push(mut message, 0u8)
@@ -1338,7 +1300,6 @@ fn law_grant(
     ))
 }
 
-// The inventory entries the controller holds for Place 2.
 fn law_inventory(cl: MoveCluster) -> u64 waits {
     let reader = result.unwrap(store.reader(cl.db))
     let from: store.Bound[platform.operator.StreamEntry] = Unbounded
@@ -1359,8 +1320,6 @@ fn law_inventory(cl: MoveCluster) -> u64 waits {
     count
 }
 
-/// bug: the controller signs a stream grant without first recording the entry, signs one for a host it never assigned or after the Place entered Removing, or drops entries when a move is requested or a stream ID changes; a stream that could hold a pin is then missing from the frozen inventory and final erase runs with its Held row and pin live.
-/// oracle: fleet.md FLT-10 "Who could hold a pin" and "The eraser". A grant is signed by the Fleet key in the grant domain only for an assigned node incarnation and only after its entry is durable. Every entry survives a later move and a changed stream ID. After Removing every grant is refused, a matching retry included, and adds no entry. A Place whose inventory holds an unproven entry gets Detach again and keeps its head.
 @test
 fn fleet_stream_grant_precedes_use(
     network: Net,
@@ -1391,8 +1350,6 @@ fn fleet_stream_grant_precedes_use(
         || law_inventory(cl) != 1u64 {
         fail("the grant is not the Fleet's signature over a recorded entry")
     }
-    // The first grant offered no pool, so the Place is pinned `Own` (G-124 v1.3 D-34): a
-    // later offer of a tag is granted with the empty pin, signed over the empty pool only.
     let mut tag: Bytes = list.new()
     list.fill(mut tag, 16u64, 0x5au8)
     let offered = law_stream_at(random, key, 2, 2, 7, 1, 254, "streams/", clone(tag))
@@ -1511,8 +1468,6 @@ fn fleet_stream_grant_precedes_use(
     move_done(take cl)
 }
 
-/// bug: the controller lets a later request repin a pinned Place's pool, or drops the pin when a move rebuilds the Place row from its cached copy (G-124 v1.3 D-34); a grant then names another custody's pool, and GC and restore lose the Place's pool.
-/// oracle: D-34 rules 3 and 4. After a grant offered tag X, a request for the Place offering tag Y or a malformed tag gets no grant and no inventory entry, before and after a move rebuilds the Place row. One offering X is granted, and each grant verifies under the Fleet key over the hand-framed message carrying X.
 @test
 fn fleet_stream_grant_keeps_the_first_pin(
     network: Net,
@@ -1561,8 +1516,6 @@ fn fleet_stream_grant_keeps_the_first_pin(
     Ok(())
 }
 
-/// A retry is idempotent and only the catalog enrolled for the frozen entry can attest.
-/// Even verified non-use cannot stand in for the permanent unfounded-genesis witness.
 @test
 fn fleet_records_only_covered_stream_nonuse(
     network: Net,

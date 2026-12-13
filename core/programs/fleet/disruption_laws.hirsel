@@ -41,8 +41,6 @@ fn confirm_silence(
     disruption.status(o)
 }
 
-/// bug: Replayed, misaddressed or duplicate timeouts can manufacture a zone vote.
-/// oracle: Exactly the two requested current slots can confirm direct silence.
 @test
 fn disruption_witness_identity_and_freshness() -> Result[(), ()] {
     let now = disruption.WINDOW
@@ -93,7 +91,6 @@ fn disruption_witness_identity_and_freshness() -> Result[(), ()] {
         false,
     )
     assert(disruption.status(reached).unknown == 1 && disruption.status(reached).suspect == 0)
-    // An unrelated roster change preserves valid in-flight witness slots.
     let _ = disruption.sample(mut o, now, 2, peers, [b], false)
     assert(disruption.status(o).suspect == 1 && disruption.status(o).trip == None)
     let mut revised = clone(o)
@@ -112,9 +109,6 @@ fn disruption_witness_identity_and_freshness() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: A missing witness or stale observation supplies a healthy window after a trip.
-/// oracle: Singleton silence does not count. A change of roster or an unknown in
-/// a participating domain resets the streak, requiring two new complete windows.
 @test
 fn disruption_thaw_requires_complete_evidence() -> Result[(), ()] {
     let mut o = disruption.start(7, 0, 0, Some(ObserverLag))
@@ -156,17 +150,10 @@ fn disruption_thaw_requires_complete_evidence() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: Off-by-one in `count.suspect > count.eligible / 2` or singleton guard
-/// misfires `ZoneMajority` at half or misses strict majority across even/odd sizes.
-/// oracle: For domain sizes 2, 3, and 4, `eligible / 2` suspects never trip while
-/// `eligible / 2 + 1` suspects immediately trip `ZoneMajority(domain)`; a singleton
-/// domain (`eligible == 1`) never trips even with 1 suspect; once tripped, the latch
-/// stays on the first domain even under a second domain majority, lag, or domain removal.
 @test
 fn disruption_zone_majority_quorum_boundaries() -> Result[(), ()] {
     let now = disruption.WINDOW
     let west = option.unwrap(fleet_kernel.roster.parse_domain("west"))
-    // Singleton (eligible == 1): 1 suspect must NOT trip ZoneMajority.
     let mut s1 = disruption.start(1, now, 1, None)
     let st_single = confirm_silence(
         mut s1,
@@ -179,7 +166,6 @@ fn disruption_zone_majority_quorum_boundaries() -> Result[(), ()] {
         ],
     )
     assert(st_single.trip == None && st_single.eligible == 1 && st_single.suspect == 1)
-    // Size 2: T-1 = 1 (no trip) vs T = 2 (ZoneMajority("west")).
     let mut s2_lo = disruption.start(2, now, 1, None)
     let st2_lo = confirm_silence(
         mut s2_lo,
@@ -206,7 +192,6 @@ fn disruption_zone_majority_quorum_boundaries() -> Result[(), ()] {
         ],
     )
     assert(st2_hi.suspect == 2 && st2_hi.eligible == 2 && st2_hi.trip == Some(ZoneMajority(west)))
-    // Size 3: T-1 = 1 (no trip) vs T = 2 (ZoneMajority("west")).
     let mut s3_lo = disruption.start(3, now, 1, None)
     let st3_lo = confirm_silence(
         mut s3_lo,
@@ -235,7 +220,6 @@ fn disruption_zone_majority_quorum_boundaries() -> Result[(), ()] {
         ],
     )
     assert(st3_hi.suspect == 2 && st3_hi.eligible == 3 && st3_hi.trip == Some(ZoneMajority(west)))
-    // Size 4: T-1 = 2 (no trip) vs T = 3 (ZoneMajority("west")).
     let mut s4_lo = disruption.start(4, now, 1, None)
     let st4_lo = confirm_silence(
         mut s4_lo,
@@ -266,8 +250,6 @@ fn disruption_zone_majority_quorum_boundaries() -> Result[(), ()] {
         ],
     )
     assert(st4_hi.suspect == 3 && st4_hi.eligible == 4 && st4_hi.trip == Some(ZoneMajority(west)))
-    // Latch persistence: lag does not overwrite ZoneMajority(west), and removing "west"
-    // from peers still reports domain == Some(west) with zeroed counts until thaw.
     assert(disruption.check_lag(mut s4_hi, now + 2 * disruption.TICK + 1))
     assert(disruption.status(s4_hi).trip == Some(ZoneMajority(west)))
     let _ = disruption.sample(
@@ -290,24 +272,18 @@ fn disruption_zone_majority_quorum_boundaries() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: Off-by-one in `due`, `check_lag`, `fresh`, `insufficient`, `interrupted`,
-/// or skipped-window `complete` checks corrupts timing and witness boundaries.
-/// oracle: Every threshold transitions at its exact (T-1, T) or (T, T+1) edge.
 @test
 fn disruption_lag_freshness_and_window_boundaries() -> Result[(), ()] {
     let origin = 10 * disruption.WINDOW
     let mut o = disruption.start(5, origin, 1, None)
-    // due: TICK - 1 -> false, TICK -> true, revision mismatch -> true.
     assert(!disruption.due(o, origin + disruption.TICK - 1, 1))
     assert(disruption.due(o, origin + disruption.TICK, 1))
     assert(disruption.due(o, origin, 2))
-    // check_lag: 2 * TICK -> false (no trip), 2 * TICK + 1 -> true (ObserverLag).
     assert(!disruption.check_lag(mut o, origin + 2 * disruption.TICK))
     assert(disruption.status(o).trip == None)
     let mut lagged = clone(o)
     assert(disruption.check_lag(mut lagged, origin + 2 * disruption.TICK + 1))
     assert(disruption.status(lagged).trip == Some(ObserverLag))
-    // Lag blocks probes for the remainder of the current window, then clears on window cross.
     let lag_now = origin + 2 * disruption.TICK + 1
     let blocked_asks = disruption.sample(
         mut o,
@@ -323,7 +299,6 @@ fn disruption_lag_freshness_and_window_boundaries() -> Result[(), ()] {
         true,
     )
     assert(list.len(blocked_asks) == 0 && disruption.status(o).trip == Some(ObserverLag))
-    // Freshness edge: now - at == DIRECT_NS - 1 is fresh, DIRECT_NS is stale.
     let fresh_now = origin + disruption.WINDOW
     let mut f_lo = disruption.start(6, fresh_now, 1, None)
     let asks_fresh = disruption.sample(
@@ -355,7 +330,6 @@ fn disruption_lag_freshness_and_window_boundaries() -> Result[(), ()] {
         true,
     )
     assert(list.len(asks_stale) == 2 && disruption.status(f_hi).unknown == 1)
-    // Insufficient edge: external fresh count 1 (insufficient) vs 2 (sufficient).
     let mut ins1 = disruption.start(7, fresh_now, 1, None)
     let _ = disruption.sample(
         mut ins1,
@@ -385,7 +359,6 @@ fn disruption_lag_freshness_and_window_boundaries() -> Result[(), ()] {
         true,
     )
     assert(!disruption.status(ins2).insufficient)
-    // Interrupted edge: fresh_since == last_sample keeps healthy streak; last_sample + 1 resets it.
     let mut intr_ok = disruption.start(8, 0, 1, Some(ObserverLag))
     for sec in 1u64 .. 7 {
         let t = sec * disruption.TICK
@@ -609,7 +582,6 @@ fn ref_step_sample(
             }
         }
     }
-    // Issue probes for stale peers in peer order.
     for p in peers {
         if !ref_fresh(p, now) {
             if let Some(_) = p.heard {
@@ -645,7 +617,6 @@ fn ref_step_sample(
             fresh_total += 1
         }
     }
-    // Evaluate unique domains in order of first appearance.
     let mut seen_domains: List[fleet_kernel.roster.Domain] = list.new()
     for p in peers {
         let mut seen = false
@@ -940,10 +911,6 @@ fn ref_check_sequence(ops: List[RefOp]) -> Result[(), String] {
     Ok(())
 }
 
-/// bug: Interleaved ticks, lags, roster revisions, witness replies, and window crossings
-/// can diverge from the disruption observer specification.
-/// oracle: Production `disruption.Observer` matches the independent reference model in
-/// lockstep across seeded randomized operation tapes.
 @test
 fn disruption_observer_matches_reference_model() -> Result[(), ()] {
     let mut cfg = std.prop.config()

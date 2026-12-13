@@ -12,8 +12,6 @@ pub fn node_gauge(status: platform.operator.Node, sample: u64) -> Gauge {
     )
 }
 
-// Only the enrolled incumbent's current registration can request replicas.
-// The index bounds a placement pass by groups with a nonempty reader policy.
 fn by_reader_place(_key: Bytes, row: RegisteredRow) -> Result[List[u64], Capacity] {
     match view row.readers {
         Some((_, _, demand)) => Ok([demand.place]),
@@ -31,8 +29,6 @@ fn reader_matches(policy: platform.operator.Readers, label: Option[String]) -> b
     }
 }
 
-// A disconnected target cannot receive an empty plan. Its Catalog expires
-// the last sample on its own clock. Forget that generation here as well.
 fn forget_departed_readers(mut c: Control, hub: host_links.HostLinks) {
     let mut departed: List[u64] = list.new()
     for (node, plan) in c.reader_plans {
@@ -62,8 +58,6 @@ fn founder_needs_plan(c: Control, db: store.Db) -> Result[bool, MoveError] waits
     Ok(option.is_some(store.next(rd, mut rows) ?=> |_| Storage))
 }
 
-// One complete desired set per target incarnation, in Place order. Readers
-// have no entry in the move kernel, delivery ledger or reservation table.
 fn reader_plan(
     c: Control,
     d: Deliveries,
@@ -119,7 +113,6 @@ fn reader_plan(
         if sent.order.group != group {
             continue
         }
-        // After a move the committed winner supersedes the initial deployment order.
         if let Some(
             winner,
         ) = store.get(rd, snap, c.tables.incumbent_generations, place) ?=> |_| Storage {

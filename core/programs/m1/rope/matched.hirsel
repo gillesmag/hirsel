@@ -147,7 +147,6 @@ fn edit(
         ((cap * 12 + 7) / 8) * 8,
     )?
     let mut out: List[Piece] = list.with_capacity(cap)
-    // Stage every fallible allocation before adding any borrowed edge to the new root.
     let inserted = if string.byte_len(replacement) > 0 {
         Some(piece(mut s, replacement)?)
     } else {

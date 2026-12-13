@@ -1,5 +1,3 @@
-// The Catalog asks over its enrolled link. Its independent observer is the
-// returned Fleet signature and the writer's actual Store identity and head.
 fn found_source_store(
     cl: MoveCluster,
     clock: Clock,
@@ -174,7 +172,6 @@ fn fleet_fork_source_requires_the_current_class_seat(
     assert(ask_fork_source(mut cl, clock, random, key, wrong) == ForkHolder(KID_B_PLACE, 1, 6, 1))
     wrong.scope = platform.operator.encode_horizon_scope(HorizonClassScope("hub", 1, "other", 2))
     assert(ask_fork_source(mut cl, clock, random, key, wrong) == ForkSourceMissing)
-    // A reply lost before withdrawal cannot authorize another lookup after it.
     relay_registration(
         mut cl,
         clock,
@@ -303,8 +300,6 @@ fn fleet_signed_cut_stage_checks_the_horizon_floor(
     }
     let version = store.version(store.snapshot(writer))
     result.unwrap(store.close(take writer))
-    // Old objects may remain after the retention floor advances. Keep that state for
-    // this law even when the writer's asynchronous reclaimer ran during the fixture.
     for object in old_meta {
         if option.is_none(law_fetch(mut observer, object.name)) {
             law_store(mut observer, object.name, clone(object.raw))

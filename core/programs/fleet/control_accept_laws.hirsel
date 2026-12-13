@@ -5,7 +5,6 @@ type AcceptFaultServer: send {
     report: Sender[(u64, u64, u64)]
 }
 
-/// Consecutive Exhausted replies before the accept that succeeds.
 const ACCEPT_EXHAUSTED_RUN: u64 = 3u64
 
 fn serve_accept_faults(take job: AcceptFaultServer) waits {
@@ -26,7 +25,6 @@ fn serve_accept_faults(take job: AcceptFaultServer) waits {
                 accepts += 1u64
                 let now = host.mono_ns(clock)
                 if accepts >= 2u64 && accepts <= ACCEPT_EXHAUSTED_RUN + 1u64 {
-                    // The gap after each Exhausted reply is one backoff.
                     let gap = now - last
                     shortest = if accepts == 2u64 {
                         gap
@@ -41,7 +39,6 @@ fn serve_accept_faults(take job: AcceptFaultServer) waits {
                 } else if accepts == ACCEPT_EXHAUSTED_RUN + 1u64 {
                     let _ = provide.reply(mut port, take c, provide.net_reply(UnixSocket(2u64)))
                 } else {
-                    // Non-Exhausted error keeps its current exit behaviour.
                     let _ = provide.reply(mut port, take c, provide.net_reply(Failed(Other(9u32))))
                     let _ = channel.send(report, (accepts, shortest, longest))
                 }
@@ -75,8 +72,6 @@ fn framed_status_ask() -> Bytes {
     take wire
 }
 
-/// A run of Exhausted accepts backs off ~50 ms each and keeps the Fleet operator accept loop alive;
-/// a subsequent non-Exhausted error still ends the loop.
 @test
 fn accept_operators_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
     let (take world, clock) = std.sim.world.new(1u64, 0u64, 1700000000000u64)
@@ -114,7 +109,6 @@ fn accept_operators_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
     let FleetStatus = asked else {
         fail("unexpected operator ask after Exhausted recovery")
     }
-    // The accept after the success returns Other(9), ending the accept loop cleanly.
     let _ = task.join(take accepting)
     let _ = task.cancel_join(take server)
     let _ = task.cancel_join(take time)
@@ -122,14 +116,11 @@ fn accept_operators_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
         fail("missing accept fault report")
     }
     assert(accepts == ACCEPT_EXHAUSTED_RUN + 2u64)
-    // Each backoff is the 50 ms the loop sleeps: at least that, and well under 100 ms.
     assert(shortest >= 50000000u64)
     assert(longest < 100000000u64)
     Ok(())
 }
 
-/// bug: `control_main`'s `fleet.place.*` or `fleet.control.*` count parser accepts out-of-range values, empty strings, or rejects exact bounds.
-/// oracle: 9424 SPEC §2.4, §2.5, §6 and docs/operator-settings.md. `parse_bounded` enforces the exact bounds for `fleet.place.host_max` (1..1,048,576), `fleet.place.batch` (1..1,024), `fleet.control.head_clients` (1..4,096), `fleet.control.background` (1..64) and `fleet.control.cold_heads_per_s` (0..1,000), and refuses empty and non-numeric strings.
 @test
 fn control_count_arg_bounds() -> Result[(), ()] {
     assert(parse_bounded("0", 1u64, PLACE_HOST_MAX_LIMIT) == None)
@@ -209,8 +200,6 @@ fn control_test_signer(random: Random) -> live.Signer {
     ))
 }
 
-/// bug: `control_main`'s request drain handles a non-Place ask while a staged Placement round is still open, so `DeployRecord` arriving right after `PlaceCommand` in the same loop turn reads unpublished maps and answers `NoDeploy`.
-/// oracle: 9424 SPEC §2.5 "Commit and publish". Queue `PlaceCommand` (Place 1 on founder node 0, incarnation 5) followed by `DeployRecord(1)` in one `service_requests` turn. Request 1's socket receives `PlacementAnswer(_, PlacementAccepted(0, 5))`, and Request 2's socket receives `DeployRecorded(Order("g1", 1, 0, 5, 1), None)` because the round closed and published before `DeployRecord` ran.
 @test
 fn control_closes_round_before_non_place_ask(
     network: Net,
@@ -336,8 +325,6 @@ fn control_closes_round_before_non_place_ask(
                 scope: g1_scope(),
             ),
     )
-    // Suspend the controller before its next pump. Its next request is the first
-    // observer of the gap. A previously unknown Place must consult the same latch.
     clock.advance_to_with_boot(mut ticks, 1, 2 * disruption.TICK + 2)
     let Error(
         DisruptionFrozen,
@@ -406,7 +393,6 @@ fn control_closes_round_before_non_place_ask(
     Ok(())
 }
 
-// Root group "g1"'s scope at incarnation 1, as its forwarding catalog stamps the Placement.
 fn g1_scope() -> Bytes {
     platform.operator.encode_horizon_scope(HorizonGroupScope("g1", 1u64))
 }

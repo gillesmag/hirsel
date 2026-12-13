@@ -28,7 +28,6 @@ pub type ComputeTransportPolicy {
     link_window: u64,
     max_idle_ms: u32,
     flow: quic.FlowPolicy,
-    // Incoming Compute links that share this host's ingress: one per other live member.
     incoming: u64,
 }
 
@@ -56,7 +55,7 @@ pub fn read_compute_transport_settings(
 
 pub type ComputeTransportError = ControlSlack | IdleTime | Transport(quic.QuicError)
 
-/// `members` is the live member bound of host.fleet.transport.members, at least 2.
+/// `members` must be at least 2.
 pub fn bind_compute_transport(
     cfg: ComputeTransportSettings,
     members: u64,
@@ -94,7 +93,6 @@ pub type ComputeRateRefusal: key = MissingRate | BelowPacket | BurstRange
 
 const BIT_NANOS_PER_BYTE: u64 = 8000000000
 
-// floor(ms * bps / divisor) over the full 128-bit product, or BurstRange past u64.
 fn scaled_rate(ms: u64, bps: u64, divisor: u64) -> Result[u64, ComputeRateRefusal] noalloc {
     let (hi, lo) = int.mul_wide(ms, bps)
     if hi >= divisor {
@@ -136,8 +134,6 @@ fn compute_burst(
     }
 }
 
-/// A bidirectional Compute link needs a full packet of room in both directions.
-/// Return the local and peer burst caps respectively, or the reason to refuse the link.
 pub fn compute_link_budget(
     policy: ComputeTransportPolicy,
     local: fleet_kernel.roster.Member,
@@ -181,7 +177,6 @@ pub fn compute_uplink(egress_bps: u64) -> ComputeUplink noalloc {
     ComputeUplink(egress_bps, busy_until: 0)
 }
 
-/// `incoming` is the number of incoming links that share the receiver's ingress.
 pub fn compute_release(
     ingress_bps: u64,
     burst_bytes: u64,
@@ -245,8 +240,6 @@ pub fn compute_link_release_at(link: ComputeRelease) -> u64 noalloc {
     link.next_at
 }
 
-/// Advance the link clock from committed stream-packet bytes, not the grant or queued bytes.
-/// The uplink is charged separately for all accepted datagrams.
 pub fn compute_charge_link(
     mut link: ComputeRelease,
     clock: ComputeUplink,
@@ -264,8 +257,6 @@ pub fn compute_charge_link(
     }
 }
 
-/// The caller opens only this link, with all other Compute gates closed. Poll and commit
-/// before finishing the release; a staged or declined datagram never advances the clocks.
 fn open_compute_release(
     mut ep: quic.Endpoint,
     c: quic.ConnectionHandle,
@@ -297,8 +288,6 @@ fn finish_compute_release(
     Ok(())
 }
 
-/// What the Compute side of a host learns from its Compute links. Nothing on a Compute
-/// link becomes a Fleet `Incoming`.
 pub type ComputeEvent =
     ComputeUp(node: u64, incarnation: u64)
     | ComputeDown(node: u64)
@@ -316,22 +305,18 @@ type ComputeLink {
     incarnation: u64,
     release: ComputeRelease,
     receive_burst: u64,
-    // Stream bytes still passable to Compute reducers in this round.
     read_left: u64,
-    // Written frames may wait behind the gate; wake for the link clock.
     pending: bool,
 }
 
 type ComputeLinks {
     policy: ComputeTransportPolicy,
-    // The connection table funds one Fleet and one Compute link per other live member.
     funded: bool,
     packet_bytes: u16,
     links: Map[u64, ComputeLink],
     retry: Map[u64, u64],
     refused: Map[u64, ComputeRateRefusal],
     uplink: Option[ComputeUplink],
-    // The node whose link released last; the next release goes to a node above it.
     cursor: u64,
     events: List[ComputeEvent],
     wire: Bytes,
@@ -343,7 +328,6 @@ type ComputeLinks {
 
 const GATE_CLOSED: u64 = 0xffffffffffffffff
 
-// One poll batch: the most datagrams one udp_send takes.
 const SEND_BATCH: u64 = 64
 
 const RECEIVE_SLOT: u64 = 1280
@@ -388,7 +372,6 @@ fn compute_transport(
     )
 }
 
-/// Move the Compute events gathered since the last call into `out`.
 pub fn compute_events(mut h: HostLinks, mut out: List[ComputeEvent]) {
     list.clear(mut out)
     list.append(mut out, h.compute.events)
@@ -415,13 +398,11 @@ fn ready_compute(h: HostLinks, node: u64) -> Result[ComputeLink, LinkError] {
     Error(NotConnected)
 }
 
-/// Open a bidirectional stream; beyond the peer's stream grant this is `Transport(Limit)`.
 pub fn compute_open(mut h: HostLinks, node: u64) -> Result[quic.StreamId, LinkError] {
     let link = ready_compute(h, node)?
     Ok(quic.open(mut h.ep, link.handle, true) ?=> |e| Transport(e))
 }
 
-/// Admit one whole encoded frame or refuse it with `Transport(Limit)`, queueing nothing.
 pub fn compute_send(
     mut h: HostLinks,
     node: u64,
@@ -441,7 +422,6 @@ pub fn compute_send(
     Ok(())
 }
 
-/// Read received stream bytes, at most one receive burst per link in each round.
 pub fn compute_read(
     mut h: HostLinks,
     node: u64,
@@ -471,7 +451,6 @@ pub fn compute_read(
     Ok((n, fin))
 }
 
-/// Reset both directions of a Compute stream.
 pub fn compute_reset(
     mut h: HostLinks,
     node: u64,
@@ -492,7 +471,6 @@ fn compute_ready_to_link(h: HostLinks) -> bool {
     h.compute.funded && self_allowed(h) && place_member(h)
 }
 
-/// Whether the Compute link to `node`, if any, may stay open.
 fn compute_link_valid(h: HostLinks, node: u64) -> bool {
     let Some(link) = compute_link(h, node) else {
         return true
@@ -559,8 +537,6 @@ fn compute_budget(
     compute_link_budget(h.compute.policy, me, m, h.compute.packet_bytes)
 }
 
-/// Close links that lost their admission, report rate refusals and dial the pairs this
-/// host dials. A pair dials its Compute link only after its Fleet link verified the peer.
 fn compute_maintain(mut h: HostLinks, now: u64) {
     close_invalid_compute(mut h)
     if !compute_ready_to_link(h) {
@@ -700,7 +676,6 @@ fn accept_compute(mut h: HostLinks, c: quic.ConnectionHandle) -> bool {
     true
 }
 
-/// Fleet events go first; this pass hands Compute link events to Compute.
 fn compute_event(mut h: HostLinks, event: quic.Event, at: u64) {
     match event {
         Connected(c: c, alpn: protocol) => {
@@ -774,8 +749,6 @@ fn compute_stream_event(
     list.push(mut h.compute.events, event)
 }
 
-// Poll and commit one batch with every Compute gate as it stands. Returns the UDP bytes
-// the socket accepted, the endpoint's next deadline and whether the batch was full.
 fn flush(
     mut h: HostLinks,
     clock: Clock,
@@ -859,7 +832,6 @@ fn due_release(h: HostLinks, now: u64) -> Option[u64] noalloc {
     }
 }
 
-/// The next instant a link with written frames may release, if any.
 fn next_release(h: HostLinks) -> Option[u64] {
     let Some(up) = h.compute.uplink else {
         return None
@@ -879,9 +851,6 @@ fn next_release(h: HostLinks) -> Option[u64] {
     next
 }
 
-/// COMP-10 send round: commit control (and every exempt packet) with all Compute gates
-/// closed and charge the egress clock, then release at most one Compute burst, to the
-/// next due link, only into an empty uplink. Returns when the endpoint next needs a turn.
 fn send_round(
     mut h: HostLinks,
     clock: Clock,

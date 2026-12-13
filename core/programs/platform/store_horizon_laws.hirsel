@@ -1,12 +1,3 @@
-// Store CLI law harness for `hirsel store horizon SOURCE [--state DIR]` (G-72 (1), B8).
-// Tests each holder class through the `store_desk` CLI helper (`horizon_directory`,
-// `horizon_pins_from_catalog`, `horizon_apply_extra_lines`, `horizon_render`) and
-// real `s3.sim` buckets, verifying:
-// - hand-derived instants when each holder class is strictly the latest;
-// - zero writes on read-only Directory Store and `STATE/catalog` fds;
-// - zero LISTs and zero writes on `s3.sim` Bucket Places;
-// - G-84 bucket-versioning refusal exits 1 and prints no instant.
-
 fn horizon_cli_capture(report: store.HorizonReport) -> (String, String, Result[(), Exit]) waits {
     let stdout_buf: core.Cell[String] = cell.new(string.new())
     let stderr_buf: core.Cell[String] = cell.new(string.new())
@@ -64,9 +55,6 @@ fn horizon_cli_recording_id(incarnation: u64, gen: u64) -> Bytes {
     take out
 }
 
-// Decisive CLI law: every holder class in turn is strictly the latest.
-// Omitting any holder class from the maximum yields a strictly earlier instant
-// (or a finite instant instead of unbounded / G-84 refused).
 @test
 fn horizon_cli_holder_classes_each_latest(
     d: Dir,
@@ -74,12 +62,6 @@ fn horizon_cli_holder_classes_each_latest(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), store.Error] waits {
-    // 1. Real Directory Store + real STATE/catalog (`platform.pins`):
-    //    - expired pin (expires = 1000 s) is ignored;
-    //    - active pin for incarnation 42 (expires = 1_905_000_000 s -> 1_905_000_000_000 ms)
-    //      beats an earlier lease (1_903_000_000_000 ms);
-    //    - pin for another incarnation (99) is filtered out when incarnation 42 is selected;
-    //    - neither Store dir nor catalog dir is mutated (read-only fds).
     let store_dir = desk_law_store(d, c, r, tasks)?
     let mut cat_name = string.with_capacity(64)
     string.push(mut cat_name, "h8-cat-")
@@ -149,7 +131,6 @@ fn horizon_cli_holder_classes_each_latest(
     assert(desk_law_tree(store_dir) == before_store)
     assert(desk_law_tree(cat_dir) == before_cat)
 
-    // 2. Active lease latest (1_906_000_000_000 > recording pin 1_905_000_000_000).
     let mut leases2: List[store.HorizonLeaseInfo] = list.new()
     list.push(
         mut leases2,
@@ -167,7 +148,6 @@ fn horizon_cli_holder_classes_each_latest(
     assert(st_lease == Ok(()))
     horizon_cli_check(out_lease, "horizon: 1906000000000\n", "lease must be latest")
 
-    // 3. Stdin extra-lines parser (how the Rust CLI passes --state DIR pins to store_desk/bucket_tool).
     let mut rep_stdin = store.inspect_directory_horizon(host.read_only(store_dir), c)?
     let parsed = horizon_apply_extra_lines(
         mut rep_stdin,
@@ -178,7 +158,6 @@ fn horizon_cli_holder_classes_each_latest(
     assert(st_stdin == Ok(()))
     horizon_cli_check(out_stdin, "horizon: 1705000000000\n", "stdin extra lines mismatch")
 
-    // 4. Live Store pin & live fork on real Directory Stores -> unbounded, zero writes.
     let mut pin_name = string.with_capacity(64)
     string.push(mut pin_name, "h8-dir-pin-")
     let pin_dir = result.unwrap(host.mkdtemp(d, mut pin_name))
@@ -226,9 +205,6 @@ fn horizon_cli_holder_classes_each_latest(
     assert(st_fork == Ok(()))
     horizon_cli_check(out_fork, "horizon: unbounded (live forks)\n", "live fork unbounded")
 
-    // 5. HORIZON policy latest, residual latest, retirement receipt latest, CAC-4 incident hold
-    //    unbounded through `horizon_render` (exact hand-derived constants):
-    //    - Policy: T = 1_700_000_000_000, days = 14 -> until = 1_701_209_600_000 > tape 1_700_500_000_000
     let mut rep_pol = horizon_cli_base_report()
     rep_pol.versioning = VersioningOff
     rep_pol
@@ -251,7 +227,6 @@ fn horizon_cli_holder_classes_each_latest(
     assert(st_pol == Ok(()))
     horizon_cli_check(out_pol, "horizon: 1701209600000\n", "policy render latest mismatch")
 
-    //    - Residual: policy until = 1_700_864_000_000, residual (30d, C2=1_700_086_400_000) -> 1_702_678_400_000
     let mut rep_res = horizon_cli_base_report()
     rep_res.versioning = VersioningOff
     let mut res_list: List[store.HorizonResidualInfo] = list.new()
@@ -275,7 +250,6 @@ fn horizon_cli_holder_classes_each_latest(
     assert(st_res == Ok(()))
     horizon_cli_check(out_res, "horizon: 1702678400000\n", "residual render latest mismatch")
 
-    //    - Retirement receipt: E = 1_703_974_400_000 > tape 1_701_000_000_000
     let mut rep_ret = horizon_cli_base_report()
     rep_ret.retired = true
     rep_ret.versioning = VersioningOff
@@ -299,7 +273,6 @@ fn horizon_cli_holder_classes_each_latest(
     assert(st_ret == Ok(()))
     horizon_cli_check(out_ret, "horizon: 1703974400000\n", "retirement render latest mismatch")
 
-    //    - CAC-4 incident hold (kind == 7) -> unbounded
     let mut rep_inc = horizon_cli_base_report()
     let inc_raw = std.sha256.hash(b"incident-cli")
     let mut inc_digest: Bytes = list.with_capacity(32)
@@ -321,7 +294,6 @@ fn horizon_cli_holder_classes_each_latest(
     horizon_cli_check(out_inc, "CAC-4 incident hold:", "CAC-4 incident line missing")
     horizon_cli_check(out_inc, "horizon: unbounded (CAC-4 incident holds)\n", "CAC-4 unbounded")
 
-    //    - G-84 bucket-versioning refusal -> exit 1, refusal on stderr, NO numeric instant
     let mut rep_g84 = horizon_cli_base_report()
     rep_g84
         .versioning = VersionedNeverFrees(

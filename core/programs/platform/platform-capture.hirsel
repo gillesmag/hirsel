@@ -1,5 +1,3 @@
-// The catalog remembers only the fenced generation. The right to launch its recording
-// companion belongs to the operator exchange and never survives reconciliation.
 type CaptureStage =
     Checking
     | Building
@@ -343,8 +341,6 @@ fn capture_ended(
                 let recording: Bytes = clone(c.companion)
                 let ordinary: Bytes = clone(c.ordinary)
                 let a = c.attempt
-                // A refused or unreadable class registry ends the capture before the
-                // recording launches (G-96 #8).
                 let classes = match hub_launch_grants(h, name) {
                     Ok(take cs) => take cs,
                     Error(err) => {
@@ -353,7 +349,6 @@ fn capture_ended(
                         return true
                     },
                 }
-                // The explicit monotonic timer owns the stop. Disable idle unloading.
                 let Start(
                     take launch,
                 ) = serving_launch(

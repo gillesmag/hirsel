@@ -1,6 +1,3 @@
-// Module platform: adding and removing groups (§14.1 "A new group", §14.5 "Removing a
-// group"). A caller that keeps its own rows in the host's store commits them in the same
-// transaction as the group's.
 pub type NewGroup: send {
     name: String,
     tenant: String,
@@ -75,7 +72,6 @@ type BucketEnrollment: send {
     next_attempt: Bytes,
 }
 
-// Called inside the same transaction that creates the group or retires its Directory owner.
 fn enroll_restored_bucket(
     mut tx: store.Tx,
     t: Tables,
@@ -106,8 +102,6 @@ fn check_bucket_predecessor(
     Ok(())
 }
 
-// Adds a group: `Clean(None)` at gen 0 under a new incarnation (§14.1 "A new group"),
-// then the launcher binds its listener.
 pub fn add_group(mut h: Host, spec: NewGroup) -> Result[List[launcher.Request], Refused] waits {
     add_group_with(
         mut h,
@@ -120,11 +114,6 @@ pub fn add_group(mut h: Host, spec: NewGroup) -> Result[List[launcher.Request], 
     )
 }
 
-// Adds a group and commits `also`'s writes in the same transaction, so a catalog the
-// caller keeps in the host's store names exactly the groups the host has. `opened` is the
-// pair of a Store the caller itself made for the group before adding it: the row records
-// it with a fresh attempt, so the group's first start presents the group's claim over it
-// (RUNNER-SPEC §14.6 "The group's claim") like every later one.
 pub fn add_group_with[E: inert](
     mut h: Host,
     spec: NewGroup,
@@ -186,8 +175,6 @@ fn add_group_turn[E: inert](
     Ok(take out)
 }
 
-// Removes a group (§14.5 "Removing a group"): a Clean one at once; a Dirty one, failing or
-// not, is retired: a durable mark, then `Retire`, then one transaction at `Retired`.
 pub fn remove(
     mut h: Host,
     name: String,
@@ -204,7 +191,6 @@ pub fn remove(
     )
 }
 
-// Removes a group and commits `also`'s writes in the transaction that removes or retires it.
 pub fn remove_with[E: inert](
     mut h: Host,
     name: String,
@@ -260,9 +246,6 @@ fn remove_turn[E: inert](
     Ok(take out)
 }
 
-// Removes a Clean group's rows at once, or marks a Dirty one retiring, in the caller's
-// transaction; true when the rows are gone. A class child's tenant charge is released by
-// the commit that marks it retiring (launch.md "`remove`", step 1).
 fn retire_rows(
     mut tx: store.Tx,
     t: Tables,
@@ -279,7 +262,6 @@ fn retire_rows(
             return Error(Denied("retire a standalone Bucket with Keep"))
         }
     }
-    // A class ends before its Hub does (launch.md "Retiring the Hub or a class").
     if list.len(hub_classes(tx, t, name)?) != 0u64 {
         return Error(Denied("the group holds a Place class"))
     }
@@ -302,9 +284,6 @@ fn retire_rows(
     }
 }
 
-// What the launcher is asked after a removal committed: the running admission's release,
-// then, for a group whose rows are gone, the deletion its store owes and `Close`, or `Retire`
-// for one marked retiring.
 fn removed_requests(
     mut h: Host,
     name: String,
@@ -330,11 +309,6 @@ fn removed_requests(
     take out
 }
 
-// The rows of a new group, in the caller's transaction: its name's generation, its row, its
-// wake row `Clean(None)` at gen 0 and its tenant's charge (§14.1 "A new group"). `claim` is
-// the pair of a Store made for the group before it was added and the attempt drawn for it,
-// recorded at gen 0. The caller puts the returned group in t.groups after
-// filling any class or fork fields, so no partial row is encoded or written.
 fn prepare_group_rows(
     mut tx: store.Tx,
     t: Tables,
@@ -442,11 +416,6 @@ fn encoded_len[T](c: std.codec.Codec[T], x: T) -> Option[u64] {
     Some(list.len(out))
 }
 
-// The most a group added from `spec` can hold in the host's resident account at once, for
-// a group that never deploys or moves (an in-process host's, §14.9): its group row at its
-// largest (a store id, a recorded claim pair with its attempt, the largest activation,
-// incarnation and generation, retiring), its wake row, its dirty mark, its due entry and
-// its retirement. Store prices each row (STORE-SPEC §1.11).
 pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
     let max = 18446744073709551615u64
     let name_key = encoded_key_len(std.codec.key_string(), spec.name)
@@ -530,8 +499,6 @@ fn st[T](take r: Result[T, store.Error]) -> Result[T, Refused] {
     }
 }
 
-// Commits a decision. The caller may act on it within the turn; the turn's end makes it
-// durable before any request or answer it decided leaves the host.
 fn decided[R](
     mut h: Host,
     take attempted: Result[store.Outcome[R, Refused], store.Error],
@@ -580,7 +547,6 @@ fn drop_rows(
             FailedPhase(UnknownGroupClass, "the group was removed", operator.no_report()),
         )?
     }
-    // A seated child's generation still indexes its withdrawal for the Fleet relay.
     if option.is_some(g.class) && option.is_none(st(store.fetch(tx, t.assignments, name))?) {
         let _ = st(store.delete(mut tx, t.name_generations, name))?
     }
@@ -594,7 +560,6 @@ fn drop_rows(
         let _ = st(store.delete(mut tx, t.due, DueKey(at: at, name: string.from(name))))?
     }
     let mut u = usage_of(tx, t, g.tenant)?
-    // A retiring class child gave its charge back when it was marked.
     if !dirty || option.is_none(g.class) {
         u.groups -= 1u64
     }
@@ -650,13 +615,10 @@ fn restored_launch(
     ))
 }
 
-// A group whose listener the launcher could not bind is failing; a registering group's
-// request fails with it.
 fn bind_failed(mut h: Host, g: launcher.Group, why: String) waits {
     let mut v = vol_read(h, g.name)
     v.failing = true
     v.last = string.from(why)
-    // A registering group's listener is its registration's: without it the request fails.
     let genesis = match replace(mut v.admit, None) {
         Some(adm) if adm.genesis => Some(adm),
         other => {
@@ -671,12 +633,8 @@ fn bind_failed(mut h: Host, g: launcher.Group, why: String) waits {
     }
 }
 
-/// The group of the host's certificate Place (certs.md CERT-9). No operator request
-/// creates or removes it.
 pub const CERTS_GROUP: String = "certs@1"
 
-/// The assembly `certs@1` runs: no admitted record, but the `certs_host` helper of the
-/// launcher's own installation, which the launcher resolves under this name.
 pub fn certs_assembly() -> Bytes {
     let mut b: Bytes = clone(b"hirsel certs_host")
     while list.len(b) < 32u64 {
@@ -685,8 +643,6 @@ pub fn certs_assembly() -> Bytes {
     b
 }
 
-// A host whose launcher holds an edge KEK holds `certs@1` from its first open, on the
-// host's own Store. `binds` then binds it with every other group.
 fn hold_certs(mut h: Host) waits {
     if !h.policy.certs {
         return

@@ -1,6 +1,3 @@
-// Module local (package platform): Bucket backing and host stream setup for `platform.local`
-// (S1, RUNNER-SPEC §14.9, STORE-SPEC §12.11.1). Each session `s<id>` takes prefix
-// `<prefix>/<name>/`.
 pub type LocalBucket: cross {
     endpoint: String,
     aws_region: String,
@@ -122,8 +119,6 @@ fn share_bucket_with_prefix(b: LocalBucket, take prefix: String) -> LocalBucket 
     )
 }
 
-// The session has drained and the host will not reuse its prefix. An interrupted
-// deletion is retried at the next host start.
 fn erase_session_objects(
     tasks: Tasks,
     net: Net,
@@ -166,9 +161,6 @@ fn erase_session_objects(
     }
 }
 
-// The claim a start presents (fleet.md FLT-2 "The group's claim"): the host's move
-// envelope, which is the claim on the group's row. An empty envelope is a group with no
-// recorded pair, whose start presents none.
 fn launch_claim(envelope: Bytes) -> Result[Option[store.ClaimAuth], Refused] {
     if list.len(envelope) == 0u64 {
         return Ok(None)
@@ -230,8 +222,6 @@ fn journal_bytes(plan: store.StreamPlan, op_ms: u64) -> Result[u64, Refused] {
     }
 }
 
-// The lane pool's client serves the streamed Places' links (§12.11.12): the
-// plan's pool lanes at the bucket's lane size.
 fn journal_pool_lanes(b: LocalBucket, plan: store.StreamPlan) -> Option[s3.LaneConfig] {
     let lanes = plan.pool.lanes?
     Some(s3.LaneConfig(requested_lanes: lanes, lane_bytes: b.lane_bytes))

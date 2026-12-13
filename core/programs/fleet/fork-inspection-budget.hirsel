@@ -1,6 +1,3 @@
-// One read-only S3 link carries the graph walk and Runner's reads. Even an
-// Opener obtained inside the pager uses this link. Bound each call before it
-// reaches the Bucket and count returned data across all calls on the snapshot.
 type InspectionReads: send {
     calls: Inbox[s3.LinkCall],
     upstream: Client[s3.LinkCall],

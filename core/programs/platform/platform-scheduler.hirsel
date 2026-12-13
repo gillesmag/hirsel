@@ -1,38 +1,16 @@
-// The Catalog's shared background scheduler and triple-quiescence volatile eviction
-// (SPEC 9424 §11.6, fleet.md FLT-10).
-//
-// A cold Place is its durable rows and nothing else: no `h.vol` entry, no timer, no queue
-// entry. A hot Place holds an entry in `h.vol`. Reading a cold group's volatile state
-// (`vol_read`) yields `empty_vol()`. At the end of a turn, every hot group that satisfies
-// triple quiescence is removed from `h.vol`.
-//
-// Background work that is not driven by an event runs through one shared scheduler bounded
-// by `host.fleet.background` (1..=64, default 1). Its memory does not depend on how many
-// Places exist: each work kind holds one cursor.
-
 type BackgroundScheduler {
-    // Concurrent background items allowed (`host.fleet.background`, 1..=64, default 1).
     limit: u64,
-    // Owed `DeleteStore` requests currently in flight from this scheduler (at most `limit`).
     in_flight_deletes: List[String],
-    // Registration inventory pass cursor (`RegistrationAsk`).
     registration_cursor: Option[operator.RegistrationKey],
-    // Bounded stream-need scan cursor over `assignment_places` (`StreamNeedAsk`).
     stream_cursor: u64,
-    // Rotating `fleet_due` sequence cursor over due `WantStream` entries.
     stream_due_after: u64,
     fork_after: Option[Bytes],
     founder_after: Option[Bytes],
     probe_after: Option[String],
     fork_probe: Option[ForkProbe],
     fork_retry_at: u64,
-    // Owed `DeleteStore` re-send cursor over `deleting`.
     retire_cursor: Option[String],
-    // Owed `DropPlace` re-send cursor over `place_drops`, by `(place, seated_at)`.
     drop_cursor: Option[(u64, u64)],
-    // Owed `DropPlace` requests currently in flight from this scheduler (at most `limit`).
-    // A drop the launcher does not answer (a live child still works in the leaf, or the
-    // removal failed) holds its slot until the next launcher session.
     in_flight_drops: List[(u64, u64)],
 }
 
@@ -54,8 +32,6 @@ fn scheduler_init(limit: u64) -> BackgroundScheduler {
     )
 }
 
-// Rebuilds the in-memory `fleet_due` indices (`due_registers`, `due_streams`) once at
-// Catalog open so eviction and `stream_need` stay O(1) per hot group and per ask.
 fn load_fleet_due_index(mut h: Host) -> Result[(), Refused] waits {
     let reader = st(store.reader(h.db))?
     let snap = store.snapshot(h.db)
@@ -100,8 +76,6 @@ fn due_stream_cleared(mut h: Host, place: u64) {
     let _ = map.remove(mut h.due_streams, place)
 }
 
-// The next due `WantStream` entry in `fleet_due` sequence order after `stream_due_after`,
-// wrapping to the earliest sequence so multiple starting Places rotate fairly.
 fn next_due_stream(h: Host) -> Option[(u64, u64)] {
     let mut above: Option[(u64, u64)] = None
     let mut earliest: Option[(u64, u64)] = None
@@ -129,7 +103,6 @@ fn next_due_stream(h: Host) -> Option[(u64, u64)] {
     }
 }
 
-// One row from `deleting` strictly after `h.scheduler.retire_cursor`, in name order.
 fn next_owed_deletion(h: Host) -> Option[String] waits {
     let Ok(reader) = store.reader(h.db) else {
         return None
@@ -150,7 +123,6 @@ fn next_owed_deletion(h: Host) -> Option[String] waits {
     }
 }
 
-// Resets background cursors on launcher session reconcile and steps up to `limit` items.
 fn scheduler_reconcile(mut h: Host, mut out: List[launcher.Request]) waits {
     h.scheduler.in_flight_deletes = list.new()
     h.scheduler.retire_cursor = None
@@ -159,7 +131,6 @@ fn scheduler_reconcile(mut h: Host, mut out: List[launcher.Request]) waits {
     scheduler_step(mut h, mut out)
 }
 
-// Advances autonomous host background work up to `host.fleet.background` concurrent items.
 fn scheduler_step(mut h: Host, mut out: List[launcher.Request]) waits {
     if !h.binds_sent || h.failed {
         return
@@ -179,7 +150,6 @@ fn scheduler_step(mut h: Host, mut out: List[launcher.Request]) waits {
     scheduler_drops(mut h, mut out)
 }
 
-// One row of `place_drops` strictly after `after`, in key order.
 fn next_owed_drop(h: Host, after: Option[(u64, u64)]) -> Option[(u64, u64)] waits {
     let Ok(reader) = store.reader(h.db) else {
         return None
@@ -209,9 +179,6 @@ fn drop_in_flight(h: Host, key: (u64, u64)) -> bool noalloc {
     false
 }
 
-// Sends owed `DropPlace` requests (SPEC 9424 §3.4) up to `host.fleet.background` in flight,
-// from the drop cursor, wrapping once, so a row written behind the cursor is sent in the same
-// step. Its own slots: a drop the launcher holds unanswered never stalls a Store deletion.
 fn scheduler_drops(mut h: Host, mut out: List[launcher.Request]) waits {
     if !h.binds_sent || h.failed {
         return
@@ -235,8 +202,6 @@ fn scheduler_drops(mut h: Host, mut out: List[launcher.Request]) waits {
     }
 }
 
-// The launcher removed `STATE/places/<place>/<incarnation>/`: the owed row goes, its slot is
-// released, and the next owed drop is sent. An answer for a drop not owed changes nothing.
 fn place_dropped(
     mut h: Host,
     place: u64,
@@ -265,7 +230,6 @@ fn place_dropped(
     Ok(())
 }
 
-// Releases a scheduler-owned `DeleteStore` slot if `name` was in flight, and steps next work.
 fn scheduler_delete_done(
     mut h: Host,
     name: String,
@@ -327,9 +291,6 @@ fn seat_erase_pending_for(h: Host, place: u64) -> bool noalloc {
     false
 }
 
-// Fast in-memory half of triple quiescence (SPEC 9424 §11.6): true only when no child,
-// deploy, backup, failure backoff, queued wake, capture, due registration, journal offer,
-// or store retry is active for `name`.
 fn vol_quiescent(h: Host, name: String, v: Vol) -> bool noalloc {
     option.is_none(v.run)
         && option.is_none(v.control)
@@ -354,9 +315,6 @@ fn vol_quiescent(h: Host, name: String, v: Vol) -> bool noalloc {
         && !store_retries_holds_group(h, name)
 }
 
-// Durable half of triple quiescence (SPEC 9424 §11.6): checked only for groups that passed
-// `vol_quiescent`. Verifies Clean wake, no pending Permit or recovery, no Placement request,
-// no active deploy or erase, and no queued stream need.
 fn durable_quiescent(
     h: Host,
     reader: store.Reader,
@@ -414,9 +372,6 @@ fn durable_quiescent(
     true
 }
 
-// A Vol transition or release of an external hold can make a group cold.
-// Duplicate releases in one turn coalesce. A stale name is harmless even if
-// the group was removed and recreated, since both checks use the current row.
 fn reconsider(mut h: Host, name: String) {
     if map.contains(h.vol, name) {
         map.insert(mut h.eviction_candidates, string.from(name), ())
@@ -451,14 +406,11 @@ fn evict_quiescent(mut h: Host) waits {
         if durable_quiescent(h, reader, snap, name) {
             let _ = map.remove(mut h.vol, name)
         } else {
-            // Catalog changes, seat erasure and stream acknowledgements need
-            // not touch Vol. Retry these names, including transient read failures.
             reconsider(mut h, name)
         }
     }
 }
 
-// Due times and backoff retries that have come.
 pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
     h.clock_s = now.wall_ms / 1000u64
     h.observed_ms = now.wall_ms
@@ -476,7 +428,6 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
         }
     }
     for name in retry {
-        // A refused Place request asks again; the wake re-enters `want_place`.
         if place_retry_due(h, name) {
             let mut v = vol_read(h, name)
             v.failing = false

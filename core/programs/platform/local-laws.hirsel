@@ -44,11 +44,6 @@ fn local_test_credential(random: Random) -> Bytes {
     runner.fixture.token(supplied)
 }
 
-// In-process host laws (RUNNER-SPEC §14.9, ported from the directory's PD1 to PD4). Each
-// creates one session, `A`, over a disk store, so a second live child of it cannot open the
-// store: it is refused `Held`.
-// The law places declare the default reply bounds, so their sockets carry the frame those
-// bounds fit.
 fn local_wire() -> runner.WireConfig {
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
@@ -56,8 +51,6 @@ fn local_wire() -> runner.WireConfig {
     wire
 }
 
-// host.front_bytes for `places` live places at a time, each with `sessions` Wire sessions
-// over local_wire's frame.
 fn law_front_bytes(places: u64, sessions: u64) -> u64 {
     places * result.unwrap(runner.front_grant_bytes(sessions, 0u64, local_wire().socket.max_frame))
 }
@@ -96,14 +89,12 @@ fn local_config(
     )
 }
 
-// A place that stops at once.
 fn quick_place(
     take supplied: local.Supplied,
 ) -> Result[runner.PlaceConfig[(), Hd, (), ()], Capacity] {
     Ok(local_config(supplied, place, schema, runner.Stop(lag_ms: 0u64, grace_ms: 2000u64)))
 }
 
-// A place whose drain keeps admission open for 400 ms, so an open can arrive during it.
 fn lagged_place(
     take supplied: local.Supplied,
 ) -> Result[runner.PlaceConfig[(), Hd, (), ()], Capacity] {
@@ -116,13 +107,8 @@ type LocalRun {
     dir_name: String,
 }
 
-// The one session of a law's host: the first a host's catalog lists.
 const A: u64 = 0u64
 
-// A session's store starts empty, as a group's store does, so its place's genesis is its
-// first activation.
-// A host with an in-process launcher and one session `A` on disk, whose children idle out
-// after `idle_ms`.
 fn start_local(
     parent: Dir,
     make: fn(take local.Supplied) -> Result[runner.PlaceConfig[(), Hd, (), ()], Capacity],
@@ -149,9 +135,6 @@ fn start_local_in(
     net: Net,
     trace_sink: Telemetry,
 ) -> LocalRun waits {
-    // One child's charge (RUNNER-SPEC §13.4 row 7: runner.operate_bytes is what operate
-    // spends): operate_bytes of the factory's own config, the Directory writer, the keep
-    // and 1 MiB of slack for the child task's own bytes.
     let sized = result
         .unwrap(make(local.Supplied(
         name: string.from("a"),
@@ -259,7 +242,6 @@ fn start_local_with(
     LocalRun(local: take made, door: take door, dir_name: take dir_name)
 }
 
-// Stops the host and expects every child it held to have stopped gracefully.
 fn end_local(parent: Dir, take run: LocalRun) -> bool waits {
     let LocalRun(local: take made, door: _, dir_name: take dir_name) = take run
     let ended = local.stop(take made)
@@ -277,8 +259,6 @@ fn lease_phase(l: local.Lease) -> runner.Phase {
     latest.read(local.status(l)).phase
 }
 
-// 1 for a lease that can dial its child, else 0: a route answers only a Ready child, whose
-// lease has its dialer (RUNNER-SPEC §14.11).
 fn dialable(l: local.Lease) -> u16 {
     match local.dialer(l) {
         Some(_) => 1u16,
@@ -295,8 +275,6 @@ fn wait_draining(status: Latest[runner.Status], clock: Clock) -> () waits {
     }
 }
 
-// Sends 1 when this route leased a child it can dial, or 0 if it was refused, and holds the
-// lease until `release` closes, so both routes hold theirs at once.
 type Opening: send {
     door: local.Door,
     port: Sender[u16],
@@ -315,9 +293,6 @@ fn open_port(take job: Opening) -> () waits {
     }
 }
 
-// PD1 (§14.9): concurrent first routes to one cold group coalesce into one child. Wrong
-// implementation: each route that finds no Ready child starts one, so two heads run, and
-// the second cannot open the store.
 pub fn law_local_one_head(
     parent: Dir,
     clock: Clock,
@@ -356,7 +331,6 @@ pub fn law_local_one_head(
     let _ = take second_to
     let _ = task.join(take first)
     let _ = task.join(take second)
-    // Both leases name one child: the host saw it start once and never end.
     let seen = local.marks(run.door, A)
     let one_child = seen.ups == 1u64 && seen.downs == 0u64
     end_local(parent, take run) && a != 0u16 && b != 0u16 && one_child
@@ -388,9 +362,6 @@ fn close_a(take door: local.Door) -> bool waits {
     }
 }
 
-// PD2 (§14.9): a route during an unload waits for the drain and gets a fresh child.
-// Wrong implementation: the route is answered with the draining child, whose phase is
-// Draining.
 pub fn law_local_route_during_unload(
     parent: Dir,
     clock: Clock,
@@ -417,7 +388,6 @@ pub fn law_local_route_during_unload(
         _ => false
     }
     let closed = result.unwrap(task.join(take closing))
-    // The draining child ended and one fresh child started after it.
     let seen = local.marks(run.door, A)
     let order = seen.ups == 2u64 && seen.downs == 1u64
     let _ = take second
@@ -440,10 +410,6 @@ fn test_local_route_during_unload(
     }
 }
 
-// PD3 (§14.4, §14.9): an idle child unloads through operate's drain, and its group routes
-// again only after operate has closed the store. Wrong implementation: the launcher
-// reports the end as soon as it asks the child to stop, so the next child finds the store
-// still held.
 pub fn law_local_idle_unload(
     parent: Dir,
     clock: Clock,
@@ -467,7 +433,6 @@ pub fn law_local_idle_unload(
         },
         Error(_) => false,
     }
-    // The idle child ended before its successor started.
     let seen = local.marks(run.door, A)
     let unloaded_ok = seen.ups == 2u64 && seen.downs == 1u64
     end_local(parent, take run) && reopened && unloaded_ok
@@ -511,14 +476,6 @@ fn path_in(dir: String, name: String) -> String {
     p
 }
 
-// §14.5 "Genesis" (§14.9): a place whose genesis installed the store's activation, while
-// its host holds no activation for the group, serves on its next route. A task cannot be
-// killed in-process, so the law makes the crash's durable state directly: the store at
-// the session's store activated by this image's genesis, and a host catalog that never
-// recorded it (root/host removed, the session created again and its seeded store replaced
-// by the activated one before any route). Wrong implementation: the start at 0 is
-// refused NotCurrent(Active(1)), the route is refused, and every later start at 0 fails
-// the same way, so the place never serves without an operator.
 pub fn law_local_genesis_recovers(
     parent: Dir,
     clock: Clock,
@@ -537,8 +494,6 @@ pub fn law_local_genesis_recovers(
     let LocalRun(local: take made, door: _, dir_name: take dir_name) = take run
     let _ = local.stop(take made)
     let dir = result.unwrap(std.dir.narrow(parent, dir_name))
-    // A host reopened on its catalog lists the session and finds it by its key, so the
-    // create in start_local_in answers `A` without seeding it again.
     let reopened = start_local_in(
         dir,
         string.from(dir_name),
@@ -568,8 +523,6 @@ pub fn law_local_genesis_recovers(
         net,
         trace_sink,
     )
-    // The host keeps the session's workdir open, so the crash's store replaces what the
-    // directory holds, not the directory.
     empty_tree(dir, session)
     copy_tree(dir, "kept", session)
     let answered = match local.route(again.door, A) {
@@ -601,12 +554,6 @@ fn test_local_genesis_recovers(
     }
 }
 
-// §14.2, §14.9 "Ends": a start whose charge does not fit `place_bytes` is refused, and the
-// route waiting on it is answered `Full`. The place budget here is 1 MiB, below any child's
-// charge (operate_bytes, the store share, the keep and the child task's own
-// bytes), so every start of the group is refused for size. Wrong implementation: the
-// launcher reports the refusal to the host but never answers the route, which waits for a
-// child that cannot start (or it is answered with an untyped failure).
 pub fn law_local_start_full(
     parent: Dir,
     clock: Clock,
@@ -669,8 +616,6 @@ fn test_local_idle_unload(
     }
 }
 
-// The reopen law's place: `keep` writes k and schedules a ping of k one second after its
-// commit's wall time; `kept` reads k back.
 fn keep(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
     if let Error(_) = store.put(mut tx, h.t, k, k) {
         return Error(1u32)
@@ -776,9 +721,6 @@ fn connect_lease(
     }
 }
 
-// PD4 (§14.4, §14.9): a group routed again after an unload keeps its committed writes, and
-// a trigger that came due while it was unloaded runs. Wrong implementation: the next child
-// starts on a fresh store (or a fresh activation), losing the write and the trigger.
 pub fn law_local_reopen_keeps(
     parent: Dir,
     clock: Clock,
@@ -842,12 +784,6 @@ fn test_local_reopen_keeps(
     }
 }
 
-// local_stale_dial (RUNNER-SPEC §14.11 "Co-located places"): a dialer belongs to one
-// child. A lease of A's first child is kept across an unload; after A is routed again,
-// a session dialed through the old lease must be refused (its child stopped, so its dial
-// inbox is gone), while the new lease's session reads the write the first child
-// committed. Wrong implementation: dials kept per group rather than per child, so the old
-// lease reaches the next child (or the new lease reaches nothing).
 pub fn law_local_stale_dial(
     parent: Dir,
     clock: Clock,
@@ -917,7 +853,6 @@ fn test_local_stale_dial(
     }
 }
 
-// The laws' place: one u64 table, "data", and the reads and writes the laws call.
 type Hd: shareable + send {
     t: store.Table[u64, u64],
     triggers: Option[runner.triggers.Tables]
@@ -938,7 +873,6 @@ fn place(mut r: Calls) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut r, kept, 65536u64, runner.DEFAULT_STEPS)
 }
 
-// The reply of every transact here: Result[u64, u32].
 fn want(ok: bool, take what: String) {
     if !ok {
         fail(take what)
@@ -949,7 +883,6 @@ fn reply() -> std.codec.Codec[Result[u64, u32]] {
     std.codec.of()
 }
 
-// A key as a client builds it: identity ++ fingerprint(A) ++ fingerprint(reply).
 fn key_of[A, R](id: View[Bytes], ca: std.codec.Codec[A], cr: std.codec.Codec[R]) -> Bytes {
     runner.entry_key(
         id,
@@ -974,8 +907,6 @@ fn disk_options() -> store.Opening {
     store.writer_opening(Directory, 2147483648u64, o)
 }
 
-// A granted entry that hands its argument through a channel, so it waits as a granted
-// entry must.
 fn ping(g: (), caller: runner.Caller, take k: u64) -> Result[u64, Capacity] waits {
     let (to, from): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     result.unwrap(channel.send(to, k))
@@ -989,7 +920,6 @@ fn ping_entries() -> (runner.triggers.Entries, runner.triggers.Entry[u64]) {
     (take entries, take target)
 }
 
-// Returns the ping's result once the run scheduled at `version` has its terminal row, else 0.
 fn ping_outcome(
     mut tx: store.Tx,
     h: Hd,
@@ -1074,7 +1004,6 @@ fn budget_schema(mut declaration: store.Declare) -> Result[(), store.Error] {
     Ok(())
 }
 
-// The place's 2 MiB wire pool funds one call of the default call window.
 fn serve_budget_config(
     take backing: runner.Backing,
     c: Clock,
@@ -1164,9 +1093,6 @@ fn serve_fits(
     }
 }
 
-// platform.serve registers its place in its own task, so it keeps the Template too, and
-// starts the Front from that task. A limit below operate's own bytes, the Front grant and
-// the keep has no share: that is a hosting refusal.
 fn serve_share(take config: runner.PlaceConfig[(), (), (), ()]) -> Result[u64, runner.StartError] {
     let operating = int.saturating_add(runner.operate_bytes(config)?, runner.front_bytes(config)?)
     let held = int.saturating_add(int.saturating_add(operating, runner.PLACE_KEEP), config.n_place)
@@ -1199,9 +1125,6 @@ fn test_platform_serve_budgets(
     }
     serve_fits(serve_budget_config(runner.memory_backing(), c, r, tasks, n, trace_sink), tasks)?
     serve_fits(serve_budget_config(runner.temp_backing(d), c, r, tasks, n, trace_sink), tasks)?
-    // RUNNER-SPEC "Store sizes": the share is the root limit − operate_bytes − the Front
-    // grant − the keep (PLACE_KEEP and the Template's n_place), and Store's Shortage at that share is the
-    // refusal. An 8 MiB child leaves this config less than a Memory store's floor.
     let limited = serve_budget_config(runner.memory_backing(), c, r, tasks, n, trace_sink)
     let sizing = task.spawn(
         tasks,
@@ -1231,12 +1154,6 @@ fn test_platform_serve_budgets(
     }
 }
 
-// §14.2, §14.9 "Shape": `max_places` bounds the sessions a host lists, so every create
-// under it is listed. The law's sessions have keys at Store's ROW_KEY_LIMIT (4,090 non-zero
-// bytes encode to 4,092), and its session store options keep `disk_options`' 1 MiB
-// resident limit. Wrong implementation: the catalog opens on the session store's
-// options, so a create far below `max_places` is refused once its rows pass that
-// limit (2815's N=4,000 run: create 2,059 refused `Failed("commit")`).
 const CREATES: u64 = 256u64
 
 fn long_key(i: u64) -> Bytes {
@@ -1375,8 +1292,6 @@ fn create_shard_session(d: local.Door, key: Bytes) -> u64 waits {
     result.unwrap(local.create(d, clone(key), take seed))
 }
 
-// A waits for B's token without yielding. B waits for a direct request from A
-// and replies with 41. The 42 can only come from concurrent place execution.
 fn local_units_run_together(
     parent: Dir,
     c: Clock,
@@ -1453,7 +1368,6 @@ fn local_units_run_together(
     let Spinner(take back) = result.unwrap(conn.receive(reports)) else {
         return Error("local: the spinner did not enter its poll loop")
     }
-    // Relay only the running spinner's reply handle. The token is sent by B.
     result.unwrap(conn.send(go, take back))
     let first = result.unwrap(conn.receive(reports))
     let second = result.unwrap(conn.receive(reports))
@@ -1485,9 +1399,6 @@ fn sized_shard_place(
     Ok(take settings)
 }
 
-// The large place adds 63 MiB to the small one's charge. The small place
-// already costs over 1 MiB in fixed charges and fits in the 64 MiB share.
-// Thus the large one costs more than 64 MiB and at most 127 MiB.
 fn local_shard_full(
     parent: Dir,
     c: Clock,
@@ -1694,9 +1605,6 @@ fn local_units_zero(
     }
 }
 
-// §14.9: a route starts only the session it names. Wrong implementation: a host that wakes
-// its co-hosted children together, answers a parked session with its sibling's lease, or
-// ends a serving child when its sibling unloads.
 fn local_sibling_stays_parked(
     parent: Dir,
     c: Clock,
@@ -1845,10 +1753,6 @@ fn pin_place(
     Ok(local_config(supplied, small_place, schema, runner.Stop(lag_ms: 0u64, grace_ms: 2000u64)))
 }
 
-// §14.9 / §14.11: live child pre-admission writer hook sets/replaces/removes named
-// application pins and runs budgeted projections over pinned snapshots without cold-reopening
-// the Store, refusing absent/mismatched pins and over-budget projections while keeping shard
-// budget accounting exact.
 fn local_live_pin_and_projection(
     parent: Dir,
     clock: Clock,
@@ -1859,7 +1763,6 @@ fn local_live_pin_and_projection(
 ) -> Result[(), String] waits {
     let run = start_local(parent, pin_place, 60000u64, clock, random, tasks, net, trace_sink)
     let door = local.copy_door(run.door)
-    // Cold session is Busy; unlisted session is Unknown.
     match local.set_pin(door, A, string.from("cold")) {
         Error(Busy) => (),
         _ => {
@@ -1907,7 +1810,6 @@ fn local_live_pin_and_projection(
         let _ = end_local(parent, take run)
         return Error("live set_pin returned unexpected proof")
     }
-    // Advance live head past the pinned snapshot.
     let _ = ping_call(client, wanted, wanted[0u64], 2u64, 3u64)
     let _ = ping_call(client, wanted, wanted[0u64], 3u64, 4u64)
     let live_v3 = ping_call(client, wanted, wanted[1u64], 4u64, 3u64)
@@ -1940,7 +1842,6 @@ fn local_live_pin_and_projection(
         let _ = end_local(parent, take run)
         return Error("pinned projection did not isolate pre-pin state")
     }
-    // Mismatched expected version is refused PinMismatch(want, actual).
     match local.project_pin(
         door,
         A,
@@ -1959,7 +1860,6 @@ fn local_live_pin_and_projection(
             return Error("expected PinMismatch on wrong expected_version")
         },
     }
-    // Absent pin is refused PinAbsent on both project_pin and unpin.
     match local.project_pin(door, A, string.from("absent"), None, 262144u64, clone(read_sum)) {
         Error(PinAbsent(name)) if name == "absent" => (),
         _ => {
@@ -1978,8 +1878,6 @@ fn local_live_pin_and_projection(
             return Error("expected PinAbsent on missing unpin")
         },
     }
-    // Budget accounting: 0 budget refused Failed; exceeding shard room refused Full; task OOM
-    // caught and refunded cleanly without disturbing the live Place.
     match local.project_pin(door, A, string.from("s0-base"), None, 0u64, clone(read_sum)) {
         Error(Failed(_)) => (),
         _ => {
@@ -2015,7 +1913,6 @@ fn local_live_pin_and_projection(
             return Error("expected Full when projection exceeds its task budget")
         },
     }
-    // Replacing the pin advances to the post-pin head and shard budget remains refunded.
     let proof1 = match local.set_pin(door, A, string.from("s0-base")) {
         Ok(p) => p,
         Error(_) => {
@@ -2053,7 +1950,6 @@ fn local_live_pin_and_projection(
         let _ = end_local(parent, take run)
         return Error("replaced pin projection did not include post-pin writes")
     }
-    // Unpinning removes the pin; subsequent reads and unpins are PinAbsent.
     match local.unpin(door, A, string.from("s0-base")) {
         Ok(()) => (),
         Error(_) => {
@@ -2072,7 +1968,6 @@ fn local_live_pin_and_projection(
             return Error("expected PinAbsent after unpin")
         },
     }
-    // Verify the live Place never unloaded or cold-reopened across the entire sequence.
     let m = local.marks(door, A)
     let _ = runner.wire_client.close(take client)
     let _ = take held

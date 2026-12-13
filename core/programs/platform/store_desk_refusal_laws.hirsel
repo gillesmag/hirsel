@@ -1,6 +1,3 @@
-// #27: `hirsel store stats` over a Directory that holds no store prints the Store's own refusal
-// through `store.refusal_text`, with its meaning, not the bare variant name `refusal_name` gives.
-// Oracle: the refusal `store.prepare` returns for the same directory.
 @test
 fn desk_stats_prints_the_full_store_refusal(d: Dir, c: Clock) -> Result[(), store.Error] waits {
     let empty = host.read_only(place_law_scratch(d, "desk-refusal-"))

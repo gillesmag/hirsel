@@ -1,8 +1,3 @@
-// Operator group names survive retirement. A seated child stays indexed for withdrawal
-// until its seat is released. A class name also survives withdrawal,
-// so a relay that missed the change can still export it on its next inventory pass. Classes
-// come before groups, so a child's parent is known before the child, and a class child with no
-// assignment row is absent: it has no seat to report (fleet.md FLT-10 "Registration").
 fn next_registration(
     mut h: Host,
     cursor: Option[operator.RegistrationKey],
@@ -73,7 +68,6 @@ fn next_registration(
     Ok(RegistrationAnswer(None))
 }
 
-// One group's registration row: its facts while it is registered, and its class seat.
 fn registration_of_group(
     h: Host,
     reader: store.Reader,

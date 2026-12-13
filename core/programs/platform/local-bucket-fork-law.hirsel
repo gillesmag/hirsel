@@ -1,6 +1,3 @@
-// A real local Bucket journal/pooled object link, not a simulated writer.
-// The two services and all their keys have disjoint roots. The child starts
-// at a verified standalone foundation; its first claim seats it on its own stream.
 @test
 fn test_local_bucket_streamed_fork_independence(
     d: Dir,
@@ -124,7 +121,6 @@ fn local_fork_put_recipe(mut client: s3.Client) -> Result[Inline[u8, 32], s3.Err
     list.append(mut raw, b"\x00\x0cx86_64-linux")
     list.append(mut raw, b"\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00")
     list.append(mut raw, b"\x00\x00\x00\x00")
-    // Name the v16, normal-form 13 activation independently of Store's recipe reader.
     let hash = store.code_content_hash("hirsel.release-recipe.v16", raw)
     let mut hash_bytes: Bytes = list.with_capacity(32)
     for b in hash {
@@ -266,9 +262,6 @@ fn check_local_bucket_streamed_fork(
         fail("checkpoint selected for another tenant")
     }
     source.checkpoint.tenant = take tenant
-    // L10 (G-103 §4): a point reader on a real fork link whose request falls outside the
-    // link's terms (the parent's own prefix, outside `place/9/`) is answered
-    // Fatal(Malformed) by the helper and ends the fork Denied.
     let (place_worker, place_helper) = local_fork_link_pair(net, c)
     let (code_worker, code_helper) = local_fork_link_pair(net, c)
     let read: store.ForkRole = RoleRead(9)
@@ -316,9 +309,6 @@ fn check_local_bucket_streamed_fork(
         reseal: ceiling,
         pool: None,
     )
-    // L10 (G-103 §4): a founder (plan and found alike) whose request falls outside its
-    // fork link's terms is answered Fatal(Malformed) by the helper, which the founder maps
-    // through `bucket_founder_refusal` to terminal Denied, with zero writes to the child.
     let (plan_place_worker, plan_place_helper) = local_fork_link_pair(net, c)
     let (plan_code_worker, plan_code_helper) = local_fork_link_pair(net, c)
     let plan_role: store.ForkRole = RolePlan(9)
@@ -438,8 +428,6 @@ fn check_local_bucket_streamed_fork(
     )
     place_law_put(mut cold, reopened, 3, 31) ?=> Store
     local_fork_cut(mut cold) ?=> Store
-    // An attached writer reclaims through its journal's background pass,
-    // not the offline preview/purge door, which refuses attached heads.
     let mut erased = false
     for _ in 0u64 .. 64 {
         let fetching = s3.deadline_after_ms(dst, 10000)
@@ -474,7 +462,6 @@ fn local_fork_link_pair(n: Net, c: Clock) -> (Socket, Socket) waits {
     (take worker, take helper)
 }
 
-// A fork worker's client on its link end, at `prefix` (G-103 C1: no credential).
 fn local_fork_link_client(
     tasks: Tasks,
     c: Clock,
@@ -510,7 +497,6 @@ fn local_fork_open_child(
 
 fn erase_local_fork_source(mut src: s3.Client) waits {
     let mut page: List[s3.Entry] = list.with_capacity(32)
-    // Unbounded: drain the disposable parent's prefix, including its journal.
     loop forever {
         list.clear(mut page)
         let listing = s3.deadline_after_ms(src, 10000)

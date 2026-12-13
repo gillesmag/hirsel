@@ -1,26 +1,5 @@
-// Module fleet_control (package fleet): the Fleet controller as a process, and the client
-// that asks it (docs/spec/fleet.md FLT-4 "The controller process").
-//
-// `main` is `hirsel fleet control`. Its working directory is the controller's state
-// directory: `store` holds the durable roster, the control table, the delivery table and
-// the controller incarnation, `identity` holds the link identity `key.der` and `cert.der`
-// and the Fleet's assignment key `assign.der` and `assign.pub`, and `fleet.sock` is the
-// operator socket. The launcher hands every setting over as an argument and the Fleet's
-// bucket as bucket rights; this process reads nothing from its environment. Each start
-// commits the next controller incarnation before it opens a link, so a receipt an earlier
-// process issued never names the process that answers now.
-//
-// The arguments, each in its place and empty when unset: LISTEN, the encoded
-// `STATE/identity/dns.hcfg` steering, the Fleet worker recovery recipient in hex, and for
-// the restricted controller `1` when it serves the founder, then its control Store
-// bootstrap (`shared_control`). The move outbox and history limits are the final two
-// arguments. An empty field leaves the move kernel's default in effect.
-//
-// `ask` is `hirsel fleet status`, `drain`, `remove` and `invite`. Every exchange is one
-// connection carrying one `live.OperatorAsk` frame and one `live.OperatorAnswer` frame.
 const FRAME: u64 = 1048576u64
 
-// One controller turn drives the links this long before it reads operator requests.
 const TURN_NS: u64 = 5000000u64
 
 const EXCHANGE_MS: u64 = 5000u64
@@ -29,7 +8,6 @@ const ACCEPT_BACKOFF_MS: u64 = 50u64
 
 const POLL_NS: u64 = 200000000u64
 
-// A wait gives up after this many polls in a row found no controller.
 const POLL_MISSES: u64 = 25u64
 
 type Request: send {
@@ -48,8 +26,6 @@ fn within(c: Clock, ms: u64) -> Until {
     At(c, std.clock.deadline_after_ms(host.mono_ns(c), ms))
 }
 
-// Posts each connection's one request with the half its answer goes out on. A connection
-// that sends no whole request in time is dropped; the listener admits only the owner's UID.
 fn accept_operators(take seed: Accepter) -> () waits {
     let Accepter(listener: take listener, placement, clock: clock, to: take to) = take seed
     let mut l = take listener
@@ -99,7 +75,6 @@ fn reply(mut output: WriteHalf, answer: live.OperatorAnswer, c: Clock) waits {
     }
 }
 
-// Commits the next controller incarnation and returns it once it is durable.
 fn next_incarnation(mut db: store.Db, cell: store.Cell[u64]) -> Option[u64] waits {
     let Ok(
         take ran,
@@ -131,8 +106,6 @@ fn refuse(err: Stderr, command: String, text: String, status: u8) -> Exit waits 
     cli_support.refuse(err, "hirsel fleet \(command)", text, status)
 }
 
-// The Fleet's assignment key: `assign.der` is the PKCS#8 Ed25519 private key and
-// `assign.pub` its 32 raw public bytes, the value hosts pin at enrollment.
 fn read_signer(d: Dir, r: Random) -> Option[live.Signer] waits {
     let mut raw: Bytes = list.new()
     if let Error(_) = std.file.read(d, mut raw, "assign.der") {
@@ -148,7 +121,6 @@ fn read_signer(d: Dir, r: Random) -> Option[live.Signer] waits {
     live.signer(take key, take public, r)
 }
 
-// The argument at `index`, or None when it is absent or empty.
 fn argument(argv: Args, index: u64) -> Option[String] {
     match args.get(argv, index) {
         Some(text) if string.byte_len(text) != 0u64 => Some(string.from(text)),
@@ -156,25 +128,18 @@ fn argument(argv: Args, index: u64) -> Option[String] {
     }
 }
 
-// `fleet.place.host_max`'s largest value (docs/operator-settings.md).
 const PLACE_HOST_MAX_LIMIT: u64 = 1048576
 
-// `fleet.place.batch`'s largest value (docs/operator-settings.md).
 const PLACE_BATCH_LIMIT: u64 = 1024
 
-// `fleet.control.head_clients`'s largest value (docs/operator-settings.md).
 const CONTROL_HEAD_CLIENTS_LIMIT: u64 = 4096
 
-// `fleet.control.background`'s largest value (docs/operator-settings.md).
 const CONTROL_BACKGROUND_LIMIT: u64 = 64
 
-// `fleet.control.cold_heads_per_s`'s largest value (docs/operator-settings.md).
 const CONTROL_COLD_HEADS_PER_S_LIMIT: u64 = 1000
 
-// `fleet.horizon.time_reserve_ms`'s largest value (docs/operator-settings.md).
 const HORIZON_TIME_RESERVE_MS_LIMIT: u64 = 600000
 
-// Parse one bounded unsigned integer: `min` through `max`.
 fn parse_bounded(text: String, min: u64, max: u64) -> Option[u64] {
     if string.byte_len(text) == 0u64 {
         return None
@@ -188,20 +153,16 @@ fn parse_bounded(text: String, min: u64, max: u64) -> Option[u64] {
     Some(count)
 }
 
-// A count setting the launcher passes at `index`: 1 through `max`.
 fn count_arg(argv: Args, index: u64, max: u64) -> Option[u64] {
     let text = argument(argv, index)?
     parse_bounded(text, 1u64, max)
 }
 
-// A non-negative count setting the launcher passes at `index`: 0 through `max`.
 fn zeroable_count_arg(argv: Args, index: u64, max: u64) -> Option[u64] {
     let text = argument(argv, index)?
     parse_bounded(text, 0u64, max)
 }
 
-// The Fleet bucket the launcher gave this controller as bucket rights
-// (docs/operator-settings.md `fleet.bucket.*`).
 fn controller_places(c: Clock) -> Result[live.FleetBucket, String] waits {
     let Some((net, take bucket, cred)) = runner.fleet_bucket_rights() else {
         return Error("fleet.bucket.endpoint")
@@ -283,7 +244,6 @@ fn dns_steering(encoded: String, clock: Clock) -> Option[DnsSteering] waits {
         return None
     }
     let edges = edge_addresses(rows)?
-    // A synchronous provider has applied every change it accepted.
     let propagation_ms = match view provider {
         Cloudflare(..) => 0u64,
         Route53(..) => steering.ROUTE53_PROPAGATION_MS,
@@ -293,7 +253,6 @@ fn dns_steering(encoded: String, clock: Clock) -> Option[DnsSteering] waits {
             let held = runner.dns_right(runner.secret_rights(), label)?
             Cloudflare(dns_cloudflare.Provider(zone_id: take zone_id, token: take held, ttl: 60u32))
         },
-        // The key pair is a credential right; it is static, so one fetch holds.
         Route53(take hosted_zone) => {
             let cred = runner.dns_cred(label)?
             let Ok(take credentials) = std.cred.credentials(cred, within(clock, 5000u64)) else {
@@ -609,7 +568,6 @@ pub fn main(
     let Ok(own) = host_links.bootstrap(hub) else {
         return Error(refuse(err, "control", "cannot admit the controller", 70u8))
     }
-    // The roster keeps one identity per node: another key or an older incarnation refuses.
     if let Error(_) = host_links.admit(mut hub, mut db, cell, own) {
         return Error(refuse(
             err,
@@ -890,9 +848,6 @@ pub fn main(
     }
 }
 
-// Hosts' wants, then queued operator Placements, commit into one round and are answered
-// after its one durable wait. Any other ask, or a second command for a Place of the round,
-// closes the round first.
 fn service_requests(
     from: Receiver[Request],
     mut control: live.Control,
@@ -935,7 +890,6 @@ fn service_requests(
     Ok(())
 }
 
-// Send each operator its Placement's answer.
 fn send_answers(take answered: List[(WriteHalf, platform.operator.Answer)], c: Clock) waits {
     for take pending in take answered {
         let (take output, wire) = take pending
@@ -1085,7 +1039,6 @@ fn write_node_json(w: std.json.Writer, mut out: String, depth: u64, s: live.Drai
     )
 }
 
-// The name `hirsel fleet status` gives a reason a Place stayed awake (RUNNER-SPEC §14.4).
 fn awake_word(why: runner.AwakeWhy) -> String {
     match why {
         Session => "session",
@@ -1126,7 +1079,6 @@ fn push_node_text(mut out: String, s: live.DrainStatus) {
     }
 }
 
-// The bucket the controller runs with, as `fleet.bucket.*` named it at start.
 fn write_bucket_json(
     w: std.json.Writer,
     mut out: String,
@@ -1206,7 +1158,6 @@ fn write_disruption(
     )
 }
 
-// An Unprotected Fleet (G-82) leads with its bucket rule's text.
 fn status_text(
     bucket: platform.operator.BucketCoordinates,
     unprotected: Option[String],
@@ -1279,8 +1230,6 @@ fn status_text(
     take out
 }
 
-// One drain line. `accepted` and `completed` are the record's own facts, so a caller that
-// stops waiting still holds the receipt that rereads it.
 fn drain_text(receipt: live.DrainReceipt, s: live.DrainStatus, json: bool) -> String {
     let mut out = string.from("")
     if json {
@@ -1508,8 +1457,6 @@ pub fn removal_wait_complete(phase: live.RemovalPhase, has_window: bool, wait: u
     phase == Removed || wait == 0u8 || (wait == 1u8 && has_window)
 }
 
-// A plain `--wait` ends at a pin with a positive window or at `Removed`. The latter
-// is the only success for `--wait=erased`, whose timeout reports E.
 fn ask_remove(
     n: Net,
     c: Clock,
@@ -1656,8 +1603,6 @@ fn ask_invite(
     }
 }
 
-// `revoke FORMAT NODE`: the controller commits the revocation before it answers, and
-// a revoked node answers the same again.
 fn ask_revoke(
     n: Net,
     c: Clock,
@@ -1741,13 +1686,6 @@ fn ask_revoke(
     }
 }
 
-// `status FORMAT`, `drain FORMAT NODE MODE LIMIT_MS`, `restore-source FORMAT PLACE`,
-// `revoke FORMAT NODE` or `invite ...`, as
-// `hirsel fleet` passes them: FORMAT
-// is `json` or `text`, MODE is `wait` or `once`, and a zero limit waits without end. A drain
-// prints its acceptance at once. A wait then rereads the record by its receipt, one
-// connection per read, until the record is completed, so a lost connection costs one poll
-// and a restarted controller refuses the old receipt instead of answering for it.
 pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
     let (Some(verb), Some(format)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
         return Error(refuse(err, "status", "expected a Fleet operator command and a format", 64u8))

@@ -23,7 +23,6 @@ pub type Offer[H: key + shareable, R: key + shareable]: codec + send {
     principals: List[u64]
 }
 
-/// Identity covered by the shell's versioned handle and authenticated tag.
 pub type Checkout[H: key + shareable, R: key + shareable]: codec + key + send {
     credit: Credit[H, R],
     principal: u64,

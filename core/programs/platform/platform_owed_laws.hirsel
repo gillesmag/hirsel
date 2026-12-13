@@ -1,12 +1,7 @@
-// L-OW3: the host tells the operator a Store's owed work (STORE-SPEC §1.16 "Who is told";
-// RUNNER-SPEC §12.5 "Owed work to the host"; fleet.md "Owed work"), over the rig of
-// platform_laws.hirsel.
-
 fn owed_entry(take duty: store.Duty, cause: store.OwedCause) -> store.Owed {
     store.Owed(duty: take duty, cause: cause)
 }
 
-// `PlaceOwed` as a serving head sends it: the codec of its `Attention.owed`.
 fn place_owed_reply(entries: List[store.Owed]) -> runner.HostReply {
     let codec: std.codec.Codec[List[store.Owed]] = std.codec.of()
     let mut body: Bytes = list.new()
@@ -14,8 +9,6 @@ fn place_owed_reply(entries: List[store.Owed]) -> runner.HostReply {
     PlaceOwed(body)
 }
 
-// One `WorkloadAsk` for the serving group `name`, its RSS sample answered `answer_after_ns`
-// after the ask, so the answer leaves at that later monotonic time.
 fn owed_row(
     mut r: Rig,
     take name: String,
@@ -71,11 +64,6 @@ fn owing_is(
     seen == want
 }
 
-// L-OW3 (STORE-SPEC §1.16 "Who is told"; RUNNER-SPEC §12.5 "Owed work to the host"): a
-// serving child's owed list reaches `Workload.owed` in its order, each duty aged on the
-// host's monotonic clock from when the host first held it, to answer time. A changed
-// cause keeps the age; a duty that clears and returns starts again; the child's end drops
-// the list; health stays Serving throughout.
 @test
 fn workload_lists_owed_work_aged_by_the_host_clock(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -103,15 +91,12 @@ fn workload_lists_owed_work_aged_by_the_host_clock(c: Clock, rnd: Random) -> Res
         },
         "L-OW3: owed work changed the group's health",
     )
-    // Reclaim since t0 (3 s + 2 s + 1 s to the answer), Scrub since t0 + 3 s.
     expect(
         list.len(owing.owed) == 2u64
             && owing_is(owing.owed[0u64], ReclaimDuty, CapacityCause, 6000u64)
             && owing_is(owing.owed[1u64], ScrubDuty, CorruptCause, 3000u64),
         "L-OW3: the owed list, its causes or its ages did not follow the host clock",
     )
-    // A second serving child of the group (a cutover candidate) sends its own
-    // list. It neither hides the running child's list nor silences its later sends.
     let Serving(live_gen) = live.role else {
         fail("L-OW3: the group's child is not a serving child")
     }
@@ -125,7 +110,6 @@ fn workload_lists_owed_work_aged_by_the_host_clock(c: Clock, rnd: Random) -> Res
             && owing_is(beside.owed[1u64], ScrubDuty, CorruptCause, 3000u64),
         "L-OW3: another serving child's list replaced the running child's",
     )
-    // That child's end takes its list with it, and leaves the running child's.
     feed(
         mut r,
         [
@@ -160,8 +144,6 @@ fn workload_lists_owed_work_aged_by_the_host_clock(c: Clock, rnd: Random) -> Res
     Ok(())
 }
 
-// A new control session clears owed work even for the child the inventory adopts.
-// The launcher can replay its list, which starts a fresh age on the host clock.
 @test
 fn owed_rollup_restarts_at_a_new_control_inventory(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -216,7 +198,6 @@ fn owed_rollup_restarts_at_a_new_control_inventory(c: Clock, rnd: Random) -> Res
     Ok(())
 }
 
-// One journal helper ask on session `session` at monotonic time `mono_ns`.
 fn owed_journal(mut r: Rig, session: u64, take ask: journal_wire.Ask, mono_ns: u64) waits {
     let (to, from): (Sender[journal_wire.Answer], Receiver[journal_wire.Answer]) = channel.new(1)
     let _ = journal_request(mut r.h, session, take ask, take to, mono_ns)
@@ -225,9 +206,6 @@ fn owed_journal(mut r: Rig, session: u64, take ask: journal_wire.Ask, mono_ns: u
     }
 }
 
-// L-OW3, the host stream (fleet.md "Owed work"): the helper's parts replace the list only
-// at the final part, `Node.stream_owed` ages each entry on the host clock to answer time,
-// and a new helper connection clears it.
 @test
 fn node_lists_stream_owed_work_from_its_helper(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -250,7 +228,6 @@ fn node_lists_stream_owed_work_from_its_helper(c: Clock, rnd: Random) -> Result[
     expect(list.len(partial.stream_owed) == 0u64, "L-OW3: a part before the final one was listed")
     owed_journal(mut r, 5u64, Owed([owed_entry(StreamSettle(second_id), Permanent)], true), t0)
     r.now.mono_ns = t0 + 4u64 * SECOND_NS
-    // `observe_answer` answers 2 s after it asks: 6 s since the list arrived.
     let NodeAnswer(node) = observe_answer(mut r, NodeAsk) else {
         fail("L-OW3: no node answer")
     }
@@ -280,14 +257,11 @@ fn node_lists_stream_owed_work_from_its_helper(c: Clock, rnd: Random) -> Result[
     Ok(())
 }
 
-/// bug: `Node.resident_bytes` and `Node.wanted_bytes` stay 0, or a cleanly parked Place loses its planned bytes on cold eviction or keeps them past `fleet.score.window_s`, or `Node.capacity_bytes` is unset, or `DeployHold` is not counted in `Node.awake`, or Catalog bucket failures log unbounded per-Place lines instead of one line per `BUCKET_LOG_NS` plus a recovery line.
-/// oracle: SPEC 9424 §11.7 & §11.9: an open Place with planned bytes contributes to `resident_bytes` and `wanted_bytes`; on clean stop `resident_bytes` drops to 0 while `wanted_bytes` retains its planned bytes across cold eviction (`hot == 0`) for `< fleet.score.window_s` and drops to 0 once `fleet.score.window_s` passes; `capacity_bytes` matches the configured budget; `fleet.score.window_s` enforces 60..=86400; `PlaceAwake(DeployHold)` is counted in `Node.awake`; Catalog bucket failures aggregate into one line per `BUCKET_LOG_NS` with counts by class and at most 3 example Place numbers, followed by one recovery line after a quiet window.
 @test
 fn node_view_planned_bytes_decay_deploy_hold_and_bucket_log(
     c: Clock,
     rnd: Random,
 ) -> Result[(), ()] waits {
-    // 1. `fleet.score.window_s` accepts 60..=86400 and refuses outside.
     for bad in [0u64, 59u64, 86401u64] {
         let mut cfg = settings(Some(4u64), Some(1000u64))
         cfg
@@ -314,7 +288,6 @@ fn node_view_planned_bytes_decay_deploy_hold_and_bucket_log(
         ))
         expect(result.is_ok(resolve(cfg)), "SC: valid fleet.score.window_s was refused")
     }
-    // 2. Planned bytes while open, retained across cold eviction, then decayed past window_s.
     let mut cfg = settings(Some(4u64), Some(1000u64))
     cfg
         .fleet = Some(FleetSettings(
@@ -362,8 +335,6 @@ fn node_view_planned_bytes_decay_deploy_hold_and_bucket_log(
             && open_node.awake[0u64] == (DeployHold, 1u64),
         "SC: open node view did not report capacity, planned bytes, and DeployHold",
     )
-    // Clean idle stop parks the Place and evicts `Vol` (`hot == 0`), while `wanted_bytes`
-    // keeps `mem_bytes` for `< 60 s` and drops to 0 once `60 s` pass.
     let stop_at = r.now.mono_ns
     idle_stop(mut r, "sc_g", None)
     let NodeAnswer(parked_node) = observe_answer(mut r, NodeAsk) else {
@@ -376,7 +347,6 @@ fn node_view_planned_bytes_decay_deploy_hold_and_bucket_log(
             && list.len(parked_node.awake) == 0u64,
         "SC: cleanly parked cold Place did not retain wanted_bytes or clear resident_bytes/awake",
     )
-    // Advance past `fleet.score.window_s` (60 s): `wanted_bytes` decays to 0.
     r.now.mono_ns = stop_at + 60u64 * SECOND_NS
     let NodeAnswer(decayed_node) = observe_answer(mut r, NodeAsk) else {
         fail("SC: no decayed node answer")
@@ -385,8 +355,6 @@ fn node_view_planned_bytes_decay_deploy_hold_and_bucket_log(
         decayed_node.resident_bytes == 0u64 && decayed_node.wanted_bytes == 0u64,
         "SC: parked Place wanted_bytes did not decay after fleet.score.window_s",
     )
-    // 3. Catalog aggregated bucket logging: one line per `BUCKET_LOG_NS` with class counts
-    // and at most 3 example Place numbers, then one recovery line after a quiet window.
     let t0 = r.now.mono_ns
     bucket_failed(mut r.h.bucket_log, "io", 11u64, t0)
     bucket_failed(mut r.h.bucket_log, "io", 12u64, t0 + SECOND_NS)

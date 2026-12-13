@@ -1,13 +1,5 @@
-// Garage-style O(page) `ListObjectsV2` over `store.range`:
-// - `key_after_prefix` bytewise successor for exact range bounds & delimiter skipping
-// - `[` (inclusive) / `]` (exclusive) base64 continuation tokens (Garage `list.rs`)
-// - `max-keys + 1` lookahead so `IsTruncated` is exact without extra pages
-// - Strict no-progress guard on cursor advancement
-
 const MAX_KEYS_LIMIT: u64 = 1000
 
-/// Returns the smallest byte sequence strictly greater than every key that begins with `prefix`,
-/// or `None` if `prefix` is empty or consists solely of `0xff` bytes.
 pub fn key_after_prefix(prefix: Bytes) -> Option[Bytes] {
     let mut i = list.len(prefix)
     while i > 0u64 {
@@ -22,7 +14,6 @@ pub fn key_after_prefix(prefix: Bytes) -> Option[Bytes] {
     None
 }
 
-/// Cursor bound decoded from a base64 continuation token (`[` inclusive, `]` exclusive).
 pub type ListCursor: send = Inclusive(Bytes) | Exclusive(Bytes)
 
 pub fn encode_cursor(cursor: ListCursor) -> String {
@@ -121,7 +112,6 @@ fn cursor_advances(prev: ListCursor, next: ListCursor) -> bool noalloc {
     }
 }
 
-/// Runs O(page) `ListObjectsV2` inside an active `store.Tx` over `objects`.
 pub fn list_objects_tx(
     tx: store.Tx,
     objects: store.Table[ObjectKey, ObjectRow],
@@ -166,11 +156,9 @@ pub fn list_objects_tx(
 
     let upper_bytes = key_after_prefix(prefix_bytes)
     let mut cursor = take initial_cursor
-    // Clamp cursor below prefix up to Inclusive(prefix).
     if order.compare(cursor_bytes(cursor), prefix_bytes) == Less {
         cursor = Inclusive(clone(prefix_bytes))
     }
-    // If cursor is already at or beyond upper_bytes, return empty page immediately.
     if let Some(hi) = view upper_bytes {
         let cmp = order.compare(cursor_bytes(cursor), hi)
         if cmp == Greater || cmp == Equal {
@@ -231,7 +219,6 @@ pub fn list_objects_tx(
                             break
                         },
                         None => {
-                            // Common prefix reached max byte space; no further keys can match.
                             break
                         },
                     }
@@ -275,7 +262,6 @@ pub fn list_objects_tx(
     )))
 }
 
-/// Renders a `ListPage` as S3 `ListBucketResult` XML.
 pub fn render_list_xml(bucket: String, page: ListPage) -> String {
     let mut xml = string.from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">",

@@ -104,7 +104,6 @@ pub fn common() -> u64 {
     list.fill(mut wire, 65536, 0xa5)
     let payload: Bytes = decoded(wire)
     returned(compute.abi8_bytes(take payload), wire)
-    // Native stdout from compute.native_fingerprint, first checked in lane 3767.
     returned(
         compute.abi9_fingerprint(),
         b"\x20\x00\x00\x00\x5d\x18\xb8\x43\x4e\x11\xfc\xfc\xdc\xf9\xd3\xfa\xce\xa2\xc8\x88\x78\x36\x3f\x1d\x1f\x8e\x05\x0b\x1f\xa9\x6a\xeb\x53\x42\x02\x1e",

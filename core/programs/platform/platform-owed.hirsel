@@ -1,13 +1,3 @@
-// Owed work the host tells its operator (STORE-SPEC §1.16 "Who is told"). A serving child's
-// head sends its `Attention.owed` list as `PlaceOwed` on each change (RUNNER-SPEC §12.5
-// "Owed work to the host"); the Fleet journal helper sends `journal_owed` as the journal ask
-// `Owed` (fleet.md "Owed work"). The host keeps each list in volatile state with the
-// monotonic time it first held each duty, one list per serving child, and answers the
-// running child's as `Workload.owed` and the stream's as `Node.stream_owed`. Nothing here
-// changes health, readiness or admission.
-
-// One owed duty as the host holds it: `key` is the duty's codec bytes, which identify it
-// across lists; `since_ns` is when the host first held it, kept across a change of cause.
 type HeldDuty {
     duty: store.Duty,
     key: Bytes,
@@ -15,8 +5,6 @@ type HeldDuty {
     since_ns: u64,
 }
 
-// One serving child's list, by the child's generation. A group holds one per serving child
-// that owes work: a cutover candidate runs beside the group's serving child.
 type HeldOwed {
     gen: u64,
     entries: List[HeldDuty],
@@ -29,8 +17,6 @@ fn duty_key(duty: store.Duty) -> Bytes {
     body
 }
 
-// The fresh list in its own order, each duty dated from the held list when it was
-// already held, else from `mono_ns`.
 fn hold_owed(held: List[HeldDuty], take fresh: List[store.Owed], mono_ns: u64) -> List[HeldDuty] {
     let mut out: List[HeldDuty] = list.with_capacity(list.len(fresh))
     for take entry in fresh {
@@ -50,9 +36,6 @@ fn hold_owed(held: List[HeldDuty], take fresh: List[store.Owed], mono_ns: u64) -
     out
 }
 
-// `PlaceOwed(body)` from the serving child `gen` of group `name`: it replaces that child's
-// list and no other child's. An empty list holds nothing, and a list that does not decode
-// is dropped.
 fn place_owed(mut h: Host, name: String, gen: u64, body: Bytes, mono_ns: u64) {
     let codec: std.codec.Codec[List[store.Owed]] = std.codec.of()
     let Ok(take fresh) = std.codec.decode(codec, body) else {
@@ -75,7 +58,6 @@ fn place_owed(mut h: Host, name: String, gen: u64, body: Bytes, mono_ns: u64) {
     vol_put(mut h, name, take v)
 }
 
-// The serving child `gen` of group `name` ended: its list goes with it.
 fn owed_ended(mut h: Host, name: String, gen: u64) {
     let mut v = vol_read(h, name)
     let mut kept: List[HeldOwed] = list.new()
@@ -91,7 +73,6 @@ fn owed_ended(mut h: Host, name: String, gen: u64) {
     vol_put(mut h, name, take v)
 }
 
-// The operator's view of a held list at `mono_ns`; `outgoing` ages it to answer time.
 fn owing_of(entries: List[HeldDuty], mono_ns: u64) -> List[operator.Owing] {
     let mut out: List[operator.Owing] = list.with_capacity(list.len(entries))
     for e in entries {
@@ -107,7 +88,6 @@ fn owing_of(entries: List[HeldDuty], mono_ns: u64) -> List[operator.Owing] {
     out
 }
 
-// The owed work of the group's running serving child; none once it has ended.
 fn workload_owed(v: Vol, mono_ns: u64) -> List[operator.Owing] {
     if let Some(run) = v.run {
         for held in v.owed {
@@ -119,8 +99,6 @@ fn workload_owed(v: Vol, mono_ns: u64) -> List[operator.Owing] {
     list.new()
 }
 
-// The node counts each duty of each serving generation, including candidates,
-// and the host stream. Identical duties in different generations still count twice.
 fn node_owed_count(h: Host) -> u64 {
     let mut count = list.len(h.journal.owed)
     for (_, v) in h.vol {
@@ -168,8 +146,6 @@ fn wire_cause(cause: store.OwedCause) -> operator.OwedCause {
     }
 }
 
-// One part of the journal helper's `Owed` ask. Parts gather until the final one, which
-// replaces the stream's list (fleet.md "Owed work").
 fn journal_owed_part(mut h: Host, take part: List[store.Owed], whole: bool, mono_ns: u64) {
     for take entry in part {
         list.push(mut h.journal.owed_parts, take entry)
@@ -181,16 +157,12 @@ fn journal_owed_part(mut h: Host, take part: List[store.Owed], whole: bool, mono
     }
 }
 
-// `PlaceAwake(why)` from the serving child `gen` of group `name` (SPEC 9424 §11.9): its idle
-// deadline came due and `why` kept it up. The latest report stands until the child ends.
 fn place_awake(mut h: Host, name: String, gen: u64, why: runner.AwakeWhy) {
     let mut v = vol_read(h, name)
     v.awake = Some((gen, why))
     vol_put(mut h, name, take v)
 }
 
-// Per reason, the running serving children whose latest report names it, for `Node.awake`.
-// A report from a child that has since ended counts for nothing.
 fn awake_counts(h: Host) -> List[(runner.AwakeWhy, u64)] {
     let mut out: List[(runner.AwakeWhy, u64)] = list.new()
     for (_, v) in h.vol {
@@ -221,8 +193,6 @@ fn awake_counts(h: Host) -> List[(runner.AwakeWhy, u64)] {
     out
 }
 
-// The planned bytes of a group's Place (SPEC 9424 §11.7): its release memory allowance when
-// set, else its class root limit, else its open binding's `n_place`, else 0.
 fn place_planned_bytes(g: GroupRow) -> u64 {
     if let Some(m) = g.memory {
         if m != 0u64 {
@@ -238,9 +208,6 @@ fn place_planned_bytes(g: GroupRow) -> u64 {
     0u64
 }
 
-// Records a Place's planned bytes at its clean stop so `Node.wanted_bytes` keeps counting it
-// until `fleet.score.window_s` passes (SPEC 9424 §11.7). Held on `Host`, not `Vol`, so
-// triple-quiescence eviction of cold Places (`Node.hot == 0`) does not lose it.
 fn note_clean_stop_bytes(mut h: Host, name: String, planned: u64, mono_ns: u64) {
     prune_parked_bytes(mut h, mono_ns)
     if planned == 0u64 {
@@ -270,7 +237,6 @@ fn prune_parked_bytes(mut h: Host, now_ns: u64) {
     }
 }
 
-// `(resident_bytes, wanted_bytes)` for `Node` at `h.observed_mono_ns` (SPEC 9424 §11.7).
 fn node_planned_bytes(h: Host) -> (u64, u64) {
     let mut resident = 0u64
     for (_, v) in h.vol {
@@ -293,7 +259,6 @@ fn node_planned_bytes(h: Host) -> (u64, u64) {
     (resident, wanted)
 }
 
-// The window over which the Catalog aggregates its bucket failures (SPEC 9424 §11.9).
 pub const BUCKET_LOG_NS: u64 = 10000000000u64
 
 type BucketLog {
@@ -389,7 +354,6 @@ fn bucket_log_timer(h: Host, base: Option[u64]) -> Option[u64] {
     }
 }
 
-// The aggregated bucket log line due at `now_ns`, if any (SPEC 9424 §11.9).
 pub fn bucket_log_line(mut h: Host, now_ns: u64) -> Option[String] {
     if list.len(h.bucket_log.classes) == 0u64 {
         if !h.bucket_log.failing {

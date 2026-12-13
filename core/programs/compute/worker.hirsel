@@ -445,8 +445,6 @@ fn return_right(mut balance: EscrowBalance) -> Option[(u64, u64)] noalloc {
     None
 }
 
-// The rights authority signs one successor per table. These events are the
-// worker's durable install receipts, delivered after signature and predecessor checks.
 fn assignment_receipt[H: key + shareable, R: key + shareable](
     principal: u64,
     epoch: u64,
@@ -1037,7 +1035,6 @@ pub fn step[H: key + shareable, R: key + shareable](
                     let class_id = s.config.slot_classes[credit.slot]
                     let profile = s.config.classes[class_id]
                     s.owners[profile.shard].send_blocked = true
-                    // Nothing was published to the desk. Do not send another frame.
                     release_offer(mut s, credit.slot, class_id, profile)
                 }
             }
@@ -1061,7 +1058,6 @@ pub fn step[H: key + shareable, R: key + shareable](
                         let class_id = s.config.slot_classes[slot]
                         let profile = s.config.classes[class_id]
                         if profile.shard == shard {
-                            // The dead stream cannot receive a withdrawal frame.
                             release_offer(mut s, slot, class_id, profile)
                         }
                     }
@@ -1083,8 +1079,6 @@ pub fn step[H: key + shareable, R: key + shareable](
         },
         Redeem(credit, attempt, retry, auth) => {
             let result = admit(mut s, credit, attempt, retry, auth, mut out)
-            // The original send settles at Started or StartFailed. A replay
-            // while that launch is outstanding receives a nonterminal reply.
             if list.len(out) == 0 {
                 list.push(mut out, Redeemed(take result))
             } else if let Pending = result {

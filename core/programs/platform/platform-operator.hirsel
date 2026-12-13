@@ -1,4 +1,3 @@
-// One answer for an operator connection; `close` ends that connection's exchange after it.
 pub type Sent: send {
     conn: u64,
     answer: operator.Answer,
@@ -6,7 +5,6 @@ pub type Sent: send {
     observed_mono_ns: Option[u64]
 }
 
-// The Fleet listener has no operator principal and accepts registration reads, node reads and signed orders.
 pub fn link_asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Request] waits {
     h.clock_s = now.wall_ms / 1000u64
     h.observed_ms = now.wall_ms
@@ -149,15 +147,12 @@ fn fleet_operator(
             }
             answer_observation(mut h, conn, take observed)
         },
-        // The Catalog's queue to the controller (fleet.md FLT-10 "A class child asks for its
-        // Place"): due wants and due registration rows, drained before the inventory pass.
         ForkSeatNeedAsk(after) => {
             let answer = fork_seat_need(mut h, after)
             answer_observation(mut h, conn, take answer)
         },
         ForkReserveReplyAsk(q, state, sig) => {
             let answer = fork_reserve_reply(mut h, q, state, sig)
-            // A held number releases the charged founder grant at once.
             if let (Ok(_), ForkHeld) = (view answer, view state) {
                 let tag = bytebuf.view_inline(q.attempt, 0, 16)
                 if let Error(Store(Poisoned(_))) = dispatch_founder(mut h, tag, mut out) {
@@ -234,8 +229,6 @@ fn fleet_operator(
     }
 }
 
-// D4: keep at most one `HorizonTimes` request in flight per host; coalesce all waiting asks
-// into the next request and deduplicate their scopes.
 fn horizon_time_need(mut h: Host) -> Option[(u64, List[Bytes])] {
     if option.is_some(h.horizon_time.in_flight) {
         return None
@@ -258,8 +251,6 @@ fn horizon_time_need(mut h: Host) -> Option[(u64, List[Bytes])] {
     Some((req_id, take scopes))
 }
 
-// D4: answer only the asks that belonged to `req_id` (arrived before `req_id` was sent).
-// Asks that arrived while `req_id` was in flight remain in `waiting` for the next request.
 fn horizon_time_deliver(mut h: Host, req_id: u64, encoded: Bytes, mut out: List[launcher.Request]) {
     let matches = match h.horizon_time.in_flight {
         Some(flight) => flight.request_id == req_id,
@@ -304,8 +295,6 @@ pub fn set_operator_bounds(mut h: Host, take bounds: operator.Bounds) {
     h.policy.operator_bounds = Some(take bounds)
 }
 
-// One frame from operator connection `conn` (launch.md "The operator socket"). Answers
-// go out through `answers`; a malformed or out-of-phase frame ends only this exchange.
 pub fn asked(
     mut h: Host,
     conn: u64,
@@ -415,8 +404,6 @@ pub fn asked(
         RestorePlanAsk(_, _, _, _) => forward_restore(mut h, conn, ask, pinned, mut out),
         RestoreGetAsk(_) => forward_restore(mut h, conn, ask, pinned, mut out),
         RestoreDecideAsk(_, _, _) => forward_restore(mut h, conn, ask, pinned, mut out),
-        // A deploy waits for the session's inventory to be reconciled, so it can neither
-        // race the adoption of a pending deploy nor bind a group twice.
         BeginAsk(
             _,
             _,
@@ -685,8 +672,7 @@ pub fn asked(
             }
         },
 
-        // Horizon time proofs travel only on the Fleet link listener its relay holds (D4):
-        // an operator could otherwise take the in-flight request or answer its asks.
+        // Horizon time proofs travel only on the Fleet link listener so an operator cannot take the in-flight request or answer its asks.
         HorizonTimeNeedAsk
             | HorizonTimeDeliverAsk(
                 ..,
@@ -896,7 +882,6 @@ pub fn asked(
     turned(mut h, take out)
 }
 
-// Sends the requests decided where no request list was at hand.
 fn drain_later(mut h: Host, mut out: List[launcher.Request]) {
     for take q in replace(mut h.later, list.new()) {
         list.push(mut out, take q)
@@ -1305,7 +1290,6 @@ pub fn group_names(h: Host) -> List[String] waits {
     names
 }
 
-// The serving child the host has accepted as Ready for this group, if any: its gen.
 pub fn serving_ready(h: Host, name: String) -> Option[u64] noalloc {
     let v = map.get(h.vol, name)?
     match v.run {
@@ -1330,8 +1314,6 @@ fn state_answer(d: Bytes, r: RequestRow, p: operator.Phase) -> operator.Answer {
     StateAnswer(clone(d), take submitter, clone(r.group), clone(r.input), clone(p))
 }
 
-// Sends each attached request's phase to its owner when it changed, and ends the exchange
-// at a terminal phase.
 fn notify(mut h: Host) waits {
     let mut owned: List[(Bytes, u64)] = list.new()
     for (d, conn) in h.owners {
@@ -1414,8 +1396,6 @@ fn stamp_answer_age(
     }
 }
 
-// The answers decided since the last call, in order. Workload ages use the monotonic clock
-// at this answer time, never the wall clock their `observed_at` reports.
 pub fn outgoing(mut h: Host, mono_ns: u64) -> List[Sent] {
     let sent = replace(mut h.outbox, list.new())
     if h.failed {
@@ -1441,21 +1421,16 @@ pub fn outgoing(mut h: Host, mono_ns: u64) -> List[Sent] {
     out
 }
 
-// A sync failed: the host must end without sending anything more.
 pub fn sync_failed(h: Host) -> bool {
     h.failed
 }
 
-// A new control session in the same process: the launcher discards the old session's
-// unacted requests, so every launch not in the inventory will never run (§14.5).
 pub fn reconnect(h: Host) -> List[launcher.Request] {
     let mut out: List[launcher.Request] = list.new()
     list.push(mut out, Hello)
     out
 }
 
-// Opens the host on its store: creates the catalog on first use, and returns the host
-// with the `Hello` that starts its control session.
 pub fn open_declared(
     take opened: store.Db,
     random: Random,
@@ -1495,8 +1470,6 @@ fn operator_keys(h: Host) -> Result[operator.Answer, Refused] waits {
     Ok(OperatorKeysAnswer(take keys))
 }
 
-// Pairing calls this only after the launcher verifies the invitation and endpoint proofs.
-// Both enroll and revoke acknowledge the catalog's durable commit.
 pub fn set_operator_key(mut h: Host, key: Bytes, enabled: bool) -> operator.Answer waits {
     if ed25519.weak_point(key) {
         return ErrorAnswer(InvalidClass, "invalid Ed25519 operator key")
@@ -1526,8 +1499,6 @@ pub fn set_operator_key(mut h: Host, key: Bytes, enabled: bool) -> operator.Answ
     OperatorKeyAnswer(clone(key), enabled)
 }
 
-// A Begin (launch.md "The operator socket"): a known D with the same bytes attaches, other bytes
-// Conflict; a new D moving a class line holds for a decision, else is recorded and admitted.
 fn begin(
     mut h: Host,
     conn: u64,

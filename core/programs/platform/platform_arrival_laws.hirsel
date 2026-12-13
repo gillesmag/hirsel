@@ -1,12 +1,5 @@
-// L46 `wake_arrival_during_drain` (§14.3): a connection that is already waiting in the
-// end's listener sample relaunches the place at gen + 1 instead of writing Clean. One
-// that connects just after that sample follows the end as `Arrived`, which the host applies
-// after the end; after a reconnect before that arrival, the inventory reports the listener
-// readable and wakes the group. In each case the next child accepts the connection and its
-// clean report is the first Clean.
 @test
 fn wake_arrival_during_drain(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    // The connection is in the end's sample. The row never leaves Dirty before gen + 1.
     let mut r = rig(c, rnd, 1u64)
     cold_due(mut r, "queued", "t", T0 + 1000u64)
     add(mut r, "sampled", "t")
@@ -33,8 +26,6 @@ fn wake_arrival_during_drain(c: Clock, rnd: Random) -> Result[(), ()] waits {
         gens(r, "queued") == two(1u64, 2u64),
         "L46: the final clean report did not free the slot",
     )
-    // The connection is just after the end's sample: its Arrived follows the End and
-    // starts gen + 1 from the Clean row.
     let mut late = rig(c, rnd, 4u64)
     add(mut late, "late", "t")
     op_wake(mut late, "late")
@@ -42,7 +33,6 @@ fn wake_arrival_during_drain(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let group: launcher.Group = clone(child.group)
     let ends = launcher.end(mut late.f, child, Code(0i32), Some(None))
     let arrivals = launcher.connect(mut late.f, group)
-    // Delivering the late Arrived too early consumes it while the old child is outstanding.
     feed(mut late, clone(arrivals))
     expect(is_dirty(late, "late", 1u64), "L46: an arrival before the end replaced the live child")
     feed(mut late, take ends)
@@ -58,8 +48,6 @@ fn wake_arrival_during_drain(c: Clock, rnd: Random) -> Result[(), ()] waits {
     launcher.accept(mut late.f, group)
     idle_stop(mut late, "late", None)
     expect(is_clean(late, "late"), "L46: the late connection's next child did not stop Clean")
-    // A reconnect after the End and before that Arrived repeats the readable listener in
-    // the inventory; the inventory alone starts the next child, and the late Arrived is a no-op.
     let mut lost = rig(c, rnd, 4u64)
     add(mut lost, "lost", "t")
     op_wake(mut lost, "lost")
@@ -85,7 +73,6 @@ fn wake_arrival_during_drain(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// The host's answer to the Front's `PlaceSought` for `key`, or None when it pushed none.
 fn sought_as(mut r: Rig, key: String) -> Option[launcher.Finding] waits {
     let from = list.len(r.asked)
     let mut asking: List[launcher.Event] = list.new()
@@ -123,10 +110,6 @@ fn found_unwakeable(f: Option[launcher.Finding]) -> bool {
     }
 }
 
-// launch.md "Place routes": the Front asks about a key with no live Place. A registered
-// cold Place is a wake cause and is waking; a Place whose child runs is waking and starts
-// nothing more; a key no group holds, and a removed group's, are unregistered, never
-// unwakeable; a failing Place on backoff is unwakeable and starts nothing.
 @test
 fn place_sought_wakes_a_registered_place(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)

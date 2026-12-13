@@ -14,7 +14,6 @@ pub type FrontError: send =
     | ChallengeForIp(String)
     | TableFull
 
-// One catalog snapshot, with the configured listener of each group still accepting routes.
 pub fn routing_table(h: Host) -> Result[List[Route], Refused] waits {
     routes_at(h, store.snapshot(h.db))
 }
@@ -76,9 +75,6 @@ fn lower_front_name(name: String) -> String {
     take lower
 }
 
-// The origin a Hub's class children are reached under (`Reach.base`): its first named HTTP
-// Front's, else its concrete listener's as plain `http`, with an unspecified address read
-// as the same family's loopback. A Hub with neither (an unbound `:0`) has none.
 fn place_front_origin(h: Host, hub: String, group: GroupRow) -> String {
     for front in group.fronts {
         if let Http(_) = view front.forward {
@@ -96,7 +92,6 @@ fn place_front_origin(h: Host, hub: String, group: GroupRow) -> String {
     listener_origin(listen)
 }
 
-// `http://<host>:<port>` for a concrete listen address, or empty for none or port 0.
 fn listener_origin(listen: String) -> String {
     let Ok(addr) = std.net.parse_addr(listen) else {
         return string.new()
@@ -127,7 +122,6 @@ fn front_challenge(named: operator.FrontName) -> operator.FrontChallenge {
     }
 }
 
-// Resolve an omitted challenge when the catalog creates the group.
 fn resolve_fronts(fronts: List[operator.Front]) -> List[operator.Front] {
     let mut resolved: List[operator.Front] = list.with_capacity(list.len(fronts))
     for front in fronts {
@@ -175,7 +169,6 @@ fn edge_feed_row(
     )
 }
 
-// Check in the same transaction that claims the group's name and inserts its row.
 fn check_front_registration(
     tx: store.Tx,
     t: Tables,
@@ -220,8 +213,6 @@ fn check_front_registration(
     Ok(())
 }
 
-// Project the live class rows in the same snapshot as the group's routes. Classes
-// sharing a suffix share the DNS challenge and keep distinct PlaceKey tags.
 fn append_birth_routes(
     h: Host,
     snap: store.Snapshot,
@@ -290,8 +281,6 @@ fn append_birth_routes(
     Ok(())
 }
 
-// The encoded edge routing table for the current catalog snapshot, or None if the catalog
-// cannot be read.
 fn edge_routes_bytes(h: Host) -> Option[Bytes] waits {
     let snap = store.snapshot(h.db)
     let Ok(routes) = routes_at(h, snap) else {
@@ -317,8 +306,6 @@ fn edge_routes_bytes(h: Host) -> Option[Bytes] waits {
     ))
 }
 
-// Cold diagnostics stay local to the catalog process. The driver drains them
-// after sending the turn, so diagnostics never enter a launcher frame or Store.
 pub type WakeMark {
     group: String,
     generation: u64,
@@ -371,8 +358,6 @@ fn trace_lookup(
     }
 }
 
-// A single durable ticket can fence several starts and acceptances. Attribute
-// that same interval to each child, with the generation actually dispatched.
 fn trace_fence(mut trace: WakeTrace, out: List[launcher.Request], start: u64, end: u64) {
     for req in out {
         match req {
@@ -389,7 +374,6 @@ fn trace_fence(mut trace: WakeTrace, out: List[launcher.Request], start: u64, en
     }
 }
 
-// Keep the two turns distinct even when one ticket covers several children.
 fn trace_ready(mut trace: WakeTrace, out: List[launcher.Request], settled: bool) {
     let at = host.mono_ns(trace.clock)
     for req in out {
@@ -415,8 +399,6 @@ fn trace_ready(mut trace: WakeTrace, out: List[launcher.Request], settled: bool)
     }
 }
 
-// Ends a host turn (see `synced`) and, when the turn committed, sends the edge routing
-// table if the commit changed it.
 fn turned(mut h: Host, take out: List[launcher.Request]) -> List[launcher.Request] waits {
     let committed = option.is_some(h.unsynced)
     let fence = match view h.wake_trace {
@@ -448,9 +430,6 @@ fn turned(mut h: Host, take out: List[launcher.Request]) -> List[launcher.Reques
     }
 }
 
-// Send the whole edge routing table to the launcher after every `Inventory` (`force: true`)
-// and after any catalog commit that changes `routing_table`. While the restart's binds are
-// unanswered the send waits: the last answer sends the table (`bind_answered`).
 fn sync_edge_routes(mut h: Host, force: bool, mut out: List[launcher.Request]) waits {
     if (!force && !h.binds_sent) || map.len(h.binding) != 0u64 {
         return
@@ -475,11 +454,6 @@ fn sync_edge_routes(mut h: Host, force: bool, mut out: List[launcher.Request]) w
     }
 }
 
-// The Front asks about a key under which no Place is live (launch.md "Place routes"). A
-// request for a registered Place is a wake cause, and the Front serves it once the Place
-// registers: the Place is waking while a child runs for it or its start is queued. A key no
-// group holds, or a retiring group's, is unregistered: a removed Place answers as one never
-// registered. A Place the wake leaves without a child, such as a failing one, is unwakeable.
 fn sought(mut h: Host, key: String, now: Now, mut out: List[launcher.Request]) waits {
     let finding: launcher.Finding = match group_row(h, key) {
         Ok(Some(g)) if option.is_none(g.retiring) && routes_key(key, g) => {
@@ -519,7 +493,6 @@ fn wake_for_arrival(
     }
 }
 
-// A connection arrived on a cold group's listener: a wake cause for the incarnation it reached.
 fn arrived(mut h: Host, g: launcher.Group, now: Now, mut out: List[launcher.Request]) waits {
     if let Ok(Some(r)) = group_row(h, g.name) {
         if r.incarnation == g.incarnation && !dev_group(h, g.name) {
@@ -537,8 +510,6 @@ fn bound_listener(
     let mut changed = false
     if let Ok(Some(row)) = group_row(h, g.name) {
         if row.incarnation == g.incarnation {
-            // The table routes to this endpoint (see `routes_at`); a Bound that leaves it
-            // unchanged leaves the table unchanged.
             changed = match map.get(h.listeners, g.name) {
                 Some((inc, prior)) if inc == g.incarnation => prior != address,
                 _ => h.loopback_origins || row.listen != address,
@@ -552,8 +523,6 @@ fn bound_listener(
     bind_answered(mut h, g.name, changed, mut out)
 }
 
-// The launcher answered `group`'s Bind. The last answer to the restart's binds sends the
-// table the `Inventory` held back; any other answer sends it only when the endpoint changed.
 fn bind_answered(mut h: Host, group: String, changed: bool, mut out: List[launcher.Request]) waits {
     let held = map.len(h.binding) != 0u64
     let _ = map.remove(mut h.binding, group)

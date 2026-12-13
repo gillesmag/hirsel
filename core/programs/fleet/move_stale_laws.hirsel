@@ -1,7 +1,5 @@
 const SEAT_STALE_KEY: u64 = 53
 
-// This client was already bound to A before the partition. No new handshake or
-// catalog routing can substitute a new writer for the incumbent.
 fn probe_old_seat(mut client: runner.client.Client, mut observer: s3.Client) waits {
     claim_marker(mut observer, "before-stale-write")
     let target = runner.client.transact_entry(seat_write)

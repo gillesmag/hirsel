@@ -1,15 +1,9 @@
-// G-103 "Fork links": the Catalog's side of a fork transfer. The launcher offers one
-// transfer at a time; the journal helper serves its links only on terms this Catalog
-// composes from its own rows (C2, C3) when the helper asks `Next`, never from the offer.
-
 type ForkOffer {
     transfer: u64,
     attempt: launcher.Attempt,
     generation: u64,
     place: u64,
     closure: List[String],
-    // The terms' fixed fields once the first part is sent, and the parts not yet sent:
-    // each part's place names and pool names.
     serving: Option[journal_wire.ForkTerms],
     parts: List[ForkPart],
 }
@@ -20,9 +14,6 @@ type ForkPart {
     cut: List[String],
 }
 
-// What the rows make of an offer: serve these place names and pool names under this role
-// and pool root; refuse the fork before (false) or after (true) the pin; or drop the
-// transfer and let the dispatch retry.
 type ForkCheck =
     Serve(
         journal_wire.ForkRole,
@@ -35,9 +26,6 @@ type ForkCheck =
     | Deny(bool)
     | Drop
 
-// A `ServeFork` frame's fixed fields and its three name list lengths encode in under 80
-// bytes beside its two optional roots, each charged its length plus 8; each name costs its length
-// and 4. Every part therefore fits one journal frame.
 const FORK_PART_BYTES: u64 = journal_wire.FRAME_BYTES - 80
 
 fn fork_parts(
@@ -84,8 +72,6 @@ fn fork_parts(
 
 type ForkKeySet = PlaceKeys | PoolKeys | CutKeys
 
-// Add one name to the open part, closing it first when the name would not fit; false when
-// no part could hold the name.
 fn fork_part_add(
     mut parts: List[ForkPart],
     mut part: ForkPart,
@@ -114,9 +100,6 @@ fn fork_part_add(
     true
 }
 
-// The pool root a fork reader or plan reads (G-124 v1.3 §5.2): the connected helper's
-// custody pool under this Fleet's base, or None with no custody or no pinned seed. The
-// `ServeFork` terms and the worker's dispatch both take it from here.
 pub fn fork_pool(h: Host) -> Option[String] {
     let tag = match view h.journal.custody {
         Some((_, tag)) => clone(tag),
@@ -128,7 +111,6 @@ pub fn fork_pool(h: Host) -> Option[String] {
     }
 }
 
-// `fork_pool` on a launcher request, where an empty root is none.
 pub fn fork_pool_text(h: Host) -> String {
     match fork_pool(h) {
         Some(take root) => take root,
@@ -170,10 +152,6 @@ fn fork_offered(
     ))
 }
 
-// C3: the reader's source must be the Fleet-signed holder of a current selection; a
-// founder plan reads the pinned parent; a found writes exactly the charged place and
-// pool keys under the held number and its pool. A launcher that names anything else
-// gets a terminal Denied; a plan for another pool is dropped and planned again.
 fn fork_check(h: Host, offer: ForkOffer) -> Result[ForkCheck, Refused] waits {
     let tag = attempt_bytes(offer.attempt)
     let rd = st(store.reader(h.db))?
@@ -270,8 +248,6 @@ fn fork_check(h: Host, offer: ForkOffer) -> Result[ForkCheck, Refused] waits {
     }
 }
 
-// Record a terminal refusal on the fork's current step: the selection before the pin, the
-// founder after it. A step already ended keeps its outcome.
 fn refuse_fork(
     mut h: Host,
     tag: Bytes,
@@ -322,8 +298,6 @@ fn refuse_fork(
     decided(mut h, take made)
 }
 
-// Drop the held transfer, record `refused` when it ends the fork, and tell the launcher to
-// close the transfer's sockets; its empty answer retries any fork that has not ended.
 fn end_fork_transfer(
     mut h: Host,
     pinned: bool,
@@ -347,8 +321,6 @@ fn end_fork_transfer(
     )
 }
 
-// The helper's `Next` with the offer first in line: the first part of its terms, or Idle
-// once the offer is dropped.
 fn serve_fork(mut h: Host, mut requests: List[launcher.Request]) -> journal_wire.Answer waits {
     let checked = match view h.journal.fork {
         Some(offer) => fork_check(h, offer),
@@ -430,8 +402,6 @@ fn next_fork_part(mut h: Host, transfer: u64) -> journal_wire.Answer {
     ServeFork(transfer, take next)
 }
 
-// The helper's verdict on the transfer it was serving. Only the served transfer's verdict
-// counts, and only once every part has gone.
 fn fork_verdict(
     mut h: Host,
     transfer: u64,

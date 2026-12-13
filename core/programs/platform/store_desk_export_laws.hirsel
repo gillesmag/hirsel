@@ -1,4 +1,3 @@
-// Acceptance laws for Store Desk S6 export (L-D10, L-D11, STORE-SPEC §15.9).
 type ExportCapture {
     current: Option[String],
     files: Map[String, Bytes]
@@ -97,8 +96,6 @@ fn export_json_raw(doc: std.json.Json, path: String) -> String {
     take s
 }
 
-// Verifies manifest.json parses, has schema_version 1, and every listed file matches its exact
-// byte length and SHA-256 digest in `files`.
 fn export_verify_manifest(
     files: Map[String, Bytes],
     expected_mode: String,
@@ -396,8 +393,6 @@ type ExportRowV1: codec was store_desk.ExportRowV0 {
     added: String = "invented-default"
 }
 
-// L-D10: cross-table atomic snapshot consistency under concurrent transfers across JSONL, CSV and
-// Parquet, plus lossless rich-type encoding and multi-schema evolution without invented defaults.
 @test
 fn export_consistency_and_formats(
     d: Dir,
@@ -405,7 +400,6 @@ fn export_consistency_and_formats(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), store.Error] waits {
-    // Part 1: concurrent cross-table transfer invariant (sum(acct_a) + sum(acct_b) == 10000).
     let mut name = string.with_capacity(64)
     string.push(mut name, "export-l10-")
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -493,9 +487,6 @@ fn export_consistency_and_formats(
         Error(_) => fail("L-D10: concurrent reader task failed"),
     }
     store.close(take db)?
-    // Frozen boundary: with the writer closed, JSONL, CSV and Parquet export the same head. The
-    // manifests must agree on store id, boundary and row counts, JSONL and CSV must decode to the
-    // same rows, and those rows must satisfy the account law.
     let Ok(fj) = export_run_dir(ro, c, ExportJsonl, list.new()) else {
         fail("L-D10: frozen JSONL export failed")
     }
@@ -520,8 +511,6 @@ fn export_consistency_and_formats(
     if let Error(why) = export_account_law(ja, jb) {
         fail("L-D10: frozen export broke the account law: \(why)")
     }
-    // Negative control: swap acct_a's balances at two keys. Keys and the total still hold, so the
-    // law must refuse on the per-key pair sum alone.
     let mut swapped: List[(u64, u64)] = clone(ja)
     let mut j = 1u64
     while j < list.len(swapped) && swapped[j].1 == swapped[0].1 {
@@ -538,7 +527,6 @@ fn export_consistency_and_formats(
         Error(why) => fail("L-D10: swapped balances failed the wrong check: \(why)"),
         Ok(()) => fail("L-D10: account law accepted balances swapped across keys"),
     }
-    // Part 2: rich types + schema evolution (schema 0 + schema 1) + scope filtering.
     let mut rname = string.with_capacity(64)
     string.push(mut rname, "export-rich-")
     let rdir = result.unwrap(host.mkdtemp(d, mut rname))
@@ -640,7 +628,6 @@ fn export_consistency_and_formats(
         },
     )?
     desk_law_ticket(mut rdb, w0)?
-    // Evolve `records` to schema 1 with added field `added: String`.
     let mut sc1 = store.declare(rdb, Migrate)?
     let codec1: std.codec.Codec[ExportRowV1] = std.codec.of()
     let cr1 = store.declare_table_with(mut sc1, "records", std.codec.key_u64(), take codec1)?
@@ -682,7 +669,6 @@ fn export_consistency_and_formats(
     let _ = store.checkpoint(mut rdb)?
     store.close(take rdb)?
     let rro = host.read_only(rdir)
-    // JSONL: check lossless encoding and absence of `added` on schema-0 rows.
     let Ok(jfiles) = export_run_dir(rro, c, ExportJsonl, list.new()) else {
         fail("L-D10: rich JSONL export failed")
     }
@@ -714,7 +700,6 @@ fn export_consistency_and_formats(
     if !string.contains(rec_lines[3], "\"added\":\"v1-only\"") {
         fail("L-D10: schema-1 row 4 JSONL mismatch: \(rec_lines[3])")
     }
-    // CSV: check flattened dotted columns, $present, $tag, and schema-0 row missing `value.added`.
     let Ok(cfiles) = export_run_dir(rro, c, ExportCsv, list.new()) else {
         fail("L-D10: rich CSV export failed")
     }
@@ -732,7 +717,6 @@ fn export_consistency_and_formats(
     if !string.contains(csv_text, "\"v1-only\"") {
         fail("L-D10: CSV missing schema-1 value")
     }
-    // Parquet: check valid file + manifest column metadata marking `value.added` nullable.
     let Ok(pfiles) = export_run_dir(rro, c, ExportParquet, list.new()) else {
         fail("L-D10: rich Parquet export failed")
     }
@@ -743,7 +727,6 @@ fn export_consistency_and_formats(
     ) {
         fail("L-D10: Parquet manifest did not mark schema-1 column nullable: \(pmanifest)")
     }
-    // Explicit scope: single collection and unknown collection refusal.
     let mut only_meta: List[String] = list.new()
     list.push(mut only_meta, "meta")
     let Ok(sfiles) = export_run_dir(rro, c, ExportJsonl, take only_meta) else {
@@ -918,10 +901,6 @@ fn export_apply_csv_since(base: Map[String, String], delta_text: String) -> Map[
     take state
 }
 
-// L-D11: Incremental `export --since` on the Bucket Place fixture across both
-// same-base (`desk_diff_changes`) and cross-base (`desk_diff_merge` with schema
-// evolution), verifying deletes, trimmed Log spans, JSONL/CSV/Parquet, Foreign
-// store refusal and BelowFloor refusal with zero pack reads and zero writes.
 @test
 fn place_export_incremental_since(
     _d: Dir,
@@ -940,9 +919,7 @@ fn place_export_incremental_since(
     let events = store.declare_log(mut sc0, "events", std.codec.of_string(), Forever)?
     let config = store.declare_cell(mut sc0, "config", std.codec.of_u64())?
     let _ = store.seal(mut db, take sc0)?
-    // Checkpoint Base 1 before `wa` so `a` and `b` both live in Base 1's suffix (`shared == true`).
     place_law_checkpoint(mut db)?
-    // Base 1 suffix, boundary `a`: items 1..=4, events e0..e4, config = 10.
     let wa = store.run(
         mut db,
         None,
@@ -966,8 +943,6 @@ fn place_export_incremental_since(
     )?
     desk_law_ticket(mut db, wa)?
     let ver_a = store.version(store.snapshot(db))
-    // Boundary `b` (same base -> `shared == true`, `desk_diff_changes`):
-    // update 1, delete 2, insert 5, trim events < 3 (trimmed span 0,1,2!), append e5, e6, cell = 20.
     let wb = store.run(
         mut db,
         None,
@@ -988,8 +963,6 @@ fn place_export_incremental_since(
     )?
     desk_law_ticket(mut db, wb)?
     let ver_b = store.version(store.snapshot(db))
-    // Boundary `c` (schema evolution + checkpoint -> Base 2 -> `desk_diff_merge`):
-    // evolve items to v1, delete 3, insert 6, trim events < 5 (removes 3, 4), append e7, cell = 30.
     let mut sc1 = store.declare(db, Migrate)?
     let inc_codec1: std.codec.Codec[ExportIncV1] = std.codec.of()
     let ci1 = store.declare_table_with(mut sc1, "items", std.codec.key_u64(), take inc_codec1)?
@@ -1050,7 +1023,6 @@ fn place_export_incremental_since(
 
     place_law_mark(sim, tasks, 30, "ld11-start")
     let mut src = place_law_source(sim, tasks, 32, "pE/", ck)
-    // 1. JSONL: full a + (--since a at b) == full b; full b + (--since b at c) == full c.
     let (
         ra,
         fa,
@@ -1090,7 +1062,6 @@ fn place_export_incremental_since(
         fail("L-D11: JSONL --since a at b failed: \(desk_law_lines(eab))")
     }
     let _ = export_verify_manifest(fab, "since", "jsonl")
-    // Collections sorted alphabetically: part-0000 = config, part-0001 = events, part-0002 = items.
     let (
         cfg_ab,
         _,
@@ -1138,7 +1109,6 @@ fn place_export_incremental_since(
         export_jsonl_map(export_file_text(fb, "part-0002.jsonl")),
         "jsonl a->b items",
     )
-    // Cross-base b -> c (merge plan + schema evolution).
     let (
         rc,
         fc,
@@ -1198,7 +1168,6 @@ fn place_export_incremental_since(
         "jsonl b->c items",
     )
 
-    // 2. CSV: full a + (--since a at b) == full b on events and items.
     let (
         rca,
         fca,
@@ -1255,7 +1224,6 @@ fn place_export_incremental_since(
         "csv a->b items",
     )
 
-    // 3. Parquet: valid PAR1 files + incremental `op` & nullable evolved column in manifest.
     let (
         rp,
         fp,
@@ -1277,7 +1245,6 @@ fn place_export_incremental_since(
         fail("L-D11: Parquet --since manifest missing op or nullable value.note: \(pman)")
     }
 
-    // 4. Refusal: Foreign store_id refuses before emitting any file.
     let foreign_since = ExportSince(
         store_id: "ffffffffffffffffffffffffffffffff",
         token: Some(clone(tok_a)),
@@ -1303,7 +1270,6 @@ fn place_export_incremental_since(
     }
     place_law_mark(sim, tasks, 34, "ld11-end")
 
-    // 5. Refusal: advance horizon past Base 1 so `--since a` is BelowFloor with zero pack reads.
     place_law_offer_time(db, fleet, r, PLACE_DESK_T0 + 2 * PLACE_DESK_HOUR_MS)?
     place_law_checkpoint(mut db)?
     place_law_offer_time(

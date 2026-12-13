@@ -1,14 +1,7 @@
-// Module platform, the deploy preview and its decision (launch.md "Deploy preview",
-// "Holds and decisions"): the hold of a request whose grant diff or prepare
-// report awaits the operator, the Decide that ends it, and the entry and trigger parts of a
-// deploy's preview.
 fn same_grants(a: launcher.Grants, b: launcher.Grants) -> bool {
     a.added == b.added && a.dropped == b.dropped
 }
 
-// The decision a request awaits: its source tree's digest (None for an attested or
-// publication input), the H its law gate ran against (None when ungated), and the facts
-// computed so far.
 fn decision_of(
     input: operator.Input,
     gate: Option[launcher.Green],
@@ -42,7 +35,6 @@ fn decision_of(
     )
 }
 
-// Request d waits durably for the operator's decision (launch.md "Deploy preview").
 fn hold(mut h: Host, d: Bytes, facts: operator.Decision) -> bool waits {
     let made = {
         let t = view h.t
@@ -75,9 +67,6 @@ fn hold(mut h: Host, d: Bytes, facts: operator.Decision) -> bool waits {
     }
 }
 
-// Request d's deploy ended at prepare on a report that needs the operator (RUNNER-SPEC
-// §14.6 "No default"): it holds on the Prepared-stage decision, in the transaction that
-// ends the attempt, and stays the group's active request.
 fn hold_prepared(
     mut tx: store.Tx,
     t: Tables,
@@ -109,9 +98,6 @@ fn hold_prepared(
     st(store.put(mut tx, t.requests, d, row))
 }
 
-// Whether a prepare report needs the operator's decision: a held run has no fate, a held
-// entry path is unmatched, or the fates came from a Decide and the report holds a group
-// that decision did not show (launch.md "Holds and decisions").
 fn needs_decision(h: Host, name: String, report: runner.TriggerReport) -> bool waits {
     if runner.trigger_report_unsettled(report) {
         return true
@@ -147,8 +133,6 @@ fn needs_decision(h: Host, name: String, report: runner.TriggerReport) -> bool w
         return false
     }
     let mut observed: runner.TriggerReport = clone(report)
-    // Fates were selected after the approved report. All other inventory fields
-    // are compared in canonical order, including rows that disappeared.
     for index in 0 .. list.len(observed.rows) {
         if let Held = observed.rows[index].class {
             let expected = match r.fates {
@@ -166,10 +150,6 @@ fn needs_decision(h: Host, name: String, report: runner.TriggerReport) -> bool w
     plan_bytes(observed) != plan_bytes(prior.triggers)
 }
 
-// OLD attested the migration in the actual import. A migration that is not empty holds
-// every request until a Prepared decision shows that digest: a Begin never decides it
-// (launch.md "The settler"). A later execution must also preserve the entry revisions
-// shown in any earlier Prepared decision.
 fn prepared_needs_decision(request: RequestRow, preview: operator.Preview) -> bool {
     if let Hub(..) = request.principal {
         return false
@@ -200,7 +180,6 @@ fn migration_needs_decision(migration: Option[operator.Migration]) -> bool {
     true
 }
 
-// Each held path has one choice. A single all choice covers this exact report.
 fn exact_fates(report: runner.TriggerReport, choices: places.Fates) -> bool {
     if !runner.fate.well_formed(choices) {
         return false
@@ -225,12 +204,6 @@ fn exact_fates(report: runner.TriggerReport, choices: places.Fates) -> bool {
     true
 }
 
-// A Decide (launch.md "Holds and decisions"): request d must await exactly
-// `decision`. A refusal fails it Denied. An approval records the decision's grant diff, and
-// when the decision shows a held group or an unmatched path its fates replace d's (and
-// otherwise they must be `fate.none()`), then repeats d's admission under them, with a
-// fresh attempt and deadline and `conn` as its owner; an admission or prepare that then
-// needs another decision waits again.
 fn decide(
     mut h: Host,
     conn: u64,
@@ -432,7 +405,6 @@ fn decide(
     )
 }
 
-// The group's unresolved deploy row, if it runs request d.
 fn deploy_of(h: Host, name: String, d: Bytes) -> Option[DeployRow] waits {
     match store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys, name) {
         Ok(Some(row)) if row.request == Some(clone(d)) => match row.outcome {
@@ -445,7 +417,6 @@ fn deploy_of(h: Host, name: String, d: Bytes) -> Option[DeployRow] waits {
     }
 }
 
-// Request d's phase as State reports it. An open request's phase comes from its live work.
 fn phase_of(h: Host, d: Bytes, r: RequestRow) -> operator.Phase waits {
     match r.status {
         Done(RetiringPhase) => match group_row(h, r.group.name) {
@@ -497,10 +468,6 @@ fn open_phase(h: Host, name: String, d: Bytes, attempt: launcher.Attempt) -> ope
     AwaitInput(attempt)
 }
 
-// The entry diff (launch.md "Deploy preview"): every entry OLD or NEW exports, by code
-// identity, sorted by identity. An entry both export is changed when its `code.revision`
-// differs; the revision covers everything the entry reaches, so a release that swaps one
-// function shows as changed exactly the entries that reach it.
 fn entry_diff(old: List[runner.Exported], new: List[runner.Exported]) -> List[operator.EntryLine] {
     let mut lines: List[operator.EntryLine] = list.new()
     for o in old {
@@ -556,8 +523,6 @@ fn entry_diff(old: List[runner.Exported], new: List[runner.Exported]) -> List[op
     lines
 }
 
-// The prepare child's answer: its whole trigger report (launch.md "Preparing the pending
-// trigger report").
 fn trigger_report(b: Bytes) -> Option[runner.TriggerReport] {
     let codec: std.codec.Codec[runner.TriggerReport] = std.codec.of()
     match std.codec.decode(codec, b) {
@@ -566,7 +531,6 @@ fn trigger_report(b: Bytes) -> Option[runner.TriggerReport] {
     }
 }
 
-// Only an approved Prepared decision supplies fates.
 fn deploy_held(h: Host, d: Bytes) -> Result[places.Fates, Refused] waits {
     let row = request_row(h, d)? ?=> |_| Missing("deploy request")
     if let Some(f) = row.fates {
@@ -575,7 +539,6 @@ fn deploy_held(h: Host, d: Bytes) -> Result[places.Fates, Refused] waits {
     Ok(runner.fate.none())
 }
 
-// Read the contract from the original Begin, including after a grant decision or reconnect.
 fn deploy_required_entries(
     h: Host,
     d: Bytes,
@@ -590,8 +553,6 @@ fn deploy_required_entries(
     Ok(list.new())
 }
 
-// Keys include both codec fingerprints. The kind also has to match how the
-// publisher calls or subscribes to the entry.
 fn keeps_entries(required: List[launcher.RequiredEntry], exported: List[runner.Exported]) -> bool {
     if list.len(required) == 0u64 {
         return true
@@ -632,7 +593,6 @@ fn describe_refusal(problem: store.Error, fallback: String) -> String {
     clone(fallback)
 }
 
-// The new image's preview receives the old image's exported list.
 fn old_entries(b: Bytes) -> Result[(Bytes, List[runner.Exported], Binding), String] {
     let bad = "describe: OLD's answer is not a Describe"
     let describe = runner.decode_description(b) ?=> |problem| describe_refusal(problem, bad)
@@ -646,7 +606,6 @@ fn old_entries(b: Bytes) -> Result[(Bytes, List[runner.Exported], Binding), Stri
     Ok((take raw, take exported, take binding))
 }
 
-// Preview can answer with a catalog refusal before it describes the candidate.
 fn previewed(
     b: Bytes,
     p: Prep,
@@ -691,8 +650,6 @@ fn previewed(
     Ok((take raw, take release, take exported, take sizing))
 }
 
-// The fates OLD's settlement check settles held rows by (RUNNER-SPEC §14.3 "Preparing"). A
-// Fates that does not encode is sent empty, which OLD refuses.
 fn settlement_bytes(f: places.Fates, shown: List[runner.TriggerScanRow]) -> Bytes {
     let codec: std.codec.Codec[runner.Settlement] = std.codec.of()
     let mut raw: Bytes = list.new()
@@ -705,8 +662,6 @@ fn settlement_bytes(f: places.Fates, shown: List[runner.TriggerScanRow]) -> Byte
     raw
 }
 
-// The migration fact OLD reported for the PREPARED it bound, with each changed catalog key
-// named: a table key by its name, any other key in hex.
 fn migration_of(m: runner.ImportedMigration) -> operator.Migration {
     let mut changes: List[String] = list.new()
     for key in m.changes {

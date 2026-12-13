@@ -397,7 +397,6 @@ fn release_seat_cutover(
     fail("operator received no terminal deploy state")
 }
 
-// Whether a connection reached the law's operator socket within `wait_ms`.
 fn catalog_asked(mut l: UnixListener, clock: Clock, wait_ms: u64) -> bool waits {
     let due = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), wait_ms))
     match host.accept_unix(mut l, due) {
@@ -406,8 +405,6 @@ fn catalog_asked(mut l: UnixListener, clock: Clock, wait_ms: u64) -> bool waits 
     }
 }
 
-/// bug: A controller that is not the founding host's service enrolls itself as founder: it asks the Catalog at its own `operator.sock` for an attestation and signs a founder seed, so a standby takes over the founder's identity.
-/// oracle: FLT-4 and fleet.md "Bare-Box": only the founding host service enrolls the founder. The controller is the started one with a Fleet bucket and a head source, its own node Serving, and the law listens on `operator.sock` in the Fleet socket root. With no local Catalog, enrollment answers `TargetNotServing` and no connection reaches the socket. The same controller given the founder's local Catalog connects to the socket.
 @test
 fn non_founder_controller_never_asks_the_catalog(
     network: Net,
@@ -430,7 +427,6 @@ fn non_founder_controller_never_asks_the_catalog(
     move_done(take cl)
 }
 
-// One delivery pump round of the cluster's controller.
 fn pump_deliveries(mut cl: MoveCluster, clock: Clock) waits {
     result
         .unwrap(live.delivery_pump(
@@ -442,8 +438,6 @@ fn pump_deliveries(mut cl: MoveCluster, clock: Clock) waits {
     ))
 }
 
-/// bug: A move from the seat's node is authorized after the Order and before its host answers, the move's recovery contender to the seat's own incarnation wins, and the host then restarts. The delivery pump signs the Order again at the permit's generation, so a signed Order and the move name two seats at one generation; or it signs above it but leaves `fleet.incumbent_generations` at the permit's generation, so the host's stream grant at the re-signed generation is refused and one at the permit's generation, a triple nothing signed, is granted.
-/// oracle: fleet.md FLT-2 (every later order of a Place takes a generation above every permit's) and FLT-4 "Deploy delivery"; FLT-10 grants a stream only to an assigned (node, incarnation, generation). Hand-derived: Place 1 sits on node 1 at generation g with an unanswered Order (node 1, incarnation i - 1, g); request_move(1, 2) opens a permit at g + 1. While it is open the pump leaves the Order as it was. A recovery contender to (node 1, i - 1) wins the head, so the controller records incumbent generation g + 1 and the kernel still desires (node 2, g + 1). The pump then signs (node 1, i, g + 2), the kernel seats incarnation i and desires (node 1, g + 2), and node 1's grant request at (i, g + 2) is granted while one at (i, g + 1) is refused.
 @test
 fn fleet_re_signed_order_follows_the_kernel_seat(
     network: Net,
@@ -468,7 +462,6 @@ fn fleet_re_signed_order_follows_the_kernel_seat(
     if row.kernel.incumbent_node != 1 || row.kernel.desired_node != 1 {
         fail("fixture: Place 1 is not held by node 1")
     }
-    // The Order was sent to node 1 before its host restarted; the kernel seats it there.
     row.kernel.incumbent_incarnation = now - 1
     let order = live.Delivery(
         order: live.Order(
@@ -500,8 +493,6 @@ fn fleet_re_signed_order_follows_the_kernel_seat(
     if moving.kernel.desired_node != 2 || moving.kernel.desired_generation != g + 1 {
         fail("fixture: the move did not desire node 2 at the next generation")
     }
-    // The recovery contender to node 1's own seat wins the head, and the controller
-    // records the permit's generation as the incumbent's, as `observe` does.
     let (
         take contended,
         _,
@@ -567,7 +558,6 @@ fn fleet_re_signed_order_follows_the_kernel_seat(
     if seat != Some((now, 1, g + 2)) {
         fail("the re-signed Order names a seat the kernel does not hold and desire")
     }
-    // Node 1's host asks for its stream grant at the generation its held Order names.
     let mut public: Bytes = list.with_capacity(32)
     let key = law_attestation(random, mut public)
     law_enroll_catalog(mut cl, 1, take public)
@@ -580,7 +570,6 @@ fn fleet_re_signed_order_follows_the_kernel_seat(
     move_done(take cl)
 }
 
-// Commit `generation` as Place 1's incumbent generation, as a won permit records it.
 fn law_put_incumbent(mut cl: MoveCluster, generation: u64) waits {
     let ran = result
         .unwrap(store.run(
@@ -597,7 +586,6 @@ fn law_put_incumbent(mut cl: MoveCluster, generation: u64) waits {
     result.unwrap(store.durable(mut cl.db, done.ticket))
 }
 
-// Enroll `node`'s catalog attestation key.
 fn law_enroll_catalog(mut cl: MoveCluster, node: u64, take public: Bytes) waits {
     let ran = result
         .unwrap(store.run(
@@ -614,7 +602,6 @@ fn law_enroll_catalog(mut cl: MoveCluster, node: u64, take public: Bytes) waits 
     result.unwrap(store.durable(mut cl.db, done.ticket))
 }
 
-// Commit Place 1's row and unanswered Order as the law sets them, unsent.
 fn law_put_seat(mut cl: MoveCluster, take row: live.PlaceRow, take order: live.Delivery) waits {
     let ran = result
         .unwrap(store.run(
@@ -665,7 +652,6 @@ fn permit_auth(cl: MoveCluster, place: u64) -> fleet_kernel.move_kernel.ClaimAut
     )
 }
 
-// The loopback bucket, with the Fleet's Places at its root.
 fn fleet_root(take endpoint: String) -> s3.Bucket {
     s3.Bucket(
         endpoint: take endpoint,
@@ -676,12 +662,10 @@ fn fleet_root(take endpoint: String) -> s3.Bucket {
     )
 }
 
-// Place `place` is the Store `live.place_store` names in the loopback bucket.
 fn place_bucket(network: Net, port: u16, key: Secret, place: u64) -> live.PlaceBucket {
     live.place_at(fleet_bucket(network, port, key), place)
 }
 
-// The loopback bucket at the Fleet's root, as a worker opens its Places in it.
 fn fleet_bucket(network: Net, port: u16, key: Secret) -> live.PlaceBucket {
     let mut endpoint = string.from("http://127.0.0.1:")
     string.push(mut endpoint, "\((int.widen(port): u64))")
@@ -743,8 +727,6 @@ fn law_attach_heads(
     let _ = law_attach_heads_monitored(mut control, network, port, key, tasks, clock, random)
 }
 
-// Total head GET jobs submitted by every controller bucket client (turn client and reader
-// pool clients alike; 9424 SPEC §7 law 21, §11.6 amendment 5).
 fn head_fetch_count(cl: MoveCluster) -> u64 {
     let mut total = 0u64
     for m in cl.head_monitors {
@@ -753,10 +735,6 @@ fn head_fetch_count(cl: MoveCluster) -> u64 {
     total
 }
 
-// Seed `n` cold Places on node 1 (incarnation 6): Place 1 is a live genesis Store on
-// worker 1, Places 2..=n copy its genesis head object to `place/<P>/head`, and every Place
-// gets a bound `PlaceRow`, a `GenesisRecipient` row and a `Taken` Order committed in one
-// transaction, followed by `places_open` so all `n` start cold.
 fn law_cold_places(mut cl: MoveCluster, clock: Clock, random: Random, n: u64) waits {
     assert(n >= 1)
     let cfg = lease_directory.DirectoryConfig(
@@ -851,10 +829,6 @@ fn law_cold_places(mut cl: MoveCluster, clock: Clock, random: Random, n: u64) wa
     result.unwrap(live.places_open(mut cl.control, mut cl.deliveries, cl.db))
 }
 
-// Drive `control_pump` + `control_settle` over `duration_ns` of simulated time at `rate`
-// cold head reads per second, yielding briefly on `real_clock` so loopback reader tasks
-// finish each dispatched GET and return its `HeadResult`. Returns the delta in controller
-// `S3Fetch` jobs across every head client.
 fn pump_cold_window(
     mut cl: MoveCluster,
     real_clock: Clock,
@@ -865,7 +839,6 @@ fn pump_cold_window(
     let mut sim_hand = take hand
     let mut t = 1000000000u64
     clock.advance_to_with_boot(mut sim_hand, t, t)
-    // Reset the sweep scheduler's next_at cleanly and drain any earlier in-flight read.
     cl.control.cold_heads_per_s = 0
     result
         .unwrap(live.control_pump(
@@ -926,9 +899,6 @@ fn pump_cold_window(
     head_fetch_count(cl) - before
 }
 
-// Prove the cluster's single Place is cold using the sweep (9424 SPEC §7 law 22): at
-// `cold_heads_per_s = 5`, 2 s of simulated time produces between 8 and 10 head reads
-// (a hot settled hosted Place would produce 0; an unbound or permitted Place would produce 20).
 fn assert_place_cold(mut cl: MoveCluster, clock: Clock) waits {
     let reads = pump_cold_window(mut cl, clock, 5u64, 2000000000u64)
     if reads < 8u64 || reads > 10u64 {
@@ -936,8 +906,6 @@ fn assert_place_cold(mut cl: MoveCluster, clock: Clock) waits {
     }
 }
 
-/// bug: Controller head-read cost grows linearly with the total number of Places instead of staying bounded by `fleet.control.cold_heads_per_s`, so parked classes incur periodic bucket reads forever.
-/// oracle: 9424 SPEC §7 law 21 and C1D §8. With 1,000 cold Places from `law_cold_places` and no moves, `fleet.control.cold_heads_per_s = 10` performs at least 80 and at most 100 controller `S3Fetch` jobs over 10 s of simulated time across all head clients (turn client included); with `fleet.control.cold_heads_per_s = 0` it performs 0.
 @test
 fn controller_spends_nothing_on_a_cold_place(
     network: Net,
@@ -958,8 +926,6 @@ fn controller_spends_nothing_on_a_cold_place(
     move_done(take cl)
 }
 
-/// bug: A cold Place is never reloaded when named by a drain, an operator move over a head that advanced while cold, or a removal, stranding the Place, cutting a permit over a stale pair, or leaving its node's load count wrong.
-/// oracle: 9424 SPEC §7 law 22 and FLT-2 "Cold and hot Places". Each case first proves the Place is cold with the sweep on at rate 5 (8..=10 reads over 2 s). (a) `SetDrain(1)` loads cold Place 1, moves it to node 2 with its acknowledged keys and completes the drain. (b) With the sweep off, a cold Place on node 2 restarts to epoch 3; `request_move(1, 1)` reads the fresh head, issues a permit expecting epoch 3, and settles won at epoch 4. (c) `RemovePlace(1)` on a cold Place lowers node 1's load count so `SetDrain(1)` reports `held == 0` and `completed == true`.
 @test
 fn cold_place_is_loaded_when_named(
     network: Net,
@@ -967,7 +933,6 @@ fn cold_place_is_loaded_when_named(
     random: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    // Case a: drain loads and moves a cold Place.
     let mut cl_a = move_cluster(network, clock, random, tasks)
     law_cold_places(mut cl_a, clock, random, 1u64)
     let mut epochs: List[u64] = list.new()
@@ -991,7 +956,6 @@ fn cold_place_is_loaded_when_named(
     check_acked(mut cl_a, clock, random, 1, acked)
     let _ = move_done(take cl_a)
 
-    // Case b: move over a head that changed while cold.
     let mut cl_b = move_cluster(network, clock, random, tasks)
     let (take acked_b, _) = hosted_move(mut cl_b, clock, random)
     cl_b.w1.check_ns = 20000000
@@ -1037,7 +1001,6 @@ fn cold_place_is_loaded_when_named(
     check_acked(mut cl_b, clock, random, 1, acked_b)
     let _ = move_done(take cl_b)
 
-    // Case c: removal of a cold Place updates Control.load.
     let mut cl_c = move_cluster(network, clock, random, tasks)
     law_cold_places(mut cl_c, clock, random, 1u64)
     assert_place_cold(mut cl_c, clock)
@@ -1053,7 +1016,6 @@ fn cold_place_is_loaded_when_named(
     move_done(take cl_c)
 }
 
-// The Place's head as the bucket holds it now, read by a client of the law's own.
 fn head_of(
     cl: MoveCluster,
     network: Net,
@@ -1080,7 +1042,6 @@ fn move_done(take cl: MoveCluster) -> Result[(), ()] waits {
     Ok(())
 }
 
-// Score views of members 1, 2 and, when given, 3, each as (held, wanted_bytes, capacity_bytes).
 fn law_views(
     one: (u64, u64, u64),
     two: (u64, u64, u64),
@@ -1125,8 +1086,6 @@ fn law_views(
     views
 }
 
-/// bug: A host holding thousands of tiny children, or one whose Places are parked, looks empty and takes every move: the target is chosen by one term (free slots, the count or the bytes) instead of the larger of both, or a host at twice its bound is still chosen.
-/// oracle: 9424 SPEC §11.7 and FLT-4 "Destination choice", hand-derived with `fleet.place.host_max` 10 and a 1,000-byte budget. Node 1 holds 2 (0.2) and wants 800 bytes (0.8): score 0.8. Node 2 holds 6 (0.6) and wants 300 (0.3): score 0.6. Node 3 holds 25 (2.5) and wants 0: score 2.5, never chosen. The count alone would pick node 1 and the bytes alone node 3; the score picks node 2. With every member at 1.0 or more (1.5, 1.2, and 1.1 from 1,100 bytes with none held) node 3 is chosen; equal scores go to the lower node; a member with no budget scores on its count; and when every member is at 2.0 or more none is chosen.
 @test
 fn move_target_scores_bytes_and_count() -> Result[(), ()] {
     let mixed = law_views((2, 800, 1000), (6, 300, 1000), Some((25, 0, 1000)))
@@ -1147,13 +1106,6 @@ fn move_target_scores_bytes_and_count() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: A retried deploy decides a second horizon revision or a different `committed_at_ms`,
-/// unchanged days mint a spurious revision, or a dropped `pitr_days` fails to decide `days = 0`.
-/// oracle: 9431 SPEC §4.3 (obligation 1) and §8 Law 5. Replay of the same deploy request returns
-/// the stored revision byte-equal even at a later clock; revisions are consecutive `1..=n` with
-/// no gap; unchanged days decide nothing; unavailable clock refuses `PolicyTimeUnavailable`;
-/// dropping `pitr_days` decides `days = 0` at `n + 1`; every signed policy verifies under the
-/// Fleet assignment key.
 @test
 fn fleet_policy_revisions_are_consecutive_and_replayed(
     clock: Clock,
@@ -1185,7 +1137,6 @@ fn fleet_policy_revisions_are_consecutive_and_replayed(
     let scope = platform.operator.encode_horizon_scope(HorizonGroupScope("svc", 1u64))
     let fleet_pub = live.fleet_key(del)
 
-    // 1. No prior revision and pitr_days = None decides nothing.
     let empty = result
         .unwrap(live.decide_horizon_policy(
         mut ctrl,
@@ -1198,7 +1149,6 @@ fn fleet_policy_revisions_are_consecutive_and_replayed(
     ))
     assert(list.len(empty) == 0u64)
 
-    // 2. Clock unavailable refuses PolicyTimeUnavailable and stores nothing.
     let no_clock = live.decide_horizon_policy(
         mut ctrl,
         del,
@@ -1214,7 +1164,6 @@ fn fleet_policy_revisions_are_consecutive_and_replayed(
             == 0u64,
     )
 
-    // 3. First pitr_days = Some(7) decides revision 1.
     let t1 = 1700000200000u64
     let r1 = result
         .unwrap(live.decide_horizon_policy(
@@ -1234,7 +1183,6 @@ fn fleet_policy_revisions_are_consecutive_and_replayed(
     )
     assert(store.format.horizon_policy_verified(clone(r1[0u64]), clone(fleet_pub), clone(scope)))
 
-    // 4. Retry of req 11 after a lost reply returns the stored revision byte-equal at a later clock.
     let r1_replay = result
         .unwrap(live.decide_horizon_policy(
         mut ctrl,
@@ -1247,7 +1195,6 @@ fn fleet_policy_revisions_are_consecutive_and_replayed(
     ))
     assert(r1_replay == r1)
 
-    // 5. Release with unchanged days (new request) decides nothing.
     let r1_same = result
         .unwrap(live.decide_horizon_policy(
         mut ctrl,
@@ -1260,7 +1207,6 @@ fn fleet_policy_revisions_are_consecutive_and_replayed(
     ))
     assert(r1_same == r1)
 
-    // 6. Lengthening to 30 days decides revision 2; replay is byte-equal.
     let t2 = t1 + 20000u64
     let r2 = result
         .unwrap(live.decide_horizon_policy(
@@ -1292,7 +1238,6 @@ fn fleet_policy_revisions_are_consecutive_and_replayed(
     ))
     assert(r2_replay == r2)
 
-    // 7. Dropping pitr_days (None) decides days = 0 at revision 3.
     let t3 = t2 + 10000u64
     let r3 = result
         .unwrap(live.decide_horizon_policy(
@@ -1320,14 +1265,6 @@ fn fleet_policy_revisions_are_consecutive_and_replayed(
     Ok(())
 }
 
-/// bug: A deploy whose `pitr_days` was unchanged stores no outcome, so its retry after a later
-/// policy change compares against the newer revision and decides a spurious revision, or a
-/// replayed deploy returns revisions decided after it.
-/// oracle: 9431 SPEC §4.3 "Replay": the same deploy request returns what it returned first,
-/// byte-equal. Request 21 decides 7 days (revision 1); request 22 repeats 7 days and decides
-/// nothing ([r1]); request 23 decides 30 days (revision 2). Replaying 22 then returns [r1] and
-/// stores no revision 3, even with the clock unavailable; replaying 21 returns [r1]; replaying 23
-/// returns [r1, r2]; the scope still holds exactly [r1, r2].
 @test
 fn fleet_policy_replay_of_an_unchanged_deploy_keeps_its_prefix(
     clock: Clock,
@@ -1442,7 +1379,6 @@ fn fleet_policy_replay_of_an_unchanged_deploy_keeps_its_prefix(
     Ok(())
 }
 
-// The order of `place` and the host's answer to it, as the controller recorded them.
 fn deploy_record(mut cl: MoveCluster, place: u64) -> (live.Order, Option[live.Outcome]) waits {
     let DeployRecorded(take order, take outcome) = operator_ask(mut cl, DeployRecord(place)) else {
         fail("the controller holds no order for a deployed place")
@@ -1455,8 +1391,6 @@ fn deploy_outcome(mut cl: MoveCluster, place: u64) -> Option[live.Outcome] waits
     take outcome
 }
 
-/// bug: A deploy is recorded on the controller and never reaches the host, reaches it unsigned or signed over other bytes, is signed afresh on every resend, reads delivered before the host answered, or keeps holding the host's slot after the host refused it.
-/// oracle: FLT-4 and RUNNER-SPEC §14.12.2. `Deploy(1, Some(1), "a")` answers `Deployed(1, 6)`. Host 1 receives the order (a, Place 1, node 1, incarnation 6, generation 1) twice with one signature: an RFC 8032 Ed25519 signature of the TEST 1 key over the v3 bytes §14.12.2 and fleet.md FLT-10 state, including the Place and its pinned scope, made offline. The record has no outcome until host 1 answers `Taken`, and then reads `Taken`. `Deploy(2, Some(1), "b")`, which host 1 refuses, reads the host's refusal, leaves host 1 holding one Place, and the same Place then deploys to host 2 at generation 2.
 @test
 fn fleet_deploy_delivers_signed_order(
     network: Net,
@@ -1562,10 +1496,6 @@ fn fleet_deploy_delivers_signed_order(
     move_done(take cl)
 }
 
-/// bug: The founder wins a move's ranking even though move execution refuses it.
-/// oracle: FLT-4. Node 0 has founder slots and no load. Node 2 has one Place
-/// and a free slot. An explicit move to 0 opens no permit. Ranked movement
-/// from 1 opens a permit to 2. A new assignment can still land on 0.
 @test
 fn fleet_placement_ranks_only_move_destinations(
     network: Net,

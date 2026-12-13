@@ -144,7 +144,6 @@ fn handover_reopen_old(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4)
     let old = handover_deploy(mut r, false)
     list.clear(mut r.asked)
-    // Reap races the install answer. The NEW probe reports OLD under LOCK.
     escrow_exit(mut r, old)
     let probe = last(r, "g")
     assert(probe != old && serving_at(r, "g", 2, image_two()))
@@ -369,9 +368,6 @@ fn handover_export_refused(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// Native L2 fixture for launcher::laws::live_handover. The catalog fixture supplies
-// admission and preparation. From HostCutover on, only the launcher and the
-// actual Store owners supply observations to Platform.
 fn live_read(input: Stdin, count: u64) -> Bytes waits {
     let mut data: Bytes = list.with_capacity(count)
     while list.len(data) < count {
@@ -515,7 +511,6 @@ fn live_activation(mut db: store.Db, version: u64, prepared: Bytes, install: boo
             recipe: option.unwrap(inline_hash(record.digest)),
         ),
     ))
-    // A cut interrupted before the install has no outcome to acknowledge.
     if install {
         result.unwrap(store.install_bound_activation(mut db, take staged, version, record.binding))
     }
@@ -639,9 +634,6 @@ fn live_old(
     }
 }
 
-// One native executable, entered as the platform driver or as a dedicated
-// Process image. The launcher binds fd 4 for lifecycle, 7 for Front and 18
-// for Handover. Only the serving image matching the locked Store may claim.
 pub fn live_handover(
     d: Dir,
     c: Clock,

@@ -1,8 +1,3 @@
-// Slice 2 laws for `local_bucket`: real concurrent keep-alive loopback HTTP S3 server,
-// concurrent CAS, `501` refusals, exact `Content-Length`, Garage-style `ListObjectsV2`,
-// two-table prefix credentials, versioning/lifecycle inspection, persistence across restart,
-// A6 snapshot/rewind over HTTP, and real `store@1` `Bucket` Place (`objects-cache=0`).
-
 fn http_seal(raw: String) -> Secret {
     result.unwrap(secret.seal(string.into_bytes(string.from(raw)), "kdf"))
 }
@@ -229,8 +224,6 @@ fn one_client_can_publish_a_large_code_closure(
     )
     let due = http_deadline(clock, 10000u64)
     let data = b"code body"
-    // A closure needs hundreds of HEAD/PUT exchanges on the client's one lane.
-    // Keeping the engine's ledger live must not drain the connection's budget.
     for i in 0 .. 256u64 {
         let path = "objects/body/\(i)"
         if let Error(NotFound) = s3.stat(s3.opener(client), path, due) {} else {
@@ -251,8 +244,6 @@ fn one_client_can_publish_a_large_code_closure(
     Ok(())
 }
 
-// Slice 2 Law 1: concurrent keep-alive loopback HTTP, atomic CAS races,
-// `501` refusal on `STREAMING-AWS4-*` & unimplemented routes, and exact `Content-Length`.
 @test
 fn law_http_cas_concurrent_keepalive_and_501(
     parent: Dir,
@@ -284,7 +275,6 @@ fn law_http_cas_concurrent_keepalive_and_501(
     let endpoint = local_bucket.server_endpoint(server)
     let addr = local_bucket.server_addr(server)
 
-    // 1. Keep-alive connection reuse on 1 lane + HEAD Content-Length + atomic CAS.
     let mut client = http_make_client(
         net,
         tasks,
@@ -356,7 +346,6 @@ fn law_http_cas_concurrent_keepalive_and_501(
     if let Ok(Mismatch) = c2_stale {} else {
         return Error("expected Mismatch on stale If-Match")
     }
-    // If-Match on missing key -> server returns 404 NoSuchKey, which s3.Client surfaces as Fatal(Status(404, ..)).
     let (
         c_missing,
         _,
@@ -371,7 +360,6 @@ fn law_http_cas_concurrent_keepalive_and_501(
         return Error("expected Fatal(Status(404)) for If-Match on missing key")
     }
 
-    // 2. Concurrent CAS race (6 writers racing If-None-Match: *).
     let mut create_tasks: List[Task[CasRaceResult]] = list.new()
     for i in 1 .. 7u64 {
         let t = task.spawn(
@@ -408,7 +396,6 @@ fn law_http_cas_concurrent_keepalive_and_501(
     }
     let win_etag = option.unwrap(winner_etag)
 
-    // 3. Concurrent CAS race (6 writers racing If-Match: win_etag).
     let mut swap_tasks: List[Task[CasRaceResult]] = list.new()
     for i in 10 .. 16u64 {
         let t = task.spawn(
@@ -459,7 +446,6 @@ fn law_http_cas_concurrent_keepalive_and_501(
         return Error("concurrent If-Match winner bytes do not match fetched object")
     }
 
-    // 4. Raw HTTP 501 refusals (STREAMING-AWS4-* and unimplemented routes).
     let mut stream_headers: List[std.http_client.Header] = list.new()
     list.push(
         mut stream_headers,
@@ -548,7 +534,6 @@ fn law_http_cas_concurrent_keepalive_and_501(
         return Error("PUT with x-amz-copy-source mutated state")
     }
 
-    // 5. Exact Content-Length enforcement over raw TCP (truncated body must not commit).
     let raw_tcp = result.unwrap(host.connect(net, addr, At(clock, http_deadline(clock, 5000u64))))
     let (take tcp_r0, take tcp_w0) = std.net.split(take raw_tcp)
     let mut tcp_r = take tcp_r0
@@ -580,7 +565,6 @@ fn law_http_cas_concurrent_keepalive_and_501(
         return Error("truncated Content-Length PUT unexpectedly committed")
     }
 
-    // 6. A5 SlowDown fault injection over real HTTP: s3.Client retries and succeeds.
     local_bucket.server_push_fault(server, SlowDown)
     let (
         retry_meta,
@@ -602,8 +586,6 @@ fn law_http_cas_concurrent_keepalive_and_501(
     Ok(())
 }
 
-// Slice 2 Law 2: Garage-style `ListObjectsV2`, two-table prefix credentials (`FLT-6` L1),
-// and bucket versioning/lifecycle inspection (`9424` §12.2–12.4) over loopback HTTP.
 @test
 fn law_http_list_v2_prefix_creds_and_versioning(
     parent: Dir,
@@ -713,7 +695,6 @@ fn law_http_list_v2_prefix_creds_and_versioning(
         1u64,
     )
 
-    // Populate keys across code/, place/1/, place/2/.
     let (
         r_code,
         _,
@@ -749,7 +730,6 @@ fn law_http_list_v2_prefix_creds_and_versioning(
     )
     let _ = result.unwrap(take r_p2)
 
-    // 1. Paginated s3.list across place/1/ with limit=4 (3 pages: 4 + 4 + 2 = 10 keys).
     let mut listed: List[String] = list.new()
     let mut after = string.new()
     let mut pages = 0u64
@@ -783,7 +763,6 @@ fn law_http_list_v2_prefix_creds_and_versioning(
         return Error("ListObjectsV2 key ordering wrong")
     }
 
-    // 2. Raw HTTP ListObjectsV2 with delimiter=%2F -> CommonPrefixes place/1/ and place/2/.
     let (
         delim_st,
         delim_xml,
@@ -801,7 +780,6 @@ fn law_http_list_v2_prefix_creds_and_versioning(
         return Error("delimiter CommonPrefixes missing in HTTP ListObjectsV2")
     }
 
-    // 3. Two-table prefix credentials enforcement over HTTP.
     let (
         seat_read_code,
         code_bytes,
@@ -831,7 +809,6 @@ fn law_http_list_v2_prefix_creds_and_versioning(
     if let Error(Fatal(Status(403u16, _))) = seat_put_p2 {} else {
         return Error("SEAT1 store on place/2/ must return 403")
     }
-    // SEAT1 can write under place/1/, gets a version ID, and is denied erase_version (§12.3 janitor probe).
     let (
         seat_put_p1,
         _,
@@ -868,8 +845,6 @@ fn law_http_list_v2_prefix_creds_and_versioning(
         return Error("RESTORE store must be denied 403")
     }
 
-    // 4. Bucket versioning, lifecycle retention, and location inspection (`check_bucket` §12.2).
-    // AWS GetBucketLocation returns empty LocationConstraint for `us-east-1`.
     let loc = result.unwrap(s3.bucket_location(mut ctrl, http_deadline(clock, 15000u64)))
     if loc != "" {
         return Error("bucket_location for us-east-1 did not return empty LocationConstraint")
@@ -945,9 +920,6 @@ fn store_bucket_opening(lanes: s3.LaneConfig) -> store.Opening {
     o
 }
 
-// Slice 2 Law 3: persistence across restart (inline heads, staged >8 KiB blobs + Range GET,
-// multipart upload), A6 snapshot/rewind over HTTP, and a real `store@1` `Bucket` Place
-// (`objects-cache=0`) committing, closing, restarting `local_bucket`, and reopening over loopback HTTP.
 @test
 fn law_http_persistence_restart_and_store_bucket_place(
     parent: Dir,
@@ -960,7 +932,6 @@ fn law_http_persistence_restart_and_store_bucket_place(
     let root = result.unwrap(host.mkdtemp(parent, mut dir_name))
     let key = http_seal("persist-store-secret-00000000000")
 
-    // --- Boot 1 ---
     let mut cfg1 = local_bucket.default_config(
         "persist-bucket",
         "us-east-1",
@@ -993,7 +964,6 @@ fn law_http_persistence_restart_and_store_bucket_place(
         1u64,
     )
 
-    // 1. Inline small object (2048 B) + staged large blob (24576 B) + Range GET + HEAD.
     let mut small_data: Bytes = list.with_capacity(2048u64)
     for i in 0 .. 2048u64 {
         list.push(mut small_data, int.narrow((i * 7u64 + 3u64) % 251u64))
@@ -1030,7 +1000,6 @@ fn law_http_persistence_restart_and_store_bucket_place(
         return Error("Range GET on staged blob before restart mismatched")
     }
 
-    // 2. Multipart upload (2 parts = 20 KiB) over HTTP.
     let mut up = result
         .unwrap(s3.upload(mut client1, "obj/multi", Overwrite, http_deadline(clock, 15000u64)))
     let mut part1: Bytes = list.with_capacity(10240u64)
@@ -1050,7 +1019,6 @@ fn law_http_persistence_restart_and_store_bucket_place(
         return Error("multipart complete did not return Created")
     }
 
-    // 3. Real `store@1` `Bucket` Place (`objects-cache=0` via `object_authority`) over loopback HTTP.
     let lanes1 = s3.LaneConfig(requested_lanes: 2u64, lane_bytes: 1048576u64)
     let store_s3_1 = http_make_client(
         net,
@@ -1106,7 +1074,6 @@ fn law_http_persistence_restart_and_store_bucket_place(
     result.unwrap(store.checkpoint(mut db1))
     result.unwrap(store.close(take db1))
 
-    // 4. A6 snapshot + mutate + rewind over HTTP before restart.
     result.unwrap(local_bucket.server_snapshot(server1, "snap-clean"))
     let (
         ephem_res,
@@ -1135,7 +1102,6 @@ fn law_http_persistence_restart_and_store_bucket_place(
     let _ = take client1
     result.unwrap(local_bucket.stop_server(take server1))
 
-    // --- Boot 2 on the exact same `Dir` ---
     let mut cfg2 = local_bucket.default_config(
         "persist-bucket",
         "us-east-1",
@@ -1167,7 +1133,6 @@ fn law_http_persistence_restart_and_store_bucket_place(
         1u64,
     )
 
-    // Verify inline object, large staged blob + Range GET, and multipart object all survived restart.
     let (
         sm_after_res,
         sm_after_bytes,
@@ -1227,7 +1192,6 @@ fn law_http_persistence_restart_and_store_bucket_place(
         return Error("multipart object did not survive local_bucket restart")
     }
 
-    // Reopen the `store@1` `Bucket` Place (`objects-cache=0`) against restarted `local_bucket`.
     let lanes2 = s3.LaneConfig(requested_lanes: 2u64, lane_bytes: 1048576u64)
     let store_s3_2 = http_make_client(
         net,
@@ -1286,7 +1250,6 @@ fn law_http_persistence_restart_and_store_bucket_place(
         Some(row) if row.label == "large" && row.payload == blob_val => {},
         _ => return Error("store@1 k2 large row lost or corrupted across local_bucket restart"),
     }
-    // Commit a new transaction after restart to prove writer claim + CAS keep working.
     let c2_out = result
         .unwrap(store.run(
         mut db2,
@@ -1321,10 +1284,6 @@ fn law_http_persistence_restart_and_store_bucket_place(
     Ok(())
 }
 
-// 9426 Law: 2-node local Fleet dev topology over one shared persistent loopback `local_bucket`
-// with distinct two-table prefix credentials per Fleet role (control, worker, restore),
-// `objects-cache=0`, Place state created on Node 1 -> adopted & extended on Node 2 -> A6
-// whole-Fleet snapshot/rewind -> clean stop & restart preserving Place state across nodes.
 @test
 fn law_fleet_dev_two_node_roles_and_restart(
     parent: Dir,
@@ -1399,7 +1358,6 @@ fn law_fleet_dev_two_node_roles_and_restart(
         )
     }
 
-    // Boot 1: shared loopback local_bucket serving Control, Node 1, Node 2, and Restore.
     let server1 = result
         .unwrap(local_bucket.start_server(
         tasks,
@@ -1412,9 +1370,6 @@ fn law_fleet_dev_two_node_roles_and_restart(
     ))
     let ep1 = local_bucket.server_endpoint(server1)
 
-    // Verify role boundaries: Control can inspect & write control/, cannot write place/;
-    // Worker can write place/, cannot write control/, cannot inspect, cannot delete_version;
-    // Restore can read place/, cannot write place/.
     let mut ctrl = http_make_client(
         net,
         tasks,
@@ -1531,7 +1486,6 @@ fn law_fleet_dev_two_node_roles_and_restart(
         return Error("restore role must be denied writes under place/")
     }
 
-    // Node 1 opens Place 1 (`objects-cache=0`) using worker credential, writes row "node1", closes.
     let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
     let n1_s3 = http_make_client(
         net,
@@ -1580,7 +1534,6 @@ fn law_fleet_dev_two_node_roles_and_restart(
     result.unwrap(store.durable(mut n1_db, n1_done.ticket))
     result.unwrap(store.close(take n1_db))
 
-    // Restore role can list and read Place 1 objects written by Node 1 (read-only).
     let mut rest_entries: List[s3.Entry] = list.with_capacity(16u64)
     let _ = result
         .unwrap(s3.list(
@@ -1607,7 +1560,6 @@ fn law_fleet_dev_two_node_roles_and_restart(
     )
     let _ = result.unwrap(take rest_head)
 
-    // Node 2 adopts Place 1 (`objects-cache=0`), verifies Node 1's row, writes "node-2", closes.
     let n2_s3 = http_make_client(
         net,
         tasks,
@@ -1673,7 +1625,6 @@ fn law_fleet_dev_two_node_roles_and_restart(
     result.unwrap(store.durable(mut n2_db, n2_done.ticket))
     result.unwrap(store.close(take n2_db))
 
-    // Whole-Fleet A6 snapshot before a transient write, then rewind.
     result.unwrap(local_bucket.server_snapshot(server1, "two-node-clean"))
     let (
         ctrl_ephem,
@@ -1703,7 +1654,6 @@ fn law_fleet_dev_two_node_roles_and_restart(
     let _ = take restore_c
     result.unwrap(local_bucket.stop_server(take server1))
 
-    // Boot 2: restart local_bucket on the same Dir; Node 1 reopens Place 1 and sees both rows.
     let server2 = result
         .unwrap(local_bucket.start_server(
         tasks,
@@ -1776,11 +1726,6 @@ fn law_fleet_dev_two_node_roles_and_restart(
     Ok(())
 }
 
-/// bug: The bucket ignores an explicit connection allowance or opens its listener
-/// when the configured task grants wrap or cannot be funded.
-/// oracle: With one connection admitted, a request on that connection gets the
-/// bucket's own response and a second connection gets HTTP 503. With an overflowing
-/// HTTP grant or an unfundable Store grant, the server refuses before opening the Store.
 @test
 fn local_bucket_http_respects_startup_capacity(
     parent: Dir,

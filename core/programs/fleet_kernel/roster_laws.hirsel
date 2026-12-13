@@ -1,5 +1,3 @@
-/// bug: An older controller row can resurrect a revoked peer or displace a different enrollment, or an expired observation keeps a peer healthy.
-/// oracle: FLT-3 and FLT-6 require unique enrolled identities and persistent revocation across delayed delivery. FLT-3 and FLT-4 bound volatile peer health.
 @test
 fn roster_reordered_revocation() -> Result[(), ()] {
     let mut r = roster.empty()
@@ -35,7 +33,6 @@ fn roster_reordered_revocation() -> Result[(), ()] {
             || decoded.compute_ingress_bps != Some(2000000000) {
             fail("membership edit or wire round trip changed the enrolled rates")
         }
-        // Omit the optional domain tag and its 63 bytes, as on a v4 link.
         let short = list.len(wire) - 67
         list.truncate(mut wire, short)
         if let Ok(_) = std.codec.decode(codec, wire) {
@@ -101,8 +98,6 @@ fn check_health_boundaries(addr: roster.Listen) {
     }
 }
 
-/// bug: A roster of 64 slots keyed by `node % 64` refuses node 65 while node 1 holds its slot, and a revoked tombstone holds its slot forever, so a Fleet enrolls at most 64 hosts in its lifetime.
-/// oracle: Hand-derived from a bound of 64 live members: enrolling and revoking 100 distinct hosts in turn never holds more than one live row, so each enrollment succeeds; 64 live rows refuse a 65th with Full until one is revoked; a revoked node stays revoked (FLT-3).
 @test
 fn roster_enrolls_past_64_distinct_hosts() -> Result[(), ()] {
     let a = roster.listen_addr(std.net.localhost(9101))

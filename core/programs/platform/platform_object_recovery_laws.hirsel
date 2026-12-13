@@ -1,5 +1,3 @@
-// The bucket every law here runs against: 1 MiB request bodies and a 16 MiB
-// service task.
 fn recovery_bucket_with(
     tasks: Tasks,
     real: Clock,
@@ -193,8 +191,6 @@ fn object_adoption_trace(
     ) = read_bucket_activation(mut readers, tasks, sim, 2, owner, plan, options.expect)?
     description.n_place = 1048576
     let binding = result.unwrap(runner.identity_digest(description))
-    // Preparing pinned OLD's claim. Neither hand-install writer holds it (their holders are
-    // random), so each read's claim differs from it and an absent witness is final.
     let old_claim: Option[(u64, Bytes)] = Some((0u64, bytes_of(16u64, 0u8)))
     let mut host_test = trace_probe_authority(
         c,
@@ -254,7 +250,6 @@ fn bucket_hand_install_adopts_at_12(
     outcome
 }
 
-// One genesis GET and seven reclaim probes precede the racing client's head GET.
 const WITNESS_PROBE_GET: u64 = 9
 
 const WITNESS_ACTIVATION_PUT: u64 = 12
@@ -440,7 +435,6 @@ fn bucket_activation_witness_distinguishes_prepared(
         let seen = witness_law_case(c, rnd, tasks, sim, history)
         let report = s3.bucket.finish(take sim)
         seen?
-        // The register stores activation at HEAD payload offset 24.
         let final_head = view report.head_writes[list.len(report.head_writes) - 1]
         let want = match history {
             SameClaimAbsent => 3u64,
@@ -490,7 +484,6 @@ fn witness_base(
         describe_of(image_two())
     }
     next_description.n_place = 1048576
-    // The release's executable digest I and the prepared digest D differ.
     next_description.digest = bytes_of(32, 3u8)
     let new_binding = result.unwrap(runner.identity_digest(next_description))
     let store.Claim(epoch, holder: take holder) = store.claim_of(writer)?

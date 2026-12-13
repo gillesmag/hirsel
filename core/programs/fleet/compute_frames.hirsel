@@ -1,4 +1,3 @@
-/// The kind is fixed by the opener for both directions of a bidirectional stream.
 pub type ComputeStreamKind: key = DeskSession | DispatcherSession | Exchange
 
 pub type ComputeFrameError =
@@ -15,7 +14,6 @@ fn kind_byte(kind: ComputeStreamKind) -> u8 noalloc {
     }
 }
 
-/// The caller reads just this byte before selecting a stream's message decoder.
 pub fn compute_stream_kind(byte: u8) -> Result[ComputeStreamKind, ComputeFrameError] noalloc {
     match byte {
         0 => Ok(DeskSession),
@@ -25,7 +23,6 @@ pub fn compute_stream_kind(byte: u8) -> Result[ComputeStreamKind, ComputeFrameEr
     }
 }
 
-/// Validate the length before reserving any body storage. None means the prefix is incomplete.
 pub fn compute_frame_length(
     header: Bytes,
     max: u32,
@@ -40,7 +37,7 @@ pub fn compute_frame_length(
     Ok(Some(len))
 }
 
-/// Encode one whole send admission. Include kind only on the opener's first write.
+/// Include `kind` only on the opener's first write.
 pub fn encode_compute_frame[T](
     c: std.codec.Codec[T],
     message: T,
@@ -66,8 +63,7 @@ pub fn encode_compute_frame[T](
     Ok(take out)
 }
 
-/// Decode only the first frame; return its wire bytes consumed. A decode error is
-/// local to the stream and the caller resets it rather than scanning for another header.
+/// Decodes only the first frame and returns wire bytes consumed; reset the stream on decode error.
 pub fn decode_compute_frame[T](
     c: std.codec.Codec[T],
     input: Bytes,

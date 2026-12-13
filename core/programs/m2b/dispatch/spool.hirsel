@@ -1,14 +1,3 @@
-// M2b slice 4: a call dispatched by code identity to a second process through a spool
-// directory. A request names its handler by a `StaticFn` (PROG-9), sent as its identity
-// bytes; the server's registry maps those bytes to the `StaticFn` it registered, because
-// nothing turns bytes into a function. Publishing is a temporary file renamed into place (an `open` of
-// the name finds the whole file or nothing, core.md), so there is no marker file; the
-// waiting side polls with `host.sleep_until`, checking for cancellation between attempts.
-// Library code, never std.
-//
-// Request frame: "HQ", version 1, id length (u64 LE), id, argument length (u64 LE), argument.
-// Reply frame: "HR", version 1, then tag 0 and length and result bytes, tag 1 (no such
-// code), tag 2 (malformed request), or tag 3 and the refused Capacity's two figures.
 pub type Handler = fn(Bytes) -> Result[Bytes, Capacity]
 
 pub type Registry {
@@ -20,7 +9,6 @@ pub type Reply = Done(Bytes) | NoCode | Bad | Refused(Capacity)
 
 pub type Failure = Io(IoError) | Full(Capacity) | Timeout(u64) | Garbled
 
-// Open and sleep counts of one side, for the measurement.
 pub type Stats {
     opens: u64,
     sleeps: u64
@@ -30,7 +18,6 @@ pub fn stats() -> Stats {
     Stats(opens: 0, sleeps: 0)
 }
 
-// Each handler runs under `bound bytes limit`; a refusal is the reply Refused.
 pub fn registry(limit: u64) -> Registry {
     Registry(handlers: map.new(), limit)
 }
@@ -49,16 +36,10 @@ fn io[T](take r: Result[T, IoError]) -> Result[T, Failure] {
     }
 }
 
-// Registers `h` under its own identity. The map's key is the identity bytes because a
-// request arrives as bytes and a receiver cannot make a StaticFn from them; the key is
-// computed here from the value, so the two cannot disagree.
 pub fn register(mut r: Registry, h: StaticFn[Handler]) -> Result[(), Failure] {
     register_as(mut r, h, h)
 }
 
-// Registers the adapter `via` under the identity of `named`, a function of another type
-// that `via` decodes for: the request names that function, so a change to its signature
-// changes the key and an old request is NoCode. Nothing checks that `via` calls `named`.
 pub fn register_as[F](
     mut r: Registry,
     named: StaticFn[F],
@@ -98,12 +79,10 @@ fn header(mut out: Bytes, kind: u8) -> Result[(), Failure] {
     put_u8(mut out, 1)
 }
 
-// "HQ" or "HR" and version 1 at the start of b.
 fn has_header(b: Bytes, kind: u8) -> bool {
     list.len(b) >= 3 && b[0] == 72 && b[1] == kind && b[2] == 1
 }
 
-// A request naming `named`, a function of any type, by its identity bytes.
 pub fn request[F](named: StaticFn[F], arg: Bytes) -> Result[Bytes, Failure] {
     let id = code.identity(named)
     let mut out: Bytes = list.new()
@@ -115,7 +94,6 @@ pub fn request[F](named: StaticFn[F], arg: Bytes) -> Result[Bytes, Failure] {
     Ok(out)
 }
 
-// A length-prefixed field at `at`: its start and end, or None when it does not fit.
 fn field(b: Bytes, at: u64) -> Option[(u64, u64)] {
     let n = get_u64(b, at)?
     let lo = at + 8
@@ -125,8 +103,6 @@ fn field(b: Bytes, at: u64) -> Option[(u64, u64)] {
     Some((lo, lo + n))
 }
 
-// A request's identity and argument as positions in the frame, or None when malformed:
-// a wrong header, a field that runs past the end, or bytes left after the argument.
 fn parse(b: Bytes) -> Option[(u64, u64, u64, u64)] {
     if !has_header(b, 81) {
         return None
@@ -139,7 +115,6 @@ fn parse(b: Bytes) -> Option[(u64, u64, u64, u64)] {
     Some((id_lo, id_hi, arg_lo, arg_hi))
 }
 
-// The server's half of one request: parse, look the identity up, run the handler.
 pub fn dispatch(r: Registry, frame: Bytes) -> Result[Reply, Failure] {
     let Some((id_lo, id_hi, arg_lo, arg_hi)) = parse(frame) else {
         return Ok(Bad)
@@ -212,7 +187,6 @@ pub fn parse_reply(b: Bytes) -> Result[Reply, Failure] {
     Error(Garbled)
 }
 
-// "q<seq>" or "r<seq>", with ".tmp" for the name it is written under.
 fn name(kind: String, seq: u64, temporary: bool) -> Result[String, Failure] {
     let mut s = string.new()
     string.push(mut s, "\(kind)\(seq)")
@@ -222,7 +196,6 @@ fn name(kind: String, seq: u64, temporary: bool) -> Result[String, Failure] {
     Ok(s)
 }
 
-// Writes data under a temporary name, then renames it into place.
 pub fn publish(
     d: Dir,
     kind: String,
@@ -237,11 +210,6 @@ pub fn publish(
     io(host.rename(d, tmp, final))
 }
 
-// Waits for kind<seq> to appear, reads it and removes it. Each attempt is one open;
-// between attempts the task checks for cancellation and sleeps `period_ns` with
-// `host.sleep_until`. It gives up after `budget_ms` of wall-clock time, so the limit
-// does not depend on how long each sleep really took. A budget of 0 tries once.
-// Refused buffer growth raises Capacity before the file is removed.
 pub fn take_file(
     d: Dir,
     c: Clock,
@@ -276,7 +244,6 @@ pub fn take_file(
     }
 }
 
-// The server: answers requests first..first+count-1 in order.
 pub fn serve(
     d: Dir,
     c: Clock,
@@ -297,7 +264,6 @@ pub fn serve(
     Ok(count)
 }
 
-// The client: publishes one request frame and waits for its reply.
 pub fn call(
     d: Dir,
     c: Clock,

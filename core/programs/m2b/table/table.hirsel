@@ -1,14 +1,9 @@
-// M2b slice 1: a typed table keyed by u64 with a handwritten row codec.
-// Derived codecs are hook C (milestone M4); until then a codec is a record of plain
-// functions written by hand, and it stays here, never in std.
 pub type Account: send {
     id: u64,
     owner: String,
     balance: i64
 }
 
-// A codec: encode appends one value; decode reads one value at `at` and advances it.
-// Decode returns None for malformed bytes. Refused allocations raise Capacity.
 pub type Codec[T] {
     encode: fn(T, mut Bytes),
     decode: fn(Bytes, mut u64) -> Option[T]
@@ -31,8 +26,6 @@ pub fn get[T](t: Table[T], k: u64) -> Option[View[T]] in t {
     map.get(t.rows, k)
 }
 
-// Installs v at k, replacing and dropping any earlier row. On Capacity the table is
-// unchanged and the row comes back.
 pub fn put[T](mut t: Table[T], k: u64, take v: T) -> Result[(), (Capacity, T)] {
     let absent = match map.get(t.rows, k) {
         Some(_) => false,
@@ -51,7 +44,6 @@ pub fn remove[T](mut t: Table[T], k: u64) -> Option[T] {
     map.remove(mut t.rows, k)
 }
 
-// Room for n more new keys: afterwards the next n puts of absent keys admit nothing.
 pub fn try_reserve[T](mut t: Table[T], n: u64) -> Result[(), Capacity] {
     map.try_reserve(mut t.rows, n)
 }
@@ -77,8 +69,6 @@ fn get_u64(b: Bytes, mut at: u64) -> Option[u64] {
     Some(x)
 }
 
-// Layout: id, balance (two's complement), owner byte length, owner UTF-8 bytes;
-// each integer is eight little-endian bytes.
 fn encode_account(a: Account, mut out: Bytes) {
     list.put_word_le(mut out, a.id)
     let balance: u64 = int.truncate(a.balance)

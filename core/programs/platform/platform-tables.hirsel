@@ -1,4 +1,3 @@
-// The platform host's catalog tables, declared once per store.
 pub opaque type Tables {
     name_generations: store.Table[String, u64],
     groups: store.Table[String, GroupRow],
@@ -31,43 +30,26 @@ pub opaque type Tables {
     usage: store.Table[String, Usage],
     config: store.Table[u64, LiveLimits],
     meta: store.Table[u64, Meta],
-    // Group directories whose deletion a `Delete` retirement owes, by group name (§14.5
-    // "Removing a group", step 3); the launcher derives each directory from the name.
     deleting: store.Table[String, u8],
-    // Source blobs by group incarnation and SHA-256 (launch.md "Source by content").
     blobs: store.Table[Bytes, Bytes],
     attestation: store.Table[u64, Bytes],
     node: store.Table[u64, NodeRow],
     genesis_floors: store.Table[u64, u64],
     seat_removals: store.Table[u64, SeatRemoval],
     assignments: store.Table[String, AssignmentRow],
-    // The inverse of `assignments`: the group each assigned Place names.
     assignment_places: store.Table[u64, String],
-    // Each Place directory `STATE/places/<P>/<I>/` whose drop this host owes, by
-    // `(place, seated_at)`: written in the transaction that ends the leaf's use and deleted
-    // on `PlaceDropped` (launch.md "Place directories").
     place_drops: store.Table[(u64, u64), ()],
-    // Each asking or refused class child's Place request, and the Catalog's ordered queue to
-    // the controller with its counter (fleet.md FLT-10 "A class child asks for its Place").
     place_requests: store.Table[String, PlaceRequestRow],
     fleet_due: store.Table[u64, FleetDue],
     fleet_due_next: store.Cell[u64],
-    // The controller's stream grants this catalog holds (fleet.md FLT-10 "Who could hold a pin").
     stream_grants: store.Table[operator.StreamEntry, StreamGrantRow],
-    // Without a predecessor-bound slot, first use can touch another SID under this root.
     unrestricted_stream_roots: Option[store.Table[String, u8]],
     reservations: store.Table[String, ReservationRow],
-    // Place classes and their 5-byte class tags (9424 §11.3, launch.md "Place classes").
-    // Every class line this catalog has held, with the last incarnation it issued.
     class_names: store.Table[ClassId, u64],
     classes: store.Table[ClassId, ClassRow],
     class_tags: store.Table[Bytes, ClassId],
-    // The drop fence of each class tag whose class was dropped: a class approved again
-    // under the tag carries it to its Hub, which ends the dropped class's registry first.
     class_fences: store.Table[Bytes, Bytes],
-    // 16 random bytes drawn once when this Catalog Store is created (9424 §11.3).
     catalog_instance: store.Cell[Bytes],
-    // Fleet-signed horizon policy revision lists by scope bytes (9431 SPEC §4.3, D6).
     horizon_policies: store.Table[Bytes, List[store.format.SignedHorizonPolicy]],
 }
 
@@ -85,8 +67,6 @@ fn class_name_issued(mut _look: store.Lookup, _env: (), take _held: u8) -> Resul
     Ok(1u64)
 }
 
-// Pre-G-122 `operator.Room` and `GroupRow`, kept so `open(Migrate)` preserves existing
-// `platform.groups` rows and rebuilds `routed_groups` over `runner.ResolvedRoom`.
 type LegacyRoom: codec + key + send was operator.Room =
     LegacyPool(String) was Pool
     | LegacyProcess was Process
@@ -225,9 +205,6 @@ fn routed_group(_name: String, row: GroupRow) -> Result[List[u8], Capacity] {
     }
 }
 
-// The host's tables, declared into the caller's declaration: one store may hold the host
-// beside the caller's own tables, and the caller seals once before `open`.
-// A store holding only the host: declares its tables, seals, and opens.
 pub fn open(
     take opened: store.Db,
     random: Random,
@@ -262,8 +239,6 @@ pub fn declare_tables(
     if store.version(before) != 0 && store.has_table(before, "platform.class_children")? {
         store.former(mut d, "platform.class_children")?
     }
-    // A Catalog written before class incarnations marked each held line with `1u8`: the
-    // line's first incarnation.
     store.evolve(
         mut d,
         "platform.class_names",
@@ -271,9 +246,6 @@ pub fn declare_tables(
         (),
         class_name_issued,
     )?
-    // A Catalog written before typed PoolId stored `GroupRow.room` as `Option[operator.Room]`
-    // (`Pool(String) | Process`). Evolve rows to `Option[runner.ResolvedRoom]` and rebuild
-    // `routed_groups` over the evolved table.
     store.evolve(
         mut d,
         "platform.groups",
@@ -500,10 +472,6 @@ pub fn declare_tables(
     ))
 }
 
-// The offline reader (launch.md "Replaying a recording"): while no host runs, and with the
-// caller holding the launcher's lifetime lock and the catalog's LOCK, it recovers the
-// catalog in `d` read-only (STORE §11.19: no genesis, repair, cleanup or write) and gives
-// the live host's lookup at `now`, in Unix seconds. A store error is an error, never Gone.
 pub fn resolve_offline(
     d: Dir,
     c: Clock,

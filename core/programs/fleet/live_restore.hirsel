@@ -1,11 +1,3 @@
-// A Place as a restore source, Fleet's half (9431 SPEC §3.5 "Credentials", §7 B6, §9 RS):
-// what a restore of one Place reads, `place/<P>/` and the code prefix (condition 2), the
-// policy of the read-only principal that reads them, and for a retired Place the tombstone
-// pair and receipt its `Retained` removal row recorded at the pin.
-
-/// A retired Place's coordinates, taken from its removal row and nowhere else: the
-/// tombstone pair, the receipt's name under the Place's prefix, and the digest and length
-/// of the receipt the pin verified.
 pub type RetiredSource: codec + send {
     pair: store.Claim,
     receipt: String,
@@ -13,10 +5,6 @@ pub type RetiredSource: codec + send {
     receipt_len: u64
 }
 
-/// What a restore of `place` reads: `place_prefix` and `code_prefix` in `bucket`, through a
-/// principal granted `policy` and nothing else. `retired` is present for a `Retained` Place.
-/// `pool` is the pool root of a Place pinned to a custody pool (G-124 v1.3 §5.3), where its
-/// packs live; an unpinned or `Own` Place has none.
 pub type RestoreSource: codec + send {
     place: u64,
     bucket: platform.operator.BucketCoordinates,
@@ -27,9 +15,6 @@ pub type RestoreSource: codec + send {
     retired: Option[RetiredSource]
 }
 
-/// Why a Place is not a restore source: no Place row or removal row
-/// names it, its removal is not pinned (`ReadyToErase`, `Erasing`) or is erased (`Removed`),
-/// or it was retired unbound, with no receipt.
 pub type NoSource: codec + send = NotPlaced | NotRetained(RemovalPhase) | Unbound | SourceStorage
 
 fn prefixed(prefix: String, tail: String) -> String {
@@ -75,11 +60,6 @@ fn policy_list(
     )
 }
 
-/// The restore principal's IAM policy for `place` in `bucket` under `prefix` (fleet.md
-/// FLT-6, 9431 SPEC §3.5): `s3:GetObject` on `PREFIX/place/<P>/*` and `PREFIX/code/*`, and
-/// `s3:ListBucket` only for keys under `PREFIX/place/<P>/`, and for a Place pinned to a
-/// pool `s3:GetObject` on `<pool root>*` with no list (G-124 v1.3 D-35). No write, no
-/// delete, no other Place and no other custody's pool.
 pub fn restore_policy(bucket: String, prefix: String, place: u64, pool: Option[String]) -> String {
     let own = place_prefix(prefix, place)
     let mut own_keys = string.from(own)
@@ -186,8 +166,6 @@ pub fn restore_policy(bucket: String, prefix: String, place: u64, pool: Option[S
     take doc
 }
 
-/// The retired source a removal row records, or why it records none. Only a `Retained`
-/// row whose pin verified a receipt has one.
 pub fn retired_source(row: Removal) -> Result[RetiredSource, NoSource] {
     let Retained(..) = row.phase else {
         return Error(NotRetained(row.phase))
@@ -207,8 +185,6 @@ pub fn retired_source(row: Removal) -> Result[RetiredSource, NoSource] {
     Ok(RetiredSource(pair: clone(retained.pair), receipt, receipt_digest, receipt_len))
 }
 
-// The pool root of a pin (G-124 v1.3 D-34) under the Fleet's own base: none for an
-// unpinned or `Own` (empty) pin.
 fn pinned_pool_root(
     prefix: String,
     fleet: Bytes,
@@ -225,9 +201,6 @@ fn pinned_pool_root(
     Ok(Some(take root))
 }
 
-/// Place `place` as a restore source, read from the control Store's rows alone: the
-/// controller sends no bucket request for it. Its pool is the Place row's pin, or the
-/// removal row's, under the base of `fleet`, the Fleet's assignment key.
 pub fn restore_source(
     c: Control,
     db: store.Db,
@@ -263,7 +236,6 @@ pub fn restore_source(
     ))
 }
 
-/// The controller's answer to `RestoreSource(place)`.
 pub fn restore_answer(
     c: Control,
     db: store.Db,

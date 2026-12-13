@@ -1,11 +1,3 @@
-// Retirement with a window (9431 SPEC §4.4–§4.7): the pin moves a removal to
-// `Retained(E)` and writes its due entry; the `RetainedDue` scheduler step designates
-// `FinishErase` at E. Between the two the Place is cold.
-
-/// Drive the controller's per-turn background work (C1D §6.2–§6.5): track draining
-/// members, apply finished head reads, dispatch periodic reads for hot Places that need
-/// them, resend claims and `Continue` prompts, attempt up to `DRAIN_STARTS` moves off
-/// draining nodes, and step the shared scheduler (cold-head sweep and paged drain pass).
 pub fn control_pump(
     mut c: Control,
     mut d: Deliveries,
@@ -31,11 +23,6 @@ pub fn control_pump(
     control_pump_at(mut c, mut d, mut db, mut hub, clock, lower)
 }
 
-// The pin (9431 SPEC §4.4): an order that carried a `Retirement` settles only on a valid
-// receipt at the name the pair gives, whose `Retirement` is the order's. R is Fleet time
-// now; E, the later of Store's end and Fleet's, is computed once here. One transaction
-// moves the row to `Retained(E)`, writes the due entry and moves the host counts; the
-// Place then goes cold until E.
 fn pin_retained(
     mut c: Control,
     mut db: store.Db,
@@ -145,7 +132,6 @@ fn pin_retained(
     Ok(pinned)
 }
 
-// Whether a `Retained` Place's erase order is already the `FinishErase` designation.
 fn retained_designated(
     reader: store.Reader,
     snap: store.Snapshot,
@@ -160,14 +146,8 @@ fn retained_designated(
     Ok(claim.step == FinishErase)
 }
 
-// Due entries one `RetainedDue` step reads before it yields the turn.
 const RETAINED_DUE_BATCH: u64 = 16
 
-/// One step of the `RetainedDue` scheduler kind (9431 SPEC §4.5): from the cursor, read
-/// the due entries with `end_ms` at or below Fleet time `now_ms` gives, in key order, and
-/// designate `FinishErase` for each whose streams are proven. The cursor wraps once a step
-/// reads fewer than a batch; an entry not designated stays for the next pass. Returns the
-/// number designated.
 pub fn retained_due_step(
     mut c: Control,
     d: Deliveries,
@@ -237,10 +217,6 @@ pub fn retained_due_step(
     Ok(designated)
 }
 
-// The `FinishErase` designation at E (9431 SPEC §4.5): the eraser chosen now, the pinned
-// pair and, for a bound Place, the receipt's name, digest and length, R, E and a
-// `retired: true` proof at `time_ms`. Without stream clearance the Place joins the erase
-// pump for floors and non-use evidence, and its due entry stays.
 fn designate_finish(
     mut c: Control,
     d: Deliveries,

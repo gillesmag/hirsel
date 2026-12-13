@@ -1,5 +1,3 @@
-// A refusal frees a placement slot. It does not recall a signed assignment.
-// These keys persist across FLT-4 redeploys and include every recipient incarnation.
 pub type GenesisRecipient: key + codec + send {
     place: u64,
     node: u64,
@@ -30,8 +28,6 @@ fn declare_genesis_history(
     Ok(())
 }
 
-// The stream inventory (fleet.md FLT-10 "Who could hold a pin") carries its own marker,
-// sealed with the ledger at version zero as the genesis marker is.
 const STREAM_HISTORY: String = "fleet.streams_from_creation"
 
 fn stream_history_complete(snap: store.Snapshot) -> Result[bool, store.Error] waits {
@@ -61,8 +57,6 @@ fn declare_streams(
     store.finish(mut d, take table)
 }
 
-// Whether the controller ever assigned `entry`'s Place to its node incarnation at `granted`:
-// the restored fork order, the serving incumbent, or an open move's destination.
 fn stream_assigned(
     tx: store.Tx,
     control: ControlTables,
@@ -71,8 +65,6 @@ fn stream_assigned(
     granted: u64,
 ) -> Result[bool, store.Error] {
     let Some(row) = store.fetch(tx, control.places, entry.place)? else {
-        // A finished private fork has no public Place row on its first wake.
-        // Its restored order commits the exact journal stream it may open.
         let Some((order, _)) = store.fetch(tx, control.fork_orders, entry.place)? else {
             return Ok(false)
         }
@@ -106,8 +98,6 @@ fn stream_assigned(
     Ok(false)
 }
 
-// ATTACH names a SID within the deployment root. Use the complete grant inventory
-// as a durable root fence, including entries for past holders and incarnations.
 fn stream_root_matches(
     tx: store.Tx,
     orders: DeliveryTables,
@@ -133,11 +123,6 @@ fn stream_root_matches(
     Ok(true)
 }
 
-/// The grant's writes, inside the caller's transaction: the entry's `streams` row at the
-/// assignment `generation`, when the Place has no removal row, the controller assigned the
-/// entry's node incarnation at that generation, and the entry's root is the Place's one root.
-/// A polled grant and a host's want (fleet.md FLT-10 "A class child asks for its Place")
-/// both write it here. False writes nothing.
 fn grant_entry(
     mut tx: store.Tx,
     control: ControlTables,
@@ -164,10 +149,6 @@ fn grant_entry(
     Ok(Some(take pin))
 }
 
-/// The pool pin a writer of a `streams` row for `place` gets, inside its transaction
-/// (G-124 v1.3 D-34 rule 3). An unpinned Place row is pinned to `offered`; a pinned one
-/// answers its pin when it is empty or equal to `offered`. A Place held as a fork child
-/// answers its reservation's pool when `offered` equals it. None writes no `streams` row.
 fn pin_pool(
     mut tx: store.Tx,
     control: ControlTables,
@@ -197,9 +178,6 @@ fn pin_pool(
     Ok(None)
 }
 
-/// Record and sign the stream grant catalog `from` asks for. The entry commits in the
-/// transaction that reads the Place's removal row, so a grant either precedes `Removing`
-/// and is in the frozen inventory, or is refused. `None` is a refusal: no row, no signature.
 pub fn grant_stream(
     mut db: store.Db,
     control: ControlTables,
@@ -255,7 +233,6 @@ pub fn grant_stream(
         return Ok(None)
     }
     let _ = store.durable(mut db, ticket) ?=> |_| Storage
-    // The grant carries the pin, not the offer (D-34 rule 4).
     let Some(
         take signature,
     ) = sign_bytes(s, platform.operator.stream_grant_message(entry, request.generation, pin)) else {
@@ -269,7 +246,6 @@ pub fn grant_stream(
     )))
 }
 
-/// A catalog's stream grant request, Place want or `HorizonTimes` ask from its link.
 pub fn stream_message(
     mut d: Deliveries,
     mut c: Control,
@@ -331,8 +307,6 @@ pub fn stream_message(
         return Ok(())
     }
     if let Some(HorizonTimes(ask_id, take scopes)) = decoded {
-        // A link resends its outstanding request until it is answered; a retry of the
-        // request last answered for this link incarnation gets the same bytes (D4).
         let replay = match map.get(d.horizon_answered, from) {
             Some((inc, id, entries)) if inc == incarnation && id == ask_id => Some(clone(entries)),
             _ => None,
@@ -366,8 +340,6 @@ pub fn stream_message(
     Ok(())
 }
 
-/// The controller's own node has no link. Ask its catalog for one missing grant and hand
-/// the signed grant back over the operator socket.
 pub fn stream_pump(
     mut d: Deliveries,
     c: Control,
@@ -422,8 +394,6 @@ pub fn stream_pump(
     Ok(())
 }
 
-// A removal freezes its complete grant inventory. Verified non-use covers an
-// entry only once the exact terminal head has established that genesis never won.
 fn streams_proven(
     db: store.Db,
     d: Deliveries,
@@ -481,8 +451,6 @@ fn unfounded_pin(removal: Removal, recorded: DetachedHead) -> bool {
     false
 }
 
-// Seek by the full inventory key. A frozen Place cannot gain entries while a waiter
-// pages through it. Each response fits the same frame as the grant for that entry.
 fn next_stream(
     db: store.Db,
     orders: DeliveryTables,
@@ -510,8 +478,6 @@ fn next_stream(
     }
 }
 
-// Non-use is evidence for an unfounded genesis. A missing head never classifies the
-// removal, and this receipt alone cannot authorize either erasure or sweep.
 pub type NonUseEvidence: codec + send {
     coverage: platform.operator.StreamCoverage,
     signer: Bytes,
@@ -651,9 +617,6 @@ pub type RemovalPhase: key + codec + send =
     | Retained(until_ms: u64)
     | Removed
 
-/// The pin recorded when a retiring Place's terminal head and receipt are verified
-/// (9431 SPEC §4.4–§4.5). `receipt_digest` and `receipt_len` are absent when the
-/// removal order carried no `Retirement` (an unbound Place).
 pub type RetainedRemoval: codec + send {
     pair: store.Claim,
     receipt_digest: Option[u64],
@@ -667,8 +630,6 @@ pub type Removal: codec + send {
     phase: RemovalPhase,
     retirement: Option[store.format.SignedRetirement],
     retained: Option[RetainedRemoval],
-    // The Place's pool pin, copied from its Place row or its fork reservation (G-124 v1.3
-    // D-34), so a `Retained` Place stays a restore source and S3b GC charges its pool.
     pool: Option[Bytes]
 }
 
@@ -740,9 +701,6 @@ pub fn record_removal(
     let Some(generation) = int.checked_add(highest, 1u64) else {
         return Error(Busy)
     }
-    // Only a complete history with no issued assignment proves the number unused. Every
-    // issued assignment, observed genesis or not, takes the tombstone path: no recipient's
-    // receipt is waited for.
     let phase: RemovalPhase = if count > 0u64 || option.is_some(reservation) {
         ReadyToErase
     } else if active != None || order != None {
@@ -781,9 +739,6 @@ pub fn record_removal(
     Ok(RemovalRecorded(generation, phase, false))
 }
 
-// The signed floor update (fleet.md FLT-10 "The catalog floor"): each genesis recipient's
-// catalog durably refuses assignments for P below the removal generation. It is resent to
-// every connected recipient while the removal is pending. Erasure waits for no reply.
 fn send_floors(
     d: Deliveries,
     db: store.Db,
@@ -814,9 +769,6 @@ fn send_floors(
     Ok(())
 }
 
-// Only the administrative listener can submit this request. A roster revocation
-// disconnects the Fleet link. The operator separately confirms that the external
-// Bucket authority for this node has been revoked.
 fn confirm_bucket_revoked(
     mut db: store.Db,
     tables: ControlTables,
@@ -851,8 +803,6 @@ fn confirm_bucket_revoked(
     Ok(store.copy_env(done.value))
 }
 
-// Keep the verified Finish receipt with exactly the designation it completes. Losing the
-// eraser after this commit does not lose the right to retry the independent Bucket read.
 fn receive_erased(
     mut db: store.Db,
     mut c: Control,
@@ -1057,7 +1007,6 @@ fn settle_erased(
     Ok(done.value)
 }
 
-// Whether a removal may still settle: erasing, or retained at the pin (9431 SPEC §4.4).
 fn removal_erasing(phase: RemovalPhase) -> bool {
     match phase {
         Erasing | Retained(..) => true,
@@ -1065,8 +1014,6 @@ fn removal_erasing(phase: RemovalPhase) -> bool {
     }
 }
 
-// A host-requested Place holds one of its node's `fleet.place.host_retained_max` slots from
-// the pin to `Removed` (9431 SPEC §4.7, D7): `up` at the pin, down at `Removed`.
 fn shift_retained_slot(
     mut tx: store.Tx,
     control: ControlTables,
@@ -1090,9 +1037,6 @@ fn shift_retained_slot(
     store.put(mut tx, control.host_retained_counts, asked.node, held - 1)
 }
 
-// A host-requested Place holds one of its node's `fleet.place.host_max` slots until its
-// removal is pinned (9431 SPEC §4.7, D7), or reaches `Removed` with no pin, in whose
-// transaction this runs. Its `host_requested` row stays.
 fn release_host_slot(
     mut tx: store.Tx,
     control: ControlTables,
@@ -1119,9 +1063,6 @@ pub type EraseDelivery: codec + send {
     receipt: Option[Bytes]
 }
 
-// Whether `node` at `incarnation` can erase (fleet.md FLT-10 "Designating the eraser"): a
-// connected Serving member at that incarnation, with an enrolled catalog attestation key and
-// Bucket rights not revoked. No group row, registration or class secret is consulted.
 fn eraser_holds(
     c: Control,
     d: Deliveries,
@@ -1144,7 +1085,6 @@ fn eraser_holds(
     Ok((store.get(reader, snap, c.tables.revoked_buckets, node) ?=> |_| Storage) == None)
 }
 
-// The eligible eraser for P, preferring the holder.
 fn eraser_node(
     c: Control,
     d: Deliveries,
@@ -1167,7 +1107,6 @@ fn eraser_node(
     Ok(other)
 }
 
-// The Place's immutable policy scope, empty when its row records none (9431 SPEC §4.1).
 fn place_scope(row: Option[PlaceRow]) -> Bytes {
     if let Some(found) = view row {
         if let Some(scope) = view found.scope {
@@ -1177,9 +1116,6 @@ fn place_scope(row: Option[PlaceRow]) -> Bytes {
     list.new()
 }
 
-// The `Retirement` a bound erase order carries (9431 SPEC §4.4): the Store and binding the
-// head names, the scope's newest decided revision and its days (absent with no revision),
-// signed under the Fleet assignment key.
 fn sign_place_retirement(
     c: Control,
     d: Deliveries,
@@ -1218,11 +1154,6 @@ fn sign_place_retirement(
     Ok(take signed)
 }
 
-// The first designation. A bound Place gets the Permit for the Store and pair its head
-// names. An issued but unbound assignment gets the install order on a definite 404, with no
-// receipt or stream wait: the conditional create decides against a racing genesis. A
-// missing pinned Store, or any other answer, records nothing. A bound order carries the
-// signed `Retirement`, stored in the removal row with it (9431 SPEC §4.4, D8).
 fn record_erase_order(
     mut c: Control,
     d: Deliveries,
@@ -1363,9 +1294,6 @@ fn record_erase_order(
     Ok(Some(take dispatch))
 }
 
-// Persists the designation that replaces `prior` before its signed order is sent: the
-// target, P, generation, sequence, step and claim. It commits only while `prior` is still
-// the current designation, so a raced or settled job is never rolled back.
 fn persist_designation(
     mut db: store.Db,
     c: Control,
@@ -1420,9 +1348,6 @@ fn persist_designation(
     Ok(Some(take next))
 }
 
-// The designated eraser left Serving, disconnected or restarted in a new incarnation. Fleet
-// names the eligible eraser again, the same node included, at the next sequence with the
-// same step and claim.
 fn redesignate(
     c: Control,
     d: Deliveries,
@@ -1454,8 +1379,6 @@ fn redesignate(
     persist_designation(mut db, c, d, place, prior, order, next)
 }
 
-// A serving head can win while a Detach order is in flight. Refresh only from a
-// verified genesis or a newer pair in the same bound Store and activation.
 fn refresh_erase_predecessor(
     mut c: Control,
     d: Deliveries,
@@ -1521,10 +1444,6 @@ fn refresh_erase_predecessor(
     persist_designation(mut db, c, d, place, prior, clone(prior.order), bound)
 }
 
-// The terminal tombstone head as the controller first observed it: the removal
-// generation, pinned Bucket namespace, Store binding (None for an unbound install),
-// terminal pair the eraser installed and the removal permit's ORIGIN attempt. Every
-// later step of this removal generation requires the head to equal this record.
 pub type DetachedHead: codec + send {
     generation: u64,
     namespace: platform.operator.BucketCoordinates,
@@ -1533,9 +1452,6 @@ pub type DetachedHead: codec + send {
     attempt: Bytes
 }
 
-/// Durable janitor entry created atomically at the FinishErase designation (never before),
-/// persisted across controller or executor replacement including after Removed
-/// (9431 SPEC §4.9, §6).
 pub type TombstoneSweep: codec + send {
     generation: u64,
     namespace: platform.operator.BucketCoordinates,
@@ -1546,8 +1462,6 @@ pub type TombstoneSweep: codec + send {
     next_sweep_ms: u64
 }
 
-// Atomically persists the FinishErase designation, creates the Place's durable tombstone
-// janitor entry and deletes its `due` entry in the same commit (9431 SPEC §4.5, §4.9).
 fn persist_finish_designation(
     mut db: store.Db,
     c: Control,
@@ -1609,10 +1523,6 @@ fn persist_finish_designation(
     Ok(Some(take next))
 }
 
-// One terminal readback against the durable observation. The first read that finds the
-// PlaceTombstone pins its namespace, Store binding, pair, Permit ORIGIN attempt and
-// removal generation and authorizes nothing yet. A later read must independently
-// re-verify the exact pinned tombstone before FinishErase is authorized.
 fn recheck_detached(
     mut c: Control,
     mut db: store.Db,
@@ -1680,9 +1590,6 @@ fn recheck_detached(
     Ok(None)
 }
 
-// Once the exact terminal tombstone has been read twice it is pinned, and Detach repeats
-// until then. The final order is the `RetainedDue` step's, at E (9431 SPEC §4.4–§4.5): a
-// `Retained` row without it is cold here.
 fn resume_erase_order(
     mut c: Control,
     d: Deliveries,
@@ -1702,7 +1609,6 @@ fn resume_erase_order(
     if removal.phase != Erasing && claim.step != FinishErase {
         return Ok(None)
     }
-    // A verified receipt keeps its designation through settlement.
     if option.is_none(prior.receipt)
         && !eraser_holds(c, d, db, hub, prior.order.node, prior.order.incarnation)? {
         return redesignate(c, d, mut db, hub, place, prior, claim)
@@ -1747,7 +1653,6 @@ pub fn erase_pump(
     erase_pump_at(mut c, d, mut db, mut hub, clock, fleet_time(d, clock))
 }
 
-/// Run the erase pump with the synchronized lower bound for the pin (9431 SPEC §4.4).
 pub fn erase_pump_at(
     mut c: Control,
     d: Deliveries,

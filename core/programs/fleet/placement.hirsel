@@ -60,9 +60,6 @@ fn placement_incarnation(c: Control, m: fleet_kernel.roster.Member) -> u64 {
     m.incarnation
 }
 
-// The allowed host with a free slot, matching network capabilities/allowances and the
-// lowest move score, ties to the lower node (FLT-4 "Destination choice"), constrained by
-// any hard affinity (`required`) and softly preferring `preferred` when capacity allows.
 fn placement_target(
     c: Control,
     hub: host_links.HostLinks,
@@ -210,7 +207,6 @@ fn plan_placement(
         let Some(current) = hot_row(c, command.place) else {
             return Error(UnknownPlace)
         }
-        // A move carries the Place's scope and affinity unchanged (9431 SPEC §4.1, G-125 HC-7).
         match map.get(d.hot, command.place) {
             Some(
                 sent,
@@ -254,7 +250,6 @@ fn plan_placement(
             _ => return Error(InvalidRequest),
         }
     }
-    // A root group's Place is scoped to the group the forwarding catalog named.
     match platform.operator.decode_horizon_scope(command.scope) {
         Some(HorizonGroupScope(name, inc)) if name == command.group && inc != 0u64 => (),
         _ => return Error(InvalidRequest),
@@ -285,18 +280,14 @@ fn plan_placement(
     Ok(PlacementEdit(row: take row, delivery: Some(take sent), target))
 }
 
-/// A host's want as its link delivered it: `from` and `incarnation` are link-pinned.
 pub type QueuedWant {
     from: u64,
     incarnation: u64,
     want: platform.operator.PlaceWant
 }
 
-/// How a turn answers a want once it is durable: the Place and its grant, the Place it
-/// already issued for the same request, or a signed refusal.
 pub type WantReply = Granted | Repeated | Refused(platform.operator.PlaceWhy)
 
-/// One want's answer, held until its turn is durable and published.
 pub type WantAnswer {
     from: u64,
     entry: platform.operator.StreamEntry,
@@ -304,9 +295,6 @@ pub type WantAnswer {
     reply: WantReply
 }
 
-// One Placement committed in a turn: its ticket, when it wrote anything, and the rows
-// the maps take when it is published. `want` is set for a host's want and None for an
-// operator's Placement.
 type Placed {
     ticket: Option[store.Ticket],
     place: u64,
@@ -315,15 +303,10 @@ type Placed {
     want: Option[WantAnswer]
 }
 
-// The operator Placements and host wants of one controller turn, committed in order and
-// neither durable nor published. `place_finish` waits once for all of them and publishes
-// them; `place_answer` then releases the wants' answers.
 type PlaceTurn {
     placed: List[Placed]
 }
 
-// What a finished turn releases: the operator Placements' verdicts and the wants' answers,
-// each in commit order.
 type TurnDone {
     verdicts: List[Result[(u64, u64), MoveError]],
     answers: List[WantAnswer]
@@ -333,8 +316,6 @@ fn place_turn() -> PlaceTurn {
     PlaceTurn(placed: list.new())
 }
 
-/// Whether a Placement or want of the turn names `place`. A later command for the same
-/// Place reads the earlier one's row from the maps, so it waits for the next turn.
 fn turn_names(turn: PlaceTurn, place: u64) -> bool noalloc {
     for p in turn.placed {
         if p.place == place {
@@ -344,13 +325,10 @@ fn turn_names(turn: PlaceTurn, place: u64) -> bool noalloc {
     false
 }
 
-/// Whether the turn holds anything to finish.
 fn turn_staged(turn: PlaceTurn) -> bool noalloc {
     list.len(turn.placed) > 0
 }
 
-// Commit one Placement and its receipt, without waiting for durability. Only a storage
-// failure is an error; a refusal is the verdict the receipt records.
 fn placement_commit(
     mut c: Control,
     mut d: Deliveries,
@@ -465,7 +443,6 @@ fn placement_commit(
     ))
 }
 
-// The one place a new Place enters the maps, once its commit is durable.
 fn placement_publish(
     mut c: Control,
     mut d: Deliveries,
@@ -494,8 +471,6 @@ fn placement_publish(
     take verdict
 }
 
-/// Commit an operator Placement into the turn. Nothing names it outside the controller
-/// until `place_finish`. Only a storage failure is an error.
 fn place_stage(
     mut c: Control,
     mut d: Deliveries,
@@ -509,9 +484,6 @@ fn place_stage(
     Ok(())
 }
 
-// Wait once for the turn's last commit to be durable, then publish its Placements and wants
-// in commit order. Returns the operator Placements' verdicts and the wants' answers, each in
-// commit order; nothing of either has left the controller yet.
 fn place_finish(
     mut c: Control,
     mut d: Deliveries,
@@ -544,9 +516,6 @@ fn place_finish(
     Ok(TurnDone(verdicts: take verdicts, answers: take answers))
 }
 
-// End a turn: wait once for its last commit to be durable, publish its wants and
-// Placements in commit order, and only then send the wants' answers. Returns the operator
-// Placements' verdicts in commit order, for the caller to answer after.
 fn place_release(
     mut c: Control,
     mut d: Deliveries,
@@ -563,15 +532,12 @@ fn place_release(
     Ok(take verdicts)
 }
 
-/// One turn of the controller's loop (9424 SPEC §2.5 "Commit and publish"): the hosts'
-/// wants it takes when it opens, then operator Placements, each held with the handle `R`
-/// its answer goes to. Nothing of the round leaves the controller before `round_close`.
+/// Nothing committed in a round leaves the controller until `round_close`.
 pub type PlaceRound[R] {
     turn: PlaceTurn,
     held: List[(Bytes, R)]
 }
 
-/// Open a round: commit the held wants it takes, one transaction each, without waiting.
 pub fn round_open[R](
     mut c: Control,
     mut d: Deliveries,
@@ -583,10 +549,6 @@ pub fn round_open[R](
     Ok(PlaceRound(turn: take turn, held: list.new()))
 }
 
-/// Commit an operator's Placement into the round and hold `reply` for its answer. A command
-/// for a Place the round already names reads the earlier one's row from the maps, so the
-/// round is closed first and its answers returned. An Unprotected Fleet (G-82) stages
-/// nothing and answers the command at once with the bucket rule's text.
 pub fn round_command[R](
     mut c: Control,
     mut d: Deliveries,
@@ -616,9 +578,6 @@ pub fn round_command[R](
     Ok(take out)
 }
 
-/// Close the round: wait once for its last commit to be durable, publish it in commit
-/// order, send the wants' answers, and return each held operator's answer in commit order.
-/// The round is left open and empty.
 pub fn round_close[R](
     mut c: Control,
     mut d: Deliveries,
@@ -647,7 +606,6 @@ pub fn round_close[R](
     Ok(take out)
 }
 
-// The operator's answer to a Placement's verdict.
 fn placement_result(verdict: Result[(u64, u64), MoveError]) -> platform.operator.PlacementResult {
     let result: platform.operator.PlacementResult = match verdict {
         Ok((node, incarnation)) => PlacementAccepted(node, incarnation),
@@ -685,9 +643,6 @@ pub fn place_command(
     list.remove(mut done.verdicts, 0)
 }
 
-/// Hold a host's want until a turn takes it. A want for a request already held replaces
-/// it; past `fleet.place.batch` held wants of one host a further one is dropped, and the
-/// host sends it again.
 pub fn queue_want(
     mut d: Deliveries,
     c: Control,
@@ -712,9 +667,6 @@ pub fn queue_want(
     }
 }
 
-/// Commit up to `fleet.place.batch` held wants into the turn, one per host in each round
-/// so a busy host cannot starve another. A want for a Place the turn already names waits
-/// for the next turn. A want that cannot be recomputed is dropped with no answer.
 fn place_wants(
     mut c: Control,
     mut d: Deliveries,
@@ -745,9 +697,6 @@ fn place_wants(
     Ok(())
 }
 
-// Whether the want is the one its catalog signed for its own node, at a number the
-// controller recomputes from the request, and for a request this group incarnation could
-// have made (fleet.md FLT-10 "A class child asks for its Place"). Cheapest test first.
 fn want_valid(
     c: Control,
     d: Deliveries,
@@ -768,7 +717,6 @@ fn want_valid(
         || string.byte_len(want.hub) > GROUP_BYTES {
         return Ok(false)
     }
-    // A class child's Place is scoped to its Hub's class (9431 SPEC §4.1).
     match platform.operator.decode_horizon_scope(want.scope) {
         Some(
             HorizonClassScope(hub, hub_inc, _, class_inc),
@@ -809,9 +757,6 @@ fn want_valid(
     Ok(false)
 }
 
-// What the controller answers a valid want, from the Store's rows alone (D13): a spent number
-// is `Taken`, the Place already issued for this request is a repeat, and only a Serving
-// member under its cap is issued one. None issues.
 fn want_decision(
     c: Control,
     db: store.Db,
@@ -935,10 +880,6 @@ fn want_entry(queued: QueuedWant) -> platform.operator.StreamEntry {
     )
 }
 
-// Commit one want into the turn without waiting for durability. An issued want writes, in
-// one transaction, the Place row, its signed Order with the genesis recipient, the
-// `host_requested` record, the node's raised count, and the stream grant `grant_stream`
-// writes. None drops the want: it is not valid, or its Place cannot be prepared now.
 fn want_commit(
     mut c: Control,
     mut d: Deliveries,
@@ -973,7 +914,6 @@ fn want_commit(
         clone(queued.want.affinity),
         clone(queued.want.net_allowances),
         clone(queued.want.core_allowances),
-        // The want creates the row it pins (G-124 v1.3 D-34 rule 3 (b)).
         Some(clone(queued.want.pool)),
     )
     let (take row, take sent) = match take prepared {
@@ -1023,11 +963,6 @@ fn want_commit(
     )))
 }
 
-// Release a finished turn's want answers in commit order. A refusal is signed under the
-// Fleet key. An issued or repeated want is answered with its signed stream grant and then
-// its Order, only while the Place's Order is unanswered and names the asking host; once
-// the host answered, a repeat gets nothing. The controller's own node is answered over its
-// catalog's operator socket, and its Order then goes by `delivery_pump`.
 fn place_answer(
     mut d: Deliveries,
     places: store.Table[u64, PlaceRow],
@@ -1083,7 +1018,6 @@ fn place_answer(
             || row.order.incarnation != entry.incarnation {
             continue
         }
-        // Every grant carries the Place's pin, not the offer (G-124 v1.3 D-34 rule 4).
         let pin: Option[
             Bytes,
         ] = match store.get(reader, snap, places, entry.place) ?=> |_| Storage {
@@ -1134,8 +1068,6 @@ fn place_answer(
     Ok(())
 }
 
-/// The controller's own node has no link. Ask its catalog for up to `fleet.place.batch` due
-/// wants, rate-limited as the stream pump is, and hold them as one more host's.
 pub fn place_pump(
     mut d: Deliveries,
     mut c: Control,

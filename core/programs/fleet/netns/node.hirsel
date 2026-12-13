@@ -1,5 +1,3 @@
-// Qualification entry for one OS process per Fleet host. The only shared inputs
-// are public enrollment data. Each process opens its own socket and private key.
 const BASE: u32 = 0x0a4d0001
 
 const PORT: u16 = 7339
@@ -23,7 +21,6 @@ fn read_pin(dir: Dir, n: u64) -> fleet_kernel.roster.Pin waits {
     fleet_kernel.roster.spki(key)
 }
 
-// Admit the controller's own row and print it as the workers' bootstrap seed.
 fn publish_seed(
     mut root: TestHost,
     mut db: store.Db,
@@ -41,7 +38,6 @@ fn publish_seed(
     result.unwrap(stdout.write(out, line))
 }
 
-// True once `node` sees all three rows serving and holds a link to both peers.
 fn joined(h: TestHost, node: u64) -> bool {
     for n in 0u64 .. 3 {
         if let Some(m) = host_links.member(h.hub, n) {
@@ -211,8 +207,6 @@ pub fn isolated_node(
     if node > 2 {
         fail("invalid node")
     }
-    // Scenario 0 is the roster and lookup qualification, 2 the compute benchmark
-    // with its concurrency and create count.
     let scenario = number_arg(a, 1, 0)
     let concurrency = number_arg(a, 2, 16)
     let creates = number_arg(a, 3, 100000)

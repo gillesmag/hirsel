@@ -39,9 +39,6 @@ fn grant(call: Call, term: u64, lease: u64, wait: u64, seq: u64) -> Reply {
     ))
 }
 
-// Zero drift, one lease duration, and identical clock rates. The scripted writer
-// opens at boot zero each time. A definite renewal before the cut fixes the
-// global quarantine at LEASE on reopen, so each key has an independent model.
 fn spec(row: Option[Row], call: Call) -> (Option[Row], Reply) {
     let quarantine = if call.epoch == 1 {
         0u64
@@ -322,9 +319,6 @@ fn request(key: u64, invoke: u64, deliver: u64, response: Response, op: Op) -> R
     Request(key, invoke, deliver, response, op)
 }
 
-// Calls overlap on the transport timeline. The exclusive writer takes them in
-// delivery order; response delivery can reorder them again. A timeout does
-// not cancel a queued request. A cut loses both queued requests and replies.
 fn replay(
     mut history: History,
     mut db: store.Db,
@@ -376,8 +370,6 @@ fn replay(
     }
 }
 
-/// bug: A timeout, reply reordering, or power cut lets a lease operation escape its term or writer epoch.
-/// oracle: Real directory transactions and recovery must explain all definite replies under the independent per-key lease model.
 @test
 fn faulted_history_is_linearizable(tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
     let seed = option.unwrap_or(std.sim.world.test_seed(seed_grant), 0u64)
@@ -457,8 +449,6 @@ fn faulted_history_is_linearizable(tasks: Tasks, seed_grant: Env) -> Result[(), 
     }
 }
 
-/// bug: A previous holder can renew by supplying the new holder's current term.
-/// oracle: A successful stale-holder renew after a definite claim is a counterexample at that renew.
 @test
 fn rejects_stale_holder_success() -> Result[(), ()] {
     let mut history: History = std.sim.lincheck.new()

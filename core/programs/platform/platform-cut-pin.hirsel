@@ -24,8 +24,6 @@ fn resolve_cut_miss(
     cut_miss(mut h, tenant, id, scope, mode)
 }
 
-// A stored SourceMissing stays visible while the Find is outstanding. A retry
-// must consume the Find's answer before it can start a fresh point selection.
 fn answer_cut_miss(
     mut h: Host,
     name: String,
@@ -209,7 +207,6 @@ fn cut_pin_need(h: Host, after: Option[Bytes]) -> Result[operator.Answer, Refuse
             take lower,
             Unbounded,
         ))?
-        // Walk the durable range to the next Stage, skipping completed resolves.
         while let Some((tag, row)) = st(store.next(rd, mut rows))? forever {
             if let Some(Stage(stage)) = view row.pin {
                 if stage.source.fleet == seed.fleet_key && stage.source.node == node {

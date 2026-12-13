@@ -1,8 +1,3 @@
-// Class admission laws. The host checks verified Serve bindings against the operator's
-// valued ceiling at the production admission and publication entry points.
-// G-33 (9311): a fixed class whose template binds a sealed Secret is admitted Packed. The
-// class line `Secret:pin=sealed:churn_pin mac` and the recipe's verified binding are the same
-// typed binding. Red while admission compared the operator's and the projector's display text.
 @test
 fn class_template_secret_binding_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -30,7 +25,6 @@ fn class_template_secret_binding_admitted(c: Clock, rnd: Random) -> Result[(), (
     Ok(())
 }
 
-// A delegate must match both the named child parameter and the sibling class.
 @test
 fn delegated_class_approval(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -130,10 +124,6 @@ fn delegated_class_approval(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// G-33 (9311): a fixed line approves one binding exactly. A verified Secret binding that
-// differs from the line's in its parameter, its source or its policy is refused
-// Invalid naming the binding, assembles nothing and leaves no class row. Red when admission
-// compares kinds, or any field of the binding is ignored.
 @test
 fn class_template_binding_identity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -203,10 +193,6 @@ fn class_template_secret_memory_ceiling(c: Clock, rnd: Random) -> Result[(), ()]
     Ok(())
 }
 
-// G-33 (9311): an open line is a kind ceiling. A published template whose verified recipe
-// binds Clock and the own Store directory is held; one that binds Net is denied and holds
-// nothing, whatever its source tree claimed. Red when the open ceiling reads the tree's words
-// or the launcher diff instead of the verified bindings.
 @test
 fn open_template_kind_ceiling(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -235,7 +221,6 @@ fn open_template_kind_ceiling(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// A published template gets its native approval from the class reviewed by the operator.
 @test
 fn published_valued_ceiling(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -293,7 +278,6 @@ fn published_valued_ceiling(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "the held class must carry the ceiling the operator approved",
     )
 
-    // Use a serving Hub with this exact approved line to exercise the publication entry.
     let mut publisher = rig(c, rnd, 4u64)
     add(mut publisher, "hub", "t")
     let _ = must(
@@ -358,8 +342,6 @@ fn published_valued_ceiling(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// Approves a `repos` Hub named `name` whose line binds `sealed_pin()`, answers its template
-// with `secret` beside Clock, and gives whether that was refused with `why` before assembly.
 fn sealed_refused(
     mut r: Rig,
     n: u8,
@@ -380,12 +362,10 @@ fn sealed_refused(
     denied && !asked_assemble(r, a) && list.len(class_rows(r, name)) == 0u64
 }
 
-// The sealed Secret binding of parameter `pin` at slot 1.
 fn sealed_pin() -> launcher.Binding {
     bound(Secret, 1u32, "pin", ["sealed:churn_pin", "mac"], None)
 }
 
-// Clock at slot 0 beside `secret`.
 fn sealed_bindings(take secret: launcher.Binding) -> List[launcher.Binding] {
     let mut out: List[launcher.Binding] = list.new()
     list.push(mut out, bound_kind(Clock, 0u32, "clock"))
@@ -393,7 +373,6 @@ fn sealed_bindings(take secret: launcher.Binding) -> List[launcher.Binding] {
     out
 }
 
-// The `repos` class line of `template` approving `sealed_bindings(sealed_pin())`.
 fn sealed_line(template: Bytes) -> operator.ClassLine {
     let mut line = repos_class()
     line.code = Pinned(clone(template))
@@ -401,7 +380,6 @@ fn sealed_line(template: Bytes) -> operator.ClassLine {
     line
 }
 
-// One verified binding as the recipe projector gives it.
 fn bound(
     kind: launch_grant.GrantKind,
     slot: u32,
@@ -419,14 +397,12 @@ fn bound(
     )
 }
 
-// A capability binding, whose one value is its kind's name.
 fn bound_kind(kind: launch_grant.GrantKind, slot: u32, take param: String) -> launcher.Binding {
     let mut values: List[String] = list.new()
     list.push(mut values, kind_name(kind))
     bound(kind, slot, take param, take values, None)
 }
 
-// The `repos` template's bindings: Clock and Tasks.
 fn repos_bindings() -> List[launcher.Binding] {
     let mut out: List[launcher.Binding] = list.new()
     list.push(mut out, bound_kind(Clock, 0u32, "clock"))
@@ -446,7 +422,6 @@ fn ceiling_of(bindings: List[launcher.Binding]) -> operator.ClassCeiling {
     operator.ClassCeiling(other: take ceiling, cores: None)
 }
 
-// The verifier admits template admission `a` with the template's own verified `bindings`.
 fn template_grants(
     mut r: Rig,
     a: launcher.Attempt,
@@ -496,7 +471,6 @@ fn env_executor_preview(mut r: Rig) waits {
     )
 }
 
-// The verifier's summary of NEW (target "t", one place) beside OLD's recipe.
 fn summary_of(
     root_limit: u64,
     old_root_limit: u64,
@@ -515,7 +489,6 @@ fn summary_of(
     )
 }
 
-// A Describe of image `digest` exporting `entries`.
 fn describing(digest: Bytes, take entries: List[runner.Exported]) -> runner.Describe {
     runner.Describe(
         digest: clone(digest),

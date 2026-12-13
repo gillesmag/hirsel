@@ -65,8 +65,6 @@ fn edit(
     }
 }
 
-/// Publish the row only after Store has committed the admission or operator change.
-/// An invitation is refused with Full while `members` live rows are enrolled.
 pub fn commit(
     mut db: store.Db,
     cell: store.Cell[fleet_kernel.roster.Roster],

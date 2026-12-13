@@ -91,7 +91,6 @@ fn put(mut c: Cache, key: String, value: String) -> Result[bool, m1.support.Erro
         touch(mut c, h)
         return Ok(false)
     }
-    // All payload copies precede eviction; the named refusal cannot alter the cache.
     let owned_key = string.from(key)
     let index_key = string.from(key)
     let evicted = std.pool.len(c.slots) == 64

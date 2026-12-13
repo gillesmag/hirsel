@@ -1,10 +1,3 @@
-/// bug: Minting an invitation changes membership, the same bearer admits two bindings,
-/// or a host whose reply was lost is answered `Spent` for its own binding.
-/// oracle: The public controller command mints two independent tokens. Only redemption
-/// adds a row. A successful host proves the allocated pin on its normal Fleet link.
-/// A spent invitation names one binding: presenting it again, before or after the host
-/// serves, reads back the same `Joined` bytes, and any other binding is `Spent`.
-/// Reuse and expiry keep the durable roster byte-for-byte unchanged.
 @test
 fn fleet_join_token_admits_once(
     network: Net,
@@ -220,13 +213,6 @@ fn fleet_join_token_admits_once(
     move_done(take cl)
 }
 
-/// bug: An operator cannot withdraw a redeemed invitation before its host joins, or the
-/// revoked seat's token still reads back a signed enrollment.
-/// oracle: FLT-4 "Revoking an invited seat". `RevokeInvited` of the redeemed, not yet
-/// joined node commits its row as `Revoked` and answers `InviteRevoked`; asking again
-/// answers the same and leaves the roster unchanged. Presenting the spent token's own
-/// binding is then `Roster(Removed)` and leaves the roster unchanged. A serving node
-/// is `NotInvited` and a node the roster does not hold is `UnknownNode`.
 @test
 fn fleet_revoke_invited_seat(
     network: Net,
@@ -305,8 +291,6 @@ fn verdict_bytes(verdict: live.JoinVerdict) -> Bytes {
     encoded
 }
 
-// The simulated launcher echoes the recipient as the envelope so the join law can
-// verify that the bound recipient reached the sealer; the Bare-Box law opens a real envelope.
 fn seal_fixture_recipient(
     _seal: Option[live.WorkerSeal],
     recipient: Bytes,
@@ -378,7 +362,6 @@ fn redeem_request(
     }
 }
 
-// Previous controller Store record shapes, including the two-state invitation.
 type PreviousMember: codec {
     node: u64,
     incarnation: u64,
@@ -398,7 +381,6 @@ type PreviousInvite: codec {
 
 type PreviousState: codec = Open | Spent(live.JoinBinding, live.JoinReceipt)
 
-// Persist the former definitions at their production nominal paths.
 fn previous_record[T, U](old: std.codec.Codec[T], value: T, current: std.codec.Codec[U]) -> U {
     let old_desc = result.unwrap(std.codec.describe(old))
     let new_desc = result.unwrap(std.codec.describe(current))
@@ -427,8 +409,6 @@ fn previous_record[T, U](old: std.codec.Codec[T], value: T, current: std.codec.C
     result.unwrap(std.codec.read(result.unwrap(std.codec.resolve(current, schema)), stored))
 }
 
-/// bug: A controller Store created before failure domains refuses an otherwise valid row.
-/// oracle: Resolve the old writer schema and read its bytes with the installed row codec.
 @test
 fn prior_enrollments_default_to_unlabelled() -> Result[(), ()] {
     let old: std.codec.Codec[PreviousMember] = std.codec.of()

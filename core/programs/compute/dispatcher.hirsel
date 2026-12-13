@@ -7,7 +7,6 @@ pub type ReleasePolicy: codec + send {
     has_net: bool
 }
 
-/// Inputs come from release admission and the reachable sink contracts.
 pub fn classify(p: ReleasePolicy) -> protocol.RetryClass noalloc {
     if p.single_handle || p.has_net {
         (Effectful : protocol.RetryClass)
@@ -102,7 +101,6 @@ pub fn keys[H: key + shareable, R: key + shareable, C: key + shareable](
     take out
 }
 
-/// The shell routes inbound spill to an invocation with spilled = true.
 pub fn init[H: key + shareable, R: key + shareable, C: key + shareable](
     take cell: C,
     class_id: u64,
@@ -386,8 +384,7 @@ pub fn step[H: key + shareable, R: key + shareable, C: key + shareable](
     (take s, take out)
 }
 
-/// This state is scoped to one coordinator instance. Its shell draws the
-/// non-reusable session id when opening a caller connection.
+/// Scoped to one coordinator instance; session IDs must never be reused.
 pub type Session: codec {
     caller: u64,
     principal: u64,

@@ -9,9 +9,7 @@ type CalledSlot: send {
 type HubGrants: send {
     classes: List[launcher.ClassBound],
     table: Option[runner.HubBindings],
-    // Outgoing ChildCall slots, ordered by binding slot; a stamp names one by its index.
     out_slots: List[runner.OutSlot],
-    // A class child's incoming FromHub table, less the launch facts `serving_launch` adds.
     child: Option[ChildFacts],
 }
 
@@ -28,8 +26,6 @@ fn empty_hub_grants() -> HubGrants {
     HubGrants(classes: list.new(), table: None, out_slots: list.new(), child: None)
 }
 
-// A release's FromHub exports, strictly ascending by name bytes. A repeated name gives no
-// table: the child would refuse it whole.
 fn from_hub_rows(exports: List[runner.HostExport]) -> List[runner.HubEntryBinding] {
     let mut rows: List[runner.HubEntryBinding] = list.new()
     for export in exports {
@@ -71,10 +67,6 @@ fn catalog_inline(h: Host) -> Option[Inline[u8, 16]] {
     Some(out)
 }
 
-// A class child's owner birth, class scope, template and the FromHub exports of the
-// admitted release it was born from: the class image for Pinned code, the held template's
-// Describe for Published. No table when the owner has no Store yet, the class is ending,
-// or the release exports nothing to its Hub.
 fn child_call_facts(h: Host, name: String) -> Result[Option[ChildFacts], Refused] waits {
     let Some(g) = group_row(h, name)? else {
         return Ok(None)
@@ -152,7 +144,6 @@ fn child_call_facts(h: Host, name: String) -> Result[Option[ChildFacts], Refused
     )))
 }
 
-// The ChildCall approvals of one admitted release, as its verified Serve bindings.
 fn child_call_approvals(bindings: List[launcher.Binding]) -> List[launcher.Binding] {
     let mut out: List[launcher.Binding] = list.new()
     for b in bindings {
@@ -163,7 +154,6 @@ fn child_call_approvals(bindings: List[launcher.Binding]) -> List[launcher.Bindi
     out
 }
 
-// The index of the out slot a Hub's 0a call names by its binding slot and parameter.
 fn out_slot_index(slots: List[runner.OutSlot], position: u64, parameter: String) -> Option[u32] {
     for i in 0u64 .. list.len(slots) {
         if int.widen(slots[i].position) == position && slots[i].parameter == parameter {
@@ -232,8 +222,6 @@ fn checked_hub_managers(begin: Bytes, bindings: List[launcher.Binding]) -> bool 
             },
         ),
     }
-    // A typed parameter is not the operator's approval: its class must be one
-    // of this registration's lines, and its manager must not be a delegated Places.
     for slot in bindings {
         if slot.kind != ChildCall {
             continue
@@ -305,8 +293,6 @@ fn binding_of(description: runner.Describe) -> Option[Binding] {
     }
 }
 
-// A binding rebuilt from a Describe keeps the prior one's ChildCall approvals only when it
-// names the same release; another release's approvals never carry over.
 fn same_release_binding(prior: Option[Binding], take fresh: Option[Binding]) -> Option[Binding] {
     let Some(take rebuilt) = take fresh else {
         return None
@@ -394,8 +380,6 @@ fn hub_launch_grants(h: Host, hub: String) -> Result[HubGrants, Refused] waits {
     selected_hub_grants(h, hub, selected)
 }
 
-// The `ClassBound` list a Hub's serving launch carries (9424 §11.3). Refuses any live class
-// created before A4 (missing its `class_tags` routing entry).
 fn selected_hub_grants(
     h: Host,
     hub: String,
@@ -554,8 +538,6 @@ fn selected_hub_grants(
             ),
         )
     }
-    // A ChildCall slot names a live class of this Hub; one whose class is ending or gone
-    // is not installed, so the Runner never sees a slot outside its installed classes.
     let mut out_slots: List[runner.OutSlot] = list.new()
     if let Some(release) = view selected {
         for b in release.called {

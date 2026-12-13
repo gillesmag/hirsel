@@ -1,5 +1,3 @@
-// M2b slice 2 cases. Each case returns a hand-derived u64 (core/corpus/m2b/tx/SPEC.md);
-// main runs the case named by its first argument and prints the value.
 fn account(id: u64, balance: i64) -> Result[m2b.table.Account, Capacity] {
     Ok(m2b.table.Account(id, owner: string.new(), balance))
 }
@@ -11,7 +9,6 @@ fn fill(mut t: m2b.table.Table[m2b.table.Account], id: u64, balance: i64) -> Res
     }
 }
 
-// Accounts 1 = 10, 2 = 20, 3 = i64 max, 4 = 40.
 fn bank() -> Result[m2b.table.Table[m2b.table.Account], Capacity] {
     let mut t = m2b.table.accounts()
     fill(mut t, 1, 10)?
@@ -28,7 +25,6 @@ fn balance_of(t: m2b.table.Table[m2b.table.Account], k: u64) -> Option[i64] {
     }
 }
 
-// 1 when the table holds exactly 1 = b1, 2 = b2, 3 = i64 max, 4 = 40 and nothing else.
 fn holds(t: m2b.table.Table[m2b.table.Account], b1: i64, b2: i64) -> u64 {
     if m2b.table.len(t) != 4 {
         return 0
@@ -56,7 +52,6 @@ fn seen(tx: m2b.tx.Tx[m2b.table.Account], k: u64) -> Result[i64, m2b.tx.Abort] {
     }
 }
 
-// Moves `amount` from one account to another; returns the payer's new balance.
 fn transfer(
     mut tx: m2b.tx.Tx[m2b.table.Account],
     from: u64,
@@ -73,7 +68,6 @@ fn transfer(
     Ok(int.truncate(paid - amount))
 }
 
-// The row at k as this transaction sees it, recording the read.
 fn lookup(tx: m2b.tx.Tx[m2b.table.Account], k: u64) -> Result[Option[i64], m2b.tx.Abort] {
     match m2b.tx.read(tx, k)? {
         Some(a) => Ok(Some(a.balance)),
@@ -81,28 +75,24 @@ fn lookup(tx: m2b.tx.Tx[m2b.table.Account], k: u64) -> Result[Option[i64], m2b.t
     }
 }
 
-// Reads 1, then indexes an empty list at arg: Bounds.
 fn out_of_bounds(mut tx: m2b.tx.Tx[m2b.table.Account], arg: u64) -> Result[u64, m2b.tx.Abort] {
     let one = seen(tx, 1)?
     let none: List[u64] = list.new()
     Ok(none[arg] + int.truncate(one))
 }
 
-// Reads 1 and arg (absent), then unwraps the absent row: Unwrap.
 fn unwrap_absent(mut tx: m2b.tx.Tx[m2b.table.Account], arg: u64) -> Result[u64, m2b.tx.Abort] {
     let one = seen(tx, 1)?
     let missing = option.unwrap(lookup(tx, arg)?)
     Ok(int.truncate(one + missing))
 }
 
-// Reads 1, writes it, then fails explicitly.
 fn explicit(mut tx: m2b.tx.Tx[m2b.table.Account], arg: i64) -> Result[u64, m2b.tx.Abort] {
     let one = seen(tx, 1)?
     m2b.tx.write(mut tx, 1, row(1, one + arg)?)?
     fail("tx: explicit")
 }
 
-// Reads 1, then uses try_reserve to observe refusal of room for 8 u64s as an Error.
 fn starved(mut tx: m2b.tx.Tx[m2b.table.Account], arg: u64) -> Result[u64, m2b.tx.Abort] {
     let one = seen(tx, 1)?
     let room: Result[Result[u64, Capacity], Capacity] = bound bytes 0 {
@@ -119,7 +109,6 @@ fn starved(mut tx: m2b.tx.Tx[m2b.table.Account], arg: u64) -> Result[u64, m2b.tx
     }
 }
 
-// Opens account 5 with `arg` taken from account 1.
 fn open(mut tx: m2b.tx.Tx[m2b.table.Account], arg: i64) -> Result[u64, m2b.tx.Abort] {
     let one = seen(tx, 1)?
     m2b.tx.write(mut tx, 1, row(1, one - arg)?)?
@@ -138,7 +127,6 @@ fn tag[R](o: m2b.tx.Outcome[R]) -> u64 {
     }
 }
 
-// The outcome's tag, then each logged read as one digit.
 fn digits[R](o: m2b.tx.Outcome[R], take reads: Log[u64]) -> u64 {
     let mut v = tag(o)
     for k in log.finish(take reads) {
@@ -147,8 +135,6 @@ fn digits[R](o: m2b.tx.Outcome[R], take reads: Log[u64]) -> u64 {
     v
 }
 
-// The task goes on: a transfer of 1 from 2 to 1 commits after whatever came before,
-// leaving 2 with `paid`.
 fn continues(mut t: m2b.table.Table[m2b.table.Account], paid: u64) -> Result[u64, Capacity] {
     let reads: Log[u64] = log.new()
     match m2b.tx.run(
@@ -167,7 +153,6 @@ fn continues(mut t: m2b.table.Table[m2b.table.Account], paid: u64) -> Result[u64
     }
 }
 
-// Runs body on t: the outcome's digits, then whether the table was left as b1/b2.
 fn case_of(
     mut t: m2b.table.Table[m2b.table.Account],
     body: scoped[view] fn(mut m2b.tx.Tx[m2b.table.Account]) -> Result[u64, m2b.tx.Abort],
@@ -271,8 +256,6 @@ pub fn refused_alloc() -> Result[u64, Capacity] {
     Ok(v * 10 + continues(mut t, 19)?)
 }
 
-// The whole case runs inside one bound, so the table's storage is charged to it
-// (MEM-26) and the commit's reserve for the new key 5 is refused.
 fn full_in_bound() -> Result[u64, Capacity] {
     let mut t = bank()?
     let reads: Log[u64] = log.new()
@@ -307,7 +290,6 @@ pub fn full() -> Result[u64, Capacity] {
     }
 }
 
-// Reads both accounts, then overflows: the bench's failing body.
 fn poison(
     mut tx: m2b.tx.Tx[m2b.table.Account],
     from: u64,
@@ -319,8 +301,6 @@ fn poison(
     Ok(int.truncate(paid + got + amount + 9223372036854775807))
 }
 
-// n transactions over 1000 accounts of 1000 each: every tenth fails with Overflow, the
-// rest move 1. Checksum: payers' new balances, a million per failure, and every logged read.
 pub fn bench(n: u64) -> Result[u64, Capacity] {
     let mut t = m2b.table.accounts()
     let mut id: u64 = 1
@@ -366,9 +346,6 @@ pub fn bench(n: u64) -> Result[u64, Capacity] {
     Ok(sum)
 }
 
-// Not a transaction: the smallest shape found that the evaluator refuses as not well
-// formed (HOOK-FINDINGS X1). apply is instantiated at one type from a generic caller's
-// fn parameter and from a plain callee's fn item. Natives print 2.
 fn apply[A, R](arg: A, body: fn(A) -> R) -> R {
     body(arg)
 }

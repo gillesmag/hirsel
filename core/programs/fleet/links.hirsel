@@ -6,8 +6,6 @@ const COMPUTE_ALPN: String = "hirsel-compute-1"
 
 const RETRY_NS: u64 = 250000000
 
-// Room for 64 maximum-size RPCs on an empty link. Each charge covers up to
-// twice the Fleet envelope size plus Shared and queue records.
 const LINK_SEND_BYTES: u64 = 192 * 1024
 
 pub type TransportSettings {
@@ -139,7 +137,6 @@ fn bind_transport(cfg: TransportSettings) -> Result[LinkPolicy, LinkError] {
     ))
 }
 
-/// The live member bound `cfg` sets, for edits committed without open links.
 pub fn member_bound(cfg: TransportSettings) -> Result[u64, LinkError] {
     Ok(bind_transport(cfg)?.members)
 }
@@ -147,7 +144,6 @@ pub fn member_bound(cfg: TransportSettings) -> Result[u64, LinkError] {
 type Link {
     handle: quic.ConnectionHandle,
     ready: bool,
-    // A current-incarnation envelope arrived on this link (FLT-6 binding).
     verified: bool,
     expires: u64
 }
@@ -164,8 +160,6 @@ pub opaque type HostLinks {
     members: fleet_kernel.roster.Roster,
     links: Map[u64, Link],
     retry: Map[u64, u64],
-    // The node whose row this host last received from the controller; the next poll
-    // asks for the row after it.
     cursor: u64,
     sync_after: u64,
     compute: ComputeLinks,
@@ -378,7 +372,6 @@ pub fn member(h: HostLinks, node: u64) -> Option[fleet_kernel.roster.Member] {
     fleet_kernel.roster.lookup(h.members, node)
 }
 
-/// Every roster row this host holds, revoked ones included, in node order.
 pub fn member_rows(h: HostLinks) -> List[fleet_kernel.roster.Member] {
     let mut all: List[fleet_kernel.roster.Member] = list.with_capacity(map.len(h.members.rows))
     for (_, m) in h.members.rows {
@@ -409,7 +402,6 @@ pub fn local_incarnation(h: HostLinks) -> u64 noalloc {
     h.local.incarnation
 }
 
-/// The boot clock every link and health deadline of this host is measured on.
 pub fn boot_now(h: HostLinks) -> u64 {
     std.clock.boot_ns(h.clock)
 }
@@ -427,7 +419,6 @@ fn forget(mut h: HostLinks, node: u64) {
     if let Some(link) = map.remove(mut h.links, node) {
         quic.close(mut h.ep, link.handle, 1, b"fleet membership changed")
     }
-    // Compute and Place-data links are bound to the Fleet session that verified their peer.
     close_compute(mut h, node)
     close_place_data(mut h, node)
 }
@@ -444,8 +435,7 @@ fn forget_all(mut h: HostLinks) {
     close_all_place_data(mut h)
 }
 
-/// Install the controller's committed row and invalidate any previous session
-/// before the next application request can observe the changed membership.
+/// Invalidates any previous session before the next application request can observe the changed membership.
 pub fn install(
     mut h: HostLinks,
     m: fleet_kernel.roster.Member,
@@ -479,7 +469,6 @@ pub fn install(
             forget(mut h, m.node)
         }
     }
-    // `host` listens with Fleet, Compute, and Place-data ALPN profiles, so all three exist.
     result.unwrap(quic.set_client_pins(mut h.ep, ALPN, Some(pins(h.members, h.local.node))))
     result.unwrap(quic.set_client_pins(mut h.ep, COMPUTE_ALPN, Some(pins(h.members, h.local.node))))
     result
@@ -488,7 +477,6 @@ pub fn install(
         PLACE_DATA_ALPN,
         Some(pins(h.members, h.local.node)),
     ))
-    // A withdrawn or changed row closes its Compute and Place-data links before any request observes it.
     close_invalid_compute(mut h)
     close_invalid_place_data(mut h)
     Ok(())
@@ -600,7 +588,6 @@ fn accept_link(mut h: HostLinks, handle: quic.ConnectionHandle) -> bool {
     true
 }
 
-/// Send CONNECTION_CLOSE and release Fleet's handles before the socket is dropped.
 pub fn shutdown(
     mut h: HostLinks,
     mut socket: UdpSocket,
@@ -624,7 +611,6 @@ pub fn wall_clock(h: HostLinks) -> Clock {
     h.clock
 }
 
-// Holds the largest base64-encoded BB-6 value, plus its enrollment attestation.
 pub const JOIN_REPLY_MAX: u64 = 131072u64
 
 pub fn join_reply_stream(
@@ -653,8 +639,6 @@ fn join_transport(policy: LinkPolicy) -> quic.TransportConfig {
     take t
 }
 
-// Dial only the controller SPKI from the operator-supplied token. This connection
-// carries enrollment frames alone, and never qualifies for roster or Compute traffic.
 pub fn connect_join(
     mut h: HostLinks,
     controller: fleet_kernel.roster.Member,
@@ -713,8 +697,6 @@ fn send_join(
     )
 }
 
-// Bootstrap has no NodeId or client listener. The client pins the controller from
-// the token and sends one proof. A lost verdict is reported as an unknown outcome.
 pub fn exchange_join(
     clock: Clock,
     random: Random,

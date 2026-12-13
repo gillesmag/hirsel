@@ -1,5 +1,3 @@
-// Laws for fleet_kernel@1 move_kernel, advisory lattice (K10), and independent concurrent register model (K8).
-// The Place head as its genesis open installed it: epoch 1, holder 1.
 fn genesis_head() -> move_kernel.HeadView {
     let orig = move_kernel.OriginFrame(
         epoch: 1,
@@ -14,8 +12,6 @@ fn genesis_head() -> move_kernel.HeadView {
     )
 }
 
-// One writer open of `head` under the shared admission rule. Each physical open
-// draws a fresh holder (FLT-2), numbered by the epoch it installs.
 fn open_head(
     mut head: move_kernel.HeadView,
     auth: move_kernel.ClaimAuth,
@@ -41,8 +37,6 @@ fn find_issued_claim(actions: List[move_kernel.Action]) -> Option[move_kernel.Cl
     None
 }
 
-/// bug: Encode or decode ORIGIN with wrong byte count, class tag, or O4 epoch mismatch acceptance.
-/// oracle: docs/spec/fleet.md FLT-2 49-byte wire layout and rules O3/O4.
 @test
 fn origin_wire_49_bytes_and_o3_o4() -> Result[(), ()] {
     let permit_att = move_kernel.Id16(lo: 42, hi: 7)
@@ -73,8 +67,6 @@ fn origin_wire_49_bytes_and_o3_o4() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: Allow a stale A->B move, a deposed local retry, or a janitor Continue to steal a newer epoch, or fail to settle a lost H reply before CLAIM.
-/// oracle: docs/spec/fleet.md FLT-2 three stale-open races and lost-H settlement.
 @test
 fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
     let mut reg = genesis_head()
@@ -92,7 +84,6 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
     if auth_b.expect != auth_c.expect {
         fail("Rule F1 violated: recovery contender has different expect")
     }
-    // FLT-2: only the immediate successor epoch can prove this permit won.
     let later = move_kernel.HeadView(
         pair: move_kernel.HeadPair(epoch: 3, holder: move_kernel.id16_from_u64(9)),
         origin: Some(move_kernel.next_origin(None, 3, auth_b.attempt, Permit)),
@@ -100,7 +91,6 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
     if move_kernel.settle_permit(st.open_permits[0], later) != SettledDead(later.pair) {
         fail("a later permit epoch cannot settle the immediate successor as won")
     }
-    // Race 1 (delayed A->B after C wins): C executes CAS first; B's delayed CAS MUST be Superseded.
     let head_c = result.unwrap(open_head(mut reg, auth_c))
     if let Error(actual) = open_head(mut reg, auth_b) {
         if actual != head_c.pair {
@@ -109,7 +99,6 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
     } else {
         fail("delayed A->B stole epoch from C")
     }
-    // Lost H reply before CLAIM: C reports ClaimUndecided; single read-only HeadRead settles C Won and B Dead.
     let (st3, _) = move_kernel.step(take st, ClaimOutcome(auth_c.attempt, ClaimUndecided))
     st = take st3
     if list.len(st.open_permits) != 2 {
@@ -122,7 +111,6 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
         || st.known_head.pair != head_c.pair {
         fail("read-only HeadRead failed to settle lost-H move to C")
     }
-    // Race 2 (deposed local retry duel): deposed A(1) retries Continue naming epoch 1 -> Superseded.
     let deposed_retry = move_kernel.ClaimAuth(
         expect: Some(move_kernel.HeadPair(epoch: 1, holder: move_kernel.id16_from_u64(1))),
         attempt: move_kernel.id16_from_u64(77),
@@ -131,7 +119,6 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
     if let Error(_) = open_head(mut reg, deposed_retry) {} else {
         fail("deposed local retry succeeded against newer epoch")
     }
-    // Race 3 (janitor claiming back moved Place): A's in-flight janitor names epoch 1 Continue -> Superseded.
     let janitor_claim = move_kernel.ClaimAuth(
         expect: Some(move_kernel.HeadPair(epoch: 1, holder: move_kernel.id16_from_u64(1))),
         attempt: move_kernel.id16_from_u64(88),
@@ -140,7 +127,6 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
     if let Error(_) = open_head(mut reg, janitor_claim) {} else {
         fail("in-flight janitor claimed back moved Place")
     }
-    // C's own local Continue restart copies permit_attempt (O3) and preserves settlement lineage.
     let c_restart = move_kernel.ClaimAuth(
         expect: Some(reg.pair),
         attempt: move_kernel.id16_from_u64(99),
@@ -158,8 +144,6 @@ fn move_kernel_closes_three_stale_races_and_lost_h() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: Authorize a move during scoped takeover barrier, during disruption freeze, or release actions on BoundExhausted.
-/// oracle: docs/spec/fleet.md FLT-4 scoped barrier, disruption breaker, and K11-K13 total outcomes.
 @test
 fn barrier_freeze_codec_keys_and_k13_outcomes() -> Result[(), ()] {
     let reg = genesis_head()
@@ -269,8 +253,6 @@ fn barrier_freeze_codec_keys_and_k13_outcomes() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: Violate join-semilattice commutativity, associativity or idempotence in K10 advisory state, including when merging two disjoint full rosters.
-/// oracle: docs/spec/fleet.md FLT-4 range generation merge and K10 CALM lattice laws across sparse and full disjoint rosters.
 @test
 fn advisory_k10_lattice_laws() -> Result[(), ()] {
     let mut a = advisory.empty_advisory()
@@ -304,8 +286,6 @@ fn advisory_k10_lattice_laws() -> Result[(), ()] {
     if advisory.merged_range_generation(4, 7) != 8 || advisory.merged_range_generation(7, 4) != 8 {
         fail("FLT-4 range merge generation rule wrong")
     }
-    // Two disjoint full rosters (all 64 slots populated with distinct keys):
-    // merge(full_a, full_b) MUST equal merge(full_b, full_a) and stay associative with full_c.
     let mut full_a = advisory.empty_advisory()
     let mut full_b = advisory.empty_advisory()
     let mut full_c = advisory.empty_advisory()
@@ -322,7 +302,6 @@ fn advisory_k10_lattice_laws() -> Result[(), ()] {
         advisory.set_heartbeat(mut full_a, key_a, 100u64 + i)
         advisory.set_heartbeat(mut full_b, key_b, 200u64 + i)
         advisory.set_heartbeat(mut full_c, key_c, 150u64 + i)
-        // Same (generation, owner_node) on distinct range_ids tests deterministic tie-breaking too.
         advisory.set_route(
             mut full_a,
             advisory.RouteEntry(range_id: key_a, generation: 5u64, owner_node: 10u64),
@@ -351,8 +330,6 @@ fn advisory_k10_lattice_laws() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: `advisory.route` and `advisory.heartbeat` read the `id % 64` slot without checking its key, so ranges 1 and 65 route to each other's owner and node 65 reads node 1's heartbeat.
-/// oracle: Hand-derived from the entries the law writes: each range reads back only its own entry, an unwritten range reads None, and an unheard node reads heartbeat 0.
 @test
 fn advisory_route_keeps_colliding_ranges_apart() -> Result[(), ()] {
     let one = advisory.RouteEntry(range_id: 1, generation: 3, owner_node: 1)
@@ -379,14 +356,11 @@ fn advisory_route_keeps_colliding_ranges_apart() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: Diverge between move_kernel execution and the independent concurrent register model (K8).
-/// oracle: std.model.conforms_check over real move_kernel traces against register_model.
 @test
 fn register_model_kernel_conforms() -> Result[(), ()] {
     let mut reg = genesis_head()
     let mut st = move_kernel.init_state(1, 1, 1, 1, reg)
     let mut trace: List[std.model.Seen[register_model.RegLabel, register_model.RegObs]] = list.new()
-    // Step A: Authorize move 1 -> 2 at epoch 1 (attempt 1).
     let (st1, acts1) = move_kernel.step(take st, RequestMove(2, 1, 1, 1))
     st = take st1
     let Some(auth1) = find_issued_claim(acts1) else {
@@ -404,7 +378,6 @@ fn register_model_kernel_conforms() -> Result[(), ()] {
             ),
         ),
     )
-    // Step B: Execute CAS under the shared claim rule -> installs epoch 2.
     let h2 = result.unwrap(open_head(mut reg, auth1))
     list.push(
         mut trace,
@@ -418,7 +391,6 @@ fn register_model_kernel_conforms() -> Result[(), ()] {
             ),
         ),
     )
-    // Step C: Read-only settlement via HeadRead -> settles Won.
     let (st2, _) = move_kernel.step(take st, HeadRead(h2))
     st = take st2
     list.push(
@@ -433,7 +405,6 @@ fn register_model_kernel_conforms() -> Result[(), ()] {
             ),
         ),
     )
-    // Step D: Incumbent 2 performs a Continue restart (attempt 1001) -> epoch 3 preserving permit_attempt=1.
     let cont_auth = move_kernel.ClaimAuth(
         expect: Some(h2.pair),
         attempt: move_kernel.id16_from_u64(1001),
@@ -454,7 +425,6 @@ fn register_model_kernel_conforms() -> Result[(), ()] {
             ),
         ),
     )
-    // Step E: Authorize move 2 -> 3 at epoch 3 (attempt 2), execute CAS -> epoch 4, settle Won.
     let (st4, acts4) = move_kernel.step(take st, RequestMove(3, 1, 2, 1))
     st = take st4
     let Some(auth2) = find_issued_claim(acts4) else {
@@ -502,14 +472,11 @@ fn register_model_kernel_conforms() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: Let mid-move desired-state edits, rollbacks, stale edits, re-signed Orders, freezes or crashes violate Rule F1 or diverge from the independent register oracle.
-/// oracle: Acto desired-state edit laws plus std.model.conforms_check against register_model.
 @test
 fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
     let mut reg = genesis_head()
     let mut st = move_kernel.init_state(200, 1, 1, 1, reg)
     let mut trace: List[std.model.Seen[register_model.RegLabel, register_model.RegObs]] = list.new()
-    // Edit 1: desired_node = 2 (gen 1), authorize move 1 -> 2.
     let (s1, _) = move_kernel.step(take st, DesiredEdit(2, 1))
     let (s2, acts2) = move_kernel.step(take s1, RequestMove(2, 1, 1, 1))
     st = take s2
@@ -528,8 +495,6 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
             ),
         ),
     )
-    // Acto mid-move desired edit: operator changes desired_node -> 3 (gen 2) while move 1->2 is STILL OPEN!
-    // Must update desired_node/gen WITHOUT dropping open permit 1 or authorizing a conflicting expect.
     let (s3, _) = move_kernel.step(take st, DesiredEdit(3, 2))
     let (s4, acts4) = move_kernel.step(take s3, RequestMove(3, 1, 2, 1))
     st = take s4
@@ -539,14 +504,12 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
         || find_issued_claim(acts4) != None {
         fail("Acto mid-move edit broke Rule F1 or dropped open permit")
     }
-    // Stale out-of-order edit (gen 1) and duplicate edit (gen 2) must not regress desired state.
     let (s5, _) = move_kernel.step(take st, DesiredEdit(1, 1))
     let (s6, _) = move_kernel.step(take s5, DesiredEdit(1, 2))
     st = take s6
     if st.desired_node != 3 || st.desired_generation != 2 {
         fail("Acto stale/duplicate edit regressed desired state")
     }
-    // Crash + Restart mid-move replays durable outbox for permit 1; permit 1 executes CAS and settles Won.
     let (s7, _) = move_kernel.step(take st, Crash)
     let (s8, replay_acts) = move_kernel.step(take s7, Restart)
     st = take s8
@@ -580,7 +543,6 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
             ),
         ),
     )
-    // Now that permit 1 is settled, reconcile toward desired_node = 3 (gen 2) -> succeeds cleanly.
     let target_node = st.desired_node
     let target_gen = st.desired_generation
     let (s10, acts10) = move_kernel.step(take st, RequestMove(target_node, 1, target_gen, 1))
@@ -627,12 +589,6 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
             ),
         ),
     )
-    // Node 3's host restarts under incarnation 2 and its Order is signed again at gen 3:
-    // the kernel seats incarnation 2 at gen 3 and leaves the head and permits alone, so
-    // the register trace below still conforms. An Order for another node (at the very
-    // incarnation the kernel seats), one signed for an incarnation the kernel no longer
-    // seats, or one that names no later incarnation, moves nothing. Each refused case
-    // fails exactly one guard clause, so deleting any one clause turns this law red.
     let (s11b, _) = move_kernel.step(take st, OrderResigned(3, 1, 2, 3))
     if s11b.incumbent_node != 3
         || s11b.incumbent_incarnation != 2
@@ -648,11 +604,7 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
         fail("an Order for a seat the kernel does not hold moved the kernel")
     }
     st = take s11b
-    // Rollback edit (desired_node = 1, gen 4) converges back to node 1 cleanly.
     let (s12, _) = move_kernel.step(take st, DesiredEdit(1, 4))
-    // Node 3's Order signed again while the kernel desires node 1 but no move is open takes
-    // the seat back to node 3 above the desired generation. While the rollback's move is
-    // open it is refused: the Order would name a seat the kernel is leaving.
     let (resigned, _) = move_kernel.step(clone(s12), OrderResigned(3, 2, 3, 5))
     if resigned.incumbent_incarnation != 3
         || resigned.desired_node != 3
@@ -709,7 +661,6 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
     if s14.incumbent_node != 1 || s14.desired_node != 1 || list.len(s14.open_permits) != 0 {
         fail("Acto rollback did not converge to node 1")
     }
-    // Check full Acto trace against the independent concurrent register model.
     result.unwrap(register_model.check_trace_conforms(4, 3, trace))
     Ok(())
 }

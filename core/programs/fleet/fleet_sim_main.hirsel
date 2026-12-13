@@ -1,6 +1,3 @@
-// CLI entry point for `hirsel fleet sim` (docs/spec/fleet.md FLT-8).
-// Parses `--hosts`, `--script`, `--rounds`, `--places`, `--partitions`, `--json` (refusing unknown flags),
-// runs `scale_sim.run_scale_sim`, and reports wall time and verified invariant counts.
 type CliOpts {
     hosts: u64,
     places: Option[u64],
@@ -25,8 +22,6 @@ fn parse_u64_arg(name: String, raw: String) -> Result[u64, String] {
     }
 }
 
-// Reads a Script as `std.sim.world.show_script` prints it, such as
-// `Script(quiet, [[], [0, 4611686018427387904]])`.
 fn parse_script(text: String) -> Option[std.sim.world.Script] {
     let Some(body) = string.strip_prefix(text, "Script(") else {
         return None

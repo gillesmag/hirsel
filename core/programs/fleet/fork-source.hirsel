@@ -179,8 +179,6 @@ fn answer_fork_source(
     Ok(())
 }
 
-// The founder has no controller link to itself. Resolve its signed queries over
-// the same local operator socket used for Place allocation and enrollment.
 pub fn founder_fork_source_pump(
     mut c: Control,
     mut d: Deliveries,

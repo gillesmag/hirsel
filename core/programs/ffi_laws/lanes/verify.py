@@ -21,13 +21,11 @@ MAC = ("one_thread_for_every_entry", "pump_uses_initial_callback")
 THREAD_RELEASES = ["lane release 1", "lane release 1", "lane release 2",
                    "lane release 2", "lane release 3", "lane release 3"]
 
-
 def call(args, *, check=True, env=None):
     result = subprocess.run(args, text=True, capture_output=True, timeout=300, env=env)
     if check and result.returncode:
         raise RuntimeError(f"{result.args}\n{result.stdout}{result.stderr}")
     return result
-
 
 def build_archives(args, package, env):
     manifest = package / "hirsel.hcfg"
@@ -56,20 +54,15 @@ def build_archives(args, package, env):
         text = text[:index] + f"archives: [{pin}]" + text[index + len("archives: []"):]
     manifest.write_text(text)
 
-
 def run(args, package, work, env):
     build_archives(args, package, env)
     common = ["--backend", args.backend, "--runtime", args.runtime, "--cc", args.cc,
               "--libraries", args.libraries, "--source-core", "--source-std",
               "--store", work / "store"]
     def release_image(image, extra, backend):
-        # Publish reach and grants first. Assemble exactly that recipe without
-        # executing the image or walking it again to write a debug bundle.
         code = work / "code"
         manifest = package / "hirsel.hcfg"
         fixture = manifest.read_text()
-        # Only the test cases require an explicit single worker. Recipes
-        # resolve their worker count from affinity and the reached lanes.
         manifest.write_text(fixture.replace(", workers: Some(1)", ""))
         try:
             recipe = call([args.hirsel, "build", package, "--backend", backend, *common[2:],
@@ -134,7 +127,6 @@ def run(args, package, work, env):
         if p99 > 41:
             raise SystemExit("p99 exceeded 41 µs")
 
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in ("hirsel", "libraries", "runtime", "cc", "ar"):
@@ -153,7 +145,6 @@ def main():
         env["PATH"] = str(args.cc.parent) + os.pathsep + env["PATH"]
         env.pop("LD_LIBRARY_PATH", None)
         run(args, package, work, env)
-
 
 if __name__ == "__main__":
     main()

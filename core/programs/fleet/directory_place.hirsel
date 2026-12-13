@@ -1,8 +1,5 @@
-// The dedicated FLT-5 `Directory[u64]` Place. Runner's exclusive head supplies the boot stamp
-// of each call and the writer-open session (RUNNER-SPEC H6 and H7). A caller supplies neither.
 type Handles = lease_directory.DirectoryHandles[u64]
 
-/// FLT-5 cascade home profile.
 pub const HOME_LEASE_NS: u64 = 24000000000
 
 pub const HOME_RENEW_NS: u64 = 8000000000

@@ -1,6 +1,3 @@
-// Monotonic Fleet clock, durable reservation, `HorizonTimes` service (9431 SPEC §4.2),
-// and `fleet.horizon_revisions` policy decisions (9431 SPEC §4.3).
-/// Durable row in `fleet.horizon_revisions[(scope, revision)]` (9431 SPEC §4.3).
 pub type HorizonRevisionRow: codec + key + send {
     days: u32,
     committed_at_ms: u64,
@@ -8,21 +5,18 @@ pub type HorizonRevisionRow: codec + key + send {
     signature: Bytes
 }
 
-/// Newest decided revision cached in memory for a scope (`Control.horizon_scopes`).
 type HorizonScopeState {
     revision: u64,
     days: u32,
     committed_at_ms: u64
 }
 
-/// Refusal of a horizon policy decision (9431 SPEC §4.3).
 pub type HorizonPolicyError: codec + key + send =
     PolicyStorage
     | PolicyTimeUnavailable
     | PolicySignerUnavailable
     | PolicyInvalidScope
 
-/// Record a scope's decided horizon policy revision for `HorizonTimes` signing (test seam).
 pub fn set_horizon_revision(mut c: Control, scope: Bytes, revision: u64) {
     map.insert(
         mut c.horizon_scopes,
@@ -31,7 +25,6 @@ pub fn set_horizon_revision(mut c: Control, scope: Bytes, revision: u64) {
     )
 }
 
-/// The durable Fleet-time reservation currently known to this controller (`fleet.horizon_clock`).
 pub fn horizon_reserved_ms(c: Control) -> Option[u64] noalloc {
     c.horizon_clock.reserved_ms
 }
@@ -59,10 +52,6 @@ fn commit_horizon_reservation(
     }
 }
 
-/// Monotonic Fleet time backed by `fleet.horizon_clock` (9431 SPEC §4.2, obligations 2 & 3).
-/// Signs `t <= reserved_ms` without a durable write; extends `reserved_ms = t + reserve_ms`
-/// durably when advancing past it; at takeover answers `None` (`TimeUnavailable`) until `now`
-/// reaches the predecessor's `reserved_ms`, then commits a new reservation.
 pub fn horizon_fleet_time(
     mut c: Control,
     mut db: store.Db,
@@ -125,7 +114,6 @@ fn signed_policy_from_row(
     )
 }
 
-/// The wall clock in Unix milliseconds, `None` when the host cannot read it.
 pub fn wall_now_opt(clock: Clock) -> Option[u64] {
     let now = host.wall_ms(clock)
     if now == 0u64 {
@@ -134,13 +122,8 @@ pub fn wall_now_opt(clock: Clock) -> Option[u64] {
     Some(now)
 }
 
-/// Default milliseconds in one day for retention-window end calculation (9431 SPEC §4.5).
 const HORIZON_DAY_MS: u64 = 86400000u64
 
-/// Fleet's retention-window end for `scope` at pin time `retired_at_ms` (9431 SPEC §4.5):
-/// `max` over every committed revision `r` with `C(r) <= R` of
-/// `min(C(r+1), R) + days(r) * 86_400_000`, where for the newest revision with `C(r) <= R`,
-/// `min(C(r+1), R)` is `R`. Returns `R` when no revision has `C(r) <= R`.
 pub fn fleet_retirement_end_ms(
     c: Control,
     db: store.Db,
@@ -198,7 +181,6 @@ fn scope_time_available(c: Control, scope: Bytes, lower: Option[u64]) -> bool no
     }
 }
 
-/// Sign a `HorizonTime` proof with `retired: true` at `time_ms` for `scope` (9431 SPEC §4.5).
 pub fn sign_retired_horizon_time(
     c: Control,
     d: Deliveries,
@@ -224,7 +206,6 @@ pub fn sign_retired_horizon_time(
     )
 }
 
-/// Read every signed `HorizonPolicy` revision committed for `scope`, in ascending order `1..=n`.
 pub fn horizon_policies_for_scope(
     c: Control,
     d: Deliveries,
@@ -252,12 +233,6 @@ pub fn horizon_policies_for_scope(
     Ok(take out)
 }
 
-/// Decide or replay a horizon policy revision for `scope` in the control Store (9431 SPEC §4.3,
-/// D3, obligations 1 & 2). Equal days decide nothing; different days or first `pitr_days` decide
-/// `newest + 1` (dropping `pitr_days` is `days = 0`); `committed_at_ms = max(now, reserved_ms)`
-/// (refusing `PolicyTimeUnavailable` when the clock is unavailable). Every outcome, a no-op
-/// included, is stored under `(scope, request)` as the revision prefix it returned, so a replay
-/// of the same request returns that prefix byte-equal whatever was decided after it.
 pub fn decide_horizon_policy(
     mut c: Control,
     d: Deliveries,
@@ -424,10 +399,6 @@ fn decide_horizon_release(
     Ok(take existing)
 }
 
-/// Answer a host's `HorizonTimes` request for `scopes` (9431 SPEC §4.2 & §4.3). Each scope with a
-/// policy revision receives a signed `HorizonTime` (reusing bytes within the same ms) or
-/// `HorizonTimeUnavailable` (including while `now < committed_at_ms`, obligation 2); a scope
-/// without a policy receives `HorizonTimeNoPolicy`.
 pub fn answer_horizon_times(
     mut c: Control,
     d: Deliveries,
@@ -504,8 +475,6 @@ pub fn answer_horizon_times(
     take out
 }
 
-// Only the current seat holder can decide a root release. The durable replay key is the
-// full Catalog request ID. The signed record retains its release attempt number.
 fn seat_horizon_release(
     mut c: Control,
     mut d: Deliveries,
@@ -557,7 +526,6 @@ fn seat_horizon_release(
     }
 }
 
-// The founder Catalog shares the controller's private local operator connection.
 pub fn horizon_release_pump(
     mut c: Control,
     mut d: Deliveries,

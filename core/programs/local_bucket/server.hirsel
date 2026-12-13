@@ -1,6 +1,3 @@
-// Concurrent keep-alive loopback HTTP S3 server frontend for `local_bucket`
-// over `std.http.serve_with_factory` and an owning `Engine` coordinator task.
-
 pub const DEFAULT_MAX_CONNECTIONS: u64 = 16
 
 pub type ServerConfig: send {
@@ -532,7 +529,6 @@ fn format_loopback_endpoint(port: u16) -> String {
     take out
 }
 
-/// Starts a concurrent keep-alive HTTP S3 server backed by a persistent `local_bucket` `Engine`.
 pub fn start_server(
     tasks: Tasks,
     net: Net,
@@ -672,7 +668,6 @@ pub fn start_server(
             "max_connections and handler_bytes: HTTP task grant cannot be funded",
         )))
     }
-    // Both tasks have their grants before the socket opens or the Store starts.
     let Ok((take listener, at)) = host.listen(net, bind_addr, 128u16) else {
         drop(take engine_start)
         drop(take http_start)
@@ -709,7 +704,6 @@ pub fn start_server(
     ))
 }
 
-/// Gracefully drains the HTTP listener, stops all connections, and cleanly closes the `store@1` Engine.
 pub fn stop_server(take handle: ServerHandle) -> Result[(), EngineError] waits {
     let ServerHandle(
         cmd_tx: take cmd_tx,

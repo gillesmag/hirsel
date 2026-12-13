@@ -39,7 +39,6 @@ SERVER_EDITS = {
                         "max_sessions: 1024u64,"),
 }
 
-
 def build(compiler, work, libraries=ROOT / "core", *, prefix=(), flags=(), env=None, stdout=None,
           entry="main"):
     """Build the checkbox fixture into `work` and create its `data` and `web` grant dirs."""
@@ -53,7 +52,6 @@ def build(compiler, work, libraries=ROOT / "core", *, prefix=(), flags=(), env=N
     ], check=True, cwd=ROOT, env=env, stdout=stdout)
     return executable
 
-
 def generate(compiler, executable, work, *, prefix=(), env=None):
     """Write the generated TypeScript SDK under `work/web/dist/sdk/board` and return that directory."""
     sdk = work / "web/dist/sdk/board"
@@ -62,13 +60,11 @@ def generate(compiler, executable, work, *, prefix=(), env=None):
     ], check=True, cwd=ROOT, env=env)
     return sdk
 
-
 def prepare_web(compiler, executable, work):
     """Generate the SDK and write a minimal same-origin document for headless SDK checks."""
     sdk = generate(compiler, executable, work)
     (work / "web/dist/index.html").write_text("<!doctype html><title>checkbox fixture</title>\n", encoding="utf-8")
     return sdk
-
 
 def write_wants(sdk, output, *, prefix=(), env=None):
     """Write the generated toggle and board entry keys as the Hello the wire benchmarks read.
@@ -85,11 +81,9 @@ const demand = {calls: 0, byte_count: 0n, head_bytes: 0};
 await writeFile(process.argv[2], Frame.encode({tag: 'Hello', values: [wants, demand, {tag: 'None'}]}));
 """, sdk, output, ROOT / "crates/hirsel-sdk/client/protocol/frame.js"], check=True, cwd=ROOT, env=env)
 
-
 def command(executable, listen, args):
     """Start this in the build's work directory."""
     return [executable, "--listen", listen, "--origin", f"http://{listen}", *args]
-
 
 def wait_for_listener(server, listen):
     host, port = listen.rsplit(":", 1)
@@ -103,7 +97,6 @@ def wait_for_listener(server, listen):
         except ConnectionRefusedError:
             time.sleep(0.05)
 
-
 MUTANT_CASES = {
     "bit_order_msb": "bit_pixels",
     "unchecked_u32_arg": "toggle_smoke",
@@ -111,11 +104,9 @@ MUTANT_CASES = {
     "old_owner_limit": "owner_limit_503",
 }
 
-
 def replace(text, before, after):
     assert text.count(before) == 1, before
     return text.replace(before, after)
-
 
 def scratch_libraries(work, case, mutant):
     """The checkout's core, or a scratch library root carrying the case's and mutant's edits."""
@@ -127,8 +118,7 @@ def scratch_libraries(work, case, mutant):
     }
     changed = {}
     if case == "toggle_no_rerun":
-        # Wire-only witness in the scratch server. An empty key cannot be a data-tree key.
-        # Append one marker row each time a query body returns a Cover.
+        # Empty key cannot collide with a data-tree key.
         text = replace((PROGRAMS / paths["runner_subscriptions"]).read_text(),
                        "    match view registered.run {", "    let answer = match view registered.run {")
         changed["runner_subscriptions"] = replace(
@@ -145,7 +135,6 @@ def scratch_libraries(work, case, mutant):
         return ROOT / "core"
     return library_root(work / "libraries", ("claim_rule", "store", "runner", "checkbox", "checkbox_rules", "wasm_numbers"),
                         {paths[module]: text for module, text in changed.items()})
-
 
 def qualify(compiler, work, case, mutant, flags=(), capture=False, timeout=None):
     """The wire law's exit status against a fresh server, or (status, output) when `capture`.
@@ -168,10 +157,8 @@ def qualify(compiler, work, case, mutant, flags=(), capture=False, timeout=None)
                                  timeout=timeout)
             return (ran.returncode, ran.stdout) if capture else ran.returncode
         finally:
-            # Its stop grace is 5 s (STOP_GRACE_MS); a server still up after 30 s is wedged.
             if not stop_process(server, grace=30):
                 print(f"checkbox server ignored SIGTERM for 30 s after {case}; killed", file=sys.stderr, flush=True)
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -184,7 +171,6 @@ def main():
         parser.error(f"{args.mutant} requires {MUTANT_CASES[args.mutant]}")
     with TemporaryDirectory(prefix="checkbox-", dir=args.scratch) as directory:
         return qualify(args.hirsel.resolve(), Path(directory), args.case, args.mutant)
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -23,9 +23,6 @@ fn stable_request_actions(s: World, mut out: List[WorldAction]) {
 }
 
 fn stable_request_world() -> std.model.Model[World, WorldAction] {
-    // The operator keeps one destination and issues no competing recovery order.
-    // One writer Continue can consume an epoch and supersede the first permit.
-    // The three-epoch world leaves room for that Continue and the retried move.
     let mut m = world_model(FAULT_EPOCHS, true)
     m.actions = stable_request_actions
     list.push(
@@ -60,8 +57,6 @@ fn stable_request_world() -> std.model.Model[World, WorldAction] {
 
 fn reconciliation_law(fair_observation: bool) -> std.model.LeadsTo[World, WorldAction, Progress] {
     std.model.LeadsTo(
-        // The destination is fixed from the start. All disruptions have finite
-        // budgets, so checking every state also checks every fault-free suffix.
         premise: fn(_s: World) -> bool {
             true
         },
@@ -79,8 +74,6 @@ fn reconciliation_law(fair_observation: bool) -> std.model.LeadsTo[World, WorldA
     )
 }
 
-/// bug: Leave the incumbent on the old node after a persist cut, lost reply, or superseded claim.
-/// oracle: The closed V1 graph stays reconciled after reaching the fixed desired node under weak fairness.
 @test
 fn move_world_eventually_stays_reconciled(out: Stdout) -> Result[(), ()] waits {
     let m = stable_request_world()
@@ -118,8 +111,6 @@ fn move_world_eventually_stays_reconciled(out: Stdout) -> Result[(), ()] waits {
     Ok(())
 }
 
-/// bug: Treat indefinite starvation of head settlement as progress once a claim wins.
-/// oracle: Dropping only head-observation fairness yields an enabled, unreconciled lasso.
 @test
 fn move_world_unfair_head_observation_replays_lasso() -> Result[(), ()] {
     let m = stable_request_world()

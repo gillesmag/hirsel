@@ -1,8 +1,3 @@
-// Module place_data_remote (package fleet): wires `runner.FrontDirectory`'s `RemoteRoute`
-// producer directly to `host_links`'s mutually-pinned reliable `hirsel-place-data/1` service.
-// Advertises no `RemoteRoute` until a reliable `hirsel-place-data/1` binding exists, enforces
-// explicit route authority + live incarnation + target tenure, treats stream reset as ordinary
-// per-session loss (never transport replay), and never falls back from `Denied`.
 pub type RemoteRouteSpec: codec + key + send {
     node: u64,
     incarnation: u64,
@@ -48,8 +43,6 @@ pub fn remote_route_client(origin_base: u64) -> RemoteRouteClient {
     )
 }
 
-/// Declare a desired remote holder route for `key`. `sync_remote_routes` advertises it in
-/// `FrontDirectory` only while a live verified `hirsel-place-data/1` link and binding exist.
 pub fn set_remote_route(
     mut client: RemoteRouteClient,
     take key: Bytes,
@@ -58,7 +51,6 @@ pub fn set_remote_route(
     map.insert(mut client.specs, take key, take spec)
 }
 
-/// Remove a desired remote holder route for `key`; the next sync withdraws it if advertised.
 pub fn clear_remote_route(mut client: RemoteRouteClient, key: Bytes) {
     let _ = map.remove(mut client.specs, key)
 }
@@ -116,8 +108,6 @@ fn spec_live(h: host_links.HostLinks, spec: RemoteRouteSpec) -> bool {
     }
 }
 
-/// Synchronize `directory`'s `RemoteRoute` registrations with live `hirsel-place-data/1` links.
-/// No `RemoteRoute` is advertised until a live, verified reliable Place-data binding exists.
 pub fn sync_remote_routes(
     mut client: RemoteRouteClient,
     h: host_links.HostLinks,
@@ -165,7 +155,6 @@ pub fn sync_remote_routes(
     }
 }
 
-/// Drive one turn of the client-side `RemoteRoute` bridge over `hirsel-place-data/1`.
 pub fn step_remote_client(
     mut client: RemoteRouteClient,
     mut h: host_links.HostLinks,
@@ -173,7 +162,6 @@ pub fn step_remote_client(
     tasks: Tasks,
     events: List[host_links.PlaceDataEvent],
 ) waits {
-    // 1. Handle Place-data transport events first (admit, refuse, deliver frames, reset, revoke).
     for ev in events {
         match ev {
             PlaceDataSessionAdmitted(node, stream, ..) => {
@@ -202,7 +190,6 @@ pub fn step_remote_client(
                 if let Some(take held) = map.remove(mut client.pending, (node, stream)) {
                     let PendingLeg(key: take key, leg: take leg) = take held
                     list.push(mut client.refusals, (take key, why))
-                    // Terminal refusal: never fall back from Denied, never retry on another carrier.
                     runner.remote_leg_refuse(take leg, map_refusal(why))
                 }
             },
@@ -232,7 +219,6 @@ pub fn step_remote_client(
                 }
             },
             PlaceDataSessionReset(node, stream, code) => {
-                // Ordinary per-session loss: close only this leg, never replay.
                 let _ = map.remove(mut client.active, (node, stream))
                 if let Some(take held) = map.remove(mut client.pending, (node, stream)) {
                     let PendingLeg(leg: take leg, ..) = take held
@@ -275,9 +261,7 @@ pub fn step_remote_client(
             _ => (),
         }
     }
-    // 2. Sync advertised directory routes against current link/tenure state.
     sync_remote_routes(mut client, h, directory, tasks)
-    // 3. Drain newly requested write legs from active producers and open streams on hirsel-place-data/1.
     let mut prod_keys: List[Bytes] = list.new()
     for (k, _) in client.producers {
         list.push(mut prod_keys, clone(k))
@@ -318,7 +302,6 @@ pub fn step_remote_client(
             map.insert(mut client.producers, clone(k), take active)
         }
     }
-    // 4. Pump outbound reader frames into their admitted QUIC streams.
     let mut active_ids: List[(u64, quic.StreamId)] = list.new()
     for (id, _) in client.active {
         list.push(mut active_ids, id)
@@ -358,7 +341,6 @@ pub fn step_remote_client(
     }
 }
 
-/// Withdraw every advertised `RemoteRoute` and clean up producer tasks.
 pub fn shutdown_remote_client(take client: RemoteRouteClient) waits {
     let RemoteRouteClient(producers: take held, ..) = take client
     let mut producers = take held
@@ -386,8 +368,6 @@ pub fn remote_server_session_count(server: RemoteRouteServer) -> u64 noalloc {
     map.len(server.active)
 }
 
-/// Drive one turn of the serving (holder) side of `hirsel-place-data/1`, bridging admitted
-/// sessions into the local `FrontDirectory` holder with `caller = None` and `peer = Local`.
 pub fn step_remote_server(
     mut server: RemoteRouteServer,
     mut h: host_links.HostLinks,
@@ -500,7 +480,6 @@ pub fn step_remote_server(
     }
 }
 
-/// Forward any lossy `Advanced` hints received over `hirsel-fleet-5` datagrams into `directory`.
 pub fn deliver_place_hints(mut h: host_links.HostLinks, directory: runner.FrontDirectory) -> u64 {
     let mut hints: List[host_links.PlaceHintEvent] = list.new()
     host_links.place_hints(mut h, mut hints)

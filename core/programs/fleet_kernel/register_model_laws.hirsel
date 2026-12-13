@@ -2,8 +2,6 @@ fn exploration_bounds() -> std.model.Bounds {
     std.model.Bounds(depth: 32, states: 500000, step_steps: 200000, step_bytes: 16777216)
 }
 
-/// bug: Permit competing writers, lose ORIGIN lineage or leave an FLT-2 outcome unexercised.
-/// oracle: Closed exploration of all six FLT-2 invariants at three nodes, four epochs and three in-flight claims.
 @test
 fn register_model_closes_flt2(out: Stdout) -> Result[(), ()] waits {
     match std.model.explore(register_model(4, 3), exploration_bounds()) {
@@ -31,15 +29,11 @@ fn register_model_closes_flt2(out: Stdout) -> Result[(), ()] waits {
     Ok(())
 }
 
-/// bug: Lose FLT-2 safety or fail to settle after repeated moves.
-/// oracle: Closed exploration of all six FLT-2 invariants at two nodes and five epochs.
 @test
 fn register_model_closes_at_five_epochs() -> Result[(), ()] {
     std.model.check(register_model(5, 2), exploration_bounds())
 }
 
-/// bug: Accept stale ORIGIN on a successful CAS or report a bounded prefix as closed.
-/// oracle: The real reducer with a stale ORIGIN override violates OriginEpochMatchesHead. A short run returns ToDepth.
 @test
 fn register_model_rejects_stale_origin_and_depth_cut() -> Result[(), ()] {
     let mut cut = exploration_bounds()

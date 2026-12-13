@@ -1,5 +1,3 @@
-// A queued job owns a tenant group slot and a destination incarnation before
-// any capture or founder is dispatched. It has no group, wake row or route.
 type ForkJob: codec + send {
     handoff: runner.ForkHandoff,
     source: Option[(u64, store.StoreId)],
@@ -145,7 +143,6 @@ fn begin_catalog_fork(
                         let why: places.ForkRefused = Conflict
                         return Ok(fork_disposition(w, e.3, 132u8, plan_bytes(why)))
                     }
-                    // Seated privately under the Fleet's restored order: the Hub may publish.
                     if let Some(f) = st(store.fetch(tx, t.bucket_founders, tag))? {
                         if let Some((receipt, _)) = view f.seat {
                             if option.is_some(f.order) {
@@ -279,7 +276,6 @@ fn withdraw_catalog_fork(
         return Ok(())
     }
     let mut line = take approved
-    // Also invalidate a Begin that was still in transit when this retire arrived.
     line.fork_withdrawal = int.checked_add(line.fork_withdrawal, 1u64) ?=> |_| Busy(0u64)
     st(store.put(mut tx, t.classes, class, take line))?
     release_queued_fork(mut tx, t, place)
@@ -294,11 +290,7 @@ fn release_queued_fork(mut tx: store.Tx, t: Tables, place: String) -> Result[(),
         let tenant = view job.handoff.grant.tenant
         let mut u = usage_of(tx, t, tenant)?
         u.groups -= 1u64
-        // An issued capture may still be writing after a withdrawal or a crash.
-        // Its durable artifact row owns the physical charges until the reaper
-        // has drained the issuer and verified that its scratch is gone.
         let nonce = bytebuf.view_inline(job.handoff.intent.attempt, 0, 16)
-        // The helper may be finishing a duplicate read after the point was pinned.
         let artifact = st(store.fetch(tx, t.directory_forks, nonce))?
         if let Some(work) = view artifact {
             let class = st(store.fetch(tx, t.classes, work.class))? ?=> |_| Retiring
@@ -369,8 +361,6 @@ fn check_fork_budget(fork: Option[operator.ForkBudget], used: Usage) -> Result[(
     Ok(())
 }
 
-// A Directory export belongs to this job from before the first holder command.
-// The record survives removal of the hidden birth and owns its physical charge.
 type DirectoryRefusal: codec + send = BeforePin(Bytes) | AfterPin(places.ForkRefused)
 
 type DirectoryFork: codec + send {
@@ -522,8 +512,6 @@ fn drive_directory_fork(
                 return Ok(None)
             }
             if let Some(prior) = take existing {
-                // The launcher can replay the original holder's durable capture
-                // after that child exits. No other generation receives the command.
                 return Ok(Some((take prior, take job)))
             }
             let Some(gen) = e.3 else {
@@ -768,20 +756,16 @@ fn directory_fork_ran(
                         || plan.child == store.StoreId(hi: 0, lo: 0) {
                         return Ok(None)
                     }
-                    // A resolve's selection ends at its point: it answers and never pins.
                     if resolving {
                         resolve_directory_point(mut tx, t, work.target.name, line, job, plan.point)?
                         return Ok(None)
                     }
-                    // The capture and the approved line are fixed for this incarnation,
-                    // so an unapproved point never becomes approved on a retry.
                     if let Error(
                         why,
                     ) = approved_fork_point(line, job.handoff.grant.template, plan.point) {
                         refuse_directory_fork(mut tx, t, e.1, work, take job, AfterPin(take why))?
                         return Ok(None)
                     }
-                    // The founder check: a point that is not the named cut never pins.
                     if let Error(why) = runner.fork_point_cut(job.handoff.intent.at, plan.point) {
                         let reason = runner.fork_refused_reply(why)
                         refuse_directory_fork(mut tx, t, e.1, work, take job, BeforePin(reason))?
@@ -804,7 +788,6 @@ fn directory_fork_ran(
                         )) {
                         return Ok(None)
                     }
-                    // A legacy pinned image has no admission witness for a first open.
                     if option.is_none(job.handoff.grant.template) {
                         if let Some(image) = view line.image {
                             if option.is_none(image.descriptions) {
@@ -894,8 +877,6 @@ fn directory_fork_ran(
     }
 }
 
-// The receipt and first launch of a founded child, from the class line's admitted
-// Describe. Directory and Bucket forks seat the same way.
 fn verified_fork_seat(
     line: ClassRow,
     job: ForkJob,
@@ -969,8 +950,6 @@ fn verified_fork_seat(
     Some((take receipt, take launch))
 }
 
-// A matching ChildSeated answer to an outstanding lookup transfers the existing
-// birth and quota charge to a normal group. An ordinary cache miss cannot do this.
 fn cache_directory_fork(
     mut h: Host,
     class: ClassId,

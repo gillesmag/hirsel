@@ -1,17 +1,8 @@
-// Module platform: Place classes (docs/spec/launch.md "Place classes", 9424 §11.3).
-// A class is a grant of its Hub group. The Hub's own Store holds the class secret and the
-// authoritative child registry (`hirsel.runner.place_classes` and
-// `hirsel.runner.place_children`). The Catalog holds the approved class line, its 5-byte
-// routing tag (`class_tags`), and cache `GroupRow` entries for children that have woken on
-// this host.
 pub type ClassId: codec + send {
-    // The Hub's group name and the `Places` entry parameter the class is bound to.
     hub: String,
     param: String
 }
 
-// The approved facts of a class line. A child's Store is its own group's directory or Fleet
-// seat, named by its 41-character PlaceKey.
 pub type ClassLine: codec + send {
     code: operator.Code,
     ceiling: operator.ClassCeiling,
@@ -25,11 +16,8 @@ pub type ClassLine: codec + send {
     net_allowances: Option[operator.NetAllowances] = None,
 }
 
-// Why a class is ending: a deploy dropped it, or its Hub is retired after it.
 type ClassEnd: codec + send = Dropped | WithHub(Disposition)
 
-// The class template as the host admitted and assembled it at approval (launch.md "The class
-// line"): the assembly a child names, and the executor its launch plan selects.
 pub type ClassImage: codec + send {
     assembly: Bytes,
     executor: Executor,
@@ -38,13 +26,9 @@ pub type ClassImage: codec + send {
     n_place: u64,
     selection: ClassSelection,
     descriptions: Option[ClassDescribeDigests] = None,
-    // The admitted release's verified FromHub exports, sorted by name: a Hub's call to a
-    // child of this class is matched against them before any wake.
     from_hub: List[runner.HubEntryBinding],
 }
 
-// The activation record can omit the schema projection. PlaceOpened always
-// reports the admitted executable's full Describe, including its declared tables.
 type ClassDescribeDigests: codec + send {
     opened: Bytes,
     without_tables: Bytes,
@@ -71,15 +55,8 @@ type ClassSelection: codec + send {
     called: Option[List[launcher.Binding]] = None,
 }
 
-// A dedicated executor names the grant kind of the template that selects it.
 pub type Executor: codec + send = Packed | Dedicated(String)
 
-// The Catalog's class line row. `slot` is the position of the Hub's `Places` parameter,
-// populated from the Hub's admitted `Summary.bindings`. `draining` is the cached children
-// marked retiring whose rows have not gone yet. `ending` is set by the class's own
-// retirement; the row goes once every cached child has drained. A pre-A4 row decodes with
-// slot 0 and has no `class_tags` entry, which marks it legacy; its node-local child count and
-// secret are dropped, never imported.
 type ClassRow: codec + send {
     code: operator.Code,
     ceiling: operator.ClassCeiling,
@@ -93,22 +70,14 @@ type ClassRow: codec + send {
     retire: Disposition,
     retirement_revision: u64,
     removed secret: Bytes,
-    // This class line's incarnation under its Hub: a deleted class approved again is a new
-    // one, so its children's Places get a new scope (9431 SPEC §4.1). `class_names` keeps the
-    // last one issued. A row written before incarnations were issued is the line's first.
     incarnation: u64 = 1u64,
     draining: u32,
     ending: Option[ClassEnd],
-    // A fixed class's image, once assembled at approval. Open classes keep their
-    // admitted images in published.
     image: Option[ClassImage],
     published: List[HeldTemplate],
     template_clock: u64,
-    // The operator approved this replacement. The previous image stays rooted until
-    // the replacement passes admission and describe.
     fork_withdrawal: u64 = 0u64,
     pending: Option[(Bytes, ClassLine)],
-    // The approved DNS suffix without the wildcard label.
     origin: Option[String],
     net_allowances: Option[operator.NetAllowances] = None,
 }
@@ -137,7 +106,6 @@ fn class_id_key() -> std.codec.Key[ClassId] {
 
 fn class_origin_suffix(wildcard: View[String]) -> Option[View[String]] in wildcard noalloc {
     let suffix = string.strip_prefix(wildcard, "*.")?
-    // The 41-byte PlaceKey and its dot must also fit in the DNS name.
     if string.byte_len(suffix) + 42u64 > 253u64 {
         return None
     }
@@ -190,9 +158,6 @@ fn checked_class_origin(
     Error("class origin \(name) requires a matching DNS-01 HTTP Front name on its group")
 }
 
-// Records an approved class line (launch.md "The class line"). An ending class takes no line.
-// The in-process provider starts no child, so its fixed class names the template itself as a
-// packed image.
 pub fn class_approve(mut h: Host, class: ClassId, line: ClassLine) -> Result[(), Refused] waits {
     let r = class_approve_turn(mut h, class, line)
     turned_result(mut h, take r)
@@ -218,8 +183,6 @@ fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine) -> Result[()
     decided(mut h, take made)
 }
 
-// A Place class exists on a Fleet bucket host only while the host runs its stream (fleet.md
-// FLT-10 "The seat's journal slot"): every class child is a streamed seat.
 fn class_needs_stream(h: Host) -> Result[(), Refused] {
     if option.is_some(fleet_bucket(h)) && !h.journal.enabled {
         return Error(Denied(
@@ -229,9 +192,6 @@ fn class_needs_stream(h: Host) -> Result[(), Refused] {
     Ok(())
 }
 
-// Writes an approved class line's row in the caller's transaction. Refuses a tag collision
-// with another class on the host. With no `built` image, a class whose template is unchanged
-// keeps the one it has; any other waits for its template's admission.
 fn class_put(
     mut tx: store.Tx,
     t: Tables,
@@ -309,8 +269,6 @@ fn class_put(
     st(store.put(mut tx, t.classes, class, row))
 }
 
-// The Hub keys its class registry by the tag's first four bytes (`place_class_number`):
-// refuses a new class whose number another class of the same Hub, ending or not, holds.
 fn class_number_free(tx: store.Tx, t: Tables, class: ClassId, tag: Bytes) -> Result[(), Refused] {
     let number = runner.place_class_number(tag)
     for (k, _) in hub_classes(tx, t, class.hub)? {
@@ -322,7 +280,6 @@ fn class_number_free(tx: store.Tx, t: Tables, class: ClassId, tag: Bytes) -> Res
     Ok(())
 }
 
-// Records each admitted `Places` binding's slot position onto the Hub's live class rows.
 fn record_hub_class_slots(
     mut h: Host,
     hub: String,
@@ -400,8 +357,6 @@ fn same_class_template(c: ClassRow, line: ClassLine) -> bool {
         && plan_bytes(c.room) == plan_bytes(line.room)
 }
 
-// The decision owns the replacement while its admission checks the recipe. A failed
-// admission leaves the previous approved template and its children intact.
 fn stage_class(
     mut tx: store.Tx,
     t: Tables,
@@ -462,7 +417,6 @@ fn pending_line(param: String, line: ClassLine) -> operator.ClassLine {
     )
 }
 
-// A class row as its document line.
 fn row_line(param: String, c: ClassRow) -> operator.ClassLine {
     operator.ClassLine(
         param: string.from(param),
@@ -485,7 +439,6 @@ fn row_line(param: String, c: ClassRow) -> operator.ClassLine {
     )
 }
 
-// The live classes of Hub `hub`, in parameter order.
 fn live_classes(h: Host, hub: String) -> Result[List[(String, ClassRow)], Refused] waits {
     let reader = st(store.reader(h.db))?
     let mut rows = st(store.scan(
@@ -507,9 +460,6 @@ fn live_classes(h: Host, hub: String) -> Result[List[(String, ClassRow)], Refuse
     Ok(take live)
 }
 
-// Why a document's line reshapes a live class (launch.md "Open classes"): a line that changes
-// between a recipe and `Open` on one parameter is one class dropped and another declared, and
-// a deploy cannot do both under one parameter.
 fn class_reshaped(
     live: List[(String, ClassRow)],
     lines: List[operator.ClassLine],
@@ -533,10 +483,6 @@ fn is_published(t: operator.Code) -> bool noalloc {
     }
 }
 
-// What a deploy's group document does to the Hub's live classes `live` (launch.md "The class
-// line"): each added or changed line in full, the line each change or drop replaces, and the
-// classes it drops. An unchanged line adds nothing. `tenant`
-// is the Hub's, for the lines the document adds.
 fn class_changes(
     h: Host,
     hub: String,
@@ -587,7 +533,6 @@ fn class_changes(
     Ok((take g, take dropped))
 }
 
-// A published template or a child move can change the refusal counts after the plan.
 fn refresh_class_approval(
     mut h: Host,
     conn: u64,
@@ -643,11 +588,6 @@ fn class_approval_grants(
     class_changes(h, name, live, g.tenant, lines)
 }
 
-// What a deploy's class lines need of the live classes they keep before approval (G-122 §2):
-// a line that moves its class to another Room needs no birth live, pending or owed in the old
-// one, and a line that lowers a scoped class's `max_pools` needs no more registered
-// partitions than the new bound. Raising the bound, or a line with the same Room, needs
-// nothing; Room is compared as the class line resolves it for this Hub.
 fn class_room_wants(
     fleet: bool,
     live: List[(String, ClassRow)],
@@ -661,8 +601,6 @@ fn class_room_wants(
             if param != line.param {
                 continue
             }
-            // Fleet accounts the approved grant for the life of a placement.
-            // Fence births before replacing it, just as for a change of Room.
             if fleet && option.is_none(operator.core_overlap(c.ceiling.cores, line.ceiling.cores)) {
                 list.push(mut wants, (string.from(param), Vacant))
                 continue
@@ -682,7 +620,6 @@ fn class_room_wants(
     take wants
 }
 
-// The Room wants of the class lines that the held deploy `proposal` carries.
 fn proposal_room_wants(
     h: Host,
     proposal: RequestRow,
@@ -749,9 +686,6 @@ fn narrowed_class(
     Ok("\n    narrowing refuses \(templates) templates and \(children) children")
 }
 
-// Holds Begin d of group `g` at a class decision when its document adds, changes or drops a
-// class line, before anything is admitted. False when every line is unchanged; true when d
-// was held or refused.
 fn class_hold(
     mut h: Host,
     conn: u64,
@@ -860,17 +794,12 @@ fn save_class_hold(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow) waits
     say(mut h, conn, state_answer(d, proposal, p), true)
 }
 
-// A PlaceKey names one class's child and is never another group's route: an ordinary
-// registration cannot take that name, and a cache fill reuses a row only if it is the child.
 const PLACE_KEY_RESERVED: String = "a PlaceKey names a class child, not a registered group"
 
-// Whether `name` has the shape of a PlaceKey, the class-child route namespace.
 fn place_key_named(name: String) -> bool {
     option.is_some(runner.place_key_tag(name))
 }
 
-// Whether group `g` may answer for route `key`: a PlaceKey routes only to a child of the class
-// its tag names.
 fn routes_key(key: String, g: GroupRow) -> bool {
     let Some(tag) = runner.place_key_tag(key) else {
         return true
@@ -881,9 +810,6 @@ fn routes_key(key: String, g: GroupRow) -> bool {
     }
 }
 
-// 9424 §11.3: `sought` for a key with no group row. If the 41-character key's 5-byte tag
-// names a live class on this host, starts at most one HostChild lookup against its Hub
-// (waking the Hub first if it is cold) and answers Waking. Otherwise Unregistered.
 fn sought_class_key(
     mut h: Host,
     key: String,
@@ -922,8 +848,6 @@ fn sought_class_key(
     if in_flight {
         return Waking
     }
-    // An attempt left unanswered past its time is abandoned: this arrival asks again, and a
-    // late reply to the abandoned attempt answers nothing.
     let _ = map.remove(mut h.sought_lookups, key)
     let hub_vol = vol_read(h, class.hub)
     let hub_ready: Option[u64] = match view hub_vol.run {
@@ -960,11 +884,8 @@ fn sought_class_key(
     }
 }
 
-// How long a `HostChild` attempt waits for its `PlaceChild`. One Hub Store transaction
-// answers it, so a reply missing this long was lost, and the attempt is abandoned.
 const LOOKUP_ANSWER_NS: u64 = 10000000000u64
 
-// Sends `HostChild` for `key` to the serving Hub child `c` as a fresh attempt.
 fn ask_hub_lookup(
     mut h: Host,
     key: String,
@@ -980,7 +901,6 @@ fn ask_hub_lookup(
     LookupAsk(child: clone(c), ask: h.lookup_asks, expires_ns: now_ns + LOOKUP_ANSWER_NS)
 }
 
-// The earliest time an in-flight `HostChild` attempt is abandoned.
 fn lookup_timer(h: Host, mono: Option[u64]) -> Option[u64] {
     let mut at = mono
     for (_, lookup) in h.sought_lookups {
@@ -996,8 +916,6 @@ fn lookup_timer(h: Host, mono: Option[u64]) -> Option[u64] {
     at
 }
 
-// Abandons the `HostChild` attempts left unanswered past their time and releases their
-// arrivals with the retryable `Unwakeable`; the next arrival asks again.
 fn expire_lookups(mut h: Host, now_ns: u64, mut out: List[launcher.Request]) {
     let mut expired: List[String] = list.new()
     for (k, lookup) in h.sought_lookups {
@@ -1013,15 +931,12 @@ fn expire_lookups(mut h: Host, now_ns: u64, mut out: List[launcher.Request]) {
     }
 }
 
-// Ends the lookup of `place` once its child is retired: a reply still in flight answers
-// nothing, and the waiting arrivals learn the key is unregistered.
 fn retire_lookup(mut h: Host, place: String, mut out: List[launcher.Request]) {
     if let Some(_) = map.remove(mut h.sought_lookups, place) {
         list.push(mut out, PlaceFound(string.from(place), Unregistered))
     }
 }
 
-// Dispatches queued `sought_lookups` once their Hub's serving generation reaches Ready.
 fn dispatch_hub_sought_lookups(
     mut h: Host,
     hub: String,
@@ -1044,7 +959,6 @@ fn dispatch_hub_sought_lookups(
     }
 }
 
-// Clears in-flight lookups bound to a Hub child that ended before answering.
 fn hub_lookups_ended(mut h: Host, hub: String, c: launcher.Child, mut out: List[launcher.Request]) {
     let mut drop_keys: List[String] = list.new()
     for (k, lookup) in h.sought_lookups {
@@ -1065,8 +979,6 @@ fn hub_lookups_ended(mut h: Host, hub: String, c: launcher.Child, mut out: List[
     }
 }
 
-// One Catalog transaction for cache fill (9424 §11.3): creates the cache GroupRow, enforces
-// tenant group bounds, and on a bucket host runs `want_place_in_tx` in the same transaction.
 fn cache_fill_child(
     mut h: Host,
     class: ClassId,
@@ -1105,7 +1017,6 @@ fn cache_fill_child(
                     if option.is_some(existing.retiring) {
                         return Error(Retiring)
                     }
-                    // The row is reused only if it is this class's child for this key.
                     let owned = match view existing.class {
                         Some(owner) => owner.hub == env.1.hub && owner.param == env.1.param,
                         None => false,
@@ -1203,8 +1114,6 @@ fn cache_fill_child(
             },
         )
     }
-    // Only the child, its accounting and template recency change. Birth routes
-    // depend on the class origin, ending and Hub, none of which a fill changes.
     decided_route_neutral(mut h, take made)
 }
 
@@ -1254,14 +1163,8 @@ fn fill_class_settings(
     Ok(())
 }
 
-// A fill whose Room is not the one its class line resolves for this Hub: a scoped birth must
-// name this Hub's tenant and birth and the class's current tag, fence and incarnation.
 const FOREIGN_BIRTH_ROOM: String = "a birth's Room is not its class line's"
 
-// The Room a birth of `class` in `hub` takes in `partition`, as its class line resolves it
-// under the class's current `fence`: the line's static pool or own process, which take no
-// partition, or the scoped partition under this Hub's tenant and birth and the class's tag,
-// fence and incarnation, as the Hub's launch carries them in its ClassBound (G-122 §2).
 fn line_birth_room(
     class: ClassId,
     hub: GroupRow,
@@ -1313,7 +1216,6 @@ fn line_birth_room(
     }
 }
 
-// Applies a Hub's PlaceChild(PlaceKey, ChildAnswer) reply (9424 §11.3).
 fn place_child_answered(
     mut h: Host,
     c: launcher.Child,
@@ -1326,8 +1228,6 @@ fn place_child_answered(
     if answered_fork_probe(mut h, c, place_key, ask, child_reply, now, mut out) {
         return
     }
-    // Only the reply to the live attempt, from the Hub child it went to, answers the lookup:
-    // a reply to an abandoned attempt, or to one a retirement ended, answers nothing.
     let answers = match map.get(h.sought_lookups, place_key) {
         Some(SoughtLookup(asked: Some(a), ..)) => a.ask == ask && launcher.same_child(a.child, c),
         _ => false,
@@ -1343,7 +1243,6 @@ fn place_child_answered(
             list.push(mut out, PlaceFound(string.from(place_key), Unregistered))
             return
         },
-        // The Hub did not answer: the lookup is released, and the next arrival asks again.
         ChildUnavailable => {
             list.push(mut out, PlaceFound(string.from(place_key), Unwakeable))
             return
@@ -1363,8 +1262,6 @@ fn place_child_answered(
         ChildSeated(proof) => match cache_seated_fork(mut h, lookup.class, place_key, proof) {
             Ok(take group) => Ok((take group, true)),
             Error(_) => {
-                // A failed receipt lookup concerns a private reservation. There is
-                // no running group to fail or place into restart backoff.
                 list.push(mut out, PlaceFound(string.from(place_key), Unwakeable))
                 return
             },
@@ -1380,8 +1277,6 @@ fn place_child_answered(
                 None => 0u64,
             }
             let finding = wake_for_arrival(mut h, place_key, g, now, mut out)
-            // The deadline belongs to the validated attempt, including a retry
-            // after a cold Hub wake. Only a new Start can supply its generation.
             if let Some(mut trace) = h.wake_trace {
                 if let Some(attempt) = lookup.asked {
                     let issued = attempt.expires_ns - LOOKUP_ANSWER_NS
@@ -1397,7 +1292,6 @@ fn place_child_answered(
     }
 }
 
-// Applies the Hub Runner's KeyRetire(handed) ask (9424 §11.3).
 fn place_retire(
     mut h: Host,
     class: ClassId,
@@ -1499,7 +1393,6 @@ fn place_retire(
     }
 }
 
-// Shared by individual removal and class drain, inside the caller's catalog transaction.
 fn retire_class_child(
     mut tx: store.Tx,
     t: Tables,
@@ -1517,7 +1410,6 @@ fn retire_class_child(
                 seating.class_removal_owed = approved_binding.delete
                 seating.class_seat = Some((take approved_binding, take sig))
                 st(store.put(mut tx, t.assignments, place, take seating))?
-                // The retirement signature travels in the seat's registration row at once.
                 let _ = due_push(mut tx, t, DueRegister(string.from(place)))?
                 due_reg = true
             }
@@ -1543,7 +1435,6 @@ fn class_seat_revision(
     take updated
 }
 
-// The classes of `hub` in ascending parameter order, in the caller's transaction.
 fn hub_classes(tx: store.Tx, t: Tables, hub: String) -> Result[List[(ClassId, ClassRow)], Refused] {
     let mut out: List[(ClassId, ClassRow)] = list.new()
     let mut rows = store.range(
@@ -1562,8 +1453,6 @@ fn hub_classes(tx: store.Tx, t: Tables, hub: String) -> Result[List[(ClassId, Cl
     Ok(take out)
 }
 
-// Marks the classes of `hub` ending, or only the one bound to `only` (launch.md "Retiring
-// the Hub or a class", step 1). A dropped class whose Hub is then retired ends with its Hub.
 fn end_classes(
     mut tx: store.Tx,
     t: Tables,
@@ -1593,7 +1482,6 @@ fn end_classes(
     Ok(marked)
 }
 
-// A retiring class child's rows went: its class no longer waits for it.
 fn child_drained(mut tx: store.Tx, t: Tables, class: ClassId) -> Result[(), Refused] {
     let Some(found) = st(store.fetch(tx, t.classes, class))? else {
         return Ok(())
@@ -1603,7 +1491,6 @@ fn child_drained(mut tx: store.Tx, t: Tables, class: ClassId) -> Result[(), Refu
     st(store.put(mut tx, t.classes, class, c))
 }
 
-// A second destructive decision waits while a class of this Hub is already draining.
 fn retirement_params(h: Host, hub: String) -> Result[List[String], Refused] waits {
     if list.len(ending_classes(h, Some(string.from(hub)))?) != 0u64 {
         return Error(Retiring)
@@ -1622,7 +1509,6 @@ fn class_ending(h: Host, class: ClassId) -> bool waits {
     }
 }
 
-// The ending classes, of `hub` or of every Hub.
 fn ending_classes(h: Host, hub: Option[String]) -> Result[List[ClassId], Refused] waits {
     let reader = st(store.reader(h.db))?
     let from: store.Bound[ClassId] = match hub {
@@ -1644,13 +1530,8 @@ fn ending_classes(h: Host, hub: Option[String]) -> Result[List[ClassId], Refused
     Ok(take out)
 }
 
-// The children one transaction of an ending class retires.
 const CLASS_RETIRE_BATCH: u64 = 64
 
-// One transaction of an ending class (launch.md "Retiring the Hub or a class", steps 2 and
-// 3): it retires up to a batch of the class's cached children. With every cached child gone
-// and none draining it removes the class row and its tag, and for a Hub retirement, once that
-// was the Hub's last class, retires the Hub.
 fn class_retire_batch(
     mut tx: store.Tx,
     t: Tables,
@@ -1703,8 +1584,6 @@ fn class_retire_batch(
             let _ = st(store.delete(mut tx, t.class_tags, tag))?
         }
     }
-    // The class's Hub registry outlives its row: a class approved again under this tag
-    // carries a new fence, and its Hub ends the dropped registry before serving it.
     let previous = st(store.fetch(tx, t.class_fences, tag))?
     let instance = st(store.cell_fetch(tx, t.catalog_instance))?
     st(store.put(mut tx, t.class_fences, tag, next_class_fence(previous, instance, tag)))?
@@ -1718,9 +1597,6 @@ fn class_retire_batch(
     Ok((take removed, false))
 }
 
-// A dropped class's fence: SHA-256 over the tag's previous fence, this Catalog's instance and
-// the tag, first 16 bytes. Each drop chains a value no earlier drop under this Catalog drew,
-// and a Catalog that lost its history draws from a new instance.
 fn next_class_fence(previous: Option[Bytes], instance: Option[Bytes], tag: Bytes) -> Bytes {
     let mut data: Bytes = list.new()
     let domain = string.as_bytes("hirsel.place.class.fence.v1")
@@ -1747,8 +1623,6 @@ fn push_fence_part(mut data: Bytes, part: Option[Bytes]) {
     }
 }
 
-// Carries an ending class as far as it goes now: every cached child retired, and the class
-// row and a retiring Hub after them once no child is draining.
 fn class_drive(
     mut h: Host,
     class: ClassId,
@@ -1785,7 +1659,6 @@ fn class_drive(
     }
 }
 
-// Carries every ending class of `hub`, or of every Hub, as far as it goes now.
 fn classes_drive(
     mut h: Host,
     hub: Option[String],
@@ -1797,8 +1670,6 @@ fn classes_drive(
     Ok(())
 }
 
-// Ends the class a deploy of its Hub dropped (launch.md "Retiring the Hub or a class"): the
-// caller holds the operator's decision for it.
 pub fn class_end(mut h: Host, class: ClassId) -> Result[List[launcher.Request], Refused] waits {
     let r = class_end_turn(mut h, class)
     turned_result(mut h, take r)

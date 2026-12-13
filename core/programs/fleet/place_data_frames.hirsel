@@ -1,5 +1,3 @@
-/// Dedicated mutually-pinned reliable QUIC ALPN for Place data streams.
-/// `hirsel-fleet-5` stays strictly zero-stream datagram-only.
 pub const PLACE_DATA_ALPN: String = "hirsel-place-data/1"
 
 pub const FLEET_ALPN: String = "hirsel-fleet-5"
@@ -16,7 +14,6 @@ pub const PLACE_DATA_RESET_TENURE_CHANGED: u64 = 5
 
 pub const PLACE_DATA_RESET_SESSION_LOST: u64 = 6
 
-/// The opener fixes the stream kind with one leading byte for both directions.
 pub type PlaceDataStreamKind: key = PlaceControlStream | PlaceSessionStream
 
 pub type PlaceDataFrameError =
@@ -25,13 +22,11 @@ pub type PlaceDataFrameError =
     | PlaceDataFrameEncode(std.codec.BoundedEncodeError)
     | PlaceDataFrameDecode(std.codec.DecodeError)
 
-/// Target durable holding tenure (`epoch` and 16-byte `holder` from `Claim` / `HEAD`).
 pub type PlaceDataTenure: codec + key + send {
     epoch: u64,
     holder: Bytes,
 }
 
-/// Explicit route authority required to open a Place-data session stream.
 /// A roster pin authenticates the peer host only and never supplies route authority.
 pub type PlaceDataRouteAuth: codec + key + send {
     route_epoch: u64,
@@ -39,7 +34,6 @@ pub type PlaceDataRouteAuth: codec + key + send {
     token: Bytes,
 }
 
-/// Opening frame on a `PlaceSessionStream`.
 pub type PlaceDataOpen: codec + key + send {
     place_key: Bytes,
     target_node: u64,
@@ -49,7 +43,6 @@ pub type PlaceDataOpen: codec + key + send {
     credential: Bytes,
 }
 
-/// Typed admission refusal returned on a `PlaceSessionStream` before any session traffic.
 /// `PlaceDataDenied` is terminal and must never fall back to another carrier.
 pub type PlaceDataRefusal: codec + key + send =
     PlaceDataDenied
@@ -59,14 +52,12 @@ pub type PlaceDataRefusal: codec + key + send =
     | PlaceDataBusy
     | PlaceDataBadRequest
 
-/// Messages on the one reserved `PlaceControlStream` per `hirsel-place-data/1` link.
 pub type PlaceDataControl: codec + key + send =
     ControlPing(u64)
     | ControlPong(u64)
     | ControlTenureRevoke(key: Bytes, epoch: u64)
     | ControlDrain(u32)
 
-/// Ordered messages on an admitted `PlaceSessionStream`.
 pub type PlaceDataSessionMsg: codec + key + send =
     SessionOpen(PlaceDataOpen)
     | SessionAdmitted(session_id: u64, tenure_epoch: u64)
@@ -81,7 +72,6 @@ fn place_data_kind_byte(kind: PlaceDataStreamKind) -> u8 noalloc {
     }
 }
 
-/// Decode the leading stream-kind byte of a `hirsel-place-data/1` bidirectional stream.
 pub fn place_data_stream_kind(
     byte: u8,
 ) -> Result[PlaceDataStreamKind, PlaceDataFrameError] noalloc {
@@ -92,7 +82,6 @@ pub fn place_data_stream_kind(
     }
 }
 
-/// Validate the length prefix before reserving body bytes. None means incomplete header.
 pub fn place_data_frame_length(
     header: Bytes,
     max: u32,
@@ -107,7 +96,6 @@ pub fn place_data_frame_length(
     Ok(Some(len))
 }
 
-/// Encode one whole length-prefixed frame, with optional leading stream-kind byte on open.
 pub fn encode_place_data_frame[T](
     c: std.codec.Codec[T],
     message: T,
@@ -133,7 +121,6 @@ pub fn encode_place_data_frame[T](
     Ok(take out)
 }
 
-/// Decode one whole length-prefixed frame and return bytes consumed.
 pub fn decode_place_data_frame[T](
     c: std.codec.Codec[T],
     input: Bytes,

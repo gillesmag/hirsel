@@ -1,5 +1,3 @@
-// The catalog keeps the exact authorized job after the group's serving rows are retired.
-// A launcher event for any other Place, generation or phase cannot complete this job.
 type SeatRemoval: codec + send {
     group: String,
     group_incarnation: Option[u64],
@@ -46,10 +44,6 @@ fn read_erase_claim(raw: Bytes) -> Result[EraseClaim, Refused] {
     Ok(take claim)
 }
 
-// Whether `next` may replace the recorded job `previous` for the same Place and generation:
-// a strictly later designation of the same removal claim. A Detach may advance to Finish,
-// and an unbound install may become the bound Permit for genesis's winner. A delayed or
-// repeated designation never rolls the job back.
 fn erase_claim_follows(previous: EraseClaim, next: EraseClaim) -> bool {
     if next.designation <= previous.designation
         || next.auth.attempt != previous.auth.attempt
@@ -121,10 +115,6 @@ fn dispatch_seat_erase(
     node_view(h)
 }
 
-// A signed removal order for P (fleet.md FLT-10 "Designating the eraser"). The order
-// authorizes only the erase job for P. It retires an ordinary group of its name only when
-// that group's assignment names P at the group's incarnation. A class child keeps its own
-// retirement, and an unrelated group of the same name is untouched.
 fn remove_assignment(
     mut h: Host,
     a: Assignment,
@@ -142,12 +132,10 @@ fn remove_assignment(
         || !fleet_signed(h, remove_message(a, raw), signature) {
         return Error(Denied("invalid removal order"))
     }
-    // Every dispatch, a replay included, is for this incarnation's designation.
     if a.incarnation != h.node.incarnation {
         return Error(WrongIncarnation(h.node.incarnation))
     }
     let claim = read_erase_claim(raw)?
-    // The designated eraser runs the job against its pinned Bucket.
     if option.is_none(fleet_bucket(h)) {
         return Error(Missing("Fleet bucket"))
     }
@@ -243,10 +231,6 @@ fn remove_assignment(
     dispatch_seat_erase(h, a, job, mut out)
 }
 
-// The launcher finished one step of the authorized erase. The completed erase (its
-// `FinishErase` step) also ends the Place on this host: the group's assignment row and
-// `assignment_places[P]` go when they still name P, and the drop of the seat's Place
-// directory is owed in the same commit (launch.md "Place directories").
 fn seat_erase_done(
     mut h: Host,
     place: u64,

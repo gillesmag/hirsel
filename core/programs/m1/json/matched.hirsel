@@ -67,8 +67,6 @@ fn document(
 ) -> Result[(u64, u64), m1.support.Error] waits {
     let owner = m1.support.marker(tx, m1.support.name("document", number, ""))?
     region doc {
-        // Only the injection run sizes here. Ordinary runs let parse do exactly its
-        // sizing pass and writing pass, without a redundant caller sizing pass.
         if let Some(site) = string.strip_prefix(variant, "capacity:") {
             let reservation = m1.support.name("document", number, ".blob")
             if site == reservation {

@@ -1,5 +1,3 @@
-// The bucket and its observer outlive both writers. Only the destination submits a
-// write between the observer's two reads of the Place head.
 const CLAIM_PLACE: u64 = 17
 
 const CLAIM_HEAD: String = "place/17/head"
@@ -142,7 +140,6 @@ fn claim_bucket_spec(target: Option[u64]) -> s3.bucket.Spec {
     take spec
 }
 
-// Return the successful claim's PUT occurrence for scheduling the same Store on a fresh bucket.
 fn claim_schedule(c: Clock, tasks: Tasks, target: Option[u64]) -> u64 waits {
     let spec = claim_bucket_spec(target)
     let bucket = s3.bucket.start(tasks, c, take spec)
@@ -369,8 +366,6 @@ fn claim_occurrence(report: s3.sim.Report, claim: u64, target: Option[u64]) -> u
     occurrence
 }
 
-/// bug: A requested or retried head PUT is mistaken for the destination's applied move claim.
-/// oracle: The independent reader sees the new holder and permit ORIGIN before the writer may reconcile its lost reply. The bucket records one matching CAS followed by the retry's 412 and its readback.
 @test
 fn move_claim_applied_before_reconciliation(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let nth = claim_schedule(c, tasks, None)

@@ -1,19 +1,7 @@
-// A Route 53 hosted zone for the edge name: ListResourceRecordSets, an atomic
-// ChangeResourceRecordSets batch, and GetChange. A submitted change is visible to the next
-// read at once and stays PENDING until the zone reports it INSYNC, as Route 53 documents.
-// The zone records every address it adds or removes and every change that went INSYNC,
-// so the laws read the DNS-change history, not the controller.
 type R53Event: send = Added(Ip, u64) | Removed(Ip, u64) | InSync(u64)
 
-// How the zone answers GetChange for changes submitted after the law arms it: PENDING for
-// a number of polls, or PENDING until the law releases them. Under AcceptLost the `lost`-th
-// change is applied and held, and the reply accepting it never reaches the controller;
-// the other changes go INSYNC on their first poll.
 type R53Mode: send = Polls(u64) | Held | AcceptLost
 
-// `Arm(mode, lost)` applies `mode` to later changes; under Polls and Held the INSYNC
-// answer of the `lost`-th of them never reaches the controller, which ends that call as a
-// restart would.
 type R53Command: send = Arm(R53Mode, u64) | Release
 
 type R53Change {
@@ -94,7 +82,6 @@ fn set_xml(mut body: String, kind: String, set: List[Ip]) {
     string.push(mut body, "</ResourceRecords></ResourceRecordSet>")
 }
 
-// The first record set at or after (edge name, kind), as ListResourceRecordSets orders them.
 fn list_reply(sets: List[List[Ip]], kind: u64) -> String {
     let mut body = string.from("<ListResourceRecordSetsResponse><ResourceRecordSets>")
     for i in kind .. 2u64 {
@@ -115,8 +102,6 @@ fn list_reply(sets: List[List[Ip]], kind: u64) -> String {
     body
 }
 
-// Applies one ChangeBatch atomically: DELETE must name the live set exactly, CREATE needs
-// an absent set. Fleet's reads are never stale here, so a refused batch is a Fleet bug.
 fn apply_batch(sets: List[List[Ip]], text: String) -> List[List[Ip]] {
     let mut next: List[List[Ip]] = clone(sets)
     let mut at = 0u64
@@ -263,7 +248,6 @@ fn r53_zone(take zone: R53Zone) waits {
             }
             list.push(mut changes, take change)
             if accept_lost {
-                // The change is applied, but its ChangeInfo reply is dropped.
                 continue
             }
             let mut body = string.from("<ChangeResourceRecordSetsResponse>")
@@ -292,7 +276,6 @@ fn r53_zone(take zone: R53Zone) waits {
                 }
             }
             if lost {
-                // The controller dies before it reads the answer: the exchange is dropped.
                 continue
             }
             let mut body = string.from("<GetChangeResponse>")
@@ -333,8 +316,6 @@ fn node_addresses(node: u64) -> List[Ip] {
     out
 }
 
-// The controller's steering attaches to its Store: a restarted controller reads the
-// withdrawal intents from there and holds no change of its predecessor.
 fn attach_r53(mut cl: MoveCluster, to: Sender[certs.DnsExchange], clock: Clock) waits {
     let mut hosts: List[steering.Edge] = list.new()
     list.push(mut hosts, steering.Edge(node: 1u64, addresses: node_addresses(1)))
@@ -378,8 +359,6 @@ fn collect(seen: Receiver[R53Event], mut history: List[R53Event]) {
     }
 }
 
-// The oracle at the drain's acknowledgement: each of node 1's addresses was last removed
-// by a change that is INSYNC, and nothing has put it back.
 fn withdrawn_insync(history: List[R53Event]) -> bool {
     for ip in node_addresses(1) {
         let mut removed_by = 0u64
@@ -410,7 +389,6 @@ fn withdrawn_insync(history: List[R53Event]) -> bool {
     true
 }
 
-// No address of node 1 is added again once a change has removed it.
 fn never_republished(history: List[R53Event]) -> bool {
     for ip in node_addresses(1) {
         let mut removed = false
@@ -429,8 +407,6 @@ fn never_republished(history: List[R53Event]) -> bool {
 
 type R53Plan = LostAfterInsync | HeldOnly | HeldThenRestart | AcceptReplyLost | PumpThenRestart
 
-// Retries the drain until it is acknowledged, releasing the held change `release_ms`
-// after the first attempt. Each acknowledgement is checked against the zone's history.
 fn drain_until_acked(
     mut cl: MoveCluster,
     clock: Clock,
@@ -479,8 +455,6 @@ fn drain_until_acked(
     }
 }
 
-// Both hosts publish through the Route 53 zone, then node 1 drains under `plan`. Every
-// acknowledgement of the drain is checked against the zone's change history.
 fn r53_drain(
     network: Net,
     clock: Clock,
@@ -524,9 +498,6 @@ fn r53_drain(
     let _ = channel.send(commands, arm)
     let mut acked = false
     if let PumpThenRestart = plan {
-        // Node 1 falls silent until the controller holds it Suspect and its pump withdraws
-        // both addresses. The removing changes stay PENDING, and the controller restarts
-        // from its Store, which holds nothing of those changes.
         cl.offline1 = true
         let silent = host.mono_ns(clock)
         loop {
@@ -552,9 +523,6 @@ fn r53_drain(
             check_time(clock, silent, "the pump did not withdraw the silent host")
         }
         restart_controller(mut cl, to, clock)
-        // The drain is asked while node 1 is still silent, then node 1 answers again so
-        // the Place can move. The held changes are released 20 s after the first attempt,
-        // well inside Route 53's propagation bound.
         match operator_ask(mut cl, DrainNode(1)) {
             DrainAccepted(_, _) => {
                 collect(seen, mut history)
@@ -575,8 +543,6 @@ fn r53_drain(
         acked = true
     }
     if let AcceptReplyLost = plan {
-        // Release the lost change well inside the propagation interval, so only a
-        // controller that waits it out is acknowledged after INSYNC.
         drain_until_acked(mut cl, clock, random, commands, seen, mut history, 20000u64)
         acked = true
     }
@@ -603,7 +569,6 @@ fn r53_drain(
                         HeldThenRestart => restart_controller(mut cl, to, clock),
                         _ => (),
                     }
-                    // The resumed controller keeps pumping while the drain is retried.
                     let idle = host.mono_ns(clock)
                     while host.mono_ns(clock) - idle < 600000000u64 {
                         if let Some(mut configured) = cl.control.dns {
@@ -667,8 +632,6 @@ fn r53_drain(
     move_done(take cl)
 }
 
-/// bug: The controller restarts after Route 53 has the drained host's withdrawal INSYNC and before it acknowledges the drain. The resumed controller has lost the withdrawn status, so its pump publishes the host's addresses again, or its drain never finishes.
-/// oracle: The zone's change history. Node 1's A and AAAA withdrawals each stay PENDING for three polls; the INSYNC answer of the second never reaches the controller, which is restarted from its Store. It keeps pumping, then the drain is retried: it is acknowledged only after both removing changes are INSYNC, the Place moves to node 2, and no change ever adds node 1's addresses back.
 @test
 fn fleet_drain_restart_keeps_dns_withdrawn(
     network: Net,
@@ -679,8 +642,6 @@ fn fleet_drain_restart_keeps_dns_withdrawn(
     r53_drain(network, clock, random, tasks, LostAfterInsync)
 }
 
-/// bug: Route 53 still reports the withdrawal PENDING when the provider's wait ends, and a retried drain reads the record already gone, so it is acknowledged while resolvers still serve the draining host.
-/// oracle: The zone's change history. Node 1's withdrawals stay PENDING until the law releases them. Three drain attempts meanwhile are each DNS-blocked; after the release the drain is acknowledged only once both removing changes are INSYNC, and node 1's addresses are never added back.
 @test
 fn fleet_drain_waits_for_route53_insync(
     network: Net,
@@ -691,8 +652,6 @@ fn fleet_drain_waits_for_route53_insync(
     r53_drain(network, clock, random, tasks, HeldOnly)
 }
 
-/// bug: The controller restarts while Route 53 still reports the withdrawal PENDING. The resumed controller holds no change id, reads the record gone and acknowledges the drain before the change is INSYNC.
-/// oracle: As `fleet_drain_waits_for_route53_insync`, with the controller restarted from its Store after the first blocked attempt.
 @test
 fn fleet_drain_restart_waits_for_route53_insync(
     network: Net,
@@ -703,8 +662,6 @@ fn fleet_drain_restart_waits_for_route53_insync(
     r53_drain(network, clock, random, tasks, HeldThenRestart)
 }
 
-/// bug: Route 53 applies the first withdrawal but its reply never reaches the controller, so no change id is kept. The retry reads the address gone and acknowledges the drain while that change is still PENDING.
-/// oracle: The zone's change history. Node 1's A withdrawal is applied and held PENDING with its reply dropped; the AAAA withdrawal goes INSYNC at once. The law releases the held change 20 s after the first attempt and retries the drain every half second: it is acknowledged only once both removing changes are INSYNC, and node 1's addresses are never added back.
 @test
 fn fleet_drain_lost_reply_waits_for_route53_insync(
     network: Net,
@@ -715,8 +672,6 @@ fn fleet_drain_lost_reply_waits_for_route53_insync(
     r53_drain(network, clock, random, tasks, AcceptReplyLost)
 }
 
-/// bug: The pump withdraws a Suspect host and Route 53 still reports the change PENDING when the controller restarts. The restarted controller holds no change id and its Store no withdrawal, so a drain reads the addresses gone and is acknowledged before the change is INSYNC.
-/// oracle: The zone's change history. Node 1 falls silent, the controller's pump withdraws both its addresses under held PENDING changes, and the controller restarts from its Store. The drain is retried every half second and the law releases the held changes 20 s after the first attempt: it is acknowledged only once both removing changes are INSYNC, and node 1's addresses are never added back.
 @test
 fn fleet_drain_after_pump_restart_waits_for_route53_insync(
     network: Net,

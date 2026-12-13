@@ -86,7 +86,6 @@ fn law_describe_matches_case(
                 4u64
             }
             for i in 0 .. n {
-                // Stored Bytes has six bytes of schema and length framing.
                 let width = if env.3 {
                     1u64
                 } else if i == 0 {
@@ -156,8 +155,6 @@ fn describe_matches_open(
     law_describe_matches_case(b, c, r, tasks, true)
 }
 
-// The adoption receipt is operator input. A parent at the selected version has
-// the right rows and release, but no fresh-child provenance in its manifest.
 @test
 fn test_la9_adoption_checks_restore_origin(
     d: Dir,

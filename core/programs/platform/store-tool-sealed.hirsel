@@ -1,6 +1,4 @@
-// Sealed backup helper entries (`store_seal` and `store_open`, STORE-SPEC §15.4, §15.6,
-// launch.md "Backup custody keys"). All Secret-touching callbacks live here in `platform@1`
-// so `store@1` reaches no `Secret`.
+// All Secret-touching callbacks live here in platform@1 so store@1 reaches no Secret.
 
 fn tool_backup_sign(k: Secret, r: Random, msg: Bytes) -> Result[Bytes, KeyError] {
     let mut sig: Bytes = list.with_capacity(64)
@@ -177,8 +175,6 @@ fn manifest_json(m: store.format.BackupManifest) -> String {
     take line
 }
 
-/// Non-secret V1 manifest read verb for `store_tool`:
-/// `read-backup-manifest <signer_hex> <deployment_hex> <tenant_hex>` on `from` (fd 8).
 fn read_backup_manifest_cmd(
     from: Dir,
     out: Stdout,
@@ -194,10 +190,7 @@ fn read_backup_manifest_cmd(
     }
 }
 
-/// `libexec/hirsel/store_seal` entry: seals capture (`fd 8`) into empty target (`fd 9`)
-/// using the host-sealed checkpoint key (`sign(ed25519)` on the secret-rights pipe).
-/// Stdin lines: deployment_hex, tenant_hex, signer_hex, epoch_u64, anchor_or_none,
-/// recipient_count, recipient_0_hex, ...
+/// Stdin lines: deployment_hex, tenant_hex, signer_hex, epoch_u64, anchor_or_none, recipient_count, recipient_0_hex, ...
 pub fn seal_main(
     capture: Dir,
     target: Dir,
@@ -246,8 +239,7 @@ pub type OpenBackupConfig: send {
     expect: store.format.BackupPointer
 }
 
-/// Decodes the 4-line stdin config for `store_open` and `bucket_open`:
-/// deployment_hex, tenant_hex, signer_hex, pointer (`seq:digest96`).
+/// Stdin lines: deployment_hex, tenant_hex, signer_hex, pointer (`seq:digest96`).
 pub fn parse_open_config(input: Stdin) -> Result[OpenBackupConfig, Exit] waits {
     let lines = read_stdin_lines(input)?
     if list.len(lines) != 4 {
@@ -294,9 +286,6 @@ pub fn make_tool_backup_open(
     )
 }
 
-/// `libexec/hirsel/store_open` entry: opens a sealed backup (`fd 8`, ReadOnlyDir) for
-/// `plan-backup`, `publish-backup`, or `repair` against `to` (`fd 9`), with custody
-/// ledger (`fd 10`), private staging (`fd 11`), and the epoch opener (`store_restore`).
 pub fn open_main(
     from: Dir,
     to: Dir,

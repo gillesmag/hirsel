@@ -377,8 +377,6 @@ fn stack_law_selection(value: Option[operator.StackSelection]) -> operator.Stack
     }
 }
 
-// This law drives the same operator and launcher frames as a live deploy. An accepted Store
-// cut and a failed sibling must remain individually observable after the catalog reopens.
 fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     let mut r = rig(c, rnd, 8u64)
     for name in ["db", "job", "started", "healthy", "completed"] {
@@ -577,10 +575,6 @@ fn stack_law_root_with(
     )
 }
 
-// B8 mixed & identical multi-member stack law:
-// 1. Repeated identical StackSave with previous=None returns AlreadyAt with 0 admissions.
-// 2. Mixed replacement StackSave (hub unchanged, api changed, api depends on Healthy(hub)):
-//    api is unblocked by AlreadyAt hub, hub returns AlreadyAt with 0 admissions, api deploys.
 @test
 fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -607,14 +601,12 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
         )),
     )
     let rev1 = stack_law_saved(r, 200u64)
-    // Install hub v1 and bring it Ready.
     let _ = stack_law_send(mut r, hub_v1)
     let hub_a = r.a
     stack_law_admit(mut r, hub_a, "")
     let old_hub = stack_law_prepare(mut r, "hub", hub_a)
     answer(mut r, old_hub, CutInstalled(2u64, true))
     answer_opened(mut r, "hub", 2u64)
-    // Install api v1.
     let _ = stack_law_send(mut r, api_v1)
     let api_a = r.a
     stack_law_admit(mut r, api_a, "")
@@ -622,7 +614,6 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
     answer(mut r, old_api, CutInstalled(2u64, true))
     answer_opened(mut r, "api", 2u64)
     let admits_after_v1 = admits(r)
-    // 1. Repeated identical StackSave (previous: None) returns AlreadyAt immediately.
     let hub_same = stack_law_root_with(r, "hub", 611u64, image_two(), desired_v1, list.new())
     let api_same = stack_law_root_with(
         r,
@@ -646,7 +637,6 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
         fail("B8 stack: repeated identical StackSave did not return AlreadyAt")
     }
     expect(admits(r) == admits_after_v1, "B8 stack: identical save admitted a child")
-    // 2. Mixed replacement (hub unchanged, api changed -> image_three + {"v":2}).
     let desired_v2 = b"[\"hirsel.deploy.desired.v1\",{\"api\":{\"v\":2},\"hub\":{\"v\":1}}]"
     let hub_v2 = stack_law_root_with(r, "hub", 621u64, image_two(), desired_v2, list.new())
     let api_v2 = stack_law_root_with(
@@ -673,7 +663,6 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
         list.len(receipts[1u64].blocked) == 0u64,
         "B8 stack: api was blocked on unchanged healthy hub",
     )
-    // Unchanged hub returns AlreadyAt without opening an admission.
     let hub_conn = stack_law_send(mut r, hub_v2)
     let Some((hub_recipe, _)) = already_at_on(r, hub_conn) else {
         fail("B8 stack: unchanged hub did not return AlreadyAt")
@@ -682,7 +671,6 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
         hub_recipe == image_two() && admits(r) == admits_after_v1,
         "B8 stack: unchanged hub admitted or returned wrong recipe",
     )
-    // Changed api admits normally.
     let api_conn = stack_law_send(mut r, api_v2)
     expect(
         option.is_none(already_at_on(r, api_conn)) && admits(r) == admits_after_v1 + 1u64,
@@ -697,7 +685,6 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
     answer(mut r, old_api_v2, CutInstalled(3u64, true))
     expect(is_installed(phase_on(r, api_conn)), "B8 stack: changed api did not install")
     answer_opened(mut r, "api", 3u64)
-    // Each root can carry its own desired bytes. Only api's desired row changed.
     let hub_again = stack_law_root_with(r, "hub", 631u64, image_two(), desired_v1, list.new())
     let api_again = stack_law_root_with(
         r,
@@ -879,15 +866,6 @@ fn stack_law_rollback_plan(mut r: Rig, digest: Bytes) -> operator.StackRollbackP
     fail("expected StackRollbackAnswer")
 }
 
-// B14 whole-stack rollback law:
-// 1. Invalid digest length and unknown revision are refused.
-// 2. Rolling back the current head revision reverts each non-job root to its predecessor
-//    in reverse dependency order, proposes retiring a genesis root, and marks release jobs
-//    unchanged.
-// 3. Rolling back to an earlier revision targets that revision's installed candidate
-//    releases, and rejects while a child operation of the current revision is open.
-// 4. Executing the resolved rollback plan through StackSave + Begin restores the prior
-//    activation on the host.
 @test
 fn stack_rollback_resolves_current_and_historical_revisions(
     c: Clock,
@@ -897,12 +875,10 @@ fn stack_rollback_resolves_current_and_historical_revisions(
     add(mut r, "db", "t")
     add(mut r, "api", "t")
     add(mut r, "job", "t")
-    // Invalid digest length and unknown revision are rejected.
     send(mut r, 300u64, StackRollbackAsk(b"short"))
     expect(errored(r, 300u64, InvalidClass), "short rollback digest was accepted")
     send(mut r, 301u64, StackRollbackAsk(image_three()))
     expect(errored(r, 301u64, UnknownRequestClass), "unknown rollback revision was accepted")
-    // Revision 1: update db and api to activation 2 (image_two), plus a release job.
     let desired_v1 = b"[\"hirsel.deploy.desired.v1\",{\"v\":1}]"
     let db_v1 = stack_law_root_with(r, "db", 701u64, image_two(), desired_v1, list.new())
     let mut job_v1 = stack_law_root_with(r, "job", 702u64, image_two(), desired_v1, list.new())
@@ -926,26 +902,22 @@ fn stack_rollback_resolves_current_and_historical_revisions(
         )),
     )
     let rev1 = stack_law_saved(r, 302u64)
-    // Install db v1 -> activation 2.
     let _ = stack_law_send(mut r, db_v1)
     let db_a1 = r.a
     stack_law_admit(mut r, db_a1, "")
     let old_db1 = stack_law_prepare(mut r, "db", db_a1)
     answer(mut r, old_db1, CutInstalled(2u64, true))
     answer_opened(mut r, "db", 2u64)
-    // While api_v1 is open, StackRollbackAsk must return BusyClass.
     let api_conn = stack_law_send(mut r, api_v1)
     let api_a1 = r.a
     send(mut r, 303u64, StackRollbackAsk(clone(rev1)))
     expect(errored(r, 303u64, BusyClass), "rollback succeeded while a child operation was open")
-    // Finish api v1 -> activation 2.
     stack_law_admit(mut r, api_a1, "")
     let old_api1 = stack_law_prepare(mut r, "api", api_a1)
     answer(mut r, old_api1, CutInstalled(2u64, true))
     answer_opened(mut r, "api", 2u64)
     finish(mut r, old_api1, Code(0i32), None)
     hang_up(mut r, api_conn)
-    // Roll back current head rev1: reverse order [api, job, db].
     let head_rb = stack_law_rollback_plan(mut r, rev1)
     expect(
         head_rb.stack == "app"
@@ -991,7 +963,6 @@ fn stack_rollback_resolves_current_and_historical_revisions(
         db_act == 1u64 && db_root == image() && db_sub.name == "db" && db_reg.name == "db",
         "db head rollback did not target activation 1",
     )
-    // Revision 2: update api to activation 3 (image_three) + create genesis root "extra".
     let desired_v2 = b"[\"hirsel.deploy.desired.v1\",{\"v\":2}]"
     let api_v2 = stack_law_root_with(r, "api", 711u64, image_three(), desired_v2, list.new())
     let extra_target = must(subject_of(r.h, "extra"), "observe absent extra")
@@ -1025,7 +996,6 @@ fn stack_rollback_resolves_current_and_historical_revisions(
         )),
     )
     let rev2 = stack_law_saved(r, 304u64)
-    // Install api v2 -> activation 3.
     let api2_conn = stack_law_send(mut r, api_v2)
     let api_a2 = r.a
     let ev_api2: List[
@@ -1067,9 +1037,7 @@ fn stack_rollback_resolves_current_and_historical_revisions(
     expect(is_installed(phase_on(r, api2_conn)), "api_v2 did not install")
     answer_opened(mut r, "api", 3u64)
     finish(mut r, old_api2, Code(0i32), None)
-    // Register genesis root "extra" directly in catalog so it exists with predecessor=None.
     add(mut r, "extra", "t")
-    // Roll back current head rev2: extra is genesis -> RollbackRetire; api reverts to act 2 with image_two recipe!
     let rev2_rb = stack_law_rollback_plan(mut r, rev2)
     expect(rev2_rb.is_current && list.len(rev2_rb.roots) == 2u64, "rev2 rollback count mismatch")
     expect(
@@ -1093,9 +1061,6 @@ fn stack_rollback_resolves_current_and_historical_revisions(
         api2_act == 2u64 && api2_root == image_two() && api2_rec == image_two(),
         "api rev2 rollback did not preserve activation 2 and predecessor recipe",
     )
-    // Roll back to historical rev1 (is_current == false):
-    // db is already at activation 2 -> RollbackUnchanged;
-    // api targets rev1's candidate (activation 2, image_two) -> RollbackRelease!
     let hist_rb = stack_law_rollback_plan(mut r, rev1)
     expect(
         !hist_rb.is_current && hist_rb.current_head == rev2 && list.len(hist_rb.roots) == 3u64,
@@ -1112,7 +1077,6 @@ fn stack_rollback_resolves_current_and_historical_revisions(
         h_act == 2u64 && h_root == image_two() && h_rec == image_two(),
         "api historical rollback did not target rev1 candidate activation 2 + recipe",
     )
-    // Execute the rollback of api via StackSave + Begin(PublicationBegin(h_rec))!
     let rb_frame = operator
         .ask_bytes(BeginAsk(
         request_id(720u64),
@@ -1270,7 +1234,6 @@ fn stack_law_status(mut r: Rig, digest: Bytes) -> (bool, List[operator.StackRece
     fail("a stored stack revision was not inspectable")
 }
 
-// Ends the host process. The launcher keeps its children, so they stay the rig's launches.
 fn stack_law_restart(take r: Rig) -> Rig waits {
     let mut starts = clone(r.starts)
     let mut n = restart(take r, 8u64)
@@ -1285,7 +1248,6 @@ fn stack_law_group(r: Rig, name: String) -> Bytes waits {
     plan_bytes(must(group_row(r.h, name), "read live group"))
 }
 
-// Whether any Admit since the rig opened carried `recipe`.
 fn stack_law_admitted(r: Rig, recipe: Bytes) -> bool {
     for q in r.asked {
         if let Admit(_, _, input, _, _) = q {
@@ -1327,13 +1289,6 @@ fn stack_law_job_result(
     )
 }
 
-// APP-8 and acceptance case 9: a multi-root release interrupted after its first install is
-// resumed by the saved revision's own frames. Edited source cannot reuse a saved request ID,
-// replace the saved revision or ride on an earlier approval; the installed child and the
-// installed job are never admitted again; a held decision survives restarts and a refused
-// batch; only an explicit StackJobResult completes a job; stale predecessors leave the live
-// groups and the head untouched; and the superseded revision stays inspectable and
-// recoverable after restart.
 @test
 fn stack_resume_uses_saved_revision(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 8u64)
@@ -1351,7 +1306,6 @@ fn stack_resume_uses_saved_revision(c: Clock, rnd: Random) -> Result[(), ()] wai
         b"v1",
         [stack_law_edge("job", StackCompletedJob)],
     )
-    // Captured against api's first release; saving it later names a stale predecessor.
     let stale_api = stack_law_root_with(r, "api", 820u64, image_three(), b"v3", list.new())
     send(
         mut r,
@@ -1370,7 +1324,6 @@ fn stack_resume_uses_saved_revision(c: Clock, rnd: Random) -> Result[(), ()] wai
     let old_db = stack_law_prepare(mut r, "db", first)
     answer(mut r, old_db, CutInstalled(2u64, true))
     answer_opened(mut r, "db", 2u64)
-    // The release is interrupted after its first install.
     let mut r1 = stack_law_restart(take r)
     let base = admits(r1)
     let edited_db = stack_law_root_with(r1, "db", 801u64, image_three(), b"v2", list.new())
@@ -1474,7 +1427,6 @@ fn stack_resume_uses_saved_revision(c: Clock, rnd: Random) -> Result[(), ()] wai
         errored(r3, early, BusyClass) && option.is_none(exited[1u64].job),
         "a plain job exit stood in for its StackJobResult",
     )
-    // Interrupted before the job's result: the job's effect is never repeated.
     let mut r4 = stack_law_restart(take r3)
     let base4 = admits(r4)
     let job_again = stack_law_send(mut r4, job)
@@ -1569,7 +1521,6 @@ fn stack_resume_uses_saved_revision(c: Clock, rnd: Random) -> Result[(), ()] wai
             && stack_law_group(r4, "api") == live[2u64],
         "a stale predecessor changed the head, a live group or admission",
     )
-    // The superseded revision stays inspectable and recoverable after restart.
     let mut r5 = stack_law_restart(take r4)
     let (old_current, rows) = stack_law_status(mut r5, saved)
     let db_selected = stack_law_selection(rows[0u64].candidate)
@@ -1596,8 +1547,6 @@ fn stack_resume_uses_saved_revision(c: Clock, rnd: Random) -> Result[(), ()] wai
     Ok(())
 }
 
-// How many cutovers the host forwarded to `ch` since the rig opened, and whether every one
-// was attempt `a`'s own cutover rather than a new one.
 fn stack_law_cutovers(r: Rig, ch: launcher.Child, a: launcher.Attempt) -> (u64, bool) {
     let mut n = 0u64
     let mut same = true
@@ -1612,7 +1561,6 @@ fn stack_law_cutovers(r: Rig, ch: launcher.Child, a: launcher.Attempt) -> (u64, 
     (n, same)
 }
 
-// How many serving children of group `name` the rig's launcher started.
 fn stack_law_runs(r: Rig, name: String) -> u64 {
     let mut n = 0u64
     for s in r.starts {
@@ -1633,9 +1581,6 @@ fn stack_law_unresolved(p: Option[operator.Phase]) -> bool {
     }
 }
 
-// After a restart, the job whose cutover is unanswered is reported unresolved, is neither
-// admitted nor started again, cannot take a result, and keeps its dependent blocked; the host
-// only asks OLD again, once, for the answer to the same cutover.
 fn stack_law_still_unanswered(
     mut r: Rig,
     saved: Bytes,
@@ -1675,10 +1620,6 @@ fn stack_law_still_unanswered(
     hang_up(mut r, again)
 }
 
-// APP-8: the host is interrupted while a job's cutover is unanswered. The restarted host
-// neither admits nor starts the job again, reports it unresolved, refuses a result for it and
-// keeps its dependent blocked, across a second restart too; OLD's answer, arriving after the
-// restarts, installs the job once, and only then does its result unblock the dependent.
 @test
 fn stack_restart_keeps_unanswered_job_cutover_unresolved(
     c: Clock,
@@ -1725,7 +1666,6 @@ fn stack_restart_keeps_unanswered_job_cutover_unresolved(
     stack_law_still_unanswered(mut r1, saved, job, api, runs, old, a, 440u64)
     let mut r2 = stack_law_restart(take r1)
     stack_law_still_unanswered(mut r2, saved, job, api, runs, old, a, 441u64)
-    // OLD's answer to that cutover arrives now.
     let base = admits(r2)
     answer(mut r2, old, CutInstalled(2u64, true))
     answer_opened(mut r2, "job", 2u64)

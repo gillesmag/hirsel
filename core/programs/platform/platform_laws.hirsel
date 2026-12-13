@@ -1,7 +1,3 @@
-// Laws of the platform host (RUNNER-SPEC §14.7: L39, L41, L42, L43, L45, L48, L51, L52; L49 in platform_request_laws.hirsel, L54 in platform_preview_laws.hirsel) over the faked
-// launcher. Each law checks the requested serving launches and generations against
-// the resulting wake rows. A started serving launch stands
-// for the place that runs the due trigger; the place itself is the runner's (L44's harness).
 const T0: u64 = 1700000000000u64
 
 const SECOND_NS: u64 = 1000000000u64
@@ -24,16 +20,12 @@ type Rig {
     f: launcher.Fake,
     now: Now,
     starts: List[launcher.Child],
-    // Every Start the host sent, as sent.
     sent: List[launcher.Launch],
-    // Every request the host sent, in order.
     asked: List[launcher.Request],
     d: Option[Driver],
-    // The attempt the host gave the latest Begin, its request ID and its connection.
     a: launcher.Attempt,
     req: Bytes,
     conn: u64,
-    // Operator connections opened, and every answer the host sent on them.
     conns: u64,
     got: List[Sent]
 }
@@ -62,8 +54,6 @@ fn image_three() -> Bytes {
     b
 }
 
-// Hands each request to the fake launcher in order and applies each event it answers in
-// stream order; the host's answering requests join the end of the queue.
 fn pump(mut r: Rig, take reqs: List[launcher.Request]) waits {
     let mut queue = take reqs
     let mut i = 0u64
@@ -94,7 +84,6 @@ fn pump(mut r: Rig, take reqs: List[launcher.Request]) waits {
     }
 }
 
-// One input: through the rig's driver when it has one, as the host's main loop does.
 fn apply(mut r: Rig, take input: Input) -> List[launcher.Request] waits {
     let observed = match take input {
         Got(Placed(take c, take reply)) => Got(launcher.place_reply(mut r.f, c, take reply)),
@@ -124,8 +113,6 @@ fn apply_from_launcher(mut r: Rig, take observed: Input) -> List[launcher.Reques
     }
 }
 
-// Collects the host's operator answers; each connection an answer closed is closed, as the
-// transport does, and the host's detach requests join `out`.
 fn hang_ups(mut r: Rig, mut out: List[launcher.Request]) waits {
     for s in outgoing(mut r.h, r.now.mono_ns) {
         list.push(mut r.got, clone(s))
@@ -137,7 +124,6 @@ fn hang_ups(mut r: Rig, mut out: List[launcher.Request]) waits {
     }
 }
 
-// A 16-byte request ID numbered n.
 fn request_id(n: u64) -> Bytes {
     let mut b: Bytes = list.with_capacity(16u64)
     for i in 0 .. 16u64 {
@@ -151,20 +137,17 @@ fn request_id(n: u64) -> Bytes {
     b
 }
 
-// Sends one operator frame on connection `conn` and runs what the host decided.
 fn send(mut r: Rig, conn: u64, a: operator.Ask) waits {
     let mut reqs = asked(mut r.h, conn, Uid(1001u32), operator.ask_bytes(a), r.now)
     hang_ups(mut r, mut reqs)
     pump(mut r, take reqs)
 }
 
-// The operator closes connection `conn` early.
 fn hang_up(mut r: Rig, conn: u64) waits {
     let reqs = detach(mut r.h, conn)
     pump(mut r, take reqs)
 }
 
-// The answers connection `conn` received, in order.
 fn got_on(r: Rig, conn: u64) -> List[operator.Answer] {
     let mut out: List[operator.Answer] = list.new()
     for s in r.got {
@@ -188,7 +171,6 @@ fn attempt_of(p: operator.Phase) -> Option[launcher.Attempt] {
     }
 }
 
-// The last phase connection `conn` was sent.
 fn phase_on(r: Rig, conn: u64) -> Option[operator.Phase] {
     let mut out: Option[operator.Phase] = None
     for x in got_on(r, conn) {
@@ -199,7 +181,6 @@ fn phase_on(r: Rig, conn: u64) -> Option[operator.Phase] {
     out
 }
 
-// The error connection `conn` was sent, if any.
 fn error_on(r: Rig, conn: u64) -> Option[operator.Class] {
     let mut out: Option[operator.Class] = None
     for x in got_on(r, conn) {
@@ -210,13 +191,10 @@ fn error_on(r: Rig, conn: u64) -> Option[operator.Class] {
     out
 }
 
-// Begins request `d` deploying `input` to group g on a new connection; the rig's attempt
-// becomes the one the host assigned. Gives the connection.
 fn begin_with(mut r: Rig, d: Bytes, input: operator.Input) -> u64 waits {
     begin_input(mut r, d, ungated(input), false)
 }
 
-// begin_with of a Begin input, under the deploy fates `held`.
 fn begin_input(mut r: Rig, d: Bytes, input: operator.BeginInput, planned: bool) -> u64 waits {
     r.conns += 1u64
     let conn = r.conns
@@ -245,13 +223,11 @@ fn begin_input(mut r: Rig, d: Bytes, input: operator.BeginInput, planned: bool) 
     conn
 }
 
-// A new request deploying NEW, attested.
 fn begin_new(mut r: Rig) -> u64 waits {
     let d = request_id(r.conns + 1u64)
     begin_with(mut r, d, AttestedInput(image_two()))
 }
 
-// Status(d) on a new connection.
 fn status_of(mut r: Rig, d: Bytes) -> Option[operator.Phase] waits {
     r.conns += 1u64
     let conn = r.conns
@@ -287,7 +263,6 @@ fn is_installed(p: Option[operator.Phase]) -> bool {
     }
 }
 
-// How many Admit requests the rig's launcher was sent.
 fn admits(r: Rig) -> u64 {
     let mut n = 0u64
     for q in r.asked {
@@ -298,7 +273,6 @@ fn admits(r: Rig) -> u64 {
     n
 }
 
-// What the rig's driver has armed.
 fn waits_on(r: Rig) -> Timers {
     match r.d {
         Some(d) => armed(d),
@@ -365,7 +339,6 @@ fn rig(c: Clock, rnd: Random, max_places: u64) -> Rig waits {
     )
 }
 
-// Ends the host process: only its store and the launcher survive.
 fn restart(take r: Rig, max_places: u64) -> Rig waits {
     restart_with(take r, settings(Some(max_places), Some(1000u64)))
 }
@@ -427,7 +400,6 @@ fn at_mono(mut r: Rig, mono_ns: u64) waits {
     pump(mut r, take reqs)
 }
 
-// The serving gens started for a group, in launch order.
 fn gens(r: Rig, name: String) -> List[u64] {
     let mut out: List[u64] = list.new()
     for c in r.starts {
@@ -460,7 +432,6 @@ fn finish(mut r: Rig, c: launcher.Child, exit: launcher.Status, report: Option[O
     feed(mut r, take events)
 }
 
-// The group's current child stops cleanly with its next due time.
 fn idle_stop(mut r: Rig, name: String, due: Option[u64]) waits {
     let c = last(r, name)
     finish(mut r, c, Code(0i32), Some(due))
@@ -509,18 +480,12 @@ fn launches(r: Rig, name: String) -> u64 {
     list.len(gens(r, name))
 }
 
-// A group whose place is cold with a trigger due at `due`.
 fn cold_due(mut r: Rig, name: String, tenant: String, due: u64) waits {
     add(mut r, name, tenant)
     op_wake(mut r, name)
     idle_stop(mut r, name, Some(due))
 }
 
-// L39 `wake_due_after_unload` (§14.3, §14.4): the due-time wait is one absolute wall-time
-// alarm on the due index's minimum, which the host's driver re-arms after every input, so
-// nothing polls. A place that stops with `Stopped(Some(t + 2000))` is started after t + 2 s
-// with no arrival; a second place's earlier deadline is not held behind a wait armed at
-// t + 60 s, nor lost while the index is empty.
 @test
 fn wake_due_after_unload(c: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] waits {
     let (vc, hand) = provide.clock(SECOND_NS, T0)
@@ -528,7 +493,6 @@ fn wake_due_after_unload(c: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] 
     let (to, from): (Sender[Input], Receiver[Input]) = channel.new(4u64)
     let mut r = rig(c, rnd, 4u64)
     r.d = Some(driver(tasks, vc, channel.sender(to)))
-    // The first place: its trigger is due at t + 2 s.
     cold_due(mut r, "a", "t", T0 + 2000u64)
     expect(waits_on(r).wall_ms == Some(T0 + 2000u64), "L39: the wait is not armed on the due time")
     let _ = clock.idle(mut ticks)
@@ -545,7 +509,6 @@ fn wake_due_after_unload(c: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] 
     at_wall(mut r, fired)
     expect(gens(r, "a") == two(1u64, 2u64), "L39: the due place was not started")
     expect(is_dirty(r, "a", 2u64), "L39: the due place is not Dirty")
-    // An armed wait at t + 60 s does not hold back a deadline at t + 2 s.
     clock.set_wall(mut ticks, T0 + 3000u64)
     r.now = Now(wall_ms: T0 + 3000u64, mono_ns: r.now.mono_ns)
     idle_stop(mut r, "a", Some(T0 + 60000u64))
@@ -567,7 +530,6 @@ fn wake_due_after_unload(c: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] 
         "L39: the wrong place was started",
     )
     unplug(mut r)
-    // With the index empty, no wait is armed; a place that then stops with a due time arms it.
     let mut r2 = rig(c, rnd, 4u64)
     r2.d = Some(driver(tasks, vc, channel.sender(to)))
     add(mut r2, "c", "t")
@@ -603,20 +565,14 @@ fn capacity_case(c: Clock, rnd: Random) -> Rig waits {
     r
 }
 
-// L41 `wake_dirty_capacity` (§14.2, §14.3): the check comes before Dirty; a due wake that
-// finds no slot is queued and retried on every change that can make room; a restart rebuilds
-// it from the due index; one tenant's full quota holds back no other tenant; and an operator
-// request with no slot is answered Full.
 @test
 fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    // A row leaving Dirty makes room.
     let mut r = capacity_case(c, rnd)
     idle_stop(mut r, "a", None)
     expect(
         gens(r, "c") == two(1u64, 2u64) && is_dirty(r, "c", 2u64),
         "L41: the queued place did not start when a slot freed",
     )
-    // Raising max_places makes room.
     let mut raised = capacity_case(c, rnd)
     let more = must(set_max_places(mut raised.h, 3u64, raised.now), "raise max_places")
     pump(mut raised, take more)
@@ -624,7 +580,6 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
         gens(raised, "c") == two(1u64, 2u64),
         "L41: raising max_places did not start the queued place",
     )
-    // Raising a full tenant's quota makes room.
     let mut quota = rig(c, rnd, 10u64)
     let set = must(
         set_quota(mut quota.h, "t", workload_quota(10u64, 2u64, None, None), quota.now),
@@ -647,7 +602,6 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
         gens(quota, "c") == two(1u64, 2u64),
         "L41: raising the quota did not start the queued place",
     )
-    // A host restart rebuilds the queued wake from the due index.
     let queued = capacity_case(c, rnd)
     let mut back = restart(take queued, 2u64)
     expect(
@@ -656,7 +610,6 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     idle_stop_child(mut back, "a", 1u64)
     expect(gens(back, "c") == one(2u64), "L41: the restart lost the queued wake")
-    // A queued place of a full tenant does not hold back another tenant's due place.
     let mut mixed = rig(c, rnd, 10u64)
     let cap = must(
         set_quota(mut mixed.h, "full", workload_quota(10u64, 1u64, None, None), mixed.now),
@@ -673,7 +626,6 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
         gens(mixed, "d") == two(1u64, 2u64),
         "L41: the full tenant's queued place held back another tenant",
     )
-    // An operator request that finds no slot is answered Full.
     let mut full = capacity_case(c, rnd)
     match wake(mut full.h, "c", full.now) {
         Error(Full(Count(2u64))) => (),
@@ -687,7 +639,6 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// After a restart the rig records no launch of the adopted child; this ends it by gen.
 fn idle_stop_child(mut r: Rig, name: String, gen: u64) waits {
     let row = must(group_row(r.h, name), "group row")
     let Some(grp) = row else {
@@ -701,11 +652,6 @@ fn crash(mut r: Rig, name: String) waits {
     finish(mut r, c, Signal(9i32), None)
 }
 
-// L42 `wake_only_clean_stop` (§14.4, §14.5): only a clean Stopped writes Clean. A kill, a
-// Forced end and an exit 0 without a report leave the row Dirty and start a probe, also
-// across a host restart; a place that crashes after every start is restarted at once, then
-// after 1 s, 2 s and 4 s, arrivals start nothing extra meanwhile, and a clean report resets
-// the delay.
 @test
 fn wake_only_clean_stop(c: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -733,7 +679,6 @@ fn wake_only_clean_stop(c: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] w
         is_dirty(r, "silent", 2u64) && gens(r, "silent") == two(1u64, 2u64),
         "L42: an exit 0 with no report wrote Clean",
     )
-    // Each one left Dirty with no child across a host restart is probed, and its due trigger runs.
     let ch_killed_again = last(r, "killed")
     let _ = launcher.end(mut r.f, ch_killed_again, Signal(9i32), None)
     let mut back = restart(take r, 4u64)
@@ -747,7 +692,6 @@ fn wake_only_clean_stop(c: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] w
         gens(back, "killed") == two(3u64, 4u64),
         "L42: the probed place's due trigger did not run",
     )
-    // Backoff: at once, then 1 s, 2 s, 4 s.
     let (vc, _hand) = provide.clock(SECOND_NS, T0)
     let (to, _from): (Sender[Input], Receiver[Input]) = channel.new(4u64)
     let mut b = rig(c, rnd, 4u64)
@@ -779,7 +723,6 @@ fn wake_only_clean_stop(c: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] w
         base = base + d
         d = d * 2u64
     }
-    // A clean report resets the delay.
     let served = last(b, "crashy").group
     launcher.accept(mut b.f, served)
     idle_stop(mut b, "crashy", None)
@@ -792,7 +735,6 @@ fn wake_only_clean_stop(c: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] w
     Ok(())
 }
 
-// A group added for its genesis at activation 0, as `store.local` adds every group.
 fn add_genesis(mut r: Rig, name: String) waits {
     let spec = NewGroup(
         name: string.from(name),
@@ -817,9 +759,6 @@ fn activation_of(r: Rig, name: String) -> u64 waits {
     }
 }
 
-// The group's last serving start answers under STORE's LOCK, as `head_prepare` does: the
-// store is at `store_at` and the start selected another activation, or (same version) the
-// store was activated by another image.
 fn answer_current(mut r: Rig, name: String, store_at: u64) waits {
     let ch = last(r, name)
     let mut events: List[launcher.Event] = list.new()
@@ -827,7 +766,6 @@ fn answer_current(mut r: Rig, name: String, store_at: u64) waits {
     feed(mut r, take events)
 }
 
-// The group's last serving start opened the store at `version` and reached Ready.
 fn answer_opened(mut r: Rig, name: String, version: u64) waits {
     let ch = last(r, name)
     let read = if version == 0u64 {
@@ -880,9 +818,6 @@ fn failing_cause(r: Rig, name: String) -> Option[String] waits {
     None
 }
 
-// The rest of the window after the probe at 0 was answered PlaceCurrent(1): its end
-// relaunches at once at the recorded activation, outside backoff, and that start's open
-// records the store, serves, and its clean report writes Clean.
 fn serves_after_adoption(mut r: Rig, name: String, what: String) waits {
     let probe = last(r, name)
     let n = launches(r, name)
@@ -912,17 +847,8 @@ fn serves_after_adoption(mut r: Rig, name: String, what: String) waits {
     )
 }
 
-// `activation_window_recovers` (§14.5 "Genesis"): a group's genesis start installs the
-// store's first activation (version 0 + 1 = 1, `head_prepare`) before the host records it on
-// the start's PlaceOpened, so a crash in between leaves the store at 1 and the group at 0,
-// and every later start at 0 is refused NotCurrent(Active(1)). After each crash point the
-// group serves again with no operator or deploy input: the start at 0 answered
-// PlaceCurrent(1) records 1 once, its end relaunches at 1 at once, and that open records the
-// store. A store at 1 that refuses the start at 1 too (another image activated it) keeps the
-// group failing on backoff with the refusal as its cause, never readopted.
 @test
 fn activation_window_recovers(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    // The host lives through the crash.
     let mut r = rig(c, rnd, 4u64)
     add_genesis(mut r, "g")
     op_wake(mut r, "g")
@@ -944,7 +870,6 @@ fn activation_window_recovers(c: Clock, rnd: Random) -> Result[(), ()] waits {
         ),
         "activation window: the starts were not (1, 0), (2, 0), (3, 1)",
     )
-    // The host restarts before it sees the crash.
     let mut b = rig(c, rnd, 4u64)
     add_genesis(mut b, "g")
     op_wake(mut b, "g")
@@ -961,7 +886,6 @@ fn activation_window_recovers(c: Clock, rnd: Random) -> Result[(), ()] waits {
         starts_are(back, with_pair(with_pair(list.new(), 2u64, 0u64), 3u64, 1u64)),
         "activation window, host restart: the starts were not (2, 0), (3, 1)",
     )
-    // The host restarts after the adoption committed and before it saw the probe's end.
     let mut a = rig(c, rnd, 4u64)
     add_genesis(mut a, "g")
     op_wake(mut a, "g")
@@ -980,7 +904,6 @@ fn activation_window_recovers(c: Clock, rnd: Random) -> Result[(), ()] waits {
         is_clean(later, "g"),
         "activation window, restart after adoption: the clean report did not write Clean",
     )
-    // Another image's store: the start at 1 is refused too, and nothing readopts.
     let mut o = rig(c, rnd, 4u64)
     add_genesis(mut o, "g")
     op_wake(mut o, "g")
@@ -995,7 +918,6 @@ fn activation_window_recovers(c: Clock, rnd: Random) -> Result[(), ()] waits {
         activation_of(o, "g") == 1u64,
         "activation window, other image: the activation changed again",
     )
-    // The crash at gen 1 counted once, so this second unsuccessful start waits 1 s.
     expect(
         gens(o, "g") == with_gen(two(1u64, 2u64), 3u64),
         "activation window, other image: the refused start was not held on backoff",
@@ -1017,7 +939,6 @@ fn with_gen(take l: List[u64], g: u64) -> List[u64] {
     out
 }
 
-// OLD answers the cutover the launcher forwarded to it.
 fn observed_cut(
     mut r: Rig,
     ch: launcher.Child,
@@ -1042,7 +963,6 @@ fn answer(mut r: Rig, ch: launcher.Child, take outcome: runner.CutoverAnswer) wa
     feed(mut r, take events)
 }
 
-// Ends the host process and the launcher: only the catalog survives.
 fn restart_bare(take r: Rig, max_places: u64) -> Rig waits {
     let Rig(
         h: take h,
@@ -1072,12 +992,10 @@ fn restart_bare(take r: Rig, max_places: u64) -> Rig waits {
     n
 }
 
-// NEW's release, as its preview reports it and as a store at NEW's activation 2 reports it.
 fn release_two() -> Bytes {
     bytes_of(32u64, 5u8)
 }
 
-// The release a store reports at `version`: NEW's at 2, OLD's (unrecorded) otherwise.
 fn release_at(version: u64) -> Bytes {
     if version == 2u64 {
         release_two()
@@ -1090,12 +1008,10 @@ fn describe_of(digest: Bytes) -> runner.Describe {
     describing(digest, list.new())
 }
 
-// OLD's describe child's answer.
 fn describe_answer() -> Bytes {
     result.unwrap(runner.encode_describe(describe_of(image())))
 }
 
-// A preview child's answer naming image `digest` with `release`, for OLD's empty list.
 fn preview_answer(digest: Bytes, release: Bytes) -> Bytes {
     result
         .unwrap(runner
@@ -1110,7 +1026,6 @@ fn helper_child(old: launcher.Child, take m: launcher.Mode) -> launcher.Child {
     launcher.Child(group: clone(old.group), role: launcher.role_of(m))
 }
 
-// A helper child answers on its standard output and exits 0.
 fn helper_answers(mut r: Rig, c: launcher.Child, take said: Bytes) waits {
     let mut events: List[launcher.Event] = list.new()
     list.push(mut events, Answered(clone(c), take said))
@@ -1124,8 +1039,6 @@ fn old_says(mut r: Rig, old: launcher.Child, take said: runner.HostReply) waits 
     feed(mut r, take events)
 }
 
-// The host opens group g's admission of NEW, attested, and the verifier admits it with
-// `summary` and the approval text `display`.
 fn admit_new(mut r: Rig, take summary: launcher.Summary, display: String) waits {
     let _ = begin_new(mut r)
     let mut events: List[launcher.Event] = list.new()
@@ -1133,15 +1046,12 @@ fn admit_new(mut r: Rig, take summary: launcher.Summary, display: String) waits 
     feed(mut r, take events)
 }
 
-// The launcher assembled NEW (assembly and image both image_two) and holds its reservation.
 fn assembled_new(mut r: Rig) waits {
     let mut events: List[launcher.Event] = list.new()
     list.push(mut events, Assembled(r.a, image_two(), image_two(), 5u64, 6u64))
     feed(mut r, take events)
 }
 
-// What the launcher was asked: OLD 1 an export, 2 a cutover, 3 an abort; 4 an Assemble,
-// 5 a Release; 0 anything else.
 fn command_kind(q: launcher.Request) -> u64 {
     match q {
         Command(_, HostExport(_, _)) => 1u64,
@@ -1153,7 +1063,6 @@ fn command_kind(q: launcher.Request) -> u64 {
     }
 }
 
-// How many of the rig's requests were of `kind`.
 fn asked_of(r: Rig, kind: u64) -> u64 {
     let mut n = 0u64
     for q in r.asked {
@@ -1178,7 +1087,6 @@ fn still_preparing(r: Rig) -> bool waits {
     }
 }
 
-// Runs one collection through the host and gives the roots it named in `Collect`.
 fn collected_roots(mut r: Rig) -> List[Bytes] waits {
     let go = must(collect(mut r.h), "collect")
     pump(mut r, take go)
@@ -1203,14 +1111,11 @@ fn names_root(roots: List[Bytes], assembly: Bytes) -> bool {
     false
 }
 
-// A collection now keeps NEW's assembly when `new` and OLD's when `old`, and no other.
 fn collection_keeps(mut r: Rig, new: bool, old: bool) -> bool waits {
     let roots = collected_roots(mut r)
     names_root(roots, image_two()) == new && names_root(roots, image()) == old
 }
 
-// The deploy committed once: OLD got one cutover, the row is Dirty(2) with NEW's assembly
-// as the group's root and OLD's kept, the outcome is Installed and nothing is held.
 fn committed_once(r: Rig) -> bool waits {
     let installed = match deploy_outcome(r.h, "g") {
         Some(Installed(_)) => true,
@@ -1227,12 +1132,8 @@ fn committed_once(r: Rig) -> bool waits {
     launcher.forwards(r.f) == 1u64 && installed && rooted && launcher.held(r.f) == 0u64
 }
 
-// L43 `wake_generation_fence` (§14.3, §14.5): a report carries its child's identity, so a
-// stale or discarded child's end never clears the row, and a launch lost with its session
-// never runs after recovery started its successor.
 @test
 fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    // Committed cutover: OLD's late clean report changes nothing; NEW's idle stop writes Clean.
     let mut r = rig(c, rnd, 4u64)
     add(mut r, "g", "t")
     op_wake(mut r, "g")
@@ -1253,7 +1154,6 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     finish(mut r, candidate, Code(0i32), Some(None))
     expect(is_clean(r, "g"), "L43: NEW's idle stop did not write Clean")
-    // Refused cutover: NEW's end changes nothing; OLD's later clean report writes Clean.
     let mut d = rig(c, rnd, 4u64)
     add(mut d, "g", "t")
     op_wake(mut d, "g")
@@ -1274,7 +1174,6 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     finish(mut d, serving, Code(0i32), Some(None))
     expect(is_clean(d, "g"), "L43: OLD's clean report after the refusal did not write Clean")
-    // Lost acknowledgement, the launcher read the launch: after Hello the host adopts it.
     let mut read = rig(c, rnd, 4u64)
     add(mut read, "g", "t")
     let sent = must(wake(mut read.h, "g", read.now), "wake")
@@ -1293,8 +1192,6 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
         gens(read, "g") == one(1u64) && is_dirty(read, "g", 1u64),
         "L43: an adopted launch was probed again",
     )
-    // Lost acknowledgement, the launcher never read it: the host probes at gen + 1, and the
-    // lost launch's report cannot clear the row.
     let mut lost = rig(c, rnd, 4u64)
     add(mut lost, "g", "t")
     let dropped = must(wake(mut lost.h, "g", lost.now), "wake")
@@ -1327,7 +1224,6 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
         is_dirty(lost, "g", 2u64) && gens(lost, "g") == one(2u64),
         "L43: the lost launch's report cleared the row",
     )
-    // Re-added group: the old incarnation's late report is ignored.
     let mut re = rig(c, rnd, 4u64)
     add(mut re, "g", "t")
     op_wake(mut re, "g")
@@ -1365,7 +1261,6 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// The last export command OLD was sent: its attempt and whether it is a retry.
 fn last_export(r: Rig) -> Option[(Bytes, bool)] {
     let mut found: Option[(Bytes, bool)] = None
     for q in r.asked {
@@ -1376,7 +1271,6 @@ fn last_export(r: Rig) -> Option[(Bytes, bool)] {
     found
 }
 
-// The last cutover command OLD was sent: its attempt and whether it is a retry.
 fn last_cutover(r: Rig) -> Option[(Bytes, bool)] {
     let mut found: Option[(Bytes, bool)] = None
     for q in r.asked {
@@ -1387,13 +1281,6 @@ fn last_cutover(r: Rig) -> Option[(Bytes, bool)] {
     found
 }
 
-// L52 `deploy_drift_retry` (launch.md "Hot deploy", RUNNER-SPEC §14.3 "Abort"): OLD's first
-// drift spends the deploy's one retry. OLD is not aborted; it exports again at a fresh
-// attempt as a retry under its original pause, the import starts a candidate at a new
-// generation once the discarded candidate has ended (the launcher refuses a second
-// candidate beside it), and that cutover is a retry. The discarded end moves no row.
-// A second drift aborts the retried attempt and records `Failed("drift")` with the row at
-// `Dirty(g)`.
 @test
 fn deploy_drift_retry(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (r0, old, go) = cut_case(c, rnd)
@@ -1465,9 +1352,6 @@ fn deploy_drift_retry(c: Clock, rnd: Random) -> Result[(), ()] waits {
         asked_of(r, 3u64) == 1u64 && launcher.held(r.f) == 0u64,
         "L52: the second drift did not abort OLD once and release the held answer",
     )
-    // Lose the host after the fresh Preparing commit, before delivering its retry export.
-    // OLD still knows the attempt from the first cutover. The reconnect abort must work
-    // whether OLD kept that ID or already changed it while accepting the retry export.
     let (lost0, paused, pending) = cut_case(c, rnd)
     let mut lost = take lost0
     pump(mut lost, take pending)
@@ -1514,7 +1398,6 @@ fn two_pairs(g1: u64, a1: u64, s1: Bytes, g2: u64, a2: u64, s2: Bytes) -> List[P
     out
 }
 
-// The serving Starts sent since the rig began, as (gen, activation, assembly).
 fn starts_are(r: Rig, want: List[Pair]) -> bool {
     let mut got: List[Pair] = list.new()
     for l in r.sent {
@@ -1562,9 +1445,6 @@ fn installed_new(r: Rig, activation: u64) -> bool waits {
     done && rooted
 }
 
-// The place's answer to its last serving Start under STORE's LOCK, with the store at
-// `store_at` (RUNNER-SPEC §6, runner `head_prepare`): it opens when the selection names that
-// version, and otherwise answers PlaceCurrent with the store's version.
 fn place_answers(mut r: Rig, store_at: u64) waits {
     let mut chosen: Option[(launcher.Child, u64)] = None
     for l in r.sent {
@@ -1597,10 +1477,6 @@ fn place_answers(mut r: Rig, store_at: u64) waits {
     feed(mut r, take events)
 }
 
-// L45 `wake_probe_bound` (§14.2, §14.5): a restart probes exactly the Dirty rows with no
-// child, counted apart from its due wakes, never scans the Clean rows for probes, refuses a
-// bound below `dirty`, adopts a child that outlived only the host, and a retired failing
-// group gives up its slot.
 @test
 fn wake_probe_bound(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 5u64)
@@ -1611,7 +1487,6 @@ fn wake_probe_bound(c: Clock, rnd: Random) -> Result[(), ()] waits {
     op_wake(mut r, "k2")
     op_wake(mut r, "k3")
     seed_clean(mut r, 10000u64, 2u64)
-    // The three are killed while no host watches.
     let ch_k1 = last(r, "k1")
     let _ = launcher.end(mut r.f, ch_k1, Signal(9i32), None)
     let ch_k2 = last(r, "k2")
@@ -1636,7 +1511,6 @@ fn wake_probe_bound(c: Clock, rnd: Random) -> Result[(), ()] waits {
         Error(Busy(5u64)) => (),
         _ => fail("L45: a bound below dirty was not refused Busy"),
     }
-    // Host-only restart: G keeps serving, is adopted, no probe starts, its report writes Clean.
     let mut s = rig(c, rnd, 4u64)
     add(mut s, "g", "t")
     for _ in 0 .. 6u64 {
@@ -1653,8 +1527,6 @@ fn wake_probe_bound(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     finish(mut kept, serving, Code(0i32), Some(None))
     expect(is_clean(kept, "g"), "L45: the adopted child's clean report did not write Clean")
-    // Retirement: A fails every start and holds the one slot; B's due wake is queued; retiring
-    // A answers Retired, frees the slot, and B starts.
     let mut t = rig(c, rnd, 1u64)
     cold_due(mut t, "b", "t", T0 + 1000u64)
     add(mut t, "a", "t")
@@ -1693,10 +1565,6 @@ fn pin_gone(h: Host, id: Bytes, now: u64) -> bool waits {
     }
 }
 
-// `pin_expiry` (launch.md "Host assembly", docs/recording.md): a recording pin is durable
-// before its recorded process starts, survives a host restart, resolves to its assembly
-// strictly before its expiry, and is `Gone` from the expiry second on, when absent, and
-// after an operator removes it.
 @test
 fn pin_expiry(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -1728,11 +1596,6 @@ fn offline_is(d: Dir, c: Clock, id: Bytes, now: u64, want: Option[Bytes]) -> boo
     }
 }
 
-// `pin_offline_reader` (launch.md "Replaying a recording"): with the catalog closed on disk, the
-// offline reader gives the live host's answer for the same ID and second: the pin's assembly
-// strictly before its expiry, `Gone` at the expiry, for a removed pin and for an unknown ID,
-// from the journal before any checkpoint. A directory with no catalog is an error, never
-// `Gone`.
 @test
 fn pin_offline_reader(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] waits {
     let mut name = string.with_capacity(64u64)
@@ -1843,8 +1706,6 @@ fn other_registration(name: String) -> operator.Registration {
     spec
 }
 
-// Where in the rig's requests group `name` was first bound and first admitted, and whether
-// that admission had no OLD.
 fn bind_then_admit(r: Rig, name: String) -> bool {
     let mut bind: Option[u64] = None
     let mut admit: Option[(u64, bool)] = None
@@ -1876,7 +1737,6 @@ fn closed(r: Rig, name: String) -> bool {
     false
 }
 
-// A serving Start of group `name` at activation `activation` running `assembly`.
 fn serving_at(r: Rig, name: String, activation: u64, assembly: Bytes) -> bool {
     for l in r.sent {
         if let ServingMode(_, serving_place) = l.mode {
@@ -1891,8 +1751,6 @@ fn serving_at(r: Rig, name: String, activation: u64, assembly: Bytes) -> bool {
     false
 }
 
-// Whether group `name`'s first serving start carried its arguments and a recording whose
-// pin, committed before the start, names the start's assembly until its 60 s retention ends.
 fn recorded_start(r: Rig, name: String) -> bool waits {
     for l in r.sent {
         if let ServingMode(gen, _) = l.mode {
@@ -1925,12 +1783,6 @@ fn recorded_start(r: Rig, name: String) -> bool waits {
     false
 }
 
-// L51 `operator_register` (launch.md "Registering a group"): a Register binds the group's
-// listener before it opens the first release's admission, which has no OLD; nothing reaches
-// the group until that release is assembled. Its genesis starts serving at activation 0 and is
-// Installed at activation 0 only once that Place opens its Store. The same request ID
-// gets the recorded outcome and admits nothing; with other content it is a Conflict. A registration whose admission fails, or whose listener
-// cannot be bound, removes its group and closes its listener, and the name registers again.
 @test
 fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -1977,7 +1829,6 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
         errored(r, other, ConflictClass),
         "L51: the same request ID with other content was not a Conflict",
     )
-    // The admission fails: the group and its listener go, and the name registers again.
     let bad = register_as(mut r, request_id(3u64), registration("h"))
     recipe_refused(mut r, bad, "bad recipe")
     expect(
@@ -1988,8 +1839,6 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     let _ = register_as(mut r, request_id(4u64), registration("h"))
     expect(admits(r) == 3u64, "L51: the name of a failed registration did not register again")
-    // An upload cut off before its end releases its attempt; the same Register takes it
-    // again under a fresh attempt, still with no OLD, and nothing starts.
     let cut = register_as(mut r, request_id(6u64), registration("p"))
     let a6 = r.a
     hang_up(mut r, cut)
@@ -2009,7 +1858,6 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
             && !serving_at(r, "p", 0u64, image_two()),
         "L51: a cut-off registration did not admit again under a fresh attempt with no OLD",
     )
-    // The listener cannot be bound: the registration fails the same way.
     let failed_id = request_id(5u64)
     let target = original_subject(r, failed_id, "m")
     send(

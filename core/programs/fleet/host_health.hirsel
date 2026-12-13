@@ -1,10 +1,8 @@
-/// Decode failures accumulated over the lifetime of these host links.
 pub type ReceiveDecodeCounts {
     envelope: u64,
     place_wire: u64
 }
 
-/// Counts only Fleet datagrams that reached the corresponding decoder.
 pub fn receive_decode_counts(h: HostLinks) -> ReceiveDecodeCounts noalloc {
     h.receive_decode_counts
 }

@@ -102,8 +102,6 @@ fn fork_law_source(
     id
 }
 
-// A new link session uses the enrolled Catalog key but cannot replay an old
-// session's signed allocation request.
 fn restart_fork_catalog(mut cl: MoveCluster, clock: Clock, random: Random, incarnation: u64) waits {
     result.unwrap(host_links.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
     cl
@@ -375,9 +373,6 @@ fn fleet_finishes_only_the_reserved_unclaimed_fork(
             ))
                 == None,
         )
-        // The child's first wake asks for an attach grant over the normal Catalog link.
-        // A restored order already inventories the stream, but the launcher needs the
-        // separately signed grant before it can connect the serving child to the journal.
         let message = law_stream_signed(
             "hirsel fleet stream request v2",
             [q.place, q.node, q.incarnation, q.generation, entry.stream_hi, entry.stream_lo],
@@ -500,7 +495,6 @@ fn fleet_finishes_only_the_reserved_unclaimed_fork(
         reopen_controller(mut cl, random)
         assert(drain_of(cl, q.node).held == incumbent_count + 1)
     }
-    // The verified private order survives a later 404, even before a public Place row.
     let saved_head = option.unwrap(law_fetch(mut dst, "head"))
     result.unwrap(s3.erase(mut dst, "head", s3.deadline_after_ms(dst, 15000)))
     let RemovalRecorded(_, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(q.place)) else {
@@ -608,7 +602,6 @@ fn directory_fork_recovers_the_selected_release(
         fail("matching capture did not select the committed value")
     }
     assert(plan.child != id && plan.point.main_version == selected)
-    // The pinned plan survives the lost founder answer. Recovery gets an empty source directory.
     let empty = fork_law_dir(d)
     job.step = RecoverFork(clone(plan))
     let occupied = fork_law_dir(d)
@@ -668,18 +661,11 @@ fn directory_fork_recovers_the_selected_release(
     store.close(take original)
 }
 
-// The pin of a pooled fork child: G-124 v1.3 D-30's first known tenant tag.
 const POOL_PIN: String = "2494684b695efeedb535c74b0618807d"
 
-// The pool root for POOL_PIN under prefix `fleet/` and the Fleet key FLEET_PUBLIC, by hand
-// from v1.3 D-30/D-31 outside the repository: fleet_tag = first16(SHA-256(le_u64(17) ‖
-// "hirsel.fleet-pool" ‖ le_u64(32) ‖ fleet_key)). The Catalog's `journal_pool_root` law in
-// platform_fork_link_laws.hirsel holds the same literal for the same seed.
 const POOL_ROOT: String =
     "fleet/packs/c4d1071f047907823d447f3681dfbc90/2494684b695efeedb535c74b0618807d/"
 
-/// bug: Fleet's fork-finish derives a pooled child's root from anything but its own bucket prefix and Fleet key under the pin (another prefix, another key, the pin as a root, or no pool), so a child the Catalog founded at its `journal_pool_root` is refused, or one founded elsewhere is accepted.
-/// oracle: POOL_ROOT, written by hand from v1.3 D-30/D-31; the founder writes the child's packs and AUTHORITY there, and Fleet must verify that home and sign the restored order.
 @test
 fn fleet_finishes_a_pooled_fork_at_the_catalog_root(
     parent: Dir,
@@ -1187,7 +1173,6 @@ fn check_published_cut(
         if row.writer == decoded.head.store {
             continue
         }
-        // Alter length on a retained row, then introduce a foreign writer.
         for field in [32u64, 0u64] {
             let mut altered = clone(entry)
             altered[at + field] ^= 1u8
@@ -1291,8 +1276,6 @@ fn check_published_cut(
     janitor_mark(mut marks, 11)
     cl.control.inspection = take limits
 
-    // First Read claims the inspected predecessor and reads the suffix. A
-    // reopened Catalog must still recover a committed order after that claim.
     let reader = janitor_client(
         objects,
         tasks,

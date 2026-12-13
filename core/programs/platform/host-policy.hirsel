@@ -27,11 +27,8 @@ pub opaque type Policy: cross {
     place_workspace_bytes: u64,
     place_workspace_reserve: u64,
     place_workspace_hold_ms: u64,
-    // `host.places.pack_processes`: the pack host processes the launcher holds across every
-    // pool; zero starts none.
     place_pack_processes: u64,
     certs: bool,
-    // `host.fleet.listen`: where the Fleet link helper listens, or None for no helper.
     fleet_listen: Option[String],
     region: Option[String],
     bucket_credential: Option[String],
@@ -305,7 +302,6 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         Some(f) => clone(f.region),
         None => None,
     }
-    // Leave room for all awake reasons in the single MoveReport datagram.
     if let Some(label) = configured_region {
         if label == "" || label == "-" || string.byte_len(label) > 128 {
             return Error("host.fleet.region")

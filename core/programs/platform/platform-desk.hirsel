@@ -1,9 +1,3 @@
-// The host's part of the desk service (RUNNER-SPEC §14.13). The operator sends
-// `DeskAsk(group, incarnation, pin, frame)` on operator.sock. When the group has a Ready
-// serving place and no deploy or backup in flight, the host sends that place
-// `HostDesk(ask, DeskOperator, pin, frame)` and relays its `PlaceDesk` as `DeskAnswer`. It
-// takes no slot, so desk frames of several connections are in flight together, each
-// under its own ask number. The host decodes neither the frame nor the reply.
 type DeskWait {
     conn: u64,
     name: String,
@@ -91,8 +85,6 @@ fn plan_tag(p: operator.DeskPlan) -> u8 noalloc {
     }
 }
 
-// The newest record with one more frame of its pin, collection and plan added, or None
-// when `newest` is not that record.
 fn desk_joined(
     newest: operator.LifecycleEvent,
     incarnation: u64,
@@ -125,9 +117,6 @@ fn desk_joined(
     }
 }
 
-// Records one answered frame. A frame of the pin, collection and plan of the newest
-// record of this incarnation and generation adds to that record, so a paged read is one
-// record and does not push the group's lifecycle out of the retained events.
 fn desk_record(mut h: Host, incarnation: u64, gen: u64, pin: u64, note: runner.DeskNote) {
     let failed: u64 = if note.refused {
         1
@@ -161,8 +150,6 @@ fn desk_record(mut h: Host, incarnation: u64, gen: u64, pin: u64, note: runner.D
     )
 }
 
-// A serving place's `PlaceDesk`: true when `reply` is one, whether or not its asker still
-// waits. An asker that hung up, or whose place this is not, gets no answer.
 fn desk_placed(
     mut h: Host,
     name: String,

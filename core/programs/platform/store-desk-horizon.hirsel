@@ -1,7 +1,3 @@
-// Module store_desk: `hirsel store horizon SOURCE [--state DIR]` (STORE-SPEC §15.6, G-72 (1)).
-// Read-only erasure-horizon inspection for Directory sources and host `STATE/catalog`
-// recording pins (`platform.pins`). Never takes LOCK and never writes.
-
 fn horizon_read_all_stdin(input: Stdin) -> Result[Bytes, Exit] waits {
     let mut all: Bytes = list.new()
     let mut chunk: Bytes = list.with_capacity(4096)
@@ -32,11 +28,6 @@ fn horizon_split_space(line: String) -> (String, String) {
     (clone(line), string.new())
 }
 
-/// Apply optional `--state DIR` / caller-supplied tape and lease lines to `report`.
-/// Line grammar (one per LF-terminated line):
-///   `state`
-///   `tape <ms|unbounded> <label>`
-///   `lease <ms> <label>`
 pub fn horizon_apply_extra_lines(
     mut report: store.HorizonReport,
     raw: Bytes,
@@ -95,10 +86,7 @@ pub fn horizon_apply_extra_lines(
     Ok(())
 }
 
-/// Read live recording pins from a host `STATE/catalog` directory read-only
-/// (no LOCK, zero writes). `now_s` is Unix seconds; pins with `expires <= now_s`
-/// are expired and omitted. `group_incarnation`, when `Some(inc)`, keeps only
-/// pins whose 16-byte recording ID's leading little-endian u64 equals `inc`.
+/// Read-only (no LOCK, zero writes); `now_s` is Unix seconds.
 pub fn horizon_pins_from_catalog(
     cat_dir: Dir,
     c: Clock,
@@ -161,7 +149,6 @@ pub fn horizon_pins_from_catalog(
     Ok(take out)
 }
 
-/// Resolve a group's incarnation from `STATE/catalog` read-only, if present.
 pub fn horizon_group_incarnation(
     cat_dir: Dir,
     c: Clock,
@@ -192,8 +179,6 @@ pub fn horizon_group_incarnation(
     }
 }
 
-/// Build the full `HorizonReport` for a Directory Store, optionally enriched with
-/// recording pins from `STATE/catalog` and any caller-supplied tapes/leases.
 pub fn horizon_directory(
     d: Dir,
     c: Clock,
@@ -220,7 +205,6 @@ pub fn horizon_directory(
     Ok(take report)
 }
 
-/// Render `report` to `out` and return exit 0, or exit 1/75 on a G-84 bucket-versioning refusal.
 pub fn horizon_render(
     report: store.HorizonReport,
     out: scoped fn(String) -> Result[(), Exit] waits,

@@ -1,6 +1,3 @@
-// Laws for concurrent fresh session wakes and transient shard-Full capacity refusals
-// in the in-process `platform.local` host.
-
 fn allow_cold(_reader: store.ReadOnly, _caller: store.Caller) -> Result[bool, store.Error] waits {
     Ok(true)
 }
@@ -50,9 +47,6 @@ fn run_access_wake(take job: AccessJob) -> () waits {
     let _ = channel.send(reply, take answer)
 }
 
-// Shard-Full refusal when another child occupies the shard must NOT charge crash backoff
-// or arm a background retry timer, and once shard room frees up the refused session must
-// wake immediately on the next route.
 pub fn law_local_shard_full_no_backoff_and_immediate_wake(
     parent: Dir,
     clock: Clock,
@@ -97,7 +91,6 @@ pub fn law_local_shard_full_no_backoff_and_immediate_wake(
     let s0 = create_shard_session(d, b"s0")
     let s1 = create_shard_session(d, b"s1")
 
-    // Occupy the single shard with s0.
     let lease0 = match local.route(d, s0) {
         Ok(take l) => take l,
         Error(_) => {
@@ -107,9 +100,6 @@ pub fn law_local_shard_full_no_backoff_and_immediate_wake(
         },
     }
 
-    // Routing s1 while the single shard is full must return Error(Full) without arming crash
-    // backoff (on unfixed code, the first refusal retries immediately and the second arms
-    // backoff_first = 1s).
     match local.route(d, s1) {
         Error(Full) => (),
         _ => {
@@ -120,7 +110,6 @@ pub fn law_local_shard_full_no_backoff_and_immediate_wake(
         },
     }
 
-    // Free the shard by unloading s0.
     let _ = take lease0
     match local.unload(d, s0) {
         Ok(_) => (),
@@ -131,8 +120,6 @@ pub fn law_local_shard_full_no_backoff_and_immediate_wake(
         },
     }
 
-    // Wait past backoff_first (1s): a shard-Full refusal must NOT have armed a background
-    // crash-backoff retry that spontaneously wakes s1 behind our back.
     host.sleep_until(clock, host.mono_ns(clock) + 1200000000u64)
     let before = local.marks(d, s1)
     if before.ups != 0u64 {
@@ -141,7 +128,6 @@ pub fn law_local_shard_full_no_backoff_and_immediate_wake(
         return Error("shard-Full refusal armed crash backoff that spontaneously booted s1")
     }
 
-    // Explicit route to s1 now succeeds immediately with zero backoff stall.
     let lease1 = match local.route(d, s1) {
         Ok(take l) => take l,
         Error(_) => {
@@ -161,9 +147,6 @@ pub fn law_local_shard_full_no_backoff_and_immediate_wake(
     Ok(())
 }
 
-// Five concurrent fresh sessions each hit by two simultaneous `local.access(..., wake: true)`
-// callers (mimicking concurrent `/messages` + `/events`) must all coalesce cleanly and wake
-// in parallel with zero `Busy` or `Full` refusals, while unauthorized cold callers stay denied.
 pub fn law_local_concurrent_fresh_access_wakes(
     parent: Dir,
     clock: Clock,
@@ -208,7 +191,6 @@ pub fn law_local_concurrent_fresh_access_wakes(
     }
     let denied_id = create_shard_session(d, b"denied")
 
-    // Cold ACL denial must still refuse without waking.
     let bad_check = local.ColdCheck(
         caller: store.Caller(issuer: 1u8, subject: b"intruder"),
         check: code.describe(deny_cold),
@@ -227,7 +209,6 @@ pub fn law_local_concurrent_fresh_access_wakes(
         return Error("denied cold access woke the session")
     }
 
-    // Launch 10 concurrent access(wake=true) callers (2 per session) across 5 fresh sessions.
     let (
         reply_to,
         replies,

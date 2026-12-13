@@ -1,5 +1,3 @@
-// A Catalog whose idle Hub `hub` binds `sessions` to the delegated class `pool`, and a
-// started caller holding that slot.
 fn sessions_rig(c: Clock, rnd: Random) -> (Rig, launcher.Child) waits {
     let mut r = rig(c, rnd, 4u64)
     r.h.calls.origin = Some(0u64)
@@ -51,9 +49,6 @@ fn sessions_rig(c: Clock, rnd: Random) -> (Rig, launcher.Child) waits {
     (r, caller)
 }
 
-// A `0c` link on a delegated slot wakes the Hub and reaches it as a link carrying the relay
-// packet, never as a call. The Hub's answer `hub` reaches the caller as a link status, or
-// with `hub` None the caller's deadline passes while the Hub holds the link.
 fn linked_answer(c: Clock, rnd: Random, take hub: Option[Bytes]) -> Bytes waits {
     let (r0, caller) = sessions_rig(c, rnd)
     let mut r = r0
@@ -106,9 +101,6 @@ fn linked_answer(c: Clock, rnd: Random, take hub: Option[Bytes]) -> Bytes waits 
     take answer
 }
 
-// The caller's answer to a `0c` is a bare `00` or one of `{3, 4, 5, 10, 20}` (G-131 §4.2),
-// whatever the Hub answers: its scope check carries no answer bytes, an open is never in
-// doubt, and a lapsed link is a deadline.
 @test
 fn delegated_link_answers_only_link_statuses(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let hub: List[Bytes] = [b"\x00", b"\x04", b"\x14", b"\x00scope", b"\x15", b"\x16", b"\x18"]
@@ -121,7 +113,6 @@ fn delegated_link_answers_only_link_statuses(c: Clock, rnd: Random) -> Result[()
     Ok(())
 }
 
-// A manager link goes from its serving Hub back to that same execution.
 @test
 fn manager_link_reaches_its_own_hub(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 4u32)
@@ -166,8 +157,6 @@ fn manager_link_reaches_its_own_hub(c: Clock, rnd: Random) -> Result[(), ()] wai
     Ok(())
 }
 
-// Feed authenticated relay events through the Catalog event loop. Observe the lifecycle
-// command and terminal source-stream reply independently at the fake launcher's boundary.
 @test
 fn delegated_cold_hub_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (r0, caller) = sessions_rig(c, rnd)
@@ -414,8 +403,6 @@ fn delegated_cold_hub_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// One source holds exactly the installed window of calls, whatever else is pending, and its
-// cancel of a forwarded call reaches that call's target and leaves its answer owed.
 @test
 fn source_window_bounds_calls_and_cancel_reaches_the_target(
     c: Clock,
@@ -526,8 +513,6 @@ fn source_window_bounds_calls_and_cancel_reaches_the_target(
     Ok(())
 }
 
-// Observe the descriptor that reaches the first serving Start. Change one verified
-// export field at a time while preserving the child's admitted recipe and ceiling.
 @test
 fn named_hub_genesis(c: Clock, rnd: Random) -> Result[(), ()] waits {
     for variant in 0u64 .. 5u64 {
@@ -554,7 +539,6 @@ fn named_hub_genesis(c: Clock, rnd: Random) -> Result[(), ()] waits {
         } else {
             "repos"
         }
-        // The root's own outgoing ChildCall approval, at a binding slot past the manager's.
         let mut cancel_args: Bytes = list.new()
         let mut cancel_result: Bytes = list.new()
         result.unwrap(std.codec.schema(std.codec.of_u64(), mut cancel_args))
@@ -626,8 +610,6 @@ fn named_hub_genesis(c: Clock, rnd: Random) -> Result[(), ()] waits {
                         child_in: take child_in,
                     ) = take tables
                     let table: runner.HubBindings = option.unwrap(take incoming)
-                    // Runner installs an out slot only for a class of this very launch, by
-                    // its whole tag and fence; the scope's incarnation is the class line's.
                     let tag = runner.place_class_tag("hub", "repos")
                     let mut fence: Option[Bytes] = None
                     for class in serve.classes {
@@ -853,9 +835,6 @@ fn from_hub_export(name: String, direction: runner.HostDirection) -> runner.Host
     )
 }
 
-// A fixed-class child's serving Start carries the ChildIn that Runner checks an owning Hub's
-// 27 against: the owner's birth and Store, the class scope by the Hub's own tag and fence, its
-// own birth and launch, the Catalog instance, and only its FromHub exports in name order.
 @test
 fn class_child_start_carries_its_child_in(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -923,7 +902,6 @@ fn class_child_start_carries_its_child_in(c: Clock, rnd: Random) -> Result[(), (
     Ok(())
 }
 
-// Gives the serving Hub `hub` the selected ChildCall slot `cancel_run` on class `repos`.
 fn grant_child_call(mut r: Rig, hub: String) waits {
     let mut args: Bytes = list.new()
     let mut reply: Bytes = list.new()
@@ -996,10 +974,6 @@ fn finishes_sent(r: Rig, from: u64) -> List[(runner.HubTicket, bool)] {
     sent
 }
 
-// G-122 §1 (2, 6): a Hub's `0a` is Denied before any pin for a slot it was not granted or a
-// birth outside the slot's class. Otherwise the Catalog pins the birth on the Hub's own Head
-// with the Hub's current execution, and answers only after the pin it opened is finished; a
-// refused pin holds nothing and answers its own code without a finish.
 @test
 fn owned_call_pins_and_finishes(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -1075,10 +1049,6 @@ fn owned_call_pins_and_finishes(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// G-122 §1, §6: a Head's remove waits for every open pin on its birth, and only the Catalog
-// session that opened a pin finishes it. A new session therefore finishes, without
-// release, each pin the old one left on a source Hub the Inventory still runs, and any pin
-// a late 35 or 36 names that it does not hold; the old session's request is never answered.
 @test
 fn new_session_finishes_the_old_sessions_pins(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -1154,7 +1124,6 @@ fn cancels_sent(r: Rig, from: u64) -> List[runner.HubTicket] {
     sent
 }
 
-// The ChildIn the target's latest serving Start installed.
 fn installed_child_in(r: Rig, target: launcher.Child) -> runner.ChildIn {
     let codec: std.codec.Codec[runner.CallTables] = std.codec.of()
     let mut found: Option[runner.ChildIn] = None
@@ -1172,12 +1141,6 @@ fn installed_child_in(r: Rig, target: launcher.Child) -> runner.ChildIn {
     option.unwrap(take found)
 }
 
-// G-122 §1 (3, 4, 6): after a live pin the Catalog dispatches 27 to the Ready birth with a
-// fresh ticket, a stamp and target execution equal to what Runner compares against the
-// target's installed ChildIn, and the row of the slot's entry. The dispatched call holds both
-// executions as workers until the target answers; the result reaches the Hub only when the
-// Head consents to its release, and a pin the Head withdraws stops the target and answers
-// InDoubt.
 @test
 fn owned_call_dispatches_to_the_ready_birth(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (take made, hub) = owned_rig(c, rnd)
@@ -1250,9 +1213,6 @@ fn owned_call_dispatches_to_the_ready_birth(c: Clock, rnd: Random) -> Result[(),
     Ok(())
 }
 
-// G-122 §1 (5): `RunningOnly` reaches only a Ready birth, so a cold one is Unavailable and
-// nothing starts. `Wake` joins the child's normal start, holds its pin while the birth
-// comes up, and dispatches to the Ready execution.
 @test
 fn owned_wake_starts_a_cold_birth(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (take made, hub) = owned_rig(c, rnd)
@@ -1295,8 +1255,6 @@ fn owned_wake_starts_a_cold_birth(c: Clock, rnd: Random) -> Result[(), ()] waits
     Ok(())
 }
 
-// A Hub whose class `repos` carries the FromHub rows `audit` and `cancel`, with the
-// ChildCall slot `cancel_run` granted.
 fn owned_rig(c: Clock, rnd: Random) -> (Rig, launcher.Child) waits {
     let mut r = rig(c, rnd, 4u64)
     r.h.calls.origin = Some(0u64)
@@ -1315,10 +1273,6 @@ fn owned_rig(c: Clock, rnd: Random) -> (Rig, launcher.Child) waits {
     (take r, hub)
 }
 
-// G-122 §1 (5): `Wake` for a birth with no Catalog row asks its Hub (`HostChild`) and starts
-// nothing until the Hub's `PlaceChild` fills it; the call is dispatched once the birth is
-// Ready. `RunningOnly` asks nothing, and a lookup the Hub answers without a child is
-// Unavailable at once rather than at the deadline.
 @test
 fn owned_wake_looks_up_a_rowless_birth(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (take made, hub) = owned_rig(c, rnd)
@@ -1410,10 +1364,6 @@ fn owned_wake_looks_up_a_rowless_birth(c: Clock, rnd: Random) -> Result[(), ()] 
     Ok(())
 }
 
-// G-122 §1 (6): the Head's withdrawal (36) fences the call. Before 27 nothing ran: the
-// birth is Gone, the pin is finished without release, and the birth is never called even
-// once it opens. After 27, an ended owning Hub execution has the target stopped, its
-// caller hears InDoubt, and the target's late answer reaches no Hub execution.
 @test
 fn owned_withdrawal_fences_the_call(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (take made, hub) = owned_rig(c, rnd)

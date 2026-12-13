@@ -1,27 +1,14 @@
-// Fleet seams on the platform host (RUNNER-SPEC §14.12): what fleet@1 tells this node, checked
-// against the node's own durable identity and capacity.
-// A host's enrollment (RUNNER-SPEC §14.12.1, fleet.md FLT-10): the `NodeId` fleet@1 gave it
-// and the join seed, whose Fleet key (Ed25519, 32 bytes) every assignment and reservation
-// must verify under and whose bucket coordinates are the only ones the host uses.
 type Enrollment: codec + send {
     node: u64,
     seed: operator.Seed,
     region: Option[String] = None,
 }
 
-// The node this host runs as (RUNNER-SPEC §14.12.1): its enrollment, and its incarnation,
-// one more on every open of the catalog. A host that lost its catalog has no enrollment
-// and starts again at incarnation 1, so fleet@1 must enroll it under a fresh `NodeId`:
-// the pair (node, incarnation) never repeats.
 type NodeRow: codec + send {
     enrolled: Option[Enrollment],
     incarnation: u64
 }
 
-// The `fleet_link` helper this host runs (fleet.md FLT-10 "The link endpoint is a helper
-// the host starts"): whether one runs for this incarnation, how many ended in a row, when
-// the running one started, when the next starts, and whether the last one ended for want
-// of a link identity (`LinkIdentityMissing`). It lives only as long as the process.
 type LinkState: send {
     running: bool,
     ends: u64,
@@ -30,9 +17,6 @@ type LinkState: send {
     missing: bool
 }
 
-// The last assignment fleet@1 made of a group to this node (§14.12.2): its generation is
-// the floor every later assignment of the group must pass, and its `place` is the Fleet
-// Place the group is for as long as the catalog holds the group (fleet.md FLT-10).
 type AssignmentRow: codec + send {
     place: u64,
     incarnation: u64,
@@ -41,39 +25,25 @@ type AssignmentRow: codec + send {
     class_seat: Option[(operator.ClassSeatBinding, Bytes)],
     class_removal_owed: bool,
     journal_store: Option[store.StoreId],
-    // The generation of the Order under which this host began its current tenancy of the
-    // Place: the seat incarnation of `STATE/places/<P>/<I>/` (launch.md "Group directories").
     seated_at: u64,
-    // The Place's scope as its signed Order names it (9431 SPEC §4.1). Every horizon lookup
-    // for the group reads it here; nothing derives it again from rows that can change. A row
-    // written before scopes were pinned holds none, and its scope reads as `Missing`.
     scope: Bytes = b"",
 }
 
-// What an accepted Order committed: nothing to start, a class child's seat (whose first start
-// is its wake), or a start of the group (with any queued `WantStream` entry).
 type Accepted: send = AcceptedOnly | AcceptedSeat | AcceptedStart(GroupRow, u64, Option[(u64, u64)])
 
-// The controller's grant for one stream entry: the highest assignment generation it was
-// signed at, and whether this catalog has admitted a stream operation under it. `used` is
-// durable before the first admission and never cleared.
 type StreamGrantRow: codec + send {
     generation: u64,
-    // The Place's pin the grant carries (G-124 v1.3 D-34 rule 5): empty or a 16 B tag.
     pool: Bytes,
     signature: Bytes,
     used: bool
 }
 
-// Place slots fleet@1 holds on this node for a move of `group` (§14.12.3), until the
-// group's assignment at that generation consumes them or this incarnation ends.
 type ReservationRow: codec + send {
     incarnation: u64,
     generation: u64,
     capacity: u64
 }
 
-// A reservation as fleet@1 signs it (§14.12.3). Capacity counts §14.2's place slots.
 pub type Reservation: send {
     group: String,
     node: u64,
@@ -82,10 +52,6 @@ pub type Reservation: send {
     capacity: u64
 }
 
-// An assignment of `group` as Fleet Place `place` to this node, as fleet@1 signs it
-// (§14.12.2, fleet.md FLT-10). `scope` is the Place's encoded `operator.HorizonScope`, fixed
-// at Placement and the same in every Order and move of the Place (9431 SPEC §4.1); a removal
-// order does not sign it.
 pub type Assignment: send {
     group: String,
     place: u64,
@@ -127,25 +93,20 @@ fn signed_enrollment(
         )
 }
 
-// Opens this process's incarnation of the node (§14.12.1) inside the open's own transaction,
-// so it is durable before the host answers anything.
 fn next_node(mut tx: store.Tx, t: Tables) -> Result[NodeRow, Refused] {
     let node = match st(store.fetch(tx, t.node, 0u64))? {
         Some(n) => NodeRow(enrolled: clone(n.enrolled), incarnation: n.incarnation + 1u64),
         None => NodeRow(enrolled: None, incarnation: 1u64),
     }
     st(store.put(mut tx, t.node, 0u64, clone(node)))?
-    // A reservation is held for one process: a restart releases every earlier one.
     drop_reservations(mut tx, t)?
     Ok(node)
 }
 
-// This process's node incarnation (§14.12.1): one more than the last open's.
 pub fn host_incarnation(h: Host) -> u64 noalloc {
     h.node.incarnation
 }
 
-// The `NodeId` fleet@1 enrolled this host as, or None before enrollment.
 pub fn enrolled(h: Host) -> Option[u64] noalloc {
     match h.node.enrolled {
         Some(e) => Some(e.node),
@@ -153,7 +114,6 @@ pub fn enrolled(h: Host) -> Option[u64] noalloc {
     }
 }
 
-// The join seed this host pinned at enrollment, or None before enrollment.
 pub fn pinned_seed(h: Host) -> Option[operator.Seed] {
     match h.node.enrolled {
         Some(e) => Some(clone(e.seed)),
@@ -161,10 +121,6 @@ pub fn pinned_seed(h: Host) -> Option[operator.Seed] {
     }
 }
 
-// Records the `NodeId` fleet@1 enrolled this host as and pins the join seed (fleet.md
-// FLT-10). An enrollment is for the life of the catalog: the same id and seed again is a
-// no-op, another id or another seed is `Denied`, id 0 is no id, and the seed's Fleet key is
-// 32 bytes.
 pub fn enroll(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refused] waits {
     let done = enroll_turn(mut h, node, seed)
     turned_result(mut h, take done)
@@ -186,7 +142,6 @@ fn enroll_turn(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refuse
         }
         return Ok(())
     }
-    // A bucket host's classes are streamed seats (fleet.md FLT-10 "The seat's journal slot").
     if !h.journal.enabled {
         let reader = st(store.reader(h.db))?
         let first: store.Bound[ClassId] = Unbounded
@@ -239,9 +194,6 @@ fn enroll_turn(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refuse
     done
 }
 
-// Asks the launcher to run the `fleet_link` helper for this incarnation, when the host is
-// reconciled, enrolled and has `host.fleet.listen` set and none runs. Its launch words are
-// the node, the incarnation and the seed's roster row.
 fn start_link(mut h: Host, now_ns: u64, mut out: List[launcher.Request]) {
     start_journal(mut h, now_ns, mut out)
     if h.link.running || !h.binds_sent {
@@ -265,7 +217,6 @@ fn link_idle() -> LinkState {
     LinkState(running: false, ends: 0u64, started_ns: 0u64, retry_at: None, missing: false)
 }
 
-// Starts the helper again once its backoff has passed.
 fn link_due(mut h: Host, now_ns: u64, mut out: List[launcher.Request]) {
     start_journal(mut h, now_ns, mut out)
     if let Some(at) = h.link.retry_at {
@@ -275,7 +226,6 @@ fn link_due(mut h: Host, now_ns: u64, mut out: List[launcher.Request]) {
     }
 }
 
-// The earlier of `mono` and the helper's restart time.
 fn link_timer(h: Host, mono: Option[u64]) -> Option[u64] {
     match (mono, h.link.retry_at) {
         (Some(m), Some(at)) => Some(order.min(m, at)),
@@ -284,8 +234,6 @@ fn link_timer(h: Host, mono: Option[u64]) -> Option[u64] {
     }
 }
 
-// The helper ended: the host starts it again under its usual backoff. An end for an
-// earlier incarnation, or one the host no longer runs, changes nothing.
 fn link_ended(mut h: Host, incarnation: u64, fin: launcher.End, now_ns: u64) {
     if incarnation != h.node.incarnation || !h.link.running {
         return
@@ -310,8 +258,6 @@ fn link_ended(mut h: Host, incarnation: u64, fin: launcher.End, now_ns: u64) {
     h.link.retry_at = Some(now_ns + backoff_ns(h.policy, h.link.ends))
 }
 
-// True when `sig` is the Fleet's signature over `message` under the key this host pinned.
-// An unenrolled host has no key, so nothing verifies.
 fn fleet_signed(h: Host, message: Bytes, sig: Bytes) -> bool {
     match h.node.enrolled {
         Some(e) => list.len(sig) == 64u64 && ed25519.verify(e.seed.fleet_key, message, sig),
@@ -319,8 +265,6 @@ fn fleet_signed(h: Host, message: Bytes, sig: Bytes) -> bool {
     }
 }
 
-// This host's fleet identity and slot ledger (§14.12), read at one snapshot: the answer to
-// `NodeAsk`. It reads catalog rows only and starts nothing.
 fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
     let snap = store.snapshot(h.db)
     let reader = result.unwrap(store.reader(h.db))
@@ -394,12 +338,6 @@ fn push_u64_le(mut b: Bytes, v: u64) {
     }
 }
 
-// The bytes fleet@1 signs for an assignment (§14.12.2, fleet.md FLT-10): the context, a zero
-// byte, then node, incarnation, generation and place as u64 little-endian, the group name's
-// length as u64 little-endian, the name's UTF-8 bytes, the scope's length as u64
-// little-endian and the scope's bytes. The context keeps a signature over any other fleet
-// message, or over an earlier layout without `place` or `scope`, from verifying as an
-// assignment.
 pub fn assignment_message(a: Assignment) -> Bytes {
     let name = string.as_bytes(a.group)
     let mut b: Bytes = list.with_capacity(80u64 + list.len(name) + list.len(a.scope))
@@ -416,11 +354,6 @@ pub fn assignment_message(a: Assignment) -> Bytes {
     b
 }
 
-// A signed assignment from fleet@1 (§14.12.2), a wake source: verified against the Fleet
-// key this host pinned at enrollment, bound to this node and this incarnation, and above the group's last
-// generation. A waking assignment commits the assignment row and `Dirty` together, so a
-// restart finds the place `Dirty` and probes it (§14.5). A class seat renewal preserves
-// its wake state. The same generation again is a no-op.
 pub fn assign(
     mut h: Host,
     a: Assignment,
@@ -431,8 +364,6 @@ pub fn assign(
     turned_result(mut h, take r)
 }
 
-// A final refusal of the Order for a class child's own request spends its number before it is
-// answered (`refuse_own_order`).
 fn assign_turn(
     mut h: Host,
     a: Assignment,
@@ -456,10 +387,6 @@ fn assign_turn(
 
 const MOVE_CONTEXT: String = "hirsel platform move v3"
 
-// The bytes fleet@1 signs for a move of a group to this node (§14.12.2): as
-// `assignment_message`, under its own context, followed by the claim's length as u64
-// little-endian and the claim's bytes. The scope comes with the move, so a destination that
-// never held the Place takes its scope from the signed move alone.
 pub fn move_message(a: Assignment, claim: Bytes) -> Bytes {
     let name = string.as_bytes(a.group)
     let mut b: Bytes = list.with_capacity(
@@ -492,7 +419,6 @@ pub type EraseClaim: codec + key + send {
     finish: Option[store.FinishEraseDesignation]
 }
 
-// A removal order authorizes only the erase job for its Place, so it does not sign the scope.
 pub fn remove_message(a: Assignment, claim: Bytes) -> Bytes {
     fleet_claim_message("hirsel platform remove v2", a, claim)
 }
@@ -513,8 +439,6 @@ fn fleet_claim_message(context: String, a: Assignment, claim: Bytes) -> Bytes {
     b
 }
 
-// The epoch of the pair a move's claim expects, when `claim` is one: an encoded
-// `store.ClaimAuth` of class `Permit` over a named pair, within the launch's envelope limit.
 fn permit_epoch(claim: Bytes) -> Option[u64] {
     if list.len(claim) == 0u64 || list.len(claim) > launcher.MAX_MOVE_ENVELOPE {
         return None
@@ -532,12 +456,6 @@ fn permit_epoch(claim: Bytes) -> Option[u64] {
     }
 }
 
-// The one claim on the group's row (fleet.md FLT-2, RUNNER-SPEC §14.6 "The group's
-// claim"). While the move's `Permit` can still apply it is that `Permit`. Once a start has
-// recorded the Store's pair on this host, the permit is consumed and the claim is a
-// same-host `Continue` that expects that pair under the row's `claim_attempt`; the Store
-// copies the permit pair into the new head's ORIGIN. A group with no recorded pair and no
-// permit has none.
 fn row_claim(g: GroupRow) -> Option[store.ClaimAuth] {
     if list.len(g.moved) != 0u64 {
         let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
@@ -558,8 +476,6 @@ fn row_claim(g: GroupRow) -> Option[store.ClaimAuth] {
     ))
 }
 
-// The move envelope of every serving start of `g`: the row's claim, so all starts over one
-// recorded pair, or under one permit, present the same claim.
 fn start_claim(g: GroupRow) -> Bytes {
     if list.len(g.moved) != 0u64 {
         return clone(g.moved)
@@ -573,17 +489,12 @@ fn start_claim(g: GroupRow) -> Bytes {
     take raw
 }
 
-// A fresh `claim_attempt`, drawn from the host's entry `Random`.
 fn fresh_claim_attempt(h: Host) -> Bytes {
     let mut attempt: Bytes = list.with_capacity(16u64)
     host.random(h.random, mut attempt)
     attempt
 }
 
-// fleet.md FLT-2 "Own-claim recovery": the head that refused a start is the group's own
-// lost claim when its ORIGIN names the class and the attempt of the claim on the row. By
-// ORIGIN's I1 a start of this group on this host installed it, and nothing has claimed
-// since; any other head is a successor's.
 fn own_claim(g: GroupRow, origin: Option[store.Origin]) -> bool {
     let Some(auth) = row_claim(g) else {
         return false
@@ -596,12 +507,6 @@ fn own_claim(g: GroupRow, origin: Option[store.Origin]) -> bool {
     }
 }
 
-// The attempt this host's stream janitor presents for an ask over `pair` on group `name`'s
-// Place (fleet.md FLT-2 "The janitor's claim", STORE-SPEC §12.11.6): the attempt of the
-// row's claim, when that claim is a `Continue` over exactly `pair`. The janitor's head then
-// names the group's own claim, and the group's next start adopts it by `own_claim`. `None`
-// drops the ask: the row holds a `Permit`, no pair, or a pair the head has left, and the
-// group's next start settles that by the own-claim rule.
 pub fn janitor_attempt(
     h: Host,
     name: String,
@@ -624,11 +529,6 @@ pub fn janitor_attempt(
     Ok(Some(clone(auth.attempt)))
 }
 
-// Adopt a start's own lost claim (RUNNER-SPEC §14.6 "Own-claim recovery"): one transaction
-// rechecks the group's incarnation, that it is not retiring and that the row's claim is still
-// the one the head names, then records `(epoch, holder)` as the pair of the reporting start
-// `gen`, draws a fresh attempt for it and clears a permit the pair is past. It writes
-// nothing to the bucket. False leaves the row as it was.
 fn adopt_own_claim(
     mut h: Host,
     name: String,
@@ -686,12 +586,6 @@ fn adopt_own_claim(
     }
 }
 
-// A signed move of a group to this node (§14.12.2, fleet.md FLT-2): an assignment that
-// carries the `Permit` claim under which this node opens the group's Store. It is verified,
-// bound and floored as `assign` is, over `move_message`. The claim commits on the group's
-// row with the wake, and the serving launch it starts, or any launch that recovers that
-// start, carries it as the move envelope. A claim that is not a `Permit` over a named pair
-// is `Missing("claim_auth")`.
 pub fn assign_move(
     mut h: Host,
     a: Assignment,
@@ -717,8 +611,6 @@ fn move_turn(
     accept(mut h, a, clone(claim), None, None)
 }
 
-// The Place another group of this host's catalog holds as `place`, which `group` then cannot
-// take (fleet.md FLT-10 "One Place per group, one group per Place").
 fn place_taken(tx: store.Tx, t: Tables, group: String, place: u64) -> Result[bool, Refused] {
     match st(store.fetch(tx, t.assignment_places, place))? {
         Some(holder) => Ok(holder != group),
@@ -726,9 +618,6 @@ fn place_taken(tx: store.Tx, t: Tables, group: String, place: u64) -> Result[boo
     }
 }
 
-// The Fleet Place the catalog recorded for `group` from its first accepted order, or None
-// when no order for it was accepted (fleet.md FLT-10). The group's Store is the prefix
-// `place/<P>/` of the Fleet's bucket.
 pub fn group_place(h: Host, group: String) -> Result[Option[u64], Refused] waits {
     let reader = st(store.reader(h.db))?
     match st(store.get(reader, store.snapshot(h.db), h.t.assignments, group))? {
@@ -744,7 +633,6 @@ fn fleet_bucket(h: Host) -> Option[operator.BucketCoordinates] {
     }
 }
 
-/// The Store namespace named by a signed Fleet Place number.
 pub fn fleet_place_bucket(root: s3.Bucket, place: u64) -> s3.Bucket {
     let mut prefix = string.from(root.prefix)
     string.push(mut prefix, "place/")
@@ -759,9 +647,6 @@ pub fn fleet_place_bucket(root: s3.Bucket, place: u64) -> s3.Bucket {
     )
 }
 
-// The Fleet code prefix for an `Assemble` on an enrolled bucket host (fleet.md FLT-6;
-// launch.md "Durable publication"). At most two prior assembly identities are named, so
-// `code_publish` skips members a present prior recipe already covers.
 fn code_prefix(h: Host, prior: List[Bytes]) -> Option[launcher.CodePrefix] {
     let Some(coords) = fleet_bucket(h) else {
         return None
@@ -797,7 +682,6 @@ fn code_prefix(h: Host, prior: List[Bytes]) -> Option[launcher.CodePrefix] {
     ))
 }
 
-// A group's current and most recent retained assemblies, for `CodePrefix.prior`.
 fn group_prior(g: GroupRow) -> List[Bytes] {
     let mut out: List[Bytes] = list.with_capacity(2u64)
     if list.len(g.assembly) > 0u64 {
@@ -813,7 +697,6 @@ fn group_prior(g: GroupRow) -> List[Bytes] {
     take out
 }
 
-/// The controller signs a fence for one recipient and removal generation.
 pub fn genesis_fence_message(place: u64, node: u64, incarnation: u64, generation: u64) -> Bytes {
     let mut message = b"hirsel fleet genesis fence v1\x00"
     for word in [place, node, incarnation, generation] {
@@ -861,7 +744,6 @@ fn fence_genesis(
     node_view(h)
 }
 
-// Maximum `assignment_places` rows examined per `StreamNeedAsk` (SPEC 9424 §6, §8 C2).
 const STREAM_NEED_SCAN: u64 = 256u64
 
 fn active_stream_plan(h: Host) -> Option[(u64, Bytes, String, u64, u64)] {
@@ -877,9 +759,6 @@ fn active_stream_plan(h: Host) -> Option[(u64, Bytes, String, u64, u64)] {
     Some((node, clone(seed.fleet_key), string.from(root), hi, lo))
 }
 
-// Inside a serving start transaction: if the host has a stream plan and the group's
-// assigned Place lacks a valid stream grant for that plan (and is not already queued),
-// append `WantStream(place)` to `fleet_due` so `StreamNeedAsk` puts it first.
 fn note_start_stream_need(
     mut tx: store.Tx,
     t: Tables,
@@ -918,8 +797,6 @@ fn note_start_stream_need(
     Ok(Some((a.place, seq)))
 }
 
-// Records `WantStream(place)` in `fleet_due` when a starting or offered Place lacks a
-// stream grant (or predecessor grant), if not already queued.
 fn want_stream_place(mut h: Host, place: u64) waits {
     if place == 0u64 || map.contains(h.due_streams, place) || h.failed {
         return
@@ -1053,7 +930,6 @@ fn drop_stale_due_streams(mut h: Host, take stale: List[(u64, u64)]) waits {
     let _ = decided(mut h, take made)
 }
 
-// The pool this Catalog offers for `place`: its group's tenant decides (D-34 rule 2).
 fn stream_pool_offer(
     h: Host,
     reader: store.Reader,
@@ -1096,10 +972,6 @@ fn sign_stream_need(
     ))
 }
 
-// The next stream grant this catalog lacks (fleet.md FLT-10 "Who could hold a pin",
-// SPEC 9424 §8 C2): due `WantStream` starts go first without moving the background scan
-// cursor; otherwise reads `assignment_places` after `after`, examining at most
-// `STREAM_NEED_SCAN` (256) rows per ask, and returns the cursor it reached (0 on wrap).
 fn stream_need(mut h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
     let (root, hi, lo): (String, u64, u64) = match view h.journal.plan {
         Some((r, hi, lo)) => (string.from(r), hi, lo),
@@ -1166,8 +1038,6 @@ fn stream_need(mut h: Host, after: u64) -> Result[operator.Answer, Refused] wait
     }
 }
 
-// Older signatures preserve historical first use but do not establish that the
-// controller checked complete, single-root history for the current grant.
 fn root_authorized_stream(
     key: Bytes,
     row: StreamGrantRow,
@@ -1182,8 +1052,6 @@ fn root_authorized_stream(
         )
 }
 
-// Record the controller's signed grant for one of this catalog's stream entries. The row
-// keeps the highest generation granted, and a recorded first use stays recorded.
 fn stream_granted(
     mut h: Host,
     grant: operator.StreamGrant,
@@ -1262,8 +1130,6 @@ fn stream_granted(
     Ok(StreamNeedAnswer(None, 0u64))
 }
 
-// Record the removal floor in the same transaction that checks the catalog's first-use
-// ledger. A delayed grant or a restarted journal cannot use the covered generations.
 fn stream_nonuse(
     mut h: Host,
     coverage: operator.StreamCoverage,
@@ -1307,8 +1173,6 @@ fn stream_nonuse(
             let Some(roots) = view e.3 else {
                 return Ok(false)
             }
-            // An unrestricted slot on this deployment root could have touched this SID
-            // while claiming a different destination. Only a checked slot can narrow that proof.
             if let Some(
                 _,
             ) = st(store.fetch(tx, roots, store.host_stream.stream_root_dir(e.2.entry.root)))? {
@@ -1342,9 +1206,6 @@ fn stream_nonuse(
     Ok(StreamNonUseAnswer(take receipt))
 }
 
-// Whether `scope` is a whole encoded scope whose subject is group `name`: a root group's own
-// `HorizonGroupScope` of its name, or a class child's `HorizonClassScope` of its Hub and
-// class. The incarnations are the controller's signed word, fixed at Placement.
 fn scope_names_group(scope: Bytes, name: String, g: GroupRow) -> bool {
     match (operator.decode_horizon_scope(scope), view g.class) {
         (Some(HorizonGroupScope(group, inc)), None) => group == name && inc != 0u64,
@@ -1432,8 +1293,6 @@ fn accept(
                 if !call_env.5 {
                     return Error(NoCredentials)
                 }
-                // One Place per group, one group per Place: checked before the generation floor,
-                // so a refused order consumes no generation.
                 let recorded = st(store.fetch(tx, call_env.3.assignments, call_env.0))?
                 if let Some(prior) = recorded {
                     if prior.class_removal_owed {
@@ -1442,7 +1301,6 @@ fn accept(
                     if prior.place != call_env.1.place {
                         return Error(Place(prior.place))
                     }
-                    // A Place's scope never changes (9431 SPEC §4.1).
                     if prior.scope != call_env.1.scope {
                         return Error(Denied("the Order's scope differs from the Place's"))
                     }
@@ -1461,15 +1319,9 @@ fn accept(
                 if call_env.10 {
                     return Error(Busy(call_env.1.generation))
                 }
-                // Checked before anything is written: a move's `Permit` launches the group, which
-                // a `Dirty` row cannot do now, so the move is `Busy` and commits nothing, and the
-                // relay's retry after the row is `Clean` takes it whole. A plain assignment to a
-                // running group only records its generation.
                 let w = st(store.fetch(tx, call_env.3.wake, call_env.0))? ?=> |_| Unknown
                 if option.is_none(recorded) {
                     if option.is_some(found.class) {
-                        // Match (fleet.md FLT-10 "A class child asks for its Place"): only the
-                        // Order for the number the child's own request derived seats it.
                         let requested = match st(store.fetch(
                             tx,
                             call_env.3.place_requests,
@@ -1504,8 +1356,6 @@ fn accept(
                         assignment.class_seat = clone(prior.class_seat)
                     }
                 }
-                // A move onto this host is a new tenancy; any other later Order keeps it. A new
-                // tenancy ends the earlier one's Place directory, whose drop is owed from here.
                 if let Some(prior) = recorded {
                     if list.len(call_env.4) == 0u64 {
                         assignment.seated_at = prior.seated_at
@@ -1571,20 +1421,16 @@ fn accept(
                     string.from(call_env.0),
                 ))?
                 st(store.put(mut tx, call_env.3.assignments, call_env.0, take assignment))?
-                // The move this generation completes no longer needs its reservation.
                 if let Some(held) = st(store.fetch(tx, call_env.3.reservations, call_env.0))? {
                     if held.generation <= call_env.1.generation {
                         let _ = st(store.delete(mut tx, call_env.3.reservations, call_env.0))?
                     }
                 }
-                // The seat transaction stops after its seat writes; the child's first start is
-                // its wake, after the commit, so the seat cannot fail for a start reason.
                 if seat {
                     drop_place_request(mut tx, call_env.3, call_env.0)?
                     let _ = due_push(mut tx, call_env.3, DueRegister(string.from(call_env.0)))?
                     return Ok(AcceptedSeat)
                 }
-                // A rejoined class seat keeps the wake state it recovered from the Catalog.
                 if renewal
                     || !clean
                     || call_env.9
@@ -1649,8 +1495,6 @@ fn accept(
     let seat = match launch_seat(h, a.group, g.incarnation) {
         Ok(take found) => take found,
         Error(e) => {
-            // The assignment and Dirty row already committed. A repeat of the Order can
-            // acknowledge them but cannot start the child, so retry the launch here.
             if retryable_store_error(e) {
                 let at = h.observed_mono_ns
                 schedule_launch_retry(mut h, a.group, at)
@@ -1691,8 +1535,6 @@ fn accept(
     Ok(take out)
 }
 
-// The slots every reservation but `name`'s holds (§14.12.3). Reservations are the few moves
-// in flight to this node, so the sum is read, never stored beside the rows it sums.
 fn reserved_except(tx: store.Tx, t: Tables, name: String) -> Result[u64, Refused] {
     let mut sum = 0u64
     let mut rows = store.range(tx, t.reservations, Unbounded, Unbounded) ?=> |e| Store(take e)
@@ -1720,8 +1562,6 @@ fn drop_reservations(mut tx: store.Tx, t: Tables) -> Result[(), Refused] {
 
 const RESERVATION_CONTEXT: String = "hirsel platform reservation v1"
 
-// The bytes fleet@1 signs for a reservation (§14.12.3): as `assignment_message`, under its
-// own context, with `capacity` as u64 little-endian after `generation`.
 pub fn reservation_message(r: Reservation) -> Bytes {
     let name = string.as_bytes(r.group)
     let mut b: Bytes = list.with_capacity(72u64 + list.len(name))
@@ -1736,10 +1576,6 @@ pub fn reservation_message(r: Reservation) -> Bytes {
     b
 }
 
-// A destination reservation from fleet@1 (§14.12.3, fleet.md FLT-4): `capacity` place slots
-// held for the move of `group` at `generation`, by this incarnation, before the move's
-// assignment consumes them. A later generation for the same group replaces the earlier one,
-// so a move retried under a new generation never holds its slots twice.
 pub fn reserve(mut h: Host, r: Reservation, sig: Bytes) -> Result[(), Refused] waits {
     let done = reserve_turn(mut h, r, sig)
     turned_result(mut h, take done)

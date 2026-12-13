@@ -31,10 +31,6 @@ fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] w
     )))
 }
 
-// What a launch of a group carries for its Store (launch.md "Group directories"): the Fleet
-// Place and its seat incarnation when the group holds an assignment row, the seat, whether
-// the seat is a standalone Bucket's (which has no Place), and the scope's whole Fleet-signed
-// horizon policy revision list (9431 SPEC §4.3, D6).
 type LaunchSeat: send {
     place: Option[(u64, u64)],
     seat: Option[launcher.Seat],
@@ -46,7 +42,6 @@ fn no_launch_seat() -> LaunchSeat {
     LaunchSeat(place: None, seat: None, standalone: false, horizon: list.new())
 }
 
-// Only a Catalog group row designates the tenant for the Store's checkpoint signer.
 fn scoped_store_seat(
     take seat: Option[launcher.Seat],
     tenant: String,
@@ -57,7 +52,6 @@ fn scoped_store_seat(
     Some((take home, string.from(tenant)))
 }
 
-// The one function every launch builder takes its Place, seat and horizon policy list from.
 fn launch_seat(h: Host, name: String, incarnation: u64) -> Result[LaunchSeat, Refused] waits {
     let reader = st(store.reader(h.db))?
     let snap = store.snapshot(h.db)
@@ -74,8 +68,6 @@ fn launch_seat(h: Host, name: String, incarnation: u64) -> Result[LaunchSeat, Re
         Some(a) if option.is_some(seat) => (Some((a.place, a.seated_at)), Some(clone(a.scope))),
         _ => (None, None),
     }
-    // The list is the one of the scope the Place's Order pinned; a Place without a whole scope
-    // does not launch (9431 SPEC §4.1).
     let horizon = if let Some(pinned) = scope {
         if option.is_none(operator.decode_horizon_scope(pinned)) {
             return Error(Missing("the Place's scope"))
@@ -87,7 +79,6 @@ fn launch_seat(h: Host, name: String, incarnation: u64) -> Result[LaunchSeat, Re
     Ok(LaunchSeat(place, seat: take seat, standalone: false, horizon: take horizon))
 }
 
-// A helper launch's Place and seat; a group whose seat cannot be read gets neither.
 fn helper_seat(h: Host, name: String, incarnation: u64) -> LaunchSeat waits {
     match launch_seat(h, name, incarnation) {
         Ok(take found) => take found,
@@ -139,7 +130,6 @@ fn serving_launch(
         out_slots: take out_slots,
         child: take facts,
     ) = take grants
-    // The launch facts are frozen here; the child's Store joins them only once accepted.
     let child_in = match (take facts, inline_hash(assembly)) {
         (
             Some(
@@ -230,8 +220,6 @@ fn serving_launch(
     ))
 }
 
-// The scope the Order of group `name`'s Place pinned (9431 SPEC §4.1). None when the group
-// holds no Fleet Place; a row whose scope is not a whole one is unreadable.
 fn pinned_scope(h: Host, name: String) -> Result[Option[Bytes], Refused] waits {
     let reader = st(store.reader(h.db))?
     let Some(row) = st(store.get(reader, store.snapshot(h.db), h.t.assignments, name))? else {
@@ -243,8 +231,6 @@ fn pinned_scope(h: Host, name: String) -> Result[Option[Bytes], Refused] waits {
     Ok(Some(clone(row.scope)))
 }
 
-// The signed seat authorizes the release decision. A class child installs the class's list
-// from its seat and does not decide a separate policy.
 fn release_horizon(
     h: Host,
     name: String,
@@ -276,8 +262,6 @@ fn release_horizon(
     )))
 }
 
-// Placement is already durable on the controller. A new root that declared a horizon
-// answers Busy until that placement's first release has a durable policy in the Catalog.
 fn genesis_horizon(mut h: Host, a: Assignment) -> Result[(), Refused] waits {
     if option.is_none(fleet_bucket(h))
         || enrolled(h) != Some(a.node)

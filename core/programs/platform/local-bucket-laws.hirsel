@@ -1,6 +1,3 @@
-// S1 Bucket backing laws for `platform.local` (STORE-SPEC §12.11.1, RUNNER-SPEC §14.9):
-// selectable standalone (`journal: None`) and streamed (`journal: Some(plan)`) Bucket
-// backing over a real loopback S3 service.
 pkg type LocalS3Loopback: send {
     listener: Listener,
     service: s3.sim.Loopback,
@@ -348,10 +345,6 @@ fn run_local_bucket_law(
     Ok(())
 }
 
-// S1 (STORE-SPEC §12.11.1, RUNNER-SPEC §14.9): standalone Bucket backing in
-// `platform.local` runs without `Config.journal`, persists to `s0/head` in the
-// bucket across unload/reopen, and writes no stream objects. Catches hard-coded
-// `Disk` backing or accidental stream attachment on standalone hosts.
 @test
 fn test_local_bucket_standalone(
     parent: Dir,
@@ -364,11 +357,6 @@ fn test_local_bucket_standalone(
     run_local_bucket_law(parent, clock, random, tasks, net, false, trace_sink)
 }
 
-// S1 (STORE-SPEC §12.11.1, RUNNER-SPEC §14.9): streamed Bucket backing in
-// `platform.local` starts one `journal_service` from `Config.journal`, hands
-// each Place a `JournalSlot` through `store.streamed`, persists across
-// unload/reopen, and writes stream register and batch objects under the stream
-// root. Catches `Config.journal` being ignored or falling back to Disk/standalone.
 @test
 fn test_local_bucket_streamed(
     parent: Dir,
@@ -381,8 +369,6 @@ fn test_local_bucket_streamed(
     run_local_bucket_law(parent, clock, random, tasks, net, true, trace_sink)
 }
 
-// A keeping place whose stop grace is too short for an open connection to drain, so an
-// unload with a client connected ends it `Forced`: its store is dropped, never closed.
 fn cut_place(
     take supplied: local.Supplied,
 ) -> Result[runner.PlaceConfig[(), Hd, (), ()], Capacity] {
@@ -424,8 +410,6 @@ fn run_janitor_law(
     if !cut {
         return Error("J1: the place with an open connection was not force-ended")
     }
-    // The dead place's pin is the host's only ordinary one, so every start is refused
-    // until the host's janitor has closed the place's streams.
     let mut again: Option[local.Lease] = None
     for _ in 0 .. 300u64 {
         if let Ok(take lease) = local.route(door, id) {
@@ -447,12 +431,6 @@ fn run_janitor_law(
     Ok(())
 }
 
-// J1 (STORE-SPEC §12.11.6 A4, fleet.md FLT-2 "The janitor's claim", RUNNER-SPEC §14.9): a
-// streamed `platform.local` host whose only ordinary pin is held by a force-ended place
-// frees it by its own janitor, under the group's claim, and the group then starts again on
-// its committed state. Catches a host that never drains the service's janitor asks, never
-// records the pair its place opened, or starts a place under a claim that is not its row's:
-// each leaves the place refused `Full` for good.
 @test
 fn test_local_bucket_janitor_frees_cut_place(
     parent: Dir,
@@ -548,8 +526,6 @@ fn test_local_bucket_janitor_frees_cut_place(
     take outcome
 }
 
-// A `platform.local` host over the catalog in `dir` whose sessions live in the loopback
-// bucket, signing with `key`.
 fn bucket_host(
     dir: Dir,
     endpoint: String,
@@ -618,7 +594,6 @@ fn run_bucket_delete_law(
     net: Net,
     trace_sink: Telemetry,
 ) -> Result[(), String] waits {
-    // Three sessions with their stores in the bucket.
     let take first = match bucket_host(dir, endpoint, key, clock, random, tasks, net, trace_sink) {
         Ok(take l) => take l,
         Error(Failed(take why)) => return Error("L4: the first host did not start: \(why)"),
@@ -642,8 +617,6 @@ fn run_bucket_delete_law(
     }
     let _ = local.stop(take first)
     let before = list_bucket_keys(net, tasks, clock, random, endpoint, secret.share(key))
-    // A host the bucket refuses commits each removal and deletes nothing: the state of a
-    // host lost after the removal's commit and before its first erase.
     let wrong = result
         .unwrap(secret.seal(
         string.into_bytes(string.from("local-s1-bucket-secret-key-111111")),
@@ -661,8 +634,6 @@ fn run_bucket_delete_law(
         }
     }
     let _ = local.stop(take cut)
-    // Session i then loses its first i objects, as a host lost after i erases leaves it; the
-    // last loses every object, as a host lost before it reported the deletion done.
     let spot = s3.Bucket(
         endpoint: string.from(endpoint),
         aws_region: "us-east-1",
@@ -712,7 +683,6 @@ fn run_bucket_delete_law(
     if !partly {
         return Error("L4: no session was cut in the middle of its deletion")
     }
-    // The next host finishes every deletion at its start.
     let Ok(
         take resumed,
     ) = bucket_host(dir, endpoint, key, clock, random, tasks, net, trace_sink) else {
@@ -728,10 +698,6 @@ fn run_bucket_delete_law(
     Ok(())
 }
 
-// L4, the Delete clause (RUNNER-SPEC §14.5 "Removing a group", step 3; launch.md
-// "`remove`"): a host lost at any point of a Bucket store's deletion (before its first
-// erase, after some of them, after all of them) leaves the deletion owed, and the next host
-// ends with nothing under the session's prefix.
 @test
 fn test_local_bucket_delete_resumes(
     parent: Dir,
@@ -806,11 +772,6 @@ fn ends(reqs: List[launcher.Request], i: u64) -> bool {
     }
 }
 
-// §14.12.4 `bucket_fetch_need`: a code object stored under `code/objects/<kind>/<hex>` answers
-// the launcher's `Need` with the frame an operator upload sends. Catches a zero tag or
-// `AdmitEnd` sent before the last `Need` part (the launcher then reads trailing input or
-// refuses the rest), a missing end, a wrong key layout, a length that is not u64
-// little-endian, and a missing object answered with anything but a refusal.
 @test
 fn test_bucket_fetch_need(
     parent: Dir,
@@ -945,13 +906,8 @@ fn stream_binding(take plan: Option[store.StreamPlan]) -> local.JournalBinding {
     }
 }
 
-// Law 8a, `release_is_recorded_only_over_a_complete_closure`, the write order (9431 SPEC §8,
-// fleet.md FLT-6). A fixture closure: six members and the recipe. Each is named by its kind's
-// content hash, worked here from the domains `crates/hirsel-core-ir` hashes them under, so the
-// walk can check every object it finds against its name without the publisher's code.
 type CodeFixture {
     job: platform.CodeJob,
-    // The full bucket key and bytes of every member, then the recipe's, built here by hand.
     objects: List[(String, Bytes)],
     recipe_key: String,
 }
@@ -965,8 +921,6 @@ fn code_digest(b: Bytes) -> Bytes {
     out
 }
 
-// The launcher's name for `b` as a code object of `kind`: `ContentHash::of_parts(domain, [b])`,
-// or a plain SHA-256 for an archive.
 fn code_law_hash(kind: String, b: Bytes) -> Bytes {
     let domain = if kind == "group" {
         "hirsel.code-group.v2"
@@ -1005,7 +959,6 @@ fn code_law_bytes(tag: String, n: u64) -> Bytes {
     b
 }
 
-// Writes each object into the code store's layout at `code` and returns the fixture.
 fn code_fixture(code: Dir, prior: List[Bytes], covered: List[List[u64]]) -> CodeFixture waits {
     let rows: List[
         (String, String, Bytes),
@@ -1073,7 +1026,6 @@ fn code_fixture(code: Dir, prior: List[Bytes], covered: List[List[u64]]) -> Code
     )
 }
 
-// The bucket serves `spare.test` only beside a cut; an uncut run cuts after u64::MAX.
 fn code_law_bucket(tasks: Tasks, c: Clock, after: u64, apply: bool) -> s3.bucket.Bucket waits {
     let mut spec = s3.bucket.spec(83u64)
     spec.cut = Some(s3.sim.Cut(after, apply, spare: Addr(ip: V4(127, 0, 0, 2), port: 8080)))
@@ -1082,8 +1034,6 @@ fn code_law_bucket(tasks: Tasks, c: Clock, after: u64, apply: bool) -> s3.bucket
     s3.bucket.start(tasks, c, take spec)
 }
 
-// A client on the bucket at `prefix`: `s3.test` is the address a cut reaches, `spare.test`
-// is never cut.
 fn code_law_client(
     b: s3.bucket.Bucket,
     tasks: Tasks,
@@ -1139,7 +1089,6 @@ fn code_law_publish(
     take done
 }
 
-// The independent walk: every key in the bucket, with its bytes.
 fn code_law_listing(b: s3.bucket.Bucket, tasks: Tasks) -> List[(String, Bytes)] waits {
     let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 2097152u64)
     let mut client = code_law_client(b, tasks, "spare.test", "", lanes, 7u64)
@@ -1195,7 +1144,6 @@ fn listed_bytes(objects: List[(String, Bytes)], key: String) -> Option[Bytes] {
     None
 }
 
-// The kind of `code/objects/<kind>/<hex>`.
 fn key_kind(key: String) -> String {
     let n = list.len(string.as_bytes(key))
     string.from(string.slice(key, 13u64, n - 65u64))
@@ -1207,8 +1155,6 @@ fn hex_tail(key: String) -> String {
     string.from(string.slice(key, n - 64u64, n))
 }
 
-// The oracle: a present recipe key needs every member of the fixture present, and every
-// object the bucket holds must hash to its name.
 fn closure_violation(f: CodeFixture, found: List[(String, Bytes)]) -> Option[String] {
     for item in found {
         let (k, b) = clone(item)
@@ -1262,7 +1208,6 @@ fn release_is_recorded_only_over_a_complete_closure(
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let code = fresh_code_dir(parent, mut name)
     let f = code_fixture(code, list.new(), list.new())
-    // One uncut run counts the requests a whole publish makes.
     let whole = code_law_bucket(tasks, clock, 0xffffffffffffffffu64, false)
     if let Error(_) = code_law_publish(whole, tasks, code, "s3.test", f.job, 11u64) {
         return Error("8a: an uncut publish failed")
@@ -1272,7 +1217,6 @@ fn release_is_recorded_only_over_a_complete_closure(
     if !same_keys(f, full) {
         return Error("8a: an uncut publish did not write exactly the closure")
     }
-    // The cut counts only requests to the primary address; the walk goes through spare.
     let mut total = 0u64
     for r in whole_report.requests {
         if !on_spare(whole_report, r) {
@@ -1282,7 +1226,6 @@ fn release_is_recorded_only_over_a_complete_closure(
     for after in 0 .. total {
         for apply in [false, true] {
             let b = code_law_bucket(tasks, clock, after, apply)
-            // Request `after + 1` is the cut one, so no stop below `total` leaves a whole run.
             if let Ok(()) = code_law_publish(b, tasks, code, "s3.test", f.job, 12u64 + after) {
                 let _ = s3.bucket.finish(take b)
                 return Error("8a: a publish cut after \(after) requests reported success")
@@ -1313,8 +1256,6 @@ fn release_is_recorded_only_over_a_complete_closure(
             }
         }
     }
-    // The recipe-first arm: a fixture publisher that writes R before its members, stopped
-    // after that PUT. The same walk must report the violation, so the walk can fail.
     let bad = code_law_bucket(tasks, clock, 1u64, false)
     let lanes = platform.code_publish_lanes(f.job)
     let mut writer = code_law_client(bad, tasks, "s3.test", "", lanes, 90u64)
@@ -1336,8 +1277,6 @@ fn release_is_recorded_only_over_a_complete_closure(
         return Error("8a: the walk passed a recipe written before its members")
     }
     let _ = std.dir.remove_all(parent, name)
-    // A present prior covers its members; an absent one covers nothing. Members 0, 3 and 4
-    // are listed by the present prior P, members 2 and 5 by the absent prior Q.
     let prior_code = fresh_code_dir(parent, mut name)
     let p_recipe = code_law_hash("recipe", b"prior-p")
     let q_recipe = code_law_hash("recipe", b"prior-q")
@@ -1392,8 +1331,6 @@ fn release_is_recorded_only_over_a_complete_closure(
             }
         }
     }
-    // By hand: the first publish HEADs R, P and Q, then HEADs and PUTs members 1, 2 and 5,
-    // then PUTs R: ten requests. The second finds R present: one HEAD, nothing else.
     let mut puts = 0u64
     for r in primary {
         if r.method == "PUT" {
@@ -1412,8 +1349,6 @@ fn release_is_recorded_only_over_a_complete_closure(
     Ok(())
 }
 
-// Overwrite the code store file of fixture object `i` (the recipe when `i` is the last) with
-// bytes of the same length that do not hash to its name.
 fn code_law_corrupt(code: Dir, f: CodeFixture, i: u64) waits {
     let (k, b) = clone(f.objects[i])
     let kind = key_kind(k)
@@ -1438,14 +1373,6 @@ fn code_law_corrupt(code: Dir, f: CodeFixture, i: u64) waits {
     result.unwrap(std.file.write(code, path, wrong))
 }
 
-/// bug: The publisher checks only a code object's length before its create-only PUT, so bytes
-/// in the host's code store that do not hash to the object's name (a torn or tampered file)
-/// become the only version of `objects/<kind>/<hash>`, and every host that fetches it fails.
-/// oracle: fleet.md FLT-6 and 9431 SPEC §8 CP: a name is the content hash of its kind. Body
-/// member 2's file holds 64 bytes of the right length with one bit flipped: the publish fails,
-/// and the bucket holds neither that member's key nor the recipe. A recipe file with one bit
-/// flipped likewise fails with no recipe key. The helper names the corrupt kind in each
-/// refusal. With the bytes restored, the same publish writes exactly the closure.
 @test
 fn publish_puts_no_object_whose_bytes_miss_its_name(
     parent: Dir,
@@ -1507,13 +1434,6 @@ fn publish_puts_no_object_whose_bytes_miss_its_name(
     Ok(())
 }
 
-/// bug: The publisher takes a 403 on HEAD as a failure, so on an S3 credential without
-/// ListBucket (which answers an absent key's HEAD 403) no release can be published.
-/// oracle: fleet.md FLT-6 and 9431 SPEC §8 CP: a HEAD answered 403 proves neither presence nor
-/// absence. Every HEAD under `code/` is answered 403. A present prior recipe P covers nothing,
-/// so each of the six members gets a create-only PUT: members 0, 3 and 4, already present,
-/// are answered `Exists` and keep their bytes (no noncurrent version); then the recipe's PUT.
-/// The publish succeeds and the bucket holds exactly the closure and P.
 @test
 fn publish_through_head_denied_puts_create_only(
     parent: Dir,
@@ -1608,7 +1528,6 @@ fn publish_through_head_denied_puts_create_only(
     Ok(())
 }
 
-// Law 12's Store (9424 SPEC §7): the group's Store under `law12/` in the loopback bucket.
 fn owner_law_place(endpoint: String) -> s3.Bucket {
     s3.Bucket(
         endpoint: string.from(endpoint),
@@ -1675,8 +1594,6 @@ fn owner_law_open(
     Ok(take db)
 }
 
-// Installs `activation` bound to a describe of image 7s placed at `n_place`, the way an
-// install child commits one; answers the activation's binding.
 fn owner_law_install(
     mut db: store.Db,
     tasks: Tasks,
@@ -1711,8 +1628,6 @@ fn owner_law_install(
     Ok(take identity)
 }
 
-// The claim the Catalog hands a seated Store-control helper, built by hand: a same-host
-// `Continue` on the pair the row recorded, under the row's claim attempt.
 fn continue_claim(epoch: u64, holder: Bytes, attempt: Bytes) -> Bytes {
     let auth = store.ClaimAuth(
         expect: Some(store.Claim(epoch: epoch, holder: clone(holder))),
@@ -1746,8 +1661,6 @@ fn owner_law_control(
     )
 }
 
-// A refused seated open names the head that won: its pair, and the ORIGIN of the claim
-// that installed it.
 fn deposed_by(refusal: runner.HostReply, epoch: u64, holder: Bytes, attempt: Bytes) -> bool {
     match refusal {
         PlaceDeposed(
@@ -1774,7 +1687,6 @@ fn run_owner_claim_law(
     tasks: Tasks,
     net: Net,
 ) -> Result[(), String] waits {
-    // The group's Store, as a start of the group left it: activation 1 under one claim.
     let seed_auth = store.ClaimAuth(
         expect: None,
         expect_progress: None,
@@ -1800,7 +1712,6 @@ fn run_owner_claim_law(
         return Error("12: the seeded Store did not close")
     }
     let store_id = (id.hi, id.lo)
-    // The owner opens on the seat under the row's pair and its claim attempt A1, and holds.
     let a1 = fill(16u64, 0xa1u8)
     let mut owner = match runner.open_group_store(
         owner_law_backing(net, endpoint, key),
@@ -1818,8 +1729,6 @@ fn run_owner_claim_law(
     if held_epoch <= start_epoch {
         return Error("12: the owner opened without claiming the head")
     }
-    // A second helper under the same claim is refused with the owner's pair and A1, and
-    // writes nothing to the bucket.
     let before = list_bucket_keys(net, tasks, clock, random, endpoint, secret.share(key))
     match runner.open_group_store(
         owner_law_backing(net, endpoint, key),
@@ -1840,7 +1749,6 @@ fn run_owner_claim_law(
     if before != after {
         return Error("12: the refused open wrote to the bucket")
     }
-    // The owner's commit lands, and its claim's ORIGIN still names A1.
     if let Error(_) = owner_law_install(mut owner, tasks, 2u64, 2097152u64) {
         let _ = store.close(take owner)
         return Error("12: the owner's commit was refused")
@@ -1863,7 +1771,6 @@ fn run_owner_claim_law(
             return Error("12: a stale open after the commit did not report the owner's ORIGIN")
         },
     }
-    // The next start continues the owner's pair and reads the owner's activation.
     let next = store.ClaimAuth(
         expect: Some(store.Claim(epoch: held_epoch, holder: clone(held_holder))),
         expect_progress: None,
@@ -1886,10 +1793,6 @@ fn run_owner_claim_law(
     Ok(())
 }
 
-// Law 12 (9424 SPEC §7; RUNNER-SPEC §14.3): a Store-control helper on a seat opens under the
-// group's claim and holds the head. A second open under the same claim is refused
-// PlaceDeposed with the holder's pair and ORIGIN and writes nothing; the holder's commit
-// lands, and the next start that continues its pair reads it.
 @test
 fn store_control_owner_claims_its_seat(
     parent: Dir,

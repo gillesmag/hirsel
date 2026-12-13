@@ -1,5 +1,3 @@
-// Core persistent `local_bucket` storage engine over `store@1` Directory + immutable `Dir` blobs.
-
 type Tables {
     objects: store.Table[ObjectKey, ObjectRow],
     versions: store.Table[VersionKey, VersionRow],
@@ -72,8 +70,6 @@ fn sync_ticket(
     }
 }
 
-/// Opens (or creates) a persistent `local_bucket` engine rooted at `root`.
-/// Layout: `<root>/index/` (`store@1` Directory), `<root>/blobs/`, `<root>/tmp/`.
 pub fn open(
     tasks: Tasks,
     root: Dir,
@@ -194,8 +190,6 @@ pub fn config_max_body(engine: Engine) -> u64 noalloc {
     engine.config.max_body
 }
 
-// --- A5 Fault, Hold, Latency & Ledger Hooks ---
-
 pub fn push_fault(mut engine: Engine, fault: s3.sim.Fault) {
     list.push(mut engine.faults, fault)
 }
@@ -229,8 +223,6 @@ pub fn ledger(engine: Engine) -> View[List[LedgerEntry]] in engine noalloc {
 pub fn clear_ledger(mut engine: Engine) {
     list.clear(mut engine.ledger)
 }
-
-// --- Versioning & Lifecycle helpers ---
 
 fn keeps_versions(p: BucketProtection) -> bool noalloc {
     match p {
@@ -303,8 +295,6 @@ fn apply_object_headers(mut resp: WireResponse, row: ObjectRow) {
         map.insert(mut resp.headers, clone(k), clone(v))
     }
 }
-
-// --- Versioning & Lifecycle Inspection XML ---
 
 fn handle_versioning_get(protection: BucketProtection) -> WireResponse {
     match protection {
@@ -386,8 +376,6 @@ fn handle_location_get(aws_region: String) -> WireResponse {
     map.insert(mut out.headers, string.from("Content-Type"), string.from("application/xml"))
     take out
 }
-
-// --- Atomic CAS & Write helpers inside `store.Tx` ---
 
 type CasResult: send = CasOk(etag: String, version: String) | CasErr(status: u16, code: String)
 
@@ -673,8 +661,6 @@ fn commit_put_object(
     }
 }
 
-// --- GET & HEAD ---
-
 fn parse_range_header(value: String, size: u64) -> Option[(u64, u64)] {
     if !string.starts_with(value, "bytes=") {
         return None
@@ -831,7 +817,6 @@ fn handle_get_or_head(
     Ok(take resp)
 }
 
-/// Materializes any `FileBody` response into a `BytesBody` (used by in-process tests).
 pub fn materialize_body(engine: Engine, body: ResponseBody) -> Result[Bytes, EngineError] waits {
     match body {
         BytesBody(data) => Ok(clone(data)),
@@ -840,8 +825,6 @@ pub fn materialize_body(engine: Engine, body: ResponseBody) -> Result[Bytes, Eng
         },
     }
 }
-
-// --- DELETE (plain & ?versionId=) ---
 
 type DeleteEnv {
     tables: Tables,

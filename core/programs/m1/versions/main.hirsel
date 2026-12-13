@@ -93,7 +93,6 @@ fn sum(root: Option[Arc[Node]], count: u64) -> u64 {
 
 fn mark(root: Option[Arc[Node]], mut seen: std.set.Set[u64]) -> Result[(), m1.support.Error] {
     if let Some(n) = root {
-        // A node already seen heads a subtree already seen: versions share it.
         if std.set.insert(mut seen, n.id) {
             mark(n.left, mut seen)?
             mark(n.right, mut seen)?

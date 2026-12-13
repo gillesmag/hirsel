@@ -1,4 +1,3 @@
-// Platform bounded telemetry tail feed laws (TELEMETRY-T7).
 fn check_tail_req(
     reqs: List[launcher.Request],
     conn: u64,
@@ -32,7 +31,6 @@ fn telemetry_tail_feed_serves_and_caps(c: Clock, rnd: Random) -> Result[(), ()] 
     op_wake(mut r, "p")
     answer_opened(mut r, "p", 1u64)
 
-    // 1. Serving group: max_bytes is capped at 65536 and records/cursor/gap flow through.
     let conn = 910u64
     let reqs = asked(
         mut r.h,
@@ -59,7 +57,6 @@ fn telemetry_tail_feed_serves_and_caps(c: Clock, rnd: Random) -> Result[(), ()] 
     expect(page.gap, "TelemetryTailAnswer gap mismatch")
     expect(page.records == b"rec", "TelemetryTailAnswer records mismatch")
 
-    // 2. Unavailable telemetry reports InvalidClass.
     let conn2 = 911u64
     let reqs2 = asked(
         mut r.h,
@@ -79,7 +76,6 @@ fn telemetry_tail_feed_serves_and_caps(c: Clock, rnd: Random) -> Result[(), ()] 
         "expected InvalidClass for unavailable telemetry",
     )
 
-    // 3. Stopped race returns generation = None.
     let conn3 = 912u64
     let reqs3 = asked(
         mut r.h,
@@ -108,7 +104,6 @@ fn telemetry_tail_feed_refusals_and_parked(c: Clock, rnd: Random) -> Result[(), 
     answer_opened(mut r, "p", 1u64)
     let live = last(r, "p")
 
-    // Wrong incarnation and oversized cursor are refused without calling launcher.
     let foreign = observe_answer(
         mut r,
         TelemetryTailAsk("p", Some(live.group.incarnation + 99u64), b"", 4096u64),
@@ -133,7 +128,6 @@ fn telemetry_tail_feed_refusals_and_parked(c: Clock, rnd: Random) -> Result[(), 
         "expected InvalidClass for oversized cursor",
     )
 
-    // Parked group answers immediately with generation = None and sends no launcher request.
     idle_stop(mut r, "p", None)
     let before = list.len(r.asked)
     let parked_reply = observe_answer(mut r, TelemetryTailAsk("p", None, b"", 4096u64))

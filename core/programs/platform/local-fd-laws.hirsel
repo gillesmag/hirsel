@@ -1,6 +1,3 @@
-// A session's workdir is held open once (§14.9): Linux names each open file of this
-// process in /proc/self/fdinfo, and an fdinfo's `ino:` line names the inode it holds.
-// The inode the fdinfo of `fd` names, or None when the descriptor closed while listing.
 fn fd_inode(proc: Dir, fd: String) -> Option[String] waits {
     let mut path = string.from("self/fdinfo/")
     string.push(mut path, fd)
@@ -48,9 +45,6 @@ fn occurrences(xs: List[String], x: String) -> u64 {
     n
 }
 
-// The inode of directory `name` below `d`: the one inode a narrow of it holds once more.
-// Descriptor numbers are reused (the listing's own takes the lowest free one), inodes are
-// not. The narrowed descriptor stays open, so `inode_fds` counts it.
 fn dir_inode(proc: Dir, d: Dir, name: String) -> String waits {
     let before = open_inodes(proc)
     let _ = result.unwrap(std.dir.narrow(d, name))
@@ -64,7 +58,6 @@ fn dir_inode(proc: Dir, d: Dir, name: String) -> String waits {
     option.unwrap(take found)
 }
 
-// How many of this process's descriptors hold inode `ino`.
 fn inode_fds(proc: Dir, ino: String) -> u64 waits {
     let mut n = 0u64
     for fd in open_fds(proc) {
@@ -77,16 +70,10 @@ fn inode_fds(proc: Dir, ino: String) -> u64 waits {
     n
 }
 
-// The session's workdir descriptors the host holds: the law's own probe holds one more.
 fn host_held(proc: Dir, ino: String) -> u64 waits {
     inode_fds(proc, ino) - 1u64
 }
 
-// §14.9: starting, refusing and re-waking a session holds at most one descriptor of its
-// workdir. The first host's budget is below one child's charge, so every route's start is
-// refused `Full`; the second host's children idle out after 50 ms, so each route wakes the
-// session again. Wrong implementation: each start opens root/<workdir> before admission and
-// never releases it, so the host holds one descriptor per start (local-dir-fd-leak-2878).
 pub fn law_local_workdir_held_once(
     parent: Dir,
     proc: Dir,
@@ -143,7 +130,6 @@ pub fn law_local_workdir_held_once(
                 woke = false
             },
         }
-        // The routed child idles out before the next route wakes another.
         match local.await_down(wake.door, A, i) {
             Ok(downs) if downs == i + 1u64 => (),
             _ => {
@@ -185,17 +171,14 @@ fn test_local_workdir_held_once(
 fn test_local_drop_place_acknowledges_only_when_leaf_gone(d: Dir) -> Result[(), String] waits {
     let mut root_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let root = result.unwrap(host.mkdtemp(d, mut root_name))
-    // Zero Place or incarnation is refused.
     if local.drop_place_dir(root, 0u64, 1u64) || local.drop_place_dir(root, 41u64, 0u64) {
         let _ = std.dir.remove_all(d, root_name)
         return Error("zero Place or incarnation drop was acknowledged")
     }
-    // Absent places directory is already gone.
     if !local.drop_place_dir(root, 41u64, 1u64) {
         let _ = std.dir.remove_all(d, root_name)
         return Error("absent Place leaf was not acknowledged")
     }
-    // Non-directory at places/41 cannot be narrowed: drop fails and is NOT acknowledged.
     result.unwrap(std.dir.create_dir(root, "places"))
     let places = result.unwrap(std.dir.narrow(root, "places"))
     let f = result.unwrap(std.file.open(places, "41", CreateNew))
@@ -205,7 +188,6 @@ fn test_local_drop_place_acknowledges_only_when_leaf_gone(d: Dir) -> Result[(), 
         return Error("failed Place drop over non-directory places/41 was acknowledged")
     }
     result.unwrap(host.remove(places, "41"))
-    // Real leaves: dropping 41/1 removes only 41/1 while 41/2 stays; dropping 41/2 removes 41.
     result.unwrap(std.dir.create_dir(places, "41"))
     let p41 = result.unwrap(std.dir.narrow(places, "41"))
     result.unwrap(std.dir.create_dir(p41, "1"))

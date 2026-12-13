@@ -1,5 +1,3 @@
-// Logical export (JSONL, CSV, Parquet + manifest) and incremental `--since` export (STORE-SPEC §15.9).
-
 const EXPORT_CHUNK: u64 = 65536
 
 const EXPORT_PARQUET_GROUP_ROWS: u64 = 4096
@@ -626,7 +624,6 @@ fn export_manifest_json(
     take text
 }
 
-// Writes one collection's rows (full or incremental) in the chosen format and returns its receipt.
 fn export_write_collection(
     store_id: String,
     boundary: ExportBoundary,

@@ -1,5 +1,3 @@
-// The private catalog connection is ordered. Each observation receives exactly one
-// reply before the helper uses it. Disconnecting invalidates an outstanding close.
 pub type Observation: codec + cross {
     id: store.StoreId,
     pair: store.Claim,
@@ -15,17 +13,10 @@ pub type Ask: codec + send =
     | Bind(launcher.Child, u64, Option[Observation])
     | Granted(u64, launcher.Child)
     | Refused(u64, launcher.Child, String)
-    // The helper's stream root and `HostStreamId`, and its custody's tenant and 16 B pool
-    // tag (G-124 v1.3 D-34; None with no custody), once per connection before any other ask.
     | Plan(String, u64, u64, Option[(String, Bytes)])
-    // The stream's owed work (`store.journal_owed`) when it changes, in parts of at most
-    // `OWED_PART` entries; the flag marks the final part (fleet.md "Owed work").
     | Owed(List[store.Owed], bool)
-    // Fork transfer T's next terms part, after a non-final `ServeFork` part.
     | ForkPart(u64)
-    // The helper serves every link of fork transfer T on its terms.
     | ForkServed(u64)
-    // The helper serves none of fork transfer T's links.
     | ForkUnserved(u64, ForkLinkRefusal)
     | ForkDrained(Bytes, u64, bool)
 
@@ -34,30 +25,17 @@ pub type Answer: codec + send =
     | Attach(u64, launcher.Child, u64, String)
     | Prefix(Option[String])
     | Claim(Option[(launcher.Group, u64, Bytes, store.host_stream.StreamPredecessor)])
-    // The Place's prefix, Store, stream predecessor and tenant: the journal helper
-    // signs the Place's base MANIFESTs only with that tenant's custody (STORE-SPEC §15.3).
-    // The fifth element is the Place's pool root from its pinned grant, `None` for `Own`
-    // (G-124 v1.3 §5.1).
     | BoundSlot(
         Option[
             (String, store.StoreId, store.host_stream.StreamPredecessor, String, Option[String]),
         ],
     )
     | Done
-    // One part of fork transfer T's terms (G-103 "Fork links"); the helper asks `ForkPart`
-    // after each part but the last.
     | ServeFork(u64, ForkTerms)
     | DrainFork(Bytes, u64)
 
-// The Place a fork transfer's links reach: a point reader's or a founder plan's source
-// Place (with `code/objects/` named by the closure), or a founder's reserved child.
 pub type ForkRole: codec + key + send = Read(u64) | Plan(u64) | Found(u64) | CutPlan
 
-// A fork transfer's terms for (attempt, generation). `pool` is a pool root under this
-// Fleet's base (G-124 v1.3 §5.2), the same in every part: a `Read`'s or a `Plan`'s source
-// pool, or a `Found` child's held pool. `part` carries closure names for `Read` and `Plan`
-// and the planned place keys for `Found`; `pool_part` carries a `Found`'s planned pool
-// keys and is empty otherwise; `last` marks the final part.
 pub type ForkTerms: codec + send {
     attempt: Inline[u8, 16],
     generation: u64,
@@ -70,13 +48,10 @@ pub type ForkTerms: codec + send {
     last: bool
 }
 
-// Why the helper serves no link of a fork transfer. `Missing` (the transfer was lost) and
-// `Pool` (no free lane) pass; the others are terminal.
 pub type ForkLinkRefusal: codec + send = Malformed | Overlap | Live | TooLarge | Missing | Pool
 
 pub const FRAME_BYTES: u64 = 65536
 
-// A settle entry encodes in under 40 bytes, so a part of this many fits one frame.
 pub const OWED_PART: u64 = 1024
 
 pub fn exchange(mut r: ReadHalf, mut w: WriteHalf, ask: Ask) -> Option[Answer] waits {

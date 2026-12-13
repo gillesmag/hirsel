@@ -1,12 +1,3 @@
-// Laws of Place classes (docs/spec/launch.md "Place classes": "Identity", "`ensure`",
-// "`remove`", 9424 §11.3 A4) over the Hub Store registry and the platform law rig.
-// The PlaceKey vectors are the A4 spec's 41-char formula (tag without hub_incarnation +
-// HMAC-SHA256) computed independently for Hub "hub", param "repos", and secret 00 01 .. 1f:
-//   tag   = 21cd7336da -> base32lower = "ehgxgnw2"
-//   "r-1" -> cehgxgnw2sphtmqntn4ulinegsctlgwobhb22c3dx
-//   "r-2" -> cehgxgnw2oglo5bgmql6khudocbnpg6cffkpnjpsp
-//   "r-3" -> cehgxgnw2rip6o67zt43jvudj4j33fokco62r6xs4
-//   ""    -> cehgxgnw2hm2f2tr7pkmsfweuf56e7hcgunrqo2cl
 const PLACE_R1: String = "cehgxgnw2sphtmqntn4ulinegsctlgwobhb22c3dx"
 
 const PLACE_R2: String = "cehgxgnw2oglo5bgmql6khudocbnpg6cffkpnjpsp"
@@ -35,8 +26,6 @@ fn fixed_test_secret() -> Bytes {
     take secret
 }
 
-// Opens a Memory Store staged with the Hub's class registry (`hirsel.runner.place_classes` /
-// `hirsel.runner.place_children`) and installs `secret` for the class `hub`/`repos`.
 fn hub_registry_db(c: Clock, rnd: Random, secret: Bytes) -> store.Db waits {
     let options = store.writer_opening(Memory, 268435456u64, store.default_settings())
     let mut db = result.unwrap(store.memory(c, rnd, options))
@@ -88,7 +77,6 @@ fn repos_class() -> operator.ClassLine {
     )
 }
 
-// A host with the Hub `hub` of tenant `ci` and its approved class `repos`.
 fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
     let mut r = rig(c, rnd, 4u64)
     add(mut r, "hub", "ci")
@@ -96,7 +84,6 @@ fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
     r
 }
 
-// Approves the class `repos` of `children` on the rig's Hub `hub`.
 fn class_on(mut r: Rig, children: u32) waits {
     class_on_image(mut r, children, harness_class_image(image()))
 }
@@ -133,8 +120,6 @@ fn approve_class_image(mut r: Rig, line: ClassLine, take built: ClassImage) wait
     let _ = must(synced(mut r.h), "class sync")
 }
 
-// Fills a cache GroupRow on `r` as if `HostChild`/`PlaceChild(ChildLive(First))` ran for a
-// fixed-class child, and emits its `Bind`.
 fn fill_fixed_child(mut r: Rig, place: String, key: String, seed: String) -> GroupRow waits {
     let fill = runner.ChildFill(
         key: clone(string.as_bytes(key)),
@@ -156,8 +141,6 @@ fn fill_fixed_child(mut r: Rig, place: String, key: String, seed: String) -> Gro
     g
 }
 
-// Drives a real A4 arrival (`PlaceSought` -> `HostChild` -> Hub Store lookup -> `PlaceChild`)
-// when the Hub is awake on `r` and backed by `hub_db`.
 fn seek_via_hub(
     mut r: Rig,
     mut hub_db: store.Db,
@@ -183,7 +166,6 @@ fn seek_via_hub(
     found
 }
 
-// Retires a child via `KeyRetire` on `r`, pumping all launcher requests.
 fn retire_child_on(mut r: Rig, place: String, handed: Option[Bytes]) -> Retired waits {
     let (outcome, take reqs) = place_retire_for_test(mut r.h, repos(), place, handed)
     pump(mut r, take reqs)
@@ -226,18 +208,12 @@ fn has_group(r: Rig, name: String) -> bool waits {
     }
 }
 
-// Starts the cached child `place` for real via an operator wake.
 fn start_child(mut r: Rig, place: String) -> launcher.Child waits {
     op_wake(mut r, place)
     expect(is_dirty(r, place, 1u64), "class law: the child did not start")
     last(r, place)
 }
 
-// `ensure` (launch.md "Identity", "`ensure`", 9424 §11.3): the Hub Store registry derives the
-// 41-char PlaceKey, a second `ensure` answers `Exists` with the same PlaceKey and commits
-// nothing, another seed answers `Conflict`, a class at its bound answers `Full(bound)` and
-// changes nothing, and `list` names exactly the committed children in ascending PlaceKey order.
-// `ensure` creates no Catalog group row until arrival wakes the child via `HostChild`/`PlaceChild`.
 @test
 fn class_ensure_one_child_per_key(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 2u32)
@@ -350,7 +326,6 @@ fn class_ensure_one_child_per_key(c: Clock, rnd: Random) -> Result[(), ()] waits
         "list: `after` did not start after the named child",
     )
     expect(hub_listed(hub_db, None, 1u64) == "r-2=\(PLACE_R2)", "list: `limit` was not kept")
-    // Waking `hub` passes Serve.classes with the 5-byte tag and bound; arrival fills cache.
     op_wake(mut r, "hub")
     answer_opened(mut r, "hub", 1u64)
     let hub = last(r, "hub")
@@ -378,8 +353,6 @@ fn class_ensure_one_child_per_key(c: Clock, rnd: Random) -> Result[(), ()] waits
     Ok(())
 }
 
-// Removing a birth releases its class slot. KeyRetire removes a cold
-// cached child or drains a live one across host restarts.
 @test
 fn class_removal_releases_the_key(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 1u32)
@@ -449,7 +422,6 @@ fn class_removal_releases_the_key(c: Clock, rnd: Random) -> Result[(), ()] waits
         fail("remove: unknown key was not absent")
     }
     expect(store.version(store.snapshot(hub_db)) == removed, "remove: absent remove committed")
-    // Both class bound (1) and tenant group quota (2: hub + 1 child) were released.
     let RegistryCreated(
         p2,
     ) = result
@@ -512,8 +484,6 @@ fn class_removal_releases_the_key(c: Clock, rnd: Random) -> Result[(), ()] waits
     Ok(())
 }
 
-// Whether the launcher was asked, from `from` on, to bind `place` with no listener, or
-// with `withdraw` to retire or close it: the requests that start and end its Place route.
 fn asked_route(r: Rig, from: u64, place: String, withdraw: bool) -> bool {
     for i in from .. list.len(r.asked) {
         let hit = match r.asked[i] {
@@ -529,10 +499,6 @@ fn asked_route(r: Rig, from: u64, place: String, withdraw: bool) -> bool {
     false
 }
 
-// L5 route events (launch.md "Front route", 9424 §11.3): an arrival for an uncached child
-// fills its cache row and binds it with no listener; a template cutover leaves a cold cached
-// child's route in place; `KeyRetire` withdraws a live child's route as it marks it retiring
-// and a cold one's as it removes it, and both keys then answer Unregistered.
 @test
 fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 3u32)
@@ -577,7 +543,6 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
         fail("L5: no r-3")
     }
     let _ = fill_fixed_child(mut r, third, "r-3", "seed-a")
-    // The Hub's release changes the class template: the host writes the new line and image.
     let cut = {
         let t = view r.h.t
         let line = ClassLine(
@@ -688,9 +653,6 @@ fn frame_field(mut out: Bytes, text: String) {
     list.append(mut out, string.as_bytes(text))
 }
 
-// A `places` request frame (launch.md "The `places` service"; the layout is the client's,
-// crates/hirsel-rt-host/src/places.rs): `request`, then parameter 0, the grant's `within`
-// prefixes, no template and no partition.
 fn place_request(take request: Bytes, scope: List[String]) -> Bytes {
     let mut out = take request
     list.put_word_le(mut out, 0u64)
@@ -719,7 +681,6 @@ fn list_request(limit: u64, scope: List[String]) -> Bytes {
     place_request(take b, scope)
 }
 
-// The grant's `within` prefixes: none for the class's own grant.
 fn within(first: String, second: String) -> List[String] {
     let mut scope: List[String] = list.new()
     if first != "" {
@@ -739,9 +700,6 @@ fn scope_bytes(scope: List[String]) -> List[Bytes] {
     take out
 }
 
-// `within` scoping at the Hub Store registry (capabilities.md CAP-7) and pre-A4 class refusal
-// (9424 §11.3): `list` returns only keys matching all scope prefixes, and a pre-A4 class row
-// lacking `class_tags` is refused at Hub start with the exact spec message.
 @test
 fn class_scope_binds_every_keyed_ask(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
@@ -800,7 +758,6 @@ fn class_scope_binds_every_keyed_ask(c: Clock, rnd: Random) -> Result[(), ()] wa
     expect(list.len(ax_items) == 0u64, "scope: list did not require both prefixes")
     let _ = result.unwrap(store.close(take hub_db))
 
-    // Pre-A4 node-local class (absent from `class_tags`) is refused at Hub start.
     let mut r = class_rig(c, rnd, 4u32)
     let deleted = {
         let t = view r.h.t
@@ -825,13 +782,6 @@ fn class_scope_binds_every_keyed_ask(c: Clock, rnd: Random) -> Result[(), ()] wa
     Ok(())
 }
 
-// The describe check of a class template (launch.md "The class line": "Approval assembles the
-// template. ... It runs the template's describe check once."). An assembled template is
-// described by one describe child of the Hub's group before the class records its image. A
-// describe child that ends without an answer, or answers bytes that are not a Describe,
-// refuses the approval as Invalid naming the class parameter: the class records no image and
-// the Hub's own release is never admitted. A template that answers a Describe records its
-// image and the Hub's admission follows.
 @test
 fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -904,8 +854,6 @@ fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits 
     Ok(())
 }
 
-// The child `c`'s seed request `[4]` as the runtime sends it (its param and scope words 0),
-// and the reply the host answered request `n` with.
 fn seed_asked(mut r: Rig, c: launcher.Child, n: u64) -> Option[Bytes] waits {
     let mut frame: Bytes = list.new()
     list.push(mut frame, 4u8)
@@ -930,9 +878,6 @@ fn seed_part(mut out: Bytes, text: String) {
     list.append(mut out, string.as_bytes(text))
 }
 
-// A class child's seed (launch.md "What `ensure` supplies", 9424 §11.3): the seed is read
-// from the child's cached GroupRow written at cache fill, at the first start and at later
-// starts. The Hub, which is no class child, is denied a seed.
 @test
 fn class_child_reads_its_seed(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut denied = class_rig(c, rnd, 2u32)
@@ -977,7 +922,6 @@ fn class_child_reads_its_seed(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// The default harness child is registered under the empty key in the Hub Store registry.
 @test
 fn harness_run_is_a_class_child(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
@@ -1026,7 +970,6 @@ fn harness_run_is_a_class_child(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// These tests read the startup grant itself. Only the first has a place_seed in its TestRun.
 @test
 fn harness_run_reads_chosen_seed(seed: places.Seed) -> Result[(), ()] {
     expect(
@@ -1062,8 +1005,6 @@ fn harness_tree(name: String, take grants: List[String], source: String) -> plac
     places.Tree(package: ".", grants: take grants, files: take files, assets: None)
 }
 
-// Open classes declared in TestRun.open_places support publish, on, ensure, list and upgrade
-// through the `hirsel test` places harness, while undeclared classes keep fixed-class refusal.
 @test
 fn harness_open_class_publish_and_upgrade(
     open_apps: places.Places,
@@ -1334,7 +1275,6 @@ fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits
         "re-create the class",
     )
     let _ = result.unwrap(store.close(take hub_db))
-    // A fresh Hub Store gets a fresh secret and a fresh PlaceKey.
     let mut fresh_secret = fixed_test_secret()
     fresh_secret[0u64] = 99u8
     let mut fresh_hub_db = hub_registry_db(c, rnd, take fresh_secret)
@@ -1364,7 +1304,6 @@ fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits
     Ok(())
 }
 
-// A class line's Room policy as the Runner decodes it from the launch.
 fn class_room_policy(room: operator.ClassRoom) -> runner.PlaceRoomPolicy {
     match room {
         Pool(name) => Pool(string.from(name)),
@@ -1373,7 +1312,6 @@ fn class_room_policy(room: operator.ClassRoom) -> runner.PlaceRoomPolicy {
     }
 }
 
-// The Hub's view of `hub`'s current class bounds, as its serving launch would carry them.
 fn hub_bounds_now(r: Rig) -> List[runner.PlaceClassBound] waits {
     let bounds = must(hub_class_bounds(r.h, "hub"), "hub_class_bounds")
     let mut out: List[runner.PlaceClassBound] = list.new()
@@ -1399,9 +1337,6 @@ fn hub_bounds_now(r: Rig) -> List[runner.PlaceClassBound] waits {
     take out
 }
 
-// G-96 #2 (9424 §11.3): dropping a class and approving it again on the same Hub Store ends the
-// dropped class's registry. The never-woken child the Catalog never cached is gone from `list`
-// and HostChild, the same key draws a fresh PlaceKey, and each drop carries a new fence.
 @test
 fn class_drop_fences_its_hub_registry(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 4u32)
@@ -1466,8 +1401,6 @@ fn class_drop_fences_its_hub_registry(c: Clock, rnd: Random) -> Result[(), ()] w
     Ok(())
 }
 
-// Writes a copy of group `from`'s Catalog and wake rows under `at`, as if a registration of `at` had
-// committed while an arrival for it was between its lookup and its fill.
 fn plant_group_row(mut r: Rig, from: String, at: String) waits {
     let made = {
         let t = view r.h.t
@@ -1487,10 +1420,6 @@ fn plant_group_row(mut r: Rig, from: String, at: String) waits {
     let _ = must(synced(mut r.h), "plant sync")
 }
 
-// G-96 #3 (9424 §11.3): a PlaceKey's route belongs to its class child alone. After `Created`
-// and before the first arrival, an ordinary registration under that PlaceKey is refused; and a
-// row that lands under it while an arrival is between its Hub lookup and its fill is neither
-// reused by the fill nor routed by a later arrival, so no wrong group is bound or woken.
 @test
 fn class_key_routes_stay_the_childs(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 3u32)
@@ -1579,10 +1508,6 @@ fn link_registration(
     clone(row)
 }
 
-/// The Fleet link sees the committed class first and the child only once it is seated
-/// (fleet.md FLT-10 "Registration", 9424 §11.3): classes before groups, unseated children
-/// absent, registration reads never wake a child or take a Fleet seat, and `KeyRetire`
-/// withdraws the child's row.
 @test
 fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = fleet_class_rig(c, rnd)
@@ -1641,7 +1566,6 @@ fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// The link's `RegistrationDueAsk(after)`: the first due registration above `after`.
 fn registration_due_of(mut r: Rig, after: u64) -> Option[(u64, operator.RegistrationRow)] waits {
     let n = list.len(r.got)
     link_send(mut r, 1000u64 + n, RegistrationDueAsk(after))
@@ -1760,9 +1684,6 @@ fn child_registration(mut r: Rig, child: String) -> operator.RegistrationRow wai
     }
 }
 
-// The class owns the child's disposition. A conflicting direct retirement must
-// preserve the child and its charge. The Hub's removal (`KeyRetire`) can then retire the
-// assigned child and owe only its local directory, without retaining its Hub registry row.
 @test
 fn fleet_class_delete_isolates_the_retired_seat(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = bucket_rig(c, rnd)
@@ -1930,8 +1851,6 @@ fn fleet_class_delete_isolates_the_retired_seat(c: Clock, rnd: Random) -> Result
     Ok(())
 }
 
-// A pre-A4 Catalog carries earlier schemas for Fleet enrollment and assignments.
-// Opening either Catalog refuses the old schema before any group starts.
 @test
 fn prea4_catalog_refuses_previous_fleet_schema(
     d: Dir,

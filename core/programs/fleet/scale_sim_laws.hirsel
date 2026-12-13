@@ -1,9 +1,3 @@
-// Scale fleet simulation laws at 50 and 1,000 simulated hosts (docs/spec/fleet.md FLT-8).
-// Exercises fleet@1 move_kernel, K10 advisory lattice, and partitioned Directory[u64] Places
-// under message hold, clock pause, controller kill mid-move, and zone isolation, checking
-// kernel invariants at each Place transition and Directory[K] and SM1 traces at run end.
-/// bug: Violate move_kernel safety, Directory[K] lease exclusivity/quarantine/drift bounds, or SM1 trace integrity at 50 simulated hosts under combined faults.
-/// oracle: docs/spec/fleet.md FLT-2..FLT-8 end-of-run invariants and SM1 NDJSON/ITF traces at 50 hosts.
 @test
 fn sim_fleet_scale_50_hosts(tasks: Tasks) -> Result[(), ()] waits {
     let cfg = scale_sim.default_config(
@@ -24,8 +18,6 @@ fn sim_fleet_scale_50_hosts(tasks: Tasks) -> Result[(), ()] waits {
     Ok(())
 }
 
-/// bug: Violate move_kernel safety, Directory[K] lease exclusivity/quarantine/drift bounds, or SM1 trace integrity at 1,000 simulated hosts under combined faults.
-/// oracle: docs/spec/fleet.md FLT-2..FLT-8 end-of-run invariants and SM1 NDJSON/ITF traces at 1,000 hosts.
 @test
 fn sim_fleet_scale_1000_hosts(tasks: Tasks) -> Result[(), ()] waits {
     let cfg = scale_sim.default_config(
@@ -51,8 +43,6 @@ fn sim_fleet_scale_1000_hosts(tasks: Tasks) -> Result[(), ()] waits {
     Ok(())
 }
 
-/// bug: Loss of worker-funded capacity, unsafe credit reuse across a withdrawal or restart, or a placement cost beyond the qualified envelope.
-/// oracle: Summit verdict items 3, 4 and 13. Exact burst bound and Erlang-B with four slots at two Erlangs.
 @test
 fn sim_fleet_credit_desk_gate() -> Result[(), ()] {
     no_over_admit()
@@ -71,7 +61,6 @@ fn sim_fleet_credit_desk_gate() -> Result[(), ()] {
             fail("the desk missed the exact burst lower bound")
         }
         if scenario.name == "erlang_calibration_50" {
-            // B(4, 2) = 2/21. Allow one percentage point of sampling error.
             if trial.erlang_ppb != 95238095
                 || trial.overload * 1000 < 85 * trial.offered
                 || trial.overload * 1000 > 106 * trial.offered {
@@ -92,8 +81,6 @@ fn sim_fleet_credit_desk_gate() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: A lost create strands a funded offer, or the next offer arrives before retirement of an occupied slot.
-/// oracle: COMP-3 and COMP-9. A stranded offer needs detection, a hold and three links. An occupied slot first needs its matching retirement receipt.
 @test
 fn sim_fleet_post_heal_reoffer() -> Result[(), ()] {
     for duplicates in 0u64 .. 4 {
@@ -119,8 +106,6 @@ fn sim_fleet_post_heal_reoffer() -> Result[(), ()] {
     Ok(())
 }
 
-// Scripts check_post_heal's three draws: pick(4) takes index k from k << 62
-// and pick(2) takes index c from c << 63. Provider 3 is its stream.
 fn post_heal_script(duplicates: u64, replays: u64, delivered: u64) -> std.sim.world.Script {
     std.sim.world.Script(
         tail: None,
@@ -133,11 +118,8 @@ fn post_heal_script(duplicates: u64, replays: u64, delivered: u64) -> std.sim.wo
     )
 }
 
-/// bug: The safety checks pass and the event queue drains even though the standby never gets a reoffer.
-/// oracle: COMP-9 ReOffer. The heal-time obligation must expire with a reproducible deadline input even when no future deliveries remain.
 @test
 fn sim_fleet_post_heal_reoffer_suppressed() -> Result[(), ()] {
-    // A quiet Script draws no duplicates, no replays and a lost create.
     let script = std.sim.world.Script(tail: None, streams: [])
     let Error(failure) = placement_sim.check_post_heal(script, true) else {
         fail("suppressing the reoffer escaped the liveness checker")
@@ -178,12 +160,6 @@ fn sim_fleet_post_heal_reoffer_suppressed() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: every desk step recomputes every principal's head over all classes
-/// and connections, so a step that changes nothing costs O(P * C * Conn).
-/// oracle: a step that changes no share, class or connection recomputes no
-/// head; and 64 connections each asking once for (c % 8, c % 32) against
-/// 64 offers of eight per class to all 32 principals are granted exactly
-/// once each, in their own bucket, before the desk reports NoCredit.
 @test
 fn sim_fleet_desk_step_cost() -> Result[(), ()] {
     let mut shares: List[compute.desk.Share] = list.new()
@@ -335,7 +311,6 @@ fn unit_vector() -> compute.resources.Vector {
     )
 }
 
-// An independently constrained dimension must veto the whole class.
 fn no_over_admit() {
     let cost = unit_vector()
     for dimension in 0u64 .. 10 {

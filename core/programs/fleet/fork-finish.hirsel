@@ -93,7 +93,6 @@ fn resolve_fork_seat(
         || plan.point.binding != q.binding {
         return Ok(Error(SeatConflict))
     }
-    // The child's recorded home must be the pool its reservation offered.
     let Ok(pool) = pinned_pool_root(c.bucket.prefix, fleet_key(d), Some(clone(q.pool))) else {
         return Ok(Error(SeatUnavailable))
     }

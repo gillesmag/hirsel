@@ -1,21 +1,14 @@
-// G-103 "Fork links" laws L5-L7: the Catalog serves a fork transfer's links only on terms
-// it composes from its own rows when the journal helper asks `Next`, never on the launcher's
-// offer, and only the helper's verdict on the served transfer decides it.
-
 fn fork_attempt_of(q: operator.ForkSourceQuery) -> launcher.Attempt {
     let tag = bytebuf.view_inline(q.attempt, 0, 16)
     launcher.Attempt(hi: list.word_le(tag, 0), lo: list.word_le(tag, 8))
 }
 
-// Connect the journal helper on session 5 as a host does: it connects, then names the
-// stream plan the Catalog already recorded, which connecting clears.
 fn connect_journal(mut r: Rig) waits {
     let plan = clone(r.h.journal.plan)
     feed(mut r, [JournalConnected(5u64)])
     r.h.journal.plan = take plan
 }
 
-// Offer one transfer and ask the helper's `Next` for it.
 fn offer_fork(
     mut r: Rig,
     transfer: u64,
@@ -28,7 +21,6 @@ fn offer_fork(
     journal_of(mut r, Next)
 }
 
-// The decisions the Catalog sent the launcher for `transfer` since `from`.
 fn fork_decisions(r: Rig, from: u64, transfer: u64) -> List[Option[String]] {
     let mut seen: List[Option[String]] = list.new()
     for i in from .. list.len(r.asked) {
@@ -41,8 +33,6 @@ fn fork_decisions(r: Rig, from: u64, transfer: u64) -> List[Option[String]] {
     seen
 }
 
-// Drop `key` from the founder's charged place keys, or its pool keys when `pool`, as a
-// found offered before its charge commits would see them.
 fn uncharge_founder(mut r: Rig, attempt: launcher.Attempt, key: String, pool: bool) waits {
     let t = store.copy_env(r.h.t)
     let ran = store.run(
@@ -84,9 +74,6 @@ fn hub_refusal(
     option.unwrap(open_place_answer(r, hub, ask))
 }
 
-// L5: before the pin, a reader is served only on the Fleet-signed holder's Place in this
-// Catalog generation. A sibling Place or a stale generation gets no `ServeFork`, and the
-// fork ends with one terminal Denied (Hub 130, reason 0x04).
 @test
 fn catalog_serves_a_fork_reader_only_on_the_signed_holder(
     c: Clock,
@@ -123,10 +110,6 @@ fn catalog_serves_a_fork_reader_only_on_the_signed_holder(
     Ok(())
 }
 
-// L6: after the pin, the plan reads only the pinned parent with Place 0, and the found writes
-// exactly the charged keys under exactly the held number, with the helper connected
-// throughout. A found on any other child, or with a planned place or pool key not yet
-// charged (G-124 v1.3 §5.2 ruling (3)), ends the founder with Denied (Hub 132).
 @test
 fn catalog_serves_a_founder_only_the_charged_keys_on_the_held_child(
     c: Clock,
@@ -139,8 +122,6 @@ fn catalog_serves_a_founder_only_the_charged_keys_on_the_held_child(
     Ok(())
 }
 
-// A Pool child: the connected helper's custody is the job tenant's, so the reservation
-// pins its tag and the founder's packs are pool keys.
 fn pool_custody(mut r: Rig, job: runner.ForkHandoff) {
     let tag: Bytes = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     r.h.journal.custody = Some((string.from(job.grant.tenant), take tag))
@@ -236,7 +217,6 @@ fn founder_link_case(
         fail("L6: the served verdict was not acknowledged")
     }
     assert(fork_decisions(r, m, 2) == [None])
-    // A found on a child the Fleet does not hold is refused, and the founder ends.
     let Idle = offer_fork(mut r, 3, attempt, gen, held.place + 1, list.new()) else {
         fail("L6: a found was served on a child the Fleet does not hold")
     }
@@ -245,10 +225,6 @@ fn founder_link_case(
     close_rig(take r)
 }
 
-// L7: the helper's verdict decides only the transfer it was served. A pool or missing-link
-// verdict drops the transfer and records nothing: the launcher answers the dispatch empty,
-// and the next observation dispatches it exactly once more. An overlap is terminal (Hub
-// 130, Denied).
 @test
 fn catalog_retries_an_unserved_fork_only_for_a_transient_verdict(
     c: Clock,
@@ -265,7 +241,6 @@ fn catalog_retries_an_unserved_fork_only_for_a_transient_verdict(
         fail("L7: the signed holder's reader was not served")
     }
     assert(read.role == Read(place) && read.part == ["k"] && read.last)
-    // A verdict for another transfer decides nothing.
     let n = list.len(r.asked)
     let _ = journal_of(mut r, ForkUnserved(9, Overlap))
     assert(list.len(fork_decisions(r, n, 1)) == 0 && list.len(fork_decisions(r, n, 9)) == 0)
@@ -295,8 +270,6 @@ fn catalog_retries_an_unserved_fork_only_for_a_transient_verdict(
     Ok(())
 }
 
-/// bug: the Catalog resolves a fork child's pin to a root other than Fleet's (another prefix, another key or the pin's own hex as a root), so the founder writes the child's packs where Fleet's fork-finish refuses them.
-/// oracle: the root written by hand from v1.3 D-30/D-31 for the seed's prefix `fleet/` and the Fleet key `fleet_key()`; fork_finish_laws.hirsel's `fleet_finishes_a_pooled_fork_at_the_catalog_root` makes Fleet accept a child founded at the same literal.
 @test
 fn catalog_pool_root_is_the_fleet_root_for_its_seed(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 2u64)

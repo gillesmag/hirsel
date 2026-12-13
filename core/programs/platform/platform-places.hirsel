@@ -1,24 +1,3 @@
-// Module platform: the `places` service's frames (launch.md "The `places` service",
-// 9424 §11.3). Under A4, the Hub's own runner answers `ensure`, `remove`, and `list` from
-// the Hub's Store, and relays `seed` (from a class child), `retire`, `publish`, and
-// `upgrade` to the Catalog here.
-//
-// A request body is `request ‖ param ‖ scope` and a reply body `tag ‖ payload`, all words
-// u64 little-endian and every byte string a u64 length and its bytes:
-// - ensure `[1][key][seed]`, remove `[2][key]`, list `[3][0 | 1 after][limit]`, seed `[4]`,
-//   publish `[5][tree]`, upgrade `[6][key][fates]` and retire `[7][key][0 | 1 handed]`
-//   (core/places.hirsel writes ensure..upgrade; the runner writes retire);
-// - the Hub's runner asks the Catalog to admit each `ensure` before it registers the child
-//   (the reply is `Ok` alone or the refusal it answers with), and it appends to each publish
-//   it relays the templates its registry's children hold, `n` and that many hashes, after
-//   `template`: a held template is not evicted while a child that never woke names it;
-// - `param` is the position of the Hub's `Places` parameter, `scope` is `n` followed by
-//   that many key prefixes, and `template` is `n`, 0 or 1, followed by that many template
-//   hashes: the template `places.on` narrowed the grant to. The host answers `Denied` to
-//   an ask whose key does not start with every prefix, and lists only children whose key
-//   does;
-// - tags: 0 Ok, 1 Full `[kind][n]`, 2 Conflict, 3 Gone, 4 Denied, 5 Unavailable,
-//   6 Unpublished, 7 Uncompiled, 8 Red, 9 Invalid, 10 Busy, 11 Unsettled, 12 Failed.
 type PlaceField: send {
     start: u64,
     end: u64,
@@ -50,11 +29,8 @@ pub opaque type PlaceFrame: send {
     scope_start: u64,
     scope_count: u64,
     template: Option[PlaceField],
-    // The manager partition `places.in_pool` chose, or the one a scoped fork names in its
-    // grant check; never present on a retirement or a fork start.
     partition: Option[PlaceField],
     upgrade_previous: Option[PlaceField],
-    // A publish's held-by-children list: its count and where its first hash starts.
     claims_start: u64,
     claims_count: u64,
 }
@@ -71,7 +47,6 @@ const PLACE_DENIED: u8 = 4u8
 
 const PLACE_UNAVAILABLE: u8 = 5u8
 
-// The largest PlacesAnswered header plus the template hash's and describe's wire fields.
 const PUBLISH_ANSWER_OVERHEAD: u64 = 97u64
 
 fn place_word(b: Bytes, mut at: u64) -> Option[u64] noalloc {
@@ -97,7 +72,6 @@ fn field_bytes(b: Bytes, field: PlaceField) -> View[Bytes] in b noalloc {
     list.slice(b, field.start, field.end)
 }
 
-// A manager partition label: 1-64 bytes of `[a-z0-9][a-z0-9_-]*`.
 fn partition_label(b: Bytes, field: PlaceField) -> bool noalloc {
     let n = field.end - field.start
     if n == 0u64 || n > 64u64 {
@@ -113,8 +87,6 @@ fn partition_label(b: Bytes, field: PlaceField) -> bool noalloc {
     true
 }
 
-// Keep the wire bytes and validated offsets. Neither an owned field nor a scope list
-// is needed to dispatch the request. Seed and unknown kinds ignore the remaining bytes.
 pub fn place_frame(take frame: Bytes) -> Option[PlaceFrame] noalloc {
     if list.len(frame) == 0u64 {
         return None
@@ -264,7 +236,6 @@ pub fn place_frame(take frame: Bytes) -> Option[PlaceFrame] noalloc {
     ))
 }
 
-// The template hashes a relayed publish says the Hub's registered children hold.
 fn frame_claims(f: PlaceFrame) -> List[Bytes] {
     let mut out: List[Bytes] = list.new()
     let mut at = f.claims_start
@@ -294,7 +265,6 @@ fn put_place_bytes(mut out: Bytes, b: Bytes) {
     list.append(mut out, b)
 }
 
-// The launch carries the wildcard until the Hub registry resolves a birth's PlaceKey.
 fn class_front_origin(
     h: Host,
     hub: String,
@@ -334,7 +304,6 @@ fn place_tag(t: u8) -> Bytes {
     out
 }
 
-// The reply of a frame that is not a request: calling again is safe.
 pub fn place_unavailable() -> Bytes {
     place_tag(PLACE_UNAVAILABLE)
 }
@@ -353,7 +322,6 @@ pub fn retire_frame(key: Bytes, handed: Option[Bytes], param: u64) -> Bytes {
     list.put_word_le(mut out, param)
     list.put_word_le(mut out, 0u64)
     list.put_word_le(mut out, 0u64)
-    // A retirement resolves its Room from the stored birth, never a partition.
     list.push(mut out, 0u8)
     out
 }
@@ -381,7 +349,6 @@ pub fn decode_retire_reply(reply: Bytes) -> Option[Retired] noalloc {
     }
 }
 
-// Whether `key` starts with every prefix of the request's scope.
 fn in_scope(key: Bytes, f: PlaceFrame) -> bool noalloc {
     let mut at = f.scope_start
     for _ in 0 .. f.scope_count {
@@ -394,19 +361,12 @@ fn in_scope(key: Bytes, f: PlaceFrame) -> bool noalloc {
     true
 }
 
-// A `Denied` reply that names its cause.
 fn place_denied(why: String) -> Bytes {
     let mut out = place_tag(PLACE_DENIED)
     put_place_bytes(mut out, string.as_bytes(why))
     out
 }
 
-// Applies a relayed `places` request of child `c` (9424 §11.3):
-// - `AskSeed`: answered from the class child's cached GroupRow (`class_seed`, `class_key`).
-// - `KeyRetire`: retires the child's cache row / assignment and replies `Done` or `Lost`.
-// - `KeyEnsure`: the template admission the Hub's Runner asks before it registers a child.
-// - `AskPublish` / `KeyUpgrade`: open-class publication and upgrade.
-// - `remove`/`list` are answered locally by the Hub's Runner and denied here.
 fn places_asked(
     mut h: Host,
     c: launcher.Child,
@@ -427,7 +387,6 @@ fn places_asked(
         }
         return
     }
-    // A `0c` link (G-131 §4.1): refused only with a link's own statuses.
     if list.len(frame) > 0u64 && frame[0u64] == 12u8 {
         if let Error(tag) = issue_hub_link(mut h, c, n, param, frame, mut out) {
             let status = match tag {
@@ -529,7 +488,6 @@ fn places_asked(
     list.push(mut out, PlacesAnswered(clone(c), n, take body))
 }
 
-// A private Hub grant check carries the class tag and the launch's drop fence.
 fn current_fork_approval(
     h: Host,
     child: launcher.Child,
@@ -584,7 +542,6 @@ fn current_fork_approval(
     let Some((hi, lo)) = hub.store_id else {
         return Error(place_unavailable())
     }
-    // The fork's Room is the class line's, in the partition a scoped fork names.
     let partition: Option[runner.Partition] = match f.partition {
         Some(field) => match string.view_utf8(field_bytes(f.raw, field)) {
             Some(label) => Some(Chosen(string.from(label))),
@@ -626,8 +583,6 @@ fn fork_approval_reply(take checked: Result[runner.ForkApproval, Bytes]) -> Byte
     take reply
 }
 
-// Retires a class child at the Catalog via a `KeyRetire` ask (test helper mirroring the
-// Hub Runner's `retire_frame`).
 fn place_retire_for_test(
     mut h: Host,
     class: ClassId,
@@ -642,7 +597,6 @@ fn place_retire_for_test(
     (outcome, take out)
 }
 
-// A seed reply: `Ok`, the seed bytes, the application key and the PlaceKey.
 pub fn seed_reply(seed: Bytes, key: Bytes, place: String) -> Bytes {
     let mut out = place_tag(PLACE_OK)
     put_place_bytes(mut out, seed)
@@ -651,10 +605,6 @@ pub fn seed_reply(seed: Bytes, key: Bytes, place: String) -> Bytes {
     out
 }
 
-// Admits a Hub's `ensure` under the class's current template authority (9443 #10): `Ok` when
-// the class is fixed and names no template, or open and names a held one, otherwise the
-// refusal. While a publication of the class is in flight it may evict a template, so the
-// ensure is answered `Unavailable` and asks again.
 fn ensure_admission(h: Host, class: ClassId, f: PlaceFrame) -> Bytes waits {
     if option.is_some(publish_for(h, class)) {
         return place_unavailable()
@@ -669,9 +619,6 @@ fn ensure_admission(h: Host, class: ClassId, f: PlaceFrame) -> Bytes waits {
     }
 }
 
-// Checks open/fixed template approval for an `ensure` (`ensure_admission`, and
-// `places_harness`'s `ensure`) and `list`. Returns `None` when allowed, or `Some(reply_bytes)`
-// on refusal.
 pub fn harness_check_template(
     h: Host,
     class: ClassId,
@@ -719,7 +666,6 @@ fn hash_of(b: Bytes) -> Inline[u8, 32] {
     out
 }
 
-// The harness builds no source, so its template links no lock pin.
 fn harness_evidence(hash: Bytes, toolchain: Bytes) -> launcher.RootEvidence {
     launcher.RootEvidence(
         rules: 1u32,
@@ -855,9 +801,6 @@ pub fn harness_publish(
     take reply
 }
 
-// Validates and records a template touch for `places_harness`'s `upgrade` call.
-// The caller (`places_harness`) owns the Hub Store registry and checks scope / lookup /
-// updates `ChildRecord.template` when this returns `Ok(Moved)` (`[0, 0]`).
 pub fn harness_upgrade(
     mut h: Host,
     class: ClassId,
@@ -940,11 +883,6 @@ fn harness_describe(digest: Bytes) -> Bytes {
     result.unwrap(runner.encode_describe(desc))
 }
 
-// A held template is catalog authority for a child. The launcher reserves the
-// assembly until the transaction that charges and records this row is durable. `bindings`
-// are the template's verified bindings, which authorize it against its class line; `grants`
-// is its launcher grant diff, the text an upgrade approves. `evidence` is the compiler's
-// receipt for this source's every lock pin.
 pub type HeldTemplate: codec + send {
     generation: Inline[u8, 32],
     asset_bytes: u64,
@@ -985,7 +923,6 @@ type ClassPublication {
     stage: PublishStage,
     calls: List[PlaceCaller],
     deadline: u64,
-    // The templates the Hub's registered children hold, as its runner relayed them.
     claimed: List[Bytes]
 }
 
@@ -1204,7 +1141,6 @@ fn hash_is(h: Inline[u8, 32], b: Bytes) -> bool {
     true
 }
 
-// The receipt is this template's: its rules, source body, recipe and toolchain.
 fn evidence_bound(t: HeldTemplate) -> bool {
     let e = view t.evidence
     e.rules == 1u32
@@ -1214,9 +1150,6 @@ fn evidence_bound(t: HeldTemplate) -> bool {
         && hash_is(e.toolchain, digest_of(t.gate.toolchain))
 }
 
-// A held release stays eligible only while its own receipt binds it, every pin it did not
-// supply as a checked zero-authority library is an approved root, and its verified grants
-// fit the class.
 fn template_allowed(
     template: HeldTemplate,
     asset_bytes: u64,
@@ -1620,8 +1553,6 @@ fn publish_admitted(
         describe: list.new(),
         used: 0u64,
     )
-    // The launcher checked this receipt against what it staged; one for another build is a
-    // fault, not a refusal of the tree.
     if !evidence_bound(held) {
         publish_finish(mut h, i, place_unavailable(), mut out)
         return

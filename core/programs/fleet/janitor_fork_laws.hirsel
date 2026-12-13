@@ -1,7 +1,3 @@
-// Focused laws exercising `fleet_janitor`'s real `serve_fork` handler (`janitor_main.hirsel`)
-// over a real loopback S3 service, a real `store.JournalService`, and a real `journal_wire`
-// Catalog connection.
-
 type JanitorS3Loopback: send {
     listener: Listener,
     service: s3.sim.Loopback,
@@ -82,7 +78,6 @@ fn run_catalog_script(take job: CatalogScript) -> () waits {
     let mut seen: List[platform.journal_wire.Ask] = list.new()
     let attempt: Inline[u8, 16] = [7u8; 16]
 
-    // 1. Multi-part Read(11): two parts, ForkPart(11) ack between them, then ForkServed(11).
     let Next = read_ask(mut r) else {
         fail("janitor_serve_fork: expected Next for case 1")
     }
@@ -126,7 +121,6 @@ fn run_catalog_script(take job: CatalogScript) -> () waits {
     list.push(mut seen, read_ask(mut r))
     send_answer(mut w, Done)
 
-    // 2. Missing transfer 12 -> ForkUnserved(12, Missing).
     let Next = read_ask(mut r) else {
         fail("janitor_serve_fork: expected Next for case 2")
     }
@@ -150,7 +144,6 @@ fn run_catalog_script(take job: CatalogScript) -> () waits {
     list.push(mut seen, read_ask(mut r))
     send_answer(mut w, Done)
 
-    // 3. Malformed terms (Read(0)) on transfer 13 -> ForkUnserved(13, Malformed).
     let Next = read_ask(mut r) else {
         fail("janitor_serve_fork: expected Next for case 3")
     }
@@ -174,7 +167,6 @@ fn run_catalog_script(take job: CatalogScript) -> () waits {
     list.push(mut seen, read_ask(mut r))
     send_answer(mut w, Done)
 
-    // 4. Live slot collision on Place 33 (transfer 14) -> ForkUnserved(14, Live).
     let Next = read_ask(mut r) else {
         fail("janitor_serve_fork: expected Next for case 4")
     }
@@ -198,8 +190,6 @@ fn run_catalog_script(take job: CatalogScript) -> () waits {
     list.push(mut seen, read_ask(mut r))
     send_answer(mut w, Done)
 
-    // 4b. A pool root this helper's custody does not hold (it has none) on transfer 16 ->
-    // ForkUnserved(16, Malformed), never served.
     let Next = read_ask(mut r) else {
         fail("janitor_serve_fork: expected Next for case 4b")
     }
@@ -225,8 +215,6 @@ fn run_catalog_script(take job: CatalogScript) -> () waits {
     list.push(mut seen, read_ask(mut r))
     send_answer(mut w, Done)
 
-    // 4c. Parts that disagree on the pool (none, then a root) on transfer 17 ->
-    // ForkUnserved(17, Malformed).
     let Next = read_ask(mut r) else {
         fail("janitor_serve_fork: expected Next for case 4c")
     }
@@ -272,7 +260,6 @@ fn run_catalog_script(take job: CatalogScript) -> () waits {
     list.push(mut seen, read_ask(mut r))
     send_answer(mut w, Done)
 
-    // 5. Mismatched continuation transfer ID (15 -> 99) -> serve_fork closes with Error(()).
     let Next = read_ask(mut r) else {
         fail("janitor_serve_fork: expected Next for case 5")
     }
@@ -316,10 +303,6 @@ fn run_catalog_script(take job: CatalogScript) -> () waits {
     let _ = channel.send(out, take seen)
 }
 
-/// Exercises `fleet_janitor`'s real `poll`/`serve_fork` handler against a live loopback S3
-/// server and `store.JournalService`: multi-part terms accumulation and enforcement on the
-/// served links, Missing transfer, Malformed terms, Live slot refusal, and mismatched
-/// continuation transfer rejection.
 @test
 fn fleet_janitor_serve_fork_enforces_terms_and_refusals(
     c: Clock,
@@ -438,7 +421,6 @@ fn fleet_janitor_serve_fork_enforces_terms_and_refusals(
         failures: cli_support.bucket_log("hirsel fleet janitor"),
     )
 
-    // Case 1: multi-part Read(11) served and enforced on both links.
     let (take p11_worker, take p11_helper) = janitor_socket_pair(n, c)
     let (take c11_worker, take c11_helper) = janitor_socket_pair(n, c)
     map.insert(
@@ -496,10 +478,8 @@ fn fleet_janitor_serve_fork_enforces_terms_and_refusals(
     drop(take place_cli)
     drop(take code_cli)
 
-    // Case 2: transfer 12 missing -> ForkUnserved(12, Missing).
     assert(poll(mut h) == Ok(true))
 
-    // Case 3: malformed terms (Read(0)) -> ForkUnserved(13, Malformed).
     let (take _p13_w, take p13_h) = janitor_socket_pair(n, c)
     let (take _c13_w, take c13_h) = janitor_socket_pair(n, c)
     map.insert(
@@ -509,15 +489,12 @@ fn fleet_janitor_serve_fork_enforces_terms_and_refusals(
     )
     assert(poll(mut h) == Ok(true))
 
-    // Case 4: live slot at fleet/place/33/ -> Found(33) returns ForkUnserved(14, Live).
     let live_slot = result.unwrap(store.journal_slot(mut h.service, "fleet/place/33/"))
     let (take _p14_w, take p14_h) = janitor_socket_pair(n, c)
     map.insert(mut h.queued_forks, 14u64, runner.ForkLinks(place: take p14_h, code: None))
     assert(poll(mut h) == Ok(true))
     drop(take live_slot)
 
-    // Cases 4b and 4c: a pool root the custody does not hold, and parts disagreeing on the
-    // pool, are refused Malformed.
     for transfer in [16u64, 17u64] {
         let (take _pw, take ph) = janitor_socket_pair(n, c)
         let (take _cw, take ch) = janitor_socket_pair(n, c)
@@ -529,7 +506,6 @@ fn fleet_janitor_serve_fork_enforces_terms_and_refusals(
         assert(poll(mut h) == Ok(true))
     }
 
-    // Case 5: mismatched continuation transfer ID -> poll returns Error(()).
     let (take _p15_w, take p15_h) = janitor_socket_pair(n, c)
     let (take _c15_w, take c15_h) = janitor_socket_pair(n, c)
     map.insert(

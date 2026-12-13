@@ -1,13 +1,3 @@
-// Laws of `deploy.assets` over the platform law rig: staging gates release admission
-// (docs/spec/cli.md, B10), and the staged generation is what the release's starts serve
-// (docs/spec/hcfg.md, VC-04).
-// B10 static-asset staging law:
-// 1. A Begin carrying `assets: Some(...)` opens `StageAssets` on the launcher before `Admit`,
-//    relays `AssetsNeed` -> `NeedAnswer(AssetBlobKey)`, relays `DataAsk`/`EndAsk` ->
-//    `StageAssetsData`/`StageAssetsEnd`, and on `AssetsStaged` resets the admission deadline and
-//    opens release `Admit` with a fresh attempt.
-// 2. Changing `assets` on a subsequent deploy does NOT fail `same_bindings` and busts `AlreadyAt`.
-// 3. Invalid asset manifest (path traversal `../escape`) is refused immediately before `StageAssets`.
 @test
 fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -40,7 +30,6 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
             false,
         ),
     )
-    // Must emit StageAssets first and NOT Admit yet.
     expect(admits(r) == 0u64, "B10: Admit opened before StageAssets completed")
     let mut stage_attempt: Option[launcher.Attempt] = None
     for req in r.asked {
@@ -60,7 +49,6 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
     let Some(a1) = stage_attempt else {
         fail("B10: StageAssets was not emitted")
     }
-    // Launcher requests the missing blob -> host forwards NeedAnswer(AssetBlobKey).
     let need_ev: List[launcher.Event] = [AssetsNeed(a1, [clone(blob_hash)], true)]
     feed(mut r, take need_ev)
     let mut saw_asset_need = false
@@ -74,7 +62,6 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
         }
     }
     expect(saw_asset_need, "B10: AssetsNeed did not forward NeedAnswer(AssetBlobKey)")
-    // Operator streams DataAsk + EndAsk -> host relays StageAssetsData + StageAssetsEnd.
     let asked_before = list.len(r.asked)
     send(mut r, 401u64, DataAsk(clone(d), a1, b"hello-svelte-kit"))
     send(mut r, 401u64, EndAsk(clone(d), a1))
@@ -92,7 +79,6 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
         }
     }
     expect(saw_data && saw_end, "B10: DataAsk/EndAsk did not relay StageAssetsData/End")
-    // Advance clock before AssetsStaged -> release Admit gets a fresh attempt and fresh deadline!
     let after_assets = T0 + 250000u64
     r.now = Now(wall_ms: after_assets, mono_ns: r.now.mono_ns)
     let staged_ev: List[launcher.Event] = [AssetsStaged(a1, bytes_of(32u64, 7u8))]
@@ -106,7 +92,6 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
             && deadline2 == after_assets + DEFAULT_ADMISSION_MS,
         "B10: release Admit did not receive fresh attempt and reset deadline",
     )
-    // Verify release_desired_digest changes when assets change (busting AlreadyAt) while same_bindings passes.
     let g_row = option.unwrap(must(group_row(r.h, "web"), "web row"))
     let mut spec_a = fixture_policy(r, "web")
     spec_a.assets = Some(clone(manifest))
@@ -131,7 +116,6 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
             != release_desired_digest("web", spec_b, list.new(), list.new()),
         "B10: changing assets did not change release_desired_digest",
     )
-    // Negative control: path traversal in asset manifest is rejected immediately before StageAssets.
     let mut bad_r = rig(c, rnd, 4u64)
     add(mut bad_r, "bad", "t")
     let bad_target = must(subject_of(bad_r.h, "bad"), "observe bad")
@@ -166,10 +150,6 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
     Ok(())
 }
 
-// VC-04: the generation `AssetsStaged` names is what the release's starts serve. A first
-// deploy's genesis serves it; NEW's helpers, candidate and recovery probe serve NEW's while
-// OLD keeps its own; an install records NEW's, and an abandoned deploy restores OLD's. A hop
-// that drops or swaps one serves a release with another release's assets.
 @test
 fn staged_assets_follow_the_release(c: Clock, rnd: Random) -> Result[(), ()] waits {
     first_deploy_serves_its_assets(c, rnd)
@@ -184,15 +164,12 @@ fn staged_assets_follow_the_release(c: Clock, rnd: Random) -> Result[(), ()] wai
         "VC-04: the installed group does not record NEW's generation",
     )
     unplug(mut i)
-    // Lost with the cutover forwarded and the store still at OLD: NEW's probe is refused,
-    // OLD's pair is probed, and its open abandons NEW with OLD's generation restored.
     let (lost, _) = staged_cut(c, rnd, old_staged, staged)
     let mut back = restart_bare(take lost, 4u64)
     expect(
         serves(last_serving_assets(back), staged),
         "VC-04: NEW's recovery probe does not serve NEW's generation",
     )
-    // V-04: while recovery may still select either release, a collection keeps both.
     expect(
         catalog_roots_hold(back, staged) && catalog_roots_hold(back, old_staged),
         "V-04: an undecided deploy does not root both releases' generations",
@@ -213,8 +190,6 @@ fn staged_assets_follow_the_release(c: Clock, rnd: Random) -> Result[(), ()] wai
     Ok(())
 }
 
-// A Register whose release stages `deploy.assets`: its genesis serves the staged generation,
-// and the first install records it.
 fn first_deploy_serves_its_assets(c: Clock, rnd: Random) waits {
     let staged = bytes_of(32u64, 9u8)
     let mut r = rig(c, rnd, 4u64)
@@ -244,8 +219,6 @@ fn first_deploy_serves_its_assets(c: Clock, rnd: Random) waits {
     unplug(mut r)
 }
 
-// A group serving OLD at gen 1 with `old_staged`, and a deploy of NEW staging `staged`
-// prepared and forwarded: NEW's candidate started and OLD holds the cutover. Gives OLD.
 fn staged_cut(
     c: Clock,
     rnd: Random,
@@ -299,7 +272,6 @@ fn staged_cut(
     r.conn = conn
     let staged_ev: List[launcher.Event] = [AssetsStaged(staging_attempt(r), clone(staged))]
     feed(mut r, take staged_ev)
-    // V-04: before its deploy row exists, only the request roots the staged generation.
     expect(
         catalog_roots_hold(r, staged),
         "V-04: a request staged before its deploy row does not root its generation",
@@ -327,7 +299,6 @@ fn staged_cut(
         helper_child(old, PrepareMode(a, "export-1", list.new())),
         plan_bytes(operator.no_triggers()),
     )
-    // NEW's helpers run NEW's release, so they serve NEW's generation.
     for l in r.sent {
         match l.mode {
             PreviewMode(_, _)
@@ -397,7 +368,6 @@ fn group_assets(r: Rig, name: String) -> Option[Bytes] waits {
     }
 }
 
-// Whether the host's collection roots name the generation `want`.
 fn catalog_roots_hold(r: Rig, want: Bytes) -> bool waits {
     match catalog_roots(r.h, 0u64) {
         Ok(roots) => list.contains(roots, want),
@@ -412,8 +382,6 @@ fn serves(assets: Option[Bytes], want: Bytes) -> bool {
     }
 }
 
-// V-04: each deploy row that may still start NEW roots NEW's generation by itself, with
-// the request that staged it no longer naming it.
 fn deploys_root_new_generation(c: Clock, rnd: Random, old_staged: Bytes, staged: Bytes) waits {
     let (cut, _) = staged_cut(c, rnd, old_staged, staged)
     let mut r = take cut
@@ -439,8 +407,6 @@ fn deploys_root_new_generation(c: Clock, rnd: Random, old_staged: Bytes, staged:
     unplug(mut r)
 }
 
-// Set group `g`'s deploy row to `outcome` and clear the generation request `d` staged, so
-// only the deploy row can root NEW's generation.
 fn only_deploy_holds(mut r: Rig, d: Bytes, take outcome: DeployOutcome) waits {
     let made = {
         let t = view r.h.t

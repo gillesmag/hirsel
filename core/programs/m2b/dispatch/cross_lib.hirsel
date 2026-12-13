@@ -31,7 +31,6 @@ pub fn echo_code() -> StaticFn[fn(Bytes) -> Result[Bytes, Capacity]] {
     code.describe(echo)
 }
 
-// Hook D: a generic registration adapter may take an owned typed argument.
 pub fn typed_call[A: codec, R: codec](
     f: StaticFn[fn(take A) -> Result[R, Capacity]],
     take a: A,

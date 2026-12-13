@@ -1,6 +1,3 @@
-// Laws of Fleet NetAllowances and NodeNetCapabilities placement enforcement
-// (P3 NET-1 Rewrite Slice S6, Law 7, docs/spec/fleet.md FLT-4, docs/spec/net.md NET-1a).
-
 const MIB: u64 = 1048576u64
 
 fn net_placement(
@@ -59,19 +56,6 @@ fn set_worker_caps(
     }
 }
 
-/// bug: Fleet admits a Place declaring `busy_poll_us > 0 || hw_timestamps` into a packed Room,
-/// places it onto a node lacking `hw_timestamps` or with `busy_poll_us_max < requested`, or
-/// returns the wrong refusal class (`InvalidClass` / `"NetCapability"`).
-/// oracle: P3 Law 7 and FLT-4 "Network allowances and capabilities".
-/// (a) `NetAllowances { tcp_kernel_bytes: 64 MiB, udp_kernel_bytes: 0, busy_poll_us: 50,
-/// hw_timestamps: true }` with `Room::Pool(Static("shared"))` is refused `InvalidRequest`
-/// (`InvalidClass`) without mutating `fleet.places`; explicit `tcp_kernel_bytes: 64 MiB` with
-/// `busy_poll_us: 0, hw_timestamps: false` is permitted in `Room::Pool(Static("shared"))` when
-/// funded. (b) With node 1 lacking `hw_timestamps` and node 2 having `busy_poll_us_max: 25`,
-/// pinned placements onto node 1 or node 2 and automatic placement all refuse with
-/// `PlacementDenied(InvalidClass, "NetCapability")` and zero mutated rows. (c) Raising node 2's
-/// volatile report to `busy_poll_us_max: 50, hw_timestamps: true` lets automatic placement skip
-/// unqualified node 1 and deploy onto node 2.
 @test
 fn fleet_net_allowances_forces_process_and_checks_capabilities(
     network: Net,
@@ -108,7 +92,6 @@ fn fleet_net_allowances_forces_process_and_checks_capabilities(
 
     let before = result.unwrap(live.control_bytes(cl.db, cl.control))
 
-    // (a) busy_poll_us > 0 || hw_timestamps refuses Room::Pool at placement.
     let DeployRefused(
         InvalidRequest,
     ) = operator_ask(
@@ -126,8 +109,6 @@ fn fleet_net_allowances_forces_process_and_checks_capabilities(
         fail("busy_poll_us/hw_timestamps must refuse Room::Pool")
     }
 
-    // (b) Pinned placement onto node 1 (lacks hw_timestamps) and node 2 (busy_poll_us_max < 50)
-    // and automatic placement all refuse with PlacementDenied(InvalidClass, "NetCapability").
     let mut round: live.PlaceRound[
         u64,
     ] = result.unwrap(live.round_open(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub))
@@ -184,7 +165,6 @@ fn fleet_net_allowances_forces_process_and_checks_capabilities(
     }
     assert(result.unwrap(live.control_bytes(cl.db, cl.control)) == before)
 
-    // Explicit tcp_kernel_bytes > 0 WITHOUT busy_poll_us/hw_timestamps is permitted in Room::Pool.
     let Deployed(
         1,
         6,
@@ -204,7 +184,6 @@ fn fleet_net_allowances_forces_process_and_checks_capabilities(
     }
     assert(live.node_charged_net(cl.control, 1) == (64u64 * MIB, 0u64))
 
-    // (c) Qualifying node 2 lets automatic placement skip unqualified node 1 and pick node 2.
     let qualified = platform.operator.NodeNetCapabilities(
         tcp_kernel_bytes_total: 128u64 * MIB,
         udp_kernel_bytes_total: 0u64,
@@ -225,19 +204,6 @@ fn fleet_net_allowances_forces_process_and_checks_capabilities(
     move_done(take cl)
 }
 
-/// bug: Controller fails to enforce additive `tcp_kernel_bytes`/`udp_kernel_bytes` capacity
-/// across batched Placements in one turn, across moves (open permits + incumbent), or after
-/// reconstructing its in-memory ledger from committed rows at controller start.
-/// oracle: P3 Law 7 and FLT-4 "Network allowances and capabilities".
-/// (a) Node 1 offers 128 MiB TCP / 32 MiB UDP and node 2 offers 64 MiB TCP / 32 MiB UDP, both
-/// with `busy_poll_us_max: 50, hw_timestamps: true`. Three 64 MiB TCP / 16 MiB UDP Placements
-/// pinned to node 1 in a single batched turn accept the first two and refuse the third with
-/// `PlacementDenied(FullClass, "NetAllowance")`. (b) Rebuilding in-memory counts via
-/// `places_open` preserves exact `(128 MiB, 32 MiB)` charged bytes on node 1. (c) Moving
-/// Place 1 (64 MiB) to node 2 succeeds and charges node 2's 64 MiB budget immediately while the
-/// permit is open, so moving Place 2 (64 MiB) onto node 2 refuses with `NetAllowance`
-/// (`FullClass`); after Place 1 settles on node 2, node 1's charged TCP drops to 64 MiB and
-/// admits a new 64 MiB Placement.
 @test
 fn fleet_net_allowances_additive_ledger_across_batch_moves_and_restart(
     network: Net,
@@ -267,7 +233,6 @@ fn fleet_net_allowances_additive_ledger_across_batch_moves_and_restart(
         hw_timestamps: true,
     )
 
-    // (a) Single batched turn: 2 x 64 MiB succeed, 3rd 64 MiB refuses FullClass("NetAllowance").
     let mut round: live.PlaceRound[
         u64,
     ] = result.unwrap(live.round_open(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub))
@@ -326,13 +291,9 @@ fn fleet_net_allowances_additive_ledger_across_batch_moves_and_restart(
     assert(why == "NetAllowance")
     assert(live.node_charged_net(cl.control, 1) == (128u64 * MIB, 32u64 * MIB))
 
-    // (b) Reconstruct in-memory ledger from committed rows at controller start.
     result.unwrap(live.places_open(mut cl.control, mut cl.deliveries, cl.db))
     assert(live.node_charged_net(cl.control, 1) == (128u64 * MIB, 32u64 * MIB))
 
-    // (c) Bind Places 1 & 2 on node 1, move Place 1 to node 2 (charges node 2's 64 MiB),
-    // verify moving Place 2 onto node 2 refuses NetAllowance, then settle Place 1 and verify
-    // node 1's refunded 64 MiB admits a new Place.
     genesis_on(mut cl, clock, random, 1, 1)
     genesis_on(mut cl, clock, random, 2, 1)
     wait_bound(mut cl, clock, random, 1, 1)
@@ -366,14 +327,6 @@ fn fleet_net_allowances_additive_ledger_across_batch_moves_and_restart(
     move_done(take cl)
 }
 
-/// bug: Drain degrades a Place requiring `hw_timestamps` or `busy_poll_us` onto an unqualified
-/// node when no qualified destination exists.
-/// oracle: P3 Law 7 and FLT-4 "Network allowances and capabilities". Place 1 declares
-/// `NetAllowances { tcp_kernel_bytes: 64 MiB, busy_poll_us: 50, hw_timestamps: true }` and
-/// Place 2 declares default allowances, both bound on qualified node 1 while node 2 lacks
-/// `hw_timestamps`. Draining node 1 moves Place 2 onto node 2, leaves Place 1 seated on node 1
-/// with zero permits onto unqualified node 2 (`completed == false, held == 1`), and completes
-/// once node 2 reports qualified capabilities.
 @test
 fn fleet_net_allowances_drain_never_degrades_onto_unqualified_node(
     network: Net,
@@ -436,7 +389,6 @@ fn fleet_net_allowances_drain_never_degrades_onto_unqualified_node(
     assert(!st.completed && st.held == 1 && drain_of(cl, 2).incoming_permits == 0)
     assert(live.route(cl.control, cl.db, 1) == Some((1u64, 1u64)))
 
-    // Qualifying node 2 allows drain to finish cleanly without degradation.
     set_worker_caps(mut cl, clock, random, qualified, qualified)
     let start = host.mono_ns(clock)
     while !drain_of(cl, 1).completed {
@@ -478,7 +430,6 @@ fn link_poll(
     result.unwrap(task.join(take poll))
 }
 
-// Drive the real link in place of worker 1 and wait for a new receipt, even for identical data.
 fn deliver_link_sample(mut cl: MoveCluster, sample: fleet_link.NodeSample, now: u64) waits {
     let clock = cl.clock
     let random = cl.random
@@ -502,9 +453,6 @@ fn deliver_link_sample(mut cl: MoveCluster, sample: fleet_link.NodeSample, now: 
     }
 }
 
-/// bug: Repeating a cached report kept a host eligible indefinitely after its polls failed.
-/// oracle: FLT-4. The authenticated link stays healthy, but a pinned placement fails after
-/// six seconds without a node sample. The next successful poll restores the same capacity.
 @test
 fn fleet_link_sample_expires_while_connected(
     network: Net,
@@ -516,7 +464,6 @@ fn fleet_link_sample_expires_while_connected(
     cl.offline1 = true
     let mut catalog = fleet_host(clock, random, 1, 6, "sample")
     let mut listener = result.unwrap(host.listen_unix(network, "host", "fleet-link.sock", 8u16))
-    // Advance only the link's boot time. The controller and authenticated transport run live.
     let mut sample: fleet_link.NodeSample = Unknown
     let first = link_poll(cl, mut listener, mut catalog, true)
     let origin = 42u64
@@ -535,8 +482,6 @@ fn fleet_link_sample_expires_while_connected(
     ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, Some(1), "early", false))) else {
         fail("a failed poll discarded a still-fresh sample")
     }
-    // Even the last nanosecond of eligibility elapses on the controller by placement.
-    // Use a distinct request each time so no previous refusal can answer the next attempt.
     for (id, age) in [(2u8, 5999999999u64), (3u8, 6000000000u64), (4u8, 7000000000u64)] {
         deliver_link_sample(mut cl, sample, origin + age)
         assert(host_links.connected(cl.root.hub, 1) && host_links.health(cl.root.hub, 1) == Healthy)
@@ -559,10 +504,6 @@ fn fleet_link_sample_expires_while_connected(
     move_done(take cl)
 }
 
-/// bug: The Fleet link advertised zero network capacity even when the host funded a Place.
-/// oracle: FLT-4. The host's four-slot report replaces the two-slot worker's report. A pinned
-/// Place can consume the exact TCP, UDP, poll and timestamp allowances. One more TCP byte
-/// refuses NetAllowance without committing another Place.
 @test
 fn fleet_link_placement_at_network_capacity(
     network: Net,

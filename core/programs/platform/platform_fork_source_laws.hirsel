@@ -20,7 +20,6 @@ fn admitted_bucket_fork(
     admitted_bucket_fork_with(c, rnd, None)
 }
 
-// As `admitted_bucket_fork`, with the class pinned to `identity` and its image when given.
 fn admitted_bucket_fork_with(
     c: Clock,
     rnd: Random,
@@ -156,8 +155,6 @@ fn catalog_settles_only_the_seat_resolved_for_its_fork(
     assert(catalog_version(r) == after_settle)
     let current = next_fork_query(mut r)
     assert(current.round > q.round && current.job_generation == q.job_generation)
-    // The test holder reports a settled head on its authenticated child stream.
-    // Replaying the same bytes from the other seated child must issue no read.
     let mut head: Bytes = list.with_capacity(152)
     list.put_word_le(mut head, current.expected.hi)
     list.put_word_le(mut head, current.expected.lo)
@@ -314,8 +311,6 @@ fn catalog_relays_only_the_current_holder_settlement_refusal(
     Ok(())
 }
 
-// Drive the source query to a settled holder and pin `point`; returns the query.
-// Settle the source and return the point reads the Catalog then asks for.
 @test
 fn catalog_refuses_to_stage_from_the_wrong_room(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (take base, handoff, _, _, hub, _) = admitted_bucket_fork(c, rnd)
@@ -458,7 +453,6 @@ fn settle_and_pin_bucket_at(
 fn catalog_promotable_cut_waits_for_a_signed_pin(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (take base, handoff, _, issuer, hub, place) = admitted_bucket_fork(c, rnd)
     let mut r = take base
-    // The original fork and both resolve readers still own their scratch charges.
     set_resolve_workers(mut r, handoff.grant.tenant, 4)
     let (fork, point, _) = settle_and_pin_bucket(mut r, rnd, issuer, place)
     let mut ask = runner.CutResolveAsk(
@@ -513,8 +507,6 @@ fn catalog_promotable_cut_waits_for_a_signed_pin(c: Clock, rnd: Random) -> Resul
     let CutPinNeedAnswer(None, None) = view r.got[n].answer else {
         fail("Catalog relayed an unexpected cut pin request")
     }
-    // A vanished parent relays the same scope. The three Fleet answers must
-    // settle the Catalog's pending Find before another resolve can run.
     r.h.journal.custody = Some((string.from(handoff.grant.tenant), [4u8; 16]))
     let cut = result.unwrap(places.cut_id_of_bytes(harness_cut()))
     ask.source = None
@@ -634,8 +626,6 @@ fn catalog_promotable_cut_waits_for_a_signed_pin(c: Clock, rnd: Random) -> Resul
     Ok(())
 }
 
-// A signed Open decides which source the Catalog can read. A staged source
-// uses the same dispatch with a live parent and after the parent has retired.
 @test
 fn catalog_cut_fork_chooses_only_the_source_open_authorized(
     c: Clock,
@@ -890,8 +880,6 @@ fn catalog_reconciles_the_pinned_bucket_number(c: Clock, rnd: Random) -> Result[
             && !has_group(again, next.group)
             && launches(again, next.group) == 0,
     )
-    // Fleet may already have charged this number when the Hub withdraws. The
-    // reopened Catalog must recover the proof even if the original reply was lost.
     assert(retire_child_on(mut again, next.group, Some(clone(handoff.grant.catalog))) == Done)
     let QuotaAnswer(
         _,
@@ -1034,9 +1022,6 @@ fn founder_reply(job: Bytes, outcome: runner.BucketFoundation) -> Bytes {
     raw
 }
 
-// The pin dispatches the plan on the parent at once. No grant on the child's
-// Place leaves before the Fleet holds P, and the one that does names exactly
-// the planned keys under exactly P, again after a restart that lost its reply.
 @test
 fn catalog_charges_founder_keys_before_the_grant(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (take base, handoff, _, issuer, _, place) = admitted_bucket_fork(c, rnd)
@@ -1059,7 +1044,6 @@ fn catalog_charges_founder_keys_before_the_grant(c: Clock, rnd: Random) -> Resul
     )
     let gen = r.h.node.incarnation
     let keys: List[String] = ["restore-reservation", "head", "p-1"]
-    // A reply for another job, generation or Place changes nothing.
     let version = catalog_version(r)
     let mut other = clone(plan.job)
     list.push(mut other, 0u8)
@@ -1103,7 +1087,6 @@ fn catalog_charges_founder_keys_before_the_grant(c: Clock, rnd: Random) -> Resul
                 && ask.job == plan.job,
         )
     }
-    // Crash after the grant left: the reopened Catalog re-drives the same charge.
     let mut again = restart_with(take r, bucket_settings())
     stream_host(mut again)
     let k = list.len(again.asked)
@@ -1116,7 +1099,6 @@ fn catalog_charges_founder_keys_before_the_grant(c: Clock, rnd: Random) -> Resul
     for ask in redriven {
         assert(ask.place == held.place && ask.keys == keys)
     }
-    // Lost scratch: plan the same point again; the new grant covers the union.
     let lost: runner.BucketFoundation = ReadPinnedSource
     let replanned = apply(
         mut again,
@@ -1135,7 +1117,6 @@ fn catalog_charges_founder_keys_before_the_grant(c: Clock, rnd: Random) -> Resul
     )
     let regrant = founder_asks(widened, 0, attempt)
     assert(list.len(regrant) == 1 && regrant[0].place == held.place && regrant[0].keys == more)
-    // A terminal refusal ends dispatch and drains the founder's scratch.
     let refused: runner.BucketFoundation = BucketFoundationRefused(Conflict)
     let ended = apply(
         mut again,
@@ -1190,8 +1171,6 @@ fn catalog_wakes_the_parked_local_fork_holder(c: Clock, rnd: Random) -> Result[(
     Ok(())
 }
 
-// The caller left after the Busy handoff. A scoped reader's denial must stop the
-// Fleet's work and remain available to the Hub's disposition probe.
 @test
 fn catalog_settles_a_denied_bucket_reader_after_handoff(
     c: Clock,
@@ -1233,17 +1212,12 @@ fn catalog_settles_a_denied_bucket_reader_after_handoff(
     Ok(())
 }
 
-// A host without a scoped Bucket broker answers a point read or a founder with the
-// dispatch digest alone. That ends the fork with one Unsupported answer to the Hub,
-// before or after the pin, and nothing is dispatched again; an empty answer (the
-// worker was busy) is still retried.
 @test
 fn catalog_ends_a_bucket_fork_the_host_cannot_broker(
     c: Clock,
     rnd: Random,
 ) -> Result[(), ()] waits {
     let unsupported: places.ForkRefused = Unsupported
-    // Before the pin.
     let (take base, handoff, serial, issuer, hub, place) = admitted_bucket_fork(c, rnd)
     let mut r = take base
     let (q, reads) = settle_bucket(mut r, rnd, issuer, place)
@@ -1251,7 +1225,6 @@ fn catalog_ends_a_bucket_fork_the_host_cannot_broker(
     let ReadForkPoint(_, _, attempt, gen, _, _, _, selection, _) = clone(reads[0]) else {
         fail("no point read")
     }
-    // The Fleet's next observation of the source is what dispatches a point read again.
     let state: operator.ForkSourceState = ForkHolder(place, q.node, q.incarnation, 1)
     let _ = apply(mut r, Got(ForkPointRead(attempt, gen, b"")))
     let n = list.len(r.asked)
@@ -1267,7 +1240,6 @@ fn catalog_ends_a_bucket_fork_the_host_cannot_broker(
     let refused = option.unwrap(open_place_answer(r, hub, 42))
     assert(refused[0] == 130u8 && list.slice(refused, 41, list.len(refused)) == b"\x12")
     close_rig(take r)
-    // After the pin: the founder's plan on the parent.
     let (take again, handoff2, serial2, issuer2, hub2, place2) = admitted_bucket_fork(c, rnd)
     let mut r2 = take again
     let (q, _, pinned) = settle_and_pin_bucket(mut r2, rnd, issuer2, place2)
@@ -1312,10 +1284,6 @@ fn catalog_ends_a_bucket_fork_the_host_cannot_broker(
 
 type FinishCase = FleetOrders | FleetOrdersOnArrival | FleetConflicts
 
-// The founder's verified claim alone publishes nothing: the Catalog asks the Fleet to finish
-// the fork, the Hub answers 131 only after the Fleet's signed restored order, and the Hub's
-// ChildSeated, asked again after a lost answer, seats exactly one group, drains the founder and
-// withdraws no number. A signed SeatConflict instead ends the fork with 132 and the same drain.
 @test
 fn catalog_publishes_a_founded_bucket_fork_after_the_restored_order(
     c: Clock,
@@ -1377,11 +1345,8 @@ fn exercise_bucket_finish(c: Clock, rnd: Random, scenario: FinishCase) -> Result
         pool: list.new(),
     ))
     if let FleetConflicts = scenario {
-        // The authorized Plan worker can return after its source parks.
         idle_stop(mut r, source_group, None)
     } else {
-        // Lose the first dispatch before its links are served, then park the source.
-        // The signed holder can wake and Plan the same pinned point again.
         idle_stop(mut r, source_group, None)
         let query = next_fork_query(mut r)
         let state: operator.ForkSourceState = ForkHolder(place, query.node, query.incarnation, 2)
@@ -1405,7 +1370,6 @@ fn exercise_bucket_finish(c: Clock, rnd: Random, scenario: FinishCase) -> Result
     let _ = apply(mut r, Got(BucketForkFounded(attempt, gen, 0, founder_reply(job, planned))))
     match scenario {
         FleetOrders | FleetOrdersOnArrival => {
-            // The authorized plan has returned its keys. Found writes only to the held child.
             idle_stop(mut r, source_group, None)
         },
         FleetConflicts => (),
@@ -1417,7 +1381,6 @@ fn exercise_bucket_finish(c: Clock, rnd: Random, scenario: FinishCase) -> Result
     let found = founder_asks(r.asked, before_hold, attempt)
     expect(list.len(found) == 1, "the held child received no founder after planning")
     assert(found[0].place == held.place && found[0].keys == keys)
-    // A late refusal from Plan cannot settle Found.
     let before_late = catalog_version(r)
     let stale: runner.BucketFoundation = BucketFoundationRefused(Denied)
     let _ = apply(mut r, Got(BucketForkFounded(attempt, gen, 0, founder_reply(job, stale))))
@@ -1445,10 +1408,8 @@ fn exercise_bucket_finish(c: Clock, rnd: Random, scenario: FinishCase) -> Result
                 sig,
             ),
     )
-    // Without the Fleet's answer the Hub is not told the child is seated.
     open_place_ask(mut r, hub, 42, begin_fork_frame(handoff, serial))
     assert(option.unwrap(open_place_answer(r, hub, 42))[0] != 131u8)
-    // A signature over another body, or another body however signed, changes nothing.
     let mut other = clone(body)
     other.predecessor = store.Claim(epoch: 2, holder: b"0123456789abcdef")
     let version = catalog_version(r)
@@ -1511,7 +1472,6 @@ fn exercise_bucket_finish(c: Clock, rnd: Random, scenario: FinishCase) -> Result
     )
     let good = digest_of(plan_bytes(receipt))
     if let FleetOrdersOnArrival = scenario {
-        // Only the receipt for this birth can publish it for a waiting Front.
         for valid in [false, true] {
             let start = list.len(r.asked)
             assert(found_waking(sought_as(mut r, dest)))
@@ -1570,7 +1530,6 @@ fn exercise_bucket_finish(c: Clock, rnd: Random, scenario: FinishCase) -> Result
         return Ok(())
     }
     let n = list.len(r.asked)
-    // The first status answer is lost; the next probe's ChildSeated seats the child once.
     let mut old = 0u64
     for round in 0u64 .. 2 {
         let mut probe: Option[u64] = None
@@ -1625,8 +1584,6 @@ fn exercise_bucket_finish(c: Clock, rnd: Random, scenario: FinishCase) -> Result
     if let ForkSeatNeedAnswer(Some(_), _) = view r.got[last_need].answer {
         fail("a seated fork withdrew or re-asked its number")
     }
-    // G-124 D-29: `fork_at`'s tag 7 resolves the same version of the parent through the
-    // same Bucket planners with no child, and answers the cut this fork's receipt names.
     assert(places.cut_id_bytes(receipt.cut) == harness_cut())
     widen_fork_workers(mut r, handoff.grant.tenant)
     let ask = runner.CutResolveAsk(
@@ -1644,9 +1601,6 @@ fn exercise_bucket_finish(c: Clock, rnd: Random, scenario: FinishCase) -> Result
     assert(open_place_answer(r, hub, 45) == Some(b"\x0a"))
     let current = finish_test_resolve(mut r, rnd, reader, place, q.attempt, point)
     let nonce = bytebuf.view_inline(current.attempt, 0, 16)
-    // Its asker does not come back. The selection's end hands the point reader to the
-    // reaper, and once it drains, the worker and capture charge admit the next resolve
-    // on this class beside the undrained fork.
     let mut freed = false
     for _ in 0u64 .. 6 {
         let from = list.len(r.asked)
@@ -1732,10 +1686,6 @@ fn finish_test_resolve(
     clone(current)
 }
 
-// G-124 D-2 and D-3 written out by hand for the harness point: Store (1, 2), branch 0,
-// the PLACE boundary (kind 2; ordinal 1, digest 5, unit 2, epoch 1, unit digest 8,
-// frame end 3), then root = SHA-256(le64 15 ‖ "hirsel.cut.root" ‖ le64 117 ‖ those 69
-// bytes ‖ [7; 48]), computed outside Hirsel.
 fn harness_cut() -> Bytes {
     let mut cut: Bytes = b"\x01\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00"
     list.append(mut cut, b"\x00\x00\x00\x00\x02")
@@ -1753,7 +1703,6 @@ fn harness_cut() -> Bytes {
     take cut
 }
 
-// A second fork worker and job capture, so a resolve can run beside an undrained fork.
 fn widen_fork_workers(mut r: Rig, tenant: String) waits {
     set_resolve_workers(mut r, tenant, 2)
 }
@@ -1778,7 +1727,6 @@ fn set_resolve_workers(mut r: Rig, tenant: String, workers: u64) waits {
     }
 }
 
-// The Hub's private 0x82 resolve under `grant`'s class and slot 0.
 fn resolve_cut_frame(grant: runner.ForkGrant, ask: runner.CutResolveAsk) -> Bytes {
     let mut frame: Bytes = b"\x82"
     put_place_bytes(mut frame, grant.class_tag)
@@ -1790,7 +1738,6 @@ fn resolve_cut_frame(grant: runner.ForkGrant, ask: runner.CutResolveAsk) -> Byte
     take frame
 }
 
-// The first pending Bucket source query that is not the fork `attempt`'s.
 fn resolve_query(mut r: Rig, fork: Inline[u8, 16]) -> operator.ForkSourceQuery waits {
     let mut after: Option[Bytes] = None
     for _ in 0u64 .. 8 {

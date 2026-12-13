@@ -1,6 +1,3 @@
-// Laws of `fleet_link`'s Place-want window (`fleet.place.batch`, 9424 SPEC §2.4) and Order
-// finality (`order_refusal_final`, §2.8).
-
 type LinkHostMock: send {
     listener: UnixListener,
     wants: List[(u64, platform.operator.PlaceWant)],
@@ -94,7 +91,6 @@ fn link_identity(random: Random) -> quic.handshake.Identity {
     Identity(chain: take chain, key: take key, alg: P256)
 }
 
-// The scope of a child of class `p` under Hub "hub" at incarnation 1.
 fn want_scope() -> Bytes {
     platform.operator.encode_horizon_scope(HorizonClassScope("hub", 1u64, "p", 1u64))
 }
@@ -123,8 +119,6 @@ fn mock_want(group: String, req_byte: u8, place: u64) -> platform.operator.Place
     )
 }
 
-/// bug: `fleet_link` ignores a lowered `fleet.place.batch` (keeping a hardcoded 64-want window) or admits out-of-range batch counts (0 or > 1024).
-/// oracle: 9424 SPEC §2.4 "Pacing" and S2c item 1. `parse_batch` accepts 1 through 1024 and refuses 0, 1025, empty and non-numeric strings. With `window = parse_batch("2")` and 4 due wants (sequences 1..4 for Places 101..104) on `fleet-link.sock`, `send_wants` sends `PlaceNeedAsk(0)` and `PlaceNeedAsk(1)` and stops with 2 wants in flight (Places 101 and 102); calling `send_wants` again sends no ask; answering Place 101 via `want_answered` lets `send_wants` ask `PlaceNeedAsk(2)` for sequence 3 (Place 103) and stop at 2 in flight (Places 102 and 103), never pulling sequence 4.
 @test
 fn fleet_link_caps_wants_in_flight_at_place_batch(
     network: Net,
@@ -215,13 +209,11 @@ fn fleet_link_caps_wants_in_flight_at_place_batch(
     if let Ok(_) = channel.try_receive(asks_rx) {
         fail("send_wants asked past fleet.place.batch = 2")
     }
-    // Calling send_wants again while 2 wants are in flight makes zero asks.
     send_wants(network, clock, mut hub, 0, window, mut wants)
     assert(list.len(wants) == 2u64)
     if let Ok(_) = channel.try_receive(asks_rx) {
         fail("send_wants asked while window was full")
     }
-    // Retiring Place 101 opens one slot; send_wants pulls sequence 3 (after = 2) and stops.
     assert(want_answered(mut wants, 101u64))
     assert(list.len(wants) == 1u64)
     send_wants(network, clock, mut hub, 0, window, mut wants)
@@ -238,8 +230,6 @@ fn fleet_link_caps_wants_in_flight_at_place_batch(
     Ok(())
 }
 
-/// bug: `fleet_link` disagrees with `order_refusal_final` when relaying `AssignAsk` or `MoveAsk` (for example treating `StoreClass` as final or swallowing `ConflictClass`).
-/// oracle: 9424 SPEC §2.8 "One classifier for final". For `relay` and `relay_move`, `BusyClass` and `StoreClass` return None / false (retryable); `DeniedClass`, `UnknownGroupClass` and `ConflictClass` return Some(Refusal(why)) / true (final); and `NodeAnswer` returns Some(Taken) / true.
 @test
 fn fleet_link_reads_order_finality_from_order_refusal_final(
     network: Net,

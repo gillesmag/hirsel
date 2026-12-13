@@ -1,16 +1,3 @@
-// Pure per-Place move-authorization kernel (docs/spec/fleet.md FLT-2, FLT-3, FLT-4, FLT-7).
-// Strictly adheres to K1-K13:
-//   K1: no capability parameters, not `waits`, no tasks/channels/finalizers.
-//   K2: no indirect calls; enum dispatch only.
-//   K3: bounded collections in State; shell owns `bound steps` scopes.
-//   K4: all State/Event/Action/Key/Obs types are `codec`.
-//   K5: time enters only as `Tick` / `Timeout` events.
-//   K6: ghost state leaves via `Observe(Obs)`.
-//   K7: clock-free durable safety (`ClaimAuth` + `ORIGIN` + Rule F1).
-//   K11: state + outbox emitted for atomic persistence before release.
-//   K12: pure `keys(Event)` bounded read-set selector.
-//   K13: total outcome handling including exhaustion, duplicates and unknown IDs.
-/// Initial state for a tracked Place on `objects@1` after genesis.
 pub fn init_state(
     place_id: u64,
     controller_epoch: u64,
@@ -37,7 +24,6 @@ pub fn init_state(
     )
 }
 
-/// Read-only settlement of one permit against a fresh `HeadView` (FLT-2).
 pub fn settle_permit(permit: PermitRow, head: HeadView) -> Settlement {
     if !valid_head_view(head) {
         return SettledOpen
@@ -61,7 +47,6 @@ pub fn settle_permit(permit: PermitRow, head: HeadView) -> Settlement {
     }
 }
 
-/// Pure K12 bounded read-set selector for an incoming Event.
 pub fn keys(place_id: u64, ev: Event) -> List[Key] {
     let mut out: List[Key] = list.new()
     list.push(mut out, PlaceKey(place_id))
@@ -286,8 +271,6 @@ fn handle_request_move(
         is_recovery: false,
     )
     list.push(mut s.open_permits, row)
-    // An authorized move is the Place's next desired placement: the generation it is
-    // signed at is the one every later order must exceed (FLT-2).
     if generation > s.desired_generation {
         s.desired_node = target_node
         s.desired_generation = generation
@@ -329,7 +312,6 @@ fn handle_request_recovery(
         list.push(mut actions, Observe(ObsMoveRefused(target_node)))
         return
     }
-    // Rule F1: recovery contender shares the exact same `expect` pair.
     let expect = primary.expect
     let attempt = next_attempt_id(mut s)
     let row = PermitRow(
@@ -401,7 +383,6 @@ fn handle_claim_outcome(
     }
 }
 
-/// Pure per-Place move-authorization reducer `step(State, Event) -> (State, List[Action])`.
 pub fn step(state: State, ev: Event) -> (State, List[Action]) {
     step_with(defaults(), state, ev)
 }
@@ -409,7 +390,6 @@ pub fn step(state: State, ev: Event) -> (State, List[Action]) {
 pub fn step_with(policy: Policy, state: State, ev: Event) -> (State, List[Action]) {
     let mut actions: List[Action] = list.new()
     if let BoundExhausted = ev {
-        // K3/K13: exhaustion before commit releases no state change and no outbox actions.
         list.push(mut actions, Observe(ObsBoundExhausted))
         return (clone(state), take actions)
     }
@@ -513,11 +493,6 @@ pub fn step_with(policy: Policy, state: State, ev: Event) -> (State, List[Action
             }
         },
         OrderResigned(node, from_incarnation, to_incarnation, generation) => {
-            // The shell signs the Order seating `node` at `from_incarnation` again for the
-            // host's later incarnation only when the kernel takes it: the kernel then seats
-            // that incarnation and desires the Order's generation, so the seat the new Order
-            // names is the one it holds and desires. A kernel with a move open, or seating
-            // another node, refuses: the Order would name a seat the kernel is leaving.
             if node == s.incumbent_node
                 && list.len(s.open_permits) == 0
                 && from_incarnation == s.incumbent_incarnation

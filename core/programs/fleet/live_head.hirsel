@@ -1,7 +1,3 @@
-// The `objects@1` side of a durable Place move (docs/spec/fleet.md FLT-2). The move
-// kernel names holders and attempts as `Id16`; a Store head carries each as 16 bytes.
-// A destination host opens the Place's Store under `head_auth` of the kernel's issued
-// claim, and the controller settles from `place_head`, one read-only GET of the head.
 // An attempt keeps the `ORIGIN` frame's order: low word first.
 fn attempt_bytes(id: fleet_kernel.move_kernel.Id16) -> Bytes {
     let mut out: Bytes = list.with_capacity(16)
@@ -48,17 +44,14 @@ fn kernel_class(class: store.ClaimClass) -> fleet_kernel.move_kernel.ClaimClass 
     }
 }
 
-/// The Store claim a kernel head pair names.
 pub fn head_claim(pair: fleet_kernel.move_kernel.HeadPair) -> store.Claim {
     store.Claim(epoch: pair.epoch, holder: holder_bytes(pair.holder))
 }
 
-/// The kernel head pair a Store claim names.
 pub fn claim_pair(claim: store.Claim) -> Option[fleet_kernel.move_kernel.HeadPair] noalloc {
     Some(fleet_kernel.move_kernel.HeadPair(epoch: claim.epoch, holder: holder_id(claim.holder)?))
 }
 
-/// The writer-open precondition a host presents for a claim the kernel issued.
 pub fn head_auth(auth: fleet_kernel.move_kernel.ClaimAuth) -> store.ClaimAuth {
     let expect = match auth.expect {
         Some(pair) => Some(head_claim(pair)),
@@ -72,8 +65,6 @@ pub fn head_auth(auth: fleet_kernel.move_kernel.ClaimAuth) -> store.ClaimAuth {
     )
 }
 
-/// The move envelope of a claim the kernel issued: `head_auth` of it under the Store's
-/// codec, as the destination's serving launch carries it (RUNNER-SPEC §14.6).
 pub fn claim_envelope(auth: fleet_kernel.move_kernel.ClaimAuth) -> Bytes {
     let co: std.codec.Codec[store.ClaimAuth] = std.codec.of()
     let mut raw: Bytes = list.new()
@@ -81,8 +72,6 @@ pub fn claim_envelope(auth: fleet_kernel.move_kernel.ClaimAuth) -> Bytes {
     take raw
 }
 
-/// The kernel claim a move envelope carries. None when it is empty or is not one claim
-/// over a named pair.
 pub fn envelope_claim(envelope: Bytes) -> Option[fleet_kernel.move_kernel.ClaimAuth] {
     if list.len(envelope) == 0 {
         return None
@@ -125,9 +114,6 @@ fn kernel_head(seen: store.HeadView) -> Option[fleet_kernel.move_kernel.HeadView
     ))
 }
 
-/// The name a `Continue` of `head` carries as its attempt (FLT-2 "Takeover recovery"):
-/// its ORIGIN's attempt, or for a genesis head, which has none, the holder its genesis
-/// open drew.
 pub fn head_attempt(head: fleet_kernel.move_kernel.HeadView) -> fleet_kernel.move_kernel.Id16 {
     match head.origin {
         Some(o) => o.attempt,
@@ -135,8 +121,6 @@ pub fn head_attempt(head: fleet_kernel.move_kernel.HeadView) -> fleet_kernel.mov
     }
 }
 
-/// Reads a Place's head once, with no write and no writer open, as the kernel's
-/// `HeadRead` input. `expect` pins the Store the controller recorded at genesis.
 pub fn place_head(
     mut client: s3.Client,
     expect: Option[store.StoreId],
@@ -150,8 +134,6 @@ pub fn place_head(
     Ok((take id, head))
 }
 
-// Background reader task: owns one `s3.Requests` handle, retargets it per job to the
-// Place's prefix under `root`, reads the head, and returns the result on `results`.
 fn head_reader_task(take input: HeadReaderInput) waits {
     let HeadReaderInput(
         id,
@@ -175,9 +157,6 @@ fn head_reader_task(take input: HeadReaderInput) waits {
     }
 }
 
-/// Hand the controller pre-started bucket clients on `root`: the first becomes the turn
-/// client for inline handler reads and the rest seed the reader pool, in order (9424 SPEC
-/// §11.6 amendment 5).
 pub fn control_heads(mut c: Control, root: s3.Bucket, tasks: Tasks, take clients: List[s3.Client]) {
     c.heads.root = Some(clone(root))
     c.heads.tasks = Some(tasks)
@@ -192,8 +171,6 @@ pub fn control_heads(mut c: Control, root: s3.Bucket, tasks: Tasks, take clients
     }
 }
 
-/// Stop every head-reader task and drop all head clients. Used on shutdown and in laws
-/// that cut the controller's bucket access or restart it.
 pub fn control_detach_heads(mut c: Control) waits {
     let readers = replace(mut c.heads.readers, list.new())
     for take reader in take readers {
@@ -317,10 +294,6 @@ fn reader_available(c: Control) -> bool {
         && (list.len(c.heads.spare) > 0 || option.is_some(c.source))
 }
 
-// One step of the cold-head sweep (C1D §6.3): scan at most `SWEEP_SCAN` rows of
-// `fleet.places` from `c.scheduler.sweep.cursor` (wrapping at end), skipping hot,
-// staged and removed Places, and dispatch at most `c.background` concurrent reads at
-// `c.cold_heads_per_s` overall.
 fn sweep_step(mut c: Control, db: store.Db, now: u64) -> Result[(), MoveError] waits {
     if c.cold_heads_per_s == 0 {
         c.scheduler.sweep.next_at = 0
@@ -403,9 +376,6 @@ fn sweep_step(mut c: Control, db: store.Db, now: u64) -> Result[(), MoveError] w
     Ok(())
 }
 
-// One step of the paged drain pass (C1D §6.5): examine at most `DRAIN_SCAN` rows of
-// `fleet.places` above `c.scheduler.drain.cursor` and load every live Place held by a
-// `Draining` member. Reads no head.
 fn drain_pass_step(mut c: Control, mut d: Deliveries, db: store.Db) -> Result[(), MoveError] waits {
     if !c.scheduler.drain.active {
         return Ok(())

@@ -30,8 +30,6 @@ fn send_fork_reserve(
     }
 }
 
-// Keep one row from each full locator leaf. The complete base exceeds the
-// largest Store value while the held reference and the retained subset fit.
 fn stage_large_locator(mut cl: MoveCluster, at: live.CutGeneration) -> (Bytes, u64, Bytes) waits {
     let width = store.history.LOCATE_PACK_ROW
     let count = store.history.HISTORY_LOCATE_ROWS
@@ -168,8 +166,6 @@ fn fleet_reserves_a_fork_before_issuing_any_order(
         mut sig,
     ))
     live.send_stream(mut cl.b.hub, 0, ReserveForkWant(take forged, take sig))
-    // The following request crosses the same authenticated FIFO. The rejected
-    // request must have written neither a hold nor a host request.
     assert(send_fork_reserve(mut cl, clock, random, key, stale) == ForkCutLapsed)
     assert(held_count(cl) == 0 && issued_rows(cl, q.place) == (false, false))
     let body = store.ForkRestorePlan(point, child: q.child, attempt: q.attempt)
@@ -282,8 +278,6 @@ fn fleet_reserves_a_fork_before_issuing_any_order(
         }
         assert(removing(cl, q.place) && held_count(cl) == 1)
     }
-    // The held child's pin is its reservation's pool, and its removal row keeps it for
-    // restore and GC (G-124 v1.3 D-34).
     let reader = result.unwrap(store.reader(cl.db))
     let snap = store.snapshot(cl.db)
     let Some(
@@ -432,7 +426,6 @@ fn fleet_reserves_a_fork_before_issuing_any_order(
         stage.generation,
     ))))
     let _ = result.unwrap(live.pack_gc_round(mut cl.control, mut cl.db, q.fleet, now + 600001))
-    // Reaping releases one bounded batch per round.
     let _ = result.unwrap(live.pack_gc_round(mut cl.control, mut cl.db, q.fleet, now + 600002))
     let collected = store.snapshot(cl.db)
     assert(option

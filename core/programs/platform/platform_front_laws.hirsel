@@ -46,8 +46,6 @@ fn refuse_front_registrations(mut r: Rig, name: String) waits {
     }
 }
 
-// launch.md H1: DNS case cannot split name ownership, and the catalog's routing table holds
-// each admitted group with a listener once, in name order.
 @test
 fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -148,7 +146,6 @@ fn media_fronts_share_a_catalog_owner(c: Clock, rnd: Random) -> Result[(), ()] w
     let Error(FrontConfig(InvalidListener(_))) = add_group(mut r.h, expired) else {
         fail("TURN accepted a zero allocation lifetime")
     }
-    // One owner's HTTP and TURN fronts need distinct names whatever the HTTP paths are.
     let mut api_policy = runner.edge_default_policy()
     api_policy.prefix = Some("/api")
     let mut mixed = group_with_front(
@@ -164,7 +161,6 @@ fn media_fronts_share_a_catalog_owner(c: Clock, rnd: Random) -> Result[(), ()] w
     Ok(())
 }
 
-// A rejected edit must leave the published revision usable by new HTTP exchanges.
 @test
 fn front_catalog_accepts_distinct_paths(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -194,7 +190,6 @@ fn front_catalog_accepts_distinct_paths(c: Clock, rnd: Random) -> Result[(), ()]
     let reqs3 = must(add_group(mut r.h, tools), "nested public path registration")
     pump(mut r, take reqs3)
     let active_table = edge_routes_bytes(r.h)
-    // A private prefix registered after a public path beneath it would deny that path.
     let mut lock_policy = runner.edge_default_policy()
     lock_policy.prefix = Some("/admin")
     lock_policy.exposure = Private
@@ -279,22 +274,15 @@ fn edge_routes_in(reqs: List[launcher.Request], from: u64) -> List[Bytes] {
     take found
 }
 
-// launch.md "The edge feed" (A8a): the catalog host sends the whole routes table after
-// every Inventory and after every commit that changes `routing_table` (and never on a
-// `fronts: list.new()` commit), refuses an unkeyed Http group `InvalidName`, and refuses a
-// `front` write that would pass 262,144 bytes `TableFull`.
 @test
 fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
-    // Inventory sent one initial empty routes table.
     let initial = edge_routes_in(r.asked, 0u64)
     expect(list.len(initial) == 1u64, "A8a: Inventory did not send the initial edge routes table")
     let Some(decoded_initial) = runner.decode_edge_routes(initial[0u64]) else {
         fail("A8a: initial edge routes table did not decode")
     }
     expect(list.len(decoded_initial) == 0u64, "A8a: initial edge routes table was not empty")
-    // Unkeyed Http group name (contains a space, outside Place key alphabet) is refused
-    // InvalidName; a Stream group with the same name is accepted.
     let bad_http = group_with_front(
         "bad name",
         "127.0.0.1:8081",
@@ -324,14 +312,12 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
         list.len(r1) == 1u64 && r1[0u64].names[0u64] == "stream.example",
         "A8a: Stream route missing from EdgeRoutes",
     )
-    // Adding a `fronts: list.new()` group commits without sending a redundant EdgeRoutes.
     let mark1 = list.len(r.asked)
     add(mut r, "plain", "t")
     expect(
         list.len(edge_routes_in(r.asked, mark1)) == 0u64,
         "A8a: adding a front:None group sent a spurious EdgeRoutes",
     )
-    // Adding an Http group and a Turn group each send updated EdgeRoutes with exact targets.
     let mark2 = list.len(r.asked)
     let web = group_with_front(
         "web",
@@ -363,7 +349,6 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
         }
     }
     expect(saw_web_key && saw_turn_ns, "A8a: decoded routes did not preserve Http key and Turn ns")
-    // A front write that would pass 262,144 bytes is refused TableFull.
     let mut huge_names: List[operator.FrontName] = list.new()
     for i in 0 .. 4500u64 {
         let mut s = string.from("name-")
@@ -379,7 +364,6 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let Error(FrontConfig(TableFull)) = add_group(mut r.h, huge) else {
         fail("A8a: oversized front table was not refused TableFull")
     }
-    // Removing a front group sends an updated EdgeRoutes without it.
     let mark3 = list.len(r.asked)
     let reqs3 = must(remove(mut r.h, "web", Delete), "A8a: remove web failed")
     pump(mut r, take reqs3)
@@ -389,7 +373,6 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
         fail("A8a: post-remove table did not decode")
     }
     expect(list.len(r4) == 2u64, "A8a: removed group stayed in EdgeRoutes")
-    // Host restart: the new session's Inventory sends the persisted table again.
     let reopened = restart(take r, 4u64)
     let after_restart = edge_routes_in(reopened.asked, 0u64)
     expect(list.len(after_restart) == 1u64, "A8a: restart Inventory did not re-send EdgeRoutes")
@@ -400,8 +383,6 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// The launcher's answer to a restart's Bind as the real one gives it for a `:0` listen:
-// the resolved port from `ports`, or BindFailed for `failing`.
 fn resolved_bind(e: launcher.Event, ports: Map[String, u16], failing: String) -> launcher.Event {
     let Bound(g, _) = e else {
         return clone(e)
@@ -417,7 +398,6 @@ fn resolved_bind(e: launcher.Event, ports: Map[String, u16], failing: String) ->
     Bound(clone(g), take address)
 }
 
-// `pump`, with each Bound answered as `resolved_bind` answers it.
 fn pump_resolving(
     mut r: Rig,
     take reqs: List[launcher.Request],
@@ -439,11 +419,6 @@ fn pump_resolving(
     }
 }
 
-// launch.md "The edge feed" (A8a): a host restart whose launcher resolves each `:0`
-// listen sends the routes table once, after the last bind answer, and that table routes
-// every bound Stream group to its resolved port. Oracle: the request count (one table, not
-// one per Bound: O(N) traffic, not O(N^2)) and the decoded rows. A BindFailed answers its
-// bind too: the table does not wait on it.
 @test
 fn restart_binds_send_routes_once(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let n = 16u64
@@ -510,7 +485,6 @@ type EdgeLawClient: send {
     roots: Bytes
 }
 
-// One TLS client of the edge: true when its handshake completes under the roots.
 fn edge_law_client(take job: EdgeLawClient) -> bool waits {
     let EdgeLawClient(n, address, name: take name, roots: take roots) = take job
     let Ok(socket) = host.connect(n, address, Never) else {
@@ -520,9 +494,6 @@ fn edge_law_client(take job: EdgeLawClient) -> bool waits {
     result.is_ok(tls.connect(n, take socket, name, Roots(take roots), none, Never))
 }
 
-// A renewal of edge.test: a fresh key wrapped under KEK generation 1, and a PEM leaf the
-// CA issued for edge.test. r is virtual, so the sealed KEK may wrap the key (TLS-8); the
-// CA's key is drawn from it too, since a key signs only with a Random of its own kind.
 fn edge_law_row(
     kek: Secret,
     issuer: std.x509_build.Issuer,
@@ -559,10 +530,6 @@ fn edge_law_row(
     )
 }
 
-// A-L2 (TLS-9, TLS-10, launch.md "The Front terminates public TLS"): a renewal never
-// gaps a handshake. Each round the edge reads a client's Hello, installs a renewal of the
-// name, and only then accepts; every client completes against the CA. A name the set
-// never held is declined. Oracle: the client's own verdict under the CA's roots.
 @test
 fn edge_handshake_never_gaps(n: Net, r: Random, tasks: Tasks) -> Result[(), u64] waits {
     let mut raw: Bytes = list.with_capacity(32)
@@ -631,8 +598,6 @@ fn edge_handshake_never_gaps(n: Net, r: Random, tasks: Tasks) -> Result[(), u64]
     Ok(())
 }
 
-// CERT-5: a row installed from the feed answers TLS, a failed renewal keeps the
-// last proven identity, and a snapshot without the name removes it.
 @test
 fn edge_rows_reach_set(n: Net, r: Random, tasks: Tasks, c: Clock) -> Result[(), ()] waits {
     let v = provide.random(9049u64)
@@ -885,8 +850,6 @@ fn tls_u16_be(raw: Bytes, at: u64) -> u64 {
     (hi << 8u64) | lo
 }
 
-// Parse RFC 8446 plaintext ClientHello (1) or ServerHello (2) extensions for
-// pre_shared_key (0x0029 = 41) and early_data (0x002a = 42).
 fn tls_hello_extensions(raw: Bytes, expected_type: u8) -> Result[(bool, bool), String] {
     if list.len(raw) < 9u64 || raw[0u64] != 0x16u8 {
         return Error("wire capture did not start with a TLS handshake record")
@@ -1225,9 +1188,6 @@ fn apply_front_snapshot(
     runner.apply_edge_rows(node.edge, node.directory, mut node.proven, 1u64, take snapshot, c, v)
 }
 
-// 9222 / TLS-9: Cross-Front TLS 1.3 session resumption using fleet ticket keys delivered via
-// EdgeSnapshot / edge_tickets, clean fallback when no fleet tickets are provisioned, early data
-// disabled, and opacity preserved (a guest-sealed KEK cannot wrap or unwrap tls_ticket keys).
 @test
 fn edge_cross_front_tls_resumption(
     n: Net,
@@ -1238,7 +1198,6 @@ fn edge_cross_front_tls_resumption(
 ) -> Result[(), String] waits {
     let (take issuer, roots, v) = edge_ticket_law_ca()
     let cert = edge_ticket_law_cert(kek, issuer, v, 2u64)
-    // Opacity check: a guest-sealed KEK is denied wrapping/unwrapping fleet tls_ticket keys.
     let mut guest_raw: Bytes = list.with_capacity(32u64)
     host.random(r, mut guest_raw)
     let guest_kek = result.unwrap(secret.seal(take guest_raw, "wrap"))
@@ -1249,7 +1208,6 @@ fn edge_cross_front_tls_resumption(
     }
     let mut front_a = start_edge_front_node(n, r, tasks, c, kek)
     let mut front_b = start_edge_front_node(n, r, tasks, c, kek)
-    // Phase 1: No fleet tickets provisioned -> full handshakes on both Fronts, zero tickets issued.
     let no_tickets: List[runner.EdgeTicket] = list.new()
     apply_front_snapshot(mut front_a, cert, no_tickets, c, v)
     apply_front_snapshot(mut front_b, cert, no_tickets, c, v)
@@ -1271,7 +1229,6 @@ fn edge_cross_front_tls_resumption(
         stop_edge_front_node(take front_b, c)
         return Error("unprovisioned Front B unexpectedly saw a ticket or resumed")
     }
-    // Phase 2: Deliver the same wrapped fleet ticket key to both Fronts via EdgeSnapshot.
     let now_ms = host.wall_ms(c)
     let t1 = edge_mint_wrapped_ticket(kek, r, now_ms)
     let Error(Denied) = secret.unwrap(guest_kek, t1.key_wrap, "tls_ticket") else {
@@ -1289,7 +1246,6 @@ fn edge_cross_front_tls_resumption(
         stop_edge_front_node(take front_b, c)
         return Error("EdgeSnapshot did not publish fleet ticket keys to both Fronts")
     }
-    // Full handshake on Front A issues TLS 1.3 stateless resumption tickets.
     let p3 = edge_wire_exchange(n, front_a.addr, "edge.test", roots, tasks, c)?
     if p3.client_offered_psk
         || p3.server_resumed
@@ -1299,7 +1255,6 @@ fn edge_cross_front_tls_resumption(
         stop_edge_front_node(take front_b, c)
         return Error("initial ticket-issuing handshake on Front A was not a clean full handshake")
     }
-    // Second connection hits Front B and MUST resume using Front A's fleet ticket (no 0-RTT).
     let p4 = edge_wire_exchange(n, front_b.addr, "edge.test", roots, tasks, c)?
     stop_edge_front_node(take front_a, c)
     stop_edge_front_node(take front_b, c)
@@ -1315,10 +1270,6 @@ fn edge_cross_front_tls_resumption(
     Ok(())
 }
 
-// 9222 / TLS-9: Ticket key rotation preserves newest-first active + retiring order:
-// a ticket issued under active key1 still resumes on Front B after rotation to [key2, key1];
-// Front B issues new tickets under key2 (which still resume once key1 is evicted);
-// and an evicted or expired (>= 24h) key falls back cleanly to a full TLS 1.3 handshake.
 @test
 fn edge_ticket_key_rotation_and_expiry(
     n: Net,
@@ -1336,7 +1287,6 @@ fn edge_ticket_key_rotation_and_expiry(
     let key3 = edge_mint_wrapped_ticket(kek, r, now_ms)
     let mut front_a = start_edge_front_node(n, r, tasks, c, kek)
     let mut front_b = start_edge_front_node(n, r, tasks, c, kek)
-    // Step 1: Front A serves with active key1 and issues tickets under key1.
     let mut snap1: List[runner.EdgeTicket] = list.with_capacity(1u64)
     list.push(mut snap1, clone(key1))
     apply_front_snapshot(mut front_a, cert, snap1, c, v)
@@ -1346,8 +1296,6 @@ fn edge_ticket_key_rotation_and_expiry(
         stop_edge_front_node(take front_b, c)
         return Error("initial Front A connection unexpectedly resumed")
     }
-    // Step 2: Rotate Front B to newest-first [key2 (active), key1 (retiring)] plus an
-    // unreadable unknown-KEK row that must be skipped without breaking handshakes.
     let mut snap_rot: List[runner.EdgeTicket] = list.with_capacity(3u64)
     list.push(
         mut snap_rot,
@@ -1356,7 +1304,6 @@ fn edge_ticket_key_rotation_and_expiry(
     list.push(mut snap_rot, clone(key2))
     list.push(mut snap_rot, clone(key1))
     apply_front_snapshot(mut front_b, cert, snap_rot, c, v)
-    // Old ticket issued by key1 resumes while key1 is retiring, and Front B issues key2 tickets.
     let p2 = edge_wire_exchange(n, front_b.addr, "edge.test", roots, tasks, c)?
     if !p2.client_offered_psk
         || !p2.server_resumed
@@ -1366,8 +1313,6 @@ fn edge_ticket_key_rotation_and_expiry(
         stop_edge_front_node(take front_b, c)
         return Error("ticket issued by key1 failed to resume while key1 was retiring")
     }
-    // Step 3: Evict key1 so Front B holds only [key2]. The ticket Front B issued in Step 2
-    // must resume under key2, proving encryption rotated to newest key2.
     let mut snap2: List[runner.EdgeTicket] = list.with_capacity(1u64)
     list.push(mut snap2, clone(key2))
     apply_front_snapshot(mut front_b, cert, snap2, c, v)
@@ -1377,9 +1322,6 @@ fn edge_ticket_key_rotation_and_expiry(
         stop_edge_front_node(take front_b, c)
         return Error("Front B did not issue resumption tickets under rotated active key2")
     }
-    // Step 4: Evict key2 by replacing with [key3]. Client offers a key2 ticket; Front B must
-    // fall back cleanly to a full TLS 1.3 handshake (200 OK, server_resumed == false) and issue
-    // fresh key3 tickets.
     let mut snap3: List[runner.EdgeTicket] = list.with_capacity(1u64)
     list.push(mut snap3, clone(key3))
     apply_front_snapshot(mut front_b, cert, snap3, c, v)
@@ -1389,8 +1331,6 @@ fn edge_ticket_key_rotation_and_expiry(
         stop_edge_front_node(take front_b, c)
         return Error("evicted key2 did not fall back cleanly to a full TLS 1.3 handshake")
     }
-    // Step 5: Expire key3 (issued_at 25h ago >= 24h expiry). Client offers a key3 ticket;
-    // Front B must reject the expired key and fall back cleanly to a full TLS 1.3 handshake.
     let expired_key3 = runner.EdgeTicket(
         key_wrap: clone(key3.key_wrap),
         kek_gen: key3.kek_gen,
@@ -1483,10 +1423,6 @@ fn hub_launch_carries_the_named_http_front_origin(c: Clock, rnd: Random) -> Resu
     Ok(())
 }
 
-/// bug: a Hub with no named Front gives its class children an empty `Reach.base`, so a
-/// caller holding one has nothing to dial; or an unbound `:0` Hub gets a dead `:0` origin.
-/// oracle: launch.md "Place routes": the Hub's concrete listener is the origin, as plain
-/// `http`, with an unspecified address read as loopback; an unbound `:0` Hub has none.
 @test
 fn hub_launch_carries_its_plain_listener_origin(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let cases = [

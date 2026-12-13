@@ -1,6 +1,3 @@
-// Wire dispatcher (`dispatch`), noncurrent version expiry (§12.4), and A6 whole-Fleet
-// snapshot / fork / rewind / branch-aware blob GC.
-
 fn bucket_allowed(buckets: List[String], bucket: String) -> bool {
     if list.len(buckets) == 0u64 {
         return true
@@ -115,9 +112,6 @@ fn has_unknown_object_query(query: Map[String, String]) -> bool {
     false
 }
 
-/// Dispatches one S3 wire request through streaming-check, Content-Length check,
-/// SigV4 auth, two-table prefix authorization, A5 fault/hold injection, ACID `store@1`
-/// execution, `x-hirsel-sim-proof` attachment, and A5 request ledger recording.
 pub fn dispatch(
     mut engine: Engine,
     take req: WireRequest,
@@ -384,8 +378,6 @@ pub fn dispatch(
         }
     }
     let fault = pop_fault(mut engine)
-    // A grant whose writes require create-only conditions cannot authorize
-    // a mutation on an endpoint configured to ignore those conditions.
     let restricted_write = match map.get(engine.fork_leases, access_key) {
         Some(lease) => match view lease.role {
             Scratch(_) => op_name == "PutObject" || op_name == "CompleteMultipartUpload",
@@ -511,8 +503,6 @@ pub fn dispatch(
     Ok(take resp)
 }
 
-// --- Noncurrent Version Expiry (§12.4) ---
-
 type ExpireEnv {
     tables: Tables,
     now_ms: u64,
@@ -520,9 +510,6 @@ type ExpireEnv {
     remove_markers: bool,
 }
 
-/// Expires noncurrent versions older than the configured `NoncurrentDays` at `now_ms`,
-/// removes lone expired delete markers (when `ExpiredObjectDeleteMarker` is enabled),
-/// and sweeps unreferenced blobs not referenced by `preserve_branches`.
 pub fn expire_noncurrent(
     mut engine: Engine,
     now_ms: u64,
@@ -603,9 +590,6 @@ pub fn expire_noncurrent(
     ))
 }
 
-// --- A6 Whole-Fleet Snapshot, Fork, Rewind & Branch-Aware Blob GC ---
-
-/// Takes an instant O(1) journaled snapshot of the active branch under `name` (STORE-SPEC §11.13).
 pub fn snapshot(mut engine: Engine, name: String) -> Result[(), EngineError] waits {
     if name == "main" {
         return Error(SnapshotExists(string.from(name)))
@@ -624,7 +608,6 @@ pub fn snapshot(mut engine: Engine, name: String) -> Result[(), EngineError] wai
     sync_ticket(mut engine.db, engine.config.fsync, ticket)
 }
 
-/// Forks a writable branch `new_branch` from an existing snapshot/branch `from_name` (or `"main"`).
 pub fn fork_branch(
     mut engine: Engine,
     from_name: String,
@@ -652,7 +635,6 @@ pub fn fork_branch(
     sync_ticket(mut engine.db, engine.config.fsync, ticket)
 }
 
-/// Switches the active branch served by `engine` (`"main"` or any snapshot/fork branch).
 pub fn use_branch(mut engine: Engine, name: String) -> Result[(), EngineError] {
     if name == "main" {
         engine.branch = store.main_branch(engine.db)
@@ -678,8 +660,6 @@ type RewindApplyEnv {
     snap_data: FullDump,
 }
 
-/// Atomically rewinds `main` (and switches `engine.branch` to `main`) to the exact state of
-/// named snapshot `snapshot_name`. Staged blobs are immutable and preserved across branches.
 pub fn rewind(mut engine: Engine, snapshot_name: String) -> Result[(), EngineError] waits {
     let Some(snap_branch) = store.branch(engine.db, snapshot_name) else {
         return Error(SnapshotNotFound(string.from(snapshot_name)))
@@ -876,8 +856,6 @@ fn collect_branch_blobs(
     }
 }
 
-/// Branch-aware blob GC: deletes blob files in `<root>/blobs/` not referenced by `main`,
-/// the active branch, or any branch named in `preserve_branches`.
 pub fn gc_orphan_blobs(
     mut engine: Engine,
     preserve_branches: List[String],

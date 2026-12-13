@@ -1,5 +1,3 @@
-// A recorded group's serving start at `gen` is pinned in the transaction that allocates
-// `gen`, so no recording runs before the pin that names its assembly is durable.
 fn pin_start(
     mut tx: store.Tx,
     t: Tables,
@@ -23,16 +21,6 @@ fn pin_start(
     ))
 }
 
-// The collection roots, from one snapshot: each group's current and retained assemblies,
-// NEW's assembly of each Preparing, Pending or Undecided deploy (OLD's is the group's
-// current one, so both choices stay), each Place class's assembled template, and each
-// unexpired recording pin's. A Failed or Installed row is history and roots nothing. A read
-// error gives no roots at all.
-//
-// The asset generations (`launcher.Launch.generation`) are roots alike: the group's, both of an
-// undecided deploy's (NEW's and OLD's, either of which recovery may start), and that of each
-// request not yet `Done`, staged before its deploy row. A generation digest names no
-// assembly record, so the launcher's record sweep keeps nothing more for it.
 fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
     let read_handle = result.unwrap(store.reader(h.db))
     let snap = store.snapshot(h.db)
@@ -53,7 +41,6 @@ fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
         loop {
             match store.next(read_handle, mut rows) {
                 Ok(Some((_, g))) => {
-                    // A registering group has no assembly yet.
                     if list.len(g.assembly) > 0u64 {
                         list.push(mut roots, clone(g.assembly))
                     }
@@ -162,8 +149,6 @@ fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
     Ok(take roots)
 }
 
-// Both releases' generations of an undecided deploy: until it decides, recovery may start
-// either, and the group row names only one of them once NEW is cut in.
 fn push_generations(mut roots: List[Bytes], d: DeployRow) {
     push_generation(mut roots, d.old_assets)
     push_generation(mut roots, d.assets)
@@ -175,11 +160,6 @@ fn push_generation(mut roots: List[Bytes], generation: Option[Bytes]) {
     }
 }
 
-// A describe, preview or prepare child of a deploy: no store, listener or endpoint.
-// A serving start's recording ID (launch.md "Recording a group"): its group's incarnation
-// and its generation, each little-endian u64. Incarnations are never reused and a group's
-// generations only grow, so no two starts share one, and a start sent again after a host
-// restart names the pin its first sending committed.
 fn recording_id(incarnation: u64, gen: u64) -> Bytes {
     let mut b: Bytes = list.with_capacity(16u64)
     for i in 0 .. 8u64 {
@@ -191,10 +171,6 @@ fn recording_id(incarnation: u64, gen: u64) -> Bytes {
     b
 }
 
-// Starts a collection (launch.md "Collect"). The launcher takes its fence and answers
-// `Fenced`; the host then reads every root from one catalog snapshot taken after that
-// answer and sends them in `Collect`. One runs at a time, and only after the session's
-// inventory is reconciled.
 pub fn collect(mut h: Host) -> Result[List[launcher.Request], Refused] {
     if !h.binds_sent {
         return Error(Busy(0u64))
@@ -214,8 +190,6 @@ fn fenced(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
         Fencing => (),
         _ => return,
     }
-    // Roots it cannot read remove nothing: the fence ends now, not with the session, so
-    // the launcher's deferred releases apply and a later collection can run.
     match catalog_roots(h, now.wall_ms / 1000u64) {
         Ok(roots) => list.push(mut out, Collect(clone(roots))),
         Error(_) => list.push(mut out, CollectAbort),

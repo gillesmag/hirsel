@@ -1,4 +1,3 @@
-// Flattening schema-walked values to tabular cells for CSV and Parquet export (STORE-SPEC §15.9).
 type FlatCell =
     Flag(bool)
     | Signed(i64)
@@ -340,7 +339,6 @@ fn export_walk_step(
     Ok(())
 }
 
-// Appends lossless export JSON for one schema-walked value at `expr[offset]` from `binary[pos..]`.
 fn export_write_json_value(
     s: std.codec.Schema,
     expr: Bytes,
@@ -389,8 +387,6 @@ fn flat_json(
     visit(path, display, "json", Text, optional, take value)
 }
 
-// During schema planning raw is absent and every branch is visited. During row decoding
-// raw is present and only the branches that the stored value selects are visited.
 fn flat_expr(
     s: std.codec.Schema,
     expr: Bytes,

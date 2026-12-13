@@ -1,13 +1,8 @@
-// Per-Place move-authorization kernel types (docs/spec/fleet.md FLT-2, FLT-7).
-// All types are `codec` (K4) and carry declared collection bounds (K3).
 pub const MAX_OPEN_PERMITS: u64 = 2
 
 pub type Settings {
-    /// Defaults to 8 outstanding commands. At least two slots fund a primary claim and its recovery. The collection and the complete controller row must fit the Store value limit.
     max_outbox: Option[u64],
-    /// Defaults to 16 settled attempt IDs. Zero retains no settled IDs. The complete controller row must fit the Store value limit.
     max_history: Option[u64],
-    /// Defaults to 6000 milliseconds. A positive duration must convert to nanoseconds. A timeout requests a head read or clears its own probe barrier.
     barrier_window_ms: Option[u64],
 }
 
@@ -21,8 +16,7 @@ pub fn defaults() -> Policy {
     Policy(outbox: 8, history: 16, window: 6000)
 }
 
-/// The shell supplies the bytes available to the two variable collections after
-/// pricing the fixed fields, including both open permits, under the row codec.
+/// `room` is the bytes left for `outbox` and `history` after pricing fixed fields under the row codec.
 pub fn resolve(input: Settings, room: u64) -> Result[Policy, String] {
     let mut policy = defaults()
     if let Some(n) = input.max_outbox {
@@ -79,7 +73,6 @@ pub fn history_limit(p: Policy) -> u64 {
 
 pub const ORIGIN_WIRE_BYTES: u64 = 49
 
-/// 128-bit identifier for holders and attempt IDs (16 wire bytes, little-endian).
 pub type Id16: codec + key + send {
     lo: u64,
     hi: u64
@@ -93,23 +86,19 @@ pub fn id16_from_u64(n: u64) -> Id16 {
     Id16(lo: n, hi: 0)
 }
 
-/// The `(epoch, holder)` identity of an objects@1 head.
 pub type HeadPair: codec + key + send {
     epoch: u64,
     holder: Id16
 }
 
-/// Classification of a claim recorded in `ORIGIN` (FLT-2).
 pub type ClaimClass: codec + key + send = Permit | Continue | Adopt
 
-/// Precondition checked before any write on every non-genesis writer open.
 pub type ClaimAuth: codec + key + send {
     expect: Option[HeadPair],
     attempt: Id16,
     class: ClaimClass
 }
 
-/// 49-byte `ORIGIN` head frame (`MUST = 1`), installed atomically with `H`.
 pub type OriginFrame: codec + key + send {
     epoch: u64,
     attempt: Id16,
@@ -118,20 +107,15 @@ pub type OriginFrame: codec + key + send {
     permit_attempt: Id16
 }
 
-/// Read-only view of an objects@1 head for settlement (no writer open, no tail read).
 pub type HeadView: codec + key + send {
     pair: HeadPair,
     origin: Option[OriginFrame]
 }
 
-/// Why a writer open installs nothing: another claim holds the head, whose pair it
-/// carries, or the ClaimAuth authorizes no open.
 pub type OpenRefusal: codec + key + send = OpenSuperseded(HeadPair) | OpenMalformed
 
-/// Read-only settlement verdict for an open permit row (FLT-2).
 pub type Settlement: codec + key + send = SettledOpen | SettledWon(u64) | SettledDead(HeadPair)
 
-/// Durable write-ahead permit row persisted before sending a move command (K11).
 pub type PermitRow: codec + key + send {
     attempt: Id16,
     expect: HeadPair,
@@ -141,10 +125,9 @@ pub type PermitRow: codec + key + send {
     is_recovery: bool
 }
 
-/// Scoped takeover barrier for this Place (FLT-4).
 pub type BarrierState: codec + key + send = BarrierClear | BarrierPending(u64, u64)
 
-/// Outbox commands released only after atomic commit of state + outbox (K11).
+/// Release only after atomic commit of state and outbox.
 pub type OutboxCmd: codec + key + send =
     IssueClaim(u64, u64, u64, ClaimAuth)
     | ProbeIncumbent(u64, u64)
@@ -156,10 +139,8 @@ pub type OutboxEntry: codec + key + send {
     cmd: OutboxCmd
 }
 
-/// Typed logical timers; timeouts arrive only as Events (K5).
 pub type TimerId: codec + key + send = BarrierWindow(u64) | ClaimSettlement(Id16)
 
-/// All sink outcomes returned to the kernel as typed events (K13).
 pub type SinkOutcome: codec + key + send =
     ClaimWon(HeadView)
     | ClaimLost
@@ -169,14 +150,12 @@ pub type SinkOutcome: codec + key + send =
     | ClaimUndecided
     | ClaimDeposed(HeadPair)
 
-/// Entity/budget read-set keys selected by pure `keys(Event)` (K12).
 pub type Key: codec + key + send =
     PlaceKey(u64)
     | PermitKey(u64, Id16)
     | NodeKey(u64)
     | BudgetKey(u64)
 
-/// Ghost / refinement observation channel (K6).
 pub type Obs: codec + key + send =
     ObsMoveAuthorized(Id16, HeadPair, u64)
     | ObsRecoveryAuthorized(Id16, HeadPair, u64)
@@ -195,14 +174,12 @@ pub type Obs: codec + key + send =
     | ObsLocalRestart(u64, HeadPair)
     | ObsOrderResigned(u64, u64, u64)
 
-/// Actions emitted by `step`; the shell owns all I/O and step budgets (K1, K3, K11).
 pub type Action: codec + key + send =
     PersistState
     | EmitOutbox(OutboxEntry)
     | ArmTimer(TimerId, u64)
     | Observe(Obs)
 
-/// Total input events covering requests, desired-state edits, takeover, outcomes, timers and faults (K5, K13).
 pub type Event: codec + key + send =
     RequestMove(u64, u64, u64, u64)
     | RequestRecovery(u64, u64, u64, u64)
@@ -223,7 +200,6 @@ pub type Event: codec + key + send =
     | Restart
     | BoundExhausted
 
-/// Bounded per-Place move-authorization state (K3, K4).
 pub type State: codec + key + send {
     place_id: u64,
     controller_epoch: u64,

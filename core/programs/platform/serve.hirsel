@@ -1,4 +1,3 @@
-/// Start a place under the executable's `build.root_limit` and drain it on stop.
 pub fn serve[G: send, H: shareable + inert + send, S: send, A: shareable + send](
     take config: runner.PlaceConfig[G, H, S, A],
     take stopping: Receiver[()],

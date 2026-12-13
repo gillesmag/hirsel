@@ -1,11 +1,3 @@
-// Laws of a class child asking the Fleet for its Place (SPEC 9424 §2, fleet.md FLT-10 "A class
-// child asks for its Place") over the platform law rig and the class rig of
-// `platform_class_laws.hirsel`. Oracles are the SPEC's text and §2.2's formulas computed by
-// hand.
-
-// A class child on a bucket host (SPEC 9424 §2): the host enrolls as node 7 of the Fleet
-// `fleet_key()` with its bucket at `f/`, holds a Fleet bucket credential, and streams through
-// its host journal (§11.1) with a connected helper's plan.
 fn bucket_settings() -> Settings {
     let mut config = settings(Some(4u64), Some(1000u64))
     config
@@ -40,7 +32,6 @@ fn stream_host(mut r: Rig) {
     r.h.journal.plan = Some(("streams/", 1u64, 2u64))
 }
 
-// The Hub `hub` and its class `repos` on a streamed bucket host enrolled as node 7.
 fn fleet_class_rig(c: Clock, rnd: Random) -> Rig waits {
     let mut r = bucket_rig(c, rnd)
     stream_host(mut r)
@@ -50,7 +41,6 @@ fn fleet_class_rig(c: Clock, rnd: Random) -> Rig waits {
     r
 }
 
-// The link's `PlaceNeedAsk(after)`: the first due want above `after`.
 fn place_need_of(mut r: Rig, after: u64) -> Option[operator.PlaceWant] waits {
     let n = list.len(r.got)
     link_send(mut r, 1000u64 + n, PlaceNeedAsk(after))
@@ -65,8 +55,6 @@ fn place_need_of(mut r: Rig, after: u64) -> Option[operator.PlaceWant] waits {
     }
 }
 
-// The Fleet's signed Order for `place` at generation 1 for node 7 at incarnation 1, sent on
-// a fresh link connection, which it gives.
 fn order_place(mut r: Rig, rnd: Random, child: String, place: u64) -> u64 waits {
     let scope = scope_for(r.h, child)
     order_place_scoped(mut r, rnd, child, place, scope)
@@ -97,8 +85,6 @@ fn order_place_scoped(
     conn
 }
 
-// Seats `child` through its request: cache-fill (or Front wake if already cached), its due
-// want, and the Fleet's signed Order for the want's number. Gives the Place number.
 fn seat_child(mut r: Rig, rnd: Random, child: String) -> u64 waits {
     if !has_group(r, child) {
         let _ = fill_fixed_child(mut r, child, "r-1", "seed")
@@ -118,11 +104,6 @@ fn seat_child(mut r: Rig, rnd: Random, child: String) -> u64 waits {
     want.place
 }
 
-// SPEC 9424 §2.2's request and Place number for 41-char PLACE_R1
-// ("cehgxgnw2sphtmqntn4ulinegsctlgwobhb22c3dx") at group incarnation 2 on node 7 of the Fleet
-// `fleet_key()`, computed apart from this code (Python `hashlib`, `struct`):
-//   attempt 0 -> request 41a8b46d4f6e08c1147d7483c40bde77, number 0x7dd49b86b294f919
-//   attempt 1 -> request 1968d8d4cfdc4126a71fd911cc89b662, number 0xe83e0db3853212ed
 fn r1_request_0() -> Bytes {
     b"\x41\xa8\xb4\x6d\x4f\x6e\x08\xc1\x14\x7d\x74\x83\xc4\x0b\xde\x77"
 }
@@ -135,7 +116,6 @@ fn r1_request_1() -> Bytes {
 
 const R1_PLACE_1: u64 = 0xe83e0db3853212edu64
 
-// Fills PLACE_R1's cache row (and writes its PlaceWant on a bucket host) at group incarnation 2.
 fn fleet_r1(mut r: Rig) waits {
     let g = fill_fixed_child(mut r, PLACE_R1, "r-1", "seed")
     expect(g.incarnation == 2u64, "the fixture child is not at the vectors' incarnation")
@@ -167,7 +147,6 @@ fn want_is(w: Option[operator.PlaceWant], request: Bytes, place: u64) -> bool {
     }
 }
 
-// RFC 8032 §7.1 TEST 2's secret key in PKCS#8: a key that is not the Fleet's.
 const OTHER_PKCS8: String =
     "302e020100300506032b6570042204204ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
 
@@ -197,7 +176,6 @@ fn refuse_place(mut r: Rig, take refusal: operator.PlaceRefusal) waits {
     link_send(mut r, 1000u64 + n, PlaceRefusedAsk(take refusal))
 }
 
-// The entries of the Catalog's queue to the controller.
 fn due_count(r: Rig) -> u64 waits {
     let snap = store.snapshot(r.h.db)
     let reader = must(st(store.reader(r.h.db)), "due reader")
@@ -213,10 +191,6 @@ fn due_count(r: Rig) -> u64 waits {
     n
 }
 
-// SPEC 9424 law 1 (§2.6, §2.7, §11.3): a fresh child in the Hub Store asks nothing until its
-// first arrival fills the Catalog cache (`HostChild` -> `PlaceChild`); that arrival answers
-// `Waking` and makes exactly §2.2's want in the same commit; the Order for that number starts
-// it as a genesis of its own Place.
 @test
 fn class_child_first_wake_asks_fleet_for_its_place(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = fleet_class_rig(c, rnd)
@@ -239,7 +213,6 @@ fn class_child_first_wake_asks_fleet_for_its_place(c: Clock, rnd: Random) -> Res
         !has_group(r, PLACE_R1) && option.is_none(place_need_of(mut r, 0u64)),
         "ensure alone created a Catalog row or asked Fleet",
     )
-    // Seat and open the Hub on this bucket host so it can answer `HostChild`.
     let hub_conn = order_place(mut r, rnd, "hub", 99u64)
     expect(option.is_none(error_on(r, hub_conn)), "seat hub")
     answer_opened(mut r, "hub", 1u64)
@@ -272,8 +245,6 @@ fn class_child_first_wake_asks_fleet_for_its_place(c: Clock, rnd: Random) -> Res
     Ok(())
 }
 
-// SPEC 9424 law 2 (§2.6 "Match", §11.3): an Order never causes a cache fill, only the Order
-// for the child's own asking request seats it, and a re-delivery changes nothing.
 @test
 fn class_child_order_must_match_its_request(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = fleet_class_rig(c, rnd)
@@ -313,8 +284,6 @@ fn class_child_order_must_match_its_request(c: Clock, rnd: Random) -> Result[(),
     Ok(())
 }
 
-// SPEC 9424 law 3 (§2.2 "When the attempt rises", §2.7): `Full` keeps the request and the
-// retry asks with it again; `Taken` spends it; a refusal not signed by the Fleet is nothing.
 @test
 fn class_child_refused_place_asks_again(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = fleet_class_rig(c, rnd)
@@ -348,8 +317,6 @@ fn class_child_refused_place_asks_again(c: Clock, rnd: Random) -> Result[(), ()]
     Ok(())
 }
 
-// SPEC 9424 law 4 (§2.8): a child removed with its want in flight is not seated by the late
-// Order, and nothing of its request is left due.
 @test
 fn class_child_removed_while_asking_refuses_its_late_order(
     c: Clock,
@@ -371,7 +338,6 @@ fn class_child_removed_while_asking_refuses_its_late_order(
             && list.len(serving_launches(r, PLACE_R1)) == 0u64,
         "the late Order seated a removed child, or its want stayed due",
     )
-    // §2.3: the request row and its due entry go in the transaction that removes the child.
     expect(
         option.is_none(must(place_request_row(r.h, PLACE_R1), "request row"))
             && due_count(r) == 0u64,
@@ -380,7 +346,6 @@ fn class_child_removed_while_asking_refuses_its_late_order(
     Ok(())
 }
 
-// A signed Order for a class child must name the same class incarnation as its pending want.
 @test
 fn class_child_order_matches_the_wanted_scope(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = fleet_class_rig(c, rnd)
@@ -430,8 +395,6 @@ fn class_child_order_matches_the_wanted_scope(c: Clock, rnd: Random) -> Result[(
     Ok(())
 }
 
-// SPEC 9424 law 5 (§2.10): a child that holds a Directory Store from before its host enrolled
-// is refused on the bucket host and never starts from that Store.
 @test
 fn class_child_with_a_directory_store_is_refused_on_a_bucket_host(
     c: Clock,
@@ -456,7 +419,6 @@ fn class_child_with_a_directory_store_is_refused_on_a_bucket_host(
         refusal == "Fleet enrollment requires a Catalog with no opened user Stores",
         "wrong enrollment refusal",
     )
-    // Restore the Directory row into an enrolled Catalog whose child has never opened.
     r = bucket_rig(c, rnd)
     stream_host(mut r)
     add(mut r, "hub", "ci")
@@ -492,7 +454,6 @@ fn class_child_with_a_directory_store_is_refused_on_a_bucket_host(
     Ok(())
 }
 
-// SPEC 9424 law 10 (§11.1): a Place class on a Fleet bucket host needs the host stream.
 @test
 fn class_on_a_fleet_host_needs_the_host_stream(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = bucket_rig(c, rnd)
@@ -521,8 +482,6 @@ fn class_on_a_fleet_host_needs_the_host_stream(c: Clock, rnd: Random) -> Result[
     Ok(())
 }
 
-// SPEC 9424 law 19b (§2.8 `refuse_own_order`): a host that finally refuses the Order for its
-// own request spends and fences the number, and its retry asks for a new one.
 @test
 fn host_refusing_its_own_order_asks_again_for_a_new_place(
     c: Clock,
@@ -545,8 +504,6 @@ fn host_refusing_its_own_order_asks_again_for_a_new_place(
     Ok(())
 }
 
-// The link's `StreamNeedAsk(0)`: the first seated Place on this host's stream with no grant. A
-// `Some` is what the link helper sends the controller as a `StreamAsk` (`fleet/link_main`).
 fn stream_need_of(mut r: Rig) -> Option[operator.StreamGrant] waits {
     let n = list.len(r.got)
     link_send(mut r, 1000u64 + n, StreamNeedAsk(0u64))
@@ -558,7 +515,6 @@ fn stream_need_of(mut r: Rig) -> Option[operator.StreamGrant] waits {
     need
 }
 
-// One journal helper ask on session 5, its launcher requests run through the rig.
 fn journal_of(mut r: Rig, take ask: journal_wire.Ask) -> journal_wire.Answer waits {
     let (to, from): (Sender[journal_wire.Answer], Receiver[journal_wire.Answer]) = channel.new(1)
     let reqs = journal_request(mut r.h, 5u64, take ask, take to, r.now.mono_ns)
@@ -569,11 +525,6 @@ fn journal_of(mut r: Rig, take ask: journal_wire.Ask) -> journal_wire.Answer wai
     }
 }
 
-// SPEC 9424 law 13 (§2.4, §2.5 "Issued writes", §2.6): a class child's first wake on a streamed
-// bucket host is admitted to the host stream by its Placement alone. The controller stub
-// answers only the want, with what §2.5 issues for it: `StreamGranted` for the want's own
-// stream entry at generation 1, then the Order for the want's number. The helper's slot is
-// then granted and the child opens its Store, and the Catalog never needs a `StreamAsk`.
 @test
 fn first_wake_is_admitted_to_the_stream_by_its_placement(
     c: Clock,
@@ -585,7 +536,6 @@ fn first_wake_is_admitted_to_the_stream_by_its_placement(
     class_on(mut r, 4u32)
     must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
     expect(r.h.binds_sent, "law 13: the rig's launcher never reconciled")
-    // The journal helper connects and reports its stream, as `journal_main` does.
     feed(mut r, [JournalConnected(5u64)])
     let Done = journal_of(mut r, Plan("streams", 9u64, 254u64, None)) else {
         fail("the catalog did not take its helper's plan")
@@ -600,7 +550,6 @@ fn first_wake_is_admitted_to_the_stream_by_its_placement(
         "the want is not §2.2's attempt 0 on the helper's stream",
     )
     expect(option.is_none(stream_need_of(mut r)), "an asking child needed a stream grant")
-    // The controller stub: what §2.5 sends for an issued want, built from the want alone.
     let entry = operator.StreamEntry(
         place: want.place,
         node: want.node,
@@ -652,7 +601,6 @@ fn first_wake_is_admitted_to_the_stream_by_its_placement(
     let starts = serving_launches(r, PLACE_R1)
     expect(list.len(starts) == 1u64, "the seated child did not start once")
     expect(option.is_none(stream_need_of(mut r)), "the seated child needed a stream grant")
-    // The launcher offers the start's slot to the journal helper, which asks for it.
     let child = launcher.Child(
         group: clone(starts[0u64].group),
         role: launcher.role_of(starts[0u64].mode),
@@ -689,7 +637,6 @@ fn first_wake_is_admitted_to_the_stream_by_its_placement(
     Ok(())
 }
 
-/// oracle: a renewed class assignment updates the Catalog ledger and keeps a parked child cold until its next wake.
 @test
 fn class_child_reseats_after_restart_without_a_spurious_wake(
     c: Clock,
