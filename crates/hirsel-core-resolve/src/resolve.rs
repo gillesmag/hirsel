@@ -571,46 +571,6 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
             projections,
         });
     }
-
-    // Remove after Network migrates the published callers of Store's four-argument API.
-    fn resolve_legacy_store_declaration(&mut self, callee: NodeId, use_index: usize) {
-        let Some(&ResolvedUse {
-            target: Target::Definition(id),
-            projections,
-            ..
-        }) = self.out.names.get(use_index)
-        else {
-            return;
-        };
-        let index = self.index;
-        let definition = index.get(id);
-        if projections.start != projections.end
-            || definition.kind != DefinitionKind::Function
-            || index.symbols.text(definition.name) != "declare_table"
-        {
-            return;
-        }
-        let module = definition.site.module;
-        let row = index.modules[module.0 as usize];
-        let package = index.packages[row.package.0 as usize];
-        if row.parent != Some(package.root)
-            || index.symbols.text(row.name) != "store"
-            || index.symbols.text(package.name) != "store"
-            || index.symbols.text(package.version) != "1"
-        {
-            return;
-        }
-        let Some(name) = index.symbols.find("declare_table_with") else {
-            return;
-        };
-        let ns = Namespace::Value;
-        let member = index.member_row(module, name, ns, false);
-        if let Some(target) =
-            self.selected(callee, LookupScope::Module(module), name, ns, false, member)
-        {
-            self.out.names[use_index].target = target;
-        }
-    }
     fn function(&mut self, n: NodeId) {
         let old = self.label_base;
         let old_loop = self.loop_base;
@@ -776,9 +736,6 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
                         let before = self.out.names.len();
                         if self.item.tree.node(callee).kind == NodeKind::Path {
                             self.use_path::<false, true, true>(callee);
-                            if args.len() == 4 {
-                                self.resolve_legacy_store_declaration(callee, before);
-                            }
                         } else {
                             self.visit(callee);
                         }

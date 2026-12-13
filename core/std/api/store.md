@@ -53,8 +53,6 @@ There is no describe mode. A describe launch runs `Migrate` on an empty memory s
 and reads the catalog it built. `declare_table(mut d, name)` returns a
 `TableDecl[K, V]` using `std.codec.key_of` and `std.codec.of` at those types.
 `declare_table_with(mut d, name, key, value)` accepts explicit codecs.
-During the ecosystem migration, direct calls written as
-`declare_table(mut d, name, key, value)` resolve to `declare_table_with`.
 `index`, `covering` and `covering_row` add indexes to the declaration.
 `finish(mut d, take t)` seals it and returns the `Table`. A `TableDecl` must be
 sealed before it can be read or written.
