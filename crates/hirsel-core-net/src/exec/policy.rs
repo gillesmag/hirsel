@@ -47,19 +47,17 @@ impl Request {
     /// holds the file is the installation root of its installed profiles.
     pub fn load_from(&self, workdir: &Path) -> Result<Policy, String> {
         let path = workdir.join(&self.file);
-        let source = std::fs::File::open(&path)
-            .and_then(hirsel_config_schema::read_bounded)
-            .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other));
-        let root = || {
-            let file = std::fs::canonicalize(&path).map_err(|error| {
-                self.policy_refusal(workdir, format_args!("could not resolve: {error}"))
-            })?;
-            Ok::<_, String>(file.parent().map(Path::to_path_buf))
+        use std::os::unix::ffi::OsStrExt;
+        let refuse = |what: &str, error: std::io::Error| {
+            self.policy_refusal(workdir, format_args!("could not {what}: {error}"))
         };
-        let source = source.map_err(|error| {
-            self.policy_refusal(workdir, format_args!("could not read: {error}"))
-        })?;
-        Policy::parse(&source, &self.names, root()?.as_deref())
+        let file = std::fs::File::open(&path).map_err(|e| refuse("read", e))?;
+        let source = hirsel_config_schema::read_bounded(&file)
+            .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
+            .map_err(|e| refuse("read", e))?;
+        let real = crate::host::real_path(&file, &path).map_err(|e| refuse("resolve", e))?;
+        let real = PathBuf::from(std::ffi::OsStr::from_bytes(real.to_bytes()));
+        Policy::parse(&source, &self.names, real.parent())
             .map_err(|reason| self.policy_refusal(workdir, reason))
     }
 

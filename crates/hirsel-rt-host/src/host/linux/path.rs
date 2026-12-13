@@ -13,7 +13,7 @@ pub(crate) use std::fs::canonicalize;
 
 /// Current filesystem name of this pinned file.
 pub(crate) fn file_path(file: &std::fs::File) -> io::Result<std::path::PathBuf> {
-    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+    hirsel_rt_kernel::host::sys::file_path(file.as_raw_fd())
 }
 
 /// A directory handle that grants lookups but no reads (`O_PATH`).

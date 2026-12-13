@@ -1,24 +1,12 @@
 //! Executable format check on Darwin: a native image is a 64-bit Mach-O
 //! executable, alone or as a slice of a universal file, which names no program
 //! interpreter.
-use std::ffi::{CStr, CString};
+use std::ffi::CStr;
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileExt;
 use std::sync::Arc;
-
-/// The verified executable's real path on Darwin (`F_GETPATH` avoids linking
-/// `realpath$DARWIN_EXTSN`).
-pub(crate) fn real_path(file: &File, _profile: &str) -> io::Result<CString> {
-    let mut buffer = [0u8; libc::MAXPATHLEN as usize];
-    // SAFETY: F_GETPATH writes at most MAXPATHLEN bytes, NUL included.
-    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let path = CStr::from_bytes_until_nul(&buffer).map_err(|_| io::ErrorKind::InvalidData)?;
-    Ok(path.to_owned())
-}
 
 const CPU_TYPE_ARM64: u32 = 0x0100_000c;
 

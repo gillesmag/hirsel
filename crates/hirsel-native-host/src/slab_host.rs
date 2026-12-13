@@ -55,7 +55,7 @@ pub unsafe extern "C" fn hirsel_core_slab_main(
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         let image = hirsel_rt_kernel::running_image::SlabImage {
-            path: std::fs::canonicalize(path)?,
+            path: hirsel_rt_kernel::host::sys::file_path(std::os::fd::AsRawFd::as_raw_fd(&file))?,
             dev: held.dev(),
             ino: held.ino(),
         };

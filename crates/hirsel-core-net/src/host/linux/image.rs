@@ -6,12 +6,6 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 
-/// The verified executable's real path on Linux.
-pub(crate) fn real_path(_file: &File, profile: &str) -> io::Result<CString> {
-    let real = std::fs::canonicalize(profile)?;
-    CString::new(real.as_os_str().as_bytes()).map_err(io::Error::from)
-}
-
 /// The program interpreter of a native executable, which must be ELF for
 /// this machine.
 pub(crate) fn interpreter(file: &mut File) -> io::Result<Option<Arc<CStr>>> {

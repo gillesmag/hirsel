@@ -82,8 +82,14 @@ pub(crate) fn running_image() -> std::io::Result<(std::path::PathBuf, Option<(u6
         let path = std::fs::read_link("/proc/self/exe")?;
         Ok((path, Some((running.dev(), running.ino()))))
     }
-    #[cfg(target_vendor = "apple")]
-    Ok((std::fs::canonicalize(std::env::current_exe()?)?, None))
+    #[cfg(target_os = "macos")]
+    {
+        Ok((path::canonicalize(&std::env::current_exe()?)?, None))
+    }
+    // An iOS start is an in-process embedded launch, which has no installation; EMB never
+    // names the app's image (`_NSGetExecutablePath`).
+    #[cfg(target_os = "ios")]
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 pub(crate) fn write_ring() -> std::io::Result<bool> {

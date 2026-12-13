@@ -191,7 +191,8 @@ impl PinnedImage {
         }
         file.rewind().map_err(|e| step("rewind image", e))?;
         let interpreter = host::interpreter(&mut file).map_err(|e| step("parse image", e))?;
-        let path = host::real_path(&file, &profile.image).map_err(|e| step("resolve image", e))?;
+        let path = crate::host::real_path(&file, std::path::Path::new(&profile.image))
+            .map_err(|e| step("resolve image", e))?;
         if Stamp::of_fd(file.as_raw_fd()).map_err(|e| step("verify image", e))? != stamp
             || Stamp::of_path(&path).map_err(|e| step("verify image", e))? != stamp
         {

@@ -561,6 +561,11 @@ pub fn activation_pid() -> u32 {
 #[cfg(feature = "unit-check")]
 pub const ACTIVATION_PID_SHELL: &str = "$$";
 
+/// The kernel's current name for the open file `fd`.
+pub fn file_path(fd: RawFd) -> io::Result<std::path::PathBuf> {
+    std::fs::read_link(format!("/proc/self/fd/{fd}"))
+}
+
 /// Whether the open descriptor `fd` is the running executable's file.
 #[inline]
 pub fn running_image(fd: RawFd) -> io::Result<bool> {

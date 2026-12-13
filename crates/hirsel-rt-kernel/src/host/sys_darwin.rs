@@ -643,6 +643,20 @@ pub fn activation_pid() -> u32 {
 #[cfg(feature = "unit-check")]
 pub const ACTIVATION_PID_SHELL: &str = "$PPID";
 
+/// The kernel's current name for the open file `fd` (`F_GETPATH` keeps
+/// `realpath$DARWIN_EXTSN` out of the runtime's imports).
+pub fn file_path(fd: RawFd) -> io::Result<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut buffer = [0u8; libc::MAXPATHLEN as usize];
+    // SAFETY: F_GETPATH writes at most MAXPATHLEN bytes, NUL included.
+    if unsafe { libc::fcntl(fd, libc::F_GETPATH, buffer.as_mut_ptr()) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let path = std::ffi::CStr::from_bytes_until_nul(&buffer)
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
+    Ok(std::ffi::OsStr::from_bytes(path.to_bytes()).into())
+}
+
 /// Whether the open descriptor `fd` is the running executable's file.
 #[cfg(target_os = "macos")]
 #[inline]

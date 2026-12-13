@@ -19,6 +19,25 @@ pub use provider::prepare_pipe_write;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use provider::{image, unix as native_unix};
 
+/// The real path of `file`, which was opened by `name`.
+pub(crate) fn real_path(
+    file: &std::fs::File,
+    name: &std::path::Path,
+) -> std::io::Result<std::ffi::CString> {
+    #[cfg(target_vendor = "apple")]
+    {
+        let _ = name;
+        darwin::path::real_path(file)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let _ = file;
+        let real = std::fs::canonicalize(name)?;
+        std::ffi::CString::new(real.as_os_str().as_bytes()).map_err(std::io::Error::from)
+    }
+}
+
 #[cfg(target_vendor = "apple")]
 use darwin::path::open_beneath;
 #[cfg(target_os = "linux")]
