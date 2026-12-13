@@ -181,7 +181,6 @@ fn csim_index_conversion_scenario(tasks: Tasks) -> Result[(), String] waits {
     Ok(())
 }
 
-// ---- cut, edit, retire, crash (S4 throughput; AP6, AP16) --------------------
 // A cut writes only the subtrees whose stamp it has not recorded, then retires
 // the journal segments it covers. An edit applied in place must therefore
 // leave a new stamp on every page from the edited leaf up to the root. The
@@ -351,7 +350,6 @@ fn csim_cut_edit_retire_scenario(tasks: Tasks) -> Result[(), String] waits {
     Ok(())
 }
 
-// ---- posting groups across residency, crash, power cut and rot --------------
 // A `store.postings` index over a dense u64 key keeps one group per term and
 // 64-key block of primaries, a PostingMask with one bit per member. The
 // script below drives groups across the 7-slot / 8-byte-word boundary both

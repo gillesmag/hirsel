@@ -22,7 +22,6 @@ pub type SlotGrant: codec + cross {
     max_rows: u64,
     genesis: Option[types.StoreKey],
     restriction: FleetSlotRestriction,
-    // The pool root the helper's link grants (G-124 v1.3 §5.1).
     pool: Option[String],
     authority_kind: u8,
     level_name: String,

@@ -279,10 +279,6 @@ fn test_set_residency_moves_a_table_back_to_memory(
     close(take reopened)
 }
 
-// §13.8 on an empty table: Memory -> Tiered emits zero Tiered frames because
-// the empty root carries stamp 0, yet the head still holds a Tiered collection
-// and must receive a pack inventory at Step 5. A subsequent Tiered -> Memory,
-// point read and reopen then succeed (store-cold-edge-panic-3181, R1).
 @test
 fn test_set_residency_empty_table_tiered_to_memory(
     d: Dir,

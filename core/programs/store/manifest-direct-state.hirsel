@@ -27,7 +27,7 @@ pub fn direct_packs(state: PackDiskState) -> View[DirectPacks] in state {
     view state.direct
 }
 
-/// D-38: the pack a direct BLOB names. A LOCATE row for `p.pack` is the ref and
+/// The pack a direct BLOB names. A LOCATE row for `p.pack` is the ref and
 /// must agree with `p`; otherwise the Store `owner`, whose journal carries the
 /// `DirectPut`, wrote it after the last checkpoint.
 pub fn direct_pack_ref(

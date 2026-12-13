@@ -1921,7 +1921,7 @@ fn ev_snapshot_same(
 // created collection's id, a build's cause and each rollback verdict; old
 // rows that a Unique index finds doubled give SE301 on the store only and are
 // left out. A snapshot without the row counts, without `next_table` or
-// without a record's kind fails it. Red before 30002: there is no snapshot.
+// without a record's kind fails it.
 @test
 fn test_snapshot_plan(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let old = ev_old_store(c)?

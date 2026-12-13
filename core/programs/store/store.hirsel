@@ -37,13 +37,9 @@ pub opaque type Db {
     // The projector pins' roots, rebuilt on each pin change; every Snapshot and
     // Tx shares them as `read_tail`'s bases. Then the registered projectors (§1.14).
     projectors: List[DeclaredProjector],
-    // The cut in flight, unlinks owed and TEND-9's rotation (TEND-8).
     tend: TendState,
-    // §12.9: where a streamed Place's phases ask their host for room.
     workspace: Option[Sender[WorkspaceAsk]],
-    // G-124: set on an in-memory overlay over a Cut (store-overlay.hirsel).
     overlay: Option[OverlayMark],
-    // G-137 W3-2: active only inside one Head `run_requests_turn`.
     turn_batch: TurnBatch,
 }
 

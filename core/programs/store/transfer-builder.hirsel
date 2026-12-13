@@ -1,6 +1,3 @@
-// ---------------------------------------------------------------------------
-// Pass 2 streaming bottom-up Tiered page builder with chunked hold_import cuts
-// ---------------------------------------------------------------------------
 pub type StreamNode {
     slot: page_layout.Slot,
     stamp: u64,

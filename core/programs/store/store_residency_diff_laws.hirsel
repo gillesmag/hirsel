@@ -233,8 +233,6 @@ fn residency_event(change: Change, events: Log[u32], seq: u64, value: u32) -> Re
     )
 }
 
-/// bug: the child guard returns Drift for a present Memory side, a differing Cold Log root is descended by collection_child and fails in hot_child, an inventory read from the wrong side, or lost supersede semantics.
-/// oracle: the literal map differences {1: 10, 2: 20, 3: 30} against {1: 10, 2: 21} in both orders, and the Log windows [2, 4) holding 12 then 13 on main and 12 then 99 on the branch.
 @test
 fn test_l109_differences_across_residency(
     d: Dir,

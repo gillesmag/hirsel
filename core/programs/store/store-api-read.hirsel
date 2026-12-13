@@ -180,8 +180,7 @@ pub fn table_identity[K, V](t: Table[K, V]) -> (StoreId, u32) {
     (t.store, t.id)
 }
 
-// `app`: an application Reader (§1.2 "Application readers"), set once by `app_reader`.
-// `domain`: the overlay domain of the open it reads (G-124), 0 outside an overlay.
+// `domain` is 0 outside an overlay.
 pub opaque resource type Reader: send {
     inner: read.ReaderState,
     hydrated: Option[Latest[Map[u64, Arc[page_layout.Page]]]],
@@ -216,7 +215,6 @@ pub fn reader(db: Db) -> Result[Reader, Error] waits {
             read.witness_holder(mut r.inner, db.clock, leases.floor, sender)
         }
     }
-    // G-124 Invariants 3 and 4: an overlay's Reader reads its domain, as the application.
     if is_overlay(db) {
         r.domain = open_domain(db)
         r.app = true
@@ -270,9 +268,8 @@ pub fn staged_reader(source: Preparation) -> Result[Reader, Error] waits {
     reader(source.db)
 }
 
-// G-124: a Reader and a Snapshot of different overlay domains are Foreign. A follower's
-// Snapshot keeps its log domain under a Reader of domain 0, so only an overlay's side
-// (a nonzero Reader domain, or an overlay open) demands equal domains.
+// A follower's Snapshot keeps its log domain under a Reader of domain 0, so
+// only an overlay side demands equal domains.
 fn check_domain(r: Reader, s: Snapshot) -> Result[(), Error] {
     if r.domain != s.domain && (r.domain != 0 || overlay_open(s.open)) {
         return Error(Foreign)

@@ -130,8 +130,7 @@ fn publish_staged_bucket(
         return Error(ForkPhysicalBytes)
     }
     deploy_result(take written)?
-    // The head now carries the reservation's identity and provenance. A founder's fork
-    // link grants no erase (G-103 §1): its reservation stays, as an ignored failure would.
+    // A founder's fork link grants no erase, so its reservation stays.
     if !s3.linked(dst) {
         let due = s3.deadline_after_ms(dst, op_ms)
         let _ = s3.erase(mut dst, RESTORE_RESERVATION, due)

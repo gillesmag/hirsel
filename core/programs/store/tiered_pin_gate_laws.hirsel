@@ -825,21 +825,6 @@ fn test_l88_hot_slot_takes_the_sealed_copy_crash_after_rename(
     gate_l88_hot_slots(d, c, r, tasks, AfterRename)
 }
 
-// L100 (d), STORE-SPEC v2.161 (store-tiered-idle-design-3161): lane 3160's
-// counterexample to v2.157's partial Tiered-idle probe. Main converts the
-// fixture table to Memory in the same open and drains it, so P stays listed
-// with `live` 0 and the generation is Tiered-idle (Memory head, empty
-// queue, no anchor); Snapshot S, captured before the conversion, still
-// reaches every frame of P. The next cut selects P at budget one. pin(S)
-// follows, then cuts until P retires. Expected, after every crash row of
-// the pin's cut: each stamp the pin and the queue reach has one location in
-// a listed pack on disk, the pin reads S's rows, and a reopen reads the pin again. Main runs the reading
-// probe here (cursor at row 1, A copied, the rest moved by the probe);
-// v2.161's Tiered-idle step retires P whole at that cut, and the pin copies
-// through S's locator. Seeded bug `idle_forgets_prefix` (v2.157's row-count
-// idle step: rows advance, `next_data` stays 72): the pin keeps A in P, the
-// reading probe resumes at row 1 and retires P under it, and the walker
-// finds A in an unlisted pack.
 fn idle_walk_holders(d: Dir, db: Db, collection: u32) -> Result[CompactWalk, Error] waits {
     let mut walk = CompactWalk(live: map.new(), places: map.new())
     for k in 0u64 .. list.len(pages.holder_pins(db.holders)) {
@@ -995,12 +980,6 @@ fn idle_l100_check_pin_rows(
     Ok(())
 }
 
-// L100 (d1), STORE-SPEC v2.164 (review 3157 F2, 3177 F1): same open,
-// `probe_budget` 2, five leaves in P: capture S, convert to Memory and drain
-// (the drain's own cut is never idle); the first cut after the queue is empty
-// retires P whole even though its frames exceed budget 2; pin(S) copies
-// through S's locator; reopen reads all rows and every stamp lives in one
-// listed pack on disk.
 @test
 fn test_l100_idle_retires_whole_pack_over_budget_then_pin(
     d: Dir,
@@ -1063,12 +1042,6 @@ fn idle_l100_has_tiered_pack(db: Db) -> bool {
     false
 }
 
-// L100 (d2), STORE-SPEC v2.164 (review 3157 F2, 3177 F2 trace B):
-// `probe_budget` 65,536, five leaves in P: the idle cut retires P whole while
-// S's lease defers Remove of P's file; pin(S) copies the five leaves through
-// S's locator into a full-live pack P2; the first cut after S's lease ends
-// removes P's file; reopen reads all rows; after unpin("s") and one cut, no
-// class-3/4 pack is listed (catches `idle_selected_only`).
 @test
 fn test_l100_idle_retire_lease_defers_remove_until_pin(
     d: Dir,

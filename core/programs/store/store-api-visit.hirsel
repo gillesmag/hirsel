@@ -23,7 +23,7 @@ fn append_row_key(prefix: Bytes, suffix: Bytes, mut out: Bytes) {
 }
 
 pub fn row_key[K, V](row: RowView[K, V]) -> Result[K, Error] {
-    // Hirsel gap: checked specialization rejects the inline scratch update through RowView.
+    // Checked specialization rejects updating scratch inline through RowView.
     row_key_from_parts(row.table.key, row.scratch, row.prefix, row.suffix)
 }
 
@@ -167,7 +167,6 @@ fn visit_scan_waiting[K, V, E](
     let mut demands = 0u64
     let mut leaf: Option[page_layout.Slot] = None
     let scratch: core.Cell[Bytes] = cell.new(list.new())
-    // Unbounded: each decided row moves the exclusive scan bound past its key.
     loop forever {
         let mut pins = read.take_reader_pins(r.inner, root, grant.pin_bytes, demands)
         let step = read.read_tiered_scan(

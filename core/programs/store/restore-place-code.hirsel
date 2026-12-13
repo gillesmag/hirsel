@@ -1,8 +1,5 @@
-// Fleet code-prefix verification for a Place base's ActivationCode (STORE-SPEC
-// §15.3 "A Place as a source", RUNNER-SPEC §14.12.4, G-94, PLAN §10 O4).
-// Reads `objects/recipe/<recipe>` and every listed member `objects/<kind>/<hash>`
-// from the scoped read-only code client. Missing or mismatched objects are
-// `Corrupt`, never `BelowFloor`; obsolete recipe versions are `Unsupported`.
+// Missing or mismatched code objects are `Corrupt`, never `BelowFloor`;
+// obsolete recipe versions are `Unsupported`.
 
 const CODE_RECIPE_LIMIT: u64 = 16777216
 
@@ -638,7 +635,7 @@ fn verify_code_member(
 }
 
 /// Verify a base's `ActivationCode.recipe` member list and every listed member
-/// object against the bucket's code prefix (`code/objects/…`, §15.3, G-94, O4).
+/// object against the bucket's code prefix (`code/objects/…`, §15.3).
 pub fn verify_place_code(
     mut code: s3.Client,
     activation: u64,

@@ -1731,7 +1731,6 @@ pub type TxStart {
     retain_old: bool,
     journaled: bool,
     limits: types.LimitsRep,
-    // The Store's overlay mark (G-124); the transaction state itself ignores it.
     overlay: bool,
 }
 

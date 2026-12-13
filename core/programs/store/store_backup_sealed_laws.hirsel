@@ -1132,11 +1132,6 @@ type L89sLedgerRaceWork: send {
     go: Receiver[()]
 }
 
-// V6 ledger concurrency law (30488): 16 concurrent reads share a custody ledger
-// that already holds 1,023 charges for object 0's D. Every admitted read hits
-// Tampered and leaves its durable charge. At most one concurrent read may pass
-// V6 (<= 1,024 total charges); refused probes unlink their own charge files and
-// return Backup(Spent).
 @test
 fn backup_sealed_l89s_concurrent_ledger_charge_bound(
     d: Dir,

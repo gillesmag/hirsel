@@ -1317,9 +1317,6 @@ fn directory_crash_tail_replay_speed_and_equivalence(
     c: Clock,
     r: Random,
 ) -> Result[(), Error] waits {
-    // 1. Raw 0x0011 2,048-commit crash tail (incompressible 384 B / 1,600 B payloads):
-    // proves single-pass in-place replay stays well below 8,000 ns/commit on Cranelift
-    // (baseline before S&R-1 was ~19,057 ns/commit).
     let dir = disk_test_directory(d)
     let mut options = csim_publication_options()
     options.pack_bytes = 262144
@@ -1402,9 +1399,6 @@ fn directory_crash_tail_replay_speed_and_equivalence(
         fail("crash-tail speed reopen logical waist diverged from oracle")
     }
     close(take reopened)?
-    // Baseline before S&R-1 was ~19,057 ns/commit on Cranelift (~39 ms total);
-    // single-pass in-place replay must stay well below 8,000 ns/commit even
-    // under unoptimized Cranelift and noisy CI load.
     if ns_per_commit > 8000u64 {
         fail("crash-tail replay too slow: \(elapsed_ns) ns total, \(ns_per_commit) ns/commit")
     }

@@ -838,7 +838,6 @@ fn l63_batched_writes(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     close(take replayed)
 }
 
-/// bug: a body put on a Tiered table reads its Cold row, or the commit plan stops at its first miss, so k Cold puts cost a rerun per key.
 @test
 fn test_l63_batched_cold_puts_rerun_per_level(
     d: Dir,

@@ -1,7 +1,3 @@
-// =========================================================================
-// Slab packing & MEM-33 accounting
-// =========================================================================
-
 type SlabPlan {
     slab_sizes: List[u64],
     cur_slab: u32,
@@ -239,10 +235,6 @@ fn finalize_backing(
     )?
     Ok(SharedState(backing: take shared_backing))
 }
-
-// =========================================================================
-// Path 1: Direct pack-to-slab attach from ValidatedPageManifest (0 suffix)
-// =========================================================================
 
 type DirectPackWork {
     plan: SlabPlan,
@@ -499,10 +491,6 @@ pub fn pack_validated_shared(
         list.new(),
     )
 }
-
-// =========================================================================
-// Path 2: Freeze from `pages.Roots` (replay freeze & `follower_share`)
-// =========================================================================
 
 type RootsPackWork {
     plan: SlabPlan,
@@ -833,10 +821,6 @@ pub fn pack_roots_shared(
         tiered_trims,
     )
 }
-
-// =========================================================================
-// Unit-local adapters (Tiered inventory/replay & declare_read_only catalog)
-// =========================================================================
 
 pub fn shared_tiered_inventory(
     state: SharedState,

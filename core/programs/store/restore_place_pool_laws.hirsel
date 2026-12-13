@@ -1,6 +1,3 @@
-// G-124 v1.3 §5.3: a Place restore reads a pooled source's packs from the pool
-// its pin names, and from no other custody's pool.
-
 // A B6 Place at `prefix` whose packs live under the pool `root`.
 fn pool_place_open(
     sim: s3.bucket.Bucket,
@@ -51,8 +48,6 @@ fn pool_place_source(
     Ok(Place(take source))
 }
 
-/// bug: a restore reads a pooled Place's packs under its own prefix or from whatever pool it is given, so it fails to find them, or reads another custody's pool.
-/// oracle: G-124 v1.3 §5.3. The pool roots are D-31's, built from the checkpoint key's tag (custody A) and from a second tag (custody B). A Place recorded `Pool(A)` given no pool or root B is `Foreign`; given A it restores its one row. A Place recorded `Pool(B)` given B is `Foreign` under custody A's key.
 @test
 fn test_place_restore_reads_only_its_pinned_pool(
     d: Dir,
@@ -140,8 +135,6 @@ fn pool_names(
     Ok(take out)
 }
 
-/// bug: the cut walker names too few packs for the cut to restore, or a pack written after it, skips the base entry or MANIFEST, accepts a root the cut does not hash to, or `cut_retained` still accepts a base the horizon has dropped.
-/// oracle: G-124 S3b cut-staging ruling, rulings 2 and 3 and laws (b) and (e). The pool's own listing at the cut gives the packs that exist there; a restore of the cut with every unreached pack deleted must still read the rows captured at the cut. The base entry and MANIFEST names come from the head the test reads itself; the floor drop is read back from the head's own horizon record.
 @test
 fn test_cut_walk_reaches_the_pool_packs_of_its_cut(
     d: Dir,
@@ -243,8 +236,6 @@ fn test_cut_walk_reaches_the_pool_packs_of_its_cut(
     Ok(())
 }
 
-/// A suffix DirectPut lives at the pack's writer-qualified pool key. Replay
-/// reads the selected GROUP even after a later transaction changes the table.
 @test
 fn test_pooled_cut_replays_direct_blob_at_its_home(
     d: Dir,

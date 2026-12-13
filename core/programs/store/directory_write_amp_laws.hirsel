@@ -468,12 +468,6 @@ fn write_amp_index_schema(
     Ok((pending, take due, log_tbl))
 }
 
-// Lane 30667 / 5533 S&R-2: Format-25-compatible journal Zstd1 compression
-// (`0x0014` COMMIT_ZSTD1, MUST=1, role 2) must shrink realistic multi-op commits
-// (~1.2 KB / ~2.1 KB with `pending#due` index updates) and 3,000-op bulk
-// compaction deletes while keeping `< 384 B` and incompressible commits raw
-// (`0x0011`), preserving exact crash-reopen, AP21 lazy cold-open, scrub, and
-// index equivalence without bumping DISK_FORMAT past 25.
 @test
 fn directory_journal_zstd1_write_amp_and_recovery(
     d: Dir,
@@ -737,13 +731,6 @@ fn directory_journal_zstd1_envelope_refusals() -> Result[(), Error] {
     Ok(())
 }
 
-// Lane 30676 P0 #1 + Lane 30688 (5538):
-// - Plain data commits < 384 B stay raw 0x0011 with zero Zstd encoder work on Head.
-// - keynote2-shaped ordered-queue transfers (16 B subject, 273 B PROG-9 entry_key,
-//   2 u32->u64 account puts, 6 B reply: 620 B with 0 trims, 673 B with 1 trim)
-//   stay raw 0x0011 (< COMMIT_ZSTD1_STREAM_MIN_BYTES = 2048 B) with zero Head Zstd CPU.
-// - Lash-2-sized ~440 B structured data commits (>= 384 B, no streams) and >= 2048 B
-//   stream commits compress cleanly to 0x0014 COMMIT_ZSTD1 and replay identically.
 @test
 fn directory_journal_zstd1_small_transfer_skips_compression(
     d: Dir,

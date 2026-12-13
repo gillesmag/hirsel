@@ -1267,11 +1267,6 @@ fn fleet_stream_clearance_without_row_or_pin(
     Ok(())
 }
 
-// L3 (G-103 §1, STORE-SPEC §12.11.12): the terms of each fork role, written
-// out here from the principal table. A reader or a plan reads any key of
-// `place/<source>/` and only the named keys of `code/objects/`; a founder
-// lists `place/<child>/` and reads and conditionally writes only its planned
-// keys, with no unconditional Put, Complete, Erase or EraseVersion.
 fn fork_law_names(take names: List[String]) -> List[String] {
     take names
 }
@@ -1479,8 +1474,6 @@ fn bucket_stream_fork_terms() -> Result[(), Error] {
             fail("L3: a closure of LINK_KEYS_MAX archive keys does not fit the fork terms")
         }
     }
-    // G-124 v1.3 §5.2, D-35: a reader's or a plan's pool root is a second grant on its
-    // `place` link with reads of any key under the root, and nothing else.
     let pool = "B/packs/0123456789abcdef0123456789abcdef/fedcba9876543210fedcba9876543210/"
     for role in [host_stream.RepRead(4), host_stream.RepPlan(4)] {
         let given = fork_law_names([string.from("body/aa")])
@@ -1527,8 +1520,6 @@ fn bucket_stream_fork_terms() -> Result[(), Error] {
     Ok(())
 }
 
-// G-124 v1.3 §5.2 (Lead ruling (2)): a Pool child's founder terms, and where pool names
-// are refused.
 @test
 fn bucket_stream_fork_pool_terms() -> Result[(), Error] {
     let listing = s3.link_ops([S3ListObjects, S3ListUploads])
@@ -1558,9 +1549,6 @@ fn bucket_stream_fork_pool_terms() -> Result[(), Error] {
         string.push(mut name, digits)
         list.push(mut most, take name)
     }
-    // The place grant is unchanged; the pool grant names exactly the sorted unique pool
-    // keys with reads and create-only writes, and lists nothing: no S3ListObjects,
-    // no S3ListUploads (D-36) and no S3PutIf.
     let creates = s3
         .link_ops([
         S3Fetch,
@@ -1685,10 +1673,6 @@ fn fork_law_body() -> Bytes {
     string.into_bytes(string.from("fork"))
 }
 
-// L4 (G-103 §1, STORE-SPEC §12.11.12): a founder's link is refused over a
-// live slot's Place (`Live`) and over the stream root (`Overlap`), and a
-// served one refuses the parent's prefix and an unconditional write without
-// sending them, while its own planned key is written once.
 @test
 fn bucket_stream_fork_found_refusals(
     c: Clock,
@@ -1802,12 +1786,6 @@ fn stream_fork_found_run(
     close_journal_service(take service)
 }
 
-// G-124 v1.3 D-35: a seat's link reaches only its own custody's pool. The
-// slot of custody A's Place carries A's pool root, and its link writes a new
-// pack name there; under custody B's root (same Fleet base, another tag) it
-// refuses a read and a write, and under A's root it refuses an overwrite and
-// an erase, all without sending them. A slot whose Place is `Own` reaches no
-// pool at all.
 @test
 fn bucket_stream_seat_link_reaches_only_its_pool(
     c: Clock,

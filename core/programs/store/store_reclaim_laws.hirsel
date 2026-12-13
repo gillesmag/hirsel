@@ -1872,10 +1872,6 @@ fn horizon_law_pair(
     take out
 }
 
-// B2 (§12.6 "Install", G-94): an open plan carrying a signed HorizonPolicy
-// installs it at its next cut with no per-Place code closure; reopens verify
-// the scope's policy list before claiming, install newer revisions in order,
-// and refuse lower, skipped, tampered or non-Bucket opens.
 @test
 fn horizon_open_installs_policy_on_first_cut(
     c: Clock,

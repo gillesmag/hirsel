@@ -243,12 +243,6 @@ fn l102_deferred(plan: EvolutionPlan, name: String, ix: Option[String]) -> bool 
     builds == 1u64 && right
 }
 
-// §13.10a "Hot Tiered builds" (ruling 1, closing 3224 open question 1):
-// `plan_evolution` cannot cut, so a new index on the Tiered `rows`, which
-// needs a hot Tiered build, is planned as a deferred `Build` carrying the
-// source's 500 rows from its collection descriptor, with read and written 0.
-// The preview does not move the head, list an owner-3 pin or change a file,
-// and `rows` still holds its model rows. Red on main: `Tiered(Migrate)`.
 @test
 fn test_l102_preview_deferred(
     d: Dir,

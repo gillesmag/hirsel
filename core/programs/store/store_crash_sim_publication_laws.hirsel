@@ -362,7 +362,6 @@ fn publication_charges_return_to_fresh_twin(tasks: Tasks) -> Result[(), Error] w
     Ok(())
 }
 
-// ---- O5: a power cut inside a projector's merge and retire -------------------
 // The points: 0 after merge page 2, 1 at the merge's (unawaited) publish, 2
 // between a durable publish and the first retire page, 3 after the first
 // retire page, 4 after the cut class installed a requested publishing pin and

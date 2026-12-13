@@ -865,8 +865,6 @@ pub opaque type ServiceSlotHandle: cross {
     bucket: String,
     root: String,
     place: String,
-    // The pool root of a `Pool` Place's packs, from the slot's stream grant
-    // (G-124 v1.3 §5.1); `None` for an `Own` Place.
     pool: Option[String],
     link: LinkAuthority,
     slot_bytes: u64,
@@ -1440,9 +1438,6 @@ pub fn end_janitor_link(mut s: ServiceHandle) waits {
     let _ = channel.receive(reply_receive)
 }
 
-// Serves one fork transfer's links (§12.11.12): the `place` link, and for a
-// reader or a plan the `code` link, with terms the service derives from its
-// home prefix and `pool`, a reader's or a plan's pool root (G-124 v1.3 §5.2).
 // Every link of the transfer is served, or none.
 pub fn journal_fork_links(
     mut s: ServiceHandle,

@@ -208,7 +208,6 @@ pub fn stream_attach_decode(
     Ok(Attach(settles, live: live_ref, sealed: take sealed))
 }
 
-// --- Stream objects: HEADER(sid, role, seq, epoch = inc) then their frames.
 pub fn stream_header(
     mut raw: Bytes,
     sid: types.HostStreamIdRep,
@@ -229,7 +228,6 @@ pub type StreamObjectHead {
     authority_kind: u8
 }
 
-// --- The register (role 11).
 pub type RegIndex: send {
     k: u64,
     len: u64,
@@ -351,7 +349,6 @@ pub fn stream_register_follows(prior: StreamRegister, later: StreamRegister) -> 
         && index_holds
 }
 
-// --- Batches (role 12): HEADER ‖ INDEX ‖ the slices ‖ FOOTER, or HEADER ‖ TERM.
 pub type BatchSlice: send {
     store: types.StoreKey,
     epoch: u64,

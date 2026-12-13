@@ -19,7 +19,6 @@ pub type HorizonScope {
     h_generation: u64,
     h_next_pack: u64,
     h_reach: Map[String, ()],
-    // The Store's pack home: a `Pool` Store's packs are never selected (D-24).
     home: pager.PackHome,
     // False when h's entry, MANIFEST or locator could not be read: h is
     // retained, so the pass treats it as an unreadable neighbour.
@@ -302,7 +301,7 @@ fn horizon_walk(
         if item.seq == 0 || item.epoch == 0 || item.len < 72 {
             return Error(format.disk_fault("locator", at, Malformed))
         }
-        // D-24: a pooled pack is never deleted; its chunk is the Store's own.
+        // A pooled pack is never deleted; its locator chunk is still the Store's own.
         if depth == 0 && pager.pack_home_pooled(scope.home) {
             continue
         }
@@ -666,7 +665,7 @@ fn horizon_entry_packs(
         }
         at = frame.end
     }
-    // D-24: a pooled Store's direct packs live in the pool and are never deleted.
+    // A pooled Store's direct packs live in the pool and are never deleted by reclaim.
     if pager.pack_home_pooled(scope.home) {
         return Ok(())
     }

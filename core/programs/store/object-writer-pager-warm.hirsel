@@ -1,9 +1,5 @@
-// One open's warm-up (§13.2 "Warm hints"): the hint's rows, the next row,
-// what is left of the budget, and who waits for the end.
 type TieredWarmRun {
-    // The Place-prefix opener: the warm hint and the capture witness read there.
     place: Option[s3.Opener],
-    // The open's LOCATE inventory, held until the hint is resolved (D-37).
     locate: Option[Arc[pages.TieredReadInventory]],
     active: bool,
     asked: bool,

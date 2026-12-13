@@ -1,26 +1,17 @@
-// G-124 S1: an in-memory overlay Db over a Cut, and the store-neutral Delta of its
-// writes. An overlay is a Memory Db whose main head starts at the Cut's Snapshot. It
-// is depth 1 and never a serving Store: it forks, adopts, pins, cuts, overlays, names
-// a Position and evolves its schema never (`OVERLAY_REFUSED`).
-
 /// The `Unsupported` code an overlay refuses an operation with.
 pub const OVERLAY_REFUSED: u64 = 0x0124
 
-// An overlay open number: both top bits set, which no disk open (< 2^63) and no
-// follower open (2^63 | a count) carries, then the low 62 bits of a fresh draw.
+// Both top bits set, disjoint from disk opens (< 2^63) and follower opens (2^63 | count).
 const OVERLAY_OPEN_TAG: u64 = 0xC000000000000000
 
 const OVERLAY_OPEN_LOW: u64 = 0x3FFFFFFFFFFFFFFF
 
-// The overlay's own identity and the Snapshot it started at. Its Readers, Snapshots
-// and Tickets carry `open` and `domain`, so a base's or a sibling's are Foreign.
 type OverlayMark {
     open: u64,
     domain: u64,
     genesis: Snapshot
 }
 
-/// Whether `db` is an overlay.
 pub fn is_overlay(db: Db) -> bool {
     option.is_some(db.overlay)
 }
@@ -29,7 +20,6 @@ fn overlay_open(open: u64) -> bool {
     (open & OVERLAY_OPEN_TAG) == OVERLAY_OPEN_TAG
 }
 
-// The domain every Snapshot of this open carries: an overlay's own, else 0.
 fn open_domain(db: Db) -> u64 {
     match view db.overlay {
         Some(mark) => mark.domain,
@@ -37,7 +27,6 @@ fn open_domain(db: Db) -> u64 {
     }
 }
 
-// An open's number: an overlay's own, a disk open's, else 0.
 fn open_number(db: Db) -> u64 {
     if let Some(mark) = view db.overlay {
         return mark.open
@@ -49,8 +38,6 @@ fn open_number(db: Db) -> u64 {
     }
 }
 
-// Section 1.9 and 1.12: fork and pin take only a Snapshot of this open, whose
-// node ids this open issued.
 fn this_open(db: Db, s: Snapshot) -> Result[(), Error] {
     if !types.same(s.store.hi, s.store.lo, db.store.hi, db.store.lo)
         || s.open != open_number(db)
@@ -68,9 +55,8 @@ fn refuse_overlay(db: Db) -> Result[(), Error] {
     Ok(())
 }
 
-// Invariant 1: every base root lies below the watermark, so the overlay's ids, issued
-// from the watermark up, name no base page. A Tiered or replayed root reads Cold pages
-// the overlay has no reader for.
+// Every base root must lie below the watermark so overlay node ids never collide
+// with base pages.
 fn overlay_root(tree: pages.PageTree, watermark: u64) -> Result[(), Error] {
     if option.is_some(tree.paging) || option.is_some(tree.replay) {
         return Error(Unsupported(OVERLAY_REFUSED))
@@ -82,7 +68,6 @@ fn overlay_root(tree: pages.PageTree, watermark: u64) -> Result[(), Error] {
     Ok(())
 }
 
-// The next collection id after every id the base catalog names.
 fn overlay_next_table(roots: pages.Roots) -> Result[u32, Error] {
     let mut next = 1u32
     let mut rows = failure_result_from_rep(pages.open_page_range(
@@ -92,7 +77,6 @@ fn overlay_next_table(roots: pages.Roots) -> Result[u32, Error] {
         false,
         None,
     ))?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some((_, raw)) = failure_result_from_rep(catalog.next_page_range(mut rows))? forever {
         let stored = decode_catalog(raw)?
         let mut highest = stored.id
@@ -120,11 +104,9 @@ pub fn overlay(c: Clock, r: Random, base: Cut, input: Opening) -> Result[Db, Err
         return Error(Unsupported(OVERLAY_REFUSED))
     }
     let s = view base.base
-    // Depth 1: no overlay starts from another overlay's Snapshot.
     if overlay_open(s.open) {
         return Error(Unsupported(OVERLAY_REFUSED))
     }
-    // A head at the largest id leaves the overlay none to issue.
     if s.watermark == 18446744073709551615u64 {
         return Error(Limit(Ids))
     }
@@ -218,8 +200,6 @@ pub type OverlayDelta: codec + send {
     tables: List[DeltaTable]
 }
 
-// How a changed collection enters a Delta: a table's rows by name, an index's not at all
-// (the destination's own bindings rebuild it), and any other kind refuses.
 type DeltaSource = DeltaRows(String) | DeltaDerived
 
 fn delta_sources(roots: pages.Roots) -> Result[Map[u32, DeltaSource], Error] {
@@ -231,7 +211,6 @@ fn delta_sources(roots: pages.Roots) -> Result[Map[u32, DeltaSource], Error] {
         false,
         None,
     ))?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(
         (take key, raw),
     ) = failure_result_from_rep(catalog.next_page_range(mut rows))? forever {

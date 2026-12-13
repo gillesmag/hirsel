@@ -1016,9 +1016,6 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
     Ok(())
 }
 
-/// bug: linking or rehashing a directory row reads a leaf the commit did not change, found by
-/// searching the collection tree, so one commit that splits many leaves costs rows × leaves.
-/// oracle: the commit's work depends on the rows in the leaves it changes, not on the table size.
 @test
 fn structural_commit_bank_work_excludes_unchanged_leaves(c: Clock) -> Result[(), Error] waits {
     let mut db = raw_test_db(c, 268435456)
@@ -1103,8 +1100,6 @@ fn structural_commit_bank_work_excludes_unchanged_leaves(c: Clock) -> Result[(),
     Ok(())
 }
 
-/// bug: separately spawned writers can be granted less than the workers and buffers they start.
-/// oracle: STORE-SPEC §1.1 lifetime terms plus the largest phase, at the one-MiB resident floor.
 @test
 fn place_worker_grants_match_settings() -> Result[(), ()] {
     let mib: u64 = 1048576u64

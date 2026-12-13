@@ -108,7 +108,6 @@ fn exit_l90_e_export_run(
         0,
         DF_OP_MS,
     )?
-    // --- Variant 1: Export/backup with `sealed` empty settles and keeps ATTACH ---
     let mut p1 = exit_open_attached(s, tasks, r, mut svc_clean, string.from("p1/"), true, 4)?
     let _ = bucket_law_rows_table(mut p1)?
     let mut reader_client = stream_service_client(s, tasks, 605, "p1/", "us-east-1")?
@@ -163,7 +162,6 @@ fn exit_l90_e_export_run(
         fail("L90-E(1): holder stopped serving after export")
     }
     close(take p1)?
-    // --- Variant 2a: Export with `sealed` non-empty returns cut refusal if cut refused ---
     let mut p2_a = exit_open_attached(s, tasks, r, mut svc_clean, string.from("p2/"), true, 4)?
     bucket_law_commit(mut p2_a, 1)?
     let _ = take p2_a
@@ -177,7 +175,6 @@ fn exit_l90_e_export_run(
         Error(_) => fail("L90-E(2a): unexpected error on refused-cut export"),
     }
     let _ = take p2_b
-    // --- Variant 2b: Export with `sealed` non-empty cuts and exports when cut admitted ---
     // Reopen p2/ on svc_clean (epoch 3 -> cut succeeds, sealed emptied), commit row 2,
     // then migrate on SAME svc_clean (epoch 4 -> sealed has 1 entry on same sid -> no open-time cut!),
     // commit row 3, then export -> cuts, clears sealed, keeps ATTACH, exports all 3 rows!

@@ -1,6 +1,3 @@
-// ---------------------------------------------------------------------------
-// Child Tiered scratch cuts, streaming inventory/row emission, deferred diffs
-// ---------------------------------------------------------------------------
 // Emits every Hot Tiered page and blob in `tree` into class-4/class-3 scratch
 // packs in the child's export directory `d`, seals `tree` to ColdPage slots,
 // and updates `tree.paging` so PagerDirect can read them back.

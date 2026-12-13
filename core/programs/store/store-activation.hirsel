@@ -357,7 +357,6 @@ fn publish_schema_plan_binding(
     drop_pin: Option[u64],
     minimum_fence: u32,
 ) -> Result[Ticket, Error] waits {
-    // G-124 Invariant 2: an overlay's schema is its base's; it never evolves.
     refuse_overlay(db)?
     let mut prepared = take staged
     hydrate_schema_collections(mut db, mut prepared.schema)?

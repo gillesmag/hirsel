@@ -657,12 +657,6 @@ fn disk_test_scrub_owed(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     close(take db)
 }
 
-/// bug: pin_cut cloned db.holders including each head's live hashbank, so commits
-/// running while a cut was in flight could not release replaced bank storage in
-/// install_bank and dropping flight.pinned leaked those bytes into allocated_banks
-/// until fund_directory underflowed `peak - paid`.
-/// oracle: commits interleaved with multi-quantum tend cuts keep directory_allocated
-/// equal to the live head bank plus registry overhead and never overflow fund_directory.
 @test
 fn disk_test_tend_cut_commits_preserve_directory_allocation(
     d: Dir,

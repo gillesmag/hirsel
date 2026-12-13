@@ -798,8 +798,7 @@ fn open_retired_place_mount_pair(
 }
 
 /// Opens a serving or retired Bucket Place read-only at `target` through the
-/// §15.3 Replay mount. Exported for the Store desk (§15.9) and Compiler's
-/// `hirsel replay SOURCE --at SELECTOR` (G-72 P2).
+/// §15.3 Replay mount. Exported for the Store desk (§15.9) and `hirsel replay`.
 pub fn open_place_mount(
     mut source: RestoreSource,
     target: RestoreTarget,

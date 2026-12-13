@@ -1167,8 +1167,6 @@ fn stream_workspace_run(
     closed
 }
 
-// ---- 30434 §7 S2b lane-pool laws (oracle: s3.sim request history) ----
-
 fn stream_pool_service(
     s: s3.bucket.Bucket,
     tasks: Tasks,
@@ -1268,13 +1266,6 @@ fn stream_pool_pin_slot(
     }
 }
 
-// 30434 §7 DST case 1 (S2b): with every ordinary lane pinned (K = 3, R = 1,
-// both ordinary lanes pinned), a claim returns `Full(Lanes)` within `claim_ms`
-// and leaves `reg` and `head` untouched; a commit on an attached Place is
-// acked; a service-asked settle on that Place completes on the reserve lane
-// via `link_urgent`; and the janitor's head observation and close both
-// complete on the reserve lane. Red on main (no pin, no `Full(Lanes)`, no
-// `link_urgent` on settle).
 @test
 fn bucket_stream_pool_full_claim_and_urgent_settle(
     c: Clock,
@@ -1560,12 +1551,6 @@ fn stream_pool_claim_b(take job: PoolClaimJob) -> Result[(), Error] waits {
     close(take db)
 }
 
-// 30434 §7 DST case 2 (S2b): with K - R = 2 (K = 3, R = 1), B's claim pins
-// one ordinary lane and a held request occupies the other. A submits an
-// unconditional DELETE, which waits; H applies; A's DELETE times out unsent
-// before the held lane releases and before B unpins; after the held lane
-// releases, A attempts a conditional head write (412 Precondition). Oracle:
-// s3.sim request history records zero writes or deletes by A after H.
 @test
 fn bucket_stream_pool_k_minus_r_delete_vs_h(
     c: Clock,
@@ -1875,11 +1860,6 @@ fn end_link_waits_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[()
     close_journal_service(take service)
 }
 
-// 30434 §7 L28 sweep with the lane pool as refusal source: when every ordinary
-// lane is pinned past `op_ms`, a cut is refused by the pool (`Retriable(Lanes)`)
-// and a competing claim is refused `Full(Lanes)`, leaving `version` and
-// `frame_seq` unchanged; commits still ride the slot and are acked; once lanes
-// free, a cut and further commits succeed cleanly.
 @test
 fn stream_l28_pool_refusal_preserves_place(
     c: Clock,

@@ -557,8 +557,6 @@ pub fn decode_bases_chunk(
     Ok((take rows, take codes))
 }
 
-// ---- The rules a cut applies (§12.6 "Install", "Scoped time", "Selection") ----
-
 pub fn horizon_of(floor: u64, from: u64) -> u64 {
     if from == 0 {
         floor

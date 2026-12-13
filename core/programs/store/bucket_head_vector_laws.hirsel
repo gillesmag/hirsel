@@ -811,12 +811,6 @@ fn claim_origin_encodes_only_canonical_receipts(c: Clock, tasks: Tasks) -> Resul
     Ok(())
 }
 
-// D-31 pack names, hand-spelled from STORE-FORMAT's `p-<seq20>-<epoch20>-<digest16>`
-// and the `<writer_hex32>/` pool directory. `Own` names only the Store's own
-// packs (I-5) and `Pool` refuses a zero writer; a LOCATE row naming another
-// writer is valid only in a `Pool` Store. Wrong implementations caught: a pool
-// name without its writer directory or with the hex halves swapped, an `Own`
-// name for a foreign pack, and an `Own` Store accepting a foreign row.
 @test
 fn bucket_test_pack_key_vectors() -> Result[(), Error] {
     let own = types.StoreKey(hi: 9, lo: 10)

@@ -1644,8 +1644,7 @@ pub fn tend(mut db: Db, limits: Limits) -> Result[Debt, ProjectError[Error]] wai
     if limits.postings == 0 {
         return Error(Store(Missing("postings")))
     }
-    // Hirsel gap: no task yield primitive exists, so the quantum's yield is the
-    // return to the owner's loop (TEND-1).
+    // No task yield primitive exists, so the quantum yields by returning to the owner's loop.
     let Some(class) = tend_class(db) else {
         // TEND-1: a quiet Follower projector's source moves with no call on
         // this Db, so a tend with no debt still lets one of them look.

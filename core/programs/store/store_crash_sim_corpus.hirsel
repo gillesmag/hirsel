@@ -1,22 +1,7 @@
-// Seeds that once failed test_store_crash_sim (store_crash_sim_laws.hirsel).
-// The quick tier replays every one before its fixed seeds. Add a seed here
-// once a fix lane exists for its failure; until then the failure is listed
-// in the report and rides as a soak-tier red.
-// Seed 7: empty table Tiered -> Memory panicked "a Cold edge has no pack
-// inventory" (store-cold-edge-panic-3181, R1).
-// Seeds 96, 145: Tiered -> Memory + reopen cut/unpin returned Io(Closed)
-// (M3b-S1, R3); seeds 6, 31, 49, 113, 124, 127, 139, 150, 165: backup after
-// Tiered -> Memory failed restore Unsupported(0x0023) / Unsupported(0x0031)
-// before M3b-S4 lifted Tiered export/restore and deleted require_memory_manifest (R2).
-// Seed 11: promote_cut_holder returned Corrupt(catalog) on an empty-base
-// overlaid Snapshot (store-promote-overlay-3188).
+// Regression seeds replayed by the quick tier before fixed seeds.
 const CSIM_CORPUS: Inline[u64, 13] = [6, 7, 11, 31, 49, 96, 113, 124, 127, 139, 145, 150, 165]
 
-// Pinned shrunk scripts for test_store_crash_sim regressions.
-// Seed 49 (30475):
-// two-fault durable write damage to both j-3 and j-3.end followed by a clean
-// reopen; red on the unfixed oracle that only excused crash-separated D6
-// rollbacks.
+// Seed 49: two-fault durable write damage to j-3 and j-3.end followed by clean reopen.
 const CSIM_SEED_49_TOKEN: String =
     "AQAKAZXr+ZODkaLA1wEB5dSKhLLvsclbAeH+ysuPzOuzzgEB75G6l97e0o9HAAA="
 
@@ -142,7 +127,6 @@ fn csim_verify_seed_49_disk_replay(tasks: Tasks) -> Result[(), String] waits {
     Ok(())
 }
 
-// ---- verified outcomes -----------------------------------------------------
 // What a crash-sim run reached and checked. csim_run_outcomes counts each one
 // after its check passed, never when the step was only attempted.
 // A recovery that passed oracle (a) on a mount that took a real power cut.
@@ -208,7 +192,6 @@ fn csim_config(seed: u64) -> std.prop.Config {
     take cfg
 }
 
-// ---- outcome gate ----------------------------------------------------------
 // A passing run that never reached its outcome is red here. Each row replays
 // one seed through csim_draw and the ordinary oracles, then requires the
 // outcomes in its mask.

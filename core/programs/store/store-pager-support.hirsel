@@ -579,8 +579,8 @@ pub fn history_fill_key(mut key: String, lead: String, reference: pages.HistoryR
 /// absolute pool root its custody's Places share, one directory per writer.
 pub type PackHome: codec + key + send = Own | Pool(String)
 
-/// D-24: a `Pool` Store never deletes a pack or lists pack uploads. The pool's
-/// packs are shared by its custody's Places, so only S3b's pool GC removes them.
+/// A `Pool` Store never deletes a pack or lists pack uploads; shared pool packs
+/// are reclaimed only by pool GC.
 pub fn pack_home_pooled(home: PackHome) -> bool {
     match home {
         Own => false,
@@ -661,9 +661,8 @@ pub fn reach_key(reach: PackReach, pack: pages.PackRef) -> Result[String, types.
     pack_key(reach.home, reach.own, pack)
 }
 
-/// The Place-prefix opener and the pack-home opener of one client's lanes, and
-/// the home they were minted for (G-124 13.2): the warm hint lives under the
-/// Place prefix, packs under the home.
+/// The Place-prefix opener and pack-home opener of one client's lanes: the warm
+/// hint lives under the Place prefix, packs under `home`.
 pub type PackOpeners: send {
     place: s3.Opener,
     packs: s3.Opener,

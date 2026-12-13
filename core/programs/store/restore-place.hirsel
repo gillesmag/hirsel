@@ -16,7 +16,7 @@ pub type CheckpointVerify: codec + key + shareable + send {
 }
 
 /// Serving Bucket Place as a restore source (§15.3 "A Place as a source").
-/// `pool` is the pool root the Place's pin names (G-124 v1.3 §5.3), or `None`.
+/// `pool` is the pool root the Place's pin names, or `None`.
 pub type PlaceSource {
     place: s3.Client,
     code: s3.Client,
@@ -227,9 +227,8 @@ fn read_place_head(
     Ok(take head)
 }
 
-// G-124 v1.3 §5.3: a source whose recorded home is `Own` is read `Own` (a given
-// pool is unused); one recorded `Pool(r)` only when the given pool is `r` and `r`
-// is the checkpoint custody's own root. Anything else is another custody's Place.
+// A source recorded `Own` ignores any given pool; `Pool(r)` requires the exact
+// root `r` owned by the checkpoint custody.
 fn place_source_home(
     recorded: pager.PackHome,
     pool: Option[String],
@@ -388,13 +387,10 @@ fn row_is_retained(
     (record.from != 0 && row.entry.seq >= record.from) || mark_retains_entry(mark, row.entry)
 }
 
-// Whether `boundary` lies below the oldest base a HORIZON head retains, `floor`: the one
-// comparison a bounded Place plan and a cut's retention check (G-124 S3b 1.5) both make.
 fn place_below_floor(boundary: places.CutBoundary, floor: pages.HistoryRef) -> bool {
     boundary.base_ordinal < floor.seq
 }
 
-// The oldest base the HORIZON head `head` retains (its `record`), read as a bounded plan reads it.
 fn place_retained_floor(
     mut place: s3.Client,
     head: history.HistoryHead,

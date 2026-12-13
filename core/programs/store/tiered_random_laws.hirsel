@@ -759,7 +759,6 @@ fn random_crash(
     Ok(reopened)
 }
 
-// ---- sharing obliviousness on the swarm arm (S4 throughput; AP10) -----------
 // The swarm case runs its drawn workload twice more on fault-free disks:
 // alone, and beside a nemesis that holds head Snapshots and follows heads. The bug this catches
 // is the one `twin_scenario` names, on a store with a Tiered table, residency

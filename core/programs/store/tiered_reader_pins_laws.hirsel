@@ -123,8 +123,6 @@ fn reader_pins_pages(
     Ok(())
 }
 
-/// bug: a Reader's Tiered reads drop their pinned pages when each `next`, `get` or `scan_page` ends, so a scan demands a page per row and a repeated read demands its page again (#24).
-/// oracle: a scan of 4000 rows demands far fewer pages than it has rows, and 20 more of the same `get` or 10 more of the same `scan_page` on one Reader demand nothing more than the first.
 @test
 fn test_reader_pins_persist_across_reads(
     d: Dir,

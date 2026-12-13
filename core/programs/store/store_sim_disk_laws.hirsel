@@ -464,8 +464,6 @@ fn idle_answers_past_refused_second_open(
     close(take held)
 }
 
-// A Dir derived from a served mount crosses to a helper Unit and is recorded
-// and replayed on the same served port, as the mount's root is (30329 red 2).
 fn r2_writer(take d: Dir) -> u64 waits {
     let mut f = result.unwrap(host.open(d, "w", CreateNew))
     result.unwrap(host.write(mut f, string.as_bytes("w")))

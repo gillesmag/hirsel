@@ -1250,7 +1250,6 @@ pub fn seal(mut db: Db, take d: Declare) -> Result[Ticket, Error] waits {
     let Declare(plan: take candidate, projectors: take registered, ..) = take d
     let mut proposal = take candidate
     let retained = replace(mut proposal.schema.retention, list.new())
-    // G-124: an overlay takes its base's schema as declared, without projectors (no pins).
     if is_overlay(db) && (proposal.schema.changed || list.len(registered) != 0) {
         return Error(Unsupported(OVERLAY_REFUSED))
     }

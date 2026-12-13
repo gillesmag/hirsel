@@ -1002,8 +1002,6 @@ fn reviewed_store_matches(
     actual == expected && observed_bytes == fields
 }
 
-/// bug: Report the same disposition for a different decoded family, field, cursor or refusal.
-/// oracle: STORE-SPEC §§3.5 and 13.5 and the frozen Directory manifest and PAGE pack. The reviewed bundle supplies each expected observed_bytes.
 @test
 fn reviewed_store_format25() -> Result[(), ()] {
     let data = REVIEWED_STORE_FORMAT25

@@ -1653,10 +1653,6 @@ fn test_place_restore_bad_signature(
     Ok(())
 }
 
-// B6 decisive law 7 (No code access, G-94 + O4): a client without GET on the
-// code prefix is refused before a child is founded; missing/corrupt code
-// objects are `Corrupt` (never `BelowFloor`); an obsolete recipe frame version
-// is `Unsupported` (never `Corrupt`); valid code closure succeeds.
 @test
 fn test_place_restore_no_code_access(
     d: Dir,
@@ -1866,8 +1862,6 @@ fn test_place_restore_no_code_access(
     drop(take obs)
     let _ = bucket_law_finish(take sim)
 
-    // Sim 2 (G-94): client without GET on code prefix (403 DenyAccess) is
-    // refused BEFORE any child is founded!
     let mut denied_key = string.from("code/")
     string.push(mut denied_key, code_object_path("recipe", fx.recipe_hash))
     let mut spec2 = s3.bucket.spec(304688)

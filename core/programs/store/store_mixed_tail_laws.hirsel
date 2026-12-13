@@ -328,8 +328,6 @@ fn mixed_counted(
     Ok(())
 }
 
-/// bug: a Memory head refuses its Cold image pin (`Tiered(Tail)`), makes no attempt for the image side, serves the image's miss from the inventory-less primary, or reports a residency change as a row change.
-/// oracle: the hand difference of image {10: A, 20: B, 30: C} and head {10: D, 30: C} in one-row pages, resuming at 20; and an empty tail when only the residency changed.
 @test
 fn test_l104_mixed_tail(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     mixed_arm(d, c, r, tasks, true)?
@@ -549,8 +547,6 @@ fn mixed_budget_arm(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     close(take db)
 }
 
-/// bug: an enclosing write lost under an inner layer, raw base rows compared under a replay overlay, a side read through the other side's residency, a look's cache refusal raised as Error(Full(Cache)) instead of Looked.Refused, a shared frame charged twice, or a refusal that depends on the cache.
-/// oracle: the hand difference of image {10: A, 20: B, 30: C} and the run's view {10: A}, and the read log the tail's contract names, for image Tiered and head Memory, the reverse, and both Tiered; and the §13.3 step 1 charges of both leaves, Z once, X and Y against READER_PIN_MIN.
 @test
 fn test_l105_mixed_tail_staged(
     d: Dir,

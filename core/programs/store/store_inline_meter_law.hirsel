@@ -1085,8 +1085,6 @@ fn test_multi_edit_stream_inline_plan_and_replay_equivalence(c: Clock) -> Result
     Ok(())
 }
 
-// ---- W3-2: TurnBatch vs per-call install equivalence & fault injection -----
-
 type TbCallKind =
     TbTransfer(u64, u64, Bytes)
     | TbKept(Bytes)

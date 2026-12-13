@@ -1021,11 +1021,8 @@ fn journal_cadence_failed_writes(tasks: Tasks) -> Result[(), Error] waits {
     Ok(())
 }
 
-// 30275 terminal rotation law. A Log Unit acknowledges one predecessor
-// group, accepts a rotation and fails before its successor exists.
-// A 20-digit successor makes the successor's names longer than the
-// predecessor's, so the smallest grant that acknowledges the predecessor
-// refuses the successor buffers inside the ready worker.
+// 20-digit successor makes its names longer than the predecessor's so the
+// smallest grant that acknowledges the predecessor refuses successor buffers.
 const TERMINAL_SUCCESSOR: u64 = 10000000000000000000
 
 type TerminalProbe = StartRefused | Unacked | Rotated | Terminal(IoError, types.Failure)

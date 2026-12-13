@@ -168,9 +168,8 @@ pub fn index_chunk(
 // kept, a sort orders them, and the collection built from them replaces the
 // one the record had. A Backfilling record is rebuilt whole the same way: a
 // write keeps its entries ahead of the cursor, so the result is the same.
-// Inserting chunk by chunk copied every page a chunk touched once per chunk,
-// and grew faster than the rows (store-child-build-2660). An aggregate keeps
-// the chunked builder: its group rows add up parts, which a sort does not.
+// Inserting chunk by chunk copied every touched page per chunk, growing
+// superlinearly. Aggregates keep the chunked builder to combine group parts.
 pub fn build_declared_index(
     mut plan: catalog.SchemaPlan,
     key: Bytes,
@@ -456,11 +455,8 @@ fn key_word_at(key: Bytes, at: u64) -> u64 {
     word
 }
 
-// Orders rows by key, rows of one key in their present order. The sort runs
-// over (first word, second word, position) triples held in one list, and
-// reads two rows' keys only where both words tie: comparing through each
-// row's own key buffer missed the cache on every step, and that grew with
-// the rows (store 2660).
+// Sort over inline (first word, second word, position) triples to avoid
+// per-comparison misses on separate row key buffers, reading keys only on ties.
 pub fn sort_bulk_rows(mut rows: List[page_layout.Row]) -> Result[(), types.Failure] {
     let mut order_keys: List[(u64, u64, u64)] = list.new()
     let n = list.len(rows)

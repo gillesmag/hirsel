@@ -1,6 +1,3 @@
-// G-137 Wave 3 W3-2: TurnBatch mid-turn duplicate, owner-rotation, and
-// simulated-disk crash/power-cut laws (L3, L33, L86).
-
 @test
 fn ordered_turn_batch_duplicate_and_rotation(
     d: Dir,
@@ -203,8 +200,6 @@ fn ordered_turn_batch_duplicate_and_rotation(
     Ok(())
 }
 
-// W3-2 crash-sim law: multi-call TurnBatch commits under small group_bytes,
-// power cuts (std.sim.fs.crash), abrupt drops, and reopen prefix verification (L3/L86).
 fn csim_turn_batch_seed(tasks: Tasks, seed: u64) -> Result[(), String] waits {
     let (c, _hand) = provide.clock(2000u64, 2000u64)
     let r = provide.random(seed)

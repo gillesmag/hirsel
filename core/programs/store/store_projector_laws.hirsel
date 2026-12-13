@@ -697,11 +697,6 @@ fn test_local_projector_laws(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     law_projector_disk(d, c, r, tasks, true)
 }
 
-/// bug: a due tail always folds before a merge advances, so a commit before
-/// every quantum adds a generation per quantum and live generations, each
-/// paying its own derived rows, grow without bound while writes last.
-/// oracle: the cadence's `generations` cap (§1.14 "A merge"), read from the
-/// projection row after every quantum, and the rebuild oracle of L72.
 @test
 fn test_projector_generations_capped_under_constant_writes(c: Clock) -> Result[(), Error] waits {
     let mut db = test_db(c, 1073741824)
@@ -820,9 +815,6 @@ fn declare_projector_source(mut d: Declare) -> Result[Table[u64, u64], Error] {
     finish(mut d, take declared)
 }
 
-/// bug: a read-only declaration refuses a local binding, accepts an invalid
-/// binding, or the follower snapshot misses an available projector base.
-/// oracle: the declaration contract and the single put after publication.
 @test
 fn read_only_projector_limits_law(
     d: Dir,
@@ -1115,11 +1107,6 @@ fn test_follower_projector_floor(
     Ok(())
 }
 
-/// bug: a quiet Follower projector is woken only by its destination's own
-/// commits, so a source commit after it went quiet never reaches the image
-/// (TEND-1); or it never goes quiet, so `tend` never reports idle debt.
-/// oracle: the source's own put of 1 → 20 after the image showed 1 → 10, and
-/// the destination's version, which an idle look must not move.
 @test
 fn test_quiet_follower_projector_wakes_on_source_commit(
     d: Dir,

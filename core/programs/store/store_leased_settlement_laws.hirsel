@@ -89,8 +89,6 @@ fn leased_rows_are(
     Ok(true)
 }
 
-/// bug: import_settlement walks a leased Tiered table with a resident cursor, so OLD cannot settle once its pending table is Tiered; or it reads main's demoted and edited head instead of the leased base.
-/// oracle: the leased base {1: 10, 2: 20, 3: 30} written before the export, against main's later {1: 10, 2: 21}, and the release's literal rewrites {1: 11, 3: 33}.
 @test
 fn test_l110_leased_old_rows(
     d: Dir,

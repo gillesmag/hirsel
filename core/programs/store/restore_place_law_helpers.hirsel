@@ -1,6 +1,4 @@
-// Shared fixtures, RFC 8032 §7.1 test-vector signers, v16 Recipe builder, and
-// oracle scan helpers for the B6 Place-restore laws in `restore-laws.hirsel`
-// (STORE-SPEC §15.3, G-92, G-94). Never holds or generates any real key.
+// Uses RFC 8032 §7.1 test-vector signers; never holds or generates any real key.
 
 const B6_DAY_MS: u64 = 86400000
 

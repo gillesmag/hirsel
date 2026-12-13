@@ -1,6 +1,3 @@
-// Ruling 3 = A laws (#3 head directory, #8 optional Tiered shared cache S,
-// #9 incremental hot Tiered index funding and orphan pin reclaim).
-
 fn r3_empty_extractor(_k: u64, _v: u64) -> Result[List[u64], Capacity] {
     Ok(list.new())
 }
@@ -24,11 +21,6 @@ fn r3_late_large_extractor(k: u64, _v: u64) -> Result[List[Bytes], Capacity] {
     Ok(take out)
 }
 
-/// bug: #3 head directory prices 8 hypothetical CreditColumns and probes 2*grant+walk upfront,
-/// refusing tight live forks and double-charging shared banks.
-/// oracle: credit(rows) equals real hashbank.bytes_for(rows); a live fork succeeds inside a
-/// 4096 B scope without double-charging shared bank bytes, and a genuinely tiny scope still
-/// refuses atomically without mutating the store.
 @test
 fn test_ruling3_item3_head_directory_working_peak_and_fallback(
     d: Dir,
@@ -115,10 +107,6 @@ fn test_ruling3_item3_head_directory_working_peak_and_fallback(
     close(take reopened)
 }
 
-/// bug: #8 Tiered planner requires mandatory spare unpinned cache S = VALUE_LIMIT + 1 MiB,
-/// refusing Tiered below 200,135,528 B even when working pins + cut + dirty + pager + 64 MiB fit.
-/// oracle: Tiered funds at 182,375,272 B (S = 0), refuses at 182,375,271 B, and supports live
-/// Cold reads with a concurrent Reader and cut without mandatory spare cache S.
 @test
 fn test_ruling3_item8_tiered_optional_shared_cache(
     d: Dir,
@@ -210,11 +198,6 @@ fn test_ruling3_item8_tiered_optional_shared_cache(
     close(take reopened)
 }
 
-/// bug: #9 hot_admit forecasts W0 = min(dirty_bytes, source_bytes) before extracting any row,
-/// refusing zero-emission and small-run indexes when Memory headroom is below dirty_bytes.
-/// oracle: zero-emission and incremental spilling builds succeed under tight Memory headroom,
-/// genuinely underfunded builds refuse cleanly keeping OLD visible, and any orphan build pin is
-/// reclaimed by a holder-free cut.
 @test
 fn test_ruling3_item9_hot_build_incremental_funding_and_reclaim(
     d: Dir,

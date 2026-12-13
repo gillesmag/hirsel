@@ -375,7 +375,6 @@ fn bucket_stream_batch_objects() -> Result[(), Error] {
     Ok(())
 }
 
-// --- The service core over s3.sim (§12.11.3, §12.11.4).
 const STREAM_LAW_ROWS: u64 = 8
 
 fn stream_law_lane(

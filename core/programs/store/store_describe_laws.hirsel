@@ -1,9 +1,3 @@
-// G-161 (DRV-5): describe and preview run before any grant is opened. EV-2's
-// pairs (`ev_snapshot_same`, store_schema_laws.hirsel) carry each step and
-// refusal kind through `ev_described_same`.
-
-// The scratch store describe and preview opened before G-161: a Memory store
-// at their share, held with a Clock. The oracle for `ev_described`.
 fn ev_describe_scratch(c: Clock) -> Db {
     memory_at(
         c,
@@ -26,11 +20,6 @@ fn ev_described(
     Ok((take plan, take declared))
 }
 
-// G-161 (DRV-5): describe and preview hold no grant. `describe_snapshot`
-// and `describe_declarations`, called from `ev_described`, which has no
-// Clock, Dir, Random or Tasks, equal what the Clock-holding scratch store
-// gives: `plan_snapshot` on it, and `schema` declared on it in Migrate. Red
-// with `scratch` seeded at next collection id 2 instead of 1.
 fn ev_described_same(
     c: Clock,
     taken: CatalogSnapshot,

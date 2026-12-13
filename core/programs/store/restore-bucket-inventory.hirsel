@@ -218,8 +218,6 @@ fn read_foundation_locator(
     Ok(take rows)
 }
 
-// The founder's write keys for a child whose packs live at `pool`'s root, or in its own
-// Place when `pool` is None (G-124 v1.3 §5.2 ruling (2)).
 fn bucket_founder_keys(
     take job: (Dir, Restored, Option[String], bool, u64, u64),
 ) -> Result[FounderPlan, DeployError] waits {

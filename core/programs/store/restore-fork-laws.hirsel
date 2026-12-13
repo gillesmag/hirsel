@@ -381,8 +381,6 @@ fn test_fork_standalone_bucket_independence(
     answer
 }
 
-// G-124 v1.3 §5.2 ruling (1): a founder given a pool root writes the child's packs
-// under that root, records it as the child's home, and plans exactly those keys.
 @test
 fn test_fork_pool_bucket_founds_at_pool_root(
     d: Dir,

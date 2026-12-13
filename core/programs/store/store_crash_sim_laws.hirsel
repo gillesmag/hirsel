@@ -35,7 +35,6 @@
 //       that pack again.
 // Every value carries its edit in byte 0 and a fill derived from key and
 // edit, so a read is checked without trusting the store's own encoding.
-// ---- the run ---------------------------------------------------------------
 type CsimState {
     history: List[CsimWorld],
     held: List[CsimHeld],
@@ -1383,7 +1382,6 @@ fn csim_run_outcomes(
     Ok(csim_finish(mut st))
 }
 
-// ---- sharing obliviousness (S4 throughput; AP6, AP10, §1.11) ----------------
 // One seeded workload runs twice, each on its own simulated disk: alone, and
 // beside a nemesis that takes every kind of share a commit can meet. Whether a
 // commit edits a page in place or copies it depends on who else holds the

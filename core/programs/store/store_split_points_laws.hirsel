@@ -1,8 +1,3 @@
-// Track 2 (A1 + R7, Sam Gavel Ruling 3/6 = A):
-// Advisory table-only `store.split_points`, pure-Hirsel ordered parallel
-// map/fold over L92 `SharedCapture` + L93 `visit_scan`, and Probe P2 Tiered
-// concurrent N-way scan + writer pin-room isolation laws.
-
 type SplitRow: codec + shareable + send + key {
     tag: u64,
     payload: Bytes
@@ -292,8 +287,6 @@ fn split_verify_shared_visit_coverage(
     Ok(take pivots)
 }
 
-/// bug: `split_points` emits non-monotonic, out-of-range, or separator-truncated pivots that drop or duplicate rows across `Db`, `ReadOnly`, `Follower`, and `SharedCapture` units.
-/// oracle: the union of `[lo, p0), [p0, p1), ..., [pk, hi]` visited across L92 `SharedCapture` units via L93 `visit_scan` (forward and reverse) equals serial `visit_scan` row-for-row, and all four snapshot sources emit identical canonical pivots for the same cut.
 @test
 fn test_split_points_coverage_monotonicity_and_shared_visit(
     d: Dir,
@@ -500,8 +493,6 @@ fn split_deadline_proxy(take arg: SplitProxyArg) waits {
     }
 }
 
-/// bug: `split_points` errors on degenerate ranges (`max_parts <= 1`, empty, single-leaf) OR masks real failures (`Foreign`, `Stale`, `Corrupt`, `Deadline`, `Full`) as `Ok([])`.
-/// oracle: degenerate inputs degrade cleanly to `Ok([])`, while real authorization, catalog, corruption, deadline, and capacity errors always propagate verbatim.
 @test
 fn test_split_points_advisory_degradation_and_error_propagation(
     d: Dir,
@@ -802,8 +793,6 @@ fn split_tiered_scan_worker(take req: SplitTieredUnitReq) -> Result[Bytes, Error
     Ok(take out)
 }
 
-/// bug: `split_points` on Tiered tables ignores replay overlays, breaks on Cold `SharedCapture` units, or fails to cover all rows across `Db`, `ReadOnly`, `Follower`, and `SharedCapture`.
-/// oracle: partitioning a Tiered table (Cold base + journal replay overlay inserts/overwrites/deletes) via `split_points` and scanning each interval across `SharedCapture` units matches the serial Tiered `scan` identically, and pivots update cleanly across cuts.
 @test
 fn test_split_points_tiered_and_overlay_coverage(
     d: Dir,
@@ -996,12 +985,6 @@ fn test_split_points_tiered_and_overlay_coverage(
     drop(take cap)
     close(take db)
 }
-
-// ============================================================================
-// Pure-Hirsel ordered parallel map/fold over split_points + SharedCapture + visit_scan
-// (Explicit `ways: u32`, deterministic windowing, ordinal-ordered serial merge,
-// 100% normal Hirsel step/byte charging; handoff shape for future `hirsel.ai/query`).
-// ============================================================================
 
 type MapFoldChunkReq: cross {
     cap: SharedCapture,
@@ -1198,8 +1181,6 @@ fn split_first_err_in_interval(err_keys: List[u64], lo: Bound[u64], hi: Bound[u6
     best
 }
 
-/// bug: ordered parallel map/fold reorders non-commutative fold state, reports a later worker's error instead of the first logical error in key order, mismatches `ways = 1` on early Stop, or bypasses normal step charging.
-/// oracle: `ways = 4` matches `ways = 1` and serial `visit_scan` identically on a non-commutative fold, first-error-wins, and early Stop, and fails cleanly under an insufficient `bound steps` budget.
 @test
 fn test_ordered_parallel_map_fold_pure_hirsel(
     d: Dir,
@@ -1347,10 +1328,6 @@ fn test_ordered_parallel_map_fold_pure_hirsel(
     Ok(())
 }
 
-// ============================================================================
-// Probe P2: Tiered pin-room impact on concurrent writes under N-way parallel scans
-// ============================================================================
-
 type P2ScanTaskArg: send {
     reader: Reader,
     snap: Snapshot,
@@ -1404,8 +1381,6 @@ fn p2_shared_scan_unit(take req: P2SharedScanReq) -> Result[u64, Error] waits {
     Ok(seen)
 }
 
-/// bug: N-way parallel Tiered scans exhaust the serving Place's writer pin room, starve concurrent Cold writes, fail to bound Reader grants at `cache_bytes - writer_pin_bytes`, or leak Reader pin grants on drop.
-/// oracle: (A) Serving `Db` Readers are strictly capped by shared reader room (`Full(Cache)` once full) while writer pin room remains intact and every concurrent Cold write commits without starvation; dropping Readers immediately restores room. (B) Multi-unit `SharedCapture` N-way Tiered scans reserve zero bytes from the serving pager and cause zero writer starvation.
 @test
 fn test_probe_p2_tiered_concurrent_nway_scans_and_writer_pin_room(
     d: Dir,

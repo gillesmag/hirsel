@@ -660,10 +660,6 @@ fn l84_slab_slots_held(cache: Option[pager.ObjectsCache]) -> u64 waits {
     held
 }
 
-// B-L3: the 30594 nvme_warm trace left pack 1 (175,846 bytes) in four
-// overlapping span files, 3.15 times its size. Its four demand windows,
-// replayed as the tiles that cover them, hold the pack once: two tiles of
-// 175,846 bytes in all, and the same after a reopen.
 @test
 fn test_l84_slab_holds_each_tile_once(d: Dir) -> Result[(), Error] waits {
     let total = 175846u64

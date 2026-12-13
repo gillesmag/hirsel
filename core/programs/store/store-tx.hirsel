@@ -11,9 +11,7 @@ pub opaque scoped type Tx {
     // A `look`'s Cold faults so far, for `tiered_faults`; None in a writer
     // call.
     faults: Option[u64],
-    // A transaction lent to application code (STORE-SPEC §1.2 "Application readers").
     app: bool,
-    // A transaction of an overlay (G-124): always application-scoped, and it names no Position.
     overlay: bool,
 }
 
@@ -85,9 +83,7 @@ pub opaque scoped type WriteIndexes {
 pub opaque scoped type BodyDraft {
     state: Option[txn.TxState[Read]],
     info: CallInfo,
-    // The call's telemetry sink, set for a body the Runner traces.
     sink: Option[Telemetry],
-    // An overlay's draft (G-124): its Tx is application-scoped and names no Position.
     overlay: bool
 }
 

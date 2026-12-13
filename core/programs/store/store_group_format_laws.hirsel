@@ -245,7 +245,6 @@ fn group_merge_refuses_overlapping_posting_parts() -> Result[(), String] {
     Ok(())
 }
 
-// ---- encodings round trip and the rejection corpus --------------------------
 // The model is a set of slot numbers drawn per case, never a store mask: the
 // expected bytes are laid out from it by hand, `totals_bytes` must write
 // them, and `group_totals` must read them back as the model's (count, mask).

@@ -1,7 +1,3 @@
-// G-136 Store Wave 1c: K7 warm-hint heat/decay boundary-pair laws and
-// eager-halving reference-model differential oracle (`std.prop.check`) for
-// `store-tiered-cache.hirsel` (STORE-SPEC §13.2).
-
 fn warm_law_ref(seq: u64) -> pages.PackRef {
     pages.PackRef(
         writer: types.StoreKey(hi: 1, lo: 2),
@@ -18,8 +14,6 @@ fn warm_law_heat_of(cache: pager.TieredCache, seq: u64) -> Option[u64] {
         None => None,
     }
 }
-
-// --- Eager-halving reference model (~35 lines) ---
 
 type WarmRefEntry {
     item: pages.PackRef,
@@ -185,8 +179,6 @@ fn warm_check_encode_equiv(mut cache: pager.TieredCache, m: WarmRefModel) -> Res
     }
     Ok(())
 }
-
-// --- Boundary-pair laws ---
 
 @test
 fn test_k7_warm_defaults_and_disabled() -> Result[(), Error] {
@@ -496,8 +488,6 @@ fn test_k7_warm_decode_bounds() -> Result[(), Error] {
     }
     Ok(())
 }
-
-// --- std.prop.check reference-model differential oracle ---
 
 type WarmOp = WarmOpNote(u64, u8) | WarmOpHit(u64) | WarmOpSeed(u64, u8, u64)
 

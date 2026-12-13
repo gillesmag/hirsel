@@ -237,7 +237,6 @@ fn pk_quiet_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Erro
     Ok(())
 }
 
-/// oracle: a streamed writer parks after an acknowledged frame larger than its journal worker's idle scratch and reopens the same Store with that value.
 @test
 fn bucket_stream_park_settles_a_large_committed_frame(
     c: Clock,

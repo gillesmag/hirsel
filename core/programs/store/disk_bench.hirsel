@@ -73,8 +73,6 @@ fn disk_bench_next_pack(d: Dir) -> u64 waits {
     manifest.next_pack
 }
 
-// R4/R5 (MEASURE.md, store-build-1010's workload): commit c (from 0) puts Account
-// {id c % 16, balance c, owner "owner000"} at key c % 16 and returns c.
 fn disk_bench_commit(mut db: Db, t: Table[u64, DiskAccount], c: u64) -> Ticket waits {
     let done = result
         .unwrap(run(

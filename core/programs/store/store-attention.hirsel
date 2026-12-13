@@ -1,4 +1,3 @@
-// What a working store reports to its operator (§II.3).
 pub type Accounts {
     directory_grant: u64,
     directory_used: u64,
@@ -43,9 +42,7 @@ pub fn accounts(db: Db) -> Accounts {
     )
 }
 
-// A Memory store's page images, counted now over every head and pin. A walk
-// whose scratch cannot be allocated reports u64 max: the figure is unknown,
-// never understated (§13.8).
+// Allocation failure reports u64 max so the figure is never understated (§13.8).
 fn memory_page_images(db: Db) -> u64 {
     let counted = isolate(
         scoped fn() -> Result[u64, Capacity] {
@@ -74,8 +71,6 @@ pub type IndexDrift: codec + shareable + send {
     demoted: u64
 }
 
-/// One declared index on main's head and its build state, read from its
-/// catalog record.
 pub type IndexReport: codec + shareable + send {
     table: u32,
     id: u32,
@@ -148,9 +143,6 @@ fn push_owed(mut out: List[Owed], take duty: Duty, cause: Option[OwedCause]) -> 
     Ok(())
 }
 
-// Each duty's owner keeps its own entry (§1.16): the journal task Reclaim and
-// HeadPoll, `tend` Cut and each projector, each upkeep
-// entry point its job, and a scrub tour Scrub (O6).
 fn owed_list(db: Db) -> Result[List[Owed], Error] {
     let journal = journal_owed_state(db)
     let scrub_cause = match db.tend.owed.scrub {
@@ -172,8 +164,6 @@ fn owed_list(db: Db) -> Result[List[Owed], Error] {
     Ok(take out)
 }
 
-// `Db.attention_seq` moves on every schema commit and every drift or demotion
-// counted; the owed part sums each owner's edge count (§1.16 O5).
 /// Changes whenever `attention(db)` may answer differently, so a caller can
 /// read it often and call `attention` only on a change. Equal marks give
 /// equal answers. The second part counts owed edges and moves on nothing else.
@@ -193,7 +183,6 @@ fn index_reports(db: Db) -> Result[List[IndexReport], Error] {
         pages.holder_heads(db.holders)[0].roots.catalog,
         IndexPrefix,
     ))?
-    // Unbounded: walks a cursor until its rows run out.
     while let Some(
         (take key, raw),
     ) = failure_result_from_rep(catalog.next_bytes(mut records))? forever {
@@ -213,15 +202,11 @@ fn index_reports(db: Db) -> Result[List[IndexReport], Error] {
     Ok(take out)
 }
 
-// Counts the drift a staged draft saw, by index, under the names its base
-// catalog gives them.
 fn count_drift(mut db: Db, tree: pages.PageTree, seen: List[(u32, u32)]) -> Result[(), Error] {
     db.attention_seq = int.saturating_add(db.attention_seq, 1)
     failure_result_from_rep(indexes.count_drift(mut db.indexes, tree, seen))
 }
 
-// A call a proven-wrong index failed (§I.3): counts the drift and, on main,
-// demotes each index it names in one schema commit.
 fn trip_drift(mut db: Db, i: u64, seen: List[(u32, u32)]) -> Result[(), Error] waits {
     let catalog = pages.share_page_tree(pages.holder_heads(db.holders)[i].roots.catalog)
     count_drift(mut db, catalog, seen)?
@@ -231,8 +216,6 @@ fn trip_drift(mut db: Db, i: u64, seen: List[(u32, u32)]) -> Result[(), Error] w
     demote_drifted(mut db, seen)
 }
 
-// Counts one demotion for each index a drift demoted; count_drift has
-// already made its entry.
 fn count_demotions(mut db: Db, demoted: List[(u32, u32)]) -> Result[(), Error] {
     db.attention_seq = int.saturating_add(db.attention_seq, 1)
     indexes.count_demotions(mut db.indexes, demoted)
@@ -262,13 +245,6 @@ fn error_owed_cause(problem: Error) -> OwedCause {
     }
 }
 
-// The duties `tend` and the upkeep entry points owe (§1.16). `cut` is set
-// when a due cut no caller asked for is refused and the store keeps working,
-// and cleared when a cut publishes. `build`, `expiry`, `retention` and each
-// registered projector's entry are set by a refused attempt that leaves the
-// store working and cleared by that job's or projector's next success (O6).
-// `edges` is their part of `attention_mark`'s owed count (O5); the scrub cell
-// counts its own.
 type TendOwed {
     cut: Option[OwedCause],
     build: Option[OwedCause],
@@ -279,17 +255,14 @@ type TendOwed {
     edges: u64
 }
 
-// `Scrub` owed (§1.16 O6). A tour holds no Db, so each tour the Db begins
-// shares this cell and its step publishes the record and its edges here.
+// A scrub tour holds no Db, so tours share this cell to publish owed state.
 type ScrubOwed: shareable + send {
     cause: Option[OwedCause],
     edges: u64
 }
 
-// The upkeep entry points that record their own refusal (O6).
 type UpkeepJob = BuildJob | ExpiryJob | RetentionJob
 
-// One edge when `slot` moves to `wanted` (O1, O2, O5), else none.
 fn owed_slot(mut slot: Option[OwedCause], wanted: Option[OwedCause]) -> u64 {
     if !types.owed_moves(slot, wanted) {
         return 0
@@ -298,9 +271,6 @@ fn owed_slot(mut slot: Option[OwedCause], wanted: Option[OwedCause]) -> u64 {
     1
 }
 
-// O6: an upkeep entry point's outcome. A success pays its job; a refusal
-// that leaves the store working owes it; a refusal that ended the store is
-// health's and records nothing (O3).
 fn upkeep_owed[T](mut db: Db, job: UpkeepJob, outcome: Result[T, Error]) {
     let wanted = match outcome {
         Ok(_) => None,
@@ -319,9 +289,6 @@ fn upkeep_owed[T](mut db: Db, job: UpkeepJob, outcome: Result[T, Error]) {
     db.tend.owed.edges = int.saturating_add(db.tend.owed.edges, moved)
 }
 
-// O6 for a projector step: a refusal that leaves the store working owes
-// `Projector(name)`. A step out of its bounds owes for capacity; the fold's
-// own refusal is the projector's refusal (§1.16 "Cause").
 fn projector_refusal_owed(mut db: Db, name: String, problem: ProjectError[Error]) {
     if let Ok(()) = healthy(db) {
         let cause = match problem {
@@ -341,7 +308,6 @@ fn projector_owed_cause(db: Db, name: String) -> Option[OwedCause] {
     }
 }
 
-// O6: a projector's successful step pays its entry.
 fn set_projector_owed(mut db: Db, name: String, wanted: Option[OwedCause]) {
     if !types.owed_moves(projector_owed_cause(db, name), wanted) {
         return

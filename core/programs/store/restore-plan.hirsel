@@ -21,11 +21,9 @@ pub type RestorePoint: codec + key + send {
     activation: u64,
     binding: Inline[u8, 32],
     generation: Inline[u8, 32],
-    // The recipe R of the activation (§12.6 "Activation code"): zero when the
-    // source records none.
+    // Zero when the source records no activation recipe (§12.6).
     recipe: Inline[u8, 32],
-    // The signed base MANIFEST's body digest (SHA-384 over its body) of the base
-    // this point's boundary names; `cut_root` commits to it (G-124 D-3).
+    // SHA-384 over the signed base MANIFEST body; `cut_root` commits to it.
     base_manifest_digest: Inline[u8, 48]
 }
 
@@ -45,9 +43,8 @@ pub fn fork_plan_digest(plan: ForkRestorePlan) -> Inline[u8, 32] {
     std.sha256.hash(raw)
 }
 
-// A Bucket founder's planned write keys (G-124 v1.3 §5.2): `place` relative to the
-// child's Place prefix, `pool` relative to its pool root. An `Own` child has every key
-// in `place` and none in `pool`; a `Pool` child's packs are in `pool` alone.
+// `place` keys are relative to the child's Place prefix; `pool` keys are relative
+// to its pool root (`pool` is empty for an `Own` child).
 pub type FounderKeys: codec + key + send {
     place: List[String],
     pool: List[String]

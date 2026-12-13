@@ -256,7 +256,6 @@ fn rt_reopen_row(db: Db, root: Dir, at: u64, mut t: RtTrace) -> Result[(), Strin
     Ok(())
 }
 
-// ---- the fixed plan ----------------------------------------------------------
 // One log@1 store: main goes Tiered, takes RT_ROWS rows in one class-3 pack
 // P, a Snapshot S is captured, main goes Tiered -> Memory with a one-page
 // drain budget (free_budget 1), cuts drain the old tree out of P across

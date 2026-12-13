@@ -1,11 +1,3 @@
-// Decisive laws for `hirsel store horizon` (G-72 (1), B8; STORE-SPEC §12.3, §12.6, §15.6).
-// Every expected instant is hand-derived from the spec sections directly:
-//   DAY_MS = 86_400_000
-//   T0     = 1_700_000_000_000
-// Each case places its holder class strictly later than competing holders so
-// omitting that holder class from `horizon_evaluate` produces an earlier instant
-// (or a finite instant instead of unbounded / G-84 refused).
-
 const H8_DAY_MS: u64 = 86400000
 
 const H8_T0: u64 = 1700000000000
@@ -518,17 +510,11 @@ fn horizon_law_tapes_and_leases_latest(
     Ok(())
 }
 
-// Case 8: G-84 bucket-versioning check on real `s3.sim` buckets.
-// (a) Versioned buckets that never free deleted data (`NoNoncurrentRule`) and
-//     `InspectionDenied` print the G-84 refusal and NO instant.
-// (b) A G-84 `Protected` versioned bucket (7-day noncurrent expiry + delete marker
-//     removal) adds `7 * 86_400_000` ms after Hirsel's delete.
 @test
 fn horizon_law_g84_bucket_versioning(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let signer = l54r_signer(0x43u8)
     let scope = b"fleet/b8-g84"
 
-    // 8a: Versioned bucket with NoNoncurrentRule -> G-84 refusal, NO instant.
     let sim_bad = h8_sim_bucket(tasks, c, 30474, NoNoncurrentRule)
     let mut db_bad = l54r_open_place(sim_bad, tasks, r, 60, "pb/", true)?
     let t_bad = bucket_law_rows_table(mut db_bad)?
@@ -571,7 +557,6 @@ fn horizon_law_g84_bucket_versioning(c: Clock, r: Random, tasks: Tasks) -> Resul
     h8_assert_contains(txt_bad, "horizon: refused (", "G-84 refusal line missing")
     h8_assert_not_contains(txt_bad, "horizon: 1701209600000", "refused bucket printed an instant")
 
-    // 8a-2: InspectionDenied -> G-84 refusal, NO instant.
     let sim_den = h8_sim_bucket(tasks, c, 30475, InspectionDenied)
     let mut db_den = l54r_open_place(sim_den, tasks, r, 60, "pd/", true)?
     bucket_law_checkpoint(mut db_den)?
@@ -587,10 +572,6 @@ fn horizon_law_g84_bucket_versioning(c: Clock, r: Random, tasks: Tasks) -> Resul
     }
     h8_assert_contains(txt_den, "cannot be inspected", "InspectionDenied refusal text missing")
 
-    // 8b: G-84 Protected versioned bucket (7-day noncurrent expiry, delete_markers_removed = true).
-    // Policy rev 1 (14 days) at T = 1_700_000_000_000 -> policy_until = 1_701_209_600_000.
-    // Bucket noncurrent retention adds 7 * 86_400_000 = 604_800_000 ms:
-    //   hand-derived instant = 1_701_209_600_000 + 604_800_000 = 1_701_814_400_000.
     let sim_prot = h8_sim_bucket(tasks, c, 30476, Protected)
     let mut db_prot = l54r_open_place(sim_prot, tasks, r, 60, "pp/", true)?
     let t_prot = bucket_law_rows_table(mut db_prot)?
@@ -632,9 +613,6 @@ fn horizon_law_g84_bucket_versioning(c: Clock, r: Random, tasks: Tasks) -> Resul
     Ok(())
 }
 
-// G-96 fix 4: activation cut preparation (`horizon_prepare`) and idempotent install
-// (`stage_activation_horizon`) must preserve newer signed retention extensions already
-// staged for the next cut (and refuse conflicting or stale deliveries).
 @test
 fn horizon_law_activation_preserves_staged_extension(
     c: Clock,

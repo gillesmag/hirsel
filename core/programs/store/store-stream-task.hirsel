@@ -56,12 +56,8 @@ type ServiceSlot {
     held: Option[SlotMsg],
     unsent: Option[journal.SlotAck],
     asked: u64,
-    // The janitor's reserved slot (§12.11.8 A5): its open is always a claim.
     janitor: bool,
-    // The Place its holder named, the root of its link's first grant, and
-    // the link the pool serves it (§12.11.12).
     link_place: String,
-    // A `Pool` Place's pool root, its link's third grant (G-124 v1.3 §5.1).
     link_pool: Option[String],
     link: Option[s3.LinkId],
     urgent: bool,
@@ -1187,12 +1183,8 @@ fn stream_serving_slot(s: StreamService, store: types.StoreKey, epoch: u64) -> O
     None
 }
 
-// The grants of a slot's object link (§12.11.12): every object operation the
-// Store issues under the Place prefix, and under the stream root the GET,
-// range GET and conditional PUT a head task issues for the streams of its
-// live and sealed tails. A `Pool` Place's slot adds a third, its pool root:
-// reads and create-only writes of packs, never an erase, a listing or an
-// overwrite (G-124 v1.3 D-35). Listing pending uploads is in none.
+// A `Pool` Place's third grant allows reads and create-only writes, never erase,
+// listing or overwrite. Listing pending uploads is excluded from all grants.
 fn stream_link_terms(
     place: String,
     root: String,
@@ -1499,19 +1491,6 @@ fn fork_sorted_keys(take names: List[String]) -> Option[List[String]] {
     Some(take keys)
 }
 
-// The terms of a fork transfer's links (G-103 §1), every root derived from the
-// helper's `home` prefix: a reader's or a plan's `place` link reads any key of
-// `home place/<source>/` and its `code` link reads only the named keys of
-// `home code/objects/`; a founder's `place` link lists `home place/<child>/`
-// and reads and conditionally writes only its planned keys. `pool` is a pool
-// root (G-124 v1.3 §5.2, D-35). A reader's or a plan's adds a second grant to
-// its `place` link: reads of any key under the root. A founder's adds a second
-// grant naming exactly `pool_names`, the child's planned pool packs: reads and
-// create-only writes, no list and no `S3PutIf`; none when `pool_names` is
-// empty. Names are sorted by byte and made unique. Refuses a zero Place, an
-// empty, non-canonical or oversized name set, `pool_names` on a reader, a plan
-// or a founder without a pool, a pool root that is not canonical or overlaps
-// the Place, the code prefix or `stream_root`, and a root over `stream_root`.
 pub fn fork_link_terms(
     home: String,
     stream_root: String,
@@ -1653,7 +1632,7 @@ pub fn fork_link_terms(
                 s3.LinkGrant(root: take root, any: reads, named: 0, keys: list.new()),
             )
         } else if list.len(pool_keys) != 0 {
-            // D-24, D-36: a founder never lists the pool and never replaces a pack.
+            // A founder never lists the pool and never replaces a pack.
             let creates = fork_ops([
                 S3Fetch,
                 S3FetchRange,

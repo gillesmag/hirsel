@@ -277,7 +277,6 @@ fn df_l90_8_run(
     )?
     let mut svc_a = df_start_service_host(s, tasks, r, "s3.test", 101, df_sid_a(), 14, 0, DF_OP_MS)?
     let mut svc_b = df_start_service_host(s, tasks, r, "s3.test", 102, df_sid_b(), 14, 0, DF_OP_MS)?
-    // --- Part 1: 8 migrations with refused cuts -> direct service ---
     // Create p1/ and its "rows" table on clean "spare.test", then commit row 1
     // (v1 in sealed tail 1) on svc_clean, and crash (drop handle).
     let mut db1 = df_open_attached_host(
@@ -418,7 +417,6 @@ fn df_l90_8_run(
         fail("L90-8: open-time cut did not consume sealed tails and resume streaming")
     }
     close(take db_recovered)?
-    // --- Part 2: Follower that missed two migrations applies the middle sealed tail ---
     let mut p2_a = df_open_attached_host(
         s,
         tasks,

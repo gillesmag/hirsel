@@ -618,10 +618,6 @@ fn directory_parity_commit(
     )
 }
 
-/// bug: a commit patches the head directory from the rows it changed, and leaves a row for a
-/// key it removed or none for a key it added: after a chunked draft, a multi-leaf split, a
-/// delete, a Log trim, a cut, or a change of the bank's size or representation.
-/// oracle: the directory built from the pages of the same committed head.
 @test
 fn head_directory_patch_matches_rebuild(
     d: Dir,

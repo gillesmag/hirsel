@@ -17,10 +17,6 @@ fn refusal_law_has(e: Error, sentinels: List[String]) {
     }
 }
 
-/// bug: a refusal printed by variant name alone, or a wildcard arm answering "Refused", for
-/// the cases of #27.
-/// oracle: the lines by hand: the variant with its payloads, then the meaning or remedy, and
-/// s3's `Status(403, AccessDenied)` form naming the reply's `<Code>` and nothing else.
 @test
 fn refusal_text_renders_the_issue_cases() -> Result[(), Error] {
     refusal_law_line(
@@ -63,9 +59,6 @@ fn refusal_text_renders_the_issue_cases() -> Result[(), Error] {
     Ok(())
 }
 
-/// bug: an arm that drops or misplaces one payload of its variant (every `store.Error`
-/// variant with a payload, and the nested Fault, Position, Claim and ORIGIN fields).
-/// oracle: each payload is a distinct sentinel the rendering must name.
 @test
 fn refusal_text_names_every_payload() -> Result[(), Error] {
     refusal_law_has(

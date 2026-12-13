@@ -1,7 +1,3 @@
-// G-136 Store Wave 1a: boundary-pair and reference-model differential laws for
-// `store-horizon.hirsel:500-747` (STORE-SPEC §12.6 reclaim horizon policy,
-// residual merge, scoped time, cutoff, anchor, fold, and chunk leaving).
-
 fn horizon_test_bytes(len: u64, byte: u8) -> Bytes {
     let mut b: Bytes = list.with_capacity(len)
     list.fill(mut b, len, byte)
@@ -354,8 +350,6 @@ fn test_horizon_boundary_pairs() -> Result[(), Error] {
     Ok(())
 }
 
-// ---- Reference-model differential law 1: policy, residuals, time, cutoff, anchor ----
-
 type HorizonOp: send = OpInstall(u32, u64) | OpTime(u64, u64, bool, bool)
 
 type HorizonSchedule: send {
@@ -573,8 +567,6 @@ fn test_horizon_policy_prop_differential() -> Result[(), Error] {
     }
     Ok(())
 }
-
-// ---- Reference-model differential law 2: chunk leaving & fold ----
 
 type ChunkCase: send {
     chunk_seqs: List[u64],

@@ -795,9 +795,7 @@ fn pool_law_custody(first: u8) -> CheckpointVerify {
     )
 }
 
-// G-124 v1.3 D-30: two implementers that frame the pool hash differently give one
-// custody two pools, or two custodies one. The answers were computed outside the
-// repository with Python hashlib.
+// Reference hashes computed independently outside the repository.
 @test
 fn pack_pool_known_answers() -> Result[(), Error] {
     let base = pack_pool_base("fleet/", pool_law_run(0u8))?

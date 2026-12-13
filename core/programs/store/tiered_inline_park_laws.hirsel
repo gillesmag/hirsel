@@ -1,12 +1,3 @@
-// Summit-H1 and Probe P1 laws:
-// 1. Inline writes (`run`, `run_on`, `run_with_reply`, `run_draft`, `run_draft_scoped`
-//    and their `*_parkable` / `resume_run*` entry points) take the exact same §13.3a
-//    park/resume path as `serve`, preserving cumulative `steps` accounting (`e649f880`),
-//    branch isolation, and zero head-of-line blocking of unrelated hot writes while a
-//    cold inline write is parked.
-// 2. Probe P1 measures miss rounds per cold write and hold-mode triggers (`attempts`,
-//    `crowded`, `no_room`) on the unified park path post-`5f5909d4` (doorbell pager).
-
 fn h1_settle_run[E: inert, R, A](
     mut db: Db,
     take first: RunStep[R, A],
@@ -36,11 +27,6 @@ fn h1_settle_run[E: inert, R, A](
     fail("H1: parked inline run did not settle within its resumes")
 }
 
-/// bug: an inline `run` enters held mode on its first Cold miss and revokes every
-/// already-parked call, discarding arrived deliveries instead of sharing the park path.
-/// oracle: `P`'s delivery arrived before the read-only inline `run`; under Summit-H1,
-/// `run` parks on miss 1 without revoking `P`, so `P` resumes and commits immediately
-/// using its delivered pins.
 fn h1_inline_run_preserves_parked_call(
     mut db: Db,
     handles: (Table[u64, u32], Table[u64, u32]),
@@ -234,12 +220,6 @@ fn h1_spend_before_cold_fetch(
     h1_inline_cold_write_body(mut tx, env)
 }
 
-/// bug: a Cold inline `run` stalls the Head while its S3 pack GET is in flight, blocking
-/// unrelated Hot writes (`run`, `run_on`, `run_with_reply`, `serve`), or loses cumulative
-/// `steps` grant accounting across parking and head moves.
-/// oracle: a deterministic `s3.sim.Hold` blocks the Cold pack GET until a `"release"` PUT;
-/// all Hot writes commit while the Hold is still active, then releasing it lets the parked
-/// inline write resume at the moved head with exact residual steps and commit once.
 @test
 fn test_h1_inline_park_zero_hol_and_cumulative_steps(
     c: Clock,
@@ -436,11 +416,6 @@ fn test_h1_inline_park_zero_hol_and_cumulative_steps(
     Ok(())
 }
 
-/// bug: `run_on` on a non-main branch is spuriously revoked by main commits or fails on
-/// branch delete; `run_with_reply` / `run_draft` / `run_draft_scoped` / `cancel_parked_run`
-/// diverge from served park semantics.
-/// oracle: literal expected values per branch, abort reply keeping vs rollback, and empty
-/// `Db.parked` after cancel or branch deletion.
 fn h1_variants_parity(
     mut db: Db,
     handles: (Table[u64, u32], Table[u64, u32]),
@@ -708,10 +683,6 @@ fn test_h1_inline_run_on_with_reply_and_draft_park_parity(
     l63_call_fixture(d, c, tasks, h1_variants_parity)
 }
 
-// ---------------------------------------------------------------------------
-// Probe P1: post-5f5909d4 miss rounds per cold write and hold-mode triggers
-// ---------------------------------------------------------------------------
-
 type ProbeP1Measurement {
     tree_level: u64,
     miss_rounds: u64,
@@ -813,19 +784,6 @@ fn p1_measure_reopened[E: inert](
     ))
 }
 
-/// Probe P1 (post-5f5909d4): measures miss rounds per cold write and hold-mode triggers
-/// across height-2 (`level == 1`) and height-3 (`level >= 2`) Cold Tiered tables on the
-/// unified park path:
-/// - Arm 1: single-key Cold blind `put` (level 1 and level >= 2)
-/// - Arm 2: single-key Cold RMW `fetch` + `put` (level 1 and level >= 2)
-/// - Arm 3: two-key `fetch_many` RMW vs two-key sequential `fetch` RMW (level >= 2)
-/// - Arm 4: 16-key scattered Cold batch `put` (level >= 2)
-/// - Arm 5: crowding hold-mode trigger (`hold_crowded >= 1`)
-/// Oracle: `point_walk` ALREADY descends the full key path from Cold root to leaf in 1
-/// demand, so single-key Cold writes and `fetch_many` RMWs on height-3 trees complete in
-/// 2 miss rounds (2 parks, 0 hold triggers) without depth-driven attempt-3 holds; only
-/// sequential multi-key body misses (3+ distinct rounds) or partition crowding trigger
-/// hold mode.
 @test
 fn test_probe_p1_cold_write_miss_rounds_and_hold_triggers(
     d: Dir,

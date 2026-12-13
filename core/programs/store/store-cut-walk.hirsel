@@ -1,22 +1,10 @@
-// G-124 S3b: one cut's chain read one way (ruling 2.1, 2.4). The Fleet copier stages what
-// the walk yields from the parent Place; GC root 2 walks the staged copy for its packs.
-
-/// Why a cut's chain cannot be read or kept (ruling 1.5, 1.7).
-pub type CutFault: send =
-// The room or object cap ran out before the chain did.
-    CutOverBudget
-    // The head no longer retains the base, the Place is gone, or an object is absent.
-    | CutGone
-    // An object disagrees with its name, its LINK, or the cut's root.
-    | CutBroken
-    // A bucket fault.
-    | CutUnreadable
+/// Why a cut's chain cannot be read or kept.
+pub type CutFault: send = CutOverBudget | CutGone | CutBroken | CutUnreadable
 
 /// One checked object of a cut, under the leaf name it has in its Place.
 pub type CutObject: send {
     name: String,
     raw: Bytes,
-    // Range of verified LOCATE pack rows in this object's body, if any.
     leaf: Option[(u64, u64)]
 }
 
@@ -29,14 +17,10 @@ pub opaque type CutWalk {
     home: pager.PackHome,
     room: u64,
     objects: u64,
-    // The entry the next step reads; its length is unknown while `unit`.
     next: Option[pages.HistoryRef],
     unit: bool,
-    // The base entry's MARK and ref, once read.
     base: Option[(history.HistoryMark, pages.HistoryRef)],
     manifest_read: bool,
-    // `l-` chunks still to read, each with the depth of the row that names it; the last is
-    // read first.
     frontier: List[(pages.HistoryRef, u8)],
     last_pack: u64,
     packs: Map[String, ()]
@@ -159,7 +143,6 @@ fn cut_walk_entry(
         walk.base = Some((take mark, entry))
         walk.next = None
     } else {
-        // A suffix entry: the packs its GROUPs name directly, then its predecessor.
         let named = history.entry_direct_packs(key, walk.owner, walk.home, ctx, raw) ?=> cut_fail
         for (name, _, _) in named {
             map.insert(mut walk.packs, clone(name), ())
@@ -292,7 +275,7 @@ pub fn cut_reach(
 }
 
 /// Whether the serving head of the Place under `client`'s prefix, whose packs live in the
-/// pool `pool`, still retains the base of `id` (ruling 1.5): with no HORIZON record, the base
+/// pool `pool`, still retains the base of `id`: with no HORIZON record, the base
 /// is its checkpoint or one of the MARK's retained checkpoints; with one, the base is at or
 /// above the oldest retained base. A head whose pack home is not `pool` is `CutBroken`.
 pub fn cut_retained(

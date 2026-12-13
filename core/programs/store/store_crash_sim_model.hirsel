@@ -124,7 +124,6 @@ fn csim_op_name(op: u64) -> String {
     string.from(names[op])
 }
 
-// ---- values ----------------------------------------------------------------
 // Byte 0 is the edit; edits with edit % 4 == 3 are past the 1,024-byte inline
 // limit, so a quarter of the writes move a row between page values and BLOBs.
 fn csim_value(key: u64, edit: u8) -> Bytes {
@@ -149,7 +148,6 @@ fn csim_pin_name(n: u64) -> String {
     string.from(names[n % 3])
 }
 
-// ---- generator -------------------------------------------------------------
 fn csim_pick(weights: Inline[u64, 17], choice: u64) -> u64 {
     let mut left = choice
     for i in 0u64 .. 17 {
@@ -285,7 +283,6 @@ fn csim_show(p: CsimPlan, mut out: String) {
     string.push(mut out, "]")
 }
 
-// ---- reference world -------------------------------------------------------
 fn csim_empty() -> CsimWorld {
     let mut heads: Map[String, Map[u64, u8]] = map.new()
     map.insert(mut heads, string.from(""), map.new())
@@ -371,7 +368,6 @@ fn csim_last(history: List[CsimWorld]) -> CsimWorld {
     clone(history[list.len(history) - 1])
 }
 
-// ---- reading the store through its public API ------------------------------
 fn csim_read(db: Db, rows: Table[u64, Bytes], s: Snapshot) -> Result[Map[u64, u8], CsimRead] waits {
     let rd = reader(db) ?=> |e| Unreadable(e)
     let mut found: Map[u64, u8] = map.new()
@@ -483,7 +479,6 @@ fn csim_observe(db: Db, rows: Table[u64, Bytes]) -> Result[CsimWorld, CsimRead] 
     Ok(take w)
 }
 
-// ---- errors ----------------------------------------------------------------
 fn csim_error_name(e: Error) -> String {
     match e {
         Corrupt(f) => {
@@ -656,7 +651,6 @@ fn csim_kill_crash_plan(world_seed: u64, epoch: u64, at_kill_point: bool) -> std
     std.sim.world.plan_from(std.sim.world.Script(tail: Some(seed), streams: take streams), 0)
 }
 
-// ---- shrinkable std.sim.world.Script support -------------------------------
 const CSIM_SCRIPT_PROVIDERS: u64 = 2
 
 const CSIM_SCRIPT_DRAWS: u64 = 24

@@ -491,8 +491,6 @@ fn disk_test_scrub_interleaved(
     close(take db)
 }
 
-/// bug: the pacer adds the header and frame envelopes to Tiered pack lengths twice.
-/// oracle: the leased pack files' sizes, with a one-second target and bounds on either side of their sum.
 @test
 fn disk_test_scrub_paced_mixed_pack_bytes(
     d: Dir,

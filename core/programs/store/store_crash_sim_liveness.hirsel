@@ -134,7 +134,6 @@ fn csim_liveness(
     Ok(())
 }
 
-// ---- O4: tended cut (STORE-SPEC §11.12a TEND-2, TEND-5) ----------------------
 // Rows seeded before the measured commits, so planning a cut walks every page.
 const TEND_SEED_ROWS: u64 = 8192
 
@@ -204,9 +203,7 @@ fn tend_store(
     Ok((take db, rows, root, take server))
 }
 
-// A commit's step grant: twice the worst measured commit of 4 rows on this
-// store when no cut is ever due (57,784 steps at 30312). A commit that plans
-// any cut stage over the seeded rows passes it.
+// Twice the worst 4-row commit cost without a cut; a commit planning a cut stage exceeds it.
 const TEND_COMMIT_STEPS: u64 = 131072
 
 pub const TEND_LAW_LIMITS: Limits = Limits(rows: 128, byte_limit: 1048576, postings: 4096)
@@ -327,7 +324,6 @@ fn tend_settle_plans_no_cut(tasks: Tasks) -> Result[(), String] waits {
     Ok(())
 }
 
-// ---- O5: a power cut at each TEND-5 stage boundary ---------------------------
 const O5_SEED_ROWS: u64 = 1024
 
 const O5_STAGES: u64 = 14
@@ -553,7 +549,6 @@ fn tend_cut_survives_power_cut_at_each_stage(tasks: Tasks) -> Result[(), String]
     Ok(())
 }
 
-// ---- O5: commits between a cut's quanta -------------------------------------
 fn o5_same(a: Map[u64, u8], b: Map[u64, u8]) -> bool {
     if map.len(a) != map.len(b) {
         return false

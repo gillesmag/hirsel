@@ -1,17 +1,11 @@
-// What a Place's head reaches in its pack pool, for the Fleet's mark-sweep GC (G-124 §3.5,
-// v1.3 §9). The marks are reclaim's own live names: the head's CHECKPOINT and every retained
-// one through their LOCATE trees, and the direct packs of the entries after the oldest.
-
 /// One Place's GC roots in its pack home.
 pub type PoolReach: send {
-    // The pool root the Place's AUTHORITY fixes as its pack home; None for an `Own` Store.
+    // None for an `Own` Store.
     home: Option[String],
-    // The head Store's writer directory, `<hi hex16><lo hex16>/`, and its MANIFEST's next
-    // pack. An attached tail either names a pack the checkpoint already reaches or
-    // introduces one of this writer's packs at or past this frontier (§12.6 "Unnamed debris").
+    // An attached tail either names a pack the checkpoint already reaches or
+    // introduces one of this writer's packs at or past `next_pack` (§12.6).
     writer: String,
     next_pack: u64,
-    // Every pack name, relative to `home`, the head reaches.
     names: Map[String, ()]
 }
 

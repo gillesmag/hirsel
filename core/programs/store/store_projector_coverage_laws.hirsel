@@ -340,9 +340,6 @@ fn cold_tail_schema(mut d: Declare) -> Result[ProjectorFixture, Error] {
     projector_declaration(mut d, Own, cadence())
 }
 
-/// bug: a Memory source in a reopened writer can still have cold checkpoint
-/// children when comparing the published projector base with the edited head.
-/// oracle: the only change since publication is the second row.
 @test
 fn directory_reopen_projector_tail(
     d: Dir,

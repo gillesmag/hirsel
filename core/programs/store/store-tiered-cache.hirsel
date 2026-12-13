@@ -49,7 +49,7 @@ const WARM_ROW: u64 = 48
 pub const WARM_HINT_BYTES: u64 = 24 + WARM_PACKS * WARM_ROW + 8
 
 // A tracked pack's count is `heat` halved once per era since `era`. Its ref
-// always comes from a LOCATE row this open held, never from a hint (D-37).
+// always comes from a LOCATE row this open held, never from a hint.
 pub type WarmPack {
     item: pages.PackRef,
     class: u8,
@@ -275,9 +275,8 @@ pub fn tiered_warm_decode(body: Bytes) -> Option[List[WarmCandidate]] {
     Some(take rows)
 }
 
-// The candidates the open's LOCATE vouches for (D-37): its row for the seq
-// names an object with the same epoch, length and digest. The ref and the
-// class are the inventory's; a candidate without such a row is dropped.
+// Keeps only candidates matching a LOCATE row for the same seq, epoch, length
+// and digest, using the inventory's ref and class.
 pub fn tiered_warm_resolve(
     locate: pages.TieredReadInventory,
     candidates: List[WarmCandidate],

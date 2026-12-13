@@ -1,5 +1,3 @@
-// The Bucket host stream's plan, its refusals, the service handle and a
-// Place's slot (STORE-SPEC §12.11.1, §12.11.12).
 pub type Batching: cross {
     /// Required batching window in milliseconds. Zero sends immediately. The duration must fit u64 nanoseconds.
     max_wait_ms: Option[u64],
@@ -45,9 +43,6 @@ pub type StreamRoot: cross {
     prefix: String
 }
 
-// One Place's data connection client, the doorbell, the report connection,
-// and the stream it names (§12.11.12). `root` is the stream root as a key
-// prefix in the bucket.
 pub type StreamRelayed = host_stream.StreamRelayed
 
 pub type StreamLinks = host_stream.StreamLinks
@@ -78,10 +73,6 @@ pub opaque type JournalService {
     inner: host_stream.ServiceHandle
 }
 
-// The bytes the service task runs in: the batch buffer, the batch's slice
-// octets and the 412 compare (each `max_batch_bytes`), its register
-// buffers, the doorbell, the stall poll's alarm, and per slot its room and
-// ack item (§12.11.12).
 pub fn stream_service_bytes(plan: StreamPlan, op_ms: u64) -> Result[u64, Error] {
     let (_, wanted) = resolve_stream_plan(plan, op_ms)?
     Ok(wanted)
@@ -155,11 +146,6 @@ fn stream_authority_parts(a: Authority) -> Result[(u8, u64, bool), Error] {
     }
 }
 
-// Starts the host stream's service (§12.11.1): every refusal is decided
-// before any request; then the task creates or re-elects the stream (§12.11.7)
-// before this returns. `pool` is a second started Authority on the same
-// bucket: its client becomes the lane pool that serves each slot's object
-// link (§12.11.12). A refusal hands back `a` and drops `pool`.
 pub fn journal_service(
     tasks: Tasks,
     take a: Authority,
@@ -321,18 +307,11 @@ fn stream_rewrap(
     )
 }
 
-// One Place's slot (§12.11.12) for the Place at the bucket-level key prefix
-// `place`: the service creates its data connection, so its room is charged
-// to the service, and fixes the two grants of its object link. One slot
-// stays the janitor's.
 pub fn journal_slot(mut s: JournalService, place: String) -> Result[JournalSlot, Error] waits {
     let slot = failure_result_from_rep(host_stream.journal_slot(mut s.inner, place, None, None))?
     Ok(JournalSlot(inner: take slot))
 }
 
-// A seat's slot at the helper (§12.11.12): the service serves the helper's
-// end of the seat's object link with the slot's two grants before it gives
-// the slot out. The slot is exported, never opened here.
 pub fn journal_seat_slot(
     mut s: JournalService,
     place: String,
@@ -356,7 +335,7 @@ pub type ForkRole: cross = RoleRead(u64) | RolePlan(u64) | RoleFound(u64) | Role
 /// A fork transfer's terms: its role and its names, relative to the link's
 /// root. For `RoleRead` and `RolePlan` the names are the assembly closure under
 /// `code/objects/`; for `RoleFound` they are the founder's planned keys under
-/// the child's root. `pool` is a pool root (G-124 v1.3 §5.2): a reader's or a
+/// the child's root. `pool` is a pool root: a reader's or a
 /// plan's `place` link also reads any key under it; a founder's also writes
 /// exactly `pool_names`, its planned pool packs relative to that root.
 /// `pool_names` is empty for `RoleRead` and `RolePlan`.
@@ -437,15 +416,11 @@ pub fn journal_end_fork_links(mut s: JournalService) waits {
     host_stream.end_fork_links(mut s.inner)
 }
 
-// The reserved janitor slot (§12.11.8 A5): uses the reserved `max_slots`-th
-// slot and is never refused by `max_pins`.
 fn journal_reserved_slot(mut s: JournalService, place: String) -> Result[JournalSlot, Error] waits {
     let slot = failure_result_from_rep(host_stream.journal_reserved_slot(mut s.inner, place))?
     Ok(JournalSlot(inner: take slot))
 }
 
-// Whether an ask's cause still holds at the service (§12.11.6 A4): the Held
-// row of its Store at the ask's epoch, or its Store's pin.
 fn journal_janitor_still(
     mut s: JournalService,
     ask: host_stream.JanitorAsk,
@@ -453,16 +428,12 @@ fn journal_janitor_still(
     failure_result_from_rep(host_stream.journal_janitor_still(mut s.inner, ask))
 }
 
-// Drains pending janitor asks from the service (orphan Held rows at `hold_ms`
-// and straggler pins at `pin_ttl_s` or `max_pins`, §12.11.6 A4 & §12.11.8 M9).
 pub fn journal_janitor_asks(
     mut s: JournalService,
 ) -> Result[List[host_stream.JanitorAsk], Error] waits {
     failure_result_from_rep(host_stream.journal_janitor_asks(mut s.inner))
 }
 
-// Attenuate a host-owned slot to the approved Store and live predecessor of
-// its Place.
 pub fn restrict_journal_slot(
     mut slot: JournalSlot,
     store: StoreId,
@@ -486,9 +457,6 @@ pub opaque type SeatFrames: send {
     data: Socket
 }
 
-// The seat's slot from its grant (§12.11.12). Its object link is the socket
-// whose other end the helper served at the slot's admission; the seat hands
-// it to `streamed_seat`.
 pub fn transferred_slot(
     take frames: SeatFrames,
     grant: host_stream.SlotGrant,
@@ -498,11 +466,6 @@ pub fn transferred_slot(
     Ok((take data, JournalSlot(inner: take handle), take relay))
 }
 
-// A writer Authority whose opens attach to an in-process slot's stream
-// (§12.11.1), built from the slot alone: a relayed client over a local link
-// the slot's service serves, whose reply connection is made here, in the
-// Place's unit. The client is named with the helper's endpoint, region and
-// bucket and the Place's prefix. Refusals consume the slot.
 pub fn streamed(
     tasks: Tasks,
     clock: Clock,
@@ -523,11 +486,6 @@ pub fn streamed(
     )
 }
 
-// A streamed seat's writer Authority (§12.11.1): `streamed` over the seat's
-// end of the object link, split into `(input, output)`, which the helper
-// served with the slot's grants. The seat holds no checkpoint key: its
-// helper signs its base MANIFESTs (§15.3). A slot that carries a pool root
-// offers it as the Store's pack home (G-124 v1.3 D-33).
 pub fn streamed_seat(
     tasks: Tasks,
     clock: Clock,
@@ -555,9 +513,6 @@ pub fn streamed_seat(
     }
 }
 
-// The janitor's writer Authority over the reserved slot's urgent local link
-// (§12.11.8, §12.11.12). Uses `level` when non-empty so the open checks the
-// Place's recorded level name against the pool's bucket.
 pkg fn streamed_janitor(
     tasks: Tasks,
     clock: Clock,
@@ -612,8 +567,6 @@ fn slot_authority_level(
     Ok(wrap_object_authority(take config, link.kind))
 }
 
-// Observes a Place's head over the janitor's standalone Local urgent link
-// (§12.11.12), releasing the link before returning.
 pub fn journal_observe_head(
     tasks: Tasks,
     mut service: JournalService,
@@ -648,9 +601,6 @@ pub fn journal_observe_head(
     take observed
 }
 
-// A read-only Authority for followers, `open_read_only`, scrub or verify on
-// attached Places (§12.11.1, §12.11.9). Never elects, takes no slot and never
-// writes the register.
 pub fn stream_reader(take a: Authority, root: StreamRoot) -> Result[Authority, Error] {
     let (kind, _, weak) = stream_authority_parts(a)?
     if weak {
@@ -674,7 +624,7 @@ pub fn stream_reader(take a: Authority, root: StreamRoot) -> Result[Authority, E
     Ok(wrap_object_authority(take config, kind))
 }
 
-/// Offers the pool root `root` as this Authority's pack home (D-33): genesis
+/// Offers the pool root `root` as this Authority's pack home: genesis
 /// records `Pool(root)`; a later open admits it only against the same recorded
 /// root, and a Store recorded `Own` stays `Own`. A pool needs a signed genesis
 /// MANIFEST, so an Authority without a checkpoint signer is refused.
@@ -705,8 +655,7 @@ pub fn with_pack_pool(take a: Authority, root: String) -> Result[Authority, Erro
     Ok(wrap_object_authority(take config, kind))
 }
 
-// Stops the service. Every slot's Place should be closed first: a frame
-// still queued is never acked.
+// Every slot's Place must be closed first; queued frames are not acked.
 pub fn close_journal_service(take s: JournalService) -> Result[(), Error] waits {
     let JournalService(inner: take inner) = take s
     failure_result_from_rep(host_stream.close_service(take inner))

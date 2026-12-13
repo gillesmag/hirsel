@@ -1,10 +1,3 @@
-// The host stream's janitor (STORE-SPEC §12.11.6 A4, §12.11.8 M9/A5):
-// - owns the reserved slot & pin headroom for closing a Place with a Held row
-//   and no head task (after `hold_ms`) or a straggler pin (after `pin_ttl_s`
-//   or at `max_pins`);
-// - watches foreign streams whose pins this host needs cleared and elects a
-//   Collecting incarnation (`kind = 1`) once a Serving token or Collecting rev
-//   stays unchanged for `4 * hold_ms` (with A4 election recheck).
 pub type JanitorCause: key = OrphanHold | StragglerPin
 
 pub type JanitorAsk: send {
@@ -50,11 +43,6 @@ fn janitor_observation(
     ))
 }
 
-// Per-foreign-stream janitor watcher (§12.11.8 "Dead and collecting streams"):
-// polls `S'/reg` every `idle_poll_ms` only while `needs_pin` is true, and
-// returns a Collecting election trigger once a Serving row carries the same
-// token for `4 * hold_ms` or a Collecting register's `rev` stays unchanged for
-// `4 * hold_ms`.
 type ForeignStreamWatch {
     sid: types.HostStreamIdRep,
     dir: String,
@@ -65,8 +53,6 @@ type ForeignStreamWatch {
     collecting_rev: Option[(u64, u64)]
 }
 
-// Trigger returned by `stream_foreign_watch_poll` once `4 * hold_ms` elapses:
-// `Some(tok)` for a Serving stream's aged token, `None` for a stalled Collecting rev.
 pub type CollectingTrigger: send = TriggerServing(types.StoreKey) | TriggerCollecting(u64)
 
 pub fn stream_foreign_watch(
@@ -115,7 +101,6 @@ pub fn stream_foreign_watch_poll(
         return Ok(None)
     }
     watch.collecting_rev = None
-    // Prune tokens no longer present on S'/reg.
     let mut i = 0u64
     while i < list.len(watch.watched_tokens) limit list.len(watch.watched_tokens) {
         let tok = watch.watched_tokens[i].0
@@ -132,7 +117,6 @@ pub fn stream_foreign_watch_poll(
             i += 1
         }
     }
-    // Add newly observed tokens and check if any reached 4 * hold_ms.
     for row in lane.reg.rows {
         let mut found_ns: Option[u64] = None
         for (tok, seen_ns) in watch.watched_tokens {
@@ -154,13 +138,8 @@ pub fn stream_foreign_watch_poll(
     Ok(None)
 }
 
-// Where a Collecting incarnation stands (§12.11.8 rebuild steps): electing
-// (a won election's fence probe may be pending on the lane), rebuilding from a
-// cursor, or rebuilt and sweeping.
 type CollectingPhase = CollectingElect | CollectingRebuild(GcRebuild) | CollectingRebuilt
 
-// A Collecting incarnation's pins and phase. It is in memory only: the holder
-// that keeps it between steps resumes it, and a new process elects again.
 pub opaque type CollectingProgress {
     gc: StreamGcState,
     prefixes: Map[types.StoreKey, String],
@@ -171,25 +150,13 @@ fn stream_collecting_new() -> CollectingProgress {
     CollectingProgress(gc: stream_gc_new(), prefixes: map.new(), phase: CollectingElect)
 }
 
-// One step's result: the trigger no longer held, the pins are rebuilt, or the
-// step ended `Retriable` after it made progress, so another step follows.
 type CollectingStep = CollectingSkipped | CollectingReady | CollectingResumable(types.Failure)
 
-// Public outcome of a Collecting election or resume step (§12.11.8): the
-// trigger cleared before CAS, the pins are rebuilt and ready to sweep, or
-// the step ended `Retriable` after making progress and returns its cursor to
-// pass to `stream_collecting_resume`.
 pub type CollectingElect =
     CollectingElectSkipped
     | CollectingElectReady(StreamGcState, Map[types.StoreKey, String])
     | CollectingElectResumable(CollectingProgress, types.Failure)
 
-// Takes one step of a Collecting incarnation under `deadline`: elects (or
-// resumes the won election's fence probe), else checks with a register GET
-// that this incarnation is still current, then takes one rebuild step from
-// the cursor (§12.11.7 steps 3–5, §12.11.8 rebuild steps). A step that made no
-// progress, and every other failure, is returned; the phase then still names
-// the cursor, so pins are never taken as rebuilt before the rebuild is done.
 fn stream_collecting_advance(
     mut lane: StreamLane,
     mut progress: CollectingProgress,
@@ -287,15 +254,6 @@ fn stream_collecting_elect_step(
     }
 }
 
-// Elects a Collecting incarnation (`kind = 1`) on foreign stream S' under the
-// A4 precondition recheck (§12.11.7 step 3, §12.11.8 M9), fences the old
-// incarnation with TERM, and takes one rebuild step under `deadline`.
-// Returns `CollectingElectSkipped` if a Mismatch recheck showed the
-// precondition cleared before the CAS applied, `CollectingElectReady` once
-// the pins are rebuilt, `CollectingElectResumable` when the step ended
-// `Retriable` after making progress (so the caller resumes it with
-// `stream_collecting_resume`), or `Error(Latched(Superseded))` if another
-// elector won first (never rebuilding over a fresh winner).
 pub fn stream_collecting_elect(
     mut lane: StreamLane,
     mut client: s3.Client,
@@ -313,10 +271,6 @@ pub fn stream_collecting_elect(
     )
 }
 
-// Resumes a Collecting election whose previous step returned
-// `CollectingElectResumable` (§12.11.8 rebuild steps). Checks that this
-// incarnation is still current (or resumes its fence probe) and continues
-// from its saved cursor.
 pub fn stream_collecting_resume(
     mut lane: StreamLane,
     take progress: CollectingProgress,
@@ -327,10 +281,6 @@ pub fn stream_collecting_resume(
     stream_collecting_elect_step(mut lane, take progress, mut client, None, now, deadline)
 }
 
-// Runs one GC pass of a Collecting incarnation: polls heads of every pinned
-// Place whose prefix is known, raises `low` as far as the release rule allows,
-// checkpoints `x-<k+1>`, and deletes retired batches, TERMs, and old XINDEX.
-// Serves no Place, writes no batch, and acks nothing.
 pub fn stream_collecting_sweep(
     mut lane: StreamLane,
     mut gc: StreamGcState,
@@ -420,11 +370,8 @@ pub fn stream_collecting_sweep(
 // One retirement-sweep LIST page; the service budget charges it (§12.11.12).
 const STREAM_SWEEP_PAGE: u32 = 32
 
-// Deletes retired batches and TERMs below `lane.reg.low` and XINDEX keys below
-// the published k (§12.11.8). A dead holder's deletes can stop anywhere below
-// `low`, so an incarnation's first pass sweeps by LIST, and only a complete
-// sweep starts the cursor. A failed DELETE ends the pass with the cursor (or
-// the unswept state) where it stood, so the next pass retries it.
+// A dead holder's deletes can stop anywhere below `low`, so the first pass
+// sweeps by LIST before starting the cursor.
 fn stream_gc_delete_below(
     mut gc: StreamGcState,
     lane: StreamLane,
@@ -441,8 +388,6 @@ fn stream_gc_delete_below(
     walked
 }
 
-// Walks the cursor up to `low`, skipping past each fenced incarnation's TERM,
-// then up to the published k.
 fn stream_gc_walk(
     fences: List[(u64, u64)],
     lane: StreamLane,
@@ -451,7 +396,6 @@ fn stream_gc_walk(
     deadline: u64,
 ) -> Result[(), types.Failure] waits {
     let mut name = string.with_capacity(48)
-    // Unbounded: walks batch keys from the deleted watermark up to low.
     while format.stream_pair_below(at.inc, at.seq, lane.reg.low_inc, lane.reg.low_seq) forever {
         if at.inc < lane.reg.low_inc {
             let past_term = match stream_gc_fence_of(fences, at.inc) {
@@ -469,7 +413,6 @@ fn stream_gc_walk(
         at.seq += 1
     }
     if let Some(meta) = lane.reg.index {
-        // Unbounded: walks XINDEX keys from the cursor up to the published k.
         while at.index < meta.k forever {
             stream_xindex_key(mut name, at.index)
             stream_gc_erase(mut client, stream_key(lane.dir, name), deadline)?
@@ -479,9 +422,6 @@ fn stream_gc_walk(
     Ok(())
 }
 
-// Whether the listed name after `<dir><lead>` at `at` is a canonical
-// `<20 digits>` (XINDEX) or `<20 digits>-<20 digits>` (batch or TERM) with
-// nonzero numbers, the only names the retirement sweep deletes.
 fn stream_gc_canonical(raw: Bytes, at: u64, batch: bool) -> bool {
     let want = if batch {
         at + 41
@@ -518,9 +458,6 @@ fn stream_gc_erase(
     }
 }
 
-// The retirement sweep (§12.11.8): LISTs `b-` keys up to `low` and `x-` keys up
-// to the published k, deleting each canonical name below them. Returns the
-// cursor the sweep has made true.
 fn stream_gc_sweep(
     lane: StreamLane,
     mut client: s3.Client,
@@ -547,9 +484,6 @@ fn stream_gc_sweep(
     Ok(DeleteCursor(inc: low_inc, seq: low_seq, index: k))
 }
 
-// LISTs `<dir><lead>` keys in order up to `stop` and deletes each canonical one.
-// Zero-padded names sort as their numbers, so every key below `stop` is below
-// the bound it names.
 fn stream_gc_sweep_prefix(
     mut client: s3.Client,
     lane: StreamLane,
@@ -560,7 +494,6 @@ fn stream_gc_sweep_prefix(
 ) -> Result[(), types.Failure] waits {
     let prefix = stream_key(lane.dir, lead)
     let mut after = string.new()
-    // Unbounded: listing pages until the first key at or above `stop`.
     loop forever {
         list.clear(mut page)
         types.capacity(list.try_reserve(mut page, int.widen(STREAM_SWEEP_PAGE)))?

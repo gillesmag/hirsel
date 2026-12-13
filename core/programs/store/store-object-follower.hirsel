@@ -45,14 +45,10 @@ type ObjectAuthorityConfig {
     level_name: String,
     op_ms: u64,
     sim: Option[(List[String], LevelSync)],
-    // The host stream slot whose writer opens attach (§12.11.1 `streamed`).
     stream: Option[JournalSlot],
-    // Read-only stream root from `stream_reader` (§12.11.1, §12.11.9).
     stream_root: Option[String],
     cache: Option[pager.ObjectsCache],
     checkpoint_sign: Option[manifest.CheckpointSign],
-    // The offered pack home (`with_pack_pool`); genesis records it, later opens
-    // admit it against the recorded one (D-33).
     pack_home: pager.PackHome
 }
 

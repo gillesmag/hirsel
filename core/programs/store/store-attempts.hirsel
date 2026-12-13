@@ -1,15 +1,7 @@
-// The drivers that run one call's or one read's attempts (§13.3): each
-// attempt runs the body over the pin map the driver holds, and a latched
-// miss is delivered into that map before the body runs again.
-// Abort and rerun (§13.3): each attempt runs the body at the head with a
-// fresh attempt record over the call's pin map. A latched miss is delivered
-// into the map and the body reruns; any other latch decides the call.
 type InlineStage[R, A] = InlineDecided(Stage[R, A]) | InlineParked(ParkedRun)
 
-// Unified abort-and-rerun driver for inline writes (§13.3, §13.3a, Summit-H1):
-// attempts 1 and 2 park in `Db.parked` via `handle_call_miss` just like `serve`;
-// attempt 3+, crowding, or lack of park room enter held mode as the progress
-// backstop, preserving cumulative `steps` accounting across retries and parking.
+// Attempts 1 and 2 park in `Db.parked`; attempt 3+, crowding, or lack of park
+// room enter held mode as the progress backstop while preserving cumulative `steps`.
 fn drive_inline[R, A](
     mut db: Db,
     b: Branch,

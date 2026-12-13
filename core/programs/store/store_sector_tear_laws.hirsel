@@ -549,7 +549,6 @@ fn test_store_sector_tear_oversized_forked(tasks: Tasks, c: Clock) -> Result[(),
     st_law(tasks, c, ST_FORKED, Some(16384), 24, true)
 }
 
-// ---- name changes kept out of order ----------------------------------------
 // A power cut keeps any subset of the name changes no sync_dir has made
 // durable (STORE-SPEC §3.6, the "any subset" rows), not only a prefix of
 // them. A checkpoint installs each pack under its final name and then syncs

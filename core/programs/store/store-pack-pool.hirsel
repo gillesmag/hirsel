@@ -1,8 +1,3 @@
-// The pack pool's names (G-124 v1.3 D-30 to D-32). A pool is scoped to the
-// custody a base MANIFEST's BASE_SIG verifies under, inside one Fleet's base:
-//   <fleet_prefix>packs/<fleet_tag>/<tenant_tag>/
-// No other site hashes a tag or builds a root.
-
 const PACK_POOL_TAG: u64 = 16
 
 fn pack_pool_hex(tag: Bytes) -> String {
@@ -34,7 +29,7 @@ pub fn pack_pool_base(fleet_prefix: String, fleet_key: Bytes) -> Result[String, 
     fleet_pool_base(fleet_prefix, "packs/", fleet_key)
 }
 
-/// `<fleet_prefix>cuts/<fleet_tag>/`, the Fleet's cut-pin objects (v1.3 D-31), under the
+/// `<fleet_prefix>cuts/<fleet_tag>/`, the Fleet's cut-pin objects, under the
 /// same `fleet_tag` as its pack pool.
 pub fn cut_pool_base(fleet_prefix: String, fleet_key: Bytes) -> Result[String, Error] {
     fleet_pool_base(fleet_prefix, "cuts/", fleet_key)
@@ -175,7 +170,7 @@ pub type PoolReach = object_writer.PoolReach
 
 pub type PoolReached = object_writer.PoolReached
 
-/// What the Place head under `client`'s prefix roots in its pack home (G-124 §3.5): the
+/// What the Place head under `client`'s prefix roots in its pack home: the
 /// Fleet's GC marks these names and freezes the pool on error.
 pub fn pool_reach(mut client: s3.Client, deadline: u64) -> Result[PoolReached, Error] waits {
     match object_writer.pool_reach(mut client, deadline) {

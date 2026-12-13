@@ -33,8 +33,6 @@ fn checkpoint_tail_pin(
     Ok(())
 }
 
-/// bug: read_tail refuses a Tiered source, misses staged changes or keeps a retired pin location after a cut.
-/// oracle: the paged model-map differences in L-TAIL, after two publications and a guarded relocation cut.
 @test
 fn test_tail_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let mut options = l70_open_options(300000000)?

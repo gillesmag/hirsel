@@ -1,7 +1,3 @@
-// 30434 DESIGN §7 host-stream DST harness case for S6:
-// - with the workspace pool empty, a claim returns Full(Workspace) and leaves reg unchanged;
-// - a commit on an attached Place is acked;
-// - a service-requested settle completes.
 type EmptyPoolHead: send {
     clock: Clock,
     tasks: Tasks,

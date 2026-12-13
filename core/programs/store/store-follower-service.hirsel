@@ -277,8 +277,6 @@ fn follower_reply(
             let started: Result[(pager.PagerPort, Task[()]), Error] = if funding.cache_bytes == 0 {
                 Error(Missing("cache_bytes"))
             } else {
-                // The pager starts after the open admitted the recorded home,
-                // so the openers are minted for that home (G-124 13.2).
                 let openers: Option[pager.PackOpeners] = match source {
                     DirectorySource(..) => None,
                     ObjectSource(

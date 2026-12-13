@@ -38,7 +38,7 @@ pub fn history_check_namespace(
     history_check_bucket_namespace(capture.config.place, client)
 }
 
-/// D-33: a recorded `Own` home stays `Own` whatever is offered; a recorded
+/// A recorded `Own` home stays `Own` whatever is offered; a recorded
 /// `Pool(r)` admits only the offer `Pool(r)`, byte for byte. Leaves `home` the
 /// recorded home.
 pub fn history_admit_home(

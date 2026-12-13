@@ -121,8 +121,6 @@ fn csim_site_name(site: u64) -> String {
     }
 }
 
-/// Classifies Store VOPR error messages by anomaly class so resampled tails
-/// compare failure class rather than step numbers or full trace strings.
 fn csim_anomaly_class(msg: String) -> u64 {
     if string.starts_with(msg, "causality-target:") {
         CS_CLASS_CAUSALITY_TARGET
@@ -151,8 +149,6 @@ fn csim_anomaly_class(msg: String) -> u64 {
     }
 }
 
-/// Maps observed `std.sim.world.pick_observed` draws and their parallel logical
-/// moments onto exact `script_gen` choice-tape draw indices.
 fn csim_attach_observed(
     script: std.sim.world.Script,
     max_draws: u64,
@@ -190,8 +186,6 @@ fn csim_attach_observed(
     take out
 }
 
-/// Observes a Store VOPR `csim_plan_from_script` script's fault-mix and disk
-/// fault draws via `std.sim.world.pick_observed`.
 fn csim_observe_vopr_script(
     script: std.sim.world.Script,
     mode: CsimScriptMode,
@@ -364,9 +358,6 @@ fn csim_analyze_causality[C: send + plain](
     CsimCausalitySummary(report: take report, events: take events, shrink: take shrink)
 }
 
-// ---- Law 1: Real Store two-cause causal chain, pick_observed naming,
-// logical moments, label discrimination, counterfactual ablation, replay &
-// determinism ----------------------------------------------------------------
 const CAUSAL_CHAIN_PROVIDERS: u64 = 2
 
 const CAUSAL_CHAIN_DRAWS: u64 = 6
@@ -761,7 +752,6 @@ fn test_store_vopr_resampled_causality_chain(tasks: Tasks) -> Result[(), String]
     Ok(())
 }
 
-// ---- Law 2: Real Store VOPR `csim_run_outcomes` integration (seed 49 D6) ---
 const CAUSAL_VOPR_DRAWS: u64 = 12
 
 fn csim_strict_d6_law(

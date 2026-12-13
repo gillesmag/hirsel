@@ -1,6 +1,3 @@
-// G-124 D-37: K7 warm-hint law on a pooled Place: a hint row is followed only
-// where the open's LOCATE inventory names the same pack (STORE-SPEC §13.2, L111 g).
-
 // A K7 Place whose packs live under the pool `root`, opened as a signed
 // Bucket writer with a full NVMe tier and warm-up budget.
 fn k7_open_pool(
@@ -57,11 +54,6 @@ fn k7_row_words(body: Bytes, slot: u64) -> List[u64] {
     take words
 }
 
-// D-37: a hint row is followed only where the open's LOCATE names the same
-// pack. A pooled Place's hint is replaced by five rows with a valid checksum:
-// a seq LOCATE never held, a true seq three times with a wrong epoch, length
-// or digest, and one true row. An open on an empty cache warms the true row
-// alone, and the hint it writes next names none of the forged rows.
 @test
 fn test_k7_warm_hint_follows_only_located_rows(
     d: Dir,

@@ -948,11 +948,6 @@ fn l100_pin_check_reads(
     Ok(())
 }
 
-// L100 (a), STORE-SPEC §13.6 "Tiered-idle cuts": a zero-live listed class-3 pack P
-// reached by a promoted pin S survives reopening with a probe budget: the
-// probe copies leaf A to A' and retires P. Covers both Tiered main and
-// Memory-head + Tiered-pin (review 3157 F2 seed `idle_ignores_pins`), plus
-// the before-rename and after-rename crash rows.
 fn l100_a_run(
     d: Dir,
     c: Clock,

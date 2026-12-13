@@ -36,7 +36,7 @@ fn import_authority_funded(
     let ObjectAuthority(take settings) = take authority else {
         return Error(Unsupported(0))
     }
-    // An import is a new `Own` Store: a pool is reached only by a streamed seat (D-33).
+    // An import is a new `Own` Store; pools are reached only by streamed seats.
     if let Pool(_) = settings.pack_home {
         return Error(Unsupported(0))
     }

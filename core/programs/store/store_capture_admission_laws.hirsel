@@ -169,8 +169,6 @@ fn admission_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     close(take db)
 }
 
-/// bug: admission from the primary alone, admission decided at the first miss, a caught miss admitted, or a store-wide "a pager exists" predicate.
-/// oracle: §13.3's rule over the captured set: Missing("steps") on a Memory head carrying a Tiered image, one commit with the deciding attempt's reply 1, row 99 and the tail's row Point and source Span, and None accepted when the only Tiered roots are an application pin and another branch's pin.
 @test
 fn test_l106_admission_captured_set(
     d: Dir,

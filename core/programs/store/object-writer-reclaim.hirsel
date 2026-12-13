@@ -147,8 +147,8 @@ pub fn live_reclaim_name(
     Ok(())
 }
 
-// A pack's live name is its `pack_key`: an `Own` Store's names match its listing;
-// a `Pool` Store's never do, so reclaim never deletes a pool pack (D-24).
+// An `Own` Store's pack keys match its listing; a `Pool` Store's never do,
+// so reclaim never deletes a pool pack.
 pub fn live_reclaim_pack(
     mut live_bytes: Map[String, ()],
     located: history.HistoryLocator,
@@ -633,7 +633,7 @@ pub fn schedule_reclaim(
     ))
 }
 
-/// D-24: whether this Store's packs are pooled, so reclaim names none of them.
+/// Whether this Store's packs are pooled, so reclaim names none of them.
 pub fn reclaim_packs_pooled(lane: ObjectJournalSession) -> bool {
     pager.pack_home_pooled(lane.home)
 }

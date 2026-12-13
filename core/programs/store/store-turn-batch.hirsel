@@ -1,9 +1,3 @@
-// G-137 Wave 3 W3-2: Turn-Batched Commit Install.
-// Amortises `roots.streams` B-tree planning/install, `GroupHead` mark/accounting,
-// TEND-6 relief, and follower refresh to once per Head `RunRequests` turn while
-// keeping every call's `TxState`, `n_e`/`s_e` metering, `roots.collections`,
-// `db.call_streams`, and Format-25 COMMIT frame strictly per-call.
-
 type TurnStreamEdit {
     key: Bytes,
     value: Option[format.StagedValue],
@@ -113,8 +107,6 @@ fn flush_turn_batch_inner(
     let staged_bytes = db.turn_batch.staged_bytes
     let staged_last_seq = db.turn_batch.staged_last_seq
     let keep_end = db.turn_batch.group_base_size + staged_bytes + keep_draft
-    // Step 1: Truncate any rolled-back trailing draft bytes in GroupHead.active and
-    // commit GroupMark + QueueAccounting once for the turn.
     if dir_journal {
         {
             let directory = dir_state(disk_state(db))
@@ -145,15 +137,12 @@ fn flush_turn_batch_inner(
             )
         }
     }
-    // Step 2: Apply coalesced deferred edits to roots.streams in one pass.
     let stream_res = flush_turn_streams(mut db)
-    // Step 3: Single turn-end follower refresh (sees both collections and streams at v_N).
     let follower_res = if result.is_ok(stream_res) && db.turn_batch.follower_dirty {
         flush_turn_follower(mut db)
     } else {
         Ok(())
     }
-    // Step 4: Clear TurnBatch state before any journal relief or return.
     db.turn_batch.active = false
     db.turn_batch.dir_journal = false
     db.turn_batch.has_followers = false

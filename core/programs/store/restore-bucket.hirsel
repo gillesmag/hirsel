@@ -127,8 +127,8 @@ fn reserve_bucket_child(
     let resuming = match history.history_fetch(mut dst, RESTORE_RESERVATION, mut raw, fetching) {
         Ok(_) => true,
         Error(Remote(NotFound)) => {
-            // A hint left by an earlier Place names packs the child never has. A founder's
-            // fork link grants no erase (G-103 §1), so a linked founder leaves the hint.
+            // A hint left by an earlier Place names packs the child never has;
+            // a founder's fork link grants no erase, so a linked founder leaves it.
             if restore_check_keys(mut dst, map.new(), op_ms, option.is_some(expected), charge)?
                 && !s3.linked(dst) {
                 let due = s3.deadline_after_ms(dst, op_ms)
@@ -609,9 +609,7 @@ fn restore_emit_bucket(
     failure_result_from_rep(types.capacity(list.try_reserve(mut refs, list.len(packs))))?
     let width = RESTORE_IO_LANES
     let mut checks: List[RestoreUploadCheck] = list.with_capacity(width)
-    // A relayed client lists no pending uploads; a linked founder's abandoned upload
-    // is never completed, and its pack is written again. A Pool founder lists no
-    // pack uploads (D-24).
+    // Relayed and Pool founders never list pending uploads; abandoned uploads are rewritten.
     let pooled = pager.pack_home_pooled(home)
     let mut pending = if fenced && resuming && !s3.linked(dst) && !pooled {
         restore_pending_pack_upload(mut dst, op_ms)?

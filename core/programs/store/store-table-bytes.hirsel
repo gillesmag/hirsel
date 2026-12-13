@@ -31,7 +31,6 @@ fn check_table_write_bytes(
     if let Some(stop) = txn.tx_index_conflict(tx.inner) {
         return Error(index_stop_error(stop)?)
     }
-    // G-124 Invariant 4: an overlay writes no reserved table.
     if tx.overlay {
         check_app_tx(tx, catalog_key)?
     }
