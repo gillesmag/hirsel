@@ -204,6 +204,7 @@ impl CheckProduct {
         &self,
         instances: &mut crate::instances::InstanceSet,
         reached: &[Identity],
+        prior: Option<&crate::reach::Reach>,
     ) -> io::Result<()> {
         let mut modules = self
             .foreign_modules(&instances.foreign, &BTreeMap::new())
@@ -214,7 +215,7 @@ impl CheckProduct {
                 .map_err(io::Error::other)?;
             if capture.wasm().is_some() {
                 let table = self
-                    .contained_table(leaf, capture, instances, reached)
+                    .contained_table(leaf, capture, instances, reached, prior)
                     .map_err(io::Error::other)?;
                 if let hirsel_core_ir::release_recipe::ForeignCode::Wasm { imports, .. } =
                     &mut leaf.code

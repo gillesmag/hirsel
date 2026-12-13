@@ -16,6 +16,7 @@ struct Live<'p> {
     product: &'p CheckProduct,
     package: &'p PackageId,
     namespaces: &'p BTreeMap<String, Vec<String>>,
+    instances: &'p InstanceSet,
 }
 
 impl Bindings for Live<'_> {
@@ -44,10 +45,34 @@ impl Bindings for Live<'_> {
         }
     }
 
-    fn check(&mut self, _: &DefPath) -> Result<(), String> {
-        // A target's reach is checked once every target is known, when its
-        // address is computed: it may reach no foreign function, so it can
-        // never call back into the guest (FFI-16).
+    /// FFI-12 Checked bodies: a target reaches no foreign or guest call. The
+    /// first such edge is reported with its path, in slot order.
+    fn check(&mut self, target: &DefPath) -> Result<(), String> {
+        let root = Identity::plain(target.clone());
+        let mut parent: BTreeMap<Identity, Option<Identity>> =
+            BTreeMap::from([(root.clone(), None)]);
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if self.instances.foreign.contains(&node) {
+                let mut path = vec![node.definition.to_string()];
+                let mut at = &node;
+                while let Some(Some(up)) = parent.get(at) {
+                    path.push(up.definition.to_string());
+                    at = up;
+                }
+                path.reverse();
+                return Err(format!("a forbidden foreign call: {}", path.join(" -> ")));
+            }
+            let Some(body) = self.instances.get_opt(&node) else {
+                continue;
+            };
+            for slot in body.slots.iter().rev() {
+                if !parent.contains_key(slot) {
+                    parent.insert(slot.clone(), Some(node.clone()));
+                    stack.push(slot.clone());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -87,6 +112,7 @@ impl CheckProduct {
         capture: &ForeignModuleCapture,
         instances: &InstanceSet,
         reached: &[Identity],
+        prior: Option<&crate::reach::Reach>,
     ) -> Result<ContainedImports, String> {
         let (Some(module), Some(namespaces)) = (capture.wasm(), capture.imports()) else {
             return Err(format!("{} is not a contained module", leaf.module));
@@ -95,6 +121,7 @@ impl CheckProduct {
             product: self,
             package: &leaf.module.0.package,
             namespaces,
+            instances,
         };
         let checked = admit_with(leaf, module.pin.0, &module.path, &module.bytes, &mut live)
             .map_err(|error| error.to_string())?;
@@ -105,11 +132,10 @@ impl CheckProduct {
             BTreeMap::new()
         } else {
             instances
-                .groups(reached, None, targets, &BTreeMap::new(), |_, _| {})
+                .groups(reached, prior, targets, &BTreeMap::new(), |_, _| {})
                 .ok_or_else(|| {
                     format!(
-                        "FFI-11: the import targets of {} reach foreign code, which a \
-                         contained module's imports do not admit",
+                        "FFI-16: the import targets of {} have no code address",
                         leaf.module
                     )
                 })?

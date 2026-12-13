@@ -255,7 +255,11 @@ impl CheckProduct {
                 &mut set,
             )
             .map_err(|stop| Refused::Elsewhere(format!("{stop:?}")))?;
-        if !set.foreign.is_empty() && self.bind_foreign_addresses(&mut set, &reached).is_err() {
+        if !set.foreign.is_empty()
+            && self
+                .bind_foreign_addresses(&mut set, &reached, None)
+                .is_err()
+        {
             set.foreign_addresses.clear();
         }
         let address = set

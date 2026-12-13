@@ -83,7 +83,7 @@ impl CheckProduct {
                 &mut instances,
             )
             .map_err(|stop| io::Error::other(stop.resource_message()))?;
-        self.bind_foreign_addresses(&mut instances, &reached)?;
+        self.bind_foreign_addresses(&mut instances, &reached, None)?;
         let mut items = std::collections::BTreeSet::new();
         for identity in &reached {
             items.extend(instances.items(identity)?);
