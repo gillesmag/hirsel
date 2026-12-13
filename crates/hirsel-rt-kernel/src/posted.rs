@@ -11,7 +11,7 @@
 //! - `publish(p, take v)` swaps the `Shared[T]` pointer and stores `version`
 //!   (`SeqCst`) under the short lock, then releases the superseded `Shared[T]`
 //!   holder **outside** the lock (`shared::release`), matching `CONC-15` home
-//!   refund timing and P1's Coverage Law.
+//!   refund timing and deterministic coverage.
 //! - Last-handle drop releases the final `Shared[T]` holder and reclaims the
 //!   64-byte root via `(*home).leads_to(&unit.ctx.port)` locally or via
 //!   `Body::PostedRelease` remotely (`ArrivalLaneKey::PostedRefund` under
@@ -48,7 +48,7 @@ pub struct PostedRoot {
     home: *const Port,
     /// Logical charge (`charge::POSTED_ROOT = 64`), or `0` on a replay stand-in.
     charge: u64,
-    /// P1 DST `SimObjectId` raw value (`0` when `sim-world` is off or inactive).
+    /// Simulated `SimObjectId` raw value (`0` when `sim-world` is off or inactive).
     sim_id: u64,
 }
 

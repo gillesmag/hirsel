@@ -75,8 +75,6 @@ fn wait_all_parked(p: &Pool, _workers: usize) {
     );
 }
 
-/// Lost-wake stress across `w = 2, 4, 8` workers under bursty, single, and
-/// staggered wake/park cycles from both external threads and in-pool units.
 #[test]
 fn lost_wake_stress_across_worker_counts() {
     in_fresh_pool_process("lost_wake_stress_across_worker_counts", || {
@@ -127,8 +125,6 @@ fn lost_wake_stress_across_worker_counts() {
                     }));
                 }
 
-                // Wait for every helper to publish its UnitKey, parking so
-                // root releases its private slot and wakes the pool.
                 let reg_deadline = Instant::now() + Duration::from_secs(5);
                 while keys
                     .iter()
@@ -141,8 +137,6 @@ fn lost_wake_stress_across_worker_counts() {
                     park(Some(now().saturating_add(100_000)));
                 }
 
-                // Drive external bursts on two threads while root also drives
-                // in-turn wakes.
                 let driver_done = Arc::new(StdBool::new(false));
                 let mut drivers = Vec::new();
                 for lane in 0..2 {
@@ -153,14 +147,11 @@ fn lost_wake_stress_across_worker_counts() {
                     drivers.push(std::thread::spawn(move || {
                         for round in 0..rounds {
                             if round % 3 == 0 {
-                                // Full burst across this lane's helpers.
                                 for idx in (lane..helpers).step_by(2) {
                                     requested[idx].fetch_add(1, Ordering::AcqRel);
                                     wake_unit(UnitKey(keys[idx].load(Ordering::Acquire)));
                                 }
                             } else {
-                                // Staggered single wakes with brief pauses to
-                                // cross the idle_search -> park_slot boundary.
                                 for idx in (lane..helpers).step_by(2) {
                                     requested[idx].fetch_add(1, Ordering::AcqRel);
                                     wake_unit(UnitKey(keys[idx].load(Ordering::Acquire)));
@@ -187,7 +178,6 @@ fn lost_wake_stress_across_worker_counts() {
                     }));
                 }
 
-                // Wait for external drivers while parking and waking root too.
                 while !driver_done.load(Ordering::Acquire) {
                     park(Some(now().saturating_add(500_000)));
                 }
@@ -195,7 +185,6 @@ fn lost_wake_stress_across_worker_counts() {
                     driver.join().unwrap();
                 }
 
-                // Also exercise in-turn bursts from root itself.
                 for round in 1..=10 {
                     let want = rounds + round;
                     for idx in 0..helpers {
@@ -223,9 +212,6 @@ fn lost_wake_stress_across_worker_counts() {
     });
 }
 
-/// Directed wake locality: waking a parked Unit whose `last_worker` is idle
-/// routes to `last_worker` (beating blind LIFO idle-stack pop); when
-/// `last_worker` is busy, another idle worker picks the Unit up promptly.
 #[test]
 fn directed_wake_prefers_idle_last_worker_and_falls_back_when_busy() {
     in_fresh_pool_process(
@@ -398,8 +384,6 @@ fn directed_wake_prefers_idle_last_worker_and_falls_back_when_busy() {
 
                         wait_all_parked(&p, workers);
 
-                        // Pin A on its worker w_a while waking B so B gets a
-                        // distinct last_worker w_b != w_a.
                         a_hold.store(true, Ordering::Release);
                         a_req.fetch_add(1, Ordering::AcqRel);
                         wake_unit(ak);
@@ -427,9 +411,6 @@ fn directed_wake_prefers_idle_last_worker_and_falls_back_when_busy() {
                             "A released",
                         );
 
-                        // Part 1: Sticky affinity. On each round, wake B last so w_b
-                        // sits on top of the idle stack (blind LIFO pop would choose
-                        // w_b), then wake A and verify A still lands on w_a.
                         for round in 2..=12 {
                             wait_all_parked(&p, workers);
                             b_req.fetch_add(1, Ordering::AcqRel);
@@ -460,9 +441,6 @@ fn directed_wake_prefers_idle_last_worker_and_falls_back_when_busy() {
                             );
                         }
 
-                        // Part 2: Prompt fallback when last_worker is busy.
-                        // Have B hand C a private-slot turn on w_b so C's
-                        // last_worker becomes w_b.
                         wait_all_parked(&p, workers);
                         b_wake_c.store(true, Ordering::Release);
                         let next_b = b_req.fetch_add(1, Ordering::AcqRel) + 1;
@@ -477,7 +455,6 @@ fn directed_wake_prefers_idle_last_worker_and_falls_back_when_busy() {
                         );
                         assert_eq!(c_worker.load(Ordering::Acquire), w_b);
 
-                        // Now occupy w_b with B, and wake C whose last_worker is w_b.
                         wait_all_parked(&p, workers);
                         b_hold.store(true, Ordering::Release);
                         let hold_b = b_req.fetch_add(1, Ordering::AcqRel) + 1;
@@ -545,7 +522,6 @@ pub(super) fn idle_search_check_slot(p: &Pool, ix: usize) {
     poll::check_slot(p, ix);
 }
 
-/// When all workers go idle together, exactly one searches while the rest park.
 #[test]
 fn idle_search_caps_searchers_at_one() {
     in_fresh_pool_process("idle_search_caps_searchers_at_one", || {
@@ -591,8 +567,6 @@ fn idle_search_caps_searchers_at_one() {
                             || ready.load(Ordering::Acquire) == workers - 1,
                             "w - 1 helpers active",
                         );
-                        // Wake root from outside so it claims the remaining worker
-                        // without blocking on a timer owned by a spinning worker.
                         wake_unit(root_key);
                         wait_for(
                             Duration::from_secs(5),
@@ -621,9 +595,6 @@ fn idle_search_caps_searchers_at_one() {
                     })
                 };
 
-                // Park so the last spawned helper leaves root's private slot
-                // and runs on a worker; observer wakes root once all helpers
-                // are active.
                 while ready.load(Ordering::Acquire) < workers - 1 {
                     park(None);
                 }
@@ -673,7 +644,6 @@ fn native_metadata_stays_lazy_and_offloads_digest_to_memory_thread() {
                     "digest offload inside a pool unit must run on hirsel-memory"
                 );
 
-                // First digest read offloads hashing and caches across clones.
                 let digest = launch.digest();
                 assert_eq!(digest.len(), 32);
                 assert!(launch.digest_resolved());
@@ -685,9 +655,6 @@ fn native_metadata_stays_lazy_and_offloads_digest_to_memory_thread() {
     );
 }
 
-/// Focused law 1 (9548b): a single-Unit program that never spawns helper Units
-/// starts and exits with only 1 spawned worker, 1 opened slot poller, 1
-/// allocated spare UnitStack, and zero Completion rings opened.
 #[test]
 fn single_unit_program_uses_one_worker_and_no_completion_ring() {
     in_fresh_pool_process(
@@ -722,8 +689,6 @@ fn single_unit_program_uses_one_worker_and_no_completion_ring() {
     );
 }
 
-/// Focused law 2 (9548b): spawning multiple concurrent Units scales workers
-/// lazily from 1 up to `w` with zero lost wakes and clean shutdown/join.
 #[test]
 fn concurrent_units_scale_workers_lazily_up_to_w_with_clean_shutdown() {
     in_fresh_pool_process(
@@ -753,8 +718,6 @@ fn concurrent_units_scale_workers_lazily_up_to_w_with_clean_shutdown() {
                         }));
                     }
 
-                    // Wake root from outside once all w - 1 helpers occupy
-                    // distinct workers, forcing worker w to scale up as well.
                     let driver = {
                         let active = Arc::clone(&active);
                         let release = Arc::clone(&release);
@@ -798,9 +761,6 @@ fn concurrent_units_scale_workers_lazily_up_to_w_with_clean_shutdown() {
     );
 }
 
-/// Liveness law (`units.rs:631`): a CPU-bound Unit calling `maybe_yield()` on a
-/// slot with live socket or timer poll sources must not starve parked Units on
-/// that slot when `p.work.queued == 0 && !has_private`.
 #[test]
 fn cpu_bound_maybe_yield_does_not_starve_slot_poll_sources() {
     in_fresh_pool_process(
@@ -810,7 +770,6 @@ fn cpu_bound_maybe_yield_does_not_starve_slot_poll_sources() {
             use std::net::{TcpListener, TcpStream};
             use std::os::fd::OwnedFd;
 
-            // 1. Timer poll source (net_used == false, next_timer != u64::MAX).
             run_pool_test(1, 0, &|| {
                 let root_key = crate::unit::current_key();
                 let cpu_active = Arc::new(StdBool::new(false));
@@ -865,8 +824,6 @@ fn cpu_bound_maybe_yield_does_not_starve_slot_poll_sources() {
                 0
             });
 
-            // 2. TCP socket poll source (net_used == true) under both default
-            //    slot pollers (io_uring on Linux) and readiness/epoll pollers.
             let run_socket_case = |mode: &'static str, use_default_launch: bool| {
                 let body = move || -> u8 {
                     let root_key = crate::unit::current_key();
@@ -907,7 +864,6 @@ fn cpu_bound_maybe_yield_does_not_starve_slot_poll_sources() {
                                 },
                                 "cpu-bound helper active (socket)",
                             );
-                            // Ensure root is parked and queued == 0 while helper runs past SLICE_NS.
                             std::thread::sleep(Duration::from_millis(5));
                             let mut stream = TcpStream::connect(addr).unwrap();
                             stream

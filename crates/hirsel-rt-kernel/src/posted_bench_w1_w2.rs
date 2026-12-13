@@ -30,10 +30,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-// ===========================================================================
-// W1: SlotReporter 1W/1R Head Updates (Baseline A vs Baseline C)
-// ===========================================================================
-
 static W1_DONE: AtomicBool = AtomicBool::new(false);
 static W1_READER_WORK_NS: AtomicU64 = AtomicU64::new(0);
 static W1_PAYLOAD: AtomicUsize = AtomicUsize::new(128);
@@ -152,7 +148,6 @@ unsafe extern "C" fn w1_a_writer(c: *mut Context, _out: *mut u8, _input: *mut u8
         let batch_sz = (updates as usize).clamp(1, 512);
         let mut batch = Vec::with_capacity(batch_sz);
 
-        // Pass 1: exact batched writer CPU (zero per-op timer overhead) + wall rate.
         let (mut cpu_ns, mut seq, mut rem) = (0u64, 1u64, updates);
         let timed_start = Instant::now();
         while rem > 0 {
@@ -186,7 +181,6 @@ unsafe extern "C" fn w1_a_writer(c: *mut Context, _out: *mut u8, _input: *mut u8
         }
         let wall_s = timed_start.elapsed().as_secs_f64().max(1e-9);
 
-        // Pass 2: per-op latency distribution sample (up to 16k calls).
         for _ in 0..updates.min(16_384) {
             let node = make_shared_bytes(c, payload, seq);
             seq += 1;
@@ -305,7 +299,6 @@ unsafe extern "C" fn w1_c_writer(c: *mut Context, _out: *mut u8, _input: *mut u8
         );
         hirsel_core_inbox_drop(c, gate.inbox);
 
-        // Pass 1: exact batched writer CPU (zero per-op timer overhead).
         let batch_sz = (updates as usize).clamp(1, 512);
         let mut batch = Vec::with_capacity(batch_sz);
         let (mut cpu_ns, mut seq, mut rem) = (0u64, 2u64, updates);
@@ -325,7 +318,6 @@ unsafe extern "C" fn w1_c_writer(c: *mut Context, _out: *mut u8, _input: *mut u8
             rem -= n as u64;
         }
 
-        // Pass 2: per-op latency distribution sample.
         let mut w_samples = Vec::with_capacity(updates.min(16_384) as usize);
         for _ in 0..updates.min(16_384) {
             let node = make_shared_bytes(c, payload, seq);
@@ -385,10 +377,6 @@ pub(super) fn run_w1(
     );
     lock(&W1_RESULT).expect("W1 result")
 }
-
-// ===========================================================================
-// W2: Fan-Out 64 KiB Config / Routing Table (1W x N, 1 kHz publish)
-// ===========================================================================
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum W2Mode {

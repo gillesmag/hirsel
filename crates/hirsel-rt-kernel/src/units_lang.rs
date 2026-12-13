@@ -301,9 +301,7 @@ pub unsafe fn unit() -> &'static mut LangUnit {
     unsafe { &mut *tasks::lang_unit() }
 }
 
-// ---------------------------------------------------------------------------
 // Connections
-// ---------------------------------------------------------------------------
 
 /// A guest inbox owns a counted reference to its channel slot.
 pub type InboxH = ConnCore;
@@ -670,9 +668,7 @@ unsafe fn conn_send<const REC: bool>(
     }
 }
 
-// ---------------------------------------------------------------------------
 // Helper units
-// ---------------------------------------------------------------------------
 
 pub struct HelperH {
     waiters: Waiters,

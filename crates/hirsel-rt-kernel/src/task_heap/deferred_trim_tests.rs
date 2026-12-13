@@ -5,9 +5,6 @@ use std::time::Duration;
 
 static DEFERRED_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-/// Allocate and touch enough 512 B slots to spread one 64 KiB slab across its
-/// full mapping, then free them all so the slab sits pending trim.
-/// Returns a probe pointer in the slab's second native page (`base + page_bytes()`).
 fn make_pending_spread_slab(ctx: &crate::Context) -> NonNull<u8> {
     const SLOT_BYTES: usize = 512;
     const COUNT: usize = 100;
@@ -57,7 +54,6 @@ fn quick_rewake_skips_madv_dontneed_and_decrements_global_counter() {
         "deferred park must not discard pages immediately"
     );
 
-    // Quick re-wake before RELEASE_DELAY_MS: releases reservation, keeps pages hot.
     // SAFETY: sole custodian of this test context's open heap.
     unsafe { heap.finish_park_trim() };
     assert_eq!(deferred_trim_bytes(), 0);
@@ -102,7 +98,6 @@ fn staying_parked_past_release_delay_trims_once_and_zeroes_counter() {
         "staying parked past RELEASE_DELAY_MS must discard non-header slab pages"
     );
 
-    // Re-parking after trimming must not arm another deadline or reserve bytes.
     assert!(unsafe { heap.park_trim() }.is_none());
     assert_eq!(deferred_trim_bytes(), 0);
 
@@ -115,8 +110,6 @@ fn cap_overflow_trims_immediately_and_never_exceeds_cap() {
     let _guard = DEFERRED_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     assert_eq!(deferred_trim_bytes(), 0);
 
-    // Each spread slab contributes SLAB - page_bytes() (60 KiB on 4 KiB pages).
-    // Allocate enough contexts to exceed DEFERRED_TRIM_CAP_BYTES (16 MiB).
     let per_slab = SLAB - page_bytes();
     let count = DEFERRED_TRIM_CAP_BYTES / per_slab + 12;
     let mut contexts = Vec::with_capacity(count);
@@ -167,18 +160,15 @@ fn unit_exit_cancel_and_helper_heaps_release_reservation_cleanly() {
     let _guard = DEFERRED_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     assert_eq!(deferred_trim_bytes(), 0);
 
-    // 1. Context drop (calls Heap::close) while a deferred trim is armed.
     {
         let ctx = context::new(1 << 20);
         let _probe = make_pending_spread_slab(&ctx);
         let heap = ctx.existing_heap().unwrap();
         assert!(unsafe { heap.park_trim() }.is_some());
         assert!(deferred_trim_bytes() > 0);
-        // Drop without calling finish_park_trim: simulates cancel/exit.
     }
     assert_eq!(deferred_trim_bytes(), 0);
 
-    // 2. HelperHeaps: early reuse skips trim; expired stock trims; Drop releases.
     let stock = executing::HelperHeaps::new();
     let probe = unsafe {
         stock.with_heap(2, |heap| {
@@ -193,12 +183,10 @@ fn unit_exit_cancel_and_helper_heaps_release_reservation_cleanly() {
     assert!(deferred_trim_bytes() > 0);
     assert!(non_header_resident_pages(probe) >= 2);
 
-    // Early reuse cancels reservation and keeps pages resident.
     unsafe {
         stock.with_heap(2, |heap| {
             assert_eq!(deferred_trim_bytes(), 0);
             assert!(non_header_resident_pages(probe) >= 2);
-            // Re-arm deferred trim so it stays in stock until expiry.
             assert!(heap.park_trim().is_some());
         });
     }
@@ -206,13 +194,11 @@ fn unit_exit_cancel_and_helper_heaps_release_reservation_cleanly() {
 
     std::thread::sleep(Duration::from_millis(RELEASE_DELAY_MS as u64 + 25));
 
-    // Next turn after RELEASE_DELAY_MS trims the expired stocked heap.
     unsafe {
         stock.with_heap(2, |heap| {
             assert_eq!(deferred_trim_bytes(), 0);
             assert_eq!(non_header_resident_pages(probe), 0);
             assert!(!heap.pending());
-            // Re-populate and defer to verify Drop of HelperHeaps releases cleanly.
             let mut ctx = context::new(1 << 20);
             ctx.share_heap(Arc::clone(heap));
             let _ = make_pending_spread_slab(&ctx);

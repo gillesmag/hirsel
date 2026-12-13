@@ -390,7 +390,7 @@ pub fn push_arrival(u: &Unit, id: u64, flags: Ready) {
 }
 
 /// Push simulated socket edge readiness (`SharedReceive` or transferred socket replay)
-/// into the Unit identified by `key` (P1 Cross-Unit DST Slice S3).
+/// into the Unit identified by `key`.
 #[cfg(feature = "sim-world")]
 pub fn push_unit_arrival_by_key(key: crate::unit::UnitKey, id: u64, flags: Ready) -> bool {
     if let Some(u) = unit_ref(key.slot())

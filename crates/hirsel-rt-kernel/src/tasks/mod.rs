@@ -821,7 +821,7 @@ impl Drop for Outside {
     }
 }
 
-/// mc-units-untied: at a park, this worker's thread-locals hold the idle
+/// At a park, this worker's thread-locals hold the idle
 /// values every unit sees at its park point, so none is carried across. One
 /// call reads each in place: nothing in it crosses a stack switch, so it
 /// needs no `Moved` accessor.

@@ -764,7 +764,7 @@ impl RunPtr {
                             (Some(0), None)
                         };
                         if untied && timeout != Some(0) {
-                            // mc-units-untied: the unit parks; any worker resumes it.
+                            // The unit parks; any worker resumes it.
                             if run.mounted == 0
                                 && let Some(resume) = &mut resume
                             {

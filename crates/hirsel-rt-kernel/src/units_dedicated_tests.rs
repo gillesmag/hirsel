@@ -48,15 +48,8 @@ fn wait_for(timeout: Duration, mut cond: impl FnMut() -> bool, what: &str) {
     }
 }
 
-/// SMT-safe core planner law (`§2.1`, Fable Change #4):
-/// - Picks `D` distinct physical cores (preferring isolated CPUs when present),
-/// - Excludes all SMT siblings of dedicated physical cores from `pool_cpus`,
-/// - Sizes the general pool from `|pool_cpus|` (not `C - P - D`),
-/// - Refuses empty `pool_cpus` or `|pool_cpus| <= pinned_lanes`,
-/// - Uses honest non-pinned exclusivity on Darwin (`affinity = false`).
 #[test]
 fn select_core_plan_excludes_smt_siblings_prefers_isolated_and_refuses_empty_pool() {
-    // 16-logical / 8-physical SMT host: pairs (0,8), (1,9), ..., (7,15).
     let allowed: Vec<usize> = (0..16).collect();
     let siblings = |cpu: usize| {
         let base = cpu % 8;
@@ -87,7 +80,6 @@ fn select_core_plan_excludes_smt_siblings_prefers_isolated_and_refuses_empty_poo
     );
     assert_eq!(plan.dedicated_cpus, vec![Some(0), Some(1)]);
     assert_eq!(plan.pool_cpus.len(), 12);
-    // Neither dedicated CPUs nor their SMT siblings (8, 9) may appear in pool_cpus.
     for excluded in [0, 1, 8, 9] {
         assert!(
             !plan.pool_cpus.contains(&excluded),
@@ -96,7 +88,6 @@ fn select_core_plan_excludes_smt_siblings_prefers_isolated_and_refuses_empty_poo
         );
     }
 
-    // Isolated CPUs are preferred first, and their SMT siblings are still excluded.
     let (_, iso_plan) = resolve_worker_layout_with(
         0,
         0,
@@ -118,15 +109,12 @@ fn select_core_plan_excludes_smt_siblings_prefers_isolated_and_refuses_empty_poo
         assert!(!iso_plan.pool_cpus.contains(&excluded));
     }
 
-    // 2-logical / 1-physical SMT host with D = 1 leaves empty pool_cpus -> Err.
     let err = select_core_plan_with(&[0, 1], 1, 0, true, |_| vec![0, 1], &[], None).unwrap_err();
     assert!(
         err.contains("0 pool CPUs remain"),
         "unexpected error: {err}"
     );
 
-    // 4-logical / 2-physical host with D = 1 and pinned_lanes = 2 leaves
-    // |pool_cpus| == 2 <= pinned_lanes -> Err.
     let err = select_core_plan_with(
         &[0, 1, 2, 3],
         1,
@@ -145,7 +133,6 @@ fn select_core_plan_excludes_smt_siblings_prefers_isolated_and_refuses_empty_poo
         "unexpected error: {err}"
     );
 
-    // Darwin honest exclusivity (`affinity = false`): None entries + remaining pool count.
     let (darwin_layout, darwin_plan) = resolve_worker_layout_with(
         0,
         1,
@@ -164,12 +151,9 @@ fn select_core_plan_excludes_smt_siblings_prefers_isolated_and_refuses_empty_poo
     assert_eq!(darwin_layout, WorkerLayout { pool: 1, shards: 2 });
     assert_eq!(darwin_plan.dedicated_cpus, vec![None, None]);
     assert_eq!(darwin_plan.pool_cpus.len(), 2);
-    // Darwin refuses when dedicated + 1 > allowed - pinned_lanes.
     assert!(select_core_plan_with(&[0, 1, 2, 3], 3, 1, false, |c| vec![c], &[], None).is_err());
 }
 
-/// `D == 0` zero-overhead law (`9548b`): launching with `DedicatedConfig { cores: 0, .. }`
-/// spawns zero dedicated shards, opens only slot 0 poller, and preserves lazy general workers.
 #[test]
 fn dedicated_zero_spawns_no_shards_and_preserves_lazy_workers() {
     in_fresh_pool_process(
@@ -202,13 +186,11 @@ fn dedicated_zero_spawns_no_shards_and_preserves_lazy_workers() {
     );
 }
 
-/// `D > 0` eager startup handshake & `NOT_STARTED` on impossible core plan (`§2.1`).
 #[test]
 fn dedicated_launch_eager_handshake_and_not_started_on_overflow() {
     in_fresh_pool_process(
         "dedicated_launch_eager_handshake_and_not_started_on_overflow",
         || {
-            // Requesting more dedicated cores than available CPUs fails before `run` with NOT_STARTED.
             let ran = Arc::new(StdBool::new(false));
             let ran_check = Arc::clone(&ran);
             let too_many = crate::host::sys::allowed_cpu_count() + 1;
@@ -233,7 +215,6 @@ fn dedicated_launch_eager_handshake_and_not_started_on_overflow() {
                 "run must never execute when core plan fails"
             );
 
-            // An impossible launcher override (empty pool_cpus) also refuses with NOT_STARTED.
             let status = launch_with_dedicated(
                 1,
                 0,
@@ -251,7 +232,6 @@ fn dedicated_launch_eager_handshake_and_not_started_on_overflow() {
             );
             assert_eq!(status, crate::process::NOT_STARTED);
 
-            // Eager shard startup when host can fit D = 1 + >= 1 pool CPU.
             let allowed = crate::host::sys::allowed_cpus();
             if select_core_plan(&allowed, 1, 0, None).is_ok() {
                 let status = launch_with_dedicated(
@@ -269,7 +249,6 @@ fn dedicated_launch_eager_handshake_and_not_started_on_overflow() {
                         assert_eq!(p.w, 2);
                         assert_eq!(p.dedicated_shards(), 1);
                         assert_eq!(p.total_slots(), 3);
-                        // Worker 0 (slot 0) + eager dedicated shard 0 (slot 2) opened.
                         assert_eq!(p.pollers.opened_count(), 2);
                         assert_eq!(p.spawned_workers(), 1);
                         assert_eq!(dedicated_shard_count(), 1);
@@ -283,8 +262,6 @@ fn dedicated_launch_eager_handshake_and_not_started_on_overflow() {
     );
 }
 
-/// Bidirectional steal exclusion, inline `run_beside`, `drain_files` on shard exit,
-/// and immediate H1->H2 respawn on the same dedicated shard (`§2.2`, `§2.3`).
 #[test]
 fn dedicated_shard_exclusivity_inline_beside_and_reclaim() {
     in_fresh_pool_process(
@@ -301,7 +278,6 @@ fn dedicated_shard_exclusivity_inline_beside_and_reclaim() {
                     let shard_slot = dedicated_slot_of(shard_offset).unwrap();
                     assert_eq!(shard_slot, w);
 
-                    // Launch noisy general helpers and verify none ever run on `shard_slot`.
                     let stop_noise = Arc::new(StdBool::new(false));
                     let noise_runs = Arc::new(StdUsize::new(0));
                     let noise_on_shard = Arc::new(StdBool::new(false));
@@ -320,8 +296,6 @@ fn dedicated_shard_exclusivity_inline_beside_and_reclaim() {
                         }));
                     }
 
-                    // Spawn dedicated helper H1: verify exclusivity, inline run_beside,
-                    // and multiple park/wake rounds on the shard.
                     let h1_key = Arc::new(std::sync::atomic::AtomicU64::new(UnitKey::NONE.0));
                     let h1_req = Arc::new(StdUsize::new(0));
                     let h1_ack = Arc::new(StdUsize::new(0));
@@ -341,15 +315,12 @@ fn dedicated_shard_exclusivity_inline_beside_and_reclaim() {
                                 if worker_ix() != shard_slot || !on_dedicated_slot() {
                                     h1_wrong_slot.store(true, Ordering::Release);
                                 }
-                                // CONC-14: run_beside returns false on dedicated shards.
                                 let mut job = || {};
                                 let mut jobs: [&mut dyn FnMut(); 1] = [&mut job];
                                 // SAFETY: trivial non-parking closure.
                                 if unsafe { crate::tasks::run_beside(&mut jobs) } {
                                     h1_beside_offloaded.store(true, Ordering::Release);
                                 }
-                                // Exercise a file ring op when io_uring file ring is active so
-                                // shard exit exercises `drain_files()`.
                                 if uses_file_ring() {
                                     let _ = std::fs::File::open("/dev/null");
                                 }
@@ -398,7 +369,6 @@ fn dedicated_shard_exclusivity_inline_beside_and_reclaim() {
                         "run_beside must return false on dedicated shards"
                     );
 
-                    // Immediate reclaim + respawn H2 on the same shard.
                     release_dedicated_shard(shard_offset);
                     let shard_offset2 = acquire_dedicated_shard().unwrap();
                     assert_eq!(shard_offset2, shard_offset);
@@ -485,8 +455,6 @@ fn dedicated_shard_exclusivity_inline_beside_and_reclaim() {
     );
 }
 
-/// `spin_us = 50` `poll_slot(Some(0))` socket wake + intra-shard CPU-bound
-/// `check_slot_if_due_dedicated` liveness on both default/io_uring and readiness/epoll.
 #[test]
 fn dedicated_shard_spin_poll_slot_wakes_promptly() {
     in_fresh_pool_process("dedicated_shard_spin_poll_slot_wakes_promptly", || {

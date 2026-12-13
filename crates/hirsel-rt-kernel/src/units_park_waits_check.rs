@@ -1,5 +1,4 @@
-//! Returnable connection waits and joins under the interleaving checker
-//! (mc-units-park-waits).
+//! Returnable connection waits and joins under the interleaving checker.
 //!
 //! A unit's client task is a returnable root, as the compiler lays one out:
 //! its state is in its frame record, and every wait is a `_rec` row that

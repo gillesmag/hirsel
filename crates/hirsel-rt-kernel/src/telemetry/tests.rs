@@ -18,14 +18,10 @@ fn config(ring_bytes: u32) -> Config {
     }
 }
 
-/// An unnamed shared memory object of `bytes`, as the launcher makes a region.
 fn shared(bytes: u64) -> OwnedFd {
     crate::host::sys::shared_memory(bytes).unwrap()
 }
 
-/// A region of `config` mapped twice, as a process and the Telemetry Unit map it: the
-/// writer's view, whose geometry the header gives, and the reader's, whose geometry is
-/// the launcher's.
 fn mapped(config: Config) -> (Mapping, Mapping) {
     let fd = shared(config.region_bytes().unwrap());
     let reader = Mapping::open(fd.as_fd(), Some(config)).unwrap();
@@ -47,8 +43,6 @@ fn failed(name: u32) -> usize {
     usize::from(name & FAILED != 0)
 }
 
-/// Drain the sink against the emitted sequence. Each admitted record is the next
-/// emitted one, except that a `Loss` names exactly the records skipped before it.
 fn drain(sink: &Sink, emitted: &[Emitted], next: &mut usize) {
     let mut after_loss = false;
     sink.drain(|record| match record {
@@ -84,10 +78,6 @@ fn drain(sink: &Sink, emitted: &[Emitted], next: &mut usize) {
     );
 }
 
-/// L7: for any sequence and ring size, admitted records and `Loss` counts sum to
-/// the records emitted, and every counter is the sum of its adds. The sinks are a
-/// region's, written through one mapping and drained through another, and each sink
-/// accounts for its own records alone.
 #[test]
 fn ring_accounts_for_every_record_and_cell_add() {
     for seed in 1..=96u64 {
@@ -112,7 +102,6 @@ fn ring_accounts_for_every_record_and_cell_add() {
             match r % 16 {
                 0..=11 => {
                     let name = (r >> 8) as u32 & (FAILED | 0xff);
-                    // Some bodies are longer than a record may hold.
                     let body: Vec<u8> = (0..(r >> 40) % 250)
                         .map(|i| (r >> (i % 56)) as u8)
                         .collect();
@@ -150,11 +139,8 @@ fn ring_accounts_for_every_record_and_cell_add() {
     }
 }
 
-/// A flood of ordinary records leaves the ring's top eighth to a failed one.
 #[test]
 fn failed_record_survives_a_flood_of_ordinary_ones() {
-    // 64 words. Each record takes three, so the lower 56 words hold 18 of them
-    // and the Loss (6 words) with the failed record (3) fits the 10 left.
     let (region, _) = mapped(config(512));
     let sink = region.region().sink(0).unwrap();
     for stamp in 0..100 {
@@ -174,8 +160,6 @@ fn failed_record_survives_a_flood_of_ordinary_ones() {
     assert_eq!(lost, 82);
 }
 
-/// `close` reports both stamps and feeds the name's histogram from them. A span
-/// the table had no room for closes without a start and feeds nothing.
 #[test]
 fn close_measures_a_span_from_its_open_stamp() {
     let (region, _) = mapped(config(4096));
@@ -184,10 +168,8 @@ fn close_measures_a_span_from_its_open_stamp() {
         sink.open(span, 100 * span);
     }
     assert_eq!(sink.open_lost(), 1);
-    // 164 - 100 = 64 ns, in (32, 64]: OTLP index 5, bucket 6.
     sink.close(1, 3, b"ok", 164);
     sink.close(9, 3, b"", 5000);
-    // Closing freed a slot, and a reopened span keeps its later start.
     sink.open(9, 6000);
     sink.open(9, 6001);
     sink.close(9, FAILED | 3, b"", 6001);
@@ -221,13 +203,6 @@ fn close_measures_a_span_from_its_open_stamp() {
     assert_eq!(sink.open_lost(), 1);
 }
 
-/// A ring whose writer puts a record longer than the ring at its head: the Unit
-/// discards the backlog and counts it, and draining that ring again works.
-///
-/// bug: a hostile header makes the drain wait for a record that never fits the batch,
-/// which stalls the ring for good, or copy past what the ring holds.
-/// oracle: launch.md "The Telemetry Unit": a record past the ring is discarded and
-/// counted, and the Unit's memory stays one batch.
 #[test]
 fn a_record_longer_than_the_ring_discards_the_backlog() {
     let config = config(4096);
@@ -243,11 +218,9 @@ fn a_record_longer_than_the_ring_discards_the_backlog() {
         .unwrap();
     let sink = writer.region().sink(0).unwrap();
     sink.emit(7, &[1; 8], 10);
-    // A header claiming a 65535-byte body, two words past the good record.
     let head = sink.control[HEAD].load(RELAXED);
     sink.ring[head as usize % sink.ring.len()].store(EVENT | 0xffff << 16, RELAXED);
     sink.control[HEAD].store(head + HEADER, Ordering::Release);
-    // The batch is one good record plus room: three words.
     let mut batch = [0u8; 64];
     let drain = |batch: &mut [u8]| unsafe {
         hirsel_core_telemetry_drain(slot, 0, batch.as_mut_ptr(), batch.len() as u64)
@@ -273,7 +246,6 @@ fn peek_is_non_consuming_and_survives_exporter_drain() {
     wsink.emit(1, b"first", 100);
     wsink.emit(2, b"second", 200);
 
-    // Peek before Telemetry Unit drains: must see both records without advancing TAIL.
     let first = reader.region().peek_all(77, &[], MAX_TAIL_BYTES);
     assert!(!first.gap);
     let mut raw = first.records.as_slice();
@@ -298,7 +270,6 @@ fn peek_is_non_consuming_and_survives_exporter_drain() {
         }
     );
 
-    // Exporter drain still receives every record untouched.
     let mut drained = Vec::new();
     rsink.drain(|r| match r {
         Record::Event { name, .. } => drained.push(name),
@@ -307,8 +278,6 @@ fn peek_is_non_consuming_and_survives_exporter_drain() {
     assert_eq!(drained, [1, 2]);
     assert!(rsink.is_empty());
 
-    // Emit a third record, drain it immediately with the exporter, then peek from the cursor:
-    // the ring still retains the record words until the writer wraps `cap - LONGEST_WORDS`.
     wsink.emit(3, b"third", 300);
     rsink.drain(|_| {});
     assert!(rsink.is_empty());
@@ -337,7 +306,6 @@ fn peek_detects_ring_wrap_and_resyncs() {
     let initial = reader.region().peek_all(5, &[], MAX_TAIL_BYTES);
     assert!(!initial.gap);
 
-    // Advance HEAD well past one full ring while the exporter keeps draining TAIL.
     for i in 0..400u64 {
         wsink.emit(2, &[0xAB; 32], 10 + i);
         if i % 8 == 0 {
@@ -346,7 +314,6 @@ fn peek_detects_ring_wrap_and_resyncs() {
     }
     let after = reader.region().peek_all(5, &initial.cursor, MAX_TAIL_BYTES);
     assert!(after.gap, "overwritten cursor must report a gap");
-    // Every returned byte must still decode into whole valid records.
     let mut raw = after.records.as_slice();
     while !raw.is_empty() {
         let (_, size) = decode(raw).expect("peek must never return torn records");
@@ -359,13 +326,11 @@ fn packed_slot_reuse_isolates_executions() {
     let (writer, reader) = mapped(config(4096));
     let wsink = writer.region().unit(0).unwrap();
 
-    // Execution A claims slot 0 at head 0, emits two records, then retires at head_a_end.
     let a_start = wsink.head();
     wsink.emit(10, b"place-a-1", 10);
     wsink.emit(11, b"place-a-2", 11);
     let a_end = wsink.head();
 
-    // Execution B reuses slot 0 at head_a_end, emits two records, and stays live.
     let b_start = wsink.head();
     wsink.emit(20, b"place-b-1", 20);
     wsink.emit(21, b"place-b-2", 21);

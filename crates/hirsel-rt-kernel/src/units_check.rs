@@ -87,8 +87,6 @@ use std::fmt::Write as _;
 use std::panic::Location;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-// ------------------------------------------------------------ scheduler
-
 /// Modelled time starts 10 s after the real monotonic clock read when the run
 /// begins, so stamps the pool took while being set up (unit creation) are
 /// never ahead of it. Trace times are printed relative to it.
@@ -437,8 +435,6 @@ fn say(text: String) {
     }
 }
 
-// ----------------------------------------------------------- seam items
-
 #[path = "units_check_seam.rs"]
 pub(crate) mod seam;
 
@@ -508,8 +504,6 @@ fn pool_state() -> String {
     s
 }
 use seam::rel;
-
-// ------------------------------------------------- unit bodies and cases
 
 /// Case parameters drawn from the seed before the run starts.
 static PARAM: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
@@ -650,7 +644,7 @@ mod outside;
 pub static CASES: &[Case] = &[
     deferred::CASE,
     deferred::WOKEN,
-    // 1. Stale sleep bound (go/VERIFY.md "Poller sleep race"). One unit
+    // 1. Stale sleep bound. One unit
     // alternates a short computation with a short sleep, TICKS times. Each
     // sleep's deadline becomes the poller's `poll_until`; when the poller
     // fires it and goes back to an idle poll with no later timer, the
@@ -762,7 +756,7 @@ pub static CASES: &[Case] = &[
     },
     outside::REQUEUE,
     outside::OUTSIDE_END,
-    // 4. Injector starved by a private-slot pair (mc-units-sched). One
+    // 4. Injector starved by a private-slot pair. One
     // worker. Units 0 and 1 wake each other and park, for ever, so the
     // worker always has a unit in its private slot or (after LIFO_RUNS runs)
     // one it runs at once. Unit 2 waits for a helper thread, whose wake goes

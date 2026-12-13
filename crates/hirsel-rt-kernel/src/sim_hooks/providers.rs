@@ -1,4 +1,4 @@
-//! World-level simulated host provider hook types and dispatch wrappers (P1 Slice S3).
+//! World-level simulated host provider hook types and dispatch wrappers.
 //!
 //! Compiled strictly under `#[cfg(feature = "sim-world")]`.
 
@@ -12,7 +12,7 @@ use hirsel_core_net::tcp_options::{
     RxStamp, TcpEffectiveOptions, TcpInfo, TcpOptionUpdate, TcpOptions, TxStamp,
 };
 
-/// P3 metadata carried across Units for a `WorldSimNet` socket/listener (`CrossedSocket::SimWorld`).
+/// Metadata carried across Units for a `WorldSimNet` socket/listener (`CrossedSocket::SimWorld`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimSocketMeta {
     pub options: TcpOptions,
@@ -46,7 +46,7 @@ pub enum SimSharedSent {
     Failed(IoError),
 }
 
-/// Plain-data network address crossing the `sim_hooks` vtable boundary (Slice S3).
+/// Plain-data network address crossing the `sim_hooks` vtable boundary.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SimNetAddr {
     /// `0` = IPv4 (`lo as u32`), `1` = IPv6 (`(hi << 64) | lo`).
@@ -91,7 +91,7 @@ impl From<SimNetAddr> for std::net::SocketAddr {
     }
 }
 
-/// One outgoing UDP datagram descriptor crossing `sim_hooks` (Slice S3).
+/// One outgoing UDP datagram descriptor crossing `sim_hooks`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimUdpTxDesc {
     pub to: SimNetAddr,
@@ -100,7 +100,7 @@ pub struct SimUdpTxDesc {
     pub ecn: u8,
 }
 
-/// One received UDP datagram descriptor crossing `sim_hooks` (Slice S3).
+/// One received UDP datagram descriptor crossing `sim_hooks`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimUdpRxDesc {
     pub peer: SimNetAddr,
@@ -110,7 +110,7 @@ pub struct SimUdpRxDesc {
     pub ecn: u8,
 }
 
-/// UDP socket/group creation parameters crossing `sim_hooks` (Slice S3).
+/// UDP socket/group creation parameters crossing `sim_hooks`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimUdpCreateOpts {
     pub endpoint: SimNetAddr,

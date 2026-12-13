@@ -29,7 +29,7 @@ pub struct Context {
     map_fast_salt: [u64; 2],
     /// The task heap's size-class free-list heads, at the frozen offset
     /// CONTEXT_HEAP_HEADS. Null until generated code pops small blocks inline
-    /// (packing slice P5); nothing reads it before then.
+    /// Nothing reads it before packing.
     heap_heads: *const u8,
     /// The Place execution this task runs for, at the frozen offset
     /// CONTEXT_EXECUTION (PACK-13): the record of the run the creating thread

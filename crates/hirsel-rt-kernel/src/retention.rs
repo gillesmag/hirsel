@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 const HEADROOM: usize = 48 << 20;
-/// mc-units-untied attribution variant: `HIRSEL_RETENTION_MB` overrides the
+/// `HIRSEL_RETENTION_MB` overrides the
 /// headroom (throwaway switch; the budget itself is unchanged).
 fn headroom() -> usize {
     static H: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn one_worker_stock_burst_hits_process_headroom() {
-        // ATTACK M2. On one worker, submit the sixteen 4 MiB bursts in
+        // On one worker, submit the sixteen 4 MiB bursts in
         // sequence, alternating stack, tape and allocator stock. With
         // 48 MiB of headroom, twelve fit and the other four must be discarded.
         let budget = Budget::new();

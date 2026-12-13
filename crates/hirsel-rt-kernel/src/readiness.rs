@@ -22,7 +22,7 @@ pub struct SchedulerWake {
     pub quiet: quiescence::Quiet,
     /// The scheduling phase of the Unit behind this port, if any.
     pub(crate) phase: crate::unit::atomics::AtomicU8,
-    /// Law 1: never two workers inside one Unit.
+    /// Never two workers inside one Unit.
     pub(crate) inside: crate::unit::atomics::AtomicBool,
     /// The kind of dispatch its Unit's claim owner left (units_directory.rs).
     /// Only that owner reads or writes it, so it is not a checked atomic.

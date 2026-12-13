@@ -1,4 +1,4 @@
-//! Stable logical identities and zero-cost simulator hook surface (P1 Cross-Unit DST).
+//! Stable logical identities and zero-cost simulator hook surface.
 //!
 //! The identity newtypes (`SimUnitId`, `SimObjectId`, `SimClockId`, `SimEventSeq`)
 //! are plain `u64` wrappers available unconditionally so runtime collections can
@@ -67,7 +67,7 @@ pub enum ArrivalLaneKey {
     SharedRefund { from: SimUnitId, home: SimUnitId },
     /// Connection `LastRelease` charge refund to owner.
     ConnLastRelease { conn: SimObjectId, owner: SimUnitId },
-    /// P2 forward slot: cross-Unit `Posted[T]` last-release refund to home.
+    /// Cross-Unit `Posted[T]` last-release refund to home.
     PostedRefund {
         reg: SimObjectId,
         from: SimUnitId,
@@ -103,11 +103,11 @@ pub enum CrossingKind {
     ConnRecvUntil(SimObjectId),
     ConnInboxDrop(SimObjectId),
     ConnClientDrop(SimObjectId),
-    /// P2 published register write commit.
+    /// Published register write commit.
     RegisterPublish(SimObjectId),
-    /// P2 published register read boundary.
+    /// Published register read boundary.
     RegisterRead(SimObjectId),
-    /// P2 published register last-handle release boundary.
+    /// Published register last-handle release boundary.
     RegisterLastRelease(SimObjectId),
     SharedLastRelease(SimObjectId),
     WorldProviderOp(WorldProviderKind, SimObjectId),
@@ -228,7 +228,6 @@ mod active {
         pub clock_bind_telemetry: fn(SimClockId),
         pub bind_sim_telemetry: fn(),
         pub sim_telemetry_stamp: fn() -> Option<u64>,
-        // Slice S3: WorldSimNet hooks
         pub net_listen: fn(SimNetAddr, u16) -> Result<(SimObjectId, SimNetAddr), IoError>,
         pub net_connect: fn(SimNetAddr, bool) -> Result<(SimObjectId, SimNetAddr), IoError>,
         pub net_listen_with: fn(
@@ -283,7 +282,6 @@ mod active {
         pub net_detach: fn(SimObjectId),
         pub net_attach: fn(SimObjectId, u64) -> Ready,
         pub net_control: fn(&str, &str) -> Result<bool, IoError>,
-        // Slice S3: WorldSimUdp hooks
         pub udp_create: fn(SimUdpCreateOpts) -> Result<(Vec<SimObjectId>, SimNetAddr), IoError>,
         pub udp_local_addr: fn(SimObjectId) -> Result<SimNetAddr, IoError>,
         pub udp_send: fn(SimObjectId, &[u8], &[SimUdpTxDesc]) -> Result<usize, IoError>,
@@ -298,7 +296,6 @@ mod active {
         pub udp_release: fn(SimObjectId),
         pub udp_detach: fn(SimObjectId),
         pub udp_attach: fn(SimObjectId),
-        // Slice S3: WorldSimFs hooks
         pub fs_request: fn(*mut Request, u64) -> Step,
         pub fs_abort: fn(*mut Request, u64, u8) -> Outcome,
     }

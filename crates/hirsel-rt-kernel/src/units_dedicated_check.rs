@@ -1,4 +1,4 @@
-//! Model-checker cases for dedicated shards (`L2`).
+//! Model-checker cases for dedicated shards.
 //!
 //! Note: `units_check` runs on readiness pollers (`slot_readiness_pollers`);
 //! `io_uring`-specific shard behavior is verified separately by native Linux
@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Dedicated-shard layout `(shards, spin_us)` for model-checker cases that
-/// exercise dedicated shards (`L2`). Ordinary cases default to `(0, 0)`.
+/// exercise dedicated shards. Ordinary cases default to `(0, 0)`.
 pub(super) fn case_dedicated(name: &str) -> (usize, u32) {
     match name {
         "dedicated_shard_l2" => (1, 1),
@@ -118,7 +118,6 @@ fn dedicated_shard_l2_body(id: u32) -> u8 {
             let shard_slot = dedicated_slot_of(shard_offset).expect("shard slot");
             assert_eq!(shard_slot, w);
 
-            // Spawn H1 on the dedicated shard.
             spawn_job_on_dedicated(
                 one_turn(move || {
                     assert_eq!(worker_ix(), shard_slot, "H1 must start on dedicated shard");
@@ -136,7 +135,6 @@ fn dedicated_shard_l2_body(id: u32) -> u8 {
                         "run_beside must return false without offloading on a dedicated shard"
                     );
 
-                    // Home socket on dedicated shard, wake general Unit 1, then await arrival.
                     register();
                     let h1_id = this_unit();
                     assert_eq!(
@@ -148,7 +146,6 @@ fn dedicated_shard_l2_body(id: u32) -> u8 {
                     FLAG[0].store(true, Ordering::SeqCst);
                     wake_id(1);
 
-                    // Exercise maybe_yield on dedicated shard (must not yield off shard).
                     maybe_yield();
                     assert_eq!(
                         worker_ix(),
@@ -174,8 +171,6 @@ fn dedicated_shard_l2_body(id: u32) -> u8 {
                 worker_ix() < w,
                 "general root unit 0 must stay off dedicated shard"
             );
-            // Release and immediately respawn H2 on the same shard while H1 may
-            // still be finishing After::Done / retire.
             release_dedicated_shard(shard_offset);
             let shard_offset2 = acquire_dedicated_shard().expect("immediate re-acquire shard");
             assert_eq!(shard_offset2, shard_offset);
@@ -198,7 +193,6 @@ fn dedicated_shard_l2_body(id: u32) -> u8 {
 
             wait_flag(2);
             release_dedicated_shard(shard_offset2);
-            // Verify exact-once reclaim: shard is available again.
             let check = acquire_dedicated_shard().expect("shard reclaimed");
             release_dedicated_shard(check);
             served(0, "dedicated shard H1->H2 lifecycle and reclaim verified");
@@ -266,9 +260,6 @@ fn dedicated_shard_respawn_l2_body(id: u32) -> u8 {
     0
 }
 
-// L2a. Dedicated shard exclusivity, SeqCst wake protocol (spin_us > 0),
-// pending depth <= 1 assert, inline run_beside, socket homing on shard,
-// cross-pool wake to general pool, and immediate H1->H2 respawn.
 pub(super) const CASE_L2: Case = Case {
     name: "dedicated_shard_l2",
     workers: 2,
@@ -291,8 +282,6 @@ pub(super) const CASE_L2: Case = Case {
     pct: None,
 };
 
-// L2b. Dedicated shard pure-park SeqCst wake protocol (spin_us = 0) across
-// 3 consecutive immediate respawns alongside general-pool activity.
 pub(super) const CASE_RESPAWN_L2: Case = Case {
     name: "dedicated_shard_respawn_l2",
     workers: 2,

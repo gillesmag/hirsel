@@ -1,5 +1,5 @@
 //! Dedicated shard slots, topology layout resolution, eager startup, and
-//! exclusive spin-then-park worker loop (`P4` Slice B).
+//! exclusive spin-then-park worker loop.
 use super::{
     AtomicBool, AtomicPtr, CachePadded, CorePlan, DEFAULT_DEDICATED_SPIN_US, DedicatedConfig,
     Mutex, Pool, Unit, UnitPointer, UntiedPlan, WorkerLayout, fire_timers, here,

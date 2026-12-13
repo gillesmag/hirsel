@@ -32,7 +32,7 @@ const fn size_bin(stride: usize) -> u8 {
     (8 + (group as usize - 6) * 4 + lane + (stride > KIB_PAYLOAD_SLOT) as usize) as u8
 }
 
-// Like Go's size_to_class8 and mimalloc's direct pages, word-aligned blocks
+// Word-aligned blocks up to 1024 bytes map directly through a table;
 // up to DIRECT_WORDS words take their stride and bin from a compact table;
 // larger direct payloads up to DIRECT_MAX_BYTES compute the same four-lane
 // class directly in integer ALU instructions without growing `.rodata`.

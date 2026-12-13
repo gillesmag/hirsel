@@ -8,7 +8,7 @@ use crate::limit::LimitRecord;
 use hirsel_tape_format::{SurvivorKind, SurvivorName};
 use std::{collections::HashMap, ptr::NonNull, sync::atomic::AtomicU64};
 
-/// mc-units-untied counters: block writes, block bytes, payload bytes
+/// Recording counters: block writes, block bytes, payload bytes
 /// recorded, payload bytes skipped by the order-only variant, then the
 /// `C_*` counters below.
 pub static TAPE_COUNTS: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];

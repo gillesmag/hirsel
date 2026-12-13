@@ -1,12 +1,12 @@
-//! `Posted[T]` W1–W5 shootout benchmark (`P2-PUBLISHED-REGISTER-DESIGN.md` §5).
+//! `Posted[T]` shootout benchmark.
 //!
 //! Compares Baseline A (`SlotReporter`: cap-1 `heads` + `bell` + local `pending`),
 //! Baseline B (Owner Unit request/reply over `conn`), and Baseline C (shipping
-//! 64-byte `PostedRoot`: `publish`, `read`, `read_if_newer`) across W1–W5.
+//! 64-byte `PostedRoot`: `publish`, `read`, `read_if_newer`).
 //!
 //! Default `buck2 test //:hirsel-rt-kernel-unittest` runs `posted_bench_smoke_all_contenders`
 //! (fast invariant & 0-leak check). Set `HIRSEL_POSTED_SHOOTOUT=1` on a release harness
-//! (`--target-platforms=//tools/buck2:release`) to execute the full W1–W5 shootout.
+//! (`--target-platforms=//tools/buck2:release`) to execute the full shootout.
 use super::*;
 use crate::{
     block::Block,
@@ -258,10 +258,6 @@ fn shootout_enabled() -> bool {
     std::env::var_os("HIRSEL_POSTED_SHOOTOUT").is_some()
 }
 
-// ===========================================================================
-// W3: Contention Saturation Floor (64 B Shared[u64], 1W hammering x 7R)
-// ===========================================================================
-
 static W3_STOP: AtomicBool = AtomicBool::new(false);
 static W3_IF_NEWER: AtomicBool = AtomicBool::new(false);
 static W3_DUR_MS: AtomicU64 = AtomicU64::new(300);
@@ -405,10 +401,6 @@ fn run_w3(if_newer: bool, dur_ms: u64) -> W3Result {
     );
     lock(&W3_RESULT).expect("W3 result")
 }
-
-// ===========================================================================
-// W4: Stalled-Reader + Tight Limit + Writer Exit + Undelivered Drop
-// ===========================================================================
 
 static W4_STALL_MS: AtomicU64 = AtomicU64::new(50);
 static W4_VERSIONS: AtomicU64 = AtomicU64::new(1000);
@@ -615,7 +607,6 @@ unsafe extern "C" fn w4_owner(c: *mut Context, _out: *mut u8, _input: *mut u8) -
         let final_leak = before.saturating_sub((*c).available());
         assert_eq!(final_leak, 0, "W4 leaked {final_leak} bytes");
 
-        // Closed-inbox undelivered drop carrying sole remaining `Reader[Bytes]`.
         let before_u = (*c).available();
         let ch = hirsel_core_conn_new(c, 2, 0, &rdr_desc, 8, 0);
         let reg = hirsel_core_posted_new(c, make_shared_bytes(c, 65_536, 42));
@@ -663,10 +654,6 @@ fn run_w4(versions: u64, stall_ms: u64) -> W4Result {
     );
     lock(&W4_RESULT).expect("W4 result")
 }
-
-// ===========================================================================
-// Smoke Test + Opt-in Release Shootout Entrypoints (`HIRSEL_POSTED_SHOOTOUT=1`)
-// ===========================================================================
 
 #[test]
 fn posted_bench_smoke_all_contenders() {

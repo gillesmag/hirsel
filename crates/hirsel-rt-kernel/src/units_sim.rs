@@ -1,4 +1,4 @@
-//! Single-worker deterministic Unit pool launcher for P1 Cross-Unit DST (`sim-world`).
+//! Single-worker deterministic Unit pool launcher (`sim-world`).
 //!
 //! Runs all Units cooperatively on the calling OS thread (`w = 1`) with:
 //! - zero worker threads,

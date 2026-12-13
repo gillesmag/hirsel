@@ -45,7 +45,7 @@ pub(in crate::tasks) unsafe fn wait_alone(
         // SAFETY: the direct ABI caller pins the registry during this wait.
         let files = unsafe { (*context).host_files.existing() };
         if crate::units::on_unit() {
-            // mc-units-untied: the unit parks; its worker runs other units.
+            // The unit parks; its worker runs other units.
             if !files.is_null() {
                 // SAFETY: the unit's own registry, pinned through this wait.
                 unsafe {

@@ -22,7 +22,7 @@
 //! Startup page-query refusal stops as PageSize; missing prior signal state as Signal.
 //!
 //! These C signatures are complete. The FORM function-row u8 failure status is
-//! handled by the emitter. FORM decision 39 fixes successful admission's
+//! handled by the emitter. Successful admission's
 //! available field at zero; no source-level Capacity exists on success.
 //!
 //! FORM v1b: `rt.dest_id` maps to `hirsel_core_dest_id() -> u64`, with no

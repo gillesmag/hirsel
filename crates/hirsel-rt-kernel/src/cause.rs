@@ -13,7 +13,7 @@ pub const OUT_OF_TIME: u8 = 7;
 pub const STACK: u8 = 8;
 
 /// Core's 32-byte Cause: `Fail`'s String at 0, then the site at 24. `CauseKind` is
-/// that String's niche (FORM #75): every other kind is a capacity at or above 2^63
+/// that String's niche: every other kind is a capacity at or above 2^63
 /// ([`hirsel_core_layout::abi_layout::cause_kind_word`]), so the chain owns a message buffer
 /// exactly when the capacity is nonzero and below 2^63.
 #[repr(C)]

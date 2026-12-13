@@ -28,8 +28,8 @@ use std::{
 
 use crate::cause::{Cause, FAIL, StringMessage};
 unsafe fn drop_string(message: &StringMessage) {
-    // FORM #48: capacity alone says whether the moved carrier owns a block; one at
-    // or above 2^63 is another cause kind (FORM #75).
+    // Capacity alone says whether the moved carrier owns a block; one at
+    // or above 2^63 is another cause kind.
     if message.capacity != 0 && message.capacity < abi_layout::CAUSE_KIND_START {
         #[expect(clippy::unwrap_used, reason = "a small capacity fits a seq")]
         // SAFETY: positive capacity guarantees the transferred live owned buffer.

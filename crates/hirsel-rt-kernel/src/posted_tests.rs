@@ -1,4 +1,3 @@
-//! Kernel unit, concurrency, reclamation, and SeqCst tests for Baseline C `PostedRoot`.
 use super::*;
 use crate::{
     causes, context,
@@ -79,10 +78,6 @@ unsafe fn read_shared_u64(node: *mut u8) -> u64 {
     unsafe { node.add(8).cast::<u64>().read_unaligned() }
 }
 
-// ---------------------------------------------------------------------------
-// 1. 63-byte bound Capacity refusal leaves `first` intact & uncharged
-// ---------------------------------------------------------------------------
-
 #[test]
 fn posted_new_refuses_under_63_byte_bound_leaving_first_intact() {
     unsafe extern "C" fn body(c: *mut Context, _out: *mut u8, _input: *mut u8) -> u8 {
@@ -100,11 +95,9 @@ fn posted_new_refuses_under_63_byte_bound_leaving_first_intact() {
             assert_eq!(refused.available, charge::POSTED_ROOT - 1);
             (*c).limit_exit();
 
-            // `first` must remain untouched, readable, and charged only once.
             assert_eq!(read_shared_u64(first), 0xDEAD_BEEF_CAFE_BABE);
             assert_eq!((*c).available(), before - PLAIN_U64_CHARGE);
 
-            // Exact 64-byte bound succeeds.
             (*c).limit_enter(charge::POSTED_ROOT)
                 .expect("enter 64-byte bound");
             let ok = hirsel_core_posted_new(c, first);
@@ -127,10 +120,6 @@ fn posted_new_refuses_under_63_byte_bound_leaving_first_intact() {
     assert_eq!(run_root_fn(1 << 20, body), 0);
 }
 
-// ---------------------------------------------------------------------------
-// 2. Lifecycle: read, read_if_newer, same-Shared re-publish, reader clone, drop
-// ---------------------------------------------------------------------------
-
 #[test]
 fn posted_basic_lifecycle_same_shared_republish_and_reader_clone() {
     unsafe extern "C" fn body(c: *mut Context, _out: *mut u8, _input: *mut u8) -> u8 {
@@ -141,12 +130,10 @@ fn posted_basic_lifecycle_same_shared_republish_and_reader_clone() {
             let made = hirsel_core_posted_new(c, first);
             assert!(!made.publisher.is_null());
 
-            // Initial version 1.
             let s1 = hirsel_core_posted_read(made.reader);
             assert_eq!(s1.version, 1);
             assert_eq!(read_shared_u64(s1.node), 10);
 
-            // Fast-check unchanged returns None (version == 0, node == null).
             let none = hirsel_core_posted_read_if_newer(made.reader, 1);
             assert_eq!(none.version, 0);
             assert!(none.node.is_null());
@@ -154,22 +141,18 @@ fn posted_basic_lifecycle_same_shared_republish_and_reader_clone() {
             assert_eq!(none_hi.version, 0);
             assert!(none_hi.node.is_null());
 
-            // since == 0 returns version 1.
             let s1b = hirsel_core_posted_read_if_newer(made.reader, 0);
             assert_eq!(s1b.version, 1);
             assert_eq!(read_shared_u64(s1b.node), 10);
             hirsel_core_shared_release(c, s1b.node);
 
-            // Publish v2.
             let v2_node = make_shared_u64(c, 20);
             let v2 = hirsel_core_posted_publish(c, made.publisher, v2_node);
             assert_eq!(v2, 2);
 
-            // Stalled snapshot `s1` still sees v1 == 10.
             assert_eq!(read_shared_u64(s1.node), 10);
             hirsel_core_shared_release(c, s1.node);
 
-            // Re-publish the exact same `Shared` node currently in `root.current`.
             let s2 = hirsel_core_posted_read_if_newer(made.reader, 1);
             assert_eq!(s2.version, 2);
             assert_eq!(read_shared_u64(s2.node), 20);
@@ -178,7 +161,6 @@ fn posted_basic_lifecycle_same_shared_republish_and_reader_clone() {
             assert_eq!(v3, 3);
             hirsel_core_shared_release(c, s2.node);
 
-            // Clone reader, drop publisher, both readers still observe v3 == 20.
             let r2 = hirsel_core_posted_reader(made.reader);
             hirsel_core_posted_publisher_drop(c, made.publisher);
 
@@ -199,10 +181,6 @@ fn posted_basic_lifecycle_same_shared_republish_and_reader_clone() {
     }
     assert_eq!(run_root_fn(1 << 20, body), 0);
 }
-
-// ---------------------------------------------------------------------------
-// 3. Undelivered `conn` item drop (`packing.rs`) reclaims root & payload
-// ---------------------------------------------------------------------------
 
 #[repr(C)]
 struct PostedPair {
@@ -243,8 +221,6 @@ fn posted_undelivered_conn_item_drop_reclaims_root_and_shared() {
             let sent = hirsel_core_conn_send(c, ch.client, (&raw mut item).cast(), 0, false);
             assert_eq!((sent.status, sent.outcome), (0, 0));
 
-            // Drop client and inbox WITHOUT receiving: `drop_packed_owners` must
-            // drop both `POSTED_PUBLISHER` and `POSTED_READER` and refund 100%.
             hirsel_core_client_drop(c, ch.client);
             hirsel_core_inbox_drop(c, ch.inbox);
 
@@ -254,10 +230,6 @@ fn posted_undelivered_conn_item_drop_reclaims_root_and_shared() {
     }
     assert_eq!(run_root_fn(1 << 20, body), 0);
 }
-
-// ---------------------------------------------------------------------------
-// 4. `leads_to` local reclaim after helper exit + abandoned helper drop
-// ---------------------------------------------------------------------------
 
 const READER_OWNER: [[u64; 4]; 1] = [[0, POSTED_READER, 0, 0]];
 
@@ -314,13 +286,11 @@ fn posted_leads_to_local_reclaim_after_helper_exit() {
             assert_eq!((j.kind, j.status), (0, 0));
             assert!(!reader.is_null());
 
-            // Helper ended: owner now retains 64 (PostedRoot) + 48 (Shared[u64]) = 112 B.
             assert_eq!(
                 (*c).available(),
                 before - charge::POSTED_ROOT - PLAIN_U64_CHARGE
             );
 
-            // Home's port must already forward to parent via `leads_to`.
             let u = crate::units_lang::unit();
             assert!((*(*reader).home).leads_to(&u.ctx.port));
 
@@ -329,7 +299,6 @@ fn posted_leads_to_local_reclaim_after_helper_exit() {
             assert_eq!(read_shared_u64(snap.node), 777);
             hirsel_core_shared_release(c, snap.node);
 
-            // Last drop in owner reclaims locally via `leads_to` with no queued arrival.
             hirsel_core_posted_reader_drop(c, reader);
             assert!(
                 !crate::units_lang::unit().ctx.port.pending(),
@@ -337,8 +306,6 @@ fn posted_leads_to_local_reclaim_after_helper_exit() {
             );
             assert_eq!((*c).available(), before);
 
-            // Also test abandoning a helper that returns a `Reader`: `join::consume` ->
-            // `drop_packed_owners` must reclaim both the root and payload cleanly.
             let spawned2 =
                 hirsel_core_spawn_unit(c, 0, 8192, (&raw mut input_slot).cast(), &entry, 0);
             assert!(!spawned2.task.is_null());
@@ -350,10 +317,6 @@ fn posted_leads_to_local_reclaim_after_helper_exit() {
     let status = crate::units::launch(1, 2, 0, 0, &|| run_root_fn(1 << 20, parent));
     assert_eq!(status, 0);
 }
-
-// ---------------------------------------------------------------------------
-// 5. Concurrent publish / read / read_if_newer / clone / drop race across Units
-// ---------------------------------------------------------------------------
 
 #[repr(C)]
 struct ReaderJob {
@@ -381,7 +344,6 @@ unsafe extern "C" fn concurrent_reader_helper(c: *mut Context, out: *mut u8, inp
         let job = input.cast::<ReaderJob>().read();
         let mut last_ver = 0u64;
         let mut reads = 0u64;
-        // Signal ready to publisher.
         let mut ping = 1u64;
         let sent = hirsel_core_conn_send(c, job.gate, (&raw mut ping).cast(), 0, true);
         assert_eq!((sent.status, sent.outcome), (0, 0));
@@ -414,7 +376,6 @@ unsafe extern "C" fn concurrent_reader_helper(c: *mut Context, out: *mut u8, inp
                 break;
             }
         }
-        // Final read after publisher may already have dropped.
         let final_snap = hirsel_core_posted_read(job.reader);
         assert!(final_snap.version >= last_ver);
         hirsel_core_shared_release(c, final_snap.node);
@@ -468,7 +429,6 @@ fn posted_concurrent_publish_read_read_if_newer_and_drop_race() {
             hirsel_core_client_drop(c, gate.client);
             hirsel_core_posted_reader_drop(c, reg.reader);
 
-            // Wait for all 3 readers to start.
             for _ in 0..3 {
                 let mut ready = 0u64;
                 let rec = hirsel_core_conn_receive(c, gate.inbox, (&raw mut ready).cast(), 0, true);
@@ -491,7 +451,6 @@ fn posted_concurrent_publish_read_read_if_newer_and_drop_race() {
             }
             hirsel_core_shared_release(c, last_reusable);
 
-            // Signal readers and immediately drop Publisher to race with Reader drops.
             CONCURRENT_DONE.store(true, Ordering::Release);
             hirsel_core_posted_publisher_drop(c, reg.publisher);
 
@@ -505,7 +464,6 @@ fn posted_concurrent_publish_read_read_if_newer_and_drop_race() {
             assert!(total_reads > 0);
             hirsel_core_inbox_drop(c, gate.inbox);
 
-            // Pump any pending remote `PostedRelease` / `SharedRelease` arrivals.
             let u = crate::units_lang::unit();
             crate::units_lang::pump(u);
             assert_eq!((*c).available(), before);
@@ -515,10 +473,6 @@ fn posted_concurrent_publish_read_read_if_newer_and_drop_race() {
     let status = crate::units::launch(1, 4, 0, 0, &|| run_root_fn(4 << 20, publisher_root));
     assert_eq!(status, 0);
 }
-
-// ---------------------------------------------------------------------------
-// 6. Cross-register SeqCst SC test: never both observe `None`
-// ---------------------------------------------------------------------------
 
 const SC_ROUNDS: u64 = 2_000;
 static SC_START_PHASE: AtomicU64 = AtomicU64::new(0);

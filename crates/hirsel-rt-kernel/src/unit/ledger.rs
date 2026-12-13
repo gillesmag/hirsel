@@ -249,9 +249,7 @@ enum ValueData {
     CrossSockets(Box<SocketItem>),
 }
 
-// ---------------------------------------------------------------------------
 // The arrival port
-// ---------------------------------------------------------------------------
 
 /// The unit is parked or about to park: the publisher that replaces this wakes it.
 const WAITING: *mut Arrival = std::ptr::without_provenance_mut(1);
@@ -751,9 +749,7 @@ pub(crate) fn name_it(
     a
 }
 
-// ---------------------------------------------------------------------------
 // Shared nodes and boards
-// ---------------------------------------------------------------------------
 
 struct Node {
     count: AtomicU64,
@@ -770,9 +766,7 @@ pub struct Shared(NonNull<Node>);
 // last releaser.
 unsafe impl Send for Shared {}
 
-// ---------------------------------------------------------------------------
 // Units
-// ---------------------------------------------------------------------------
 
 struct Handle {
     /// A model helper's task record and result slot, charged to its owner.

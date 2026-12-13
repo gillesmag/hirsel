@@ -566,7 +566,7 @@ type ReservedRefund = (Payer, u64, fn(Payer, u64));
 
 impl Domain {
     /// The owner's routing. Single-consumer invariant: only the owner Unit
-    /// dereferences this pointer (Law 1 keeps one worker inside it at a time),
+    /// dereferences this pointer (only one worker runs inside a Unit at a time),
     /// or `Funding::drop` under `retire` after `close_mail` has seen `posters`
     /// reach zero. Foreign posters touch only `mail`, `pending` and `posters`.
     /// Each site takes one `&mut` for a scope that ends before any other

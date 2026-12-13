@@ -34,7 +34,7 @@ fn complete_outside() {
     unsafe { Box::from_raw(outside) }.complete(SYNC_TOKEN);
 }
 
-// 3. Requeue without notification (lens-sleep/VERIFY.md M4 variant 2).
+// 3. Requeue without notification.
 // Unit 0 wakes unit 1, hands outside work to a helper thread (not a
 // worker) and waits for it; the helper finishes a few microseconds later
 // and completes it through the real completion path (the unit's
@@ -86,7 +86,7 @@ pub(super) const REQUEUE: Case = Case {
     pct: None,
 };
 
-// 3b. Quiescence after outside work (sim-idle-hang-1854). Unit 0 hands
+// 3b. Quiescence after outside work. Unit 0 hands
 // outside work to a helper, takes its ready, then decides quiescence as the
 // task scheduler's idle does: while outside work is counted it parks,
 // and once none is it may stop with Deadlock or wake its idle waits.

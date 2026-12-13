@@ -77,7 +77,7 @@ pub(super) const CASE: Case = Case {
 
 // A unit woken behind a running sender. Unit 0 wakes unit 1 into
 // its worker's private slot and keeps computing past a whole slice
-// (G-137: a Runner call's frame waited up to SLICE_NS behind its
+// (a Runner call's frame waited up to SLICE_NS behind its
 // sender). Unit 1 must reach a worker within WOKEN_BOUND_NS of the
 // wake, not when the sender's slice ends.
 pub(super) const WOKEN: Case = Case {

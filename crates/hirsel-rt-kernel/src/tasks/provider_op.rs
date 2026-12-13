@@ -422,8 +422,7 @@ unsafe fn provider_operation_in<const RETURNABLE: bool>(
         // Identity may select a call form, never behaviour: this branch selects
         // only which callbacks the one body `operation` is instantiated
         // with, so a provider that forwards to the OS provider is
-        // indistinguishable from it (REPLAY-SPEC section 3, as amended by the
-        // orchestrator's 2026-11-16 ruling on review 1025 F2).
+        // indistinguishable from it (REPLAY-SPEC section 3).
         if own_callbacks(provider.has_os_callbacks()) {
             provider_outcome_opt!(
                 token,

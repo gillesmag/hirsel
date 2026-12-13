@@ -115,7 +115,6 @@ pub fn current() -> u32 {
     }
 }
 
-// ================================================================== untied
 //
 // The pool: runs the root unit, and every helper unit made later, on the
 // configured or derived worker threads. A unit is one order of events: its run
@@ -141,7 +140,7 @@ pub fn current() -> u32 {
 // locality of a send followed by a wait. A sender that is still running
 // LIFO_GRACE_NS later shares that unit at its next checkpoint, when a worker
 // is idle or searching, and wakes it, so a woken unit never waits behind a
-// whole slice while a worker is free (Go steals a running P's runnext only
+// whole slice while a worker is free (only steal a running worker's
 // from an idle P). With every worker busy it stays in the slot.
 //
 // Idle workers: at most one idle worker stays in `idle_search` watching the
@@ -792,7 +791,6 @@ fn enqueue(p: &Pool, u: &Unit) {
     );
 }
 
-// ================================================================ off slot
 //
 // A slot's thread never blocks in a host call. A call that can wait without
 // bound (a file or standard-stream operation, a spawn, a wait on the memory
@@ -855,7 +853,7 @@ unsafe fn run_unit(p: &Pool, ix: usize, up: UnitPointer<Unit>, host: &mut *mut u
         let _prior = u.state().swap(RUNNING, Ordering::SeqCst);
         #[cfg(feature = "unit-check")]
         assert_eq!(_prior, QUEUED, "unit {} dequeued twice", u.id());
-        // Law 1: never two workers inside one unit.
+        // Never two workers inside one unit.
         if u.wake().inside.swap(true, Ordering::Acquire) {
             eprintln!("untied: law 1 violated: unit {} entered twice", u.id());
             std::process::abort();

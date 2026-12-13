@@ -8,7 +8,7 @@
 use std::cell::Cell;
 use std::ptr;
 
-/// mc-units-untied: a thread-local Cell whose every access computes the slot
+/// A thread-local Cell whose every access computes the slot
 /// address inside a call that is never inlined, so no per-thread address
 /// computed before a unit moves to another worker is used after it. Each
 /// static has its own key type, so each gets its own accessors with a direct
@@ -147,8 +147,6 @@ fn encode_worker_ix(ix: usize) -> u32 {
     }
 }
 
-// ------------------------------------------------------------ current task --
-
 #[inline(never)]
 pub(crate) fn current_task() -> *mut () {
     STATE.with(|s| s.current_task.get())
@@ -173,8 +171,6 @@ pub(crate) fn set_current_task_here(task: *mut ()) {
 pub(crate) fn replace_current_task(task: *mut ()) -> *mut () {
     STATE.with(|s| s.current_task.replace(task))
 }
-
-// ----------------------------------------------------------- callback task --
 
 #[inline(never)]
 pub(crate) fn callback_task() -> *mut () {
@@ -226,8 +222,6 @@ pub(crate) fn leave_callback_task(task: *mut ()) {
         s.callback_task.set(ptr::null_mut());
     });
 }
-
-// ---------------------------------------------------------- funding binding --
 
 /// Current `(domain, inbox)` binding, or null pointers when unbound.
 #[inline(never)]
@@ -283,8 +277,6 @@ pub(crate) fn take_bound() -> (*const (), *const ()) {
 pub(crate) fn settle_snapshot() -> (*const (), u64, *mut ()) {
     STATE.with(|s| (s.bound_domain.get(), s.unit_key.get(), s.current_task.get()))
 }
-
-// ---------------------------------------------------------- unit & worker --
 
 #[inline(never)]
 pub(crate) fn unit() -> *mut () {
