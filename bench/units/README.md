@@ -90,3 +90,10 @@ the 0.90 goal. Quick retention compares measured goodput at the same fixed
 offer. Raw A1 JSONL and regime `pair.json` files preserve individual
 measurements and host guard records. Full also retains perf data for the CPU
 profiles.
+
+## Single-stream echo floor
+
+The [floor cell](floor/README.md) compares one dedicated Cores Unit with
+single-threaded epoll and io_uring references on a synthetic 64-byte TCP stream.
+It has its own pinned Poisson generator, load calibration and separate clock
+diagnostics. Its latency percentiles describe this stream only.

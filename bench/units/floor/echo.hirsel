@@ -1,0 +1,38 @@
+// One persistent stream. The dedicated Unit owns the listener and both halves.
+type Echo: send {
+    nw: Net,
+    address: Addr,
+}
+
+fn echo(take job: Echo) -> u64 waits {
+    let (take l, _) = result.unwrap(host.listen(job.nw, job.address, 1))
+    let mut listener = take l
+    let (take socket, _) = result.unwrap(host.accept(mut listener, Never))
+    let (take rh, take wh) = net.split(take socket)
+    let mut r = take rh
+    let mut w = take wh
+    let mut buf: Bytes = list.with_capacity(64)
+    let mut count = 0u64
+    loop {
+        list.clear(mut buf)
+        while list.len(buf) < 64 {
+            let want = 64 - list.len(buf)
+            if result.unwrap(host.recv_bounded(mut r, mut buf, want, Never)) == 0 {
+                assert(list.len(buf) == 0)
+                return count
+            }
+        }
+        assert(result.unwrap(host.send_pair(mut w, buf, string.as_bytes(""), Never)) == 64)
+        count += 1
+    }
+}
+
+pub fn main(tasks: Tasks, c: Cores, nw: Net, argv: Args) -> Result[(), Exit] waits {
+    let Some(text) = args.get(argv, 0) else {
+        return Ok(())
+    }
+    let job = Echo(nw: nw, address: result.unwrap(std.net.parse_addr(text)))
+    let h = result.unwrap(task.spawn_unit_on(tasks, c, bytes 1048576, take job, echo))
+    assert(result.unwrap(task.join(take h)) > 0)
+    Ok(())
+}
