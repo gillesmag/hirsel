@@ -1,6 +1,9 @@
 //! Serving a dev Place from dev's own pack host: its module, its open and its
 //! staged edits.
 use super::*;
+use crate::launcher::pack_host::{DevAdmission, DevModule};
+
+pub(super) type Admission = Result<Box<DevAdmission>, String>;
 
 /// A packed Place's module, and what a Stage of it names.
 pub(super) struct Stageable {
@@ -83,22 +86,13 @@ impl Image {
 }
 
 impl Image {
-    /// The Place module at `path` as dev's pack host serves it, with its release admitted
-    /// from `code`; or why its Place serves in a process of its own.
-    pub(super) fn module(
-        compiler: hirsel_core_ids::CompilerIdentity,
-        path: &Path,
-        code: &Path,
+    fn module(
+        module: DevModule,
+        admission: DevAdmission,
         number: u64,
         root_limit: u64,
-        frames: Option<&mut hirsel_core_driver::code_admission::DevFrames>,
     ) -> Result<Self, String> {
-        let (image, recipe, target) = crate::launcher::Image::packed(
-            compiler,
-            code.to_path_buf(),
-            path.to_path_buf(),
-            frames,
-        )?;
+        let (image, recipe, target) = module.bind(admission)?;
         let packed = Stageable {
             digest: image.digest,
             revision: recipe.factory.revision.0.to_vec(),
@@ -132,6 +126,23 @@ impl Image {
 }
 
 impl<'a> Supervisor<'a> {
+    pub(super) fn admit_module(&self, root: ContentHash) -> Admission {
+        let mut frames = self.admission.borrow_mut();
+        DevAdmission::check(
+            self.options.compiler,
+            self.directory.code(),
+            root,
+            (!self.options.no_reload).then_some(&mut *frames),
+        )
+        .map(Box::new)
+    }
+
+    fn reopen_module(&self, path: PathBuf, number: u64, root_limit: u64) -> Result<Image, Error> {
+        let module = DevModule::open(path)?;
+        let admission = *self.admit_module(module.root())?;
+        Ok(Image::module(module, admission, number, root_limit)?)
+    }
+
     /// The image of generation `number`: a Place module dev's pack host serves, or an
     /// executable.
     pub(super) fn load(&self, number: u64, root_limit: u64) -> Result<Image, Error> {
@@ -143,15 +154,7 @@ impl<'a> Supervisor<'a> {
                 .unwrap_or_else(|_| self.options.exec.clone());
             return Image::read(&path, self.options, number, root_limit, exec);
         }
-        let mut admission = self.admission.borrow_mut();
-        Ok(Image::module(
-            self.options.compiler,
-            &path,
-            &self.directory.code(),
-            number,
-            root_limit,
-            (!self.options.no_reload).then_some(&mut *admission),
-        )?)
+        self.reopen_module(path, number, root_limit)
     }
 
     /// The admitted image of `image`'s Place module, which dev's launcher serves.
@@ -161,15 +164,8 @@ impl<'a> Supervisor<'a> {
             return Ok(host);
         }
         let path = self.directory.image(image.reference.number);
-        let mut admission = self.admission.borrow_mut();
-        let mut found = Image::module(
-            self.options.compiler,
-            &path,
-            &self.directory.code(),
-            image.reference.number,
-            image.reference.root_limit,
-            (!self.options.no_reload).then_some(&mut *admission),
-        )?;
+        let mut found =
+            self.reopen_module(path, image.reference.number, image.reference.root_limit)?;
         let found = found.packed.take().and_then(|found| found.host);
         found.ok_or_else(|| "the Place module was not admitted".into())
     }
@@ -407,26 +403,18 @@ impl<'a> Supervisor<'a> {
         path: &Path,
         program_args: &[String],
         root_limit: u64,
-        mut build: Option<ContentHash>,
+        (mut build, admission): (Option<ContentHash>, Option<Admission>),
         exec: Vec<String>,
     ) -> Result<Image, Error> {
         let file = fs::File::open(path)?;
         let executable = hirsel_launch::is_executable(&file) || hirsel_launch::is_place(&file);
         drop(file);
         if !executable {
-            let module = {
-                let mut admission = self.admission.borrow_mut();
-                Image::module(
-                    self.options.compiler,
-                    path,
-                    &self.directory.code(),
-                    number,
-                    root_limit,
-                    (!self.options.no_reload).then_some(&mut *admission),
-                )
-            };
-            match module {
-                Ok(mut image) => {
+            let admission = admission.ok_or("the compiler did not announce the module release")?;
+            let module = DevModule::open(path.to_owned())?;
+            match admission {
+                Ok(admission) => {
+                    let mut image = Image::module(module, *admission, number, root_limit)?;
                     image.reference.build = build;
                     return Ok(image);
                 }
@@ -447,7 +435,7 @@ impl<'a> Supervisor<'a> {
         args: &[String],
     ) -> Result<Option<ContentHash>, Error> {
         use compiler::{RequestKind, ResultKind};
-        match self.compile(args, RequestKind::Build(None))? {
+        match self.compile(args, RequestKind::Build(None))?.0 {
             ResultKind::Built(key) => Ok(key),
             ResultKind::Failed(Some(diagnostic)) => {
                 self.compiler_refused(diagnostic);

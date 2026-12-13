@@ -42,6 +42,22 @@ pub(super) enum ResultKind {
     Evaluated(crate::eval::EvalWireReply),
 }
 
+#[derive(Serialize, Deserialize)]
+enum Reply {
+    Admitted(ContentHash),
+    Finished(ResultKind),
+}
+
+fn send(mut channel: &UnixStream, reply: Reply) -> io::Result<()> {
+    let mut line = serde_json::to_vec(&reply)?;
+    line.push(b'\n');
+    channel.write_all(&line)
+}
+
+pub(in crate::request) fn admitted(channel: &UnixStream, root: ContentHash) -> io::Result<()> {
+    send(channel, Reply::Admitted(root))
+}
+
 fn safe_diagnostic(rule: &str, fallback: &'static str, site: &SourceSite) -> Diagnostic {
     let rule = hirsel_core_diag::rule(rule);
     // Do not send arbitrary compiler messages, source frames, or fixes to dev clients.
@@ -127,6 +143,7 @@ impl super::Supervisor<'_> {
 pub(crate) struct BuildRequest<'a, 'session> {
     pub(crate) build: &'a mut Build<'session>,
     pub(crate) diagnostic: &'a mut Option<Diagnostic>,
+    pub(crate) channel: &'a UnixStream,
 }
 
 pub(super) struct Compiler {
@@ -156,7 +173,12 @@ impl Compiler {
         })
     }
 
-    pub(super) fn request(&mut self, args: &[String], kind: RequestKind) -> io::Result<ResultKind> {
+    fn request(
+        &mut self,
+        args: &[String],
+        kind: RequestKind,
+        mut on_admission: impl FnMut(ContentHash) -> io::Result<()>,
+    ) -> io::Result<ResultKind> {
         let mut request = serde_json::to_vec(&(args, kind))?;
         request.push(b'\n');
         self.channel.get_ref().write_all(&request)?;
@@ -164,7 +186,13 @@ impl Compiler {
         while !stopped() {
             match self.channel.read_until(b'\n', &mut line) {
                 Ok(0) => break,
-                Ok(_) => return Ok(serde_json::from_slice(&line)?),
+                Ok(_) => match serde_json::from_slice(&line)? {
+                    Reply::Admitted(root) => {
+                        on_admission(root)?;
+                        line.clear();
+                    }
+                    Reply::Finished(result) => return Ok(result),
+                },
                 Err(error)
                     if matches!(
                         error.kind(),
@@ -185,7 +213,9 @@ impl Compiler {
         &mut self,
         req: crate::eval::EvalWireRequest,
     ) -> io::Result<crate::eval::EvalWireReply> {
-        match self.request(&[], RequestKind::Eval(req))? {
+        match self.request(&[], RequestKind::Eval(req), |_| {
+            Err(io::Error::other("unexpected release during evaluation"))
+        })? {
             ResultKind::Evaluated(reply) => Ok(reply),
             _ => Err(io::Error::other(
                 "the dev compiler returned a non-eval answer",
@@ -245,6 +275,7 @@ fn build_for_dev(
                 Some(BuildRequest {
                     build: &mut *build.build,
                     diagnostic: &mut *build.diagnostic,
+                    channel: build.channel,
                 }),
                 false,
             )
@@ -281,9 +312,7 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
                 ResultKind::Evaluated(crate::eval::execute_warm(compiler, &mut session, &req));
             hirsel_guard::output::stdout().flush()?;
             hirsel_guard::output::stderr().flush()?;
-            let mut reply = serde_json::to_vec(&answer)?;
-            reply.push(b'\n');
-            channel.get_ref().write_all(&reply)?;
+            send(channel.get_ref(), Reply::Finished(answer))?;
             hirsel_core_driver::working_sets::release_unused_pages();
             continue;
         }
@@ -308,6 +337,7 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
             BuildRequest {
                 build: &mut build,
                 diagnostic: &mut diagnostic,
+                channel: channel.get_ref(),
             },
         );
         let answer = match result {
@@ -326,9 +356,7 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
         }
         hirsel_guard::output::stdout().flush()?;
         hirsel_guard::output::stderr().flush()?;
-        let mut reply = serde_json::to_vec(&answer)?;
-        reply.push(b'\n');
-        channel.get_ref().write_all(&reply)?;
+        send(channel.get_ref(), Reply::Finished(answer))?;
         drop(request);
         if tracing {
             // What the worker keeps between requests: its resident bytes once
@@ -350,16 +378,29 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
 }
 
 impl super::Supervisor<'_> {
-    pub(super) fn compile(&mut self, args: &[String], kind: RequestKind) -> io::Result<ResultKind> {
+    pub(super) fn compile(
+        &mut self,
+        args: &[String],
+        kind: RequestKind,
+    ) -> io::Result<(ResultKind, Option<super::packed::Admission>)> {
         let mut slot = self.compiler.lock().unwrap();
         if slot.is_none() {
             *slot = Some(Compiler::start(self.options.timing)?);
         }
-        let answer = slot.as_mut().expect("started compiler").request(args, kind);
+        // This request alone owns the verdict. A repaired build can publish
+        // again, and only its last admission can accompany the final reply.
+        let mut admission = None;
+        let answer = slot
+            .as_mut()
+            .expect("started compiler")
+            .request(args, kind, |root| {
+                admission = Some(self.admit_module(root));
+                Ok(())
+            });
         if answer.is_err() {
             *slot = None;
         }
-        answer
+        answer.map(|result| (result, admission))
     }
 
     pub(super) fn stop_compiler(&self) {

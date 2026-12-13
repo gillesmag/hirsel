@@ -50,19 +50,8 @@ impl PlacePublication {
         store: &CodeStore,
         options: &NativeOptions,
         counters: crate::reach::ReachCounters,
-        retained: Option<&mut PlaceLink>,
-    ) -> Result<BuildProduct, NativeStop> {
-        self.0.assemble_place(store, options, counters, retained)
-    }
-}
-
-impl Publication {
-    pub fn assemble_place(
-        self,
-        store: &CodeStore,
-        options: &NativeOptions,
-        counters: crate::reach::ReachCounters,
         mut retained: Option<&mut PlaceLink>,
+        admitted: impl FnOnce(ContentHash) -> std::io::Result<()>,
     ) -> Result<BuildProduct, NativeStop> {
         let root = self.root();
         drop(self);
@@ -82,6 +71,9 @@ impl Publication {
                 &NativeSemantics,
             )?,
         };
+        // The supervisor can verify the committed release independently while we
+        // project and link. A module is usable only after assembly succeeds.
+        admitted(verified.root())?;
         let published = retained.is_none().then_some(store);
         verified.assemble_place_from(options, counters, retained, published)
     }

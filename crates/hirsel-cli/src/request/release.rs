@@ -1,4 +1,5 @@
 //! A published release recipe can assemble without its checked source product.
+use super::launch::dev::compiler;
 use super::{Meter, NativeOptions, Outcome, Output, Path, PathBuf, ReachableOutput};
 use hirsel_core_driver::reach::ReachCounters;
 use hirsel_core_driver::request_record::{self, Answer, Value};
@@ -6,7 +7,7 @@ use hirsel_core_driver::{BuildProduct, CheckProduct, GapStop, NativeStop, Reacha
 use hirsel_core_driver::{
     code_admission::limits::local_admission_limits,
     code_store::CodeStore,
-    native::recipe_build::{PlaceLink, PlacePublication, Publication},
+    native::recipe_build::{PlacePublication, Publication},
 };
 use hirsel_core_ids::ContentHash;
 use std::collections::BTreeMap;
@@ -197,7 +198,10 @@ impl Report {
         &mut self,
         publication: Published,
         store: &CodeStore,
-        retained: Option<&mut PlaceLink>,
+        dev: Option<(
+            &mut hirsel_core_driver::dev_build::Build<'_>,
+            &std::os::unix::net::UnixStream,
+        )>,
         options: &NativeOptions,
         counters: ReachCounters,
         library: Option<&Path>,
@@ -208,7 +212,15 @@ impl Report {
     ) -> Result<Output<'_>, Box<dyn std::error::Error>> {
         let built = match publication {
             Published::Place(publication) => {
-                publication.assemble_place(store, options, counters, retained)
+                let (retained, channel) = dev
+                    .map(|(build, channel)| (build.place_link(), channel))
+                    .unzip();
+                publication.assemble_place(store, options, counters, retained, |root| {
+                    if let Some(channel) = channel {
+                        compiler::admitted(channel, root)?;
+                    }
+                    Ok(())
+                })
             }
             Published::Native(publication) => assemble_native(
                 publication,

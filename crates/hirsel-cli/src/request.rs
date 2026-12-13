@@ -22,8 +22,7 @@ pub use dispatch::{is_compiler_worker, main};
 mod lean;
 mod module;
 mod output;
-use output::fix::warm_check;
-use output::{Output, ReachableOutput, output_kind};
+use output::{Output, ReachableOutput, fix::warm_check, output_kind};
 mod packages;
 mod publication;
 mod rebind;
@@ -49,6 +48,7 @@ fn run_compiler_request(
     mut fix: Option<&mut output::fix::Run>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     let _ice = hirsel_core_ids::ice::command(invocation.command.name);
+    let channel = dev.as_ref().map(|r| r.channel);
     let (mut dev, dev_diagnostic) = dev.map(|r| (r.build, r.diagnostic)).unzip();
     let sdk_describe = command == "sdk describe";
     let command = if sdk_describe { "build" } else { command };
@@ -1000,7 +1000,7 @@ fn run_compiler_request(
                     let output = report.assemble(
                         publication,
                         &code_store,
-                        dev.filter(|_| place_module).map(|build| build.place_link()),
+                        dev.zip(channel),
                         options,
                         counters,
                         library.as_deref(),

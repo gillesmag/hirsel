@@ -99,64 +99,10 @@ impl super::Image {
             env: self.env.clone(),
         })
     }
-
-    /// Admit dev's Place module and retain its code store, root and exact digest for
-    /// the pack host's Start and Stage orders. Dev keys its assembly by that digest.
-    pub fn packed(
-        identity: hirsel_core_ids::CompilerIdentity,
-        code: PathBuf,
-        module: PathBuf,
-        frames: Option<&mut hirsel_core_driver::code_admission::DevFrames>,
-    ) -> Result<(Self, hirsel_mod::ServingRecipe, String), String> {
-        // The launcher names the module by its head/block-table digest; the pack host verifies blocks on open.
-        let (header, digest) = File::open(&module)
-            .map_err(hirsel_mod::Refused::from)
-            .and_then(|file| hirsel_mod::named(&file))
-            .map_err(|e| format!("module: {e:?}"))?;
-        let (root, digest) = (header.coreir, digest.0);
-        // Dev admits the recipe its own build just wrote, at its stored length.
-        let root = CodeStore::new(&code)
-            .open(hirsel_core_driver::code_store::ObjectKind::Recipe, root)
-            .map(|recipe| ObjectRef {
-                hash: root,
-                len: recipe.len(),
-            })
-            .map_err(|e| format!("recipe: {e}"))?;
-        let decoded_bytes =
-            hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64;
-        let (release, plan) = admit_packed(identity, &code, root, decoded_bytes, frames)
-            .map_err(|error| error.to_string())?;
-        let services = hirsel_core_driver::native_entry::launch_config::services(&plan);
-        if let Some(why) = dev_pack_service_refusal(&services) {
-            return Err(why.into());
-        }
-        let recipe = release
-            .serving_recipe()
-            .map_err(|error| error.to_string())?
-            .ok_or("the release is no Place")?;
-        let image = Self {
-            digest,
-            n_place: release.recipe().launch.n_place,
-            place: true,
-            sealed: super::sealed::Entry::packed_recipe(&release.recipe().launch.grants)
-                .map_err(|e| e.to_string())?,
-            artifact: super::Artifact::Packed(super::PackedRelease {
-                code,
-                root,
-                decoded_bytes,
-                module,
-            }),
-            services,
-            assembly: digest,
-            recipe: (root.hash.0 != [0; 32]).then_some(root.hash.0),
-            recording: false,
-            prefix: Vec::new(),
-            edge: None,
-            env: None,
-        };
-        Ok((image, recipe, plan.target))
-    }
 }
+
+mod dev_module;
+pub use dev_module::{DevAdmission, DevModule};
 
 /// The pack host's end of the launcher's order stream.
 pub(super) const ORDER_FD: RawFd = 3;

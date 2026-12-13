@@ -319,8 +319,8 @@ impl Supervisor<'_> {
             return Ok(Cycle::Settled);
         }
         self.reap()?;
-        if matches!(answer, Ok(ResultKind::Changed))
-            || matches!(answer, Ok(ResultKind::Unchanged)) && self.active.is_none()
+        if matches!(answer, Ok((ResultKind::Changed, _)))
+            || matches!(answer, Ok((ResultKind::Unchanged, _))) && self.active.is_none()
         {
             if changed() {
                 return Ok(Cycle::Superseded);
@@ -332,7 +332,7 @@ impl Supervisor<'_> {
                 return Ok(Cycle::Settled);
             }
         }
-        if matches!(answer, Ok(ResultKind::Executable)) {
+        if matches!(answer, Ok((ResultKind::Executable, _))) {
             answer = self.compile(&program_args, RequestKind::Build(None));
             if stopped() {
                 return Ok(Cycle::Settled);
@@ -342,7 +342,7 @@ impl Supervisor<'_> {
             return Ok(Cycle::Superseded);
         }
         match answer {
-            Ok(ResultKind::Built(build)) => {
+            Ok((ResultKind::Built(build), admission)) => {
                 use hirsel_meter::trace;
                 let image = {
                     let _phase = trace::span("assemble/admit");
@@ -356,7 +356,7 @@ impl Supervisor<'_> {
                         &path,
                         &program_args,
                         root_limit,
-                        build,
+                        (build, admission),
                         self.options.exec_args(inputs),
                     )
                 };
@@ -379,19 +379,19 @@ impl Supervisor<'_> {
                     }
                 }
             }
-            Ok(ResultKind::Executable | ResultKind::Changed | ResultKind::Evaluated(_)) => {
+            Ok((ResultKind::Executable | ResultKind::Changed | ResultKind::Evaluated(_), _)) => {
                 self.broken(
                     "build failed",
                     "the program built as neither module nor executable",
                 );
                 Ok(Cycle::Settled)
             }
-            Ok(ResultKind::Unchanged) => {
+            Ok((ResultKind::Unchanged, _)) => {
                 self.channel.clear_error();
                 self.publish_sdk()?;
                 Ok(Cycle::Unchanged)
             }
-            Ok(ResultKind::Failed(diagnostic)) => {
+            Ok((ResultKind::Failed(diagnostic), _)) => {
                 if let Some(diagnostic) = diagnostic {
                     self.compiler_refused(diagnostic);
                 } else {

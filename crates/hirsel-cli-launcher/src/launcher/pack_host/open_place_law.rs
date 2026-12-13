@@ -285,6 +285,22 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
         )
         .unwrap()
         .expect("an admitted candidate can refuse its migration");
+        // Another valid module must not inherit the original recipe's grants.
+        let original = DevModule::open(first.executable.clone()).unwrap();
+        let admit = || DevAdmission::check(compiler, code.clone(), original.root(), None).unwrap();
+        let other = DevModule::open(product.executable.clone()).unwrap();
+        assert_ne!(other.root(), original.root());
+        assert_eq!(
+            other.bind(admit()).err().unwrap(),
+            "the module names another release"
+        );
+        let checked = admit();
+        let (image, serving, _) = original.bind(checked).unwrap();
+        assert_eq!(image.recipe, Some(serving.root.0));
+        assert_eq!(
+            image.digest,
+            hirsel_mod::digest(&fs::read(&first.executable).unwrap()).0
+        );
         Some(Candidate::read(
             broken.clone(),
             listed(&broken, root),
