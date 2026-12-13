@@ -82,6 +82,7 @@ fn pattern_token(m: source.syntax.Module, p: source.syntax.PatId) -> u32 {
         Scalar(token: t, ..) => t,
         Ctor(name: n, ..) => n,
         Alt(items: is) => pattern_token(m, m.pat_fields[int.widen(is.start)].pattern),
+        TuplePattern(token: t, ..) => t,
     }
 }
 
@@ -282,6 +283,25 @@ fn pattern(
             }
             c.pat_kind[at] = P_ALT
         }
+        TuplePattern(items: is, token: t) => {
+            let xs = types.items(c.tys, ty)
+            if list.len(xs) == 0 {
+                return Error(check.refuse(m, t, "pattern does not match \(check.text(m, c, ty))"))
+            }
+            if int.widen(is.len) != list.len(xs) {
+                return Error(check.refuse(
+                    m,
+                    t, "expected \(list.len(xs)) item patterns, found \(is.len)",
+                ))
+            }
+            for k in check.low(is) .. check.high(is) {
+                let index = k - check.low(is)
+                c.pat_field[k] = int.narrow(index)
+                pattern(m, mut c, m.pat_fields[k].pattern, xs[index])?
+            }
+            c.pat_kind[at] = P_RECORD
+            c.pat_target[at] = check.NONE
+        }
     }
     Ok(())
 }
@@ -312,11 +332,7 @@ fn covers(m: source.syntax.Module, c: check.Ctx, rows: List[source.syntax.PatId]
         }
         return seen == 3
     }
-    let record = int.widen(ty) >= types.FIRST_COMPOSITE
-        && match c.tys[int.widen(ty)] {
-            types.RecordOf(_) => true,
-            _ => false,
-        }
+    let record = types.is_product(c.tys, ty)
     let count = if record {
         1u32
     } else {
@@ -335,9 +351,13 @@ fn covers(m: source.syntax.Module, c: check.Ctx, rows: List[source.syntax.PatId]
             if record && k == P_RECORD || !record && k == P_TAG && c.pat_target[at] == tag {
                 let first = list.len(cells)
                 list.fill(mut cells, first + width, check.NONE)
-                let Ctor(fields: fs, ..) = source.syntax.pattern_of(m, flat[i]) else {
-                    found += 1
-                    continue
+                let fs = match source.syntax.pattern_of(m, flat[i]) {
+                    Ctor(fields: fs, ..) => fs,
+                    TuplePattern(items: fs, ..) => fs,
+                    _ => {
+                        found += 1
+                        continue
+                    }
                 }
                 for f in check.low(fs) .. check.high(fs) {
                     let x = m.pat_fields[f].pattern

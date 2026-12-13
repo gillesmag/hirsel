@@ -37,6 +37,9 @@ pub const EXIT_VALUE: u8 = 12
 
 pub const CHECKED: u8 = 13
 
+// A call whose value is its argument's words unchanged: `int.widen`, `string.as_bytes`.
+pub const SAME_WORDS: u8 = 14
+
 pub type Signature {
     params: List[u32],
     modes: List[u8],
@@ -150,6 +153,17 @@ pub fn intern(mut c: Ctx, row: types.TypeRow) -> u32 {
     }
     list.push(mut c.tys, row)
     int.narrow(list.len(c.tys) - 1)
+}
+
+// The type of the tuple of `items`, in order.
+pub fn tuple_of(mut c: Ctx, items: List[u32]) -> u32 {
+    let mut rest = types.NO_TYPE
+    let mut i = list.len(items)
+    while i > 0 {
+        i -= 1
+        rest = intern(mut c, types.TupleOf(head: items[i], rest: rest))
+    }
+    rest
 }
 
 pub fn token_text(m: source.syntax.Module, t: u32) -> String {
@@ -288,6 +302,13 @@ fn resolve_type(
 ) -> Result[u32, Refusal] {
     match source.syntax.type_expr_of(m, id) {
         UnitType(..) => Ok(types.UNIT),
+        TupleType(items: r, ..) => {
+            let mut items: List[u32] = list.new()
+            for i in low(r) .. high(r) {
+                list.push(mut items, resolve_type(m, mut c, unit, m.type_args[i])?)
+            }
+            Ok(tuple_of(mut c, items))
+        }
         Qualified(module: q, name: n, args: a) => {
             if n != q + 2 {
                 return Error(refuse(m, q, "a package path is outside the subset"))
@@ -320,6 +341,7 @@ fn resolve_type(
                 ("bool", types.BOOL),
                 ("Stdout", types.STDOUT),
                 ("Exit", types.EXIT),
+                ("String", types.STRING),
             ]
             for i in 0u64 .. list.len(fixed) {
                 if spelled(m, n, fixed[i].0) {
@@ -400,6 +422,10 @@ pub fn token_of(m: source.syntax.Module, e: source.syntax.ExprId) -> u32 {
         Match(token: t, ..) => t,
         Elements(token: t, ..) => t,
         Format(token: t, ..) => t,
+        Tuple(token: t, ..) => t,
+        Ascribe(token: t, ..) => t,
+        Moved(token: t, ..) => t,
+        Explicit(token: t, ..) => t,
     }
 }
 
@@ -662,8 +688,11 @@ pub fn expr(
             } else if k.kind == source.lex.BYTES {
                 no_alloc(m, c, t)?
                 intern(mut c, types.ListOf(types.U8))
-            } else if k.kind == source.lex.STRING || k.kind == source.lex.RAW_LINE {
-                return Error(refuse(m, t, "a string literal is outside the subset"))
+            } else if k.kind == source.lex.STRING {
+                no_alloc(m, c, t)?
+                types.STRING
+            } else if k.kind == source.lex.RAW_LINE {
+                return Error(refuse(m, t, "a raw line literal is outside the subset"))
             } else if k.kind == source.lex.BOOL {
                 fold(
                     mut c,
@@ -814,7 +843,10 @@ pub fn expr(
             let _ = list.pop(mut c.breaks)
             types.UNIT
         }
-        For(name: n, iter: it, body: b, token: t) => {
+        For(pattern: pt, iter: it, body: b, token: t) => {
+            let Bind(name: n, ..) = source.syntax.pattern_of(m, pt) else {
+                return Error(refuse(m, t, "`for` outside the subset: only over a name"))
+            }
             let Interval(low: lo, high: hi, ..) = source.syntax.expr(m, it) else {
                 return Error(refuse(m, t, "`for` outside the subset: only over `a .. b`"))
             }
@@ -868,6 +900,38 @@ pub fn expr(
         Format(token: t, ..) => {
             return Error(refuse(m, t, "a string literal is outside the subset"))
         }
+        Tuple(items: r, ..) => {
+            let wants = types.items(c.tys, want)
+            let mut items: List[u32] = list.new()
+            for i in 0u64 .. int.widen(r.len) {
+                let w = if list.len(wants) == int.widen(r.len) {
+                    wants[i]
+                } else {
+                    types.NO_TYPE
+                }
+                let got = plain_arg(m, mut c, r, i, w)?
+                if got == types.NEVER || got == types.UNIT || got == types.STDOUT {
+                    return Error(refuse(
+                        m,
+                        token_of(m, arg(m, r, i).value),
+                        "a tuple item needs a value",
+                    ))
+                }
+                list.push(mut items, got)
+            }
+            tuple_of(mut c, items)
+        }
+        Ascribe(value: v, ty: ty, ..) => {
+            let t = resolve_type(m, mut c, c.unit, ty)?
+            let got = expr(m, mut c, v, t)?
+            expect(m, c, v, got, t)?
+            t
+        }
+        Moved(operand: v, ..) => expr(m, mut c, v, want)?,
+        Explicit(
+            token: t,
+            ..,
+        ) => return Error(refuse(m, t, "explicit call types are outside the subset")),
         Elements(items: items, token: t) => {
             no_alloc(m, c, t)?
             let mut el = match types.element(c.tys, want) {
@@ -1223,6 +1287,18 @@ fn field(
     }
     if int.widen(bt) >= types.FIRST_COMPOSITE {
         match c.tys[int.widen(bt)] {
+            types.TupleOf(..) => {
+                let xs = types.items(c.tys, bt)
+                let Some(i) = position(m, n) else {
+                    return Error(refuse(m, n, "expected a tuple item position"))
+                }
+                if i >= list.len(xs) {
+                    return Error(refuse(m, n, "the tuple has \(list.len(xs)) items"))
+                }
+                c.kind[at] = FIELD
+                c.target[at] = int.narrow(i)
+                return Ok(xs[i])
+            }
             types.RecordOf(r) => {
                 let fs = m.records[int.widen(r)].fields
                 for i in 0u64 .. int.widen(fs.len) {
@@ -1239,6 +1315,24 @@ fn field(
         }
     }
     Error(refuse(m, n, "field access needs a record, found \(text(m, c, bt))"))
+}
+
+// The tuple item position a field token spells: plain decimal digits.
+fn position(m: source.syntax.Module, t: u32) -> Option[u64] {
+    let k = source.syntax.token(m, t)
+    if k.kind != source.lex.INTEGER {
+        return None
+    }
+    let start: u64 = int.widen(k.span.start)
+    let mut n = 0u64
+    for i in start .. start + int.widen(k.span.len) {
+        let b = m.source[i]
+        if b < b'0' || b > b'9' || n > 1000 {
+            return None
+        }
+        n = n * 10 + int.widen(b - b'0')
+    }
+    Some(n)
 }
 
 pub fn arg(m: source.syntax.Module, args: source.syntax.Range, i: u64) -> source.syntax.Arg {
@@ -1460,6 +1554,40 @@ fn intrinsic(
             int.widen(source.syntax.MUL)
         }
         return Ok(intern(mut c, types.OptionOf(ty)))
+    }
+    if spelled(m, q, "int") && spelled(m, n, "widen") {
+        arity(m, n, args, 1)?
+        if !types.is_integer(want) {
+            return Error(refuse(m, n, "`int.widen` needs an integer context"))
+        }
+        let a = arg(m, args, 0)
+        let from = if untyped(m, a.value) {
+            plain_arg(m, mut c, args, 0, want)?
+        } else {
+            plain_arg(m, mut c, args, 0, types.NO_TYPE)?
+        }
+        let lossless = if types.is_signed(from) == types.is_signed(want) {
+            types.width(want) >= types.width(from)
+        } else {
+            !types.is_signed(from) && types.width(want) > types.width(from)
+        }
+        if !types.is_integer(from) || !lossless {
+            return Error(refuse(
+                m,
+                n, "`int.widen` cannot take \(text(m, c, from)) to \(text(m, c, want))",
+            ))
+        }
+        if is_constant(c, a.value) {
+            fold(mut c, e, bits_of(c, a.value))
+        }
+        c.kind[at] = SAME_WORDS
+        return Ok(want)
+    }
+    if spelled(m, q, "string") && spelled(m, n, "as_bytes") {
+        arity(m, n, args, 1)?
+        let _ = plain_arg(m, mut c, args, 0, types.STRING)?
+        c.kind[at] = SAME_WORDS
+        return Ok(intern(mut c, types.ListOf(types.U8)))
     }
     if spelled(m, q, "int") && spelled(m, n, "narrow") {
         arity(m, n, args, 1)?

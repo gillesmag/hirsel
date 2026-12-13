@@ -84,12 +84,14 @@ pub const COPY: u8 = 4
 /// The label of an unlabelled argument.
 pub const NO_TOKEN: u32 = 4294967295
 
-/// A type expression. Arguments are a range of `Module.type_args`. A qualified type's
-/// path runs from token `module` to token `name`, the dots between them included.
+/// A type expression. Arguments and a tuple's items are ranges of `Module.type_args`. A
+/// qualified type's path runs from token `module` to token `name`, the dots between them
+/// included. An integer argument, such as an `Inline` length, is a `Named` integer token.
 pub type TypeExpr: key =
     Named(name: u32, args: Range)
     | Qualified(module: u32, name: u32, args: Range)
     | UnitType(token: u32)
+    | TupleType(items: Range, token: u32)
 
 /// Tokens are indexes into `Module.tokens`, which holds no comment rows.
 pub type Expr: key =
@@ -108,7 +110,7 @@ pub type Expr: key =
     | Return(value: Option[ExprId], token: u32)
     | Loop(body: ExprId, token: u32)
     | While(condition: ExprId, body: ExprId, token: u32)
-    | For(name: u32, iter: ExprId, body: ExprId, token: u32)
+    | For(pattern: PatId, iter: ExprId, body: ExprId, token: u32)
     | Interval(low: ExprId, high: ExprId, token: u32)
     | Break(token: u32)
     | Continue(token: u32)
@@ -117,17 +119,25 @@ pub type Expr: key =
     | Match(subject: ExprId, arms: Range, token: u32)
     | Elements(items: Range, token: u32)
     | Format(fields: Range, token: u32)
+    // Items are a range of `Module.args`.
+    | Tuple(items: Range, token: u32)
+    | Ascribe(value: ExprId, ty: TypeId, token: u32)
+    // A `take`, `view` or `copy` prefix: `mode` is TAKE, VIEW or COPY.
+    | Moved(mode: u8, operand: ExprId, token: u32)
+    // A direct path with explicit call types, a range of `Module.type_args`.
+    | Explicit(callee: ExprId, types: Range, token: u32)
 
 /// A pattern. A bare name is `Bind`; the checker reads it as a variant when the matched
 /// type has a payload-free variant of that name. A constructor's `module` is NO_TOKEN
 /// when unqualified; its fields and an alternative's items are ranges of
-/// `Module.pat_fields`, the latter unlabelled.
+/// `Module.pat_fields`, the latter and a tuple's items unlabelled.
 pub type Pattern: key =
     Wild(token: u32)
     | Bind(name: u32, mutable: bool)
     | Scalar(token: u32, negative: bool)
     | Ctor(module: u32, name: u32, fields: Range, rest: bool)
     | Alt(items: Range)
+    | TuplePattern(items: Range, token: u32)
 
 pub type PatField: plain + key {
     label: u32,
@@ -167,6 +177,7 @@ pub type Function: key {
     public: bool,
     waits: bool,
     noalloc: bool,
+    test: bool,
     unit: u32
 }
 
@@ -386,13 +397,10 @@ fn push_type(mut p: Parser, take t: TypeExpr) -> TypeId {
 
 fn type_expr(mut p: Parser) -> Result[TypeId, Fault] {
     if kind_is(p, lex.LPAREN) {
-        let at = here(p)
-        p.at += 1
-        if !kind_is(p, lex.RPAREN) {
-            return Error(refuse(p, UNSUPPORTED))
-        }
-        p.at += 1
-        return Ok(push_type(mut p, UnitType(token: at)))
+        return tuple_type(mut p)
+    }
+    if keyword_is(p, "fn") || keyword_is(p, "scoped") || word_is(p, lex.IDENT, "own") {
+        return Error(refuse(p, UNSUPPORTED))
     }
     if !kind_is(p, lex.IDENT) {
         return Error(refuse(p, EXPECTED_TYPE))
@@ -415,7 +423,13 @@ fn type_expr(mut p: Parser) -> Result[TypeId, Fault] {
         p.at += 1
         enter(mut p)?
         while !kind_is(p, lex.RBRACKET) {
-            list.push(mut items, type_expr(mut p)?)
+            if kind_is(p, lex.INTEGER) {
+                let n = here(p)
+                p.at += 1
+                list.push(mut items, type_with(mut p, None, n, n, list.new()))
+            } else {
+                list.push(mut items, type_expr(mut p)?)
+            }
             if kind_is(p, lex.COMMA) {
                 p.at += 1
             } else if !kind_is(p, lex.RBRACKET) {
@@ -429,6 +443,37 @@ fn type_expr(mut p: Parser) -> Result[TypeId, Fault] {
         return Error(refuse(p, UNSUPPORTED))
     }
     Ok(type_with(mut p, module, first, last, items))
+}
+
+// `()`, a parenthesized type, or a tuple type `(A, B, ..)`; `(A,)` has one item.
+fn tuple_type(mut p: Parser) -> Result[TypeId, Fault] {
+    let at = here(p)
+    p.at += 1
+    if kind_is(p, lex.RPAREN) {
+        p.at += 1
+        return Ok(push_type(mut p, UnitType(token: at)))
+    }
+    enter(mut p)?
+    let first = type_expr(mut p)?
+    if kind_is(p, lex.RPAREN) {
+        leave(mut p)
+        p.at += 1
+        return Ok(first)
+    }
+    let mut items: List[TypeId] = [first]
+    while kind_is(p, lex.COMMA) {
+        p.at += 1
+        if kind_is(p, lex.RPAREN) {
+            break
+        }
+        list.push(mut items, type_expr(mut p)?)
+    }
+    expect_kind(mut p, lex.RPAREN)?
+    leave(mut p)
+    let start: u32 = int.narrow(list.len(p.type_args))
+    let len: u32 = int.narrow(list.len(items))
+    list.append(mut p.type_args, items)
+    Ok(push_type(mut p, TupleType(items: Range(start: start, len: len), token: at)))
 }
 
 fn type_with(
@@ -583,6 +628,22 @@ fn binary(mut p: Parser, level: u64) -> Result[ExprId, Fault] {
 
 fn unary(mut p: Parser) -> Result[ExprId, Fault] {
     let at = here(p)
+    let mode = if keyword_is(p, "take") {
+        TAKE
+    } else if keyword_is(p, "view") {
+        VIEW
+    } else if keyword_is(p, "copy") {
+        COPY
+    } else {
+        PLAIN
+    }
+    if mode != PLAIN {
+        p.at += 1
+        enter(mut p)?
+        let operand = unary(mut p)?
+        leave(mut p)
+        return Ok(push(mut p, Moved(mode: mode, operand: operand, token: at)))
+    }
     let op = if kind_is(p, lex.MINUS) {
         NEG
     } else if operator_is(p, "!") {
@@ -606,7 +667,13 @@ fn postfix(mut p: Parser) -> Result[ExprId, Fault] {
     loop {
         if kind_is(p, lex.DOT) {
             p.at += 1
-            let n = member_name(mut p)?
+            let n = if kind_is(p, lex.INTEGER) {
+                let t = here(p)
+                p.at += 1
+                t
+            } else {
+                member_name(mut p)?
+            }
             e = push(mut p, Field(base: e, name: n))
         } else if kind_is(p, lex.LBRACKET) && !starts_line(p) {
             let at = here(p)
@@ -639,7 +706,29 @@ fn postfix(mut p: Parser) -> Result[ExprId, Fault] {
             leave(mut p)
             e = push(mut p, TryMap(value: e, param: param, mapper: mapper, token: at))
         } else if operator_is(p, "::") {
-            return Error(refuse(p, UNSUPPORTED))
+            let at = here(p)
+            p.at += 1
+            expect_kind(mut p, lex.LBRACKET)?
+            enter(mut p)?
+            let mut items: List[TypeId] = list.new()
+            while !kind_is(p, lex.RBRACKET) {
+                list.push(mut items, type_expr(mut p)?)
+                if kind_is(p, lex.COMMA) {
+                    p.at += 1
+                } else if !kind_is(p, lex.RBRACKET) {
+                    return Error(refuse(p, EXPECTED_TOKEN))
+                }
+            }
+            leave(mut p)
+            p.at += 1
+            let start: u32 = int.narrow(list.len(p.type_args))
+            let len: u32 = int.narrow(list.len(items))
+            list.append(mut p.type_args, items)
+            e = push(mut p, Explicit(callee: e, types: Range(start: start, len: len), token: at))
+            if !kind_is(p, lex.LPAREN) {
+                return Error(refuse(p, EXPECTED_TOKEN))
+            }
+            e = call_args(mut p, e)?
         } else {
             return Ok(e)
         }
@@ -726,9 +815,21 @@ fn primary(mut p: Parser) -> Result[ExprId, Fault] {
         }
         enter(mut p)?
         let e = expression(mut p)?
+        if kind_is(p, lex.COLON) {
+            p.at += 1
+            let ty = type_expr(mut p)?
+            expect_kind(mut p, lex.RPAREN)?
+            leave(mut p)
+            return Ok(push(mut p, Ascribe(value: e, ty: ty, token: at)))
+        }
+        if kind_is(p, lex.COMMA) {
+            let t = tuple_rest(mut p, e, at)?
+            leave(mut p)
+            return Ok(t)
+        }
         leave(mut p)
         if !kind_is(p, lex.RPAREN) {
-            return Error(refuse(p, UNSUPPORTED))
+            return Error(refuse(p, EXPECTED_TOKEN))
         }
         p.at += 1
         return Ok(e)
@@ -759,10 +860,10 @@ fn primary(mut p: Parser) -> Result[ExprId, Fault] {
     }
     if keyword_is(p, "for") {
         p.at += 1
-        if keyword_is(p, "take") || keyword_is(p, "mut") || kind_is(p, lex.LPAREN) {
-            return Error(refuse(p, UNSUPPORTED))
+        if keyword_is(p, "take") {
+            p.at += 1
         }
-        let n = name(mut p)?
+        let n = pattern(mut p)?
         if !keyword_is(p, "in") {
             return Error(refuse(p, EXPECTED_TOKEN))
         }
@@ -771,12 +872,30 @@ fn primary(mut p: Parser) -> Result[ExprId, Fault] {
         let iter = expression(mut p)?
         let body = block(mut p)?
         leave(mut p)
-        return Ok(push(mut p, For(name: n, iter: iter, body: body, token: at)))
+        return Ok(push(mut p, For(pattern: n, iter: iter, body: body, token: at)))
     }
     if t.kind == lex.FLOAT || t.kind == lex.CHAR || t.kind == lex.KEYWORD || t.kind == lex.LABEL {
         return Error(refuse(p, UNSUPPORTED))
     }
     Error(refuse(p, EXPECTED_EXPRESSION))
+}
+
+// The items after the first of a tuple expression, from its first comma.
+fn tuple_rest(mut p: Parser, first: ExprId, at: u32) -> Result[ExprId, Fault] {
+    let mut items: List[Arg] = [Arg(label: NO_TOKEN, mode: PLAIN, value: first)]
+    while kind_is(p, lex.COMMA) {
+        p.at += 1
+        if kind_is(p, lex.RPAREN) {
+            break
+        }
+        let value = expression(mut p)?
+        list.push(mut items, Arg(label: NO_TOKEN, mode: PLAIN, value: value))
+    }
+    expect_kind(mut p, lex.RPAREN)?
+    let start: u32 = int.narrow(list.len(p.args))
+    let len: u32 = int.narrow(list.len(items))
+    list.append(mut p.args, items)
+    Ok(push(mut p, Tuple(items: Range(start: start, len: len), token: at)))
 }
 
 fn conditional(mut p: Parser) -> Result[ExprId, Fault] {
@@ -1033,10 +1152,13 @@ fn pattern_atom(mut p: Parser) -> Result[PatId, Fault] {
         }
         return Ok(push_pattern(mut p, Scalar(token: token, negative: negative)))
     }
+    if t.kind == lex.LPAREN {
+        return tuple_pattern(mut p)
+    }
     if t.kind != lex.IDENT {
         return Error(refuse(
             p,
-            if t.kind == lex.LPAREN || t.kind == lex.STRING || t.kind == lex.CHAR {
+            if t.kind == lex.STRING || t.kind == lex.CHAR {
                 UNSUPPORTED
             } else {
                 EXPECTED_TOKEN
@@ -1091,6 +1213,34 @@ fn pattern_atom(mut p: Parser) -> Result[PatId, Fault] {
     list.append(mut p.pat_fields, items)
     let fields = Range(start: start, len: int.narrow(list.len(items)))
     Ok(push_pattern(mut p, Ctor(module: module, name: last, fields: fields, rest: rest)))
+}
+
+// `()`, a parenthesized alternation, or a tuple pattern `(p, q, ..)`.
+fn tuple_pattern(mut p: Parser) -> Result[PatId, Fault] {
+    let at = here(p)
+    p.at += 1
+    let mut items: List[PatField] = list.new()
+    if !kind_is(p, lex.RPAREN) {
+        let first = pattern(mut p)?
+        if kind_is(p, lex.RPAREN) {
+            p.at += 1
+            return Ok(first)
+        }
+        list.push(mut items, PatField(label: NO_TOKEN, pattern: first))
+        while kind_is(p, lex.COMMA) {
+            p.at += 1
+            if kind_is(p, lex.RPAREN) {
+                break
+            }
+            let x = pattern(mut p)?
+            list.push(mut items, PatField(label: NO_TOKEN, pattern: x))
+        }
+    }
+    expect_kind(mut p, lex.RPAREN)?
+    let start: u32 = int.narrow(list.len(p.pat_fields))
+    let len: u32 = int.narrow(list.len(items))
+    list.append(mut p.pat_fields, items)
+    Ok(push_pattern(mut p, TuplePattern(items: Range(start: start, len: len), token: at)))
 }
 
 // The end of an expression on its line: a closing brace, the end of input or a token
@@ -1306,7 +1456,7 @@ fn block_rest(mut p: Parser, at: u32) -> Result[ExprId, Fault] {
     Ok(push(mut p, Block(stmts: stmts, tail: tail, token: at)))
 }
 
-fn function(mut p: Parser, public: bool, unit: u32) -> Result[Function, Fault] {
+fn function(mut p: Parser, public: bool, test: bool, unit: u32) -> Result[Function, Fault] {
     p.at += 1
     let n = name(mut p)?
     if !kind_is(p, lex.LPAREN) {
@@ -1368,6 +1518,7 @@ fn function(mut p: Parser, public: bool, unit: u32) -> Result[Function, Fault] {
         public: public,
         waits: waits,
         noalloc: noalloc,
+        test: test,
         unit: unit,
     ))
 }
@@ -1579,10 +1730,28 @@ pub fn read_units(
     let mut constants: List[Constant] = list.new()
     let mut items = Items(records: list.new(), sums: list.new(), aliases: list.new())
     for u in 0u64 .. list.len(ends) {
-        let unit: u32 = int.narrow(u)
+        let mut unit: u32 = int.narrow(u)
+        for k in 0u64 .. u {
+            if names[k] == names[u] {
+                unit = int.narrow(k)
+                break
+            }
+        }
         while !kind_is(p, lex.EOF) {
             if !starts_line(p) {
                 return Error(refuse(p, EXPECTED_LINE_END))
+            }
+            let mut test = false
+            if word_is(p, lex.OPERATOR, "@") {
+                p.at += 1
+                if !word_is(p, lex.IDENT, "test") {
+                    return Error(refuse(p, UNSUPPORTED))
+                }
+                p.at += 1
+                if !starts_line(p) {
+                    return Error(refuse(p, EXPECTED_LINE_END))
+                }
+                test = true
             }
             let mut public = false
             if keyword_is(p, "pub") {
@@ -1590,7 +1759,9 @@ pub fn read_units(
                 p.at += 1
             }
             if keyword_is(p, "fn") {
-                list.push(mut functions, function(mut p, public, unit)?)
+                list.push(mut functions, function(mut p, public, test, unit)?)
+            } else if test {
+                return Error(refuse(p, UNSUPPORTED))
             } else if keyword_is(p, "const") {
                 list.push(mut constants, constant(mut p, public, unit)?)
             } else if keyword_is(p, "type") {

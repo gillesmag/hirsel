@@ -507,7 +507,20 @@ fn expr(
         Unit(..) => list.new(),
         Name(..) => local_value(m, c, mut l, int.widen(c.target[at])),
         Match(subject: x, arms: arms, ..) => return match_expr(m, c, mut l, x, arms, ty),
-        Format(..) => return refuse(m, e, "a string literal is outside the subset"),
+        Tuple(items: r, ..) => {
+            let mut out: List[ir.ValueId] = list.new()
+            for i in check.low(r) .. check.high(r) {
+                let v = sub(m, c, mut l, m.args[i].value)?
+                if l.cur == None {
+                    return Ok(None)
+                }
+                list.append(mut out, v)
+            }
+            out
+        }
+        Ascribe(value: v, ..) => return expr(m, c, mut l, v),
+        Moved(operand: v, ..) => return expr(m, c, mut l, v),
+        Format(..) | Explicit(..) => return refuse(m, e, "outside the subset"),
         Elements(items: items, ..) => {
             let Some(el) = types.element(c.tys, ty) else {
                 return refuse(m, e, "a list literal of a non-list")
@@ -574,15 +587,10 @@ fn expr(
             if bt == types.EXIT {
                 slice(v, 0, 1)
             } else {
-                let types.RecordOf(r) = c.tys[int.widen(bt)] else {
+                if !types.is_product(c.tys, bt) {
                     return refuse(m, e, "field of a non-record")
                 }
-                let fs = m.records[int.widen(r)].fields
-                let mut offset = 0u64
-                for i in 0u64 .. k {
-                    offset += words(m, c, c.field_ty[int.widen(fs.start) + i])
-                }
-                slice(v, offset, words(m, c, ty))
+                slice(v, offset_of(m, c, bt, k), words(m, c, ty))
             }
         }
         Index(base: b, index: i, ..) => {
@@ -1037,6 +1045,8 @@ fn call_expr(
             let bound = constant(mut l, (1u64 << types.width(ty)) - 1)
             runtime(mut l, "narrow", [values[0], bound], 1, true)
         }
+    } else if kind == check.SAME_WORDS {
+        values
     } else if kind == check.WRITE_BYTES {
         runtime(mut l, "write_bytes", [values[0]], 1, false)
     } else {
@@ -1105,18 +1115,24 @@ fn place(m: source.syntax.Module, c: check.Checked, x: source.syntax.ExprId) -> 
         Name(..) => Some((int.widen(c.target[int.widen(x.index)]), 0)),
         Field(base: b, ..) => {
             let (local, offset) = place(m, c, b)?
-            let types.RecordOf(r) = c.tys[int.widen(type_at(c, b))] else {
+            let bt = type_at(c, b)
+            if !types.is_product(c.tys, bt) {
                 return None
             }
-            let fs = m.records[int.widen(r)].fields
-            let mut more = 0u64
-            for i in 0u64 .. int.widen(c.target[int.widen(x.index)]) {
-                more += words(m, c, c.field_ty[int.widen(fs.start) + i])
-            }
-            Some((local, offset + more))
+            Some((local, offset + offset_of(m, c, bt, int.widen(c.target[int.widen(x.index)]))))
         }
         _ => None,
     }
+}
+
+// The first word of field or item `k` within a value of record or tuple type `t`.
+fn offset_of(m: source.syntax.Module, c: check.Checked, t: u32, k: u64) -> u64 {
+    let ps = types.payload(m, c.tys, c.field_ty, t, 0)
+    let mut offset = 0u64
+    for i in 0u64 .. k {
+        offset += words(m, c, ps[i])
+    }
+    offset
 }
 
 fn ret(mut l: Lower, r: List[ir.ValueId]) {
@@ -1362,6 +1378,18 @@ fn test(
             }
             jump(mut l, fail, list.new())
             l.cur = Some(matched)
+        }
+        source.syntax.TuplePattern(items: fs, ..) => {
+            let ps = types.items(c.tys, ty)
+            for f in int.widen(fs.start) .. ir.end(ir.Range(start: fs.start, len: fs.len)) {
+                let index: u64 = int.widen(c.pat_field[f])
+                let mut offset = 0u64
+                for i in 0u64 .. index {
+                    offset += words(m, c, ps[i])
+                }
+                let part = slice(v, offset, words(m, c, ps[index]))
+                test(m, c, mut l, m.pat_fields[f].pattern, part, fail, false)?
+            }
         }
     }
     Ok(())

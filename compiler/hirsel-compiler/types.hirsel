@@ -34,9 +34,13 @@ pub const WRITE_ERROR: u32 = 13
 // The core record `Exit { status: u8 }`.
 pub const EXIT: u32 = 14
 
-pub const FIRST_COMPOSITE: u64 = 15
+// Text: one pointer to the same list header a `Bytes` value has, holding UTF-8.
+pub const STRING: u32 = 15
 
-/// A type table row. Rows below FIRST_COMPOSITE are the fixed types above.
+pub const FIRST_COMPOSITE: u64 = 16
+
+/// A type table row. Rows below FIRST_COMPOSITE are the fixed types above. A tuple is a
+/// chain of rows: its first item, then the row of the tuple of the rest, or NO_TYPE.
 pub type TypeRow: key =
     Fixed
     | RecordOf(u32)
@@ -44,6 +48,7 @@ pub type TypeRow: key =
     | ListOf(u32)
     | OptionOf(u32)
     | ResultOf(ok: u32, err: u32)
+    | TupleOf(head: u32, rest: u32)
 
 pub fn is_integer(t: u32) -> bool {
     t == I64 || t >= U64 && t <= I32
@@ -95,6 +100,8 @@ pub fn type_text(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> String 
         "WriteError"
     } else if t == EXIT {
         "Exit"
+    } else if t == STRING {
+        "String"
     } else if t == NO_TYPE {
         "no type"
     } else {
@@ -104,6 +111,21 @@ pub fn type_text(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> String 
             ListOf(e) => "List[\(type_text(m, tys, e))]",
             OptionOf(e) => "Option[\(type_text(m, tys, e))]",
             ResultOf(ok: o, err: e) => "Result[\(type_text(m, tys, o)), \(type_text(m, tys, e))]",
+            TupleOf(..) => {
+                let xs = items(tys, t)
+                let mut out = "("
+                for i in 0u64 .. list.len(xs) {
+                    if i > 0 {
+                        out = "\(out), "
+                    }
+                    out = "\(out)\(type_text(m, tys, xs[i]))"
+                }
+                if list.len(xs) == 1 {
+                    "\(out),)"
+                } else {
+                    "\(out))"
+                }
+            }
             Fixed => "no type",
         }
     }
@@ -157,12 +179,13 @@ pub fn words(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t
                     b
                 }
         }
+        TupleOf(head: h, rest: r) => words(m, tys, field_ty, h) + words(m, tys, field_ty, r),
         Fixed => 0,
     }
 }
 
 /// The payload field types of tag `tag` of a sum, `Option` or `Result` type, in order;
-/// for a record, its field types.
+/// for a record or tuple, its field or item types.
 pub fn payload(
     m: source.syntax.Module,
     tys: List[TypeRow],
@@ -198,9 +221,37 @@ pub fn payload(
                 list.push(mut out, field_ty[i])
             }
         }
+        TupleOf(..) => return items(tys, t),
         _ => {}
     }
     out
+}
+
+/// The item types of a tuple type, in order; empty for any other type.
+pub fn items(tys: List[TypeRow], t: u32) -> List[u32] {
+    let mut out: List[u32] = list.new()
+    let mut at = t
+    while int.widen(at) >= FIRST_COMPOSITE {
+        let TupleOf(head: h, rest: r) = tys[int.widen(at)] else {
+            break
+        }
+        list.push(mut out, h)
+        at = r
+    }
+    out
+}
+
+/// Whether values of `t` are their fields' or items' words laid end to end: a record or
+/// a tuple.
+pub fn is_product(tys: List[TypeRow], t: u32) -> bool {
+    if int.widen(t) < FIRST_COMPOSITE {
+        return false
+    }
+    match tys[int.widen(t)] {
+        RecordOf(_) => true,
+        TupleOf(..) => true,
+        _ => false,
+    }
 }
 
 /// The number of tags of a sum, `Option` or `Result` type; zero for any other type.
@@ -237,6 +288,9 @@ pub fn plain(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t
             true
         }
         ListOf(_) => false,
+        TupleOf(head: h, rest: r) => {
+            plain(m, tys, field_ty, h) && (r == NO_TYPE || plain(m, tys, field_ty, r))
+        }
         SumOf(x) if !m.sums[int.widen(x)].key => false,
         _ => {
             for k in 0u32 .. tags(m, tys, t) {
@@ -276,6 +330,9 @@ pub fn sized(
             true
         }
         ListOf(_) => true,
+        TupleOf(head: h, rest: r) => {
+            sized(m, tys, field_ty, h, depth + 1) && sized(m, tys, field_ty, r, depth + 1)
+        }
         _ => {
             for k in 0u32 .. tags(m, tys, t) {
                 let ps = payload(m, tys, field_ty, t, k)
