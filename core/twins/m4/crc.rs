@@ -1,5 +1,3 @@
-//! R9 matched byte-table CRC-32C. No hardware acceleration or slicing table.
-//! The bit recurrence builds the table at compile time, independently of Hirsel's literals.
 // Carry the CRC between calls so neither compiler can hoist a repeated check.
 
 const fn table() -> [u32; 256] {

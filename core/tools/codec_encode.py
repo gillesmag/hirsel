@@ -1,16 +1,5 @@
 #!/usr/bin/env python3
-"""Codec encode against its Rust twin (core/twins/codec): rows and strings, LLVM release.
-
-Builds core/twins/codec/codec.hirsel with --release and the Rust twin with the twins'
-release profile, then measures instructions:u per element of one encode pass:
-(MODE 1 - MODE 0) / (N * R), the median of K samples on one CPU under the shared
-measurement lock. --check fails when Hirsel/Rust exceeds the ceiling on either row.
-
-The ceilings ratchet: main's ratios (2.75 rows, 2.16 strings, the encoders behind call
-boundaries) plus noise, so a regression fails while the row waits for an inlining rule that
-prices the encoders by their hot bodies (about 1.3); they drop when that rule lands. The twin
-is infallible (`extend_from_slice` aborts on OOM) where std.codec returns Capacity.
-"""
+"""Measure codec encode against its Rust twin in LLVM release mode."""
 import argparse, fcntl, json, os, statistics, subprocess, sys, time
 from pathlib import Path
 
@@ -48,7 +37,6 @@ manifest.write_text(json.dumps({'core': core, 'packages': [
      'dependencies': [core, std]}]}))
 hirsel = out / 'codec-hirsel'
 wait_load()
-# Keep the former 64 MiB default for the codec workloads.
 r = subprocess.run([str(a.builder.resolve()), 'build', '--inputs', str(manifest), '--entry', 'app@1/main/main', '--backend', 'llvm',
                     '--release', '--set', f'build.root_limit={64 << 20}', '--runtime', str(a.runtime.resolve()), '--grant', 'Stdout', '--store', str(out / 'store'),
                     '-o', str(hirsel)], cwd=ROOT, env=env, capture_output=True, text=True, timeout=900)

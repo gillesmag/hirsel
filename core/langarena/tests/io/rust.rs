@@ -1,7 +1,3 @@
-// Safe matched I/O baseline, std BufRead::read_line with a reused String / BufWriter.
-// Reviewed by the orchestrator, 2026-11-13.
-// Same 4096 capacity, same 65536 64-byte lines. Checked arithmetic requires
-// the measurement runner: opt3/opt0, overflow-checks=yes, codegen-units=1, no LTO.
 use std::io::{BufRead, BufReader, BufWriter, Write};
 fn main() {
     if let Some(path) = std::env::args().nth(1) {

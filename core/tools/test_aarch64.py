@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Exercise the acceptance verdict with incomplete facts-mode observations."""
 import contextlib
 import io
 import os

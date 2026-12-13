@@ -1,15 +1,9 @@
-//! STAGE commits and fork observations the store crash laws report on stdout.
 use super::{Bridge, Op};
 
-/// A writer COMMIT the live read law stages through stdout ("STAGE").
-/// It lands as the reader takes the terminal segment's fence: a writer
-/// that completed and released the fence, its bytes not yet durable (BL13).
 pub(super) struct StagedCommit {
     pub(super) segment: String,
     pub(super) at: usize,
     pub(super) frame: Vec<u8>,
-    /// With an END image: write and sync both. Without: write the frame
-    /// unsynced.
     pub(super) end: Option<Vec<u8>>,
     pub(super) takes_until_commit: u8,
 }
@@ -41,9 +35,6 @@ impl StagedCommit {
     }
 }
 
-/// N1: a writer's creation of `segment` that lands just after a reader read
-/// its HEADER short, followed by a second cut creating `successor`. Each
-/// image is a whole 72-byte HEADER, written and synced.
 pub(super) struct StagedCut {
     pub(super) segment: String,
     pub(super) header: Vec<u8>,
@@ -83,7 +74,6 @@ pub(super) struct ForkObservation {
     pub(super) child_returned: bool,
 }
 
-// Walk the segment's wire envelopes independently of the store reader.
 pub(super) fn fork_frame_start(frames: &[u8]) -> Option<usize> {
     let mut offset = 0;
     while frames.len() - offset >= 16 {
@@ -93,12 +83,8 @@ pub(super) fn fork_frame_start(frames: &[u8]) -> Option<usize> {
         let payload = frames.get(16..16 + len)?;
         if kind == 0x0013 {
             assert_eq!(frames[2..4], [1, 0]);
-            // AP19: id 1, parent 0, version 2, name "beta", then the §13.1 watermark.
             let fields = b"\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x04\0beta";
             let watermark = payload.strip_prefix(fields).expect("journal FORK fields");
-            // Stamps start at 1. Declaring rows stamps the catalog and collection map,
-            // then the cut writes one pack-list leaf. The first put reserves its
-            // AP6 interval across two levels, the collection map and the row leaf.
             let schema_pages = 2;
             let pack_list_pages = 1;
             let put_height = 2;
@@ -117,7 +103,6 @@ pub(super) fn fork_frame_start(frames: &[u8]) -> Option<usize> {
 }
 
 impl Bridge {
-    /// Lands the staged cut once, after the first read of its segment.
     pub(super) fn land_cut(&mut self, name: &str) {
         let Some(cut) = self.staged_cut.as_mut() else {
             return;
@@ -136,9 +121,6 @@ impl Bridge {
         assert!(self.apply(Op::SyncDir));
     }
 
-    /// Lands the staged COMMIT at the first fence take on its segment. The
-    /// frame overwrites the segment from the recovered end: a direct
-    /// segment is padded past its frames.
     pub(super) fn land_staged(&mut self, name: &str) {
         let Some(staged) = self.staged.as_mut() else {
             return;

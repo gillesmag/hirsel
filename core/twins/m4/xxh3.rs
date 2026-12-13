@@ -1,4 +1,3 @@
-//! R9's unmodified xxhash-rust streaming state; same image, update and digest count.
 fn main() {
     let loops: u64 = std::env::args().nth(1).unwrap().parse().unwrap();
     let image: Vec<u8> = (0u64..4096).map(|i| (i * 17 + 3) as u8).collect();

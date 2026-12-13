@@ -92,8 +92,6 @@ impl Editor {
         let end = self.diagnostics(uri, version, codes);
         self.event("checking");
         let stats = self.event("published");
-        // The member can publish other open files later in the same generation.
-        // Drain those messages before the next edit starts.
         self.barrier();
         run.sample(
             path,
@@ -200,8 +198,6 @@ pkg_v1.Package(name: "fixture.test/lib", version: "1.0.0", min_hirsel: "0.4.4", 
     editor.open(&dep_uri, TARGET);
     editor.barrier();
 
-    // Supersede a generation after it starts. The edit carries enough fresh
-    // input for the client to send the replacement while checking is in flight.
     let mut version = 2;
     let obsolete = format!("💥{}", "// superseded overlay\n".repeat(32_768));
     editor.change(&edit_uri, version, &obsolete);
@@ -241,8 +237,6 @@ pkg_v1.Package(name: "fixture.test/lib", version: "1.0.0", min_hirsel: "0.4.4", 
         );
     }
 
-    // The dependent keeps version 1 throughout. The rule and its clearance
-    // identify the publication even though the edited URI is another file.
     for i in 0..run.samples {
         let version = i64::try_from(2 + 2 * i).unwrap();
         editor.sample(

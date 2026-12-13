@@ -1,9 +1,3 @@
-//! Idiomatic twin of core/twins/codec/codec.hirsel: the std.codec format by hand.
-//! `codec WORK MODE N R`: WORK 0 is N rows {id: u64, owner: String, balance: i64}, 1 is
-//! N f64s, 2 is N strings, each one List; MODE 0 builds and encodes once, 1 also
-//! re-encodes R times, 2 also decodes R times with std.codec's checks (bounds,
-//! UTF-8, canonical NaN). Prints the same checksum as the Hirsel program; the check
-//! reads only the count and the last value, so a decode pass costs the decode alone.
 use std::env;
 
 struct Account {
@@ -170,7 +164,6 @@ fn main() {
         .collect();
     let (work, mode, n, r) = (a[0], a[1], a[2], a[3]);
     let v = match work {
-        // 3 is Hirsel's other route to the same bytes.
         0 | 3 => {
             let xs: Vec<Account> = (0..n)
                 .map(|k| Account {

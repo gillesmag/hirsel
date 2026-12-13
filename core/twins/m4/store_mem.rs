@@ -1,9 +1,3 @@
-//! R2's twin, R3's twin, and R1's in-place bound (STORE-SPEC v2.9 §6): BTreeMap<Vec<u8>, Vec<u8>>.
-//! R1 here keeps no old version, so it is a bound, never R1's target (store_pcopy.rs is).
-//! R3 does I3's per-call check as the store's `get` on a Snapshot does: one lookup of the
-//! table's catalog key in the snapshot's catalog map, whose entry must hold the handle's id.
-//! Account is id u64, balance i64, owner length u32 and "owner000": 28 bytes (main's codec since 07c3aa57: String counts are u32).
-//! Values carry schema number 0 (u16 LE), keys table id 1 (u32 BE) then u64 BE.
 use std::{
     collections::BTreeMap,
     io::{Read, Write},

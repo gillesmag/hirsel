@@ -1,4 +1,3 @@
-// Matched to files/main.hirsel (matched delegates to it). Independent review pending.
 // Stable safe Rust Read requires initialized bytes; its 4096-byte zero initialization
 // is reported separately from Hirsel's uninitialized read_into destination.
 #[path = "../matched_support.rs"]

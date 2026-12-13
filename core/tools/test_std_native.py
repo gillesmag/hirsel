@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Contract walker controls: selection, source oracle and unavailable-body reporting."""
 import contextlib
 import io
 import json

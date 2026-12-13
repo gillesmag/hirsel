@@ -1,5 +1,3 @@
-//! Segment barriers and their named failures. The persistence of an O_DSYNC
-//! write is a separate cut at which the write can fail.
 use super::window::APPEND_COMPLETION_FAILURE;
 use super::{
     Bridge, ORPHAN_END_SYNC_FAILURE, Op, Outcome, SECOND_SEGMENT_SHORT_WRITE,
@@ -11,8 +9,6 @@ pub(super) const NEXT_ENTRIES: u8 = 45;
 pub(super) const CLOSE_ENTRIES: u8 = 48;
 
 impl Bridge {
-    /// Counts one sync for journal-sync-count, explicit or carried by a
-    /// Durable or Direct write (§3.3b).
     pub(super) fn count_sync(&mut self, name: &str) {
         if self.phase == 1 && self.armed {
             let slot = if name.ends_with(".end") {
@@ -59,8 +55,6 @@ impl Bridge {
             1 => name.starts_with("j-") && !name.ends_with(".end"),
             2 => name.starts_with("j-") && name.ends_with(".end"),
             3 => name.starts_with("p-"),
-            // The runner's poison run: one frame per group, so the
-            // second armed segment sync carries the call's effect frame.
             SECOND_SEGMENT_SYNC_FAILURE
                 if self.phase == 1 && self.armed && is_segment(&name) && !self.crashed =>
             {
@@ -79,10 +73,7 @@ impl Bridge {
         {
             self.failed_syncs += 1;
             if self.sync_failure == 5 {
-                // Only the first seven bytes of B reached storage.
-                // A's successful sync is the only durable commit.
                 let torn = if self.files[&handle].mode == super::DIRECT {
-                    // Direct: the sector holding B's start lands, nothing else.
                     let sector = self.split_at / 512 * 512;
                     let new = self.fs.read(&name).unwrap();
                     let mut torn = self.fs.durable_inode(self.files[&handle].inode).to_vec();
@@ -118,8 +109,6 @@ impl Bridge {
         if let Some(start) = fork_start {
             let fork = self.fork_observation.as_ref().unwrap();
             if (2..=4).contains(&fork.image) {
-                // The write was issued, but the Store's sync did not
-                // succeed. W2 may retain a complete or torn write.
                 if fork.image == 3 {
                     let torn = self.fs.read(&name).unwrap()[..start + 7].to_vec();
                     self.fs.issue(&Op::Write(&name, &torn));
@@ -148,8 +137,6 @@ impl Bridge {
                 }
             }
             if first_crash {
-                // Both inode syncs have finished. Only the END name
-                // survives the first crash, before the directory sync.
                 self.fs.persist_name(&name);
                 if self.sync_failure == ORPHAN_END_SYNC_FAILURE {
                     self.orphan_end_path = Some(name);
@@ -212,7 +199,7 @@ impl Bridge {
             if data.len() - at < need {
                 break;
             }
-            data[at] = 0; // File
+            data[at] = 0;
             data[at + 1..at + 3].copy_from_slice(&(bytes.len() as u16).to_le_bytes());
             data[at + 3..at + need].copy_from_slice(bytes);
             at += need;

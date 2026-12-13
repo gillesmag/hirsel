@@ -1,21 +1,3 @@
-//! The memory store's target twin (STORE-SPEC v2.13 §6, Q3): the work the store must do per commit,
-//! over the persistent path-copying B+ tree with the spec's fan-out in `store_tree.rs` (which states
-//! the layout, what is shared, and the work per commit, put and fetch).
-//!
-//! `m4-store-pcopy R1 <gate>`: R1. 100,000 commits, each putting Account k = i and fetching it back.
-//! Prints `DONE 5000750000 <ns>`. After the gate: version 100,000, 100,000 rows, and the account at
-//! 110 B per row (§1.11: 62 + key 12 → 16 + value 30 → 32).
-//!
-//! `m4-store-pcopy 0|1|3 <gate>`: the indexed overwrite (store-build-1010's `index_bench.hirsel`,
-//! ticket 5052). Table "accounts" with 0, 1 or 3 indexes on `id % 4`; 100,000 Accounts populated
-//! (k, balance k) before READY; then 10,000 commits each putting Account k = 0..9999 with balance
-//! k + 100,000 and returning the balance, no fetch. Each overwrite decodes the replaced row and
-//! compares each index's old and new key (equal here, so no index entry is written, J1). Prints
-//! `DONE 1049995000 <ns>`. After the gate: every overwritten row read back, 100,000 × (1 + indexes)
-//! tree rows, version 110,000, and the account at 110 + 86 × indexes B per row.
-//!
-//! Account is id u64, balance i64, owner length u32 and "owner000": 28 bytes (main's codec since 07c3aa57: String counts are u32). Values carry schema
-//! number 0 (u16 LE), keys table id 1 (u32 BE) then u64 BE, as store_mem.rs.
 #[path = "store_tree.rs"]
 #[allow(
     dead_code,

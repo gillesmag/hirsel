@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""M #4 ACE/B3 bounded-exhaustive crash workload enumeration (<= 3 ops)
-over the existing W2 cut and sector-damage machinery (store_crash_tests.py).
-"""
+"""Run bounded-exhaustive crash workload enumeration for Store."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -25,8 +23,6 @@ from store_crash_tests import (
 )
 from store_tests import crash_inputs
 
-# 15-operation store alphabet covering inline/blob puts, deletes, checkpoints,
-# pins, branches, cells, logs, trims, schema migrations, and durability syncs.
 OPS = (
     'put_a', 'put_b', 'del_a', 'blob', 'cut',
     'pin', 'unpin', 'fork', 'put_branch', 'del_branch',
@@ -47,13 +43,10 @@ class PreState:
 
 
 def apply_precondition(state: PreState, op: str):
-    """Return the next abstract precondition state, or None if `op` is ill-formed
-    or symmetric/redundant from `state`."""
     if op == 'put_a':
         return PreState(True, state.has_b, state.pinned, state.branched,
                         state.log_len, state.has_schema, True, True)
     if op == 'put_b':
-        # Key symmetry: populate key 0 before key 1.
         if not state.has_a and not state.has_b:
             return None
         return PreState(state.has_a, True, state.pinned, state.branched,
@@ -121,7 +114,6 @@ def apply_precondition(state: PreState, op: str):
 
 
 def enumerate_workloads(max_len=3):
-    """Bounded-exhaustive DFS of every valid workload of length 1..=max_len."""
     workloads = []
 
     def dfs(seq, state):

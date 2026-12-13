@@ -1,5 +1,3 @@
-// LAYOUT family 2: exclusive updates, generation-checked churn, Rc snapshots and Arc
-// snapshots are distinct entry points. Single task, no hash table or hidden thread.
 type Node {
     value: u64,
     edge: u32
@@ -181,8 +179,6 @@ pub fn arc_main(out: Stdout) -> Result[(), Exit] waits {
     show(out, snapshots_arc(graph_inputs.SNAPSHOT_NODES, graph_inputs.SNAPSHOT_VERSIONS))
 }
 
-// Hand-derived: exclusive 0+1+2+3 +4*2 =14; churn final sum14 +8 stale probes=22;
-// Three-node snapshots sum5,7,9: two copied nodes increase per version, total21.
 pub fn small_law() -> bool {
     result.unwrap(exclusive(4, 2)) == 14
         && result.unwrap(churn(4, 2)) == 22
@@ -190,12 +186,6 @@ pub fn small_law() -> bool {
         && result.unwrap(snapshots_arc(3, 3)) == 21
 }
 
-// Logical charge-v1 laws, independent of native layout and Option niche decisions.
-// Node is8+4=12; Slot[Node] is8+max(8+12,16)=28; Id is24.
-// A snapshot node charges 8 + Option[Rc](16) + count(8) = 32 bytes.
-// Releasing the initial 33-node prefix leaves 31 shared nodes and 256*33 copied
-// nodes. Add the 256 eight-byte holders: (31+256*33)*32 +256*8 = 273376.
-// Exact budgets admit; one byte less must refuse. The bound includes the full lifetime.
 const SNAPSHOT_BUDGET: u64 = (31 + 256 * 33) * 32 + 256 * 8
 
 pub fn charges_main(out: Stdout) -> Result[(), Exit] waits {
@@ -306,7 +296,6 @@ pub fn lifetime_main(out: Stdout) -> Result[(), Exit] waits {
 
 // expect: run exclusive_refusal() = true
 pub fn exclusive_refusal() -> bool {
-    // Four plain (u64,u32) nodes charge48, independent of physical padding.
     let exact = match (
         bound bytes 48 {
             exclusive(4, 2)
@@ -330,7 +319,6 @@ pub fn exclusive_refusal() -> bool {
 
 // expect: run churn_refusal_and_refund() = true
 pub fn churn_refusal_and_refund() -> bool {
-    // Four slots charge112; four Id holders charge96, total208.
     let exact = match (
         bound bytes 208 {
             churn(4, 2)
@@ -345,7 +333,6 @@ pub fn churn_refusal_and_refund() -> bool {
                 Error(c) => c.requested == 96 && c.available == 95,
                 _ => false
             }
-            // The admitted pool was destroyed, so a new192-byte list fits.
             denied && result.unwrap(exclusive(16, 0)) == 120
         },
     )
@@ -354,7 +341,6 @@ pub fn churn_refusal_and_refund() -> bool {
 
 // expect: run rc_refusal_and_refund() = true
 pub fn rc_refusal_and_refund() -> bool {
-    // One shared suffix +3 versions of2 copied nodes, each charge32; holders24.
     let exact = match (
         bound bytes 248 {
             snapshots_rc(3, 3)
@@ -576,9 +562,6 @@ pub fn arc_capacity_main(out: Stdout) -> Result[(), Exit] waits {
     )
 }
 
-// Every sub-budget of the three-node/three-snapshot case must refuse at the next
-// hand-derived admission. Prefixes: nodes0/32/64; holders96; copied nodes120/152;
-// first prefix is released, second version fits184; final copied nodes184/216.
 // expect: run snapshot_admission_prefixes() = true
 pub fn snapshot_admission_prefixes() -> bool {
     for cap in 0u64 .. 248 {

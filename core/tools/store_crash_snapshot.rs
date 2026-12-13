@@ -1,10 +1,3 @@
-//! Dump and load durable W2 filesystem snapshots for T7 cross-build reopen.
-//!
-//! When `HIRSEL_W2_DUMP_DIR` is set, the post-restart durable image at phase 2
-//! is written to `<dir>/fs/` alongside `<dir>/meta.txt` (`acked`, `floor`,
-//! `events`). When `HIRSEL_W2_LOAD_DIR` is set, `store_crash.c` loads that
-//! image into a fresh bridge and runs only phase 2 (`read`) under the current
-//! build.
 use std::{
     ffi::c_void,
     fs,
@@ -134,8 +127,6 @@ impl Bridge {
     }
 }
 
-/// Load a dumped W2 durable snapshot into a fresh bridge before phase 2 (`read`).
-///
 /// # Safety
 /// `p` is live and exclusively owned by the wrapper before any run; `dir` points
 /// to `len` valid UTF-8 bytes.

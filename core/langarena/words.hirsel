@@ -1,9 +1,7 @@
-// kostya/LangArena 3c9f84d benchmarks/words.rs:32-73.
-// Owned keys because core Map cannot retain slices into the input String.
+// Owned keys: core Map cannot retain slices into input String.
 fn tally(source: String) -> Result[u32, helper.Error] {
     let mut frequencies: Map[String, u32] = map.new()
     let mut at: u64 = 0
-    // The generator emits only a-z and space, so split on literal spaces.
     while let Some((word, next)) = string.next_split(source, at, " ") {
         at = next
         if string.byte_len(word) == 0 {

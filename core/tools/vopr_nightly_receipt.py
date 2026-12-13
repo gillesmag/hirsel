@@ -1,5 +1,3 @@
-"""Append the outcome of one nightly run, including runs that never dispatched."""
-
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import fcntl
@@ -25,15 +23,13 @@ STORE_CRASH_PROBES = {
     "crash before the rename": "power-cut-before-rename",
     "crash after the rename": "power-cut-after-rename",
 }
-# The Store generator continues each command with probability 0.99, giving
-# about 53% at depth 64. Use a 40% floor for this pilot.
 CASE_COVERAGE_FLOORS = {("store@1/store/test_model", "64 or more commands"): 0.40}
 
 
 def coverage_decision(hits, cases, floor):
     if not cases:
         return "insufficient-evidence"
-    z = 1.959963984540054  # Two-sided 95% Wilson score interval.
+    z = 1.959963984540054
     rate = hits / cases
     correction = z * z / cases
     center = (rate + correction / 2) / (1 + correction)
@@ -179,8 +175,6 @@ def summarize(run, manifest, commit):
                "hits": count["hits"], "true_calls": count["true_calls"]}
         if label in declared.get(law, {}):
             rare = declared[law][label]
-            # A night with no seed results has no reach evidence. Its dispatch
-            # receipt carries the failure.
             missed = (frequency_missed(row["hits"], row["runs"])
                       and counts["seeds_executed"] > 0)
             row.update(rare=rare, divisor=PROBE_DIVISOR, severity=(30 if rare else 40) if missed else None)

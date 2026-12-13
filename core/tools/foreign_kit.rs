@@ -1,4 +1,3 @@
-//! Bind the reviewed native archives to the distribution's shipped Linux kit.
 #[path = "../../crates/hirsel-core-driver/src/tool_inputs/kit_identity.rs"]
 mod kit_identity;
 

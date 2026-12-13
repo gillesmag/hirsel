@@ -1,4 +1,3 @@
-"""CPU assignments and Linux SMT activity for benchmark runners."""
 import argparse
 from contextlib import contextmanager
 import json
@@ -20,7 +19,6 @@ def positive_int(value):
 
 
 def cpu_list(value):
-    """Parse the Linux CPU list syntax (for example, 2-3,8)."""
     cpus = {}
     for part in value.split(","):
         match = re.fullmatch(r"([0-9]+)(?:-([0-9]+))?", part)

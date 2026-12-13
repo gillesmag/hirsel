@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Build and run one Hirsel entry on the evaluator or a native engine.
-
-Shared by the std contract walker (std_native.py) and the containment fuzz driver
-(containment_fuzz.py): the resident evaluator, the source manifest and the native build.
-"""
 import contextlib
 import json
 import os
@@ -24,7 +19,6 @@ except ModuleNotFoundError:
 
 
 def fixture_source(file):
-    """A contract file's source, with its generated vectors when it opts in."""
     source = file.read_text()
     if source.startswith('// test-vectors\n'):
         generator = file.parent / 'vectors' / file.stem / 'generate.py'
@@ -33,7 +27,6 @@ def fixture_source(file):
 
 
 class Evaluator:
-    """One checked-product store per gate, one fresh evaluator world per request."""
     def __init__(self, binary, env=None):
         self.binary = binary
         self.errors = tempfile.TemporaryFile()
@@ -58,7 +51,6 @@ class Evaluator:
         if compiler_worker is not None:
             request["compiler_worker"] = str(compiler_worker)
         if events:
-            # CONC-10 events are recorded only on request (22f95498).
             request["events"] = True
         if instructions is not None:
             request["instructions"] = instructions
@@ -122,7 +114,6 @@ def source_manifest(root, package, modules, source, *, replace=False):
 
 
 def command_envelope(result, command):
-    """Read a v2 CLI envelope and verify it describes this process exit."""
     try:
         envelope = json.loads(result.stdout)
     except ValueError:
@@ -140,9 +131,6 @@ def command_envelope(result, command):
 
 
 def build_result(stdout):
-    """The `result` of the v2 envelope `hirsel check`, `build` and `image` print with
-    `--json` (docs/spec/cli.md, "Checking packages" and "Building packages"), with
-    top-level `diagnostics` projected by kind for contract helpers."""
     document = json.loads(stdout)
     result = document.get('result')
     if result is None:
@@ -172,8 +160,6 @@ WAIT_LOAD_S = 1800
 
 
 def wait_load(limit_s=WAIT_LOAD_S):
-    """Wait until the host's 1-minute load is at most 32. Raise TimeoutError after `limit_s` seconds,
-    so a busy host fails the step instead of stalling it before any deadline starts."""
     deadline = time.monotonic() + limit_s
     printed = False
     while (load := os.getloadavg()[0]) > 32:
@@ -187,8 +173,6 @@ def wait_load(limit_s=WAIT_LOAD_S):
 
 def native_build(compiler, runtime, inputs, entry, backend, store, output, *, limit, release=False,
                  grants=(), directory=None, cc=None, cwd=None, progress=None):
-    """Build `entry` of a source manifest natively, reading the manifest's core sources.
-    `directory` grants the entry's Dir parameter (R3: a build grants every entry parameter)."""
     command = [str(compiler), 'build', '--source-core', '--inputs', str(inputs), '--entry', entry,
                '--backend', backend, '--runtime', str(runtime), '--store', str(store),
                '--json', '--set', f'build.root_limit={limit}', '-o', str(output)]

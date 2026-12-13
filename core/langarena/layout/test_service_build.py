@@ -1,4 +1,3 @@
-"""The JSON family runtime budget uses the checked Rust twin's count."""
 import json
 from pathlib import Path
 import sys

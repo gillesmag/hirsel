@@ -1,4 +1,3 @@
-/* Private host ABI fixture. Prefixes and cleanup operations use the real host. */
 #include "fault_fixture.h"
 #include <errno.h>
 #include <stdio.h>

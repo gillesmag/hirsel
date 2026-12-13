@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Separate diagnostic peaks; never replace shipping instruction/RSS samples.
-
-Hirsel uses the optional MEM-19 observer, including startup reservations. Rust
-uses Massif's requested live heap, with stacks/admin bytes excluded and zero
-peak inaccuracy. Neither diagnostic run supplies a performance counter.
-"""
+"""Collect diagnostic peak-memory samples for layout workloads."""
 import argparse
 import fcntl
 import json
@@ -22,7 +17,6 @@ from run import PHASES, manifest
 
 
 def massif_peak(source):
-    """Massif's zero-inaccuracy peak is retained when ordinary snapshots thin."""
     values = re.findall(r'^mem_heap_B=(\d+)$', source, re.M)
     if not values or not re.search(r'^heap_tree=peak$', source, re.M):
         raise ValueError('Massif did not record a heap peak')
@@ -30,7 +24,6 @@ def massif_peak(source):
 
 
 def execute(command, stem):
-    # Use the same shared serial slot as performance runs, without collecting I/RSS.
     with open('/tmp/hirsel-langarena-measure.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         std_native.wait_load()
@@ -51,7 +44,6 @@ def observed(args, inputs, entry, label, backend, expected, directory=None):
                '--logical-charge-report', str(report), '--store', str(args.out / 'store'),
                '--json', '-o', str(stem)]
     if backend == 'llvm':
-        # Keep the former 64 MiB default across the peak-memory fixtures.
         command.extend(['--release', '--set', f'build.root_limit={64 << 20}'])
     if label.startswith('layout-'):
         command += ['--grant', 'Stdout']
@@ -151,7 +143,7 @@ def main():
     if 'rust' in groups:
         for phase in args.phase or PHASES:
             if phase in ['charges', 'json_reject', 'json_capacity']:
-                continue  # These contracts have no Rust-equivalent workload.
+                continue
             for side in ['json_matched', 'json_serde'] if phase.startswith('json_') else ['rust']:
                 save(rust_heap(args, phase, side))
     return int(any(row['status'] != 'pass' for row in rows))

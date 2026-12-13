@@ -1,30 +1,3 @@
-//! The store's in-memory work per commit, shared by `store_pcopy.rs` (R1, the indexed overwrite) and
-//! `store_journal.rs` (R4, R5) through `#[path]`: a persistent path-copying B+ tree with the spec's
-//! fan-out, a transaction over it, and `run` (STORE-SPEC v2.13 §1.2, §1.11, §3.1, §6 Q3).
-//!
-//! Node layout. A node is one `Arc<Node>` holding its id and one vector. `Kind::Leaf(Vec<Arc<Entry>>)`
-//! holds 16 to 32 rows in key order; a row is one `Arc<Entry>` owning its key and value bytes
-//! (`Box<[u8]>` each), as std.omap's one canonical `Arc[Entry[K, V]]` per row (998).
-//! `Kind::Branch(Vec<Child>)` holds 16 to 32 children; a `Child` is its subtree's minimum row (the
-//! same `Arc<Entry>` the leaf holds) and an `Arc<Node>`. Only the root may hold fewer. A node that
-//! reaches 33 splits into 16 and 17, as std.omap's `split_leaves` and `split_branches` do, so the
-//! two trees have the same depth and copy the same path per put.
-//!
-//! What is shared. A put copies the nodes on the path from the root to the leaf (new vectors whose
-//! untouched elements are one `Arc` count increment each) and nothing else: every other node, every
-//! row, and the catalog tree are shared with the base version. Each new node takes the next id from
-//! the Db's counter (§3.1 step 2). The transaction keeps the base roots until publish, so the copy
-//! is never skipped, and publish drops them, which drops the old path's nodes and their counts.
-//!
-//! Per commit (§3.1): one wall-clock read (`at`, in ms, never below the last commit's), the body under
-//! `catch_unwind` (isolate), the journal's COMMIT encode when the store has one (none in memory, Q2),
-//! the resident check counting the frames in flight (§1.11), publish at version + 1, then the
-//! hand-off. Per put: the write check (I3: the table's catalog entry holds its id and schema epoch),
-//! encode, the key and value limits, the COMMIT size against `Limit(Transaction)` by arithmetic (U1,
-//! both modes, L29), the path copy, the op-list entry (one per key, replacing an earlier one), I4's
-//! account update with the replaced entry's size from the insert (v2.10 T2), and each index's entry
-//! (J1: none when the old and new index keys are byte-equal). Per fetch: the read check (I3: the id),
-//! the lookup, the `Point` record of the data-tree key, and the decode.
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::Arc,
@@ -94,7 +67,6 @@ fn split<T>(ids: &mut u64, mut xs: Vec<T>, wrap: fn(Vec<T>) -> Kind, low: fn(&T)
         },
     )
 }
-/// The new node for `n` with `e` put, and the entry it replaced. `n` is not changed.
 fn insert(ids: &mut u64, n: &Node, e: Row) -> (Ins, Option<Row>) {
     match &n.kind {
         Kind::Leaf(es) => match es.binary_search_by(|x| (*x.key).cmp(&e.key)) {
@@ -157,8 +129,6 @@ fn put_root(ids: &mut u64, root: &Arc<Node>, e: Row) -> (Arc<Node>, Option<Row>)
 pub fn leaf(ids: &mut u64, rows: Vec<Row>) -> Arc<Node> {
     node(ids, Kind::Leaf(rows))
 }
-/// Rows in key order, checking §1.2's fan-out on every node but the root and that every node id was
-/// issued by the counter (outside the timed phase).
 pub fn walk(n: &Node, root: bool, issued: u64, prev: &mut Option<Row>, out: &mut Vec<Row>) {
     let len = match &n.kind {
         Kind::Leaf(es) => es.len(),
@@ -195,7 +165,6 @@ pub struct Db {
     pub ids: u64,
     pub at: u64,
 }
-/// An index on `id % 4`-style extractors: §1.2's erased `by` and its `Key[u64]` (8 bytes BE).
 pub struct Index {
     pub id: u32,
     pub by: fn(&Account) -> u64,
@@ -214,8 +183,6 @@ pub enum Error {
     Capacity { requested: u64, available: u64 },
     Panicked,
 }
-/// The op list: one entry per data-tree key, the last write winning (§2.4). A put holds the tree's
-/// own row; a delete holds its key.
 pub enum Op {
     Put(Row),
     Delete(Bytes),
@@ -227,7 +194,6 @@ impl Op {
             Op::Delete(k) => k,
         }
     }
-    /// The op's bytes in a COMMIT payload (§2.4): tag, then the key and value blobs.
     fn size(&self) -> u64 {
         match self {
             Op::Put(r) => 9 + r.key.len() as u64 + r.value.len() as u64,
@@ -249,7 +215,6 @@ pub struct Tx {
     reads: Vec<ReadRec>,
     delta: i64,
     ids: u64,
-    /// The COMMIT frame's size so far: head 16, branch, version, at, sections, tag and op count (42).
     pub frame_bytes: u64,
 }
 pub struct Done<T> {
@@ -259,8 +224,6 @@ pub struct Done<T> {
     pub ticket: u64,
     pub reads: Vec<ReadRec>,
 }
-/// What `run` hands a commit after its body: the memory store encodes nothing (Q2); the journal
-/// encodes the COMMIT, counts it in flight and sends it after publish (§3.1 steps 3 to 5).
 pub trait Journal {
     fn poll(&mut self) {}
     fn encode(&mut self, _ops: &mut Vec<Op>, _version: u64, _at: u64, _bytes: u64) -> u64 {
@@ -269,7 +232,6 @@ pub trait Journal {
     fn inflight(&self) -> u64 {
         0
     }
-    /// The ticket's sequence number.
     fn send(&mut self, version: u64) -> u64 {
         version
     }
@@ -277,7 +239,6 @@ pub trait Journal {
 pub struct Memory;
 impl Journal for Memory {}
 
-/// §1.11: two `Bytes` handles, each one's storage rounded up to 8, and the node share.
 pub fn entry(k: usize, v: usize) -> i64 {
     i64::try_from(62 + k.next_multiple_of(8) + v.next_multiple_of(8)).unwrap()
 }
@@ -331,7 +292,6 @@ pub fn run<T, J: Journal>(
     })
 }
 
-/// The catalog value's prefix (§2.4): kind u8, id u32, owner u32, schema epoch u64, all LE.
 pub fn catalog_value(kind: u8, id: u32, owner: u32, epoch: u64) -> Bytes {
     let mut b = Vec::with_capacity(17);
     b.push(kind);
@@ -343,14 +303,12 @@ pub fn catalog_value(kind: u8, id: u32, owner: u32, epoch: u64) -> Bytes {
 fn catalog_id(v: &[u8]) -> u32 {
     u32::from_le_bytes(v[1..5].try_into().unwrap())
 }
-/// I3 on a read: the handle's id is live in the catalog of the roots it reads.
 fn readable(roots: &Roots, catalog_key: &[u8], id: u32) -> Result<(), Error> {
     match get(&roots.catalog, catalog_key) {
         Some(e) if catalog_id(&e.value) == id => Ok(()),
         _ => Err(Error::Stale(id)),
     }
 }
-/// I3 on a write: the id is live and the Table holds every index the catalog lists (its epoch).
 fn writable(roots: &Roots, t: &Table) -> Result<(), Error> {
     if !t.complete {
         return Err(Error::Stale(t.id));
@@ -368,8 +326,6 @@ fn logical_key(id: u32, key: &[u8]) -> Bytes {
     b.extend_from_slice(key);
     b.into_boxed_slice()
 }
-/// One data-tree write: the limits, the COMMIT size, the path copy, the op list and I4. Returns the
-/// replaced row.
 fn put_logical_key(tx: &mut Tx, key: Bytes, value: Bytes) -> Result<Option<Row>, Error> {
     if key.len() > 4096 {
         return Err(Error::Limit("Key"));
@@ -439,7 +395,6 @@ pub struct Account {
     pub owner: String,
     pub balance: i64,
 }
-/// Schema number 0 (u16 LE), then id u64, balance i64, owner length u32 (main's codec since 07c3aa57) and the owner's bytes: 30 bytes.
 pub fn encode(a: &Account) -> Vec<u8> {
     let mut b = Vec::with_capacity(30);
     b.extend_from_slice(&0u16.to_le_bytes());
@@ -459,8 +414,6 @@ pub fn decode(b: &[u8]) -> Account {
     Account { id, owner, balance }
 }
 
-/// A store with table "accounts" (id 1) and `indexes` indexes named i0, i1, i2 (ids 2 onward, each
-/// raising the table's schema epoch by one, as an index declaration does). Returns the Db and the Table.
 pub fn open(indexes: &[fn(&Account) -> u64]) -> (Db, Table) {
     let mut ids = 0;
     let epoch = 1 + indexes.len() as u64;
@@ -505,7 +458,6 @@ pub fn open(indexes: &[fn(&Account) -> u64]) -> (Db, Table) {
     };
     (db, t)
 }
-/// The data tree's rows, checked (fan-out, order, node ids).
 pub fn rows(db: &Db) -> Vec<Row> {
     let mut out = Vec::new();
     walk(&db.head.data, true, db.ids, &mut None, &mut out);

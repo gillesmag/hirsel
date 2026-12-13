@@ -1,8 +1,4 @@
-// Reviewed-by: langs-numeric-920 2026-11-13; same13 hand byte matchers, non-overlap scanning, owned tally keys/u64 counts and generated input. Overflow checks required.
-// Literal alternatives use borrowed Cow carriers with owned-form cleanup, matching zero-capacity Hirsel String literals; delta approved by langs-numeric-920 2026-11-13; borrowed literals retain the owned-form carrier and cleanup.
-// Matched twin of log_parser.hirsel. Reviewed below.
-// kostya/LangArena3c9f84d benchmarks/log_parser.rs:12-149.
-// Same 13 byte matchers and leftmost non-overlapping scans, owned tally keys.
+// Reviewed-by: langs-numeric-920
 mod text_support;
 use std::borrow::Cow;
 use std::collections::HashMap;

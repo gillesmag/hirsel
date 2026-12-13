@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SEM-10 check values for the std codec and Store declaration laws."""
+"""Print check values for std codec and Store declaration laws."""
 
 import argparse
 import hashlib
@@ -62,7 +62,6 @@ def nominal(family, path, *entries):
     return node(family, text(path) + u32(len(entries)) + b"".join(entries))
 
 
-# SEM-10 list rule 2: a List of zero-byte elements has no encoding.
 LIST = 2
 U8 = outside(builtin("u8"))
 U64 = outside(builtin("u64"))
@@ -77,7 +76,6 @@ def default_record(path, default):
 
 
 def tree(path):
-    # In both app and core/std tests, compare the full PROG-9 type texts.
     named = path + "DTree"
     wrapped = f"core@1/core/List[{named}]"
     order = sorted([named, wrapped])

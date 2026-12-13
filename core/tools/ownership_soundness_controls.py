@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Curated negative controls for the Hirsel ownership soundness fuzzer.
-
-Every entry is a program the checker must refuse with the named rule: aliasing, move, escape and
-capability controls, plus the controls of the six feature families in
-ownership_soundness_features.py.
-"""
 from dataclasses import dataclass
 
 from ownership_soundness_features import FEATURE_CONTROLS
@@ -20,7 +14,6 @@ class NegativeControl:
 
 
 NEGATIVE_CONTROLS: tuple[NegativeControl, ...] = (
-    # (a) Aliasing mut views & disjoint-field splits
     NegativeControl(
         'alias_mut_mut_same_list', 'aliasing', ('OWN-9',),
         'fn two(mut a: List[u64], mut b: List[u64]) { list.push(mut a, 1); list.push(mut b, 2) }\n'
@@ -74,7 +67,6 @@ NEGATIVE_CONTROLS: tuple[NegativeControl, ...] = (
         'type Boxed: shareable { n: u64 }\n'
         'fn bad(mut b: Box[Rc[Boxed]]) { b.n = 1 }\n',
     ),
-    # (b) Use-after-move (take)
     NegativeControl(
         'move_simple_use_after_let', 'move', ('OWN-5',),
         'fn bad(take s: String) -> String { let t = s; s }\n',
@@ -134,7 +126,6 @@ NEGATIVE_CONTROLS: tuple[NegativeControl, ...] = (
         '  let _: Result[String, (code.TakeError, Held)] = code.take_as(take h)\n'
         '  let _: Result[u64, (code.TakeError, Held)] = code.take_as(take h)\n  0u64\n}\n',
     ),
-    # (c) Escaping scoped borrows / handles / non-send / non-cross
     NegativeControl(
         'escape_view_block_local', 'escape', ('OWN-10',),
         'fn bad() -> u64 { string.byte_len({ let s = string.new(); view s }) }\n',
@@ -217,7 +208,6 @@ NEGATIVE_CONTROLS: tuple[NegativeControl, ...] = (
         'escape_region_text_out', 'escape', ('MEM-6',),
         'fn bad() -> Text { region r { text.copy_in(r, "hi") } }\n',
     ),
-    # (d) Capability capture & ambient leakage
     NegativeControl(
         'cap_missing_clock_arg', 'capability', ('CAP-1',),
         'fn bad() -> u64 { host.mono_ns() }\n',

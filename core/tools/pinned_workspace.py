@@ -1,4 +1,3 @@
-"""Stage pinned Git sources for jobs that need tests, scripts, assets or vectors."""
 from pathlib import Path
 import re
 import subprocess
@@ -16,11 +15,10 @@ REALTIME = ROOT / 'core/programs/realtime_cohort'
 
 
 def repositories(pinset, compiler):
-    """Group exact package bindings by Git repository and commit."""
     groups = {}
     for alias, pin in hcfg.package(pinset, compiler)['dependencies'].items():
         if 'root' not in pin:
-            continue  # a toolchain binding, as the cohort's std
+            continue
         locator = pin.get('locator', {})
         if locator.get('case') != 'Git':
             raise ValueError(f'{pinset}: {alias} is not one exact Git member binding')
@@ -40,7 +38,6 @@ def repositories(pinset, compiler):
 
 
 def checkout_revision(stage, url, rev, *, env=None):
-    """Fetch one exact commit into a run-owned workspace."""
     if not re.fullmatch(r'[0-9a-f]{40}', rev):
         raise ValueError(f'{url}: {rev!r} is not a full commit')
     stage.mkdir(parents=True)
@@ -66,12 +63,10 @@ def stage_members(stage, revision, members, compiler):
 
 
 def fetch_workspace(compiler, checkout, *options, env=None):
-    """Fetch exact manifest pins and record this toolchain's edges in the run-owned lock."""
     subprocess.run([compiler, 'fetch', checkout, *options], check=True, env=env, stdout=sys.stderr)
 
 
 def stage(pinset, stage, compiler=None, *, fetch=False):
-    """Stage each pinned commit once, keyed by member directory or standalone package alias."""
     sources = {}
     for index, (revision, members) in enumerate(repositories(pinset, compiler).items()):
         checkout = stage / str(index)
@@ -88,7 +83,6 @@ def stage(pinset, stage, compiler=None, *, fetch=False):
 
 
 def stage_repository(directory, compiler, name, alias, cohort):
-    """Return the checkout and package paths for `alias`."""
     matches = [(revision, members) for revision, members in repositories(cohort, compiler).items()
                if alias in members]
     if not matches:
@@ -107,12 +101,10 @@ def stage_repository(directory, compiler, name, alias, cohort):
 
 
 def realtime(directory, compiler, cohort=REALTIME):
-    """Return the pinned realtime checkout, staged once under `directory`."""
     checkout, _ = stage_repository(directory, compiler, 'realtime', 'dtls', cohort)
     return checkout
 
 
 def quic(directory, compiler, cohort=REALTIME):
-    """Return the pinned QUIC source directory, staged once under `directory`."""
     _, package = stage_repository(directory, compiler, 'quic', 'quic', cohort)
     return package

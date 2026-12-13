@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the disk-backed SDK recovery Place and run the client laws over loopback."""
+"""Run disk-backed SDK recovery laws over loopback."""
 
 import argparse
 import json

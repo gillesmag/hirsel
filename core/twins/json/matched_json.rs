@@ -1,4 +1,3 @@
-//! std.json's packed W=u32 layout and two-pass parser, without temporary JSON trees.
 use crate::matched_sort::{Compare, library_sort};
 use crate::support::*;
 use std::cmp::Ordering;

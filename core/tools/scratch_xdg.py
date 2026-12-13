@@ -1,5 +1,3 @@
-"""Pair a private cache with the state directory that holds Hirsel's store key."""
-
 from pathlib import Path
 
 

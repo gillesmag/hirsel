@@ -1,5 +1,4 @@
-// Reviewed-by: twin-review-925, 2026-11-14. Generated valid phases/lifetime and malformed probes approved; Capacity and recording-sink controls excluded.
-// Safe std-only Rust; checked arithmetic; u32 edges, full u64 identity/generation/index.
+// Reviewed-by: twin-review-925,
 use std::{
     rc::Rc,
     sync::{
@@ -19,8 +18,6 @@ struct Id {
     index: u64,
     generation: u64,
 }
-// Idiomatic generational arena: separate live payloads, generations and free indices.
-// Same full generation and pool-identity checks as the matched intrusive arena.
 struct Pool {
     me: u64,
     nodes: Vec<Option<Node>>,

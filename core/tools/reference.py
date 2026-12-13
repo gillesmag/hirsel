@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Independent Python specifications and fixture writer. Never invokes a twin or Hirsel.
-Run with --write only when intentionally changing the corpus contract.
-"""
+"""Generate independent corpus reference fixtures."""
 import argparse
 from collections import OrderedDict
 import json
@@ -61,18 +59,14 @@ def json_ref(text, variant):
     error = None
     for i, line in enumerate(lines[1:], 1):
         trace += [f'acquire=document{i}']
-        # The fixture fixes this preorder admission before the third node is read.
         if variant == f'capacity:document{i}.node3':
             error = f'Capacity@document{i}.node3'
         else:
             try:
                 doc = json.loads(line)
-                # Corpus numeric lexemes are canonical integers or -2.5. No float-format oracle coupling.
                 if '1e999' in line:
                     error = f'InvalidNumber@document{i}'
                 elif variant == f'capacity:document{i}.blob':
-                    # The matched reservation is reached only after sizing accepts
-                    # the entire document; it precedes every publication write.
                     error = f'Capacity@document{i}.blob'
                 else:
                     p = doc
@@ -102,7 +96,6 @@ def json_ref(text, variant):
 
 
 def lru(text, variant):
-    # OrderedDict is an independent recency model, with no slots, generations or links.
     cache = OrderedDict()
     hits = checksum = evictions = puts = 0
     first = None
@@ -199,7 +192,6 @@ def versions(text, variant):
         if variant == 'capacity:draft.node3':
             error = 'Capacity@draft.node3'
             break
-        # Fixed topology gives an independent set-union count, without an RC model.
         a, b = 0, n
         while a < b:
             mid = (a + b) // 2
@@ -217,7 +209,6 @@ def versions(text, variant):
 
 def rope(text, variant):
     lines = text.splitlines()
-    # Per-byte origin labels model liveness independently of piece splitting and reference counts.
     current = [(c, 0) for c in lines[0]]
     history = []
     edits, error = 0, None

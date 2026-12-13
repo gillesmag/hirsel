@@ -56,7 +56,6 @@ def main():
         if args.kernel_laws or args.shard:
             contracts = std_partition(contracts, args.kernel_laws, args.shard or (1, 1))
         if args.kernel_laws:
-            # The compiler driver starts the emulator from a private test directory.
             for key in ('HIRSEL_ARM_VM', 'HIRSEL_ARM_WORKER'):
                 os.environ[key] = str(Path(os.environ[key]).resolve())
             emulator = Path(__file__).with_name('aarch64_guest.py').resolve()
@@ -93,7 +92,6 @@ def main():
                                   for r in rows for case in r.get('case_outcomes', [])}
                 expected.update(executed[mode])
                 passed &= all(r['built'] and r['passed'] == r['cases'] for r in rows)
-    # Compare each mode to the union so omissions in the first mode are visible too.
     for mode, identities in executed.items():
         missing = expected - identities
         if not identities or missing:

@@ -1,4 +1,3 @@
-"""Source-line bookkeeping must also correct reused body-edit samples."""
 import argparse
 import json
 import os

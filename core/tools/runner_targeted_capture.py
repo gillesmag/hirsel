@@ -1,4 +1,3 @@
-"""One real operator exchange, observed independently at the listener and with desk replay."""
 from base64 import b64encode
 from hashlib import sha256
 import json

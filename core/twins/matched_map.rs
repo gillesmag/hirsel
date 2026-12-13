@@ -1,5 +1,3 @@
-//! core.map's cached byte hash, dense live/dead entries and u64 probe index.
-//! Safe Rust keeps entries and index in separate buffers; Hirsel packs both in one block.
 use crate::support::{String, Vec};
 struct Entry<V> {
     hash: u64,

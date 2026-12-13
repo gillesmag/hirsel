@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Build the safe Rust twins with pinned rustc and already-local dependency sources.
-
-serde_core is the pinned 1.0.229 std-feature rlib produced by Buck. Other versions
-come from LangArena's Cargo.lock; no network, Cargo feature-graph changes or downloads.
-"""
+"""Build the safe Rust twins with pinned rustc and local dependencies."""
 import argparse
 from pathlib import Path
 import os

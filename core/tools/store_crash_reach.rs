@@ -1,12 +1,6 @@
-//! CLOUD #3 and SQLITE #3: a W2 cut or injected EIO proves it reached the
-//! operation it names. A cut records its intercepted step, logical file role
-//! and completed prefix; an eligible host-call ordinal, counted before
-//! effects, selects an EIO beside the mutation ordinal.
 use super::{Bridge, Error, Op, Outcome, ZERO_AT, is_segment};
 use std::{ffi::c_void, slice};
 
-/// An EIO injected at one eligible host call, named by phase, ordinal,
-/// operation and logical file role. `reached` is whether that call matched.
 pub(super) struct Eio {
     phase: u64,
     ordinal: u64,
@@ -17,7 +11,6 @@ pub(super) struct Eio {
 
 pub(super) const PHASES: [&str; 4] = ["init", "write", "read", "reopen"];
 
-/// A file's logical role: its name without sequence numbers (`j-.end`).
 fn role(name: &str) -> String {
     name.chars().filter(|c| !c.is_ascii_digit()).collect()
 }
@@ -87,7 +80,6 @@ impl Bridge {
         true
     }
 
-    /// A write-phase step's kind and logical role, as its cut names it.
     fn step(&self, op: &Op<'_>) -> String {
         let kind = match op {
             Op::Create(_) => "create",
@@ -124,8 +116,6 @@ impl Bridge {
         format!("{kind} {role}")
     }
 
-    /// The write phase's cut and completed-prefix bookkeeping for one step;
-    /// false once the step is cut.
     pub(super) fn reach(&mut self, op: &Op<'_>) -> bool {
         let step = (self.phase == 1 && !self.crashed).then(|| self.step(op));
         if self.phase == 1 && self.events == self.cut && !self.crashed {
@@ -151,9 +141,6 @@ impl Bridge {
         true
     }
 
-    /// SQLITE #3: count an eligible host call before any of its effects, and
-    /// fail it with EIO when it is the selected one. A selected ordinal that
-    /// lands on another operation or role is recorded as a miss, not failed.
     pub(super) fn eligible(&mut self, op: u8, handle: u64, path: &[u8]) -> Option<Outcome> {
         let text = |bytes: &[u8]| {
             std::str::from_utf8(bytes)
@@ -206,8 +193,6 @@ impl Bridge {
     }
 }
 
-/// Select the EIO: `<phase>:<ordinal>:<operation>:<role>`, phase by name.
-///
 /// # Safety
 /// `p` is live and quiescent before the first run; `spec` points to `len`
 /// readable bytes.
@@ -240,9 +225,6 @@ pub unsafe extern "C" fn store_crash_eio(p: *mut c_void, spec: *const u8, len: u
     1
 }
 
-/// 0: the selected call was never issued; 1: it was, and EIO answered it;
-/// 2: the ordinal fell on another operation or role.
-///
 /// # Safety
 /// `p` is live and quiescent.
 #[unsafe(no_mangle)]
@@ -259,8 +241,6 @@ pub unsafe extern "C" fn store_crash_eio_reached(p: *const c_void) -> u8 {
     }
 }
 
-/// Whether the numeric cut intercepted a write-phase step.
-///
 /// # Safety
 /// `p` is live and quiescent.
 #[unsafe(no_mangle)]

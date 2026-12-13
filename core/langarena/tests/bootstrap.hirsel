@@ -1,5 +1,3 @@
-// Bootstrap task: upstream Base64::Encode, size30,8192 iterations,1638 warmups.
-// Own test module; slice F can adopt the encoder into base64.hirsel and add Decode.
 fn encode(s: String) -> Result[String, helper.Error] {
     let table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     let alphabet = string.as_bytes(table)
@@ -127,7 +125,6 @@ pub fn helper_laws() -> bool {
         || helper.checksum_str("abc") != 193485963u32 {
         return false
     }
-    // Hand-derived DJB2 of the exact seven-decimal strings, not formatter self-comparison.
     if result.unwrap(helper.checksum_f64(0.0)) != 531151507u32 {
         return false
     }

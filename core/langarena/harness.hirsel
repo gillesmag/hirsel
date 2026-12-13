@@ -1,5 +1,3 @@
-// Shared port entry. The application supplies a direct match/if dispatcher, not a table
-// of callable constants. A task prepares once, warms up and runs on the same state.
 pub fn main(
     out: Stdout,
     d: Dir,
@@ -9,7 +7,6 @@ pub fn main(
     main_wait(out, d, argv, dispatch)
 }
 
-// Waiting dispatchers may borrow Tasks or other capabilities from their main.
 pub fn main_wait(
     out: Stdout,
     d: Dir,

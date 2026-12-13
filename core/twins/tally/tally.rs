@@ -1,7 +1,3 @@
-// Rust twin of std.tally's measured case (core/twins/tally/tally.hirsel): four threads
-// each add 1 N times into one u64 total, which is printed.
-// `tally atomic N`: one shared AtomicU64, fetch_add per add.
-// `tally local N`: a per-thread u64, the partials summed after the joins.
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 

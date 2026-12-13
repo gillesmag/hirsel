@@ -1,13 +1,4 @@
-// Reviewed-by: langs-numeric-920 2026-11-13; all eight generated-input variants including HuffEncode/HuffDecode/LZWDecode; matching stable merge, boxed trees, first-equal insertion, arithmetic tables and byte dictionaries; overflow checks required.
-// ArithEncode checked signed-frequency conversions now mirror int.narrow; delta approved by langs-numeric-920 2026-11-13 at b67a67e0; scoped to changed conversion/copy sites.
-// Remaining BWT/LZW/Huff/ArithDecode checked-narrowing parity approved by langs-numeric-920 2026-11-13; remaining as sites are lossless widening or checksum truncation.
-// Matched twin of compress.hirsel. All eight generated-input variants reviewed.
-// Additional review langs-numeric-920: HuffEncode/HuffDecode/LZWDecode use matching boxed trees, first-equal insertion, i32 bit/frequency vectors, deep byte copies and owned dictionaries.
-// kostya/LangArena3c9f84d benchmarks/compress.rs. Same prefix-doubling BWT,
-// stable rank sort, arithmetic bitstreams/tables, and owned LZW dictionary bytes.
-// BWT2 move-merge/comparator delta approved by langs-numeric-920 2026-11-14 at 620b106a against core7e93579e.
-// HuffEncode/HuffDecode persistent-slot delta approved by langs-numeric-920 2026-11-14: one scratch move-merge, matching carriers/Ordering/Hole restoration; no conversion traversal. Supersedes the620b106a adapter objection.
-// Supersedes the rejected BoxInput adapter, whose outbound unwrap scan did extra work.
+// Reviewed-by: langs-numeric-920
 mod text_support;
 use std::collections::HashMap;
 mod compress_merge;

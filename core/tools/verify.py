@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare executable outputs with the committed independent oracles."""
+"""Compare executable outputs with committed oracles."""
 import argparse
 import difflib
 import json

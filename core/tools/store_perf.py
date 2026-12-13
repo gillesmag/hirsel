@@ -1,5 +1,3 @@
-"""Measure Store's prepared shipping images for the unwired performance feed."""
-
 from contextlib import contextmanager
 import json
 import os
@@ -95,7 +93,6 @@ def run(row, out, host, assets, cpu, reserved_cpus):
     sample["oracle_ok"] = sample["phase_verified"]
     output = (out / tag / "stdout").read_text()
     if detail:
-        # Completion of the workload is independent of the availability of individual counters.
         sample["complete"] = sample["phase_verified"]
         if workload in {"R4", "R5"}:
             journal.journal_result(sample, workload, output)

@@ -1,17 +1,8 @@
-// Reviewed-by: core-regions-pools-922 2026-11-13; Generate/ParseDom/ParseMapping, frozen valid test/run inputs; review8b04b7a4.
-// Count-only sizing, one compact blob/trailer walk, byte-run writes, ASCII Clinger numbers, first coordinates key.
-// Same two-pass JSON parse into one compact u32 blob, indexed containers, text numbers.
-// Compact tags/layout: core/std/json.hirsel Json/Member and docs/spec/memory.md MEM-9.
-// Parser/trailer walk adapted from reviewed layout/json_matched.rs. Numeric scan and
-// Clinger conversion follow std.float for the frozen small-mantissa fixtures only.
+// Reviewed-by: core-regions-pools-922
 mod text_support;
 struct Doc {
     data: Vec<u8>,
 }
-// std.float.scan/significant and parse64's exact Clinger branch. Every number in
-// the generated test/run documents fits this branch: coordinates have at most
-// eight decimal places, and opts contains the integer 1. This is not a general
-// replacement for std.float's Eisel-Lemire/big-decimal fallback.
 fn decimal_small(s: &[u8]) -> f64 {
     const POW10: [f64; 23] = [
         1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,

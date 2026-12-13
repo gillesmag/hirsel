@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Execute std contracts that require a full ARM Linux kernel."""
 import os
 from pathlib import Path
 import shlex
@@ -8,8 +7,6 @@ import sys
 import tempfile
 
 
-# The test runner supplies the designation and captures a binary outcome separately
-# from stdout/stderr. Carry those exact streams back across the VM's serial port.
 INIT = """#!/bin/busybox sh
 set -eu
 /bin/busybox --install -s /bin
@@ -45,8 +42,6 @@ def main():
         root = Path(tmp)
         for directory in ['bin', 'dev', 'proc', 'sys', 'lib', 'lib64', 'tmp']:
             (root / directory).mkdir()
-        # UnixRoot names an absolute path, while Dir inherits its descriptor.
-        # Recreate the same empty directory for both grants inside the VM.
         grants = []
         for fd in Path('/proc/self/fd').iterdir():
             if fd.is_dir():

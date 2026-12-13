@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run 64 bounded client histories through the real runner and the trace observers."""
+"""Run bounded client histories through the runner and trace observers."""
 import argparse
 import json
 from pathlib import Path
@@ -69,9 +69,6 @@ def main():
                 if codec.at != len(codec.data):
                     raise ValueError('trailing drive verdict bytes')
             bad = []
-            # STORE-SPEC §1.8: a V1 refusal leaves the stream without a row.
-            # The control jumps to p1 (H), which the store refuses with
-            # HistoryUnavailable despite there being no latest position (HU).
             expected_failures = {'H', 'HU'} if mix == 'AdvanceOnRefusal' else set()
             control_failures = {v['clause'] for v in suites.get('positions', ()) if v['status'] == 'Failed'}
             control_good = expected_failures <= control_failures

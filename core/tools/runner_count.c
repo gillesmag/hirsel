@@ -1,7 +1,3 @@
-/* L3's native count (RUNNER-SPEC v2.6): linked through
- * --wrap=hirsel_core_os_run_with_sources into the test executable of one case, it counts
- * CONC-10 TRY_SEND events (the case's body, once per run, and the publisher, once per
- * answer it tells, and the owner retirement wake) and fails the run (status 105) unless there are exactly TRY_SENDS. */
 #include "hirsel_core_rt_host.h"
 #include "hirsel_core_rt_tasks.h"
 #include "hirsel_core_rt_sites.h"
@@ -15,9 +11,6 @@
 #ifndef TRY_SENDS
 #error "define TRY_SENDS"
 #endif
-// The socket owner and ingress add their own TRY_SENDs. Keep the original
-// body/publisher/compute-marker observation by attributing their tasks and the
-// marker's channel from native source sites. Count the lease wake on the head inbox.
 static const HirselCoreSourceTable *source_table;
 #ifdef HUNG_STEPS
 static char source_dir[129], runner_dir[129];
@@ -43,10 +36,6 @@ static int places, publisher_live;
 static int first_permits, second_permits, place_permits, premature_accept;
 static uint64_t place_task, phase_channel, phases;
 #endif
-// A linked site is its file's start word plus the byte offset into the file
-// (hirsel_core_rt_sites.h), so the item is the top-level declaration that
-// begins before that offset. Compact positions retain byte coordinates but omit
-// declaration text, so the file is read from disk, once per source path.
 static struct { const char *path; char *bytes; size_t len; } *file_cache;
 static size_t file_cache_len;
 static uint64_t take_uleb(const uint8_t **p, const uint8_t *end) {
@@ -139,10 +128,6 @@ static FILE *open_source_path(const char *path_data, size_t path_len) {
 #endif
     return source;
 }
-// A release ELF link passes the linked form (source_positions.rs): files_len
-// is LINKED_TABLE and files points at a header of tag, table bytes and points
-// end, then 16-byte points of site, line, column and a field-relative i32 to
-// the file record (u32 path length, 32-byte digest, path).
 #define LINKED_TABLE ((size_t)-1)
 static int linked_line(uint64_t site, const char **path, size_t *path_len, size_t *line) {
     const uint8_t *base = (const uint8_t *)source_table->files;
@@ -184,7 +169,6 @@ static int source_item_named(uint64_t site, const char *name) {
         size_t row = 0;
         while (row < source_table->files_len && source_table->files[row].start <= site) row++;
         if (!row--) return 0;
-        // Views are byte ranges from the start of the files allocation.
         HirselCoreSourceView path = source_table->files[row].path;
         path_data = (const char *)source_table->files + path.offset;
         path_len = path.len;
@@ -207,7 +191,6 @@ static int source_item_named(uint64_t site, const char *name) {
         file_cache[cached].bytes = NULL;
         file_cache[cached].len = 0;
         file_cache_len++;
-        // Source names are relative to the fixture manifest or @toolchain/runner@1/.
         FILE *file = open_source_path(path_data, path_len);
         if (!file) return 0;
         if (fseek(file, 0, SEEK_END) == 0) {
@@ -237,8 +220,6 @@ static int source_item_named(uint64_t site, const char *name) {
         if (offset >= source_len) return 0;
         line = (size_t)offset;
     }
-    // Items begin at column 0; bodies, continuations and comments do not
-    // begin with a letter there.
     for (;;) {
         while (line && source[line - 1] != '\n') line--;
         char c = source[line];
@@ -310,8 +291,6 @@ HirselCoreChannelNew __wrap_hirsel_core_channel_new(HirselCoreContext *ctx, uint
     creating_channel = NULL;
     return out;
 }
-// HeadLease publishes its closed lease and sends OwnerLeft during finalization.
-// Normal requests from the same owner also use this inbox.
 extern void __real_hirsel_core_finalizer_begin(HirselCoreContext *, void *);
 extern void __real_hirsel_core_finalizer_end(HirselCoreContext *, void *);
 void __wrap_hirsel_core_finalizer_begin(HirselCoreContext *ctx, void *resource) {
@@ -377,7 +356,6 @@ static void finish_hung(void) {
 }
 #endif
 static void record_event(HirselCoreEvent e) {
-    // channel_new announces the fresh channel with its first sender.
     if (e.kind == HIRSEL_CORE_EVENT_SENDERS && e.value == 1 && creating_channel) {
         *creating_channel = e.object;
         creating_channel = NULL;
@@ -409,7 +387,6 @@ static void record_event(HirselCoreEvent e) {
         head_task = e.task;
         observed = 1;
     }
-    // The owner publishes its closed lease before offering a wake on the head inbox.
     if (e.kind == HIRSEL_CORE_EVENT_LATEST_PUBLISH && finalizing && observed
         && e.task != head_task && e.task != publisher_task) {
         retiring_task = e.task;
@@ -482,7 +459,6 @@ static uint8_t run_counted(const HirselCoreOsConfig *input, const HirselCoreSour
         fprintf(stderr, "ready: incomplete place cleanup (%d starts, %d live publishers)\n", places, publisher_live);
         return 105;
     }
-    /* The first place grants its initial permit and renews it after the status probe. */
     if (first_permits != 2 || second_permits != 0 || place_permits != 0 || premature_accept) {
         fprintf(stderr, "ready: accept enabled %d times, %d outside Ready\n", first_permits, premature_accept);
         return 105;

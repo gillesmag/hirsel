@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Build/run a LangArena port through harness.main, using the native product driver.
-
-The benchmark runner belongs to slice F (core/langarena/run.py). This is the shared
-correctness entry: unchanged upstream config, exact task name and checksum output.
-"""
+"""Build and run a LangArena port through the native product driver."""
 import argparse
 import json
 from pathlib import Path
@@ -12,8 +8,6 @@ import tempfile
 from std_native import library_sources, wait_load
 
 ROOT = Path(__file__).resolve().parents[2]
-# Upstream tasks whose port moved out with an external package: LangArena builds against
-# core and std only, so these rows of the unchanged upstream config have no Hirsel side.
 MOVED = frozenset({'CSV::Parse', 'Etc::LogParser', 'Template::Regex'})
 
 
@@ -25,7 +19,6 @@ def inputs(root, module, source=None):
         return [{'file': str(p.resolve()), 'modules': list(p.relative_to(directory).with_suffix('').parts),
                  'signatures': directory.name in ('core', 'std')}
                 for p in sorted(directory.rglob('*.hirsel')) if 'tests' not in p.relative_to(directory).parts or directory.name == 'langarena']
-    # core and std by signature: both come from the package product, as an installed build gets them.
     libraries = library_sources(root / 'core/std', True)
     ports = files(root / 'core/langarena')
     if source:

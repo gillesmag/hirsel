@@ -1,4 +1,3 @@
-// Standalone laws: rustc --test json_tests.rs. Not part of the measured twin root.
 include!("json.rs");
 
 #[test]

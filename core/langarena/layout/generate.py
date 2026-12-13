@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Fixed LAYOUT schedules and independent arithmetic oracles, seed-free by design."""
 import json
 from pathlib import Path
 

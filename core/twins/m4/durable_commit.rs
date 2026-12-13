@@ -1,16 +1,3 @@
-//! Rust twin of the store's durable one-key commit on M4-PLAN §4's matched
-//! workload: K=16 keys of 8 bytes, 32-byte values, a log holding 64 earlier
-//! commits. Each commit encodes one frame into a reused buffer, appends it with
-//! one pwrite, makes it durable with one fdatasync, then publishes the key into
-//! the in-memory BTreeMap. The frame is `len u32, seq u64, key [8], value [32],
-//! crc32 u32` (little-endian; the CRC covers len to value), 56 bytes.
-//!
-//! `m4-durable-commit N [check]`: the 64-commit history, then N measured
-//! commits. With `check` the run then reopens the log, replays every frame
-//! (checking its CRC and its sequence) and compares the replayed map with one
-//! computed from the workload alone. It prints the frame count and a checksum
-//! of the final in-memory values. The per-commit cost is the difference of
-//! runs at N and 0 without `check`, divided by N.
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::Read;
@@ -23,7 +10,6 @@ const FRAME: usize = 4 + 8 + 8 + 32 + 4;
 type Key = [u8; 8];
 type Value = [u8; 32];
 
-/// CRC-32 (IEEE, reflected 0xEDB88320), table built once.
 struct Crc([u32; 256]);
 impl Crc {
     fn new() -> Self {
@@ -74,7 +60,6 @@ impl Store {
         })
     }
 
-    /// One durable one-key commit: encode, pwrite, fdatasync, publish.
     fn commit(&mut self, key: Key, value: Value) -> std::io::Result<()> {
         self.seq += 1;
         let f = &mut self.frame;
@@ -93,7 +78,6 @@ impl Store {
     }
 }
 
-/// Commit i of the workload: key i mod 16, value 32 bytes derived from i.
 fn workload(i: u64) -> (Key, Value) {
     let key = (i % KEYS).to_le_bytes();
     let mut value = [0u8; 32];
@@ -107,7 +91,6 @@ fn workload(i: u64) -> (Key, Value) {
     (key, value)
 }
 
-/// Replays the log: every frame whole, its CRC and its sequence in order.
 fn replay(path: &std::path::Path) -> (u64, BTreeMap<Key, Value>) {
     let mut bytes = Vec::new();
     File::open(path).unwrap().read_to_end(&mut bytes).unwrap();
@@ -150,7 +133,6 @@ fn main() {
     let total = HISTORY + n;
     if check {
         let (count, replayed) = replay(&path);
-        // The oracle: the last write of each key, from the workload alone.
         let expected: BTreeMap<Key, Value> =
             (total.saturating_sub(KEYS)..total).map(workload).collect();
         assert_eq!(count, total);

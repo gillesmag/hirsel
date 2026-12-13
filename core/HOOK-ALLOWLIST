@@ -1,16 +1,5 @@
-# The frozen allowlist of the M4 deciding experiment (M4-PLAN §3, W5): the core
-# declarations and glue operations the hook libraries (codec, fault, store,
-# runner, record) may reach. It is core as of 2026-11-15 (main db332188) and
-# grows only by an addition recorded as a ruling in DECISIONS.md. The lane that
-# adds the core declaration adds its entry and cites the ruling and its date.
-#
-# //:hirsel-core-driver-unittest, case gated_libraries_reach_only_allowlisted_core,
-# is red when an entry is not a core declaration, or when a gated library
-# reaches core outside the list: a name its items resolve to, or a row its
-# checked IR holds (crates/hirsel-core-driver/src/core_inventory.rs).
-#
-# Gated libraries: `library PACKAGE MANIFEST|installed [MODULE...]`. A library
-# lane adds its line when it lands; m2b's line goes when its programs are deleted.
+# Core declarations and glue operations gated libraries may reach.
+# Format: `library PACKAGE MANIFEST|installed [MODULE...]`, then one declaration per line.
 library m2b core/programs/m2b/manifest.json
 library store core/programs/store/hirsel.hcfg
 library std installed codec
@@ -19,23 +8,18 @@ library std installed check
 core@1/arc/new
 core@1/arc/share
 core@1/arc/try_unwrap
-# DECISIONS.md 2026-11-16 (gavel 8, MEM-15/OWN-12): scoped unique access.
 core@1/arc/with_unique
 core@1/args/get
 core@1/args/len
 core@1/box/new
 core@1/box/unbox
-# DECISIONS.md 2026-11-18 (HTTP static bytes)
 core@1/bytebuf/append_inline
-# DECISIONS.md 2026-12-11 (G-140 Wave 2 M1): compiler-emitted hex rendering.
 core@1/bytebuf/hex_chunk
 core@1/bytebuf/freeze
 core@1/bytebuf/as_bytes
-# DECISIONS.md 2026-11-25 (driver-unit-reds-2600, store core reach).
 core@1/bytebuf/from_tail
 core@1/bytebuf/try_reserve_hint
 core@1/bytebuf/with_tail
-# DECISIONS.md 2026-11-24 (gavel 1A, MEM-29): the task-local Cell[T].
 core@1/cell/get
 core@1/cell/into_inner
 core@1/cell/new
@@ -47,11 +31,9 @@ core@1/channel/receive
 core@1/channel/send
 core@1/channel/sender
 core@1/channel/try_send
-# DECISIONS.md 2026-11-16 (CONC-5 / CONC-10, S5c)
 core@1/channel/try_receive
 core@1/char/from_u32
 core@1/char/to_u32
-# DECISIONS.md 2026-11-25 (driver-unit-reds-2600, store core reach).
 core@1/charge/block
 core@1/charge/boxed
 core@1/charge/channel
@@ -59,7 +41,6 @@ core@1/charge/counted
 core@1/charge/latest
 core@1/charge/seq
 core@1/charge/task
-# DECISIONS.md 2026-11-21 (std check XXH3 kernels)
 core@1/check/xxh3_blocks
 core@1/check/xxh3_short
 core@1/check/xxh3_short_inline
@@ -68,31 +49,26 @@ core@1/check/xxh3_stripes
 core@1/code/callable
 core@1/code/describe
 core@1/code/identity
-# DECISIONS.md 2026-11-16 (code.revision ruled, V4): store's runner records the
-# revision of the entry that ran in each call record (RUNNER-SPEC R5, §7).
 core@1/code/revision
-# DECISIONS.md 2026-12-02 (6460, std.codec type text from 4ce73a2b)
 core@1/code/type_text
-# 2026-11-23, driver-reds-followup-1802: Store's clock and idle-stop laws.
-core@1/clock/advance_to # Advance monotonic time to the next runner deadline.
-core@1/clock/idle # Observe the next deadline after runnable tasks settle.
-core@1/clock/set_wall # Move wall time independently in the trigger laws.
-core@1/core/ClockHand # Own the virtual clock's control handle.
-core@1/provide/clock # Give the runner a virtual clock with a fixed origin.
-# 2026-11-23, driver-reds-followup-1802: Store's idle law supplies a listener with no clients.
-core@1/core/Call # Carry a pending accept while the virtual clock advances.
-core@1/core/Handshake # Payload of the modeled Net reply type.
-core@1/core/NetOp # Distinguish listen, accept and release on the modeled listener.
-core@1/core/NetReply # Return the listener and the controlled accept timeout.
-core@1/core/Part # Payload of the modeled Net release operation.
-core@1/core/Served # Own the listener's provider port.
-core@1/core/Withdrawn # Result of replying to a call that may have been cancelled.
-core@1/provide/Reply # Encode the response to the pending Net call.
-core@1/provide/net # Create the modeled Net and its provider port.
-core@1/provide/net_op # Read the pending operation from a provider call.
-core@1/provide/net_reply # Encode a typed Net reply for the provider port.
-core@1/provide/next # Receive the next call on the modeled listener.
-core@1/provide/reply # Finish the call with the controlled listener result.
+core@1/clock/advance_to
+core@1/clock/idle
+core@1/clock/set_wall
+core@1/core/ClockHand
+core@1/provide/clock
+core@1/core/Call
+core@1/core/Handshake
+core@1/core/NetOp
+core@1/core/NetReply
+core@1/core/Part
+core@1/core/Served
+core@1/core/Withdrawn
+core@1/provide/Reply
+core@1/provide/net
+core@1/provide/net_op
+core@1/provide/net_reply
+core@1/provide/next
+core@1/provide/reply
 core@1/core/$clone
 core@1/core/$needs_drop
 core@1/core/Arc
@@ -111,13 +87,11 @@ core@1/core/Closed
 core@1/core/Deque
 core@1/core/Dest
 core@1/core/Dir
-# 2026-11-23, driver-reds-followup-1802: release the scrub's pack lease before checkpointing.
 core@1/core/drop
 core@1/core/Env
 core@1/core/Exit
 core@1/core/FixedSpan
 core@1/core/FloatError
-# DECISIONS.md 2026-11-18 (HTTP static bytes)
 core@1/core/FrozenBytes
 core@1/core/Heap
 core@1/core/HostEntries
@@ -139,7 +113,6 @@ core@1/core/ParseError
 core@1/core/Process
 core@1/core/Random
 core@1/core/Rc
-# result type of channel.try_receive; ruling 2026-11-15 23:48, clarified 2026-11-16 07:55 (DECISIONS.md)
 core@1/core/ReceiveError
 core@1/core/Receiver
 core@1/core/Region
@@ -212,7 +185,6 @@ core@1/heap/new
 core@1/heap/peek
 core@1/heap/pop
 core@1/heap/push
-# DECISIONS.md 2026-11-28 (3500, Store's buffered scrub fallback).
 core@1/host/DEVICE_READ_UNAVAILABLE
 core@1/host/close
 core@1/host/entries
@@ -228,14 +200,11 @@ core@1/host/read_at
 core@1/host/remove
 core@1/host/remove_tree
 core@1/host/rename
-# DECISIONS.md 2026-11-16 (CAP-5 / CAP-8, S5c)
 core@1/host/random
 core@1/host/sleep_until
 core@1/host/sleep_until_wall
 core@1/host/stat
 core@1/host/stat_file
-# DECISIONS.md 2026-11-18 (service-ops host stop source): the store runner
-# waits for the recorded stop through its Process grant (RUNNER-SPEC §12.4).
 core@1/host/stopped
 core@1/host/sync
 core@1/host/sync_dir
@@ -245,9 +214,7 @@ core@1/host/wall_ms
 core@1/host/write
 core@1/host/write_at
 core@1/indexed/get
-# DECISIONS.md 2026-11-22 (core-perf-primitives-1606, std.check tail shift in place).
 core@1/inline/copy_within
-# DECISIONS.md 2026-11-19 (dedup-1357 rank 10, endian words).
 core@1/inline/word_be
 core@1/inline/word_le
 core@1/int/checked_add
@@ -255,13 +222,11 @@ core@1/int/checked_div
 core@1/int/checked_mul
 core@1/int/checked_sub
 core@1/int/count_ones
-# DECISIONS.md 2026-11-29 (lane 3785, Store integer helpers).
 core@1/int/div_ceil
 core@1/int/ilog2
 core@1/int/leading_zeros
 core@1/int/mul_wide
 core@1/int/narrow
-# DECISIONS.md 2026-11-29 (lane 3785, Store integer helpers).
 core@1/int/next_power_of_two
 core@1/int/parse
 core@1/int/saturating_add
@@ -280,26 +245,21 @@ core@1/list/Slots
 core@1/list/append
 core@1/list/capacity
 core@1/list/clear
-# DECISIONS.md 2026-11-22 (driver-lib-reds-1732, store plain-data primitives).
 core@1/list/compare_bytes
 core@1/list/copy_within
 core@1/list/fill
 core@1/list/get
 core@1/list/grow
-# DECISIONS.md 2026-11-22 (driver-lib-reds-1732, the cold growth arm of reserve).
 core@1/list/grow_by
 core@1/list/len
 core@1/list/new
 core@1/list/pop
 core@1/list/push
-# DECISIONS.md 2026-11-19 (dedup-1357 rank 10, endian words).
 core@1/list/put_word_be
 core@1/list/put_word_le
 core@1/list/reserve
-# MEM-21 / R1 (3d1bbe30): reserve with the same inline refusal as before R1.
 core@1/list/try_reserve
 core@1/list/set
-# DECISIONS.md 2026-11-22 (core-perf-primitives-1606, disk_seal checksum in place).
 core@1/list/set_word_le
 core@1/list/slice
 core@1/list/slots_list_view
@@ -307,16 +267,11 @@ core@1/list/slots_new
 core@1/list/sort_stable
 core@1/list/sum
 core@1/list/swap
-# DECISIONS.md 2026-11-22 (driver-lib-reds-1732, store plain-data primitives).
 core@1/list/truncate
 core@1/list/with_capacity
-# DECISIONS.md 2026-11-19 (dedup-1357 rank 10, endian words).
 core@1/list/word_be
 core@1/list/word_le
-# DECISIONS.md 2026-11-25 (driver-unit-reds-2600, store core reach).
 core@1/list/copy_from_slice
-# DECISIONS.md 2026-11-24 (gavel 1A, MEM-29): core Log[E] retired onto the
-# library core.log.Log[E: inert] over the task-local Cell[List[E]].
 core@1/core/Cell
 core@1/log/Log
 core@1/log/append
@@ -364,7 +319,6 @@ core@1/map/insert
 core@1/map/kill
 core@1/map/len
 core@1/map/new
-# DECISIONS.md 2026-11-18 (memory model, MEM-31): in-place map insertion.
 core@1/map/probe_insert
 core@1/map/push_entry
 core@1/map/regrow
@@ -375,13 +329,10 @@ core@1/map/slot_value
 core@1/map/slots
 core@1/map/swap_value
 core@1/map/take_entry
-# MEM-21 / R1 (3d1bbe30): reserve with the same inline refusal as before R1.
 core@1/map/try_reserve
 core@1/map/update
-# DECISIONS.md 2026-11-22 (driver-lib-reds-1732, store plain-data primitives).
 core@1/map/update_or_insert
 core@1/map/with_value
-# DECISIONS.md 2026-11-22 (driver-lib-reds-1732, store plain-data primitives).
 core@1/option/copied
 core@1/option/unwrap
 core@1/order/$compare
@@ -389,7 +340,6 @@ core@1/order/$ge
 core@1/order/$gt
 core@1/order/$le
 core@1/order/$lt
-# DECISIONS.md 2026-11-22 (core-perf-primitives-1606, one-pass three-way order).
 core@1/order/compare
 core@1/rc/new
 core@1/rc/share
@@ -423,10 +373,8 @@ core@1/string/of_bytes
 core@1/string/push
 core@1/string/push_char
 core@1/string/push_scalar
-# DECISIONS.md 2026-12-11 (G-140 Wave 2 M1): compiler-emitted decimal rendering.
 core@1/string/append_decimal
 core@1/string/reserve
-# DECISIONS.md 2026-12-02 (6460, string interpolation formatting helpers from 15131cf4)
 core@1/string/IntegerField
 core@1/string/integer_byte
 core@1/string/integer_field
@@ -436,17 +384,12 @@ core@1/string/slice
 core@1/string/to_bytes
 core@1/string/truncate
 core@1/string/view_string
-# DECISIONS.md 2026-11-19 (main-reds-1350 gated_libraries; dedup-1357 ruling 4,
-# 603fae9f): the shared UTF-8 validator's error type.
 core@1/string/Utf8Error
-# DECISIONS.md 2026-11-19 (main-reds-1350 gated_libraries): bbd839af moved it
-# from std into core; the same kind of entry as list/with_capacity.
 core@1/string/with_capacity
 core@1/task/cancel
 core@1/task/check_cancel
 core@1/task/join
 core@1/task/spawn
-# MEM-21 / R1 (3d1bbe30): spawn with the same refusal and input handback as before R1.
 core@1/task/try_spawn
 core@1/text/as_string
 core@1/text/copy_in
@@ -458,14 +401,11 @@ core@1/writer/completed
 core@1/writer/last_completed
 core@1/writer/push
 core@1/writer/scalar
-# DECISIONS.md 2026-11-16 00:52, Latest[T] in core.
 core@1/core/Latest
 core@1/latest/new
 core@1/latest/handle
 core@1/latest/publish
 core@1/latest/read
-# WIRE-SPEC W3b, ruling 2026-11-17: store's runner owns the serve entry,
-# accepting sockets and starting bounded owner/reader/writer sessions.
 core@1/core/Addr
 core@1/core/Ip
 core@1/core/Listener
@@ -473,7 +413,6 @@ core@1/core/NetError
 core@1/core/Socket
 core@1/core/Until
 core@1/host/accept
-# DECISIONS.md 2026-11-21 (main-reds-1523, store control socket and NetError.Tls).
 core@1/core/ReadHalf
 core@1/core/WriteHalf
 core@1/net/split
@@ -481,16 +420,11 @@ core@1/host/recv_bounded
 core@1/host/send_pair
 core@1/core/TlsFailure
 core@1/core/CertFailure
-# DECISIONS.md 2026-11-30 (Store TLS refusal settings).
 core@1/core/TlsSetting
-# DECISIONS.md 2026-11-17: W3d's loopback wire client and fixture listeners.
 core@1/host/connect
 core@1/host/listen
-# DECISIONS.md 2026-11-25 (driver-unit-reds-2600, store core reach).
 core@1/host/zero_extension
-# G-37: writable Store admission uses the granted directory handle.
 core@1/host/dir_windows_backed
-# mc-units-lang, units and connections in the language (CONC-15, CONC-17).
 core@1/core/Client
 core@1/core/Inbox
 core@1/conn/new
@@ -501,21 +435,14 @@ core@1/conn/receive
 core@1/conn/try_receive
 core@1/conn/receive_until
 core@1/task/spawn_unit
-# DECISIONS.md 2026-11-27 (main-driver-reds-3308): Store's transaction view
-# cache (c0fb0e90) and Bucket service inbox results (4546352a).
 core@1/cell/set
 core@1/core/InboxError
 core@1/core/InboxPoll
-# STORE-SPEC §3.3: journal gather and END deadlines (8b88b0d6).
 core@1/channel/receive_until
-# STORE-SPEC §3.3: segment fences, durable zeroes and aligned journal buffers
-# (645e545c, 838951d1).
 core@1/host/try_lock_shared
 core@1/host/zero_at
 core@1/list/with_capacity_aligned
-# Phase 1b (2026-11-27, STORE-SPEC §3.3b): the head owns the Direct buffer pair.
 core@1/bytebuf/file_pair
-# DECISIONS.md 2026-12-02 (6460, store core reach)
 core@1/bytebuf/view_inline
 core@1/core/Shared
 core@1/core/Telemetry
@@ -530,10 +457,6 @@ core@1/telemetry/Name
 core@1/telemetry/SpanId
 core@1/telemetry/close
 core@1/telemetry/open
-# 2026-12-06 (5381, Store core reach: STORE-SPEC §1.11 hashbank ffc3e912,
-# fleet/archive Ed25519 verification f2175cce/2d98be65, s3.Error types,
-# desk_frame set_word_be f8964343, option/result predicates 82de2e55/5d0a8739,
-# store-telemetry emit 2e553ede).
 core@1/core/CredError
 core@1/core/MacError
 core@1/core/SecretError
@@ -564,9 +487,6 @@ core@1/option/is_none
 core@1/option/is_some
 core@1/result/is_ok
 core@1/telemetry/emit
-# 2026-12-07 (Store core reach: host ENTRY_RECORD_BYTES f42525c5,
-# option unwrap_or 49263205 for 30463 B3, task give_back/widen 7868e79c for
-# 30456 S5, secret sign/share + KeyError/Secret/SignAlg 5b6fd230 for 30468 B6).
 core@1/core/KeyError
 core@1/core/Secret
 core@1/core/SignAlg
@@ -576,9 +496,6 @@ core@1/secret/share
 core@1/secret/sign
 core@1/task/give_back
 core@1/task/widen
-# 2026-12-11 (s18944, Store core reach: charge map/shared, host rename_dir,
-# hse1 sealing, launch_grant/places codecs, list sort_stable_owning, result
-# is_err, runtime measured_steps, shared share, string view_utf8, target arch).
 core@1/charge/map
 core@1/charge/shared
 core@1/core/unknown_site

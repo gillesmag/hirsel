@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Same-J puts at 0/1/3 indexes, before and after S1.2; phase counters on CPU16."""
+"""Measure indexed overwrite workloads with phase counters."""
 import argparse
 import fcntl
 import json

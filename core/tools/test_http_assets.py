@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Laws for the static HTTP asset directory preparation tool."""
-
 import gzip
 import hashlib
 import json
@@ -21,13 +19,6 @@ MODULE_SRC_RE = re.compile(r'<script\s+type="module"\s+src="([^"]+)"></script>')
 
 
 def write_fixture(root, overrides=None, *, mount='/'):
-    """Write the hand-derived fixture:
-    - diamond: entry.js -> left.js, right.js -> leaf.js
-    - bare specifier via import map: left.js -> 'pkg' -> lib/pkg.js
-    - cycle: right.js -> cycle_a.js <-> cycle_b.js
-    - static dynamic import: entry.js -> import('./lazy.js')
-    - computed dynamic import: entry.js -> import('./plugins/' + name + '.js')
-    """
     prefix = '' if mount == '/' else '/' + mount.strip('/')
     files = {
         'index.html': (
@@ -106,22 +97,18 @@ def alias_of(rel_posix, body):
 
 class HttpAssetsModuleGraphLaws(unittest.TestCase):
     def test_preloads_in_dependency_order_and_no_alias_copies(self):
-        """Bug caught: a missed transitive module costs an extra flight, an original-name
-        reference causes a 304 on repeat visit, or alias-named copies collide in from_dir."""
         with tempfile.TemporaryDirectory() as src_tmp, tempfile.TemporaryDirectory() as out_tmp:
             src, out = Path(src_tmp), Path(out_tmp)
             write_fixture(src)
             result = http_assets.prepare_directory(src, out)
             written = read_out_dir(out)
 
-            # Output directory contains ONLY original relative paths — zero alias-named copies.
             expected_paths = {
                 'index.html', 'entry.js', 'left.js', 'right.js',
                 'leaf.js', 'lib/pkg.js', 'cycle_a.js', 'cycle_b.js', 'lazy.js',
             }
             self.assertEqual(set(written.keys()), expected_paths)
 
-            # Every predicted alias matches from_dir's sha256[:8] rule over the final bytes on disk.
             aliases = {}
             for orig, body in written.items():
                 computed = alias_of(orig, body)
@@ -131,7 +118,6 @@ class HttpAssetsModuleGraphLaws(unittest.TestCase):
             html = written['index.html'].decode('utf-8')
             head = html[:html.index('</head>')]
 
-            # Hand-derived dependency-first order for the fixture graph.
             expected_order = [
                 'leaf.js',
                 'lib/pkg.js',
@@ -146,7 +132,6 @@ class HttpAssetsModuleGraphLaws(unittest.TestCase):
             actual_hrefs = LINK_RE.findall(head)
             self.assertEqual(actual_hrefs, expected_hrefs)
 
-            # Hand-derived partial order check (every non-cycle dependency precedes its importer).
             pos = {href: i for i, href in enumerate(actual_hrefs)}
             for dep, importer in [
                 ('leaf.js', 'left.js'),
@@ -164,16 +149,13 @@ class HttpAssetsModuleGraphLaws(unittest.TestCase):
                     f'{dep} must be preloaded before {importer}',
                 )
 
-            # Entry script src is rewritten to the fingerprinted alias.
             self.assertEqual(MODULE_SRC_RE.findall(html), ['/' + aliases['entry.js']])
 
-            # Import map maps bare specifier and every module URL to its fingerprinted alias.
             imap = json.loads(IMPORTMAP_RE.search(head).group(1))
             self.assertEqual(imap['imports']['pkg'], '/' + aliases['lib/pkg.js'])
             for m in expected_order:
                 self.assertEqual(imap['imports']['/' + m], '/' + aliases[m])
 
-            # Acyclic importers reference fingerprinted aliases directly in their module text.
             left_js = written['left.js'].decode('utf-8')
             self.assertIn('/' + aliases['leaf.js'], left_js)
             self.assertIn('/' + aliases['lib/pkg.js'], left_js)
@@ -190,7 +172,6 @@ class HttpAssetsModuleGraphLaws(unittest.TestCase):
             self.assertIn('/' + aliases['lazy.js'], entry_js)
 
     def test_dependency_change_refingerprints_importers_transitively(self):
-        """Bug caught: an immutable importer keeps pointing at the stale module after a deploy."""
         def run_with(overrides=None):
             with tempfile.TemporaryDirectory() as s, tempfile.TemporaryDirectory() as o:
                 write_fixture(Path(s), overrides)
@@ -209,7 +190,6 @@ class HttpAssetsModuleGraphLaws(unittest.TestCase):
             self.assertIn('/' + m2['leaf.js'][0], text)
             self.assertNotIn('/' + m1['leaf.js'][0], text)
 
-        # Cycle dependency change re-fingerprints every member of the cycle and its importers.
         m3 = run_with({
             'cycle_b.js': (
                 "import { a } from './cycle_a.js';\n"
@@ -221,7 +201,6 @@ class HttpAssetsModuleGraphLaws(unittest.TestCase):
         for mod in ('leaf.js', 'lib/pkg.js', 'left.js', 'lazy.js'):
             self.assertEqual(m1[mod][0], m3[mod][0], f'{mod} must keep its fingerprint')
 
-        # Bare specifier target change re-fingerprints importers transitively.
         m4 = run_with({'lib/pkg.js': "export const pkg = 'pkg-v2';\n"})
         for mod in ('lib/pkg.js', 'left.js', 'entry.js', 'index.html'):
             self.assertNotEqual(m1[mod][0], m4[mod][0], f'{mod} must re-fingerprint')
@@ -229,7 +208,6 @@ class HttpAssetsModuleGraphLaws(unittest.TestCase):
             self.assertEqual(m1[mod][0], m4[mod][0], f'{mod} must keep its fingerprint')
 
     def test_unresolvable_static_specifier_refused_by_name(self):
-        """Bug caught: an unresolvable module specifier is silently skipped and missing in prod."""
         cases = [
             ('left.js', "import { x } from './missing.js';\n", 'left.js', './missing.js'),
             ('left.js', "import { x } from 'no-such-pkg';\n", 'left.js', 'no-such-pkg'),
@@ -253,7 +231,6 @@ class HttpAssetsModuleGraphLaws(unittest.TestCase):
                     self.assertIn(expected_module, msg)
                     self.assertIn(expected_spec, msg)
 
-        # CLI must also fail non-zero and name the module and specifier on stderr.
         with tempfile.TemporaryDirectory() as s, tempfile.TemporaryDirectory() as o:
             write_fixture(Path(s), {'left.js': "import './missing-cli.js';\n"})
             result = subprocess.run(
@@ -266,7 +243,6 @@ class HttpAssetsModuleGraphLaws(unittest.TestCase):
             self.assertIn('./missing-cli.js', result.stderr)
 
     def test_computed_dynamic_import_left_untouched(self):
-        """Bug caught: a computed dynamic import() is misparsed as a build error or mangled."""
         with tempfile.TemporaryDirectory() as s, tempfile.TemporaryDirectory() as o:
             write_fixture(Path(s))
             http_assets.prepare_directory(Path(s), Path(o))
@@ -279,9 +255,6 @@ class HttpAssetsModuleGraphLaws(unittest.TestCase):
             self.assertIn("\"import './string_missing.js'\"", entry_js)
 
     def test_inline_module_implicit_head_mount_gzip_and_std_path_parity(self):
-        """Bug caught: implicit-head HTML5, inline module scripts, --mount prefixes,
-        deterministic --gzip sidecars, or std.path fingerprint edge cases diverge from from_dir."""
-        # Fingerprint edge cases shared with the hirsel.ai/assets package.
         digest = '2cf24dba' + '0' * 56
         for raw, expected in [
             ('app.js', 'app-2cf24dba.js'),
@@ -320,7 +293,6 @@ class HttpAssetsModuleGraphLaws(unittest.TestCase):
             w1 = read_out_dir(Path(o1))
             w2 = read_out_dir(Path(o2))
 
-            # Deterministic output including .gz sidecars (-n semantics: zero mtime/filename).
             self.assertEqual(w1, w2)
             self.assertIn('index.html.gz', w1)
             self.assertIn('app.js.gz', w1)

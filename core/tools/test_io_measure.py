@@ -27,7 +27,7 @@ class IoMeasure(unittest.TestCase):
             reused_reference({key: rejected}, key, size, '3')
 
     def test_write_oracle_checks_complete_output(self):
-        count = 16385  # Cross the bounded comparison chunk.
+        count = 16385
         data = LINE * count
         self.assertEqual(observe_output(io.BytesIO(data), 'write', count)['output_bytes'], len(data))
         for wrong in [data[:-1], data + LINE, data[:-1] + b'x']:

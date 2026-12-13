@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Runner's hirsel.15 byte oracle directly from the wire widths."""
+"""Generate the Runner wire byte oracle from frame widths."""
 import argparse
 import json
 from pathlib import Path
@@ -291,8 +291,6 @@ def vectors():
         assert len(waiting) == 20
         frame('live_waiting_' + name, f'Live(one(Waiting(7u32, {variant})))', waiting,
               f'20-byte Live with one Waiting Part: tag 0, sub and {variant}', True)
-    # Replacing the 16-byte subject with its maximum and removing the two two-byte
-    # bodies gives the exact fixed requirement of a Complete carrying both fields.
     max_subject = bytes(range(64))
     frame_min = (u32(11) + seq([pack('<II', 1, 7) + optional(u32(8)) + incarnation + pack('<QB', V, 1)
                  + seq([pack('<IB', 9, 2) + blob(max_subject)]) + seq([u32(9) + optional(blob(b''))])
@@ -306,7 +304,6 @@ def vectors():
 
 
 def frame_module(root):
-    """Construct values beside the shared, hand-derived byte oracle, never from it."""
     vectors = json.loads((root / 'core/programs/runner/frame-vectors.json').read_text())['vectors']
     helpers = (root / 'core/programs/runner/frame-vector-helpers.hirsel').read_text()
     lines = ['// Generated from frame-vectors.json by core/tools/runner_tests.py, then',
@@ -321,10 +318,6 @@ def frame_module(root):
             assert len(payload) + header == v['wire_bytes'], v['name']
         lines.append(f'    // {v["name"]}: {v["derivation"]}')
         if v['type'] == 'Frame':
-            # Admission, max_frame and the in-place WebSocket header all take a
-            # frame's size from wire_output_size; the encoder fails closed unless
-            # it counts exactly the codec's bytes, which the hex fixes by hand.
-            # RFC 6455 5.2 unmasked final binary frame header, derived here.
             n = len(payload)
             size = bytes([n]) if n <= 125 else bytes([126]) + n.to_bytes(2, 'big') if n <= 65535 else bytes([127]) + n.to_bytes(8, 'big')
             framed = (bytes([0x82]) + size + payload).hex()

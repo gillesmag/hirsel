@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Run the store's S2 evaluator laws and its native crash cuts.
-
-The disk tests themselves run with the rest of the store package under
-`hirsel test core/programs/store` (store_tests.py).
-"""
+"""Run disk Store evaluator laws and native crash cuts."""
 import argparse
 import contextlib
 import json
@@ -17,22 +13,17 @@ from store_tests import inputs
 from store_crash_tests import (CUT_SHARDS, SCENARIOS, TIERED_CRASH_LIMIT, TIERED_SCENARIOS, WINDOW_FAILURES,
                                replay_crashes, run_crashes)
 
-# Evaluator instructions measured on the unchanged stress law, plus 25% rounded up.
-INSTRUCTION_ALLOWANCES = {'pack_bound': 1_622_341_249}  # measured 1_297_872_999
+INSTRUCTION_ALLOWANCES = {'pack_bound': 1_622_341_249}
 
 LAWS = ('frames', 'paged_manifest', 'page_emission', 'paged_inventory', 'page_location_closure',
         'paged_generation', 'import_read_boundaries', 'opening', 'db', 'watermark_reissue',
         'db_refusal', 'schema_refusal', 'publish_refusal', 'pack_bound', 'branches', 'resident_charge')
 MANIFEST_LAWS = frozenset({'paged_manifest', 'page_emission', 'page_location_closure'})
 
-# Orchestrator ruling: these evaluator assembly defects ride with owner914.
-# Execute and report every law; only this exact failure family is nonblocking.
 ASSEMBLY_OWNER = 'core-ops-914'
-# Log@1 live reads: one uncut run each, the adapter staging the writer.
 LIVE_READ_SCENARIOS = ('follower-durable', 'follower-boundary', 'read-only-durable', 'read-only-creation', 'follower-polls',
                        'follower-poison', 'follower-restart', 'follower-cut')
 KNOWN_ASSEMBLY = frozenset({'opening', 'db', 'db_refusal', 'schema_refusal', 'pack_bound'})
-# Balanced four-way crash partition so each RE backend target finishes in <= 5 min.
 DISK_PART_B = ('index-build',)
 DISK_PART_C = ('catch-up',)
 DISK_PART_A = tuple(s for s in SCENARIOS if s not in (*DISK_PART_B, *DISK_PART_C))

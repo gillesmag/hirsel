@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Run the store package's tests and the store's S1 laws, on each selected engine.
-
-Natively, `hirsel test core/programs/store` runs every test of the package under
-the run configuration its manifest declares (PROG-4). What it cannot express
-stays here: the evaluator laws, the checker's refusal controls, and
-follow_schedules across 32 seeded schedules, which links a scheduling observer
-through --cc.
-"""
+"""Run Store package tests and evaluator laws across selected engines."""
 import argparse
 import hashlib
 import json
@@ -37,16 +30,13 @@ BYTE_LAWS = ('refused_reply', 'directory_overwrite_images',
              'streams', 'request_digest', 'keyset_pages')
 
 
-# Measured on 100,000 overwrites with every resident-account check, plus 25% rounded up.
-INSTRUCTION_ALLOWANCES = {'overwrite_account': 2_938_057_059}  # measured 2_350_445_647
+INSTRUCTION_ALLOWANCES = {'overwrite_account': 2_938_057_059}
 
 
-# package_content::TOOLCHAIN in hirsel-core-driver, std aside.
 TOOLCHAIN_PACKAGES = {'store', 'doc', 'runner', 'lease_directory', 'replay', 'platform', 'search', 'mcp', 'cli'}
 
 
 def _decode_vendored(path, expected_hex):
-    """Decode one `core/vendor/<2>/<62>` canonical content `C` file after checking its root."""
     data = path.read_bytes()
     domain = b'hirsel.library-root.v1'
     h = hashlib.sha256()
@@ -115,14 +105,11 @@ def _decode_vendored(path, expected_hex):
         mod = read_module()
         body = read_frame()
         files.append((rel, mod, body))
-    # The source corpus ends at item 6. Foreign artifacts and assets are opaque here.
     assert at <= n
     return name, major, comptime, deps, files
 
 
 def _vendored_corpus(root, hex_digest):
-    """The corpus package of one `core/vendor` copy, its files written under
-    .buck2/vendor-sources/<digest>, and the roots of the pins it binds."""
     blob = root / 'core/vendor' / hex_digest[:2] / hex_digest[2:]
     name, major, comptime, deps, files = _decode_vendored(blob, hex_digest)
     dest_root = root / '.buck2/vendor-sources' / hex_digest
@@ -148,8 +135,6 @@ def _vendored_corpus(root, hex_digest):
 
 
 def vendored_package(root, name):
-    """The corpus package of the copy of `name` that core/vendor holds, for a source outside
-    core/programs that uses a pinned package; refuses unless exactly one copy is vendored."""
     found = []
     for shard in sorted((root / 'core/vendor').iterdir()):
         if not shard.is_dir():
@@ -164,11 +149,6 @@ def vendored_package(root, name):
 
 
 def inputs(root, tests=False, package='store', with_tests=(), compiler=None):
-    """Core, std and a package of core/programs with the program packages it binds by path
-    or vendored pin, each before the packages that bind it, the selected package last;
-    `tests` adds the selected package's test sources, and `with_tests` names the bound
-    packages whose test sources are added too. `package` names the directory (store,
-    runner, platform, store-crash)."""
     packages = []
     for name in ('core', 'std'):
         packages.append({
@@ -203,8 +183,6 @@ def inputs(root, tests=False, package='store', with_tests=(), compiler=None):
         listed = dict(manifest['sources'])
         if (tests and selected) or manifest['name'] in with_tests:
             listed.update(manifest.get('tests', {}).get('sources', {}))
-        # A CorpusManifest binds a dependency by package, and its source names that
-        # package by the last `/` component; it carries no hcfg aliases.
         for alias, dep in manifest['dependencies'].items():
             if alias != dep['package'].rsplit('/', 1)[-1]:
                 raise ValueError(f"{manifest['name']}: --inputs cannot carry alias {alias} for {dep['package']}")
@@ -216,8 +194,6 @@ def inputs(root, tests=False, package='store', with_tests=(), compiler=None):
                              for dep in manifest['dependencies'].values()],
             'sources': [{'file': str(directory / file), 'modules': module.split('.'), 'signatures': False}
                         for file, module in listed.items()],
-            # These are the toolchain's own package sources, which the installed toolchain
-            # supplies: only a package so marked is the toolchain's runner (launch.md).
             'toolchain': manifest['name'] in TOOLCHAIN_PACKAGES,
         })
 
@@ -226,14 +202,10 @@ def inputs(root, tests=False, package='store', with_tests=(), compiler=None):
 
 
 def runner_inputs(root):
-    """The runner package with its test sources, over the store package with its own:
-    the runner laws bind store law helpers."""
     return inputs(root, tests=True, package='runner', with_tests=('store',))
 
 
 def crash_inputs(root):
-    """The store_crash package over the store and runner packages with their test sources,
-    which hold the crash harnesses' laws and entries."""
     return inputs(root, package='store-crash', with_tests=('store', 'runner'))
 
 
@@ -252,9 +224,6 @@ def runner_manifest(root, work, name, runner=None, extra=(), crash=False):
 
 
 def split_entry(entry):
-    """Split `<package>@<version>/<module>.../<function>` into its parts. A
-    registry-qualified package name (`hirsel.ai/store_crash`) has slashes of its
-    own: the package ends at the segment carrying `@<version>`."""
     segments = entry.split('/')
     at = next(i for i, segment in enumerate(segments) if '@' in segment)
     name, version = '/'.join(segments[:at + 1]).rsplit('@', 1)
@@ -263,7 +232,6 @@ def split_entry(entry):
 
 
 def place_fixture(work, corpus, entry, exports=None):
-    """Materialize the law's chosen sources as a named workspace for a Place build."""
     package_name, _, modules, function = split_entry(entry)
     module = '.'.join(modules)
     packages = corpus['packages']
@@ -273,8 +241,6 @@ def place_fixture(work, corpus, entry, exports=None):
     libraries.mkdir(parents=True)
     programs = libraries / 'programs'
     programs.mkdir()
-    # The corpus already says which package roots the fixture trusts. Moving
-    # to package manifests keeps the same corpus package identities and sources.
     hcfg.workspace(programs, paths.values())
     for package in packages:
         name = package['package']['name']
@@ -296,8 +262,6 @@ def place_fixture(work, corpus, entry, exports=None):
             (directory / filename).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, directory / filename)
             source_rows.append(f'({json.dumps(filename)}, {json.dumps(".".join(row["modules"]))})')
-        # Raw compiler inputs had no dependency authority policy. This test
-        # workspace gives the same capabilities under explicit Path bindings.
         authority = '[Args, Compiler, Clock, Random, Tasks, Stdin, Stdout, Stderr, Dir, Net, Exec, Foreign, Secret, Cred, Env, Process, Places, Telemetry]'
         dependencies = []
         for dependency in package['dependencies']:
@@ -322,7 +286,6 @@ def place_fixture(work, corpus, entry, exports=None):
             fields = (f'program: Some(Program(module: Some("{module}"), function: Some("{function}"),'
                       f' exports: Some([{rows}]))),')
         tag = package['package']['version']
-        # MIN-1: a scoped or local package declares a minimum; a bare name is a toolchain package's and declares none.
         minimum = ' min_hirsel: "0.4.4",' if '/' in name else ''
         (directory / 'hirsel.hcfg').write_text(
             f'pkg_v1.Package(name: "{name}", version: "{tag}.0.0",{minimum} charge: ChargeV1,\n'
@@ -443,14 +406,12 @@ def checker_controls(root, compiler, work, controls=CHECKER_CONTROLS):
 
 S1_EVAL_SHARDS = 8
 S1_NATIVE_SHARDS = 16
-# The optimized durability paths the primary graph keeps (`--smoke`); the full optimized package runs
-# nightly (S&R, SENTINEL-LEVERS-5372). Each is a path where an optimizer bug loses acknowledged data.
 RELEASE_SMOKE = (
-    'store@1/store/projector_survives_power_cut_in_merge_and_retire',  # O5 cut mid merge and retire
-    'store@1/store/tend_cut_survives_power_cut_with_commits_between_quanta',  # O5 commits between tended-cut quanta
-    'store@1/store/test_la5_backup_fresh_child',  # restore END-first and two-fault law (5f5e907e)
-    'store@1/store/disk_test_manifest_dual_slot_rot_recovery',  # MANIFEST.a/.b slot select (80d7d145)
-    'store@1/store/test_crash_arm_second_branch_after_rename',  # branch recovery across a cut's rename
+    'store@1/store/projector_survives_power_cut_in_merge_and_retire',
+    'store@1/store/tend_cut_survives_power_cut_with_commits_between_quanta',
+    'store@1/store/test_la5_backup_fresh_child',
+    'store@1/store/disk_test_manifest_dual_slot_rot_recovery',
+    'store@1/store/test_crash_arm_second_branch_after_rename',
 )
 
 
@@ -564,8 +525,6 @@ def main():
                     print(f'{engine}: {sum(bool(t.get("passed")) for t in tests)}/{len(tests)} passed', flush=True)
                 if args.native_shard or args.smoke:
                     continue
-                # Only the concurrent law runs under seeded scheduling. Repeating
-                # the serial laws would have no alternative event streams.
                 from store_crash_tests import fixture_compiler, qualify_fixture_image, run_fixture
 
                 if args.schedule_runtime is None:
@@ -588,7 +547,6 @@ def main():
                         report = report['result']
                 except ValueError:
                     report = {'stdout': result.stdout, 'stderr': result.stderr}
-                # The report also carries the package's checked refusal rows; the run is the one executed row.
                 tests = report.get('tests', [])
                 runs = [test for test in tests if not test.get('refusal')]
                 good = (result.returncode == 0 and all(test.get('passed') for test in tests) and len(runs) == 1

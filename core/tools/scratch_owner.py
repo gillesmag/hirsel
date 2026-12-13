@@ -1,4 +1,3 @@
-"""Owner-PID scratch names and orphan sweeping for tool scratch directories."""
 import os
 import shutil
 

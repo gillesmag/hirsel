@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Verify an installed Place build and record its peak RSS."""
 import json
 import os
 from pathlib import Path

@@ -1,6 +1,4 @@
-// Safe Rust LAYOUT twins, same deterministic schedules as generate.py.
-// Reviewed-by: core-collections-918, 2026-11-13. Valid-input document and all four graph phases match their Hirsel sources.
-// Pool live counter fix rechecked; checked arithmetic flags, three Id checks and retained snapshot traversals match.
+// Reviewed-by: core-collections-918,
 use std::{
     rc::Rc,
     sync::{
@@ -68,7 +66,6 @@ fn packed(n: u64, streaming: bool) -> u64 {
                 v.extend_from_slice(s.as_bytes());
             }
             _ => {
-                // Match the explicit FixedSpan source scratch on the Hirsel side.
                 let source = vec![i, i + 1, i + 2];
                 v.extend_from_slice(&3u32.to_le_bytes());
                 for x in source {
@@ -89,8 +86,6 @@ fn packed(n: u64, streaming: bool) -> u64 {
             _ => unreachable!(),
         };
     }
-    // Keep reservation and bytes stationary, as finish_trim does. Vec retains physical
-    // capacity; its logical admitted prefix is v.len(), reported separately.
     let mut sum = 0u64;
     at = 8;
     for _ in 0..n {

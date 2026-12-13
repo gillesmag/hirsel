@@ -1,7 +1,4 @@
-// Reviewed-by: langs-numeric-920 2026-11-13; Jaro/NGram: same ASCII pairs, byte bool flags, u64 counts and gram maps, score evaluation and checked arithmetic. Overflow checks required.
-// Matched twin of distance.hirsel. Reviewed below.
-// Source: kostya/LangArena3c9f84d benchmarks/distance.rs:31-243.
-// Same ASCII bytes, boolean match lists, owned pair Strings and gram frequency maps.
+// Reviewed-by: langs-numeric-920
 mod text_support;
 use std::collections::HashMap;
 fn jaro(s1: &str, s2: &str) -> f64 {

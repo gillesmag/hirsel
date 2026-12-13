@@ -1,4 +1,3 @@
-/* The private startup and operation ABI for explicitly linked law fixtures. */
 #ifndef HIRSEL_FAULT_FIXTURE_H
 #define HIRSEL_FAULT_FIXTURE_H
 #include "hirsel_core_rt_host.h"

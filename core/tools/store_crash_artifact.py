@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a Store crash executable or record its uncut mutation trace for Buck."""
+"""Build a Store crash executable or record its uncut mutation trace."""
 
 import argparse
 import json

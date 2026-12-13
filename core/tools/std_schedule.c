@@ -1,4 +1,3 @@
-/* Private seeded schedule provider and ARC cleanup observer. */
 #include "fault_fixture.h"
 #include <stdio.h>
 

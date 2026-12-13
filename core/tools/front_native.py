@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Execute the existing core/front/runtime C/CLI oracles on a declared target.
-
-The cases, grants, limits, closed streams and private string fixture match the
-native laws in hirsel-driver-tests. Every selected source actually runs.
-"""
+"""Execute core/front/runtime C and CLI oracles on a declared target."""
 import argparse
 import json
 import os
@@ -113,7 +109,6 @@ def run(compiler, runtime, root, cc=None, target=None, emulator=None, sysroot=No
                 want_exit = 101 if name == 'mkdtemp-bounds' else 0
                 assert result.returncode == want_exit, f'exit {result.returncode}, stderr={result.stderr!r}'
                 if name == 'stdout-line-tasks':
-                    # Two tasks wrote 1000 lines each: every record is one whole line.
                     lines = (result.stdout or b'').split(b'\n')
                     assert lines[-1:] == [b''] and len(lines) == 2001, f'{len(lines) - 1} records'
                     assert lines[:-1].count(b'aaaa') == 1000 and lines[:-1].count(b'bbbb') == 1000, 'line split'

@@ -1,5 +1,3 @@
-// Matched to versions/matched.hirsel: copied nodes, intrusive free links, recursive release/lookup.
-// Independent review pending.
 #[path = "../matched_support.rs"]
 mod support;
 use support::*;

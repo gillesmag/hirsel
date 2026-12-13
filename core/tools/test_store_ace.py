@@ -1,4 +1,3 @@
-"""Unit tests for M #4 ACE/B3 <=3-op bounded-exhaustive workload enumeration."""
 import json
 from pathlib import Path
 import sys
@@ -24,9 +23,7 @@ class StoreAceTests(unittest.TestCase):
         self.assertEqual(len(OPS), 15)
         self.assertEqual(by_len, {1: 8, 2: 72, 3: 688})
         self.assertEqual(len(workloads), 768)
-        # No duplicates in the enumeration.
         self.assertEqual(len(set(workloads)), len(workloads))
-        # Key symmetry: no workload starts with put_b, del_a, unpin, put_branch, del_branch, trim, or sync.
         first_ops = {seq[0] for seq in workloads}
         self.assertEqual(first_ops, {'put_a', 'blob', 'cut', 'pin', 'fork', 'cell', 'log', 'schema'})
 

@@ -1,5 +1,3 @@
-/* Linked into allocation-counting benchmarks. Report counts on stderr
- * just before the two phase markers reach the controller on stdout. */
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -9,7 +7,6 @@
 uint64_t hirsel_bench_allocation_count(void);
 ssize_t __real_write(int, const void *, size_t);
 
-/* The runtime owns a duplicate of the stdout grant. */
 static int writes_stdout(int fd) {
     struct stat stream, stdout_stream;
     return fstat(fd, &stream) == 0 && fstat(STDOUT_FILENO, &stdout_stream) == 0

@@ -1,5 +1,4 @@
-// Reviewed-by: langs-text-921 2026-11-13; valid-input Fixed/AoS/SoA arrays, strides, gather and checked reduction match pack.hirsel; wrapping cfg is a separate denominator, not checked parity.
-// LAYOUT3 matches pack.hirsel: same fixed strides, AoS/SoA, gather and reduction.
+// Reviewed-by: langs-text-921
 #[path = "../../rust-matched/support.rs"]
 #[allow(dead_code)]
 mod support;

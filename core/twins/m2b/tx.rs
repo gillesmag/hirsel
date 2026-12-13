@@ -1,9 +1,3 @@
-//! Idiomatic twin of core/programs/m2b/tx `bench(100000)`: n transactions over a
-//! HashMap<u64, Account> of 1000 accounts. Each body runs under `catch_unwind`, reads
-//! through a transaction that records keys in a `Vec` read set, and writes into its own
-//! HashMap; a body that returns Ok is committed by reserving for its new keys and then
-//! inserting. Every tenth body overflows (a checked add that panics). Prints the same
-//! checksum: payers' new balances, a million per failure, and every recorded read.
 use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
 

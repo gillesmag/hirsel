@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unit and smoke tests for core/tools/ownership_soundness_fuzz.py and ownership_soundness_gen.py."""
 from pathlib import Path
 import sys
 import tempfile

@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""AddressSanitizer arm of the ownership soundness fuzzer.
-
-Builds `hirsel-core-rt` as an ASan-instrumented static archive with the nightly toolchain setup
-of tools/sanitizers/run.py (same toolchain check, flags, feature, target directory and runtime
-options) and links generated native programs against it. The native link takes its arguments
-from the C driver, so a wrapper appends rustc's own ASan runtime to them.
-"""
 import functools
 import importlib.util
 import os
@@ -17,7 +10,6 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 EX_DEFERRED = 75
 RUNTIME_LIBRARY = 'librustc-nightly_rt.asan.a'
-# The options of tools/sanitizers/run.py with leak detection on.
 OPTIONS = ('detect_leaks=1:detect_stack_use_after_return=0:quarantine_size_mb=16:'
            'abort_on_error=1:halt_on_error=1:allocator_may_return_null=1')
 DIAGNOSTICS = ('AddressSanitizer', 'LeakSanitizer', 'UndefinedBehaviorSanitizer', 'ThreadSanitizer',
@@ -26,7 +18,6 @@ DIAGNOSTICS = ('AddressSanitizer', 'LeakSanitizer', 'UndefinedBehaviorSanitizer'
 
 @functools.cache
 def sweep():
-    """tools/sanitizers/run.py, the owner of the pinned sanitizer toolchain setup."""
     spec = importlib.util.spec_from_file_location('hirsel_sanitizer_sweep', ROOT / 'tools/sanitizers/run.py')
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -35,7 +26,6 @@ def sweep():
 
 
 def sanitizer_runtime() -> Path | None:
-    """rustc's ASan runtime for the sweep's target, or None when the nightly lacks it."""
     found = subprocess.run(['rustc', '+nightly', '--print', 'sysroot'], capture_output=True, text=True)
     if found.returncode != 0:
         return None
@@ -44,7 +34,6 @@ def sanitizer_runtime() -> Path | None:
 
 
 def toolchain() -> tuple[bool, str]:
-    """Whether the nightly sanitizer components are present, and what is missing when not."""
     try:
         ready, info = sweep().check_toolchain(('asan',))
     except OSError as error:
@@ -57,7 +46,6 @@ def toolchain() -> tuple[bool, str]:
 
 
 def build_runtime(target_dir: Path, jobs: int) -> Path:
-    """Build the ASan runtime archive beside the sanitizer sweep's own artifacts."""
     env = os.environ | {'RUSTFLAGS': '-Zsanitizer=address', 'CARGO_TARGET_DIR': str(target_dir / 'san-asan')}
     command = ['cargo', '+nightly', 'build', '--locked', '-j', str(jobs), '--target', sweep().TARGET_TRIPLE,
                '-p', 'hirsel-core-rt', '--features', 'sanitizer-asan', '--lib']
@@ -68,9 +56,6 @@ def build_runtime(target_dir: Path, jobs: int) -> Path:
     return archive
 
 
-# Positive control only: a constructor that frees one block twice when PLANT_ENV is set. The
-# allocation goes through ASan's interceptors, so a live runtime reports it whatever the object's
-# own instrumentation.
 PLANT_ENV = 'HIRSEL_ASAN_PLANT'
 PLANT_SOURCE = f"""#include <stdlib.h>
 __attribute__((constructor)) static void hirsel_asan_plant(void) {{
@@ -83,7 +68,6 @@ __attribute__((constructor)) static void hirsel_asan_plant(void) {{
 
 
 def plant_object(cc: Path | None, directory: Path) -> Path:
-    """Compile the positive control's double-free constructor."""
     directory.mkdir(parents=True, exist_ok=True)
     source = directory / 'asan-plant.c'
     source.write_text(PLANT_SOURCE)
@@ -93,7 +77,6 @@ def plant_object(cc: Path | None, directory: Path) -> Path:
 
 
 def linker_wrapper(cc: Path | None, directory: Path, plant: Path | None = None) -> Path:
-    """A C driver that adds rustc's ASan runtime (and the control's plant) to every link it describes."""
     directory.mkdir(parents=True, exist_ok=True)
     wrapper = directory / 'asan-cc'
     runtime = sanitizer_runtime()
@@ -111,14 +94,12 @@ def environment() -> dict:
 
 
 def instrumented(binary: Path) -> bool:
-    """True when the linked program carries a live ASan runtime (it answers `help=1`)."""
     probe = subprocess.run([str(binary), '0'], capture_output=True, env=os.environ | {'ASAN_OPTIONS': 'help=1'},
                            timeout=120)
     return b'AddressSanitizer' in probe.stderr
 
 
 def diagnostic(stderr: str) -> str | None:
-    """The sanitizer report in a program's stderr, from its first line."""
     for name in DIAGNOSTICS:
         at = stderr.find(name)
         if at >= 0:

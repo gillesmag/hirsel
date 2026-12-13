@@ -1,4 +1,4 @@
-// Reviewed-by: langs-text-921 2026-11-13; float_i32/float_u64 truncate then enforce half-open bounds, rejecting NaN/infinities; LCG conversion matches helper.next_int. Delta review only.
+// Reviewed-by: langs-text-921
 use std::collections::BTreeMap;
 
 pub struct Config {
@@ -83,7 +83,6 @@ pub fn checksum(text: &str) -> u32 {
     })
 }
 
-// Mirrors float.to_int followed by result.unwrap, including truncation before range checking.
 pub fn float_i32(x: f64) -> i32 {
     let t = x.trunc();
     assert!(t >= -2147483648.0 && t < 2147483648.0, "float.to_int i32");

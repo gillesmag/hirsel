@@ -1,5 +1,3 @@
-// kostya/LangArena3c9f84d benchmarks/calculator_ast.rs:30-320,
-// calculator_interpreter.rs:6-110. Recursive descent and owned boxed syntax tree.
 type Node =
     Number(i64)
     | Variable(String)

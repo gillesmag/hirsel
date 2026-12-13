@@ -1,22 +1,3 @@
-"""O3b and O3c for the containment generator: the evaluator's work tally, judged per bound.
-
-Design: docs/implementation/containment-generator.md, "O3: work ≤ K·steps". The evaluator writes the
-raw counts (crates/hirsel-core-eval/src/work_tally.rs); the rule lives here:
-
-- O3b: a bound's bulk bytes (Copy, Move and compare_bytes, both operands of a comparison) at
-  MEM-30's copy-row quantum of 4096 never exceed the steps it debited. 4096 is the table's
-  largest per-byte quantum, so a red is real excess, not a quantum choice. The bytes map
-  hashing reads are a named MEM-30 gap: counted, reported, never red.
-- O3c: every step-free cycle the lowered module holds. Core-source loops are a named gap;
-  any other cycle (generated code, user code, glue) is red, unless the body takes work steps
-  before the loop (prepaid).
-- The instruction rule (instructions ≤ S × (steps + 1)) needs S, the longest step-free path,
-  which is unbounded while any step-free cycle exists. Core-source loops are in every program,
-  so the rule is reported as skipped, with the count of runs it could not judge.
-
-The gap controls are fixed programs, one per named gap the tally can see. Each must show its
-excess every run; one that stops is flagged, since the gap has closed or the tally went blind.
-"""
 import json
 import os
 from pathlib import Path
@@ -24,9 +5,6 @@ from pathlib import Path
 QUANTUM = 4096
 CONTROL_BOUND = 1_000_000_000
 
-# (entry, MEM-30 gap, what it must show). 'excess': copy-row units above the steps debited.
-# 'core-loop': O3c names a step-free core-source loop. 'charged': a clone the table charges, so
-# the tally sees its 8 bytes per element and the rule holds (the tally's calibration).
 CONTROLS = (
     ('gap_0', 'map key hashing and equality (String key)', 'excess'),
     ('gap_1', 'a sequence nested in a derived ==', 'excess'),
@@ -36,8 +14,6 @@ CONTROLS = (
     ('gap_5', 'core-source loops outside the table', 'core-loop'),
     ('gap_6', 'calibration: clone of 65536 u64', 'charged'),
 )
-# Not written as controls: `==` on Deque and Map does not check (LANG-21: not key), and key
-# derivation has no operation of its own apart from the derived key's hashing (gap_4).
 CALIBRATION_ELEMENTS = 65536
 
 CONTROL_SOURCE = '''// Gap controls for the containment generator's O3b and O3c (core/tools/containment_gaps.py).
@@ -117,12 +93,10 @@ def units(line, hashed=False):
 
 
 def core_source(function):
-    """A loop written in core source (a named gap), as opposed to generated glue (`$...`)."""
     return function.startswith('core@1/') and '$' not in function
 
 
 def lines_since(path, offset):
-    """The tally lines written after `offset`, and the new offset."""
     if not path.exists():
         return [], offset
     with path.open('rb') as tally:
@@ -132,7 +106,6 @@ def lines_since(path, offset):
 
 
 def scope_of_bound(program, entry):
-    """{bound n: scope id} over an entry's scopes and their children; the first scope wins a tie."""
     found, todo = {}, list(next(e for e in program['entries'] if e['index'] == entry)['scopes'])
     while todo:
         scope_id = todo.pop(0)
@@ -143,7 +116,6 @@ def scope_of_bound(program, entry):
 
 
 def judge(program, entry, size, lines, reds, tally, sanctioned, red, form):
-    """O3b and O3c on one evaluator run's tally lines."""
     owners = scope_of_bound(program, entry)
     for line in lines:
         if 'cycles' in line:
@@ -168,7 +140,6 @@ def judge(program, entry, size, lines, reds, tally, sanctioned, red, form):
 
 
 def controls(evaluator, root, work, manifest, root_limit, quiet):
-    """Run every gap control once with the tally on: one report per control."""
     from contract_exec import Evaluator
     work.mkdir(parents=True, exist_ok=True)
     source = work / 'main.hirsel'
@@ -197,8 +168,6 @@ def controls(evaluator, root, work, manifest, root_limit, quiet):
                           f" > {bound['spent']} steps")
                 shown = units(bound, hashed=True) > bound['spent']
             reports.append(dict(gap=gap, shown=shown, detail=detail))
-            # The assignment control constructs its array before the measured assignment.
-            # Require an O3c scan and flag an unpaid fill separately from the O3b excess.
             if entry == 'gap_3':
                 scans = [l['cycles'] for l in lines if 'cycles' in l]
                 unpaid = [c for scan in scans for c in scan

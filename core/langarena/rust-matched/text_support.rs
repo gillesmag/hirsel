@@ -1,5 +1,3 @@
-// Shared command line adapter for the text lane's crate-free matched twins.
-// Runner protocol: TASK WARMUP ITERATIONS EXPECTED key=value ...
 pub fn arguments(fields: &[&str], with_task: bool) -> Vec<String> {
     let raw: Vec<String> = std::env::args().collect();
     let mut positional = vec![raw[0].clone()];

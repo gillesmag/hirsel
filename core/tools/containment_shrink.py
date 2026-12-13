@@ -1,21 +1,3 @@
-"""Minimise one containment red (docs/implementation/containment-generator.md, "Minimising").
-
-The predicate: the red's key appears again for the red's entry, alone in its package, on the
-cheapest build that reproduces it (Cranelift dev before the LLVM builds). Three stages:
-
-1. choice-stream shrinking of the entry's own draws: delete blocks, lower each draw's choice
-   toward 0. Every candidate comes out of the generator, so its floors stay exact;
-2. AST deletion: a top-level scope, then a statement of any scope (a nested scope goes with
-   its statement). An edited scope's O3a floor is dropped to 0, never guessed, so O3a cannot
-   force on it; work-floor reds skip this stage;
-3. size bisection: the smallest size that still reproduces.
-
-A red that shows only beside the package's other entries (a stack-depth signal, say) is
-minimised in its whole package: stage 1 still shrinks the entry's own draws, and stage 2
-deletes the other entries instead.
-
-Each red gets at most RUNS predicate runs or CPU_SECONDS of child CPU, whichever comes first.
-"""
 from collections import Counter
 import copy
 import json
@@ -28,8 +10,6 @@ import containment_gen as gen
 
 RUNS = 300
 CPU_SECONDS = 600
-# Keys one entry cannot re-judge: metering needs the evaluator reference and the testing
-# runtime, a build red has no entry, and a timeout costs 300 s a try.
 UNMINIMISED = ('containment:o5', 'containment:o4b', 'containment:o4c', 'containment:metering',
                'containment:build:', 'containment:generator:', 'containment:timeout:')
 
@@ -40,12 +20,10 @@ def child_cpu():
 
 
 def isolate(program, index):
-    """A copy of `program` holding only entry `index` and the scopes it reaches."""
     return keeping(program, {index})
 
 
 def keeping(program, indices):
-    """A copy of `program` holding only the entries in `indices` and the scopes they reach."""
     program = copy.deepcopy(program)
     entries = [e for e in program.entries if e.index in indices]
     keep, todo = {}, [s for e in entries for s in e.scopes]
@@ -65,7 +43,6 @@ def without_scope(program, scope_id):
 
 
 def without_statement(program, scope_id, at):
-    """Drop statement `at` of a scope; its floor goes to 0 and its byte charge is recounted."""
     program = copy.deepcopy(program)
     scope = program.scopes[scope_id]
     if scope.productions[at] == 'nested':
@@ -80,7 +57,6 @@ def without_statement(program, scope_id, at):
 
 
 class Predicate:
-    """Does the key reproduce for the program's one entry at `size` on `build`?"""
 
     def __init__(self, fz, args, key, build, index, work):
         self.fz, self.args, self.key, self.build, self.work = fz, args, key, build, work
@@ -102,7 +78,7 @@ class Predicate:
         fz, args = self.fz, self.args
         self.runs += 1
         entry = next(e for e in program.entries if e.index == self.index)
-        if self.with_evaluator:   # the evaluator's entry runs its size as written
+        if self.with_evaluator:
             entry.small_size = size
         program.source = gen.render(program)
         package = gen.write_package(program, self.work / 'package')
@@ -122,7 +98,7 @@ class Predicate:
         if self.build in fz.NATIVE:
             backend, release = fz.NATIVE[self.build]
             binary = self.work / 'program'
-            if self.binary_source != program.source:   # a size alone reuses the build
+            if self.binary_source != program.source:
                 self.binary_source = None
                 built = native_build(args.compiler, args.runtime, inputs, 'gen@1/main/main', backend,
                                      self.work / 'store', binary, limit=gen.ROOT_LIMIT, release=release,
@@ -139,7 +115,6 @@ class Predicate:
 
 
 def shrink_draws(program, index, large, whole, test, log):
-    """Stage 1 on the entry's span of the choice stream; returns the smallest reproducing program."""
     start, end = next(e for e in program.entries if e.index == index).span
     prefix, span = program.draws[:start], list(program.draws[start:end])
 
@@ -198,7 +173,6 @@ def shrink_ast(program, size, test, log):
 
 
 def shrink_entries(program, index, size, test, log):
-    """Stage 2 for a whole package: drop the other entries, one at a time."""
     before = len(program.entries)
     for other in [e.index for e in program.entries if e.index != index]:
         if test.spent():
@@ -211,7 +185,7 @@ def shrink_entries(program, index, size, test, log):
 
 
 def shrink_size(program, size, test, log):
-    low, high = -1, size   # high reproduces; find the least size that does
+    low, high = -1, size
     if size and test(program, 0):
         high = 0
     else:
@@ -227,14 +201,12 @@ def shrink_size(program, size, test, log):
 
 
 def cheapest(builds, build, key):
-    """Cranelift dev reproduces a native red more cheaply than the LLVM builds, when it ran."""
     if build in ('llvm-dev', 'llvm-release') and 'cranelift-dev' in builds and not key.startswith('containment:disagree'):
         return ['cranelift-dev', build]
     return [build]
 
 
 def minimise(fz, args, seed, found, out):
-    """Minimise one red; returns its alert fields: the package path, or why there is none."""
     key = found['key']
     if key.startswith(UNMINIMISED) or found['entry'] is None:
         return dict(minimised=False, reason='not re-judged on one entry')
@@ -247,7 +219,6 @@ def minimise(fz, args, seed, found, out):
 
 
 def attempt(fz, args, seed, found, build, whole, out, slug):
-    """Minimise on one build, the entry alone or in its whole package; None if it does not reproduce."""
     key, entry_index, size = found['key'], found['entry'], found['size']
     program = gen.generate(seed)
     large = size != next(e for e in program.entries if e.index == entry_index).small_size

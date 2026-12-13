@@ -1,34 +1,5 @@
 #!/usr/bin/env python3
-"""Run the M2b library slices' cases on the evaluator, Cranelift and LLVM.
-
-Each case in core/corpus/m2b/<workload>/cases.json names a u64 the case function
-`case_<name>` returns, hand-derived in that directory's SPEC.md, and the bytes still
-admitted when it returns (`used`). The evaluator runs `case_<name>` directly through
-hirsel-core-contract-eval; a native engine builds the workload's `main` once and runs
-it with the case name, which prints the same value. A case may list engines under
-`red` with a cause: on those engines it must still disagree, so the row cannot outlive
-the gap it records. A red entry {"cause": ..., "gives": N} also names the value the gap
-produces, which the engine must return exactly; it may add
-"used" when the gap keeps a different number of bytes admitted.
-
-A workload whose entry has `"dir": true` is built with `--dir` on one spool directory
-per engine, emptied before each case; `--host` runs exactly those workloads (they need
-the invoking host's openat2), and a run without it skips them. An entry with `"role":
-true` has no cases of its own: it is built for a `"pair"` workload, whose cases start
-a server role and a client role as two processes on that spool directory (arguments
-`server_args`, default `serve`, and `client_args`, default the case name); the client
-prints the case's value, the server its `server_value`. A manifest package may carry an
-`id`, and an entry may `use` it in place of the package of the same name.
-
-A native engine checks `used` too. The shipping runtime has no test hook that reads
-the root's admitted bytes, so the runner builds a probe entry instead (`probe_source`). It has
-the workload main's signature and calls `case_<name>` between two refused requests
-whose `Capacity.available` it prints; `used` is the difference. Any other argument
-goes to the workload's own `main`, so the probe also serves as a pair role. Pair
-cases have no case function and no `used`; they compare stdout only.
-
-Example: m2b.py --compiler hirsel --evaluator hirsel-core-contract-eval --runtime libhirsel_core_rt.a
-"""
+"""Run library corpus cases on the evaluator, Cranelift, and LLVM."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -48,7 +19,6 @@ ENGINES = ('evaluator', 'cranelift', 'llvm')
 
 
 def inputs(root, manifest, workload):
-    """core and std from their installed sources, then the workload's package closure."""
     core = {'name': 'core', 'version': '1'}
     packages = []
     for name in ('core', 'std'):
@@ -83,7 +53,6 @@ PROBE = 'm2bprobe'
 
 
 def probe_source(main_source, package, names):
-    """A main that runs each case_<name> between two reads of the root's available bytes."""
     signature = re.search(r'pub fn main\(([^)]*)\)', main_source).group(1)
     params = [tuple(x.strip() for x in p.split(':')) for p in signature.split(',')]
     by_type = {t: n for n, t in params}
@@ -164,11 +133,6 @@ def build(compiler, runtime, cc, manifest_file, entry, engine, scratch, spool=No
 
 
 def mixed_store(args, entry, selected, scratch, cases, with_probe):
-    """One package edited between two builds in one Cranelift store: the units
-    of the other packages hit and the edited unit is emitted, so one executable
-    links hit objects with fresh ones. The entry's `mixed` names the copied
-    packages, the edit, and the bodies rechecked and units compiled; the
-    executable must be byte-equal to a fresh store's, and every case agree."""
     spec = entry['mixed']
     work = scratch / 'mixed'
     shutil.rmtree(work, ignore_errors=True)
@@ -237,7 +201,6 @@ def native(binary, case, spool=None, engine='cranelift'):
 
 
 def pair(server, client, case, spool, engine):
-    """One request between two processes: the server starts first, the client's reply ends it."""
     empty(spool)
     with Case(case['name'], engine) as progress, ThreadPoolExecutor(max_workers=2) as readers:
         serving = subprocess.Popen([str(server), *case.get('server_args', ['serve'])],
@@ -353,8 +316,6 @@ def main():
                         unexpected.append(f"{label}: red row expects {red['gives']}: {stop}")
                         continue
                     if isinstance(red, dict):
-                        # The gap's own value: the engine must give exactly it, so the
-                        # row turns when the gap closes or when something else breaks.
                         gives = dict(case, value=red['gives'], used=red.get('used', case['used']))
                         wrong = (evaluate(args.evaluator, manifest_file, entry, gives) if engine == 'evaluator'
                                  else pair(server, client, gives, spool, engine) if entry.get('pair')

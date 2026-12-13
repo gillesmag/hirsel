@@ -1,6 +1,3 @@
-/* W2 owns the filesystem in this parent. Server and client run in separate
- * processes; provider calls cross a local socketpair. A W2 cut exits only the
- * server, without cleanup. The next server sees W2's restarted durable image. */
 #include "fault_fixture.h"
 #include <errno.h>
 #include <poll.h>
@@ -32,8 +29,6 @@ typedef struct { uint64_t handle,path_len,len,capacity; uint8_t op,mode; } Reque
 typedef struct { HirselCoreHostOutcome out; uint64_t bytes; uint8_t crash; } Response;
 typedef struct { pid_t pid; int fd,finished,status; } Child;
 static int rpc;
-/* Units in this child share one byte stream. The request, reply and both
- * payloads belong to one callback until the complete exchange ends. */
 static pthread_mutex_t rpc_lock=PTHREAD_MUTEX_INITIALIZER;
 static unsigned port;
 static char saved_token[33]="-";
@@ -49,8 +44,6 @@ static void transfer(int fd,void *data,size_t len,int writing) {
         p+=n;len-=(size_t)n;
     }
 }
-/* A journal group commit's durable point is its Direct write_at (STORE-SPEC
- * §3.3b), so freezing it is what holds an effect short of disk. */
 static int is_frozen_op(uint8_t op) {
     return freeze_write && (op==2 || op==38);
 }

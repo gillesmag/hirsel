@@ -12,7 +12,6 @@ pub trait Store: Default {
     ) -> Result<Self::Root>;
     fn get(&self, r: &Self::Root, key: u32) -> u64;
     fn release(&mut self, r: Self::Root);
-    /// The nodes reachable from `roots`: what the versions still hold.
     fn live(&self, roots: &[&Self::Root]) -> usize;
 }
 pub fn run<S: Store>() {

@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Run every `@test` in core/std/tests on the evaluator, Cranelift and LLVM in one
-`hirsel test` (docs/spec/cli.md, "Test engines"). A library's own tests are not
-discovered (PROG-4), so each module that declares a test joins package `stdtests`,
-which depends on core and std, as module `tests.STEM`. A test passes only when it
-passes on every engine.
-
-Usage: std_tests.py HIRSEL [--backend ENGINE[,ENGINE...]]
-"""
+"""Run core/std/tests across the evaluator, Cranelift, and LLVM."""
 import argparse
 import json
 import os
@@ -55,7 +48,6 @@ def main():
             [args.compiler, 'test', '--inputs', scratch / 'inputs.json', '--runtime', runtime,
              '--store', scratch / 'store', '--test-cache', scratch / 'test-cache',
              '-o', scratch / 'programs', '--backend', args.backend, '--grant', 'Tasks',
-             # The annotation harness's default root limit (std_contracts.py).
              '--set', f'tests.root_limit={64 << 20}', *exact, '--json'],
             stdout=subprocess.PIPE, text=True)
     print(result.stdout, end='', flush=True)

@@ -1,4 +1,3 @@
-"""Report inactive test cases without interrupting them."""
 import collections
 import contextlib
 import io

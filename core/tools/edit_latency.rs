@@ -1,6 +1,3 @@
-//! Measure the real stdio editor and dev supervisor from the checkout root.
-//! Arguments select the Hirsel executable, PIC runtime archive, sample count,
-//! and a disk directory for the dev workspace and compiler caches.
 #[path = "edit_latency/dev.rs"]
 mod dev;
 #[path = "edit_latency/editor.rs"]

@@ -1,9 +1,4 @@
-// Reviewed-by: langs-numeric-920 2026-11-13; BFS/DFS/AStar preserve nested i32 adjacency, byte bool marks, FIFO/LIFO/min-heap priorities, LCG and checked arithmetic; overflow checks required.
-// BFS/DFS checked index conversions now mirror int.narrow; delta approved by langs-numeric-920 2026-11-13 at b67a67e0; scoped to changed conversion/copy sites.
-// Remaining preparation/AStar checked-index and LCG conversion parity approved by langs-numeric-920 2026-11-13; remaining as sites are lossless widening or checksum truncation.
-// Matched twin of graph.hirsel. Reviewed below.
-// kostya/LangArena3c9f84d benchmarks/graph_path.rs:11-316.
-// Adjacency vectors, FIFO/LIFO searches, minimum (f,vertex) heap and explicit LCG.
+// Reviewed-by: langs-numeric-920
 mod text_support;
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BinaryHeap, VecDeque};

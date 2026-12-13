@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Host and install-child laws extracted from core/tools/runner_tests.py."""
-
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -44,7 +42,6 @@ def host_law(args, root, work, engine, name):
     publish_store = work / 'published'
     state = work / 'host-state'
     state.mkdir(mode=0o700)
-    # The launcher starts group `app` in its group directory, which is also its Store.
     launch_store = group_dir(state, 'app')
     launch_store.mkdir(parents=True)
     operator = state / 'operator.sock'
@@ -163,7 +160,6 @@ def host_law(args, root, work, engine, name):
         live = launch_store
 
         def store_id(directory):
-            # STORE-SPEC §2.2: the store key of the MANIFEST slot the store selects.
             return ''.join(f'{word:016x}' for word in select_manifest(directory)[0])
 
         with running_host():
@@ -175,8 +171,6 @@ def host_law(args, root, work, engine, name):
         live.rename(saved)
         live.mkdir()
         with running_host() as (_, log):
-            # The new launcher has the same catalog and the same directory path. A GET
-            # wakes a cold group too. The refused place must never answer it.
             deadline = time.monotonic() + 15
             while True:
                 try:
@@ -226,7 +220,6 @@ def host_law(args, root, work, engine, name):
         target = 'x86_64-unknown-linux-gnu'
         reason = f'FFI-8: a recording build cannot reach foreign code: {entry} reaches {callee}'
         recipe_prefix = (publish_store / 'recipes' / old_recipe).read_bytes()[:13]
-        # A complete envelope with an archive object absent from both stores.
         archive = hashlib.sha256(b'abc').digest() + b'\x03'
         frame = (recipe_prefix + text(entry) + b'\0\0' + bytes(32) + b'\0\0\x01'
                  + text('hirsel.ai/ffi_laws@1/native') + text('hfl_') + b'\x01' + text(target) + archive
@@ -256,9 +249,6 @@ def host_law(args, root, work, engine, name):
             tape = tapes[0]
             outcome(deploy, f'{name}:retire-recording')
 
-            # The replay prefix has the pin reader but no runtime or linker, so it cannot
-            # assemble. A successful replay can only use the immutable recording image in
-            # the host image store.
             installed = Path(compiler).parent
             replay_only.mkdir()
             shutil.copyfile(compiler, replay_only / 'hirsel')
@@ -273,8 +263,6 @@ def host_law(args, root, work, engine, name):
             refused = run_case(f'{name}:gone-asked', engine, gone, capture_output=True, text=True)
             assert refused.returncode == 1 and 'ImageGone' in refused.stderr, refused
 
-            # A host whose operator socket cannot be reached still holds the state, so the
-            # offline reader must not run beside it.
             hidden = state / 'operator.sock.hidden'
             operator.rename(hidden)
             try:
@@ -298,12 +286,10 @@ def host_law(args, root, work, engine, name):
         assert welcome_n_place(address) == old_n_place, 'OLD Welcome used the wrong allowance'
         request, deployed = outcome(deploy, f'{name}:deploy')
         assert deployed['phase'] == 'installed', deployed
-        # launch.md "Registering a group": the first release is activation 0.
         assert registered['activation'] == '0', registered
         assert int(deployed['activation']) > 0, ('the deploy did not publish a later activation', deployed)
         assert ready()['n_place'] == new_n_place, 'NEW started with the wrong allowance'
         assert manifest_exists(launch_store), 'place opened outside its group directory'
-        # The same request again reports its one outcome and starts nothing new.
         again, resent = outcome([*deploy, '--request-id', request], f'{name}:resend')
         assert (again, resent) == (request, deployed), 'a resent request changed its outcome'
 
@@ -320,10 +306,8 @@ def host_law(args, root, work, engine, name):
 
 
 def install_child_law(compiler, state, work, old, new):
-    """Drive the actual launcher by the value-codec control session."""
     place = work / 'install-place'
     place.mkdir(parents=True)
-    # An install child's Store is its group's directory (launch.md "Group directories").
     live = group_dir(state, 'g')
     control = state / 'install-control.sock'
     group = struct.pack('<I1sQ', 1, b'g', 1)
@@ -393,21 +377,17 @@ def install_child_law(compiler, state, work, old, new):
                     assert receive() == bytes(16), 'a fresh launcher has an empty inventory'
                     send(1, group + blob(b'127.0.0.1:0'))
                     assert receive() == pack('<I', 5) + group
-                    # Genesis on an empty store commits exactly activation 1.
                     genesis = child(0, 1)
                     start(old, genesis, pack('<I', 0))
                     installed = pack('<IQB', 5, 1, 0)
                     placed(genesis, installed)
                     exited = pack('<IiIB', 0, 0, 0, 0)
                     assert receive() == pack('<I', 3) + genesis + exited
-                    # The result is replayable until the host acknowledges the end.
                     send(0)
                     assert receive() == pack('<II', 0, 1) + genesis + pack('<I', 1) + exited + bytes(16)
                     placed(genesis, installed)
                     send(6, genesis)
                     if new is None:
-                        # There have been no data commits. A request for 3 must refuse
-                        # with the store's next version 2, and leave activation 1 intact.
                         wrong = child(0, 2)
                         start(old, wrong, pack('<IQ', 1, 3))
                         placed(wrong, pack('<IIQ', 11, 8, 2))
@@ -420,8 +400,6 @@ def install_child_law(compiler, state, work, old, new):
                         probe(old, 5, 2, 2)
                         return
 
-                    # The child is in the install's LOCK interval and is unable to
-                    # finish migrate. Kill it once. An end without proof is uncertain.
                     crash = child(0, 2)
                     with (live / 'LOCK').open('rb') as lock:
                         start(new, crash, pack('<IQ', 1, 2), [b'hold-install'])
@@ -436,8 +414,6 @@ def install_child_law(compiler, state, work, old, new):
                             time.sleep(0.005)
                     send(5, crash)
                     end(crash, 1, 9)
-                    # Undecided recovery first probes NEW at 2. Its Current(1)
-                    # selects OLD's pair. Only OLD's successful open proves refusal.
                     probe(new, 3, 2, 1)
                     probe(old, 4, 1, 1)
         except Exception as error:

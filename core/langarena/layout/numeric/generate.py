@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Fixed numeric kernel inputs and an independent integer checksum oracle."""
 import json
 from pathlib import Path
 

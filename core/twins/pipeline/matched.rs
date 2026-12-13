@@ -1,6 +1,3 @@
-// Matched to pipeline/matched.hirsel: count then stream batches, exact buffers and three workers.
-// Standard Rust channels/threads model the task provider's cancellation outcomes and custody.
-// Independent review pending.
 mod matched_sort;
 #[path = "../matched_support.rs"]
 mod support;

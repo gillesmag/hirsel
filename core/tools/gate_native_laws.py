@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Run the contract laws supported by the selected native engines.
-
-Laws marked `// test-backend: evaluator` run in the evaluator suite.
-Dir laws need the host's openat2, so these tests run on the invoking host.
-"""
+"""Run contract laws supported by the selected native engines."""
 import argparse
 import json
 import os
@@ -59,7 +55,6 @@ def ffi_laws(args, root, backend):
                    ('fl6_reaches_without_calling', 'fl6_reaches_in_finalizer')):
                 raise AssertionError(sources)
         queue = next(row for row in cold if row['definition'].endswith('/fl18_full_helper_pool'))
-        # A test's stderr never enters the JSON report; --test-outputs writes it.
         stderr = (Path(store) / 'outputs' / (queue['definition'] + '.stderr')).read_text()
         if stderr.splitlines() != ['freed 2', 'freed 1']:
             raise AssertionError(queue)

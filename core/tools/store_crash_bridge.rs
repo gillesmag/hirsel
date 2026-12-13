@@ -1,18 +1,13 @@
-//! Test-only C adapter for the existing W2 crash provider.
-//! No store rules live here; the compiled Hirsel program checks recovered rows.
 use std::{collections::BTreeMap, ffi::c_void, slice};
 
 use hirsel_rt_crash_model::crash::{FileSystem, Op, Snapshot};
 
-// The provider and the runtime share one Rust static archive and one std.
 use hirsel_native_host as _;
 
 const ORPHAN_END_SYNC_FAILURE: u8 = 6;
-/// runner_crash.c's poison-segment: fail the second armed segment sync.
 const SECOND_SEGMENT_SYNC_FAILURE: u8 = 7;
 const OPEN_MANIFEST_SYNC_FAILURE: u8 = 8;
 const SECOND_SEGMENT_SHORT_WRITE: u8 = 9;
-/// follower-poison (BL5 part 2): fail the 64th armed group write, ENOSPC.
 const POISON_GROUP: u8 = 12;
 #[path = "store_crash_late.rs"]
 mod late;
@@ -58,7 +53,7 @@ const DIRECT: u8 = 6;
 const READ_DEVICE: u8 = 7;
 const TRY_LOCK_SHARED: u8 = 172;
 const ZERO_AT: u8 = 173;
-const DIR_WINDOWS_BACKED: u8 = 215; // Modelled directories are never Windows-backed mounts.
+const DIR_WINDOWS_BACKED: u8 = 215;
 
 fn durable(mode: u8) -> bool {
     matches!(mode, DURABLE | DIRECT)
@@ -68,7 +63,6 @@ struct Bridge {
     fs: FileSystem,
     files: BTreeMap<u64, File>,
     listings: BTreeMap<u64, (Vec<String>, usize)>,
-    // (inode, open file description) -> exclusive
     locks: BTreeMap<(u64, u64), bool>,
     next_file: u64,
     phase: u64,
@@ -84,10 +78,7 @@ struct Bridge {
     failed_syncs: u64,
     split_syncs: u64,
     segment_syncs: u64,
-    /// After ARM in the write phase: `.end` opens, END syncs, segment syncs
-    /// and other syncs (files and directories).
     armed_io: [u64; 4],
-    /// Durable segment group writes after ARM in the write phase.
     armed_groups: u64,
     reader_syncs: [u64; 2],
     reader_segment_reads: u64,
@@ -102,12 +93,8 @@ struct Bridge {
     staged: Option<StagedCommit>,
     staged_cut: Option<StagedCut>,
     window: Option<WindowObservation>,
-    /// CLOUD #3: the cut's intercepted step, `<k+1> <kind> <role> <prefix>`,
-    /// where prefix hashes the k completed write-phase steps.
     receipt: Option<String>,
     prefix: u64,
-    /// SQLITE #3: eligible host calls in this phase, counted before effects,
-    /// beside the mutation ordinal `events`.
     calls: u64,
     eio: Option<Eio>,
 }
@@ -141,7 +128,6 @@ impl Bridge {
                 "read-only open opened a writer"
             );
         }
-        // A crashed process closes descriptors without changing the filesystem.
         if op == 3 {
             let failure = if self.crashed {
                 None
@@ -159,11 +145,7 @@ impl Bridge {
         if op == sync::CLOSE_ENTRIES {
             return self.close_entries(handle);
         }
-        // The out-of-process witness records returned durability even when a
-        // different task has just encountered the simulated filesystem cut.
         if op == 12 {
-            // BL10, BL9 (iii): reader segment syncs and directory syncs since
-            // the last SYNCS, in any phase; with counts, they must match.
             if let Some(expected) = data[..len].strip_prefix(b"SYNCS") {
                 if let Some(counts) = expected.strip_prefix(b" ") {
                     let counts: Vec<u64> = std::str::from_utf8(counts)
@@ -188,7 +170,6 @@ impl Bridge {
             {
                 self.floor = u64::from_le_bytes(raw.try_into().expect("publication account width"));
             }
-            // The late-write cases' new owner acknowledges its own commits.
             if self.phase == 1 || (self.phase == 3 && self.late.is_some()) {
                 if &data[..len] == b"DONE" {
                     self.acked = true;
@@ -375,7 +356,6 @@ impl Bridge {
                     );
                     let eof = self.fs.read_inode(inode).unwrap().len();
                     if cursor == 0 {
-                        // A fenced genesis retry can replace a late creator's header.
                         assert_eq!(len, 72);
                         assert!(eof <= len, "header overwrote committed frames");
                     } else {
@@ -438,8 +418,6 @@ impl Bridge {
                     && self.sync_failure != ORPHAN_END_SYNC_FAILURE
                     && is_segment(&name)
                 {
-                    // The second crash keeps the reused segment name and
-                    // only the beginning of its new header.
                     self.fs.issue(&Op::Write(&name, &data[..24]));
                     self.fs.issue(&Op::Sync(&name));
                     self.fs.persist_name(&name);
@@ -454,8 +432,6 @@ impl Bridge {
                 let written = if short {
                     self.failed_syncs += 1;
                     assert_eq!(self.failed_syncs, 1, "store retried a short write");
-                    // Direct: the ring loop's Other(5) after a lone sector
-                    // completion; Durable: a byte-granular short write.
                     let prefix = if mode == DIRECT { 512 } else { 7 };
                     assert!(len > prefix);
                     prefix
@@ -485,13 +461,11 @@ impl Bridge {
                 }
                 if durable(mode) && !short {
                     if name.starts_with("j-") {
-                        // Count the persistence of this range as a separate cut.
                         let synced = self.sync_file(handle, Some(cursor..cursor + written));
                         if synced.error.tag != 0 {
                             return synced;
                         }
                     } else {
-                        // A successful O_DSYNC write persists its bytes at completion.
                         self.count_sync(&name);
                         self.fs.sync_range(inode, cursor..cursor + written);
                     }
@@ -739,9 +713,6 @@ pub unsafe extern "C" fn store_crash_journal_fork(p: *mut c_void, image: u8) {
     });
 }
 
-/// Whether a request syncs its file: a sync, or a write to a Durable or
-/// Direct descriptor, which carries its sync (§3.3b).
-///
 /// # Safety
 /// `p` is the live pointer from store_crash_new, read between callbacks.
 #[unsafe(no_mangle)]
@@ -760,8 +731,6 @@ pub unsafe extern "C" fn store_crash_phase(p: *mut c_void, phase: u64) {
     let bridge = unsafe { &mut *p.cast::<Bridge>() };
     bridge.assert_no_leaked_handles();
     if phase >= 2 {
-        // The first crash in L25(b) is process-only. The next opener sees
-        // the pending rename and must make it durable before any removal.
         if phase == 3 && bridge.late.is_some() {
             assert!(bridge.crashed);
             assert!(bridge.late.as_ref().unwrap().pending.is_some());
@@ -896,9 +865,6 @@ pub unsafe extern "C" fn store_crash_free(p: *mut c_void) {
     }
     if let Some(before) = &bridge.read_only {
         assert_eq!(*before, bridge.fs.snapshot(), "read-only directory changed");
-        // BL13: a free fence means the writer's writes completed, not that
-        // they are durable. The reader syncs the terminal segment and the
-        // directory before it trusts what it read.
         if bridge.trace_cuts {
             eprintln!(
                 "w2-reader reads {} syncs {:?}",
@@ -962,7 +928,6 @@ pub unsafe extern "C" fn store_crash_process_exit(p: *mut c_void) {
     bridge.locks.clear();
 }
 
-/// Report a crash observed by the out-of-process signal witness.
 /// # Safety
 /// As for `store_crash_process_exit`. The child was reaped after a signal.
 #[unsafe(no_mangle)]

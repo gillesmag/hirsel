@@ -1,4 +1,4 @@
-"""Run the nightly checker controls against intact builds with bad inputs."""
+"""Run nightly checker controls against bad inputs."""
 
 import argparse
 import ctypes
@@ -69,7 +69,6 @@ def w2_control(args):
 
 
 def wrong_outcome(tape):
-    """Reseal the canary's root END with a different return code (R9)."""
     head = struct.Struct("<B3sIQI")
     _, magic, stream, seq, length = head.unpack_from(tape)
     if magic != b"HTB" or stream != 0 or seq != 0 or length < 19:
@@ -78,7 +77,6 @@ def wrong_outcome(tape):
     at = head.size + length + 8
     flags, magic, stream, seq, length = head.unpack_from(tape, at)
     end = at + head.size + length
-    # Run END encodes returned status as a literal four-byte LE value.
     if (flags, magic, stream, seq) != (2, b"HTB", 0, 1) or end + 8 != len(tape) or (
         tape[end - 7:end] != b"\x00\x00\x04\x00\x00\x00\x00"
     ):

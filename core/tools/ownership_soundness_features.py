@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Six-feature expansion for the Hirsel ownership soundness generator.
-
-Statement builders for `Code[F]` handles, `Held` custody, `std.data.decode`, `bound steps` /
-`bound bytes`, `isolate` and checked arithmetic and indexing. Each statement carries the value
-the language rules require (SEM-1, MEM-25, MEM-30, FAIL-8, FAIL-16, PACK-14, PACK-16), computed
-here from the generated inputs, and reports a disagreement on its own output line. The
-three-engine comparison therefore also has an oracle none of the engines produced.
-"""
 from string import Template
 
 FEATURE_SURFACES = ('code', 'held', 'data_decode', 'bound', 'isolate', 'arith')
@@ -242,7 +234,6 @@ def spin(n: int) -> int:
 
 
 def failure_value(kind: int, xs_len: int) -> tuple[bool, int]:
-    """Model of the prelude's `trigger_failure`: (failed, cause mask or value)."""
     masks = {1: CAUSE['Overflow'], 2: CAUSE['Bounds'], 3: CAUSE['Division'], 4: CAUSE['Unwrap'], 5: CAUSE['Fail']}
     return (True, masks[kind]) if kind in masks else (False, xs_len + 3)
 
@@ -261,7 +252,6 @@ def check(k: int, j: int, got: str, want: int) -> str:
     return sub(CHECK, tag=k * 10 + j, got=got, want=want)
 
 
-# --- Code[F] / code.bind / code.dispatch ---
 
 CODE_FNS = {'code_add': lambda x: x + 5, 'code_scale': lambda x: x * 3 + 1}
 
@@ -325,10 +315,8 @@ def code_stmt(stream, k: int) -> str:
         k=k, a=a, b=b, b1=b + 1, n=n) + check(k, 0, f'cl{k} + list.sum(cx{k})', (n + 1) + (n + 2) + sum(xs))
 
 
-# --- Held: hold / take_as / cleanup ordering ---
 
 def held_payload(stream, tag: int, sender: str) -> tuple[str, int, list[int]]:
-    """A payload expression for `code.hold`, its `held_code` value and the tags its drop logs."""
     kind = stream.below(5)
     v = stream.below(900)
     if kind == 0:
@@ -348,7 +336,6 @@ def held_stmt(stream, k: int) -> str:
     v = 1 + stream.below(40)
     open_log = f'let (htx{k}, hrx{k}): (Sender[u64], Receiver[u64]) = channel.new(16u64)\n'
     if choice == 0:
-        # An untaken Held is one owner among the locals: cleanup runs in reverse declaration order.
         slot = stream.below(3)
         lines = []
         for i in range(3):
@@ -418,7 +405,6 @@ def held_stmt(stream, k: int) -> str:
         k=k, v=v, n=n, misses=misses) + check(k, 0, f'hv{k}', sum(mk_list(v, n)) + n)
 
 
-# --- bound steps / bound bytes ---
 
 STEP_OUT = 'match ${value} { Ok(v) => v, Error(t) => 7000u64 + t.steps }'
 BYTE_OUT = 'match ${value} { Ok(v) => v, Error(_) => 8000u64 }'
@@ -428,7 +414,6 @@ def bound_stmt(stream, k: int) -> str:
     choice = stream.below(8)
     v = 1 + stream.below(40)
     if choice == 0:
-        # Inner exhaustion, outer continuation.
         inner = 5 + stream.below(36)
         tail = 2 + stream.below(18)
         return sub(
@@ -439,7 +424,6 @@ def bound_stmt(stream, k: int) -> str:
             k=k, inner=inner, long=1000 + v, tail=tail) + check(
                 k, 0, sub(STEP_OUT, value=f'bo{k}'), 7000 + inner + spin(tail))
     if choice == 1:
-        # The outer bound has too little left to reserve the inner one: the inner body never runs.
         outer = 40 + stream.below(40)
         return sub(
             'let bo${k} = bound steps ${outer} {\n'
@@ -447,7 +431,6 @@ def bound_stmt(stream, k: int) -> str:
             '  match bi${k} { Ok(v) => v, Error(t) => 7000u64 + t.steps } + spin(4u64)\n}\n',
             k=k, outer=outer) + check(k, 0, sub(STEP_OUT, value=f'bo{k}'), 7000 + 50000 + spin(4))
     if choice == 2:
-        # Repeated array initialization pays the MEM-30 copy row before its first store.
         if stream.below(4) == 0:
             return sub('let br${k} = bound steps 0 { let ba${k} = [(); ${n}]; ba${k}[${last}]; ${v}u64 }\n',
                        k=k, n=4096 * v, last=4096 * v - 1, v=v) + check(k, 0, sub(STEP_OUT, value=f'br{k}'), v)
@@ -462,7 +445,6 @@ def bound_stmt(stream, k: int) -> str:
                    k=k, budget=budget, element=element, count=count, read=read) + check(
                        k, 0, sub(STEP_OUT, value=f'br{k}'), 2 * v if budget >= need else 7000 + budget)
     if choice == 3:
-        # Structural equality and clone take work steps: a zero bound stops the clone.
         if stream.below(3) == 0:
             return sub(
                 'let bd${k} = mk_deep(${v}u64)\n'
@@ -478,7 +460,6 @@ def bound_stmt(stream, k: int) -> str:
             '  same${k} * 100u64 + if bd${k} == bm${k} { 10u64 } else { 0u64 } + list.len(bm${k}.xs) - list.len(bd${k}.xs)\n}\n',
             k=k, v=v) + check(k, 0, sub(STEP_OUT, value=f'bc{k}'), 101)
     if choice == 4:
-        # bound bytes: a refused entry is an Error, a body that runs out is the failure Capacity.
         mode = stream.below(4)
         n = 2 + stream.below(12)
         if mode == 0:
@@ -504,7 +485,6 @@ def bound_stmt(stream, k: int) -> str:
         return sub('let bb${k} = bound bytes 65536 { let bx${k} = mk_list(${v}u64, ${n}u64); list.sum(bx${k}) }\n',
                    k=k, v=v, n=n) + check(k, 0, sub(BYTE_OUT, value=f'bb{k}'), sum(mk_list(v, n)))
     if choice == 5:
-        # Step bounds and byte limits are independent and nest in either order.
         n = 2 + stream.below(12)
         if stream.below(2) == 0:
             return sub(
@@ -517,7 +497,6 @@ def bound_stmt(stream, k: int) -> str:
             'let bq${k} = match bs${k} { Ok(Ok(v)) => v, Ok(Error(t)) => 7000u64 + t.steps, Error(_) => 8000u64 }\n',
             k=k, v=v, n=n, inner=inner, long=1000 + v) + check(k, 0, f'bq{k}', 7000 + inner)
     if choice == 6:
-        # A finalizer that would run under its exhausted bound is abandoned (MEM-30, Exhaustion).
         exhausted = stream.below(2) == 0
         budget = 10 + stream.below(30) if exhausted else 100000
         work = 1000 + v if exhausted else 2 + stream.below(20)
@@ -529,7 +508,6 @@ def bound_stmt(stream, k: int) -> str:
             '  spin(${work}u64) + bl${k}.tag\n}\n',
             k=k, budget=budget, work=work) + check(k, 0, sub(STEP_OUT, value=f'bf{k}'), want) + '\n' + check(
                 k, 1, f'drain_log(bfr{k})', 0 if exhausted else 6)
-    # A working value moved into the scope returns with the result or is dropped by the stop.
     n = 1 + stream.below(5)
     pushes = 2 + stream.below(6)
     exhausted = stream.below(2) == 0
@@ -545,7 +523,6 @@ def bound_stmt(stream, k: int) -> str:
         k=k, v=v, n=n, pushes=pushes, budget=budget) + check(k, 0, f'bz{k}', want)
 
 
-# --- isolate ---
 
 def isolate_stmt(stream, k: int) -> str:
     choice = stream.below(7)
@@ -554,7 +531,6 @@ def isolate_stmt(stream, k: int) -> str:
     failed, value = failure_value(kind, 3)
     open_log = f'let (itx{k}, irx{k}): (Sender[u64], Receiver[u64]) = channel.new(16u64)\n'
     if choice == 0:
-        # Every checked runtime error is caught as a value with its cause.
         if stream.below(4) == 0:
             return sub(
                 'let ic${k} = isolate(fn() -> u64 {\n'
@@ -564,7 +540,6 @@ def isolate_stmt(stream, k: int) -> str:
         return sub('let ic${k} = isolate(fn() -> u64 { trigger_failure(${kind}u64, mk_list(${v}u64, 3u64)) + ${v}u64 })\n',
                    k=k, kind=kind, v=v) + check(k, 0, f'fold_iso(ic{k})', FAIL_BASE + value if failed else value + v)
     if choice == 1:
-        # Entry-capacity refusal: no room for the cause cell, so the body never runs.
         refused = stream.below(2) == 0
         return (open_log + sub(
             'let ie${k} = bound bytes ${room} {\n'
@@ -573,7 +548,6 @@ def isolate_stmt(stream, k: int) -> str:
             + check(k, 0, sub(BYTE_OUT, value=f'ie{k}'), ENTRY_REFUSED if refused else v) + '\n'
             + check(k, 1, f'drain_log(irx{k})', 0 if refused else 7))
     if choice == 2:
-        # Cleanup preservation: every owner made before the failure is cleaned once, newest first.
         count = 2 + stream.below(4)
         at = stream.below(count + 1)
         lines = []
@@ -591,7 +565,6 @@ def isolate_stmt(stream, k: int) -> str:
                 + check(k, 0, f'fold_iso(ip{k})', want) + '\n'
                 + check(k, 1, f'drain_log(irx{k})', log_order(range(made, 0, -1))))
     if choice == 3:
-        # Peer state invariance: viewed places keep their entry value, issued sends persist.
         n = 2 + stream.below(5)
         xs = mk_list(v, n)
         failed, value = failure_value(kind, n)
@@ -609,7 +582,6 @@ def isolate_stmt(stream, k: int) -> str:
             + check(k, 1, f'list.sum(iv{k}) * 100u64 + list.len(iv{k}) - ib{k} * 100u64', n) + '\n'
             + check(k, 2, f'drain_log(irx{k})', 3 if failed else 34))
     if choice == 4:
-        # Nested isolates: the inner boundary catches, the outer body goes on.
         outer_kind = stream.below(6)
         outer_failed, outer_value = failure_value(outer_kind, 3)
         inner = FAIL_BASE + value if failed else value
@@ -621,7 +593,6 @@ def isolate_stmt(stream, k: int) -> str:
             '  fold_iso(in${k}) % 1000u64 + trigger_failure(${outer}u64, mk_list(${v}u64, 3u64))\n})\n',
             k=k, v=v, kind=kind, outer=outer_kind) + check(k, 0, f'fold_iso(io{k})', want)
     if choice == 5:
-        # A caught failure in one task leaves its peer task's result alone.
         n = 1 + stream.below(6)
         caught = FAIL_BASE + value if failed else value + v
         return sub(
@@ -633,7 +604,6 @@ def isolate_stmt(stream, k: int) -> str:
             'let iwy${k}: u64 = match task.join(take iwb${k}) { Ok(x) => x, Error(_) => 2u64 }\n',
             k=k, kind=kind, v=v, n=n) + check(k, 0, f'iwx{k}', caught) + '\n' + check(
                 k, 1, f'iwm{k} * 1000u64 + iwy{k}', sum(mk_list(v, 3)) * 1000 + sum(mk_list(v, n)))
-    # OutOfTime passes an isolate while its bound is current and is caught once the bound has ended.
     budget = 10 + stream.below(40)
     if stream.below(2) == 0:
         return sub('let it${k} = bound steps ${budget} { isolate(fn() -> u64 { spin(${long}u64) }) }\n'
@@ -646,7 +616,6 @@ def isolate_stmt(stream, k: int) -> str:
 
 FEATURE_BUILDERS = {'code': code_stmt, 'held': held_stmt, 'bound': bound_stmt, 'isolate': isolate_stmt}
 
-# (name, surface, expected rules, source)
 FEATURE_CONTROLS = (
     ('code_bind_closure', 'code', ('PACK-14',),
      'fn bad() -> Code[fn() -> u64] { let f = fn() -> u64 { 1u64 }; code.bind(f) }\n'),
@@ -686,7 +655,6 @@ FEATURE_CONTROLS = (
     ('arith_signed_index', 'arith', ('LANG-11',), 'fn bad(xs: List[u64], i: i64) -> u64 { xs[i] }\n'),
 )
 
-# Unsound statements injected into generated bodies, by surface: (name, expected rules, statement).
 FEATURE_MUTATIONS = {
     'code': (
         ('mut_code_bind_closure', ('PACK-14',),

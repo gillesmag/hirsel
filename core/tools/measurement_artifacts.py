@@ -1,19 +1,5 @@
 #!/usr/bin/env python3
-"""Build, pin and identify the release compiler and shipping runtime used for measurements.
-
-Samples execute the pinned copy, never the live path. Buck's output paths are
-shared by several build configurations, so a later build in the same checkout
-silently replaces the live compiler or archive. This tool copies both
-artifacts to content-addressed, read-only files under the checkout's
-buck-out/measurement/pinned/v1/sha256/ (each name carries
-its profile and sha256) and reports those copies as `compiler` and `runtime`:
-the only paths a harness executes. `compiler_source` and `runtime_source` record
-where they were built and are never executed. A pinned compiler sits at the
-same depth below the checkout as its Buck output, so its $ORIGIN RPATH still
-finds the checkout's pinned LLVM toolchain; the measured programs' environment
-is unchanged. Right before each batch, a harness runs
-`--check <path> --identity <this tool's JSON>`, which re-hashes the path and
-fails unless it matches the recorded identity."""
+"""Build, pin, and verify the release compiler and shipping runtime for measurements."""
 import argparse
 import contextlib
 import hashlib
@@ -47,7 +33,6 @@ def sha256(path):
 
 
 def pinned_shipping(runtime, roots):
-    """A pin of the shipping archive: in a pin directory, named shipping, content as named."""
     match = PINNED_RUNTIME.fullmatch(runtime.name)
     return (match is not None and match['profile'] == SHIPPING
             and any(runtime.resolve().parent == (root / PINS / 'runtime').resolve() for root in roots)
@@ -55,7 +40,6 @@ def pinned_shipping(runtime, roots):
 
 
 def identity(compiler, runtime, compiler_profile, runtime_profile=None, diagnostic=False):
-    """Reject non-shipping archives, including ordinary O3 staticlibs."""
     roots = {ROOT, *(parent for parent in runtime.absolute().parents
                      if (parent / 'buck-out/v2/art/root').is_dir() or (parent / PINS).is_dir())}
     canonical = runtime.resolve()
@@ -75,7 +59,6 @@ def identity(compiler, runtime, compiler_profile, runtime_profile=None, diagnost
 
 
 def pin(source, kind, stem, suffix, mode):
-    """A read-only copy named by the sha256 of exactly the bytes it holds."""
     data = source.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     directory = ROOT / PINS / kind
@@ -93,7 +76,6 @@ def pin(source, kind, stem, suffix, mode):
 
 
 def pin_all(compiler, runtime, result):
-    """Pin both artifacts; the copies become the paths to execute."""
     live = len(compiler.absolute().relative_to(ROOT).parent.parts)
     if live != len(Path(PINS, 'compiler').parts):
         raise ValueError(f'the compiler is {live} directories below the checkout, the pins are not; '
@@ -106,7 +88,6 @@ def pin_all(compiler, runtime, result):
 
 
 def check(path, recorded):
-    """Re-hash an artifact path right before a batch; raise unless it is the recorded identity."""
     path = Path(path).absolute()
     wanted = {Path(recorded['compiler']).absolute(): recorded['compiler_sha256'],
               Path(recorded['runtime']).absolute(): recorded['runtime_archive_sha256']}.get(path)
@@ -134,7 +115,6 @@ def build_outputs(targets, threads):
 
 
 def dispatched_outputs(targets):
-    """Resolve the shared build's materialized outputs when a board job has a booking."""
     encoded = os.environ.get('HIRSEL_PERF_ARTIFACTS')
     if encoded is None:
         return None
@@ -143,7 +123,6 @@ def dispatched_outputs(targets):
 
 
 def allocation_linker(cc, directory):
-    """Sample the count at the same stdout boundaries as the shipping run."""
     support = directory / 'allocation_count.o'
     subprocess.run([cc, '-c', '-O2', '-Wall', '-Wextra', '-Werror',
                     ROOT / 'core/tools/measurement_allocation_count.c', '-o', support], check=True)

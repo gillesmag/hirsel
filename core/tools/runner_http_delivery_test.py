@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run Runner's HTTP delivery laws or the keyed record-and-replay laws."""
+"""Run Runner HTTP delivery and keyed record-and-replay laws."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -52,7 +52,6 @@ def runner_fixture_sources(work, compiler):
     declared = hcfg.package(RUNNER, compiler)
     tests = declared["tests"]["sources"]
     existing = declared["sources"]
-    # The package is exactly the files its manifest declares.
     for path in ["hirsel.hcfg", *existing, *tests]:
         (source / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(RUNNER / path, source / path)
@@ -61,8 +60,6 @@ def runner_fixture_sources(work, compiler):
                         ignore=shutil.ignore_patterns(".hirsel-core"))
     manifest_file = source / "hirsel.hcfg"
     sources = ", ".join(f"({json.dumps(path)}, {json.dumps(module)})" for path, module in (tests | existing).items())
-    # Promote the test sources for the process fixture while keeping the exact
-    # published dependency bindings and authority declared by Runner.
     manifest = manifest_file.read_text()
     start = manifest.index("\n    sources: [")
     dependencies = manifest.index("\n    dependencies: [", start)
@@ -144,8 +141,6 @@ KEYED_REPLAY_CASES = {
 MAX_WALL_MS = 2**64 - 1
 WEBHOOK_WALL_MS = 1614265330000
 
-# Clock ordinals follow the fixture's provide.clock calls. Values come from
-# the fixtures' scripts and the one read per decision in HTTP K-4 and §5.
 STORE_WALL_READS = {
     "claim_expires_from_its_reply": (
         ("first admission", 0, 100),
@@ -196,7 +191,6 @@ def executed_laws(verdict, names):
 
 
 def test_stderr(outputs, test):
-    """A test's stderr: never in the JSON report, written by --test-outputs (docs/spec/cli.md)."""
     seed = f".{test['seed']}" if test.get("seed") is not None else ""
     return (Path(outputs) / f"{test['definition']}{seed}.stderr").read_text()
 
@@ -316,8 +310,6 @@ def main():
         if "L15 body runs: 3\n" not in test_stderr(work / "l15-outputs", test):
             raise RuntimeError(f"L15 trace missing from test verdict {verdict}")
         print("L15 | 3 body runs, bounded expiry and retirement")
-        # L17: two equal keyed sends while the first run is parked on a cold
-        # read complete one run, and the next key's increment one more.
         joined = run([
             compiler, "test", RUNNER, "--backend", "cranelift", "--source-std", *runtime,
             "--libraries", ROOT / "core", "--filter", "/keyed_http_join_on_cold_read", "--cc", cc, "-o", work / "l17-programs", "-j", "4", "--json", "--rerun",

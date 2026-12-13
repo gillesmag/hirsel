@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R1–R3, using the ordered-map bench's gated, CPU-16 phase protocol."""
+"""Measure in-memory Store workloads using the gated phase protocol."""
 import argparse
 from contextlib import ExitStack
 import fcntl

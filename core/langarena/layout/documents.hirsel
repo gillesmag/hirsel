@@ -1,6 +1,3 @@
-// LAYOUT family 1. The generator in generate.py fixes the tag/text/score schedule.
-// Construct, scan/select, discard a whole batch. Input is borrowed static UTF-8;
-// both ordinary and compact paths copy it, and unknown-size construction runs once.
 @compact(u32)
 type Item = Flag(bool) | Name(Text) | Scores(FixedSpan[u64])
 
@@ -82,14 +79,12 @@ fn write_batch[in r](n: u64, take w: Writer[Batch, in r]) -> Result[Child[Batch]
                                 } else if i % 3 == 1 {
                                     emit(take item, Name(label("abcdefghijklmnopqrstuvw", i)))
                                 } else {
-                                    // Three fixed-stride values; the same source schedule as ordinary.
                                     emit(
                                         take item,
                                         Scores(emit(
                                             fn(
                                                 take values: Writer[FixedSpan[u64], in r],
                                             ) -> Result[Child[FixedSpan[u64]], BuildError] {
-                                                // The plain list is the core FixedSpan emit source, explicit scratch.
                                                 let mut source: List[u64] = list.with_capacity(3)
                                                 let _ = list.push(mut source, i)
                                                 let _ = list.push(mut source, i + 1)
@@ -198,7 +193,6 @@ pub fn small_law() -> bool {
 
 // expect: run ordinary_refusal() = true
 pub fn ordinary_refusal() -> bool {
-    // Six32-byte carriers +two rounded texts of8 +two24-byte score lists =256.
     let exact = match (
         bound bytes 256 {
             ordinary(6)
@@ -222,7 +216,6 @@ pub fn ordinary_refusal() -> bool {
 
 // expect: run sized_refusal_prefix() = true used 32
 pub fn sized_refusal_prefix() -> bool {
-    // The109-byte blob is rounded112; FixedSpan construction needs24 scratch.
     let exact = match (
         bound bytes 136 {
             compact_sized(6)
@@ -247,7 +240,6 @@ pub fn sized_refusal_prefix() -> bool {
                 Some(c) => c.requested == 24 && c.available == 23,
                 None => false
             }
-            // Unwinding the failed region refunds its admitted blob reservation; the caught cause keeps 32.
             let xs: List[u64] = list.with_capacity(16)
             denied && list.len(xs) == 0
         },
@@ -257,7 +249,6 @@ pub fn sized_refusal_prefix() -> bool {
 
 // expect: run streaming_refusal_prefix() = true used 32
 pub fn streaming_refusal_prefix() -> bool {
-    // Maximum392 +scratch24. No staging/replayed producer is introduced.
     let exact = match (
         bound bytes 416 {
             compact_streaming(6)
@@ -282,7 +273,6 @@ pub fn streaming_refusal_prefix() -> bool {
                 Some(c) => c.requested == 24 && c.available == 23,
                 None => false
             }
-            // Unwinding the failed region refunds its admitted blob reservation; the caught cause keeps 32.
             let xs: List[u64] = list.with_capacity(51)
             denied && list.len(xs) == 0
         },
@@ -375,8 +365,6 @@ pub fn streaming_capacity_main(out: Stdout) -> Result[(), Exit] waits {
     )
 }
 
-// Six ordinary carriers charge192; text and score admissions are8,24,8,24.
-// All256 sub-budgets must refuse at that exact next admission.
 // expect: run ordinary_admission_prefixes() = true
 pub fn ordinary_admission_prefixes() -> bool {
     for cap in 0u64 .. 256 {
@@ -431,7 +419,6 @@ pub fn ordinary_admission_prefixes() -> bool {
     sized && streaming
 }
 
-// The primary cause of a caught failure, when it is a refused admission.
 fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
     match r {
         Ok(Error(causes)) => {

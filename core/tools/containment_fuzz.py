@@ -1,19 +1,5 @@
 #!/usr/bin/env python3
-"""Run generated containment programs on the evaluator and native builds and judge them.
-
-Design: docs/implementation/containment-generator.md. Oracles: O1 (no run stop inside a contained
-scope), O2 (outcomes agree across engines, up to the spec's tolerances) and O3a (the
-predicted step floor forces OutOfTime), O3b and O3c on the evaluator's work tally, with the gap
-controls (containment_gaps.py), O4a (a predicted byte fit admits no capacity), and with
---meter-runtime O5 through check_metering, O4b (native bytes ≤ evaluator's) and O4c (0 bytes
-left admitted).
-Example: containment_fuzz.py once --seed 7 --builds evaluator,cranelift-dev \\
-    --compiler hirsel --runtime libhirsel_core_rt.a --evaluator hirsel-core-contract-eval --out /tmp/c
-         containment_fuzz.py range --seeds 0..200 --jobs 8 ... --out /tmp/c
-         containment_fuzz.py nightly --cpu-seconds 3600 --alert alert.txt ... --out /tmp/c
-nightly runs batches from --base-seed until 3/4 of the CPU budget is spent, minimises one red
-per key in the rest (containment_shrink.py), and writes one alert line per red key.
-"""
+"""Run generated containment programs on the evaluator and native builds."""
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import json
@@ -32,8 +18,6 @@ from contract_exec import Evaluator, library_sources, native_build
 from std_contracts import evaluator_meter, native_meter
 
 ROOT = Path(__file__).resolve().parents[2]
-# Each program run is capped, as SEED_TIMEOUT_SECONDS is in tools/sim-campaign; a run that
-# reaches the cap is itself a red.
 RUN_SECONDS = 300
 NATIVE = {'cranelift-dev': ('cranelift', False), 'llvm-dev': ('llvm', False), 'llvm-release': ('llvm', True)}
 BUILDS = ('evaluator', *NATIVE)
@@ -50,7 +34,6 @@ def manifest(root, source):
 
 
 def records(stdout):
-    """The tag stream: {scope id: (kind, payload)}."""
     found = {}
     for line in stdout.decode(errors='replace').splitlines():
         words = line.split()
@@ -71,7 +54,7 @@ DEEP = ('clone_chain', 'eq_chain', 'walk_chain')
 
 def stop_form(program, scope_id):
     productions, todo = set(), [scope_id]
-    while todo:   # a stop in a nested scope surfaces at its top-level ancestor
+    while todo:
         scope = program['scopes'][str(todo.pop())]
         productions.update(scope['productions'])
         todo.extend(scope['children'])
@@ -79,7 +62,6 @@ def stop_form(program, scope_id):
 
 
 def forced(scope, size):
-    """O3a: L > n, so every build must report out_of_time."""
     if scope['form'] == 'isolate_bytes':
         return False
     least = scope['constant'] + sum(-(-a * size // q) for a, q in scope['terms'])
@@ -87,7 +69,6 @@ def forced(scope, size):
 
 
 def fits(scope, size):
-    """O4a: the predicted MEM-24 charge is at most b, so no build may report capacity."""
     return scope['form'] == 'isolate_bytes' and scope['charge'] * size <= scope['bound']
 
 
@@ -106,10 +87,8 @@ def red(key, build, entry, size, detail):
 
 
 def judge_run(program, build, entry, size, outcome, reds, tally):
-    """O1 and O3a on one run. `outcome` is (status, stdout, stderr), status None for a timeout."""
     status, stdout, stderr = outcome
     found = records(stdout)
-    # A scope prints after it ends, so a stop lies in the first top-level scope without a record.
     scopes = entry_scopes(program, entry)
     last = stop_form(program, next((s for s in scopes if s not in found), scopes[-1]))
     if status is None:
@@ -126,7 +105,7 @@ def judge_run(program, build, entry, size, outcome, reds, tally):
         if record[0] == gen.O3A_FAIL or (forced(scope, size) and not accepted_forced(scope, record)):
             reds.append(red(f'containment:work-floor:{form(program, scope_id)}', build, entry, size,
                             f'scope {scope_id}: n {scope["bound"]}, record {gen.KIND_NAMES.get(record[0])} {record[1]}'))
-        if scope['form'] == 'isolate_bytes':   # O4a's reach: fits judged, and refusals seen beyond b
+        if scope['form'] == 'isolate_bytes':
             tally['o4a_fits' if fits(scope, size) else 'o4a_over'] += 1
             tally['o4a_refused'] += not fits(scope, size) and refused(record)
         if fits(scope, size) and refused(record):
@@ -151,7 +130,6 @@ def ancestors(program):
 
 
 def tolerated(scope, size, a, b):
-    """O2's relation for two records of one scope (design, "O2": each row from spec text)."""
     if a == b:
         return True
     kinds = {a[0], b[0]}
@@ -165,7 +143,6 @@ def tolerated(scope, size, a, b):
 
 
 def agree(program, entry, size, reference, other, build, reds, tally):
-    """O2 between the evaluator's records and a native build's at one size."""
     parent = ancestors(program)
     differs = set()
     for scope_id in sorted(set(reference) | set(other)):
@@ -173,7 +150,6 @@ def agree(program, entry, size, reference, other, build, reds, tally):
         a, b = reference.get(scope_id), other.get(scope_id)
         above = parent.get(scope_id)
         if a is None or b is None:
-            # A record missing on one side follows only from a tolerated difference above it.
             while above is not None and above not in differs:
                 above = parent.get(above)
             if above is None:
@@ -201,7 +177,6 @@ def run_native(program_path, entry, size):
 
 
 class Quiet:
-    """Progress sink for the resident evaluator: a batch prints a summary, not a line per entry."""
     def output(self, stream, chunk):
         pass
 
@@ -228,7 +203,6 @@ def run_evaluator(resident, inputs, entry):
     return 'harness', stdout, json.dumps(outcome).encode()
 
 
-# check_metering's errors, by the check that raised them (core/tools/std_contracts.py).
 METER_CHECKS = (('differs within', 'o5-repeat'), ('below the MEM-30 floor', 'o5-floor'),
                 ('native bytes exceed', 'o4b'), ('was exceeded', 'o5-refusal'),
                 ('did not consistently refuse', 'o5-refusal-site'))
@@ -241,13 +215,11 @@ def meter_red(error, build, entry, size):
 
 
 def meter_evaluator(resident, inputs, entry):
-    """O5 on the evaluator through check_metering; the reference for O4b and the native floor."""
     case = SimpleNamespace(evaluator_instructions=None, root_limit=gen.ROOT_LIMIT)
     return evaluator_meter(resident, inputs, f'gen@1/main/ev_{entry}', case, Quiet(), lambda case, result: (None, None))
 
 
 def meter_native(binary, entry, size, report, reference):
-    """O5 and O4b on one native build, run under the testing runtime's step report."""
     command = [str(binary), str(entry), str(size)]
     environment = {**os.environb, b'HIRSEL_TEST_METER_OUT': os.fsencode(report)}
     environment.pop(b'HIRSEL_TEST_METER_LIMIT', None)
@@ -262,13 +234,11 @@ def meter_native(binary, entry, size, report, reference):
 
 
 def check_leak(metering, build, entry, size, reds):
-    """O4c: an entry ends with 0 bytes admitted (MEM-19, MEM-23)."""
     if metering['used']:
         reds.append(red('containment:o4c', build, entry, size, f"{metering['used']} bytes admitted after the run"))
 
 
 def once(args, seed):
-    """One batch: one package of gen.ENTRIES entries, compiled once per build."""
     started = time.monotonic()
     work = args.out / 'seeds' / str(seed)
     shutil.rmtree(work, ignore_errors=True)
@@ -388,8 +358,6 @@ def summarize(results, out, cpu_seconds, controls=()):
 
 
 def batches(args, budget):
-    """Batches from args.base_seed until the next would pass `budget` child CPU-seconds at the
-    running mean cost; a started batch always finishes (design, "Nightly budget and hook")."""
     results, running, seed, start = [], set(), args.base_seed, gen_cpu()
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         while True:
@@ -399,7 +367,7 @@ def batches(args, budget):
                 running.add(pool.submit(once, args, seed))
                 seed += 1
                 if not results:
-                    break   # one batch first, to learn the cost
+                    break
             if not running:
                 return results
             done, running = wait(running, return_when=FIRST_COMPLETED)
@@ -412,7 +380,6 @@ def gen_cpu():
 
 
 def alert_lines(args, results, controls, budget_end):
-    """One line per red key, with the first seed and the minimised package, then silent gaps."""
     import containment_shrink as shrink
     keys = {}
     for r in results:

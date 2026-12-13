@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Observer tests use law fixtures adapted in this test's private manifest."""
+"""Run observer tests over adapted runner law fixtures."""
 import argparse
 import json
 import os
@@ -15,8 +15,6 @@ from std_native import ROOT
 from store_tests import place_fixture
 
 
-# OBSERVERS-SPEC §6 requires a client log. R1 also exercises startup,
-# reserves and direct head requests outside the traced client session.
 UNOBSERVED_CALLS = NATIVE_ONLY_CALLS | {
     'atomic_migration', 'drain_answers_once', 'duplicate_own_reply',
     'ready_after_activation', 'release_digest', 'serve_bounded_and_settled',
@@ -25,14 +23,10 @@ LIVE_CASES = (*(case for case in CALLS if case not in UNOBSERVED_CALLS), 'observ
 CLAUSES = ('J1', 'J2', 'J3', 'J4', 'J5', 'J6')
 GRANT_CALL_COUNTS = {'bind_granted': 4, 'granted_copied': 2}
 WIRE_ROOT_BYTES = 64 * 1024 * 1024
-# The full Place fixture reserves 1,074,790,400 bytes for its Memory backing,
-# plus the configured Place, publisher and session shares.
 BIND_ROOT_BYTES = 1280 * 1024 * 1024
 
 
 def replace(text, old, new):
-    """Replace the one occurrence of old's tokens; layout between tokens may differ,
-    including the canonical layout's optional trailing comma before a closer."""
     raw = re.findall(r'\w+|\S', old)
     tokens = [x for x, y in zip(raw, raw[1:] + ['']) if not (x == ',' and y and y in ')]}')]
     pattern = re.escape(tokens[0])
@@ -59,7 +53,6 @@ def without_tests(text):
 
 
 def traced_calls(files, work):
-    """Rewrite the whole runner_calls module, whichever files its manifest lists."""
     text = without_tests('\n'.join(Path(f).read_text() for f in files))
     text = replace(text, 'type Conn =', 'type Transport =')
     text = replace(text, 'Socket(wire_client.Conn, Task[Result[(), std.wsock.Error]], u64)',
@@ -82,7 +75,6 @@ def traced_calls(files, work):
     for name in ('stall', 'wrote'):
         text = replace(text, f'fn {name}(b: Conn,', f'fn {name}(mut b: Conn,')
         text = re.sub(rf'(?<![\w.]){name}\((\s*)b,', rf'{name}(\1mut b,', text)
-    # The stall's direct repair replies are traced like down()'s.
     text = replace(text, '    let Socket(wire, _, _) = b else {\n        fail("repair: B needs a wire connection")\n    }',
                    '    let Socket(_, _, _) = b.link else {\n        fail("repair: B needs a wire connection")\n    }')
     text = replace(text, '        check_write(projected(wire_client.repair_write_reply(wire)), i)', '''        let reply = match b.link {
@@ -107,7 +99,6 @@ def traced_calls(files, work):
         _ => fail("calls: synthetic owner cannot call"),
     }
     trace_send(mut cn, store.StreamId(t: birth, n: int.widen(stream)), p, method.key, method.slot, take arg, ms, after)''')
-    # Record all decoded batches, including malformed-frame probes and try_down.
     text = replace(text, '        Ok(take d) => take d,',
                    '        Ok(take d) => { trace_replies(cn, d); take d },')
     text = replace(text, 'fn try_down(cn: Conn) -> Result[runner.Down, ReceiveError] waits {\n    match cn.link {',
@@ -368,7 +359,6 @@ fn traced_call(mut cn: Conn, offered: List[Bytes], p: u64, key: Bytes, take arg:
 
 
 class CallEvaluator:
-    """Wire laws run natively; pure observers and model fixtures use the evaluator."""
     def __init__(self, args, root, work):
         self.args, self.root, self.work = args, root, work
         self.binaries = {}
@@ -431,7 +421,6 @@ class CallEvaluator:
 
 
 class Codec:
-    """The fixed-width std.codec representation, not a second observer."""
     def __init__(self, data):
         self.data = bytes(data)
         self.at = 0
@@ -560,8 +549,6 @@ def live_evidence(case, t, verdicts):
     if not complete or any(v['status'] in ('Failed', 'Incomplete') for v in verdicts):
         return False
     if case in GRANT_CALL_COUNTS:
-        # J2 counts replies and J3 counts sends. Require every call in the law
-        # to reach the oracle, including the refused call in bind_granted.
         return all(sum(v['hits'] for v in verdicts if v['clause'] == c and v['status'] == 'Held')
                    == GRANT_CALL_COUNTS[case] for c in ('J2', 'J3'))
     held = {v['clause'] for v in verdicts if v['status'] == 'Held' and v['hits'] > 0}
@@ -647,7 +634,6 @@ def deadline_timing(root, evaluator, work, artifacts, coverage):
 
 
 def trace_source(t, name, observer):
-    """Construct a test entry from live observations, never a .obs artifact."""
     observer_module = {'joins': 'observe', 'wire_joins': 'observe', 'session': 'observe_session'}.get(observer, observer)
     clauses = (CLAUSES if observer in ('joins', 'wire_joins') else ('V',) if observer == 'versions'
                else ('W3', 'W4', 'W5') if observer == 'session' else ('H', 'I', 'M', 'HU', 'AH2'))

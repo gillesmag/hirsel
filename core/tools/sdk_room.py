@@ -1,4 +1,4 @@
-"""Run the native Room publisher against two generated TypeScript memberships."""
+"""Run the native Room publisher against generated TypeScript memberships."""
 import argparse
 import json
 import os

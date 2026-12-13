@@ -1,5 +1,3 @@
-//! The two-event model of one durable segment write (BL11-BL14): the bytes
-//! become readable at one later callback and complete (durable) at another.
 use super::Bridge;
 use std::ffi::c_void;
 
@@ -58,7 +56,6 @@ impl Bridge {
         }
     }
 
-    /// Holds the write the schedule names and crashes the writing process.
     pub(super) fn hold_late_write(
         &mut self,
         inode: u64,
@@ -84,7 +81,6 @@ impl Bridge {
         true
     }
 
-    /// A sync cannot make an incomplete write durable.
     pub(super) fn sync_late_write(&mut self, inode: u64) -> bool {
         let Some(write) = self.late.as_ref().and_then(|late| late.pending.as_ref()) else {
             return false;
@@ -100,7 +96,6 @@ impl Bridge {
         true
     }
 
-    /// The in-flight write keeps its descriptor's lock until it completes.
     pub(super) fn late_write_holds(&self, handle: u64) -> bool {
         let pending = self.late.as_ref().and_then(|late| late.pending.as_ref());
         pending.is_some_and(|write| write.handle == handle)
@@ -131,10 +126,6 @@ pub unsafe extern "C" fn store_crash_late_write(
     });
 }
 
-/// The new owner of a late-write case runs. Its lock polls' sleeps end at
-/// once, so the polls advance the schedule to the write's completion and the
-/// poll after it.
-///
 /// # Safety
 /// `p` is the live bridge, accessed only by the serialized provider callbacks.
 #[unsafe(no_mangle)]
@@ -143,8 +134,6 @@ pub unsafe extern "C" fn store_crash_late_polls(p: *const c_void) -> u8 {
     u8::from(bridge.phase == 3 && bridge.late.is_some())
 }
 
-/// The schedule points the new owner's run reached.
-///
 /// # Safety
 /// `p` is live, and no provider callback is active.
 #[unsafe(no_mangle)]

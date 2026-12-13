@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""S3 journal evaluator laws, real W2 cuts, named I/O failures and W4 schedules.
-
-The journal tests themselves run with the rest of the store package under
-`hirsel test core/programs/store` (store_tests.py).
-"""
+"""Run Store journal evaluator laws, crash cuts, and scheduled tests."""
 import argparse
 import contextlib
 import json
@@ -15,8 +11,7 @@ import tempfile
 from store_crash_tests import (JOURNAL_SCENARIOS as SCENARIOS, LATE_SCENARIOS, build_crash,
                                checked, late_writes, replay_crashes, run_crashes, sector_images, tail_subsets)
 
-# Evaluator instructions measured on the unchanged stress law, plus 25% rounded up.
-INSTRUCTION_ALLOWANCES = {'frame_size_boundary': 1_892_798_149}  # measured 1_514_238_519
+INSTRUCTION_ALLOWANCES = {'frame_size_boundary': 1_892_798_149}
 
 LAWS = ('end', 'payload', 'segment', 'apply', 'recovery', 'bootstrap', 'worker',
         'db', 'end_storage', 'options', 'call_vector', 'rotation', 'changes_checkpoint', 'frame_size_boundary', 'frame_oversize', 'drop', 'ack_channel', 'streams', 'step_stop', 'place_idle')
@@ -55,14 +50,11 @@ def provider_checks(executable, engine, env):
         checked([str(executable), scenario, 'count'], env, engine=engine, fixture=True)
         rows.append(dict(scenario=scenario, passed=True))
     print(f'{engine}: {len(FAILURES)} named I/O failure laws passed', flush=True)
-    # BL2: an interrupted Direct or Durable write recovers under the commit law
-    # from each sector image it can leave.
     if sector_images(executable, ('journal', 'journal-rotate', 'journal-tail'), engine, env):
         raise RuntimeError(f'{engine}: sector images broke the commit law or were vacuous')
     if tail_subsets(executable, 'journal-tail', engine, env):
         raise RuntimeError(f'{engine}: a tail-block sector subset broke the commit law or none was wide')
     rows.append(dict(scenario='sector-images', passed=True))
-    # Drift guard 4: syncs and END opens per §3.2, checked by store_crash.c.
     checked([str(executable), 'journal-sync-count', 'count'], env, engine=engine, fixture=True)
     rows.append(dict(scenario='journal-sync-count', passed=True))
     count = checked([str(executable), 'journal-cancel', 'count'], env, engine=engine, fixture=True)
@@ -74,8 +66,6 @@ def provider_checks(executable, engine, env):
         checked([str(executable), 'journal-cancel', str(cut)], env, engine=engine, fixture=True)
     rows.append(dict(cancellation_wait_entries=waits, passed=True))
     print(f'{engine}: {waits}/{waits} cancellation wait entries passed', flush=True)
-    # The journal worker is cancelled while its issued sync is in flight; the
-    # head must end the place as Broken, never unwrap the closed ack channel.
     count = checked([str(executable), 'journal-worker-cancel', 'count'], env, engine=engine, fixture=True)
     match = re.fullmatch(r'cuts ([0-9]+)\n', count.stdout)
     if match is None or int(match[1]) == 0:
@@ -85,7 +75,6 @@ def provider_checks(executable, engine, env):
         checked([str(executable), 'journal-worker-cancel', str(cut)], env, engine=engine, fixture=True)
     rows.append(dict(scenario='journal-worker-cancel', issued_syncs=issued, passed=True))
     print(f'{engine}: {issued}/{issued} journal worker cancels across an issued sync passed', flush=True)
-    # L24 (iv)(a): syncs held for one writer turn; every schedule must finish.
     checked([str(executable), 'journal-ack', 'count'], env, engine=engine, fixture=True)
     for seed in range(1, 33):
         checked([str(executable), 'journal-ack', 'count', str(seed)], env, engine=engine, fixture=True)
@@ -198,8 +187,6 @@ def main():
                                            manifest, step_work, engine, entry='runner@1/steps/journal_steps_main',
                                            scenarios=(), environment=env, count_only=('poison-segment', 'steps-park'))
                     rows.append(dict(engine=engine, passed=True, step_cuts=step_cuts))
-                    # A platform host turn: answered implies durable at every cut, and a
-                    # failed sync answers nothing and leaves no decision after restart.
                     platform_work = work / 'platform'
                     platform_work.mkdir(exist_ok=True)
                     platform_cuts = run_crashes(root, args.compiler, args.runtime, args.cc,

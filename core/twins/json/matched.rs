@@ -1,5 +1,3 @@
-// Matched to json/matched.hirsel and std.json: exact preorder indexed blob, sizing/write passes.
-// Independent review pending.
 mod matched_float;
 mod matched_json;
 mod matched_sort;

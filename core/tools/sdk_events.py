@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the generated Checkbox SDK laws in Node and Chromium."""
+"""Run generated SDK event laws in Node and Chromium."""
 
 import argparse
 import importlib.util

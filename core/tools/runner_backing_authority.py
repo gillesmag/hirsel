@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Audit the installed Runner's backing constructors, binding API and a Disk-only Place."""
 import json
 import os
 from pathlib import Path
@@ -16,7 +15,6 @@ DISK_PLACE = ['Dir', 'Net', 'Clock', 'Random', 'Stderr', 'Process', 'Tasks', 'Ar
 BACKINGS = {
     'memory_backing': ['Random'],
     'disk_backing': LOCAL,
-    # The traced open takes the same Tasks, Dir, Clock and Random as `store.open`; WaitOutput holds no authority.
     'disk_backing_wait_trace': LOCAL,
     'temp_backing': LOCAL,
     'sim_backing': LOCAL,
@@ -246,8 +244,6 @@ def audit(work):
     report = json.loads(subprocess.check_output([hirsel, 'audit', '.', '--frozen', '--json'], cwd=work))['result']
     cards = {p['id']: p['card']['reached'] for p in report['packages']}
     assert cards.keys().isdisjoint({'hirsel.ai/runner_fixtures@1', 'hirsel.ai/checkbox@1'}), cards.keys()
-    # A describe-only caller still reaches the Env read in its named factory.
-    # The factory also takes Stdout, which it never uses (packages §11).
     placement = cards['local/probe@1'].pop('probe/describe_place')
     assert placement['unresolved'] is None, placement
     assert set(placement['kinds']) & {'Env', 'Stdout'} == {'Env'}, placement

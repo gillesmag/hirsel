@@ -1,15 +1,5 @@
 #!/usr/bin/env python3
-"""Run the runner's named laws and cases (RUNNER-SPEC v2.5 §8).
-
-R0 owns core, session, and frame laws, including the generated p19 and L12
-fixtures. Its L4/L20 cases compare exact retained bytes across native runs.
-R1 owns calls and admission. The wire target runs the socket cases.
-Without --part, both R0 and R1 run.
-
-`hirsel test core/programs/runner` runs the package laws (see store_tests.py).
-This driver also generates p19/L12 modules, links event observers with --cc,
-and checks the scheduled runtime, retained bytes, crash cuts, sockets and host laws.
-"""
+"""Run the runner laws, crash cuts, sockets, and host tests."""
 import argparse
 import json
 import os
@@ -37,34 +27,21 @@ from store_tests import crash_inputs, place_fixture, runner_inputs, runner_manif
 LAWS = ('granted_tasks_copy_steps', 'p01_call', 'p02_start_finish', 'p09_describe', 'p13_duplicate_refused', 'p15_types_roundtrip',
         'p19_place_bound', 'l4_malformed_flood', 'step_bounds')
 SIZES = (1, 100, 1000, 10000)
-# place_n registers in chunks of CHUNK calls, one function each, so no one function's
-# frame grows with n (N13(b): a frame holds about 3,000 calls).
 CHUNK = 500
-# The bound one `place` and its describe run in: 10,000 entries take about 13 MiB on the
-# evaluator (the registry's map grows while its old table is live).
 N_PLACE = 16 * 1024 * 1024
 
-# The in-process host's laws (RUNNER-SPEC §14.9) bind sockets and use disk stores.
 NATIVE_ONLY_CALLS = {'drain_reopened', 'lag_window', 'local_one_head', 'local_route_during_unload', 'local_idle_unload', 'local_reopen_keeps'}
 PERSISTENT_PLACE_CALLS = {'atomic_migration', 'ready_after_activation'}
 
-# L3 counts the body, four publisher answers, and the retirement wake.
 HUNG_STEPS, HUNG_TOLDS = 65538, 3
 COUNTS = {'calls_runs_once': (7, 6), 'calls_deadline_hung': (7, None)}
 PLACEMENT_OBSERVERS = {'ready_after_activation': 'READY_BEFORE_ACCEPT', 'lag_window': 'LAG_ADMISSION'}
 
-# The evaluator's generic 1B test envelope predates framing, so these wire laws set
-# their own. Measure the law's instructions at its frame count, double them for margin,
-# then round up. session_charge (L2) sends its 5 frames in 10,266,722. Entry step
-# bounds stay fixed.
 WIRE_TEST_INSTRUCTIONS = {
     'runner@1/runner_calls/law_calls_session_charge': 21_000_000,
 }
-# L2's 4 KiB hostile frames read through an 8 KiB model window. Byte-split reads stay on every other wire law:
-# under the default 8-byte window a 4 KiB frame costs about 830 Decode round trips.
 WIDE_WINDOW_LAWS = {'runner@1/runner_calls/law_calls_session_charge'}
 
-# R2's publisher laws, in runner.hirsel itself (RUNNER-SPEC §8.2).
 SUBS = ('subs_main', 'range_reruns', 'subs_reset_keeps_diff', 'rows_normalized', 'projection_isolated', 'subscribe_order', 'retired_without_waiting', 'stale_never_released', 'slot_images')
 
 
@@ -76,14 +53,11 @@ def counted(name, report):
     sources = report.get('event_sources', [])
     if len(sources) != len(events) or any(e[0] == kind and site is None for e, site in zip(events, sources)):
         return False
-    # Match the body/publisher/compute-marker observation of runner_count.c.
-    # Keep other event kinds in place for the head's slice-order assertion.
     bodies = {'runner@1/runner_calls/tally', 'runner@1/runner_calls/hung'}
     marker = 'runner@1/runner_calls/answer'
     retirement = 'runner@1/runner/HeadLease'
     port = 'runner@1/runner/port_try'
     heads = {e[1] for e, site in zip(events, sources) if e[0] == kind and site in bodies}
-    # Each head spawns its publisher directly. Other port senders belong to the Front.
     children = {e[2] for e in events if e[0] == 0 and e[1] in heads}
     attributed = [(e, site) for e, site in zip(events, sources)
                   if e[0] != kind or site in bodies or site in (marker, retirement)
@@ -127,11 +101,7 @@ def hung_count(events, steps):
     return None
 
 
-# L4 compares the exact retained peak for 10 and 10,000 malformed calls on one build.
 def charged(args, root, work, engine, module, modes, figure, cc=None, entry=None):
-    """Build an entry on the charge-observation runtime and run it in
-    each (argv, label) mode: {label: (exit status, figure(charge report))}, or None and the
-    build's error."""
     extra = () if entry else [(root / f'core/programs/runner/{module}.hirsel', module)]
     inputs_path = manifest(root, work, module, extra=extra)
     binary = work / f'{module}_{engine}'
@@ -185,9 +155,6 @@ def l4_retained(args, root, work, engine):
     return held, figures
 
 
-# L20 uses runner_mark.c to observe retained bytes after dropping the initial Batch.
-# The Table covers span 10 or all 1,954 rows. The Log covers select windows of 10
-# over Logs of 100 and 100,000 rows, or a window of 100 over the larger Log.
 def subscribed_bytes(report):
     marks = [p for p in report['phases'] if p['name'] == 'subscribed']
     return marks[0]['retained_bytes'] if len(marks) == 1 else None
@@ -253,7 +220,6 @@ def p19_module(path):
     path.write_text('\n'.join(lines))
 
 
-# L12 variants: (name, A's fields, R's fields, registration order).
 L12 = (('base', 'a: u64', 'x: u64', ('ea', 'eb')),
        ('permuted', 'a: u64', 'x: u64', ('eb', 'ea')),
        ('a_field', 'a: u64, b: u64', 'x: u64', ('ea', 'eb')),
@@ -289,11 +255,6 @@ def l12_module(path, variant, expect=None, revision=None):
     path.write_text('\n'.join(lines))
 
 
-# RUNNER-SPEC v2.11.2 L10, E-only case: one transact entry whose error type E keeps its path
-# and changes only its fields. code.identity hashes the path, not the fields, so the entry's
-# identity is the same in both variants; its result schema covers Result[R, E], so result_fp
-# (and with it the Key a Hello names) differs, and a stale Hello cannot match (Gone, never
-# Ready). The Hello half is R4's.
 L10 = (('base', 'x: u32'), ('e_field', 'x: u32, y: u32'))
 
 
@@ -319,7 +280,6 @@ def l10_module(path, e):
 
 
 def l10_values(evaluator, root, work, tag):
-    """(identity fp, result fp) per variant, None where a run did not return."""
     values = {}
     for name, e in L10:
         mod = work / f'runner_l10_{tag}_{name}.hirsel'
@@ -334,15 +294,12 @@ def l10_holds(values):
     return None not in (bi, br, ei, er) and 0 not in (bi, br, ei, er) and bi == ei and br != er
 
 
-# R1b (RUNNER-SPEC v2.10 L1): runner_crash's scenarios, each run at every W2 cut, and
-# its poison scenario, whose one failed journal sync the adapter checks in count mode.
 CRASHES = ('runner-cross', 'runner-order')
 POISON = 'poison-segment'
 STOP_CASES = ('runner-deadline', 'runner-stop-early', 'runner-stop-twice')
 
 
 def crashes(args, root, work, engine, name, scenarios=CRASHES, include_poison=True):
-    """L1 at every cut of each scenario, then POISON once; raises on the first failure."""
     inputs_path = manifest(root, work, 'crash_' + name, crash=True)
     env = dict(os.environ)
     env['LD_LIBRARY_PATH'] = ':'.join([str(root / 'tools/buck2/toolchains/llvm-files/lib'),
@@ -361,8 +318,6 @@ def drain_deadline(args, root, work, engine, name, runner=None, part='deadline')
     return crash_part(args, root, work, engine, name, manifest(root, work, name, runner, crash=True), STOP_CASES, part)
 
 
-# The evaluator records CONC-10 events only for the laws that read them (counted,
-# children_joined): a wire flood makes about 7,500 per frame.
 EVENT_LAWS = {*(f'runner@1/runner_calls/law_{name}' for name in COUNTS), 'runner@1/runner/law_children_joined_on_close', 'runner@1/runner/law_shared_view_once'}
 
 
@@ -388,8 +343,6 @@ def simulation_entry(inputs_path, definition, scratch, window):
         others.append('simulation_tasks: Tasks')
     replacements = {'Clock': 'simulation_time', 'Net': 'simulation_net', 'runner.WireSockets': 'ProvidedSockets'}
     arguments = ', '.join(replacements.get(ty, name) for name, ty in parameters)
-    # The repair law stalls A at its 64-message publisher inbox. B drains every
-    # reply. Buffer B's socket while retaining 8-byte fragments and all 452 writes.
     queue_bytes = 8192 if name == 'law_repair_delivered' else None
     source += simulation_support('std.sim', queue_bytes=queue_bytes)
     source += f"""
@@ -433,7 +386,6 @@ def evaluate(evaluator, inputs_path, definition, launch_image=None, *, root_limi
 
 
 def mint_waits(args, root, work, row):
-    """L36 mint_waits (RUNNER-SPEC v2.69 F3): a Mint whose mint waits is refused on its type."""
     name = 'mint_waits'
     rejected = manifest(root, work, name, extra=[(root / f'core/programs/runner/{name}.hirsel', name)])
     command = [str(args.compiler.resolve()), 'check', '--inputs', str(rejected),
@@ -449,7 +401,6 @@ def mint_waits(args, root, work, row):
 
 
 def activation_body_edit(root, work):
-    """Keep the entry name, signature and schemas, and change only its body."""
     cases = root / 'core/programs/runner/runner_calls.hirsel'
     edited = work / cases.name
     source = cases.read_text()
@@ -467,8 +418,6 @@ def activation_body_edit(root, work):
 
 
 def frame_vectors(args, root, work, engines, row):
-    """The package's runner_wire.hirsel is this generator's formatted output;
-    `hirsel test` runs it natively."""
     module = root / 'core/programs/runner/runner_wire.hirsel'
     text, count = frame_module(root)
     if args.compiler is not None:
@@ -512,16 +461,11 @@ def session_laws(args, root, work, engines, row):
 
 ARGUMENT_LAWS = ('call_argument_bounds', 'call_argument_crash_recovery', 'call_reply_bounds')
 SETTLEMENT_LAWS = ('after_publication',)
-# L28's owner half: a dropped unit's Outcome rows ride in a Reset that never closes 1008,
-# and an owner removal reaches the publisher only while the writer holds no content unit.
 RELEASE_LAWS = ('dropped_keeps_outcomes', 'removal_waits_for_writer')
-# L24's owner half: repairs queued behind a busy writer coalesce, so the newest board arrives
-# with no Reset.
 REPAIR_LAWS = ('repair_coalesced', 'repair_one_unsent', 'join_waits')
 
 
 def admission_laws(args, root, work, engines, row, selected_laws=None):
-    # runner_inputs includes both packages' declared test sources.
     selected = manifest(root, work, 'admission-laws')
     durable = ('gone_slot_v5', 'request_mismatch_wire', 'history_below_latest', 'reply_over_done_max')
     state = ('unread_client', 'hello_and_slots', 'join_cleanup', 'full_head_waits')
@@ -560,7 +504,6 @@ def socket_laws(args, root, work, engines, row):
 
 
 def l12_values(evaluator, root, work, tag, variants=None):
-    """The fingerprint per variant (base twice by default), or None where a run did not return."""
     selected = variants if variants is not None else L12 + (('base_again',) + L12[0][1:],)
     values = {}
     for v in selected:
@@ -572,16 +515,12 @@ def l12_values(evaluator, root, work, tag, variants=None):
 
 
 def l12_revisions(evaluator, root, work, variants=None):
-    """ea's revision fingerprint per variant, over l12_values(.., 'tree')'s manifests."""
     selected = variants if variants is not None else L12 + (('base_again',),)
     return {v[0]: evaluate(evaluator, work / f'l12_tree_{v[0]}.json', 'runner@1/runner_l12/law_l12_revision')[0]
             for v in selected}
 
 
 def revision_holds(revisions):
-    """PROG-9 by hand: ea has a revision (Some, 32 bytes), which the registration order
-    and the run leave alone and which a change to ea's argument or result type moves.
-    The native builds then expect the evaluator's value: one revision on every engine."""
     base = revisions['base']
     return (bool(base) and revisions['permuted'] == base == revisions['base_again']
             and all(revisions[v] not in (None, 0, base) for v in ('a_field', 'r_changed')))
@@ -593,7 +532,6 @@ def l12_holds(values):
             and all(values[v[0]] not in (None, 0, base) for v in L12[1:]))
 
 
-# calls_recorded's disk store goes in a directory of its own beside the test store.
 def dir_for(store):
     host = Path(str(store) + '-dir')
     host.mkdir(exist_ok=True)
@@ -648,7 +586,6 @@ def native_run(args, engine, inputs_path, store, prefix, cc=None, runtime=None, 
 
 
 def matched_launch(args, root, work, engine, inputs, name, label):
-    """Return the selected compiled test's image and its own native outcome."""
     output = work / f'launch-{engine}-{label}'
     definition = f'runner@1/runner_calls/test_{name}'
     cc = counting_cc(args, root, inputs, name, 0, PLACEMENT_OBSERVERS[name]) if name in PLACEMENT_OBSERVERS else None

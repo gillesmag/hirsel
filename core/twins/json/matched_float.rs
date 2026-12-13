@@ -1,5 +1,3 @@
-//! std.float::parse64: grammar/mantissa scan, exact fast path, Eisel-Lemire, big decimal.
-//! Ported directly from core/std/float.hirsel, itself adapted from Rust dec2flt and Go strconv.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ParseError {
     Empty,

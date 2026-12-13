@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the references from the operator settings declarations.
-
-docs/operator-settings.md comes from the runner package's `runner.operator.reference()`, run on
-the source tree, and from the DECLARATIONS read here. docs/launch-settings.md is what the compiler
-prints for `hirsel settings describe launch`. Name the documents to write or check; the default
-is both."""
+"""Generate operator and launch settings references."""
 import argparse
 import json
 import os
@@ -40,7 +35,6 @@ DECLARATIONS = (
 
 
 def declaration(path):
-    """A declaration file; only DECLARATIONS may be read, so operator_inputs() stays exact."""
     if path not in DECLARATIONS:
         raise ValueError(f"{path} is not in settings_reference.DECLARATIONS")
     return (ROOT / path).read_text()
@@ -56,7 +50,6 @@ def _tracked_source(file_path):
 
 
 def operator_inputs():
-    """Every repository path docs/operator-settings.md is generated from, itself included."""
     probe = inputs(ROOT, package="runner")
     compiled = (_tracked_source(source["file"])
                 for package in probe["packages"] for source in package["sources"])
@@ -121,7 +114,6 @@ def store_reference():
                 prose = re.sub(r"\b[A-Z][A-Z_]+\b", lambda m: constants.get(m[0], m[0]),
                                " ".join(description))
                 if key == "host.registry.witness_fresh_s":
-                    # The client and service share the launch declaration and its anchor.
                     description.clear()
                     continue
                 anchor = key.replace("_", "-").replace(".", "-")
@@ -218,7 +210,6 @@ def record_reference(path, record_name, prefix, owner, boundary="at open", quali
             if optional:
                 kind = kind[7:-1]
             if name in (supplied or {}):
-                # The owner passes this field in code; no settings document can omit it.
                 binding, omission = f"{supplied[name]} supplies", ""
             else:
                 binding = f"{owner} binds"
@@ -231,7 +222,6 @@ def record_reference(path, record_name, prefix, owner, boundary="at open", quali
 
 
 def setter_reference(path, name, kind, owner, boundary):
-    """A setting the owner passes to a `pub fn name(..)` setter documented with `///` lines."""
     source = declaration(path)
     comment = re.search(rf"((?:^/// .*\n)+)pub fn {name}\b", source, re.M)
     if not comment:
@@ -329,7 +319,6 @@ def network_reference():
 
 
 def fleet_bucket_reference():
-    """The `fleet.bucket.*`, `fleet.place.*`, `fleet.control.*`, `fleet.horizon.*` and `fleet.score.*` settings."""
     source = declaration("crates/hirsel-cli-launcher/src/operator_cli/fleet_settings.rs")
     rows = []
     for key, name, prose in re.findall(

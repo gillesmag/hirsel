@@ -1,38 +1,3 @@
-//! R4's and R5's target twin (STORE-SPEC v2.13 §2.1–§2.4, §3.1–§3.3, §6 Q3): the memory store's
-//! per-commit work (`store_tree.rs`), plus the journal the disk store must run.
-//!
-//! The writer, per commit (§3.1): the body's put through `run`; the COMMIT frame encoded with the
-//! store's exact bytes (kind 0x0011, flags MUST, the xxh3-64 check over the 33-byte binding
-//! `identity ‖ role 2 ‖ seq ‖ offset`, head[0..8] and the payload; ops sorted, one per key); the
-//! resident check counting the frames sent and not yet acked; publish; then `send(Frame)` on the
-//! journal channel of capacity 2 × `group_commits` (128), which waits only when the queue is full.
-//! `durable(ticket)` receives acks until the acked sequence reaches it. Past `checkpoint_bytes` of
-//! segment (64 MiB) the writer rotates: a new segment with its HEADER (`prev_end` = the old end),
-//! sync, its END file at d = 72, sync, `sync_dir`, then `Rotate` on the channel. The checkpoint the
-//! store starts at the same point (pack and manifest, R6's work) is not in this twin.
-//!
-//! The journal thread, per group (§3.3): one `recv`, then `try_recv` while the group is under 64
-//! frames and 4 MiB (a frame that would pass 4 MiB waits for the next group); one `write` of the
-//! group; `fdatasync`; the ack. Then END when the queue was found empty (idle), after every 64th
-//! group, on rotate and on close: the END file opened with truncation, its 96 bytes (the segment's
-//! HEADER, cached per segment, and END(d) with its check) written, `fdatasync`. The ack always comes
-//! before the END.
-//!
-//! Workload (store-build-1010, 2026-11-16): one table "accounts" in a fresh directory; commit c
-//! (from 0) puts Account {id: c % 16, balance: c, owner "owner000"} at key c % 16 and returns c, so
-//! every COMMIT is 93 bytes (§2.4). Before READY: 64 commits, each made durable (the history).
-//! - `m4-store-journal R4 <gate> <dir>`: 10,000 commits, each `run` then `durable`. Prints
-//!   `DONE 50635000 <ns>` (the sum of c over 64..10064).
-//! - `m4-store-journal R5 <gate> <dir>`: commits back to back for 10 s, a `durable` after every 64th.
-//!   The clock is read after each `durable`. Prints `DONE <commits> <ns>`.
-//!
-//! After the gate (both): close (the sender dropped; the journal thread writes the last END and
-//! ends), then `IO writes <n> syncs <n> ends <n> groups <n> frames <n> rotates <n>` (the journal
-//! thread's segment writes, its syncs including END's, END writes, groups and frames; the writer's
-//! rotations). Then every segment is read back and replayed: each HEADER's bytes, each frame's
-//! check, the version chain from 1, each segment's length equal to its frames' 93 bytes plus 72,
-//! its END's d equal to that length, and the replayed rows equal to the tree's and the workload's.
-//! At start, the frame code is checked against store-build-1010's libxxhash 0.8.2 vectors.
 #[path = "store_tree.rs"]
 #[allow(
     dead_code,
@@ -64,7 +29,6 @@ fn binding(id: &[u8; 16], role: u8, seq: u64, offset: u64) -> [u8; 33] {
     b[25..].copy_from_slice(&offset.to_le_bytes());
     b
 }
-/// §2.1: the head and payload in `frame` (the check's 8 bytes zero) get their check.
 fn seal(frame: &mut [u8], id: &[u8; 16], role: u8, seq: u64, offset: u64) {
     let mut h = Xxh3::new();
     h.update(&binding(id, role, seq, offset));
@@ -78,7 +42,6 @@ fn head(out: &mut Vec<u8>, kind: u16, len: usize) {
     le(out, len as u64, 4);
     le(out, 0, 8);
 }
-/// §2.3: a file's HEADER frame (72 bytes).
 fn header(id: &[u8; 16], role: u8, seq: u64, prev_end: u64) -> Vec<u8> {
     let mut f = Vec::with_capacity(72);
     head(&mut f, 0x0001, 56);
@@ -93,7 +56,6 @@ fn header(id: &[u8; 16], role: u8, seq: u64, prev_end: u64) -> Vec<u8> {
     seal(&mut f, id, role, seq, 0);
     f
 }
-/// §2.4: an END file's bytes: its HEADER, then END(d) at offset 72.
 fn end_file(header: &[u8], id: &[u8; 16], seq: u64, d: u64, out: &mut Vec<u8>) {
     out.clear();
     out.extend_from_slice(header);
@@ -101,7 +63,6 @@ fn end_file(header: &[u8], id: &[u8; 16], seq: u64, d: u64, out: &mut Vec<u8>) {
     le(out, d, 8);
     seal(&mut out[72..], id, 4, seq, 72);
 }
-/// §2.4: one COMMIT frame on the main branch, one data section, ops in key order.
 fn commit(
     id: &[u8; 16],
     seq: u64,
@@ -148,7 +109,6 @@ fn table_key(k: u64) -> Box<[u8]> {
     b.extend_from_slice(&k.to_be_bytes());
     b.into_boxed_slice()
 }
-/// store-build-1010's vectors (`disk_law_frames`, `law_frames`; checks from libxxhash 0.8.2).
 fn vectors() {
     let mut id = [0u8; 16];
     id[..8].copy_from_slice(&1u64.to_le_bytes());
@@ -199,7 +159,6 @@ struct Segment {
 fn sync_dir(dir: &Path) {
     File::open(dir).unwrap().sync_all().unwrap();
 }
-/// §3.2's segment creation: HEADER, sync, END(72), sync, `sync_dir`.
 fn new_segment(dir: &Path, id: &[u8; 16], seq: u64, prev_end: u64) -> Segment {
     let header = header(id, 2, seq, prev_end);
     let mut file = File::create(dir.join(format!("j-{seq}"))).unwrap();
@@ -444,7 +403,6 @@ fn one(db: &mut Db, j: &mut Journal, t: &Table, c: u64) -> u64 {
     }
 }
 
-/// Replays every segment from 1 to `last`, checking what the header comment lists. Returns the rows.
 fn replay(dir: &Path, id: &[u8; 16], last: u64, commits: u64) -> BTreeMap<Vec<u8>, Vec<u8>> {
     let mut rows = BTreeMap::new();
     let mut version = 0;

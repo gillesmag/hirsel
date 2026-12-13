@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Check Store across builds, using saved W2 states or a scenario's own
-declaration and index-entry model.
-"""
+"""Verify Store compatibility across builds using saved snapshots."""
 import argparse
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -20,8 +18,6 @@ from store_freeze_corpus import current_format
 from store_r6 import manifest_exists
 from store_tests import inputs
 
-# Disk scenarios cover Directory cuts, migrations, branches, Sums/Many index
-# rebuilds, and prepared-export/mid-import/cutover states (`install`).
 DISK_SCENARIOS = (
     'checkpoint', 'gap', 'oversize', 'schema', 'refusal',
     'genesis', 'branches', 'migrate', 'install', 'index-build',
@@ -126,8 +122,6 @@ def run_scenario(args):
 
 
 def select_cuts(total, cap):
-    """Deterministically pick up to `cap` cuts across 0..=total, always keeping
-    boundaries (0, 1, total - 1, total) and evenly spaced interior cuts."""
     if total + 1 <= cap:
         return list(range(total + 1))
     picked = {0, 1, total - 1, total}
@@ -248,9 +242,6 @@ def run_reopen(args):
     cases = manifest.get('cases', [])
 
     if saved_fmt != fmt:
-        # No-shims policy: a retired format must refuse cleanly (fail closed),
-        # never silently open. Check one saved non-empty case and allow the
-        # green night to replace last-green-w2 with the new format.
         refused = True
         sample = next((c for c in cases if manifest_exists(saved / c['id'] / 'fs')), None)
         if sample is not None:
@@ -343,7 +334,6 @@ def promote(stage, target, max_bytes=MAX_DISK_BYTES):
         raise
     if previous.exists():
         shutil.rmtree(previous)
-    # Remove any leftover sibling backups so only the last green set remains.
     for leftover in target.parent.glob(f'.{target.name}.prev-*'):
         if leftover.is_dir():
             shutil.rmtree(leftover)

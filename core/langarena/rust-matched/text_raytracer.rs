@@ -1,6 +1,4 @@
-// Reviewed-by: langs-text-921 2026-11-13; inline scene/LUT, Vec3 arithmetic, total-order branches, sphere order and pixel sum match valid positive dimensions; compile with overflow checks.
-// Conversion parity delta reviewed by langs-text-921 2026-11-13: truncate then half-open float bounds, unsigned Fannkuch/matching checked index sites, u32 Mandelbrot counter; approval scoped to this delta.
-// Matches text_raytracer.hirsel: inline three-sphere scene and f64 triple arithmetic.
+// Reviewed-by: langs-text-921
 #[allow(dead_code)]
 mod support;
 #[derive(Clone, Copy)]

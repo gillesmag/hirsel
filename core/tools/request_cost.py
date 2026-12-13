@@ -1,9 +1,3 @@
-"""Shared request-cost-design-948 manifests and native build command (§1).
-
-The suite edit inserts `let _ = 0u8` in dispatch on an unedited store; the
-signature edit makes `helper.named` public.
-This module is used by both the design experiment and the front cost check.
-"""
 import copy
 import json
 from pathlib import Path
@@ -34,8 +28,6 @@ def manifests(root, out):
     changed = copy.deepcopy(spec)
     next(s for s in changed['packages'][-1]['sources'] if s['modules'] == ['suite'])['file'] = str(edited)
     (out / 'suite-edited-inputs.json').write_text(json.dumps(changed))
-    # The signature edit: one item's header changes (helper.named becomes
-    # public) and nothing else, so every body key is derived again (B2's shape).
     helper = next(s for s in spec['packages'][-1]['sources'] if s['modules'] == ['helper'])
     header = Path(helper['file']).read_text()
     assert header.count('\nfn named[') == 1
@@ -59,11 +51,6 @@ def command(compiler, runtime, out, manifest, entry, store, tag, cc, profile_fro
 
 
 def toolchain(root, buck_inputs=None):
-    """Select current Buck outputs, or explicit inputs supplied by a Buck test.
-
-    Standalone callers always ask Buck, regardless of inherited LLVM variables.
-    The link editor is the one clang actually selects, checked against the lock.
-    """
     import hashlib
     import os
     import subprocess
@@ -78,8 +65,6 @@ def toolchain(root, buck_inputs=None):
         llvm = (root / outputs['root//tools/buck2/native-toolchain:llvm']).resolve()
         kit = (root / outputs['root//tools/buck2/native-toolchain:kit']).resolve()
     else:
-        # These paths are target outputs injected by hirsel_script_test, not a
-        # guessed configuration directory. No nested Buck invocation in a test.
         llvm, kit = (Path(buck_inputs[k]).resolve() for k in ('llvm', 'kit'))
     env = os.environ | {'LD_LIBRARY_PATH': str(llvm / 'lib')}
     clang = llvm / 'bin/clang'

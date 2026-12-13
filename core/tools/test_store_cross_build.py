@@ -1,4 +1,3 @@
-"""Unit tests for T7 cross-build W2 snapshot retention, disk bounds, and receipts."""
 import json
 from pathlib import Path
 import sys
@@ -38,7 +37,6 @@ class StoreCrossBuildTests(unittest.TestCase):
             (stage2 / 'payload.bin').write_bytes(b'y' * 200)
             self.assertEqual(promote(stage2, target, max_bytes=1024), 0)
             self.assertEqual(json.loads((target / 'manifest.json').read_text())['commit'], 'bbb')
-            # Only the last green set remains; no leftover backups.
             leftovers = [p.name for p in root.iterdir() if p.name.startswith('.last-green-w2')]
             self.assertEqual(leftovers, [])
 
@@ -48,7 +46,6 @@ class StoreCrossBuildTests(unittest.TestCase):
             (oversize / 'big.bin').write_bytes(b'z' * 2048)
             with self.assertRaises(ValueError):
                 promote(oversize, target, max_bytes=1024)
-            # Failed promotion keeps the prior last-green set untouched.
             self.assertEqual(json.loads((target / 'manifest.json').read_text())['commit'], 'bbb')
 
     def test_receipt_records_cross_build_summary(self):

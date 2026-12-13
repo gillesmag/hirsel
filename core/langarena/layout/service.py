@@ -18,7 +18,6 @@ import measurement_artifacts
 import std_native
 from run import manifest, PHASES
 
-# The two own families, with each refusal/malformed phase kept separate.
 MATRIX = ['ordinary', 'sized', 'streaming', 'json_parse', 'json_print',
           'exclusive', 'churn', 'rc', 'arc', 'lifetime',
           'ordinary_capacity', 'sized_capacity', 'streaming_capacity',
@@ -67,7 +66,6 @@ def build(args, phase, backend, observed=False):
         linker.chmod(0o755)
         command += ['--cc', linker]
     if backend == 'llvm':
-        # Keep the former 64 MiB default across the layout phases.
         command += ['--release', '--set', f'build.root_limit={64 << 20}']
     if observed:
         command += ['--logical-charge-report', stem.with_suffix('.memory.json')]

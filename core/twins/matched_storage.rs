@@ -1,5 +1,3 @@
-//! Safe byte-string and list operations mirroring core's source bodies and growth.
-//! Source: core.string, core.list, std.string::find. No UTF-8 recan on typed views.
 use std::borrow::Cow;
 use std::ops::{Deref, DerefMut};
 #[derive(Debug, PartialEq, Eq)]

@@ -1,5 +1,3 @@
-"""JavaScript ES module static specifier lexer and extractor."""
-
 from dataclasses import dataclass
 import json
 import re
@@ -293,7 +291,6 @@ def _find_matching_paren(tokens, open_idx):
 
 
 def parse_js_specifiers(source):
-    """Extract static import, export...from, and static import("literal") specifiers."""
     tokens = _tokenize_js(source)
     occurrences = []
     n = len(tokens)

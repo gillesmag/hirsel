@@ -1,7 +1,4 @@
-// Reviewed-by: langs-numeric-920 2026-11-13; valid generated CSV uses same quoted-byte scanner, inline3 numeric fields, owned Point vector, LCG/fixed10 generation and fixed7 reductions; overflow checks required.
-// Matched twin of csv.hirsel. Reviewed below.
-// kostya/LangArena3c9f84d benchmarks/csv_parse.rs:30-115.
-// Same quoted field scanner, fixed10 generator and owned Point vector.
+// Reviewed-by: langs-numeric-920
 mod text_support;
 struct Point {
     x: f64,

@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Freeze and verify the current-format Directory + Bucket Store corpus (T7).
-
-Only formats still claimed by `DISK_FORMAT` are kept (no-shims policy).
-Each format-touching bump refreezes the corpus and deletes retired formats.
-"""
+"""Freeze and verify the current-format Directory and Bucket Store corpus."""
 import argparse
 import base64
 import json
@@ -43,8 +39,6 @@ def quote_hirsel_string(value):
 
 
 def fixture_row(name, raw):
-    # The canonical `hirsel fmt` layout: one line when it fits in 100 columns,
-    # else one argument per line with trailing commas.
     encoded = base64.b64encode(raw).decode('ascii')
     label = f'string.from({quote_hirsel_string(name)})'
     line = f'    list.push(mut out, ({label}, corpus_decode_b64(b"{encoded}")))'
@@ -64,8 +58,6 @@ def fixture_row(name, raw):
 
 
 def zstd1_vector_row(name, ours, logical, theirs):
-    # `hirsel fmt` breaks a four-Bytes tuple one element per line, and a
-    # decode call past 100 columns one argument per line.
     def body(raw):
         encoded = base64.b64encode(raw).decode('ascii')
         line = f'            corpus_decode_b64(b"{encoded}"),'
@@ -130,16 +122,12 @@ def render_fixture_module(fmt, dir_files, bucket_objects, dir_dump, bucket_dump,
 
 
 def zstd1_frames(dir_files):
-    # Every Zstd1 body in the frozen packs (STORE-FORMAT §5.1: a 72-byte pack
-    # header, then 16-byte frame heads; a BLOB's 8-byte stamp precedes its body).
     frames = []
     for name, raw in dir_files:
         if not name.startswith('p-'):
             continue
         if len(raw) < 72:
             raise ValueError(f'{name}: truncated pack header')
-        # Only Tiered PAGE/BLOB packs can contain Zstd1 frames. The checkpoint
-        # index shares the metadata pack class and contains hashed extents.
         if raw[30] not in (3, 4):
             continue
         at = 72
@@ -162,9 +150,6 @@ def zstd_cli(exe, args, data):
 
 
 def derive_zstd1(target):
-    """A-L9 against the system zstd CLI: libzstd decodes each Zstd1 frame Hirsel
-    wrote, then re-encodes those bytes into a frame Hirsel must read (the law
-    test_zstd1_interop_with_libzstd). Both sides are frozen under `zstd1/`."""
     exe = shutil.which('zstd')
     if exe is None:
         raise RuntimeError('A-L9 needs the system zstd CLI on PATH (install zstd)')
@@ -178,13 +163,10 @@ def derive_zstd1(target):
     out.mkdir()
     for name, ours in frames:
         logical = zstd_cli(exe, ['-d', '-q', '-c'], ours)
-        # From a file, so the frame records its content size (single segment).
         with tempfile.NamedTemporaryFile() as held:
             held.write(logical)
             held.flush()
             theirs = zstd_cli(exe, ['-1', '--no-check', '-q', '-c', held.name], b'')
-        # §5.4(d): magic, then a header with Single_Segment set and neither
-        # checksum nor dictionary; and a Zstd1 frame is shorter than its body.
         fhd = theirs[4] if len(theirs) > 4 else 0xFF
         if (theirs[:4] != b'\x28\xb5\x2f\xfd' or not fhd & 0x20 or fhd & 0x07
                 or len(theirs) >= len(logical)):
@@ -305,7 +287,6 @@ def freeze(args):
         if ran.returncode:
             raise RuntimeError(f'freeze run failed ({ran.returncode}):\n{ran.stdout}\n{ran.stderr}')
 
-        # Prune any retired format copies (no-shims policy).
         corpus_root = root / 'core/programs/store/corpus'
         corpus_root.mkdir(parents=True, exist_ok=True)
         for existing in list(corpus_root.iterdir()):

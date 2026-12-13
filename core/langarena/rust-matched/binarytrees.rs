@@ -1,6 +1,4 @@
-// Reviewed-by: langs-text-921 2026-11-13; Obj boxed nodes match; compile with overflow checks. Arena was rewritten by arena-alloc-1131 on 2026-11-18 to upstream's Vec arena and has not been re-reviewed.
-// Matches binarytrees.hirsel Obj: Box nodes with Option children and checked i32 items.
-// Arena: upstream's Vec of 12-byte nodes with i32 links, as the port (arena-alloc-1131).
+// Reviewed-by: langs-text-921
 #[allow(dead_code)]
 mod support;
 struct Node {

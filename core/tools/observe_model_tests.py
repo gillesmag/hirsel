@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Model/observer differentials and outcome inventories, only after a push."""
+"""Run model and observer differentials and outcome inventories."""
 import argparse
 import json
 from pathlib import Path

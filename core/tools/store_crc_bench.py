@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare and sample R9 once per engine/profile using pinned shipping artifacts."""
+"""Prepare and sample CRC workloads using pinned shipping artifacts."""
 import argparse
 import fcntl
 import json

@@ -1,4 +1,3 @@
-// kostya/LangArena 3c9f84d benchmarks/template.rs:49-216. Template::Regex moved to hirsel.ai/regex.
 fn numbered(prefix: String, i: u64) -> Result[String, helper.Error] {
     let mut key = string.from(prefix)
     string.push(mut key, "\(i)")
@@ -37,7 +36,6 @@ fn render_parse(source: String, vars: Map[String, String]) -> Result[String, hel
                 continue
             }
         }
-        // The upstream fixture is ASCII, including the single-brace literals.
         string.push_char(mut out, option.unwrap(char.from_u32(int.widen(b[i]))))
         i += 1
     }

@@ -1,5 +1,3 @@
-"""Read a Frames workload's monotonic clock trace and calculate its metrics."""
-
 import re
 
 

@@ -1,4 +1,3 @@
-"""Fixtures for the native runner host laws."""
 import ctypes
 import ctypes.util
 from contextlib import ExitStack, contextmanager
@@ -20,8 +19,6 @@ from store_crash_tests import checked
 
 
 def t1_release_identity(raw, expected_allowance):
-    # Project the native Describe preview onto ReleaseIdentity. T1 registers
-    # three transactions, with no query slots, value schemas or HTTP bindings.
     offset = 0
 
     def u32():
@@ -36,10 +33,10 @@ def t1_release_identity(raw, expected_allowance):
         offset += size
         return size
 
-    assert u32() == 0xffffffff  # Describe marker
+    assert u32() == 0xffffffff
     assert u32() == 11
-    skip_blob()  # image digest
-    skip_blob()  # target
+    skip_blob()
+    skip_blob()
     allowance = raw[offset:offset + 8]
     assert struct.unpack('<Q', allowance) == (expected_allowance,)
     offset += 8
@@ -52,27 +49,27 @@ def t1_release_identity(raw, expected_allowance):
     exports = bytearray(raw[start:offset])
     for _ in range(count):
         start = offset
-        assert u32() == 1  # Transact
+        assert u32() == 1
         for _ in range(3):
-            skip_blob()  # identity, argument schema, result schema
-        u32()  # recovery option discriminant
-        u32()  # recovery mode (transact always has one)
-        offset += 8  # reply bound
-        assert u32() == 0  # transaction has no query read declaration
-        offset += 16  # argument/result fingerprints
-        skip_blob()  # export revision
+            skip_blob()
+        u32()
+        u32()
+        offset += 8
+        assert u32() == 0
+        offset += 16
+        skip_blob()
         exports.extend(raw[start:offset])
     tables = u32()
     for _ in range(tables):
-        skip_blob()  # collection name
-        offset += 9  # id, owner, kind
+        skip_blob()
+        offset += 9
     start = offset
-    assert u32() == 0  # HTTP bindings
+    assert u32() == 0
     bindings = raw[start:offset]
     start = offset
-    assert u32() == 0  # session hooks
-    assert u32() == 0  # host-only entries
-    assert raw[offset:] == bytes(4)  # no sizing declaration
+    assert u32() == 0
+    assert u32() == 0
+    assert raw[offset:] == bytes(4)
     return hashlib.sha256(b'\x12hirsel.identity.v1' + revision + allowance + exports
                           + bindings + raw[start:offset]).digest()
 
@@ -178,8 +175,6 @@ def cutover_survives_host_loss(root, work, engine, compiler, state, launch_store
     bare_id = identity(executable, bare)
     assert hosted_id != bare_id and hosted_id == identity(images / new['digest'], hosted)
 
-    # Activations 3 through 9 carry OLD's binding. Bare installs at 10 and 11
-    # leave no prepared witness for the failed deploy in the fixture catalog.
     allowance = f'--hirsel-n-place={hosted}'
     for activation in range(3, 10):
         native(['./place', allowance, '--hirsel-install'], f'T1:install-{activation}')
@@ -232,7 +227,6 @@ def native_install_variants(work, engine, compiler, platform_inputs, launch_stor
 
 
 def unpinned(tape, copy):
-    # The tape's header block with a fresh tape id, which no catalog has pinned.
     recorded = tape.read_bytes()
     length = int.from_bytes(recorded[12:16], 'little')
     head, payload = recorded[:16], bytearray(recorded[16:16 + length])
@@ -308,7 +302,6 @@ def bucket_processes(work, engine, compiler, runtime, cc, manifest_path, limit):
 
 @contextmanager
 def bucket_relay(port, before=None, after=None):
-    """Relay the signed request unchanged, one request per connection."""
     import socket
     from socketserver import BaseRequestHandler, ThreadingTCPServer
     from threading import Thread
@@ -348,16 +341,9 @@ def bucket_relay(port, before=None, after=None):
 
 
 def bucket_adopts_and_fences(work, engine, compiler, runtime, cc, manifest_path, limit):
-    """Native T1 on a Bucket backing: two processes of one executable share the
-    loopback simulator bucket (STORE-SPEC v2.65 §12.2). A loopback relay to that
-    bucket which drops the proof does not qualify. The bare holder serves
-    activation 11; the successor installs 12 under the hosted allowance; the
-    holder's next commit is fenced; the relaunched place adopts 12 and commits."""
     stripped = []
 
     def strip_proof(method, path, body, answer):
-        # Keep the initial HEAD response authenticated so the open reaches
-        # the separate provider-qualification probe.
         if method != b'GET' or not path.endswith(b'?location='):
             return answer
         head, _, data = answer.partition(b'\r\n\r\n')
@@ -407,7 +393,6 @@ def bucket_adopts_and_fences(work, engine, compiler, runtime, cc, manifest_path,
 
 
 def bucket_release_barrier(work, engine, compiler, runtime, cc, manifest_path, limit):
-    """L61 release and failed durability through the Bucket backing and native wire."""
     import queue
     import threading
 
@@ -418,7 +403,6 @@ def bucket_release_barrier(work, engine, compiler, runtime, cc, manifest_path, l
 
     def remember_entry(method, path, data, answer):
         if method == b'PUT' and path.startswith(b'/bucket-t1/e-') and answer.startswith(b'HTTP/1.1 200 '):
-            # A one-commit group starts after the 72-byte HEADER and 40-byte LINK.
             if len(data) >= 140 and struct.unpack_from('<H', data, 112)[0] == 0x0011:
                 branch, version = struct.unpack_from('<IQ', data, 128)
                 if branch == 0 and version == effect_version:
@@ -440,8 +424,6 @@ def bucket_release_barrier(work, engine, compiler, runtime, cc, manifest_path, l
         assert addr.startswith('PORT '), addr
         port = int(addr[5:])
         direct = f'--bucket=http://127.0.0.1:{port}'
-        # Installs take versions 1 through 5. The next call admits at 6 and
-        # commits its reply and one counter increment together at 7.
         for version in range(1, 6):
             code, text = once([hosted, '--hirsel-install', direct], f'L56:install-{version}')
             assert code == 0, text
@@ -488,7 +470,6 @@ def bucket_release_barrier(work, engine, compiler, runtime, cc, manifest_path, l
                 fenced.stdin.write('write\n')
                 fenced.stdin.flush()
                 assert line(held, 'L61:fenced-entry-complete') == 11
-                # A new holder claims HEAD while the first holder's effect is staged.
                 final_holder, final_lines = spawn([hosted, '--hold', direct])
                 assert line(final_lines, 'L61:claimant-ready') == 'READY 5 1048576'
                 release.set()
@@ -504,7 +485,6 @@ def bucket_release_barrier(work, engine, compiler, runtime, cc, manifest_path, l
 
 
 def bucket_claim_race(work, engine, compiler, runtime, cc, manifest_path, limit):
-    """L52: hold each claimant's replace until all final HEAD reads complete."""
     import queue
     import threading
 
@@ -564,7 +544,6 @@ def bucket_claim_race(work, engine, compiler, runtime, cc, manifest_path, limit)
 
 
 def bucket_idle_fence(work, engine, compiler, runtime, cc, manifest_path, limit):
-    """L53: an idle Runner exits on its first successful poll of a rival."""
     import queue
     import threading
 
@@ -639,11 +618,11 @@ def wake_child(child, mode, scratch):
                     frame = frames.read(length)
                     assert len(frame) == length, 'partial lifecycle frame'
                     tag, = struct.unpack_from('<I', frame)
-                    if tag == 0:  # PlaceOpened
+                    if tag == 0:
                         assert not accepted, 'duplicate PlaceOpened'
-                        control.sendall(struct.pack('<II', 4, 4))  # HostStoreAccepted
+                        control.sendall(struct.pack('<II', 4, 4))
                         accepted = True
-                    elif tag == 14:  # WakeReport
+                    elif tag == 14:
                         assert accepted, 'WakeReport before Store acceptance'
                         reports.append(frame)
         finally:
@@ -655,7 +634,6 @@ def wake_child(child, mode, scratch):
 
 
 def runner_idle_stop(args, work, engines, row, base, native_run, dir_for, include_core=True, include_wake=True):
-    """Run the managed drain and feed its report to the catalog wake driver."""
     for engine in engines:
         if engine == 'evaluator':
             continue
@@ -727,9 +705,6 @@ def runner_wake_report(args, work, engine, row, base, store, dir_for):
             diagnostic += armed.stderr.decode(errors='replace')
         row(engine=engine, law=f'wake_report_{mode}', passed=passed,
             result={'status': code, 'frames': [r.hex() for r in reports], 'stderr': diagnostic})
-    # The mode is the place's serving argument and its serve callback refuses a launch
-    # without one (2). A standalone install reads no serving argument, so it installs
-    # over the store `clean` left; a plain start still refuses.
     for law, argv, exit_code in (('install_without_serving_args', ['--hirsel-install'], 0),
                                  ('serve_without_serving_args', [], 2)):
         result = run_case(f'wake-report:{law}', engine, [str(child), *argv], capture_output=True)
@@ -743,16 +718,12 @@ def welcome_n_place(address):
             peer.sendall((f'GET /hirsel HTTP/1.1\r\nHost: {address}\r\n'
                           'Upgrade: websocket\r\nConnection: Upgrade\r\n'
                           'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: hirsel.15\r\n'
-                          # The credential rides the upgrade and binds the fixture's application
-                          # Caller; the fixtures read a wire token as hex of the law bytes.
                           f'Authorization: Bearer {os.urandom(16).hex()}\r\n'
                           'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n').encode())
             assert stream.readline().startswith(b'HTTP/1.1 101 '), 'place refused the test session'
             for line in stream:
                 if line == b'\r\n':
                     break
-            # Hello([], empty WindowWant, None): the session queues no calls, so its demand is
-            # zero calls, bytes and head bytes, and it presents no bookmark.
             hello = b'\0' * 4 + b'\0' * 4 + b'\0' * 16 + b'\0' * 4
             mask = os.urandom(4)
             masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(hello))
@@ -762,5 +733,4 @@ def welcome_n_place(address):
             assert opcode == 0x82 and length >= 109, f'unexpected Welcome frame header {opcode:#x} {length}'
             frame = stream.read(length)
             assert frame[:4] == b'\x04\0\0\0' and len(frame) == length, 'first server frame was not Welcome'
-            # The fixed tail is allowance, keyed time, retention, Store ID and branch.
             return int.from_bytes(frame[-44:-36], 'little')

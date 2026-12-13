@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate every evaluator-eligible law through the existing contract walker."""
+"""Gate evaluator-eligible laws through the contract walker."""
 import argparse
 import json
 import os
@@ -9,8 +9,6 @@ import unittest
 import sdk_package
 from std_native import ROOT, discover, run
 
-# //:core-evaluator-{1..SHARDS} split the discovered laws; one leaf ran about 3,250 s
-# (SENTINEL-LEVERS-5372).
 SHARDS = 8
 
 
@@ -22,7 +20,6 @@ def parse_shard(spec):
 
 
 def shard_laws(contracts, index, total):
-    """Shard I/N of the discovered laws: each law falls in exactly one shard."""
     return contracts[index - 1::total]
 
 
@@ -41,8 +38,6 @@ def main():
                              'whatever --shard says (the probe selects few laws)')
     parser.add_argument('--shard', type=parse_shard,
                         help='run shard I/N of the selected laws; shard 1 also runs the packed SDK check')
-    # The combined core gate asks all harnesses for serial bodies. This harness
-    # has one unittest body; accept exactly that same serial setting.
     parser.add_argument('--test-threads', type=int, choices=[1], default=1)
     args = parser.parse_args()
     if args.compiler and not args.runtime:

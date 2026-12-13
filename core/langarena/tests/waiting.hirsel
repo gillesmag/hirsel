@@ -1,4 +1,3 @@
-// One child returns warmups + iterations + 1: 1 + 40 + 1 = 42.
 fn child(take n: u32) -> u32 {
     n + 1
 }

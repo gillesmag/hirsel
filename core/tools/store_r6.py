@@ -1,4 +1,3 @@
-"""Independent AP3/AP14 frame accounting for the fixed R6 workload."""
 from collections import Counter
 import ctypes
 from dataclasses import dataclass
@@ -11,15 +10,10 @@ PAGE = 0x0021
 TARGET = 4096
 COMMITS = 64
 DISK_FORMAT = 21
-# STORE-FORMAT.md, MANIFEST fields (AP14), as payload offsets: the fixed fields
-# from generation through `packs` end at the branch count, and each PagePtr is
-# 36 bytes (AP20).
 NEXT_STAMP = 24
 NEXT_PACK = 40
 PACKS_ROOT = 192
 BRANCHES = 228
-# A branch record: id u32, name str, parent u32, forked_at, version, at u64,
-# then its three roots, then the transition byte.
 BRANCH_ROOTS = BRANCHES + 4 + 4 + 2 + 4 + 3 * 8
 PAGE_PTR = 36
 
@@ -44,7 +38,6 @@ def frames(raw):
         offset = end
 
 
-# The two MANIFEST slots (store-manifest.hirsel MANIFEST_A/MANIFEST_B).
 SLOTS = ('MANIFEST.a', 'MANIFEST.b')
 MANIFEST_FIXED = 244
 META_LIMIT = 16777216
@@ -53,25 +46,22 @@ ORIGIN_KIND = 0x0071
 ORIGIN_PAYLOAD = 150
 UNKNOWN_ROOM = 1048576
 SLOT_FILE_LIMIT = PACK_HEADER + FRAME_HEADER + MANIFEST_LIMIT + 20 + FRAME_HEADER + ORIGIN_PAYLOAD + UNKNOWN_ROOM
-# disk_kind_limit's fixed rows. Kinds outside it (history, archive and stream
-# kinds) take the unknown-kind rule; none belongs in a MANIFEST file.
 KIND_LIMIT = {
     0x0001: 56, 0x0011: 16777280, 0x0012: 8, 0x0013: 281, 0x0021: 8384, 0x0022: 16711688,
     0x0023: 1048576 - 16, 0x0031: MANIFEST_LIMIT, 0x0040: 24, 0x0070: 4, 0x0071: ORIGIN_PAYLOAD,
     0x0080: 200, 0x0081: 1048832, 0x0082: 2097480, 0x0083: 20, 0x0084: 16715784, 0x0085: 16715784,
     0x0086: 1048832, 0x0087: 16715784, 0x0088: 1048832, 0x0089: 16715784, 0x008B: 1048832,
 }
-# disk_page_kind's known kinds: any of these except the expected 0x0031 is corrupt.
 PAGE_KNOWN = {0x0011, 0x0012, 0x0013, 0x0021, 0x0022, 0x0023, 0x0031, 0x0040, 0x0060, 0x0070,
               *range(0x0080, 0x0086)}
 
 
 class SlotCorrupt(ValueError):
-    """The store's Corrupt failure: the slot is invalid and the other slot decides."""
+    pass
 
 
 class SlotRefused(ValueError):
-    """The store's NewStore/Unsupported failure: selection stops, as the store's does."""
+    pass
 
 
 @cache
@@ -84,7 +74,6 @@ def xxh3():
 
 
 def frame(name, ctx, raw, at):
-    """disk_frame_bytes: the frame head rules, its kind limit and its checksum."""
     if at > len(raw) or len(raw) - at < FRAME_HEADER:
         raise SlotCorrupt(f'{name}@{at}: truncated frame head')
     kind, flags, size, check = unpack_from('<HHIQ', raw, at)
@@ -105,7 +94,6 @@ def frame(name, ctx, raw, at):
 
 
 def read_header(name, raw):
-    """disk_read_header for role 1 (MANIFEST): the store key and file seq."""
     if len(raw) < PACK_HEADER:
         raise SlotCorrupt(f'{name}: truncated header')
     hi, lo, seq = unpack_from('<QQ', raw, 32) + unpack_from('<Q', raw, 56)
@@ -125,7 +113,6 @@ def read_header(name, raw):
 
 
 def origin_valid(payload, flags, store):
-    """decode_restore_origin and restore_origin_from_payload."""
     if len(payload) != ORIGIN_PAYLOAD or flags != 1 or unpack_from('<QQ', payload) == store:
         return False
     binding, = unpack_from('<Q', payload, 16)
@@ -140,18 +127,12 @@ def origin_valid(payload, flags, store):
 
 
 def read_slot(directory, name):
-    """read_manifest_slot: None when absent, else (generation, store key,
-    MANIFEST payload, has origin).
-
-    Raises SlotCorrupt where the store's slot is SlotCorrupt and SlotRefused
-    (or OSError) where the store's read fails outright."""
     try:
         raw = (directory / name).read_bytes()
     except FileNotFoundError:
         return None
     if len(raw) > SLOT_FILE_LIMIT:
         raise SlotCorrupt(f'{name}: larger than a MANIFEST file can be')
-    # disk_read_page_manifest
     hi, lo, seq = read_header(name, raw)
     ctx = (hi, lo, 1, seq)
     found = origin = None
@@ -191,7 +172,6 @@ def read_slot(directory, name):
 
 
 def manifest_payload(name, payload, seq):
-    """decode_page_manifest's leading checks (generation, limits, account sum)."""
     if len(payload) > MANIFEST_LIMIT or len(payload) < 72:
         raise SlotCorrupt(f'{name}: MANIFEST payload length {len(payload)}')
     generation, _, meta, inline, _ = unpack_from('<QIIII', payload)
@@ -204,10 +184,6 @@ def manifest_payload(name, payload, seq):
 
 
 def select_manifest(directory):
-    """select_manifest_slot (store-manifest.hirsel): both valid, B only when
-    its generation is strictly higher; one valid, that one; neither, A's
-    corruption, else B's, else not found. Returns (header store key, payload,
-    has origin) of the selected slot."""
     read = []
     for name in SLOTS:
         try:
@@ -230,7 +206,6 @@ def select_manifest(directory):
 
 
 def manifest_exists(directory):
-    """manifest_exists: either slot opens for reading."""
     for name in SLOTS:
         try:
             with (directory / name).open('rb'):
@@ -253,8 +228,6 @@ class Manifest:
         self.next_pack = unpack_from('<Q', manifest, NEXT_PACK)[0]
         branches, branch_id, name_length = unpack_from('<IIH', manifest, BRANCHES)
         roots = BRANCH_ROOTS + name_length
-        # After main's roots: its transition byte, a zero pin count, streams_max
-        # u64 and no keyed-root records.
         tail = roots + 3 * PAGE_PTR
         if (branches, branch_id) != (1, 0) or manifest[tail:tail + 5] != bytes(5) or len(manifest) != tail + 13:
             raise ValueError('R6 expected only the main branch with no pins or keyed roots')
@@ -311,8 +284,6 @@ def height(before, after, role):
 
 
 def relocation_closure(before, after):
-    # Project the surviving stamps back into the old files and compute
-    # AP16's sparse-pack ratio from frame widths, including dead frames.
     live = Counter()
     for stamp, page in before.pages.items():
         if stamp in after.pages:
@@ -321,8 +292,6 @@ def relocation_closure(before, after):
         seq for seq, pack in before.packs.items()
         if len(pack) > 1 and 0 < 2 * live[seq] < sum(map(len, pack.values()))
     }
-    # MANIFEST traversal records children before parents. Fresh ancestors
-    # already count toward their own path's L5 bound.
     closure = set()
     for stamp, page in after.pages.items():
         old = before.pages.get(stamp)
@@ -353,8 +322,6 @@ def check_r6(before, after):
 
     edits = sum(before.pack_rows.get(key) != after.pack_rows.get(key)
                 for key in before.pack_rows.keys() | after.pack_rows.keys())
-    # R6 overwrites fixed-size values at existing keys. The optional index
-    # uses id % 4, which does not change when the balance changes (i = 0).
     bounds = {
         'collection': COMMITS * (3 * height(before, after, 'collection') + 1),
         'map': COMMITS * (3 * height(before, after, 'map') + 1),

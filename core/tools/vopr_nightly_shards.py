@@ -1,19 +1,4 @@
-"""Split the nightly VOPR across hosted shards and join their evidence into one night.
-
-`.github/workflows/vopr.yml` runs `tools/nightly-vopr.sh shard` once per shard
-and `tools/nightly-vopr.sh verdict` once after them. This module holds the
-parts of both that are not shell:
-
-- `slice` picks a shard's laws: law j of the inventory goes to shard
-  (j + day of year) % shards, so a law changes shard, and runner, every night.
-- `pack` makes a shard's night directory self-contained before upload: its
-  manifest keeps the recording build of each law with a retained tape, copied
-  beside it, and no other machine path.
-- `verdict` joins the shards' directories into one night and writes its
-  receipt with every gate of a single-machine night (core/tools/vopr_nightly_receipt.py).
-- `history` keeps every night's failure groups, newest last, for the next
-  night's reds-first replay and for each group's `new` flag.
-"""
+"""Split nightly VOPR across shards and join evidence into one receipt."""
 
 import argparse
 from datetime import date
@@ -26,9 +11,7 @@ from sim_campaign import CANARY
 from vopr_failure_groups import result_rows
 from vopr_nightly_receipt import finish
 
-# A night's phase is its earliest shard's: a later phase means more evidence.
 PHASES = ("build", "shard-lost", "inventory", "prepare", "sweep-not-run", "sweep-failed", "finished")
-# Evidence that one shard writes for the whole night.
 CONTROLS = ("negative.jsonl", "cross-build.jsonl", "ace.json", "second-witness.jsonl",
             "runner-events-witness.jsonl", "cross-build-stage")
 
@@ -39,7 +22,6 @@ def shard_laws(listed, shard, shards, day):
 
 
 def pack(run, manifest):
-    """Rewrite `manifest` into `run/manifest.json` with run-relative recordings."""
     taped = {row["law"] for batch in run.glob("*.jsonl.gz") for row in result_rows(batch) if "sem8_tape" in row}
     entries = []
     for index, prepared in enumerate(json.loads(manifest.read_text())):
@@ -59,14 +41,12 @@ def copy(source, target):
 
 
 def join(night, directories, shards):
-    """Join the shards' directories into `night`; return the night's phase and status."""
     states = {}
     inventory = {}
     declarations = {}
     entries = {}
     for directory in directories:
         if not (directory / "shard.json").is_file():
-            # A shard stopped before its end (a job timeout): its evidence is incomplete.
             print(f"{directory}: no shard state; the shard is lost", file=sys.stderr)
             continue
         state = json.loads((directory / "shard.json").read_text())
@@ -132,7 +112,6 @@ def verdict(night, directories, shards, commit, build_log, built):
 
 
 def history(previous, tonight, night):
-    """Every earlier group sample and tonight's, one per (group, seed), newest last."""
     entries = {}
     for path, name in ((previous, None), (tonight, night)):
         if path.is_file():

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build each M1 entry once per engine and compare every applicable corpus case."""
+"""Build each corpus entry per engine and compare expected outputs."""
 import argparse
 import copy
 import json
@@ -25,7 +25,6 @@ DARWIN_REALTIME = frozenset({
     'dtls', 'media_bits', 'media_container', 'media_record', 'rtp', 'rtp_jitter',
     'sframe', 'srtp', 'stun_ice', 'turn', 'webrtc_sfu',
 })
-# Packages collected for the Mac-day corpus, including the foreign link refusals.
 DARWIN_HARVEST = (
     'dtls', 'ffi_laws', 'jwtbind', 'media_bits', 'media_container', 'media_record',
     'platform', 'rtp', 'rtp_jitter', 'runner', 'sframe', 'srtp', 'store',
@@ -34,7 +33,6 @@ DARWIN_HARVEST = (
 
 
 def inputs_for(manifest, entry, root):
-    """Supply the complete package dependency closure; the driver selects definitions."""
     packages = {(p['package']['name'], p['package']['version']): p for p in manifest['packages']}
     selected = (entry['package']['name'], entry['package']['version'])
     pending, reached = [selected], set()
@@ -57,19 +55,16 @@ def inputs_for(manifest, entry, root):
 
 
 def installed(root, core, name):
-    """An installed package: its root sources, excluding contract tests, as the bundle holds them."""
     return {'package': core if name == 'core' else {'name': 'std', 'version': '1'},
             'dependencies': [] if name == 'core' else [core],
             'sources': library_sources(root / 'core' / name, True)}
 
 
 def library_inputs(root, core):
-    """Canonical images contain installed root sources, excluding contract tests."""
     return {'core': core, 'packages': [installed(root, core, name) for name in ['core', 'std']]}
 
 
 def load_manifest(path, root=ROOT):
-    """A program manifest with core and std derived from their installed sources."""
     data = path.read_bytes()
     try:
         manifest = json.loads(data)
@@ -106,7 +101,6 @@ CHECK_SLICES = ('A1', 'B', 'C', 'E', 'writers/sequences/regions/tasks', 'A2', 'D
 
 
 def checker_slice(message, expression=""):
-    """Route reported implementation gaps; unknown constructs stay visible."""
     text = message.lower()
     if 'aggregate constants' in text or 'unique runtime identity binding' in text:
         return 'A1'
@@ -148,10 +142,6 @@ def checker_slice(message, expression=""):
 
 
 def gap_sites(incomplete, sources=None, first_stops=(), modules=None):
-    """Count source spans, not duplicate messages or the first message per body.
-
-    A site names its file as the request does (relative to the manifest under
-    --inputs); `modules` maps such a name to its module path."""
     sites = {}
     instance_gaps = [dict(message=stop['construct'], primary=stop['primary'], rule=stop['rule'])
                      for stop in first_stops if stop['rule'] == 'instances']
@@ -184,15 +174,13 @@ def files_below(directory):
 
 
 class IncompleteWorkload(AssertionError):
-    """The artifact did not demonstrate execution of the selected workload."""
+    pass
 
 
 def compare_case(binary, directory, case, scratch, timeout=None, runner=(), engine='native'):
-    """Each run owns an isolated directory. Only explicit outputs may remain."""
     work = scratch / case['name']
     work.mkdir()
     input_path = directory / case['input']
-    # Inputs are copied so one case cannot mutate a later case's fixture.
     local_input = work / case['input']
     local_input.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(input_path, local_input)
@@ -218,8 +206,6 @@ def compare_case(binary, directory, case, scratch, timeout=None, runner=(), engi
     for label, actual, desired in zip(labels, (result.stdout, result.stderr, result.returncode), want):
         if actual != desired:
             return f'{label} differs: got {actual!r}, expected {desired!r}'
-    # EXPECTED/<case>.files is an optional directory of exact relative output
-    # paths. Its absence means no files may change. Deletion is also a change.
     output_dir = expected.with_suffix('.files')
     desired = files_below(output_dir) if output_dir.exists() else {}
     after = files_below(work)
@@ -247,7 +233,6 @@ def run(compiler, runtime, engines, manifest_path, root, store, cc=None, only=No
                 raise ValueError(f'entry has no applicable cases: {entry}')
             selected_inputs = inputs_for(manifest, entry, root)
             grants = grant_args(entry)
-            # Use the compiler's default cache inside the runner's store.
             build_dir = store / entry['workload'] / entry['variant']
             build_dir.mkdir(parents=True, exist_ok=True)
             files = {}
@@ -264,7 +249,6 @@ def run(compiler, runtime, engines, manifest_path, root, store, cc=None, only=No
                 scratch.mkdir()
                 inputs = scratch / 'inputs.json'
                 inputs.write_text(json.dumps(selected_inputs))
-                # Diagnostics name a file by its path relative to the manifest.
                 names = {os.path.relpath(file, scratch): module_bytes for file, module_bytes in files.items()}
                 sources = {name: data for name, (_, data) in names.items()}
                 modules = {name: module for name, (module, _) in names.items()}
@@ -435,7 +419,6 @@ def darwin_links(compiler, runtime, engines, root, store, packages, cc=None, deb
             rows.extend(dict(program=package, engine=engine, definition=None, linked=False,
                              stopped=str(error)) for engine in engines)
             continue
-        # Foreign grants select archives for the link. No executable is run.
         grants = [flag for grant in tests.get('grants', []) if grant['case'] == 'Foreign'
                   for flag in ('--grant', 'Foreign=' + grant['fields'][0])]
         for engine in engines:

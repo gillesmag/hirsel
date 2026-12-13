@@ -1,6 +1,3 @@
-// LAYOUT family3: checked u64 stencil, indexed gather, then checked reduction.
-// Goose docs/design/soa.md supplies the layout comparison; ordinary Rust slices
-// supply the same safe indexed loops. No contraction or ISA-specific kernel.
 type Cell {
     value: u64,
     index: u64

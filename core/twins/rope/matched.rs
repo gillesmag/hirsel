@@ -1,5 +1,3 @@
-// Matched to rope/matched.hirsel: one output root, intrusive free slots, no rendered validation text.
-// Independent review pending.
 #[path = "../matched_support.rs"]
 mod support;
 use support::*;

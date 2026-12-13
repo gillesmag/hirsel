@@ -1,6 +1,3 @@
-"""Nightly receipts retain both campaign evidence and failures before dispatch, and the
-hosted shards of one night join into one receipt."""
-
 import gzip
 import json
 from pathlib import Path
@@ -144,8 +141,6 @@ class NightlyReceipt(unittest.TestCase):
                 self.assertFalse([error for error in summary["evidence_errors"] if "unexpected" in error])
 
     def test_a_night_that_swept_no_seeds_says_so_instead_of_canary_missing_or_reach_red(self):
-        # 2026-11-28: Boat deferred the only batch, and the night read as canary_missing plus
-        # 27 runs-0 reach reds. A sweep that ran no batch says so instead.
         tool = Path(__file__).with_name("vopr_nightly_receipt.py")
         law = "store@1/store/test_model"
         deterministic = {"build": "commit", "law": law, "seed": 0, "status": 101,
@@ -372,8 +367,6 @@ sys.exit(2)
             self.assertEqual(clean_row["payload"]["status"], "different")
             self.assertEqual(clean_row["close_reason"]["status"], "different")
 
-            # Negative control: stdout matches and events.tape replays cleanly,
-            # while only repeat.tape is damaged after recording.
             damaged_receipt = root / "damaged.jsonl"
             damaged_run = subprocess.run([
                 sys.executable, witness_tool, compiler, runtime, root / "work-damaged",
@@ -437,17 +430,14 @@ sys.exit(2)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
 
-            # Full run with both clean witnesses passes.
             run, manifest = prepare_night(root, "full-clean", second={"status": "clean"},
                                           runner_events=clean_runner_events)
             self.assertEqual(finish(run, manifest, "commit", "finished", 0), 0)
 
-            # Full run with inconclusive second_witness and clean runner_events_witness passes.
             run, manifest = prepare_night(root, "full-inconclusive", second={"status": "inconclusive"},
                                           runner_events=clean_runner_events)
             self.assertEqual(finish(run, manifest, "commit", "finished", 0), 0)
 
-            # Full run with damaged repeat.tape in runner_events_witness fails even if shell status is 0.
             bad_runner_events = {
                 "status": "failed",
                 "replays": {
@@ -459,17 +449,14 @@ sys.exit(2)
                                           runner_events=bad_runner_events)
             self.assertEqual(finish(run, manifest, "commit", "finished", 0), 1)
 
-            # Full run missing runner-events-witness.jsonl at finished phase fails even if shell status is 0.
             run, manifest = prepare_night(root, "full-missing-runner-events", second={"status": "clean"},
                                           runner_events=None)
             self.assertEqual(finish(run, manifest, "commit", "finished", 0), 1)
 
-            # Full run with failed second_witness fails even if shell status is 0.
             run, manifest = prepare_night(root, "full-bad-second", second={"status": "failed"},
                                           runner_events=clean_runner_events)
             self.assertEqual(finish(run, manifest, "commit", "finished", 0), 1)
 
-            # Focused run explicitly represents omitted witnesses and passes.
             run, manifest = prepare_night(root, "focused-omitted", focused=True)
             self.assertEqual(finish(run, manifest, "commit", "finished", 0), 0)
 
@@ -494,7 +481,6 @@ sys.exit(2)
         self.assertEqual(syntax.returncode, 0, syntax.stderr)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            # The receipt records build_log and stderr_tail when build.log exists.
             run = root / "night-build-red"
             run.mkdir()
             (run / "build.log").write_text(
@@ -509,7 +495,6 @@ sys.exit(2)
             self.assertIn("error[E0004]: non-exhaustive patterns", receipt["stderr_tail"])
             self.assertIn("BUILD FAILED", receipt["stderr_tail"])
 
-            # A failed hosted build reaches the verdict with its log and no shard.
             log = root / "build.log"
             log.write_text("error: could not compile `hirsel-core-driver`\n")
             self.assertEqual(verdict(root / "night-hosted-build-red", [], 8, "a" * 40, log, False), 2)
@@ -519,7 +504,6 @@ sys.exit(2)
 
 
 def shard_night(root, shard, laws, first_seed, **state):
-    """One shard's uploaded directory: its laws, and a canary that passed each sweep batch."""
     run = root / f"vopr-shard-{shard}"
     run.mkdir()
     (run / "inventory").write_text("".join(f"{law}\n" for law in [*laws, CANARY]))
@@ -560,7 +544,6 @@ class HostedShards(unittest.TestCase):
                     (shards[1] / "shard.json").write_text(json.dumps({"shard": 1, "phase": "prepare", "status": 2}))
                 night = root / "nights" / "2026-12-07T011500Z-abcdef"
                 night.parent.mkdir()
-                # Shard 0's focused marker reaches the night, so no control is required.
                 self.assertEqual(verdict(night, shards, 2, "commit", None, True), status)
                 receipt = json.loads((night.parent / "receipts.ndjson").read_text())
                 self.assertEqual((receipt["phase"], receipt["status"]), (phase, status))

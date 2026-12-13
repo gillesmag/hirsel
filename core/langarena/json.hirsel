@@ -1,5 +1,3 @@
-// kostya/LangArena3c9f84d benchmarks/json_{generate,parse_dom,parse_mapping}.rs.
-// The DOM and typed mapping use std.json.
 type Coordinate {
     x: f64,
     y: f64,

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Independent STORE-SPEC 1.7/2.1/2.4 vectors. No store/compiler code is imported."""
 import ctypes
 import ctypes.util
 import json
@@ -26,7 +25,6 @@ def reference():
     lib.XXH3_64bits.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
     lib.XXH3_64bits.restype = ctypes.c_uint64
     assert lib.XXH3_64bits(b'', 0) == 0x2D06800538D394C2
-    # Identity hi, lo; branch; version; time; segment; byte offset.
     contexts = [(1, 2, 0, 257, 999, 9, offset) for offset in (72, 73, 1048576)]
     contexts += [(3, 4, 7, 258, 1001, 10, 73), (1, 9, 1, 65536, 0, 256, 1048576)]
     key = struct.pack('>IQ', 1, 7)

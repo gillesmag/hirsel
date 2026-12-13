@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A user check must not acquire the core/std contract-test corpus."""
+"""Verify user checks exclude the core/std contract-test corpus."""
 import argparse
 import json
 import os
@@ -16,13 +16,12 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def static_pie(elf, machine):
-    """An ordinary Linux Place is a static PIE (09e1f2c9): ET_DYN, no PT_INTERP, no loader."""
     assert elf[:4] == b'\x7fELF' and elf[4] == 2 and elf[5] == 1, 'not an ELF64 little-endian image'
     e_type, e_machine = struct.unpack_from('<HH', elf, 16)
     e_phoff, = struct.unpack_from('<Q', elf, 32)
     e_phentsize, e_phnum = struct.unpack_from('<HH', elf, 54)
     segments = [struct.unpack_from('<I', elf, e_phoff + i * e_phentsize)[0] for i in range(e_phnum)]
-    return (e_type, e_machine, 3 in segments) == (3, machine, False)  # ET_DYN, e_machine, PT_INTERP
+    return (e_type, e_machine, 3 in segments) == (3, machine, False)
 
 
 def main():
@@ -102,7 +101,6 @@ def main():
                     for release in [False, True]:
                         seen = set()
                         for choice, expected in [(None, False), ('off', False), ('on', True)]:
-                            # The scaffold writes a fixed greeting, with no heap workload.
                             flags = ['--release', '--set', f'build.root_limit={1 << 20}'] if release else []
                             if choice is not None:
                                 flags += ['--debug-lines', choice]
@@ -138,8 +136,6 @@ def main():
                 calls, cc = work / 'calls.jsonl', work / 'link-only'
                 cc.write_text('#!/usr/bin/python3\nimport json,os,pathlib,sys\n'
                     + 'args=sys.argv[1:]\n'
-                    # `-###` is the recipe capture's dry run: it prints the
-                    # link command and compiles nothing.
                     + 'if "-###" not in args and any(a in {"-c","-S","-E","-x"} or pathlib.Path(a).suffix in {".c",".cc",".cpp",".s",".S"} for a in args):\n'
                     + ' sys.stderr.write("C compilation forbidden by direct-object oracle\\n");sys.exit(69)\n'
                     + 'for a in args:\n'
@@ -155,9 +151,6 @@ def main():
                     self.assertTrue(json.loads(result.stdout)['result']['native']['linked'])
                     ran = self.progress.run([str(work / 'program')], capture_output=True)
                     self.assertEqual((ran.returncode, ran.stdout, ran.stderr), (0, b'Hello, Hirsel!\n', b''))
-                # Direct linking invokes the pinned link editor itself.  The
-                # configured cc is only a compatibility input for recipe
-                # capture; it must not be called for either executable link.
                 commands = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
                 links = [args for args in commands if any(Path(a).name == 'entry.o' for a in args)]
                 self.assertEqual(links, [])
@@ -193,7 +186,7 @@ def main():
                 envelope = json.loads(invoke(installed, 'check', str(app), '--json').stdout)
                 product = envelope['result']
                 self.assertTrue(product['accepted'])
-                self.assertEqual(product['files'], 2)  # main.hirsel and tests.hirsel
+                self.assertEqual(product['files'], 2)
                 self.assertEqual(envelope['diagnostics'], [])
                 for engine in ['cranelift', 'llvm']:
                     built = json.loads(invoke(installed, 'build', str(app), '--backend', engine,
@@ -248,9 +241,6 @@ def main():
                               refused_doc['error']['message'])
 
         def test_a_copied_install_runs_in_a_clean_environment_with_nothing_outside_its_prefix(self):
-            # Attack 984: an install copied into an empty prefix must load
-            # every native tool and library from that prefix or the system,
-            # with no environment variable, no checkout and no cc on PATH.
             runtime = Path(os.environ['HIRSEL_CORE_RT_ARCHIVE']).resolve()
             kit = Path(os.environ['HIRSEL_LINK_KIT']).resolve()
             with tempfile.TemporaryDirectory(prefix='hirsel-prefix-') as temporary:
@@ -305,9 +295,6 @@ def main():
                         self.assertTrue(static_pie(program.read_bytes(), host_machine), program)
                         check_directory_grants(*flags)
                         invoke('test', str(app), '--backend', engine, *profile, '--set', 'tests.root_limit=67108864')
-                # An LLVM build in a fresh store loads the prefix's engine libLLVM, and
-                # with it none of the deb library's z3, ICU, libxml2, libedit, libffi,
-                # zstd or libbsd: the loader's own record of what it initialised.
                 trace = work / 'loader'
                 traced = self.progress.run([str(installed), 'build', str(app), '--backend', 'llvm', '--release', *limit, '--dir', str(work / 'data'),
                                          '--store', str(work / 'traced-store'), '-o', str(work / 'traced'), '--json'],
@@ -321,8 +308,6 @@ def main():
                 flat_compiler = root / 'bin/hirsel'
                 shutil.copy2(installed, flat_compiler)
                 stock = ROOT / 'tools/buck2/toolchains/llvm-files/lib/libLLVM.so.23.1'
-                # One-shot: the refusals below are the engine load's, and a resident
-                # server that already loaded the pinned engine serves without reloading.
                 flat_env = clean | {'LD_LIBRARY_PATH': str(stock.parent), 'HIRSEL_NO_RESIDENT': '1'}
                 flat_app = work / 'flat-app'
                 invoke('new', str(flat_app))
@@ -347,9 +332,6 @@ def main():
                 self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
                 self.assertIn('pinned LLVM engine missing', refused.stdout + refused.stderr)
                 original.rename(bundled)
-                # Every target links with the prefix's own kit and ld.lld, whatever
-                # the host (OPTIMAL-MACOS-ARM64 §4.1): no --cc, no tool on PATH. The
-                # aarch64 program runs under qemu over the Arm sysroot's real glibc.
                 arm = Path(os.environ['HIRSEL_TOOLCHAIN_ARM']).resolve()
                 qemu = Path(os.environ['HIRSEL_TOOLCHAIN_QEMU']).resolve() / 'qemu-aarch64'
                 cross = Path(os.environ['HIRSEL_CORE_RT_ARCHIVES']).resolve() / 'aarch64-unknown-linux-gnu/libhirsel_core_rt.a'
@@ -359,7 +341,7 @@ def main():
                     aarch64 = ['--backend', engine, '--release', *limit, '--target', 'aarch64-unknown-linux-gnu']
                     program = work / ('program-aarch64-' + engine)
                     self.assertTrue(json.loads(invoke('build', str(app), *aarch64, '--dir', str(work / 'data'), '-o', str(program), '--json').stdout)['result']['native']['linked'])
-                    self.assertTrue(static_pie(program.read_bytes(), 183), program)  # EM_AARCH64
+                    self.assertTrue(static_pie(program.read_bytes(), 183), program)
                     emulated = [*aarch64, '--emulator', str(qemu), '--sysroot', str(arm / 'aarch64-none-linux-gnu/libc')]
                     check_directory_grants(*emulated)
                 self.assertFalse(found.exists(), found.read_text() if found.exists() else '')
@@ -369,7 +351,6 @@ def main():
                 self.assertIn(str(linker), refused.stderr)
 
         def test_a_copied_bundle_supplies_the_toolchain_packages_to_a_program_outside_the_repo(self):
-            # Build a native program outside the repository against only a copied prefix.
             bundle = Path(os.environ['HIRSEL_TOOLCHAIN_BUNDLE']).resolve()
             with tempfile.TemporaryDirectory(prefix='hirsel-bundle-') as temporary:
                 work = Path(temporary)
@@ -424,8 +405,6 @@ def main():
                     '    if !platform.launcher.grants_empty(platform.launcher.no_grants()) {\n'
                     '        return Error(Exit(status: 4))\n'
                     '    }\n'
-                    # RFC 9605 section 4.3: a KID of 256 takes two bytes after the config byte, and
-                    # a CTR of 5 fits in the config byte.
                     '    if sframe.header_len(sframe.Header(kid: 256, ctr: 5)) != 3 {\n'
                     '        return Error(Exit(status: 6))\n'
                     '    }\n'
@@ -697,7 +676,6 @@ def main():
                     accepted(invoke('image', ['--libraries', str(libraries)], image))
                     accepted(invoke('check', [str(app), '--image', str(image)], work / 'image-check'))
                     print('image: accepted, zero diagnostics', flush=True)
-                # Structural exclusion must not conceal a refusal in library code.
                 (libraries / 'std' / 'user_refused.hirsel').write_text('pub fn bad() -> u64 { true }\n')
                 inventory = libraries / 'std' / 'hirsel.hcfg'
                 inventory.write_text(inventory.read_text().replace(

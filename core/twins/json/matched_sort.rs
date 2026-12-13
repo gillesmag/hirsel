@@ -1,4 +1,3 @@
-// Adapted from reviewed LangArena source introsort, matching std.list.sort.
 // The Hirsel scoped comparator is a code pointer and a borrowed environment.
 // Keep both words and the Order result in the matched source; devirtualization is allowed.
 

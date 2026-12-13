@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Seeded multi-feature generator for Hirsel soundness fuzzing.
-
-Targets ownership, aliasing, move/drop-flag, scoped borrow/region escape, capability
-confinement, multi-feature interactions (closures x regions x isolate x units x
-spawn/channel x Held), failure-path unwinding through moved-from, maybe-live,
-and lent places, and the six feature families of ownership_soundness_features.py
-(`Code[F]`, `Held`, `std.data.decode`, `bound`, `isolate`, checked arithmetic and indexing).
-The curated negative controls live in ownership_soundness_controls.py.
-"""
 from dataclasses import dataclass, field
 
 from ownership_soundness_controls import NEGATIVE_CONTROLS, NegativeControl  # noqa: F401
@@ -23,7 +14,6 @@ CHECKER_SURFACES = ('aliasing', 'move', 'escape', 'capability')
 
 
 class Stream:
-    """Deterministic SplitMix64 choice stream supporting draw-list replay for shrinking."""
 
     def __init__(self, seed: int = 0, draws=None):
         self.state = seed & MASK
@@ -216,20 +206,19 @@ def prelude(std: bool) -> str:
 class GeneratedProgram:
     seed: int
     surface: str
-    kind: str  # 'valid' or 'mutated_unsound'
+    kind: str
     mutation: str | None
     expected_rules: tuple | None
     stmts: list
     draws: list = field(default_factory=list)
     bounds: list = field(default_factory=list)
-    families: list = field(default_factory=list)  # one per statement; None for the injected mutation
+    families: list = field(default_factory=list)
 
     @property
     def needs_std(self) -> bool:
         return any('std.data.' in stmt or 'cfg_' in stmt for stmt in self.stmts)
 
     def without(self, index: int) -> 'GeneratedProgram':
-        """The same program with one statement deleted (the reducer's second stage)."""
         return GeneratedProgram(
             seed=self.seed, surface=self.surface, kind=self.kind, mutation=self.mutation,
             expected_rules=self.expected_rules, stmts=self.stmts[:index] + self.stmts[index + 1:],
@@ -283,7 +272,6 @@ def render_batch(programs: list[GeneratedProgram]) -> str:
     return '\n'.join(parts)
 
 
-# --- Valid multi-feature & unwinding grammar builders ---
 
 def valid_aliasing_stmt(stream: Stream, k: int) -> str:
     choice = stream.below(6)
@@ -433,12 +421,10 @@ def valid_capability_stmt(stream: Stream, k: int) -> str:
 
 
 def valid_interaction_stmt(stream: Stream, k: int) -> str:
-    """Multi-feature interactions: closures x regions x isolate x units x spawn/channel x Held."""
     choice = stream.below(7)
     v = 1 + stream.below(41)
     fail_kind = stream.below(6)
     if choice == 6:
-        # match mut variant payload x scoped fn x region
         return (
             f'let mri{k} = region mr{k} {{\n'
             f'  let rt{k} = text.copy_in(mr{k}, outer.inner.label)\n'
@@ -450,7 +436,6 @@ def valid_interaction_stmt(stream: Stream, k: int) -> str:
             f'acc = mix(acc, mri{k})'
         )
     if choice == 0:
-        # closures x nested regions x isolate x unwinding
         return (
             f'let mut reg_acc{k}: u64 = {v}u64\n'
             f'let r_out{k} = region r1_{k} {{\n'
@@ -470,7 +455,6 @@ def valid_interaction_stmt(stream: Stream, k: int) -> str:
             f'acc = mix(acc, r_out{k} + reg_acc{k})'
         )
     if choice == 1:
-        # units (spawn_unit + conn) x regions x scoped_fn x isolate
         should_fail = 'true' if stream.below(2) == 0 else 'false'
         return (
             f'let (ucli{k}, ubox{k}): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(1u64, bytes 0))\n'
@@ -481,7 +465,6 @@ def valid_interaction_stmt(stream: Stream, k: int) -> str:
             f'acc = mix(acc, urep{k} + ujoin{k})'
         )
     if choice == 2:
-        # spawn x channel x Arc x Held[send] x child failure unwinding
         use_u64 = stream.below(2) == 0
         held_init = f'code.hold({v}u64)' if use_u64 else 'code.hold(string.from("held_send"))'
         return (
@@ -498,7 +481,6 @@ def valid_interaction_stmt(stream: Stream, k: int) -> str:
             f'acc = mix(acc, cmsg{k} + cjoin{k} + carc{k}.n)'
         )
     if choice == 3:
-        # Held custody x wrong-type recovery x match-mut x scoped callback
         return (
             f'let hp{k}: Held = code.hold(mk_pair({v}u64))\n'
             f'let hres{k} = match (code.take_as(take hp{k}) : Result[u64, (code.TakeError, Held)]) {{\n'
@@ -509,7 +491,6 @@ def valid_interaction_stmt(stream: Stream, k: int) -> str:
             f'acc = mix(acc, hres{k})'
         )
     if choice == 4:
-        # virtual capabilities x region x scoped[view] fn x isolate
         return (
             f'let (iclk{k}, _ih{k}) = provide.clock({v * 7}u64, {v * 13}u64)\n'
             f'let irng{k} = provide.random({v}u64)\n'
@@ -520,7 +501,6 @@ def valid_interaction_stmt(stream: Stream, k: int) -> str:
             f'  match iiso{k} {{ Ok(Ok(x)) => x, Ok(Error(cs)) => cause_mask(cs), Error(_) => 0u64 }}\n}}\n'
             f'acc = mix(acc, ireg{k})'
         )
-    # Multi-channel + two spawned tasks + isolate + resource cleanup
     return (
         f'let (mx1_{k}, mr1_{k}): (Sender[u64], Receiver[u64]) = channel.new(2u64)\n'
         f'let (mx2_{k}, mr2_{k}): (Sender[u64], Receiver[u64]) = channel.new(2u64)\n'
@@ -535,12 +515,10 @@ def valid_interaction_stmt(stream: Stream, k: int) -> str:
 
 
 def valid_unwinding_stmt(stream: Stream, k: int) -> str:
-    """Failure-path unwinding (Overflow/Bounds/Division/Unwrap/fail/Capacity) across moved/maybe/lent slots."""
     choice = stream.below(8)
-    fail_kind = 1 + stream.below(5)  # 1=Overflow, 2=Bounds, 3=Division, 4=Unwrap, 5=fail()
+    fail_kind = 1 + stream.below(5)
     v = 1 + stream.below(31)
     if choice == 6:
-        # T3.1: replace RHS failure while LHS place is reserved.
         return (
             f'let uw{k} = isolate(fn() -> u64 {{\n'
             f'  let mut rp{k} = mk_pair({v}u64)\n'
@@ -549,7 +527,6 @@ def valid_unwinding_stmt(stream: Stream, k: int) -> str:
             f'acc = mix(acc, match uw{k} {{ Ok(Ok(x)) => x, Ok(Error(cs)) => cause_mask(cs), Error(_) => 0u64 }})'
         )
     if choice == 7:
-        # Partial-arm match move (`Some(take t)`) drop-flag unwinding on Option[Track].
         return (
             f'let uw{k} = isolate(fn() -> u64 {{\n'
             f'  let opt{k}: Option[Track] = if flag {{ Some(result.unwrap(Track(id: {v}u64, note: string.from("o")))) }} else {{ None }}\n'
@@ -558,7 +535,6 @@ def valid_unwinding_stmt(stream: Stream, k: int) -> str:
             f'acc = mix(acc, match uw{k} {{ Ok(Ok(x)) => x, Ok(Error(cs)) => cause_mask(cs), Error(_) => 0u64 }})'
         )
     if choice == 0:
-        # Unwind past moved-from slot + live resource + live List/String (tests wf::own R1/R2).
         return (
             f'let uw{k} = isolate(fn() -> u64 {{\n'
             f'  let live_tr{k} = result.unwrap(Track(id: {v}u64, note: string.from("live")))\n'
@@ -569,7 +545,6 @@ def valid_unwinding_stmt(stream: Stream, k: int) -> str:
             f'acc = mix(acc, match uw{k} {{ Ok(Ok(x)) => x, Ok(Error(cs)) => cause_mask(cs), Error(_) => 0u64 }})'
         )
     if choice == 1:
-        # Unwind past partially initialized slot + maybe-moved drop-flag slot.
         return (
             f'let uw{k} = isolate(fn() -> u64 {{\n'
             f'  let mut maybe_s{k} = string.from("maybe")\n'
@@ -583,7 +558,6 @@ def valid_unwinding_stmt(stream: Stream, k: int) -> str:
             f'acc = mix(acc, match uw{k} {{ Ok(Ok(x)) => x, Ok(Error(cs)) => cause_mask(cs), Error(_) => 0u64 }})'
         )
     if choice == 2:
-        # Unwind through lent mut helper place (caller's Pair survives with partial mutation).
         return (
             f'let uw{k} = isolate(fn() -> u64 {{\n'
             f'  let mut local_p{k} = mk_pair({v}u64)\n'
@@ -592,7 +566,6 @@ def valid_unwinding_stmt(stream: Stream, k: int) -> str:
             f'acc = mix(acc, match uw{k} {{ Ok(Ok(x)) => x, Ok(Error(cs)) => cause_mask(cs), Error(_) => 0u64 }})'
         )
     if choice == 3:
-        # Unwind through active `match` mut variant payload loan + local resource.
         return (
             f'let uw{k} = isolate(fn() -> u64 {{\n'
             f'  let mut lc{k}: Choice = Text(string.from("lent_variant"))\n'
@@ -603,7 +576,6 @@ def valid_unwinding_stmt(stream: Stream, k: int) -> str:
             f'acc = mix(acc, match uw{k} {{ Ok(Ok(x)) => x, Ok(Error(cs)) => cause_mask(cs), Error(_) => 0u64 }})'
         )
     if choice == 4:
-        # Capacity unwinding inside `bound bytes` holding moved-from + maybe-live + resource.
         return (
             f'let uw{k} = isolate(fn() -> u64 {{\n'
             f'  let br{k} = bound bytes 256 {{\n'
@@ -615,7 +587,6 @@ def valid_unwinding_stmt(stream: Stream, k: int) -> str:
             f'  match br{k} {{ Ok(x) => x, Error(_) => 44u64 }}\n}})\n'
             f'acc = mix(acc, match uw{k} {{ Ok(Ok(x)) => x, Ok(Error(cs)) => cause_mask(cs), Error(_) => 0u64 }})'
         )
-    # Loop mid-move unwinding + Held custody unwind.
     return (
         f'let uw{k} = isolate(fn() -> u64 {{\n'
         f'  let mut cur{k} = string.from("loop_uw")\n'
@@ -643,7 +614,6 @@ VALID_BUILDERS = {
     **VALUE_BUILDERS,
 }
 
-# Provably unsound mutations injected into complex multi-feature bodies.
 UNSOUND_MUTATIONS = {
     'aliasing': (
         ('mut_alias_mut_mut', ('OWN-9',), 'acc = mix(acc, two_mut(mut outer.inner.left, mut outer.inner.left, 1u64))'),
@@ -684,8 +654,6 @@ UNSOUND_MUTATIONS = {
 
 UNSOUND_MUTATIONS.update(FEATURE_MUTATIONS)
 
-# Weighted surface schedule: each feature family twice, interactions and unwinding twice,
-# each checker surface once.
 SURFACE_WEIGHTS = (
     'interaction', 'interaction', 'unwinding', 'unwinding',
     'aliasing', 'move', 'escape', 'capability',
@@ -699,7 +667,6 @@ def generate_program(seed: int, draws=None, forced_surface: str | None = None,
     # Consume surface and kind draws unconditionally so draw-list replay stays aligned.
     rolled_surface = stream.pick(SURFACE_WEIGHTS)
     surface = forced_surface or rolled_surface
-    # ~80% frontend-accepted multi-feature/unwinding programs, ~20% unsound soundness probes.
     kind_roll = stream.below(20)
     kind = forced_kind or ('valid' if kind_roll < 16 else 'mutated_unsound')
     stmt_count = 2 + stream.below(4)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and run the compiled store's clean and damaged W2 crash cuts."""
+"""Build and run compiled Store clean and damaged crash cuts."""
 import argparse
 import json
 import os
@@ -15,9 +15,6 @@ from case_progress import run_case
 
 SCENARIOS = ('checkpoint', 'gap', 'oversize', 'schema', 'refusal', 'genesis', 'branches', 'migrate', 'install', 'read-only', 'window', 'index-build', 'catch-up',
              'publication-retain', 'publication-release')
-# A Tiered store's floor (cache, cut pins, dirty and pager task inside
-# `resident_limit`) does not fit the 64 MiB process limit, so these scenarios
-# run in their own binary.
 TIERED_SCENARIOS = ('hot-index-build',)
 CRASH_LIMIT = 64 * 1024 * 1024
 TIERED_CRASH_LIMIT = 512 * 1024 * 1024
@@ -25,11 +22,8 @@ CUT_SHARDS = 4
 WINDOW_FAILURES = ('append-write-failure', 'append-completion-failure')
 JOURNAL_SCENARIOS = ('journal', 'journal-group', 'journal-rotate', 'journal-place-split',
                      'journal-place-idle', 'journal-fork', 'journal-tail')
-# Require torn COMMITs both behind a fresh header and behind earlier frames,
-# plus a torn END choosing the previous watermark.
 SMOKE_KINDS = ('first-append', 'later-append', 'straddle', 'create', 'rename', 'unlink')
 SECTOR_KINDS = {'first-append': 'Partial', 'later-append': 'Partial', 'straddle': 'Old'}
-# Seeds 0-4 select none, all, first, last or alternating sectors.
 SECTOR_SEEDS = range(5)
 NIGHTLY_SEEDS = 4
 
@@ -63,7 +57,6 @@ def run_fixture(command, *, launch=subprocess.run, test=None, **options):
 
 
 def fixture_compiler(install, runtime, *, target=None):
-    """Use a private core installation with the ordinary static-PIE link kit."""
     compiler = install / 'hirsel'
     if not compiler.is_file():
         source = Path(os.environ['HIRSEL_FAULT_TEST_COMPILER']).resolve()
@@ -84,7 +77,7 @@ def qualify_fixture_image(output, *, count=1):
         with image.open('rb') as binary:
             header = binary.read(20)
         if header.startswith(b'\xcf\xfa\xed\xfe'):
-            continue  # Darwin uses the ordinary Mach-O kit.
+            continue
         if not header.startswith(b'\x7fELF\x02\x01') or header[16:18] != b'\x03\0':
             raise RuntimeError(f'{image}: expected an ELF64 position-independent executable')
         facts = subprocess.check_output(['readelf', '--wide', '--program-headers', '--dynamic', image],
@@ -118,9 +111,6 @@ def cut_range(total, shard):
 
 
 def run_cuts(executable, engine, env=None, scenarios=SCENARIOS, receipts=False, *, traces=None, shard=None):
-    """Every cut 0..N of each scenario recovers. With receipts (CLOUD #3), the
-    cut at k must name the same step k + 1, logical role and completed-prefix
-    hash as the uncut run's trace, k = N must name none, and k = N + 1 fails."""
     rows = []
     for scenario in scenarios:
         count, trace = traces[scenario] if traces is not None else count_cuts(
@@ -152,9 +142,6 @@ EIO_SCENARIOS = ('checkpoint',)
 
 
 def eio_cases(executable, scenario, trace, engine, env):
-    """Fail each Directory call in the write phase, from open through close.
-    Init supplies a durable fixture and read checks it after a power loss.
-    Also verify V6 at the recovery open of the already-published MANIFEST."""
     if scenario not in EIO_SCENARIOS:
         return []
     calls = re.findall(r'^w2-call (\S+) ([0-9]+) (\S+) (\S+)$', trace, re.M)
@@ -197,11 +184,6 @@ NO_CUT = 2**64 - 1
 
 
 def late_writes(executable, engine, env, scenarios=LATE_SCENARIOS):
-    """BL12/BL13, BL14 and G1: the dead writer's held group write (a creation
-    block for late-cut and late-genesis) becomes readable at
-    r and complete (or failed) at c, over the P schedule points of the new
-    owner's open and first commit, or of a follower's capture. Sweep r with c just after it or after the run, and
-    a power cut at r (before the bytes are readable) and every later point."""
     rows = []
     for scenario in scenarios:
         result = checked([str(executable), scenario, 'count'], env, engine=engine, fixture=True)
@@ -231,7 +213,6 @@ def count_cuts(executable, scenario, engine, env):
 
 
 def entry_grants(manifest, entry, directory):
-    """Read the selected crash entry's capability parameters from its input source."""
     from store_tests import split_entry
 
     name, version, modules, function = split_entry(entry)
@@ -342,9 +323,6 @@ def run_damage(executable, scenario, cuts, seeds, env):
 
 
 def sector_images(executable, scenarios, engine, env):
-    """Damage every Direct and Durable sector cut of the scenarios under the
-    commit law. Across them, each kind must leave an image that is neither its
-    clean cut nor its completed write (for the one-sector END, the old bytes)."""
     failed = 0
     seen = {kind: set() for kind in SECTOR_KINDS}
     for scenario in scenarios:
@@ -367,16 +345,11 @@ def sector_images(executable, scenarios, engine, env):
     return failed
 
 
-# hirsel_rt_crash_model::crash::SECTOR_SUBSET: the seed's low bits name the candidate
-# sectors that land.
 SECTOR_SUBSET = 1 << 62
 TAIL_MAX_SECTORS = 12
 
 
 def tail_subsets(executable, scenario, engine, env):
-    """BL2 case (a): every subset of a group write's sectors over a tail block
-    recovers under the commit law. A tail block holds the HEADER (a segment's
-    first group, at 72) or acked frames, so a lost sector must not reach them."""
     _, trace = count_cuts(executable, scenario, engine, dict(env, HIRSEL_W2_TRACE_CUTS='1'))
     writes = [(int(cut), int(first)) for cut, _, first in
               re.findall(r'^w2-append ([0-9]+) (\S+) ([0-9]+)$', trace, re.M) if int(first) % 4096]

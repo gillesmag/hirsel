@@ -1,7 +1,4 @@
-// Reviewed-by: langs-numeric-920 2026-11-13; one owned key per hash entry, checked u32 counts; ordinal metadata reproduces insertion-order ties without duplicate owned Strings. Overflow checks required.
-// Matched twin of words.hirsel. Reviewed below.
-// kostya/LangArena 3c9f84d benchmarks/words.rs:32-73.
-// Owned keys, hash lookup plus insertion-order iteration, explicit LCG.
+// Reviewed-by: langs-numeric-920
 mod text_support;
 use std::collections::HashMap;
 fn next(g: &mut i32, max: i32) -> i32 {

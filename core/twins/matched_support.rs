@@ -1,4 +1,3 @@
-//! Source-matched M1 helpers. Library routines port core/std bodies, not std algorithms.
 #![allow(dead_code)]
 mod matched_storage;
 pub use matched_storage::{

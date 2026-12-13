@@ -1,5 +1,3 @@
-/* Compiled store crash tests. Durable state belongs to the existing Rust W2
- * FileSystem; this shim adapts the published provider ABI and runs three phases. */
 #include "fault_fixture.h"
 #include <errno.h>
 #include <stdint.h>
@@ -44,9 +42,6 @@ static struct {
 extern uint8_t hirsel_core_test_run_scripted(const HirselCoreProcessConfig *, HirselCoreEntry, uint64_t);
 _Static_assert(sizeof(HirselCoreHostOutcome)==32, "provider outcome ABI");
 
-/* Borrow the owner's live Task handle from root spawn until root join returns.
- * All callbacks and task execution are serialized on this fixture's one worker.
- * Cancellation targets runtime-owned tasks, never host process IDs. */
 static struct {
     uint64_t phase, target, events;
     int enabled, fired;
@@ -62,12 +57,6 @@ static void cancel_wait(HirselCoreContext *ctx) {
         hirsel_core_cancel(ctx,cancellation.owner);
     }
 }
-/* journal-worker-cancel: every Sync and SyncDir parks after issue and readies
- * itself. Each issue while the write phase's journal worker lives is one cut;
- * that cut cancels the worker alone, so a sync it issued is in flight and the
- * store's head survives to see the worker end. Resume answers the outcome
- * computed at issue. This memory-resident journal fixture opens one Log Unit
- * in the write phase. Its handle stays owned by the Db until join. */
 static struct {
     int enabled, fired;
     uint64_t phase, target, issued, token[64];
@@ -107,8 +96,6 @@ static void task_point(uint8_t point,HirselCoreContext *ctx,HirselCoreTask *task
     case FAULT_BEFORE_HOST_STAT:
         cancel_wait(ctx);
         break;
-    /* Observed by other laws; not cancellation events here, so the cut
-     * numbering stays the wait set above. */
     case FAULT_AFTER_CHANNEL_SEND:
     case FAULT_AFTER_CHANNEL_RECEIVE:
     case FAULT_TASK_CANCEL:
@@ -133,18 +120,8 @@ static void schedule_event(void *state,HirselCoreEvent event) {
     uint64_t words[4]={event.kind,event.task,event.object,event.value};
     for(unsigned i=0;i<4;i++) schedule_hash=(schedule_hash^words[i])*1099511628211u;
 }
-/* journal-ack (L24 (iv)(a)): each Sync answers Until(now) twice, so it stays
- * parked across exactly one scheduler turn of the other tasks. Counted in
- * turns, not time: an expired Until re-runs wait at the next turn. */
 static struct { int enabled, schedule_probe, child_probe; uint64_t token[64], calls[64]; } hold;
-/* follower-restart (BL9 (iii)): the read phase's new owner is held at step 8's
- * Durable create of its segment until the follower main writes RELEASE; the
- * main's WAIT is held until the owner has reached that create. */
 static struct { int enabled, reached, released, early; } gate;
-/* follower-cut (BL7 part 1, 2249 M1): the write main's WAIT is held until the
- * reader's "BL7" open; that open until the cut's Durable open of a segment; the
- * creator's try_lock of it until the reader's first shared fence take; and
- * that take, issued, until RELEASE. A refused creator try_lock is the bug. */
 static struct { int enabled, armed, created, fenced, released, early; uint64_t segment, token; HirselCoreHostOutcome out; } bl7;
 enum { DURABLE_MODE = 5 };
 static int segment_path(const uint8_t *path,size_t len) {
@@ -153,11 +130,6 @@ static int segment_path(const uint8_t *path,size_t len) {
     return 1;
 }
 static HirselCoreWait ready(void *state,HirselCoreHostRequest *request,uint64_t token) {
-    /* SleepUntil and SleepUntilWall (the runner's deadline and trigger timers) wait on
-     * host time and never reach the W2 filesystem; their deadlines are far, so a timer
-     * ends only by being dropped. A late-write case's new owner is the
-     * exception: its sleeps end at once, so its lock polls advance the late
-     * schedule past the write's completion. */
     if(request->operation==15 || request->operation==77)
         return store_crash_late_polls(state) ? (HirselCoreWait){0} : (HirselCoreWait){1,UINT64_MAX};
     if(bl7.enabled) {
@@ -185,9 +157,7 @@ static HirselCoreWait ready(void *state,HirselCoreHostRequest *request,uint64_t 
         request->buffer.len==8 && !memcmp(request->buffer.data,"SCHEDULE",8);
     const int child=hold.child_probe && (request->operation==2 || request->operation==38) && request->buffer.len>=20 &&
         !memcmp(request->buffer.data,"\x11\0",2) && !memcmp(request->buffer.data+16,"\x01\0\0\0",4);
-    /* A Durable or Direct write is also its sync (§3.3b). */
     if((hold.enabled && store_crash_syncs(state,request->operation,request->handle)) || probe || child) {
-        /* Tokens are unique per operation; concurrent syncs keep separate counts. */
         uint64_t *calls=&hold.calls[token%64];
         if(hold.token[token%64]!=token) {hold.token[token%64]=token; *calls=0;}
         if((*calls)++<(probe||child?1u:2u)) {
@@ -273,10 +243,6 @@ static HirselCoreStep issue(void *state,HirselCoreHostRequest *r,uint64_t token)
             parked.fired=1;
             hirsel_core_cancel(0,parked.worker);
         }
-        /* A Durable or Direct write is its sync, but the host completes it
-         * on the issuing stack (§3.3b ring writes park the unit, not the
-         * task): the cancel lands during the write, which delivers its own
-         * result. Only syncs park. */
         if(r->operation!=16 && r->operation!=17) return (HirselCoreStep){.outcome=out};
         if(parked.token[token%64]) abort();
         parked.token[token%64]=token; parked.out[token%64]=out;
@@ -312,9 +278,6 @@ static uint8_t run_phase(const HirselCoreProcessConfig *cfg,HirselCoreEntry entr
 static uint8_t run_crash_once(const HirselCoreOsConfig *input,HirselCoreEntry entry,int units,
     const char *scenario,const char *raw_cut,int late_sweep,
     unsigned long long sweep_readable,unsigned long long sweep_complete,unsigned long long sweep_power_cut) {
-    /* SQLITE #3: eio:<phase>:<ordinal>:<operation>:<role> fails that eligible
-     * host call with Other(5) and runs no power cut. A reopen-phase EIO runs
-     * init, write, reopen (which must refuse with Io), then the read oracle. */
     int eio=!strncmp(raw_cut,"eio:",4);
     int eio_reopen=eio && !strncmp(raw_cut,"eio:reopen:",11);
     int eio_write=eio && !strncmp(raw_cut,"eio:write:",10);
@@ -322,8 +285,6 @@ static uint8_t run_crash_once(const HirselCoreOsConfig *input,HirselCoreEntry en
     int false_ack=!strcmp(raw_cut,"false-ack");
     if(false_ack && (strcmp(scenario,"genesis") || input->args_len!=2)) return 120;
     if(false_ack) cut=0;
-    /* BL12/BL13 (d1)/(d2), BL14 (d3) and G1: the cut argument is readable:complete:power_cut,
-     * schedule points of the new owner's or follower's run; count takes 1:2 and no cut. */
     int late_failed=!strcmp(scenario,"late-group-failed") || !strcmp(scenario,"late-follow-failed");
     int late_creation=!strcmp(scenario,"late-cut") || !strcmp(scenario,"late-genesis");
     int late=late_failed || late_creation || !strcmp(scenario,"late-group") || !strcmp(scenario,"late-follow");
@@ -377,7 +338,6 @@ static uint8_t run_crash_once(const HirselCoreOsConfig *input,HirselCoreEntry en
         damage_seed=strtoull(raw_damage,0,10);
         if(errno==ERANGE) return 120;
     }
-    /* CLOUD #3: a numeric cut must reach its step, or k = N must complete. */
     int numeric=cut!=UINT64_MAX;
     void *state=store_crash_new(cut);
     if(eio && !store_crash_eio(state,raw_cut+4,strlen(raw_cut+4))) {store_crash_free(state);return 120;}
@@ -422,10 +382,8 @@ static uint8_t run_crash_once(const HirselCoreOsConfig *input,HirselCoreEntry en
             for(uint8_t slot=0;slot<2;slot++) original_manifest[slot]=store_crash_manifest_inode(state,slot);
         }
         cancellation.phase=phase; window.phase=phase;
-        /* Law 8 opens at midnight, noon and the following midnight. */
         park_wall_ms=!strcmp(scenario,"steps-park")?1000+phase*UINT64_C(43200000):0;
         parked.phase=phase; parked.worker=0;
-        /* follower-poison: each parked journal write lets the writer refill the queue. */
         hold.enabled=phase==1 && (!strcmp(scenario,"journal-ack") || !strcmp(scenario,"follower-poison") || !strcmp(scenario,"follower-restart"));
         gate.enabled=phase==2 && !strcmp(scenario,"follower-restart");
         gate.reached=gate.released=gate.early=0;
@@ -439,7 +397,6 @@ static uint8_t run_crash_once(const HirselCoreOsConfig *input,HirselCoreEntry en
             for(uint8_t slot=0;slot<2;slot++)
                 replaced+=store_crash_manifest_inode(state,slot)!=original_manifest[slot];
         }
-        /* Readers tolerate one torn slot. A newer valid slot publishes its generation. */
         const char *expected=store_crash_acked(state)||(read_only && replaced==2)?"new":"prefix";
         if(phase==2 && publication) {
             int committed=replaced!=0;
@@ -513,9 +470,6 @@ static uint8_t run_crash_once(const HirselCoreOsConfig *input,HirselCoreEntry en
         if(checkpoint_reopen && (phase==1 || (phase==3 && !open_sync_failure)) && !store_crash_crashed(state)) {
             fprintf(stderr,"checkpoint double crash was not reached in phase %s\n",phases[phase]);status=120;break;
         }
-        /* STORE-SPEC §2.4, §3.2 Syncs: 16 frameless wakes do no I/O; four commits
-         * sent before one durable are one group, then one idle END; close with d
-         * unchanged writes no END; END rewrites never reopen the END file. */
         if(phase==1 && !strcmp(scenario,"journal-sync-count")) {
             uint64_t io[4]; store_crash_armed_io(state,io);
             if(io[0]!=0 || io[1]!=1 || io[2]!=1 || io[3]!=0) {

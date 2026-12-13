@@ -1,5 +1,4 @@
-// Reviewed-by: langs-text-921 2026-11-13; Single/T4/T8/T16: nested f64 rows, transpose and triple-loop order, Arc inputs, all task row partitions retained, reverse joins and center-block checksum; overflow checks required.
-// Matches matmul.hirsel Single: nested f64 rows, explicit transpose, checked indices.
+// Reviewed-by: langs-text-921
 #[allow(dead_code)]
 mod support;
 fn matrix(n: usize) -> Vec<Vec<f64>> {

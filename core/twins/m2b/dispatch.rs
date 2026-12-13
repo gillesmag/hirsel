@@ -1,14 +1,3 @@
-//! Idiomatic twin of core/programs/m2b/dispatch `main measure` on both sides: a server and a
-//! client exchange 100 requests for `double("ab")` through a spool directory. A request
-//! names its handler by the same identity bytes the Hirsel program sends (Rust has no code
-//! identity, so the string is written out); the server's registry maps those bytes to a
-//! function. A file is published by writing `<name>.tmp` and renaming it into place; the
-//! waiting side opens the final name, and on NotFound sleeps 1 ms and tries again, giving up
-//! after 10 s of wall time. The frames are the Hirsel ones (core/programs/m2b/dispatch/spool.hirsel).
-//!
-//! Usage: `m2b-dispatch serve DIR` or `m2b-dispatch client DIR`. Each prints the same three
-//! lines as the Hirsel side: the count served (server) or the sum of reply values
-//! (client, 100 × 104), then its opens and sleeps.
 use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;

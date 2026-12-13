@@ -1,4 +1,3 @@
-"""Keep other host workloads off the local timing CPUs during a shared hold."""
 import argparse
 from contextlib import contextmanager, ExitStack, nullcontext
 import fcntl

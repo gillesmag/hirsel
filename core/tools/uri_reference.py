@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Print the RFC 3986 percent-encoding oracle, in byte order, for each set."""
 from urllib.parse import quote
 
 SUB_DELIMS = "!$&'()*+,;="

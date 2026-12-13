@@ -29,7 +29,6 @@ struct Dev {
 struct Attempt {
     elapsed: Duration,
     receipt: Value,
-    /// `null` when the compiler is untraced.
     work: Value,
     phases: Vec<Value>,
     traced: bool,
@@ -55,7 +54,6 @@ impl Dev {
             );
             let observed = monotonic_ns().unwrap();
             let record: Value = serde_json::from_str(&line).unwrap();
-            // The first Serving generation announces each bound service once.
             if record["kind"] == "event"
                 && record["operation"].is_null()
                 && record["payload"]["event"] == "address"
@@ -141,8 +139,6 @@ impl Dev {
         assert_eq!(receipt["attempted"], selected, "{terminal}");
         assert_eq!(receipt["state"], expected, "{terminal}\n{notes}");
 
-        // Select the edit independently with dev's disk identity. The stream
-        // supplies the timestamp. Waiting here cannot enter that interval.
         let (code, wait) = response(
             run.command(self.source.parent().unwrap())
                 .args(["dev", "wait", "--json"]),
@@ -434,13 +430,10 @@ pub(super) fn measure(run: &mut Run, two_saves: bool, candidate: Option<bool>, s
     if let Some(source_libraries) = candidate {
         dev.require_trace("--checked-candidate without --serving");
         let mut text = fs::read_to_string(&dev.source).unwrap();
-        // Keep the query and transact bodies independently warm. Each save
-        // changes just one body's checked input, and creates a fresh local.
         let mut query =
             "runner.table_answer(\"notes\", tables.notes, Unbounded, Unbounded)".to_owned();
         let mut transact = "Ok(id)".to_owned();
         assert_eq!(text.matches(&query).count(), 1);
-        // The earlier helper returns edit.id. The registered write ends in Ok(id).
         assert_eq!(text.matches(&transact).count(), 1);
         for revision in 1..=run.samples + 1 {
             for (scenario, previous, replacement) in [
@@ -553,8 +546,6 @@ pub(super) fn measure(run: &mut Run, two_saves: bool, candidate: Option<bool>, s
         assert_eq!(attempt.work["native"]["linked"], false, "{}", attempt.work);
         sample(run, "dev_recipe_cached_activation", attempt);
 
-        // A distinct entry value makes this a real link miss. Both paths
-        // activate a candidate through the same supervisor.
         let attempt = dev.save(run, &release(10 + i), "Activated");
         assert_eq!(attempt.work["native"]["linked"], true, "{}", attempt.work);
         sample(run, "dev_relink_activation", attempt);
@@ -747,8 +738,6 @@ fn serve_edits(run: &mut Run, mut dev: Dev, source_libraries: bool, store: PathB
                 "phases":attempt.phases, "traced":attempt.traced, "client":attempt.client,
                 "reply_ns":replied, "probe_started_ns":probe_started,
                 "pid":dev.serving["pid"], "listener":listener, "store_lock_inode":inode});
-            // Untraced, the serving interval has no admission mark, so only
-            // the client-timed total is sampled.
             if let Some((launcher, published)) = launcher {
                 let admitted = phase_ns(launcher, "assemble/admit", "end");
                 let activated = phase_ns(launcher, "activate", "end");

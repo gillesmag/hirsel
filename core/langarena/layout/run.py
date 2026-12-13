@@ -32,7 +32,6 @@ def manifest(module):
     generated = ([{'file': str(Path(__file__).with_name('graph_inputs.hirsel')), 'modules': ['graph_inputs'], 'signatures': False}] if module == 'graph' else [])
     return {'core': core, 'packages': [
         {'package': core, 'sources': library_sources(ROOT / 'core/core', True), 'dependencies': []},
-        # std by signature, like core: an installed build takes both from the package product.
         {'package': std, 'sources': library_sources(ROOT / 'core/std', True), 'dependencies': [core]},
         {'package': app, 'sources': [{'file': str(Path(__file__).with_name(module + '.hirsel')),
                                     'modules': [module], 'signatures': False}, *generated], 'dependencies': [core, std]}]}
@@ -75,7 +74,6 @@ def main():
                        '--store', str(args.out / 'store'), '--grant', 'Stdout', '--json', '-o', str(stem)]
             if module == 'json': command.extend(['--dir', str(Path(__file__).with_name('inputs'))])
             if backend == 'llvm':
-                # Keep the former 64 MiB default across the layout phases.
                 command.extend(['--release', '--set', f'build.root_limit={64 << 20}'])
             wait_load()
             built = subprocess.run(command, capture_output=True)

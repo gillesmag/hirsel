@@ -1,4 +1,3 @@
-// kostya/LangArena3c9f84d benchmarks/compress.rs. Same codecs and checked storage.
 fn push[T](mut xs: List[T], take x: T) -> Result[(), helper.Error] {
     list.push(mut xs, take x)
     Ok(())
@@ -300,7 +299,6 @@ fn at_most(entry: i32, scaled: i32) -> bool noalloc {
 }
 
 fn arith_decode(encoded: Arith) -> Result[Bytes, helper.Error] {
-    // Upstream's decoder builds its own [i32; 256] tables on the stack.
     let mut low_table: Inline[i32, 256] = [0i32; 256]
     let mut high_table: Inline[i32, 256] = [0i32; 256]
     let mut cum: i32 = 0

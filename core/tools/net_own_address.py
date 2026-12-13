@@ -1,19 +1,5 @@
 #!/usr/bin/env python3
-"""NET-18 `own_address_denied`, native half (docs/spec/net.md).
-
-Runs in a network namespace the driver makes with `sudo -n ip`, so it needs a
-host where that works (a Boat VM; the build host refuses it). One program run
-walks the phases, waiting on stdin while the driver changes the namespace:
-
-1. A public-only connect to 192.31.196.1:7000, not yet assigned: issued.
-2. The driver adds 192.31.196.1/32 to a dummy interface. A public-only
-   connect is Denied and `own_address` reads 1. With the grant's `Any` rule
-   covering that address and port, the connect is issued.
-3. The driver deletes the address. A public-only connect is issued and
-   `own_address` still reads 1.
-
-Example: net_own_address.py --hirsel toolchain/hirsel --backend llvm
-"""
+"""Run native own-address refusal checks in an isolated network namespace."""
 import argparse
 import os
 from pathlib import Path

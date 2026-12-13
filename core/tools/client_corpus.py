@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the client conformance corpus from real Runner sessions checked against the Store."""
+"""Regenerate the client conformance corpus from Runner sessions checked against Store."""
 import argparse
 import hashlib
 import json
@@ -25,7 +25,6 @@ PROBE = """pub fn main(input: Stdin, out: Stdout, tasks: Tasks, telemetry: Telem
 
 
 def contract_digest(root, step_schema, corpus):
-    """CLIENT-SPEC section 7: the domain, then the digest of each input in order."""
     parts = [(root / 'docs/spec/CLIENT-SPEC.md').read_bytes(),
              (root / 'core/programs/runner/frame-schema.bin').read_bytes(), step_schema, corpus]
     whole = hashlib.sha256(b'hirsel.client.contract.v1')
@@ -35,7 +34,6 @@ def contract_digest(root, step_schema, corpus):
 
 
 def generate(root, compiler, runtime, node=None, controls=(), playout_only=False):
-    """Returns the manifest bytes and, with node, the digest the SDK emits and the one it owes."""
     digests = None
     with tempfile.TemporaryDirectory(prefix='hirsel-client-corpus-') as directory:
         work = Path(directory)
@@ -66,7 +64,6 @@ def generate(root, compiler, runtime, node=None, controls=(), playout_only=False
             print('PASS native room_playout and room_full')
             return corpus, None
         if node:
-            # Generate once from the compiler and verify the source package uses the same bytes.
             protocol = work / 'protocol'
             subprocess.run([compiler, 'sdk', 'ts-protocol', '--output', protocol], cwd=work, check=True)
             for artifact in protocol.iterdir():
@@ -84,15 +81,12 @@ def generate(root, compiler, runtime, node=None, controls=(), playout_only=False
         return corpus, digests
 
 
-# The corpus Place's grants. The Frames kit records them with its flags in the workload contract.
 PLACE_GRANTS = ('Clock', 'Random', 'Telemetry', 'Tasks', 'Stdin', 'Stdout', 'Net=Listen 127.0.0.1/32 0-65535')
 PLACE_ALLOWANCE = ('--set', 'place.n_place=1048576')
-# Flags of every Rust client build. The linker path and output layout are local to the build.
 RUSTC_FLAGS = ('--edition=2024', '-Copt-level=3', '-Dwarnings')
 
 
 def place_flags(release, directory):
-    """The build flags that decide the Place's behaviour: profile, sources, store grant and limits."""
     return [*(('--release',) if release else ()), '--source-core', '--source-std', '--dir', str(directory),
             '--set', 'build.root_limit=268435456', *PLACE_ALLOWANCE]
 
@@ -179,8 +173,6 @@ let package = Package(
             raise SystemExit(f'Unexpected Swift consumer graph: {packages}')
         print('Swift resolved package graph has one shared source kernel and zero binary targets', flush=True)
         print(json.dumps(graph, indent=2), flush=True)
-        # The plain build runs the corpus unobserved. The Tap build reruns it with the Tap laws, so both
-        # products meet the same delivery assertions, and gives the erasure scan a real recorder to find.
         products = []
         for name, scratch, env in (('plain', '.build', {}), ('Tap', '.build-tap', {'HIRSEL_TAP': '1'})):
             env = {**os.environ, **env}
@@ -207,18 +199,15 @@ let package = Package(
               % tuple(map(len, products)), flush=True)
 
 
-# Symbol and string fragments that exist only in the Rust Tap product.
 RUST_TAP = ('hirsel.tap.v1', 'hirsel.repro.v1', 'TapRecorder', 'install_tap')
 
 
 def rust_clients(root, compiler, runtime, rustc, work, variants, *, release=False, directory=None):
-    """Builds the Place, then the corpus client per variant from what `hirsel sdk rust-remote` published."""
     tests = root / 'core/programs/runner/tests'
     executable, consumer, schema = remote_bindings(root, compiler, runtime, work, 'rust-remote',
                                                    ('remote_place', 'second_place'), release=release,
                                                    directory=directory)
     kernel, = consumer.glob('hirsel-client-*')
-    # The CLI links crates/hirsel-client. A consumer must compile the same kernel.
     shipped = root / 'crates/hirsel-client/src'
     for source in sorted((kernel / 'src').iterdir()):
         if source.read_bytes() != (shipped / source.name).read_bytes():
@@ -271,13 +260,10 @@ pub fn role() -> EntryRole {{ EntryRole::{role} }}
 
 
 def rust_check(root, compiler, runtime, rustc, corpus, frames=None, seconds=10):
-    """Compiles what `hirsel sdk rust-remote` published with plain rustc and runs the corpus driver."""
     import client_erasure
     import frame_timing
     with tempfile.TemporaryDirectory(prefix='hirsel-rust-corpus-') as directory:
         work = Path(directory).resolve()
-        # The plain build runs the corpus unobserved. The Tap build reruns it with the Tap laws, so both
-        # products meet the same delivery assertions, and gives the erasure scan a real recorder to find.
         executable, schema, outputs = rust_clients(root, compiler, runtime, rustc, work,
                                                    (('plain', []), ('Tap', ['--cfg', 'hirsel_tap'])))
         reject_contradictory_entry_roles(rustc, work, outputs['plain'])
@@ -307,10 +293,6 @@ def rust_check(root, compiler, runtime, rustc, corpus, frames=None, seconds=10):
 
 
 def frames_kit(root, compiler, runtime, rustc, kit):
-    """Builds the release Place and the plain Rust client of the frame workload into `kit`, and runs nothing.
-
-    The Place's store grant is `.`, so each run keeps its Store in the working directory it starts in.
-    Returns the flags and grants that decide the workload, for the kit's identity."""
     kit.mkdir()
     with tempfile.TemporaryDirectory(prefix='hirsel-frames-kit-') as directory:
         work = Path(directory).resolve()

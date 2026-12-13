@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""Run the core workspace's law suites and collect S4 counts.
-
-`workspace` runs every workspace member's suite with `--laws --rerun` and names each red with one
-label, written to `--labels` as a JSON list (tier N's ci/nightly compares them with
-tools/ci/known-reds.toml):
-
-    law:<package>@<major>/<module>/<law>   a law row that did not pass on a fresh execution
-    law:<package>@<major>/<refusal path>   a refusal case that did not refuse as written
-    law:<package>@<major>:infra            the member failed with no failing row to name: it
-                                           crashed, ran out of memory, or wrote no or a bad report
-    law:board:infra                        the board did not finish, or no member completed a
-                                           test body
-
-A member that declares no tests (exit 2 with an empty report) is green. The board exits nonzero
-iff it names a label. `--part I/N` runs the sorted members `[I - 1 :: N]` and writes the number of
-them that completed a test body to `--bodies` instead of judging that itself: a part may hold only
-members that declare no tests, so tier N (tools/ci/tiers.py) checks the union of its parts. `nightly` also runs the pinned external revisions declared by
-external_pins.COHORTS. `s4` collects the S4 counts."""
+"""Run the core workspace law suites and collect counts."""
 
 import argparse
 from contextlib import contextmanager
@@ -68,7 +51,6 @@ def exit_on_signal(signum, _frame):
 
 @contextmanager
 def temporary_scratch(prefix, parent):
-    # Defer shutdown until the directory is owned or fully removed.
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, SHUTDOWN_SIGNALS)
     try:
         with tempfile.TemporaryDirectory(prefix=prefix, dir=parent) as directory:
@@ -83,7 +65,6 @@ def temporary_scratch(prefix, parent):
 
 @contextmanager
 def removed(path):
-    """A Store deleted once its member finishes. Stores reach many GiB."""
     try:
         yield path
     finally:
@@ -115,7 +96,6 @@ def package_environment(member, compiler_scratch=None):
 
 
 def parse_part(spec):
-    """A 1-based `I/N` part selector with `1 <= I <= N`."""
     try:
         index, total = (int(value) for value in spec.split("/"))
     except ValueError:
@@ -139,7 +119,6 @@ def run_test_report(command, env, output, errors):
     try:
         report, phases = read_test_report(output)
     except ValueError as error:
-        # One member's unreadable report fails that member, not the members after it.
         print(f"  {error}", flush=True)
         return status or 1, {}
     render_timing(report, phases, wall_ns)
@@ -149,14 +128,10 @@ def run_test_report(command, env, output, errors):
 
 
 def package_id(manifest):
-    """`name@major` from a package manifest: the prefix of its law definitions."""
     return f"{manifest['name']}@{manifest['version'].split('.')[0]}"
 
 
 def law_labels(package, status, report):
-    """The red labels of one member's fresh `--rerun` run: one per row that did not pass on a fresh
-    verdict (executed, or a checked refusal case), else `law:<package>:infra` when the member still
-    failed. An empty report with exit 2 is a member that declares no tests."""
     rows = report.get("tests") or []
     if status == 2 and report.get("tests") == []:
         return []
@@ -194,7 +169,6 @@ def run_package(args, member, env, compiler_scratch):
 
 
 def run_tests(label, command, env, logs):
-    """Run a package and, if it used the pass cache, repeat one cached test."""
     status, report = run_test_report(command, env, logs / "tests.jsonl", logs / "stderr.log")
     empty = status == 2 and report.get("tests") == []
     print(f"{label}: {'no tests' if empty else f'exit {status}'}", flush=True)
@@ -210,10 +184,6 @@ def run_tests(label, command, env, logs):
 
 
 def run_pins(args, compiler_scratch, cohorts=external_pins.COHORTS, pinset=None):
-    """Build and test every pinned external library revision with this compiler.
-
-    Each member runs from its pinned commit under frozen resolution: its package lock
-    must be current."""
     with package_environment("pins", compiler_scratch) as env, \
             removed(compiler_scratch / "pins-packages") as store, removed(compiler_scratch / "pins") as checkouts:
         try:
@@ -339,7 +309,6 @@ def transfer_count_row(stdout, error=None):
                        for value in observations.values())):
             raise ValueError("wrong workload, evidence status, counts or observations")
     except (AttributeError, KeyError, TypeError, ValueError) as problem:
-        # A failed producer's own cause outranks the parse error of the evidence it never printed.
         return row | {"reason": error or f"invalid fixed transfer evidence ({problem})"}
     row["counts"] = counts
     row["observations"] = observations
@@ -362,8 +331,6 @@ def run_transfer_counts(compiler, logs, env, scratch, fixture=None):
             targets = subprocess.check_output([ROOT / ".buck2/bin/buck2", "build", "-j4", "--show-json-output",
                                                target], cwd=ROOT, text=True)
             fixture = ROOT / json.loads(targets)[target]
-        # The producer reads its sources and helpers from this checkout; the fixture holds only built
-        # inputs, and a dispatched fixture is a dereferenced copy outside any checkout.
         command = [sys.executable, ROOT / "bench/store-transfer/producer.py",
                    "--compiler", compiler, "--runtime", fixture / "libhirsel_core_rt.a",
                    "--node", fixture / "node/bin/node", "--typescript", fixture / "typescript.tgz",

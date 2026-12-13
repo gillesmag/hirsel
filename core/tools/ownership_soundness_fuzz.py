@@ -1,34 +1,5 @@
 #!/usr/bin/env python3
-"""Ownership and capability soundness fuzzer for Hirsel.
-
-Runs two mandatory verification layers:
-1. Curated negative-control corpus: asserts every known-unsound pattern across aliasing,
-   move, escape, capability, Held/unit and the six feature families is rejected by
-   `hirsel check` with the expected rule (no silent acceptance, no vacuous parse error).
-2. Seeded multi-feature campaign + oracles:
-   - Frontend checker (`hirsel check --json`): rejects provably unsound mutations with
-     their expected rule family; accepts ~80% complex multi-feature/unwinding programs.
-   - CoreIR well-formedness & ownership verifier (`hirsel_core_ir::wf::module`, including
-     `wf::own` R1 double-drop, R2 use-after-drop, R3 view-drop) via `hirsel-core-contract-eval`.
-   - 3-engine differential execution: Evaluator + Cranelift + LLVM asserting identical
-     outcomes and zero crashes.
-   - Value oracle: the generator's own model of each feature statement, reported by the
-     program on an `oracle` line when an engine computes another value.
-   - `--asan`: the native programs again on an AddressSanitizer-instrumented runtime
-     (ownership_soundness_asan.py); a missing nightly component is reported as skipped
-     and the run exits 75, never 0.
-
-Example:
-  ownership_soundness_fuzz.py controls --compiler hirsel --out /tmp/own
-  ownership_soundness_fuzz.py campaign --seeds 0..240 --builds evaluator,cranelift-dev,llvm-dev \\
-      --compiler hirsel --runtime-archive libhirsel_core_rt.a \\
-      --evaluator hirsel_core_contract_eval --out /tmp/own
-  ownership_soundness_fuzz.py campaign --seeds 0..240 --asan --asan-sample 64 ... --out /tmp/own
-  ownership_soundness_fuzz.py once --seed 17 ... --out /tmp/own        # replay one seed
-  ownership_soundness_fuzz.py positive-control --seed 5 ... --out /tmp/own
-  ownership_soundness_fuzz.py nightly --count 240 --cpu-seconds 600 --base-seed 1 \\
-      --alert alert.txt ... --out /tmp/own
-"""
+"""Run ownership and capability soundness controls and seeded campaigns."""
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -69,11 +40,8 @@ VACUOUS_RULES = {'LANG-1', 'LANG-2', 'LANG-3', 'LANG-5', 'LANG-7'}
 DEFAULT_BATCH_SIZE = 16
 SHRINK_MAX_RUNS = 60
 ASAN_ARMS = {'cranelift-dev': ('asan-cranelift', 'cranelift'), 'llvm-dev': ('asan-llvm', 'llvm')}
-# Positive-control statements: one engine's observed value is perturbed for MISMATCH_MARKER,
-# and MODEL_MARKER states a wrong expectation.
 MISMATCH_MARKER = 'let pc_mismatch = 424242u64\nacc = mix(acc, pc_mismatch)'
 MODEL_MARKER = 'acc = mix(acc, expect(out, 999u64, 1u64, 2u64))'
-# ASAN_MARKER programs run on the ASan arms with asan.PLANT_ENV set, which fires a double free.
 ASAN_MARKER = 'let pc_asan = 515151u64\nacc = mix(acc, pc_asan)'
 
 
@@ -82,7 +50,6 @@ def rule_family(rule: str) -> str:
 
 
 def manifest(root: Path, source: Path, std: bool = False) -> dict:
-    """The generated package over core, and over std's sources when the program decodes data."""
     core = {'name': 'core', 'version': '1'}
     pkg = {'name': 'gen', 'version': '1'}
     packages = [{'package': core, 'sources': library_sources(root / 'core/core', True), 'dependencies': []}]
@@ -146,7 +113,6 @@ def parse_case_records(stdout: bytes) -> dict[int, int]:
 
 
 def parse_oracle_records(stdout: bytes) -> list[tuple[int, int, int]]:
-    """`oracle <tag> <got> <want>` lines: values that differ from the generator's model."""
     found = []
     for line in stdout.decode(errors='replace').splitlines():
         parts = line.split()
@@ -156,7 +122,6 @@ def parse_oracle_records(stdout: bytes) -> list[tuple[int, int, int]]:
 
 
 class Quiet:
-    """Suppress per-entry evaluator progress lines during batch runs."""
 
     def output(self, stream, chunk):
         pass
@@ -166,8 +131,6 @@ class Quiet:
 
 
 def run_evaluator_case(resident: Evaluator, inputs: Path, entry: str) -> dict:
-    """Run `hirsel-core-contract-eval`, which checks `hirsel_core_ir::wf::module` (incl. `wf::own` R1-R3)
-    before executing the materialized entry on the evaluator."""
     res = resident.evaluate(inputs, entry, root_limit=ROOT_LIMIT, progress=Quiet())
     try:
         report = json.loads(res.stdout)
@@ -205,7 +168,6 @@ def run_native_case(binary: Path, argv: list[str], extra_env: dict | None = None
     records = parse_case_records(proc.stdout)
     oracle = parse_oracle_records(proc.stdout)
     stderr_text = proc.stderr.decode(errors='replace')
-    # A sanitizer report is a failure whatever the exit status.
     if report := asan.diagnostic(stderr_text):
         return {'kind': 'sanitizer', 'status': proc.returncode, 'detail': report}
     if proc.returncode == 0:
@@ -221,7 +183,6 @@ def run_native_case(binary: Path, argv: list[str], extra_env: dict | None = None
 
 
 def seeded_mismatch(args, prog: GeneratedProgram, arm: str, outcome: dict) -> dict:
-    """Positive control only: perturb one engine's value for a program carrying the marker."""
     if getattr(args, 'inject_build', None) == arm and MISMATCH_MARKER in prog.stmts and outcome.get('records'):
         outcome = dict(outcome, records={idx: value ^ 1 for idx, value in outcome['records'].items()})
     return outcome
@@ -334,7 +295,6 @@ def run_negative_controls(args, out_dir: Path) -> dict:
 
 
 def native_arms(args, batch: list[GeneratedProgram]) -> list[tuple]:
-    """(arm, backend, release, runtime, C driver, environment, entries to run) for one batch."""
     everyone = list(range(len(batch)))
     arms = [(build, *NATIVE[build], args.runtime, args.cc, None, everyone) for build in args.builds if build in NATIVE]
     if args.asan_runtime:
@@ -347,11 +307,6 @@ def native_arms(args, batch: list[GeneratedProgram]) -> list[tuple]:
 
 def execute_accepted(args, batch: list[GeneratedProgram], work: Path,
                      store_root: Path) -> tuple[dict, dict, list[dict]]:
-    """Run accepted programs across IR wf::own + Evaluator + Cranelift + LLVM (+ the ASan arms).
-
-    Returns the seeds each arm ran, the wf::own counts and the reds. One program runs as its
-    standalone source, the form the reducer writes; several share one native build per arm.
-    """
     work.mkdir(parents=True, exist_ok=True)
     single = len(batch) == 1
     std = any(prog.needs_std for prog in batch)
@@ -378,7 +333,6 @@ def execute_accepted(args, batch: list[GeneratedProgram], work: Path,
     grants = ['Stdout', 'Tasks']
     for arm, backend, release, runtime_path, cc, extra_env, entries in native_arms(args, batch):
         binary = work / f'{arm}.bin'
-        # A std build keeps its own store: the two manifests share no checked product.
         built = native_build(
             args.compiler, runtime_path, inp_file, 'gen@1/main/main', backend,
             store_root / (f'{arm}-std' if std else arm), binary, limit=ROOT_LIMIT, release=release,
@@ -424,7 +378,6 @@ def execute_accepted(args, batch: list[GeneratedProgram], work: Path,
 
 
 def shrink_failure(args, prog: GeneratedProgram, target_key: str, out_dir: Path) -> dict:
-    """Two-stage reducer: statement deletion to a fixpoint, then choice-stream lowering."""
     work = out_dir / f'seed-{prog.seed}' / target_key.replace(':', '_')
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True, exist_ok=True)
@@ -463,7 +416,6 @@ def shrink_failure(args, prog: GeneratedProgram, target_key: str, out_dir: Path)
                 break
 
     def regenerate(draws: list) -> GeneratedProgram | None:
-        """The program these draws make, cut down to the statements deletion kept."""
         full = generate_program(prog.seed, draws=draws, forced_surface=prog.surface, forced_kind=prog.kind)
         if len(full.stmts) != len(prog.stmts):
             return None
@@ -473,7 +425,6 @@ def shrink_failure(args, prog: GeneratedProgram, target_key: str, out_dir: Path)
             bounds=full.bounds, families=[full.families[i] for i in kept],
         )
 
-    # Lower the choice stream only for a program its draws reproduce (not a seeded control).
     draws = list(prog.draws)
     regenerated = regenerate(draws) if draws else None
     if regenerated is not None and regenerated.stmts == best.stmts:
@@ -497,7 +448,6 @@ def shrink_failure(args, prog: GeneratedProgram, target_key: str, out_dir: Path)
 
 def family_counts(generated: list[GeneratedProgram], accepted: list[GeneratedProgram],
                   by_seed: dict[int, GeneratedProgram], ran_seeds: dict[str, list[int]]) -> dict:
-    """Per statement family: programs led by it, statements made, accepted and run, model checks run."""
     rows = {family: {'programs': 0, 'statements': 0, 'accepted_statements': 0, 'model_checks': 0, 'executed': {}}
             for family in SURFACES}
     for prog in generated:
@@ -632,7 +582,6 @@ def run_campaign(args, seeds: list[int], cpu_budget: float | None = None) -> dic
         shutil.rmtree(st, ignore_errors=True)
 
     if args.asan_runtime and args.asan_sample is not None:
-        # An even spread of the accepted programs, fixed by the seed list alone.
         stride = max(len(accepted_programs) / max(args.asan_sample, 1), 1.0)
         picks = {int(i * stride) for i in range(args.asan_sample)}
         args.asan_seeds = {prog.seed for idx, prog in enumerate(accepted_programs) if idx in picks}
@@ -775,7 +724,6 @@ def write_alerts(summary: dict, alert_path: Path | None):
 
 
 def prepare_asan(args, parser) -> None:
-    """Resolve the ASan arm: ran (runtime built), skipped (nightly component absent) or failed."""
     args.asan_runtime = args.asan_cc = args.asan_seeds = args.asan_plant = None
     args.asan_instrumented = {}
     args.asan_status = {'status': 'not-requested'}
@@ -807,11 +755,6 @@ def prepare_asan(args, parser) -> None:
 
 
 def run_positive_control(args) -> int:
-    """Seed one cross-engine mismatch and one model mismatch among clean seeds, and with --asan
-    one memory error on the ASan arms.
-
-    Each must be reported at exactly its seed and reduced to the seeded statement alone.
-    """
     base = args.seed if args.seed is not None else 1
     seeds = list(range(base, base + 6))
     target = [build for build in args.builds if build in NATIVE][-1]
@@ -869,7 +812,6 @@ def run_positive_control(args) -> int:
     print('positive control: ' + ('PASS' if not problems else 'FAIL ' + '; '.join(problems)))
     if problems:
         return 1
-    # A requested sanitizer control that could not run did not pass.
     return asan.EX_DEFERRED if summary['asan']['status'] == 'skipped' else 0
 
 
@@ -976,7 +918,6 @@ def main(argv=None) -> int:
     write_alerts(summary, args.alert)
     if summary['reds']:
         return 1
-    # A campaign that could not produce its requested sanitizer verdict did not pass.
     return asan.EX_DEFERRED if summary['asan']['status'] == 'skipped' else 0
 
 

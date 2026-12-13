@@ -1,5 +1,3 @@
-/* MEM-16 native harness: symbolic MAX-1/MAX counts, not a source API or measured workload.
- * Synthetic holders avoid executing 2^64 shares. The payload is an owned scalar. */
 #include "hirsel_core_rt.h"
 #include <assert.h>
 #include <stdatomic.h>
@@ -27,8 +25,6 @@ int main(int argc, char **argv) {
     assert(!overflow);
     assert(atomic ? atomic_load((_Atomic uint64_t *)alloc.pointer) == UINT64_MAX
                   : *(uint64_t *)alloc.pointer == UINT64_MAX);
-    /* Remove synthetic holders; the one actual owning holder's decrement (inline
-       in generated code) reaches 0, and the last release drains the node. */
     if (atomic) atomic_store((_Atomic uint64_t *)alloc.pointer, 0);
     else *(uint64_t *)alloc.pointer = 0;
     hirsel_core_release(ctx, alloc.pointer, &scalar, 0);

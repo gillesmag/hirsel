@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Generate well-typed Hirsel packages whose contained scopes the containment oracles judge.
-
-Design: docs/implementation/containment-generator.md. A program is addressed by
-(VERSION, seed); its package is the whole repro. Every choice comes from a SplitMix64
-choice stream that can replay an explicit draw list, so a shrinker can edit the draws and
-every candidate is still a generator output.
-Example: containment_gen.py --seed 7 --out /tmp/pkg
-"""
+"""Generate well-typed Hirsel packages for containment oracles."""
 import argparse
 from dataclasses import dataclass, field
 import json
@@ -17,14 +10,12 @@ VERSION = 2
 MASK = (1 << 64) - 1
 ENTRIES = 32
 LARGE_ENTRIES = 8
-# Above every scope's needs and below the 2 GiB measured-process cap (the design's closed world).
 ROOT_LIMIT = 1 << 30
 # Every run's work sits inside one outer `bound steps ROOT_STEPS`: both engines' metering
 # injects its step limit into the first bound a run enters, and check_metering expects
 # that bound to cover the whole run (O5). It is far above any scope's n.
 ROOT_STEPS = 1 << 62
 
-# Record kinds of the tag stream; each record is three words: scope id, kind, payload.
 OK, OUT_OF_TIME, CAPACITY, CAUSED, ISOLATE_CAPACITY, O3A_FAIL = 1, 2, 3, 4, 5, 9
 KIND_NAMES = {OK: 'ok', OUT_OF_TIME: 'out_of_time', CAPACITY: 'capacity', CAUSED: 'caused',
               ISOLATE_CAPACITY: 'isolate_capacity', O3A_FAIL: 'o3a_fail'}
@@ -35,15 +26,12 @@ CAPACITY_BIT = 1 << CAUSE_BITS.index('Capacity')
 
 
 class Stream:
-    """The choice stream. A seed expands through SplitMix64 (as crates/hirsel-core-net/src/
-    split_mix.rs does); a replayed draw list is read as given, and draws past its end are 0,
-    which always selects the simplest production."""
 
     def __init__(self, seed=0, draws=None):
         self.state = seed & MASK
         self.replay = None if draws is None else list(draws)
         self.drawn = []
-        self.bounds = []   # per draw, the bound `below` reduced it by (None for a raw draw)
+        self.bounds = []
 
     def raw(self):
         if self.replay is not None:
@@ -64,12 +52,10 @@ class Stream:
         return value
 
     def log_uniform(self, low_exp, high_exp):
-        """A value in [2^low_exp, 2^high_exp], log-uniform; the simplest is 2^low_exp."""
         exp = low_exp + self.below(high_exp - low_exp + 1)
         return min((1 << exp) + self.below(1 << exp), 1 << high_exp)
 
 
-# Size classes (design, "Sizes"): element counts, string bytes and recursion depth.
 SMALL = (0, 12)
 LARGE = (16, 20)
 LARGE_DEPTH = (15, 19)
@@ -81,10 +67,6 @@ def ceil_div(a, b):
 
 @dataclass
 class Floor:
-    """A lower bound L on a scope's steps (O3a): `constant` plus, for each (coefficient,
-    quantum) term, ceil(coefficient * size / quantum). Each term is a row of MEM-30 copied
-    by hand from docs/spec/budgets.md (never from crates/hirsel-core-ids/src/work_steps.rs,
-    the code under test); where the text reads two ways the smaller value is taken."""
     constant: int = 0
     terms: list = field(default_factory=list)
 
@@ -96,25 +78,6 @@ class Floor:
         return ' + '.join(parts)
 
 
-# Body productions, simplest first, so a zero draw picks `loop_static`. Each gives its
-# statement, the inputs it reads and its floor term. `recursive` productions recurse in
-# user code, where each build fixes its own stack allowance (FAIL-17).
-#
-# MEM-30 rows used (docs/spec/budgets.md, MEM-30 "Steps", "Work steps", "Depth steps",
-# "Determinism"):
-# - a loop takes a step each time control returns to its head; every build takes at least
-#   one per iteration of a user loop, so `for` over k items floors at k;
-# - each call into user code that recursion reaches: a chain walk of depth s floors at s;
-# - `list.sum`: elements, quantum 32;
-# - a clone, each sequence it copies: element bytes, quantum 4096 (u64: 8 bytes);
-# - a clone, each box it copies: 1, quantum 4 (read as summed units: ceil(boxes / 4));
-# - derived `==` at a recursive type: one depth step per visit, so a bound of n stops a
-#   chain of more than n links;
-# - derived `==` on a list: min length times (element bytes plus one), quantum 32; the
-#   floor takes 8 per element (ceil(s / 4)), below the row's 9;
-# - `==` on String, and string.push: bytes (both operands for a comparison), quantum 4096;
-# - a map fill: one loop step per inserted key (the insert's own core-source path is a
-#   named gap and adds nothing to L).
 PRODUCTIONS = (
     ('loop_static', (), False),
     ('loop_list', ('xs',), False),
@@ -130,17 +93,11 @@ PRODUCTIONS = (
     ('nested', (), False),
 )
 NAMES = [p[0] for p in PRODUCTIONS]
-# O4a (design, "O4: bytes ≤ bound"): productions whose MEM-24 logical charge the generator
-# knows exactly. Only `clone_list` allocates: a clone charges capacity equal to its length,
-# so s u64 elements charge 8·s bytes (already a multiple of 8). The others allocate nothing.
-# A scope built only from these may take a `bound bytes b` form, charged CLONE_BYTES per
-# element per `clone_list`.
 BYTES_KNOWN = ('loop_static', 'loop_list', 'sum', 'clone_list', 'eq_string', 'eq_list', 'eq_chain', 'walk_chain')
 CLONE_BYTES = 8
 
 
 def statement(name, stream, floor, k):
-    """The Hirsel statement of one production, adding its floor term; `k` keeps its names apart."""
     if name == 'loop_static':
         trips = stream.log_uniform(0, 12)
         floor.constant += trips
@@ -182,8 +139,6 @@ def statement(name, stream, floor, k):
 @dataclass
 class Scope:
     id: int
-    # 'isolate_steps': isolate { bound steps n { body } }; 'steps_isolate': the reverse;
-    # 'isolate_bytes': isolate { bound bytes n { body } }, charged `charge`·size bytes (O4a).
     form: str
     bound: int
     floor: Floor
@@ -201,7 +156,7 @@ class Entry:
     small_size: int
     large_size: int
     scopes: list
-    span: tuple = (0, 0)   # the entry's draws: stream positions [start, end)
+    span: tuple = (0, 0)
 
 
 @dataclass
@@ -215,7 +170,6 @@ class Program:
     bounds: list = field(default_factory=list)
 
     def predictions(self):
-        """Per scope: its bound, floor terms, recursion and nesting, for the driver's oracles."""
         return {s.id: dict(bound=s.bound, constant=s.floor.constant, terms=s.floor.terms,
                            recursive=s.recursive, children=[c.id for c in s.children],
                            form=s.form, productions=s.productions, charge=s.charge)
@@ -228,13 +182,10 @@ class Generator:
         self.scopes = {}
 
     def policy(self):
-        """A batch's swarm policy: a random non-empty subset of the productions."""
         chosen = [name for name in NAMES if self.stream.below(2)]
         return chosen or ['loop_static']
 
     def bound_for(self, floor, size):
-        """n log-uniform in [1, 2^16], nudged so that L lands on either side of n about
-        equally often; above, n may pass 2^16 so a deep walk can run past the stack (E2)."""
         n = self.stream.log_uniform(0, 16)
         least = floor.at(size)
         if self.stream.below(2) == 0:
@@ -243,7 +194,7 @@ class Generator:
 
     def scope(self, policy, depth, size):
         scope_id = len(self.scopes)
-        self.scopes[scope_id] = None   # claim the id before the children take theirs
+        self.scopes[scope_id] = None
         form = ('isolate_steps', 'steps_isolate')[self.stream.below(2)]
         floor = Floor()
         body, children, productions = [], [], []
@@ -272,7 +223,6 @@ class Generator:
         return result
 
     def bytes_for(self, charge):
-        """b on either side of the predicted charge about equally often (O4a judges b ≥ charge)."""
         if charge and self.stream.below(2) == 0:
             return charge - 1 - self.stream.below(charge // 2 + 1)
         return charge + self.stream.log_uniform(0, 12)
@@ -407,8 +357,6 @@ def render_scope(scope):
                 f'    Error(_) => rec(mut out, {i}, {OUT_OF_TIME}, {n}),\n')
         timed = 'Error(_) => true'
         stack = 'Ok(Ok(Error(causes))) => (cause_mask(causes) & 256) != 0'
-    # O3a self-check: L > n forces out_of_time on every build; a scope that recurses in
-    # user code may also stop with Stack (FAIL-17).
     accepted = f'match r {{ {timed}, {stack}, _ => false }}' if scope.recursive else f'match r {{ {timed}, _ => false }}'
     return (f'fn scope_{i}({PARAMS}) -> List[u64] {{\n{head}'
             f'  let mut out: List[u64] = list.new()\n  match r {{\n{arms}  }}\n'
@@ -418,9 +366,6 @@ def render_scope(scope):
             f'  out\n}}\n')
 
 
-# O5 exclusions (design, "O5: the R4 floor"): a map's path depends on the process's hash key,
-# and a spawning entry's on its schedule, so such entries stay out of `check_metering`.
-# The generator has no spawning production, so only maps are excluded today.
 UNMETERED = ('map_fill',)
 
 
@@ -492,7 +437,6 @@ MANIFEST = '''pkg_v1.Package(
 
 
 def write_package(program, directory):
-    """The repro: source, manifest and the predictions and argv the driver judged it by."""
     directory.mkdir(parents=True, exist_ok=True)
     (directory / 'hirsel.hcfg').write_text(MANIFEST)
     (directory / 'main.hirsel').write_text(program.source)

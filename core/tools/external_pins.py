@@ -1,12 +1,3 @@
-"""Materialize the pinned external library revisions of the in-tree cohorts.
-
-Each cohort (COHORTS, by name) is a core/programs member whose dependencies are exact Git
-bindings (scoped package, major, content root, URL, full commit, member dir). A candidate
-compiler must build those revisions (split study, tracking policy 2), so the law board
-fetches every cohort with `hirsel fetch --locked`, which refuses a root that the commit's
-member does not pack to, then checks out each pinned commit once for the test sources the
-package format omits. Git verifies that the checkout is that commit's tree."""
-
 from dataclasses import dataclass
 from pathlib import Path
 import subprocess
@@ -45,7 +36,6 @@ class Member:
 
 
 def pinned_members(compiler, cohorts=COHORTS):
-    """Every exact Git binding of every cohort, in manifest order."""
     found = []
     for pinset, directory in sorted(cohorts.items()):
         package = hcfg.read(directory / "hirsel.hcfg", "pkg_v1.Package", compiler)
@@ -75,9 +65,6 @@ def run(command, **options):
 
 
 def materialize(compiler, members, scratch, package_store, env, cohorts=COHORTS):
-    """Verify each cohort's roots and check out each pinned commit once.
-
-    Returns each member with its directory in the checkout."""
     for pinset in sorted({member.pinset for member in members}):
         run([compiler, "fetch", cohorts[pinset], "--locked", "--libraries", ROOT / "core",
              "--package-store", package_store], env=env)

@@ -1,5 +1,3 @@
-// Matched to request-scratch/matched.hirsel: counted fixed header span and owned byte arena.
-// Independent review pending.
 #[path = "../matched_map.rs"]
 mod matched_map;
 #[path = "../matched_support.rs"]

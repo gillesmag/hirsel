@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""One CPU16 process-tree instruction/RSS sample per already-qualified side.
-
-Uses core/tools/measure.py's cap, perf and GNU time accounting. Missing native
-phases stay missing. This is not a fresh build or an extra correctness sweep.
-"""
+"""Sample process-tree instructions and RSS for layout workloads."""
 import argparse
 import importlib.util
 import json
@@ -37,7 +33,6 @@ def main():
         phase, binary = selection.split('=', 1)
         sides = [('hirsel', [binary])]
         if phase in ('charges', 'json_reject', 'json_capacity'):
-            # Refusal/charge controls have no equivalent valid-input Rust workload.
             pass
         elif phase.startswith('json_'):
             for twin in ['json_matched', 'json_serde']:
@@ -46,8 +41,6 @@ def main():
             sides.append(('rust', [str(args.rust or args.twins / 'rust'), phase]))
         for side, command in sides:
             wait_load()
-            # Pin the process under perf, including its children. Both sides include
-            # the same taskset/time startup floor and retain checked arithmetic.
             sample = measurement.sample(['taskset', '-c', '16', *command], args.out / f'{phase}-{side}')
             text = (args.out / f'{phase}-{side}' / 'stdout').read_text()
             if text != f'{expected[phase]}\n': sample['status'] = 'wrong-output'

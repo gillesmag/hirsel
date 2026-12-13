@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Fresh/reused/one-body-edit build work for the complete graph lifetime.
-
-Rust compiles the reviewed graph functions only, with prebuilt std; Hirsel reads
-canonical core/std source. A check refusal is reported without a check ratio.
-A retained Hirsel record hit is an absolute work count, not incremental rustc.
-"""
+"""Measure fresh, reused, and one-body-edit build work for the graph lifetime."""
 import argparse
 import fcntl
 import importlib.util
@@ -68,7 +63,6 @@ def main():
                            '--source-core', '--store', str((args.out / 'store').resolve()), '--json',
                            '--metrics', str((args.out / f'{stage}.metrics.json').resolve())]
                 if stage != 'check':
-                    # Keep the former 64 MiB default across the layout families.
                     command += ['--backend', 'llvm', '--release', '--set', f'build.root_limit={64 << 20}',
                                 '--runtime', str(args.runtime.resolve()), '--grant', 'Stdout', '-o', str(binary.resolve())]
             else:

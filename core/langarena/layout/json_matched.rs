@@ -1,6 +1,4 @@
-// Hand-written safe Rust twin of std.json's two-pass, top-down compact encoding.
-// Reviewed-by: core-collections-918, 2026-11-13, against layout/json.hirsel and std.json.
-// Sizing-only validation and byte-oriented printer fixes rechecked; both valid-input benchmark phases match.
+// Reviewed-by: core-collections-918,
 use std::str;
 struct Parser<'a> {
     s: &'a [u8],

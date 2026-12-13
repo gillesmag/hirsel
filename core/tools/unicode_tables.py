@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the std Unicode tables from the UCD files pinned in UNI-1."""
+"""Generate std Unicode tables from pinned UCD files."""
 
 import argparse
 from bisect import bisect_left, bisect_right
@@ -126,7 +126,6 @@ def unpack(words, at, width):
 
 
 def pack_blocks(data):
-    """Append unique blocks with the longest available suffix-prefix overlap."""
     blocks = tuple(sorted(set(data)))
     size = len(blocks[0])
     offsets = {}
@@ -210,7 +209,6 @@ def bytes_table(name, rows, width):
 
 
 def normalization_pages(name, codes):
-    # Offsets into the sorted table, one per 256-scalar page plus a sentinel.
     if len(codes) >= 1 << 16:
         raise ValueError("normalization page offsets exceed u16")
     end = (codes[-1] >> 8) + 1
@@ -447,7 +445,7 @@ def normalization_tables(combining, decompositions, exclusions):
 
     mappings = []
     pairs = {}
-    compat_bound = 3  # Hangul syllables can decompose to three equally wide Jamo.
+    compat_bound = 3
     for code, (tagged, mapping) in sorted(decompositions.items()):
         canonical = expand(code, False)
         compatibility = expand(code, True)
@@ -498,7 +496,6 @@ def normalization_corpus(source, categories):
             encoded.extend(data)
         parts[part].append(encoded)
     out = []
-    # Each contract runs under the standard evaluator instruction budget.
     rows_per_case = 4096
     for part, rows in parts.items():
         for offset in range(0, len(rows), rows_per_case):

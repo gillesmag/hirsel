@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Print the CPython datetime oracle for the std.time day and weekday laws."""
-
 from datetime import date
 
 

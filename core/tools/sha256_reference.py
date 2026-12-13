@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Rust SHA-256 partner and check its committed law vectors.
-
-The partner is the workspace's RustCrypto sha2 with its default backends: SHA-NI
-when the CPU has it (selected at run time by cpufeatures), its portable
-code otherwise.
-
-Run after tools/buck2/prepare.py. Output and build intermediates belong outside
-this checkout, e.g. --out /tmp/sha256-reference. No Cargo feature graph changes.
-"""
+"""Build the Rust SHA-256 partner and verify committed law vectors."""
 import argparse
 import json
 from pathlib import Path
@@ -18,7 +10,6 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def closure(buck):
-    """The third-party libraries the named sha2 target depends on, by target name."""
     rows = {}
     for line in buck.splitlines():
         if line.startswith('third_party_rust_library('):

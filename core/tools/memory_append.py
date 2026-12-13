@@ -36,8 +36,6 @@ for engine in ['llvm','cranelift']:
   assert r.returncode==0,(op,engine,r.stderr);row=dict(side=side,engine=engine,operation=op,**json.loads(r.stdout));rows.append(row);print(row,flush=True);(out/'rows.json').write_text(json.dumps(rows,indent=2))
 
 if a.check and not prepare:
- # Broad ceilings separate the observed carrier escape (16.43/17.12/31.21)
- # from promoted locals (14.43/15.38/16.21), with room for call/setup noise.
  ceilings={'list_push':15.5,'byte_push':16.2,'char_push':25.0}
  failures=[r for r in rows if r['engine']=='llvm' and r['operation'] in ceilings and r['instructions_per_push']>ceilings[r['operation']]]
  if failures: raise SystemExit('reserved append regression: '+json.dumps(failures))

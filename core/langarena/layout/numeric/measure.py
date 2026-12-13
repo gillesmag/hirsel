@@ -62,7 +62,6 @@ def main():
                    '--runtime', str(args.runtime.resolve()), '--store', str(out / 'store'),
                    '--dir', str(host), '--grant', 'Stdout', '--json', '-o', str(exe)]
         if engine == 'llvm':
-            # Keep the former 64 MiB default across the numeric fixtures.
             command.extend(['--release', '--set', f'build.root_limit={64 << 20}'])
         built = None
         if not reuse_hirsel:

@@ -1,5 +1,3 @@
-/* Separate event-recording configuration. Wrap the existing driver process config;
- * the callback records the actual source program's Arc schedule, with no source hook. */
 #include "hirsel_core_rt.h"
 #include "hirsel_core_rt_host.h"
 #include "hirsel_core_rt_sites.h"
@@ -16,8 +14,6 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *source,
                                              const HirselCoreSourceTable *sources,
                                              HirselCoreEntry entry) {
     (void)names;
-    /* This harness is only for the no-Dir Arc phase. Use the public constructor
-       and process API, retaining the original grants, root allowance and argv. */
     assert(source->directories_len == 0);
     HirselCoreOpenProcess opened = hirsel_core_os_process_new(source);
     assert(opened.process);
@@ -26,7 +22,6 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *source,
     cfg.scheduler.event = event;
     uint8_t status = hirsel_core_run(&cfg, entry);
     hirsel_core_os_process_free(opened.process);
-    /* 64 initial +256*33 new nodes, two shares/version, every holder released. */
     assert(events[HIRSEL_CORE_EVENT_ARC_NEW] == 8512 && events[HIRSEL_CORE_EVENT_ARC_SHARE] == 512 &&
            events[HIRSEL_CORE_EVENT_ARC_RELEASE] == 9024 && events[HIRSEL_CORE_EVENT_ARC_UNWRAP] == 0);
     assert(last_releases == 8512);

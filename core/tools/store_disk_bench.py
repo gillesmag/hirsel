@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""S2 R6-R8 and S3 R4/R5 with private open, frozen sources and gated CPU16 phase counters."""
+"""Measure disk Store workloads with gated phase counters."""
 import argparse
 from contextlib import ExitStack, nullcontext
 import fcntl
@@ -24,17 +24,6 @@ from timing_shield import BOARD, REGIMES, hold
 PROFILES = ('dev', 'release')
 PHASES = ('R4', 'R5', 'R6', 'R7', 'R8-load', 'R8-open')
 MAX_DEADLINE_S = 30 * 60
-# Deadlines bound each whole child invocation: its setup, its READY/DONE phase and
-# the validation before exit, not merely the measured region. R4 does 10k durable
-# one-key commits and R5 measures for 10 s before a short replay. A healthy dev
-# R4 invocation is a few seconds and R5 about 12 s on tmpfs, so 15 s and 36 s
-# are roughly 3x with startup and slot handoff headroom. R6/R7/migrate populate,
-# scan and validate 100k rows; a healthy dev invocation is on the order of 1-2 min,
-# so 300 s is roughly 3x. R8 does the same work at 1M rows (including R8-open's
-# pre-READY population); a healthy dev invocation is on the order of 5-10 min on
-# the shared build host, so the 30 min maximum is roughly 3x. RB's largest shape
-# appends about 512 MiB per store to four stores, and BL15 performs 20k durable
-# commits plus a full scan; both receive the same 3x order-of-magnitude headroom.
 DEADLINES_S = {
     'R4': 15.0,
     'R5': 36.0,
@@ -48,9 +37,6 @@ DEADLINES_S = {
 }
 
 
-# The board's one real-disk row: release R4 (10,000 durable one-key commits) in a host
-# directory on disk, counting the target's kernel instructions beside its own. On a
-# virtio disk each durable commit is a few milliseconds, so 300 s is roughly 3x.
 FSYNC_PROFILE = 'release'
 FSYNC_PHASE = 'R4'
 FSYNC_DEADLINE_S = 300.0
@@ -58,7 +44,6 @@ FSYNC_EVENTS = 'instructions:u,instructions:k'
 
 
 def fsync_result(row):
-    """Kernel instructions cover the target's fsync and write paths; both counters must run throughout."""
     kernel = row['counts'].get('instructions:k')
     if row['complete'] and (kernel is None or row['active'].get('instructions:k') != 100):
         row.update(complete=False, censored='kernel instruction counter missing or multiplexed')
@@ -157,7 +142,6 @@ def sized_rung(binary, store_root, raw, env, operation, n, deadline_s, event):
 
 
 def journal_result(row, workload, output):
-    """Validate the count against the replay-checked terminal commit total."""
     journal = re.search(r'^COMMITS (\d+) VERSION (\d+)\n', output, re.MULTILINE)
     if journal:
         total, version = map(int, journal.groups())
@@ -192,7 +176,6 @@ BURST_KEYS = 16
 BURST_WARMUP = (8 * 1024 * 1024) // 4096
 JOURNAL_HEADER_BYTES = 72
 FRAME = Struct('<HHI8x')
-# STORE-SPEC §2.4, a single data-section put with a recorded prior value width.
 PUT = Struct('<IQQBBIBI')
 ACCOUNT_KEY = Struct('>IQ')
 ACCOUNT_VALUE = Struct('<HQqI')
@@ -238,7 +221,7 @@ def check_burst_journal(segment, terminal_end, width, commits):
             if (branch, version, sections, section, count, op, key_size) != (0, update + 2, 1, 0, 1, 1, ACCOUNT_KEY.size):
                 raise ValueError(f'{where} expected one main-branch put at version {update + 2}')
             key_at = FRAME.size + PUT.size
-            value_at = key_at + key_size + 8  # prior width and value length, both u32 LE
+            value_at = key_at + key_size + 8
             if int.from_bytes(frame[value_at - 4:value_at], 'little') != len(frame) - value_at:
                 raise ValueError(f'{where} has an invalid value length')
             check_burst_row(frame[key_at:key_at + key_size], frame[value_at:], update, frame_width, where)
@@ -368,15 +351,12 @@ def verify_burst_stores(host, ready, output, reopened, width, commits):
 
 
 BL15_COMMITS = 20000
-BL15_CPUS = ('16', '17')  # writer, follower
-# io_uring_enter is recorded beside the handoffs so a row shows whether it ran on a ring host: a tied
-# process (one whose binary spawns no unit) runs every file op inline and records neither event.
+BL15_CPUS = ('16', '17')
 HANDOFF = ['-e', 'sched:sched_switch', '--filter', 'prev_comm == "hirsel-host"',
            '-e', 'syscalls:sys_enter_io_uring_enter', '-k', 'CLOCK_MONOTONIC']
 
 
 def handoffs(perf_data, windows):
-    """Per window: helper-thread switch-outs (one per off_slot call that ends with the helper idle), and ring enters."""
     script = subprocess.run(['perf', 'script', '-i', str(perf_data), '-F', 'time,event', '--ns'],
                             check=True, capture_output=True, text=True).stdout
     events = [line.split() for line in script.splitlines() if line.strip()]
@@ -387,7 +367,6 @@ def handoffs(perf_data, windows):
 
 
 def bl15_sample(binary, host, out, env, follower, deadline_s):
-    """BL15: Store sync p50/p99 over R8-shaped durable commits, and off_slot handoffs per phase."""
     tag = f'{binary.name}-BL15-f{int(follower)}'
     work = out / tag
     work.mkdir()
@@ -411,8 +390,6 @@ def bl15_sample(binary, host, out, env, follower, deadline_s):
         def launch(cpu, name, *argv):
             command_line = [ROOT / 'tools/capped', 'taskset', '-c', cpu, 'perf', 'record', '-q', '-N', *HANDOFF,
                             '-o', work / f'{name}.perf', '--', binary, *argv]
-            # HIRSEL_UDP_MEASURE_CLOCK prints the provider's mono_ns epoch, which turns the phase
-            # stamps the program prints into perf's CLOCK_MONOTONIC.
             stderr = stack.enter_context((work / f'{name}.stderr').open('w'))
             process = subprocess.Popen(list(map(str, command_line)),
                                        env=env | {'HIRSEL_JOBS': '1', 'HIRSEL_UDP_MEASURE_CLOCK': '1'},
@@ -426,12 +403,10 @@ def bl15_sample(binary, host, out, env, follower, deadline_s):
             if not line or line[0] != word:
                 raise ValueError(f'{tag}: expected {word}, got {line}; see {work}')
             if phase:
-                # The program's own mono_ns bounds: after its gate read, before this line's write.
                 marks[phase] = (int(line[2]), int(line[3]))
             return line[1]
 
         def go():
-            # The helper that wrote the last line goes idle before the next phase's first stamp.
             time.sleep(0.05)
             os.write(gate, b's')
 
@@ -481,7 +456,6 @@ def bl15_sample(binary, host, out, env, follower, deadline_s):
                sync_p50_ns=latencies[len(latencies) // 2], sync_p99_ns=latencies[ceil(len(latencies) * 0.99) - 1],
                **dict(zip(('handoffs', 'ring_enters'), handoffs(work / 'writer.perf', windows))))
     if follower_process:
-        # The follower's windows end where its FOLLOWED line's write begins.
         done = epoch('follower') + int(polls[2])
         clipped = {phase: (lo, min(hi, done)) for phase, (lo, hi) in windows.items()}
         row.update(follower_polls=int(polls[1]),
@@ -536,8 +510,6 @@ def main():
     if args.fsync:
         deadlines[FSYNC_PHASE] = FSYNC_DEADLINE_S
     if args.prepare:
-        # Only preparation executes the pinned compiler and runtime. A measure run executes the
-        # prepared binaries, which may be on another host (the board measures on Boat).
         check(identity['compiler'], identity)
         check(runtime, identity)
         build_env = env | {'HIRSEL_MEMORY_LIMIT': os.environ.get('HIRSEL_MEMORY_LIMIT', '2G')}
@@ -574,7 +546,6 @@ def main():
         samples = out / f'samples{suffix}{"-fsync" if args.fsync else ""}.json'
 
         def keep(row):
-            # Rewrite the samples after every rung, so a killed tier keeps the rungs it finished.
             rows.append(row)
             partial = samples.with_name(samples.name + '.partial')
             partial.write_text(json.dumps(rows, indent=2) + '\n')
@@ -608,7 +579,6 @@ def main():
                         continue
                     indexes = args.index or phase_indexes(mode)
                     for index in indexes:
-                        # R4's DONE is the sum of c over 64..10064; R5's is its commit count.
                         n = {'R4': 50635000, 'R5': None}.get(mode, 1000000 if mode.startswith('R8') else 100000)
                         tag = f'{profile}-{mode}-i{index}{suffix}' + ('-fsync' if args.fsync else '')
                         before = None

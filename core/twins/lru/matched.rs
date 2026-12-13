@@ -1,5 +1,3 @@
-// Matched to lru/matched.hirsel: staged inline slots, checked narrowing and streaming operations.
-// Independent review pending.
 #[path = "../matched_map.rs"]
 mod matched_map;
 #[path = "../matched_support.rs"]

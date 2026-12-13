@@ -1,8 +1,3 @@
-/* L20's native mark (RUNNER-SPEC v2.11 §8): linked through
- * --wrap=hirsel_core_os_run_with_sources into runner_cover.hirsel's program on the
- * charge-observation runtime, it records the charge checkpoint "subscribed" at the first
- * CHECK_CANCEL event, the program's task.check_cancel() after its initial Batches, and
- * fails the run (status 105) unless there was exactly one. */
 #include "hirsel_core_rt.h"
 #include "hirsel_core_rt_host.h"
 static unsigned marks;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that the generated SDK works in a standalone browser or Node project."""
+"""Verify the generated SDK in standalone browser and Node projects."""
 import argparse
 import os
 from pathlib import Path
@@ -80,8 +80,6 @@ def verify_emit(root, node, archives, work, env):
 
 
 def stage_place(root, work, fixture):
-    # A source package under this library root has the same launch metadata
-    # access as the installed runner when the CLI asks the Place to describe itself.
     libraries = work / 'lib'
     programs = libraries / 'programs'
     app = programs / 'client'
@@ -148,7 +146,6 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
         standalone.mkdir()
         (standalone / 'package.json').write_bytes((consumer / 'package.json').read_bytes())
         subprocess.run([compiler, 'sdk', 'ts', executable], cwd=standalone, env=env, check=True)
-        # Compare default and explicit emission, then use the fixture's import paths.
         for default, name in (('sdk/main', 'generated'), ('sdk/client', 'client')):
             emitted = standalone / default
             if contents(consumer / name) != contents(emitted):
@@ -163,7 +160,6 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
         shutil.copyfile(tests / 'open-place.js', standalone / 'open-place.js')
         shutil.copyfile(consumer / 'payload.bin', standalone / 'payload.bin')
         shutil.copyfile(root / COUNT_CONTRACT, standalone / COUNT_CONTRACT.name)
-        # CAP-9 compares the plain graph against the opt-in Tap entry.
         import client_erasure
         tap = standalone / 'client/tap.js'
         plain = [standalone / 'consumer.js', *sorted((standalone / 'generated').glob('*.js')),

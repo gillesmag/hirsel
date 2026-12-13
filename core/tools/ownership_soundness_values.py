@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Value models for the ownership soundness generator: SEM-1 integers and `std.data` documents.
-
-`arith_stmt` and `data_stmt` build statements whose required result is computed here: integer
-operators and conversions from SEM-1, and document decoding from the data contract (one defect
-or one tightened limit per document, so exactly one refusal applies).
-"""
 from ownership_soundness_features import (
     CAUSE, FAIL_BASE, MASK, NONE_VALUE, PRIME, check, log_order, mk_list, sub,
 )
@@ -53,7 +47,6 @@ def truncating_div(a: int, b: int) -> int:
 
 
 def binary(op: str, ty: str, a: int, b: int):
-    """SEM-1: `+ - *` fail with Overflow, `/ %` with Division, shifts by an out-of-range count with Overflow."""
     if op == '+':
         return ok(ty, a + b)
     if op == '-':
@@ -72,7 +65,6 @@ def binary(op: str, ty: str, a: int, b: int):
 
 
 def named(op: str, ty: str, a: int, b: int):
-    """The named `int` operations; `None` stands for an `Option`'s `None`."""
     plain = {'add': a + b, 'sub': a - b, 'mul': a * b}
     family, _, base = op.partition('_')
     if family == 'wrapping':
@@ -136,7 +128,6 @@ def arith_stmt(stream, k: int) -> str:
         return value_closure(k, ty, a, b, expr, option=op.startswith('checked')) + check(
             k, 0, f'fold_iso(ar{k})', folded(ty, named(op, ty, a, b)))
     if choice == 3:
-        # Conversions: narrow fails with Overflow, try_narrow gives None, truncate keeps the low bits.
         to = stream.pick(INT_TYPES)
         op = stream.pick(('narrow', 'try_narrow', 'truncate'))
         if op == 'truncate' and width(to) > width(ty):
@@ -152,7 +143,6 @@ def arith_stmt(stream, k: int) -> str:
         return (f'let ar{k} = isolate(fn() -> u64 {{ let x{k}: {ty} = code_id({literal(ty, a)}); {tail} }})\n'
                 + check(k, 0, f'fold_iso(ar{k})', folded(to, result)))
     if choice == 4:
-        # Bounds-checked indexing between owned resources: the failure cleans what was made, newest first.
         n = 1 + stream.below(6)
         xs = mk_list(a & 31, n)
         cells = [1 + stream.below(90) for _ in range(4)]
@@ -182,7 +172,6 @@ def arith_stmt(stream, k: int) -> str:
                 + check(k, 0, f'fold_iso(ar{k})', want) + '\n' + check(k, 1, f'drain_log(arx{k})', order))
     small = stream.pick(('u8', 'u16', 'i8', 'i16'))
     if choice == 5:
-        # Accumulation up to the boundary: sends issued before the Overflow persist.
         count = 2 + stream.below(5)
         items = [stream.below(high(small) // 2 + 1) for _ in range(count)]
         total, done, result = 0, 0, None
@@ -203,7 +192,6 @@ def arith_stmt(stream, k: int) -> str:
                 + f'let _ = channel.try_send(atx{k}, seen{k}) }}\n  bits_{small}(total{k})\n}})\n'
                 + check(k, 0, f'fold_iso(ar{k})', folded(small, result)) + '\n'
                 + check(k, 1, f'drain_log(arx{k})', log_order(range(1, done + 1))))
-    # Compound assignment stops at the first operation that fails.
     value, result, lines = a if fits(small, a) else wrap(small, a), None, []
     start = value
     for _ in range(2 + stream.below(3)):
@@ -218,7 +206,6 @@ def arith_stmt(stream, k: int) -> str:
             + '\n'.join(lines) + f'\n  bits_{small}(cur{k})\n}})\n' + check(k, 0, f'fold_iso(ar{k})', folded(small, result)))
 
 
-# --- std.data.decode ---
 
 REQUIRED = ('name', 'count', 'small', 'delta', 'on', 'flags', 'labels', 'mode', 'pair')
 INVALID = {'unknown field': 101, 'duplicate field': 102, 'missing required field': 103, 'wrong nominal root': 104,
@@ -253,7 +240,6 @@ def document(stream) -> dict:
 
 
 def digest(doc: dict) -> int:
-    """Model of the prelude's `cfg_digest`, offset as `cfg_decode` offsets a decoded document."""
     mode = doc['mode']
     total = len(doc['name']) + doc['count'] + doc['small'] + doc.get('retries', 3)
     total += 1000 * doc['on'] + 500 * (doc['delta'] < 0) + sum(doc['flags'])
@@ -284,7 +270,6 @@ def field_text(key: str, value) -> str:
 
 
 def render(stream, doc: dict, replace: dict | None = None, extra: str = '', root: str = 'cfg.CfgDoc') -> str:
-    """Document text with its fields in a drawn order; `replace` swaps one field's text."""
     keys = list(doc)
     for i in range(len(keys) - 1, 0, -1):
         j = stream.below(i + 1)
@@ -294,7 +279,6 @@ def render(stream, doc: dict, replace: dict | None = None, extra: str = '', root
 
 
 def malformed(stream, doc: dict) -> tuple[str, str]:
-    """One defect in an otherwise valid document, and the reason the decoder must give."""
     kind = stream.below(12)
     if kind == 0:
         return render(stream, doc, extra=', bogus: 1'), 'unknown field'
@@ -344,7 +328,6 @@ def data_stmt(stream, k: int) -> str:
                 + check(k, 0, f'dd{k}.0', want) + f'\nacc = mix(acc, dd{k}.1)')
     text = render(stream, doc)
     if choice == 4:
-        # One tightened limit on a valid document.
         knob, value, label = stream.pick((
             (1, len(text) - 1, 'input bytes'), (1, 0, 'input bytes'), (2, 1, 'depth'), (3, 1, 'nodes'),
             (4, stream.below(len(REQUIRED)), 'collection length'), (5, 0, 'decoded bytes'), (6, 0, 'key comparisons'),
@@ -352,7 +335,6 @@ def data_stmt(stream, k: int) -> str:
         return (f'let dd{k} = cfg_decode({quoted(text)}, cfg_limits({knob}u64, {value}u64))\n'
                 + check(k, 0, f'dd{k}.0', LIMIT[label] if label else digest(doc)) + f'\nacc = mix(acc, dd{k}.1)')
     if choice == 5:
-        # The decoder's admissions come from the current byte limit.
         tight = stream.below(2) == 0
         return sub(
             'let dd${k} = isolate(fn() -> u64 {\n'
@@ -361,14 +343,12 @@ def data_stmt(stream, k: int) -> str:
             k=k, room=64 if tight else 4194304, text=quoted(text)) + check(
                 k, 0, f'fold_iso(dd{k})', FAIL_BASE + CAUSE['Capacity'] if tight else digest(doc))
     if choice == 6:
-        # The source row of MEM-30 takes one step per input byte.
         tight = stream.below(2) == 0
         budget = stream.below(len(text)) if tight else 1048576
         return sub(
             'let dd${k} = bound steps ${budget} { let dr${k} = cfg_decode(${text}, cfg_limits(0u64, 0u64)); dr${k}.0 }\n',
             k=k, budget=budget, text=quoted(text)) + check(
                 k, 0, f'match dd{k} {{ Ok(v) => v, Error(t) => 7000u64 + t.steps }}', 7000 + budget if tight else digest(doc))
-    # A decoded document is an ordinary owned value: it moves into a Held and back.
     return check(k, 0, f'cfg_held({quoted(text)})', digest(doc))
 
 

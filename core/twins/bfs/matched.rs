@@ -1,4 +1,3 @@
-// Matched to core/programs/m1/bfs/matched.hirsel. Independent review pending.
 #[path = "../matched_support.rs"]
 mod support;
 use support::*;

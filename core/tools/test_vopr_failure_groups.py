@@ -1,4 +1,3 @@
-"""Run with python3 core/tools/test_vopr_failure_groups.py."""
 from contextlib import redirect_stderr
 import gzip
 import importlib.machinery
@@ -129,23 +128,16 @@ class FailureGroups(unittest.TestCase):
             self.assertEqual([row["group"] for row in written], [["sweep", "batch_no_seed_results", None]])
 
     def test_partition(self):
-        # Each case: rows that must share one group, or rows that must split.
         same = [
-            # One Fail site whose message embeds a seed and an offset, plus a
-            # quoted value and " at " inside the message.
             [red('Fail("seed 41 offset 3 key \\"a1\\" at x.hirsel:1:1") at store/journal.hirsel:88:9\n'),
              red('Fail("seed 977 offset 12 key \\"b22\\" at x.hirsel:1:1") at store/journal.hirsel:88:9\n')],
-            # A non-cause diagnostic whose numbers vary.
             [red("bounded drain: 12 frames left after 300 ticks\n", status=1),
              red("bounded drain: 4 frames left after 1000 ticks\n", status=1)],
         ]
         split = [
-            # Bare causes carry no message: the line is the only thing telling them apart.
             [red("Bounds at std@1/object.hirsel:2283:22\n"), red("Bounds at std@1/object.hirsel:2309:22\n")],
-            # Two Fail sites in one file that share their text.
             [red('Fail("short read") at store/journal.hirsel:88:9\n'),
              red('Fail("short read") at store/journal.hirsel:140:9\n')],
-            # Same site, different kind or law.
             [red("Overflow at a.hirsel:3:4\n"), red("Bounds at a.hirsel:3:4\n")],
             [red("Unwrap at a.hirsel:3:4\n", law="x"), red("Unwrap at a.hirsel:3:4\n", law="y")],
         ]
@@ -155,7 +147,6 @@ class FailureGroups(unittest.TestCase):
             self.assertEqual(len({group(row) for row in rows}), len(rows), rows)
 
     def test_each_history_anomaly_is_new_on_its_first_night(self):
-        # These are the anomaly names emitted by std.sim.history.check.
         anomalies = ("freshness", "output-gate", "non-monotone", "read-your-writes",
                      "stale-follower", "retry-duplicate", "retry-lost", "retry-result",
                      "model-mismatch")
@@ -198,7 +189,6 @@ class FailureGroups(unittest.TestCase):
                 json.dumps({"group": ["sim/slow", "seed_red", "exit 1"], "seed": 7}) + "\n"
                 + json.dumps({"group": ["sim/fast", "seed_red", "exit 1"], "seed": 8}) + "\n")
 
-            # Returning at all is what lets the night go on to its fresh seeds.
             still_red = sim_campaign.reds_first(prepared / "manifest.json", run, False, seed_timeout=0.2)
 
             self.assertEqual(still_red, 1)
@@ -223,8 +213,6 @@ if raw:
 sys.exit(seed == {red})
 """
 
-# Pairs each raw file with the one map whose stem begins its name, as
-# `hirsel coverage merge` does, and refuses a raw file with no end mark.
 TOOL = """#!{python}
 import json, sys
 args = sys.argv[3:]
@@ -244,10 +232,6 @@ open(args[args.index("-o") + 1], "w").write(json.dumps(sorted(runs)))
 
 class Coverage(unittest.TestCase):
     def test_every_seed_writes_its_own_raw_file_merged_against_its_own_map_by_group(self):
-        # Three laws in two groups, two seeds each: the second seed of each law
-        # fails (and is diagnosed by a rerun), and law c's first seed never
-        # finishes its raw file. Each profile must hold exactly its group's
-        # finished runs, each read against the map of the law that ran it.
         python = sys.executable
         with tempfile.TemporaryDirectory() as held:
             root = Path(held)
@@ -264,7 +248,6 @@ class Coverage(unittest.TestCase):
             (root / "hirsel").write_text(TOOL.format(python=python))
             (root / "hirsel").chmod(0o755)
             (root / "manifest.json").write_text(json.dumps(entries))
-            # Two local workers split the campaign mid-law; each seed still writes its own raw file.
             ran = subprocess.run([str(SIM_CAMPAIGN_PATH), "batch", "night", str(root / "manifest.json"),
                                   "--first-seed", "1", "--results", str(root / "night.jsonl"), "--jobs", "2"],
                                  cwd=root, capture_output=True, text=True)
@@ -422,7 +405,7 @@ print(json.dumps({"tests": rows}))
             self.assertEqual(prepared.returncode, 1, prepared.stderr)
             calls = [json.loads(line) for line in (root / "stores.jsonl").read_text().splitlines()]
             stores = {Path(store).parent for store, _ in calls}
-            self.assertEqual(len(stores), 3)  # Initial contracts, retry, and Runner adapters.
+            self.assertEqual(len(stores), 3)
             self.assertEqual({tmp for _, tmp in calls}, {str(root)})
             for store in stores:
                 self.assertEqual(store.parent, prepare.ROOT.parent)
@@ -444,9 +427,6 @@ print(json.dumps({"tests": rows}))
             self.assertIn("link refused", failures[1]["reason"])
 
     def test_every_selected_contract_law_builds_a_campaign_entry(self):
-        # A law the inventory selects must never stop preparation as an
-        # unsupported fixture (NET-18 public_connect_preflight carries only a
-        # file-level test-env, which the seeded base run does not need).
         contracts = prepare.selected_laws()["contracts"]
         with tempfile.TemporaryDirectory() as held:
             _, entries = prepare.contract_inputs(contracts, Path(held))
@@ -460,7 +440,6 @@ print(json.dumps({"tests": rows}))
             "calls_store_refusal", "calls_two_streams", "granted_copied", "publisher_never_blocks",
             "query_as_caller", "repair_delivered", "subs_wired",
         }
-        # Account for every call independently of the campaign selector.
         excluded = {
             "native host": {"drain_reopened", "lag_window", "local_one_head", "local_route_during_unload",
                             "local_idle_unload", "local_reopen_keeps"},
@@ -486,8 +465,6 @@ print(json.dumps({"tests": rows}))
                       "network, ProvidedSockets, trace_sink)", source)
 
     def test_a_pinned_member_is_staged_at_its_pinned_commit(self):
-        # The pinset binds the first commit; the branch tip renames the law, so
-        # staging the tip shows here.
         with tempfile.TemporaryDirectory() as held:
             root = Path(held)
             repo, pinset = root / "realtime", root / "pins"
@@ -534,8 +511,6 @@ print(json.dumps({"tests": rows}))
         self.assertEqual(external["dtls"]["revision"], f"git:file://{repo}#{commits[0]}/dtls")
 
     def test_the_store_crash_sim_requires_its_verified_outcome_witnesses(self):
-        # Each label follows the check it names (store_crash_sim_laws.hirsel),
-        # so a campaign that verifies none of one outcome is a reach red.
         probes = {}
         laws = prepare.seeded_package_laws(prepare.ROOT / "core/programs/store", probes)
         self.assertIn("store@1/store/claim_regenerated_admissions", laws)

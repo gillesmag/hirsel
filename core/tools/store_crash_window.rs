@@ -4,7 +4,6 @@ use std::ffi::c_void;
 const APPEND_WRITE_FAILURE: u8 = 10;
 pub(super) const APPEND_COMPLETION_FAILURE: u8 = 11;
 
-// One segment receives the five COMMITs in the boundary workload.
 pub(super) struct WindowObservation {
     synced_end: usize,
     pending_end: Option<usize>,

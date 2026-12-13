@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""LAYOUT family build cells: check/lower, fresh, record reuse and one body edit.
-
-No runtime ratio is inferred from these compilation totals. Rust libraries are
-prebuilt as MEASURE.md requires; all first-party source lines are counted.
-The JSON fresh-build row also counts its executable lifecycle for the runtime budget.
-"""
+"""Measure layout family build cells: check/lower, fresh, reuse, and one body edit."""
 import argparse
 import json
 import os
@@ -22,9 +17,6 @@ from service import execute, sample
 
 
 def runtime_budget(group, backend, side, observed):
-    # The matched Rust JSON family costs 378.7 M instructions with checked
-    # arithmetic, x86-64, O3 and the committed documents.json. Allow Rust +2%,
-    # rounded up to 0.1 M, independently of Hirsel's current count (json-regress-1080).
     if (group, backend, side) != ('json', 'llvm', 'hirsel'):
         return {}
     rust = 378_700_000
@@ -59,8 +51,6 @@ pub fn build_family(out:Stdout)->Result[(),Exit] waits {
 '''
         expected = b'6447952320\n'
     else:
-        # Calls the two existing capabilities/entry bodies in order. Two reads,
-        # separate parse/print lifetimes and two outputs are preserved on Rust.
         adapter = '\npub fn build_family(out:Stdout,d:Dir)->Result[(),Exit] waits {json_parse_main(out,d)?;json_print_main(out,d)?;show(out,0+0)}\n'
         expected = b'262144\n241502240\n0\n'
     own = args.out / (group + '.hirsel')
@@ -166,7 +156,6 @@ def main():
                 if stage != 'check':
                     command += ['--backend', args.backend, '--runtime', artifacts['runtime'], '--grant', 'Stdout', '-o', binary]
                     if args.backend == 'llvm':
-                        # Keep the former 64 MiB default across the layout families.
                         command += ['--release', '--set', f'build.root_limit={64 << 20}']
                     if args.group == 'json':
                         command += ['--dir', Path(__file__).with_name('inputs').resolve()]

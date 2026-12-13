@@ -1,9 +1,4 @@
-// Reviewed-by: langs-numeric-920 2026-11-13; Generator/BFS/AStar: same nested cells, shuffled inline neighbors, flat BFS marks, i32 path/scores, min priorities and LCG. Overflow checks required.
-// BFS/AStar checked path conversions and inline neighbor copies now mirror Hirsel; delta approved by langs-numeric-920 2026-11-13 at b67a67e0; scoped to changed conversion/copy sites.
-// Remaining shuffle and LCG conversion parity approved by langs-numeric-920 2026-11-13; remaining as sites are lossless widening or checksum truncation.
-// Matched twin of maze.hirsel. Reviewed below.
-// kostya/LangArena3c9f84d benchmarks/maze.rs:8-468.
-// Nested cell vectors, four ordered neighbors, u32 kinds, same path arrays and LCG.
+// Reviewed-by: langs-numeric-920
 mod text_support;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};

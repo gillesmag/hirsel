@@ -1,4 +1,3 @@
-"""Controls for result measurements rejecting checked runtime artifacts."""
 import hashlib
 from pathlib import Path
 import tempfile

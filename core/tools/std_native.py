@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Run core and std source contract oracles on native engines and the evaluator.
-Example: std_native.py --compiler PATH --runtime PATH --filter file --backend both
-Confined filesystem cases run on the host, which needs openat2 (Linux >= 5.6).
---engines-agree checks coverage and MEM-30 on Cranelift, LLVM dev and LLVM release.
-"""
+"""Run core and std source contract oracles on native engines and the evaluator."""
 import argparse
 import base64
 import contextlib
@@ -59,7 +55,6 @@ def reviewed_cases(root, contracts):
 
 
 def simulation_support(module, *, queue_bytes=None):
-    """Hirsel declarations shared by source-only simulation adapters."""
     return f"""
 type ContractSimulationWorker: send {{
     port: Served[NetOp],
@@ -127,8 +122,6 @@ def loopback_grants(case):
 def evaluator_exclusion(case):
     if case.native_only:
         return case.native_only
-    # This law creates its own contents; handle 0 of the model world supplies
-    # the same empty root as the native fixture, without an OS grant.
     if case.call == 'byte_components(dir)':
         return None
     if not network_case(case):
@@ -147,7 +140,6 @@ def still_excluded(marker, report):
     return marker.kind == 'until R8b' and outcome == {'kind': 'stopped', 'name': 'UnitSocket'}
 
 def exec_fixture_digest(profiles):
-    """Encode the fixture profiles: one empty argument form, no env, one work directory."""
     def field(data):
         return struct.pack('<I', len(data)) + data
 
@@ -160,7 +152,6 @@ def exec_fixture_digest(profiles):
 
 
 def exec_fixture(scratch, host):
-    """Pin a host executable with a known exit and derive its EXEC-1 approval."""
     image = Path('/usr/bin/true').resolve()
     contents = image.read_bytes()
     pin = hashlib.sha256(contents)
@@ -175,7 +166,7 @@ def exec_fixture(scratch, host):
     start = struct.unpack_from('<Q', contents, 32)[0]
     stride, count = struct.unpack_from('<HH', contents, 54)
     for at in range(start, start + stride * count, stride):
-        if struct.unpack_from('<I', contents, at)[0] == 3:  # ELF64 PT_INTERP
+        if struct.unpack_from('<I', contents, at)[0] == 3:
             offset, _, _, length = struct.unpack_from('<QQQQ', contents, at + 8)
             interpreter = contents[offset:offset + length].rstrip(b'\0')
             break
@@ -190,7 +181,6 @@ LANES = {'895': 'core-check-895', '910': 'core-check-calls-910', '912': 'core-ch
 
 @contextlib.contextmanager
 def https_fixture(root):
-    """TLS-2, TL10, TL11 and TL17 use one real peer and literal HTTP/1.1 wire oracles."""
     certs = root / 'crates/hirsel-core-rt/testdata/tls'
     config = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     config.load_cert_chain(certs / 'alpha.pem', certs / 'alpha.key.pem')
@@ -209,7 +199,6 @@ def https_fixture(root):
         stream.sendall(response)
 
     def refuse(listener):
-        # TL11: a refused body secret sends nothing after the handshake.
         connection = accept_from(listener, client.result(), descendants=True)
         with connection, config.wrap_socket(connection, server_side=True) as stream:
             with contextlib.suppress(ssl.SSLError, OSError):
@@ -227,9 +216,6 @@ def https_fixture(root):
                 raise ValueError('HTTPS client did not negotiate HTTP/1.1')
             exchange(stream, b'POST /upload HTTP/1.1\r\nHost: alpha.test\r\nContent-Length: 5\r\n\r\nhello',
                      b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nworld\r\n0\r\n\r\n')
-            # WHATWG URL 5.2 by hand: the sealed "a b+c&d=e%f" and 0xFF is
-            # a+b%2Bc%26d%3De%25f%FF (22 bytes); the hex token is unchanged.
-            # Content-Length: 39 + 64 + 15 + 22 = 140; the chunk is 2 + 22 = 0x18.
             ok = b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'
             exchange(stream, b'POST /token HTTP/1.1\r\nHost: alpha.test\r\nContent-Type: application/x-www-form-urlencoded'
                      b'\r\nContent-Length: 140\r\n\r\ngrant_type=refresh_token&refresh_token=' + token
@@ -292,8 +278,6 @@ def entry_observation(case, result, guest_output):
     if not isinstance(guest, dict) or not {'exit', 'signal'} <= guest.keys():
         return False, f'run reported an invalid guest outcome: {guest!r}'
     exit_code, signal = guest['exit'], guest['signal']
-    # A forwarded guest failure has a top-level refusal and diagnostics, but
-    # still supplies a real guest status and streams to compare to the oracle.
     if type(exit_code) is int and 0 <= exit_code <= 255 and signal is None:
         status = exit_code
     elif exit_code is None and type(signal) is int and signal > 0:
@@ -306,7 +290,6 @@ def entry_observation(case, result, guest_output):
 
 
 def wrapper(case, port=None, metering=False):
-    # The adapter lives in the original module, so private helpers remain private.
     call = 'reviewed_input()' if case.reviewed_id is not None else case.call
     call = call.replace('(dir)', '(native_dir)').replace('(out)', '(native_out)').replace('(err)', '(native_err)').replace('(clock)', '(native_clock)').replace('(tasks)', '(native_tasks)')
     call = call.replace('(dir, tasks)', '(native_dir,native_tasks)').replace('(network)', '(native_net,native_clock,native_tasks)').replace('(env)', '(native_env)')
@@ -366,7 +349,6 @@ def manifest(root, case, adapted):
 
 
 def owner(message, owners):
-    # Rows are copied from the public NOT-BUILT census, not inferred from test success.
     for row in owners:
         if row['message'] in message:
             return f"{row['row']} {LANES[row['owner']]}"
@@ -435,7 +417,6 @@ def test_observation(case, result, entry, outputs, *, engine, replay=False):
         return True, 'native test execution timed out'
     if result.returncode != int(not test['passed']):
         return False, f'test aggregate disagrees with its outcome: exit {result.returncode}, {test!r}'
-    # JSON's stdout field is text. --test-outputs preserves both streams byte for byte.
     stem = outputs / entry
     stdout = stem.with_name(stem.name + '.stdout').read_bytes()
     stderr = stem.with_name(stem.name + '.stderr').read_bytes()
@@ -486,11 +467,11 @@ def evaluator_observation(case, result):
         refused = False
         releases = []
         for kind, _, _, value in report.get('events', []):
-            if kind == 17:  # CAPACITY
+            if kind == 17:
                 if refused:
                     return True, 'expected one capacity refusal'
                 refused = True
-            elif refused and kind == 12 and len(releases) < len(wanted):  # ARC_RELEASE
+            elif refused and kind == 12 and len(releases) < len(wanted):
                 releases.append(str(value))
         actual = ''.join(releases)
         if actual != wanted:
@@ -498,20 +479,15 @@ def evaluator_observation(case, result):
     return True, None
 
 
-# The builds Engines agree compares, the first the reference.
 AGREE_BUILDS = (('cranelift', 'dev'), ('llvm', 'dev'), ('llvm', 'release'))
 
 
 def determined(case):
-    """Whether a law's run is a function of its program: no tasks, clock,
-    network, scripted schedule, sealed image or entry argv. Its coverage
-    profile is then the same on every engine (docs/coverage.md, "Engines agree")."""
     return (case.argv is None and not case.schedule and not network_case(case) and case.package != 'runner'
             and not any(word in case.call for word in ('tasks', 'clock', '(https)', '(exec', '(unix', '(granted')))
 
 
 def engines_agree(agree, rows, output):
-    """One row per determined law and LLVM build: its reached sites equal Cranelift's."""
     reference = AGREE_BUILDS[0]
     for (test, file), builds in agree.items():
         for build in AGREE_BUILDS[1:]:
@@ -545,7 +521,6 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
     contracts = list(reviewed_cases(root, contracts))
     requested_engines = set(engines)
     engines = list(engines)
-    # Each determined law's reached sites, by (test, file) and build.
     profiles = {}
     evaluator_meters = {}
     typescript_override = typescript
@@ -557,8 +532,6 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
         engines.insert(0, 'evaluator')
     if ('evaluator' in engines or agree) and evaluator is None:
         raise ValueError('evaluator laws require --evaluator <hirsel-core-contract-eval>')
-    # Private stores are shared across cases only for immutable checked/native products.
-    # Each case's host state is fresh and its executable is removed after observation.
     with (tempfile.TemporaryDirectory(prefix='hirsel-std-native-') as temporary,
           contextlib.ExitStack() as processes, contextlib.ExitStack() as active):
         work = Path(temporary)
@@ -569,8 +542,6 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
             started = time.monotonic()
             for index, case in enumerate(contracts):
                 active.close()
-                # Preserve the historical automatic evaluator-only runs for native
-                # selections; ordinary laws run here only when explicitly selected.
                 if engine == 'evaluator' and 'evaluator' not in requested_engines and not case.evaluator_only:
                     continue
                 row = dict(test=case.name, file=str(case.file.relative_to(root)), line=case.line,
@@ -603,7 +574,7 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                 scratch = work / f'{engine}-{profile}-{index}'
                 scratch.mkdir()
                 host = scratch / 'host'
-                host.mkdir()  # Script: every contract receives one fresh, empty confined Dir.
+                host.mkdir()
                 contract_dir_fixture(case.name, host, scratch)
                 adapted = scratch / case.file.name
                 original = (root / 'core' / case.package / (case.test_of + '.hirsel')).read_text() + '\n' if case.test_of else ''
@@ -617,7 +588,6 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                         schema_source.write_text(case.file.read_text())
                         probe_inputs = work / 'frame-schema.json'
                         probe_inputs.write_text(json.dumps(manifest(root, case, schema_source)))
-                        # The Runner's own encode_describe writes the Describe document the SDK binds.
                         described = resident.evaluate(probe_inputs, 'runner@1/tests/codec_frames/ts_frame_describe',
                                                       progress=progress)
                         report = json.loads(described.stdout)
@@ -727,8 +697,6 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                     if compare_revisions and not probe:
                         grants = [capability for capability in ('Tasks', 'Clock', 'Compiler')
                                   if simulated and capability == 'Tasks' or not simulated and ':' + capability in host_parameter(case)[0]]
-                        # The evaluator gives a Dir entry (byte_components) its model root; the
-                        # build grants the same empty fixture root, as the native run does.
                         directory = host if not simulated and ':Dir' in host_parameter(case)[0] else None
                         built = native_build(compiler, runtime, inputs, entry, 'cranelift', work / 'revision-store',
                                              scratch / 'revision-program', limit=case.root_limit, grants=grants,
@@ -766,8 +734,6 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                     command.extend(['--coverage-out', str(coverage_out)])
                 if metering:
                     command.append('--rerun')
-                # All engines read this manifest's checkout sources, as the
-                # resident evaluator does, including temporary @test bodies.
                 command.append('--source-core')
                 if case.requires_compiler_worker:
                     command.extend(['--grant', 'Compiler'])

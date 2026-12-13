@@ -1,8 +1,4 @@
-// Reviewed-by: twin-review-925, graph-twin-recheck-929, orchestrator R1/R2 diff read, 2026-11-14.
-// APPROVED for generated successful graph phases/lifetime and scoped malformed probes.
-// Admission bookkeeping is lighter than Hirsel: analytic bias10^5..10^6 I/snapshot phase, favours Rust and raises H/R.
-// Safe std-only Rust, one root funding domain, no extra counted-payload fields.
-// Logical admission is separate from physical layout/OOM. A host OOM stays fatal.
+// Reviewed-by: twin-review-925,
 use std::{
     cell::Cell,
     ops::{Index, IndexMut},
@@ -46,7 +42,6 @@ fn extent(n: u64, element: u64) -> Result<u64, Capacity> {
             available: AVAILABLE.with(Cell::get),
         })
 }
-// One Vec header, just like List. The charge is a type constant, not a field.
 struct Values<T, const ELEMENT: u64> {
     data: Vec<T>,
 }
@@ -320,7 +315,6 @@ impl Drop for ANode {
     }
 }
 fn new_rc(value: u64, tail: Option<Rc<RNode>>) -> Result<Rc<RNode>, Capacity> {
-    // On refusal the already-owned tail is dropped; an unadmitted node never exists.
     charge(32)?;
     Ok(Rc::new(RNode { value, tail }))
 }
@@ -434,8 +428,6 @@ fn malformed() -> Result<u64, Capacity> {
     assert!(matches!(p.get(fresh), Err(Stale::Removed)));
     Ok(7)
 }
-// Only tests enter a synthetic bounded domain; no live node may cross its edge.
-// The measured graph has one root domain throughout its complete lifetime.
 fn limited<T>(bytes: u64, f: impl FnOnce() -> T) -> T {
     AVAILABLE.with(|b| {
         assert_eq!(b.get(), ROOT_AVAILABLE);
@@ -493,7 +485,6 @@ fn allocation_laws() {
     }
     assert_eq!(limited(248, || snapshots_rc(3, 3)), Ok(21));
     assert_eq!(limited(248, || snapshots_arc(3, 3)), Ok(21));
-    // Refused first GROWTH returns its input and leaves the empty pool unchanged.
     limited(111, || {
         let mut p = Pool::new();
         let (c, node) = p.insert(Node { value: 7, edge: 0 }).err().unwrap();

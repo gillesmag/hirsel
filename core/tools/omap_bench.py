@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Measure operation phases of std.omap against BTreeMap and im 15.1.0.
-
---prepare compiles only. --measure executes one CPU-16 sample/workload/profile
-under the shared measurement locks, perf instructions:u and a 2 GiB cap.
-Rust dependencies are unmodified registry sources, outside the shipped toolchain;
---registry may name a vendored copy preserving their upstream license files.
-No Cargo environment or job-budget overrides are needed.
-"""
+"""Measure std.omap operation phases against Rust twins."""
 import argparse
 from datetime import datetime, timezone
 import fcntl
@@ -33,14 +26,11 @@ DEPENDENCIES = [
     ('rand_xoshiro', '0.6.0', ['rand_core'], []),
     ('im', '15.1.0', ['typenum', 'bitmaps', 'sized_chunks', 'rand_core', 'rand_xoshiro'], []),
 ]
-# Microarchitecture counters counted beside instructions:u in the Store phases. The board
-# trends them and gates none: node size and slot stride add misses, not instructions.
 HARDWARE_EVENTS = {'cycles:u': 'cycles', 'cache-misses:u': 'cache_misses', 'dTLB-load-misses:u': 'dtlb_load_misses'}
 PHASE_EVENTS = ','.join(('instructions:u', *HARDWARE_EVENTS))
 
 
 def hardware_counts(row):
-    """Hardware counts that ran for the whole phase; a multiplexed estimate is dropped."""
     return {name: row['counts'][event] for event, name in HARDWARE_EVENTS.items()
             if row['counts'].get(event) is not None and row['active'].get(event) == 100}
 
@@ -49,8 +39,6 @@ EXPECTED = {'overwrite': 5000050000, 'insert': 100000, 'lookup': 5000050000, 'ra
 
 
 def inputs(source, pinned=()):
-    """The corpus of one benchmark source over core and std, plus the vendored copy of each
-    package named in `pinned` (core/vendor), which the source reaches under its last name."""
     core, std, app = [dict(name=n, version='1') for n in ('core', 'std', 'omap_bench')]
     def library(package, signatures):
         return dict(package=package, dependencies=[] if package == core else [core],
@@ -88,7 +76,6 @@ def rust_build(registry, directory, profile, env, reuse=None):
         for feature in features:
             argv += ['--cfg', 'feature="' + feature + '"']
         if name == 'im':
-            # This is precisely im's stable build.rs result: atomic Arc owners.
             argv += ['--cfg', 'threadsafe']
         for dep in deps:
             argv += ['--extern', dep + '=' + str(directory / ('lib' + dep + '.rlib'))]
@@ -109,7 +96,6 @@ def prepare_hirsel(compiler, runtime, directory, profile, env, *, cc, grant, lau
             '--cc', cc, '--grant', 'Stdout', '--grant', 'Clock', '--dir', grant,
             '--debug-lines', 'on', '--store', directory / 'store', '--json', '-o', binary]
     if profile == 'release':
-        # Keep the former 64 MiB default across all OMap workloads.
         argv += ['--release', '--set', f'build.root_limit={64 << 20}']
     command(argv, binary.with_name(binary.name + '-build.log'), env, admit=bool(launcher))
     return binary
@@ -130,7 +116,6 @@ def refusal(compiler, directory, env):
 
 
 class PhaseTimeout(Exception):
-    """A measured phase reached its explicit wall-clock deadline."""
 
     def __init__(self, phase, deadline_s, started):
         self.phase = phase
@@ -154,7 +139,6 @@ def remaining(deadline_at, timeout_error):
 
 
 class OutputReader:
-    """Deadline-aware line reader for a measured child's nonblocking stdout pipe."""
 
     def __init__(self, stream):
         self.fd = stream.fileno()
@@ -213,7 +197,6 @@ def wait_process(process, deadline_at=None, timeout_error=None):
 
 
 def descendant_pids(pid):
-    """PIDs beneath one of this script's Popen handles, read without matching names."""
     children = {}
     for entry in Path('/proc').iterdir():
         if not entry.name.isdigit():
@@ -234,14 +217,6 @@ def descendant_pids(pid):
 
 
 def kill_process_group(process, killed_groups=None):
-    """Kill the process group of one Popen handle this script started.
-
-    tools/capped intentionally starts its payload in a nested session, so the
-    handle's group alone does not always cover the measured process. Collect
-    the handle's descendant process groups before killing the handle's group,
-    then kill those nested groups too. Every signalled group was found through
-    that handle's process tree; nothing is matched by name.
-    """
     groups = {process.pid}
     for pid in descendant_pids(process.pid):
         try:
@@ -282,13 +257,6 @@ def resident(pid):
 def measure(argv, directory, env, tag, expected, recording=False, host_directory=None,
             events="instructions:u", before_phase=None, unshielded=False, deadline_s=None, phase=None,
             *, canary=False, perf_board=False):
-    """Counters start after population; HWM resets to resident size at READY.
-
-    The target reports its own monotonic operation duration. The post-DONE gate
-    pins roots until both counters and VmHWM have been read, excluding final drops.
-    With events=None, run only the gate protocol for an instrumented target.
-    A deadline bounds the whole capped/perf/target process-group invocation.
-    """
     work = directory / tag
     work.mkdir()
     host = host_directory or directory / 'host'

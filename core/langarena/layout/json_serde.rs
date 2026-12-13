@@ -1,5 +1,3 @@
-// Idiomatic twin: serde_json 1.0.154, default map configuration; input has no duplicate
-// keys or object-order ambiguity. Same file, 32 iterations, UTF-8 admission and checksum.
 fn main() {
     let phase = std::env::args().nth(1).expect("phase");
     let input = std::fs::read_to_string(std::env::args().nth(2).expect("input")).unwrap();

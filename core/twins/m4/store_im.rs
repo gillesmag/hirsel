@@ -1,8 +1,3 @@
-//! store-r1-cost-1030 local fairness twin: store_mem.rs with im::OrdMap (persistent, path-copying).
-//! R1 keeps the base version alive across each put, as a transaction's rollback point does;
-//! R1U inserts with no other holder (in place).
-//! Account is id u64, balance i64, owner length u32 and "owner000": 28 bytes (main's codec since 07c3aa57: String counts are u32).
-//! Values carry schema number 0 (u16 LE), keys table id 1 (u32 BE) then u64 BE.
 use std::{
     io::{Read, Write},
     sync::Arc,

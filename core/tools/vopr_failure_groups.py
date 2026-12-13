@@ -1,5 +1,3 @@
-"""Publish one entry per failure group from a nightly VOPR sweep."""
-
 from collections import Counter
 import gzip
 import hashlib
@@ -19,7 +17,6 @@ from sim_campaign import CANARY
 # so it may itself contain quotes, `)` or ` at `; the site is the last token.
 CAUSE = re.compile(r'^(Overflow|Bounds|Division|Unwrap|Fail|Cancelled|Capacity|OutOfTime)'
                    r'(?:\(".*"\))? at (\S+)$')
-# Keep path:line:col sites; blank quoted values and every other digit run.
 TAIL = re.compile(r'(\S+:\d+:\d+\b)|"(?:[^"\\]|\\.)*"|\d+')
 
 
@@ -28,7 +25,6 @@ def blank(text):
 
 
 def site_detail(row):
-    """Return the failure site: the runtime cause when one is reported, else the first line, blanked."""
     lines = (row["stderr"].strip() or row["stdout"].strip()).splitlines()
     for line in (row["stderr"] + "\n" + row["stdout"]).splitlines():
         cause = CAUSE.match(line.strip())
@@ -97,8 +93,6 @@ def replay_hint(run, tape, recording):
 
 
 def publish(run, *, require_canary=False, probe_reds=(), not_run=False, scratch=None, manifest=None):
-    """Write all failure groups. Exit 2 for an unverified sweep or one that ran no
-    batch (`not_run`), 3 for preparation reds."""
     previous = set()
     for report in run.parent.glob("*/failure-groups.jsonl"):
         if report.parent != run:

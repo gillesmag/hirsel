@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the native laws for one sim.world seed campaign."""
+"""Prepare native laws for a sim.world seed campaign."""
 import argparse
 from collections import defaultdict
 import hashlib
@@ -30,11 +30,7 @@ from contract_exec import fixture_source
 ROOT = std_native.ROOT
 SEED = 'HIRSEL_TEST_SIM_SEED'
 DEFAULT_SEEDS = 32
-# Seed zero has the same execution bound as the sweep in tools/sim-campaign.
 SEED_TIMEOUT_SECONDS = 300
-# A preparation that writes no executable for this long is stopped, so one
-# pathological compile marks its law prepare_red instead of holding the night.
-# It covers one seed-zero run after the executable is written.
 STALL_SECONDS = 900
 STALL_POLL_SECONDS = 10
 CANARY = 'std@1/tests/campaign_canary/seed_residue'
@@ -48,7 +44,6 @@ RUNNER_ARGUMENTS = {
     'Telemetry': 'trace_sink',
 }
 SEEDED_TEST = re.compile(r'^@test\s+fn (\w+)\(([^)]*)\)', re.M)
-# Campaign seed allocations are independent of the frame counts inside each law.
 SEED_OVERRIDES = {
     'runner@1/runner_calls/law_calls_refusals': 2,
     'runner@1/runner_calls/law_calls_session_charge': 2,
@@ -71,10 +66,6 @@ DIRECT = {
 
 
 def unsupported_fixture(case):
-    """Name the native fixture a campaign build cannot reproduce, or None.
-
-    A file-level `test-env` is not one: it adds a second native run beside the
-    base run, and the campaign's seeded run is that base run."""
     for fixture in ('stdout', 'stderr', 'schedule', 'host_op'):
         if getattr(case, fixture):
             return fixture
@@ -82,7 +73,6 @@ def unsupported_fixture(case):
 
 
 def source_probes(source, path, laws):
-    """Read the markers next to the branch observations in a seeded law file."""
     probes = {}
     lines = source.splitlines()
     for index, line in enumerate(lines):
@@ -100,7 +90,6 @@ def source_probes(source, path, laws):
 
 
 def seeded_package_laws(directory, probes=None, manifest=None):
-    """A package test opts in with its simulation-specific Env parameter."""
     manifest = manifest or hcfg.package(directory)
     version = manifest['version'].split('.')[0]
     laws = {}
@@ -119,9 +108,6 @@ def seeded_package_laws(directory, probes=None, manifest=None):
 
 
 def seeded_package_inventory(probes=None, external=None):
-    """Every package with at least one seeded law, keyed by member directory.
-
-    A pinned external member replaces the checkout's copy of the same member."""
     external = external or {}
     workspace = hcfg.read(ROOT / 'core/programs/hirsel.hcfg', 'pkg_v1.Workspace')
     directories = {member: ROOT / 'core/programs' / member for member in workspace['members']}
@@ -154,7 +140,6 @@ def selected_laws(skips=None, probes=None, external=None):
     source = '\n'.join(Path(row['file']).read_text() for row in sources if row['modules'] == ['runner_calls'])
     runner = {}
     for name in runner_tests.CALLS:
-        # Native host, persistent Place and counted laws need their own launch or event observers.
         if name in runner_tests.NATIVE_ONLY_CALLS | runner_tests.PERSISTENT_PLACE_CALLS or name in runner_tests.COUNTS:
             continue
         law = f'runner@1/runner_calls/law_{name}'
@@ -270,9 +255,6 @@ fn seed_residue(seed_grant: Env) -> Result[(), ()] {
 
 
 def runner_batches(group):
-    # The executable root and simulation worker configuration are shared by a
-    # compiler invocation. Preserve each native test's grant and the evaluator's
-    # buffered repair socket without changing any other law's window.
     tests = hcfg.option(hcfg.read(ROOT / 'core/programs/runner/hirsel.hcfg', 'pkg_v1.Package')['tests'])
     limits = {name: hcfg.option(run['root_limit']) for name, run in tests['runs']}
     batches = defaultdict(dict)
@@ -304,7 +286,6 @@ def runner_inputs(group, work, queue_bytes=None):
 
 
 def output_name(definition):
-    # hirsel test names outputs with ContentHash::of_bytes of the definition.
     parts = (b'hirsel.text.v1', definition.encode())
     return hashlib.sha256(b''.join(len(part).to_bytes(8, 'little') + part for part in parts)).hexdigest()
 
@@ -355,7 +336,6 @@ def run_preparation(command, scratch, report, expected, output):
             if (row.get('source') != 'checked' or row.get('refusal') is not True
                     or row.get('passed') is not True):
                 raise ValueError(f'unexpected or failed check: {definition}')
-            # The compiler can check package refusal fixtures alongside an exact body.
             del rows[definition]
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise ValueError(f'invalid preparation report; see {report} and {report.with_suffix(".stderr")}') from error
@@ -371,8 +351,6 @@ def prepare_leg(command, scratch, report, leg, expected, errors):
         if len(expected) == 1:
             errors.setdefault(expected[0], []).append(f'{leg}: {error}')
             return {}, set()
-        # One program's failed or stalled build must not cost the other laws:
-        # prepare each law alone, so only the failing one turns prepare_red.
         print(f'{leg}: {error}; preparing each law alone', flush=True)
         rows, refused = {}, set()
         for index, definition in enumerate(expected):
@@ -399,7 +377,6 @@ def prepare_leg(command, scratch, report, leg, expected, errors):
 
 
 def code_revision(binary):
-    """Read the entry revision note retained by the Linux release linker."""
     table = subprocess.check_output(['readelf', '-SW', '--', binary], text=True,
                                     env=os.environ | {'LC_ALL': 'C'})
     sections = [line.partition(']')[2].split() for line in table.splitlines()]
@@ -418,8 +395,6 @@ def code_revision(binary):
 
 
 def manifest_revision(binary):
-    """The executable's code revision, or None (an evidence error in the receipt) when it has no
-    valid note, so one bad executable does not stop the rest of the preparation."""
     try:
         return code_revision(binary)
     except (OSError, subprocess.CalledProcessError, ValueError):
@@ -427,12 +402,6 @@ def manifest_revision(binary):
 
 
 def staged_libraries(work):
-    """Stage a library root whose programs are a copy of the checkout's.
-
-    Package mode writes a workspace lock, so its sources stay away from the
-    checkout. The compiler trusts a toolchain package only under the library
-    root it was given, so the copy sits in a root beside core and std.
-    """
     libraries = work / 'libraries'
     if not libraries.exists():
         libraries.mkdir()
@@ -469,8 +438,6 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
             package = [str(staged / 'programs' / kind)]
             libraries = ['--libraries', str(staged)] if runtime else []
         else:
-            # Installed std, Store and Runner come from the candidate's library
-            # root; the pinned member resolves only through its workspace lock.
             package = ['--frozen', str(source['directory'])]
             libraries = ['--libraries', str(ROOT / 'core')] if runtime else []
         entries = group
@@ -504,7 +471,6 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
         print(f'Preparing {len(entries)} {kind} laws', flush=True)
         for leg, launch in (('bin', normal), ('recording', recording)):
             report = reports / f'{prefix}prepare-{leg}.json'
-            # A law whose bin leg failed is already prepare_red; do not build it again.
             expected = [definition for definition in entries.values() if definition not in errors]
             if not expected:
                 break
@@ -513,8 +479,6 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
                                             leg, expected, errors)
             rejected = {law for module in refused for law in source_laws.get(module, ())}
             if results is not None and rejected and rejected != group.keys():
-                # Contract fixtures share a compiler invocation. Drop the refused
-                # input files and prepare the other fixtures in a fresh directory.
                 for law in sorted(rejected):
                     prepare_outcome(results, build, law, 'prepare_red', '; '.join(errors[entries[law]]))
                 if objects.exists():
@@ -535,20 +499,16 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
             continue
         binary = scratch / 'bin' / output_name(definition)
         row = rows[definition]
-        # A test's stderr never enters the JSON report; --test-outputs writes it (docs/spec/cli.md).
         streams = scratch / 'bin-outputs' / f"{definition}.{row.get('seed', 0)}.stderr"
         failure = row.get('failure') or {}
-        # A run the runner stopped writes no streams; its reason is the failure detail.
         stderr = (failure.get('detail') or '' if failure.get('kind') == 'stopped'
                   else streams.read_text(errors='replace'))
         seed_zero = {'status': 0 if row['passed'] else (row.get('status') or 1),
                      'stdout': row.get('stdout', ''), 'stderr': stderr}
         if row.get('timed_out'):
             seed_zero.update(status=124, timed_out=True)
-        # Two consecutive allocated seeds always exercise both canary residues.
         count = 2 if law == CANARY else seeds if seeds is not None else SEED_OVERRIDES.get(law, DEFAULT_SEEDS)
         recorded = scratch / 'recording' / binary.name
-        # The receipt names the code each leg ran, read here where both legs exist.
         laws.append({'build': build, 'law': law, 'executable': str(binary), 'recording': str(recorded),
                      'code_revision': {'normal': manifest_revision(binary),
                                        'recording': manifest_revision(recorded)},
@@ -564,7 +524,6 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
 
 def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_runtime,
             results=None, attempt=0, probes=None, *, defer_probe_gate=False, source=None):
-    """Build a covered normal leg and a recording leg for SEM-8 replay."""
     prefix = f'hirsel-vopr-{kind}-'
     # Keep compiler objects beside the checkout, where the night stages its
     # binaries. This parent persists across runs so abandoned stores can be swept.
@@ -578,14 +537,12 @@ def prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording_
                                  results, attempt, probes, defer_probe_gate=defer_probe_gate, source=source,
                                  objects=Path(parent) / 'objects', root_limit=limit, queue_bytes=queue))
         if len(batches) > 1:
-            # Allocate seed ranges in inventory order, independent of build grouping.
             order = {law: index for index, law in enumerate(group)}
             laws.sort(key=lambda row: order[row['law']])
         return laws
 
 
 def identity(source):
-    """A pinned law's results belong to this package, source revision and root."""
     return {key: source[key] for key in ('package', 'revision', 'root')}
 
 

@@ -1,4 +1,3 @@
-"""Deploy the known release of a private test host through the installed operator CLI."""
 import json
 import os
 from pathlib import Path
@@ -19,15 +18,12 @@ def listening(operator):
             return False
 
 
-# The v6 assembly record (AssemblyRecord::encode): four digests, recipe_len (u64 LE),
-# decoded_bytes (u64 LE), then the mode byte (0 Dedicated, 1 recording, 2 Packed) last.
 RECORD_DIGEST = slice(64, 96)
 RECORD_MODE = 144
 RECORD_LEN = RECORD_MODE + 1
 
 
 def release_artifact(state, digest):
-    """Locate the assembled Dedicated executable or Packed module matching `digest`."""
     state = Path(state)
     image = state / "objects/images" / digest
     if image.is_file():
@@ -47,10 +43,9 @@ def release_artifact(state, digest):
 
 
 def pin_host(state, path):
-    """The fixture started this host and owns its private state directory."""
     with socket.socket(socket.AF_UNIX) as peer:
         peer.connect(str(state / "operator.sock"))
-        peer.sendall(struct.pack("<II", 4, 10))  # Identify
+        peer.sendall(struct.pack("<II", 4, 10))
         with peer.makefile("rb") as reply:
             if struct.unpack("<I", reply.read(4))[0] != 20:
                 raise ValueError("invalid host identification")
@@ -66,18 +61,12 @@ def pin_host(state, path):
 
 
 def group_dir(state, name):
-    """Group `name`'s directory on the host whose state is `state` (launch.md "Group
-    directories"): its children's cwd and its local Store. Each of a-z, 0-9, - and _ stays;
-    every other byte is = and two lowercase hex digits."""
     leaf = "".join(chr(b) if chr(b) in "abcdefghijklmnopqrstuvwxyz0123456789-_" else f"={b:02x}"
                    for b in name.encode())
     return Path(state) / "groups" / leaf
 
 
 def deploy_fixture(directory, name, address, recording=False, front=None, tenant=None):
-    """Declare the fixture's release and select host bindings needed for its observations.
-    The group's Store is its group directory, `group_dir(state, name)`, and a recorded
-    group's tapes are its `recordings/<ID hex>.tape`."""
     directory.mkdir(exist_ok=True, parents=True)
     serve = f", serve: Some([{front}])" if front else ""
     keep = ", keep: Some(Keep(recordings_days: Some(30)))" if recording else ""
@@ -91,13 +80,6 @@ def deploy_fixture(directory, name, address, recording=False, front=None, tenant
 
 
 def submit_fixture(command, *, run=subprocess.run, placed=True, exit=0, **kwargs):
-    """Approve only this fixture's creation and first-release admission. `exit`
-    is the status the last command must return.
-
-    A genesis on a Fleet bucket host opens no Store until the controller places
-    its group, so its install is not committed before then. With `placed`
-    false the admission is not waited on: this returns once the host holds the
-    admitted request awaiting its Store."""
     context = command[command.index("--context") + 1]
     pin = Path(context)
     kwargs.setdefault("env", dict(os.environ, **scratch_xdg(pin.parent / "operator-cache", pin.parent / "operator-state")))
@@ -166,7 +148,6 @@ def check_deploy_plans(command):
 
 
 def check_stack_plan(compiler, pin, recipe, code_store, work):
-    """The CLI sends both checked roots to the pinned host and opens only the ready child."""
     stack = work / "stack"
     stack.mkdir()
     def member(name, readiness):

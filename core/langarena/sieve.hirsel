@@ -1,4 +1,3 @@
-// kostya/LangArena 3c9f84d benchmarks/sieve.rs.
 pub fn dispatch(
     config: helper.Settings,
     name: String,

@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Measure one LangArena configuration against two separately reported Rust twins.
-
-Supply binaries built under core/MEASURE.md. The matched binary accepts
-TASK WARMUP ITERATIONS EXPECTED key=value..., using rust-matched/support.rs.
-Examples and build flags are in rust/README.md. No command is timed out or retried.
-"""
+"""Measure one LangArena configuration against Rust twins."""
 import argparse
 import fcntl
 import hashlib
@@ -34,7 +29,6 @@ POPULATE = 'core/langarena/rust/vendor.sh'
 
 
 def vendor_check(rust):
-    """Use Cargo's package and per-file checksums, pinned by Cargo.lock."""
     vendor = rust / 'vendor'
     if not vendor.is_dir():
         raise ValueError(f'missing vendor directory; run: {POPULATE}')
@@ -66,12 +60,10 @@ def vendor_check(rust):
                 raise ValueError(f'vendor file checksum mismatch: {key}/{relative}; run: {POPULATE}')
 
 
-# Shared by every measuring lane; target selection lives in core/tools.
 toolchain_identity = measurement_artifacts.identity
 
 
 def ratio(numerator, denominator):
-    """No incomplete sample, missing counter or zero denominator becomes a ratio."""
     if numerator.get('status') != 'ok' or denominator.get('status') != 'ok':
         return {'status': 'blocked', 'reason': 'both samples must be complete and correct'}
     result = {}
@@ -96,7 +88,6 @@ def observe(command, directory, task, expected, idiomatic=False, numeric=False):
         fcntl.flock(lock, fcntl.LOCK_EX)
         wait_load()
         sample = _measure.sample(command, directory)
-    # /usr/bin/time records RSS; capped diagnostics live in stderr, not stdout.
     stdout = (directory / 'stdout').read_text()
     if idiomatic:
         valid = (re.search(r'^' + re.escape(task) + r': OK in [0-9.]+s$', stdout, re.M)
@@ -121,7 +112,6 @@ def matched_command(binary, task, row):
 
 
 def reviewed(source, author):
-    # The other lane owns this line after reviewing the final matching source.
     if not source.is_file():
         return False
     match = re.search(r'^// Reviewed-by: (\S+)', source.read_text(), re.M)
@@ -163,7 +153,6 @@ def suite_source():
 
 
 def build_samples(args):
-    """Group binaries share a compilation, so collect build scenarios once per module."""
     out = args.out.resolve()
     out.mkdir(parents=True)
     rust = ROOT / 'core/langarena/rust'

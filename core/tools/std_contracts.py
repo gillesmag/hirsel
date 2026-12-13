@@ -1,5 +1,3 @@
-"""Discover source-level contracts and their entry fixtures."""
-
 import dataclasses
 import json
 from pathlib import Path
@@ -30,18 +28,11 @@ class Contract:
     host_op: int = 0
     package: str = "std"
     evaluator_only: str | None = None
-    # `// engine-fact: <fact>` before the law: an engine states <fact> to its code
-    # generator on the strength of this law, so the native suites run it on each engine.
     engine_fact: str | None = None
-    # `// schedule: seeds N [max_events M]` before the law: the native run repeats the
-    # law under N seeded schedules (core/tools/std_schedule.c).
     schedule: tuple[int, int | None] | None = None
     root_limit: int = 64 << 20
     evaluator_instructions: int = 1_000_000_000
-    # File-level `// test-env: NAME=VALUE`: each native law of the file runs once
-    # more with NAME=VALUE set, e.g. to select a portable runtime path.
     run_env: tuple[tuple[str, str], ...] = ()
-    # Exact child environment, also the grant names for laws that take Env.
     env_fixture: tuple[tuple[str, bytes | None], ...] = ()
     native_only: NativeOnly | None = None
     net_grants: str | None = None
@@ -59,7 +50,6 @@ class Contract:
     def name(self):
         prefix = self.package + '.' if self.package != 'std' else ''
         name, _, inputs = self.call.partition('(')
-        # Table rows can pass a literal selector after their entry parameters.
         selector = re.search(r', (\d+)\)$', inputs) if self.argv is not None else None
         suffix = ':' + selector[1] if selector else ''
         return f'{prefix}{self.file.stem}:{name}{suffix}' + (':' + self.reviewed_id if self.reviewed_id is not None else '')
@@ -71,7 +61,6 @@ def masked_source(source):
 
 
 def declared_names(source):
-    # Inspect only named module-level declarations, not callable parameter types.
     masked = masked_source(source)
     depth = 0
     names = []
@@ -133,7 +122,6 @@ def matches_filter(root, case, selector):
 
 
 def env_fixture(file, source):
-    # // test-env-fixture: {"MISSING": null, "TEXT": "value", "RAW": [255]}
     fixtures = re.findall(r'^// test-env-fixture: (.+)$', source, re.M)
     if not fixtures:
         return ()
@@ -316,8 +304,6 @@ SEEDED_ARMS = ('core@1/map/probe@', 'core@1/map/vacancy@', 'core@1/map/reprobe_c
 
 
 def reached_sites(profile_path):
-    """Each site key of a written coverage profile, with whether a run reached
-    it, less the arms whose reach depends on the map hash seed."""
     profile = json.loads(profile_path.read_text())
     return {row['site']: bool(row['passed_runs'] or row['failed_runs']) for row in profile['sites']
             if not row['site'].startswith(SEEDED_ARMS)}
@@ -382,7 +368,6 @@ def native_meter(invoke, validate, environment, report_path, initial, reference)
 
 
 def contract_dir_fixture(case_name, host, scratch):
-    """The scripted links a Dir contract reads."""
     if case_name == 'dir:walkdir_preorder':
         (host / 'link').symlink_to('a', target_is_directory=True)
         return
@@ -439,7 +424,6 @@ def native_compiler_contract(name, compiler, runtime, root, scratch, run, cc, en
 
 
 def authority_contract(compiler, runtime, libraries, scratch, run, cc, engine, profile, cross):
-    """Exercise launch-grant and dependency-ceiling refusal for core.compiler."""
     project = scratch / 'authority'
     app, dep = project / 'app', project / 'dep'
     for directory in (app, dep):
@@ -476,7 +460,6 @@ def authority_contract(compiler, runtime, libraries, scratch, run, cc, engine, p
     allowed = run(launch, capture_output=True)
     if allowed.returncode:
         return f'Compiler ceiling refused granted launch: {allowed.stderr!r}'
-    # An explicit empty grant list is checked before launch.
     policy('None', 'Compiler')
     missing = run(launch, capture_output=True)
     if (missing.returncode != 103 or missing.stderr.splitlines() != [

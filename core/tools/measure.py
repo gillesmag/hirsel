@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One serial Rust sample per workload/layout/profile/operation/cache configuration."""
+"""Sample Rust twin workloads under pinned CPU and perf counters."""
 import argparse
 import csv
 import contextlib
@@ -19,10 +19,6 @@ TARGET = 'x86_64-unknown-linux-gnu'
 
 
 def counted_events(events, cpus=None):
-    """The perf event list to count on these CPUs, reported under the names given.
-
-    A hybrid Intel kernel reports one event per PMU under different names.
-    When the CPUs share a PMU, open the event there under the requested name."""
     cpus = os.sched_getaffinity(0) if cpus is None else set(cpus)
     for pmu in ('cpu_core', 'cpu_atom'):
         mask = Path(f'/sys/bus/event_source/devices/{pmu}/cpus')
@@ -54,11 +50,6 @@ def read_json(path):
 
 
 def source_lines(path):
-    """Rust physical lines with code, excluding blank and comment-only lines.
-
-    Strings, raw strings and character literals remain code. Block comments nest.
-    Lifetimes are ordinary tokens. No macro expansion or generated code is counted.
-    """
     s = path.read_text()
     code, block, quote, raw, escape = [], 0, None, None, False
     line_has_code, i = False, 0
@@ -154,7 +145,6 @@ def sample(command, directory, compiler_only=False, env=None, *, cycles=False, c
                   '--control', f'fifo:{control},{control.with_suffix(".ack")}',
                   '--', *map(str, command)]
     else:
-        # Other benchmarks retain their existing measurement contract.
         events = f'{{{instructions_event},{cycles_event}}}' if cycles else instructions_event
         verbose = ['-vv'] if pmu_times else []
         launch = [str(REPO/'tools/capped')]
@@ -238,7 +228,6 @@ def main():
         parser.error('--out must be new; never overwrite an earlier sample')
     if out.is_relative_to(REPO):
         parser.error('evidence goes outside the repository')
-    # The serial instruction baseline uses one permitted CPU. Rust worker/link children inherit it.
     if 16 not in os.sched_getaffinity(0):
         parser.error('this baseline requires host CPU 16')
     os.sched_setaffinity(0, {16})

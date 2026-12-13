@@ -1,4 +1,3 @@
-// Matched buffered-line measurement; lines contain 63 ASCII bytes and one LF.
 pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
     let Some(path) = args.get(argv, 0) else {
         return Error(Exit(status: 1))

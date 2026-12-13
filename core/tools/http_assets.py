@@ -33,7 +33,6 @@ _HTML_SUFFIXES = frozenset({'.html', '.htm'})
 _HEAD_TAGS = frozenset({
     'html', 'head', 'title', 'base', 'link', 'meta', 'style', 'script', 'noscript', 'template',
 })
-# Exact compressible extensions listed by file_type() in the hirsel.ai/assets package.
 COMPRESSIBLE_EXTENSIONS = frozenset({
     'html', 'htm', 'css', 'js', 'mjs', 'json', 'map', 'wasm', 'svg', 'txt',
 })
@@ -74,7 +73,6 @@ class PrepareResult:
 
 
 def gzip_bytes(data):
-    """Deterministic gzip matching `gzip -n` (empty filename, mtime=0)."""
     destination = io.BytesIO()
     with gzip.GzipFile(filename='', fileobj=destination, mode='wb', mtime=0) as output:
         output.write(data)
@@ -82,7 +80,6 @@ def gzip_bytes(data):
 
 
 def _name_parts(base):
-    """Match std.path.name_parts in core/std/path.hirsel."""
     dot = base.rfind('.')
     if dot <= 0:
         return base, None
@@ -90,13 +87,11 @@ def _name_parts(base):
 
 
 def is_compressible(path):
-    """Match the compressible flag of file_type() in the hirsel.ai/assets package."""
     _, ext = _name_parts(path.name)
     return ext is not None and ext.lower() in COMPRESSIBLE_EXTENSIONS
 
 
 def fingerprint(path, digest):
-    """Use the same alias naming as the hirsel.ai/assets package."""
     stem, ext = _name_parts(path.name)
     suffix = '-' + digest[:8]
     if stem.endswith(suffix):
@@ -355,7 +350,6 @@ def _parse_importmaps(html_path, scanner):
 
 
 def _tarjan_scc(nodes, edges):
-    """Return strongly connected components in reverse topological order (sinks first)."""
     index_counter = 0
     indices = {}
     lowlinks = {}
@@ -401,7 +395,6 @@ def _apply_replacements(text, edits):
 
 
 def _rewrite_module_graph(raw_files, mount_segments):
-    """Resolve ES module graphs for every HTML entry, rewrite modules & HTML, and return final bytes."""
     js_specifiers = {}
     html_scanners = {}
     html_importmaps = {}
@@ -542,7 +535,6 @@ def _rewrite_module_graph(raw_files, mount_segments):
                 if len(targets) == 1:
                     target = next(iter(targets))
                     if target in scc_set:
-                        # In-SCC edge stays mapped via the HTML import map.
                         continue
                     edits.append((start, end, js_string_literal(fingerprinted_urls[target])))
                 else:
@@ -691,7 +683,6 @@ def _rewrite_module_graph(raw_files, mount_segments):
 
 
 def _split_input_sidecars(all_files):
-    """Separate compressible .gz sidecars matching gzip_sidecar() in the hirsel.ai/assets package."""
     assets = {}
     sidecars = {}
     for path, data in sorted(all_files.items()):
@@ -706,7 +697,6 @@ def _split_input_sidecars(all_files):
 
 
 def prepare_directory(src_dir, out_dir, *, mount='/', gzip_sidecars=False):
-    """Rewrite ES module graphs from src_dir into out_dir for the hirsel.ai/assets package's assets.from_dir."""
     if not src_dir.is_dir():
         raise ValueError(f'source asset directory does not exist: {src_dir}')
     src_resolved = src_dir.resolve()

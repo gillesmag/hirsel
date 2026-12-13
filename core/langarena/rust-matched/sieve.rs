@@ -1,6 +1,4 @@
-// Reviewed-by: langs-text-921 2026-11-13; byte flags, sqrt bound, checked multiples and u64 odd-prime count/last scan match; compile with overflow checks.
-// Conversion parity delta reviewed by langs-text-921 2026-11-13: truncate then half-open float bounds, unsigned Fannkuch/matching checked index sites, u32 Mandelbrot counter; approval scoped to this delta.
-// Matches sieve.hirsel: byte flags, sqrt limit, odd count scan, checked indexing.
+// Reviewed-by: langs-text-921
 #[allow(dead_code)]
 mod support;
 fn run(c: &support::Config) -> u32 {

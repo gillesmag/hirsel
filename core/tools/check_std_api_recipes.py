@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Compile std API recipes as external consumers.
-
-The Markdown recipes are examples for application code, not declarations inside std.
-This harness therefore places every usage fence in a small consumer package that depends
-on std and checks it with --source-std. Declaration fences are not consumer code.
-"""
-
 import argparse
 import pathlib
 import subprocess
@@ -99,8 +92,6 @@ def consumer_module(key, source):
         prefix, suffix = FRAGMENTS[key]
         return prefix + source + suffix
     if key == "config.md:1" and source.lstrip().startswith("fn main("):
-        # The documented application supplies `run`; the empty stderr write gives this
-        # consumer wrapper the waits effect that the documented entry honestly declares.
         return (
             "fn run(port: u16, verbose: bool, tags: List[String], level: telemetry.Level, inputs: List[String]) -> Result[(), String] { Ok(()) }\n"
             "fn recipe(e: Env, a: Args, err: Stderr) -> Result[(), String] waits {\n"

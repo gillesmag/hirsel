@@ -1,7 +1,3 @@
-//! Idiomatic twin of core/programs/m2b/table `bench(100000)`: n rows put into a
-//! HashMap<u64, Account>, each encoded in key order into one buffer with the same
-//! hand codec (id, balance, owner length as little-endian u64, then owner bytes),
-//! then all decoded back. Prints the same checksum: the sum of id + owner length.
 use std::collections::HashMap;
 
 struct Account {

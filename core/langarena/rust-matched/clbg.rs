@@ -1,6 +1,4 @@
-// Reviewed-by: langs-text-921 2026-11-13; all four tasks match inline arrays/planets, PBM retained bytes, spectral vector phases and float/checksum order; compile with overflow checks.
-// Conversion parity delta reviewed by langs-text-921 2026-11-13: truncate then half-open float bounds, unsigned Fannkuch/matching checked index sites, u32 Mandelbrot counter; approval scoped to this delta.
-// Matches clbg.hirsel Fannkuchredux: inline arrays, identical permutation/flip order.
+// Reviewed-by: langs-text-921
 #[allow(dead_code)]
 mod support;
 fn fannkuchredux(n: usize) -> (i32, i32) {

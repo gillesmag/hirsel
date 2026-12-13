@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check recursive growth refusals and the compiler memory bound for a finite Platform route."""
+"""Check recursive growth refusals and compiler memory bounds."""
 import argparse
 import json
 import os
@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def directory_route(compiler, runtime, directory):
-    """Two first routes must start one Directory child and shut it down."""
     from store_tests import inputs
 
     corpus = inputs(ROOT, tests=True, package='platform')
@@ -34,8 +33,6 @@ def directory_route(compiler, runtime, directory):
                '--grant', 'Env=HIRSEL_TEST_SIM_SEED',
                '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535',
                '--laws', '--exact', law, '--test-timeout', '300', '--rerun', '--json']
-    # The checked products and native objects share the launcher's cache disk.
-    # Give both an empty store for every run.
     # Keep the Places listener within sockaddr_un's path bound under Buck.
     socket_root = '/dev/shm' if Path('/dev/shm').is_dir() else '/tmp'
     with (tempfile.TemporaryDirectory(dir=os.environ.get('HIRSEL_TEST_CACHE_ROOT', '/tmp'),
@@ -64,7 +61,6 @@ def main():
     parser.add_argument('--record-runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_RECORD_ARCHIVE'))
     parser.add_argument('--installed', type=Path, default=os.environ.get('HIRSEL_RUNNER_TEST_INSTALL'))
     parser.add_argument('--only', choices=['forest', 'function', 'route'])
-    # The combined core gate asks every harness for serial bodies; accept exactly that.
     parser.add_argument('--test-threads', type=int, choices=[1], default=1)
     args = parser.parse_args()
     if args.only in (None, 'route') and args.installed is None:
@@ -81,8 +77,6 @@ def main():
             packages = [core_package, dict(package=package, dependencies=[core], sources=[
                 dict(file=str(path), modules=['types'], signatures=False)])]
             if not build:
-                # The instantiating use is in another package. The diagnostic must
-                # name the definition's payload, not this use or a resource limit.
                 use = directory / 'use.hirsel'
                 use.write_text('type Forest { nests: List[growth.types.Nest[u64]] }')
                 packages.append(dict(package=dict(name='app', version='1'), dependencies=[core, package],

@@ -1,12 +1,3 @@
-"""L31 no_secret_at_rest and L68 jwt_no_token_at_rest (RUNNER-SPEC §8, §15.10): byte searches
-of a disk store after credential-bound calls.
-
-L68: 
-Each run mints a fresh P-256 key and an ES256 token with openssl, with hand-written claims and a
-random marker claim. After the harness's bound calls and checkpoint, no file in the store
-directory, and nothing the harness printed, holds the token's payload or signature segment, the
-marker, or the key's x or y (base64url or raw).
-"""
 import base64
 import json
 import os
@@ -28,7 +19,6 @@ def b64(data):
 
 
 def der_ints(der):
-    """The two INTEGERs of a DER ECDSA-Sig-Value (RFC 3279), as 32-byte big-endian values."""
     assert der[0] == 0x30
     at = 3 if der[1] & 0x80 else 2
     out = []
@@ -41,7 +31,6 @@ def der_ints(der):
 
 
 def mint(work):
-    """A JWKS document, the token, and the byte strings L68 searches for."""
     key = work / 'l68-key.pem'
     subprocess.run(['openssl', 'genpkey', '-algorithm', 'EC', '-pkeyopt', 'ec_paramgen_curve:P-256', '-out', str(key)],
                    check=True, capture_output=True)
@@ -134,9 +123,6 @@ def crash_part(args, root, work, engine, name, inputs_path, stop_cases, part):
     rows = []
     if part in cases:
         entry, scenarios, count_only = cases[part]
-        # Operated-Place crash fixtures fund the Directory Store floor, Front Unit,
-        # Serve Unit (including its own default 16 MiB launch n_place registration),
-        # and (for deadline) two 1 MiB socket client workers (~81-83 MiB total).
         limit = 128 * 1024 * 1024 if part in ('activation', 'deadline') else CRASH_LIMIT
         rows.extend(run_crashes(root, args.compiler, args.crash_runtime, args.cc, inputs_path, build, engine,
                                 entry=entry, adapter='runner_crash.c', scenarios=scenarios, count_only=count_only, limit=limit))
@@ -173,7 +159,6 @@ ADMISSION_PART_GROUPS = {
                              'repair_coalesced', 'repair_one_unsent', 'join_waits'),
 }
 SUBS_PART_NAMES = ('r1-subs-a', 'r1-subs-b')
-# Fixed groups balanced by measured release evaluator time per law.
 FAST_EVAL_CALL_GROUPS = (
     ('duplicate_own_reply', 'repair_delivered'),
     ('query_as_caller', 'release_digest', 'subs_wired'),
@@ -196,22 +181,9 @@ R1_CRASH_LAWS = {
     'l61-events': 'release_after_durable_sigkill_events',
     'l61-sessions': 'release_after_durable_sigkill_sessions',
 }
-# The Runner Front's laws (NW-FR3): every `@test` in runner-front-<name>-law.hirsel, run by
-# `hirsel test core/programs/runner` so each keeps its package grants, root limit and Secret.
-# `--part front-<name>` runs one file. FRONT_GROUPS (file, group, engine) sets laws apart on one
-# engine: `--part front-<name>-<group>` runs the group, and `--part front-<name>` leaves it out on
-# that engine, so an evaluator known red names one cause and a slow law gets its own leaf.
 FRONT_FILES = ('h2', 'h3', 'route', 'edge', 'fairness', 'row', 'h3-early', 'link')
 FRONT_ENGINES = ('evaluator', 'cranelift')
-# The capability types the evaluator models for a test (hirsel-core-driver test_eval.rs
-# MODEL_GRANTS, docs/spec/cli.md "Test engines"). A law that takes another never runs on the
-# evaluator: it is in no evaluator leaf, and a file with no other law has none.
 EVALUATOR_GRANTS = frozenset({'Clock', 'Random', 'Tasks'})
-# threads: the evaluator runs each task on a thread with a 16 MiB stack, counted against the 4 GiB
-# memory limit (hirsel-guard's RLIMIT_DATA), so these laws' few hundred live tasks stop it with
-# HostMemory.
-# idle: one law that takes about 370 s on the evaluator, alone so its file's leaf stays under 5 min
-# (about 5 s on Cranelift and LLVM, where a served port indexes its queued calls and notices).
 FRONT_GROUPS = {
     ('h3', 'threads', 'evaluator'): ('front_h3_edge_cold_stream_wave',),
     ('edge', 'threads', 'evaluator'): ('edge_slim_idle_connections_and_cap',),
@@ -245,7 +217,6 @@ def split_subs(subs):
 
 
 def case_refusal(part, cases, partitions, calls):
-    """Why `--case` cannot narrow `--part`, or None. A selector outside the part fails loudly."""
     laws = {law for _, law in partitions.get(part, ())}
     if unknown := sorted(set(cases) - laws):
         return f'--case {", ".join(unknown)} names no law of --part {part}; its laws: {", ".join(sorted(laws))}'
@@ -307,17 +278,12 @@ FRONT_TEST = re.compile(r'^@test\n(?:pub )?fn ([a-z_0-9]+)\(([^)]*)\)', re.M)
 
 
 def front_laws(root, name):
-    """Each `@test` law of runner-front-<name>-law.hirsel, in source order, with the
-    capability types of its parameters."""
     text = (root / f'core/programs/runner/runner-front-{name}-law.hirsel').read_text()
     return {law: frozenset(p.split(':')[1].strip() for p in params.split(',') if p.strip())
             for law, params in FRONT_TEST.findall(text)}
 
 
 def front_selection(root, part, cases, engine):
-    """(file, law) pairs `--part` runs on `engine`, narrowed to `cases` when given. A FRONT_GROUPS
-    group runs as its own part; `front-<name>` leaves out the file's groups for `engine`. On the
-    evaluator only laws whose parameters are all EVALUATOR_GRANTS run."""
     groups = {f'front-{name}-{group}': (name, laws) for (name, group, _), laws in FRONT_GROUPS.items()}
     if part in groups:
         name, laws = groups[part]
@@ -339,7 +305,6 @@ def front_selection(root, part, cases, engine):
 
 
 def front_part(args, part):
-    """Run the selected Front laws once per engine; each must execute and pass."""
     root = args.root.resolve()
     engines = args.backend or FRONT_ENGINES
     rows = []
@@ -382,7 +347,6 @@ def c_compiler(args):
 
 
 def counting_cc(args, root, inputs_path, name, want=0, placement=None):
-    """A --cc wrapper that links core/tools/runner_count.c as the program's event sink."""
     cc = c_compiler(args)
     work = inputs_path.parent.absolute()
     support = work / f'count_{name}.o'

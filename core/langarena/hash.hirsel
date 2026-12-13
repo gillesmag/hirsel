@@ -1,5 +1,4 @@
-// kostya/LangArena 3c9f84d benchmarks/buffer_hash_{benchmark,crc32,sha256}.rs.
-// SHA256 deliberately preserves upstream's SimpleSHA256 rolling hash.
+// Preserves SimpleSHA256 rolling hash (not cryptographic SHA-256).
 fn crc32(data: Bytes) -> u32 {
     let mut crc: u32 = 0xffffffff
     for b in data {

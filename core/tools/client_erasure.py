@@ -1,25 +1,13 @@
-"""CAP-9 erasure gate: a plain client artifact contains no Tap machinery.
-
-Two checks, both usable on any language's artifacts:
-
-* `graph` resolves the import graph of emitted JavaScript from its entry files, without a
-  bundler, and scans every reached file.
-* `scan` reads compiled artifacts (object files, libraries, executables) as bytes.
-
-Each takes a positive Tap artifact. Every needle must occur there, so a needle that no
-longer names real Tap machinery fails the gate instead of passing it silently.
-"""
+"""Verify plain client artifacts contain no Tap machinery."""
 import argparse
 import json
 from pathlib import Path
 import re
 import sys
 
-# Names that exist only in the TypeScript Tap product, and the callbacks 4A deleted.
 TS_TAP = ('hirsel.tap.v1', 'hirsel.repro.v1', 'exportRepro', 'callTimings', 'TappedClient',
           'CaptureEscalation', 'enqueuedAt', 'admittedAt', 'outcomeAt')
 TS_DELETED = ('onDiagnostic', 'onCallTiming', 'onRecovered', 'onHttpRecovered', 'onState', 'timeCall')
-# Symbol and string fragments that exist only in the Swift Tap product.
 SWIFT_TAP = ('hirsel.tap.v1', 'hirsel.repro.v1', 'TapRecorder', 'installTap', 'tapHook')
 
 IMPORT = re.compile(r'''(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)(['"])([^'"\n]+)\1''')
@@ -30,7 +18,6 @@ class Erasure(ValueError):
 
 
 def resolve(specifier, importer, packages):
-    """The file a specifier names, or None for a platform or third-party module."""
     if specifier.startswith('.'):
         return (importer.parent / specifier).resolve()
     for name, root in packages.items():
@@ -45,7 +32,6 @@ def resolve(specifier, importer, packages):
 
 
 def graph(entries, packages=None):
-    """Every JavaScript file reachable from `entries` through static and dynamic imports."""
     packages = {name: Path(root) for name, root in (packages or {}).items()}
     seen, todo = set(), [Path(entry).resolve() for entry in entries]
     while todo:
@@ -73,7 +59,6 @@ def hits(files, needles):
 
 
 def check(plain, tap, erased, positive, *, what):
-    """`plain` holds none of `erased`; `tap` holds each of `positive`."""
     present = hits(tap, positive)
     missing = [needle for needle in positive if needle not in present]
     if missing:

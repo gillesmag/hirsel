@@ -1,10 +1,3 @@
-//! Idiomatic twin of core/programs/m2b/replay `bench(100000)`: n calls of `double`
-//! on k's 8 little-endian bytes recorded into a `Vec<Entry>`, then all replayed by
-//! re-execution and compared with the entry at the cursor. An entry owns copies of
-//! the callee's name (Rust has no code identity; `type_name_of_val` stands in), the
-//! argument and the outcome (tag 0 plus the result bytes), as the Hirsel journal does.
-//! Prints the same checksum: the entry count plus the first outcome byte of each
-//! replayed call.
 use std::any::type_name_of_val;
 
 struct Entry {

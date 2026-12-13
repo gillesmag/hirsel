@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One serial sample per I/O side/profile with exact parity and mandatory M2 flags."""
+"""Sample I/O workloads with exact parity."""
 import argparse
 import hashlib
 import json
@@ -122,7 +122,6 @@ def main():
             if operation == 'read':
                 command.extend(['--dir', str(host)])
             if engine == 'llvm':
-                # The line reader and writer use fixed 4 KiB buffers.
                 command.extend(['--release', '--set', f'build.root_limit={1 << 20}'])
             build = checked(command)
             (out / f'{engine}-{operation}.build.json').write_bytes(build.stdout)

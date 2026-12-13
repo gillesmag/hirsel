@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Behavioral fixtures for milestone stage and exact-observation reporting."""
 import argparse
 import json
 import os
@@ -192,8 +191,6 @@ print(json.dumps({'v': 2, 'command': 'test', 'exit': 0, 'result': {'linked': Tru
         self.assertEqual(rows[1]['variant'], 'libraries')
         self.assertTrue(rows[1]['built'])
         self.assertEqual(self.compiler.with_suffix('.count').read_text(), 'build\n')
-        # The oracle is independent fixture data, including status 7 and a file.
-        # Each changed observation must turn the same accepted program red.
         for suffix, wrong in [('stdout', b'wrong'), ('stderr', b'error'), ('exit', b'8')]:
             expected = self.corpus / f'EXPECTED/first.{suffix}'
             original = expected.read_bytes()
@@ -220,8 +217,6 @@ print(json.dumps({'v': 2, 'command': 'test', 'exit': 0, 'result': {'linked': Tru
             'sources: [("values.hirsel", "values")], dependencies: [])')
         source = std / 'values.hirsel'
         source.write_text('pub fn value() -> u64 { 7u64 }')
-        # The fake compiler's refusal is input driven, so including this fixture
-        # would make the standing library row red, as the real OWN-9 test did.
         (std / 'tests/refused.hirsel').write_text('// expected refusal OWN-9')
         original = self.compiler.read_text()
         image = """    inputs=json.loads(pathlib.Path(args[args.index('--inputs')+1]).read_text())
@@ -236,7 +231,6 @@ print(json.dumps({'v': 2, 'command': 'test', 'exit': 0, 'result': {'linked': Tru
         row = self.rows()[1]
         self.assertTrue(row['checked'])
         self.assertTrue(row['built'])
-        # The same refusal in a published source must still fail the image row.
         source.write_text('// expected refusal OWN-9')
         row = self.rows()[1]
         self.assertFalse(row['checked'])
@@ -248,7 +242,6 @@ print(json.dumps({'v': 2, 'command': 'test', 'exit': 0, 'result': {'linked': Tru
 
     def test_empty_output_and_wrapper_only_closures_are_not_built(self):
         original = self.compiler.read_text()
-        # Even exact output cannot qualify a wrapper-only closure as the workload.
         self.compiler.write_text(original.replace("'bodies': 2", "'bodies': 1"))
         row = self.rows()[0]
         self.assertFalse(row['built'])
@@ -262,8 +255,6 @@ print(json.dumps({'v': 2, 'command': 'test', 'exit': 0, 'result': {'linked': Tru
         row = self.rows()[0]
         self.assertTrue(row['built'])
         self.assertEqual(row['passed'], 2)
-        # A successful child that prints nothing also loses built status.
-        # Only the second case is empty, so earlier successes must be discarded.
         emit = "print(pathlib.Path(sys.argv[1]).read_text().strip()+os.environ['M1_CASE'])"
         conditional = emit + " if not sys.argv[1].endswith('second') else None"
         self.compiler.write_text(original.replace(emit, conditional))
@@ -280,7 +271,6 @@ print(json.dumps({'v': 2, 'command': 'test', 'exit': 0, 'result': {'linked': Tru
         self.assertEqual(row['passed'], 0)
         self.assertEqual(row['first_failure'], 'first')
         self.assertIn('runner assertion at second', row['stopped'])
-        # Cases with an empty oracle remain legitimate observations.
         for name in ['first', 'second']:
             (self.corpus / f'EXPECTED/{name}.stdout').write_bytes(b'')
         self.compiler.write_text(original.replace(emit, 'pass'))
@@ -324,7 +314,6 @@ print(json.dumps({'v': 2, 'command': 'test', 'exit': 0, 'result': {'linked': Tru
         self.assertIn('resource literals are not built | 1 | 1 |', census_table(rows))
         self.assertIn('generic definitions are not built | 0 | 2 |', census_table(rows))
         self.assertIn('| cranelift | 1 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 |', gap_table(rows))
-        # Builtin container and channel gaps need their source callee to route correctly.
         for expression, owner in [('list.len(xs)', 'A1'), ('channel.try_send(tx, x)', 'writers/sequences/regions/tasks')]:
             operation = gap('this generic core operation is not built', 0)
             operation['primary']['span']['end'] = len(expression)
@@ -342,7 +331,6 @@ print(json.dumps({'v': 2, 'command': 'test', 'exit': 0, 'result': {'linked': Tru
         self.assertEqual(gap_sites([], first_stops=[missing])[0]['slice'], 'A1')
         missing['primary']['module'] = 'core@1/host'
         self.assertEqual(gap_sites([], first_stops=[missing])[0]['slice'], 'writers/sequences/regions/tasks')
-        # Same source span with a different gap message remains one site per slice.
         rows[0]['incomplete'].append(gap('calls to generic functions are not built', 12))
         self.assertEqual(len(gap_sites(rows[0]['incomplete'])), 3)
         self.assertIn('calls to generic functions are not built | 0 | 1 |', census_table(rows))

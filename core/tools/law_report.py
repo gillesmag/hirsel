@@ -1,12 +1,8 @@
-"""Phase records and final test results from a law board invocation."""
-
 from collections import Counter
 from heapq import nlargest
 import json
 
 
-# Earlier phases take precedence when the compiler and workers overlap. The
-# raw intervals retain concurrent work and the full duration of each phase.
 TIMING_ORDER = (
     "pass_cache", "codegen", "link", "compile_check", "refusal_cases", "discovery",
     "test_planning", "request_setup", "test_preparation", "body", "worker_startup",
@@ -17,7 +13,6 @@ SLOWEST_LOOKUPS = 32
 
 
 def read_test_report(path):
-    """Read the flushed prefix even if the last record was interrupted."""
     report = {}
     phases = []
     with path.open("rb") as stream:

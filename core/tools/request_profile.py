@@ -1,16 +1,5 @@
 #!/usr/bin/env python3
-"""Where a request's instructions go: one `perf record --call-graph dwarf`
-sample of a request-cost row, classified by stage.
-
-    python3 core/tools/request_profile.py ROW --compiler HIRSEL --runtime RT --out DIR [--period N]
-
-ROW is `edit` (the suite with `let _ = 0u8` in dispatch, over a store holding
-the unedited suite's build), `no-change` (the unedited suite again over that
-store) or `hello` (a fresh program over a store holding another program's
-build). The rows are request_cost.py's. Each sample is classified by the first
-frame, leaf to root, that matches a rule in STAGES; the compiler's samples are
-reported as shares, with the linker child's separately.
-"""
+"""Profile request-cost instructions by compiler stage."""
 import argparse
 import collections
 import json
@@ -25,8 +14,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'core/tools'))
 import request_cost  # noqa: E402
 
-# Stage, then a pattern over a demangled frame. The first rule a frame
-# matches names it; the first named frame, leaf to root, names the sample.
 STAGES = [
     ('toolchain observe (re-hash)', r'tool_inputs::observe'),
     ('link: open_objects', r'native::open_objects'),
@@ -72,8 +59,6 @@ def hello_inputs(out, name):
 
 
 def run(argv, out, log, tools):
-    """One capped request with request_cost's environment: one job, 2 GiB, the
-    pinned LLVM and link kit, and private caches."""
     env = dict(os.environ, HIRSEL_JOBS='1', HIRSEL_MEMORY_LIMIT='2G', LLVM_SYS_231_PREFIX=tools['llvm'],
                HIRSEL_LINK_KIT=tools['kit'], LD_LIBRARY_PATH=tools['llvm'] + '/lib',
                XDG_CACHE_HOME=str(out / 'xdg-cache'), XDG_DATA_HOME=str(out / 'xdg-data'))
@@ -85,7 +70,6 @@ def run(argv, out, log, tools):
 
 
 def frames(data, *, env=None):
-    """Each sample as (command, [frame leaf to root])."""
     raw = subprocess.run(['perf', 'script', '-i', str(data), '-F', 'comm,ip,sym'], capture_output=True,
                          text=True, env=env, check=True).stdout
     raw = subprocess.run(['rustfilt'], input=raw, capture_output=True, text=True, check=True).stdout

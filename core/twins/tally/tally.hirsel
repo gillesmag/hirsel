@@ -1,6 +1,3 @@
-// The Hirsel side of the tally twin (tally.rs): four tasks each add 1 N times to their
-// own std.tally handle's partial with `update`; finish folds the four partials and main
-// prints the total. The measurement substitutes N.
 const N: u64 = 250000
 
 type AppError = Io(WriteError) | Mem(Capacity) | Issue(std.tally.HandleError) | Join(JoinError)
