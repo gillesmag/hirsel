@@ -1,0 +1,201 @@
+// Checking an observed run against its independent expectation. An observer
+// reports what the run it consumed actually did; agreement between engines
+// never stands in for this check.
+
+/// What a run did: its result or full cause chain, and the resource ids it
+/// cleaned in order.
+pub type Observed: key {
+    got: Got,
+    cleaned: List[u64],
+}
+
+pub type Got: key = Returned(choices.Value) | Failed(List[expect.Raised])
+
+/// Why an observation fails its expectation.
+pub type Mismatch: key =
+// The expectation states nothing checkable.
+    EmptyExpectation
+    // A value returned where failure was expected, or the reverse.
+    | Kind
+    // The returned value differs.
+    | Value
+    // The cause chain has a different length.
+    | CauseCount(want: u64, got: u64)
+    // The cause at this position differs; position 0 is the primary.
+    | CauseAt(u64)
+    // The cause at this position was raised at another site.
+    | SiteAt(u64)
+    // The same resources were cleaned in another order.
+    | CleanupOrder
+    // Other resources, or another number of them, were cleaned.
+    | CleanupSet
+    // The unwound count lies outside its relation.
+    | CleanupBound
+
+/// A cause whose site varies by build: Stack's refusal depth and an
+/// exhausted step's position are not fixed by the source.
+fn site_free(c: expect.Cause) -> bool {
+    match c {
+        Stack => true,
+        OutOfTime => true,
+        _ => false,
+    }
+}
+
+fn count(xs: List[u64], x: u64) -> u64 {
+    let mut k: u64 = 0
+    for y in xs {
+        if y == x {
+            k += 1
+        }
+    }
+    k
+}
+
+fn permutation(a: List[u64], b: List[u64]) -> bool {
+    if list.len(a) != list.len(b) {
+        return false
+    }
+    for x in a {
+        if count(a, x) != count(b, x) {
+            return false
+        }
+    }
+    true
+}
+
+fn causes(want: List[expect.Raised], got: List[expect.Raised]) -> Result[(), Mismatch] {
+    let n = list.len(want)
+    let m = list.len(got)
+    let mut i: u64 = 0
+    while i < n && i < m {
+        if want[i].cause != got[i].cause {
+            return Error(CauseAt(i))
+        }
+        if !site_free(want[i].cause) && want[i].site != got[i].site {
+            return Error(SiteAt(i))
+        }
+        i += 1
+    }
+    if n != m {
+        return Error(CauseCount(want: n, got: m))
+    }
+    Ok(())
+}
+
+fn cleaned(want: expect.Cleaned, got: List[u64]) -> Result[(), Mismatch] {
+    match want {
+        Exactly(ids) => {
+            if ids == got {
+                Ok(())
+            } else if permutation(ids, got) {
+                Error(CleanupOrder)
+            } else {
+                Error(CleanupSet)
+            }
+        },
+        Unwound(id: id, least: least, most: most) => {
+            if count(got, id) != list.len(got) {
+                return Error(CleanupSet)
+            }
+            let k = list.len(got)
+            if k < least || k > most {
+                return Error(CleanupBound)
+            }
+            Ok(())
+        },
+    }
+}
+
+/// Whether `got` meets `want`. A result, the cause chain and the cleanup
+/// order are each checked; a shared returned value discharges no cleanup.
+pub fn check(want: expect.Expectation, got: Observed) -> Result[(), Mismatch] {
+    match want.want {
+        Causes(cs) => {
+            if list.len(cs) == 0 {
+                return Error(EmptyExpectation)
+            }
+        },
+        Returns(_) => {},
+    }
+    match want.want {
+        Returns(v) => match got.got {
+            Returned(w) => {
+                if v != w {
+                    return Error(Value)
+                }
+            },
+            Failed(_) => return Error(Kind),
+        },
+        Causes(cs) => match got.got {
+            Failed(gs) => causes(cs, gs)?,
+            Returned(_) => return Error(Kind),
+        },
+    }
+    cleaned(want.cleaned, got.cleaned)
+}
+
+/// Why a selection of cases cannot be run as a law.
+pub type Unselected: key =
+// No case at all: a zero-case success is refused.
+    NoCases
+    // A family that needs a task stack has no stack case.
+    | NoStackCases(choices.Family)
+    // A case that needs a task stack is not marked for one.
+    | Unmarked(u64)
+
+/// The indices of `cases` that run on a real task stack, for a selection of
+/// family `f`. An empty selection, a stack case left unmarked, and a
+/// Recursion selection with no stack list are each refused.
+pub fn stack_list(f: choices.Family, cases: List[choices.Case]) -> Result[List[u64], Unselected] {
+    if list.len(cases) == 0 {
+        return Error(NoCases)
+    }
+    let mut out: List[u64] = list.new()
+    let mut i: u64 = 0
+    for c in cases {
+        if choices.family_of(c.choice) == Recursion && !c.stack {
+            return Error(Unmarked(i))
+        }
+        if c.stack {
+            list.push(mut out, i)
+        }
+        i += 1
+    }
+    if f == Recursion && list.len(out) == 0 {
+        return Error(NoStackCases(f))
+    }
+    Ok(out)
+}
+
+// Text for diagnostics.
+
+pub fn observed_text(o: Observed) -> String {
+    let got = match o.got {
+        Returned(v) => "returned \(choices.value_text(v))",
+        Failed(cs) => "failed [\(expect.causes_text(cs))]",
+    }
+    "\(got), cleaned [\(expect.ids_text(o.cleaned))]"
+}
+
+pub fn mismatch_text(m: Mismatch) -> String {
+    match m {
+        EmptyExpectation => "empty expectation",
+        Kind => "result kind",
+        Value => "returned value",
+        CauseCount(want: w, got: g) => "cause count \(g), want \(w)",
+        CauseAt(i) => "cause \(i)",
+        SiteAt(i) => "site of cause \(i)",
+        CleanupOrder => "cleanup order",
+        CleanupSet => "cleanup set",
+        CleanupBound => "cleanup bound",
+    }
+}
+
+pub fn unselected_text(u: Unselected) -> String {
+    match u {
+        NoCases => "no cases",
+        NoStackCases(f) => "no stack cases for \(choices.family_name(f))",
+        Unmarked(i) => "case \(i) needs a task stack",
+    }
+}

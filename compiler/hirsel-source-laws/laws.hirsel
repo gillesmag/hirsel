@@ -1,0 +1,750 @@
+// Laws of the source-law cases. Every expected value below is derived by
+// hand from the language rules (checked arithmetic, ordered cause chains,
+// inner-to-outer cleanup) or, for the historical seeds, from a separate port
+// of the historical generator's draw order. None is pasted from a run of
+// render or expect.
+
+fn v(m: u64) -> choices.Value {
+    choices.nat(m)
+}
+
+fn neg(m: u64) -> choices.Value {
+    choices.minus(m)
+}
+
+fn single(c: choices.Choice, x: choices.Value) -> choices.Case {
+    choices.Case(choice: c, args: [x], limit: Ample, stack: false)
+}
+
+fn run(c: choices.Choice, take args: List[choices.Value], limit: choices.Limit) -> choices.Case {
+    let stack = choices.family_of(c) == Recursion
+    choices.Case(choice: c, args: take args, limit: limit, stack: stack)
+}
+
+fn words(ws: List[u64]) -> List[choices.Value] {
+    let mut out: List[choices.Value] = list.new()
+    for w in ws {
+        list.push(mut out, v(w))
+    }
+    out
+}
+
+fn raised(cause: expect.Cause, take site: String) -> expect.Raised {
+    expect.Raised(cause: cause, site: take site)
+}
+
+fn division() -> expect.Raised {
+    raised(Division, "R.drop")
+}
+
+fn returns(cs: choices.Case, value: choices.Value, take cleaned: List[u64]) -> Result[(), String] {
+    let want = expect.Expectation(want: Returns(value), cleaned: Exactly(take cleaned))
+    same(cs, want)
+}
+
+fn fails(
+    cs: choices.Case,
+    take causes: List[expect.Raised],
+    take cleaned: expect.Cleaned,
+) -> Result[(), String] {
+    let want = expect.Expectation(want: Causes(take causes), cleaned: take cleaned)
+    same(cs, want)
+}
+
+fn same(cs: choices.Case, want: expect.Expectation) -> Result[(), String] {
+    let got = expect.of(cs)
+    if got != want {
+        return Error(
+            "expected \(expect.text(want)) for \(choices.case_text(cs)), model gave \(expect.text(got))",
+        )
+    }
+    Ok(())
+}
+
+fn none() -> List[u64] {
+    list.new()
+}
+
+/// The observation a correct engine reports for `want`, built by hand from
+/// the same fields so a control can mutate exactly one of them.
+fn observed(take got: judge.Got, take cleaned: List[u64]) -> judge.Observed {
+    judge.Observed(got: take got, cleaned: take cleaned)
+}
+
+fn mismatch(
+    want: expect.Expectation,
+    got: judge.Observed,
+    class: judge.Mismatch,
+) -> Result[(), String] {
+    match judge.check(want, got) {
+        Ok(
+            (),
+        ) => Error(
+            "accepted \(judge.observed_text(got)) against \(expect.text(want)); wanted \(judge.mismatch_text(class))",
+        ),
+        Error(m) => if m == class {
+            Ok(())
+        } else {
+            Error(
+                "\(judge.mismatch_text(m)) for \(judge.observed_text(got)); wanted \(judge.mismatch_text(class))",
+            )
+        },
+    }
+}
+
+fn agrees(want: expect.Expectation, got: judge.Observed) -> Result[(), String] {
+    match judge.check(want, got) {
+        Ok(()) => Ok(()),
+        Error(
+            m,
+        ) => Error(
+            "\(judge.mismatch_text(m)) for \(judge.observed_text(got)) against \(expect.text(want))",
+        ),
+    }
+}
+
+/// bug: A family is missing from the inventory or out of the historical order,
+/// or an unported family yields an empty case set that would pass.
+/// oracle: the historical generator's 17-shape order; four families are ported.
+@test
+fn inventory_has_seventeen_families_and_refuses_pending_ones() -> Result[(), String] {
+    let fs = choices.families()
+    if list.len(fs) != 17 {
+        return Error("\(list.len(fs)) families")
+    }
+    let named: List[
+        (u64, choices.Family),
+    ] = [(0, Checked), (7, Both), (8, Arithmetic), (14, Drops), (15, Budget), (16, Recursion)]
+    for (i, f) in named {
+        if fs[i] != f {
+            return Error("family \(i) is \(choices.family_name(fs[i]))")
+        }
+    }
+    for f in fs {
+        if choices.staged(f) {
+            continue
+        }
+        match choices.seeded(f, 0) {
+            Ok(_) => return Error("pending \(choices.family_name(f)) produced seeded cases"),
+            Error(Pending(g)) => if g != f {
+                return Error("pending \(choices.family_name(f)) named \(choices.family_name(g))")
+            },
+        }
+        match choices.rows(f) {
+            Ok(_) => return Error("pending \(choices.family_name(f)) produced rows"),
+            Error(Pending(g)) => if g != f {
+                return Error("pending \(choices.family_name(f)) named \(choices.family_name(g))")
+            },
+        }
+    }
+    Ok(())
+}
+
+/// bug: Overflow is detected at the wrong edge, a wide product wraps, a
+/// signed minimum is mishandled, or an in-range result is off.
+/// oracle: SEM-1 checked arithmetic, each row worked by hand.
+@test
+fn checked_is_exact_in_range_and_overflow_outside() -> Result[(), String] {
+    let o = fn(n: u64) -> String {
+        "checked\(n)"
+    }
+    // u8: 255 + 1 leaves u8; 254 + 1 = 255.
+    fails(
+        single(CheckedOp(n: 1, t: U8, op: Add, lit: 1), v(255)),
+        [raised(Overflow, o(1))],
+        Exactly(none()),
+    )?
+    returns(single(CheckedOp(n: 1, t: U8, op: Add, lit: 1), v(254)), v(255), none())?
+    // u32: 0 - 1 leaves u32; 3 - 3 = 0.
+    fails(
+        single(CheckedOp(n: 2, t: U32, op: Sub, lit: 1), v(0)),
+        [raised(Overflow, o(2))],
+        Exactly(none()),
+    )?
+    returns(single(CheckedOp(n: 2, t: U32, op: Sub, lit: 3), v(3)), v(0), none())?
+    // u64: 0x5555555555555555 * 3 = 2^64 - 1 fits; one more is 2^64 + 2.
+    returns(
+        single(CheckedOp(n: 3, t: U64, op: Mul, lit: 3), v(6148914691236517205)),
+        v(18446744073709551615),
+        none(),
+    )?
+    fails(
+        single(CheckedOp(n: 3, t: U64, op: Mul, lit: 3), v(6148914691236517206)),
+        [raised(Overflow, o(3))],
+        Exactly(none()),
+    )?
+    fails(
+        single(CheckedOp(n: 3, t: U64, op: Mul, lit: 2), v(18446744073709551615)),
+        [raised(Overflow, o(3))],
+        Exactly(none()),
+    )?
+    // i8: -43 * 3 = -129 leaves i8; -42 * 3 = -126; -128 * 1 = -128.
+    fails(
+        single(CheckedOp(n: 4, t: I8, op: Mul, lit: 3), neg(43)),
+        [raised(Overflow, o(4))],
+        Exactly(none()),
+    )?
+    returns(single(CheckedOp(n: 4, t: I8, op: Mul, lit: 3), neg(42)), neg(126), none())?
+    returns(single(CheckedOp(n: 4, t: I8, op: Mul, lit: 1), neg(128)), neg(128), none())?
+    // i16: 32767 - 3 = 32764; -32766 - 3 = -32769 leaves i16; -1 + 2 = 1.
+    returns(single(CheckedOp(n: 5, t: I16, op: Sub, lit: 3), v(32767)), v(32764), none())?
+    fails(
+        single(CheckedOp(n: 5, t: I16, op: Sub, lit: 3), neg(32766)),
+        [raised(Overflow, o(5))],
+        Exactly(none()),
+    )?
+    returns(single(CheckedOp(n: 5, t: I16, op: Add, lit: 2), neg(1)), v(1), none())?
+    // i64: min - 1 leaves i64; max + 1 leaves i64; min + 3 = -(2^63 - 3); -2 + 2 = 0.
+    fails(
+        single(CheckedOp(n: 6, t: I64, op: Sub, lit: 1), neg(9223372036854775808)),
+        [raised(Overflow, o(6))],
+        Exactly(none()),
+    )?
+    fails(
+        single(CheckedOp(n: 6, t: I64, op: Add, lit: 1), v(9223372036854775807)),
+        [raised(Overflow, o(6))],
+        Exactly(none()),
+    )?
+    returns(
+        single(CheckedOp(n: 6, t: I64, op: Add, lit: 3), neg(9223372036854775808)),
+        neg(9223372036854775805),
+        none(),
+    )?
+    returns(single(CheckedOp(n: 6, t: I64, op: Add, lit: 2), neg(2)), v(0), none())?
+    // i64: -3074457345618258603 * 3 = -(2^63 + 1) leaves i64; one less in magnitude fits.
+    fails(
+        single(CheckedOp(n: 6, t: I64, op: Mul, lit: 3), neg(3074457345618258603)),
+        [raised(Overflow, o(6))],
+        Exactly(none()),
+    )?
+    returns(
+        single(CheckedOp(n: 6, t: I64, op: Mul, lit: 3), neg(3074457345618258602)),
+        neg(9223372036854775806),
+        none(),
+    )
+}
+
+/// bug: The exact product loses a carry between 32-bit columns, so a product
+/// of 2^96 or 2^64 reads as zero or in range.
+/// oracle: 2^48 * 2^48 = 2^96 and 2^32 * 2^32 = 2^64 leave u64;
+/// (2^32 - 1)(2^32 + 1) = 2^64 - 1 and -(2^48) * 2^15 = -(2^63) fit.
+@test
+fn exact_products_carry_across_every_column() -> Result[(), String] {
+    let p48: u64 = 281474976710656
+    let p32: u64 = 4294967296
+    if expect.checked(U64, Mul, v(p48), p48) != None {
+        return Error("2^96 fits u64")
+    }
+    if expect.checked(U64, Mul, v(p32), p32) != None {
+        return Error("2^64 fits u64")
+    }
+    if expect.checked(U64, Mul, v(p32 - 1), p32 + 1) != Some(v(18446744073709551615)) {
+        return Error("2^64 - 1")
+    }
+    if expect.checked(I64, Mul, neg(p48), 32768) != Some(neg(9223372036854775808)) {
+        return Error("-(2^63)")
+    }
+    if expect.checked(I64, Mul, v(p48), 32768) != None {
+        return Error("2^63 fits i64")
+    }
+    Ok(())
+}
+
+/// The bounds of `t` decide `x op lit` by comparison alone: a structurally
+/// different route from the limb arithmetic in expect.
+fn by_bounds(t: choices.Int, op: choices.Op, x: choices.Value, lit: u64) -> Option[choices.Value] {
+    let hi = choices.top(t)
+    let lo = choices.bottom(t)
+    let m = x.mag
+    match op {
+        Add => if x.neg {
+            if m > lit {
+                Some(neg(m - lit))
+            } else {
+                Some(v(lit - m))
+            }
+        } else if m > hi - lit {
+            None
+        } else {
+            Some(v(m + lit))
+        },
+        Sub => if x.neg {
+            if m > lo - lit {
+                None
+            } else {
+                Some(neg(m + lit))
+            }
+        } else if m >= lit {
+            Some(v(m - lit))
+        } else if lit - m > lo {
+            None
+        } else {
+            Some(neg(lit - m))
+        },
+        Mul => if x.neg {
+            if m > lo / lit {
+                None
+            } else {
+                Some(neg(m * lit))
+            }
+        } else if m > hi / lit {
+            None
+        } else {
+            Some(v(m * lit))
+        },
+    }
+}
+
+/// bug: The limb arithmetic misclassifies or miscomputes some edge row or
+/// seeded argument the hand cases above do not reach.
+/// oracle: bound comparisons over the same inputs, never the limb arithmetic.
+@test
+fn checked_agrees_with_bound_comparison_on_rows_and_seeds() -> Result[(), String] {
+    let mut cases = match choices.rows(Checked) {
+        Ok(take cs) => cs,
+        Error(_) => return Error("no Checked rows"),
+    }
+    let mut seed: u64 = 0
+    while seed < 64 {
+        match choices.seeded(Checked, seed) {
+            Ok(cs) => for c in cs {
+                list.push(mut cases, clone(c))
+            },
+            Error(_) => return Error("no Checked seed \(seed)"),
+        }
+        seed += 1
+    }
+    let mut checked: u64 = 0
+    let mut overflowed: u64 = 0
+    for c in cases {
+        let CheckedOp(n: _, t: t, op: op, lit: lit) = c.choice else {
+            return Error("non-Checked row \(choices.case_text(c))")
+        }
+        let want = by_bounds(t, op, c.args[0], lit)
+        if expect.checked(t, op, c.args[0], lit) != want {
+            return Error("\(choices.case_text(c)): bounds give \(option_text(want))")
+        }
+        if want == None {
+            overflowed += 1
+        }
+        checked += 1
+    }
+    // Both arms must be reached for the comparison to mean anything.
+    if overflowed == 0 || overflowed == checked {
+        return Error("\(overflowed) of \(checked) rows overflow")
+    }
+    Ok(())
+}
+
+/// bug: The finalizer's Division replaces or precedes the body's Overflow, is
+/// dropped, or a nonzero divisor's run drops its resource other than once.
+/// oracle: FAIL-10 keeps the primary cause and appends cleanup failures in order.
+@test
+fn both_orders_overflow_then_division_and_drops_once() -> Result[(), String] {
+    let c: choices.Choice = BothFail(n: 4, id: 9)
+    fails(single(c, v(0)), [raised(Overflow, "both4"), division()], Exactly([9]))?
+    returns(single(c, v(1)), v(0), [9])?
+    returns(single(c, v(7)), v(6), [9])?
+    returns(single(c, v(18446744073709551615)), v(18446744073709551614), [9])
+}
+
+/// bug: Cleanup runs outer to inner, skips a level after a failure, appends a
+/// Division per failure instead of per zero divisor, or a finalizer failure
+/// after a successful body is lost.
+/// oracle: FAIL-8 inner-to-outer cleanup; FAIL-9, FAIL-12 a failed drop on a
+/// normal exit starts propagation and cleanup continues.
+@test
+fn drops_clean_inner_to_outer_and_append_division_per_zero() -> Result[(), String] {
+    let sub: choices.Choice = Nested(n: 2, depth: 3, ids: [5, 6, 7], tail: SubOne)
+    let id: choices.Choice = Nested(n: 3, depth: 3, ids: [5, 6, 7], tail: Id)
+    // Inner zero: r2.d - 1 overflows, then 7 and 5 fail their finalizers.
+    fails(
+        run(sub, words([0, 1, 0]), Ample),
+        [raised(Overflow, "drops2"), division(), division()],
+        Exactly([7, 6, 5]),
+    )?
+    // No zero: 3 - 1 = 2, all three dropped in order.
+    returns(run(sub, words([1, 3, 3]), Ample), v(2), [7, 6, 5])?
+    // The body returns 7, then 6's finalizer fails alone.
+    fails(run(id, words([3, 0, 1]), Ample), [division()], Exactly([7, 6, 5]))?
+    // Every finalizer fails: three Divisions, inner first.
+    fails(
+        run(id, words([0, 0, 0]), Ample),
+        [division(), division(), division()],
+        Exactly([7, 6, 5]),
+    )?
+    // One level.
+    let one: choices.Choice = Nested(n: 4, depth: 1, ids: [8, 0, 0], tail: SubOne)
+    fails(run(one, words([0]), Ample), [raised(Overflow, "drops4"), division()], Exactly([8]))?
+    returns(run(one, words([3]), Ample), v(2), [8])
+}
+
+/// bug: A safe depth returns the wrong function of d, a deep run is caught by
+/// a step bound or loses its held cleanup, or the small root's two outcomes
+/// are confused.
+/// oracle: deep(d) = deep(d-1) + 1, even(d) = odd(d-1), sunk(d) = sunk(d-1) + 2,
+/// held(d) = held(d-1) + 1 from each body; Stack is never a step outcome.
+@test
+fn recursion_depths_stack_and_small_root() -> Result[(), String] {
+    let deep: choices.Choice = Recurse(n: 1, kind: Deep, id: 0)
+    let even: choices.Choice = Recurse(n: 2, kind: Mutual, id: 0)
+    let bounded: choices.Choice = Recurse(n: 3, kind: Bounded, id: 0)
+    let held: choices.Choice = Recurse(n: 4, kind: Held, id: 30)
+    returns(run(deep, words([0]), Ample), v(0), none())?
+    returns(run(deep, words([513]), Ample), v(513), none())?
+    returns(run(even, words([0]), Ample), v(1), none())?
+    returns(run(even, words([7]), Ample), v(0), none())?
+    returns(run(even, words([8]), Ample), v(1), none())?
+    returns(run(bounded, words([7]), Ample), v(14), none())?
+    returns(run(held, words([0]), Ample), v(30), [30])?
+    returns(run(held, words([2]), Ample), v(32), [30, 30, 30])?
+    // A million 4 KiB frames: Stack with ample steps, even under bound steps.
+    fails(run(deep, words([1000000]), Ample), [raised(Stack, "deep1")], Exactly(none()))?
+    fails(run(bounded, words([1000000]), Ample), [raised(Stack, "bounded3")], Exactly(none()))?
+    fails(
+        run(held, words([1000000]), Ample),
+        [raised(Stack, "held4")],
+        Unwound(id: 30, least: 1, most: 1000001),
+    )?
+    // Eight root steps: OutOfTime, except the bounded reservation is denied
+    // and returned without entering the body.
+    fails(run(even, words([1000000]), Steps(8)), [raised(OutOfTime, "even2")], Exactly(none()))?
+    returns(run(bounded, words([1000000]), Steps(8)), v(1000000000), none())?
+    fails(
+        run(held, words([1000000]), Steps(8)),
+        [raised(OutOfTime, "held4")],
+        Unwound(id: 30, least: 0, most: 1000001),
+    )
+}
+
+fn seeded(f: choices.Family, seed: u64) -> Result[List[choices.Case], String] {
+    match choices.seeded(f, seed) {
+        Ok(take cs) => Ok(cs),
+        Error(_) => Error("\(choices.family_name(f)) seed \(seed) is pending"),
+    }
+}
+
+/// bug: The ported stream or draw order drifts from the historical generator,
+/// so a recorded seed no longer names the same program and runs.
+/// oracle: a separate port of the historical generator's lead-shape draws
+/// for seeds 0, 14, 16, 17, 31 and 33; the outcomes then worked by hand.
+@test
+fn historical_seeds_replay_their_lead_shapes() -> Result[(), String] {
+    // Seed 0: checked1 at i32, x - 3, runs 2147483647, 1073741824, 2147483647.
+    let s0 = seeded(Checked, 0)?
+    let c0: choices.Choice = CheckedOp(n: 1, t: I32, op: Sub, lit: 3)
+    if list.len(s0) != 3
+        || s0[0].choice != c0
+        || s0[0].args != [v(2147483647)]
+        || s0[1].args != [v(1073741824)]
+        || s0[2].args != [v(2147483647)] {
+        return Error("seed 0 draws \(choices.cases_text(s0))")
+    }
+    same(s0[1], expect.Expectation(want: Returns(v(1073741821)), cleaned: Exactly(none())))?
+    // Seed 17: x * 3 at u16 on 32767 (overflows), 1 and 17725 (53175).
+    let s17 = seeded(Checked, 17)?
+    let c17: choices.Choice = CheckedOp(n: 1, t: U16, op: Mul, lit: 3)
+    if s17[0].choice != c17
+        || s17[0].args != [v(32767)]
+        || s17[1].args != [v(1)]
+        || s17[2].args != [v(17725)] {
+        return Error("seed 17 draws \(choices.cases_text(s17))")
+    }
+    same(
+        s17[0],
+        expect.Expectation(want: Causes([raised(Overflow, "checked1")]), cleaned: Exactly(none())),
+    )?
+    same(s17[2], expect.Expectation(want: Returns(v(53175)), cleaned: Exactly(none())))?
+    // Seed 14: drops1 of depth 2 returning r1.id, runs (3, 0), (1, 3), (3, 3).
+    let s14 = seeded(Drops, 14)?
+    let c14: choices.Choice = Nested(n: 1, depth: 2, ids: [2, 3, 4], tail: Id)
+    if list.len(s14) != 3
+        || s14[0].choice != c14
+        || s14[0].args != words([3, 0])
+        || s14[1].args != words([1, 3])
+        || s14[2].args != words([3, 3]) {
+        return Error("seed 14 draws \(choices.cases_text(s14))")
+    }
+    same(s14[0], expect.Expectation(want: Causes([division()]), cleaned: Exactly([3, 2])))?
+    same(s14[1], expect.Expectation(want: Returns(v(3)), cleaned: Exactly([3, 2])))?
+    // Seed 31: depth 3 returning r2.id, runs (3, 3, 0), (0, 3, 3), (3, 1, 0).
+    let s31 = seeded(Drops, 31)?
+    if s31[0].args != words([3, 3, 0])
+        || s31[1].args != words([0, 3, 3])
+        || s31[2].args != words([3, 1, 0]) {
+        return Error("seed 31 draws \(choices.cases_text(s31))")
+    }
+    // Seed 16: held1 holding id 2, depths 0, 2 and a million.
+    let s16 = seeded(Recursion, 16)?
+    let c16: choices.Choice = Recurse(n: 1, kind: Held, id: 2)
+    if list.len(s16) != 4
+        || s16[0].choice != c16
+        || s16[1].args != [v(2)]
+        || s16[2].args != [v(1000000)]
+        || s16[3].limit != Steps(8) {
+        return Error("seed 16 draws \(choices.cases_text(s16))")
+    }
+    same(s16[1], expect.Expectation(want: Returns(v(4)), cleaned: Exactly([2, 2, 2])))?
+    // Seed 33: even1, depths 0, 1 and a million.
+    let s33 = seeded(Recursion, 33)?
+    let c33: choices.Choice = Recurse(n: 1, kind: Mutual, id: 2)
+    if s33[0].choice != c33 || s33[1].args != [v(1)] {
+        return Error("seed 33 draws \(choices.cases_text(s33))")
+    }
+    same(s33[1], expect.Expectation(want: Returns(v(0)), cleaned: Exactly(none())))
+}
+
+const CHECKED_SEED_0: String =
+    #|fn checked1(x: i32) -> i32 {
+    #|    x - 3i32
+    #|}
+
+const BOTH: String =
+    #|fn both1(d: u64) -> u64 {
+    #|    match R(id: 2, d: d) {
+    #|        Ok(r) => r.d - 1,
+    #|        Error(_) => 0,
+    #|    }
+    #|}
+
+const DROPS_SEED_14: String =
+    #|fn drops1(d0: u64, d1: u64) -> u64 {
+    #|    match R(id: 2, d: d0) {
+    #|        Ok(r0) => match R(id: 3, d: d1) {
+    #|            Ok(r1) => r1.id,
+    #|            Error(_) => 0,
+    #|        },
+    #|        Error(_) => 0,
+    #|    }
+    #|}
+
+const HELD_SEED_16: String =
+    #|fn held1(d: u64) -> u64 {
+    #|    match R(id: 2, d: 1) {
+    #|        Ok(r) => {
+    #|            let mut pad: Inline[u64, 512] = [0u64; 512]
+    #|    pad[d % 512u64] = d
+    #|            if d == 0u64 { r.id + pad[0u64] } else { held1(d - 1u64) + pad[d % 512u64] - d + r.d }
+    #|        },
+    #|        Error(_) => 0,
+    #|    }
+    #|}
+
+const BOUNDED: String =
+    #|fn sunk3(d: u64) -> u64 {
+    #|    let mut pad: Inline[u64, 512] = [0u64; 512]
+    #|    pad[d % 512u64] = d
+    #|    if d == 0u64 { pad[0u64] } else { sunk3(d - 1u64) + pad[d % 512u64] - d + 2u64 }
+    #|}
+    #|
+    #|fn bounded3(d: u64) -> u64 {
+    #|    match (bound steps 1000000000 { sunk3(d) }) {
+    #|        Ok(v) => v,
+    #|        Error(e) => e.steps,
+    #|    }
+    #|}
+
+fn text_is(c: choices.Choice, want: String) -> Result[(), String] {
+    let got = render.function(c)
+    if got != want {
+        return Error("rendered\n\(got)\nwanted\n\(want)")
+    }
+    Ok(())
+}
+
+/// bug: The renderer writes another operator, literal suffix, id, nesting or
+/// entry than the frozen choices name, so the expectation describes a
+/// different program from the one run.
+/// oracle: the historical generator's templates, written out by hand for the
+/// seed 0, 14 and 16 choices.
+@test
+fn renderer_writes_the_frozen_choices() -> Result[(), String] {
+    text_is(CheckedOp(n: 1, t: I32, op: Sub, lit: 3), CHECKED_SEED_0)?
+    text_is(BothFail(n: 1, id: 2), BOTH)?
+    text_is(Nested(n: 1, depth: 2, ids: [2, 3, 4], tail: Id), DROPS_SEED_14)?
+    text_is(Recurse(n: 1, kind: Held, id: 2), HELD_SEED_16)?
+    text_is(Recurse(n: 3, kind: Bounded, id: 0), BOUNDED)?
+    let names: List[
+        (choices.Choice, String),
+    ] = [
+        (CheckedOp(n: 5, t: U8, op: Add, lit: 1), "checked5"),
+        (Recurse(n: 6, kind: Mutual, id: 0), "even6"),
+        (Recurse(n: 7, kind: Bounded, id: 0), "bounded7"),
+    ]
+    for (c, name) in names {
+        if render.entry(c) != name {
+            return Error("entry of \(choices.choice_text(c)) is \(render.entry(c))")
+        }
+    }
+    let p = render.program([BothFail(n: 1, id: 2)])
+    let want = "// source law program\nresource type R {\n    id: u64,\n    d: u64\n} drop(t) {\n    let _ = 100 / t.d\n}\n\n\(BOTH)\n"
+    if p != want {
+        return Error("program\n\(p)")
+    }
+    Ok(())
+}
+
+fn option_text(o: Option[choices.Value]) -> String {
+    match o {
+        Some(x) => choices.value_text(x),
+        None => "overflow",
+    }
+}
+
+fn stack_text(r: Result[List[u64], judge.Unselected]) -> String {
+    match r {
+        Ok(ids) => "selected [\(expect.ids_text(ids))]",
+        Error(u) => judge.unselected_text(u),
+    }
+}
+
+fn nonempty(want: expect.Expectation) -> bool {
+    match want.want {
+        Causes(cs) => list.len(cs) != 0,
+        Returns(_) => true,
+    }
+}
+
+/// bug: A staged family selects no case, a run has no checkable expectation,
+/// or a Recursion run is not routed to a task stack.
+/// oracle: every staged family has rows and seeds; every case carries a
+/// result or a nonempty cause chain; each Recursion case needs a stack.
+@test
+fn every_selected_case_carries_an_obligation() -> Result[(), String] {
+    let mut total: u64 = 0
+    for f in choices.families() {
+        if !choices.staged(f) {
+            continue
+        }
+        let mut cases = match choices.rows(f) {
+            Ok(take cs) => cs,
+            Error(_) => return Error("\(choices.family_name(f)) has no rows"),
+        }
+        let mut seed: u64 = 0
+        while seed < 24 {
+            for c in seeded(f, seed)? {
+                list.push(mut cases, clone(c))
+            }
+            seed += 1
+        }
+        let stack = match judge.stack_list(f, cases) {
+            Ok(take s) => s,
+            Error(u) => return Error("\(choices.family_name(f)): \(judge.unselected_text(u))"),
+        }
+        let want_stack = if f == Recursion {
+            list.len(cases)
+        } else {
+            0
+        }
+        if list.len(stack) != want_stack {
+            return Error(
+                "\(choices.family_name(f)): \(list.len(stack)) stack cases of \(list.len(cases))",
+            )
+        }
+        for c in cases {
+            if choices.family_of(c.choice) != f || !nonempty(expect.of(c)) {
+                return Error("\(choices.family_name(f)): case \(choices.case_text(c))")
+            }
+        }
+        total += list.len(cases)
+    }
+    if total == 0 {
+        return Error("no cases")
+    }
+    Ok(())
+}
+
+/// bug: A selection that drops the stack list, or leaves a recursion case
+/// unmarked, or selects nothing, still counts as covered.
+/// oracle: each refusal by construction of its selection.
+@test
+fn a_missing_stack_list_is_refused() -> Result[(), String] {
+    let deep: choices.Choice = Recurse(n: 1, kind: Deep, id: 0)
+    let unmarked: List[
+        choices.Case,
+    ] = [choices.Case(choice: deep, args: [v(1000000)], limit: Ample, stack: false)]
+    match judge.stack_list(Recursion, unmarked) {
+        Error(Unmarked(0)) => {},
+        other => return Error("unmarked: \(stack_text(other))"),
+    }
+    let empty: List[choices.Case] = list.new()
+    match judge.stack_list(Recursion, empty) {
+        Error(NoCases) => {},
+        other => return Error("empty: \(stack_text(other))"),
+    }
+    let shallow: List[choices.Case] = [single(CheckedOp(n: 1, t: U8, op: Add, lit: 1), v(1))]
+    match judge.stack_list(Recursion, shallow) {
+        Error(NoStackCases(Recursion)) => {},
+        other => return Error("no stack list: \(stack_text(other))"),
+    }
+    Ok(())
+}
+
+/// bug: The comparator accepts an overflowing run that returned a value, a
+/// wrong in-range result, or a right result whose cleanup differs.
+/// oracle: each control changes exactly one observed fact of a hand case.
+@test
+fn a_mutated_overflow_result_fails() -> Result[(), String] {
+    let over = expect.of(single(CheckedOp(n: 1, t: U8, op: Add, lit: 1), v(255)))
+    agrees(over, observed(Failed([raised(Overflow, "checked1")]), none()))?
+    // The engine wrapped to 0 instead of failing.
+    mismatch(over, observed(Returned(v(0)), none()), Kind)?
+    // Overflow reported at another operation.
+    mismatch(over, observed(Failed([raised(Overflow, "checked2")]), none()), SiteAt(0))?
+    // Another primary cause.
+    mismatch(over, observed(Failed([raised(Division, "checked1")]), none()), CauseAt(0))?
+    let fine = expect.of(single(CheckedOp(n: 1, t: U8, op: Add, lit: 1), v(254)))
+    agrees(fine, observed(Returned(v(255)), none()))?
+    mismatch(fine, observed(Returned(v(254)), none()), Value)?
+    mismatch(fine, observed(Returned(v(255)), [1]), CleanupSet)?
+    mismatch(fine, observed(Failed([raised(Overflow, "checked1")]), none()), Kind)
+}
+
+/// bug: The comparator checks only the primary cause, so a lost, extra or
+/// reordered secondary Division passes.
+/// oracle: Both at d = 0 owes exactly Overflow then Division.
+@test
+fn a_mutated_secondary_cause_fails() -> Result[(), String] {
+    let want = expect.of(single(BothFail(n: 1, id: 2), v(0)))
+    agrees(want, observed(Failed([raised(Overflow, "both1"), division()]), [2]))?
+    mismatch(want, observed(Failed([raised(Overflow, "both1")]), [2]), CauseCount(want: 2, got: 1))?
+    mismatch(
+        want,
+        observed(Failed([raised(Overflow, "both1"), division(), division()]), [2]),
+        CauseCount(want: 2, got: 3),
+    )?
+    mismatch(want, observed(Failed([division(), raised(Overflow, "both1")]), [2]), CauseAt(0))?
+    mismatch(
+        want,
+        observed(Failed([raised(Overflow, "both1"), raised(Stack, "R.drop")]), [2]),
+        CauseAt(1),
+    )?
+    mismatch(
+        want,
+        observed(Failed([raised(Overflow, "both1"), raised(Division, "both1")]), [2]),
+        SiteAt(1),
+    )?
+    // An empty chain owes nothing and is refused as an expectation.
+    let blank = expect.Expectation(want: Causes(list.new()), cleaned: Exactly(none()))
+    mismatch(blank, observed(Failed(list.new()), none()), EmptyExpectation)
+}
+
+/// bug: The comparator accepts cleanup in another order, a missing or extra
+/// drop, or a held unwind that cleaned nothing or a foreign resource.
+/// oracle: Drops cleans 7, 6, 5 inner to outer; held unwinds only its id.
+@test
+fn a_mutated_cleanup_order_fails() -> Result[(), String] {
+    let c: choices.Choice = Nested(n: 2, depth: 3, ids: [5, 6, 7], tail: Id)
+    let want = expect.of(run(c, words([1, 1, 1]), Ample))
+    agrees(want, observed(Returned(v(7)), [7, 6, 5]))?
+    mismatch(want, observed(Returned(v(7)), [5, 6, 7]), CleanupOrder)?
+    mismatch(want, observed(Returned(v(7)), [6, 7, 5]), CleanupOrder)?
+    mismatch(want, observed(Returned(v(7)), [7, 6]), CleanupSet)?
+    mismatch(want, observed(Returned(v(7)), [7, 6, 5, 5]), CleanupSet)?
+    let held: choices.Choice = Recurse(n: 1, kind: Held, id: 30)
+    let deep = expect.of(run(held, words([1000000]), Ample))
+    agrees(deep, observed(Failed([raised(Stack, "held1")]), [30, 30, 30]))?
+    mismatch(deep, observed(Failed([raised(Stack, "held1")]), none()), CleanupBound)?
+    mismatch(deep, observed(Failed([raised(Stack, "held1")]), [30, 31]), CleanupSet)?
+    mismatch(deep, observed(Failed([raised(OutOfTime, "held1")]), [30]), CauseAt(0))
+}

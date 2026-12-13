@@ -1,0 +1,525 @@
+// Typed choices for generated source-law cases. A case is fixed here before
+// anything is rendered or expected: its family, its frozen choices, the input
+// values of one run and the limits that run executes under. render.hirsel
+// writes source from these choices; expect.hirsel computes the answer from the
+// same choices without reading that source.
+
+/// The integer types a case ranges over, in the historical generator's order.
+pub type Int: key = U8 | U16 | U32 | U64 | I8 | I16 | I32 | I64
+
+pub fn ints() -> List[Int] {
+    [U8, U16, U32, U64, I8, I16, I32, I64]
+}
+
+pub fn bits(t: Int) -> u64 {
+    match t {
+        U8 => 8,
+        U16 => 16,
+        U32 => 32,
+        U64 => 64,
+        I8 => 8,
+        I16 => 16,
+        I32 => 32,
+        I64 => 64,
+    }
+}
+
+pub fn signed(t: Int) -> bool {
+    match t {
+        I8 => true,
+        I16 => true,
+        I32 => true,
+        I64 => true,
+        _ => false,
+    }
+}
+
+pub fn int_name(t: Int) -> String {
+    match t {
+        U8 => "u8",
+        U16 => "u16",
+        U32 => "u32",
+        U64 => "u64",
+        I8 => "i8",
+        I16 => "i16",
+        I32 => "i32",
+        I64 => "i64",
+    }
+}
+
+/// The largest magnitude of a non-negative value of `t`.
+pub fn top(t: Int) -> u64 {
+    let b = bits(t)
+    if signed(t) {
+        (1u64 << (b - 1)) - 1
+    } else if b == 64 {
+        18446744073709551615
+    } else {
+        (1u64 << b) - 1
+    }
+}
+
+/// The largest magnitude of a negative value of `t`; zero for unsigned types.
+pub fn bottom(t: Int) -> u64 {
+    if signed(t) {
+        1u64 << (bits(t) - 1)
+    } else {
+        0
+    }
+}
+
+pub type Op: key = Add | Sub | Mul
+
+pub fn ops() -> List[Op] {
+    [Add, Sub, Mul]
+}
+
+/// An exact integer as a sign and a magnitude. Zero is never negative.
+pub type Value: key {
+    neg: bool,
+    mag: u64,
+}
+
+pub fn nat(m: u64) -> Value {
+    Value(neg: false, mag: m)
+}
+
+pub fn minus(m: u64) -> Value {
+    Value(neg: m != 0, mag: m)
+}
+
+/// The source-law families, in the historical generator's order.
+pub type Family: key =
+    Checked
+    | Bounds
+    | Raise
+    | Relay
+    | Generic
+    | Unwrap
+    | Finalize
+    | Both
+    | Arithmetic
+    | Widths
+    | Float
+    | Record
+    | Tuple
+    | Enum
+    | Drops
+    | Budget
+    | Recursion
+
+pub fn families() -> List[Family] {
+    [
+        Checked,
+        Bounds,
+        Raise,
+        Relay,
+        Generic,
+        Unwrap,
+        Finalize,
+        Both,
+        Arithmetic,
+        Widths,
+        Float,
+        Record,
+        Tuple,
+        Enum,
+        Drops,
+        Budget,
+        Recursion,
+    ]
+}
+
+/// The tail of the innermost `Drops` arm: `r.d - 1`, or the resource's `id`.
+pub type Tail: key = SubOne | Id
+
+/// The four recursion shapes: self, mutual, under `bound steps`, and holding
+/// a resource at every level.
+pub type Rec: key = Deep | Mutual | Bounded | Held
+
+/// The frozen choices of one generated function group. `n` numbers the
+/// functions; resource ids are separate frozen choices. A Drops case uses the
+/// first `depth` ids, outermost first.
+pub type Choice: key =
+    CheckedOp(n: u64, t: Int, op: Op, lit: u64)
+    | BothFail(n: u64, id: u64)
+    | Nested(n: u64, depth: u64, ids: Inline[u64, 3], tail: Tail)
+    | Recurse(n: u64, kind: Rec, id: u64)
+
+pub fn family_of(c: Choice) -> Family {
+    match c {
+        CheckedOp(..) => Checked,
+        BothFail(..) => Both,
+        Nested(..) => Drops,
+        Recurse(..) => Recursion,
+    }
+}
+
+/// The step allowance a run starts with. `Ample` is unbounded; a small root
+/// is `Steps(8)`.
+pub type Limit: key = Ample | Steps(u64)
+
+/// The step allowance of the historical small-root runs.
+pub const SMALL_ROOT: u64 = 8
+
+/// The depth no build's task stack holds at 4 KiB frames.
+pub const DEEP: u64 = 1000000
+
+/// One run: the choices, the input values at the entry's parameter types,
+/// the limit, and whether it needs a real task stack.
+pub type Case: key {
+    choice: Choice,
+    args: List[Value],
+    limit: Limit,
+    stack: bool,
+}
+
+/// A family whose cases are not ported yet. Asking for its cases is refused,
+/// never answered with an empty set.
+pub type Pending: key = Pending(Family)
+
+/// Whether `f` has cases in this package: exactly the families `rows`
+/// answers for.
+pub fn staged(f: Family) -> bool {
+    match rows(f) {
+        Ok(_) => true,
+        Error(_) => false,
+    }
+}
+
+// splitmix64, the historical generator's stream.
+
+/// The historical seed mix: a seed's stream starts at `seed ^ MIX`.
+pub const MIX: u64 = 0xa3a3a3a300680068
+
+pub type Rng {
+    s: u64,
+}
+
+pub fn rng(seed: u64) -> Rng {
+    Rng(s: seed ^ MIX)
+}
+
+pub fn next(mut r: Rng) -> u64 {
+    r.s = int.wrapping_add(r.s, 0x9e3779b97f4a7c15)
+    let mut z = r.s
+    z = int.wrapping_mul(z ^ (z >> 30), 0xbf58476d1ce4e5b9)
+    z = int.wrapping_mul(z ^ (z >> 27), 0x94d049bb133111eb)
+    z ^ (z >> 31)
+}
+
+pub fn below(mut r: Rng, n: u64) -> u64 {
+    next(mut r) % n
+}
+
+/// A run argument of `t` biased to the edges checked arithmetic fails on,
+/// drawn exactly as the historical generator draws it.
+pub fn argument(mut r: Rng, t: Int) -> Value {
+    let hi = top(t)
+    let lo = bottom(t)
+    match below(mut r, 9) {
+        0 => nat(0),
+        1 => nat(1),
+        2 => nat(hi),
+        3 => nat(hi - 1),
+        4 => minus(lo),
+        5 if signed(t) => minus(1),
+        6 => nat(below(mut r, 16)),
+        7 => {
+            // hi / 2 + k - 1 for k below 3, never below zero.
+            let half = hi / 2
+            let k = below(mut r, 3)
+            if k == 0 {
+                nat(half - 1)
+            } else {
+                nat(half + k - 1)
+            }
+        },
+        _ => {
+            // lo + (word mod span), span = hi + lo + 1 values.
+            let w = next(mut r)
+            let off = if bits(t) == 64 {
+                w
+            } else {
+                w % (hi + lo + 1)
+            }
+            if off >= lo {
+                nat(off - lo)
+            } else {
+                minus(lo - off)
+            }
+        },
+    }
+}
+
+fn pick_op(mut r: Rng) -> Op {
+    ops()[below(mut r, 3)]
+}
+
+fn pick_int(mut r: Rng) -> Int {
+    ints()[below(mut r, 8)]
+}
+
+/// The runs per entry the historical generator draws.
+pub const RUNS: u64 = 3
+
+fn case(c: Choice, take args: List[Value], limit: Limit, stack: bool) -> Case {
+    Case(choice: c, args: take args, limit: limit, stack: stack)
+}
+
+fn one(v: Value) -> List[Value] {
+    let mut xs: List[Value] = list.new()
+    list.push(mut xs, v)
+    xs
+}
+
+/// The cases seed `seed` draws for family `f` as the lead shape of its
+/// program: function number 1, ids counted on from 2, the historical stream.
+/// Where `seed % 17` is `f`'s index this replays that program's lead shape.
+pub fn seeded(f: Family, seed: u64) -> Result[List[Case], Pending] {
+    let mut r = rng(seed)
+    let mut out: List[Case] = list.new()
+    match f {
+        Checked => {
+            let t = pick_int(mut r)
+            let op = pick_op(mut r)
+            let lit = 1 + below(mut r, 3)
+            let c = CheckedOp(n: 1, t: t, op: op, lit: lit)
+            let mut k: u64 = 0
+            while k < RUNS {
+                list.push(mut out, case(c, one(argument(mut r, t)), Ample, false))
+                k += 1
+            }
+        },
+        Both => {
+            let c = BothFail(n: 1, id: 2)
+            for d in [0u64, 1u64, 7u64] {
+                list.push(mut out, case(c, one(nat(d)), Ample, false))
+            }
+        },
+        Drops => {
+            let depth = 1 + below(mut r, 3)
+            let tail = if below(mut r, 100) < 50 {
+                SubOne
+            } else {
+                Id
+            }
+            let c = Nested(n: 1, depth: depth, ids: [2u64, 3u64, 4u64], tail: tail)
+            let ds: List[u64] = [0, 1, 3]
+            let mut k: u64 = 0
+            while k < RUNS {
+                let mut args: List[Value] = list.new()
+                let mut i: u64 = 0
+                while i < depth {
+                    list.push(mut args, nat(ds[below(mut r, 3)]))
+                    i += 1
+                }
+                list.push(mut out, case(c, take args, Ample, false))
+                k += 1
+            }
+        },
+        Recursion => {
+            let kind = match below(mut r, 4) {
+                0 => Deep,
+                1 => Mutual,
+                2 => Bounded,
+                _ => Held,
+            }
+            let c = Recurse(n: 1, kind: kind, id: 2)
+            let shallow = 1 + below(mut r, 8)
+            for d in [0u64, shallow, DEEP] {
+                list.push(mut out, case(c, one(nat(d)), Ample, true))
+            }
+            list.push(mut out, case(c, one(nat(DEEP)), Steps(SMALL_ROOT), true))
+        },
+        _ => return Error(Pending(f)),
+    }
+    Ok(out)
+}
+
+/// The deterministic discriminating rows of family `f`: every edge each
+/// staged law turns on, independent of any seed.
+pub fn rows(f: Family) -> Result[List[Case], Pending] {
+    let mut out: List[Case] = list.new()
+    match f {
+        Checked => {
+            let mut n: u64 = 1
+            for t in ints() {
+                for op in ops() {
+                    for lit in [1u64, 3u64] {
+                        let c = CheckedOp(n: n, t: t, op: op, lit: lit)
+                        n += 1
+                        let hi = top(t)
+                        let lo = bottom(t)
+                        let mut xs: List[
+                            Value,
+                        ] = [nat(0), nat(1), nat(hi), nat(hi - 1), nat(hi / 3), nat(hi / 3 + 1)]
+                        if signed(t) {
+                            list.push(mut xs, minus(1))
+                            list.push(mut xs, minus(lo))
+                            list.push(mut xs, minus(lo - 1))
+                            list.push(mut xs, minus(lo / 3))
+                            list.push(mut xs, minus(lo / 3 + 1))
+                        }
+                        for x in xs {
+                            list.push(mut out, case(c, one(x), Ample, false))
+                        }
+                    }
+                }
+            }
+        },
+        Both => {
+            let c = BothFail(n: 1, id: 2)
+            for d in [0u64, 1u64, 2u64, 7u64, 18446744073709551615u64] {
+                list.push(mut out, case(c, one(nat(d)), Ample, false))
+            }
+        },
+        Drops => {
+            let mut n: u64 = 1
+            for depth in [1u64, 2u64, 3u64] {
+                for tail in [SubOne, Id] {
+                    let c = Nested(n: n, depth: depth, ids: [11u64, 12u64, 13u64], tail: tail)
+                    n += 1
+                    // Every choice of 0, 1 or 3 at every level.
+                    let mut combo: u64 = 0
+                    let mut total: u64 = 1
+                    let mut i: u64 = 0
+                    while i < depth {
+                        total *= 3
+                        i += 1
+                    }
+                    while combo < total {
+                        let mut args: List[Value] = list.new()
+                        let mut rest = combo
+                        let mut j: u64 = 0
+                        while j < depth {
+                            let ds: List[u64] = [0, 1, 3]
+                            list.push(mut args, nat(ds[rest % 3]))
+                            rest /= 3
+                            j += 1
+                        }
+                        list.push(mut out, case(c, take args, Ample, false))
+                        combo += 1
+                    }
+                }
+            }
+        },
+        Recursion => {
+            let mut n: u64 = 1
+            for kind in [Deep, Mutual, Bounded, Held] {
+                let c = Recurse(n: n, kind: kind, id: 20 + n)
+                n += 1
+                for d in [0u64, 1u64, 2u64, 7u64, 512u64, 513u64] {
+                    list.push(mut out, case(c, one(nat(d)), Ample, true))
+                }
+                list.push(mut out, case(c, one(nat(DEEP)), Ample, true))
+                list.push(mut out, case(c, one(nat(DEEP)), Steps(SMALL_ROOT), true))
+            }
+        },
+        _ => return Error(Pending(f)),
+    }
+    Ok(out)
+}
+
+// Text for diagnostics.
+
+pub fn family_name(f: Family) -> String {
+    match f {
+        Checked => "Checked",
+        Bounds => "Bounds",
+        Raise => "Raise",
+        Relay => "Relay",
+        Generic => "Generic",
+        Unwrap => "Unwrap",
+        Finalize => "Finalize",
+        Both => "Both",
+        Arithmetic => "Arithmetic",
+        Widths => "Widths",
+        Float => "Float",
+        Record => "Record",
+        Tuple => "Tuple",
+        Enum => "Enum",
+        Drops => "Drops",
+        Budget => "Budget",
+        Recursion => "Recursion",
+    }
+}
+
+pub fn value_text(v: Value) -> String {
+    if v.neg {
+        "-\(v.mag)"
+    } else {
+        "\(v.mag)"
+    }
+}
+
+fn op_name(op: Op) -> String {
+    match op {
+        Add => "+",
+        Sub => "-",
+        Mul => "*",
+    }
+}
+
+fn rec_name(k: Rec) -> String {
+    match k {
+        Deep => "deep",
+        Mutual => "even",
+        Bounded => "bounded",
+        Held => "held",
+    }
+}
+
+pub fn choice_text(c: Choice) -> String {
+    match c {
+        CheckedOp(
+            n: n,
+            t: t,
+            op: op,
+            lit: lit,
+        ) => "checked\(n) x \(op_name(op)) \(lit)\(int_name(t))",
+        BothFail(n: n, id: id) => "both\(n) id \(id)",
+        Nested(n: n, depth: depth, ids: ids, tail: tail) => {
+            let end = match tail {
+                SubOne => "d - 1",
+                Id => "id",
+            }
+            "drops\(n) depth \(depth) ids \(ids[0]),\(ids[1]),\(ids[2]) returning \(end)"
+        },
+        Recurse(n: n, kind: kind, id: id) => "\(rec_name(kind))\(n) id \(id)",
+    }
+}
+
+pub fn values_text(vs: List[Value]) -> String {
+    let mut s = string.new()
+    for x in vs {
+        if !string.is_empty(s) {
+            string.push(mut s, ", ")
+        }
+        string.push(mut s, value_text(x))
+    }
+    s
+}
+
+pub fn case_text(c: Case) -> String {
+    let limit = match c.limit {
+        Ample => "ample steps",
+        Steps(k) => "\(k) steps",
+    }
+    let stack = if c.stack {
+        ", task stack"
+    } else {
+        ""
+    }
+    "\(choice_text(c.choice))(\(values_text(c.args))) under \(limit)\(stack)"
+}
+
+pub fn cases_text(cs: List[Case]) -> String {
+    let mut s = string.new()
+    for c in cs {
+        string.push(mut s, "[")
+        string.push(mut s, case_text(c))
+        string.push(mut s, "] ")
+    }
+    s
+}

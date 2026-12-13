@@ -1,0 +1,359 @@
+// Independent expectations. Every answer here is computed from a case's
+// frozen choices and input values alone: this module never reads rendered
+// source, a lowered body or an evaluator of either. Shared with render.hirsel
+// are only the public conventions both follow: entry names are the family's
+// stem followed by `n`, and the resource finalizer is `R.drop`, whose
+// `100 / d` fails Division when `d` is zero.
+//
+// Integer results are exact. Magnitudes are held as four 32-bit limbs in u64
+// words, and every operation on a limb stays below 2^64, so no step relies on
+// the checked or wrapping arithmetic the generated source exercises.
+
+/// A failure cause a staged law can raise.
+pub type Cause: key = Overflow | Division | Stack | OutOfTime
+
+/// A cause and the function whose operation raised it.
+pub type Raised: key {
+    cause: Cause,
+    site: String,
+}
+
+/// The run's result: the returned value, or the full ordered cause chain.
+pub type Want: key = Returns(choices.Value) | Causes(List[Raised])
+
+/// The resources cleaned during the run, by id, in the order cleaned.
+/// `Unwound` is the relation for runs whose depth varies by build: every
+/// cleaned id is `id`, and their number lies in `least..=most`.
+pub type Cleaned: key = Exactly(List[u64]) | Unwound(id: u64, least: u64, most: u64)
+
+pub type Expectation: key {
+    want: Want,
+    cleaned: Cleaned,
+}
+
+/// The finalizer's site.
+pub const FINALIZER: String = "R.drop"
+
+// Exact integers.
+
+const LIMB: u64 = 0xffffffff
+
+/// Sign and magnitude, the magnitude in four little-endian 32-bit limbs.
+type Wide {
+    neg: bool,
+    a: u64,
+    b: u64,
+    c: u64,
+    d: u64,
+}
+
+fn wide(v: choices.Value) -> Wide {
+    Wide(neg: v.neg, a: v.mag & LIMB, b: v.mag >> 32, c: 0, d: 0)
+}
+
+fn is_zero(w: Wide) -> bool {
+    w.a == 0 && w.b == 0 && w.c == 0 && w.d == 0
+}
+
+/// Compares magnitudes: 0 less, 1 equal, 2 greater.
+fn cmp_mag(x: Wide, y: Wide) -> u8 {
+    for (p, q) in [(x.d, y.d), (x.c, y.c), (x.b, y.b), (x.a, y.a)] {
+        if p < q {
+            return 0
+        }
+        if p > q {
+            return 2
+        }
+    }
+    1
+}
+
+fn add_mag(x: Wide, y: Wide, neg: bool) -> Wide {
+    let s0 = x.a + y.a
+    let s1 = x.b + y.b + (s0 >> 32)
+    let s2 = x.c + y.c + (s1 >> 32)
+    let s3 = x.d + y.d + (s2 >> 32)
+    Wide(neg: neg, a: s0 & LIMB, b: s1 & LIMB, c: s2 & LIMB, d: s3 & LIMB)
+}
+
+/// |x| - |y| for |x| >= |y|, borrowing limb by limb.
+fn sub_mag(x: Wide, y: Wide, neg: bool) -> Wide {
+    let base: u64 = 0x100000000
+    let mut borrow: u64 = 0
+    let mut out: List[u64] = list.new()
+    for (p, q) in [(x.a, y.a), (x.b, y.b), (x.c, y.c), (x.d, y.d)] {
+        let take_away = q + borrow
+        if p >= take_away {
+            list.push(mut out, p - take_away)
+            borrow = 0
+        } else {
+            list.push(mut out, p + base - take_away)
+            borrow = 1
+        }
+    }
+    let r = Wide(neg: neg, a: out[0], b: out[1], c: out[2], d: out[3])
+    signed_zero(r)
+}
+
+/// Zero is never negative.
+fn signed_zero(w: Wide) -> Wide {
+    Wide(neg: w.neg && !is_zero(w), a: w.a, b: w.b, c: w.c, d: w.d)
+}
+
+fn add(x: Wide, y: Wide) -> Wide {
+    if x.neg == y.neg {
+        return add_mag(x, y, x.neg)
+    }
+    if cmp_mag(x, y) == 0 {
+        sub_mag(y, x, y.neg)
+    } else {
+        sub_mag(x, y, x.neg)
+    }
+}
+
+fn negate(x: Wide) -> Wide {
+    signed_zero(Wide(neg: !x.neg, a: x.a, b: x.b, c: x.c, d: x.d))
+}
+
+/// The product of two values of at most 64 bits each, by 32-bit columns.
+fn mul(x: Wide, y: Wide) -> Wide {
+    let p00 = x.a * y.a
+    let p01 = x.a * y.b
+    let p10 = x.b * y.a
+    let p11 = x.b * y.b
+    let c0 = p00 & LIMB
+    let c1 = (p00 >> 32) + (p01 & LIMB) + (p10 & LIMB)
+    let c2 = (c1 >> 32) + (p01 >> 32) + (p10 >> 32) + (p11 & LIMB)
+    let c3 = (c2 >> 32) + (p11 >> 32)
+    let r = Wide(neg: x.neg != y.neg, a: c0, b: c1 & LIMB, c: c2 & LIMB, d: c3 & LIMB)
+    signed_zero(r)
+}
+
+/// `w` as a value of `t`, or None when `t` cannot represent it.
+fn fits(w: Wide, t: choices.Int) -> Option[choices.Value] {
+    if w.c != 0 || w.d != 0 {
+        return None
+    }
+    let mag = (w.b << 32) | w.a
+    let limit = if w.neg {
+        choices.bottom(t)
+    } else {
+        choices.top(t)
+    }
+    if mag > limit {
+        return None
+    }
+    Some(choices.Value(neg: w.neg, mag: mag))
+}
+
+/// The mathematical `x op lit` at `t`, or None when it leaves `t`.
+pub fn checked(
+    t: choices.Int,
+    op: choices.Op,
+    x: choices.Value,
+    lit: u64,
+) -> Option[choices.Value] {
+    let wx = wide(x)
+    let wl = wide(choices.nat(lit))
+    let r = match op {
+        Add => add(wx, wl),
+        Sub => add(wx, negate(wl)),
+        Mul => mul(wx, wl),
+    }
+    fits(r, t)
+}
+
+// Laws.
+
+fn raised(cause: Cause, take site: String) -> Raised {
+    Raised(cause: cause, site: take site)
+}
+
+fn ids_inner_to_outer(ids: Inline[u64, 3], depth: u64) -> List[u64] {
+    let mut out: List[u64] = list.new()
+    let mut i = depth
+    while i > 0 {
+        i -= 1
+        list.push(mut out, ids[i])
+    }
+    out
+}
+
+fn repeat(id: u64, count: u64) -> List[u64] {
+    let mut out: List[u64] = list.new()
+    let mut i: u64 = 0
+    while i < count {
+        list.push(mut out, id)
+        i += 1
+    }
+    out
+}
+
+fn empty() -> List[u64] {
+    list.new()
+}
+
+/// The first input of a single-parameter case, as a word.
+fn word(cs: choices.Case) -> u64 {
+    cs.args[0].mag
+}
+
+/// The expectation of one case, from its choices, inputs and limit.
+pub fn of(cs: choices.Case) -> Expectation {
+    match cs.choice {
+        CheckedOp(n: n, t: t, op: op, lit: lit) => {
+            let want = match checked(t, op, cs.args[0], lit) {
+                Some(v) => Returns(v),
+                None => Causes([raised(Overflow, "checked\(n)")]),
+            }
+            Expectation(want: want, cleaned: Exactly(empty()))
+        },
+        BothFail(n: n, id: id) => {
+            // The body's r.d - 1 fails first; the finalizer then fails on the
+            // same zero and appends. Otherwise d - 1 returns and R drops once.
+            let d = word(cs)
+            let want = if d == 0 {
+                Causes([raised(Overflow, "both\(n)"), raised(Division, FINALIZER)])
+            } else {
+                Returns(choices.nat(d - 1))
+            }
+            Expectation(want: want, cleaned: Exactly(repeat(id, 1)))
+        },
+        Nested(n: n, depth: depth, ids: ids, tail: tail) => {
+            let inner = cs.args[depth - 1].mag
+            let mut causes: List[Raised] = list.new()
+            let mut value: u64 = 0
+            match tail {
+                SubOne => {
+                    if inner == 0 {
+                        list.push(mut causes, raised(Overflow, "drops\(n)"))
+                    } else {
+                        value = inner - 1
+                    }
+                },
+                Id => {
+                    value = ids[depth - 1]
+                },
+            }
+            // Cleanup runs inner to outer whatever happened; each zero
+            // divisor appends one Division in that order.
+            let mut i = depth
+            while i > 0 {
+                i -= 1
+                if cs.args[i].mag == 0 {
+                    list.push(mut causes, raised(Division, FINALIZER))
+                }
+            }
+            let want = if list.len(causes) == 0 {
+                Returns(choices.nat(value))
+            } else {
+                Causes(take causes)
+            }
+            Expectation(want: want, cleaned: Exactly(ids_inner_to_outer(ids, depth)))
+        },
+        Recurse(n: n, kind: kind, id: id) => recursion(n, kind, id, word(cs), cs.limit),
+    }
+}
+
+fn recursion(n: u64, kind: choices.Rec, id: u64, d: u64, limit: choices.Limit) -> Expectation {
+    let entry = match kind {
+        Deep => "deep\(n)",
+        Mutual => "even\(n)",
+        Bounded => "bounded\(n)",
+        Held => "held\(n)",
+    }
+    if d == choices.DEEP {
+        return match limit {
+            // A step allowance cannot catch Stack: with ample steps the deep
+            // run always ends in Stack, and a held run unwinds every level
+            // it reached. The reached depth is the build's, never fixed here.
+            Ample => Expectation(
+                want: Causes([raised(Stack, take entry)]),
+                cleaned: match kind {
+                    Held => Unwound(id: id, least: 1, most: d + 1),
+                    _ => Exactly(empty()),
+                },
+            ),
+            // A small root runs out of steps before the stack does, except
+            // that the bounded run's reservation of 1_000_000_000 steps is
+            // denied and returned before its body is entered.
+            Steps(_) => match kind {
+                Bounded => Expectation(
+                    want: Returns(choices.nat(1000000000)),
+                    cleaned: Exactly(empty()),
+                ),
+                Held => Expectation(
+                    want: Causes([raised(OutOfTime, take entry)]),
+                    cleaned: Unwound(id: id, least: 0, most: d + 1),
+                ),
+                _ => Expectation(
+                    want: Causes([raised(OutOfTime, take entry)]),
+                    cleaned: Exactly(empty()),
+                ),
+            },
+        }
+    }
+    match kind {
+        Deep => Expectation(want: Returns(choices.nat(d)), cleaned: Exactly(empty())),
+        Mutual => Expectation(
+            want: Returns(choices.nat(
+                if d % 2 == 0 {
+                    1
+                } else {
+                    0
+                },
+            )),
+            cleaned: Exactly(empty()),
+        ),
+        Bounded => Expectation(want: Returns(choices.nat(2 * d)), cleaned: Exactly(empty())),
+        Held => Expectation(
+            want: Returns(choices.nat(id + d)),
+            cleaned: Exactly(repeat(id, d + 1)),
+        ),
+    }
+}
+
+// Text for diagnostics.
+
+pub fn cause_name(c: Cause) -> String {
+    match c {
+        Overflow => "Overflow",
+        Division => "Division",
+        Stack => "Stack",
+        OutOfTime => "OutOfTime",
+    }
+}
+
+pub fn causes_text(cs: List[Raised]) -> String {
+    let mut s = string.new()
+    for r in cs {
+        if !string.is_empty(s) {
+            string.push(mut s, ", ")
+        }
+        string.push(mut s, "\(cause_name(r.cause))@\(r.site)")
+    }
+    s
+}
+
+pub fn ids_text(ids: List[u64]) -> String {
+    let mut s = string.new()
+    for id in ids {
+        if !string.is_empty(s) {
+            string.push(mut s, ",")
+        }
+        string.push(mut s, "\(id)")
+    }
+    s
+}
+
+pub fn text(e: Expectation) -> String {
+    let want = match e.want {
+        Returns(v) => "returns \(choices.value_text(v))",
+        Causes(cs) => "fails [\(causes_text(cs))]",
+    }
+    let cleaned = match e.cleaned {
+        Exactly(ids) => "cleans [\(ids_text(ids))]",
+        Unwound(id: id, least: least, most: most) => "unwinds \(least)..=\(most) of id \(id)",
+    }
+    "\(want), \(cleaned)"
+}

@@ -1,0 +1,109 @@
+// Source rendering. Frozen choices become Hirsel source in the historical
+// generator's shapes. Nothing here computes an expected answer.
+
+/// The resource the cleanup laws observe: its finalizer divides by `d`.
+pub const PRELUDE: String =
+    #|resource type R {
+    #|    id: u64,
+    #|    d: u64
+    #|} drop(t) {
+    #|    let _ = 100 / t.d
+    #|}
+    #|
+
+/// A 4 KiB frame that keeps `d` live, so depth costs stack on every build.
+const PAD: String = "let mut pad: Inline[u64, 512] = [0u64; 512]\n    pad[d % 512u64] = d"
+
+fn op_text(op: choices.Op) -> String {
+    match op {
+        Add => "+",
+        Sub => "-",
+        Mul => "*",
+    }
+}
+
+/// The entry a case calls.
+pub fn entry(c: choices.Choice) -> String {
+    match c {
+        CheckedOp(n: n, ..) => "checked\(n)",
+        BothFail(n: n, ..) => "both\(n)",
+        Nested(n: n, ..) => "drops\(n)",
+        Recurse(n: n, kind: kind, ..) => match kind {
+            Deep => "deep\(n)",
+            Mutual => "even\(n)",
+            Bounded => "bounded\(n)",
+            Held => "held\(n)",
+        },
+    }
+}
+
+fn indent(level: u64) -> String {
+    let mut s = string.new()
+    let mut i: u64 = 0
+    while i < level {
+        string.push(mut s, "    ")
+        i += 1
+    }
+    s
+}
+
+fn nested(n: u64, depth: u64, ids: Inline[u64, 3], tail: choices.Tail) -> String {
+    let last = depth - 1
+    let mut body = match tail {
+        SubOne => "r\(last).d - 1",
+        Id => "r\(last).id",
+    }
+    let mut i = depth
+    while i > 0 {
+        i -= 1
+        let pad = indent(i + 1)
+        body = "match R(id: \(ids[i]), d: d\(i)) {\n\(pad)    Ok(r\(i)) => \(body),\n\(pad)    Error(_) => 0,\n\(pad)}"
+    }
+    let mut params = string.new()
+    let mut j: u64 = 0
+    while j < depth {
+        if j > 0 {
+            string.push(mut params, ", ")
+        }
+        string.push(mut params, "d\(j): u64")
+        j += 1
+    }
+    "fn drops\(n)(\(params)) -> u64 {\n    \(body)\n}"
+}
+
+fn recursion(n: u64, kind: choices.Rec, id: u64) -> String {
+    match kind {
+        Deep => "fn deep\(n)(d: u64) -> u64 {\n    \(PAD)\n    if d == 0u64 { pad[0u64] } else { deep\(n)(d - 1u64) + pad[d % 512u64] - d + 1u64 }\n}",
+        Mutual => "fn even\(n)(d: u64) -> u64 {\n    \(PAD)\n    if d == 0u64 { pad[0u64] + 1u64 } else { odd\(n)(d - 1u64) + pad[d % 512u64] - d }\n}\n\nfn odd\(n)(d: u64) -> u64 {\n    \(PAD)\n    if d == 0u64 { pad[0u64] } else { even\(n)(d - 1u64) + pad[d % 512u64] - d }\n}",
+        Bounded => "fn sunk\(n)(d: u64) -> u64 {\n    \(PAD)\n    if d == 0u64 { pad[0u64] } else { sunk\(n)(d - 1u64) + pad[d % 512u64] - d + 2u64 }\n}\n\nfn bounded\(n)(d: u64) -> u64 {\n    match (bound steps 1000000000 { sunk\(n)(d) }) {\n        Ok(v) => v,\n        Error(e) => e.steps,\n    }\n}",
+        Held => "fn held\(n)(d: u64) -> u64 {\n    match R(id: \(id), d: 1) {\n        Ok(r) => {\n            \(PAD)\n            if d == 0u64 { r.id + pad[0u64] } else { held\(n)(d - 1u64) + pad[d % 512u64] - d + r.d }\n        },\n        Error(_) => 0,\n    }\n}",
+    }
+}
+
+/// The source of one choice's functions.
+pub fn function(c: choices.Choice) -> String {
+    match c {
+        CheckedOp(n: n, t: t, op: op, lit: lit) => {
+            let ty = choices.int_name(t)
+            "fn checked\(n)(x: \(ty)) -> \(ty) {\n    x \(op_text(op)) \(lit)\(ty)\n}"
+        },
+        BothFail(
+            n: n,
+            id: id,
+        ) => "fn both\(n)(d: u64) -> u64 {\n    match R(id: \(id), d: d) {\n        Ok(r) => r.d - 1,\n        Error(_) => 0,\n    }\n}",
+        Nested(n: n, depth: depth, ids: ids, tail: tail) => nested(n, depth, ids, tail),
+        Recurse(n: n, kind: kind, id: id) => recursion(n, kind, id),
+    }
+}
+
+/// A whole program: the prelude, then each choice's functions once, in order.
+pub fn program(cs: List[choices.Choice]) -> String {
+    let mut s = "// source law program\n"
+    string.push(mut s, PRELUDE)
+    for c in cs {
+        string.push(mut s, "\n")
+        string.push(mut s, function(c))
+        string.push(mut s, "\n")
+    }
+    s
+}
