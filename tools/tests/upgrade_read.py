@@ -258,8 +258,6 @@ def ownership_laws(run, driver, root, source, target, current, prefix, tree):
 
     # A compiler in a prefix of the installers from before the launcher, with
     # or without their records, reports the prefix and refuses to upgrade it.
-    # Bug: `hirsel upgrade` there moved or half-moved files no launcher record
-    # accounts for, or refused without the command that installs a launcher.
     beside = "'" + f"{prefix}-hirsel".replace("'", "'\\''") + "'"
     for records in (True, False):
         if not records:

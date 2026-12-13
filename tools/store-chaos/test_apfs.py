@@ -59,8 +59,6 @@ class ApfsImageCommands(unittest.TestCase):
         self.assertFalse(any(args[:2] == ('hdiutil', 'detach') for args, _ in command.call_args_list))
 
     def test_busy_create_releases_its_stale_attachment_and_formats_a_fresh_path(self):
-        # macOS 26 runners: a busy create left scratch.sparseimage attached, and the
-        # same-path retry produced a second attachment of one image.
         root = self.image.parent
         failed, fresh = root / 'scratch-0.sparseimage', root / 'scratch-1.sparseimage'
         busy = subprocess.CalledProcessError(1, ('hdiutil', 'create'),

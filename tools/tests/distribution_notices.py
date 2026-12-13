@@ -184,7 +184,6 @@ class Notices(unittest.TestCase):
             self.generate()
 
     def test_declared_helper_without_exactly_one_class_refuses_before_any_build(self):
-        # Bug: a release built for 98 minutes before an unclassified libexec file stopped it.
         product = dict(helpers={'host': dict(embedded=True), 'tool': {}, 'store_retain': {}},
                        host_payload={'serving-pack': ['libexec/hirsel/pack_host']})
         files = {'libexec/hirsel/tool': {}, 'libexec/hirsel/store_retain': {},
@@ -202,7 +201,6 @@ class Notices(unittest.TestCase):
                 check()
 
     def test_bundle_without_the_darwin_foreign_kit_refuses(self):
-        # v0.4.4-pre's Linux archives shipped no libexec/hirsel/darwin-foreign.
         product = dict(helpers={'tool': {}}, host_payload={'serving-pack': []})
         shipped = {'libexec/hirsel/tool': '', 'libexec/hirsel/.hirsel-debug/' + 'ab' * 32 + '.debug': ''}
         with self.assertRaisesRegex(ValueError, r"does not ship: \['libexec/hirsel/darwin-foreign/darwin-cc'"):
@@ -478,11 +476,9 @@ class GlibcBaseline(unittest.TestCase):
                 self.build.check_glibc(prefix, target=target)
 
     def test_weak_reference_only_in_symtab_passes(self):
-        # Bug: the gate read .symtab and refused the v0.2.0-pre BOLT binary.
         self.check('weak-symtab')
 
     def test_unversioned_weak_import_passes(self):
-        # Bug: the aarch64 release compiler carries this import and was refused.
         self.check('weak-dynsym')
 
     def test_glibc_compatible_x86_linker_is_refused_in_an_arm_bundle(self):

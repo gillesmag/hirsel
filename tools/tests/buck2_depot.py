@@ -78,7 +78,6 @@ else:
         cmd = ['sh', 'test_launcher.sh', '--buck-action', probe.name]
         readonly = self.root / "readonly"
         readonly.mkdir()
-        # The old launcher accepted this read-only bind while the writable source stayed visible.
         outer = ['bwrap', '--dev-bind', '/', '/', '--ro-bind', mirror, readonly]
         bare = subprocess.run([*outer, *cmd], cwd=self.root, env=env | {
             "HIRSEL_DEPOT_CONFIG": str(readonly / "trust.hcfg"), "HIRSEL_DEPOT_INPUTS": ""},

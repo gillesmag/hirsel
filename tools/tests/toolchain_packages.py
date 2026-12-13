@@ -57,9 +57,7 @@ class ToolchainPackages(unittest.TestCase):
                 'steps': (1 << 64) - 1, 'bytes': 1 << 26, 'activations': 0, 'package_steps': 1 << 25})
 
     def test_vendored_store_is_what_the_pins_regenerate(self):
-        """Bug: core/vendor keeps an entry no in-tree pin reaches (or lacks one a pin does), so
-        the next repin's regenerate deletes or adds entries that repin never touched.
-        Oracle: toolchain_pins.py's own regenerate over the checked-in pins."""
+        """Oracle: toolchain_pins.py's own regenerate over the checked-in pins."""
         compiler = Path(os.environ['HIRSEL_PACK_COMPILER']).resolve()
         check = subprocess.run([sys.executable, ROOT / 'core/tools/toolchain_pins.py', compiler, '--check'],
                                cwd=ROOT, capture_output=True, text=True)

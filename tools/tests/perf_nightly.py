@@ -188,17 +188,13 @@ class PairInputsTest(unittest.TestCase):
         self.refused(self.head, "tree")
 
     def test_r1_head_arm_pointing_at_the_base_frames_kit_is_refused(self):
-        # Bug: the planner cross-wires kit directories and the night reports base against base as no regression.
         self.refused(self.head | {"frames": self.head["frames"] | {"path": self.base["frames"]["path"]}},
                      "manifest|tree")
 
     def test_r2_frames_kit_built_for_another_commit_is_refused(self):
-        # Bug: the Frames kit is added outside the per-kit pin loop and escapes the source check.
         self.refused(self.head | {"frames": self.head["frames"] | {"source_commit": BASE}}, "source commit")
 
     def test_r3_kit_tree_changed_after_production_is_refused(self):
-        # Bug: staging over a leftover directory, or a row writing into its cwd, leaves the box measuring a tree
-        # Kiln did not build; the per-file check reads only the files kit.json names.
         kit = self.plans / self.head["frames"]["path"]
         (kit / "frames/leftover").write_text("staged over an old directory\n")
         self.refused(self.head, "tree")
@@ -331,7 +327,6 @@ class CrossPlaceTest(unittest.TestCase):
 
 class CoreStdTest(unittest.TestCase):
     def test_core_std_head_ratios_render_beside_awaiting_cases(self):
-        # Bug: the night drops core-std readings, or PERF.md shows base walls or a ratio the wrong way up.
         measured, waiting = "core-std/zstd-decode", "core-std/crc32"
         base = {"wall": 1.0, "hirsel_ns": 2_000_000, "sota_ns": 2_000_000}
         head = {"wall": 1.5, "hirsel_ns": 3_000_000, "sota_ns": 2_000_000}
@@ -362,7 +357,6 @@ class LedgerRulesTest(unittest.TestCase):
                 self.assertEqual(record["suspects"], {f"{ROW}/instructions": reading} if instructions == 1021 else {})
 
     def test_r4_a_new_environment_makes_every_row_stale_without_a_strike(self):
-        # Bug: a kernel or microcode update strikes every row and evicts the roster after three nights.
         night = Night(self, {ROW: (C1, E1, dict.fromkeys(RATIO, 0.01), 0.03),
                              OTHER: (C1, E1, dict.fromkeys(RATIO, 0.01), 0.03)})
         for index in range(5):
@@ -373,7 +367,6 @@ class LedgerRulesTest(unittest.TestCase):
                          (sorted([ROW, OTHER]), {}, [], {}))
 
     def test_r5_a_changed_contract_makes_one_row_stale_and_the_rest_measured(self):
-        # Bug: a workload change (for example SECONDS) is booked as three failures and an eviction.
         night = Night(self, {ROW: (C1, E1, dict.fromkeys(RATIO, 0.01), 0.03),
                              OTHER: (C1, E1, dict.fromkeys(RATIO, 0.01), 0.03)})
         for index in range(5):
@@ -384,8 +377,6 @@ class LedgerRulesTest(unittest.TestCase):
         self.assertEqual(record["readings"][OTHER], dict.fromkeys(RATIO, 0.0))
 
     def test_r8_count_rows_read_differences_and_need_five_of_five_to_be_suspect(self):
-        # Bug: log(0) or a division by zero turns every healthy Frames night into infrastructure; or one
-        # noisy window raises a suspect.
         for heads, reading, suspect in (([0] * 5, 0, False), ([2] * 5, 2, True), ([2, 2, 0, 2, 2], 2, False)):
             with self.subTest(heads=heads):
                 night = Night(self, {COUNTED: (C1, E1, {"over": 0, "missed_arrivals": 0}, 0)})
@@ -397,7 +388,6 @@ class LedgerRulesTest(unittest.TestCase):
                 self.assertEqual(record["frames_over"], {"base": 0, "head": sum(heads)})
 
     def test_r11_a_row_absent_from_every_receipt_is_retired_without_a_strike(self):
-        # Bug: a removed workload sits in admitted forever and the status line never reads N/N again.
         night = Night(self, {ROW: (C1, E1, dict.fromkeys(RATIO, 0.01), 0.03),
                              OTHER: (C1, E1, dict.fromkeys(RATIO, 0.01), 0.03)})
         for index in range(5):
@@ -458,7 +448,6 @@ class Box:
 
 class BoxLoopTest(unittest.TestCase):
     def test_r4_a_new_environment_stops_the_night_after_one_lease(self):
-        # Bug: a kernel or microcode update drains the executor for five windows nobody can compare.
         box = Box(self, environment=E2)
         result, written = box.run()
         self.assertEqual((result["outcome"], result["sealed"], len(box.leased)), ("stale-admission", [1], 1))
@@ -480,8 +469,6 @@ class BoxLoopTest(unittest.TestCase):
         self.assertEqual(written["waits"][0]["attempts"], 2)
 
     def test_r12_a_lost_controller_session_starts_no_further_lease(self):
-        # Bug: after the controller or the network drops, the box keeps draining the executor for windows nobody
-        # will record.
         box = Box(self)
 
         def say(line):
@@ -665,9 +652,6 @@ class Executor:
 
 class ProbeJournalTest(unittest.TestCase):
     def test_r14_a_process_registration_is_scanned_from_its_start_once_and_follows_a_new_registration(self):
-        # Bug: every probe scanned the executor's whole journal and timed out after 7 s on a
-        # 3.9 GB journal, 10 in a row, 0/41 measured. The fix must not pin the first ID either: the box's journal
-        # shows one process registering again under a new ID after it lost the scheduler.
         first, second, third = (f"kiln-{HOST}-{uuid4()}" for _ in range(3))
         box = Executor(pid=914_001, started=1_796_385_388)
         box.register(first)
@@ -687,8 +671,6 @@ class ProbeJournalTest(unittest.TestCase):
         self.assertEqual(whole, [(old, "@1796385388"), (new, "@1796400000")])
 
     def test_r15_a_days_old_executor_is_identified_on_a_loaded_box_and_later_probes_scan_only_new_entries(self):
-        # Bug: a days-old executor's lifetime scan took 8.9 s at load1 17, over the
-        # 7 s every call had, so no probe ever cached a cursor and ten in a row ended the night infrastructure.
         worker = f"kiln-{HOST}-{uuid4()}"
         box = Executor(pid=1_926_629, started=1_796_384_194)
         box.register(worker)
@@ -786,7 +768,6 @@ class PlannerTest(unittest.TestCase):
         return night
 
     def test_r9_only_a_complete_or_rebased_night_moves_base(self):
-        # Bug: a deferred or failed night advances BASE and a regression interval is never measured.
         night = self.night()
         for day, head, outcome in ((3, C1[:40], "complete"), (4, C2[:40], "deferred-capacity"),
                                    (5, C3, "rebased"), (6, D4, "producer-failed")):
@@ -807,8 +788,6 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(list(night.admitted()), [ROW])
 
     def test_r10_an_incomparable_base_rebases_and_a_broken_head_does_not(self):
-        # Bug: the nightly stalls forever on one incomparable commit; or a broken HEAD kit silently skips an
-        # interval.
         night = self.night()
         planned(night, BASE).produce(BASE, night.root / "evidence/base-build")
         stored = night.root / f"kits/{BASE}/frames/kit/frames"
@@ -823,7 +802,6 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual((record["outcome"], nightly.anchor(night.root)["head"]), ("invalid-input", BASE))
 
     def test_r13_a_refused_night_is_still_recorded_as_infrastructure(self):
-        # Bug: a reboot mid-night makes summarize raise and the night vanishes with no record and no alert.
         night = self.night()
         fetched = night.state / "box"
         expected = []

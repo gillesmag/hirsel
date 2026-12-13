@@ -465,7 +465,7 @@ class PerfScheduleLaw(unittest.TestCase):
 
     def test_suites_selected_across_a_moving_main_share_one_green_build(self):
         """A head lands every five minutes, the sentinel passes every third one fifteen minutes
-        late, and one release build takes forty (11-30: 65 red builds, six suites on six SHAs).
+        late, and one release build takes forty.
 
         Every waiting suite follows the build SHA until that build starts, so one build serves
         all of them, and only heads the sentinel built green are ever built."""
@@ -656,12 +656,7 @@ class PerfBoardPageTest(unittest.TestCase):
             self.assertIn(line, path.read_text().splitlines())
 
     def test_submit_publishes_only_dirty_updates_and_never_blocks_on_renderer_lock(self):
-        """Bug: perf-board submit ran a 10 s publish_live
-        under an exclusive renderer.lock on every submit (including 73–145 idempotent replay
-        submits in reproduce_events), and board_snapshot re-parsed the full catalog per scope
-        and materialized the accepted_value view on every _decisions lookup.
-
-        A snapshot must parse each catalog revision at most once and look up baseline decisions
+        """A snapshot must parse each catalog revision at most once and look up baseline decisions
         by index; submit must publish dirty changes when uncontended, skip publication on clean
         idempotent replays, and defer cleanly without blocking when renderer.lock is held."""
         import fcntl

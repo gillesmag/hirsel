@@ -93,11 +93,8 @@ FAULT_DEV_CASES = {
 # per shard, so these budgets hold each law's own exercise only.
 PLACE_STARTER = "native::tests::dev_laws::place_starter::"
 PLACE_CASE_SETUP_SECONDS = {
-    # The generated starter took 624 seconds to reach first dev serving.
     PLACE_STARTER + "generated_place_serves_authenticated_rows": 660,
-    # The workspace exercise took 306 seconds, with another eight for cleanup.
     PLACE_STARTER + "workspace_serves_edits_and_restarts": 60,
-    # The nested Exec exercise took up to 315 seconds.
     PLACE_STARTER + "nested_exec_dies_with_its_caller": 60,
 }
 COMMAND = "hirsel-driver-tests"

@@ -24,8 +24,8 @@ def sample(cores, peak, target='hirsel-foo'):
 class Sizes(unittest.TestCase):
     def test_refresh_drops_stale_compiles_and_keeps_calibrated_special_cpus(self):
         # A compile row the window did not see is stale, not small: it must not
-        # outlive the refresh (Nov 10 rows sized Dec 1 compiles). A feature
-        # variant is sized under the base name compile_request looks up.
+        # outlive the refresh. A feature variant is sized under the base name
+        # compile_request looks up.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             commands, trace, usage, output = [root / name for name in ('commands', 'trace', 'usage', 'output')]

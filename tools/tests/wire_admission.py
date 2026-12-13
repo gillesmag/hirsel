@@ -812,7 +812,6 @@ def supplied_id_never_rotates():
 
 
 def cli_call_exact_value():
-    # Bug: a result decoder that goes through f64, or loses a tag or option level.
     # Oracle by hand from admission.hirsel: shape(n) returns Shape(sum: Large(n,
     # Some(n + 2)), nested: Some(None), total: n + 2). For n = 2^53 + 1 an f64
     # decoder prints 9007199254740992 and 9007199254740996 instead.
@@ -830,10 +829,9 @@ def cli_call_exact_value():
 
 
 def cli_call_fingerprint_mismatch():
-    # Bug: hirsel call sending its Call after the server declined the entry. The
-    # runner answers Placed(Gone) to a want whose identity and fingerprints it does
-    # not serve (slot_out_of_range's 'unknown'); this loopback stand-in answers
-    # exactly that to the CLI's Hello and records every frame the CLI sends after.
+    # The runner answers Placed(Gone) to a want whose identity and fingerprints it
+    # does not serve (slot_out_of_range's 'unknown'); this loopback stand-in
+    # answers that to the CLI's Hello and records every frame the CLI sends after.
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         listener.listen(1)

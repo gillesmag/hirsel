@@ -14,8 +14,6 @@ def rules(source):
 
 class PoolBudgets(unittest.TestCase):
     def test_literal_and_undeclared_budgets_are_red(self):
-        # Bug: a refresh of action-sizes.json dropped the (2, 5046272) row, and
-        # board_kits.bzl's literal budget stopped configuring.
         red = {
             'board kit literal': ('_BUILD = budget_constraint("pool_2_5046272")', [('literal-budget', 'pool_2_5046272')]),
             'label': ('exec_compatible_with = ["//tools/buck2:pool_4_4194304"]', [('literal-budget', 'pool_4_4194304')]),

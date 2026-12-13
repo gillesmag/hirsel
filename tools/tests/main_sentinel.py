@@ -526,8 +526,6 @@ class Cycle(unittest.TestCase):
         self.assertEqual((self.posted, self.alerts()), ([(sha, 'success')], []))
 
     def test_a_hung_leaf_is_a_timeout_red_and_its_run_still_decides(self):
-        # Bug: a hung leaf's chunk never ended and its known red never let
-        # ci/sentinel post. Past its budget it must be killed with its descendants and count as red.
         known = self.commit('a known red hangs', **{'test-outcomes.json': json.dumps({'root//:qual-test-03': 'hang'})})
         self.tick()
         tests = self.run_tests()['tests']

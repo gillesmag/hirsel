@@ -174,8 +174,6 @@ subprocess.run([harness, '--exact', 'installed', '--ignored'], check=True)
         ])
 
     def test_a_requirement_case_must_name_a_test_body(self):
-        # Bug: a case moved to another module kept its old path, so its --exact
-        # target ran no body in tier N while fmt stayed green.
         self.write('crates/example/src/lib.rs', 'mod laws {\n    mod refunds {\n        #[test]\n        fn moved() {}\n    }\n}\n')
         requirements = self.write('tools/buck2/test_requirements.bzl',
                                   'OPENAT2_TEST_CASES = {"example": ["laws::kinds::moved"]}\n')

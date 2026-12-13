@@ -548,8 +548,8 @@ def pre_launcher_laws(root, command, install, qualification, selected, sign, rec
     """Prefixes of the installers from before the launcher, and records without a launcher."""
     def pre_launcher(name, records):
         # The layout those installers wrote: the public link through `current`,
-        # one compiler per release under `versions/`, and from v0.4.3-pre an
-        # owner record in `.install/`.
+        # one compiler per release under `versions/`, and an optional owner
+        # record in `.install/`.
         home = root / name
         tree = home / "versions/0.9.0"
         tree.mkdir(parents=True)
@@ -563,9 +563,6 @@ def pre_launcher_laws(root, command, install, qualification, selected, sign, rec
             (home/".install/owner.json").write_text(json.dumps(dict(v=1, install_id="a" * 32)))
         return home
 
-    # Bug: the installer took over a prefix whose files no launcher record
-    # accounts for, or refused it without the command that gets the user a
-    # working launcher.
     for home in (pre_launcher("unrecorded prefix",False),pre_launcher("recorded prefix",True)):
         before = snapshot(home)
         for mode in ((),("--check",),("--dry-run",)):
@@ -577,8 +574,6 @@ def pre_launcher_laws(root, command, install, qualification, selected, sign, rec
         assert snapshot(home) == before
         assert command([home/"bin/hirsel"]).stdout == "hirsel 0.9.0\n"
 
-    # Bug: a release whose signed record binds no launcher for this host was
-    # installed with a launcher image nothing vouches for.
     bare = root / "bare-catalog"
     shutil.copytree(catalog,bare)
     host = record["hosts"][0]

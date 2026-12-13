@@ -209,9 +209,7 @@ class ProductionFeatures(unittest.TestCase):
 
 class CargoUnits(unittest.TestCase):
     def test_every_crate_archive_carries_its_pinned_files_length(self):
-        # Bug: an archive without size_bytes makes Buck2 send an HTTP HEAD per
-        # crate on every daemon start; a size taken from a file other than the
-        # pinned one fails the download.
+        # Without size_bytes, Buck2 sends an HTTP HEAD per crate on every daemon start.
         import hashlib
         from distribution_gates import crate_archives
         from cargo_units import calls

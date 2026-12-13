@@ -105,8 +105,6 @@ class CoreStdObserverTest(unittest.TestCase):
         return code, stdout.getvalue(), stderr.getvalue()
 
     def test_nightly_observation_invalidates_only_the_affected_rows(self):
-        # Bug: one bad pair wipes the whole night, an arm that computed a different checksum or timed two
-        # regions is scored, or a by-design output difference (checked by its own oracle) fails its row.
         kit = self.kit(hirsel={"crc32": "checksum=8", "xxh3": "regions=2"})
         rows = core_std_bench.observe(kit, kit.parent / "out")
         self.assertEqual(tuple(rows), core_std_bench.ROWS)
@@ -120,8 +118,6 @@ class CoreStdObserverTest(unittest.TestCase):
             nightly.verify_metric_contract(row, rows[row]["metrics"])
 
     def test_local_comparison_refuses_each_invalid_pair_and_exits_nonzero(self):
-        # Bug: a pair with the wrong iteration count, unequal work, no or duplicate timing regions, an
-        # empty region or a short RESULT line gets a ratio, or the local run exits 0 while incomplete.
         bad = {"crc32": ("iters=$((iters + 1))", "ran 57 iterations, configured 56"),
                "crc32c": ("bytes=65", "unequal work: bytes 65 vs 64"),
                "xxh3": ("regions=2", "timed 2 regions, expected exactly one"),
@@ -150,8 +146,6 @@ class CoreStdObserverTest(unittest.TestCase):
         self.assertEqual((code, "Executed 2 of 2 case(s); 0 incomplete or invalid:" in stdout), (0, True))
 
     def test_parity_check_keeps_its_oracles_and_refuses_a_wrong_count(self):
-        # Bug: the check admits an arm that ran the wrong iteration count, or compares a by-design
-        # output difference by checksum instead of its independent decoder.
         kit = self.kit(sota={"sha256": "iters=2"})
         code, stdout, _ = self.main("check", kit, "--only", "json-writer", "sha256")
         self.assertEqual(code, 1)
@@ -161,7 +155,6 @@ class CoreStdObserverTest(unittest.TestCase):
         self.assertEqual(self.main("check", kit, "--only", "json-writer")[0], 0)
 
     def test_only_refuses_empty_unknown_and_mixed_lists_before_running(self):
-        # Bug: an empty `--only` silently runs every case, or a typo runs a subset and exits 0.
         kit = self.kit()
         for command in (["check", kit], ["measure", kit, "--out", kit.parent / "out"]):
             for only, message in (([], "got none"), ([""], "unknown: ''"), (["bogus"], "unknown: 'bogus'"),

@@ -81,7 +81,6 @@ class Consumers(unittest.TestCase):
         self.assertNotIn(law, selected)
 
     def test_the_cap_keeps_the_nearest_owner_and_reports_the_cut(self):
-        # place-store-681: 100 of 4,261 kept by name, with no word on what was cut.
         graph = {'root//:lib': {}, 'root//:mid': {'buck.deps': ['root//:lib']},
                  'root//:z-near-harness': {'buck.deps': ['root//:lib']},
                  'root//:a-far-harness': {'buck.deps': ['root//:mid']}}

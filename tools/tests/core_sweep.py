@@ -28,7 +28,6 @@ class Sweep(unittest.TestCase):
         self.assertEqual(SWEEP['bodies'](PYTHON, python=True), 72)
 
     def test_script_gates_count_their_printed_bodies(self):
-        # m2b-host printed 31 passed workloads and the sweep counted none.
         self.assertEqual(SWEEP['bodies']('m2b: 31 passed, 0 expected red, 0 failed\n'), 31)
         self.assertEqual(SWEEP['bodies']('native laws: 578 passed, 0 failed\nRan 1 test in 9.0s\nOK\n', python=True), 578)
 
