@@ -630,7 +630,7 @@ fn build_landlock_ruleset(
         | LANDLOCK_ACCESS_FS_TRUNCATE)
         & handled_fs;
 
-    if let Some(toolchain) = installed_toolchain_root(worker) {
+    if let Some(toolchain) = installed_toolchain_root(worker)? {
         add_path_rule(&ruleset, &toolchain, ro_dir, ro_file)?;
     } else {
         add_path_rule(&ruleset, worker, ro_dir, ro_file)?;

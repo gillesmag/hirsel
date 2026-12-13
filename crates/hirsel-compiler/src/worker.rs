@@ -153,7 +153,7 @@ fn run_with(
             None => command.env(STAGING_ENV, job.0.join("images")),
         };
         let worker = std::fs::canonicalize(&service.worker).map_err(unavailable)?;
-        if let Some(root) = host::installed_toolchain_root(&worker) {
+        if let Some(root) = host::installed_toolchain_root(&worker).map_err(unavailable)? {
             command.env(TOOLCHAIN_ENV, root);
         }
     }

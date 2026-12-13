@@ -24,16 +24,26 @@ pub(crate) struct ConfinementSpec<'a> {
 }
 
 /// The installed toolchain prefix that holds `worker`, when it is one.
-pub(crate) fn installed_toolchain_root(worker: &Path) -> Option<PathBuf> {
-    let parent = worker.parent()?;
-    if parent.join("hirsel-core-toolchain.json").is_file() {
-        return Some(parent.to_path_buf());
+pub(crate) fn installed_toolchain_root(worker: &Path) -> std::io::Result<Option<PathBuf>> {
+    let Some(parent) = worker.parent() else {
+        return Ok(None);
+    };
+    if registered(parent)? {
+        return Ok(Some(parent.to_path_buf()));
     }
     if parent.file_name().is_some_and(|n| n == "bin")
         && let Some(prefix) = parent.parent()
-        && prefix.join("hirsel-core-toolchain.json").is_file()
+        && registered(prefix)?
     {
-        return Some(prefix.to_path_buf());
+        return Ok(Some(prefix.to_path_buf()));
     }
-    None
+    Ok(None)
+}
+
+fn registered(root: &Path) -> std::io::Result<bool> {
+    match std::fs::metadata(root.join("hirsel-core-toolchain.json")) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
