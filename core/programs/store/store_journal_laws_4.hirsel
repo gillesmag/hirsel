@@ -1449,7 +1449,7 @@ fn seq_prefix_cuts(
         fail("insert-and-delete sequence failed to commit an independent advance")
     }
     let last_end = file_end(db)
-    close(take db)?
+    close_without_cut(take db)?
     let dir = host.open_dir(root, "sequence") ?=> |problem| Io(problem)
     let path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", file, "")))?
     let end_path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", file, ".end")))?
