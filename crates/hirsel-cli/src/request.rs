@@ -1,4 +1,3 @@
-//! Run a compiler request after process setup, for the executable and request sequence tests.
 use crate::{definition_path, operator_cli, toolchain};
 use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::{
@@ -958,7 +957,7 @@ fn run_compiler_request(
     };
     let mut stopped = None;
     let mut module_unsupported = None;
-    let mut undelivered = None; // A stored build whose output write failed (D3).
+    let mut undelivered = None;
     let native = if let Some(options) = native_options.as_ref() {
         let entry = selected_entry
             .as_ref()

@@ -75,7 +75,6 @@ globalThis.WebSocket = class extends NativeSocket {
   constructor(...args) {
     super(...args);
     latestSocket = this;
-    // Say why a socket ended, so a failed connect names the Place's close code.
     this.addEventListener('close', ({code, reason}) => console.log(`socket closed ${code} ${reason}`));
   }
 
@@ -169,10 +168,6 @@ if (linkOrigin) {
   const normal = await connect(origin, login());
   const relayed = await connect(linkOrigin, login());
   try {
-    // Law: with place-to-client bytes held, a real transact call commits through the relay.
-    // The cut drops the held reply; the reconnecting client re-sends the call under its
-    // stream position, the Runner's admission dedup returns the recorded reply, and the
-    // Store shows the row exactly once. The byte relay never learns any of this.
     const heldText = 'held reply 43';
     beforeSend = bytes => {
       if (!bytes.includes(heldText)) return;
@@ -200,8 +195,6 @@ if (linkOrigin) {
       unwatch();
     }
 
-    // Only the edit feed is subscribed on this connection. Note writes cannot invalidate
-    // its admission reads. Large event payloads fill the held reader's output budget.
     const relayedReader = await connect(linkOrigin, login());
     try {
       const socket = latestSocket;
@@ -296,7 +289,6 @@ if (linkOrigin) {
         feed.unsubscribe();
       }
 
-      // For each direction, a call sent while held must settle and its row must become visible.
       const notes = relayedReader.api.subscribeDecoded.modules.main.entries.notes(undefined);
       const ready = Promise.withResolvers();
       let expected, update;
@@ -371,8 +363,6 @@ async function checkExplicitlyAdmittedSubject() {
 }
 
 if (linkOrigin) {
-  // Run the fetched starter app and its real SDK against the Place. Supply the
-  // DOM operations used by this page so the law can inspect its controls.
   assert.match(html, /<p id="notes-status" role="status">/);
   assert.match(html, /<button disabled>Save note<\/button>/);
   const checks = new Set();

@@ -20,7 +20,6 @@ use std::{
 
 const BYTES: u64 = 32 * 1024 * 1024;
 const STEPS: u64 = 20_000_000;
-/// The two map keys each trace runs under on Wasm32.
 const KEYS: [[u64; 2]; 2] = [
     [0x9e37_79b9_7f4a_7c15, 0x243f_6a88_85a3_08d3],
     [0xb7e1_5162_8aed_2a6b, 0x4528_21e6_38d0_1377],
@@ -64,8 +63,6 @@ impl Case {
     }
 }
 
-/// One machine's run: the open, if the trace has one, then its frames. A
-/// pair is a trace of one call.
 struct Trace {
     open: Option<Case>,
     frames: Vec<Case>,
@@ -85,7 +82,6 @@ impl Trace {
         self.open.iter().chain(&self.frames)
     }
 
-    /// The name of case `at` of input `number` in a report.
     fn label(&self, number: usize, at: usize) -> String {
         let export = &self.cases().nth(at).unwrap().export;
         if self.pair {
@@ -273,7 +269,6 @@ pub(in super::super) fn parity(
         }
         let host = native_trace(&native.executable, &frames, wire_bytes, &sites)
             .map_err(|error| format!("{} native: {error}", trace.label(number, 0)))?;
-        // A frame that diverges under both keys is reported once.
         let mut reported = BTreeSet::new();
         for key in KEYS {
             let wasm = wasm_trace(&module, &frames, trace.open.is_some(), key, &sites)
@@ -441,17 +436,12 @@ enum Outcome {
     Refusal(u32, u64),
     Trap(Vec<Cause>),
     WireLimit,
-    /// The open gave no machine, so no frame ran.
     NoMachine,
-    /// A step failed earlier in the trace.
     Retired,
-    /// The state's charge exceeds the frame's credit.
     Held,
     HostMemory,
-    /// An address formed through a null pointer stopped the run (FAIL-15).
     Null,
     EngineTrap(Trap),
-    /// The instance stopped earlier in the trace.
     Stopped,
 }
 
@@ -469,8 +459,6 @@ const TRAPS: &[&str] = &[
     "Stack",
 ];
 
-/// One instance runs the whole trace. The runtime says where the machine
-/// rests after each frame; the frames after its end are not sent.
 fn wasm_trace(
     module: &Module,
     frames: &[Frame<'_>],
@@ -532,8 +520,6 @@ fn word<const N: usize>(rest: &mut &[u8]) -> Result<[u8; N], Error> {
     Ok(*word)
 }
 
-/// Parse one stderr line emitted by native `format_cause_at`:
-/// `Kind[(...)] at <site>[: detail]`.
 fn parse_native_stderr_cause(line: &str) -> Option<Cause> {
     let name = line.split(|c: char| !c.is_ascii_alphabetic()).next()?;
     let kind = TRAPS.iter().position(|k| *k == name)? as u32 + 1;
@@ -547,7 +533,6 @@ fn parse_native_stderr_cause(line: &str) -> Option<Cause> {
         let (steps, after) = rest.strip_prefix("(steps: ")?.split_once(')')?;
         (steps.parse().ok()?, 0, after)
     } else if kind == 5 {
-        // Fail("...") at <site>[: detail] — skip quoted string literal.
         let mut chars = rest.strip_prefix("(\"")?.char_indices();
         let mut escaped = false;
         let end = loop {
@@ -574,9 +559,6 @@ fn parse_native_stderr_cause(line: &str) -> Option<Cause> {
     Some(Cause { kind, site, a, b })
 }
 
-/// One process runs the whole trace and writes a record per frame. A failed
-/// open or step ends the process with the failure on stderr, a line per
-/// cause, and leaves that frame and the later ones without a record.
 fn native_trace(
     executable: &Path,
     frames: &[Frame<'_>],

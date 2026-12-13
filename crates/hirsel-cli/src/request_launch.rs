@@ -21,12 +21,6 @@ pub(super) struct ReplayView {
     pub telemetry: Option<PathBuf>,
 }
 
-/// What a request leaves for its caller: an exit status, the program it
-/// built for `run` or `replay`, which the caller runs and whose status is the
-/// request's, or a `test` request's session, whose launches the caller runs.
-/// Captured workspace requests return their test listings for the workspace report.
-/// A resident compiler's client runs the program and the tests itself, so
-/// they have the client's terminal, signals, directory and environment.
 pub enum Outcome {
     Exit(i32),
     Launch(Launch),
@@ -76,12 +70,6 @@ pub(crate) fn report_request_error(error: &(dyn std::error::Error + 'static)) ->
     }
 }
 
-/// End a request with `outcome`. A one-shot process exits here, running the
-/// program first for a launch: the in-memory graphs are the OS's to reclaim,
-/// with no teardown. A resident compiler answers its client here, before the
-/// request's frames unwind, and the request returns its outcome to the server.
-/// `hirsel store rehearse` and `hirsel store backup|restore`: the commands that run a tool on a
-/// store directory and exit with its status.
 pub(super) fn store_tool(
     invocation: hirsel_cli_args::Request<hirsel_cli_args::StoreOption>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
@@ -108,14 +96,10 @@ thread_local! {
     static STEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Whether this thread's build is a step of another request. A step prints
-/// its diagnostics and no summary line, and returns its outcome: the request
-/// it is a step of prints the report and concludes.
 fn step() -> bool {
     STEP.get()
 }
 
-/// Runs `build` as a step of the caller's request.
 pub(super) fn as_step<T>(build: impl FnOnce() -> T) -> T {
     let outer = STEP.replace(true);
     let built = build();
@@ -124,21 +108,15 @@ pub(super) fn as_step<T>(build: impl FnOnce() -> T) -> T {
 }
 
 thread_local! {
-    /// The grammar command this thread's request runs. Its status leaves the
-    /// process only when the command's entry declares it.
     static COMMAND: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
-/// Record the grammar command `args` select before the request runs: none
-/// for a worker (`None`) or an unknown command.
 pub(super) fn running(args: Option<&[String]>) {
     let command =
         args.and_then(|args| hirsel_cli_args::named(hirsel_cli_args::command_path(args)).ok());
     COMMAND.set(command.map(|command| command.name));
 }
 
-/// Refuse a status the running command does not declare
-/// (`hirsel_cli_args::exits::admit`).
 pub(super) fn admit(code: i32) -> i32 {
     if let Some(command) = COMMAND.get() {
         hirsel_cli_args::exits::admit(command, code);
@@ -245,7 +223,6 @@ fn conclude_observed(
         }
     };
     if hirsel_core_ids::input_watch::active() {
-        // The watch worker checks its input journal before ending the request.
         if !hirsel_core_driver::working_sets::serving() {
             finish_uploads();
         }
@@ -270,8 +247,6 @@ fn conclude_observed(
         }
         return Ok(outcome);
     }
-    // A workspace member's request returns its outcome to the workspace,
-    // which prints the member's output and runs its tests in member order.
     if dev::compiler::in_worker() || hirsel_guard::output::capturing() {
         finish_uploads();
         return Ok(outcome);
@@ -318,8 +293,6 @@ pub(super) fn render_diagnostics(
     }
 }
 
-/// Print `output`, run a `run` request's executable, and exit with the
-/// request's status.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finish(
     output: &Output<'_>,
@@ -486,7 +459,6 @@ pub(super) fn finish(
     }
     let fleet_sim = json && COMMAND.get() == Some("fleet sim");
     if fleet_sim && output.native.is_some() {
-        // The simulator helper owns the result; a successful build is only a step.
     } else if command == "build" && module_worker() {
         use hirsel_core_ids::module_build::ModuleBuild;
         let reply = if let Some(reason) = &output.module_unsupported {
@@ -511,8 +483,6 @@ pub(super) fn finish(
         }
         println!("{}", serde_json::to_string(&reply)?);
     } else if json {
-        // docs/spec/cli.md, "Checking packages" and "Building packages": canonical v2
-        // Envelope for `check`, `fix`, `build`, and `image` (G-99: diagnostics at top level).
         use hirsel_cli_output::{
             ContractMode, Effect, Envelope, ExitClass, Failure, Refusal, RefusalCode, RetryPolicy,
         };
@@ -607,7 +577,6 @@ pub(super) fn finish(
                 println!("{line}");
             }
         }
-        // Behind a printed refusal an instance stop is its consequence.
         if let Some(stop) = &output.stopped
             && (output.diagnostics.is_empty() && output.incomplete.is_empty()
                 || !stop.starts_with("instances: "))
@@ -730,8 +699,6 @@ pub(super) fn finish(
     conclude_observed(outcome, remote, commit)
 }
 
-/// Serve one request in a resident compiler: [`super::main`]'s request, with its
-/// error answered as main reports it.
 pub(crate) fn serve(compiler: hirsel_core_ids::CompilerIdentity, args: Vec<String>) -> Outcome {
     match retry_damaged_body(|| super::dispatch::run(compiler, args.clone())) {
         Ok(outcome) => outcome,

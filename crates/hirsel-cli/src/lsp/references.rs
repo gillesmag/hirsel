@@ -116,8 +116,6 @@ impl EditorSnapshot {
         Some(json!(locations))
     }
 
-    /// Every occurrence of the symbol at `position` in its own document, for
-    /// `textDocument/documentHighlight`.
     pub(super) fn document_highlights(
         &self,
         path: &Path,

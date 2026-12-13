@@ -1,11 +1,3 @@
-//! Deterministic producer for the signed offline docs sidecar (`share/hirsel/docs/manifest.v1`).
-//!
-//! Builds allowlisted guides, specifications, diagnostic rules/config reference, and
-//! checked symbol interfaces for `core@1`, `std@1`, `store@1`, `runner@1` (and any other
-//! toolchain `.hpkg` archives shipped in `<prefix>/core-packages/`), compresses each
-//! section + search index as a bounded zstd frame, and signs `manifest.v1` when a signing
-//! key is supplied (or writes `manifest.payload.json` for offline signing via `hirsel-release`).
-
 use super::library::PackageFacts;
 use super::{
     ALLOWLISTED_GUIDES, DOCS_CORPUS_SCHEMA, DocDocument, DocKind, DocsIndex, DocsSectionData,
@@ -35,7 +27,6 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-/// Inputs for building a release prefix's offline documentation sidecar.
 #[derive(Clone, Debug)]
 pub struct ProduceOptions {
     pub prefix: PathBuf,
@@ -47,7 +38,6 @@ pub struct ProduceOptions {
     pub trust_keys: Option<PathBuf>,
 }
 
-/// Summary printed on stdout by `hirsel toolchain-docs`.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ProduceSummary {
     pub docs_dir: String,
@@ -60,7 +50,6 @@ pub struct ProduceSummary {
     pub uncompressed_bytes: u64,
 }
 
-/// Entry point for the internal `hirsel toolchain-docs` build command.
 pub(crate) fn run_cli(compiler: CompilerIdentity, args: &[String]) -> Result<(), Box<dyn Error>> {
     let options = parse_args(args)?;
     let summary = produce(compiler, &options)?;
@@ -113,8 +102,6 @@ fn parse_args(args: &[String]) -> Result<ProduceOptions, Box<dyn Error>> {
     })
 }
 
-/// Produce `<prefix>/share/hirsel/docs/` with deterministic zstd blobs and signed `manifest.v1`
-/// (or `manifest.payload.json` when no `--sign-key` is supplied).
 pub fn produce(
     compiler: CompilerIdentity,
     options: &ProduceOptions,
@@ -229,7 +216,6 @@ pub fn produce(
         let key = load_private_key(key_path)?;
         let signed_envelope = sign_docs_manifest(&trust, &key, &manifest_payload)?;
         write_file_strict(&staging.path().join("manifest.v1"), &signed_envelope)?;
-        // Self-verify the staged directory through the exact consumer reader before publishing.
         let verified = store::VerifiedSidecar::open_verified(
             staging.path(),
             &options.tag,
@@ -478,7 +464,6 @@ fn collect_rules(tag: &Tag, index: &mut Vec<IndexRecord>) -> Vec<DocDocument> {
         });
     }
 
-    // Include compiled-in launch settings reference.
     let launch_ref = crate::launch_settings::reference();
     let headings = parse_headings(&launch_ref);
     let title = "Launch Settings Reference".to_owned();
@@ -527,7 +512,6 @@ fn collect_symbols(
     let mut docs = Vec::new();
     let mut interfaces = BTreeMap::new();
 
-    // 1. Checked core@1 and std@1 interfaces.
     let lib_req = CheckRequest::library_request(libraries, &store_path)?;
     let lib_product = driver.check_for_library_docs(lib_req)?;
     for pkg_name in ["core", "std"] {
@@ -549,8 +533,6 @@ fn collect_symbols(
         emit_interface(&iface, &key, index, &mut docs);
     }
 
-    // 2. Checked toolchain packages shipped in <prefix>/core-packages/*.hpkg
-    //    (specifically store@1, runner@1, and any companion toolchain packages).
     let packages_dir = prefix.join(install_layout::PACKAGES);
     if packages_dir.is_dir() {
         let mut archives: Vec<PathBuf> = fs::read_dir(&packages_dir)?

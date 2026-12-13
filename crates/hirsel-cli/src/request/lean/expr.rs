@@ -119,8 +119,6 @@ impl<'a, 'm> Fx<'a, 'm> {
         }
     }
 
-    // ---- expressions ----
-
     pub(super) fn path(&self, n: NodeId) -> R<String> {
         let text = self.s.text(n);
         let mut instructions = self.join.at(self.s.span(n));
@@ -199,7 +197,6 @@ impl<'a, 'm> Fx<'a, 'm> {
         Ok(format!("({value} : {lean})"))
     }
 
-    /// An expression. Calls of `Hirsel.Prog` functions are lifted with `(← …)`.
     pub(super) fn expr(&mut self, n: NodeId) -> R<String> {
         let s = self.s;
         Ok(match s.kind(n) {
@@ -349,7 +346,6 @@ impl<'a, 'm> Fx<'a, 'm> {
         Ok(format!("(← Hirsel.checkedAdd {} {})", atom(l), atom(r)))
     }
 
-    /// An `if` condition: comparisons stay propositions.
     pub(super) fn cond(&mut self, n: NodeId) -> R<String> {
         let s = self.s;
         let c = match s.kind(n) {
@@ -393,7 +389,6 @@ impl<'a, 'm> Fx<'a, 'm> {
         Ok(c)
     }
 
-    /// Arguments of a call, minus the transaction (the state).
     pub(super) fn args(&mut self, call: NodeId, tx_args: &[usize]) -> R<Vec<NodeId>> {
         let s = self.s;
         let mut out = Vec::new();
@@ -428,7 +423,6 @@ impl<'a, 'm> Fx<'a, 'm> {
         Ok(out)
     }
 
-    /// A call. `action` is true when it is a `do` element, so a `Prog` call is not lifted.
     pub(super) fn call(&mut self, n: NodeId, action: bool) -> R<String> {
         let s = self.s;
         let lift = |e: String| if action { e } else { format!("(← {e})") };
@@ -541,7 +535,6 @@ impl<'a, 'm> Fx<'a, 'm> {
         }
     }
 
-    /// `e?` as a value: the call throws its error itself.
     pub(super) fn try_expr(&mut self, n: NodeId) -> R<String> {
         let s = self.s;
         if s.kids(n).len() != 1 {
@@ -562,8 +555,6 @@ impl<'a, 'm> Fx<'a, 'm> {
             ),
         }
     }
-
-    // ---- patterns ----
 
     pub(super) fn pattern_names(&self, n: NodeId, names: &mut Vec<String>) {
         let s = self.s;

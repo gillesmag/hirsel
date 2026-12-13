@@ -100,7 +100,6 @@ fn client_head_bounds_idle_and_stalled_partial_requests() {
         (rx, worker)
     };
 
-    // 1. An idle 0-byte client closes cleanly once the idle budget expires.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (stream, _) = listener.accept().unwrap();
@@ -124,7 +123,6 @@ fn client_head_bounds_idle_and_stalled_partial_requests() {
         start.elapsed()
     );
 
-    // 2. A stalled partial request head times out under the shorter head budget.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (stream, _) = listener.accept().unwrap();
@@ -146,7 +144,6 @@ fn client_head_bounds_idle_and_stalled_partial_requests() {
         "unexpected error: {msg}"
     );
 
-    // 3. A slowloris client trickling 1 byte every 35 ms cannot reset the total head deadline.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (stream, _) = listener.accept().unwrap();

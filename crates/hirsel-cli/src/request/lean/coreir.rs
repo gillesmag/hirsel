@@ -79,7 +79,6 @@ mod tests {
             &root.join("core/core"),
             &root.join("core/langarena"),
         );
-        // The nested layout and IO fixtures use their own source manifests.
         inputs
             .packages
             .last_mut()

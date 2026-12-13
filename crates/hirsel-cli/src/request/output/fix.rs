@@ -1,6 +1,3 @@
-//! `hirsel fix`: one run of the applier over a package's files
-//! (docs/spec/diagnostics.md, "Applying fixes"). Each round is a whole check
-//! request, so the recheck reads the files the round wrote.
 use hirsel_core_driver::checked::Checked;
 use hirsel_core_driver::diagnostics::apply::{Admit, Reason, Report};
 use hirsel_core_driver::diagnostics::verify::{self, Budget, Pass};
@@ -26,7 +23,6 @@ pub(in crate::request) fn warm_check(
 pub(in crate::request) struct Run {
     pub(in crate::request) admit: Admit,
     pub(in crate::request) report: Report,
-    /// The last round wrote files, so the request is checked again.
     pub(in crate::request) again: bool,
     pending: Option<Pending>,
     reverted: bool,
@@ -160,10 +156,6 @@ impl Run {
         request.as_ref().ok().filter(|_| self.admit.maybe).cloned()
     }
 
-    /// Apply one round of `run`, when the request is a fix, to the files
-    /// `checked` read and say whether it wrote any, in which case the request
-    /// ends and the caller checks them again. The round that writes nothing
-    /// prints the run's summary.
     pub(in crate::request) fn after(
         &mut self,
         checked: &std::io::Result<Checked>,
@@ -221,7 +213,6 @@ impl Run {
         }
     }
 
-    /// The terminal summary of the run.
     fn print(&self) {
         for row in &self.report.applied {
             println!("fixed {} in {} (round {})", row.rule, row.module, row.round);

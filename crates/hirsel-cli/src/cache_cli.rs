@@ -1,5 +1,3 @@
-//! The Actions lookup key partitions candidate depot directories. Record admission uses
-//! the build's own compiler keys and the consumer's current builder policy.
 use hirsel_cli_args::{CacheOption, Request};
 use hirsel_core_driver::Backend;
 use hirsel_core_driver::remote::{self, Capabilities};

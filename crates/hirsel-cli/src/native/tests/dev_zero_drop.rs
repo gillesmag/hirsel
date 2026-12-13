@@ -119,7 +119,6 @@ fn dev_channel_css_error_overlay_loopback_token_and_no_reload() {
     let output = fs::read_to_string(&dev.output).unwrap();
     let public = address(&output, PUBLIC);
 
-    // 1. Loopback HTML has the injected script and serves /__hirsel_dev/client.js.
     let (head, body) = http_get(public, "/");
     assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
     let html = String::from_utf8(body).unwrap();
@@ -135,7 +134,6 @@ fn dev_channel_css_error_overlay_loopback_token_and_no_reload() {
             .contains("EventSource('/__hirsel_dev/events')")
     );
 
-    // 2. Decisive law (CSS): a CSS edit sends `css` and does NOT send `reload`.
     let mut events = open_dev_events(public);
     fs::write(&css_path, "body { color: #222; }\n").unwrap();
     let (name, payload) = next_dev_event(&mut events, Duration::from_secs(5))
@@ -152,12 +150,10 @@ fn dev_channel_css_error_overlay_loopback_token_and_no_reload() {
     if let Some((name, payload)) = next_dev_event(&mut events, Duration::from_millis(400)) {
         assert_ne!(name, "reload", "CSS edit must not emit reload: {payload}");
     }
-    // The swap the event asks for fetches the new bytes from the serving generation.
     let (theme_head, theme) = http_get(public, "/theme.css");
     assert!(theme_head.starts_with("HTTP/1.1 200 "), "{theme_head}");
     assert_eq!(theme, b"body { color: #222; }\n");
 
-    // 3. Compiler error sends `error` with location; fixing sends `activated`.
     let original_main = mapped;
     fs::write(&main_path, format!("{original_main}\nfn broken_syntax(\n")).unwrap();
     let (err_name, err_payload) = next_dev_event(&mut events, Duration::from_secs(300))
@@ -179,8 +175,6 @@ fn dev_channel_css_error_overlay_loopback_token_and_no_reload() {
         "{ok_payload}"
     );
 
-    // 4. Loopback dev token: app.js stores #dev-token in sessionStorage on 127.0.0.1
-    // and auto-signs in on reload without the hash fragment.
     let sign_in_line = output
         .lines()
         .find(|line| line.starts_with("Sign in "))
@@ -283,7 +277,6 @@ process.exit(0);
     drop(events);
     dev.stop();
 
-    // 5. Decisive law (No injection with --no-reload): exact bytes equal index.html.
     let mut no_reload = command("dev");
     no_reload.args(["--backend", "cranelift", "--no-reload"]);
     let dev2 = start_dev(&law, no_reload, false);
@@ -316,7 +309,6 @@ fn dev_leaf_edit_and_signature_change_zero_drop_laws() {
     let main_path = law.path("app/main.hirsel");
     let starter_src = fs::read_to_string(&main_path).unwrap();
 
-    // Add a live Query (`greeting`) and a presence Room (`lobby`) to the starter Place.
     let register_anchor = "    runner.http_fallback(mut entries, respond_site)";
     assert_eq!(starter_src.matches(register_anchor).count(), 1);
     let extra_reg = concat!(
@@ -328,7 +320,6 @@ fn dev_leaf_edit_and_signature_change_zero_drop_laws() {
         "runner.RoomBounds(peers: 4u32, spokes: 0u32, state: 64u32, message: 64u32), ",
         "65536u64, 1024u64, runner.DEFAULT_STEPS)?"
     );
-    // A Room's roster lives in the session's relay grant.
     let session_anchor =
         "    let session = runner.wire_defaults(65536u64, std.http_origin.native_origin())\n";
     assert_eq!(starter_src.matches(session_anchor).count(), 1);

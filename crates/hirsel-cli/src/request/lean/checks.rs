@@ -1,8 +1,5 @@
 use super::*;
 
-// ---------------------------------------------------------------------------------------------
-// The checks the IR alone answers.
-
 pub(super) fn check_body(
     f: &FnInfo,
     ir: &Module,
@@ -10,7 +7,6 @@ pub(super) fn check_body(
     sig: &hirsel_core_ir::Signature,
     stats: &mut JoinStats,
 ) {
-    // Parameter modes: the syntax mode must be the IR loan.
     if sig.params.len() != f.params.len() {
         stats.refused.push(format!(
             "{}: {} syntax parameters, {} IR parameters",
@@ -21,7 +17,6 @@ pub(super) fn check_body(
     } else {
         for (p, q) in f.params.iter().zip(&sig.params) {
             let loan = match q {
-                // A word, or a pointer passed as one.
                 IrParam::Value(_) | IrParam::Own(_) | IrParam::Borrow { .. } => Mode::View,
                 IrParam::Address {
                     loan: Loan::Mut, ..
@@ -87,19 +82,13 @@ fn allowed(inst: &Inst) -> bool {
     )
 }
 
-/// Failing instruction kinds the Lean model accounts for, and how (REPORT.md "can_fail census").
 pub(super) fn fail_modelled(inst: &Inst, body: &IrBody) -> bool {
     match inst {
-        // A call fails as its callee does: an extracted callee is translated with its causes, a
-        // prelude store/codec call is total by S4, a builtin is translated by its checked form.
         Inst::Call { call } => !matches!(
             body.calls[call.index()].callee,
             Callee::Indirect(_) | Callee::Closure(_) | Callee::PackExport(_)
         ),
-        // The reverse join demands a matching arithmetic or index expression.
         Inst::Binary { .. } | Inst::Address { .. } => true,
-        // Freeing memory, charging steps and the stack check fail only on resource limits, which
-        // the model omits.
         Inst::Drop { .. } | Inst::Step { .. } | Inst::StackCheck { .. } => true,
         _ => false,
     }
@@ -113,9 +102,6 @@ pub(super) fn kind_name(inst: &Inst) -> String {
         .to_owned()
 }
 
-/// The exclusion checks: indirect calls, runtime operations with host effects (cancellation
-/// checks among them), drops reaching a finalizer or a resource, instruction kinds outside
-/// `allowed`, and failing instructions the model has no account of.
 fn exclusions(name: &str, ir: &Module, body: &IrBody, stats: &mut JoinStats) {
     for (i, inst) in body.insts.iter().enumerate() {
         let at = body.inst_anchors[i]
@@ -156,7 +142,6 @@ fn exclusions(name: &str, ir: &Module, body: &IrBody, stats: &mut JoinStats) {
                         continue;
                     }
                     let shape = &ir.types[t];
-                    // Finalizer-free: no reached row is a resource or names a finalizer.
                     if shape.repr == hirsel_core_layout::Repr::Resource || shape.finalizer.is_some()
                     {
                         stats.refused.push(format!(
@@ -202,7 +187,6 @@ fn exclusions(name: &str, ir: &Module, body: &IrBody, stats: &mut JoinStats) {
     }
 }
 
-/// Give every effect its exact syntax anchor and require a Lean rule at that anchor.
 pub(super) fn verify_joins(fx: &mut Fx<'_, '_>) {
     let body = fx.join.body;
     let mut spans = BTreeSet::new();
@@ -251,9 +235,6 @@ pub(super) fn verify_joins(fx: &mut Fx<'_, '_>) {
     }
 }
 
-/// Every type a function names that has no Lean type, and every call with no Lean binding, not
-/// just the first: the emission's own `ty` and `resolve` applied to each type and call the
-/// function names. Run on a scratch `Fx`, since `resolve` records joins.
 pub(super) fn audit(fx: &mut Fx<'_, '_>) -> Vec<String> {
     let f = fx.f;
     let s = f.src;
@@ -291,7 +272,6 @@ pub(super) fn audit(fx: &mut Fx<'_, '_>) -> Vec<String> {
     out
 }
 
-/// The field and payload types of a module type that have no Lean type.
 pub(super) fn type_audit(m: &ModuleInfo<'_>, t: &TypeInfo<'_>) -> Vec<String> {
     let nodes: Vec<NodeId> = match &t.body {
         TypeBody::Record(fs) => fs.iter().map(|(_, n)| *n).collect(),

@@ -117,12 +117,10 @@ fn dev_control_desk_ingress_relays_frames_and_refuses_when_idle() {
     let _server = Server::start(dir.path(), state.clone()).unwrap();
     let path = dir.path().to_str().unwrap();
 
-    // No active serving Place yet -> Conflict refusal.
     let err = desk_exchange(path, 0, DeskTarget::Latest, b"ping").unwrap_err();
     assert_eq!(err.1, 1);
     assert!(err.0.contains("Conflict"), "unexpected error: {}", err.0);
 
-    // Attach a simulated serving Place HostControl socketpair.
     let (ours, mut theirs) = UnixStream::pair().unwrap();
     let endpoint = Arc::new(Mutex::new(Some(DevEndpoint::new(ours).unwrap())));
     state.set_desk(Some(DeskEndpoint::Dedicated(endpoint)));

@@ -68,12 +68,12 @@ fn describe_one(
     wire.extend_from_slice(&0u64.to_le_bytes());
     wire.extend_from_slice(&u32::from(kind == EntryKind::Query).to_le_bytes());
     if kind == EntryKind::Query {
-        wire.extend_from_slice(&0u32.to_le_bytes()); // Reads::Primary
+        wire.extend_from_slice(&0u32.to_le_bytes());
     }
     wire.extend_from_slice(&args_fp.to_le_bytes());
     wire.extend_from_slice(&result_fp.to_le_bytes());
     blob(&mut wire, &[1; 32]);
-    wire.extend_from_slice(&[0; 20]); // tables, bindings, hooks, host entries, sizing
+    wire.extend_from_slice(&[0; 20]);
     Describe::read(&wire)
 }
 
@@ -249,7 +249,6 @@ fn describe_projection_has_one_source() {
         "Malformed: truncated"
     );
 
-    // Describe v12: unit value followed by a Table[u64, Text] and then a Cell.
     let mut result = Vec::new();
     blob(&mut result, UNIT_SCHEMA);
     result.extend_from_slice(&2u32.to_le_bytes());
@@ -381,9 +380,7 @@ fn rejoin_rebinds_room_transact_compute_preserves_set_and_ends_incompatible_subs
         exported(EntryKind::Compute, "pkg/main/calc(v1)", 70, 80, None),
     ]);
     let v2 = describe_with(vec![
-        // Query result_fp changed (20 -> 21): incompatible, must not forge result_fp.
         exported(EntryKind::Query, "pkg/main/q(v2)", 10, 21, None),
-        // Room, Transact, Compute changed identity suffix but kept exact fps + recovery.
         exported(EntryKind::Room, "pkg/main/lobby(v2)", 30, 40, None),
         exported(
             EntryKind::Transact,
@@ -417,8 +414,6 @@ fn rejoin_rebinds_room_transact_compute_preserves_set_and_ends_incompatible_subs
     place1.write_all(switching.as_bytes()).unwrap();
     client.read_exact(&mut vec![0; switching.len()]).unwrap();
 
-    // Client sends Hello with 4 wants, receives Welcome + 4 Ready, subscribes to q (sub 1, slot 0)
-    // and lobby (sub 2, slot 1), and sets room presence state on sub 2.
     let hello = Frame::Hello(
         vec![
             Want {
@@ -473,7 +468,6 @@ fn rejoin_rebinds_room_transact_compute_preserves_set_and_ends_incompatible_subs
         let _ = read_ws_frame(&mut client);
     }
 
-    // Subscribe to Query (sub 1, slot 0) and Room (sub 2, slot 1), plus Set presence on sub 2.
     let sub_q = Frame::Subscribe(1, 0, vec![], None, None, None);
     let sub_room = Frame::Subscribe(2, 1, vec![], None, None, None);
     let set_room = Frame::Set(2, Some(vec![7, 9]));
@@ -487,7 +481,6 @@ fn rejoin_rebinds_room_transact_compute_preserves_set_and_ends_incompatible_subs
     let (_, raw_live) = read_ws_frame(&mut client);
     assert_eq!(decode::<Frame>(&raw_live).unwrap(), live);
 
-    // Simulate incompatible resident switch: Place closes with 1012 and v2 publishes.
     current.lock().unwrap().switching(true);
     write_ws_frame(&mut place1, false, 8, &1012u16.to_be_bytes());
     let _ = read_ws_frame(&mut place1);
@@ -497,7 +490,6 @@ fn rejoin_rebinds_room_transact_compute_preserves_set_and_ends_incompatible_subs
         .unwrap()
         .publish(Some(Release::Place(Arc::clone(&v2))));
 
-    // Second backend accepts rejoin.
     let (mut place2, _) = backend.accept().unwrap();
     place2
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -505,8 +497,6 @@ fn rejoin_rebinds_room_transact_compute_preserves_set_and_ends_incompatible_subs
     place2.read_exact(&mut vec![0; request.len()]).unwrap();
     place2.write_all(switching.as_bytes()).unwrap();
 
-    // Verify replayed Hello: slot 0 kept old identity & result_fp=20 (NOT forged to 21!),
-    // while Room (slot 1), Transact (slot 2), Compute (slot 3) rebound to v2 identities.
     let (_, raw_rejoin_hello) = read_ws_frame(&mut place2);
     let Frame::Hello(wants, _, _) = decode::<Frame>(&raw_rejoin_hello).unwrap() else {
         panic!("expected Hello on rejoin");
@@ -517,7 +507,6 @@ fn rejoin_rebinds_room_transact_compute_preserves_set_and_ends_incompatible_subs
     assert_eq!(wants[2].identity, entry_id("pkg/main/write(v2)"));
     assert_eq!(wants[3].identity, entry_id("pkg/main/calc(v2)"));
 
-    // Place2 answers Welcome, Gone for slot 0, Ready for slots 1..3.
     write_ws_frame(&mut place2, false, 2, &encode(&welcome_frame()).unwrap());
     write_ws_frame(
         &mut place2,
@@ -534,14 +523,12 @@ fn rejoin_rebinds_room_transact_compute_preserves_set_and_ends_incompatible_subs
         );
     }
 
-    // Client receives Ended(1, Failed(Gone)) for the incompatible Query sub.
     let (_, raw_ended) = read_ws_frame(&mut client);
     assert!(matches!(
         decode::<Frame>(&raw_ended).unwrap(),
         Frame::Ended(1, Outcome::Failed(Fault::Gone))
     ));
 
-    // Place2 receives only Subscribe for Room (sub 2, slot 1) — not sub 1, and not Set yet.
     let (_, raw_sub) = read_ws_frame(&mut place2);
     assert!(matches!(
         decode::<Frame>(&raw_sub).unwrap(),
@@ -559,8 +546,6 @@ fn rejoin_rebinds_room_transact_compute_preserves_set_and_ends_incompatible_subs
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
 
-    // A rejoin takes the new Place's assigned peer and roster incarnation.
-    // Presence is replayed to that admission without making the browser reconnect.
     let live = room_admission(5, (2, 0));
     write_ws_frame(&mut place2, false, 2, &encode(&live).unwrap());
     let (_, raw_live) = read_ws_frame(&mut client);
@@ -571,7 +556,6 @@ fn rejoin_rebinds_room_transact_compute_preserves_set_and_ends_incompatible_subs
         Frame::Set(2, Some(ref bytes)) if bytes == &[7, 9]
     ));
 
-    // Close client cleanly.
     write_ws_frame(&mut client, true, 8, &1000u16.to_be_bytes());
     serving.join().unwrap().unwrap();
 }
@@ -622,9 +606,7 @@ fn sse_survives_a_swap_the_place_keeps_and_ends_with_retry_50_once_a_generation_
             .write_all(b"f\r\ndata: second\r\n\r\r\n1\r\n\n\r\n")
             .unwrap();
         stream.flush().unwrap();
-        // Wait until the test triggers restart, then exit.
         let _ = release_rx.recv();
-        // One complete CR-delimited event, followed by a cut HTTP chunk.
         stream
             .write_all(b"d\r\ndata: third\r\r\r\n20\r\nid: discarded\ndata: cut")
             .unwrap();
@@ -648,7 +630,6 @@ fn sse_survives_a_swap_the_place_keeps_and_ends_with_retry_50_once_a_generation_
         .unwrap();
     ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
-    // Read response head + first de-chunked event.
     let mut received = Vec::new();
     let mut buf = [0u8; 1024];
     while !received.windows(13).any(|w| w == b"data: first\n\n") {
@@ -662,7 +643,6 @@ fn sse_survives_a_swap_the_place_keeps_and_ends_with_retry_50_once_a_generation_
         "{head}"
     );
 
-    // A swap that leaves the Place's stream open keeps the client's stream.
     current
         .lock()
         .unwrap()
@@ -675,7 +655,6 @@ fn sse_survives_a_swap_the_place_keeps_and_ends_with_retry_50_once_a_generation_
         received.extend_from_slice(&buf[..n]);
     }
 
-    // The Place ends the stream while no generation serves: the client is held.
     current.lock().unwrap().publish(None);
     let _ = release_tx.send(());
     let mut third = [0; b"data: third\r\r".len()];
@@ -689,7 +668,6 @@ fn sse_survives_a_swap_the_place_keeps_and_ends_with_retry_50_once_a_generation_
         "SSE must stay open while new generation is not Ready"
     );
 
-    // A ready generation releases it with `retry: 50`, then the proxy closes.
     current
         .lock()
         .unwrap()

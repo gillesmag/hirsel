@@ -1,6 +1,5 @@
 const LOCAL_ISSUER: u8 = 2u8
 
-// Dev credentials may choose any positive lifetime up to this cap.
 const LOCAL_CREDENTIAL_MAX_LIFE_S: u64 = 3600u64
 
 const LOCAL_KEYS: String =

@@ -1,4 +1,3 @@
-//! Bounded, anonymous reads of the package directory discovery API.
 use hirsel_cli_output::{ExitClass, Failure, RefusalCode, RetryPolicy};
 use serde::de::DeserializeOwned;
 use serde_json::Value;

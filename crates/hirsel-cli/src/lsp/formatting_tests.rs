@@ -128,7 +128,6 @@ fn stdio_range_formatting_edits_only_the_enclosing_group() {
         let edits = client.response(2)["result"].clone();
         let edited = apply_edits(&source, &edits, encoding);
         assert_eq!(edited, format!("{first_canonical}\n\n{second}\n"));
-        // The second declaration keeps its authored bytes.
         assert!(edited.ends_with(&format!("\n\n{second}\n")), "{edited}");
         client.change(&path, 2, json!([{"text": edited}]));
         client.request(3, "textDocument/rangeFormatting", request(&edited));

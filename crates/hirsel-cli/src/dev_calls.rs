@@ -1,6 +1,3 @@
-//! Owner-only bounded dev call ring (`.hirsel-dev/calls.ring`, 32 entries / 4 MiB cap)
-//! capturing wire `Call` and `Subscribe` invocations passing through `dev_session`.
-//! Strictly dev-only: zero bytes are written outside `hirsel dev`.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -22,8 +19,6 @@ pub(crate) fn open_shared(root: &Path) -> SharedCallRing {
     Arc::new(Mutex::new(CallRing::open(root.join(RING_FILE))))
 }
 
-/// One captured dev wire invocation, with pre-call Store version and decoded JSON
-/// summaries for `hirsel dev calls` and `hirsel dev replay`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CallRecord {
     pub(crate) seq: u64,
@@ -56,8 +51,6 @@ struct RingDiskImage {
     entries: Vec<CallRecord>,
 }
 
-/// Bounded FIFO ring of recent dev calls, optionally mirrored atomically to
-/// `<project>/.hirsel-dev/calls.ring` with `0o600` permissions.
 pub(crate) struct CallRing {
     next_seq: u64,
     entries: VecDeque<(CallRecord, usize)>,
@@ -205,8 +198,6 @@ fn write_owner_only(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Read persisted calls directly from `<project>/.hirsel-dev/calls.ring` when
-/// no live dev session is running.
 pub(crate) fn read_persisted_calls(project: &Path) -> io::Result<Option<Vec<CallRecord>>> {
     let path = project.join(".hirsel-dev").join(RING_FILE);
     match read_disk_image(&path) {

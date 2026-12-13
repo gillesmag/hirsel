@@ -34,7 +34,6 @@ fn package_dev_calls_ring_and_replay_watch() {
     dev.wait_for(PUBLIC);
     let address = dev_public_address(&dev);
 
-    // 1. Seed key 0 (so dev_fixture_read succeeds) and invoke a Transact + a Query.
     dev_call_entry(
         &fixture,
         &address,
@@ -49,7 +48,6 @@ fn package_dev_calls_ring_and_replay_watch() {
     );
     dev_call_entry(&fixture, &address, "runner/dev_fixture_read", &[]);
 
-    // 2. Verify `hirsel dev calls` captures all three calls and `.hirsel-dev/calls.ring` is 0o600.
     let (calls_code, calls_doc) = run_json(&fixture, &["dev", "calls", "runner", "--json"]);
     assert_eq!(calls_code, 0, "{calls_doc}");
     let calls = calls_doc["calls"].as_array().expect("calls array");
@@ -88,8 +86,6 @@ fn package_dev_calls_ring_and_replay_watch() {
     let query_seq = query_rec["seq"].as_u64().unwrap();
     assert_eq!(query_rec["entry_kind"], "Query");
 
-    // 3. Replay the Transact call speculatively: returns Ok(70) + CoW diff adding key 7,
-    //    while live Store stays completely untouched.
     let seq_arg = transact_seq.to_string();
     let (rep_code, rep_doc) = run_json(&fixture, &["dev", "replay", &seq_arg, "runner", "--json"]);
     assert_eq!(rep_code, 0, "{rep_doc}");
@@ -108,7 +104,6 @@ fn package_dev_calls_ring_and_replay_watch() {
         "expected added diff entry on dev_data at pre-call snapshot: {rep_doc}"
     );
 
-    // 4. Replay the Query call (`last`): returns Answer(value: 10, ...).
     let (q_code, q_doc) = run_json(&fixture, &["dev", "replay", "last", "runner", "--json"]);
     assert_eq!(q_code, 0, "{q_doc}");
     assert_eq!(q_doc["seq"], query_seq);
@@ -120,7 +115,6 @@ fn package_dev_calls_ring_and_replay_watch() {
         "expected replayed query value 10: {q_doc}"
     );
 
-    // 5. Verify speculative replay refuses a Granted entry with tape-replay guidance.
     let granted_call = Command::new(&fixture.compiler)
         .args([
             "call",
@@ -155,8 +149,6 @@ fn package_dev_calls_ring_and_replay_watch() {
         );
     }
 
-    // 6. `dev replay <seq> --watch --json`: emits line 1 (Ok(70)), then after editing
-    //    `dev_fixture_put_row` to return `Ok(input.v + 1u64)` emits line 2 (Ok(71)).
     let mut watch_child = Command::new(&fixture.compiler)
         .args(["dev", "replay", &seq_arg, "runner", "--watch", "--json"])
         .current_dir(fixture.law.dir.path())
@@ -198,8 +190,6 @@ fn package_dev_calls_ring_and_replay_watch() {
     let _ = watch_child.kill();
     let _ = watch_child.wait();
 
-    // 7. Wait for the edited generation to finish swapping, then verify the live
-    //    Store still has exactly the 2 committed rows (k=0, k=7) — zero mutation.
     let wait_out = Command::new(&fixture.compiler)
         .args(["dev", "wait", "runner"])
         .current_dir(fixture.law.dir.path())

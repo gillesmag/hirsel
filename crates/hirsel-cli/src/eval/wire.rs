@@ -1,4 +1,3 @@
-//! Wire request/reply types, receipt accounting, and CLI/LSP rendering for `hirsel eval`.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -8,7 +7,6 @@ pub(crate) const DEFAULT_ROWS: u64 = 100_000;
 pub(crate) const DEFAULT_READ_BYTES: u64 = 64 << 20;
 pub(crate) const DEFAULT_ACTIVATIONS: usize = 64;
 
-/// Serialized eval request shared by CLI, `dev_control`, `--dev-build-worker`, and LSP.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct EvalWireRequest {
     pub(crate) source: String,
@@ -201,7 +199,6 @@ pub(crate) fn render_cli_reply(reply: &EvalWireReply, json_output: bool) {
     }
 }
 
-/// JSON helper for LSP `hirsel/eval` responses.
 pub(crate) fn reply_to_lsp_json(reply: &EvalWireReply) -> Value {
     json!({
         "status": reply.receipt.status,

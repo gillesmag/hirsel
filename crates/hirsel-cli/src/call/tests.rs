@@ -3,12 +3,6 @@ use hirsel_client::protocol as wire;
 
 #[test]
 fn call_wrong_typed_flags_refuse_before_any_connection() {
-    // Bug: encoding a flag without checking it against the Describe schema.
-    // Oracle: docs/spec/sdk.md, "Calling an entry from the terminal": a flag
-    // that does not fit its type is refused before anything is sent.
-    // Args = record R { n: u64, label: String }; the server is a stub that
-    // only answers Describe, and --url names a port nothing listens on, so
-    // an unchecked flag would fail later with a probe or connect error.
     let dir = tempfile::tempdir().unwrap();
     let mut args = vec![3u8, 1, 0, 0, 0, 1, 0, 0, 0, b'R', 0, 0, 0, 0, 0, 2, 0, 0, 0];
     args.extend([0, 1, 0, 0, 0, b'n', 6]);
@@ -21,9 +15,6 @@ fn call_wrong_typed_flags_refuse_before_any_connection() {
         out.extend((b.len() as u32).to_le_bytes());
         out.extend(b);
     };
-    // Describe: digest, target, n_place, revision, one compute export
-    // (kind, identity, args, result, no recovery, reply bound, no Reads, fingerprints,
-    // revision), no tables, no HTTP bindings, no hooks.
     describe.extend(u32::MAX.to_le_bytes());
     describe.extend(hirsel_core_ids::launch::DESCRIBE_VERSION.to_le_bytes());
     blob(&mut describe, &[]);
@@ -81,7 +72,6 @@ fn call_wrong_typed_flags_refuse_before_any_connection() {
 
 #[test]
 fn call_malformed_tags_refuse_as_wrong_typed_arguments() {
-    // A sum Choice with one variant, Pick(u8), and no type arguments.
     let choice = Schema::read(
         b"\x03\x01\x00\x00\x00\x06\x00\x00\x00Choice\x00\x00\x00\x00\
           \x01\x01\x00\x00\x00\x00\x04\x00\x00\x00Pick\x01\x00\x00\x00\x03\
@@ -115,16 +105,10 @@ fn call_malformed_tags_refuse_as_wrong_typed_arguments() {
     }
 }
 
-/// A scripted Place serving one recovered transact entry `put(v: u64) ->
-/// Result[(), String]` by STORE-SPEC §1.8's recovery table: each stream keeps
-/// only its latest position, the request digest there and the stored reply.
-/// `put` stores `v` as a row, and returns `Error` without writing for `v = 0`.
 #[derive(Default)]
 struct StreamPlace {
     latest: std::collections::HashMap<(u64, u64), (u64, Vec<u8>, wire::Outcome)>,
-    /// Store rows, one per applied `put`.
     rows: Vec<u64>,
-    /// Each position whose body ran.
     ran: Vec<u64>,
 }
 
@@ -163,8 +147,6 @@ fn put_result() -> Schema {
     Schema::value(json!([17, [0], [13]]), vec![])
 }
 
-/// Serves `place` on every connection until the test ends: Welcome and
-/// Placed(Ready(3)), then a LatestPosition per Latest and a Batch per Call.
 fn serve_stream_place(
     place: std::sync::Arc<std::sync::Mutex<StreamPlace>>,
     tls: Option<std::sync::Arc<rustls::ServerConfig>>,
@@ -274,7 +256,7 @@ fn serve_stream_place(
             1,
             credit,
             262_144,
-            8, // put takes one encoded u64
+            8,
             vec![],
             "t".into(),
             4,
@@ -453,8 +435,6 @@ fn call_catalog_lists_and_selects_canonical_export_keys() {
     );
 }
 
-/// Runs `hirsel call --each` over `lines` (JSONL) against `url`, on one
-/// fixed stream. Returns the exit status, or the refusal text.
 fn call_each(url: &Url, lines: &str) -> Result<i32, String> {
     let entry: Entry = serde_json::from_value(put_entry()).unwrap();
     let launch = Launch {
@@ -488,13 +468,6 @@ fn stream_place() -> (
 
 #[test]
 fn call_each_rerun_applies_nothing() {
-    // Bug: --each sends each line as a fresh call (its own stream, or a
-    // position that does not come from the line), so rerunning the file applies
-    // every line again. Oracle: STORE-SPEC §1.8: line i at position i of one
-    // stream is a Duplicate on resend; the Store rows after the rerun equal the
-    // rows after the first run.
-    // A wss:// Place serves both its manifest and its WebSocket over TLS.
-    // The certificate is valid for localhost, so the IP spelling must refuse.
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
@@ -647,10 +620,6 @@ fn call_each_rerun_applies_nothing() {
 
 #[test]
 fn call_each_resumes_past_a_spent_line_without_rerunning_it() {
-    // Bug: a rerun after an entry Error at line k stops again at k's stored
-    // failure, or runs k again. Oracle: STORE-SPEC §1.8 P1: an Error spends
-    // position k; the rerun reports it as already ran and applies k + 1 onward,
-    // so every other line applies once and k's body ran once.
     let (place, url, _peer) = stream_place();
     let file = "{\"arg\": 1}\n{\"arg\": 2}\n{\"arg\": 0}\n{\"arg\": 4}\n{\"arg\": 5}\n";
     assert_eq!(call_each(&url, file), Ok(1));
@@ -663,9 +632,6 @@ fn call_each_resumes_past_a_spent_line_without_rerunning_it() {
 
 #[test]
 fn call_each_refuses_a_line_edited_after_it_ran() {
-    // Bug: a rerun whose line at the stream's latest position changed carries
-    // on past the RequestMismatch and applies later lines. Oracle: STORE-SPEC
-    // §1.8 P2: the run is refused and applies nothing.
     let (place, url, _peer) = stream_place();
     assert_eq!(
         call_each(&url, "{\"arg\": 1}\n{\"arg\": 2}\n{\"arg\": 3}\n"),

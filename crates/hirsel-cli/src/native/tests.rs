@@ -12,7 +12,6 @@ use std::{
 };
 pub(crate) mod process {
     use hirsel_native_fixtures::process::CHILD_MARK;
-    /// The child: run the request in `REQUEST_CHILD_ARGS` as `hirsel` does.
     #[test]
     #[ignore = "explicit native integration target"]
     fn request_child() {

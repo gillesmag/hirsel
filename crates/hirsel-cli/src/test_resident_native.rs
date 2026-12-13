@@ -1,9 +1,6 @@
-/// The server of the resident laws: this toolchain's `hirsel serve`, under
-/// the `XDG_RUNTIME_DIR` its law names.
 #[test]
 #[ignore = "explicit native integration target"]
 fn resident_child() {
-    // A server that stopped a request over its budget executes this again.
     if std::env::var_os("RESIDENT_CHILD").is_none()
         && std::env::var_os("HIRSEL_RESIDENT_INHERIT").is_none()
     {
@@ -18,11 +15,6 @@ fn resident_child() {
     crate::request::main(hirsel_compiler_id::IDENTITY, args)
 }
 
-/// S3 bug law: a test run through the resident compiler gives the rows,
-/// verdicts and pass-cache writes of a one-shot run, though the server runs in
-/// another directory under another environment. The client runs each test, so
-/// a test reads the client's environment (here PWD, which a server does not
-/// compare) and its pass is written where the client's run writes it.
 #[test]
 fn resident_test_session_gives_the_one_shot_run() {
     let law = PackageLaw::new();
@@ -145,17 +137,6 @@ fn error() -> Result[(), ()] { Error(()) }
     assert_eq!((&served.0, &served.1), (&one_shot.0, &one_shot.1));
 }
 
-/// S4 bug law: one server answers every directory and environment. A request
-/// from another directory, under an environment the server was not started
-/// with, gets a fresh process's answer, and a request that panics fails alone.
-/// Two copies of a package, in `one` and `two` with their own default stores,
-/// build through a server started in a third directory without the phase
-/// trace their clients set; each answer carries the trace (the server took the
-/// client's environment) and builds the program a one-shot build does. A
-/// request whose serving panics answers 101, the server lives, and the next
-/// request is served as before. Red where a server compares whole
-/// environments (the clients' trace is refused and they compile themselves)
-/// or where a panic ends the server (the third request finds none).
 #[test]
 fn resident_server_answers_every_directory_and_contains_a_panic() {
     let law = PackageLaw::new();
@@ -250,10 +231,6 @@ fn resident_server_answers_every_directory_and_contains_a_panic() {
     stop_resident(&runtime, &elsewhere, server);
 }
 
-/// Bug law (3204 / T4): an explicit `HIRSEL_RESIDENT_CPU_SECONDS` cap stops a
-/// request that computes past it (exiting 71 naming the budget), recycles the
-/// server in place, and serves queued clients on the restarted server without
-/// falling back silently to one-shot.
 #[test]
 fn resident_server_stops_a_request_over_its_budget_and_serves_the_others() {
     let law = PackageLaw::new();
@@ -324,8 +301,6 @@ fn resident_server_stops_a_request_over_its_budget_and_serves_the_others() {
     .spawn()
     .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(300));
-    // Queued behind `slow`; when `slow` exceeds its explicit 2 s cap and the
-    // server recycles in place, `small` reconnects and is served by the resident.
     let (status, stdout, stderr) =
         hirsel_native_fixtures::process::tape_request_output(request("small", &[]));
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
@@ -366,9 +341,6 @@ fn resident_server_stops_a_request_over_its_budget_and_serves_the_others() {
     stop_resident(&runtime, &elsewhere, server);
 }
 
-/// T4 concurrency law: two concurrent compile requests (the first taking longer
-/// than the old 2 s patience limit) both complete through the resident compiler
-/// in FIFO order on the same server PID without falling back to one-shot.
 #[test]
 fn two_concurrent_compile_requests_both_complete_through_the_resident() {
     let law = PackageLaw::new();
@@ -451,9 +423,6 @@ fn two_concurrent_compile_requests_both_complete_through_the_resident() {
     }
 }
 
-/// T4 opt-out & check-routing law: `HIRSEL_NO_RESIDENT=1` spawns no daemon and
-/// runs in-process even when a server is absent or running; invalid values fail
-/// with status 2; `hirsel check` routes through the resident when enabled.
 #[test]
 fn resident_opt_out_spawns_no_daemon_and_check_routes_through_resident() {
     let law = PackageLaw::new();
@@ -487,7 +456,6 @@ fn resident_opt_out_spawns_no_daemon_and_check_routes_through_resident() {
         hirsel_native_fixtures::process::tape_request_output(request)
     };
 
-    // Opt-out runs in-process and leaves no runtime socket or lock behind.
     let (status, stdout, stderr) = check_cmd("1");
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
     assert!(!stderr.contains("hirsel-request-phases"), "{stderr}");
@@ -496,12 +464,10 @@ fn resident_opt_out_spawns_no_daemon_and_check_routes_through_resident() {
         "HIRSEL_NO_RESIDENT=1 must not create a resident runtime directory or spawn a daemon"
     );
 
-    // Invalid value refuses with exit status 2.
     let (status, _stdout, stderr) = check_cmd("bogus");
     assert_eq!(status, Some(2), "{stderr}");
     assert!(stderr.contains("HIRSEL_NO_RESIDENT"), "{stderr}");
 
-    // With a resident running, `check` routes through it when enabled and bypasses it under opt-out.
     let elsewhere = law.path("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
     let server = start_resident(&runtime, &elsewhere, shared);
@@ -520,10 +486,6 @@ fn resident_opt_out_spawns_no_daemon_and_check_routes_through_resident() {
     stop_resident(&runtime, &elsewhere, server);
 }
 
-/// A server whose `host.compiler.resident.budget` is below any working set
-/// must keep the set it just served. Replay fixed-size edits in two functions,
-/// a size change that needs LLD, and a patch over the new layout. Each request
-/// executes and matches a full link from a separate store.
 #[test]
 fn resident_server_keeps_the_served_set_over_its_memory_cap() {
     let law = PackageLaw::new();
@@ -659,17 +621,6 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {{
     stop_resident(&runtime, directory, server);
 }
 
-/// Bug law: a server that keeps no working set beside the one it serves
-/// (`host.compiler.resident.budget=1`) builds distinct packages in turn at the peak of the
-/// largest alone. The oracle is each package's peak on a fresh server: three
-/// generated packages of 4,000 functions are each built on a server of their
-/// own, then all on one server, every build reading the same warm caches. The
-/// one server's peak (its `ru_maxrss` when it exits) stays within the largest
-/// fresh peak plus a quarter (allocator noise). Red where the set served
-/// before a request is kept through it, so the next package's set lands on
-/// top of it (half a working set more at this size): the server that fitted
-/// its memory only after each request, which a deploy's five packages took
-/// past its memory limit.
 #[test]
 fn resident_server_peak_over_distinct_packages_is_the_largest_alone() {
     use std::fmt::Write;
@@ -712,8 +663,6 @@ fn resident_server_peak_over_distinct_packages_is_the_largest_alone() {
             .env("XDG_CACHE_HOME", law.path("cache"))
             .env("XDG_RUNTIME_DIR", &runtime);
     };
-    // Build package `k`, served when `served` (a server listens under
-    // `runtime`), else one-shot under a runtime directory no server uses.
     let build = |k: usize, served: bool| {
         let args: Vec<String> = vec![
             "build".into(),
@@ -745,7 +694,6 @@ fn resident_server_peak_over_distinct_packages_is_the_largest_alone() {
             "p{k}: {stderr}"
         );
     };
-    // Stop the server and read its peak resident size from wait4.
     let peak = |server: std::process::Child| -> i64 {
         let mut stop = hirsel_native_fixtures::process::tape_request_command(
             &["serve".into(), "--stop".into()],
@@ -762,7 +710,6 @@ fn resident_server_peak_over_distinct_packages_is_the_largest_alone() {
     for k in 0..PACKAGES {
         build(k, false);
     }
-    // Each package's peak on a fresh server.
     let fresh: Vec<i64> = (0..PACKAGES)
         .map(|k| {
             let server = start_resident_serving(&runtime, &directory, &serve, shared);
@@ -803,13 +750,6 @@ fn overlapping_tests(functions: usize, tests: usize, prefix: &str) -> PackageLaw
     law
 }
 
-/// Bug law: `test --link-only --backend llvm` stages every selected test before
-/// it drops the checked product, and the staged set must not grow memory with
-/// the test count. The oracle is the same request selecting one test: the
-/// whole package's peak stays within the one test's peak plus a quarter
-/// (allocator noise). Red where each staged development build keeps its
-/// emission rows, source map and revisions resident until the links (store's
-/// 781 tests passed the 4 GiB limit on the Darwin corpus job).
 #[test]
 fn link_only_llvm_peak_over_many_tests_is_one_tests() {
     const TESTS: usize = 128;
@@ -851,8 +791,6 @@ fn link_only_llvm_peak_over_many_tests_is_one_tests() {
     );
 }
 
-/// Eight independent cold builds used to start a full instance pool each. They
-/// must build and execute under the same compiler grant on a wide host.
 #[test]
 fn parallel_test_builds_fit_one_process_grant() {
     let law = overlapping_tests(64, 8, "f");
@@ -889,8 +827,6 @@ fn parallel_test_builds_fit_one_process_grant() {
     assert_eq!(outcomes, expected);
 }
 
-/// Each test reaches the same functions. Long definition paths make the cost
-/// of retaining and encoding a separate graph per test visible in a small package.
 #[test]
 fn package_test_plans_share_overlapping_closures() {
     const TESTS: usize = 512;

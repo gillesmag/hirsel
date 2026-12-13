@@ -1,11 +1,3 @@
-//! `hirsel mcp`: Drive a running Place from an agent over MCP on stdio.
-//!
-//! The command is one Drive session with its own credential. Compute entries
-//! and transact or granted entries named by `--allow` become tools. Query
-//! entries become resources, with change notices for subscribed URIs. Every
-//! call and read opens its own Place session through the `hirsel call`
-//! client. The specification is docs/spec/cli.md, "Driving a Place from an
-//! agent".
 use super::catalog::Kind;
 use super::query::Query;
 use super::session::{Cancel, EntryRequest, call};
@@ -18,7 +10,6 @@ use std::thread;
 
 mod schema;
 
-/// Session revisions this server negotiates, newest first.
 const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const URI_PREFIX: &str = "hirsel://place/";
 const GUIDANCE: &str = "The Place may or may not have applied this call. Read the Place's state before deciding whether to call again.";
@@ -45,7 +36,6 @@ pub(crate) fn run(request: Request<McpOption>) -> Result<i32, Error> {
     drive.serve(std::io::stdin().lock())
 }
 
-/// One exposed entry.
 struct Exposed<'a> {
     name: String,
     entry: &'a Entry,
@@ -245,7 +235,6 @@ impl Drive {
                     _ => out.error(&id, -32601, &format!("method `{method}` is not supported")),
                 }
             }
-            // The client closed stdin: end every open Place session.
             for (_, cancel) in lock(&calls).drain() {
                 cancel.cancel();
             }
@@ -268,7 +257,6 @@ impl Drive {
             .collect()
     }
 
-    /// Call a tool once. Errors before sending are tool errors; the Fate is the result.
     fn call(&self, params: &Value, cancel: &Cancel) -> Result<Value, Error> {
         let name = params["name"].as_str().ok_or("tools/call has no name")?;
         let Some(tool) = self.tools().find(|tool| tool.name == name) else {
@@ -328,7 +316,6 @@ impl Drive {
         Ok((entry, argument))
     }
 
-    /// Read the complete image once. A terminal Fate is an error with the Fate as data.
     fn read(&self, params: &Value, cancel: &Cancel) -> Result<Value, ReadError> {
         let uri = params["uri"].as_str().unwrap_or_default();
         let (entry, argument) = self.resource(uri)?;
@@ -346,7 +333,6 @@ impl Drive {
         }
     }
 
-    /// Answer the subscribe once the complete image arrives, then notify each change.
     fn watch(&self, uri: &str, cancel: &Cancel, out: &Output, id: &Value) -> Result<(), ReadError> {
         let (entry, argument) = self.resource(uri)?;
         let mut query = Query::start(self.request(entry, cancel), &argument).map_err(internal)?;
@@ -436,7 +422,6 @@ fn percent_decode(text: &str) -> Result<String, String> {
     String::from_utf8(out).map_err(|_| "args are not UTF-8".into())
 }
 
-/// Serialised JSON-RPC lines on stdout.
 #[derive(Default)]
 struct Output(Mutex<()>);
 

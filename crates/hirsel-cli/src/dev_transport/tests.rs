@@ -6,10 +6,6 @@ use std::{
     time::Duration,
 };
 
-/// Bug (8035): the proxy read the browser's request and the Place's reply
-/// under a 5 s socket timeout, so an idle preconnected client, or a reply
-/// that took longer, ended in "Resource temporarily unavailable (os error
-/// 11)" and a cut response. Both are waits.
 #[test]
 fn an_idle_client_and_a_slow_reply_wait_past_the_handshake_bound() {
     let late = HANDSHAKE + Duration::from_millis(200);

@@ -196,8 +196,6 @@ fn websocket_origin(a: Args, errors: Stderr) -> Result[std.http_origin.OriginPol
     Ok(std.http_origin.origin_policy(take origins, false) ?=> |_error| invalid)
 }
 
-// Describe answers here, then the launches that only work on the store. A host serves
-// through `serve`.
 pub fn main(
     directory: Dir,
     web: Dir,
@@ -276,7 +274,6 @@ fn serve(
     )
 }
 
-// The serving arguments, the binding and its grants: an install reads none of them.
 fn serving(
     take setup: runner.PlaceSetup[jwtbind.PublicGrant, Tables, ()],
     clock: Clock,
@@ -299,7 +296,6 @@ fn serving(
     )
 }
 
-// What an install and serving share.
 fn configuration(
     directory: Dir,
     web: Dir,

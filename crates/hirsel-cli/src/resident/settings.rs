@@ -5,7 +5,6 @@ use hirsel_config_schema::host_v1::ResidentSession;
 use std::path::Path;
 use std::time::Duration;
 
-/// The bound server settings. A stop request only connects to the current server.
 pub(crate) struct Serve(pub(super) Option<Budget>);
 
 impl Serve {

@@ -32,8 +32,6 @@ impl Release {
     }
 }
 
-/// Whether a page built against `old` can no longer call every export it knew:
-/// one is gone or changed its arguments, result or recovery.
 pub(super) fn schema_changed(old: &Describe, new: &Describe) -> bool {
     old.exported.iter().any(|prev| {
         !new.exported.iter().any(|next| {
@@ -51,8 +49,6 @@ pub(super) type Current = Arc<Mutex<Releases>>;
 #[derive(Default)]
 pub(super) struct Releases {
     active: Option<Arc<Release>>,
-    // A stage in the serving Place is under way: a session it closes waits for the
-    // release it leads to instead of rejoining the head it replaces.
     switching: bool,
     sessions: Vec<Weak<Bell>>,
     key: Option<String>,
@@ -89,8 +85,6 @@ impl Releases {
         self.wake_sessions();
     }
 
-    /// Marks a stage in the serving Place as under way, or as ended with the release
-    /// unchanged; a `publish` also ends it.
     pub(super) fn switching(&mut self, under_way: bool) {
         self.switching = under_way;
         if !under_way {
@@ -109,7 +103,6 @@ impl Releases {
     }
 }
 
-/// One dev edge route: requests under `prefix` reach this member's backend.
 pub(super) struct Route {
     pub(super) prefix: String,
     pub(super) backend: SocketAddr,
@@ -118,7 +111,6 @@ pub(super) struct Route {
     pub(super) automatic: bool,
 }
 
-/// The longest prefix that matches `target`'s path at a segment boundary.
 fn route<'a>(routes: &'a [Route], target: &[u8]) -> Option<&'a Route> {
     let end = target
         .iter()
@@ -147,15 +139,12 @@ fn plain(current: &Current) -> bool {
 struct Session {
     hello: Option<Value>,
     subs: BTreeMap<u32, Value>,
-    /// Latest non-empty raw `Set(sub, Some(_))` frame per active room subscription.
     room_states: BTreeMap<u32, Vec<u8>>,
-    /// Room subscriptions waiting for their new Place's seat before replaying `Set`.
     owed_room_states: BTreeSet<u32>,
     /// Send IDs, credit and queue handles belong to one physical connection.
     used_window: bool,
     rejoined: bool,
     welcomes: usize,
-    /// The unanswered Ping and Latest, which a restarted Place must answer.
     ping: Option<Vec<u8>>,
     latest: Option<Vec<u8>>,
     tracker: session_calls::CallTracker,
@@ -245,7 +234,6 @@ impl Session {
             }
             Some("Ping") => self.ping = Some(raw.to_vec()),
             Some("Latest") => self.latest = Some(raw.to_vec()),
-            // The Place judges every other frame, as it would without the proxy.
             _ => {}
         }
         if let Some(upstream) = upstream {
@@ -446,8 +434,6 @@ pub(super) fn serve(
     serve_request(incoming, backend, current, channel, codec)
 }
 
-/// Serves one connection on a dev edge. The request goes to its route's
-/// member as that member's public listener would send it, unchanged.
 pub(super) fn serve_edge(
     stream: TcpStream,
     routes: &[Route],

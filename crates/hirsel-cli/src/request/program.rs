@@ -43,7 +43,6 @@ pub(super) fn run_guest(
     Ok(Some(hirsel_launch::execute(&mut program, &path)?))
 }
 
-/// A built program's arguments, launch environment, and the scratch that keeps it alive.
 pub struct Launch {
     pub argv: Vec<OsString>,
     pub env: Vec<(OsString, OsString)>,

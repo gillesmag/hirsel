@@ -1,10 +1,3 @@
-//! `hirsel call`: an ordinary wire client for one entry of a running place.
-//!
-//! Entry types come from the server executable's Describe. The Frame layout
-//! comes from std.codec's schema of the bundled runner's Frame, the same
-//! generated codec the TypeScript SDK uses. Arguments are typed before any
-//! connection is made. The specification is docs/spec/sdk.md, "Calling an
-//! entry from the terminal".
 use hirsel_cli_args::{CallOption as Opt, Request};
 pub(crate) use hirsel_client::live::random;
 use hirsel_core_ids::hex;
@@ -35,9 +28,7 @@ pub struct Options {
     credential: Option<Vec<u8>>,
     follow: bool,
     list: bool,
-    /// A JSONL file of calls for `--stream`, one line per position.
     each: Option<PathBuf>,
-    /// The entry name and its flags, after `--`.
     pub call: Vec<String>,
 }
 
@@ -146,7 +137,6 @@ fn run_with(
     if options.follow && entry.kind != Kind::Query {
         return Err("--follow requires a query".into());
     }
-    // Every line is typed before any connection is made, like the flags.
     let each = match &options.each {
         Some(path) => {
             if entry.kind == Kind::Query {
@@ -228,9 +218,6 @@ fn decode_outcome(schema: &Schema, mut outcome: Value) -> Result<Value, Error> {
     }
     Ok(outcome)
 }
-
-// ---------------------------------------------------------------------------
-// Types and help text
 
 fn short(name: &str) -> &str {
     name.rsplit(['/', '.']).next().unwrap_or(name)
@@ -317,7 +304,6 @@ fn definition_text(d: &Value, defs: &[Value]) -> String {
     }
 }
 
-/// The record whose fields become flags, or None when the argument is one `--arg`.
 fn record_fields(schema: &Schema) -> Option<Vec<&Value>> {
     let def = resolve_ref(schema.root(), schema.definitions())?;
     (def["kind"] == 0).then(|| {
@@ -426,9 +412,6 @@ fn entry_help(entry: &Entry) -> String {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Flags to a typed argument
-
 fn primitive(t: &Value, defs: &[Value]) -> bool {
     match resolve_ref(t, defs) {
         Some(d) if d["kind"] == 2 => primitive(&d["body"], defs),
@@ -437,7 +420,6 @@ fn primitive(t: &Value, defs: &[Value]) -> bool {
     }
 }
 
-/// One flag value: plain text for primitives, JSON for composite types.
 fn flag_value(flag: &str, text: &str, t: &Value, defs: &[Value]) -> Result<Value, String> {
     let wanted = type_name(t, defs);
     let refuse = |why: String| format!("{flag} expects {wanted}: {why}");
@@ -508,7 +490,6 @@ fn int_range(op: u64) -> (i128, i128) {
     }
 }
 
-/// Type every flag against the entry's argument schema and encode the value.
 pub fn arguments(schema: &Schema, flags: &[String]) -> Result<Vec<u8>, Error> {
     let defs = schema.definitions();
     let mut given: Vec<(&str, &str)> = Vec::new();
@@ -569,9 +550,6 @@ pub fn arguments(schema: &Schema, flags: &[String]) -> Result<Vec<u8>, Error> {
     };
     Ok(encode(schema, &value)?)
 }
-
-// ---------------------------------------------------------------------------
-// The std.codec value form and its JSON mapping (docs/spec/sdk.md)
 
 pub fn encode(schema: &Schema, value: &Value) -> Result<Vec<u8>, String> {
     if schema.is_key() {

@@ -22,16 +22,10 @@ use std::path::{Path, PathBuf};
 
 pub(in crate::request) const WORKER: &str = "--remote-test-worker";
 
-/// Names a signing runner's verdict mirror (`server::signing`): the
-/// supervisor's trust configuration [`TRUST`] beside its signed `file://`
-/// Depot [`MIRROR`]. An attempt reads passes from it and writes none.
 pub(in crate::request) const DEPOT: &str = "HIRSEL_TEST_DEPOT";
 pub(in crate::request) const TRUST: &str = "trust.hcfg";
 pub(in crate::request) const MIRROR: &str = "depot";
 
-/// The attempt's view of the mirror at `root`: the testers, tiers, epochs and
-/// namespace the supervisor signs under, read from `file://<root>/depot`,
-/// without the signing key or any Depot credential the supervisor holds.
 pub(super) fn reader(
     mut cache: hirsel_config_schema::user_v1::Remote,
     root: &Path,
@@ -134,8 +128,6 @@ pub(super) fn validate_grants(
     Ok(())
 }
 
-/// One attempt inside the caller's isolated process scope. The service supplies
-/// a private spool and keeps it until custody ends and authenticated reads finish.
 pub(in crate::request) fn worker(compiler: CompilerIdentity, spool: &Path) -> Result<(), Error> {
     let spool = fs::canonicalize(spool)?;
     let sandbox = tempfile::Builder::new()

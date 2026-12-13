@@ -40,8 +40,6 @@ impl Diagnostic {
         }
     }
 
-    /// A data document diagnostic: its primary site and each related site
-    /// with its role, which may lie in a schema file.
     pub(super) fn document(
         path: &Path,
         span: Span,

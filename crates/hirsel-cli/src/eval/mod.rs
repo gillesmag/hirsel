@@ -1,6 +1,3 @@
-//! `hirsel eval`: check and run a Hirsel expression or module on the pure
-//! evaluator, optionally bound to a live `hirsel dev` session's warm compiler
-//! worker and read-only (or `--what-if` CoW overlay) Store (`DeskHost`).
 pub(crate) mod desk_frame;
 pub(crate) mod desk_host;
 pub(crate) mod desk_package;
@@ -40,7 +37,6 @@ const EVAL_MODULE: &str = "__hirsel_eval";
 const EVAL_ENTRY: &str = "__eval_main";
 const EVAL_SINK: &str = "__eval_sink";
 
-/// Process-wide cached bundled `std` image for standalone/resident `hirsel eval`.
 fn cached_std_image(compiler: CompilerIdentity) -> Result<(Arc<CoreImage>, bool), String> {
     static CACHE: OnceLock<Mutex<Option<(CompilerIdentity, Arc<CoreImage>)>>> = OnceLock::new();
     let slot = CACHE.get_or_init(|| Mutex::new(None));
@@ -106,7 +102,6 @@ fn parse_dev_target(selector: Option<&str>) -> Result<DeskTarget, String> {
     ))
 }
 
-/// CLI entrypoint for `hirsel eval`.
 pub(crate) fn run(
     compiler: CompilerIdentity,
     request: Request<Opt>,
@@ -247,7 +242,6 @@ pub(crate) fn execute_warm(
     )
 }
 
-/// Standalone execution (also runs inside the `residentT4` daemon when routed).
 pub(crate) fn execute_standalone(
     compiler: CompilerIdentity,
     req: &EvalWireRequest,
@@ -277,7 +271,6 @@ pub(crate) fn execute_standalone(
     )
 }
 
-/// Evaluate a pure expression or watch comment inside an active LSP `EditorSession`.
 pub(crate) fn eval_in_editor(
     driver: &mut Driver,
     std_image: Option<&Arc<CoreImage>>,
@@ -305,7 +298,6 @@ pub(crate) fn eval_in_editor(
     )
 }
 
-/// Core check + admit + run implementation, shared by CLI, warm worker, LSP, and tests.
 pub(crate) fn execute_with_driver(
     driver: &mut Driver,
     std_image: Option<Arc<CoreImage>>,

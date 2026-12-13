@@ -87,7 +87,6 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
     let server = start_mock_cloudflare(Arc::clone(&cf_state));
     let state_arg = state_dir.to_str().unwrap();
 
-    // 1. Create A + AAAA when missing.
     let (res, out, _) = run_front(
         &[
             "front",
@@ -125,7 +124,6 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
         assert_eq!(methods, vec!["GET", "POST", "GET", "POST"]);
     }
 
-    // 2. Re-run with identical IPs (non-canonical IPv6 spelling) -> pure no-op (GET only).
     cf_state.lock().unwrap().calls.clear();
     let (res, out, _) = run_front(
         &[
@@ -154,7 +152,6 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
         assert_eq!(methods, vec!["GET", "GET"]);
     }
 
-    // 3. Change IPv4 only -> PUT on A, no-op on AAAA.
     cf_state.lock().unwrap().calls.clear();
     let (res, out, _) = run_front(
         &[
@@ -186,7 +183,6 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
         assert_eq!(methods, vec!["GET", "PUT", "GET"]);
     }
 
-    // 4. Enable --proxied -> updates with proxied: true, ttl: 1, then second run is no-op.
     cf_state.lock().unwrap().calls.clear();
     let (res, out, _) = run_front(
         &[
@@ -227,7 +223,6 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
     assert_eq!(doc["records"][0]["action"], "unchanged");
     assert_eq!(cf_state.lock().unwrap().calls.len(), 1);
 
-    // 5. Duplicate stale A record is cleaned up via DELETE during update.
     cf_state.lock().unwrap().records.push(MockRecord {
         id: "rec-stale".into(),
         record_type: "A".into(),
@@ -265,7 +260,6 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
         1
     );
 
-    // 6. Manifest batch upsert (including wildcard front) + plain text table output.
     let recipe = "a".repeat(64);
     let manifest = temp.path().join("stack.hcfg");
     fs::write(
@@ -318,8 +312,6 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
         "{text_out}"
     );
 
-    // 7. Explicit errors: invalid IP, duplicate IPv4, missing --address, invalid hostname,
-    //    invalid TTL, proxied with non-1 TTL -> all fail BEFORE hitting HTTP.
     cf_state.lock().unwrap().calls.clear();
     for bad in [
         &[
@@ -399,7 +391,6 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
         "invalid inputs must refuse before making any HTTP call"
     );
 
-    // 8. HTTP 403 / 503 / success:false refusals never silently succeed.
     for (status, body) in [
         (
             403,
@@ -480,7 +471,6 @@ fn front_add_route53_upsert_and_provider_selection_refusals() {
     let server = start_mock_route53(Arc::clone(&r53_state));
     let settings_arg = settings.to_str().unwrap();
 
-    // Ambiguous multi-provider without zone-suffix match or --provider refuses.
     let (res, _, _) = run_front(
         &[
             "front",
@@ -495,7 +485,6 @@ fn front_add_route53_upsert_and_provider_selection_refusals() {
     );
     assert!(res.unwrap_err().contains("--provider"));
 
-    // Route 53 refuses --proxied before making any network call.
     let (res, _, _) = run_front(
         &[
             "front",
@@ -514,7 +503,6 @@ fn front_add_route53_upsert_and_provider_selection_refusals() {
     assert!(res.unwrap_err().contains("--proxied"));
     assert!(r53_state.lock().unwrap().calls.is_empty());
 
-    // 1. Create A + AAAA via Route 53 SigV4.
     let (res, out, _) = run_front(
         &[
             "front",
@@ -540,7 +528,6 @@ fn front_add_route53_upsert_and_provider_selection_refusals() {
     );
     assert_eq!(doc["records"][0]["proxied"], Value::Null);
 
-    // 2. Re-run -> unchanged (GET only, no POST).
     r53_state.lock().unwrap().calls.clear();
     let (res, out, _) = run_front(
         &[
@@ -574,7 +561,6 @@ fn front_add_route53_upsert_and_provider_selection_refusals() {
             .all(|c| c.method == "GET")
     );
 
-    // 3. Update IPv6 -> A unchanged, AAAA updated.
     r53_state.lock().unwrap().calls.clear();
     let (res, out, _) = run_front(
         &[
@@ -600,7 +586,6 @@ fn front_add_route53_upsert_and_provider_selection_refusals() {
         json!({"created": 0, "updated": 1, "unchanged": 1})
     );
 
-    // 4. Route 53 HTTP 500 refusal fails explicitly.
     r53_state.lock().unwrap().fail_next = Some(500);
     let (res, _, _) = run_front(
         &[
@@ -618,7 +603,6 @@ fn front_add_route53_upsert_and_provider_selection_refusals() {
     );
     assert!(res.unwrap_err().contains("HTTP 500"));
 
-    // 5. Missing host.certs.dns fails explicitly.
     let empty_settings = temp.path().join("empty-host.hcfg");
     fs::write(&empty_settings, "host_v1.Host()").unwrap();
     let (res, _, _) = run_front(

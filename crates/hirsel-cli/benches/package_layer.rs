@@ -1,10 +1,3 @@
-//! G2: the package-layer spans of 50 warm `hirsel build --locked` requests.
-//! Build this executable and the driver before timing. Set up outside the hold:
-//!   package_layer prepare WORK HIRSEL RUNTIME CC
-//! Then measure the same fixture and compiler on a shielded CPU:
-//!   HIRSEL_MEMORY_LIMIT=2G HIRSEL_JOBS=1 python3 core/tools/timing_shield.py run -- \
-//!     taskset -c 16 tools/capped package_layer measure WORK HIRSEL RUNTIME CC
-
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::fs;

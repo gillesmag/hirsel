@@ -1,15 +1,8 @@
-// ---------------------------------------------------------------------------------------------
-// The prelude bindings: what an extracted body may call outside the extracted set.
-
-/// A store or codec operation bound by `Store.lean` (trusted model).
 pub(super) struct PreludeFn {
     pub(super) path: &'static str,
     pub(super) lean: &'static str,
-    /// Runs in `Hirsel.Prog` and yields the Hirsel result value (it never throws a typed error).
     pub(super) effect: bool,
-    /// The argument positions that are the transaction (dropped: it is the state).
     pub(super) tx_args: &'static [usize],
-    /// A pure operation that updates this `mut` argument: it returns `(result, new value)`.
     pub(super) mut_out: Option<usize>,
 }
 
@@ -58,7 +51,6 @@ pub(super) const PRELUDE_FNS: &[PreludeFn] = &[
     },
 ];
 
-/// Builtins, by the definition the IR's `BuiltinUse` names.
 pub(super) const BUILTINS: &[(&str, &str)] = &[
     ("core@1/int/checked_add", "Hirsel.int.checked_add"),
     ("core@1/int/checked_sub", "Hirsel.int.checked_sub"),
@@ -72,7 +64,6 @@ pub(super) const BUILTINS: &[(&str, &str)] = &[
     ("core@1/core/clone", "clone"),
 ];
 
-/// Constructors of prelude types a body may name.
 pub(super) const PRELUDE_CTORS: &[(&str, &str, usize)] = &[
     ("Ok", "Except.ok", 1),
     ("Error", "Except.error", 1),

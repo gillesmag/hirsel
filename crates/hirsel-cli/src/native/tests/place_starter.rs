@@ -13,8 +13,6 @@ pub(super) fn checked(command: &mut Command) {
     checked_beside(command, None);
 }
 
-/// Runs `command`; when it fails, also prints the output of the `hirsel dev`
-/// it ran against, which says why the Place refused or closed.
 fn checked_beside(command: &mut Command, dev: Option<&Dev>) {
     eprintln!("{command:?} started");
     let started = Instant::now();
@@ -36,11 +34,6 @@ fn checked_beside(command: &mut Command, dev: Option<&Dev>) {
     eprint!("{}", String::from_utf8_lossy(&output.stdout));
 }
 
-/// The law's copy of the installation the build makes once per compiler
-/// (`//:place-test-install`; on the Mac runner, `tools/ci/mac_native.py`): the
-/// compiler, its std product and the starter's packages. A cold std install
-/// takes minutes, so no law repeats it; each copies the relocatable
-/// installation, which its requests may write.
 fn installed(law: &PackageLaw) -> std::path::PathBuf {
     let seed = install_path();
     let copy = match hirsel_core_driver::host::HOST_TARGET.os() {
@@ -71,7 +64,6 @@ pub(super) fn input(name: &str) -> std::path::PathBuf {
         .unwrap()
 }
 
-/// The platform host that `hirsel dev` starts as its ingress.
 pub(super) fn platform_host() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -433,7 +425,6 @@ fn dev_serves_new_mapped_asset_after_edit() {
         save.write_all(edited.as_bytes()).unwrap();
         save.persist(&source).unwrap();
 
-        // `dev wait` selects the saved source edit and returns its terminal receipt.
         let updated = status("dev", &["wait"]);
         assert_eq!(updated["result"]["state"], "Activated", "{updated}");
         assert!(updated["result"]["attempted"]["edit"].is_string());
@@ -481,7 +472,6 @@ pub(super) fn fixture_command_with_prefix(
         .arg(fixture.law.path("libraries"))
         .current_dir(fixture.law.dir.path())
         .env("XDG_CACHE_HOME", fixture.law.path("cache"))
-        // The seed's store key, which vouches for its code packs.
         .env("XDG_STATE_HOME", fixture.law.path("cache/state"));
     command
 }
@@ -493,8 +483,6 @@ pub(super) fn keyed_place_wire(fixture: &super::Fixture) {
     let stdout = fs::read_to_string(&dev.output).unwrap();
     let public = address(&stdout, PUBLIC);
     super::diff_law::dev_call_entry(fixture, &public, "runner/dev_fixture_seed", &[]);
-    // The session serving `image` answers its Describe; a generation it does not
-    // serve is refused rather than described from the session's release.
     let sdk = |image: &Path| {
         let mut command = Command::new(&fixture.compiler);
         command
@@ -551,7 +539,6 @@ fn generated_place_serves_authenticated_rows() {
     let command = starter(&law);
     assert!(!law.path("app/web/dist/sdk").exists());
 
-    // Let the UI observe a real credential expiry within the test's wait.
     let policy = law.path("app/auth.hirsel");
     let source = fs::read_to_string(&policy).unwrap();
     let lifetime = "    issuer.max_life_s = LOCAL_CREDENTIAL_MAX_LIFE_S";
@@ -697,7 +684,6 @@ fn old_sdk_places_entries_after_contract_update() {
     let mut dev = start_dev(&law, dev_command, false);
     dev.wait_for("Sign in http://127.0.0.1:");
 
-    // Keep the entire old SDK, including its generated codecs and Wants.
     checked(
         Command::new("cp")
             .arg("-R")
@@ -753,7 +739,6 @@ fn public_proxy_recovers_a_slot_after_refusal() {
     };
     // The upgraded WebSocket already holds one of the 64 slots.
     let mut held = (1..64).map(|_| connect()).collect::<Vec<_>>();
-    // A connection past the limit is answered 503 and closed (V-21).
     for refusal in 0..2 {
         let mut answer = String::new();
         connect().read_to_string(&mut answer).unwrap();

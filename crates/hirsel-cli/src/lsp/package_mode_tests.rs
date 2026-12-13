@@ -1,5 +1,3 @@
-//! CLI and stdio LSP diagnostics and repair parity across editable workspace
-//! packages and pinned read-only package archives.
 use super::super::*;
 
 fn named_package_archive(
@@ -206,7 +204,6 @@ fn d6_cli_editable_vs_pinned_package_call_comparison_parity_and_shift() {
             .unwrap_or_else(|| panic!("missing PROG-2: {cold}"));
         assert!(private.get("fixes").is_none(), "{private}");
 
-        // Human CLI output preserves rule, leaf types, callback names and explain hint.
         let (human_out, human_err) = run_cli_raw(
             &driver,
             &root,
@@ -242,7 +239,6 @@ fn d6_cli_editable_vs_pinned_package_call_comparison_parity_and_shift() {
             );
         }
 
-        // Shift source lines by 1 with Unicode + CRLF and re-run warm check.
         write(&app_file, &format!("// λ\r\n{app_source}"));
         let shifted = check_json();
         let shifted_cmp = shifted["diagnostics"]
@@ -364,14 +360,12 @@ fn d6_cli_fix_editable_vs_pinned_read_only_package() {
     );
     let reply: Value = serde_json::from_slice(&stdout).unwrap();
 
-    // Editable local file received ONLY the safe OWN-7 fix; unsafe callback/lookup lines stay untouched.
     let updated = fs::read_to_string(&app_file).unwrap();
     assert!(updated.contains("list.clear(mut xs)"), "{updated}");
     assert!(updated.contains("fn consume(x: u32) {}"), "{updated}");
     assert!(updated.contains("harness.wrok"), "{updated}");
     assert!(updated.contains("harness.secret"), "{updated}");
 
-    // Pinned archive and package store are strictly untouched.
     assert_eq!(fs::read(&archive).unwrap(), archive_before);
     assert_eq!(capture(&pkg_store), store_before);
 
@@ -506,7 +500,6 @@ fn d6_stdio_lsp_editable_vs_pinned_read_only_packages() {
         let lsp_diags = published.as_array().unwrap();
         assert_eq!(lsp_diags.len(), cli_diags.len(), "{published}\n{cli_json}");
 
-        // Exact CLI JSON <-> LSP comparison parity for both editable and pinned packages.
         for cli_d in cli_diags {
             let line = cli_d["primary"]["line"].as_u64().unwrap();
             let live = lsp_diags
@@ -537,8 +530,6 @@ fn d6_stdio_lsp_editable_vs_pinned_read_only_packages() {
         );
         assert_eq!(pinned_diag["data"]["comparison"]["kind"], "parameter_mode");
 
-        // Navigability vs writability: definition on editable jumps into workspace,
-        // definition on pinned materializes a read-only immutable file outside workspace.
         let lines: Vec<_> = app_source.split("\r\n").collect();
         let query = |row: usize, word: &str| {
             json!({
@@ -559,7 +550,6 @@ fn d6_stdio_lsp_editable_vs_pinned_read_only_packages() {
         assert!(pinned_target.metadata().unwrap().permissions().readonly());
         assert_eq!(fs::read_to_string(&pinned_target).unwrap(), dep_source);
 
-        // Editable package allows rename; pinned read-only package refuses rename.
         client.open(&editable_file, dep_source);
         assert_eq!(client.diagnostics(&editable_file, Some(1)), json!([]));
         let ed_val_pos = json!({
@@ -588,8 +578,6 @@ fn d6_stdio_lsp_editable_vs_pinned_read_only_packages() {
         client.request(8, "textDocument/rename", pin_rename);
         assert_eq!(client.response(8)["error"]["code"], -32602);
 
-        // Code actions: safe OWN-7 offered on editable app; NO unsafe edit for LANG-11
-        // against editable or pinned; NO codeAction or formatting on pinned read-only file.
         let ca_params = |path: &Path, row: usize| {
             json!({
                 "textDocument": {"uri": file_uri(path)},
@@ -617,7 +605,6 @@ fn d6_stdio_lsp_editable_vs_pinned_read_only_packages() {
         );
         assert_eq!(client.response(13)["result"], json!([]));
 
-        // Live shifted lines rebind spans/lines while preserving comparison facts.
         let shifted = format!("// λ\r\n{app_source}");
         client.change(&app_file, 2, json!([{"text": shifted}]));
         let shifted_diags = client.diagnostics(&app_file, Some(2));
@@ -637,7 +624,6 @@ fn d6_stdio_lsp_editable_vs_pinned_read_only_packages() {
         assert_eq!(shifted_pinned["data"]["primary"]["line"], 6);
         assert_eq!(shifted_pinned["range"]["start"]["line"], 5);
 
-        // Rapid replacement + stale suppression + clear when fixed.
         let fixed = app_source
             .replace("fn consume(x: u32)", "fn consume(mut x: u32)")
             .replace("list.clear(xs)", "list.clear(mut xs)");

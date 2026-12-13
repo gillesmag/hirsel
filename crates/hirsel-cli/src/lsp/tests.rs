@@ -252,8 +252,6 @@ fn stdio_editor_queries() {
 
 #[test]
 fn body_edits_reuse_workspace_resolution() {
-    // Dependency selection reads manifests and the lock. Editing this call
-    // exercises the compiler while preserving those inputs.
     use super::documents::Document;
     use super::workspace::{EditorInputs, EditorSession};
     use hirsel_pkg_registry::package_resolve::Resolution;
@@ -482,7 +480,6 @@ fn stdio_live_diagnostics_contract() {
         client.open(&lib, LIB_GOOD);
         assert_eq!(client.diagnostics(&lib, Some(1)), json!([]));
 
-        // Both ranges refer to the buffer that the previous change produced.
         client.change(&lib, 2, json!([
             {"range": range_text(LIB_GOOD, "u64", 0, encoding), "text": "bool"},
             {"range": range_text(&LIB_GOOD.replacen("u64", "bool", 1), "42u64", 0, encoding), "text": "true"}
@@ -516,13 +513,9 @@ fn stdio_live_diagnostics_contract() {
             point(lines[2], lines[2].find("dep.value()").unwrap(), 2, encoding)
         );
 
-        // Exchange file events while the overlay is still open. The disk copy
-        // remains good, so replacing the overlay would remove LANG-11.
         client.watch(&lib, 2);
         assert!(has_rule(&client.diagnostics(&app, Some(1)), "LANG-11"));
 
-        // Edit and undo in the same batch. A response after the edits marks
-        // the point after which no old version may be published.
         client.change(&app, 2, json!([{"text":"💥"}]));
         client.change(&app, 3, json!([{"text":APP}]));
         client.request(2, "hirsel/testBarrier", Value::Null);
@@ -572,9 +565,6 @@ fn stdio_live_diagnostics_contract() {
             "LANG-1"
         ));
 
-        // Compare the live semantic and causal sites to a check on an exact,
-        // separate disk copy of the authored files. Check the workspace and
-        // cache before the fixture itself installs the next negative input.
         assert_eq!(capture(&workspace), base);
         assert_eq!(capture(&broken), broken_base);
         assert_eq!(capture(&cache), cache_base);
@@ -797,8 +787,6 @@ fn range_text(line: &str, text: &str, row: usize, encoding: &str) -> Value {
 
 impl Client {
     pub(super) fn start(driver: &Path, directory: &Path, cache: &Path) -> Self {
-        // `p1` proves temporary files under a path with spaces; the other
-        // fixtures only need a directory that exists.
         let spaced = directory.join("workspace with spaces");
         let tmp = if spaced.is_dir() { &spaced } else { directory };
         Self::spawn(
@@ -972,7 +960,6 @@ fn stdio_rename_rejects_capture_and_versions_workspace_edits() {
             changes[1]["textDocument"],
             json!({"uri": file_uri(lib), "version": 1})
         );
-        // Renaming `item` to `answer` preserves the outer `answer` on its RHS.
         let mut query = at(app, source, 5, "item }");
         query["newName"] = json!("answer");
         client.request(4, "textDocument/rename", query);

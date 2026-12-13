@@ -128,8 +128,6 @@ impl Watch {
     }
 }
 
-/// Whether a create or move-in event adds a source file or a directory to the
-/// package's discovered file set. The dev state directory stays invisible.
 fn changes_sources(events: R, dir: &std::path::Path, name: &std::ffi::OsStr) -> bool {
     events.intersects(R::CREATE | R::MOVED_TO)
         && name != ".hirsel-dev"

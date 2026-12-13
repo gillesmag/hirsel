@@ -7,8 +7,6 @@ use hirsel_core_syntax::{
 use hirsel_data::{Body, Descriptor, Field, Fields, Limits, Nominal, Scalar, Shape};
 use serde_json::{Value, json};
 
-/// What the cursor names in a config document: a field label, a type or
-/// case head, or the document root.
 enum Occurrence<'s> {
     Field {
         nominal: &'s Nominal,
@@ -138,8 +136,6 @@ pub(super) fn hover(
     }))
 }
 
-/// The schema declaration a config occurrence names: the cursor's span and
-/// the target's file, name and declaration spans.
 pub(super) fn definition(
     text: &Text,
     schema: &ConfigSchema,
@@ -227,7 +223,6 @@ pub(super) fn complete(
     let prefix_end = repaired.len();
     repaired.push_str(&source[end..]);
     let syntax = parse(repaired.as_bytes()).or_else(|| {
-        // An unfinished document can still identify the slot up to the cursor.
         repaired.truncate(prefix_end);
         let mut closing = Vec::new();
         for token in scanned
@@ -400,7 +395,6 @@ fn description(
     description
 }
 
-/// The record or labelled case whose fields an argument list writes.
 #[derive(Clone, Copy)]
 struct Owner<'s> {
     nominal: &'s Nominal,
@@ -423,7 +417,6 @@ enum Context<'a, 's> {
         args: Vec<Site<'a>>,
         label: Option<(&'a str, Span)>,
     },
-    /// A value slot, with the type or case head the cursor is on.
     Value(&'s Shape, Option<(&'a str, Span)>),
 }
 
@@ -465,7 +458,6 @@ impl<'a> Site<'a> {
         Some(self.0.tree.token_text(self.0.text, token))
     }
 
-    /// The last name of a path and its span.
     fn head(self) -> Option<(&'a str, Span)> {
         let item = self.0;
         let token = self

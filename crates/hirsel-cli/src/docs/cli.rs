@@ -1,6 +1,3 @@
-//! CLI execution and canonical D5 v2 `--json` / human rendering for
-//! `hirsel docs search`, `hirsel docs show`, and `hirsel docs dump`.
-
 use super::overlay::{DependencyOverlay, DocOrigin, OverlayWarning, load_overlay};
 use super::store::{DocsError, VerifiedSidecar};
 use super::{DocHeading, IndexRecord, extract_anchor_text, valid_dump_path};
@@ -69,7 +66,6 @@ pub struct DumpOutput {
     pub sections: Vec<String>,
 }
 
-/// Entry point wired from `Invocation::Docs`.
 pub(crate) fn run(request: Request<DocsOption>) -> i32 {
     let command = request.command.name;
     let machine = request.options.contains(&DocsOption::Json);
@@ -249,7 +245,6 @@ pub(crate) fn score_record(
         .unwrap_or_default();
     let leaf = id_lower.rsplit('/').next().unwrap_or(&id_lower);
 
-    // Every query term must appear in at least one searchable field.
     for term in terms {
         let in_main = id_lower.contains(term)
             || title_lower.contains(term)
@@ -317,7 +312,6 @@ pub(crate) fn score_record(
         }
     }
 
-    // Prefer built-in authoritative docs slightly on ties over third-party overlay entries.
     if rec.section != "dep" {
         score += 5;
     }
@@ -340,7 +334,6 @@ pub(crate) fn execute_show(
         None => (trimmed, None),
     };
 
-    // Check overlaid direct dependencies first for `dep/...` selectors.
     if id.starts_with("dep/") {
         let item = overlay
             .items

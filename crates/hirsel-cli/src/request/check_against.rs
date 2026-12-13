@@ -1,12 +1,3 @@
-//! `hirsel check --against REV|live[:GROUP]`: plan the package's schema against
-//! a catalog snapshot (STORE-SPEC §1.2 "The catalog snapshot"). For REV, the
-//! release built at that Git revision declares its schema on an empty store
-//! and writes that store's snapshot. For `live`, the group's serving place
-//! takes its Store's snapshot at its head and its host answers it over the
-//! operator socket (operator Ask 22). Either way the release built from the
-//! caller's sources plans against the snapshot, through the planner `Migrate`
-//! runs.
-
 use super::launch::dry_run;
 use super::{
     Opt, Outcome, OutputKind, PackageInput, Remote, Request, run_compiler_request, test_revision,
@@ -20,13 +11,11 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// What `--against` names: a Git revision, or the served group's live Store.
 pub(super) enum Reference {
     Revision(String),
     Live(Option<String>),
 }
 
-/// Takes `--against REV|live[:GROUP]` out of a check request.
 pub(super) fn reference(invocation: &mut Request<Opt>) -> Option<Reference> {
     invocation
         .options
@@ -103,8 +92,6 @@ fn plan(
         .iter()
         .find(|spec| spec.name == "build")
         .unwrap();
-    // The build of one side. Its diagnostics are printed; an outcome other
-    // than a built executable ends the check with that outcome.
     let side = |mut request: Request<Opt>,
                 name: &str,
                 input: PackageInput|
@@ -141,7 +128,6 @@ fn plan(
     let image = tempfile::tempdir()?;
     let snapshot = image.path().join("catalog.snapshot");
     invocation.arguments.clear();
-    // The release built from the caller's sources, and its Place file.
     let build_new =
         |invocation: Request<Opt>| -> Result<Result<(PathBuf, File), Outcome>, Box<dyn Error>> {
             let new = match side(invocation, "new", PackageInput::Discover(mode, stores()))? {
@@ -300,9 +286,6 @@ fn plan(
     Ok(Outcome::Exit(exit))
 }
 
-/// The dry run's report of a snapshot of another platform (STORE-SPEC §15.6
-/// "The dry-run's report"): its one `new store: ` line, whose text ends
-/// "no upgrade exists; this release needs a new Store".
 fn new_store(report: &str) -> Option<&str> {
     report
         .lines()
@@ -321,9 +304,6 @@ fn refusal(new_store: Option<&str>) -> Failure {
 
 #[cfg(test)]
 mod tests {
-    // Oracle: the report line STORE-SPEC §15.6 gives for a snapshot of
-    // another platform. A refusal that misses it shows the platform boundary
-    // as a schema difference.
     #[test]
     fn new_store_report_refuses_as_new_store() {
         let report = "hirsel dry-run\nnew store: the store's format word is 20 and this release's is 24: no upgrade exists; this release needs a new Store\n";

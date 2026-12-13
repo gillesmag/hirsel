@@ -1,5 +1,3 @@
-//! The WebSocket address of a Place and the receive bound its tools share.
-
 use super::Error;
 use hirsel_client::live::Address;
 

@@ -1,5 +1,3 @@
-//! The Release value around the runner's preview response.
-
 use hirsel_core_driver::native::{recipe_build::display_grants, selection};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::Recipe;
@@ -29,7 +27,6 @@ pub(crate) fn write(
     recipe: &Recipe,
     timeout: Duration,
 ) -> Result<(), Error> {
-    // The value codec uses a fixed little-endian u32 list count.
     let response = match crate::describe::preview_child_at(
         executable,
         recipe.launch.n_place,
@@ -165,8 +162,6 @@ fn render(bytes: &[u8]) -> Result<String, Error> {
 
 #[cfg(test)]
 mod tests {
-    /// An executable, of any size, is refused as one by name. Its magic read
-    /// as a manifest's first length (`\x7fELF` is 1.18 GB) said "truncated".
     #[test]
     fn executable_is_named_not_truncated() {
         for (magic, format) in [

@@ -104,7 +104,6 @@ pub fn main(e: Exec) -> Result[(), Exit] waits {
     assert!(status.success());
     assert_eq!(std::fs::read(pinned.join("stdout")).unwrap(), expected);
     {
-        // An older image understands only the default handshake and can still seal.
         let legacy = || {
             let mut command = Command::new("/bin/sh");
             command.args([
@@ -157,7 +156,6 @@ if os.environ.get("HIRSEL_CAPTURE_OUTPUTS_V1") == "1":
     ];
     let (code, out, err) = hirsel_native_fixtures::process::tape_request(&arguments, work);
     assert_eq!(code, Some(2));
-    // a6789f66: a refusal also prints its human summary, which names the missing field.
     assert!(err.contains("--include-credentials"), "{err}");
     assert_eq!(
         out,
@@ -259,8 +257,6 @@ if os.environ.get("HIRSEL_CAPTURE_OUTPUTS_V1") == "1":
     );
     assert_eq!(std::fs::read(&tape).unwrap(), tape_bytes);
 
-    // Record 65 MiB as 65 writes to the same file. The tape keeps delivery
-    // digests and the replay supplies the bytes anew from the program.
     std::fs::write(
         child.join("main.hirsel"),
         r#"

@@ -1,7 +1,3 @@
-/// Regression law (9545): after a resident build completes, `hirsel serve`
-/// settles its `.hpack` mappings (returning resident pages to 0 KiB) and
-/// sheds heavy caches on idle while keeping subsequent incremental link
-/// patches working.
 #[test]
 fn resident_server_settles_packs_after_build_and_preserves_incremental_patch() {
     let law = PackageLaw::new();
@@ -92,7 +88,6 @@ fn resident_server_settles_packs_after_build_and_preserves_incremental_patch() {
     assert_eq!(work1["link_route"], "first_full", "{stderr1}");
     assert_eq!(ran1, b"alpha\n");
 
-    // Wait past `collect_after=1` so idle shedding and post-request pack settlement both run.
     std::thread::sleep(std::time::Duration::from_millis(1200));
 
     if let Some((hpack_vmas, hpack_rss_kb)) =
@@ -108,7 +103,6 @@ fn resident_server_settles_packs_after_build_and_preserves_incremental_patch() {
         );
     }
 
-    // After idle shedding and pack settlement, a same-size edit still hits incremental patch.
     source("bravo");
     let (work2, ran2, stderr2) = build();
     assert!(stderr2.contains("hirsel-request-phases"), "{stderr2}");

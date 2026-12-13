@@ -22,8 +22,6 @@ pub(super) fn prove_registry_minimum(
         )
         .into()
     };
-    // Check the planned publication closure byte-for-byte, using the tagged
-    // compiler's own bundled libraries and no configured remote checker.
     let bytes = PackageArchive::encode(root, entries, None).map_err(|error| refuse(&error))?;
     let scratch = tempfile::tempdir().map_err(|error| refuse(&error))?;
     std::fs::write(scratch.path().join("proof.hpkg"), bytes).map_err(|error| refuse(&error))?;

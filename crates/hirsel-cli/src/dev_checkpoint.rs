@@ -1,6 +1,3 @@
-//! `hirsel dev checkpoint NAME` and `hirsel dev restore NAME`. The supervisor stops the
-//! active Place, so its Store closes at a clean cut, copies the Store's files, and opens
-//! the same release again. Checkpoints live in `.hirsel-dev/checkpoints/NAME`.
 use super::{CONTROL_POLL, Supervisor, stopped};
 use hirsel_cli_output::{Envelope, Failure};
 use serde_json::{Value, json};
@@ -17,8 +14,7 @@ use std::{
     time::Instant,
 };
 
-/// How a copy shared its bytes. A hardlink is never used: the Store appends to and
-/// rewrites its files in place, so a linked checkpoint would change with the live Store.
+// Hardlinks are forbidden: the Store appends to and rewrites its files in place.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Copied {
     Reflink,
@@ -26,7 +22,6 @@ enum Copied {
 }
 
 impl Supervisor<'_> {
-    /// Answers the checkpoint or restore request the control socket holds, if any.
     pub(super) fn run_job(&mut self) {
         let Some((job, reply)) = self.control.take_job() else {
             return;
@@ -52,7 +47,6 @@ impl Supervisor<'_> {
             }
             Err((code, detail)) => json!({"refused": code, "detail": detail}),
         };
-        // The client may have stopped waiting; its reply is then dropped.
         let _ = reply.send(value);
     }
 
@@ -80,7 +74,6 @@ impl Supervisor<'_> {
         }
         let image = self.active.as_ref().expect("serving Place").image.reference;
         self.stop_place().map_err(failed)?;
-        // Stop the bucket, controller and Catalog before copying their durable state.
         drop(self.packed.take());
         let image = self.retained(image).map_err(failed)?;
         let fleet = self.directory.store.join("fleet");
@@ -89,7 +82,6 @@ impl Supervisor<'_> {
         } else {
             save(&fleet, &checkpoints, &job.name)
         };
-        // A restored Store is a copy of this or an earlier Store, at an earlier version.
         let expected = if job.restore { None } else { store };
         let reopened = self.try_reopen(image, expected, None).map_err(failed)?;
         let copied = copied.map_err(failed)?;
@@ -102,8 +94,6 @@ fn failed(error: impl std::fmt::Display) -> (&'static str, String) {
     ("Failed", error.to_string())
 }
 
-/// Copies `store` into `checkpoints/NAME`, replacing an earlier checkpoint of that name
-/// only once the copy is whole.
 fn save(store: &Path, checkpoints: &Path, name: &str) -> io::Result<Copied> {
     crate::launcher::private_dir(checkpoints.to_path_buf())?;
     let partial = checkpoints.join(format!(".{name}.partial"));
@@ -114,7 +104,6 @@ fn save(store: &Path, checkpoints: &Path, name: &str) -> io::Result<Copied> {
     Ok(copied)
 }
 
-/// The saved Catalog and bucket state become visible together.
 fn restore(saved: &Path, fleet: &Path) -> io::Result<Copied> {
     let parent = fleet.parent().expect("the Fleet state has a parent");
     let staging = tempfile::Builder::new()
@@ -167,7 +156,6 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Copies a stopped local Fleet. Its socket nodes have no durable state.
 fn copy_tree(from: &Path, to: &Path) -> io::Result<Copied> {
     let mut copied = Copied::Reflink;
     for entry in fs::read_dir(from)? {
@@ -195,7 +183,6 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<Copied> {
     Ok(copied)
 }
 
-/// A reflink where the file system shares extents, else a byte copy.
 fn copy_file(from: &Path, to: &Path, mode: u32) -> io::Result<Copied> {
     let mut source = File::open(from)?;
     let mut target = OpenOptions::new()
@@ -210,14 +197,11 @@ fn copy_file(from: &Path, to: &Path, mode: u32) -> io::Result<Copied> {
     Ok(Copied::Bytes)
 }
 
-/// A checkpoint or restore the control socket hands to the supervisor's loop.
 pub(super) struct Job {
     pub name: String,
     pub restore: bool,
 }
 
-/// The one job the control socket holds, with the channel its reply goes back on, and
-/// whether the supervisor's loop has ended and will take no more.
 #[derive(Clone, Default)]
 pub(super) struct Jobs {
     slot: Arc<Mutex<Option<(Job, mpsc::Sender<Value>)>>>,
@@ -229,7 +213,6 @@ impl Jobs {
         self.slot.lock().unwrap().take()
     }
 
-    /// Ends the loop's side: a held or later request is refused rather than waiting.
     pub(super) fn close(&self) {
         self.closed.store(true, Ordering::Relaxed);
     }
@@ -252,7 +235,6 @@ fn valid(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// Answers `checkpoint NAME` or `restore NAME` once the supervisor's loop ran it.
 pub(super) fn request(jobs: &Jobs, restore: bool, name: &[u8]) -> Value {
     let Some(name) = std::str::from_utf8(name).ok().filter(|name| valid(name)) else {
         return refused(
@@ -278,7 +260,6 @@ pub(super) fn request(jobs: &Jobs, restore: bool, name: &[u8]) -> Value {
     loop {
         match answer.recv_timeout(CONTROL_POLL) {
             Ok(value) => return value,
-            // A job the loop has not taken yet will never run once it stops.
             Err(mpsc::RecvTimeoutError::Timeout) if jobs.ended() => {
                 if jobs.take().is_some() {
                     return refused("Stopping", "the dev session is stopping");
@@ -292,7 +273,6 @@ pub(super) fn request(jobs: &Jobs, restore: bool, name: &[u8]) -> Value {
     }
 }
 
-/// `hirsel dev checkpoint NAME` and `hirsel dev restore NAME`, against a live session.
 pub(super) fn client(
     socket: &Path,
     restore: bool,

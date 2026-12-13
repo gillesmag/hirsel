@@ -1,7 +1,3 @@
-//! Per-connection call-ring observer plugged into `dev_session::Session`.
-//! Captures wire `Call` and `Subscribe` invocations, decodes
-//! arguments and outcomes with the Place's `Describe` schemas, and records them
-//! into the dev session's bounded `CallRing`.
 use super::super::calls::{CallRecord, SharedCallRing};
 use crate::call::decode;
 use hirsel_core_ids::hex;

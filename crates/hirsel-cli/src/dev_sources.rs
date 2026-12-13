@@ -1,4 +1,3 @@
-//! The sources a dev session watches.
 use super::*;
 
 #[derive(Clone, PartialEq)]
@@ -86,8 +85,6 @@ pub(super) fn fallback_sources(server: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Regular files under `<server>/web` (excluding `.hirsel-dev` and generated SDK
-/// directories) watched for live CSS swaps and browser reloads.
 pub(super) fn web_assets(server: &Path, skip: &[PathBuf]) -> Vec<PathBuf> {
     let web = server.join("web");
     if !web.is_dir() {

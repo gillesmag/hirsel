@@ -1,15 +1,3 @@
-//! Internal confined worker entry point for registry `check_library` admission
-//! (`docs/spec/registry.md` §2).
-//!
-//! Reads one binary length-delimited request from stdin, enforces all input
-//! caps before allocating, verifies every Phase 0 library root (`Root::of`),
-//! decodes every `C` with the canonical decoder (`package_content.rs`), refusing a
-//! minimum Hirsel this toolchain does not satisfy (MIN-4),
-//! verifies the tested closure with CAC-2, validates verified
-//! release history for floor (and optional exact) children, runs the
-//! target-independent library front-end + §11 CoreIR authority card check, and
-//! emits RFC 8785 canonical JSON for `CheckedLibrary` on stdout.
-
 use bytes::Bytes;
 use hirsel_core_driver::checked::RejectedCheck;
 use hirsel_core_driver::{CheckProduct, CheckRequest, Driver};
@@ -104,7 +92,6 @@ pub(crate) fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
     }
 }
 
-/// The canonical reply and the number of source files checked for it.
 fn execute(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(Vec<u8>, usize), Failure> {
     hirsel_compiler::check_library::seal_worker()
         .map_err(|e| Failure::Unavailable(e.to_string()))?;
@@ -177,8 +164,6 @@ fn check_library(
     let mut check_request = CheckRequest::from_app(app, None, &store)
         .map_err(|error| Failure::Unavailable(format!("prepare check request: {error}")))?;
     check_request.entry = None;
-    // Every package below the head is read from its image (PKG §10): one the
-    // toolchain shipped, one this host checked before, or one checked now.
     let mut files = 0;
     if needs_std && let Some((installed, image)) = discover_installed_std(compiler)? {
         check_request
@@ -217,8 +202,6 @@ fn check_library(
     }
     files += product.files.len();
 
-    // 6. Project CheckedLibrary: header, C-order bindings, unfiltered
-    //    InterfaceV1, and §11 CoreIR authority Card.
     let interface = hirsel_core_driver::diagnostics::interface::unfiltered_interface(
         &product,
         head_id.compiler_id(),
@@ -398,8 +381,6 @@ fn history_accepts_canonical_single_label_registry_origin() {
     assert!(!valid_origin("https://registry:443"));
 }
 
-/// `registry.md` §1: HTTPS origin with lowercase DNS host, no userinfo, path,
-/// query or fragment, and default port (443) omitted.
 fn valid_origin(origin: &str) -> bool {
     hirsel_pkg::origin::Origin::parse(origin).is_ok_and(|parsed| parsed.to_string() == origin)
 }
@@ -410,7 +391,6 @@ fn worker_store_path() -> Result<PathBuf, Failure> {
     Ok(cwd.join("store"))
 }
 
-/// The installation this worker runs from and its std image.
 fn discover_installed_std(
     compiler: hirsel_core_ids::CompilerIdentity,
 ) -> Result<

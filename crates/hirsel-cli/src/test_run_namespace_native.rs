@@ -133,12 +133,6 @@ fn package_l42_frozen_makes_no_connection() {
     }
 }
 
-/// A copied `file://` depot is a portable cache. A runner that trusts the
-/// builder restores its compilation work and compiles nothing; one that
-/// trusts another key compiles everything. A restored job still compiles
-/// changed source, links its own executable and runs its own tests.
-/// Bug: a depot whose signer the runner did not list is used, or a received
-/// object stands in for changed source.
 #[test]
 fn portable_cache_restores_only_signed_compilation_work() {
     use hirsel_core_net::key_wrap;
@@ -281,8 +275,6 @@ fn portable_cache_restores_only_signed_compilation_work() {
             .unwrap()
             .to_owned()
     };
-    // These inputs are fixed in a single running compiler. A different build
-    // must select another Actions entry even with the same project and lock.
     use crate::cache_cli::CacheKey;
     use hirsel_distribution::Digest;
     let scope = CacheKey {

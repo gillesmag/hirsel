@@ -1,6 +1,3 @@
-//! `hirsel coverage merge` and `hirsel coverage diff` (`docs/coverage.md`,
-//! "The coverage tool"): saved profiles, and raw files read against the site
-//! maps their builds wrote, merged and reported with no compiler state.
 use crate::request::Outcome;
 use hirsel_cli_args::{CoverageOption as Opt, Request};
 use hirsel_test_runner::coverage::{
@@ -13,8 +10,6 @@ use std::path::{Path, PathBuf};
 
 type Error = Box<dyn std::error::Error>;
 
-/// Run `coverage merge` or `coverage diff`. A usage error is an `Err` (exit
-/// 2); an input the tool refuses prints the refusal and exits 1.
 pub(crate) fn run(invocation: Request<Opt>) -> Result<Outcome, Error> {
     let command = invocation.command.name;
     let mut inputs: Vec<String> = invocation.positional.iter().cloned().collect();
@@ -96,8 +91,6 @@ fn diff(base: &Path, new: &Path, json: bool) -> hirsel_test_runner::coverage::Re
     Ok(())
 }
 
-/// `coverage diff PROFILE --test TEST`: the sites only the profile's other
-/// tests reached (`+`), and only TEST reached (`-`), each with its shape.
 fn others(path: &Path, test: &str, json: bool) -> hirsel_test_runner::coverage::Result<()> {
     let profile = profile(path)?;
     let parsed = crate::definition_path::parse(test);
@@ -134,9 +127,6 @@ fn others(path: &Path, test: &str, json: bool) -> hirsel_test_runner::coverage::
     Ok(())
 }
 
-/// The files `coverage merge` reads: a directory stands for every file in it,
-/// in name order, and `@LIST` for the paths LIST holds, one per line, so a
-/// campaign's thousands of raw files need not each be an argument.
 fn expand(inputs: &[String]) -> hirsel_test_runner::coverage::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for input in inputs {
@@ -224,9 +214,6 @@ fn merge(
     Ok(())
 }
 
-/// The profile of one raw file. With one map, the file pairs with it;
-/// otherwise with the one map whose name, less `.covmap`, begins the raw
-/// file's name (a test's executable and its runs share that name).
 fn raw(
     path: &Path,
     bytes: &[u8],

@@ -1,4 +1,3 @@
-//! CLI definition selectors and spelling suggestions from their resolved inputs.
 use hirsel_core_driver::{CheckRequest, CoreImage, LibraryInput};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::{CorpusManifest, NameIndex, codec_derive, parse_module};

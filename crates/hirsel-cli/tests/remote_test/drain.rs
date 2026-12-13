@@ -1,7 +1,5 @@
 use super::*;
 
-/// A one-shot build still returns its executable when the upload writer is
-/// blocked by the depot's publication lock, but it reports the missed drain.
 #[test]
 fn build_reports_incomplete_remote_drain() {
     use hirsel_core_net::key_wrap;

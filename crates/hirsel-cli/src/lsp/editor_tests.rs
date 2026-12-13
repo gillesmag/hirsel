@@ -1,5 +1,3 @@
-//! Code action, inlay hint and completion ordering queries over the stdio
-//! editor: what the compiler offers, what the editor renders.
 use super::*;
 
 #[path = "package_mode_tests.rs"]
@@ -463,7 +461,6 @@ fn stdio_watch_comments_render_inline_eval_hints_and_hirsel_eval_request() {
             "expected //> main.double(4u64) watch hint, got {labels:?}"
         );
 
-        // Editing `double` updates the watch hint from 8 to 12.
         let edited = app.replace("n + n", "n + n + n");
         client.change(app_path, 2, json!([{"text": edited}]));
         client.request(
@@ -483,7 +480,6 @@ fn stdio_watch_comments_render_inline_eval_hints_and_hirsel_eval_request() {
             "expected updated //> main.double(4u64) hint => 12, got {labels2:?}"
         );
 
-        // Custom LSP request `hirsel/eval` evaluates an expression against the edited overlay.
         client.request(
             4,
             "hirsel/eval",

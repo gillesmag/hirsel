@@ -1,10 +1,3 @@
-//! Offline documentation sidecar format, verification, and production (`G-50`).
-//!
-//! The sidecar lives under `<Installed.root>/share/hirsel/docs/`:
-//! - `manifest.v1`: Ed25519-signed `DocsManifest` envelope verified under release-trust
-//! - `index.zst`: zstd-compressed compact search index (`DocsIndex`)
-//! - `sections/<id>.zst`: zstd-compressed section bundles (`guides`, `specs`, `rules`, `symbols`)
-
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -262,7 +255,6 @@ pub struct DocsSectionData {
     pub(crate) interfaces: BTreeMap<String, serde_json::Value>,
 }
 
-/// Produce a stable GitHub-style heading anchor slug.
 pub(crate) fn heading_slug(text: &str) -> String {
     let mut slug = String::new();
     let mut pending_dash = false;
@@ -280,8 +272,6 @@ pub(crate) fn heading_slug(text: &str) -> String {
     slug
 }
 
-/// Parse ATX Markdown headings (`#`..`####`) outside fenced code blocks and compute
-/// each heading's 1-based `[start_line, end_line]` section range.
 pub(crate) fn parse_headings(markdown: &str) -> Vec<DocHeading> {
     let lines: Vec<&str> = markdown.lines().collect();
     let mut raw: Vec<(u8, String, usize)> = Vec::new();
@@ -348,7 +338,6 @@ pub(crate) fn parse_headings(markdown: &str) -> Vec<DocHeading> {
     headings
 }
 
-/// Extract the exact Markdown text for `anchor` using precomputed heading spans.
 pub(crate) fn extract_anchor_text<'a>(
     markdown: &str,
     headings: &'a [DocHeading],
@@ -366,7 +355,6 @@ pub(crate) fn extract_anchor_text<'a>(
     Some((heading, text))
 }
 
-/// Extract a bounded single-line summary from Markdown prose (skipping headings/fences).
 pub(crate) fn summarize_markdown(markdown: &str, fallback: &str) -> String {
     let mut in_fence = false;
     for line in markdown.lines() {
@@ -388,7 +376,6 @@ pub(crate) fn summarize_markdown(markdown: &str, fallback: &str) -> String {
     truncate_chars(fallback, 220)
 }
 
-/// Extract a bounded, deduplicated list of lowercase search keywords from text.
 pub(crate) fn extract_keywords(parts: &[&str], limit: usize) -> Vec<String> {
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
@@ -416,7 +403,6 @@ pub(crate) fn truncate_chars(text: &str, max: usize) -> String {
     }
 }
 
-/// Validate a relative dump path under the destination directory (no traversal, no empty segments).
 pub(crate) fn valid_dump_path(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= 200

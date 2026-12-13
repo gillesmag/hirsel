@@ -14,7 +14,6 @@ pub(super) fn is_config(path: &Path) -> bool {
         .is_some_and(|extension| extension == "hcfg")
 }
 
-/// The schema an open document was last read with, for its queries.
 pub(super) struct ConfigSchema {
     pub(super) schemas: Schemas,
     pub(super) sites: Option<Arc<Sites>>,
@@ -34,8 +33,6 @@ impl Schemas {
     }
 }
 
-/// The diagnostics of reading `text` with `schemas`. A rule site resolves in
-/// `sites`.
 pub(super) fn check(
     path: &Path,
     text: &Text,
@@ -98,7 +95,6 @@ fn report(path: &Path, text: &Text, error: &Report, sites: Option<&Sites>) -> Ve
     diagnostics
 }
 
-/// A registered root whose schema the workspace cannot name.
 pub(super) fn unresolved(
     path: &Path,
     root: &data_check::DocumentRoot,
@@ -113,8 +109,6 @@ pub(super) fn unresolved(
     )
 }
 
-/// A registered root whose schema package cannot build its witness: never a
-/// previous verdict.
 pub(super) fn unavailable(path: &Path, root: &data_check::DocumentRoot, why: &str) -> Diagnostic {
     Diagnostic::document(
         path,
@@ -205,7 +199,6 @@ impl EditorSnapshot {
     }
 }
 
-/// The written authority ceiling, or the dependency key when the ceiling is inherited.
 fn authority_span(bytes: &[u8], alias: &str) -> Option<Span> {
     use hirsel_config_schema::{
         Config, Limits,

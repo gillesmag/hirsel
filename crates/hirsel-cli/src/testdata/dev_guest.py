@@ -1,4 +1,3 @@
-"""A dev Place compiles and runs an edit against its packaged guest dependency."""
 import json
 import os
 from pathlib import Path
@@ -36,7 +35,6 @@ library("guest", dependency("rules"), "pub fn tick(x: u64) -> u64 { x }")
 
 
 def rewrite(path, edits, suffix=""):
-    """Each edit must still find its starter text: a missed one would leave the guest unspawned."""
     text = path.read_text()
     for old, new in edits:
         assert old in text, f"{path.name}: starter no longer has {old!r}"
@@ -48,10 +46,8 @@ rewrite(root / "hostplace/hirsel.hcfg", [
     ("dependencies: [", f'guest_archives: Some([("template", "guest")]), dependencies: [{dependency("guest")},'),
     ('ReadOnlyDir("web"),', 'Dir("web"), Compiler, Loader("visitors"),'),
 ])
-# The entry and its serving factory take the same grants (launch.md, Place binding).
-# The serving callback compiles the guest before it sets the serving arguments.
-# An install only runs configuration. Joining the task returns its 16 MiB before
-# the serving task takes its reserve from the same budget.
+# Joining the task returns its 16 MiB before the serving task takes its reserve
+# from the same budget.
 rewrite(root / "hostplace/main.hirsel", [
     ("pub fn main(\n    directory: Dir,", "pub fn main(\n    c: Compiler,\n    pool: Loader,\n    directory: Dir,"),
     ("\nfn serve(\n    directory: Dir,", "\nfn serve(\n    c: Compiler,\n    pool: Loader,\n    directory: Dir,"),

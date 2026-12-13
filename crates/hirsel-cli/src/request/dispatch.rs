@@ -459,8 +459,6 @@ pub(super) fn run(
             }
             let status = match (stdin, paths.is_empty()) {
                 (true, true) => crate::cli_tools::format_stdin(action, source_mode)?,
-                // `check`, `test`, `audit` and `build` all default to the current
-                // package; fmt is the same content command, so it does too.
                 (false, true) => {
                     crate::cli_tools::format(&[(PathBuf::from("."), source_mode)], action)?
                 }
@@ -740,7 +738,6 @@ pub(in crate::request) fn run_compiler(
     let profile = matches!(invocation.command.name, "prof run" | "prof replay")
         .then(|| crate::prof_command::Run::read(&mut invocation))
         .transpose()?;
-    // `hirsel fix` is a check request repeated around the applier's rounds.
     let admit = (invocation.command.name == "fix").then(|| {
         let mut admit = hirsel_core_driver::diagnostics::apply::Admit::default();
         for option in invocation.options.extract_if(.., |option| {

@@ -75,7 +75,6 @@ struct Session {
     id: String,
     counter: u64,
     active: Option<Value>,
-    /// Each SDK output's published release and outstanding failure.
     sdk: Value,
     receipts: VecDeque<Receipt>,
     stopping: bool,
@@ -212,12 +211,10 @@ impl State {
         Arc::clone(&self.compiler)
     }
 
-    /// The checkpoint or restore a client asked for, with its reply channel.
     pub(super) fn take_job(&self) -> Option<(checkpoint::Job, std::sync::mpsc::Sender<Value>)> {
         self.jobs.take()
     }
 
-    /// Refuses any checkpoint or restore the ended supervisor loop can no longer run.
     pub(super) fn close_jobs(&self) {
         self.jobs.close();
     }
@@ -643,7 +640,6 @@ impl super::Supervisor<'_> {
     }
 }
 
-/// One stdout line, or one `event` record under `--json`, for a bound dev edge.
 pub(super) fn announce_edge(json: bool, name: &str, address: SocketAddr) -> io::Result<()> {
     if json {
         let payload = json!({"event":"address","service":"edge","address":address.to_string()});

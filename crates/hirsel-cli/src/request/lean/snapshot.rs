@@ -1,7 +1,3 @@
-//! Versioned structural export of a linked checked module for the Lean consumer.
-//! The wire keeps linked row numbers and pools. FORM text and PROG-10 each
-//! project a different part of this data and can be read by their own tools.
-
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::normal::{self, FunctionAnnex};
 use hirsel_core_ir::release_recipe::Launch;
@@ -22,8 +18,6 @@ enum ByteOrder {
     Little,
 }
 
-/// Recipes are in the linked module's type order. Their schema is versioned
-/// with the snapshot, independently of the PROG-10 normal form.
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Layout {
@@ -32,17 +26,13 @@ struct Layout {
     recipes: Vec<RecipeRow>,
 }
 
-/// One definition, at the corresponding index of the linked function table.
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Definition {
     instance: Identity,
     code: ContentHash,
-    /// Hash of this root's PROG-10 canonical encoding.
     body: ContentHash,
-    /// Sites and hints in the canonical encoding's root body order.
     source: FunctionAnnex,
-    /// Physical values of raw LayoutConst instructions, in instruction order.
     layout_constants: Vec<(usize, u64)>,
 }
 
@@ -51,7 +41,6 @@ struct Definition {
 struct Manifest {
     normal_version: u16,
     text: ContentHash,
-    /// Identifies the layout used by every row in definitions.
     layout: ContentHash,
     definitions: Vec<Option<Definition>>,
 }
@@ -72,8 +61,6 @@ pub(super) struct Snapshot {
     coverage: Option<hirsel_core_ir::coverage::Scope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     coverage_rebound: Option<hirsel_core_ir::coverage::Rebound>,
-    /// Configured release launch, when one was supplied. A source extraction has
-    /// no configured launch or live grant handles.
     launch: Option<Launch>,
     layout: Layout,
     item_sites: Vec<u64>,
@@ -81,7 +68,6 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
-    /// Capture the linked module before the native-only transformations.
     pub(super) fn capture(
         module: Module,
         roots: Vec<FuncId>,
@@ -169,8 +155,6 @@ impl Snapshot {
         serde_json::to_writer(output, self)
     }
 
-    /// Read the structural wire. Compare with the checked input before using an
-    /// external snapshot as a proof input. Deserialization alone checks schema.
     #[cfg(test)]
     pub(super) fn read(input: impl std::io::Read) -> serde_json::Result<Self> {
         let mut snapshot: Self = serde_json::from_reader(input)?;
@@ -183,7 +167,6 @@ impl Snapshot {
         Ok(snapshot)
     }
 
-    /// Print decoded IR with the independent FORM printer.
     #[cfg(test)]
     pub(super) fn print(&self) -> String {
         text::print(&self.module)

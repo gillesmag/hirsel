@@ -1,21 +1,13 @@
-//! Resident routing, opt-out switch (`HIRSEL_NO_RESIDENT`), and Buck2/CI/sandbox
-//! auto-start suppression.
 use super::memo;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
-/// The single opt-out/override environment variable for resident routing.
 pub(crate) const NO_RESIDENT_VARIABLE: &str = "HIRSEL_NO_RESIDENT";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Mode {
-    /// `HIRSEL_NO_RESIDENT=1`: never connect to or start a daemon.
     Disabled,
-    /// Detected Buck2/CI/ephemeral sandbox with `HIRSEL_NO_RESIDENT` unset:
-    /// never auto-start a daemon; connect only if one already listens.
     AutoConnectOnly,
-    /// Default interactive mode or `HIRSEL_NO_RESIDENT=0`: connect and
-    /// auto-start a resident daemon when none runs.
     AutoStart,
 }
 
@@ -64,14 +56,11 @@ pub(super) struct Route {
     pub(super) input: memo::Input,
 }
 
-/// Route a `check`, `build`, `run`, `test` or standalone `eval` request to the
-/// resident compiler of its toolchain.
 pub(super) fn route(args: &[String]) -> Option<Route> {
     use hirsel_cli_args::CompilerOption as Opt;
     use hirsel_cli_args::EvalOption as EOpt;
     let parsed = hirsel_cli_args::parse(args.iter().cloned()).ok()?;
     if let hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Eval(invocation)) = parsed {
-        // Live `--dev`, `--store dev...`, and stdin (`-`) run in the caller or dev worker.
         if invocation.positional.as_deref() == Some("-") {
             return None;
         }
@@ -98,7 +87,6 @@ pub(super) fn route(args: &[String]) -> Option<Route> {
         return None;
     }
     let is_test = invocation.command.name == "test";
-    // A test session's launches may already have had effects.
     let watch = invocation.options.contains(&Opt::Watch);
     let mut retryable = !is_test && !watch;
     let mut manifest = None;
@@ -106,9 +94,7 @@ pub(super) fn route(args: &[String]) -> Option<Route> {
     let mut entry = None;
     for option in &invocation.options {
         match option {
-            // A workspace session runs its members in its own process.
             Opt::Workspace => return None,
-            // Remote test runs dispatch over HTTPS with zero local compilation.
             Opt::TestRemote(_) => return None,
             Opt::Inputs(value) => manifest = Some(PathBuf::from(value)),
             Opt::Recipe(value) => recipe = Some(value.clone()),

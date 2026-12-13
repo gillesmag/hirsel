@@ -28,7 +28,6 @@ fn dev_call_ring_caps_entries_and_bytes_and_persists_owner_only() {
     let ring_path = dir.path().join(RING_FILE);
     let mut ring = CallRing::open(ring_path.clone());
 
-    // Push 40 entries -> ring retains strictly the last 32 (seq 9..=40).
     for i in 1..=40u64 {
         let seq = ring.record(sample_record(&format!("runner/op_{i}"), "0102", "000304"));
         assert_eq!(seq, i);
@@ -42,16 +41,14 @@ fn dev_call_ring_caps_entries_and_bytes_and_persists_owner_only() {
     assert_eq!(ring.get("#40").unwrap().seq, 40);
     assert!(ring.get("8").is_err(), "evicted seq #8 must not resolve");
 
-    // Verify owner-only 0o600 permissions and disk reload round-trip.
     let mode = std::fs::metadata(&ring_path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600, "calls.ring must be owner-only 0o600");
     let reloaded = CallRing::open(ring_path.clone());
     assert_eq!(reloaded.list().len(), MAX_ENTRIES);
     assert_eq!(reloaded.get("last").unwrap().seq, 40);
 
-    // Byte cap: push large ~1.5 MiB records -> total_bytes stays <= MAX_BYTES (4 MiB).
     let mut byte_ring = CallRing::in_memory();
-    let big_hex = "ab".repeat(750_000); // 1.5 MB string
+    let big_hex = "ab".repeat(750_000);
     for _ in 0..5 {
         byte_ring.record(sample_record("runner/big", &big_hex, "00"));
         assert!(

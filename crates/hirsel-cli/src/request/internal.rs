@@ -72,8 +72,6 @@ pub(super) fn try_run(
     {
         use hirsel_core_driver::installation::Installed;
         let root = Path::new(root);
-        // The archive ships one target's pack; a cross bundle's is built by
-        // the build host's compiler, whose dev objects are the target's own.
         let usage = "platform-pack ROOT INPUTS --target TRIPLE [--reproduce SEALS]";
         let [flag, target, arguments @ ..] = arguments else {
             return Err(usage.into());

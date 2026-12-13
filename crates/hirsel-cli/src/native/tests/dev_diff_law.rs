@@ -95,8 +95,6 @@ fn package_dev_store_diff_last_and_out_of_window_refusal() {
     let fixture = Fixture::new();
     write_dev_diff_fixture(&fixture);
 
-    // 1. --last diff: after one transact inserting row X (20 -> 200) and deleting row Y (10 -> 100),
-    //    `store diff dev:runner --last` lists exactly +X and -Y in dev_data.
     let mut dev = fixture.dev("diff-last", &[]);
     dev.wait_for(PUBLIC);
     let address = dev_public_address(&dev);
@@ -184,9 +182,6 @@ fn package_dev_store_diff_last_and_out_of_window_refusal() {
     );
     dev.stop();
 
-    // 2. Out-of-window boundary: with a small pinned timeline budget, drive enough commits to
-    //    evict version 1, then request `--from version:1 --to latest`. It must refuse with no
-    //    partial diff and name the oldest pinned version.
     let mut dev_small = fixture.dev(
         "diff-window",
         &["--fresh", "--set", "host.dev.desk.timeline_bytes=2048"],

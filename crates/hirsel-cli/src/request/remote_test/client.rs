@@ -97,7 +97,6 @@ pub(in crate::request) fn client(
     if !request.arguments.is_empty() {
         return Err("test --remote does not take guest arguments".into());
     }
-    // Validate selection and runner-independent settings before reading any inputs.
     let mut validated = request.options.clone();
     validated.retain(|option| {
         !matches!(

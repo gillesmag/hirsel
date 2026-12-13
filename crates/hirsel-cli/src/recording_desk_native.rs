@@ -1,5 +1,3 @@
-/// Record a request and reply on a published HTTP release, then replay at
-/// a desk containing only the release objects, the export, and its key.
 #[test]
 #[ignore = "explicit native integration target"]
 fn desk_replays_retained_http_release() {
@@ -140,7 +138,6 @@ fn desk_replays_retained_http_release() {
         assert_eq!(out.status.code(), Some(exit), "{out:?}");
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
     };
-    // The portable replay must work after the producing host goes away.
     let mut header = crate::tape_cli::header(&tape).unwrap();
     crate::launcher::admit::write_envelope(
         &work,
@@ -201,8 +198,6 @@ fn desk_replays_retained_http_release() {
         .unwrap()
         + 1;
     std::fs::remove_file(tape).unwrap();
-    // Two assemblies retain the same executable. Only the authenticated pin
-    // can identify the release after the source host goes away.
     let bytes = std::fs::read(
         Records::read_only(&objects)
             .unwrap()
@@ -260,7 +255,6 @@ fn desk_replays_retained_http_release() {
     let verdict = &invoke(&args, 1)["result"]["verdict"];
     let diverged = serde_json::json!({"kind":"Different","reason":"Arg","unit":"root","record":send.to_string()});
     assert_eq!(verdict, &diverged);
-    // The same candidate, built: an image replays to the same first divergence.
     let built = Command::new(&driver)
         .current_dir(work)
         .arg("build")
@@ -295,7 +289,6 @@ fn desk_replays_retained_http_release() {
         1,
     );
     assert_eq!(replayed["result"]["verdict"], diverged);
-    // An image for another target (no recording host is RISC-V) is refused before it runs.
     let foreign = object::write::Object::new(
         object::BinaryFormat::Elf,
         object::Architecture::Riscv64,
@@ -340,8 +333,6 @@ fn desk_replays_retained_http_release() {
     );
 }
 
-/// TEL-L2: record with no sink, then compare the independently emitted live
-/// records with a sealed replay, ignoring stamps when no sidecar was saved.
 #[test]
 #[ignore = "explicit native integration target"]
 fn telemetry_replay_regenerates_live_records() {
@@ -506,8 +497,6 @@ fn telemetry_replay_regenerates_live_records() {
     }
 }
 
-/// A real Front exchange emits exactly one completed server span, even on refusal
-/// or when the client disappears during upload.
 #[test]
 #[ignore = "explicit native integration target"]
 fn http_request_spans_settle_at_the_front() {
@@ -602,11 +591,11 @@ fn http_request_spans_settle_at_the_front() {
         for (name, id, body) in spans {
             assert_eq!(u64::from_be_bytes(body[16..24].try_into().unwrap()), id);
             assert!(body[..16].iter().any(|byte| *byte != 0));
-            assert_eq!(body[33], 2); // Server
+            assert_eq!(body[33], 2);
             let word = |at| u64::from_le_bytes(body[at..at + 8].try_into().unwrap());
             let status = u16::from_le_bytes(body[64..66].try_into().unwrap());
-            assert_eq!(word(40), 0); // First registered route, POST /hook
-            assert_eq!(body[66], 2); // POST
+            assert_eq!(word(40), 0);
+            assert_eq!(body[66], 2);
             if status == 201 {
                 assert_eq!(
                     &body[72..96],
@@ -640,8 +629,6 @@ fn http_request_spans_settle_at_the_front() {
     }
 }
 
-/// TEL-L11 extends recording's durable-byte differential. The exporter drains
-/// the first completed span while the host is still waiting to checkpoint.
 #[test]
 #[ignore = "explicit native integration target"]
 fn telemetry_export_preserves_journal_and_checkpoint_bytes() {
@@ -664,8 +651,6 @@ fn telemetry_export_preserves_journal_and_checkpoint_bytes() {
     let work = tempfile::tempdir().unwrap();
     let app = work.path().join("app");
     std::fs::create_dir(&app).unwrap();
-    // A member's sources, plus the `refusals/` files its manifest names under
-    // `tests.refusals`, which a build checks exist.
     for (member, directory) in [("store", ""), ("store", "refusals"), ("claim_rule", "")] {
         let copy = work.path().join(member).join(directory);
         std::fs::create_dir_all(&copy).unwrap();
@@ -793,8 +778,6 @@ fn telemetry_export_preserves_journal_and_checkpoint_bytes() {
                         body,
                     } = record
                     {
-                        // Native record fields are laid out by alignment. The first call
-                        // commits version 2 on attempt 1 after the schema commit.
                         let version = u64::from_le_bytes(body[..8].try_into().unwrap());
                         let attempt = u32::from_le_bytes(body[8..12].try_into().unwrap());
                         closed.push((name, id, end >= start, version, attempt, body[12]));

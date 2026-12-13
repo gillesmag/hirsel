@@ -1,4 +1,3 @@
-//! Decode native and checking arguments before opening inputs or running a tool.
 use super::launch::ReplayView;
 use hirsel_cli_args::{CompilerOption as Opt, ReplayExport};
 use hirsel_core_driver::Backend;
@@ -540,8 +539,6 @@ impl CompilerFlags {
 }
 
 impl CompilerFlags {
-    /// Modes whose record, replay or report is one engine's: refused when a run
-    /// names several engines, or the evaluator, which runs in this process.
     fn refuse_for_engines(&self) -> Result<(), String> {
         let engines = &self.test_schedule.engines;
         let several = engines.len() > 1;
@@ -571,9 +568,6 @@ impl CompilerFlags {
     }
 }
 
-/// `build.stack.reserve_bytes` for the target: whole target pages above FAIL-17's floor.
-/// A request's remote cache settings: under `--no-cache-write` without the
-/// signing key, so a run that writes no cache uploads nothing either.
 pub(super) fn remote_cache(
     cache: Option<hirsel_config_schema::user_v1::Remote>,
     options: &[Opt],
@@ -635,7 +629,6 @@ fn stack_reserve(bytes: u64, target: &str, recipe: bool) -> Result<u64, String> 
     crate::launch_settings::stack_reserve(Some(bytes), 1 << page)
 }
 
-/// Settings a recipe or static library cannot carry.
 pub(super) fn refuse_for_recipes(
     emit_recipe: bool,
     output_kind: OutputKind,
@@ -651,8 +644,6 @@ pub(super) fn refuse_for_recipes(
     Ok(())
 }
 
-/// `build.workers` from the flags or the workspace app's launch settings, for
-/// the commands that start a unit pool. Other products refuse explicit settings.
 pub(super) fn workers(
     command: &str,
     app: &Option<hirsel_pkg::package_dir::PackageDir>,
@@ -740,8 +731,6 @@ pub(super) fn replay_plan(
     Ok(hirsel_core_driver::ReplayPlan { path, diagnose })
 }
 
-/// Whether a replay's packages hold foreign sources. Any other replay's root is bounded by
-/// its tape's limit unless the request gave one.
 pub(super) fn foreign_replay(
     plan: Option<&hirsel_core_driver::ReplayPlan>,
     request: &hirsel_core_driver::CheckRequest,

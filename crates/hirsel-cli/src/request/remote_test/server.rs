@@ -1,5 +1,3 @@
-//! Bounded request/response transport. Only the admission owner starts or
-//! retires a worker. Network handlers never own a worker process or its credit.
 use super::{CUSTODY_REMAINING_MS, Error, ROUTE, snapshot};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use sha2::{Digest, Sha256};

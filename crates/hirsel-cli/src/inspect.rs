@@ -1,4 +1,3 @@
-//! Package inspection over the check product and the native reach walk.
 use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::CheckProduct;
 use hirsel_core_driver::diagnostics::interface::{Interface, interface};

@@ -1,4 +1,3 @@
-//! Compare against captured source inputs without editing the caller's checkout.
 use super::Outcome;
 use super::{Opt, OutputKind, PackageInput, Request, run_compiler_request};
 use hirsel_test_runner::test_run::Snapshot;
@@ -16,7 +15,6 @@ pub(super) struct Inputs {
 }
 
 impl Inputs {
-    /// The inputs of a live `test --since` request; a historical run has none.
     pub(super) fn since(
         historical: bool,
         request: &Request<Opt>,
@@ -116,10 +114,6 @@ fn revision(
     }
 }
 
-/// Captures revision `base` of the repository that holds the request's package
-/// and points the request at the copy: its package directory, each library
-/// and input path inside the repository, and a compiler store of its own.
-/// The copy lasts as long as the returned value.
 pub(super) fn captured(
     base: &str,
     request: &mut Request<Opt>,

@@ -1,9 +1,7 @@
-//! Cross-Unit `--sim` flag parsing, validation, and runtime archive selection (P1 §1.6, §5.3).
 use hirsel_cli_args::CompilerOption as Opt;
 use hirsel_core_ids::sim_token::{SimRunConfig, SimScheduleToken};
 use std::path::{Path, PathBuf};
 
-/// Parsed `--sim-*` CLI options before runtime archive resolution.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SimCliFlags {
     pub(crate) skew: Option<String>,
@@ -81,7 +79,6 @@ impl SimCliFlags {
         }
     }
 
-    /// Validate flag combinations and derive effective `(test_sim, test_seed)` for `--sim-replay`.
     pub(crate) fn validate(
         &self,
         test_sim: bool,
@@ -112,7 +109,6 @@ impl SimCliFlags {
         Ok(test_sim)
     }
 
-    /// Build `SimRunConfig` when `sim_world` mode is active.
     pub(crate) fn into_run_config(self) -> SimRunConfig {
         let skew = self
             .skew
@@ -129,7 +125,6 @@ impl SimCliFlags {
     }
 }
 
-/// Fast symbol-presence check for `hirsel_core_sim_world_runtime` in a static archive.
 pub(crate) fn archive_has_sim_world(path: &Path) -> bool {
     const MARKER: &[u8] = b"hirsel_core_sim_world_runtime";
     let Ok(bytes) = std::fs::read(path) else {
@@ -138,8 +133,6 @@ pub(crate) fn archive_has_sim_world(path: &Path) -> bool {
     bytes.windows(MARKER.len()).any(|w| w == MARKER)
 }
 
-/// Locate a `sim-world` runtime archive from `HIRSEL_CORE_RT_SIM_ARCHIVE` or beside
-/// an existing runtime archive.
 pub(crate) fn discover_sim_world_runtime(current: Option<&Path>) -> Option<PathBuf> {
     if let Some(env_path) = std::env::var_os("HIRSEL_CORE_RT_SIM_ARCHIVE")
         && !env_path.is_empty()
@@ -163,8 +156,6 @@ pub(crate) fn discover_sim_world_runtime(current: Option<&Path>) -> Option<PathB
     None
 }
 
-/// Resolve whether this request runs under the cross-Unit `sim-world` runtime and,
-/// if so, swap `runtime` to the `sim-world` archive when not explicitly overridden.
 pub(crate) fn resolve_sim_world(
     sim_flags: &SimCliFlags,
     sim_providers: &hirsel_pkg::grant::SimProviders,
@@ -206,7 +197,6 @@ pub(crate) fn resolve_sim_world(
     Ok((false, false))
 }
 
-/// Apply `sim-world` mode and `SimRunConfig` onto prepared `NativeOptions`.
 pub(crate) fn apply_sim_world(
     options: &mut hirsel_core_driver::NativeOptions,
     sim_world: bool,

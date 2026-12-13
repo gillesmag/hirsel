@@ -1,5 +1,3 @@
-//! Run the installed controller, its operator client or the simulator, or build an
-//! explicitly selected Fleet package.
 use crate::request::{Launch, Outcome};
 use crate::toolchain;
 use hirsel_cli_args::{CompilerOption as Opt, FleetOption, Request};
@@ -136,9 +134,6 @@ mod tests {
     }
 }
 
-/// `fleet control`, `status`, `drain`, `invite` and `revoke`: enter the state
-/// directory, which the installed helpers' grants name as their working directory, and
-/// run the helper.
 pub(crate) fn controller(
     invocation: Request<FleetOption>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {

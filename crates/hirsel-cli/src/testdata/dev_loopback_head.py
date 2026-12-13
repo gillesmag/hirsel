@@ -1,4 +1,3 @@
-"""Read the Place HEAD over the local bucket protocol and test an old conditional write."""
 from datetime import datetime, timezone
 from hashlib import sha256
 from hmac import digest

@@ -70,7 +70,6 @@ fn bad_float(x: f64) -> f64 {
     let manifest_str = manifest.to_str().unwrap();
     let store_str = store.to_str().unwrap();
 
-    // The old single-positional form and empty tails are rejected without running check().
     for bad in [
         &[
             "lean",

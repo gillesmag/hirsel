@@ -135,8 +135,6 @@ fn image_definition_requires_available_source() {
     assert_eq!(fs::read_to_string(target).unwrap(), lib_text);
     assert_eq!(at["start"], json!({"line": 1, "character": 7}));
 
-    // Drop the source text row while leaving the trusted name and signature
-    // indexes available. A definition request must never invent a location.
     let definition = image
         .resolve_name(&hirsel_core_ids::DefPath::from_full("core@1/lib/answer").unwrap())
         .unwrap()

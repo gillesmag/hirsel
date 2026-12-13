@@ -1,4 +1,3 @@
-//! Parser and editor-buffer laws. This target does not link the compiler.
 mod documents;
 mod file_uri;
 mod semantic_tokens;

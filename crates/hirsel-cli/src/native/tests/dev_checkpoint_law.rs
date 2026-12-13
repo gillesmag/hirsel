@@ -4,7 +4,6 @@ use super::{
 };
 use std::{process::Command, time::Instant};
 
-/// Prints the dev Store's `dev_data` rows at its head.
 fn rows(fixture: &Fixture) -> String {
     let output = Command::new(&fixture.compiler)
         .args(["store", "rows", "dev:runner", "dev_data"])
@@ -16,7 +15,6 @@ fn rows(fixture: &Fixture) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// Runs `hirsel dev VERB NAME runner` and returns its output and wall time in ms.
 fn dev_verb(fixture: &Fixture, verb: &str, name: &str) -> (std::process::Output, f64) {
     let started = Instant::now();
     let output = Command::new(&fixture.compiler)
@@ -68,7 +66,6 @@ fn package_dev_checkpoint_restore_round_trip() {
 
     let (restored, restore_ms) = dev_verb(&fixture, "restore", "seeded");
     succeeded("dev restore", &restored);
-    // The Store is back at the checkpoint's row, and the reopened Place answers.
     assert_eq!(rows(&fixture), before);
     put("4343");
     assert!(rows(&fixture).contains("4343"));
@@ -86,7 +83,6 @@ fn package_dev_checkpoint_restore_round_trip() {
         stderr.contains("unknown_checkpoint") && stderr.contains("missing"),
         "{stderr}"
     );
-    // An unknown name leaves the Place serving its Store.
     put("4444");
     assert!(rows(&fixture).contains("4444"));
     dev.stop();

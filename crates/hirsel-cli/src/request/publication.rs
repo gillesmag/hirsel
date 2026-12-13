@@ -1,8 +1,3 @@
-//! A Hub template's build (launch.md "Published source"): with `HIRSEL_PUBLISH_EVIDENCE`
-//! naming the launcher's receipt directory, `hirsel build --emit recipe --frozen` checks the
-//! production and gate variants of the frozen workspace against the sealed package store
-//! alone, publishes the production recipe and writes the compiler's `RootEvidence` beside
-//! the public publish body it was given. No other build path issues a receipt.
 use super::packages::{self, PackageInput};
 use hirsel_core_driver::code_store::{
     CodeStore, PUBLISH_APPROVALS, PUBLISH_BODY, PUBLISH_EVIDENCE, PUBLISH_RECEIPT, PUBLISH_SUPPLIED,
@@ -20,7 +15,6 @@ pub(super) struct Request {
     store: PackageSources,
 }
 
-/// A receipt is only ever produced by a frozen recipe build over a discovered workspace.
 pub(super) fn requested(
     command: &str,
     emit_recipe: bool,
@@ -45,8 +39,6 @@ pub(super) fn requested(
 }
 
 impl Request {
-    /// Publish the checked production variant and write its receipt; the recipe root is
-    /// the one the receipt names.
     pub(super) fn publish(
         self,
         compiler: hirsel_core_ids::CompilerIdentity,

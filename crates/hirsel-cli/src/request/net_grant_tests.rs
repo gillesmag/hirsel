@@ -30,9 +30,6 @@ fn bare_net_grant_is_refused_before_discovery_with_the_rule_syntax() {
     assert!(tls_err.contains("case-sensitive"), "{tls_err}");
 }
 
-/// L38 (names half): a `--exact` selector, an `--entry` and a `Foreign` grant on a scoped
-/// package read back as the package, module and item they name, split at the first `@`,
-/// and two scopes with one `NAME` stay two packages.
 #[test]
 fn scoped_selectors_and_foreign_grants_split_at_the_first_at() {
     use hirsel_cli_args::CompilerOption as Opt;
@@ -72,13 +69,6 @@ fn scoped_selectors_and_foreign_grants_split_at_the_first_at() {
     assert!(flags.grants.foreign.contains("fixture.test/demo@1/api/A"));
 }
 
-/// Gavel G3: `--frozen` is exactly `--locked --offline`, with Cargo's meaning, on every command
-/// that resolves a package directory (packages.md §8). Each
-/// row gives whether the request may use the network (package fetches, HTTP remote caches and the
-/// launcher's toolchain acquisition) and whether it may write the lock; the oracle is Cargo's
-/// documented flag table. Bugs it catches: a command that accepts `--offline` and drops it,
-/// `--frozen` meaning anything but the pair (before G3 `audit --frozen` never checked the lock),
-/// one flag order overriding another, and a launcher that fetches a toolchain under `--offline`.
 #[test]
 fn frozen_is_locked_offline_on_every_package_command() {
     use hirsel_cli_args::{Action, Invocation};

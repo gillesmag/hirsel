@@ -230,8 +230,6 @@ fn install_worker(law: &PackageLaw) -> PathBuf {
     prefix.join("hirsel")
 }
 
-/// One single-row worker attempt on `body`, as the runner's attempt unit runs
-/// it, reading the signed verdict mirror at `depot` when given. Its page.
 fn attempt(worker: &Path, root: &Path, body: &[u8], depot: Option<&Path>) -> Value {
     let spool = tempfile::tempdir_in(root).unwrap();
     let input = spool.path().join("input");
@@ -264,7 +262,6 @@ fn attempt(worker: &Path, root: &Path, body: &[u8], depot: Option<&Path>) -> Val
     serde_json::json!({"rows": [read("rows/0.json")], "terminal": terminal})
 }
 
-/// Every file under `dir` with its bytes.
 fn contents(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     let mut files = std::collections::BTreeMap::new();
     let mut pending = vec![dir.to_owned()];
@@ -281,11 +278,6 @@ fn contents(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     files
 }
 
-/// G-97 V6: a signing runner's attempts read its signed verdict mirror, so the
-/// second attempt on an unchanged test is served from the Depot instead of
-/// starting cold. The attempt holds no Depot credential: the trust file names
-/// the supervisor's key and token, which it never opens, and neither a miss
-/// that executes nor a hit writes to the Depot.
 #[test]
 fn opt_goal_separates_signed_depot_passes_across_remote_attempts() {
     use hirsel_core_net::key_wrap;
@@ -318,8 +310,6 @@ fn opt_goal_separates_signed_depot_passes_across_remote_attempts() {
             r#"user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [], trusted_checkers: [], trusted_testers: [Tester(key: {tester:?}, tier: Sentinel)], verdict_epochs: [], signing_key: Some({signing_key:?}), {auth} settings: Some(RemoteSettings(record_bytes: Some(16777216), blob_bytes: Some(268435456), work_bytes: Some(1073741824))))))"#
         )
     };
-    // The supervisor's verdict.hcfg, verbatim: its Depot, key and token are
-    // credentials the attempt cannot reach.
     let mirror = law.path("runner");
     fs::create_dir_all(mirror.join("depot")).unwrap();
     law.write(
@@ -349,7 +339,6 @@ fn opt_goal_separates_signed_depot_passes_across_remote_attempts() {
         ]
     }
 
-    // The client's snapshot. The first attempt on it misses and executes.
     let run_remote = |goal: &str| {
         let server = Server::new();
         let endpoint = server.url();
@@ -383,8 +372,6 @@ fn opt_goal_separates_signed_depot_passes_across_remote_attempts() {
         "an attempt without a Depot credential wrote to the Depot"
     );
 
-    // The tester publishes its signed pass, as the supervisor does after a
-    // completed attempt.
     law.write(
         "signer-config/hirsel/config.hcfg",
         config(
@@ -407,8 +394,6 @@ fn opt_goal_separates_signed_depot_passes_across_remote_attempts() {
     let published = contents(&mirror.join("depot"));
     assert!(!published.is_empty(), "the tester published no pass");
 
-    // The second attempt on the unchanged snapshot is served from the Depot
-    // and leaves it as it was.
     let root = law.dir.path();
     assert_eq!(run_remote("size").1, "executed");
     let warm = attempt(&worker, root, &body, Some(&mirror));
@@ -418,12 +403,9 @@ fn opt_goal_separates_signed_depot_passes_across_remote_attempts() {
         contents(&mirror.join("depot")) == published,
         "a cached attempt wrote to the Depot"
     );
-    // The hit is the Depot's: without the mirror the same attempt starts cold.
     let cold = attempt(&worker, root, &body, None);
     assert_eq!(source(&cold), "executed", "{cold}");
 
-    // Ordinary compiler dispatch inside a Buck leaf opens the same signed
-    // mirror with an empty HOME. Give each read a new local store.
     let leaf = |name: &str, extra: &[&str]| {
         let home = law.path(name);
         let output = Command::new(&worker)
@@ -509,8 +491,6 @@ fn remote_test_one_body_wire_budget() {
             }
             reply(stream, 201, b"");
             let page = if let Some(mut page) = cold_page.take() {
-                // Script the warm verdict at the peer. The cold verdict below
-                // comes from the real worker and is the per-body denominator.
                 page["rows"][0]["result"]["source"] = Value::from("cached");
                 page
             } else {
@@ -662,7 +642,6 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
             );
             let spool = tempfile::tempdir_in(&root).unwrap();
             if attempt == 0 {
-                // Capture has ended. The target must still see the dirty bytes and fixture it received.
                 fs::write(
                     root.join("work/answer/answer.hirsel"),
                     "pub fn value() -> u64 { 99u64 }\n",
@@ -773,10 +752,8 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
                     reply(stream, 503, b"");
                 } else {
                     if attempt == 3 {
-                        bytes[0] ^= 1; // Same length, wrong digest.
+                        bytes[0] ^= 1;
                     }
-                    // On attempt 5 the descriptor was rewritten below, with a
-                    // matching digest for the recording with its last byte cut.
                     reply(stream, 200, &bytes);
                 }
             }
@@ -849,7 +826,6 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
     );
     assert!(!law.path("fixture-input/new-file").exists());
 
-    // Restore only the declared inputs before selecting the failure recorded by the client.
     law.write(
         "work/answer/answer.hirsel",
         "pub fn value() -> u64 { 42u64 }\n",

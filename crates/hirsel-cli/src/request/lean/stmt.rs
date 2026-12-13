@@ -7,8 +7,6 @@ struct MatchArm {
 }
 
 impl Fx<'_, '_> {
-    // ---- statements ----
-
     pub(super) fn block(&mut self, out: &mut String, n: NodeId, ind: usize, tail: Tail) -> R<()> {
         let kids = self.s.kids(n);
         if kids.is_empty() {
@@ -124,7 +122,6 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
-    /// The `else` block of `let P = e else { return Error(x) }`.
     pub(super) fn else_throw(&mut self, n: NodeId) -> R<String> {
         let s = self.s;
         if let [st] = s.kids(n) {
@@ -142,7 +139,6 @@ impl Fx<'_, '_> {
         )
     }
 
-    /// The payload of `Ok(x)`/`Error(x)` when `n` is that constructor call.
     pub(super) fn result_ctor(&mut self, n: NodeId, which: &str) -> R<Option<String>> {
         let s = self.s;
         if s.kind(n) == K::Call && s.text(s.kid(n, 0)?) == which && s.kids(n).len() == 2 {
@@ -323,7 +319,6 @@ impl Fx<'_, '_> {
         })
     }
 
-    /// `return v`.
     pub(super) fn ret(&mut self, v: NodeId) -> R<String> {
         if self.f.prog.is_some() {
             if let Some(x) = self.result_ctor(v, "Error")? {
@@ -398,7 +393,6 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
-    /// A `match` value; arms one per line at `arm_ind`.
     pub(super) fn match_expr(&mut self, n: NodeId, arm_ind: usize) -> R<(String, bool)> {
         let sc = self.scrutinee(self.s.kid(n, 0)?)?;
         let arms = self.match_arms(n)?;
@@ -529,7 +523,6 @@ impl Fx<'_, '_> {
         }
     }
 
-    /// `while let P = e { body }`: a fuel-bounded `Hirsel.loop` over the one local it updates.
     pub(super) fn while_stmt(&mut self, out: &mut String, n: NodeId, ind: usize) -> R<()> {
         let s = self.s;
         let p = pad(ind);
@@ -601,7 +594,6 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
-    /// `f(…, mut out) ?=> |p| e`, where `f` is a pure prelude function updating `out`.
     pub(super) fn map_error_stmt(&mut self, out: &mut String, n: NodeId, ind: usize) -> R<()> {
         let s = self.s;
         let p = pad(ind);
@@ -633,7 +625,6 @@ impl Fx<'_, '_> {
     }
 }
 
-/// `a.f.g = v` as a record update of `a`.
 pub(super) fn update(segs: &[&str], rhs: &str) -> String {
     if segs.len() == 1 {
         return rhs.to_owned();

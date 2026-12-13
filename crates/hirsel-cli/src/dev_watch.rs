@@ -1,5 +1,3 @@
-//! Directory notifications wake the supervisor. The metadata edit selector
-//! and the compiler's digest of the captured bytes have separate lifetimes.
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,

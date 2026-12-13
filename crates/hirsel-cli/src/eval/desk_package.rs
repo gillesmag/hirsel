@@ -1,10 +1,8 @@
-//! Synthetic `desk@1` package and generated `schema` module for `hirsel eval --dev` / `--store`.
 use super::desk_frame::{Collection, Form, State};
 use hirsel_core_ids::PackageId;
 use hirsel_core_resolve::{CapturedSource, ModuleSource, PackageManifest};
 use std::path::PathBuf;
 
-/// Synthetic `desk@1` package injected ONLY into `hirsel eval --dev` / `--store` closures.
 pub(crate) fn desk_package() -> PackageManifest {
     let id = PackageId::v1("desk");
     PackageManifest {
@@ -29,7 +27,6 @@ pub(crate) fn desk_package() -> PackageManifest {
     }
 }
 
-/// Synthetic `schema` module source naming every public non-reserved table in `collections`.
 pub(crate) fn schema_module_source(collections: &[Collection]) -> String {
     let mut out = String::from("// Generated from the live Store catalog for hirsel eval.\n");
     let mut emitted = std::collections::BTreeSet::new();

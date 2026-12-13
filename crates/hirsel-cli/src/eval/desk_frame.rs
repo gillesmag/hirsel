@@ -565,8 +565,6 @@ impl Wire for DeskReply {
     }
 }
 
-/// Speculative write frame sent from `desk.write_frame` into `DeskHost`'s CoW
-/// `--what-if` overlay (never forwarded to the live Store).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DeskWriteOp {
     Put {

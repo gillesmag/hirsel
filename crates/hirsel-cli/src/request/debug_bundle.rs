@@ -1,5 +1,3 @@
-//! `hirsel debug bundle`, and the bundle `hirsel build` writes beside its
-//! executable (docs/debug-bundle.md). No build step reads a bundle.
 use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::CheckProduct;
 use hirsel_core_driver::native::NativeOptions;
@@ -7,7 +5,6 @@ use hirsel_core_driver::native_debug::bundle as debug_bundle;
 use hirsel_core_ids::DefPath;
 use std::path::{Path, PathBuf};
 
-/// The `--out` of a `debug bundle` request, None for another command.
 pub(super) fn out(
     command: &str,
     invocation: &mut Request<Opt>,
@@ -26,7 +23,6 @@ pub(super) fn out(
         .map(Some)
 }
 
-/// Write `entry`'s bundle to `out` and print its revision and path.
 pub(super) fn answer(
     product: &CheckProduct,
     entry: &Option<DefPath>,
@@ -41,8 +37,6 @@ pub(super) fn answer(
     Ok(())
 }
 
-/// The bundle of one build: its path beside the output, or none for a build
-/// that writes no bundle.
 pub(super) struct Beside(Option<PathBuf>);
 
 impl Beside {
@@ -84,7 +78,6 @@ impl Beside {
             .inspect_err(|_| self.clear())
     }
 
-    /// Leave no bundle beside an output the build did not deliver.
     pub(super) fn clear(&self) {
         if let Some(path) = &self.0 {
             let _ = std::fs::remove_file(path);

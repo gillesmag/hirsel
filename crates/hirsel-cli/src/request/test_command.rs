@@ -16,9 +16,6 @@ use std::time::Duration;
 mod docs;
 pub(super) use docs::examples;
 
-/// The `--filter` values that select no test of the package. Their union
-/// selecting nothing skips a workspace member; the workspace refuses only a
-/// filter that no member matches.
 #[derive(Debug)]
 pub(crate) struct Unmatched {
     pub filters: Vec<String>,
@@ -45,18 +42,12 @@ impl std::error::Error for Unmatched {}
 pub(super) type WorkspaceReport = Arc<OnceLock<DebugReport>>;
 
 thread_local! {
-    /// The workspace caller retains one report until its aggregate is emitted.
     static MEMBER_REPORT: std::cell::RefCell<Option<(WorkspaceReport, String)>> =
         const { std::cell::RefCell::new(None) };
-    /// While a workspace member runs, the filters it matched no test with.
-    /// Such a member runs the tests its other filters select; the workspace
-    /// refuses a filter only when it matched no test in any member.
     static MEMBER_MISSES: std::cell::RefCell<Option<Vec<String>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// Run `run` as a workspace member: a filter that matches no test of the
-/// member is returned instead of refused.
 pub(super) fn member_test<T>(
     report: &WorkspaceReport,
     member: &str,
@@ -70,8 +61,6 @@ pub(super) fn member_test<T>(
     (ran, misses)
 }
 
-/// The pass store of `hirsel test`: `--test-cache DIR`, which the request
-/// resolves to the compiler store when absent, and `--no-cache-write`.
 #[derive(Debug, Default)]
 pub(super) struct PassStore {
     pub(super) dir: Option<PathBuf>,
@@ -185,7 +174,6 @@ impl Request<'_> {
             || corpus_path.is_some()
             || temporary_output.is_none() && !test_explain;
         let compiler = options.compiler;
-        // Failures are recorded per package directory.
         let mut scope =
             std::fs::canonicalize(&repro.dir).or_else(|_| std::path::absolute(&repro.dir))?;
         if doc_locations.is_some() {
@@ -254,7 +242,6 @@ impl Request<'_> {
         }
         if test_list {
             let listing = crate::test_output::Listing(instances);
-            // The workspace prints its member listings together in manifest order.
             if hirsel_guard::output::capturing() && !hirsel_core_driver::working_sets::serving() {
                 return Ok(Outcome::TestList(listing));
             }
@@ -422,28 +409,19 @@ impl Request<'_> {
     }
 }
 
-/// Which instances a test request runs, how it stops, where its runs' output
-/// goes, and how it reproduces a failure.
 #[derive(Default)]
 pub(super) struct Schedule {
     pub(super) doc: bool,
     doc_locations: Option<std::collections::BTreeMap<DefPath, String>>,
     pub test_sweep: Option<TestSweep>,
-    /// `--failed`: the instances that failed last in this package directory.
     pub failed: bool,
     pub fail_fast: bool,
-    /// `--list`: print the selection and run nothing.
     pub list: bool,
-    /// `--test-outputs`: the directory each reported run's streams are written under.
     pub outputs: Option<PathBuf>,
-    /// `--debug`: keep each failing determined run's tape.
     pub debug: bool,
     pub debug_report_bytes: Option<u64>,
-    /// `--replay --tape TAPE`: replay this tape instead of recording one.
     pub tape: Option<PathBuf>,
     pub repro: Repro,
-    /// `--backend ENGINE[,ENGINE...]`; empty runs each test on the native
-    /// backend alone.
     pub engines: Vec<Engine>,
 }
 
@@ -466,12 +444,10 @@ impl Schedule {
         crate::definition_path::resolve_request(request, entry, exact)
     }
 
-    /// Whether LLVM is one of the engines, so libLLVM must load.
     pub(super) fn runs_llvm(&self) -> bool {
         self.engines.contains(&Engine::Native(Backend::Llvm))
     }
 
-    /// Whether the request needs no native link/runtime archive.
     pub(super) fn no_rt(
         &self,
         test_command: bool,
@@ -491,10 +467,6 @@ impl Schedule {
     }
 }
 
-/// What a failure's reproduction command keeps of `invocation`: every option
-/// the caller typed except selection, rounds, scheduling and several engines, which
-/// the command line of each failed run replaces, and the report options (`--json`,
-/// `--laws`, `--test-outputs`), which change what is reported but not what runs.
 pub(super) fn repro(invocation: &Invocation<Opt>) -> Repro {
     let settings = invocation
         .typed
@@ -559,8 +531,6 @@ impl Cases {
     }
 }
 
-/// PROG-4: check each refusal case as a dependent of the package under test and decide it
-/// with the corpus's matcher, before any test runs.
 pub(super) fn refusal_rows(
     driver: &mut hirsel_core_driver::Driver,
     cases: Option<Cases>,
@@ -612,8 +582,6 @@ pub(super) fn refusal_rows(
     Ok(rows)
 }
 
-/// PROG-4: each test's run configuration, from the package's manifest when it declares
-/// one, else from the command line.
 pub(super) fn runs(
     test: bool,
     entry: &mut Option<hirsel_core_ids::DefPath>,

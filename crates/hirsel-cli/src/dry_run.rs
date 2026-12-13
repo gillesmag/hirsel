@@ -1,10 +1,3 @@
-//! Run a release on a store and print its report: `hirsel store rehearse` and
-//! `hirsel store verify --release` on an isolated image of the store,
-//! `hirsel store repair --release` on the store itself (STORE-SPEC §15.6).
-//! `hirsel store snapshot` writes a catalog snapshot of a store image or of
-//! the release's own schema, and `hirsel store rehearse --snapshot` plans
-//! against one (STORE-SPEC §1.2 "The catalog snapshot").
-
 use hirsel_cli_args::{Request, StoreOption as Opt};
 use std::{
     fs::{self, File, OpenOptions},
@@ -16,7 +9,6 @@ use std::{
 
 type Error = Box<dyn std::error::Error>;
 
-/// Exit status for a store held by a running writer, as `store backup` uses.
 const HELD: i32 = hirsel_cli_args::Exit::Blocked.code();
 pub(in crate::request) const NOT_A_PLACE: i32 = hirsel_cli_args::Exit::NotAPlace.code();
 
@@ -85,7 +77,6 @@ fn execute(
         *destination = Some(PathBuf::from(value));
     }
     if state.is_some() || group.is_some() {
-        // A served group's snapshot, taken by its serving place over the host's operator socket.
         return match (name, &store, executable, snapshot, state, group, output) {
             ("store snapshot", None, None, None, Some(state), Some(group), Some(output))
                 if invocation.arguments.is_empty() =>
@@ -127,10 +118,6 @@ fn execute(
         eprintln!("hirsel: {} is not a place", executable.display());
         return Ok(NOT_A_PLACE);
     };
-    // A dry run, a verify and a store snapshot read a clone and never write
-    // the store. A repair writes it in place, so it needs the store stopped.
-    // A release snapshot runs on an empty directory, and a snapshot dry run on
-    // one that holds only the snapshot as `catalog.snapshot`.
     let image = tempfile::tempdir()?;
     let target = match (&store, &snapshot) {
         (Some(store), _) if name == "store repair" => match unheld(store)? {
@@ -184,15 +171,11 @@ fn execute(
     Ok(status.code().unwrap_or(1))
 }
 
-/// The executable at `path`, an absolute path, when it is a Place.
 pub(in crate::request) fn place(path: &Path) -> Result<Option<File>, Error> {
     let file = open_executable(path)?;
     Ok((file.metadata()?.is_file() && hirsel_launch::is_place(&file)).then_some(file))
 }
 
-/// Runs the Place `executable` with one store operation `flag` on the
-/// directory `target`. Returns its exit status and what it printed after
-/// `header`, positioned there, or None when it printed another first line.
 pub(in crate::request) fn operate(
     file: &File,
     executable: &Path,
@@ -234,8 +217,6 @@ fn open_file(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// Whether no writer holds the store's LOCK. An ordinary writer holds it for
-/// its whole open; the shared lock taken here is released on return.
 fn unheld(source: &Path) -> Result<bool, Error> {
     let lock = open_file(&source.join("LOCK"))?;
     match lock.try_lock_shared() {

@@ -1,4 +1,3 @@
-//! A published release recipe can assemble without its checked source product.
 use super::launch::dev::compiler;
 use super::{Meter, NativeOptions, Outcome, Output, Path, PathBuf, ReachableOutput};
 use hirsel_core_driver::reach::ReachCounters;
@@ -294,8 +293,6 @@ impl Report {
     }
 }
 
-/// The v2 document of `build --recipe HASH --json` (docs/spec/cli.md, "Building
-/// packages").
 pub(super) fn built(native: &hirsel_core_driver::BuildProduct) {
     use hirsel_cli_output::{ContractMode, Effect, Envelope};
     let mut env = Envelope::read("build");

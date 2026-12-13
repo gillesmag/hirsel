@@ -168,7 +168,6 @@ pub(super) enum PackageInput {
     },
 }
 
-/// `hirsel build NAME@MAJOR` builds the installation's own toolchain package, from `.`.
 pub(super) fn toolchain_subject(
     dir: Option<PathBuf>,
     command: &str,
@@ -436,17 +435,10 @@ pub(super) fn selected(
     Ok(selected.clone())
 }
 
-/// The remote a `command` request may receive package images from: a build,
-/// run or test request's own. Every other request, as every platform host,
-/// reads no received image (PKG L50).
 pub(super) fn image_remote<'a>(command: &str, remote: Option<&'a Remote>) -> Option<&'a Remote> {
     remote.filter(|_| matches!(command, "build" | "run" | "test"))
 }
 
-/// Put `request` over its base image (an explicit `--image` or the installed
-/// std product) and compose its imaged packages on top (PKG §10). The images
-/// the installed toolchain shipped are opened before the user's. `remote`, a
-/// build, run or test request's, may supply received images.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn images(
     compiler: hirsel_core_ids::CompilerIdentity,

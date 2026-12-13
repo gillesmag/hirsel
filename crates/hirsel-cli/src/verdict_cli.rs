@@ -1,7 +1,3 @@
-//! Generic CLI hook (`hirsel cache verdict get/put`) for external verifiers
-//! (TLC, Lean, Z3, …) to read and publish content-addressed `VerdictRecord`s
-//! under any `host:` or `tool:` verify domain while enforcing positive-only
-//! outcomes, trust tiers, and `verdict_epochs`.
 use hirsel_cli_args::{CacheOption, Request};
 use hirsel_core_driver::remote::{
     self, Basis,

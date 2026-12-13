@@ -1,4 +1,3 @@
-//! Cloudflare v4 and Route 53 DNS A/AAAA idempotent upsert providers.
 use super::{Error, RecordKind, UpsertAction};
 use hirsel_core_ids::hex;
 use ring::hmac;

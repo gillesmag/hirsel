@@ -23,7 +23,6 @@ pub(super) struct Options {
     pub(super) port: u16,
     pub(super) no_reload: bool,
     pub(super) platform_host: Option<PathBuf>,
-    /// The compiler this dev session runs, whose identity admits its packed Places.
     pub(super) compiler: hirsel_core_ids::CompilerIdentity,
 }
 
@@ -223,8 +222,6 @@ impl Options {
         Ok(())
     }
 
-    /// Use the package's grants when it supplies them, or grant the dev
-    /// listener and store. Read the package's root setting at each build.
     fn grants(&self, store: &Path, inputs: &Sources) -> Vec<OsString> {
         if inputs.has_grants {
             return self.build.clone();
@@ -260,8 +257,6 @@ impl Options {
         self.args(directory, output, inputs, &[])
     }
 
-    /// Ask for a Place module in dev's code store. A program that needs its
-    /// own process answers `Executable` instead.
     pub(super) fn module_args(
         &self,
         directory: &directory::Directory,
@@ -302,8 +297,6 @@ impl Options {
     }
 }
 
-/// Append declared registration arguments (such as repeatable `--origin` pairs and
-/// boolean flags) without dropping odd arguments or duplicating existing flag pairs.
 fn merge_registration_args(mut args: Vec<String>, registration: &[String]) -> Vec<String> {
     let mut i = 0;
     while i < registration.len() {

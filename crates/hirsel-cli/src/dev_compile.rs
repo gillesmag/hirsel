@@ -34,7 +34,6 @@ pub(super) enum RequestKind {
 #[derive(Serialize, Deserialize)]
 pub(super) enum ResultKind {
     Built(Option<ContentHash>),
-    /// The program runs in a process of its own.
     Executable,
     Unchanged,
     Changed,
@@ -297,7 +296,6 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
     }
     let mut channel = BufReader::new(socket);
     let mut line = Vec::new();
-    // A dev build can check the whole source closure in one request.
     let mut session = Session::default();
     let mut last_libraries: Option<String> = None;
     let tracing = trace::enabled();
@@ -359,9 +357,6 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
         send(channel.get_ref(), Reply::Finished(answer))?;
         drop(request);
         if tracing {
-            // What the worker keeps between requests: its resident bytes once
-            // the request's sets are settled and its free pages returned, and
-            // its peak so far, which names the request that raised it.
             let split = hirsel_host_tools::resident_split();
             eprintln!(
                 "hirsel-dev-settled {}",

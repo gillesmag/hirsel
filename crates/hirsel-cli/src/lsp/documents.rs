@@ -203,8 +203,6 @@ impl Document {
     }
 }
 
-// A local file URI is indexed by its decoded absolute path. The original spelling
-// is retained for publication to the client that opened it.
 pub(super) type SourceOverlay = BTreeMap<PathBuf, Document>;
 
 pub(super) fn file_path(uri: &str) -> Option<PathBuf> {

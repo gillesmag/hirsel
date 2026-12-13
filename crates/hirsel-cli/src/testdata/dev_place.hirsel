@@ -1,7 +1,5 @@
 const DEV_FIXTURE_RELEASE: u64 = 0u64
 
-// The held run's due time, in the units of `store.CallInfo.at`. It is in the
-// past, so the run can start; the dev law checks that an activation keeps it.
 const DEV_FIXTURE_DUE: u64 = 7u64
 
 type DevFixtureTable = store.Table[u64, u64]
@@ -12,10 +10,6 @@ type DevFixtureTables: shareable + send {
     triggers: triggers.Tables
 }
 
-// Release 1 is the refused edit: it leaves release 0's `dev_data` undeclared,
-// so a Store holding it refuses the migration, while describe's run over an
-// empty memory store declares cleanly. Release 3's schema faults even there,
-// so describe refuses it.
 fn dev_fixture_schema(mut declaration: store.Declare) -> Result[DevFixtureTables, store.Error] {
     if DEV_FIXTURE_RELEASE == 3u64 {
         return Error(MigrationFault)
@@ -56,9 +50,6 @@ fn dev_fixture_read(
     Ok(Answer(value: value + DEV_FIXTURE_RELEASE, covers: covers()))
 }
 
-// The held run: an attempt returns 1000 times the release it ran on plus its
-// attempt number, so its outcome names both.
-// A run's grant carries its attempt's context; a wire bind's carries nothing.
 type DevFixtureGrant: send = Run(TriggerContext) | Bound
 
 fn dev_fixture_run(
@@ -187,8 +178,6 @@ fn dev_fixture_seed(
     Ok(())
 }
 
-// Seed attempt 1 under a stamp no release has, as a run interrupted by
-// drain is left Running. The head can park it but cannot run its body.
 fn dev_fixture_seed_held(
     mut tx: store.Tx,
     h: DevFixtureTables,
@@ -234,7 +223,6 @@ type HeldIdentity: codec + send {
     identity: String
 }
 
-// Report the pending row, or its terminal value once the head runs it.
 fn dev_fixture_read_held(
     tx: store.Tx,
     h: DevFixtureTables,
@@ -272,7 +260,6 @@ fn dev_fixture_read_held(
     Ok(Answer(value: take line, covers: covers()))
 }
 
-// Describe and install are store-only launches. The host serves through `dev_fixture_serve`.
 pub fn dev_fixture(
     d: Dir,
     n: Net,

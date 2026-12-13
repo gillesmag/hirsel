@@ -1,7 +1,3 @@
-//! The document check `hirsel data check` and the editor share
-//! (HCFG-VALIDATE-1 tooling): which schema reads a document, the package
-//! witness a registered root is built from, the report and the schema sites
-//! hover and definition read.
 use hirsel_config_schema::{Config, pkg_v1, product_v1, toolchain_v1, user_v1, workloads_v1};
 use hirsel_core_driver::CheckProduct;
 use hirsel_core_ids::DefPath;
@@ -14,7 +10,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-/// The `alias.Type` head a document opens with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DocumentRoot {
     pub(crate) alias: String,
@@ -54,16 +49,11 @@ pub(crate) fn document_root(bytes: &[u8]) -> Option<DocumentRoot> {
     })
 }
 
-/// Where a document's schema comes from.
 pub(crate) enum Selection {
-    /// Built-in roots: a fixed-role file's own, otherwise the whole catalog.
     BuiltIn(Vec<&'static Descriptor>),
-    /// A root no built-in module owns, which a workspace package may register.
     Registered(DocumentRoot),
 }
 
-/// A fixed-role file keeps its built-in roots, and a document header never
-/// shadows a built-in module.
 pub(crate) fn select(path: &Path, root: Option<&DocumentRoot>) -> Selection {
     let role = match path.file_name().and_then(|name| name.to_str()) {
         Some(hirsel_pkg::package_dir::MANIFEST) => {
@@ -91,7 +81,6 @@ pub(crate) fn select(path: &Path, root: Option<&DocumentRoot>) -> Selection {
     Selection::BuiltIn(role)
 }
 
-/// A root whose schema the workspace cannot name.
 #[derive(Clone, Debug)]
 pub(crate) enum Unresolved {
     Unknown(String),
@@ -139,16 +128,12 @@ impl fmt::Display for Unresolved {
     }
 }
 
-/// The package witness function that builds a document's schema.
 #[derive(Clone, Debug)]
 pub(crate) struct Binding {
     pub(crate) member: Id,
     pub(crate) function: DefPath,
 }
 
-/// The registration, or the explicit `--schema module.function`, that binds
-/// `root` in `workspace`. `package` selects among owners; `here` is the
-/// document, whose own package owns an explicit binding.
 pub(crate) fn registration(
     workspace: &Workspace,
     root: &DocumentRoot,
@@ -212,7 +197,6 @@ pub(crate) fn directory(member: &Member) -> &Path {
         .expect("a manifest has a containing directory")
 }
 
-/// The member source file that declares `function`, by its package path.
 pub(crate) fn binding_source<'m>(
     member: &'m Member,
     function: &DefPath,
@@ -234,9 +218,6 @@ pub(crate) fn binding_source<'m>(
         })
 }
 
-/// Read `function`'s declaration without running it: a public function of no
-/// arguments whose whole body is `data.witness("alias")` and whose result is
-/// `data.Witness[Type]`, for `root`'s own alias and type.
 pub(crate) fn check_binding(
     source: &str,
     function: &DefPath,
@@ -323,8 +304,6 @@ pub(crate) fn check_binding(
     Ok(())
 }
 
-/// The schema `function` builds in a checked package: its compiler witness
-/// and rule image, read on the host's canonical evaluator.
 pub(crate) fn witness(product: &CheckProduct, function: &DefPath) -> Result<Descriptor, String> {
     if let Some(refusal) = product
         .diagnostics
@@ -355,7 +334,6 @@ pub(crate) fn limits() -> Limits {
     }
 }
 
-/// What a check concluded.
 pub(crate) enum Verdict {
     Valid,
     Report(Report),
@@ -364,8 +342,6 @@ pub(crate) enum Verdict {
 }
 
 impl Verdict {
-    /// Distinct non-success exits: a rule or structure failure, an incomplete
-    /// check, an unresolved root and an unavailable schema.
     pub(crate) fn exit(&self) -> i32 {
         use hirsel_cli_args::Exit;
         match self {
@@ -385,7 +361,6 @@ pub(crate) fn read(bytes: &[u8], schemas: &[&Descriptor]) -> Verdict {
     }
 }
 
-/// An issue's message as both the CLI and the editor show it.
 pub(crate) fn message(issue: &hirsel_data::Issue) -> String {
     if issue.path.is_empty() {
         issue.message.clone()
@@ -404,7 +379,6 @@ pub(crate) fn role(role: Role) -> &'static str {
     }
 }
 
-/// Why a report is incomplete, or that it omits issues.
 pub(crate) fn status(report: &Report) -> Option<String> {
     match &report.outcome {
         Outcome::Invalid if report.truncated => Some("additional diagnostics omitted".into()),
@@ -424,8 +398,6 @@ pub(crate) fn status(report: &Report) -> Option<String> {
     }
 }
 
-/// Where a schema's declarations, fields, cases and functions are written,
-/// with their `///` documentation.
 #[derive(Default)]
 pub(crate) struct Sites {
     pub(crate) files: Vec<PathBuf>,
@@ -443,12 +415,10 @@ pub(crate) struct Site {
 
 struct Declaration {
     site: Site,
-    /// By (case, field): a field, a case, or a case's labelled payload field.
     members: BTreeMap<(Option<String>, Option<String>), Site>,
 }
 
 impl Sites {
-    /// The built-in module's shipped schema files, placed under `directory`.
     pub(crate) fn built_in(
         module: &str,
         directory: &Path,
@@ -464,8 +434,6 @@ impl Sites {
         Some((sites, placed))
     }
 
-    /// Index one schema source file under each of the module names a
-    /// descriptor may give its types.
     pub(crate) fn add(&mut self, path: PathBuf, text: &str, modules: &[String]) {
         let file = self.files.len();
         self.files.push(path);
@@ -565,7 +533,6 @@ impl Sites {
             .get(&(case.map(str::to_owned), field.map(str::to_owned)))
     }
 
-    /// The hook function a `ValidatorFault` rule site (`module.function`) names.
     pub(crate) fn rule(&self, source: &str) -> Option<&Site> {
         let (module, function) = source.rsplit_once('.')?;
         self.functions
@@ -592,14 +559,12 @@ fn site(
     }
 }
 
-/// The `hirsel data check` result of one document.
 pub(crate) struct Checked {
     pub(crate) path: PathBuf,
     pub(crate) text: Vec<u8>,
     pub(crate) root: Option<DocumentRoot>,
     pub(crate) schema: Option<Value>,
     pub(crate) verdict: Verdict,
-    /// The schema sites a fault's rule site resolves in, with their texts.
     pub(crate) sites: Option<(Sites, BTreeMap<PathBuf, Vec<u8>>)>,
 }
 
@@ -729,7 +694,6 @@ impl Checked {
     }
 }
 
-/// One-based line and UTF-8 character column of a byte offset.
 pub(crate) fn line_column(text: &[u8], offset: u32) -> (usize, usize) {
     let before = &text[..(offset as usize).min(text.len())];
     let line_start = before
@@ -744,9 +708,6 @@ pub(crate) fn line_column(text: &[u8], offset: u32) -> (usize, usize) {
     (line, column)
 }
 
-/// `hirsel data check FILE`: read the document with its built-in schema, or
-/// with the package witness its workspace registers for its root (or that
-/// `schema` names), compiling that package from the frozen lock.
 pub(crate) fn run(
     compiler: hirsel_core_ids::CompilerIdentity,
     file: &Path,

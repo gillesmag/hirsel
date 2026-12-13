@@ -5,7 +5,6 @@ use hirsel_core_syntax::{DocExample, Symbols, parse_bytes};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-/// Read the primary source of each module in canonical inventory order.
 pub(in crate::request) fn examples(
     package: &PackageManifest,
 ) -> io::Result<Vec<(&ModuleSource, DocExample)>> {

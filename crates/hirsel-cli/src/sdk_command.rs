@@ -1,4 +1,3 @@
-//! Generate bindings from a bounded native Place description.
 use crate::launch_settings as settings;
 use hirsel_bundled::FRAME_SCHEMA;
 use hirsel_cli_args::{Request, SdkOption as Opt};
@@ -181,8 +180,6 @@ pub(crate) fn run_swift_remote(options: Options) -> Result<i32, Error> {
     })
 }
 
-/// The Describe of `executable`: from the live dev session that serves it when it is
-/// one of that session's packed generations, otherwise from a bounded child.
 pub(crate) fn describe(
     executable: &Path,
     n_place: u64,

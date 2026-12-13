@@ -1,7 +1,3 @@
-//! Focused red-first laws for the offline docs sidecar producer, trust verification,
-//! `Installed.root` / Homebrew symlink resolution, `.hpkg` symbol indexing, and 0 B
-//! link-identity independence.
-
 use super::produce::{ProduceOptions, produce};
 use super::store::{DocsError, VerifiedSidecar, sha256_file};
 use super::{extract_anchor_text, parse_headings};
@@ -70,8 +66,6 @@ const IMPORTED_GUIDES: [(&str, &str, &str); 8] = [
     ),
 ];
 
-/// Build a hermetic source root containing fixture guides/specs plus a link to the
-/// workspace `core/` sources so the test runs identically locally and on RE sandboxes.
 fn make_test_source_root(dir: &Path) -> PathBuf {
     let src = dir.join("src-root");
     fs::create_dir_all(src.join("docs/spec")).unwrap();
@@ -266,7 +260,6 @@ fn producer_builds_signed_sidecar_and_consumer_distinguishes_missing_mismatch_an
     );
     assert!(prefix.join("share/hirsel/docs/manifest.v1").is_file());
     assert!(prefix.join("share/hirsel/docs/index.zst").is_file());
-    // 0 B impact on compiler/runtime registration metadata.
     assert_eq!(
         fs::read(prefix.join("hirsel-core-toolchain.json")).unwrap(),
         sentinel_reg
@@ -331,7 +324,6 @@ fn producer_builds_signed_sidecar_and_consumer_distinguishes_missing_mismatch_an
             .any(|d| d.id == "symbol/store@1/api/ping")
     );
 
-    // 1. Missing sidecar -> DocsError::Missing.
     let empty_dir = scratch.path().join("no-docs");
     fs::create_dir_all(&empty_dir).unwrap();
     assert!(matches!(
@@ -339,7 +331,6 @@ fn producer_builds_signed_sidecar_and_consumer_distinguishes_missing_mismatch_an
         Err(DocsError::Missing(_))
     ));
 
-    // 2. Swapped version tag -> DocsError::Mismatch.
     let other_tag = Tag::try_from("v0.4.7-pre".to_owned()).unwrap();
     assert!(matches!(
         VerifiedSidecar::open_verified(
@@ -351,7 +342,6 @@ fn producer_builds_signed_sidecar_and_consumer_distinguishes_missing_mismatch_an
         Err(DocsError::Mismatch(_))
     ));
 
-    // 3. Swapped compiler binary digest -> DocsError::Mismatch.
     assert!(matches!(
         VerifiedSidecar::open_verified(
             &prefix.join("share/hirsel/docs"),
@@ -362,7 +352,6 @@ fn producer_builds_signed_sidecar_and_consumer_distinguishes_missing_mismatch_an
         Err(DocsError::Mismatch(_))
     ));
 
-    // 4. Tampered compressed blob -> DocsError::Integrity BEFORE decompression.
     let index_path = prefix.join("share/hirsel/docs/index.zst");
     let mut raw_index = fs::read(&index_path).unwrap();
     raw_index[0] ^= 0xff;
@@ -372,7 +361,6 @@ fn producer_builds_signed_sidecar_and_consumer_distinguishes_missing_mismatch_an
         Err(DocsError::Integrity(_))
     ));
 
-    // 5. Symlinked section file -> DocsError::Integrity (O_NOFOLLOW).
     let guides_path = prefix.join("share/hirsel/docs/sections/guides.zst");
     let decoy = scratch.path().join("decoy.zst");
     fs::copy(&guides_path, &decoy).unwrap();
@@ -386,10 +374,6 @@ fn producer_builds_signed_sidecar_and_consumer_distinguishes_missing_mismatch_an
 
 #[test]
 fn installed_root_resolves_docs_manifest_behind_homebrew_bin_symlink() {
-    // Simulate Homebrew keg layout:
-    //   CELLAR/libexec/hirsel
-    //   CELLAR/libexec/share/hirsel/docs/manifest.v1
-    //   BREW_PREFIX/bin/hirsel -> ../Cellar/hirsel/0.4.6/libexec/hirsel
     let scratch = tempfile::tempdir().unwrap();
     let libexec = scratch.path().join("Cellar/hirsel/0.4.6/libexec");
     fs::create_dir_all(libexec.join("share/hirsel/docs")).unwrap();
@@ -489,7 +473,6 @@ fn docs_search_show_dump_and_v2_json_envelope_laws() {
     .unwrap();
     let empty_overlay = DependencyOverlay::default();
 
-    // 1. Search ranks exact rule IDs, guides, specs, and symbols deterministically.
     let rule_hits = execute_search(&sidecar, &empty_overlay, "OWN-7", None, 10).unwrap();
     assert_eq!(rule_hits.hits[0].id, "rule/OWN-7");
     let search_env = build_search_envelope(&rule_hits, &[]);
@@ -499,7 +482,6 @@ fn docs_search_show_dump_and_v2_json_envelope_laws() {
         execute_search(&sidecar, &empty_overlay, "serve_place", Some("symbols"), 5).unwrap();
     assert_eq!(sym_hits.hits[0].id, "symbol/runner@1/api/serve_place");
 
-    // 2. Show full document and #anchor subsection.
     let full_cli = execute_show(&sidecar, &empty_overlay, "spec/cli").unwrap();
     assert!(full_cli.text.contains("# Command-line interface"));
     assert!(full_cli.text.contains("Offline docs sidecar reference."));
@@ -521,7 +503,6 @@ fn docs_search_show_dump_and_v2_json_envelope_laws() {
     assert!(sub.text.contains("## Offline documentation"));
     assert!(!sub.text.contains("# Command-line interface"));
 
-    // Unknown ID & unknown anchor refuse with exit 1.
     assert!(matches!(
         execute_show(&sidecar, &empty_overlay, "spec/does-not-exist"),
         Err(DocsError::NotFound(_))
@@ -531,7 +512,6 @@ fn docs_search_show_dump_and_v2_json_envelope_laws() {
         Err(DocsError::NotFound(_))
     ));
 
-    // 3. Dump writes validated built-in sidecar files into a fresh directory and refuses overwrite.
     let dump_dir = scratch.path().join("exported-docs");
     let dump = execute_dump(&sidecar, &dump_dir).unwrap();
     assert!(dump.files_written > 20);
@@ -547,13 +527,11 @@ fn docs_search_show_dump_and_v2_json_envelope_laws() {
     let dump_env = build_dump_envelope(&dump);
     assert_valid_docs_envelope(&dump_env, "docs dump", 0);
 
-    // Refuses existing destination path (exit 2).
     let overwrite_err = execute_dump(&sidecar, &dump_dir).unwrap_err();
     assert!(matches!(overwrite_err, DocsError::Invalid(_)));
     let err_env = build_error_envelope("docs dump", &overwrite_err, Some("arguments"));
     assert_valid_docs_envelope(&err_env, "docs dump", 2);
 
-    // 4. Distinct error envelopes validate under D5 v2 schema & declared exits (66, 1, 6).
     for (err, expected_exit, expected_code) in [
         (DocsError::Missing("missing".into()), 66, "missing_file"),
         (
@@ -611,8 +589,6 @@ fn locked_dependency_overlay_is_read_only_labels_third_party_and_never_loads_pro
     )
     .unwrap();
 
-    // Build two published third-party libraries: `present` (installed in local store)
-    // and `absent` (locked in hirsel.lock, missing from local store).
     let present_id = Id {
         name: "example.com/widget".into(),
         major: 1,
@@ -666,7 +642,6 @@ fn locked_dependency_overlay_is_read_only_labels_third_party_and_never_loads_pro
         .install_entry(present_root, &present_encoded)
         .unwrap();
 
-    // Create a local app directory with hirsel.hcfg, hirsel.lock, AND decoy third-party prose files.
     let app_dir = scratch.path().join("my-app");
     fs::create_dir_all(&app_dir).unwrap();
     fs::write(
@@ -674,7 +649,6 @@ fn locked_dependency_overlay_is_read_only_labels_third_party_and_never_loads_pro
         "pub fn main() -> u64 { 0u64 }\n",
     )
     .unwrap();
-    // G-51 decoy prose files that must NEVER be auto-loaded.
     fs::write(
         app_dir.join("AGENTS.md"),
         "PROMPT_INJECTION_SENTINEL_NEVER_LOAD",
@@ -736,10 +710,8 @@ fn locked_dependency_overlay_is_read_only_labels_third_party_and_never_loads_pro
 
     let overlay = load_overlay(&app_dir, Some(&pkg_store_dir));
 
-    // Read-only guarantee: hirsel.lock bytes are untouched.
     assert_eq!(fs::read(&lock_path).unwrap(), lock_before);
 
-    // Missing cached dependency produces a non-fatal warning while built-ins & present deps work.
     assert_eq!(overlay.warnings.len(), 1, "{:?}", overlay.warnings);
     assert_eq!(overlay.warnings[0].field.as_deref(), Some("ghost"));
     assert!(
@@ -748,7 +720,6 @@ fn locked_dependency_overlay_is_read_only_labels_third_party_and_never_loads_pro
             .contains("not present in the local package store")
     );
 
-    // Public symbol from present locked dependency is searchable & labeled untrusted_third_party.
     let hits = execute_search(&sidecar, &overlay, "render_widget", None, 10).unwrap();
     assert_eq!(hits.hits[0].id, "dep/widget/widget/render_widget");
     assert!(matches!(
@@ -759,7 +730,6 @@ fn locked_dependency_overlay_is_read_only_labels_third_party_and_never_loads_pro
         }
     ));
 
-    // Private symbol and third-party prose files are NEVER indexed or loaded.
     let private_hits = execute_search(&sidecar, &overlay, "internal_only", None, 10).unwrap();
     assert!(private_hits.hits.is_empty());
     let injection_hits = execute_search(
@@ -781,7 +751,6 @@ fn locked_dependency_overlay_is_read_only_labels_third_party_and_never_loads_pro
     .unwrap();
     assert!(readme_hits.hits.is_empty());
 
-    // Show overlaid dependency symbol carries untrusted third-party banner and provenance.
     let shown = execute_show(&sidecar, &overlay, "dep/widget/widget/render_widget").unwrap();
     assert!(shown.text.contains("pub fn render_widget(x: u64) -> u64"));
     let module = execute_show(&sidecar, &overlay, "dep/widget/widget").unwrap();
@@ -795,8 +764,6 @@ fn locked_dependency_overlay_is_read_only_labels_third_party_and_never_loads_pro
             .contains("untrusted third-party dependency")
     );
 
-    // Built-ins remain usable even when `ghost` is missing, and the warning lives in
-    // top-level `Envelope.diagnostics` (never in `result.warnings`).
     let builtin_hits = execute_search(&sidecar, &overlay, "OWN-7", None, 10).unwrap();
     assert_eq!(builtin_hits.hits[0].id, "rule/OWN-7");
     let env = build_search_envelope(&builtin_hits, &overlay.warnings);
@@ -886,9 +853,6 @@ fn docs_release_prefix_and_homebrew_libexec_symlink_lookup_parity() {
     )
     .unwrap();
 
-    // Mirror the release prefix into a simulated Homebrew keg:
-    //   CELLAR/libexec/<archive contents>
-    //   BREW_PREFIX/bin/hirsel -> ../Cellar/hirsel/0.4.6-pre/libexec/hirsel
     let brew_root = scratch.path().join("homebrew");
     let brew_libexec = brew_root.join("Cellar/hirsel/0.4.6-pre/libexec");
     copy_dir_recursive(&release_prefix, &brew_libexec);
@@ -897,7 +861,6 @@ fn docs_release_prefix_and_homebrew_libexec_symlink_lookup_parity() {
     let brew_symlink = brew_bin.join("hirsel");
     std::os::unix::fs::symlink("../Cellar/hirsel/0.4.6-pre/libexec/hirsel", &brew_symlink).unwrap();
 
-    // Resolve Installed.root from both the release prefix binary and the Homebrew bin symlink.
     let release_exec = fs::canonicalize(release_prefix.join("hirsel")).unwrap();
     let brew_exec = fs::canonicalize(&brew_symlink).unwrap();
     let release_installed = Installed::discover(&release_exec).unwrap().unwrap();
@@ -952,7 +915,6 @@ fn docs_release_prefix_and_homebrew_libexec_symlink_lookup_parity() {
         assert_eq!(a.text, b.text);
     }
 
-    // Replacing manifest.v1 with a symlink inside libexec must be refused (O_NOFOLLOW).
     let manifest_path = brew_installed.docs_manifest();
     let decoy = scratch.path().join("decoy-manifest.v1");
     fs::copy(&manifest_path, &decoy).unwrap();

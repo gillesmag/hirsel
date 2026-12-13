@@ -1,16 +1,3 @@
-//! hirsel-lean: extract Hirsel functions to Lean 4.
-//!
-//! The direct-style syntax tree gives the shape of each body (statements, `let mut`, `?`,
-//! loops, early returns). The checked CoreIR of the same function gives what the syntax
-//! alone cannot: which definition or builtin each call names, each parameter's loan, the
-//! width of each integer literal, whether an arithmetic step can fail, and what a body drops
-//! and which runtime operations it reaches. The two are joined by exact item-relative source
-//! span (`origin.span` of a syntax node == `inst_anchors[i]` of an IR instruction).
-//!
-//! The extractor refuses, rather than approximates, anything it cannot model: an unjoined call,
-//! an indirect call, a runtime operation that is not a pure byte comparison (host operations
-//! and cancellation checks), a drop whose type has a finalizer or holds a resource, and every
-//! syntax form it has no rule for.
 use hirsel_core_driver::{CheckProduct, CheckRequest, Driver, LibraryInput, Meter};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::{Body as IrBody, Callee, Inst, Loan, Module, Param as IrParam, RtOp};
@@ -76,7 +63,6 @@ fn check(
     Ok(product)
 }
 
-/// The syntax item a definition was checked from, and its file's path.
 fn item_of<'a>(product: &'a CheckProduct, path: &DefPath) -> Option<(Item<'a>, usize)> {
     let (_, def) = product
         .index
@@ -89,9 +75,6 @@ fn item_of<'a>(product: &'a CheckProduct, path: &DefPath) -> Option<(Item<'a>, u
         .find(|(_, f)| Some(f.file) == def.site.source)?;
     Some((file.syntax.item(def.site.item as usize), fi))
 }
-
-// ---------------------------------------------------------------------------------------------
-// Lean names.
 
 const LEAN_KEYWORDS: &[&str] = &[
     "at",
@@ -153,7 +136,6 @@ fn mangle(name: &str) -> String {
     }
 }
 
-/// Wrap an application (anything with a top-level space) in parentheses.
 fn atom(s: String) -> String {
     let wrapped = (s.starts_with('(') && s.ends_with(')') && balanced_inside(&s))
         || (s.starts_with('{') && s.ends_with('}') && balanced_inside(&s))
@@ -165,7 +147,6 @@ fn atom(s: String) -> String {
     }
 }
 
-/// Whether the outer bracket pair of `s` encloses all of it.
 fn balanced_inside(s: &str) -> bool {
     let mut depth = 0i32;
     let chars: Vec<char> = s.chars().collect();
@@ -184,13 +165,9 @@ fn balanced_inside(s: &str) -> bool {
     true
 }
 
-/// Byte comparison and resource accounting on the successful-run projection.
 fn modelled_runtime(op: &RtOp) -> bool {
     matches!(op, RtOp::CompareBytes | RtOp::WorkSteps)
 }
-
-// ---------------------------------------------------------------------------------------------
-// The span join for one function body.
 
 #[derive(Default)]
 struct JoinStats {
@@ -206,7 +183,6 @@ struct JoinStats {
     unresolved_ir: Vec<String>,
     refused: Vec<String>,
     drops_checked: usize,
-    /// Instruction kind -> (count, how many can fail).
     kinds: BTreeMap<String, (usize, usize)>,
 }
 
@@ -251,9 +227,6 @@ impl<'a> Join<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Emission.
-
 struct Fx<'a, 'm> {
     m: &'m ModuleInfo<'a>,
     f: &'m FnInfo<'a>,
@@ -262,7 +235,6 @@ struct Fx<'a, 'm> {
     stats: JoinStats,
     has_causes: bool,
 
-    /// Locals bound with `let mut` (and `mut` value parameters).
     muts: BTreeSet<String>,
 
     joined_ir: BTreeSet<(u32, u32)>,
@@ -271,11 +243,8 @@ struct Fx<'a, 'm> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tail {
-    /// The value of a `Result`-returning function.
     Result,
-    /// The value of a pure function in `Id.run do`.
     Pure,
-    /// A block whose value is `()`.
     Unit,
 }
 
@@ -283,18 +252,13 @@ fn pad(n: usize) -> String {
     " ".repeat(n)
 }
 
-// ---------------------------------------------------------------------------------------------
-// The extraction.
-
 struct Extraction {
     lean: String,
     report: String,
-    /// Everything extraction refuses, in every function and type it emits, not just the first.
     refusals: Vec<String>,
 }
 
 fn extract(product: &CheckProduct, prefix: &str, names: &[String]) -> R<Extraction> {
-    // Locate the file and every function item.
     let mut file_index = None;
     let mut items = Vec::new();
     for name in names {
@@ -315,8 +279,6 @@ fn extract(product: &CheckProduct, prefix: &str, names: &[String]) -> R<Extracti
         ctors: BTreeMap::new(),
         tables: None,
     };
-    // Types come from every file of the module, the extracted file's first; a module
-    // names each type once.
     let module_files = std::iter::once(file).chain(
         product
             .files
@@ -346,8 +308,6 @@ fn extract(product: &CheckProduct, prefix: &str, names: &[String]) -> R<Extracti
         let f = fn_info(src, item.root, path.clone(), order)?;
         m.fns.insert(name.clone(), f);
     }
-    // Constructors: the extracted file's own, then the prelude's; a name may name one
-    // constructor. Types from the module's other files only lend their names to types.
     let mut ctors: BTreeMap<String, Vec<(String, Option<usize>, String)>> = BTreeMap::new();
     for t in m.types.values().filter(|t| t.order.0 == 0) {
         match &t.body {
@@ -396,7 +356,6 @@ fn extract(product: &CheckProduct, prefix: &str, names: &[String]) -> R<Extracti
         m.tables = Some(t.clone());
     }
 
-    // Which types to emit: those the functions name, and what those name.
     let mut need = BTreeSet::new();
     for f in m.fns.values() {
         f.src.walk(f.root, &mut |n| {
@@ -469,7 +428,6 @@ fn extract(product: &CheckProduct, prefix: &str, names: &[String]) -> R<Extracti
     .unwrap();
     writeln!(out, "import Hirsel\nimport Store\n").unwrap();
     writeln!(out, "namespace {}\n", lean_namespace(prefix)).unwrap();
-    // Shapes in the IR, for the type cross-check.
     let mut shapes: BTreeMap<String, Arc<hirsel_core_layout::Shape>> = BTreeMap::new();
     for f in m.fns.values() {
         let def = product
@@ -497,7 +455,6 @@ fn extract(product: &CheckProduct, prefix: &str, names: &[String]) -> R<Extracti
             continue;
         }
         emit_type(&m, ti, &mut out)?;
-        // A generic type's shape is named by its parameters, `Entry[$0]`.
         let params: Vec<String> = (0..ti.generics.len()).map(|i| format!("${i}")).collect();
         let key = if params.is_empty() {
             format!("{prefix}/{t}")
@@ -532,7 +489,6 @@ fn extract(product: &CheckProduct, prefix: &str, names: &[String]) -> R<Extracti
 
     let mut fns: Vec<&FnInfo> = m.fns.values().collect();
     fns.sort_by_key(|f| f.order);
-    // Callees first; otherwise source order.
     let mut done: Vec<String> = Vec::new();
     let mut total = JoinStats::default();
     let mut emitted = Vec::new();
@@ -655,8 +611,6 @@ fn extract(product: &CheckProduct, prefix: &str, names: &[String]) -> R<Extracti
     })
 }
 
-/// `runner@1/triggers` -> `runner.triggers`; `acme.dev/json@1/api` -> `«acme.dev/json».api`.
-/// The package name, which may hold `/` and `.`, is one component (PROG-1).
 fn lean_namespace(prefix: &str) -> String {
     let (package, modules) = prefix.split_once('@').unwrap_or((prefix, ""));
     std::iter::once(package)
@@ -909,8 +863,6 @@ fn emit_fn(fx: &mut Fx, out: &mut String) -> R<()> {
     writeln!(out).unwrap();
     Ok(())
 }
-
-// ---------------------------------------------------------------------------------------------
 
 pub(crate) fn run(compiler: hirsel_core_ids::CompilerIdentity, invocation: Request<Opt>) -> R<()> {
     if invocation.command.name == "lean probe" {

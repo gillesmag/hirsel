@@ -1,4 +1,3 @@
-"""Kill a Hirsel Exec caller while its nested CLI has a live native entry."""
 import hashlib
 import json
 import os

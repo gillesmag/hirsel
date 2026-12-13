@@ -151,8 +151,6 @@ fn eval_desk_row_cap_is_uncatchable_e_l2() {
             },
         ],
     };
-    // Script catches every DeskError arm and returns 999u64 as default.
-    // With row_limit=1 and 2 rows delivered, the cap MUST be uncatchable (exit 3, no value).
     let script = r#"
 pub fn main(db: desk.Db) -> u64 {
     match desk.scan_raw(db, "notes", 10u64) {
@@ -180,7 +178,6 @@ pub fn main(db: desk.Db) -> u64 {
     assert!(capped.value.is_none(), "capped run must print no value");
     assert_eq!(capped.receipt.cap.as_deref(), Some("row-limit"));
 
-    // Raising row_limit by one succeeds and returns 2.
     let ok_req = EvalWireRequest {
         row_limit: 2,
         ..capped_req
@@ -197,7 +194,6 @@ pub fn main(db: desk.Db) -> u64 {
     assert_eq!(ok.exit_code, 0, "{ok:?}");
     assert_eq!(ok.value.as_deref(), Some("2"));
 
-    // Expression mode with `db` and generated `schema.notes()`.
     let expr_req = EvalWireRequest {
         source: "desk.count_at(db, schema.notes(), Unbounded, Unbounded)".into(),
         ..EvalWireRequest::default()
@@ -257,12 +253,6 @@ fn eval_what_if_cow_overlay_reads_own_writes_and_emits_diff() {
     };
     let original_rows = transport.rows.clone();
 
-    // Script performs:
-    // - put new key 3 (added)
-    // - overwrite existing key 1 (changed)
-    // - delete existing key 2 (removed)
-    // - put + delete new key 4 (no-op, must be omitted from diff)
-    // And verifies read-your-own-writes across get_u64, scan_raw, and count.
     let script = r#"
 pub fn main(db: desk.Db) -> (u64, u64, bool, bool) {
     let mut v1: Bytes = list.new()
@@ -310,9 +300,7 @@ pub fn main(db: desk.Db) -> (u64, u64, bool, bool) {
     );
     assert_eq!(reply.exit_code, 0, "{reply:?}");
     assert_eq!(reply.value.as_deref(), Some("(2, 2, true, true)"));
-    // Backing transport must be 100% untouched (Law L-D7).
     assert_eq!(transport.rows, original_rows);
-    // Diff must contain exactly: changed key 1, removed key 2, added key 3 (no key 4 no-op).
     assert_eq!(reply.diff.len(), 3, "{:?}", reply.diff);
     assert_eq!(reply.diff[0].kind, "changed");
     assert_eq!(reply.diff[0].key_hex, "0000000000000001");

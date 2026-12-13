@@ -189,7 +189,6 @@ fn explain_suggests_the_nearest_rule_for_a_misspelled_id() {
     assert_eq!(nearest_rule("OWN7"), Some("OWN-7"));
     assert_eq!(nearest_rule("LAN-7"), Some("LANG-7"));
     assert_eq!(nearest_rule("not-a-rule"), None);
-    // Module names keep their own explanation path.
     assert_eq!(nearest_rule("clock"), None);
 }
 

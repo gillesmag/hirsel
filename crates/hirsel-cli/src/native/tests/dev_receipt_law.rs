@@ -63,8 +63,6 @@ pub(super) fn assert_install_refusal(fixture: &Fixture, active: &Value) {
 
 pub(super) fn check_failed_edit() {
     let fixture = Fixture::new();
-    // Editors replace the target inode in another directory. The manifest
-    // continues to name the same symlink during the save and the refusal.
     let target_dir = fixture.law.path("runner/inputs");
     fs::create_dir(&target_dir).unwrap();
     let target = target_dir.join("current.hirsel");

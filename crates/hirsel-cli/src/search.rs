@@ -1,4 +1,3 @@
-//! Search installed libraries and the package directory in one read.
 use crate::discovery_http::{RegistryOrigin, Reply};
 use crate::docs::cli::{attach_overlay_warnings, score_record};
 use crate::docs::library::{Authority, LocalLibraries, LocalModule, Verdict};

@@ -1,5 +1,3 @@
-//! Each CLI invocation owns a foreground group and a private entry socket.
-//! The test runner stays outside every group it interrupts.
 use super::Launch;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
@@ -104,8 +102,6 @@ fn run_waits_for_its_entry() {
             assert!(cli.try_wait().unwrap().is_none());
             entry.write_all(&[143]).unwrap();
         }
-        // Socket EOF proves the entry ended, including when only the CLI
-        // received SIGKILL. Dropping our socket releases a surviving fixture.
         assert_eq!(entry.read(&mut [0]).unwrap(), 0, "signal {signal}");
         let status = cli.wait().unwrap();
         if signal == libc::SIGKILL {

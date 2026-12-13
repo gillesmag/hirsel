@@ -1,9 +1,3 @@
-//! The real `hirsel` binary against a loopback TLS server, with hostile trust bundles
-//! in `SSL_CERT_FILE` and hostile server certificates.
-//!
-//! The chains come from rustls `test-ca/ecdsa-p256` (`ca.pem`, `good.pem`, `leaf.key`) and
-//! `test-ca/ecdsa-p384` (`untrusted.*`). `expired.pem` and `wrong_name.pem` are leaves the
-//! p256 intermediate signed, and `self_signed.pem` is a badssl-style self-signed CA leaf.
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -23,7 +17,6 @@ const SELF_SIGNED: &[u8] = include_bytes!("self_signed.pem");
 const UNTRUSTED: &[u8] = include_bytes!("untrusted.pem");
 const UNTRUSTED_KEY: &[u8] = include_bytes!("untrusted.key");
 
-/// The typed refusal `hirsel-http` raises when no usable trust anchor loaded.
 const REFUSAL: &str = "no usable TLS trust roots";
 const CATALOG: &str =
     r#"{"version":2,"launch":{"digest":[],"target":"t","n_place":"0"},"entries":[]}"#;
@@ -37,7 +30,6 @@ fn driver() -> PathBuf {
         .unwrap()
 }
 
-/// Serves every connection with `chain`: the Place manifest at `/manifest.json`, 404 elsewhere.
 fn serve(chain: &[u8], key: &[u8]) -> u16 {
     let config =
         rustls::ServerConfig::builder_with_provider(hirsel_tls::OwnedKex::Hybrid.provider())
@@ -116,7 +108,6 @@ fn command(bundle: &Path) -> Command {
     command
 }
 
-/// `hirsel call` reads the Place manifest through `hirsel_http::owned::agent` (`native_roots`).
 fn call(bundle: &Path, port: u16) -> Output {
     command(bundle)
         .args(["call", "--url", &format!("wss://localhost:{port}")])
@@ -124,7 +115,6 @@ fn call(bundle: &Path, port: u16) -> Output {
         .unwrap()
 }
 
-/// `hirsel add <url>` fetches through the package transport (`native_tls`).
 fn add(root: &Path, bundle: &Path, port: u16) -> Output {
     command(bundle)
         .current_dir(root.join("app"))
@@ -148,8 +138,6 @@ fn describe(output: &Output) -> String {
     )
 }
 
-/// One bundle that yields no anchor: both entry points refuse with the typed diagnostic
-/// before opening any connection.
 fn refuses(failures: &mut Vec<String>, case: &str, root: &Path, bundle: &Path) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -198,7 +186,6 @@ fn native_roots_refuse_unusable_bundles_and_hostile_certificates() {
         fs::File::open(&unreadable).is_err(),
         "the unreadable case needs a non-root test user"
     );
-    // A PEM-framed block whose body is not base64, then the good root.
     let mixed = root.join("mixed.pem");
     let mut bytes =
         b"-----BEGIN CERTIFICATE-----\n!!!! not base64 !!!!\n-----END CERTIFICATE-----\n".to_vec();
@@ -209,7 +196,6 @@ fn native_roots_refuse_unusable_bundles_and_hostile_certificates() {
     refuses(&mut failures, "(a) garbage", root, &garbage);
     refuses(&mut failures, "(b) unreadable", root, &unreadable);
 
-    // (c) The good root survives the garbage block; the loader error is counted in the trace.
     let trace = "hirsel-http native roots: anchors=1 ignored=0 errors=1";
     let port = serve(GOOD, LEAF_KEY);
     let output = call(&mixed, port);
@@ -232,7 +218,6 @@ fn native_roots_refuse_unusable_bundles_and_hostile_certificates() {
         ));
     }
 
-    // Hostile server certificates against the good root: each refuses with its own rustls error.
     let hostile: [(&str, &[u8], &[u8], &str); 4] = [
         (
             "expired",
@@ -256,7 +241,6 @@ fn native_roots_refuse_unusable_bundles_and_hostile_certificates() {
             "self-signed",
             SELF_SIGNED,
             LEAF_KEY,
-            // `CertificateError::Other` prints through its `Debug` arm.
             "invalid peer certificate: Other(OtherError(CaUsedAsEndEntity))",
         ),
     ];

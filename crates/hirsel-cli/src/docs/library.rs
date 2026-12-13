@@ -1,4 +1,3 @@
-//! Library records derived from the signed sidecar and the locked dependency overlay.
 use super::overlay::{DependencyOverlay, DocOrigin, load_overlay};
 use super::store::DocsError;
 use super::{DocKind, DocsIndex, IndexRecord};

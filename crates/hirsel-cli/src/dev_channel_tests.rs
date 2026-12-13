@@ -100,17 +100,14 @@ fn non_loopback_bind_and_no_reload_preserve_exact_html_bytes() {
     );
     let reply: &'static [u8] = Box::leak(reply.into_bytes().into_boxed_slice());
 
-    // Non-loopback bind (0.0.0.0:0): zero injection, exact bytes.
     let (head, body) = serve_once(reply, "0.0.0.0:0", false, "/");
     assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
     assert_eq!(body, html);
 
-    // Loopback bind with --no-reload: zero injection, exact bytes.
     let (head, body) = serve_once(reply, "127.0.0.1:0", true, "/");
     assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
     assert_eq!(body, html);
 
-    // Loopback bind with reload enabled: script injected and Content-Length updated.
     let (head, body) = serve_once(reply, "127.0.0.1:0", false, "/");
     assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
     let expected =
@@ -137,7 +134,6 @@ fn loopback_injection_handles_chunked_html_and_skips_non_html() {
     let (_, body) = serve_once(json, "127.0.0.1:0", false, "/api");
     assert_eq!(body, br#"{"ok":"body"}"#);
 
-    // A 304 carries no body; injecting one would corrupt the connection.
     let not_modified =
         b"HTTP/1.1 304 Not Modified\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n";
     let (head, body) = serve_once(not_modified, "127.0.0.1:0", false, "/");
@@ -153,7 +149,6 @@ fn dev_channel_serves_script_and_streams_events() {
     let current = Releases::for_member("app");
     let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap());
 
-    // 1. /__hirsel_dev/client.js
     let client = thread::spawn(move || {
         let mut s = TcpStream::connect(addr).unwrap();
         s.write_all(b"GET /__hirsel_dev/client.js HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
@@ -173,7 +168,6 @@ fn dev_channel_serves_script_and_streams_events() {
     assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
     assert_eq!(body, channel::CLIENT_JS.as_bytes());
 
-    // 2. /__hirsel_dev/events SSE stream
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let ch_emit = channel.clone();
     let client = thread::spawn(move || {
@@ -234,7 +228,6 @@ fn dev_channel_serves_script_and_streams_events() {
     );
     assert_eq!(frames[2].0, "schema-changed");
     assert_eq!(frames[3].0, "reload");
-    // Drop server cleanly after client closed its socket (writes fail with EPIPE on next event).
     ch_emit.emit_activated(2, 17);
     let _ = server.join();
 }

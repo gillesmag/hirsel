@@ -1,6 +1,3 @@
-/// `hirsel builtin-rules [REPO]`: rewrite the rule artifact of every hooked
-/// built-in root of the repository checkout at REPO (the current directory
-/// by default). A maintainer command, so it is not in the command table.
 pub(super) fn run(compiler: hirsel_core_ids::CompilerIdentity, args: &[String]) -> i32 {
     let repo = match args {
         [] => std::path::PathBuf::from("."),

@@ -1,48 +1,3 @@
-//! The resident compiler (`hirsel serve`): one long-lived process per user
-//! and toolchain that serves `check`, `build`, `run` and `test` requests from
-//! every directory by default, so the state a request derives from unchanged
-//! inputs stays in memory between edits and is shared by working copies of one
-//! source.
-//!
-//! A request runs in the server exactly as it runs one-shot: for the request
-//! the server takes the client's standard descriptors, working directory,
-//! environment and umask, calls the same [`crate::request`] path with the
-//! client's arguments, and answers with the request's [`Outcome`]; then it
-//! restores its own. Only the variables a process reads once, when it starts
-//! ([`STARTUP_VARIABLES`] and the dynamic loader's), cannot be taken per request: a client whose
-//! digest of them differs from the server's receives `Answer::StartupMismatch`
-//! and runs in its own process while the server keeps serving.
-//!
-//! The server listens on `<toolchain>.sock` in the user's runtime directory
-//! (see [`hirsel_host_tools::runtime_directory`]), named by the content
-//! identity of its compiler executable and its physical product path, and holds `<toolchain>.lock` there
-//! while it runs. It re-reads its executable's identity on each request and
-//! exits once that changed. A request that panics fails alone: its client is
-//! answered 101, and the server forgets every working set, since what the
-//! request was deriving may be half made. The server keeps a share of its
-//! memory limit ([`memo::Budget`]): before and after each request it settles
-//! pack mappings, releases build-only materialisation caches, and evicts
-//! least recently used working sets (then sheds oversized single-set tiers)
-//! until it fits the retained share (`host.compiler.resident.budget`), while
-//! keeping the active set's bounded incremental link (`remembered_links`).
-//! During a request it relieves memory whenever it passes the pressure share.
-//! After `collect_after` without requests it sheds heavy build caches, settles
-//! packs, and returns free pages to the system, and exits after `idle_exit`.
-//!
-//! A `run` request's program runs in the client, under the client's
-//! terminal and signals; the server keeps the program's scratch directory
-//! until that client hangs up. A `test` request is a session on its
-//! connection: the server answers with the session's plan, the client steps
-//! each unit and runs every launch the server hands back (under the client's
-//! directory and environment), and the server
-//! folds coverage when the client finishes. Hanging up drops
-//! the session.
-//!
-//! Concurrent clients queue in FIFO order behind the running request and are
-//! never silently fallen back to one-shot. [`budget`] prunes disconnected
-//! waiters, recycles the server in place if an unanswered non-test client
-//! disconnects or passes an explicit `HIRSEL_RESIDENT_CPU_SECONDS` cap, and
-//! answers `serve --stop` at once. Set `HIRSEL_NO_RESIDENT=1` to opt out.
 use crate::request::Outcome;
 use hirsel_core_ids::ContentHash;
 use serde::{Deserialize, Serialize};
@@ -79,14 +34,9 @@ const STARTUP_VARIABLES: [&str; 3] = [
 ];
 
 thread_local! {
-    /// The connection of the request being served, until it is answered.
     static CLIENT: std::cell::RefCell<Option<UnixStream>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The toolchain a process runs, by content: its compiler executable's link
-/// identity ([`hirsel_native_link::link_identity::read`]), read once at load. A
-/// server answers only clients of the same file, so a rebuilt compiler never
-/// talks to its predecessor's server even when both share a compiler identity.
 #[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
 struct Toolchain(ContentHash);
 impl Toolchain {
@@ -114,20 +64,15 @@ impl Toolchain {
             .map(Self)
             .map_err(|e| io::Error::other(e.to_string()))
     }
-    /// The toolchain the executable's file holds now: a rebuilt or replaced
-    /// one has another, and a deleted one none.
     fn on_disk() -> io::Result<Self> {
         let path = hirsel_host_tools::compiler_executable()?;
         Self::at(&path, &path).map(Self)
     }
-    /// The name of its server's `suffix` file: 128 bits of the identity.
     fn file(self, suffix: &str) -> String {
         format!("{}.{suffix}", &self.0.to_string()[..32])
     }
 }
 
-/// The path a law's stand-in server binds for this toolchain, under the
-/// runtime directory `runtime` (what `XDG_RUNTIME_DIR` names).
 #[cfg(test)]
 pub(crate) fn socket_under(runtime: &std::path::Path) -> PathBuf {
     runtime
@@ -135,14 +80,12 @@ pub(crate) fn socket_under(runtime: &std::path::Path) -> PathBuf {
         .join(Toolchain::loaded().unwrap().file("sock"))
 }
 
-/// Read a client request and release the descriptors it lends the stand-in server.
 #[cfg(test)]
 pub(crate) fn read_test_request(stream: &mut UnixStream) -> serde_json::Value {
     let (request, _fds) = read_message(stream).unwrap();
     serde_json::from_slice(&request).unwrap()
 }
 
-/// The process's whole environment, as a request carries it.
 fn environment() -> Vec<(Vec<u8>, Vec<u8>)> {
     std::env::vars_os()
         .map(|(name, value)| (name.into_vec(), value.into_vec()))
@@ -157,8 +100,6 @@ fn loader_variable(name: &[u8]) -> bool {
     name.starts_with(b"LD_") || name.starts_with(b"DYLD_") || name == b"GLIBC_TUNABLES"
 }
 
-/// The digest of `env`'s [`STARTUP_VARIABLES`], set or unset, and of every
-/// loader variable it sets ([`loader_variable`]).
 fn startup_digest(env: &[(Vec<u8>, Vec<u8>)]) -> ContentHash {
     use hirsel_core_ids::dev_diag::DevDiag;
     let mut parts: Vec<&[u8]> = Vec::new();
@@ -192,7 +133,6 @@ struct Request {
     cwd: Vec<u8>,
     umask: u32,
     args: Vec<String>,
-    /// Stop the server instead (`hirsel serve --stop`).
     stop: bool,
 }
 #[derive(Serialize, Deserialize)]
@@ -205,42 +145,27 @@ enum Answer {
         argv: Vec<Vec<u8>>,
         env: Vec<(Vec<u8>, Vec<u8>)>,
     },
-    /// The client's startup variables differ from the running server's: the
-    /// client compiles in its own process while the server keeps serving.
     StartupMismatch(String),
-    /// The server is restarting in place on the same socket and lock.
     Recycling,
-    /// The server's executable on disk changed and this server is exiting.
     Replaced,
     Refused(String),
-    /// The request passed its explicit CPU budget: why, for the client to report.
     Exceeded(String),
-    /// A `test` request's session: how its units' launches may overlap.
     Session(hirsel_test_runner::test_run::Plan),
-    /// `unit`'s next launch, or None once it ended. Units step at once, so
-    /// their answers come in the order they are ready.
     Test {
         unit: usize,
         launch: Option<hirsel_test_runner::test_run::LaunchSpec>,
     },
 }
 
-/// A session's client messages after its request.
 #[derive(Serialize, Deserialize)]
 enum Step {
-    /// Step `unit` with the run of its last launch (None to start it).
     Unit {
         unit: usize,
         ran: Option<Result<hirsel_test_runner::test_run::Ran, String>>,
     },
-    /// Every unit ended: fold and answer the exit status.
     Finish,
 }
 
-/// Submit a `check`, `build`, `run` or `test` request to the resident compiler
-/// of its toolchain, starting one when none runs (unless opted out via
-/// `HIRSEL_NO_RESIDENT=1` or auto-start is suppressed in a Buck2/CI/sandbox
-/// environment). Returns the exit status when answered, or None to run locally.
 pub fn submit(args: &[String]) -> Option<i32> {
     let route = route(args)?;
     let mode = match mode() {
@@ -365,8 +290,6 @@ fn try_submit(route: &Route, mode: Mode, args: &[String]) -> io::Result<Option<i
                 drop(stream);
                 code.map(Some)
             }
-            // Startup variables are process-wide; this client compiles in its
-            // own process while the server keeps serving.
             Answer::StartupMismatch(_) => Ok(None),
             // `Recycling` and `Replaced` are only sent before a request starts
             // executing, so reconnecting once is side-effect-free for every verb.
@@ -400,14 +323,12 @@ fn try_submit(route: &Route, mode: Mode, args: &[String]) -> io::Result<Option<i
             }
             Answer::Refused(reason) => Err(io::Error::other(reason)),
             Answer::Exceeded(why) => Ok(Some(exceeded(&why))),
-            // A test request is not retryable, so its output is not held.
             Answer::Session(plan) => session::drive(&mut stream, &plan).map(Some),
             Answer::Test { .. } => Err(io::Error::other("the server answered out of turn")),
         };
     }
 }
 
-/// Report a request that passed its CPU budget: its exit status.
 fn exceeded(why: &str) -> i32 {
     eprintln!("hirsel: resident compiler: {why}");
     hirsel_guard::EXIT_STATUS
@@ -423,7 +344,6 @@ fn connection_lost(error: &io::Error) -> bool {
     )
 }
 
-/// Wait until no server of `toolchain` holds its lock.
 fn wait_gone(toolchain: Toolchain) {
     for _ in 0..5000 {
         match lock(toolchain) {
@@ -434,8 +354,7 @@ fn wait_gone(toolchain: Toolchain) {
     }
 }
 
-/// Start a server of `toolchain` and return the connection the request will
-/// use. The server runs in `/`, so that it holds no client's directory.
+// Run in `/` so the daemon never pins a client's working directory.
 fn start(toolchain: Toolchain) -> io::Result<UnixStream> {
     use std::os::unix::process::CommandExt;
     #[expect(
@@ -510,7 +429,6 @@ fn start_with<T>(
             return Ok(stream);
         }
         if let Some(status) = child.try_wait()? {
-            // Another client's server may have taken the lock first.
             if let Ok(stream) = connect() {
                 return Ok(stream);
             }
@@ -532,7 +450,6 @@ fn start_with<T>(
     Err(io::Error::other("the resident compiler did not start"))
 }
 
-/// The server lock of `toolchain` when no other process holds it.
 fn lock(toolchain: Toolchain) -> io::Result<Option<std::fs::File>> {
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -551,10 +468,6 @@ fn lock(toolchain: Toolchain) -> io::Result<Option<std::fs::File>> {
     Ok(Some(file))
 }
 
-/// Answer the request being served, once: flush its output to the client's
-/// descriptors, then send the outcome. Called by the request itself before
-/// its frames unwind (`request::conclude`), so the client goes on while the
-/// server releases the request's state.
 pub(crate) fn answer(outcome: &Outcome) {
     let _ = hirsel_guard::output::stdout().flush();
     let _ = hirsel_guard::output::stderr().flush();
@@ -584,8 +497,6 @@ pub(crate) fn answer(outcome: &Outcome) {
 mod settings;
 pub(crate) use settings::Serve;
 
-/// `hirsel serve`: serve this toolchain's requests until stopped, idle, or
-/// its executable replaced. The exit status of the command.
 pub(crate) fn run(
     compiler: hirsel_core_ids::CompilerIdentity,
     serve: Serve,
@@ -613,7 +524,6 @@ pub(crate) fn run(
     let leaf = toolchain.file("sock");
     let socket = hirsel_host_tools::fd_path(&directory)?.join(&leaf);
     let (lock, listener, launched) = if let Some(inherited) = budget::inherited() {
-        // This image succeeds one that stopped a request over its budget.
         if inherited.toolchain != toolchain {
             let _ = std::fs::remove_file(&socket);
             return Ok(0);
@@ -621,7 +531,6 @@ pub(crate) fn run(
         (inherited.lock, inherited.listener, inherited.launched)
     } else {
         let Some(lock) = lock(toolchain)? else {
-            // Another server serves the toolchain.
             return Ok(0);
         };
         match std::fs::remove_file(&socket) {
@@ -638,9 +547,6 @@ pub(crate) fn run(
     served
 }
 
-/// What a request takes from its client for its duration: the standard
-/// descriptors, working directory, environment and umask. Holds the server's
-/// own, which [`Own::restore`] puts back.
 struct Own {
     fds: [OwnedFd; 3],
     directory: PathBuf,
@@ -660,7 +566,6 @@ impl Own {
         })
     }
 
-    /// Take the client's: the directory is the caller's, since it can be gone.
     fn take(fds: &[OwnedFd], env: &[(Vec<u8>, Vec<u8>)], mask: u32) {
         for (fd, from) in fds.iter().enumerate() {
             // SAFETY: dup2 onto this process's standard descriptors.
@@ -685,7 +590,6 @@ impl Own {
     }
 }
 
-/// Make `env` the process's whole environment.
 fn set_environment(env: &[(Vec<u8>, Vec<u8>)]) {
     // SAFETY: only the serving thread reads or writes the environment between
     // requests and during one: a request's own threads end with it, and the
@@ -722,8 +626,6 @@ fn serve_requests(
     // the server.
     hirsel_guard::output::refuse_closed_streams();
     let own = Own::save()?;
-    // `launched`: programs' scratch directories, until their clients hang up.
-    // `held`: connections that arrived during the previous request.
     let mut held = std::collections::VecDeque::new();
     memo::serve_under(budget.pressure);
     loop {
@@ -834,7 +736,6 @@ fn serve_requests(
                 }
                 #[cfg(test)]
                 if let Some(seconds) = std::env::var_os("HIRSEL_RESIDENT_LAW_SPIN") {
-                    // A request that computes for this long before it builds.
                     let seconds = seconds.to_str().unwrap().parse().unwrap();
                     let until = Instant::now() + Duration::from_secs(seconds);
                     while Instant::now() < until {
@@ -862,7 +763,6 @@ fn serve_requests(
         {
             let mut sets = memo::sets();
             if panicked {
-                // The request fails alone; what it was deriving is dropped.
                 sets.forget();
             } else {
                 sets.settle();
@@ -896,10 +796,6 @@ fn recycling(stream: &mut UnixStream) -> io::Result<()> {
     send_answer(stream, &Answer::Recycling)
 }
 
-/// The next connection, releasing each launched program's scratch once its
-/// client has hung up. None once the server retires: the idle exit interval without a
-/// request, with no launched client left. A second without a request returns
-/// the allocator's free pages.
 fn accept(
     listener: &UnixListener,
     launched: &mut Vec<(UnixStream, Option<hirsel_store::Scratch>)>,

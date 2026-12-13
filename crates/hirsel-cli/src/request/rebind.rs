@@ -1,4 +1,3 @@
-//! Refuse nonlocal and non-executing uses before routing the compiler request.
 use super::{Opt, Request};
 use hirsel_core_driver::{CheckProduct, NativeOptions};
 use hirsel_core_ids::DefPath;

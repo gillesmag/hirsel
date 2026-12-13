@@ -1,4 +1,3 @@
-/// Count VMAs and sum resident KiB for file mappings ending in `suffix`.
 pub(crate) fn suffix_rss_kb(pid: u32, suffix: &str) -> Option<(usize, u64)> {
     let smaps = std::fs::read_to_string(format!("/proc/{pid}/smaps")).ok()?;
     let mut matching = false;

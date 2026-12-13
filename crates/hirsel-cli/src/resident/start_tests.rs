@@ -128,17 +128,14 @@ fn start_kills_and_reaps_unresponsive_child_on_timeout_and_keeps_healthy_daemon(
 
 #[test]
 fn mode_and_routing_follow_t4_contract() {
-    // Normal interactive host with a private runtime root auto-starts.
     assert_eq!(
         parse_mode(None, None, None, None, true),
         Ok(Mode::AutoStart)
     );
-    // Explicit opt-out disables resident completely.
     assert_eq!(
         parse_mode(Some(b"1"), None, None, None, true),
         Ok(Mode::Disabled)
     );
-    // Explicit 0 forces auto-start even under Buck2, CI, or minimal sandboxes.
     assert_eq!(
         parse_mode(
             Some(b"0"),
@@ -149,11 +146,9 @@ fn mode_and_routing_follow_t4_contract() {
         ),
         Ok(Mode::AutoStart)
     );
-    // Invalid values refuse explicitly.
     for bogus in [&b""[..], b"true", b"false", b"yes", b"2"] {
         assert!(parse_mode(Some(bogus), None, None, None, true).is_err());
     }
-    // Buck2 actions, CI, and sandboxes without a private runtime root suppress auto-start.
     assert_eq!(
         parse_mode(None, Some(b"/buck/scratch"), None, None, true),
         Ok(Mode::AutoConnectOnly)
@@ -175,7 +170,6 @@ fn mode_and_routing_follow_t4_contract() {
         Ok(Mode::AutoConnectOnly)
     );
 
-    // Routing: check, build, run, test (including --fixture) route; --workspace and --remote do not.
     let s = |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     assert!(route(&s(&["check", "app"])).is_some_and(|r| r.retryable && !r.is_test));
     assert!(route(&s(&["build", "app"])).is_some_and(|r| r.retryable && !r.is_test));
@@ -201,13 +195,10 @@ fn loader_variables_are_startup_variables() {
     };
     let base = env(&[("PATH", "/usr/bin"), ("HOME", "/h/a")]);
     let digest = startup_digest(&base);
-    // A request's own variables are the client's: they never mismatch.
     assert_eq!(
         startup_digest(&env(&[("PATH", "/bin"), ("HOME", "/h/b"), ("LDX", "1")])),
         digest
     );
-    // The loader reads these before `main`, so a server started without them
-    // would answer a traced or preloaded client from an untraced process.
     for name in [
         "LD_DEBUG",
         "LD_DEBUG_OUTPUT",
@@ -231,7 +222,6 @@ fn loader_variables_are_startup_variables() {
         set.push((name.as_bytes().to_vec(), b"1".to_vec()));
         assert_ne!(startup_digest(&set), digest, "{name}");
     }
-    // Order is the environment's, not the startup state's.
     let one = env(&[("LD_DEBUG", "libs"), ("LD_DEBUG_OUTPUT", "/t/l")]);
     let other = env(&[("LD_DEBUG_OUTPUT", "/t/l"), ("LD_DEBUG", "libs")]);
     assert_eq!(startup_digest(&one), startup_digest(&other));

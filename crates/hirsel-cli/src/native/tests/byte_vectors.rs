@@ -10,7 +10,6 @@ fn large_byte_vector_compiles_under_memory_limit() {
     let mut source = format!(
         "pub fn vector() -> Bytes {{\n    let mut out: Bytes = list.with_capacity({len})\n"
     );
-    // Each append contributes bounds and failure edges when the calls are inlined.
     for chunk in 0..CHUNKS {
         source.push_str("    list.append(mut out, b\"");
         for offset in 0..WIDTH {

@@ -43,7 +43,6 @@ fn description(fix: &hirsel_core_driver::Fix) -> String {
     description
 }
 
-/// The graph, diagnostic row and original fix ordinal.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct OfferId(pub usize, pub usize, pub usize);
 
@@ -114,8 +113,6 @@ pub(super) fn collect(
             }
             for (index, fix) in diagnostic.fixes.into_iter().enumerate() {
                 let description = description(&fix);
-                // The one applier resolves the fix: every edit's expected old text
-                // matches the file the editor shows, and no two edits overlap.
                 let Ok(files) = apply::resolve(&fix, |module| {
                     let target = names
                         .get(module)
@@ -345,8 +342,6 @@ impl EditorSnapshot {
         Some(action)
     }
 
-    /// The one `source.fixAll` action of a document: every safe fix whose edits
-    /// do not overlap a fix already taken, resolved through the one applier.
     fn source_fix_all(&self, path: &Path, encoding: Encoding) -> Option<Value> {
         let mut edits = Edits::new();
         let mut diagnostics = Vec::new();

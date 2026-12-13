@@ -42,7 +42,6 @@ fn package_dev_warm_eval_reads_live_store_and_preserves_build_worker() {
         &["--k", "2", "--v", "222"],
     );
 
-    // 1. Warm pure expression through --dev-build-worker.
     let (code, expr) = run_eval_json(
         &fixture,
         &[
@@ -57,7 +56,6 @@ fn package_dev_warm_eval_reads_live_store_and_preserves_build_worker() {
     assert_eq!(code, 0, "{expr}");
     assert_eq!(expr["value"], "3");
 
-    // 2. Live Store count via `desk.count_at` and generated `schema.dev_data()`.
     let (code, count) = run_eval_json(
         &fixture,
         &[
@@ -76,7 +74,6 @@ fn package_dev_warm_eval_reads_live_store_and_preserves_build_worker() {
         "expected warm worker hit: {count}"
     );
 
-    // 3. Uncatchable row-limit cap against live dev Store (Law E-L2).
     let (cap_code, capped) = run_eval_json(
         &fixture,
         &[
@@ -121,7 +118,6 @@ fn package_dev_what_if_overlay_isolates_live_store_l_d7() {
         &["--k", "2", "--v", "222"],
     );
 
-    // 1. Write without --what-if is refused uncatchably (exit 2, no value).
     let (refuse_code, refused) = run_eval_json(
         &fixture,
         &[
@@ -139,7 +135,6 @@ fn package_dev_what_if_overlay_isolates_live_store_l_d7() {
     );
     assert!(refused["value"].is_null(), "{refused}");
 
-    // 2. Write with --what-if reads its own writes and reports +/~/- diff.
     let (wi_code, wi) = run_eval_json(
         &fixture,
         &[
@@ -160,7 +155,6 @@ fn package_dev_what_if_overlay_isolates_live_store_l_d7() {
     assert!(diff.iter().any(|d| d["kind"] == "removed"));
     assert!(diff.iter().any(|d| d["kind"] == "added"));
 
-    // 3. Law L-D7: live Store must be 100% untouched (still 2 original rows: k=1, k=2, no k=3).
     let (live_code, live) = run_eval_json(
         &fixture,
         &[
@@ -182,8 +176,6 @@ fn package_dev_what_if_overlay_isolates_live_store_l_d7() {
     dev.stop();
 }
 
-/// Lists every child of `parent_pid` whose command line includes `--dev-build-worker`
-/// or that is a zombie child of `parent_pid`.
 pub(super) fn dev_build_worker_or_zombie_children(parent_pid: u32) -> Vec<(u32, String)> {
     let output = Command::new("ps")
         .args(["-eo", "pid=,ppid=,stat=,args="])
@@ -226,15 +218,12 @@ fn package_dev_no_reload_terminates_build_worker_and_allows_lazy_eval() {
     let address = dev_public_address(&dev);
     let dev_pid = dev.child.id();
 
-    // 1. Once the initial build serves under --no-reload, --dev-build-worker must
-    //    be terminated and reaped (no live worker and no zombie child).
     let lingering = dev_build_worker_or_zombie_children(dev_pid);
     assert!(
         lingering.is_empty(),
         "--no-reload left --dev-build-worker or zombie children alive: {lingering:?}"
     );
 
-    // 2. The Place serves requests normally while the compiler worker is gone.
     dev_call_entry(
         &fixture,
         &address,
@@ -242,8 +231,6 @@ fn package_dev_no_reload_terminates_build_worker_and_allows_lazy_eval() {
         &["--k", "1", "--v", "111"],
     );
 
-    // 3. Editing source under --no-reload must not start watch-driven rebuilds or
-    //    respawn --dev-build-worker.
     fixture.release(1);
     std::thread::sleep(std::time::Duration::from_millis(400));
     let after_edit = dev_build_worker_or_zombie_children(dev_pid);
@@ -252,7 +239,6 @@ fn package_dev_no_reload_terminates_build_worker_and_allows_lazy_eval() {
         "--no-reload must not respawn --dev-build-worker after a source edit: {after_edit:?}"
     );
 
-    // 4. Explicit `hirsel eval --dev` lazily respawns the worker on demand.
     let (code, expr) = run_eval_json(
         &fixture,
         &[

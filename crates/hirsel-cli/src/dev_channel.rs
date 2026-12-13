@@ -1,4 +1,3 @@
-//! Loopback-only `/__hirsel_dev` browser live-reload and diagnostic overlay channel.
 use super::{CONTROL_POLL, stopped};
 use serde_json::json;
 use std::{
@@ -388,7 +387,6 @@ fn write_sse(stream: &mut TcpStream, ev: &DevEvent) -> io::Result<()> {
     write!(stream, "event: {}\ndata: {}\n\n", ev.event, ev.data)
 }
 
-/// Injects the dev client script tag before `</body>`, before `</html>`, or at EOF.
 pub(super) fn inject_html(body: &[u8]) -> Vec<u8> {
     let pos = find_ascii_case_insensitive_rfind(body, b"</body>")
         .or_else(|| find_ascii_case_insensitive_rfind(body, b"</html>"))

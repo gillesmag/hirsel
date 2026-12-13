@@ -39,7 +39,6 @@ pub(super) struct EditorSnapshot {
     pub(super) hints: BTreeMap<PathBuf, Vec<Hint>>,
     pub(super) fixes: BTreeMap<PathBuf, Vec<Offer>>,
     pub(super) verdicts: Verdicts,
-    /// The schema each config document was read with in this generation.
     pub(super) configs: BTreeMap<PathBuf, super::config::ConfigSchema>,
     pub(super) member_sources: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
 }

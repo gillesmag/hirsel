@@ -1,11 +1,3 @@
-//! `hirsel store backup DIR TARGET --custody C`,
-//! `hirsel store backup --state DIR --group NAME TARGET [--custody C]`,
-//! `hirsel store repair DIR --from SRC --custody C [--pointer POINTER]`,
-//! `hirsel store custody-init`, `hirsel store custody-recipient`, and `hirsel store verify DIR`
-//! (STORE-SPEC §15.4, §15.6). Online backup routes through the running host's `STATE/operator.sock`
-//! so the serving place captures without stopping, then the CLI seals the capture into `TARGET`
-//! via `libexec/hirsel/store_seal`, advances the custody anchor, and deletes the capture.
-
 use super::dry_run::copy_store;
 use crate::host::wsl_storage;
 use crate::launcher::session::Group;
@@ -71,8 +63,6 @@ fn scratch_dir_for(state: &Path, group: &Group, export_name: &str) -> PathBuf {
         .join(export_name)
 }
 
-/// Sends `ask` on the host's operator socket and reads its answer: `Err(Ok(status))`
-/// when no host listens there.
 fn ask_host(state: &Path, ask: &Ask) -> Result<Result<Option<Answer>, i32>, Error> {
     let mut connection = match operator::connect(state) {
         Ok(conn) => conn,
@@ -94,7 +84,6 @@ fn ask_host(state: &Path, ask: &Ask) -> Result<Result<Option<Answer>, i32>, Erro
     Ok(Ok(connection.recv()?))
 }
 
-/// The refusal a host answers instead of a backup or a snapshot.
 fn host_refused(answer: Option<Answer>, verb: &str) -> Result<i32, Error> {
     match answer {
         Some(Answer::Error(Class::Busy, detail)) => {
@@ -117,8 +106,6 @@ fn host_refused(answer: Option<Answer>, verb: &str) -> Result<i32, Error> {
     }
 }
 
-/// `hirsel store snapshot --state DIR --group NAME -o FILE`: the catalog snapshot the
-/// group's serving place takes at its Store's head, written to `to` (STORE-SPEC §1.2).
 pub(in crate::request) fn online_snapshot(
     state: &Path,
     group_name: &str,
@@ -205,8 +192,6 @@ fn online_backup(state: &Path, group_name: &str, to: &Path, custody: &Path) -> R
             let _ = fs::remove_dir_all(&src_path);
             Ok(status)
         }
-        // A cold group's Store is its group directory, opened as the launcher opens it for the
-        // group's children (launch.md "Group directories").
         Some(Answer::BackupOffline) => {
             let source = crate::launcher::group_dir::open_existing(state, group_name)?;
             capture_and_seal_offline(source, target, custody)

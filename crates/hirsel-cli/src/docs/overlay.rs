@@ -1,13 +1,3 @@
-//! Read-only overlay of direct locally locked dependencies (`G-50`, `G-51`).
-//!
-//! Strictly read-only and offline:
-//! - Never writes or refreshes `hirsel.lock` and never performs network fetches.
-//! - Extracts public Hirsel declarations (`pub fn`, `pub type`, `pub const`) from locally
-//!   present verified `PackageSources` entries or locked workspace member `.hirsel` sources.
-//! - Never auto-loads third-party prose files (`README.md`, `USAGE.md`, `AGENTS.md`, etc.).
-//! - Marks every overlaid item as `untrusted_third_party` with its alias, package ID,
-//!   version, and content root so callers and agents keep third-party text clearly labeled.
-
 use super::{DocDocument, DocKind, IndexRecord, extract_keywords, parse_headings, truncate_chars};
 use hirsel_core_driver::diagnostics::interface::{doc_comment, signature};
 use hirsel_core_resolve::DefinitionKind;
@@ -30,7 +20,6 @@ const MAX_LOCK_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_OVERLAY_FILES: usize = 512;
 
-/// Provenance attached to every documentation record or document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DocOrigin {
@@ -89,7 +78,6 @@ impl DocOrigin {
     }
 }
 
-/// Non-fatal overlay issue surfaced as a top-level warning diagnostic while built-ins remain usable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverlayWarning {
     pub field: Option<String>,
@@ -120,8 +108,6 @@ pub struct DependencyOverlay {
     pub(crate) source: Option<String>,
 }
 
-/// Discover the nearest enclosing package + workspace lock from `start_dir` and extract
-/// public declarations for direct locally locked dependencies without writing or networking.
 pub fn load_overlay(start_dir: &Path, package_store_override: Option<&Path>) -> DependencyOverlay {
     load_dependencies(start_dir, package_store_override, None)
 }
@@ -139,7 +125,6 @@ pub(crate) fn load_dependencies(
         return overlay;
     };
 
-    // Collect direct non-toolchain dependency bindings of the active package.
     let mut direct: Vec<(String, Dependency)> = Vec::new();
     for (alias, dep) in &pkg.dependencies {
         let resolved = match dep {

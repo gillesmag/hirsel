@@ -1,5 +1,3 @@
-//! The watch loop: the first observed change starts a cycle, and a newer
-//! save supersedes a cycle that has not reached Swapping.
 use super::{
     Error, Sources, Supervisor, compiler, control, fallback_sources, image_ref_json, notifications,
     source_state, sources, stopped, web_assets,
@@ -10,7 +8,6 @@ use std::{
     time::Instant,
 };
 
-/// How a cycle ended, before its outcome is read from the session.
 pub(super) enum Cycle {
     Unchanged,
     Settled,
@@ -104,7 +101,6 @@ pub(super) fn watch(
             let outcome = if stopped() {
                 Outcome::Interrupted
             } else if matches!(result, Ok(Cycle::Superseded)) {
-                // The newer save starts the next cycle at once.
                 seen = source_state(&files);
                 build = true;
                 Outcome::Superseded
@@ -158,7 +154,6 @@ pub(super) fn watch(
                 continue;
             }
             if !no_reload {
-                // Refresh web asset baseline after a build (e.g. SDK regen).
                 let next_web = web_assets(&dev.options.server, &sdk_dirs);
                 if next_web != web_files {
                     web_files = next_web;
@@ -194,7 +189,6 @@ pub(super) fn watch(
             let current = source_state(&files);
             event = notifications::Wake::Timeout;
             if changed || current != seen {
-                // The first observed change starts a cycle; a later one supersedes it.
                 seen = current;
                 build = true;
                 continue;
@@ -276,8 +270,6 @@ fn web_url_path(path: &Path, dist_root: &Path, web_root: &Path) -> String {
 }
 
 impl Supervisor<'_> {
-    /// One cycle over `inputs`. A cycle whose sources `changed` since its
-    /// capture ends before Swapping, so a newer save never waits behind it.
     fn build(&mut self, inputs: &Sources, changed: &dyn Fn() -> bool) -> Result<Cycle, Error> {
         use compiler::{RequestKind, ResultKind};
         if let Err(error) = self.directory.verify(&inputs.protected) {
@@ -293,8 +285,6 @@ impl Supervisor<'_> {
         let number = generation.number();
         let path = generation.path().to_path_buf();
         self.control.generation(number);
-        // The module request selects packed or dedicated execution. A probe
-        // compares an active executable using the inputs that built it.
         let args = self.options.module_args(self.directory, &path, inputs)?;
         let program_args = self.options.build_args(self.directory, &path, inputs)?;
         self.executable_args =

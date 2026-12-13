@@ -1,4 +1,3 @@
-//! Fast-recovery SSE (`text/event-stream`) proxy relay for `hirsel dev`.
 use super::{
     CONTROL_POLL, Error, channel,
     session::Current,
@@ -22,7 +21,6 @@ fn timed_out(error: &io::Error) -> bool {
     )
 }
 
-/// Decodes an HTTP `Transfer-Encoding: chunked` byte stream incrementally.
 #[derive(Default)]
 struct ChunkDecoder {
     buf: Vec<u8>,
@@ -169,10 +167,6 @@ impl Events {
     }
 }
 
-/// Streams a `text/event-stream` response for as long as the Place keeps it:
-/// a resident switch decides which reads survive. When the stream ends, the
-/// client is held until a generation serves, then told `retry: 50` and closed,
-/// so the browser's EventSource reconnects at once to a ready Place.
 pub(super) fn relay_sse(
     mut client: Reader,
     mut server: TcpStream,

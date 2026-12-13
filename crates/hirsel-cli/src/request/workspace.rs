@@ -1,7 +1,3 @@
-//! Workspace check, build and test: every member's request in one compiler session. The members run
-//! at once on the jobs pool and share the session's exact derivations
-//! ([`hirsel_core_driver::working_sets::share_workspace`]); each prints into
-//! its own capture ([`hirsel_guard::output`]), which prints in member order.
 use super::*;
 use hirsel_pkg::{package_dir::MANIFEST, package_manifest::Manifest};
 use std::{collections::BTreeMap, io::Write};
@@ -15,9 +11,6 @@ use report::{MemberResult, Skip};
 /// usually has, for the same check and walk.
 const MEMBER_STACK: usize = 16 << 20;
 
-/// Whose output prints next: member `k` prints, and runs its tests, after
-/// every member before it has. A member waits only for members before it,
-/// which the pool takes first, so every wait ends.
 #[derive(Default)]
 struct Turn {
     next: std::sync::Mutex<usize>,
@@ -25,8 +18,6 @@ struct Turn {
 }
 
 impl Turn {
-    /// Wait for member `k`'s turn; it passes to `k + 1` when the result drops,
-    /// however the member ends.
     fn wait(&self, k: usize) -> impl Drop + '_ {
         let mut next = self
             .next
@@ -124,7 +115,6 @@ fn check_root(invocation: &Request<Opt>) -> Option<Manifest> {
     {
         return None;
     }
-    // Let ordinary discovery report malformed manifests and invalid paths.
     read_root(invocation.positional.as_deref().unwrap_or("."))
         .ok()
         .flatten()
@@ -162,7 +152,6 @@ fn run_manifest(
         package, workspace, ..
     } = manifest;
     let workspace = workspace.expect("workspace manifest");
-    // A root that is also a package is its own first member.
     let test_mode = invocation.command.name == "test";
     let list = is_listing(&invocation);
     let rerun_failures = invocation.options.contains(&Opt::TestFailed);
@@ -186,8 +175,6 @@ fn run_manifest(
             filters.push(text);
         }
     }
-    // A filter that matches no test in any member is refused, alone or beside
-    // filters that match.
     let unmatched = |missed: &[&str]| {
         Err::<Outcome, Box<dyn std::error::Error>>(
             missed
@@ -259,8 +246,6 @@ fn run_manifest(
                         filters.iter().map(|s| s.to_string()).collect(),
                     ));
                 }
-                // Workspace requests prepare and run one member at a time. Give
-                // backend workers the same diagnostic label as the member thread.
                 let preparing = test_mode.then(|| {
                     hirsel_guard::process_memory_context(format_args!(
                         "preparing workspace tests for {root}/{member}"
@@ -441,8 +426,6 @@ fn conclude_member(
     }
 }
 
-/// Route exact paths by the owning workspace package. Each member still resolves
-/// its own paths and applies the request's package and test admission rules.
 fn exact_members<'a>(
     root: &str,
     invocation: &'a Request<Opt>,
@@ -514,10 +497,6 @@ fn test_memory_budget(limit: u64) -> (u64, u64, u64) {
     (limit / 4, limit / 2, limit.min(256 << 20))
 }
 
-/// `invocation` for `member` of the workspace at `root`, as `hirsel build
-/// MEMBER` or `hirsel test MEMBER` would run it, with a build's executable in
-/// the member's directory: its exit code, or the test session it built, and
-/// what it printed.
 fn run_member(
     compiler: hirsel_core_ids::CompilerIdentity,
     invocation: &Request<Opt>,
@@ -590,7 +569,6 @@ fn run_member(
             }
         })
     });
-    // A member that panicked exits as a panicking request does.
     let (result, session) = ran.unwrap_or((MemberResult::Exit(101), None));
     (result, session, printed, misses)
 }

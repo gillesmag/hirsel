@@ -1,10 +1,4 @@
 #!/bin/sh
-# dev_fixture.sh LIBRARIES TESTDATA WORKSPACE: lay out the dev_laws workspace
-# (runner with dev_place.hirsel as its program, and store) from LIBRARIES (the
-# root holding programs/runner and programs/store) into WORKSPACE, with the
-# library root WORKSPACE/libraries the builds pass as --libraries. The dev_laws
-# Fixture and the //:dev-fixture-cache action both lay it out with this script,
-# so the action's build of it seeds the objects the dev child's first build asks for.
 set -eu
 libraries="$1"; testdata="$2"; workspace="$3"
 for package in runner store claim_rule; do

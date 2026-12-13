@@ -67,7 +67,6 @@ pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
 "#,
     );
     let source = law.path("code-store");
-    // The host has published bounds, but each refusal must come before connecting.
     let (_operator_root, state, pin) = operator_state();
     let envelope = fs::read(state.join("admission")).unwrap();
     let request = |args: &[&str]| {
@@ -123,8 +122,6 @@ pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
         assert_eq!(fs::read_dir(&state).unwrap().count(), 1);
         assert!(!law.path("recordings").exists());
 
-        // A recording admission refuses the attested recipe before any Need, so no
-        // object is staged.
         let root = hirsel_core_driver::native::recipe_build::parse_root(root).unwrap();
         let (mut client, peer) = UnixStream::pair().unwrap();
         let code = law.path("host-code");
@@ -251,7 +248,6 @@ fn exec_test_and_deploy_require_the_exact_profile_approval() {
             "the recipe grants Exec=profiles.hcfg git; {manifest} does not approve it: add Exec(policy: \"profiles.hcfg\", profiles: [\"git\"]) to program.grants"
         )
     );
-    // D6: `next` is the program.grants edit, then the same deploy again.
     let next = envelope["next"].as_array().unwrap();
     assert_eq!(next[0]["kind"], "edit", "{envelope}");
     assert_eq!(next[0]["fix"]["edits"][0]["module"], manifest);

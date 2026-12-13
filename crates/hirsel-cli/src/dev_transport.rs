@@ -110,9 +110,6 @@ fn rejoin_timeout() -> io::Error {
 pub(super) struct Reader {
     pub(super) stream: TcpStream,
     buffered: Vec<u8>,
-    /// A browser's client connection, which may stay idle before its request:
-    /// reads wait until bytes arrive, the client closes, or dev stops. The
-    /// Place's side must answer within `HANDSHAKE`.
     client: bool,
 }
 
@@ -155,8 +152,6 @@ impl Reader {
         })
     }
 
-    /// Reads more bytes. False means the peer closed, or dev stopped while a
-    /// client connection waited.
     fn fill(&mut self, rejoin: Option<&Rejoin<'_>>) -> Result<bool, Error> {
         let mut data = [0; 8192];
         if let Some(rejoin) = rejoin {
@@ -200,7 +195,6 @@ impl Reader {
         }
     }
 
-    /// The next head, or None if the stream ended before its first byte.
     fn head(&mut self, rejoin: Option<&Rejoin<'_>>) -> Result<Option<Vec<u8>>, Error> {
         loop {
             if let Some(end) = upgrade_head_end(&self.buffered) {
@@ -220,10 +214,6 @@ impl Reader {
         }
     }
 
-    /// Reads a client's request head under two bounds: `idle_timeout` before the
-    /// first byte (closing cleanly on expiry so idle browser preconnects release
-    /// their worker slot while waiting past `HANDSHAKE`), and total `head_timeout`
-    /// once the first byte arrives so stalled or trickled heads cannot pin a slot.
     fn client_head(
         &mut self,
         idle_timeout: Duration,
@@ -431,7 +421,6 @@ impl Sender {
     }
 }
 
-/// A session's sockets and supervisor share one pending wakeup.
 pub(super) struct Bell(mpsc::SyncSender<()>);
 
 impl Bell {
@@ -456,8 +445,6 @@ pub(super) struct Request {
 }
 
 impl Request {
-    /// The client's request, or None if the client closed an idle connection
-    /// or dev stopped before the request arrived.
     pub(super) fn read(stream: TcpStream) -> Result<Option<Self>, Error> {
         Self::read_within(stream, CLIENT_IDLE_HEAD, HANDSHAKE)
     }
@@ -473,7 +460,6 @@ impl Request {
             .map(|head| Self { reader, head }))
     }
 
-    /// The request target: the second word of the request line.
     pub(super) fn target(&self) -> Option<&[u8]> {
         let line = self.head.split(|&byte| byte == b'\n').next()?;
         line.split(|&byte| byte == b' ').nth(1)
@@ -486,9 +472,6 @@ impl Request {
         Ok(())
     }
 
-    /// Passes a request to a plain program's backend as bytes. A WebSocket
-    /// upgrade keeps the connection; any other request ends it, so the next
-    /// request on the browser's connection is routed again.
     pub(super) fn pass_through(self, backend: SocketAddr) -> Result<(), Error> {
         let Self { reader, head } = self;
         if !is_websocket(&head) {
@@ -621,7 +604,6 @@ pub(super) struct Upgrade {
     pub(super) client: Socket,
     pub(super) upstream: Socket,
     pub(super) request: Vec<u8>,
-    /// Rung by both sockets and by every upstream the session opens later.
     pub(super) bell: Arc<Bell>,
     pub(super) wait: mpsc::Receiver<()>,
 }

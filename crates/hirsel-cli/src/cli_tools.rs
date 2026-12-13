@@ -1,4 +1,3 @@
-//! User formatting and explanations call the canonical syntax/spec libraries.
 use hirsel_core_driver::diagnostics::DiagnosticPaths;
 use hirsel_core_syntax::{
     Diagnostic, FormatAction, ParseMode, ResourceRefusal, Symbols, format_sources, format_verified,
@@ -56,10 +55,6 @@ pub fn format(paths: &[(PathBuf, ParseMode)], action: FormatAction) -> io::Resul
     })
 }
 
-/// A source parses as its package reads it: the nearest enclosing manifest's
-/// package decides whether the file is a foreign module (`Package::source_mode`).
-/// A source outside any package, or under a workspace without a root package,
-/// is ordinary source.
 fn package_source_mode(
     path: &Path,
     packages: &mut BTreeMap<PathBuf, Option<Package>>,
@@ -243,8 +238,6 @@ pub fn explain(
     Ok(())
 }
 
-/// The nearest catalogued rule for a misspelled ID, within the same edit-distance
-/// threshold the driver uses for name suggestions.
 fn nearest_rule(written: &str) -> Option<&'static str> {
     let written = written.to_lowercase();
     let limit = (written.chars().count() / 3).max(1);
@@ -262,7 +255,6 @@ fn nearest_rule(written: &str) -> Option<&'static str> {
     best.map(|(_, id)| id)
 }
 
-/// The module path `explain_library` resolves a library name to.
 fn library_module(name: &str) -> String {
     match name {
         "Args" => "args".to_owned(),
@@ -277,7 +269,6 @@ fn library_module(name: &str) -> String {
     }
 }
 
-/// Whether `explain_library` resolves `name` to a declared core or std module.
 fn library_known(name: &str) -> bool {
     use hirsel_bundled::{SOURCES, STD_SOURCES};
     let module = library_module(name);
@@ -420,7 +411,6 @@ fn scaffold_manifest(
     Ok(manifest)
 }
 
-/// Scaffold a Hirsel package into a new or existing directory without clobbering existing files.
 fn scaffold(
     directory: &Path,
     template: Scaffold,

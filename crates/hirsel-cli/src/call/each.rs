@@ -1,13 +1,6 @@
-//! `hirsel call --each FILE --stream ID -- ENTRY`: one transact call per JSONL
-//! line, line i at position i of the stream (STORE-SPEC §1.8). A rerun reads
-//! the stream's latest position q, resends line q at q, and continues at q + 1,
-//! so every line applies at most once while the stream is retained.
 use super::session::EntryRequest;
 use super::*;
 
-/// Each line's argument bytes. A line is a JSON object of the entry's flags:
-/// a string value is the flag's text as typed after `--NAME`, any other value
-/// is its JSON text. Every line is checked before anything is sent.
 pub(super) fn lines(args: &Schema, text: &str) -> Result<Vec<Vec<u8>>, Error> {
     let lines: Vec<Vec<u8>> = text
         .lines()
@@ -34,12 +27,9 @@ pub(super) fn lines(args: &Schema, text: &str) -> Result<Vec<Vec<u8>>, Error> {
 }
 
 enum Fate {
-    /// Returned `Ok`: the line's writes committed.
     Applied,
-    /// Returned `Error` or a stored `Failed`: the position is spent, nothing applied.
     Spent,
     Mismatch,
-    /// No stored answer: the call may or may not have run.
     Unsettled,
 }
 
@@ -56,8 +46,6 @@ fn changed(line: usize) -> Error {
     format!("line {line} changed after it ran on this stream; use a new --stream").into()
 }
 
-/// Runs the file on one session. The kernel's lane holds the stream: it starts at the
-/// position the Place reports and moves one on at each recorded reply.
 pub(super) fn run(
     request: EntryRequest<'_>,
     result: &Schema,

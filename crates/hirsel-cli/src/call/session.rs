@@ -1,6 +1,3 @@
-//! One Place session for `hirsel call` and `hirsel mcp`, run by the client kernel's driver.
-//! The kernel owns the handshake, placement, credit and settlement. This module names the
-//! entry, waits within the call timeout and words what the session reports.
 use super::catalog::Kind;
 use super::*;
 use hirsel_client::bindings::{EntryRole, EntryValidation, PlaceConfiguration, SlotValidation};
@@ -23,8 +20,6 @@ pub(super) struct EntryRequest<'a> {
     pub cancel: Option<Cancel>,
 }
 
-/// Closes a session from another thread. A session opened after cancellation
-/// closes at once.
 #[derive(Clone, Default)]
 pub(super) struct Cancel(pub(super) Arc<Mutex<(bool, Option<TcpStream>)>>);
 
@@ -42,28 +37,19 @@ impl Cancel {
     }
 }
 
-/// The intent of the one call a session makes.
 const INTENT: &[u8] = &[1];
-/// The handle of the one query a session reads.
 pub(super) const HANDLE: u32 = 0;
 
-/// What the session has for its caller.
 pub(super) enum Unit {
     Batch(wire::PublishedBatch),
-    /// The Runner invalidated every image at this version. The kernel subscribes again.
     Reset(Option<u64>, Vec<Fate>),
-    /// The latest completed position of the stream the session asked about, with its request
-    /// digest, or none while the Store holds no row for it.
     Latest(Option<(u64, Vec<u8>)>),
     Over(Over),
 }
 
-/// The session is over.
 pub(super) struct Over {
     pub reason: String,
-    /// The session ended before the Place accepted it.
     pub refused: bool,
-    /// The outcome that ended the subscription.
     pub outcome: Option<wire::Outcome>,
     pub fates: Vec<Fate>,
 }
@@ -75,7 +61,6 @@ pub(super) struct Session<'a> {
     outcome: Schema,
     budget: Budget,
     deadline: Option<Instant>,
-    /// The Place has answered this session with a unit.
     answered: bool,
 }
 
@@ -84,7 +69,6 @@ fn accept(_: &[u8]) -> Result<(), CodecError> {
 }
 
 impl<'a> EntryRequest<'a> {
-    /// Opens the session. `stream` names the stream of its call, sent at position zero.
     pub fn open(self, stream: Option<(u64, u64)>) -> Result<Session<'a>, Error> {
         let entry = self.entry;
         let want = wire::Want {
@@ -188,17 +172,14 @@ impl Session<'_> {
         ))
     }
 
-    /// The call timeout bounds each wait: for an image, or for the next of several calls.
     pub fn wait_again(&mut self) {
         self.deadline = Some(Instant::now() + self.request.timeout);
     }
 
-    /// An established subscription may idle.
     pub fn follow(&mut self) {
         self.deadline = None;
     }
 
-    /// The next unit. It waits until the deadline, then ends the session.
     pub fn next(&mut self) -> Result<Unit, Error> {
         let idle = Duration::from_secs(3600);
         loop {
@@ -261,7 +242,6 @@ impl Session<'_> {
         }
     }
 
-    /// The connection is gone and this session does not dial again.
     fn lost(&mut self, fates: Vec<Fate>) -> Result<Unit, Error> {
         let cancelled = self.request.cancel.as_ref().is_some_and(Cancel::cancelled);
         let dial = self.driver.dial_error().map(|error| error.reason.clone());
@@ -287,7 +267,6 @@ impl Session<'_> {
         self.over(reason, dial.is_some() || !self.answered, fates)
     }
 
-    /// Closes a session that can learn nothing more, and collects what it still owes.
     fn over(&mut self, reason: String, refused: bool, mut fates: Vec<Fate>) -> Result<Unit, Error> {
         let _ = self.driver.submit(HostCommand::Close);
         let far = Instant::now() + Duration::from_secs(1);
@@ -308,7 +287,6 @@ impl Session<'_> {
         }))
     }
 
-    /// Why the kernel ended the session, in the caller's words.
     fn ended(&self, reason: &EndReason) -> String {
         let state = self.driver.state();
         let entry = self.request.entry;
@@ -352,7 +330,6 @@ impl Session<'_> {
         }
     }
 
-    /// The outcome as the Frame codec prints it, with the version of the frame that carried it.
     fn fate(&self, fate: Fate, lost: &str) -> Result<Value, Error> {
         match fate.outcome {
             FateOutcome::Runner(outcome, version) => {
@@ -385,8 +362,6 @@ impl Drop for Session<'_> {
     }
 }
 
-/// Send a Call exactly once. A reply may be unavailable even when the Place has applied
-/// the call.
 pub(super) fn call(
     request: EntryRequest<'_>,
     argument: &[u8],
@@ -399,7 +374,6 @@ pub(super) fn call(
 }
 
 impl EntryRequest<'_> {
-    /// The entry's calls take no stream position.
     pub fn local(&self) -> bool {
         matches!(
             self.entry.recovery,
@@ -409,8 +383,6 @@ impl EntryRequest<'_> {
 }
 
 impl Session<'_> {
-    /// Sends one call and waits for its Fate. On a named stream the call takes the lane's
-    /// position, and a recorded reply moves the lane to the next.
     pub fn call(&mut self, intent: &[u8], argument: &[u8]) -> Result<Value, Error> {
         u32::try_from(argument.len())?
             .checked_add(if self.request.local() { 24 } else { 40 })
@@ -443,7 +415,6 @@ impl Session<'_> {
         }
     }
 
-    /// Asks the Place for the latest completed position of the Caller's `stream`.
     pub fn latest(&mut self, stream: (u64, u64)) -> Result<Option<(u64, Vec<u8>)>, Error> {
         let (t, n) = stream;
         self.submit(HostCommand::Latest(wire::StreamId { t, n }))?;
@@ -456,7 +427,6 @@ impl Session<'_> {
         }
     }
 
-    /// Names the stream of the session's calls and the position the next one takes.
     pub fn name_stream(&mut self, stream: (u64, u64), position: u64) {
         let (t, n) = stream;
         self.driver
@@ -466,7 +436,6 @@ impl Session<'_> {
 }
 
 impl Session<'_> {
-    /// A subscription's terminal outcome, as the Frame codec prints it.
     pub fn outcome(&self, outcome: &wire::Outcome) -> Result<Value, Error> {
         let bytes = hirsel_client::codec::encode(outcome).map_err(|_| "Malformed: outcome")?;
         Ok(decode(&self.outcome, &bytes)?)

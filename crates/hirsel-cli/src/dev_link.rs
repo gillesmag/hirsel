@@ -438,14 +438,12 @@ mod tests {
         place.read_exact(&mut forwarded).unwrap();
         assert_eq!(forwarded.as_slice(), request.as_bytes());
 
-        // Hold the session loop at its generation check while both readers run.
         let generation = current.lock().unwrap();
         place.write_all(switching.as_bytes()).unwrap();
         let mut response = vec![0; switching.len()];
         client.read_exact(&mut response).unwrap();
         assert_eq!(response.as_slice(), switching.as_bytes());
 
-        // A pong proves the preceding binary message is queued for forwarding.
         let mut frames = vec![0x82, u8::try_from(batch.len()).unwrap()];
         frames.extend(batch);
         frames.extend([0x89, 0]);
@@ -467,10 +465,6 @@ mod tests {
         assert!(trailing.is_empty(), "bytes after Close: {trailing:?}");
     }
 
-    /// Bug (S08-F3): the session loop polled the Place once per 10 ms wait on
-    /// the client, so while the page sent nothing the proxy forwarded at most
-    /// 100 Place frames a second. It waits on both sockets at once, so an idle
-    /// client receives a burst at socket speed, well over 1,000 frames a second.
     #[test]
     fn an_idle_client_receives_place_frames_faster_than_1000_a_second() {
         use super::super::session;
@@ -522,12 +516,6 @@ mod tests {
         serving.join().unwrap().unwrap();
     }
 
-    /// Bug (6320): the dev session proxy refused every client frame outside a
-    /// hand-kept list, so the SDK's first `Ping` ended the session with
-    /// "unexpected frame from a development client" and the page's first call
-    /// came back `LocallyUnknown`. Every frame RUNNER-SPEC section 3 "Frames"
-    /// has a client send must reach the Place unchanged after Hello. The bytes
-    /// are the codec.md-derived vectors in core/programs/runner/frame-vectors.json.
     #[test]
     fn every_client_frame_reaches_the_place_after_hello() {
         use super::super::session;
@@ -606,7 +594,6 @@ mod tests {
             let payload = hirsel_core_ids::hex::decode(hex).unwrap();
             let len = u8::try_from(payload.len()).unwrap();
             assert!(len < 126);
-            // A binary frame from a client, masked with a zero key.
             let mut frame = vec![0x82, 0x80 | len, 0, 0, 0, 0];
             frame.extend(&payload);
             client.write_all(&frame).unwrap();
@@ -693,7 +680,6 @@ mod tests {
             address: upstream_addr,
         };
 
-        // Case 1: uplink thread spawn fails.
         {
             let client_listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let _peer = TcpStream::connect(client_listener.local_addr().unwrap()).unwrap();
@@ -706,7 +692,6 @@ mod tests {
             assert_cut_finishes(control.clone(), "uplink spawn failure");
         }
 
-        // Case 2: downlink thread spawn fails after uplink already spawned.
         {
             let client_listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let _peer = TcpStream::connect(client_listener.local_addr().unwrap()).unwrap();
@@ -725,7 +710,6 @@ mod tests {
             assert_cut_finishes(control.clone(), "downlink spawn failure");
         }
 
-        // Case 3: pump thread panics unexpectedly -> RAII guard still removes id.
         {
             let client_listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let _peer = TcpStream::connect(client_listener.local_addr().unwrap()).unwrap();
@@ -744,7 +728,6 @@ mod tests {
             assert_cut_finishes(control.clone(), "pump panic");
         }
 
-        // Control::close also returns promptly with zero leaked connections.
         let (closed_tx, closed_rx) = mpsc::channel();
         let closing = control.clone();
         thread::spawn(move || {

@@ -1,12 +1,3 @@
-//! `DeskHost`: the read-only (and optional CoW `--what-if` overlay) Store host
-//! for `hirsel eval --dev` / `--store`.
-//!
-//! `desk@1` exposes `desk.exchange(db, request: Bytes) -> Bytes` for reads and
-//! `desk.write_frame(db, frame: Bytes)` for speculative CoW overlay writes.
-//! Without `--what-if`, `write_frame` stops the run with uncatchable
-//! `PureStop::WorldOperation` (Law L-D7). With `--what-if`, writes mutate ONLY
-//! the in-memory overlay; zero bytes are ever written to the live Store.
-//! Row and byte limits stop the run via uncatchable `PureStop::Capacity` (Law E-L2).
 use super::desk_frame::{
     Collection, DeskReply, DeskRequest, DeskWriteOp, KeyBound, PageLimits, Row,
 };
@@ -26,7 +17,6 @@ pub(crate) use super::desk_package::{desk_package, schema_module_source};
 pub(crate) const DESK_EXCHANGE_DEF: &str = "desk@1/desk/exchange";
 pub(crate) const DESK_WRITE_DEF: &str = "desk@1/desk/write_frame";
 
-/// Transport backing `DeskHost` exchanges.
 pub(crate) trait DeskTransport {
     fn exchange(
         &mut self,
@@ -36,7 +26,6 @@ pub(crate) trait DeskTransport {
     ) -> Result<(u64, Vec<u8>), String>;
 }
 
-/// Live `hirsel dev` control-socket transport.
 pub(crate) struct DevDeskTransport {
     pub(crate) directory: String,
 }
@@ -53,8 +42,6 @@ impl DeskTransport for DevDeskTransport {
     }
 }
 
-/// Accounting, transport, and optional CoW what-if overlay state when a Store
-/// is bound to `hirsel eval`.
 pub(crate) struct DeskState<'a> {
     transport: &'a mut dyn DeskTransport,
     target: DeskTarget,
@@ -121,8 +108,6 @@ impl<'a> DeskState<'a> {
         }
     }
 
-    /// Fetch the live catalog once before checking so `schema` tokens can be
-    /// generated for public tables.
     pub(crate) fn fetch_catalog(&mut self) -> Result<Vec<Collection>, String> {
         let req = encode(&DeskRequest::Catalog).map_err(|e| e.to_string())?;
         let (answered, reply_bytes) = self.transport.exchange(self.pin, self.target, &req)?;
@@ -136,8 +121,6 @@ impl<'a> DeskState<'a> {
         }
     }
 
-    /// Deterministic `+`/`~`/`-` row diff across every table modified in the CoW
-    /// overlay, omitting no-ops (`before == after`).
     pub(crate) fn overlay_diff(&self) -> Vec<OverlayDiffEntry> {
         let mut out = Vec::new();
         for ((collection, key), after) in &self.overlay {
@@ -229,8 +212,6 @@ impl<'a> DeskState<'a> {
         Ok(())
     }
 
-    /// Apply one speculative CoW write to the in-memory overlay.
-    /// Refuses with uncatchable `PureStop::WorldOperation` unless `--what-if` is active.
     fn apply_write_frame(&mut self, frame_bytes: &[u8]) -> Result<u64, PureStop> {
         if !self.what_if {
             return Err(PureStop::WorldOperation);
@@ -372,9 +353,7 @@ impl<'a> DeskState<'a> {
                         if backing_resume.is_none() {
                             backing_done = true;
                         }
-                        if backing_buf.is_empty() && backing_done {
-                            // No more backing rows.
-                        }
+                        if backing_buf.is_empty() && backing_done {}
                     }
                     refusal @ DeskReply::Refused(_) => {
                         let bytes = encode(&refusal).map_err(|_| PureStop::WorldOperation)?;
@@ -645,8 +624,6 @@ impl<'a> DeskState<'a> {
     }
 }
 
-/// Host bridging `__eval_sink` (value capture) and optional `desk@1/desk/exchange`
-/// + `desk@1/desk/write_frame`.
 pub(crate) struct DeskHost<'a> {
     pub(crate) sink_def: DefPath,
     pub(crate) captured: Option<(String, Value)>,

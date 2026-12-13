@@ -1,5 +1,3 @@
-//! `b"calls"` and `b"replay "` control-socket handlers plus CLI clients for
-//! `hirsel dev calls` and `hirsel dev replay <SEQ|last> [--watch] [--json]`.
 use super::super::{fallback_sources, sources};
 use super::{IO_WAIT, State, at_socket, edit, eval_control, socket_path};
 use crate::eval::{EvalDiagnostic, EvalReceipt, EvalReplaySpec, EvalWireRequest, OverlayDiffEntry};
@@ -293,7 +291,6 @@ fn exchange_socket(
     Ok(Some(response))
 }
 
-/// CLI client for `hirsel dev calls [DIR] [--json]`.
 pub(super) fn run_calls(directory: Option<&str>, machine: bool) -> i32 {
     let project = match fs::canonicalize(directory.unwrap_or(".")) {
         Ok(p) => p,
@@ -428,7 +425,6 @@ fn render_replay(reply: &ReplayWireReply, machine: bool) -> io::Result<()> {
     out.flush()
 }
 
-/// CLI client for `hirsel dev replay <SEQ|last> [DIR] [--watch] [--json]`.
 pub(super) fn run_replay(
     selector: Option<&str>,
     directory: Option<&str>,

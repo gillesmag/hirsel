@@ -8,7 +8,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// A TypeScript output written by the real atomic publisher.
 struct Ts(PathBuf);
 
 impl Publish for Ts {
@@ -21,7 +20,6 @@ impl Publish for Ts {
     }
 }
 
-/// A release whose identity and executable digest are both `byte` repeated.
 fn release(byte: u8) -> ([u8; 32], Describe) {
     let describe = Describe {
         digest: vec![byte; 32],
@@ -38,7 +36,6 @@ fn release(byte: u8) -> ([u8; 32], Describe) {
     ([byte; 32], describe)
 }
 
-/// Every file of an output tree, by relative path.
 fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = BTreeMap::new();
     let mut directories = vec![root.to_owned()];
@@ -56,7 +53,6 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     files
 }
 
-/// The release digest the generated binding embeds.
 fn embedded(root: &Path) -> u8 {
     let entries = fs::read_to_string(root.join("entries.js")).unwrap();
     let start = entries.find("digest:Uint8Array.from([").unwrap() + 24;
@@ -67,7 +63,6 @@ fn embedded(root: &Path) -> u8 {
 #[test]
 fn returning_to_a_release_restores_every_output_after_a_partial_write() {
     let dir = tempfile::tempdir().unwrap();
-    // The failing output is second, so the first already holds the newer release.
     let outputs = [
         Ts(dir.path().join("sdk/one")),
         Ts(dir.path().join("sdk/two")),
@@ -80,7 +75,6 @@ fn returning_to_a_release_restores_every_output_after_a_partial_write() {
     assert!(state.complete());
     let second_at_a = tree(&outputs[1].0);
 
-    // A stray file makes the publisher refuse the second output.
     let stray = outputs[1].0.join("notes.txt");
     fs::write(&stray, "kept").unwrap();
     let failures = state.publish(&outputs, b.0, &b.1);
@@ -88,7 +82,6 @@ fn returning_to_a_release_restores_every_output_after_a_partial_write() {
     assert_eq!(failures[0]["output"], outputs[1].0.display().to_string());
     assert_eq!(embedded(&outputs[0].0), 0xb2);
     fs::remove_file(&stray).unwrap();
-    // The refused output still holds exactly its previous binding.
     assert_eq!(tree(&outputs[1].0), second_at_a);
     let status = state.status(&outputs);
     assert_eq!(status[0]["identity"], hex(&b));

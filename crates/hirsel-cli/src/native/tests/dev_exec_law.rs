@@ -91,7 +91,6 @@ fn deployed_place_with_exec_grant_describes_serves_in_dev_and_generates_sdk_ts()
     let (fixture, policy_path, image, sha256) = setup_deployed_exec_fixture();
     let workdir = fixture.law.dir.path().canonicalize().unwrap();
 
-    // Deployed Places continue refusing CLI --grant.
     let refused_grant = place_starter::fixture_command_with_prefix(&fixture, "dev", &[])
         .args(["--grant", "Exec=profiles.hcfg probe"])
         .output()
@@ -103,7 +102,6 @@ fn deployed_place_with_exec_grant_describes_serves_in_dev_and_generates_sdk_ts()
         "{refused_stderr}"
     );
 
-    // Build the deployed Place executable and verify `describe_child_at` enforces Exec grants.
     let built = fixture.law.path("runner-exec-bin");
     let build_output = Command::new(&fixture.compiler)
         .args([
@@ -136,7 +134,6 @@ fn deployed_place_with_exec_grant_describes_serves_in_dev_and_generates_sdk_ts()
         String::from_utf8_lossy(&build_output.stderr)
     );
 
-    // Missing or mismatched Exec prefix is refused with exit 103.
     assert_describe_exit_103(
         crate::describe::describe_child_at(
             &built,
@@ -158,7 +155,6 @@ fn deployed_place_with_exec_grant_describes_serves_in_dev_and_generates_sdk_ts()
         "mismatched exec profile",
     );
 
-    // Matching Exec prefix succeeds and yields a valid Describe.
     let described = crate::describe::describe_child_at(
         &built,
         ALLOWANCE,
@@ -174,7 +170,6 @@ fn deployed_place_with_exec_grant_describes_serves_in_dev_and_generates_sdk_ts()
         "expected dev_fixture_read in Describe manifest:\n{manifest}"
     );
 
-    // Tampered policy file digest is still refused with exit 103, then restored.
     write_exec_policy(&policy_path, &image, &sha256, "tampered", &workdir);
     assert_describe_exit_103(
         crate::describe::describe_child_at(
@@ -188,7 +183,6 @@ fn deployed_place_with_exec_grant_describes_serves_in_dev_and_generates_sdk_ts()
     );
     write_exec_policy(&policy_path, &image, &sha256, "true", &workdir);
 
-    // Passing a raw pre-built executable to `hirsel sdk ts` never self-approves Exec (exit 103).
     let raw_sdk_out = fixture.law.path("raw-sdk-ts-out");
     let raw_sdk = Command::new(&fixture.compiler)
         .args(["sdk", "ts"])
@@ -206,7 +200,6 @@ fn deployed_place_with_exec_grant_describes_serves_in_dev_and_generates_sdk_ts()
     );
     assert!(!raw_sdk_out.exists());
 
-    // `hirsel sdk ts` generates TypeScript bindings for the deployed Place declaring Exec.
     let sdk_out = fixture.law.path("sdk-ts-out");
     let sdk_output = Command::new(&fixture.compiler)
         .args([
@@ -245,7 +238,6 @@ fn deployed_place_with_exec_grant_describes_serves_in_dev_and_generates_sdk_ts()
         "expected dev_fixture_read in generated TS SDK:\n{generated_ts}"
     );
 
-    // `hirsel dev` describes and serves the deployed Place declaring Exec in Program.
     let mut dev = fixture.dev("exec-program", &[]);
     dev.wait_for(PUBLIC);
     let stdout = fs::read_to_string(&dev.output).unwrap();

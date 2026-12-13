@@ -1,27 +1,3 @@
-//! Supervision of the request the resident compiler is serving:
-//!
-//! - While a request runs on the serving thread (taking the process's standard
-//!   descriptors, directory, environment and umask), a watcher thread accepts
-//!   incoming connections, answers `serve --stop` at once, and queues compile
-//!   clients in FIFO order without refusing them or falling back to one-shot.
-//!   Queued clients whose peer closes while waiting are pruned so cancelled
-//!   callers release their descriptors and are never compiled.
-//! - Uniform with one-shot compiles, a resident request has no default CPU-time
-//!   kill: long `test` and `build --release` runs complete under
-//!   `HIRSEL_MEMORY_LIMIT` and `--test-timeout`. A client may opt into a
-//!   per-request CPU cap by setting [`CPU_VARIABLE`] to a positive whole number
-//!   of seconds; if exceeded before answered, the client exits with
-//!   [`hirsel_guard::EXIT_STATUS`] (71) and the server recycles in place.
-//! - If a non-test client disconnects before its request is answered (e.g.
-//!   Ctrl-C during an uninterruptible LLVM compile), the watcher recycles the
-//!   server in place so the abandoned compile frees queued clients behind it.
-//!   `test` sessions already stop when their client closes the session stream.
-//!
-//! Recycling executes the server's own image again in the same process,
-//! keeping its listening socket, lock and launched `run` clients' connections
-//! and scratch directories ([`INHERIT_VARIABLE`]), notifying queued clients
-//! with `Answer::Recycling` so retryable clients reconnect to the restarted
-//! image, and dropping every remembered derivation as after a panic.
 use super::{Request, Toolchain, read_message, recycling, refuse, write_message};
 use hirsel_rt_kernel::Joined;
 use hirsel_store::Scratch;
@@ -35,19 +11,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
-/// The client's variable that sets an explicit per-request CPU cap, in seconds.
 pub(crate) const CPU_VARIABLE: &str = "HIRSEL_RESIDENT_CPU_SECONDS";
-/// How the server hands its socket, lock and launched clients to its next
-/// image.
 const INHERIT_VARIABLE: &str = "HIRSEL_RESIDENT_INHERIT";
-/// How often the watcher checks client liveness and any explicit CPU cap.
 const TICK: Duration = Duration::from_millis(50);
-/// How long the server waits for a newly connected client's initial request or
-/// for a client to receive an answer.
 pub(super) const IO_PATIENCE: Duration = Duration::from_secs(1);
 
-/// The optional per-request CPU budget `value` ([`CPU_VARIABLE`]) sets.
-/// Unset means unbounded (uniform with one-shot compilation).
 pub(crate) fn cpu_seconds(value: Option<&[u8]>) -> Result<Option<u64>, String> {
     let Some(value) = value else {
         return Ok(None);
@@ -60,7 +28,6 @@ pub(crate) fn cpu_seconds(value: Option<&[u8]>) -> Result<Option<u64>, String> {
         .ok_or_else(|| format!("{CPU_VARIABLE} expects a positive whole number of seconds"))
 }
 
-/// The explicit budget of a request whose client's environment is `env`.
 pub(super) fn request_cpu_seconds(env: &[(Vec<u8>, Vec<u8>)]) -> Option<u64> {
     let value = env
         .iter()
@@ -70,7 +37,6 @@ pub(super) fn request_cpu_seconds(env: &[(Vec<u8>, Vec<u8>)]) -> Option<u64> {
     cpu_seconds(value).ok().flatten()
 }
 
-/// What the client of a request that passed its explicit CPU budget is told.
 pub(crate) fn exceeded(seconds: u64) -> String {
     format!(
         "the request passed its budget of {seconds} CPU seconds and was stopped; \
@@ -79,10 +45,8 @@ pub(crate) fn exceeded(seconds: u64) -> String {
     )
 }
 
-/// Who has answered the request being served.
 #[derive(Default)]
 struct Turn {
-    /// Its last answer is sent: the request only releases its state now.
     answered: bool,
 }
 static TURN: LazyLock<Arc<Mutex<Turn>>> = LazyLock::new(|| Arc::new(Mutex::new(Turn::default())));
@@ -93,7 +57,6 @@ fn lock_turn(mutex: &Mutex<Turn>) -> MutexGuard<'_, Turn> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Send an answer of the request being served; `last` when no other follows.
 pub(super) fn send(stream: &mut UnixStream, bytes: &[u8], last: bool) -> std::io::Result<()> {
     let mut turn = lock_turn(&TURN);
     let sent = write_message(stream, bytes, &[]);
@@ -134,36 +97,28 @@ pub(super) fn is_peer_closed(stream: &UnixStream) -> bool {
     false
 }
 
-/// Why the watcher recycled the server in place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RecycleReason {
     Exceeded,
     Abandoned,
 }
 
-/// A connection that arrived while a request ran, with its request.
 pub(super) struct Held {
     pub stream: UnixStream,
     pub bytes: Vec<u8>,
     pub fds: Vec<OwnedFd>,
 }
 
-/// What a watcher hands back when its request ends.
 pub(super) struct Watched {
-    /// The connections still waiting, in arrival order.
     pub held: VecDeque<Held>,
-    /// A client asked the server to stop.
     pub stopped: bool,
 }
 
-/// The watcher of the request being served.
 pub(super) struct Watch {
     end: mpsc::Sender<()>,
     thread: std::thread::JoinHandle<Watched>,
 }
 impl Watch {
-    /// Watch the request being served, whose client is `client`, with the
-    /// connections already waiting in `held`.
     pub(super) fn start(
         listener: RawFd,
         held: VecDeque<Held>,
@@ -194,7 +149,6 @@ impl Watch {
         Ok(Self { end, thread })
     }
 
-    /// The request ended: what the watcher holds.
     pub(super) fn end(self) -> Watched {
         let _ = self.end.send(());
         self.thread.joined()
@@ -279,7 +233,6 @@ where
     }
 }
 
-/// The process's CPU time so far, every thread's, user and system.
 fn cpu_time() -> Duration {
     // SAFETY: getrusage fills the struct it is given.
     let usage = unsafe {
@@ -291,25 +244,19 @@ fn cpu_time() -> Duration {
     time(usage.ru_utime) + time(usage.ru_stime)
 }
 
-/// What a server hands its next image.
 #[derive(Serialize, Deserialize)]
 struct Inherit {
     toolchain: Toolchain,
     listener: RawFd,
     lock: RawFd,
-    /// Each launched client's connection, with its scratch lock and path.
     launched: Vec<(RawFd, Option<(RawFd, Vec<u8>)>)>,
 }
 
-/// The server's next image, made ready before its request runs so that
-/// recycling only answers and executes.
 pub(super) struct Recycle {
     executable: CString,
     argv: Vec<CString>,
     env: Vec<CString>,
-    /// The descriptors the next image keeps.
     keep: Vec<RawFd>,
-    /// The server's own standard descriptors.
     own: [RawFd; 3],
     directory: CString,
     exceeded: Option<Vec<u8>>,
@@ -374,9 +321,6 @@ impl Recycle {
         })
     }
 
-    /// The request passed its explicit CPU budget or its client disconnected
-    /// unanswered: answer where needed, tell queued clients to reconnect, and
-    /// execute the next image. Holds the turn so the request cannot answer.
     fn trigger(
         &self,
         reason: RecycleReason,
@@ -429,7 +373,6 @@ impl Recycle {
     }
 }
 
-/// What a previous image of this server handed over.
 pub(super) struct Inherited {
     pub toolchain: Toolchain,
     pub listener: UnixListener,
@@ -437,8 +380,6 @@ pub(super) struct Inherited {
     pub launched: Vec<(UnixStream, Option<Scratch>)>,
 }
 
-/// Take what a previous image of this server left, if this image is one's
-/// successor, and remove its variable from the environment.
 pub(super) fn inherited() -> Option<Inherited> {
     let value = std::env::var_os(INHERIT_VARIABLE)?;
     // SAFETY: the server reads and writes the environment from its serving
@@ -490,8 +431,6 @@ mod tests {
         }
     }
 
-    /// T4 supervision law: a compile longer than the old 300 s default CPU
-    /// budget is NOT killed when `HIRSEL_RESIDENT_CPU_SECONDS` is unset.
     #[test]
     fn compile_longer_than_old_300s_budget_is_not_killed() {
         let (_dir, listener) = test_listener();
@@ -514,7 +453,6 @@ mod tests {
                 turn,
                 ended,
                 move || {
-                    // Advance fake CPU clock by 120 s on every poll tick.
                     let step = ticks_clock.fetch_add(1, Ordering::Relaxed);
                     Duration::from_secs(step * 120)
                 },
@@ -525,7 +463,6 @@ mod tests {
             )
         });
 
-        // Wait until the fake clock has passed 600 CPU seconds (2x the old 300 s kill).
         while ticks.load(Ordering::Relaxed) < 6 {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -539,8 +476,6 @@ mod tests {
         );
     }
 
-    /// Explicit opt-in `HIRSEL_RESIDENT_CPU_SECONDS` still stops a request
-    /// once its fake CPU clock reaches the configured bound.
     #[test]
     fn explicit_cpu_budget_triggers_on_fake_clock() {
         let (_dir, listener) = test_listener();
@@ -576,8 +511,6 @@ mod tests {
         assert_eq!(*recycled.lock().unwrap(), Some(RecycleReason::Exceeded));
     }
 
-    /// A non-test client disconnecting before its request is answered triggers
-    /// an in-place recycle so queued clients are not wedged behind dead work.
     #[test]
     fn abandoned_client_disconnect_triggers_recycle_and_prunes_dead_waiters() {
         let (_dir, listener) = test_listener();

@@ -79,7 +79,6 @@ pub(super) struct Proxy {
     stop: Option<Arc<AtomicBool>>,
 }
 
-/// What a public listener serves: one member, or a dev edge's routes.
 #[derive(Clone)]
 pub(super) enum Front {
     Member(SocketAddr, session::Current, Option<DevChannel>),

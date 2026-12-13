@@ -204,11 +204,6 @@ fn an_authority_refusal_sits_on_the_ceiling_it_exceeds() {
     client.shutdown(3);
 }
 
-// HCFG-VALIDATE-6: `hirsel data check` and the editor read a document through
-// one shared check. Every case below runs both and holds them to the same
-// hand-derived (code, span) oracle, so a drift between the CLI and the editor
-// (a different schema, budget, or root resolution) fails here.
-
 const ORDERS: &str = "/// One order site.\n@validate(check_site)\ntype Site {\n    /// The site name.\n    name: String,\n    retries: u64,\n}\n\nfn check_site(s: Site, mut c: std.data.Check[Site]) -> () {\n    if s.retries > 8 {\n        let at = std.data.path(s, \"retries\")\n        std.data.issue(mut c, \"site.retries.range\", \"Use at most 8 retries\", at, None)\n    }\n}\n\npub fn site_schema() -> std.data.Witness[Site] { std.data.witness(\"orders_v1\") }\n";
 
 fn orders_manifest(name: &str) -> String {
@@ -218,7 +213,6 @@ fn orders_manifest(name: &str) -> String {
     )
 }
 
-/// An LSP position of a byte offset in a multi-line text, in UTF-16 units.
 fn position(text: &str, offset: usize) -> serde_json::Value {
     let line_start = text[..offset].rfind('\n').map_or(0, |at| at + 1);
     json!({
@@ -227,14 +221,11 @@ fn position(text: &str, offset: usize) -> serde_json::Value {
     })
 }
 
-/// The span of the `nth` occurrence of `needle`, or the empty span just
-/// before it when `empty`.
 fn span(text: &str, needle: &str, nth: usize, empty: bool) -> (usize, usize) {
     let start = text.match_indices(needle).nth(nth).unwrap().0;
     (start, if empty { start } else { start + needle.len() })
 }
 
-/// `hirsel data check --json` of `file`, exiting with `status`.
 fn data_check(
     root: &std::path::Path,
     file: &std::path::Path,
@@ -326,8 +317,6 @@ fn data_check_applies_lock_row_semantics() {
     assert_eq!(report["verdict"], "valid");
 }
 
-/// Hold the CLI report and the editor's diagnostics of one document to the
-/// same expected issues: (code, byte span) in the document.
 fn agree(
     cli: &serde_json::Value,
     editor: &serde_json::Value,
@@ -396,11 +385,6 @@ fn agree(
     assert_eq!(from_editor, want, "{editor}");
 }
 
-/// Catches: a registered root read with a different schema, budget or span
-/// table in the editor than in `hirsel data check`; a rule issue, a renamed
-/// field, or a Unicode/CRLF document positioned differently by the two; an
-/// unsaved schema edit ignored by the editor; and hover or definition that
-/// do not follow the schema's own declarations.
 #[test]
 fn registered_root_cli_and_editor_agree() {
     let temp = tempfile::tempdir().unwrap();
@@ -453,8 +437,6 @@ fn registered_root_cli_and_editor_agree() {
         let editor = client.diagnostics(&doc, Some(version));
         agree(&report, &editor, text, expected);
     }
-    // The CLI's line and character column of the CRLF case, by hand: line 3,
-    // after four spaces and `retries: `.
     let report = data_check(&root, &doc, &[], 1);
     assert_eq!(
         (
@@ -464,7 +446,6 @@ fn registered_root_cli_and_editor_agree() {
         (&json!(3), &json!(14))
     );
 
-    // Hover and definition read the schema's own declaration.
     client.change(&doc, 10, json!([{"text": valid}]));
     assert_eq!(client.diagnostics(&doc, Some(10)), json!([]));
     let on_name = json!({"textDocument": {"uri": file_uri(&doc)}, "position": position(valid, valid.find("name").unwrap() + 1)});
@@ -474,7 +455,6 @@ fn registered_root_cli_and_editor_agree() {
     assert!(value.ends_with("The site name."), "{hover}");
     client.request(3, "textDocument/definition", on_name.clone());
     let target = client.response(3);
-    // The field declaration, not the word in its doc comment.
     let (start, _) = span(ORDERS, "name:", 0, false);
     let end = start + "name".len();
     assert_eq!(
@@ -483,8 +463,6 @@ fn registered_root_cli_and_editor_agree() {
         "{target}"
     );
 
-    // An unsaved schema rename and the document edit that follows it: the
-    // editor reads the schema text it holds, not the file.
     client.open(&schema, ORDERS);
     let renamed_schema = ORDERS.replace("    name: String", "    title: String");
     client.change(&schema, 2, json!([{"text": renamed_schema}]));
@@ -509,9 +487,6 @@ fn registered_root_cli_and_editor_agree() {
     client.shutdown(5);
 }
 
-/// The last diagnostics published for `doc` before query `id` (a hover on
-/// it) is answered: queries wait for the current generation, so this is
-/// the current generation's publication.
 fn settled(client: &mut Client, doc: &std::path::Path, id: u64) -> serde_json::Value {
     let at =
         json!({"textDocument": {"uri": file_uri(doc)}, "position": {"line": 0, "character": 0}});
@@ -528,10 +503,6 @@ fn settled(client: &mut Client, doc: &std::path::Path, id: u64) -> serde_json::V
     }
 }
 
-/// Catches: a broken schema package, an ambiguous registration, or a
-/// document with no workspace answered with some schema anyway (a stale or
-/// guessed verdict) instead of its own refusal, in either tool; and
-/// `--package` not selecting among owners through the real loader.
 #[test]
 fn unresolved_and_unavailable_roots_cli_and_editor_agree() {
     let temp = tempfile::tempdir().unwrap();
@@ -539,7 +510,6 @@ fn unresolved_and_unavailable_roots_cli_and_editor_agree() {
     let valid = "orders_v1.Site(name: \"north\", retries: 3)\n";
     let head = |text: &str| span(text, "orders_v1.Site", 0, false);
 
-    // Two members register the same root.
     let shared = root.join("shared");
     write(
         &shared.join("hirsel.hcfg"),
@@ -556,11 +526,9 @@ fn unresolved_and_unavailable_roots_cli_and_editor_agree() {
     let ambiguous = shared.join("site.hcfg");
     write(&ambiguous, valid);
 
-    // A root no workspace can register.
     let loose = root.join("loose").join("site.hcfg");
     write(&loose, valid);
 
-    // A schema package that does not check.
     let broken = root.join("broken");
     write(
         &broken.join("hirsel.hcfg"),
@@ -591,8 +559,6 @@ fn unresolved_and_unavailable_roots_cli_and_editor_agree() {
     client.shutdown(2);
 }
 
-/// Catches: a built-in root that drifts between the CLI and the editor, and
-/// hover or definition that stop reading the shipped schema source.
 #[test]
 fn built_in_root_cli_and_editor_agree() {
     let temp = tempfile::tempdir().unwrap();
@@ -628,7 +594,6 @@ fn built_in_root_cli_and_editor_agree() {
     let location = &target["result"][0];
     let path = super::super::documents::file_path(location["uri"].as_str().unwrap()).unwrap();
     let shipped = fs::read_to_string(&path).unwrap();
-    // The field's own name, not the word in its doc comment.
     let start = shipped.find("routes:").unwrap();
     let end = start + "routes".len();
     assert_eq!(
@@ -640,11 +605,6 @@ fn built_in_root_cli_and_editor_agree() {
     client.shutdown(4);
 }
 
-/// The law: a later version's verdict is never replaced by an earlier
-/// one's. Version N is valid and N+1 is invalid, sent back to back; the last
-/// publication before a later query is answered must be N+1's failure. A
-/// server that published N's success after N+1's failure fails here.
-/// Also: a query queued behind a running check is cancelled with -32800.
 #[test]
 fn registered_root_later_failure_is_never_replaced_by_earlier_success() {
     let temp = tempfile::tempdir().unwrap();
@@ -664,7 +624,6 @@ fn registered_root_later_failure_is_never_replaced_by_earlier_success() {
     client.request(1, "initialize", json!({}));
     assert!(client.response(1)["result"].is_object());
     client.open(&doc, invalid);
-    // Queued behind the first (cold) check of the schema package.
     let query = json!({"textDocument": {"uri": file_uri(&doc)}, "position": position(valid, 1)});
     client.request(2, "textDocument/hover", query.clone());
     client.notify("$/cancelRequest", json!({"id": 2}));

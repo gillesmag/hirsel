@@ -12,7 +12,6 @@ fn two_concurrent_signed_versions_match_own_sidecar_across_archive_and_homebrew_
         write_trust_files(scratch.path(), &root_pair, &signer_pair, "*");
     let source_root = make_test_source_root(scratch.path());
 
-    // Version A: extracted release archive layout (`releases/v0.4.6-pre/hirsel`).
     let prefix_a = scratch.path().join("releases/v0.4.6-pre");
     fs::create_dir_all(prefix_a.join("core-packages")).unwrap();
     fs::write(
@@ -41,8 +40,6 @@ fn two_concurrent_signed_versions_match_own_sidecar_across_archive_and_homebrew_
     )
     .unwrap();
 
-    // Version B: Homebrew keg layout (`Cellar/hirsel/0.4.7-pre/libexec/hirsel`)
-    // invoked via symlink (`brew/bin/hirsel -> ../Cellar/hirsel/0.4.7-pre/libexec/hirsel`).
     let prefix_b = scratch.path().join("Cellar/hirsel/0.4.7-pre/libexec");
     fs::create_dir_all(prefix_b.join("core-packages")).unwrap();
     fs::write(
@@ -76,7 +73,6 @@ fn two_concurrent_signed_versions_match_own_sidecar_across_archive_and_homebrew_
     let brew_symlink = brew_bin.join("hirsel");
     std::os::unix::fs::symlink(prefix_b.join("hirsel"), &brew_symlink).unwrap();
 
-    // Both binaries resolve to their own physical root (following the Homebrew symlink).
     let bin_a = fs::canonicalize(prefix_a.join("hirsel")).unwrap();
     let bin_b = fs::canonicalize(&brew_symlink).unwrap();
     assert_eq!(bin_a, prefix_a.join("hirsel"));
@@ -128,7 +124,6 @@ fn two_concurrent_signed_versions_match_own_sidecar_across_archive_and_homebrew_
     assert_eq!(dump_a.release, "v0.4.6-pre");
     assert_eq!(dump_b.release, "v0.4.7-pre");
 
-    // Swapped-version sidecar (Version A's sidecar presented to Version B) -> release_mismatch (exit 1).
     let swapped = VerifiedSidecar::open_verified(
         &prefix_a.join("share/hirsel/docs"),
         &tag_b,
@@ -145,7 +140,6 @@ fn two_concurrent_signed_versions_match_own_sidecar_across_archive_and_homebrew_
     );
     assert_eq!(swapped_doc["error"]["code"], "release_mismatch");
 
-    // Tampered manifest signature -> integrity_failure (exit 6).
     let tampered_dir = scratch.path().join("tampered-docs");
     fs::create_dir_all(&tampered_dir).unwrap();
     let mut envelope: serde_json::Value =
@@ -173,7 +167,6 @@ fn two_concurrent_signed_versions_match_own_sidecar_across_archive_and_homebrew_
     );
     assert_eq!(tampered_doc["error"]["code"], "integrity_failure");
 
-    // Corrupt non-JSON manifest -> integrity_failure (exit 6).
     let corrupt_dir = scratch.path().join("corrupt-docs");
     fs::create_dir_all(&corrupt_dir).unwrap();
     fs::write(corrupt_dir.join("manifest.v1"), b"{corrupt-not-json").unwrap();
@@ -189,7 +182,6 @@ fn two_concurrent_signed_versions_match_own_sidecar_across_archive_and_homebrew_
     );
     assert_eq!(corrupt_doc["error"]["code"], "integrity_failure");
 
-    // Missing sidecar -> missing_file (exit 66).
     let missing_dir = scratch.path().join("missing-docs");
     fs::create_dir_all(&missing_dir).unwrap();
     let missing =

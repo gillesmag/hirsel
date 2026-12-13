@@ -1,4 +1,3 @@
-//! The capped module worker receives its host's typed export selection on stdin.
 use super::{CheckRequest, Driver, Meter, NativeOptions, Outcome, conclude, output};
 use hirsel_core_ids::module_build::{ExportSelection, ModuleBuild};
 use hirsel_core_layout::OutputKind;

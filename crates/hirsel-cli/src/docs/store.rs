@@ -1,9 +1,3 @@
-//! Verified offline reader for the signed `share/hirsel/docs/manifest.v1` sidecar.
-//!
-//! Verifies the Ed25519 signature, release tag, and physical compiler binary SHA-256
-//! BEFORE reading or decompressing any `.zst` blob. Enforces `O_NOFOLLOW`, exact
-//! compressed size, SHA-256 digest, and bounded zstd decompression (`hirsel_zstd`).
-
 use super::{DOCS_CORPUS_SCHEMA, DocsIndex, DocsSectionData};
 use hirsel_core_driver::installation::Installed;
 use hirsel_distribution::{
@@ -17,20 +11,13 @@ use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 
-/// Distinct offline failure categories for sidecar lookup and verification.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocsError {
-    /// Sidecar manifest or installed prefix is absent.
     Missing(String),
-    /// Sidecar is validly signed, but belongs to a different release tag or compiler binary.
     Mismatch(String),
-    /// Sidecar signature, trust scope, hash, bounds, symlink policy, or zstd stream is invalid.
     Integrity(String),
-    /// Requested document ID or section anchor does not exist in the verified sidecar.
     NotFound(String),
-    /// Invalid CLI arguments or unsafe destination path.
     Invalid(String),
-    /// Local filesystem I/O failure.
     Io(String),
 }
 
@@ -73,7 +60,6 @@ impl fmt::Display for DocsError {
 
 impl std::error::Error for DocsError {}
 
-/// An authenticated, version-matched offline docs sidecar directory.
 pub struct VerifiedSidecar {
     pub docs_dir: PathBuf,
     pub manifest: DocsManifest,
@@ -81,9 +67,6 @@ pub struct VerifiedSidecar {
 }
 
 impl VerifiedSidecar {
-    /// Discover the running compiler's `Installed.root` (resolving Homebrew and launcher
-    /// symlinks through the kernel executable path) and verify `share/hirsel/docs/manifest.v1`
-    /// under the compiled-in release trust anchor.
     pub fn open_current() -> Result<Self, DocsError> {
         let executable = hirsel_host_tools::compiler_executable()
             .map_err(|e| DocsError::Io(format!("locate running compiler: {e}")))?;
@@ -106,7 +89,6 @@ impl VerifiedSidecar {
         Self::open_verified(&installed.docs_dir(), &tag, compiler_sha256, &trust)
     }
 
-    /// Open and verify `docs_dir/manifest.v1` against caller-supplied trust and compiler identity.
     pub fn open_verified(
         docs_dir: &Path,
         expected_tag: &Tag,
@@ -130,7 +112,6 @@ impl VerifiedSidecar {
         })
     }
 
-    /// Verify exact compressed size and SHA-256 of `blob` BEFORE bounded zstd decompression.
     pub fn read_blob(&self, blob: &DocsBlob) -> Result<Vec<u8>, DocsError> {
         let path = self.contained_path(&blob.path)?;
         let compressed = read_regular_nofollow(&path, blob.compressed_bytes, &blob.path)?;
@@ -172,7 +153,6 @@ impl VerifiedSidecar {
         Ok(decoded)
     }
 
-    /// Verify, decompress, and decode `index.zst`.
     pub fn load_index(&self) -> Result<DocsIndex, DocsError> {
         let raw = self.read_blob(&self.manifest.index)?;
         let index: DocsIndex = serde_json::from_slice(&raw)
@@ -186,7 +166,6 @@ impl VerifiedSidecar {
         Ok(index)
     }
 
-    /// Verify, decompress, and decode one named section bundle (`guides`, `specs`, `rules`, `symbols`).
     pub fn load_section(&self, section_id: &str) -> Result<DocsSectionData, DocsError> {
         let section = self
             .manifest
@@ -213,7 +192,6 @@ impl VerifiedSidecar {
                 "docs blob path escapes sidecar root: {relative}"
             )));
         }
-        // Reject symlinked intermediate directories under docs_dir (e.g. `sections`).
         let mut cursor = self.docs_dir.clone();
         let parts: Vec<_> = rel.components().collect();
         for part in &parts[..parts.len().saturating_sub(1)] {

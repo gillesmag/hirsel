@@ -1,8 +1,5 @@
 use super::*;
 
-// ---------------------------------------------------------------------------------------------
-// Syntax access.
-
 #[derive(Clone, Copy)]
 pub(super) struct Src<'a> {
     pub(super) item: Item<'a>,
@@ -38,7 +35,6 @@ impl<'a> Src<'a> {
             .map(|t| self.item.tree.token_text(self.item.text, t))
             .unwrap_or("")
     }
-    /// The source from a node's start up to (excluding) another node's start, whitespace-collapsed.
     pub(super) fn header(&self, from: NodeId, upto: u32) -> String {
         let (a, _) = self.span(from);
         let o = self.item.file_offset as usize;
@@ -55,16 +51,12 @@ impl<'a> Src<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Module model: types and function signatures from the syntax of the extracted file.
-
 pub(super) struct TypeInfo<'a> {
     pub(super) name: String,
     pub(super) src: Src<'a>,
     pub(super) root: NodeId,
     pub(super) generics: Vec<String>,
     pub(super) body: TypeBody,
-    /// (file rank in the module, the extracted file 0; item index).
     pub(super) order: (usize, usize),
 }
 
@@ -89,11 +81,8 @@ pub(super) struct ParamInfo {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum State {
-    /// The store transaction: `Hirsel.store.Tx <tables data>`.
     Tx,
-    /// A `mut` parameter of another type, which becomes the state.
     Param(String),
-    /// Any state (`{S : Type}`): a fallible function that touches none.
     Generic,
 }
 
@@ -105,10 +94,8 @@ pub(super) struct FnInfo<'a> {
     pub(super) generics: Vec<String>,
     pub(super) params: Vec<ParamInfo>,
     pub(super) result: Option<NodeId>,
-    /// `Some(state)` when the function returns `Result` and runs in `Hirsel.Prog`.
     pub(super) prog: Option<State>,
     pub(super) order: usize,
-    /// Parts of the declaration extraction has no rule for (`waits`, ..).
     pub(super) refusals: Vec<String>,
 }
 
@@ -116,7 +103,6 @@ pub(super) struct ModuleInfo<'a> {
     pub(super) prefix: String,
     pub(super) types: BTreeMap<String, TypeInfo<'a>>,
     pub(super) fns: BTreeMap<String, FnInfo<'a>>,
-    /// Constructor name -> (Lean name, arity or None for a record constructor, owning type).
     pub(super) ctors: BTreeMap<String, (String, Option<usize>, String)>,
     pub(super) tables: Option<String>,
 }
@@ -316,7 +302,6 @@ impl<'a> ModuleInfo<'a> {
         })
     }
 
-    /// Local type names a type expression names.
     pub(super) fn type_refs(&self, src: Src, n: NodeId, out: &mut BTreeSet<String>) {
         src.walk(n, &mut |m| {
             if src.kind(m) == K::TypePath && self.types.contains_key(src.text(m)) {

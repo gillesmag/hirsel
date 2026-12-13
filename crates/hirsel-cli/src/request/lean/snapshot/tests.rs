@@ -34,8 +34,6 @@ b0(v0: u64):
 }
 ";
 
-/// Lost or altered layout rows, code operands and source positions are all
-/// observable even when both the original and the damaged wire decode.
 #[test]
 fn checked_snapshot_preserves_recipes_control_flow_and_sites() {
     let mut module = text::parse(TEXT).unwrap();

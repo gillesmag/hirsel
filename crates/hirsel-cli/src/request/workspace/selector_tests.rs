@@ -35,7 +35,6 @@ fn workspace_selectors_run_the_requested_bodies() {
                 "@test fn {name}(out: Stdout) -> Result[(), ()] waits {{\n    \
                  result.unwrap(stdout.write(out, \"{package}@{major}/checks/{name}\\n\"))\n    Ok(())\n}}\n"
             )).collect::<Vec<_>>().concat();
-            // `helper` is a definition that is not a test.
             let body = format!("{body}fn helper() -> u64 {{ 2u64 }}\n");
             law.write(&format!("work/{dir}/checks.hirsel"), body);
         }
@@ -126,8 +125,6 @@ fn workspace_selectors_run_the_requested_bodies() {
             }
             let filtered = if multi { &[A, B, C][..] } else { &[A, B][..] };
             run(locked, &["--filter", "/checks/selected_"], filtered, 0, "");
-            // A member the filter misses is skipped; only a filter that misses
-            // every member is a refusal.
             run(locked, &["--filter", "selected_two"], &[B], 0, "");
             run(
                 locked,
@@ -291,8 +288,6 @@ fn workspace_selectors_report_plans_and_verdicts() {
                 row("child", child, Some(37)),
             ],
         ),
-        // bug: a repeated --filter kept only its last value (lane 4489), so
-        // root_test was dropped. Repeated filters select their union (cli.md).
         (
             &["--filter", "root_test", "--filter", "child_test"][..],
             vec![
@@ -378,8 +373,6 @@ fn workspace_selectors_report_plans_and_verdicts() {
         err.contains("--filter \"absent\" matches no test of local/child@1"),
         "{err}"
     );
-    // bug: a mistyped filter beside one that matches passed unnoticed. Each
-    // filter must match a test, in the workspace or the one package (cli.md).
     for (args, refusal) in [
         (
             &["work", "--workspace", "--list", "--json"][..],
@@ -551,7 +544,6 @@ fn workspace_selectors_report_plans_and_verdicts() {
         .join("hirsel")
         .canonicalize()
         .unwrap();
-    // Use the installed launch recipe and a private pass store to exercise reuse.
     let installed = |options: &[&str]| {
         let output = std::process::Command::new(&compiler)
             .args([

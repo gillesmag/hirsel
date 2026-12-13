@@ -31,7 +31,6 @@ pub(super) struct Input {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal: Option<hirsel_core_ids::CodegenProfile>,
     pub failed: Option<Vec<Selection>>,
-    /// Each logical binding has a private subtree under fixtures/.
     pub fixtures: BTreeSet<String>,
     pub directories: BTreeSet<String>,
     pub files: Vec<Entry>,

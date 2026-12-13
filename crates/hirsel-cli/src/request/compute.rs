@@ -1,4 +1,3 @@
-//! Select and build the freestanding product for both the CLI and SDK.
 use super::*;
 use crate::definition_path;
 use hirsel_config_schema::install_layout;
@@ -216,8 +215,6 @@ fn build_selected(
     }
 }
 
-/// The state type a request names: `--state`, else the selected member's
-/// manifest `compute_state`.
 fn declared_state(
     written: Option<String>,
     workspace: Option<&Workspace>,
@@ -232,8 +229,6 @@ fn declared_state(
     Ok(package.compute_state.as_ref().map(ToString::to_string))
 }
 
-/// A state that names no definition is refused as the admission refuses a
-/// definition that is no type, under the manifest field's name.
 fn resolve_state(
     written: Option<String>,
     request: &CheckRequest,
@@ -319,7 +314,6 @@ fn prepare(
         return Err("compute forbids launch grants and recording".into());
     }
     let package = app.package.package.clone();
-    // The package declares the profile. An omitted field takes its schema default.
     let declared =
         (app.launch.compute.clone()).unwrap_or_else(hirsel_config_schema::pkg_v1::Compute::omitted);
     let profile = ComputeProfile {

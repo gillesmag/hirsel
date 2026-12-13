@@ -88,7 +88,6 @@ impl EditorSnapshot {
             labels: BTreeMap::new(),
         };
 
-        // Fill the cursor token and ask the same lexical visitor that resolves a check.
         let syntax = &file.syntax;
         let owner = syntax
             .items()
@@ -431,9 +430,6 @@ impl Query<'_> {
             DefinitionKind::Type => 7,
             DefinitionKind::Clone => return,
         };
-        // Locals and parameters come first, this module's items next, and
-        // imported or std items last; `sort_text` puts that rank before the
-        // name so the editor's alphabetical tie-break stays within a rank.
         let rank = if def.site.module == self.module { 1 } else { 2 };
         let mut label = json!({"label": name, "kind": kind, "sortText": sort_text(rank, name)});
         if let Some(source) = def.site.source

@@ -88,7 +88,7 @@ pub(super) struct Output<'a> {
     pub(super) checked_definitions: usize,
     pub(super) rechecked: usize,
     pub(super) source_bytes: usize,
-    /// Diagnostics live at top-level `Envelope.diagnostics` (`G-99`), never duplicated in `result`.
+    // Diagnostics live at top-level `Envelope.diagnostics`, never duplicated in `result`.
     #[serde(skip)]
     pub(super) diagnostics: Vec<hirsel_core_driver::Diagnostic>,
     #[serde(skip)]
@@ -99,8 +99,6 @@ pub(super) struct Output<'a> {
     pub(super) native: Option<BuildProduct>,
     #[serde(skip)]
     pub(super) module_unsupported: Option<String>,
-    /// The applier's report of a `hirsel fix` request; its document carries it
-    /// beside this record.
     #[serde(skip)]
     pub(super) fix: Option<&'a hirsel_core_driver::diagnostics::apply::Report>,
     #[serde(skip)]
@@ -182,7 +180,6 @@ impl<'a> Output<'a> {
                     .and_then(|r| r.instances.as_ref().err())
                     .filter(|e| e.resource_instance().is_none())
                     .map(|e| match e {
-                        // A PROG-6 refusal is its own line (`target.unsupported`).
                         hirsel_core_driver::InstanceStop::Unsupported(_) => e.to_string(),
                         _ => format!("instances: {e}"),
                     })
@@ -343,7 +340,6 @@ pub(super) fn admit_target(target: &str, output: OutputKind) -> Result<(), Strin
         .map_err(|reason| format!("{}: {reason}", target.triple()))
 }
 
-/// Concurrent requests share keyed artifacts, but launch from private paths.
 pub(super) fn launch_scratch(
     store: &hirsel_store::Store,
     command: &str,
@@ -462,7 +458,6 @@ pub(super) fn validate_target_and_flags(
             flags.logical_charge_report.is_some(),
             "--logical-charge-report",
         ),
-        // A module is its development units; the release recipe is not one yet.
         (output == OutputKind::Module && flags.release, "--release"),
     ] {
         if enabled {
@@ -474,9 +469,6 @@ pub(super) fn validate_target_and_flags(
     Ok(())
 }
 
-/// Answer a request from its record: render the value for this request,
-/// write a build's stored executable to its output, and finish as a checked
-/// request does.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn answer_hit(
     hit: &hirsel_core_driver::request_record::Hit,
@@ -643,7 +635,6 @@ pub(super) fn emit_product(command: &str, value: serde_json::Value, rebuilt: boo
     }
 }
 
-/// The backend recorded by the recipe.
 pub(super) fn recipe_backend(
     recipe: hirsel_core_ir::release_recipe::Backend,
     flag: Option<Backend>,

@@ -72,10 +72,8 @@ struct Member {
     arguments: Vec<DevArgument>,
 }
 
-/// A served dev edge: one listener whose request paths reach members.
 struct Edge {
     name: String,
-    /// Path prefix to the dev member it reaches.
     routes: Vec<(String, String)>,
 }
 
@@ -143,7 +141,6 @@ fn plan(
     if places.is_empty() {
         return Err("workspace dev declares no Places".into());
     }
-    // Resolve the declared workspace before following any member spelling.
     let workspace = hirsel_pkg::package_workspace::Workspace::discover_for(&root, false)?
         .ok_or("dev requires a workspace")?;
     let all = selected.is_empty();

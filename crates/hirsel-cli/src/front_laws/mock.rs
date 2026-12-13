@@ -1,4 +1,3 @@
-//! Local loopback mock HTTP DNS providers for Cloudflare v4 and Route 53 laws.
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};

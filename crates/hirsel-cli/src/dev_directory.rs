@@ -42,8 +42,6 @@ impl Locator {
     }
 }
 
-/// An allocated generation directory under `.hirsel-dev/gen/<n>/`.
-/// Discarded on drop unless `keep` persists it into `state.json`.
 pub(super) struct Generation<'a> {
     directory: &'a Directory,
     number: u64,
@@ -401,7 +399,6 @@ impl Directory {
         self.root.join("gen").join(number.to_string()).join("place")
     }
 
-    /// The executable a packed generation installs from, built only for that install.
     pub(super) fn executable(&self, number: u64) -> PathBuf {
         self.root
             .join("gen")
@@ -409,13 +406,10 @@ impl Directory {
             .join("install")
     }
 
-    /// The code store that holds the releases of dev's Place modules.
     pub(super) fn code(&self) -> PathBuf {
         self.root.join("code")
     }
 
-    /// Persists a migrating generation's image and parent directories before
-    /// `state.json` records `pending` and `install` migrates the dev Store.
     pub(super) fn sync_image(&self, number: u64) -> io::Result<()> {
         let path = self.image(number);
         open_regular(&path, false)?.sync_all()?;
@@ -615,8 +609,6 @@ mod tests {
         let mut store = root.join("store");
         fs::create_dir(&store).unwrap();
 
-        // A path byte of 0x01 needs six bytes in JSON. On Linux the encoded
-        // record exceeds the old 16 KiB reader limit.
         let longest = libc::PATH_MAX as usize - 1;
         let mut remaining = longest - store.as_os_str().len();
         for parts in (1..=remaining.div_ceil(256)).rev() {

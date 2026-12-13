@@ -17,8 +17,6 @@ fn closing(kind: TokenKind) -> Option<TokenKind> {
     }
 }
 
-/// Find the innermost open call at the cursor. Only commas at that call's
-/// delimiter depth advance its argument, even in an unfinished document.
 pub(super) fn call(tokens: &[Token], cursor: u32) -> Option<(Span, usize)> {
     use TokenKind::*;
     let mut frames = Vec::<Frame>::new();
@@ -67,7 +65,6 @@ pub(super) fn call(tokens: &[Token], cursor: u32) -> Option<(Span, usize)> {
         .find_map(|frame| (frame.closing == RParen).then_some((frame.callee?, frame.commas)))
 }
 
-/// Turn the compiler's written declaration signature into LSP parameter labels.
 pub(super) fn help(signature: &str, argument: usize, label_offsets: bool) -> Option<Value> {
     use TokenKind::*;
     let lexed = lex(signature, &mut Symbols::default());

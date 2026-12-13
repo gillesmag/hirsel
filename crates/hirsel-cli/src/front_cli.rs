@@ -1,4 +1,3 @@
-//! Front DNS A/AAAA record reconciliation using the host's configured `host.certs.dns` provider.
 mod providers;
 
 use crate::launch_settings;

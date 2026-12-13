@@ -1,10 +1,3 @@
-//! `//>` inline watch expressions and `hirsel/eval` LSP requests.
-//!
-//! Watch comments (`//> <expr>`) are ordinary Hirsel line comments, so they
-//! never affect builds or `dev_build::source_layout`. In the LSP, each watch
-//! comment evaluates against a live `hirsel dev` session (when one is running
-//! for the file's package) or pure in-process via `EditorSession`'s warm
-//! `Driver` and `std_image`, cached by `(expr, closure_hash)`.
 use super::inlay_hints::Hint;
 use super::snapshot::EditorSnapshot;
 use crate::eval::{EvalWireReply, EvalWireRequest, eval_in_editor};
@@ -16,14 +9,12 @@ use std::sync::Arc;
 
 const CACHE_CAP: usize = 256;
 
-/// One `//> <expr>` watch comment found in a `.hirsel` source file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct WatchComment {
     pub(super) end_offset: u32,
     pub(super) expr: String,
 }
 
-/// Extract every `//> <expr>` line from `source` with its end-of-line byte offset.
 pub(super) fn parse_watches(source: &str) -> Vec<WatchComment> {
     let mut out = Vec::new();
     let mut offset = 0usize;
@@ -47,7 +38,6 @@ pub(super) fn parse_watches(source: &str) -> Vec<WatchComment> {
     out
 }
 
-/// Content-addressed cache for pure watch evaluations so unchanged watches cost 0 ms.
 #[derive(Default)]
 pub(super) struct WatchCache {
     entries: BTreeMap<(ContentHash, String), String>,
@@ -99,8 +89,6 @@ fn overlay_digest(
     ContentHash::of_parts("hirsel.lsp.watch.v1", slices)
 }
 
-/// Evaluate all `//>` watch comments in open `.hirsel` files and attach their
-/// inline hints to `snapshot.hints`.
 pub(super) fn populate_watch_hints(
     driver: &mut Driver,
     std_image: &mut Option<Arc<CoreImage>>,
@@ -203,7 +191,6 @@ pub(super) fn populate_watch_hints(
     }
 }
 
-/// Handle custom LSP request `hirsel/eval`.
 pub(super) fn eval_request(
     compiler: hirsel_core_ids::CompilerIdentity,
     path: &Path,

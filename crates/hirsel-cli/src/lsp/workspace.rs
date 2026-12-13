@@ -213,15 +213,12 @@ pub(super) struct EditorSession {
     watches: super::watch::WatchCache,
     scratch: BTreeMap<PathBuf, tempfile::TempDir>,
     resolutions: BTreeMap<PathBuf, (Captured, Arc<Resolution>)>,
-    /// The shipped built-in schema sources, placed read-only for hover and
-    /// definition, by module.
     built_in: Option<tempfile::TempDir>,
     built_in_sites: BTreeMap<String, BuiltIn>,
 }
 
 type BuiltIn = (Arc<Sites>, Vec<(PathBuf, &'static str)>);
 
-/// A config document whose root a workspace package registers.
 struct Registered {
     path: PathBuf,
     root: DocumentRoot,
@@ -418,8 +415,6 @@ impl EditorSession {
             }
             let root = workspace.directory.clone();
             active_roots.insert(root.clone());
-            // Frozen resolution checks the lock against the effective manifest
-            // graph before checking any source buffers.
             let mode = Mode::FROZEN;
             let lock_name = Lock::workspace_name(&workspace, true);
             let lock_path = root.join(lock_name);
@@ -823,8 +818,6 @@ impl EditorSession {
         Ok(product)
     }
 
-    /// The built-in module's schema sources, placed once per session outside
-    /// every workspace, and entered read-only in this snapshot.
     fn built_in_sites(
         &mut self,
         snapshot: &mut EditorSnapshot,
@@ -890,8 +883,6 @@ impl EditorSession {
 }
 
 impl EditorSnapshot {
-    /// Registered documents whose schema package cannot be read: each gets
-    /// its own diagnostic, never a previous generation's verdict.
     fn unavailable(&mut self, configs: &[Registered], why: &str) {
         for config in configs {
             self.diagnostics
@@ -899,8 +890,6 @@ impl EditorSnapshot {
         }
     }
 
-    /// Read a registered document with the witness its member's checked
-    /// product builds, over the editor's unsaved schema sources.
     fn read_registered(
         &mut self,
         resolved: &Resolution,
@@ -956,8 +945,6 @@ impl EditorSnapshot {
     }
 }
 
-/// The witness function a workspace registers for a document's root, read
-/// from the editor's text of its source when unsaved.
 fn registered_binding(
     workspace: &Workspace,
     snapshot: &EditorSnapshot,

@@ -1,7 +1,3 @@
-//! The Describe a live dev session's packed Place reported, for `hirsel sdk` and
-//! `hirsel call` against one of the session's generations. The session admitted
-//! and verified that release when it opened it, so the answer re-proves nothing a
-//! cold `pack_host --describe` would.
 use super::control::{at_socket, socket_path};
 use std::{
     io::{self, Read, Write},
@@ -13,14 +9,11 @@ use std::{
 
 type Error = Box<dyn std::error::Error>;
 
-/// The control request for the served Describe.
 pub(super) const REQUEST: &[u8] = b"describe";
 const IO_WAIT: Duration = Duration::from_secs(2);
 const NONE: u8 = 0;
 const SERVED: u8 = 1;
 
-/// The packed Place module a session serves: its module digest, its allowance and
-/// the encoded Describe its Place reported when it opened or published.
 #[derive(Clone)]
 pub(super) struct Served {
     pub(super) digest: [u8; 32],
@@ -28,7 +21,6 @@ pub(super) struct Served {
     pub(super) describe: Arc<[u8]>,
 }
 
-/// The control server's answer to [`REQUEST`].
 pub(super) fn answer(mut peer: UnixStream, served: Option<Served>) -> io::Result<()> {
     let Some(served) = served else {
         return peer.write_all(&[NONE]);
@@ -39,11 +31,6 @@ pub(super) fn answer(mut peer: UnixStream, served: Option<Served>) -> io::Result
     peer.write_all(&served.describe)
 }
 
-/// The Describe of the packed Place module at `module` with allowance `n_place`, from
-/// the live dev session whose generation it is. `None` when `module` is no dev
-/// generation, no session serves its package root, or the session serves it with
-/// another allowance: the caller then admits the release itself. A session that
-/// serves another release, or none, refuses: the module is not what it serves.
 pub(crate) fn describe(module: &Path, n_place: u64) -> Result<Option<Vec<u8>>, Error> {
     if crate::describe::packed_module_recipe(module).is_none() {
         return Ok(None);

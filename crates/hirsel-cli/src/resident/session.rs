@@ -1,15 +1,8 @@
-//! A `test` request's session over its connection (`docs/spec/cli.md`, "The
-//! resident compiler"): the server checks and builds each unit the client
-//! steps, on a thread of its own, and the client runs each launch it is
-//! handed. Units step at once, so each answer names its unit.
 use super::{Answer, CLIENT, Step, budget, exceeded, read_message, write_message};
 use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::Ordering;
 
-/// A test session's client: run each launch the server hands back here,
-/// then ask the server to finish. The request's exit status. The units step
-/// at once over the one connection; a reader hands each answer to its unit.
 pub(super) fn drive(
     stream: &mut UnixStream,
     plan: &hirsel_test_runner::test_run::Plan,
@@ -19,7 +12,6 @@ pub(super) fn drive(
     fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         mutex.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    /// The units waiting on their answer, until the server ends the session.
     #[derive(Default)]
     struct Waiting {
         units: std::collections::BTreeMap<usize, mpsc::Sender<Option<LaunchSpec>>>,
@@ -75,7 +67,6 @@ pub(super) fn drive(
                     Err(error) => break Err(error),
                 }
             };
-            // Each unit still waiting stops: the session has ended.
             let mut waiting = lock(&remote.waiting);
             waiting.closed = true;
             waiting.units.clear();
@@ -86,21 +77,13 @@ pub(super) fn drive(
         let finished = driven
             .and_then(|()| write_message(&mut writer, &serde_json::to_vec(&Step::Finish)?, &[]));
         if finished.is_err() {
-            // The server drops a session its client stops stepping.
             let _ = writer.shutdown(std::net::Shutdown::Write);
         }
         drop(writer);
-        // The server's last answer, or why none came.
         reading.join().expect("the session reader does not panic")
     })
 }
 
-/// Serve a test session on the connection of its request, under the
-/// client's descriptors and directory, until the client finishes it or hangs
-/// up (which drops it). Each unit the client steps steps on a thread of its
-/// own, so as many units build at once as the client runs. False when a step
-/// panicked: its client is answered 101, and the caller forgets what the
-/// session derived.
 pub(super) fn serve(session: hirsel_test_runner::test_run::TestSession) -> bool {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::atomic::AtomicBool;

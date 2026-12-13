@@ -1,6 +1,3 @@
-//! `hirsel prof`: read the command, its settings and the workspace, then hand
-//! the installed profiler (`libexec/hirsel/prof`) one job. The profiler owns
-//! sampling and the SQLite profile, so this binary links neither.
 use std::cell::Cell;
 use std::ffi::OsString;
 use std::fs::File;
@@ -19,9 +16,6 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 use crate::launch_settings::{Assignments, merge};
 
-/// The profiler samples through Linux perf events: only there can it copy a
-/// configurable number of stack bytes per sample and read a live process's
-/// resident size.
 const LINUX_SAMPLER: bool = match hirsel_core_driver::host::HOST_TARGET.os() {
     hirsel_core_layout::Os::Linux => true,
     hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => false,
@@ -192,8 +186,6 @@ impl Run {
         self.tasks || self.replay || self.mem.is_some()
     }
 
-    /// Launch `executable` under the profiler. The program's standard output
-    /// and error are `stdio`, or this process's own.
     pub(crate) fn capture(
         &self,
         executable: &Path,
@@ -293,7 +285,6 @@ pub(crate) fn attach(invocation: Request<AttachOption>) -> Result<()> {
     })
 }
 
-/// The installed profiler, set to run `job`.
 fn profiler(job: &Job) -> Result<Command> {
     // The request test harness is no installation; its parent passes the
     // built profiler.
@@ -313,7 +304,6 @@ fn profiler(job: &Job) -> Result<Command> {
     Ok(command)
 }
 
-/// Become the profiler for `job`: it prints, signals and exits as `hirsel`.
 fn hand_off(job: &Job) -> Result<()> {
     let error = profiler(job)?.exec();
     Err(format!("cannot start the profiler: {error}").into())

@@ -82,12 +82,10 @@ impl std::fmt::Display for HeldStore {
 }
 
 impl std::error::Error for HeldStore {}
-/// The default dev listener address, with an OS-assigned port.
 const LOOPBACK: SocketAddr = SocketAddr::V4(std::net::SocketAddrV4::new(
     std::net::Ipv4Addr::LOCALHOST,
     0,
 ));
-/// The session's bound addresses, beside its other state in the Place's dev directory.
 const ADDRESSES: &str = "addresses.json";
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -114,7 +112,6 @@ struct ImageRef {
     root_limit: u64,
     number: u64,
     identity: [u8; 32],
-    /// The serving artifact's build inputs, known within this dev session.
     #[serde(skip)]
     build: Option<ContentHash>,
 }
@@ -122,9 +119,7 @@ struct ImageRef {
 struct Image {
     reference: ImageRef,
     describe: Option<Arc<Describe>>,
-    /// A Place that dev's pack host serves.
     packed: Option<Stageable>,
-    /// Launch `--hirsel-exec=` approval prefix words for dedicated executables.
     exec: Vec<String>,
 }
 
@@ -139,7 +134,6 @@ struct Pending {
 
 struct Serving {
     image: Image,
-    /// None for a Place dev's pack host serves.
     child: Option<DevChild>,
     proof: Option<PlaceReady>,
 }
@@ -173,9 +167,7 @@ struct Supervisor<'a> {
     options: &'a Options,
     directory: &'a directory::Directory,
     listener: TcpListener,
-    /// The Catalog and launcher for the member's serving Place.
     packed: Option<Packed>,
-    /// The arguments that build the cycle's image as an executable.
     executable_args: Vec<String>,
     public: SocketAddr,
     current: session::Current,
@@ -190,15 +182,11 @@ struct Supervisor<'a> {
     telemetry: telemetry::Session,
     compiler: Arc<std::sync::Mutex<Option<compiler::Compiler>>>,
     link: Option<SocketAddr>,
-    /// The session's `places` harness, started for the first image with Places grants.
     places: std::cell::OnceCell<hirsel_launch::places::Harness>,
-    /// Verified facts of the last admitted Place release, so the next generation's
-    /// admission replays its unchanged bodies and packs.
     admission: std::cell::RefCell<hirsel_core_driver::code_admission::DevFrames>,
 }
 
 impl<'a> Supervisor<'a> {
-    /// The session's harness when `executable` has Places grants.
     fn places(&self, executable: &Path) -> Result<Option<&hirsel_launch::places::Harness>, Error> {
         if !hirsel_launch::services(executable)?.has_places_grants() {
             return Ok(None);
@@ -321,7 +309,6 @@ impl<'a> Supervisor<'a> {
             .take()
             .map_or(0, |started| started.elapsed().as_millis() as u64);
         if schema_changed {
-            // The open page holds the old codecs; this generation already serves.
             self.channel.emit_schema_changed(number);
             self.channel.emit_reload("schema-changed", Some(number));
         }
@@ -370,7 +357,6 @@ impl<'a> Supervisor<'a> {
         }
     }
 
-    /// One stdout line (or `address` record under `--json`) per bound service.
     fn announce(&self) -> Result<(), Error> {
         let services =
             std::iter::once(("public", self.public)).chain(self.link.map(|link| ("link", link)));
@@ -445,7 +431,6 @@ impl<'a> Supervisor<'a> {
     fn retained(&self, image: ImageRef) -> Result<Image, Error> {
         let mut found = self.load(image.number, image.root_limit)?;
         if found.packed.is_some() {
-            // Its Place proves the identity when it opens.
             found.reference.identity = image.identity;
         } else if found.reference.identity != image.identity {
             return Err("retained executable has another release identity".into());
@@ -521,7 +506,6 @@ impl<'a> Supervisor<'a> {
         Ok(true)
     }
 
-    /// The process that serves the active image.
     fn serving_pid(&self) -> libc::pid_t {
         match self
             .active
@@ -611,7 +595,6 @@ impl<'a> Supervisor<'a> {
             return Ok(());
         }
         self.directory.verify_path()?;
-        // A packed candidate installs from its executable, built for this transition.
         let executable = if candidate.packed.is_some() {
             let number = candidate.reference.number;
             let executable = self.directory.executable(number);
@@ -680,7 +663,6 @@ impl<'a> Supervisor<'a> {
         Ok(())
     }
 
-    /// Returns whether the candidate and the serving image are the same.
     fn activate(
         &mut self,
         mut candidate: Image,
@@ -710,7 +692,6 @@ impl<'a> Supervisor<'a> {
             }
         }
         if let Some(active) = &self.active {
-            // An edit of a packed Place stages in its serving Runner.
             if active.image.packed.is_some() && candidate.packed.is_some() {
                 self.stage(candidate, generation)?;
                 return Ok(false);
@@ -857,8 +838,6 @@ fn supervise(
     workspace::run(compiler, invocation)
 }
 
-/// Serves one member. `current` is shared with the dev edges that route to
-/// it; `edges` maps each such edge's name to its address.
 fn serve_place(
     options: Options,
     public: TcpListener,

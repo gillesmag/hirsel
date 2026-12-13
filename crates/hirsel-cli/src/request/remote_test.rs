@@ -72,7 +72,6 @@ struct Page {
     terminal: Option<Terminal>,
 }
 
-/// The parser is shared at both ends. Only values with target-side meaning cross the wire.
 fn forwarded(option: &Opt) -> bool {
     match option {
         Opt::Setting(value) => {

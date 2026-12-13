@@ -36,7 +36,6 @@ mod receipt_law;
 mod zero_drop;
 
 const ALLOWANCE: u64 = 8 << 20;
-/// The stdout line that names the session's public listener.
 const PUBLIC: &str = "hirsel dev listen service=public address=";
 const FIXTURE: &str = include_str!("../../testdata/dev_place.hirsel");
 
@@ -88,7 +87,6 @@ impl Fixture {
             law.dir.path(),
         );
         let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata");
-        // Match the workspace seeded by //:dev-fixture-cache.
         place_starter::checked(
             Command::new("/bin/sh")
                 .arg(testdata.join("dev_fixture.sh"))
@@ -101,7 +99,6 @@ impl Fixture {
             hirsel_core_layout::Os::Linux => {
                 "cp -R --reflink=auto \"$1\"/. \"$2\" && chmod -R u+w \"$2\""
             }
-            // The native CI seeder creates its cache as the same user.
             hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => "cp -cR \"$1\"/. \"$2\"",
         };
         let seeded = Command::new("/bin/sh")
@@ -293,8 +290,6 @@ impl Fixture {
     }
 
     fn vectors(&self) {
-        // The workspace's library root, as `hirsel dev` gets it: its Store is the
-        // toolchain's, so Store's private witness sampling resolves.
         let libraries = self.law.path("libraries");
         let definition = "runner@1/runner/dev_identity_vectors";
         let row = PackageLaw::pass(self.law.run(&[
@@ -465,8 +460,6 @@ fn restore_predecessor(
     id: StoreId,
     activation: u64,
 ) -> u64 {
-    // A second dev workspace installs OLD through the Catalog with the same Store selected.
-    // The first workspace still holds its own saved locator for NEW.
     let store = fixture.store();
     let mut dev = outside.dev("outside-writer", &["--store", store.to_str().unwrap()]);
     dev.wait_for(PUBLIC);
@@ -550,7 +543,6 @@ fn package_dev_s1_recovers_before_state_publication_and_after_refused_edits() {
     let live_ref = fixture.state()[2]["active"].clone();
     assert_eq!(old_ref["identity"], live_ref["identity"]);
     receipt_law::assert_install_refusal(&fixture, &live_ref);
-    // A schema that faults over describe's empty store names the migration.
     fixture.release(3);
     live.wait_for("still serving: Migrate: the migration faulted");
     assert_eq!(fixture.probe(&live, 1, 271828), id);
@@ -667,7 +659,6 @@ fn package_dev_s1_recovers_after_store_install() {
     assert_eq!(fixture.probe(&recovered, after_version, 271830), id);
     assert!(!recovered.stop().contains("installed activation"));
 
-    // Release 4 keeps the schema and distinguishes its read from release 2.
     fixture.release(4);
     let mut lost_after = fixture.fault("lost-after", Point::InstallClosedBeforeReply, Action::Exit);
     lost_after.wait_for(PUBLIC);
@@ -690,7 +681,6 @@ fn package_dev_public_identity_vectors() {
 #[test]
 fn package_dev_s1_excludes_conflicting_store_supervisors() {
     let fixture = Fixture::new();
-    // The selected directory can exceed the platform's Unix socket path limit.
     let supplied = fixture.law.path(&"supplied".repeat(16));
     fs::create_dir(&supplied).unwrap();
     fs::write(supplied.join("original"), b"user file").unwrap();
@@ -802,7 +792,6 @@ fn package_dev_s1_store_ownership() {
         fixture.law.path("runner/keep.hirsel"),
     )
     .unwrap();
-    // Keep the marker and its inode, but put two ineligible generations below it.
     symlink(&supplied, &new_store).unwrap();
     fs::create_dir(stores.join("3")).unwrap();
     fs::write(stores.join("3/keep"), b"unowned").unwrap();
@@ -818,10 +807,6 @@ fn package_dev_s1_store_ownership() {
     assert_eq!(fs::read(supplied.join("original")).unwrap(), b"user file");
 }
 
-// RUNNER-SPEC §14.6 "Who supplies a fate": `hirsel dev` passes `Release` on every
-// install it runs into its store. Release leaves a held row `Waiting` with NEW's
-// identity digest as its stamp, `cancel` false, and its attempt and due time
-// unchanged; NEW's head then runs attempt n + 1 on NEW's code, once.
 #[test]
 #[cfg(hirsel_fault_laws)]
 fn package_dev_releases_held_runs() {
@@ -837,7 +822,6 @@ fn package_dev_releases_held_runs() {
     let id = loopback_law::store_id(&fixture.store());
     old.stop();
 
-    // A hot redeploy: the loop serves OLD, then the source changes under it.
     let mut live = fixture.fault("held-live", Point::InstallClosedBeforeReply, Action::Hold);
     live.wait_for(PUBLIC);
     fixture.release(2);
@@ -852,7 +836,6 @@ fn package_dev_releases_held_runs() {
     live.child.wait().unwrap();
     fixture.wait_unlocked();
 
-    // The install committed and NEW's head has not started: read the settled row.
     let new_ref = fixture.state()[2]["pending"]["new"].clone();
     fixture.check_install_image(receipt, &new_ref);
     let identity: Vec<u8> = serde_json::from_value(new_ref["identity"].clone()).unwrap();
@@ -867,8 +850,6 @@ fn package_dev_releases_held_runs() {
         answer["value"].as_str().unwrap().to_owned()
     };
 
-    // Recover NEW with trigger execution paused by the fixture so we can inspect
-    // the row the install committed before another attempt can change it.
     let mut inspect = fixture.dev("held-inspect", &["--", "inspect-held"]);
     inspect.wait_for(PUBLIC);
     assert_eq!(loopback_law::store_id(&fixture.store()), id);
@@ -888,10 +869,6 @@ fn package_dev_releases_held_runs() {
     assert!(!recovered.stop().contains("installed activation"));
 }
 
-// packages.md `[program]`: a package that declares its run configuration is the
-// build's only source of `build.root_limit`, `--dir` and `--grant`, and dev's build is one
-// such build. Its first `dirs` path is the Dir slot dev's launch fills with the
-// store, so the place opens the store and serves through dev's listener.
 #[test]
 fn package_dev_takes_grants_from_program() {
     let fixture = Fixture::new();
@@ -922,8 +899,6 @@ fn package_dev_takes_grants_from_program() {
         .find_map(|line| line.strip_prefix(PUBLIC))
         .and_then(|rest| rest.strip_suffix(" place=runner"))
         .unwrap();
-    // Consumers that never saw stdout find the same OS-assigned port in the
-    // session's dev state and in its status reply.
     let recorded: Value = serde_json::from_slice(
         &fs::read(fixture.law.path("runner/.hirsel-dev/addresses.json")).unwrap(),
     )

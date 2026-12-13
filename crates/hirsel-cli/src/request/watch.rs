@@ -1,5 +1,3 @@
-//! Re-run an ordinary compiler request when one of the inputs it read changes.
-
 use super::launch::dev::{
     self,
     notifications::{Wake, Watch},
@@ -69,7 +67,6 @@ fn requested(args: &[String]) -> Option<Request<Opt>> {
     if !args.iter().any(|arg| arg == "--watch") {
         return None;
     }
-    // The dispatcher also accepts --json before the command.
     let leading_json = usize::from(args.first().is_some_and(|arg| arg == "--json"));
     let parse = args[leading_json..]
         .iter()
@@ -213,8 +210,6 @@ struct Input {
 
 type Graph = BTreeMap<(PathBuf, Kind), Input>;
 
-/// Read complete records from the current revision. A cancelled process may
-/// have written only the beginning of its last record.
 fn capture_ready(reader: &mut BufReader<File>, inputs: &mut Graph) -> io::Result<bool> {
     let mut rearm = false;
     let mut line = Vec::new();

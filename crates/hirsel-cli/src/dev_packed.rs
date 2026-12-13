@@ -1,21 +1,16 @@
-//! Serving a dev Place from dev's own pack host: its module, its open and its
-//! staged edits.
 use super::*;
 use crate::launcher::pack_host::{DevAdmission, DevModule};
 
 pub(super) type Admission = Result<Box<DevAdmission>, String>;
 
-/// A packed Place's module, and what a Stage of it names.
 pub(super) struct Stageable {
     pub(super) digest: [u8; 32],
     pub(super) revision: Vec<u8>,
     pub(super) target: String,
     pub(super) schema: ContentHash,
-    /// The admitted image, until dev's launcher holds it.
     pub(super) host: Option<crate::launcher::Image>,
 }
 
-/// A packed image's release identity before its Place reported its Describe.
 pub(super) const UNREPORTED: [u8; 32] = [0; 32];
 
 impl Image {
@@ -113,7 +108,6 @@ impl Image {
         })
     }
 
-    /// Take the Describe a packed Place reported: its release identity and digest.
     pub(super) fn reported(&mut self, describe: &[u8]) -> Result<(), Error> {
         let (describe, identity) = Describe::read_with_identity(describe)?;
         if self.reference.identity != UNREPORTED && self.reference.identity != identity {
@@ -143,8 +137,6 @@ impl<'a> Supervisor<'a> {
         Ok(Image::module(module, admission, number, root_limit)?)
     }
 
-    /// The image of generation `number`: a Place module dev's pack host serves, or an
-    /// executable.
     pub(super) fn load(&self, number: u64, root_limit: u64) -> Result<Image, Error> {
         let path = self.directory.image(number);
         let file = fs::File::open(&path)?;
@@ -157,7 +149,6 @@ impl<'a> Supervisor<'a> {
         self.reopen_module(path, number, root_limit)
     }
 
-    /// The admitted image of `image`'s Place module, which dev's launcher serves.
     pub(super) fn host_image(&self, image: &mut Image) -> Result<crate::launcher::Image, Error> {
         let stageable = image.packed.as_mut().expect("packed image");
         if let Some(host) = stageable.host.take() {
@@ -272,7 +263,6 @@ impl<'a> Supervisor<'a> {
         })
     }
 
-    /// Stage `candidate` in the serving packed Place and publish it: the edit path.
     pub(super) fn stage(
         &mut self,
         mut candidate: Image,
@@ -394,9 +384,6 @@ impl<'a> Supervisor<'a> {
         Ok(())
     }
 
-    /// The image a build wrote at `path`: a Place module dev's pack host serves, an
-    /// executable, or, for a Place that serves in a process of its own, the executable
-    /// `program_args` build in its place.
     pub(super) fn candidate(
         &mut self,
         number: u64,
@@ -429,7 +416,6 @@ impl<'a> Supervisor<'a> {
         Ok(image)
     }
 
-    /// Build the cycle's sources as an executable with `args`.
     pub(super) fn compile_executable(
         &mut self,
         args: &[String],

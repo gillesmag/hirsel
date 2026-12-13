@@ -1,6 +1,4 @@
-//! `b"eval "` handler on the dev control socket, forwarding requests to the
-//! session's warm `--dev-build-worker` on a bounded worker thread so the
-//! control accept loop stays open for nested `b"desk "` callbacks.
+//! Eval runs on a worker thread so the control accept loop stays open for nested `b"desk "` callbacks.
 use super::{IO_WAIT, State, at_socket, socket_path};
 use crate::eval::{EvalWireReply, EvalWireRequest};
 use std::{
@@ -79,7 +77,6 @@ fn serve_eval(mut peer: UnixStream, state: &State, body: &[u8]) -> io::Result<()
     Ok(())
 }
 
-/// Send one `EvalWireRequest` to a live `hirsel dev` session's warm compiler worker.
 pub(crate) fn eval_on_dev(project: &Path, req: &EvalWireRequest) -> Result<EvalWireReply, String> {
     let project = fs::canonicalize(project)
         .map_err(|e| format!("invalid dev directory {}: {e}", project.display()))?;
@@ -125,7 +122,6 @@ pub(crate) fn eval_on_dev(project: &Path, req: &EvalWireRequest) -> Result<EvalW
     serde_json::from_slice(&response).map_err(|e| format!("malformed dev eval reply: {e}"))
 }
 
-/// Non-blocking check for whether a live `hirsel dev` session exists for `project`.
 pub(crate) fn has_live_dev(project: &Path) -> bool {
     let Ok(project) = fs::canonicalize(project) else {
         return false;

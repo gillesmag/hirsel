@@ -1,4 +1,3 @@
-"""Exercise a workspace session through the installed CLI and its public listeners."""
 import json
 import os
 from pathlib import Path
@@ -35,7 +34,6 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, errors: Stderr, argv: Args) ->
 }
 '''
 
-# Startup refuses this program (exit 103): its Secret names an unset variable.
 UNSET_SECRET = "HIRSEL_DEV_UNSET_SECRET_6259"
 REFUSED = '''
 pub fn main(token: Secret) -> Result[(), Exit] {
@@ -44,8 +42,6 @@ pub fn main(token: Secret) -> Result[(), Exit] {
 '''
 
 
-# Answers every GET with its member name and the --origin it was given, and
-# upgrades a WebSocket whose Origin header equals that argument.
 EDGE_MEMBER = r"""
 fn reply(req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
     origin: String) -> Result[std.http.Outcome, std.http.HandlerError] {
@@ -131,10 +127,6 @@ def next_event(lines, deadline, events):
 
 
 def edge(cli, host, root):
-    """Bug: a dev edge request reaches the wrong member at a prefix boundary,
-    the WebSocket upgrade does not pass through, or Origin(edge) names an
-    address the edge is not on. Routing is hand-derived from the rule: the
-    longest prefix wins at a path-segment boundary."""
     root.mkdir()
     env = dict(os.environ, XDG_RUNTIME_DIR=str(root / "run"), XDG_CACHE_HOME=str(root / "cache"))
     (root / "run").mkdir(mode=0o700)
@@ -293,7 +285,6 @@ def exercise(cli, host, root):
             event = next_event(lines, deadline, events)
             if predicate(event):
                 return event["payload"]
-            # The refused Place's edit cycles may fail; it must never restart.
             failure = ("SdkFailed", "RestartFailed") if is_refuser(event) else ("Failed", "SdkFailed", "RestartFailed")
             if event["payload"].get("state") in failure:
                 raise AssertionError(f"unexpected dev failure: {event}")
@@ -305,7 +296,6 @@ def exercise(cli, host, root):
         return event["subject"].get("place") == "refuser"
 
     def refused_starts():
-        # Each start of the refused Place ends in exactly one exit 103.
         return sum(is_state(e, "refuser", "NotStarted") for e in events)
 
     def ready():
@@ -346,8 +336,6 @@ def exercise(cli, host, root):
         assert restarted_gateway["pid"] != edited_gateway["pid"]
         assert_reaped(edited_gateway["pid"])
         assert body(restarted_gateway) == b"plain after"
-        # An exit 103 answers the session's inputs: dev starts the refused Place
-        # once, and once more per input edit, never by itself.
         if refused_starts() == 0:
             until(lambda e: is_state(e, "refuser", "NotStarted"))
         assert refused_starts() == 1, [e for e in events if is_refuser(e)]
@@ -372,16 +360,12 @@ def exercise(cli, host, root):
         until(lambda e: is_state(e, "arena", "Activated") and e["operation"] != "1")
         assert b'update_note' in ts.read_bytes() and before != ts.read_bytes()
         assert swift.stat().st_mtime_ns == stamp
-        # Lifecycle events omit operation. Each untouched member must still
-        # have exactly its initial build among the operation-bearing events.
         for name in ("lobby", "studio"):
             assert {e["operation"] for e in events if e["subject"].get("place") == name
                     and "operation" in e} == {"1"}
         swift_source = root / "sdk/Lobby/Sources/Lobby/Place.swift"
         prior_swift = swift_source.read_bytes()
         lobby_source = root / "lobby/main.hirsel"
-        # Grow a wire-only key by more than one allocation word. Neither edit
-        # changes the fallback HTTP front or needs a new serving process.
         lobby_source.write_text(lobby_source.read_text().replace("write_note", "record_note_from_lobby"))
         ts_stamp = ts.stat().st_mtime_ns
         until(lambda e: is_state(e, "lobby", "Activated") and e["operation"] != "1")
@@ -404,9 +388,6 @@ def exercise(cli, host, root):
         assert restarted["pid"] != prior["pid"] and restarted["listen"] == prior["listen"]
         with urlopen("http://" + restarted["listen"] + "/", timeout=10) as page:
             assert page.status == 200
-        # Activated and Restarted mean the builds have settled and the live
-        # Places have reported their PIDs. Compiler workers stay up across
-        # cycles. Read each process's parent and group together on Linux.
         assert set(ready()) == {*names, "gateway"}
         groups = {place["pid"]: os.getpgid(place["pid"]) for place in ready().values()}
         if sys.platform == "linux":
@@ -430,7 +411,6 @@ def exercise(cli, host, root):
         assert child.wait(timeout=30) == 0
         assert all(e["subject"].get("place") != "studio" for e in events)
         events.clear()
-        # A fixed-port workspace member serves beside a default standalone session.
         twin = Path(tempfile.mkdtemp(dir=root.parent)) / "arena"
         shutil.copytree(root / "arena", twin, ignore=shutil.ignore_patterns(".hirsel-dev"))
         with socket.socket() as reservation:

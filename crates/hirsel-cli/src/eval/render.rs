@@ -1,5 +1,3 @@
-//! Renders a `hirsel_core_layout::show::Show` program into JSON alongside
-//! `Show::render`'s Hirsel literal text.
 use hirsel_core_layout::show::{Memory, Node, Show, located_text};
 use hirsel_core_layout::{Scalar, case_of};
 use serde_json::{Map, Value, json};

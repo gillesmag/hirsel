@@ -20,7 +20,6 @@ pub(crate) fn emit_test_envelope(mut env: Envelope<serde_json::Value>) -> io::Re
     hirsel_meter::law_report::finish(&value)
 }
 
-/// Selected instances in run order, before any execution or pass lookup.
 pub struct Listing(pub(crate) Vec<(hirsel_core_ids::DefPath, Option<u64>)>);
 
 impl Listing {

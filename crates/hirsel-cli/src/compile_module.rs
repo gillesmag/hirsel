@@ -1,10 +1,3 @@
-//! Build one callable from the caller's package closure and substitution site.
-//!
-//! The worker closes one `Meter` stage per step: `module/request`,
-//! `module/archive` (archive verification and the substituted head),
-//! the checker's own stages then `module/check`, `module/codegen`,
-//! `module/encode` and `module/reply`. With [`METRICS`] set it writes them
-//! as JSON to that path; the host forwards it only when its own environment has it.
 use bytes::Bytes;
 use hirsel_compiler::grant::module::{
     Diagnostic, Fix, GUEST_CACHE, GUEST_IMAGE_LIMIT, GUEST_STAGING, METRICS, OUTPUT_STATUS, Span,
@@ -37,8 +30,6 @@ impl From<io::Error> for Failure {
     }
 }
 
-/// A refusal of the request itself: `rule` at the start of submitted `path`, or
-/// with no position when `path` is empty.
 fn issue(rule: &str, path: &str, message: impl Into<String>) -> Failure {
     let n = u64::from(!path.is_empty());
     Failure::Diagnostics(vec![Diagnostic {
@@ -69,8 +60,6 @@ fn positions(product: &CheckProduct, file: &str, at: SourceSpan, start: [usize; 
     }
 }
 
-/// A site in a request file spans its positions; any other site keeps its
-/// start, or no position without source.
 fn span(product: &CheckProduct, site: &SourceSite) -> Span {
     let start = [site.line.unwrap_or(0), site.column.unwrap_or(0)];
     positions(
@@ -134,7 +123,6 @@ fn diagnostics(product: &CheckProduct) -> io::Result<Failure> {
                 .collect(),
         });
     }
-    // Resource refusals and unbuilt constructs are PROG-6 rows.
     for r in product.machine_resources()? {
         let Some(primary) = r.primary.as_ref() else {
             continue;
@@ -161,8 +149,6 @@ fn diagnostics(product: &CheckProduct) -> io::Result<Failure> {
     Ok(Failure::Diagnostics(rows))
 }
 
-/// Puts each submitted source in the head package: an existing Hirsel member is
-/// replaced and a new `.hirsel` path adds the module its path names.
 fn substitute(
     head: &mut hirsel_pkg::package_content::Content,
     s: &Submission<'_>,
@@ -201,12 +187,8 @@ fn substitute(
     Ok(())
 }
 
-/// The source member `evaluate` adds to the head package: `run` decodes the
-/// argument, calls the export and encodes its result (`std.guest.adapt`).
 const ADAPTER: &str = "hirsel_evaluate.hirsel";
 
-/// Prepare the substituted archive and its export. Evaluation adds the
-/// codec adapter to the same checked source closure.
 fn prepare(
     s: &Submission<'_>,
     archive_limit: usize,
@@ -402,10 +384,6 @@ fn build(
         })
 }
 
-/// PACK-3 `evaluate`: check the guest with its adapter, admit the adapter's
-/// closed call graph under the hook rule and run it on the hook executor. The
-/// reply is the result tag, the steps taken, then the encoded result or the
-/// cause chain.
 fn evaluate(
     compiler: hirsel_core_ids::CompilerIdentity,
     input: &[u8],
@@ -492,7 +470,6 @@ fn evaluate(
         Evaluated::OutOfTime => (12, Vec::new()),
         Evaluated::Capacity => (13, Vec::new()),
         Evaluated::Failed(causes) => {
-            // The core `strings` form: a u32 count, then each as a u32 length and its bytes.
             let count = u32::try_from(causes.len()).map_err(|_| Failure::Output)?;
             let mut out = count.to_le_bytes().to_vec();
             for cause in causes {

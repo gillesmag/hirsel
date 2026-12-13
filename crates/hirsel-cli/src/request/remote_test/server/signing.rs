@@ -38,12 +38,8 @@ fn parse_laws(options: &[String]) -> Result<bool, Error> {
         .any(|option| matches!(option, Opt::Laws)))
 }
 
-/// The supervisor's cache directory (`CacheDirectory=`, group-readable by the
-/// attempt account): its signed verdict mirror, which attempts read.
 const MIRROR_ROOT: &str = "/var/cache/hirsel-runner";
 
-/// The signer's session for the mirror under `root`: its key and trust, on
-/// the `file://` Depot an attempt reads, which takes no Bearer credential.
 fn mirror(
     config: &hirsel_config_schema::user_v1::Remote,
     root: &Path,
@@ -53,9 +49,6 @@ fn mirror(
     Ok(mirror)
 }
 
-/// Give attempts the trust the supervisor signs under: `verdict.hcfg` names
-/// only public keys, epochs and credential file names. The worker drops those
-/// names and reads the mirror.
 fn publish_trust(verdict: &Path, root: &Path) -> Result<(), Error> {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
@@ -304,9 +297,6 @@ mod tests {
         assert!(parse_laws(&opts(&["--not-a-real-flag"])).is_err());
     }
 
-    /// The attempt reads the mirror under the supervisor's trust and holds
-    /// no credential; the supervisor writes the same mirror with its key and
-    /// no Bearer token.
     #[test]
     fn attempts_read_the_signed_mirror_without_a_credential() {
         use hirsel_config_schema::user_v1::{Binding, DepotAuth};

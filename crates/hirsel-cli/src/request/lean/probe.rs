@@ -1,6 +1,5 @@
 use super::*;
 
-/// Parse a `lean probe` request, run `check_fn` once, and probe every definition after `--`.
 pub(super) fn run_request(
     invocation: Request<Opt>,
     mut check_fn: impl FnMut(&Path, &Path) -> R<Arc<CheckProduct>>,
@@ -31,8 +30,6 @@ pub(super) fn run_request(
     probe(&product, &paths)
 }
 
-/// What extracting each function refuses: the extraction itself, over each function and the
-/// functions of its file it calls (directly or not), so a probe with no refusals extracts.
 pub(super) fn probe(product: &CheckProduct, paths: &[DefPath]) -> R<String> {
     let mut out = String::new();
     for path in paths {
@@ -84,7 +81,6 @@ fn probe_one(product: &CheckProduct, path: &DefPath, out: &mut String) -> R<()> 
     let extracted = extract(product, prefix, &names)?;
     let mut reasons: BTreeMap<&str, usize> = BTreeMap::new();
     for r in &extracted.refusals {
-        // Group an exclusion repeated at several spans.
         let reason = r
             .rsplit_once(" at ")
             .filter(|(_, at)| !at.contains(' '))

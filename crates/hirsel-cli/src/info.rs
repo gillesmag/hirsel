@@ -1,4 +1,3 @@
-//! Single-read decision cards for toolchain libraries, locked deps, and the registry.
 use crate::discovery_http::{RegistryOrigin, network};
 use crate::docs::cli::attach_overlay_warnings;
 use crate::docs::library::{Authority, LocalLibraries, LocalModule, PackageFacts};
