@@ -193,6 +193,45 @@ fn startup_refusals(backend: Backend) {
         "not started: grant `Telemetry` for parameter `t` is not in the run's configuration; pass --grant Telemetry\n",
     );
 
+    // DRV-4 1: a declared Secret whose source is absent blocks a serving start
+    // with 103 before main, and the same image still enters main for Describe,
+    // which reads no serving credential and stops at its first host call.
+    let serving = r#"pub fn main(key: Secret, output: Stdout) -> Result[(), Exit] waits {
+        result.unwrap(stdout.write(output, "entered\n"))
+        Ok(())
+    }"#;
+    let mut request = source_request(serving, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let serving = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(serving.accepted());
+    let absent = "HIRSEL_ABSENT_SERVING_KEY";
+    options.grant_mask = kind("Stdout");
+    options.secret_grants =
+        vec![hirsel_core_net::SecretGrant::new("key", &format!("env:{absent}"), "verify").unwrap()];
+    options.output = dir.path().join("secret-absent");
+    let built = serving.build(&entry, &options).unwrap();
+    assert_not_started(
+        &Command::new(&built.executable)
+            .env_remove(absent)
+            .output()
+            .unwrap(),
+        &format!(
+            "not started: grant `key` [secret] source environment variable `{absent}` is not set\n"
+        ),
+    );
+    let described = Command::new(&built.executable)
+        .args(["--hirsel-describe", "--hirsel-n-place=1"])
+        .env_remove(absent)
+        .output()
+        .unwrap();
+    assert_eq!(described.status.code(), Some(102), "{described:?}");
+    assert_eq!(described.stderr, b"run stop: DescribeCapability\n");
+    assert!(described.stdout.is_empty());
+    options.secret_grants.clear();
+
     // Only Linux exposes openat2 and allows its denial via seccomp.
     let host_target = hirsel_core_layout::Target::from_triple(host_triple()).unwrap();
     let launcher = match host_target.os() {

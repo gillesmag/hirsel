@@ -40,12 +40,16 @@ mod build_identity {
         let dir = tempfile::tempdir().unwrap();
         let code = CodeStore::new(dir.path().join("code"));
         let mut options = native_options(Backend::Cranelift, dir.path());
-        let source = "pub fn main(first: Dir, second: Dir) -> Result[(), Exit] waits {\n\
+        // An Args parameter between the two directories takes no directory
+        // ordinal, and it receives exactly the user's arguments, zero or two.
+        let source = "pub fn main(first: Dir, argv: Args, second: Dir) -> Result[(), Exit] waits {\n\
             let one = result.unwrap(host.open(first, \"first\", CreateNew));\n\
             result.unwrap(host.close(take one));\n\
             let two = result.unwrap(host.open(second, \"second\", CreateNew));\n\
             result.unwrap(host.close(take two));\n\
-            Ok(())\n}\n";
+            if args.len(argv) == 0u64 { Error(Exit(status: 20u8)) }\n\
+            else if args.len(argv) == 2u64 { Error(Exit(status: 22u8)) }\n\
+            else { Error(Exit(status: 1u8)) }\n}\n";
         for path in ["x", "y"] {
             std::fs::create_dir(dir.path().join(path)).unwrap();
         }
@@ -55,23 +59,26 @@ mod build_identity {
             let release = publish(source, dir.path(), &options, &code);
             recipes.push(release.root());
             let built = release.assemble(&options, Default::default()).unwrap();
-            let run = Command::new(&built.executable)
-                .current_dir(dir.path())
-                .output()
-                .unwrap();
-            assert!(run.status.success(), "{run:?}");
-            assert!(
-                dir.path().join(paths[0]).join("first").is_file(),
-                "first parameter received {}",
-                paths[0]
-            );
-            assert!(
-                dir.path().join(paths[1]).join("second").is_file(),
-                "second parameter received {}",
-                paths[1]
-            );
-            std::fs::remove_file(dir.path().join(paths[0]).join("first")).unwrap();
-            std::fs::remove_file(dir.path().join(paths[1]).join("second")).unwrap();
+            for (argv, status) in [(&[][..], 20), (&["a", "b"][..], 22)] {
+                let run = Command::new(&built.executable)
+                    .args(argv)
+                    .current_dir(dir.path())
+                    .output()
+                    .unwrap();
+                assert_eq!(run.status.code(), Some(status), "{argv:?}: {run:?}");
+                assert!(
+                    dir.path().join(paths[0]).join("first").is_file(),
+                    "first parameter received {}",
+                    paths[0]
+                );
+                assert!(
+                    dir.path().join(paths[1]).join("second").is_file(),
+                    "second parameter received {}",
+                    paths[1]
+                );
+                std::fs::remove_file(dir.path().join(paths[0]).join("first")).unwrap();
+                std::fs::remove_file(dir.path().join(paths[1]).join("second")).unwrap();
+            }
         }
         assert_ne!(
             recipes[0], recipes[1],
