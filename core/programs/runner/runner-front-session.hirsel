@@ -92,16 +92,14 @@ fn next_front_frame(mut input: FrontInput, maximum: u64) -> Option[Bytes] waits 
                 return None
             }
             let end = cursor + n
-            if end == list.len(state.buf) {
-                if cursor == 4u64 {
-                    let mut single = replace(mut state.buf, list.new())
-                    state.pos = 0u64
-                    list.drop_prefix(mut single, 4u64)
-                    return Some(take single)
-                }
-                let body = clone(list.slice(state.buf, cursor, end))
-                state.buf = list.new()
+            let rest = list.len(state.buf) - end
+            // Copy the smaller side, so a frame and its decoding fit two frames of room.
+            if n > rest {
+                let tail = clone(list.slice(state.buf, end, list.len(state.buf)))
+                let mut body = replace(mut state.buf, take tail)
                 state.pos = 0u64
+                list.truncate(mut body, end)
+                list.drop_prefix(mut body, cursor)
                 return Some(take body)
             }
             let body = clone(list.slice(state.buf, cursor, end))
@@ -623,6 +621,7 @@ fn write_front(take job: FrontWriter) waits {
         let max_body = order.min(maximum, 4294967295u64)
         let packet_cap = int.saturating_add(max_body, 4u64)
         let mut carry: Option[Bytes] = None
+        let mut batch: List[Bytes] = list.new()
         loop {
             let first = match replace(mut carry, None) {
                 Some(take held) => take held,
@@ -635,11 +634,9 @@ fn write_front(take job: FrontWriter) waits {
             if n > max_body {
                 return
             }
-            let mut packet: Bytes = list.with_capacity(4u64 + n)
-            std.codec.put_u32(mut packet, int.narrow(n))
-            list.append(mut packet, first)
-            let mut count = 1u64
-            while count < FRONT_MAIL_BATCH_MAX {
+            let mut total = 4u64 + n
+            list.push(mut batch, take first)
+            while list.len(batch) < FRONT_MAIL_BATCH_MAX {
                 let Ok(take next) = channel.try_receive(responses) else {
                     break
                 }
@@ -647,14 +644,19 @@ fn write_front(take job: FrontWriter) waits {
                 if m > max_body {
                     return
                 }
-                if list.len(packet) + 4u64 + m > packet_cap {
+                if total + 4u64 + m > packet_cap {
                     carry = Some(take next)
                     break
                 }
-                std.codec.put_u32(mut packet, int.narrow(m))
-                list.append(mut packet, next)
-                count += 1u64
+                total += 4u64 + m
+                list.push(mut batch, take next)
             }
+            let mut packet: Bytes = list.with_capacity(total)
+            for frame in batch {
+                std.codec.put_u32(mut packet, int.narrow(list.len(frame)))
+                list.append(mut packet, frame)
+            }
+            list.clear(mut batch)
             if let Error(_) = conn.send(to, take packet) {
                 return
             }
@@ -680,6 +682,7 @@ fn write_place_stream_frames(
         BatchedMailOut(to) => {
             let packet_cap = int.saturating_add(max_body, 4u64)
             let mut carry: Option[(FrontIn, u64)] = None
+            let mut batch: List[(FrontIn, u64)] = list.new()
             loop {
                 let (take first, first_size) = match replace(mut carry, None) {
                     Some(take held) => take held,
@@ -703,13 +706,9 @@ fn write_place_stream_frames(
                         (take message, size)
                     },
                 }
-                let mut packet: Bytes = list.with_capacity(4u64 + first_size)
-                std.codec.put_u32(mut packet, int.narrow(first_size))
-                if let Error(_) = std.codec.encode(codec, mut packet, take first) {
-                    break
-                }
-                let mut count = 1u64
-                while count < FRONT_MAIL_BATCH_MAX {
+                let mut total = 4u64 + first_size
+                list.push(mut batch, (take first, first_size))
+                while list.len(batch) < FRONT_MAIL_BATCH_MAX {
                     let Ok(take next) = channel.try_receive(messages) else {
                         break
                     }
@@ -722,16 +721,22 @@ fn write_place_stream_frames(
                         }
                         return
                     }
-                    if list.len(packet) + 4u64 + next_size > packet_cap {
+                    if total + 4u64 + next_size > packet_cap {
                         carry = Some((take next, next_size))
                         break
                     }
-                    std.codec.put_u32(mut packet, int.narrow(next_size))
-                    if let Error(_) = std.codec.encode(codec, mut packet, take next) {
+                    total += 4u64 + next_size
+                    list.push(mut batch, (take next, next_size))
+                }
+                let count = list.len(batch)
+                let mut packet: Bytes = list.with_capacity(total)
+                for (message, size) in batch {
+                    std.codec.put_u32(mut packet, int.narrow(size))
+                    if let Error(_) = std.codec.encode(codec, mut packet, message) {
                         return
                     }
-                    count += 1u64
                 }
+                list.clear(mut batch)
                 if count > 1u64 {
                     if let Ok(()) = channel.try_receive(room_wanted) {
                         // wake-only: a pending wake already wakes the receiver
