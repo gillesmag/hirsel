@@ -2,12 +2,27 @@
 
 ## Natural-order integer sort
 
-`list.sort_ordered` uses American flag sort for fixed-width integers, from McIlroy,
-Bostic and McIlroy, *Engineering Radix Sort* (1993). It partitions in place from the
-most significant byte down, using two tables of 256 indices per level. It flips
-only the sign bit of a signed key for bucket order and uses insertion sort for
-ranges of at most 64 elements. Equal integer values are indistinguishable. Other
-ordered types use `list.sort_stable`.
+`list.sort_ordered` uses a zero-allocation (`noalloc`) in-place MSD radix sort for
+fixed-width integers, selecting the pass by span length and remaining unsorted bits:
+
+- **Short spans (`len <= 32`) or zero remaining bits:** branchless sorting networks
+  for 2–4 elements and insertion sort for 5–32 elements.
+- **Medium spans (`33 <= len <= 1024`, at least 8 bits remaining):** an 8-bit
+  (256-bucket) out-of-place counting scatter into a stack `Inline[T, 1024]` buffer,
+  copied back into the span.
+- **Large spans (`len > 1024` with at least 7 bits remaining, or medium spans with
+  exactly 7 bits remaining):** a 7-bit (128-bucket) block-buffered in-place radix
+  pass adapted from IPS2Ra with block size 16 in a stack `Inline[T, 2048]` buffer,
+  flushing full blocks, permuting blocks in place, and expanding them backwards
+  with remainders appended.
+- **Tail passes (`1..6` bits remaining, always unsigned):** an in-place American
+  flag sort (McIlroy, Bostic and McIlroy, *Engineering Radix Sort*, 1993) over
+  `2^rem_bits` buckets using `ends` and `next` index tables.
+
+Signed keys flip only the sign bit on the top pass (`^ 128` for 8-bit passes,
+`^ 64` for 7-bit passes) for bucket order. Both buffered pass helpers are
+non-recursive leaf functions so recursion stack stays small. Equal integer values
+are indistinguishable. Other ordered types use `list.sort_stable`.
 
 ## Stable sort
 

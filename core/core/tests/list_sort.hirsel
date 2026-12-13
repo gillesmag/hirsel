@@ -303,6 +303,162 @@ fn order_through_bound[T: ordered](mut xs: List[T]) {
     list.sort_ordered(mut xs)
 }
 
+fn sort_i8_noalloc(mut xs: List[i8]) noalloc {
+    list.sort_ordered(mut xs)
+}
+
+fn check_ordered_parity[T: integer](mut xs: List[T]) -> bool {
+    let n = list.len(xs)
+    let mut expected: List[T] = list.with_capacity(n)
+    for i in 0 .. n {
+        list.push(mut expected, xs[i])
+    }
+    let cap = list.capacity(xs)
+    result.unwrap(
+        bound bytes 0 {
+            list.sort_ordered(mut xs)
+        },
+    )
+    if list.len(xs) != n || list.capacity(xs) != cap {
+        return false
+    }
+    list.sort_stable(
+        mut expected,
+        fn(a: T, b: T) -> Order {
+            order.compare(a, b)
+        },
+    )
+    xs == expected
+}
+
+// expect: run ordered_integer_boundaries() = true
+fn ordered_integer_boundaries() -> bool {
+    let sizes: Inline[u64, 6] = [31, 32, 33, 1023, 1024, 1025]
+    let low56: u64 = (1u64 << 56) - 1
+    for n in sizes {
+        let mut xs8: List[i8] = list.with_capacity(n)
+        let mut xs64: List[i64] = list.with_capacity(n)
+        let mut shared: List[u64] = list.with_capacity(n)
+        for i in 0 .. n {
+            let r8 = if i % 23 == 0 {
+                0x7fu64
+            } else if i % 23 == 1 {
+                0x80u64
+            } else if i % 23 == 2 {
+                0xffu64
+            } else if i % 23 == 3 {
+                0u64
+            } else if i % 7 == 0 {
+                (i / 7) & 3
+            } else {
+                (i * 197 + 13) & 255
+            }
+            let r64 = if i % 29 == 0 {
+                0x7fffffffffffffffu64
+            } else if i % 29 == 1 {
+                0x8000000000000000u64
+            } else if i % 29 == 2 {
+                0u64
+            } else if i % 29 == 3 {
+                0xffffffffffffffffu64
+            } else if i % 7 == 0 {
+                (i / 7) & 15
+            } else {
+                int.wrapping_mul(i ^ 0x55aa, 0x9e3779b97f4a7c15)
+            }
+            let low = if i % 5 == 0 {
+                (i / 5) & 7
+            } else {
+                int.wrapping_mul(i + 11, 0x9e3779b97f4a7c15)
+            }
+            let x8: i8 = int.truncate(r8)
+            let x64: i64 = int.truncate(r64)
+            list.push(mut xs8, x8)
+            list.push(mut xs64, x64)
+            list.push(mut shared, (0x81u64 << 56) | (low & low56))
+        }
+        if !check_ordered_parity(mut xs8)
+            || !check_ordered_parity(mut xs64)
+            || !check_ordered_parity(mut shared) {
+            return false
+        }
+    }
+    let pattern: Inline[i8, 8] = [127, 126, 1, 0, -1, -2, -127, -128]
+    for extra in 0u64 .. 2 {
+        let n = 1024 + extra
+        let mut xs: List[i8] = list.with_capacity(n)
+        let mut expected: List[i8] = list.with_capacity(n)
+        for _ in 0u64 .. 128 {
+            for value in pattern {
+                list.push(mut xs, value)
+                list.push(mut expected, value)
+            }
+        }
+        if extra == 1 {
+            list.push(mut xs, -128i8)
+            list.push(mut expected, -128i8)
+        }
+        let cap = list.capacity(xs)
+        result.unwrap(
+            bound bytes 0 {
+                sort_i8_noalloc(mut xs)
+            },
+        )
+        list.sort_stable(
+            mut expected,
+            fn(a: i8, b: i8) -> Order {
+                order.compare(a, b)
+            },
+        )
+        if list.len(xs) != n || list.capacity(xs) != cap || xs != expected {
+            return false
+        }
+    }
+    true
+}
+
+// expect: run ordered_integer_block_populations() = true
+fn ordered_integer_block_populations() -> bool {
+    let low57: u64 = (1u64 << 57) - 1
+    let low50: u64 = (1u64 << 50) - 1
+    let prefix: u64 = 0x40u64 << 57
+    let mut xs8: List[i8] = list.with_capacity(1039)
+    let mut xs64: List[i64] = list.with_capacity(1039)
+    let mut shared: List[i64] = list.with_capacity(1039)
+    for k in 0u64 .. 17 {
+        for r in 0u64 .. 65 {
+            let d = 64 - r
+            let pop = 15 + (d % 3)
+            if k < pop {
+                let bucket = if d < 32 {
+                    d
+                } else {
+                    d + 63
+                }
+                let sb = bucket ^ 64
+                let low = if k == 0 {
+                    0u64
+                } else if k == pop - 1 {
+                    low57
+                } else if k % 3 == 0 {
+                    k / 3
+                } else {
+                    int.wrapping_mul(d * 31 + k, 0x9e3779b97f4a7c15) & low57
+                }
+                let x8: i8 = int.truncate((sb << 1) | ((k + d) & 1))
+                let x64: i64 = int.truncate((sb << 57) | low)
+                let xs: i64 = int.truncate(prefix | (bucket << 50) | (low & low50))
+                list.push(mut xs8, x8)
+                list.push(mut xs64, x64)
+                list.push(mut shared, xs)
+            }
+        }
+    }
+    check_ordered_parity(mut xs8)
+        && check_ordered_parity(mut xs64)
+        && check_ordered_parity(mut shared)
+}
+
 // A non-strict descending check reverses equal keys; a wrong merge order
 // loses or reorders entries in repeated ascending/descending runs.
 // expect: run stable_generated_runs() = true
