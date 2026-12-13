@@ -799,35 +799,6 @@ fn finish_served(
     }
 }
 
-pub fn conclude(
-    mut db: Db,
-    take pending_run: Pending,
-    take output: Bytes,
-    reserve: Reserve,
-) -> Result[Served, ServeError] waits {
-    let has_credit = option.is_some(pending_run.completion.keyed)
-    match reserve {
-        Claim if !has_credit => return Error(Before(Missing("claim"), None)),
-        Resident if has_credit => return Error(Before(Missing("terminal credit"), None)),
-        _ => (),
-    }
-    serve_before(journal_poll(mut db))?
-    serve_before(healthy(db))?
-    registered_completion(db, pending_run.completion)?
-    let draft = stage_conclusion(mut db, pending_run.completion, output)
-    match take draft {
-        Ran(take staged) => finish_served(mut db, take pending_run, take staged, true),
-        Over(Refused(problem)) => Ok(NoRoom(take pending_run, problem)),
-        Over(
-            Aborted(Undone(value: BodyStop(OutOfBytes(problem)), ..)),
-        ) => Ok(NoRoom(take pending_run, Allocation(problem))),
-        Over(
-            Aborted(Undone(value: StoreFailure(take problem), ..)),
-        ) => Error(Before(take problem, Some(take pending_run))),
-        _ => fail("store: invalid conclude draft"),
-    }
-}
-
 pub fn info(mut tx: Tx) -> CallInfo {
     cell.set(txn.tx_observed_info(tx.inner), true)
     tx.info

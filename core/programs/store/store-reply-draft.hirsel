@@ -237,26 +237,62 @@ fn stage_ordered_reply(
     }
 }
 
-fn stage_conclusion(mut db: Db, complete: Completion, output: Bytes) -> Stage[Bytes, ServeReply] {
+pub fn conclude(
+    mut db: Db,
+    take pending_run: Pending,
+    take output: Bytes,
+    reserve: Reserve,
+) -> Result[Served, ServeError] waits {
+    let has_credit = option.is_some(pending_run.completion.keyed)
+    match reserve {
+        Claim if !has_credit => return Error(Before(Missing("claim"), None)),
+        Resident if has_credit => return Error(Before(Missing("terminal credit"), None)),
+        _ => (),
+    }
+    serve_before(journal_poll(mut db))?
+    serve_before(healthy(db))?
+    registered_completion(db, pending_run.completion)?
+    let draft = match stage_conclusion(mut db, pending_run.completion, output) {
+        Ok(take staged) => take staged,
+        Error(take problem) => return Error(Before(take problem, Some(take pending_run))),
+    }
+    match take draft {
+        Ran(take staged) => finish_served(mut db, take pending_run, take staged, true),
+        Over(Refused(problem)) => Ok(NoRoom(take pending_run, problem)),
+        Over(
+            Aborted(Undone(value: BodyStop(OutOfBytes(problem)), ..)),
+        ) => Ok(NoRoom(take pending_run, Allocation(problem))),
+        Over(
+            Aborted(Undone(value: StoreFailure(take problem), ..)),
+        ) => Error(Before(take problem, Some(take pending_run))),
+        DraftError(take problem) => Error(Before(take problem, Some(take pending_run))),
+        DriftStop(take name, take seen) => {
+            serve_before(trip_drift(mut db, 0, take seen))?
+            Error(Before(Drift(take name), Some(take pending_run)))
+        },
+        _ => fail("store: invalid conclude draft"),
+    }
+}
+
+// Saving a reply writes the reply collection, whose pages a lazy Directory
+// open may not have resolved yet, so it runs under the call driver that pins
+// each missed page and reruns the attempt.
+fn stage_conclusion(
+    mut db: Db,
+    complete: Completion,
+    output: Bytes,
+) -> Result[Stage[Bytes, ServeReply], Error] waits {
     let now = host.wall_ms(db.clock)
     let keep: Option[fn(ServeReply) -> bool] = None
-    // Saving a reply reads no Tiered row, so it carries no attempt record.
-    let attempt: Option[core.Cell[pager.TieredTouchSet]] = None
-    let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     let credit = keyed_completion_credit(db, complete)
     let streams_max = db.call_streams.streams_max
-    let (
-        take staged,
-        _,
-    ) = stage_with(
+    staged_until_decided(
         mut db,
         0,
         now,
         None,
         keep,
         false,
-        attempt,
-        no_pins,
         scoped fn(mut draft: BodyDraft, writes: WriteIndexes) -> Result[Bytes, ServeReply] {
             apply_body(
                 mut draft,
@@ -272,5 +308,4 @@ fn stage_conclusion(mut db: Db, complete: Completion, output: Bytes) -> Stage[By
             )
         },
     )
-    take staged
 }

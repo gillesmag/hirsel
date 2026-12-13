@@ -417,10 +417,10 @@ fn reader_try_load_index_raw(mut source: CheckpointReader) -> Result[(), types.F
         Ok(take raw) => {
             source.index_raw = Some(arc.new(take raw))
             source.index_raw_new = true
-            if let Some(take opened) = replace(mut source.file, None) {
-                let _ = host.close(take opened)
+            match replace(mut source.file, None) {
+                Some(take opened) => disk_io(host.close(take opened)),
+                None => Ok(()),
             }
-            Ok(())
         },
         Error(Full(Allocation(_))) => Ok(()),
         Error(take e) => Error(take e),
@@ -921,8 +921,13 @@ fn reader_read_frame(
         }
         match take bulk {
             Ok(take whole) => {
+                // A failed close fails the read; the pack, its handle gone, is
+                // dropped so a later read reopens it.
                 if let Some(take opened) = replace(mut pack.file, None) {
-                    let _ = host.close(take opened)
+                    if let Error(take e) = disk_io(host.close(take opened)) {
+                        let _ = take pack
+                        return Error(take e)
+                    }
                 }
                 let res = {
                     let slice = list.slice(whole, expected.offset, expected.offset + 16 + width)
