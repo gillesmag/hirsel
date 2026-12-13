@@ -203,7 +203,7 @@ fn test_directory_follower_first_cold_cut(
     set_residency(mut db, rows.id, Tiered(compress: true))?
     let value = b"from the journal"
     l96_put_bytes(mut db, rows, 7, value)?
-    close(take db)?
+    close_without_cut(take db)?
     let plan = result.unwrap(follower_plan_funded(Directory, options))
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()

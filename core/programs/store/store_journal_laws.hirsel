@@ -196,10 +196,12 @@ fn format22_journal_ops_preserve_tags_and_direct_residency(c: Clock) -> Result[(
         arc.new(clone(direct_stored)),
     ))?
     let stream_put_key: Bytes = clone(b"\x01\x01a")
-    let stream_put_val: Bytes = clone(b"\x01\x00\x00\x00\x00\x00\x00\x00\x00")
+    let stream_put_val: Bytes = clone(
+        b"\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x05\x00\x00\x00\x00\x00\x00\x00\x09",
+    )
     let stream_del_key: Bytes = clone(b"\x01\x01b")
     let control_bytes = txn
-        .encode_stream_control(txn.StreamControl(max: 10, count: 1, expiry_floor: None))
+        .encode_stream_control(txn.StreamControl(max: 10, count: 0, expiry_floor: None))
 
     let mut golden: Bytes = list.new()
     list.put_word_le(mut golden, 0u32)

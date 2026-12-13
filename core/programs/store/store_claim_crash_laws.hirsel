@@ -337,7 +337,7 @@ fn claim_terminal_credit_survives_reopen(
         fail("first terminal credit")
     }
     let covered_before_reopen = accounts(db).journal
-    close(take db)?
+    close_without_cut(take db)?
     options.create = false
     let mut reopened = open_funded(tasks, directory, c, r, options)?
     if reopened.call_streams.keyed_credit.journal != hand_frame
