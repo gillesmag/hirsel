@@ -257,7 +257,6 @@ unsafe fn start(
     program: Option<&super::EmbedProgram>,
     names: Option<&[hirsel_rt_kernel::process::View]>,
 ) -> HirselStatus {
-    // Phase 1: Output pointer check and immediate zeroing.
     if out.is_null() {
         return HIRSEL_ABI_MISMATCH;
     }
@@ -266,7 +265,7 @@ unsafe fn start(
         *out = HirselRuntime { generation: 0 };
     }
 
-    // Phase 2: ABI v4 validation BEFORE touching the registry.
+    // Validate ABI v4 inputs before touching the registry.
     let Some(program) = program else {
         return HIRSEL_ABI_MISMATCH;
     };
@@ -343,7 +342,6 @@ unsafe fn start(
         None => program.parameter_names,
     };
 
-    // Phase 3: Singleton reservation (`Stopped -> Starting`, monotonic generation).
     let Some(gen_id) = registry::reserve_start() else {
         return HIRSEL_ALREADY_RUNNING;
     };

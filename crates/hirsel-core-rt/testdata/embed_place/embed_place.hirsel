@@ -1,6 +1,3 @@
-// Real Hirsel runner place fixture for Slice 2 embedded ABI laws
-// (M2 durability/crash/poison/corrupt, M3 accounting/SubEnd.ClientCapacity,
-// M4 dir_bases/Secret, M11 real n_place refusal, m2 target, Differential vs WS).
 type PutReq: codec + send {
     key: u64,
     val: Bytes,

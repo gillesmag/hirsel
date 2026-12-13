@@ -78,7 +78,6 @@ fn p3_s1_law6_g134_recording_defaults_pass_and_tuned_ops_fail_closed() {
         deliver: hirsel_rt_host::provider::deliver,
     };
 
-    // Phase 1: Record mode.
     {
         let host = Counted::new(Some(scripted));
         let h = header(REVISION);
@@ -103,7 +102,6 @@ fn p3_s1_law6_g134_recording_defaults_pass_and_tuned_ops_fail_closed() {
         let n = files.registry.grant(provider, handle);
 
         unsafe {
-            // Default `listen_with` and `connect_with` delegate cleanly to existing LISTEN / CONNECT.
             let def_abi = TcpOptionsAbi::encode(&TcpOptions::defaults(), 0);
             let l = hirsel_core_host_listen_with(
                 &mut context,
@@ -166,7 +164,6 @@ fn p3_s1_law6_g134_recording_defaults_pass_and_tuned_ops_fail_closed() {
             );
             assert_eq!(c_bad.error, EXPECTED_REC_UNSUPPORTED);
 
-            // Live option ops fail closed under active recording.
             let socket = c.value;
             files.tcp_routes.insert(
                 socket,
@@ -218,14 +215,12 @@ fn p3_s1_law6_g134_recording_defaults_pass_and_tuned_ops_fail_closed() {
             assert_eq!(send_st.error, EXPECTED_REC_UNSUPPORTED);
             assert_eq!(tx_st.error, EXPECTED_REC_UNSUPPORTED);
 
-            // Zero host calls were made for any refused op.
             assert_eq!(ISSUED_OPS.load(Ordering::Relaxed), 2);
             assert_eq!(host.calls.get(), calls_after_defaults);
         }
         tape.end(&Ending::returned(&[])).unwrap();
     }
 
-    // Phase 2: Replay mode verifies default `listen_with` and `connect_with` replay cleanly!
     {
         let host = Counted::new(None);
         let h = header(REVISION);
@@ -345,7 +340,6 @@ fn p3_s5_g134_udp_recording_defaults_pass_and_p3_options_fail_closed() {
         7,
     );
 
-    // Phase 1: Record mode.
     {
         let host = Counted::new(Some(scripted));
         let h = header(REVISION);
@@ -370,7 +364,6 @@ fn p3_s5_g134_udp_recording_defaults_pass_and_p3_options_fail_closed() {
         let n = files.registry.grant(provider, handle);
 
         unsafe {
-            // Legacy default UDP (busy_poll_us == 0 && stamps == None) records unchanged.
             let opened = hirsel_core_host_udp_open(&mut context, n, false, &def_udp, 1);
             assert_eq!(opened.error, IoError::OK);
             let bound =
@@ -379,7 +372,6 @@ fn p3_s5_g134_udp_recording_defaults_pass_and_p3_options_fail_closed() {
             let calls_after_defaults = host.calls.get();
             assert_eq!(UDP_ISSUED.load(Ordering::Relaxed), 2);
 
-            // UDP options (busy_poll_us > 0 or stamps: Some(_)) fail closed before host I/O.
             assert_eq!(
                 hirsel_core_host_udp_open(&mut context, n, false, &busy_udp, 1).error,
                 EXPECTED_REC_UNSUPPORTED
@@ -422,14 +414,12 @@ fn p3_s5_g134_udp_recording_defaults_pass_and_p3_options_fail_closed() {
                 EXPECTED_REC_UNSUPPORTED
             );
 
-            // Zero host calls were made for any refused UDP op.
             assert_eq!(UDP_ISSUED.load(Ordering::Relaxed), 2);
             assert_eq!(host.calls.get(), calls_after_defaults);
         }
         tape.end(&Ending::returned(&[])).unwrap();
     }
 
-    // Replay mode verifies default UDP replays cleanly while extended UDP options still fail closed.
     {
         let host = Counted::new(None);
         let h = header(REVISION);
