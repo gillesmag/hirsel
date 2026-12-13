@@ -22,7 +22,6 @@ use file::{CompletedFiles, FILE, FileQueue};
 use ring::Ring;
 use watch::{REMOVE, Watches};
 
-/// A one-shot file operation for a slot's completion ring.
 pub type FileEntry = io_uring::squeue::Entry;
 
 #[cfg(test)]
@@ -73,13 +72,11 @@ pub(super) struct Uring {
     /// Multishot receives and their buffers. Lock before `sq`, and never
     /// while holding an arrival queue.
     received: Mutex<recv::Receives>,
-    /// The mailbox: entries for the owner to submit, in order.
     sq: Mutex<Submissions>,
     /// Lock before `tx` and `sq`.
     pub(super) watched: Mutex<Watches>,
     /// Transmit slots and their zero-copy sends. Lock before `sq`.
     pub(super) tx: Mutex<transmit::Table>,
-    /// The kernel runs SEND_ZC.
     pub(super) zc: bool,
     /// Secondary completion ring for TCP `SEND`/`SEND_ZC`, opened lazily on
     /// first transmit-slot use so non-network binaries open half as many rings.
@@ -103,7 +100,6 @@ struct Submission {
 #[derive(Default)]
 struct Submissions {
     entries: VecDeque<Submission>,
-    /// Prefix already visible in the SQ. The rest waits for space.
     published: usize,
 }
 
@@ -297,7 +293,6 @@ impl Uring {
         false
     }
 
-    /// Post a readiness entry for the owner's next enter.
     pub(super) fn push(&self, entry: io_uring::squeue::Entry, fd: Option<Arc<OwnedFd>>) {
         push_entry(&self.sq, entry, fd);
     }
@@ -332,8 +327,6 @@ impl Uring {
         }
     }
 
-    /// One owner turn into `out`. A timeout of Some(0) does not block and
-    /// None blocks until a completion.
     pub(super) fn wait(&self, out: &mut [Event], timeout_ns: Option<u64>) -> io::Result<usize> {
         let dropped = self.ring.dropped();
         let completion = self.completion.get();
@@ -413,7 +406,6 @@ impl Uring {
         unsafe { self.files.queue_to_mailbox(&self.sq, request) };
     }
 
-    /// Drain all pending file callbacks and release registered file buffers.
     pub(super) fn drain_files(&self) -> io::Result<()> {
         let mut out = [Event::EMPTY; 32];
         let mut completed_files = CompletedFiles::new();
@@ -592,7 +584,6 @@ impl Poller {
 }
 
 impl Poller {
-    /// Drain all file callbacks on the worker before its issuer thread exits.
     pub fn drain_files(&self) -> io::Result<()> {
         if let Backend::Uring(owner) = &self.backend {
             let _turn = self.events.lock().unwrap_or_else(|e| e.into_inner());

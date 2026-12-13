@@ -7,7 +7,6 @@ use hirsel_core_net::tls::{
 // Leave room for the other ClientHello fields in the two-record handshake slot.
 const ALPN_COUNT_MAX: usize = RECORD / (1 + ALPN_NAME_MAX);
 
-/// The TLS setting a host document refused, or its document as a whole.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TlsSettingFailure {
     Document,
@@ -16,7 +15,6 @@ pub enum TlsSettingFailure {
     CommittedCiphertext,
 }
 
-/// The host TLS settings could not be read or validated.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TlsSettingsError {
     setting: TlsSettingFailure,
@@ -99,7 +97,6 @@ impl TlsSettings {
         })
     }
 
-    /// The native host profile, validated at the run's first TLS use.
     pub fn configured() -> Result<Self, TlsSettingsError> {
         tls_settings()
     }

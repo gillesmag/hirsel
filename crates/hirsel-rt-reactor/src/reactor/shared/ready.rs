@@ -1,19 +1,16 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-/// The shared receives whose sources changed since the scheduler last looked.
 #[derive(Clone, Default)]
 pub struct SharedReadyQueue(Arc<Mutex<Pending>>);
 
 #[derive(Default)]
 struct Pending {
-    /// Live ordinals, with their index in `ready` while queued.
     indices: HashMap<u64, Option<usize>>,
     ready: Vec<u64>,
 }
 
 impl SharedReadyQueue {
-    /// Register a live ordinal, unique for the lifetime of the queue.
     pub fn register(&self, ordinal: u64) -> SharedReady {
         let previous = self
             .0
@@ -48,7 +45,6 @@ impl SharedReadyQueue {
     }
 }
 
-/// Lets a reactor or served completion mark its shared receive by ordinal.
 #[derive(Clone)]
 pub struct SharedReady {
     queue: SharedReadyQueue,

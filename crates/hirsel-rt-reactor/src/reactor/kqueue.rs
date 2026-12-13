@@ -15,14 +15,12 @@ use std::{
 };
 
 pub(crate) type RawEvent = libc::kevent;
-/// A readiness handle is the kqueue descriptor.
 pub(crate) type HandleId = RawFd;
 /// A wake is a user event: the queue that holds it and the token it reports
 /// under. User events have their own identifier space, and the token is the
 /// event's identifier there.
 pub(crate) type WakerId = (RawFd, u64);
 
-/// A selector's level-triggered user event.
 pub(crate) struct WakeSource {
     kq: RawFd,
     token: u64,
@@ -34,7 +32,6 @@ pub(crate) struct WakeSource {
 pub struct Child<'a>(libc::pid_t, PhantomData<&'a ()>);
 
 impl Child<'_> {
-    /// A child of this process that it has not reaped.
     pub fn new(pid: libc::pid_t) -> Self {
         Self(pid, PhantomData)
     }
@@ -59,7 +56,6 @@ pub(crate) const READ_CLOSED: u32 = 4;
 pub(crate) const HANG_UP: u32 = 8;
 pub(crate) const ERROR: u32 = 16;
 pub(crate) const CHANGED: u32 = 32;
-/// A socket's persistent interest: every direction and the peer's shutdown.
 pub(super) const INTEREST: u32 = READABLE | WRITABLE | READ_CLOSED;
 const fn kevent(ident: usize, filter: i16, flags: u16, fflags: u32, token: u64) -> RawEvent {
     libc::kevent {
@@ -72,7 +68,6 @@ const fn kevent(ident: usize, filter: i16, flags: u16, fflags: u32, token: u64) 
     }
 }
 
-/// A synthesized report: a user event whose fflags are the conditions.
 pub(crate) const fn raw_event(token: u64, ready: u32) -> RawEvent {
     kevent(0, libc::EVFILT_USER, 0, ready, token)
 }
@@ -97,14 +92,10 @@ pub(crate) fn ready(event: &RawEvent) -> u32 {
     }
 }
 
-/// What one kevent the kernel returned means.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Returned {
-    /// An `EV_RECEIPT` change the kernel accepted.
     Accepted,
-    /// The deadline timer `wait` armed expired.
     Expired,
-    /// A registration's readiness.
     Ready,
 }
 
@@ -277,7 +268,6 @@ pub(crate) fn selector() -> io::Result<OwnedFd> {
     Ok(kq)
 }
 
-/// The filters `interest` names, each added with `flags` or deleted.
 fn filters(fd: RawFd, token: u64, interest: u32, flags: u16) -> [RawEvent; 3] {
     let ident = fd as usize;
     let filter = |wanted: bool, filter: i16, fflags: u32| {
@@ -335,7 +325,6 @@ pub(crate) fn add_exit(kq: RawFd, child: Child<'_>, token: u64) -> io::Result<()
     apply(kq, &mut change, &[])
 }
 
-/// A level-triggered user event reported under `token`.
 pub(crate) fn wake_source(kq: RawFd, token: u64) -> io::Result<WakeSource> {
     apply(kq, &mut [user_event(0, token)], &[])?;
     Ok(WakeSource { kq, token })
@@ -421,7 +410,6 @@ impl Poller {
         Ok(Some(PollEvents(events, visible)))
     }
 
-    /// The poller's wake, reported as one `WAKE` event per trigger.
     pub(super) fn waker_id(&self) -> WakerId {
         (self.kq(), WAKE)
     }
@@ -463,12 +451,10 @@ impl Poller {
         false
     }
 
-    /// kqueue has no transmit ring: sends copy from the caller's buffer.
     pub fn tx_slot(self: &Arc<Self>, _len: usize) -> Option<TxSlot> {
         None
     }
 
-    /// Zero-copy notifications received and copied: none without a ring.
     pub fn tx_notifications(&self) -> (u64, u64) {
         (0, 0)
     }

@@ -210,7 +210,6 @@ impl Uring {
         opcode::PollRemove::new(id).build().user_data(id | REMOVE)
     }
 
-    /// Arm one watch under a new id. The kernel checks readiness as it arms.
     pub(in crate::reactor) fn add(&self, tag: u64, fd: Arc<OwnedFd>) -> io::Result<()> {
         let mut watches = self.watches();
         let id = watches.id(tag)?;
@@ -226,7 +225,6 @@ impl Uring {
         Ok(())
     }
 
-    /// Watch `tag` for `interest` from the owner's next turn on.
     pub(in crate::reactor) fn set_interest(&self, tag: u64, interest: u32) {
         let mut watches = self.watches();
         if let Some(watch) = watches.live.get_mut(&tag)
@@ -238,7 +236,6 @@ impl Uring {
         }
     }
 
-    /// The pending SQEs and the kernel own any file references they still need.
     pub(in crate::reactor) fn remove(&self, tag: u64) -> bool {
         let mut watches = self.watches();
         if let Some(watch) = watches.live.remove(&tag) {

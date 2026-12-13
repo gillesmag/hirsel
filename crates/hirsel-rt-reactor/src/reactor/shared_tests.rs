@@ -1,9 +1,3 @@
-//! Shared receive and lent send, one body per backend (as tokio and monoio
-//! run their driver suites). Each body runs on a readiness poller and on an
-//! io_uring ring opened from the same plan, and the oracle is that the two
-//! traces are equal: each socket's bytes, how and in what order it closed,
-//! and the wakes and sends the body observed. Buffer-ring counts and fairness
-//! bounds are the backend's own and are asserted inside the body.
 use super::*;
 use std::{
     collections::BTreeMap,
@@ -18,11 +12,9 @@ enum Backend {
     Ring,
 }
 
-/// What a body observed through the registry.
 #[derive(Debug, Default, Eq, PartialEq)]
 struct Trace {
     streams: BTreeMap<u64, Stream>,
-    /// Socket names in the order they ended or failed.
     closed: Vec<u64>,
     seen: Vec<Seen>,
 }
@@ -30,7 +22,6 @@ struct Trace {
 #[derive(Debug, Default, Eq, PartialEq)]
 struct Stream {
     bytes: Vec<u8>,
-    /// The `Ended` or `Failed` take that closed it.
     end: Option<SharedTaken>,
 }
 
@@ -42,7 +33,6 @@ enum Seen {
 }
 
 impl Trace {
-    /// Record one take; nothing may follow a socket's end.
     fn take(&mut self, piece: SharedTaken, buffer: &[u8]) {
         let key = match piece {
             SharedTaken::Empty => return,
@@ -66,7 +56,6 @@ impl Trace {
     }
 }
 
-/// Run `body` on each backend `plan` offers here and require equal traces.
 fn on_each_backend(plan: ReactorPlan, body: fn(&mut Sockets, Backend) -> Trace) {
     let readiness = Poller::new_readiness_with(ReactorPlan {
         readiness: Some(Fallback::Planned),
@@ -103,7 +92,6 @@ fn on_each_backend(plan: ReactorPlan, body: fn(&mut Sockets, Backend) -> Trace) 
     }
 }
 
-/// A ring with `buffers` provided receive buffers of `bytes` each.
 fn small_ring(buffers: u16, bytes: u32) -> ReactorPlan {
     ReactorPlan {
         recv_buffers: buffers,
@@ -112,8 +100,6 @@ fn small_ring(buffers: u16, bytes: u32) -> ReactorPlan {
     }
 }
 
-/// The provided buffers a backend holds out when its ring has `ring` out: a
-/// readiness poller has none.
 fn buffers_out(backend: Backend, ring: usize) -> usize {
     match backend {
         Backend::Readiness => 0,
@@ -122,7 +108,6 @@ fn buffers_out(backend: Backend, ring: usize) -> usize {
     }
 }
 
-/// Ask the set for a writable half and record the answer.
 fn writable(sockets: &mut Sockets, set: u32, trace: &mut Trace) -> Option<u64> {
     let seen = sockets.shared_writable(set);
     trace.seen.push(Seen::Writable(seen));
@@ -138,7 +123,6 @@ fn pair() -> (TcpStream, TcpStream) {
     (socket, peer)
 }
 
-/// One nonblocking turn of the registry's own poller.
 fn turn(sockets: &mut Sockets) {
     let poller = sockets.poller().unwrap();
     if let Some(events) = poller.poll(Some(1_000_000)).unwrap() {
@@ -159,8 +143,6 @@ fn join(sockets: &mut Sockets, set: u32, socket: TcpStream, name: u64) -> u64 {
     read
 }
 
-/// Take with `room` bytes until `done`, polling whenever nothing is
-/// available, recording into `trace`; return the pieces in the order taken.
 fn take_until(
     sockets: &mut Sockets,
     set: u32,
@@ -205,7 +187,7 @@ fn shared_ready_visits_only_active_sets(sockets: &mut Sockets, _: Backend) -> Tr
     }
     turn(sockets);
     ready.drain(&mut work);
-    work.clear(); // Discard the readiness backend's registration probes.
+    work.clear();
     ready.drain(&mut work);
     assert!(work.is_empty());
 
@@ -264,8 +246,6 @@ fn shared_ready_visits_only_active_sets(sockets: &mut Sockets, _: Backend) -> Tr
     ready.drain(&mut work);
     assert!(work.is_empty());
 
-    // Close with two queued ordinals. The survivor is still delivered once
-    // and a late mark for the closed reactor slot cannot recreate its entry.
     let closed = ready.register(1025);
     let closing_set = sockets.shared_open_with_ready(closed.clone());
     closed.mark();
@@ -287,10 +267,6 @@ fn shared_ready_visits_only_active_sets_on_each_backend() {
     on_each_backend(ReactorPlan::DEFAULT, shared_ready_visits_only_active_sets);
 }
 
-/// Bytes past the buffer ring stay in their sockets: once the ring is empty
-/// the receives end, and as buffers come back every byte is taken once and
-/// in order. An idle socket holds no buffer and a taken one is back in the
-/// ring.
 fn an_exhausted_buffer_ring_loses_and_reorders_nothing(
     sockets: &mut Sockets,
     backend: Backend,
@@ -318,7 +294,6 @@ fn an_exhausted_buffer_ring_loses_and_reorders_nothing(
 
     drop((first_peer, second_peer));
     let mut trace = Trace::default();
-    // Room for 100 bytes takes each 256-byte buffer in three pieces.
     take_until(sockets, set, 100, &mut trace, |trace, _| {
         trace.closed.len() == 2
     });
@@ -327,7 +302,6 @@ fn an_exhausted_buffer_ring_loses_and_reorders_nothing(
         "bytes were lost, repeated or reordered"
     );
     assert_eq!(sockets.shared_buffers_out(), 0, "a taken buffer stayed out");
-    // Both peers closed at once: which end is taken first is not a trace.
     trace.closed.sort_unstable();
     trace
 }
@@ -340,13 +314,6 @@ fn an_exhausted_buffer_ring_loses_and_reorders_nothing_on_each_backend() {
     );
 }
 
-/// A socket that always has bytes does not keep a quiet one from being read.
-/// On a readiness poller the quiet socket's byte is the second piece. On
-/// io_uring the busy socket's bytes fill the buffer ring before the quiet
-/// socket sends: each buffer given back goes to the receive that has waited
-/// longest, so the quiet byte comes within the four buffers the busy socket
-/// already held plus one more of its own (taken as 256-byte pieces), not
-/// after its remaining 60 KiB.
 fn a_busy_socket_does_not_starve_a_quiet_one(sockets: &mut Sockets, backend: Backend) -> Trace {
     let set = sockets.shared_open();
     let (busy, mut busy_peer) = pair();
@@ -394,8 +361,6 @@ fn a_busy_socket_does_not_starve_a_quiet_one_on_each_backend() {
     );
 }
 
-/// Removing a socket with untaken arrivals gives their buffers back, and the
-/// socket's later bytes are not taken under its name.
 fn a_removed_socket_returns_its_buffers(sockets: &mut Sockets, backend: Backend) -> Trace {
     let set = sockets.shared_open();
     let (gone, mut gone_peer) = pair();
@@ -443,12 +408,6 @@ fn drain(peer: &mut TcpStream, into: &mut Vec<u8>) {
     }
 }
 
-/// A lent write half never waits. The socket takes a prefix of a pair and
-/// then nothing; the blocked half is named once when its peer has read,
-/// however many edges that made; room that was there before the interest is a
-/// wake too; the peer receives exactly the committed prefixes, in order; and
-/// a wake left queued by a returned half does not name the next socket in
-/// its slot.
 fn a_lent_half_reports_its_progress_and_one_wake(sockets: &mut Sockets, _: Backend) -> Trace {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let mut trace = Trace::default();
@@ -501,7 +460,6 @@ fn a_lent_half_reports_its_progress_and_one_wake(sockets: &mut Sockets, _: Backe
         "the prefix is not what was sent"
     );
 
-    // The socket has room and its edge is spent: only asking it finds that.
     sockets.shared_arm(write);
     assert_eq!(writable(sockets, set, &mut trace), Some(5));
 
@@ -555,10 +513,6 @@ fn a_lent_half_reports_its_progress_and_one_wake_on_each_backend() {
     );
 }
 
-/// When a peer sends fewer bytes than the receive buffer and immediately shuts
-/// down its write half, the readable and read-closed edges coalesce. A bounded
-/// member's short read must stay queued until `recv` observes EOF instead of
-/// waiting forever for an edge that already fired.
 fn bounded_short_read_before_eof_delivers_end(sockets: &mut Sockets, _: Backend) -> Trace {
     use std::net::Shutdown;
 
@@ -575,8 +529,6 @@ fn bounded_short_read_before_eof_delivers_end(sockets: &mut Sockets, _: Backend)
         if start_paused {
             sockets.shared_pause(read, true);
         } else {
-            // Drain the initial probe from shared_add_bounded so the next take
-            // is driven purely by the coalesced POLLIN | POLLRDHUP edge.
             let mut probe = [0; 64];
             assert_eq!(sockets.shared_take(set, &mut probe), SharedTaken::Empty);
         }
@@ -635,11 +587,6 @@ fn detach_reader_blocking(sockets: &mut Sockets, read_key: u64) -> (SharedDetach
     (detached, residual)
 }
 
-/// Detach and rejoin both TCP halves while another stream in the same
-/// `SharedReceive` set stays active. On each backend, the bytes taken before
-/// detachment, returned in `residual`, and read after rejoining must reproduce
-/// the original stream exactly. The rejoined socket must also send a reply,
-/// the sibling stream must arrive intact, and all provided buffers must return.
 fn shared_detach_under_load_preserves_every_byte_and_rejoins(
     sockets: &mut Sockets,
     backend: Backend,
@@ -668,9 +615,6 @@ fn shared_detach_under_load_preserves_every_byte_and_rejoins(
     let target_payload = pattern(target_total, 0x3a);
     let sibling_payload = pattern(sibling_total, 0x5c);
 
-    // Phase 1 streams continuously while the reader takes misaligned 100-byte pieces
-    // and detaches mid-stream; Phase 2 streams the tail after rejoin and verifies
-    // the rejoined write half by reading back an echo token.
     let phase1_len = 64 * 1024;
     let allow_phase2 = Arc::new(AtomicBool::new(false));
     let allow_phase2_writer = allow_phase2.clone();
@@ -700,12 +644,9 @@ fn shared_detach_under_load_preserves_every_byte_and_rejoins(
     });
 
     let mut trace = Trace::default();
-    // Deliberately use a 100-byte take room against 256-byte ring buffers so
-    // partial-taken arrivals (`arrival.taken > 0`) are present when we detach.
     take_until(sockets, set, 100, &mut trace, |trace, _| {
         trace.bytes(10).len() >= 16 * 1024 && trace.bytes(20).len() >= 8 * 1024
     });
-    // Pump several turns so io_uring refills provided buffers right before cancel.
     turns(sockets, 10);
 
     let (detached, residual) = detach_reader_blocking(sockets, target_read);
@@ -726,7 +667,6 @@ fn shared_detach_under_load_preserves_every_byte_and_rejoins(
     );
     sockets.rejoin(target_whole);
 
-    // Let peer finish phase 2 and send a reply on the rejoined socket.
     allow_phase2.store(true, Ordering::Release);
     let fd = sockets.fd(target_whole);
     let mut post_rejoin = Vec::new();
@@ -755,7 +695,6 @@ fn shared_detach_under_load_preserves_every_byte_and_rejoins(
             turn(sockets);
         }
     }
-    // Verify the rejoined write half still sends cleanly.
     let mut sent_echo = 0;
     while sent_echo < 4 {
         // SAFETY: `fd` is live and `b"PONG"` is readable.
@@ -792,7 +731,6 @@ fn shared_detach_under_load_preserves_every_byte_and_rejoins(
         "taken + residual + post_rejoin diverged from all_bytes_sent on {backend:?}"
     );
 
-    // Drain sibling member completely to prove detaching target disturbed nothing.
     take_until(sockets, set, 256, &mut trace, |trace, _| {
         trace.closed == [20]
     });
@@ -809,8 +747,6 @@ fn shared_detach_under_load_preserves_every_byte_and_rejoins(
         "provided buffers leaked after detach on {backend:?}"
     );
 
-    // Normalize trace to compare across epoll and io_uring (exact taken/residual
-    // split point is backend-dependent; total reconstructed streams must match).
     let mut normalized = Trace::default();
     normalized.streams.insert(
         10,
@@ -838,10 +774,6 @@ fn shared_detach_under_load_preserves_every_byte_and_rejoins_on_each_backend() {
     );
 }
 
-/// Detaching a member that already reached EOF or error (`Member.done` or in-flight
-/// EOF/error drained from `io_uring`) must NEVER return `SharedDetached::Live`, must
-/// release the read half, and must preserve all untaken bytes received before EOF in
-/// `residual`.
 fn shared_detach_done_or_eof_returns_terminal_and_preserves_residual(
     sockets: &mut Sockets,
     backend: Backend,
@@ -849,7 +781,6 @@ fn shared_detach_done_or_eof_returns_terminal_and_preserves_residual(
     let set = sockets.shared_open();
     let mut trace = Trace::default();
 
-    // Case 1: Member already reached `Member.done` via `shared_take` observing EOF.
     let (done_sock, mut done_peer) = pair();
     let done_read = join(sockets, set, done_sock, 1);
     done_peer.write_all(b"already-eof").unwrap();
@@ -864,10 +795,6 @@ fn shared_detach_done_or_eof_returns_terminal_and_preserves_residual(
     );
     assert!(residual.is_empty());
 
-    // Case 2: Peer sent bytes and closed before any `shared_take`. On io_uring,
-    // multishot recv absorbs both bytes and EOF into arrivals -> detach must append
-    // all bytes into `residual` and return `Ended`. On readiness, bytes + FIN remain
-    // in kernel SO_RCVBUF -> detach returns `Live` and reading the fd yields all bytes + EOF.
     let (queued_sock, mut queued_peer) = pair();
     let queued_read = join(sockets, set, queued_sock, 2);
     let payload = pattern(1500, 0x77);
@@ -909,7 +836,6 @@ fn shared_detach_done_or_eof_returns_terminal_and_preserves_residual(
         }
     }
 
-    // Case 3: Member already failed with RST (`Member.done` with failure).
     let (rst_sock, rst_peer) = pair();
     let rst_read = join(sockets, set, rst_sock, 3);
     let linger = libc::linger {

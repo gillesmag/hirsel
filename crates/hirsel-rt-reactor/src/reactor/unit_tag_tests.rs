@@ -100,10 +100,6 @@ fn ring_poll_count(ring: &Uring) -> usize {
         .count()
 }
 
-/// Fable §5 W3-3 law: file completions, socket/net readiness, multishot
-/// receives, and cross-worker `msg_ring_wake` signals share one `io_uring`
-/// descriptor with zero `eventfd` indirection, zero lost wakes or completions,
-/// zero misrouted `user_data` tokens, and zero hangs across repeated rounds.
 #[test]
 fn shared_uring_delivers_concurrent_file_net_and_wake_completions_without_eventfd() {
     use std::io::{Read, Write};
@@ -146,7 +142,6 @@ fn shared_uring_delivers_concurrent_file_net_and_wake_completions_without_eventf
         .unwrap();
     let file_fd = file.as_raw_fd();
 
-    // Register two watched sockets (PollAdd) + one multishot receive socket on the same Uring.
     const SOCK_TAG_A: u64 = (1u64 << SHARED_UNIT_SHIFT) | 10;
     const SOCK_TAG_B: u64 = (1u64 << SHARED_UNIT_SHIFT) | 11;
     const RECV_TAG: u64 = (1u64 << SHARED_UNIT_SHIFT) | 12;
@@ -168,7 +163,6 @@ fn shared_uring_delivers_concurrent_file_net_and_wake_completions_without_eventf
         .unwrap();
     owner.enter(Some(0));
 
-    // Settle initial writable reports so subsequent rounds wait for fresh readable/wake edges.
     let mut drain_events = [Event::EMPTY; 64];
     let _ = poller.wait_slot(&mut drain_events, Some(0)).unwrap();
     let polls_before_file = ring_poll_count(owner);
@@ -178,7 +172,6 @@ fn shared_uring_delivers_concurrent_file_net_and_wake_completions_without_eventf
         "expected baseline + 2 PollAdd watches + 1 RecvMulti poll before file ops"
     );
 
-    // Verify zero FILE_READY eventfd is added when submitting file ops.
     let probe_res = AtomicI32::new(-1);
     let probe_calls = AtomicU32::new(0);
     struct FileSlot {
@@ -217,7 +210,6 @@ fn shared_uring_delivers_concurrent_file_net_and_wake_completions_without_eventf
         "FileRing must share Uring directly without registering an extra FILE_READY eventfd"
     );
 
-    // Exercise fixed-buffer registration (IORING_OP_WRITE_FIXED) directly on the shared Uring.
     let _pinning = super::zero_copy_tests::pinning();
     let mut fixed_pair = uring::FileBuffers::new(4096).unwrap();
     fixed_pair.buffer(0).fill(0x5a);
@@ -255,7 +247,6 @@ fn shared_uring_delivers_concurrent_file_net_and_wake_completions_without_eventf
     assert_eq!(fixed_slot.calls.load(Ordering::Acquire), 1);
     assert_eq!(ring_poll_count(owner), polls_before_file);
 
-    // Concurrent rounds: file writes + reads + SQ-full burst + net PollAdd + RecvMulti + cross-worker WAKE.
     const ROUNDS: usize = 48;
     let start_barrier = Arc::new(Barrier::new(2));
     let done = Arc::new(AtomicBool::new(false));
@@ -267,7 +258,6 @@ fn shared_uring_delivers_concurrent_file_net_and_wake_completions_without_eventf
         for round in 0..ROUNDS {
             waker_barrier.wait();
             let marker = (round as u8).wrapping_add(1);
-            // Fire net readiness, multishot receive, and cross-worker msg_ring_wake back-to-back.
             peer_a.write_all(&[marker]).unwrap();
             waker_poller.wake();
             peer_b.write_all(&[marker]).unwrap();
@@ -285,7 +275,6 @@ fn shared_uring_delivers_concurrent_file_net_and_wake_completions_without_eventf
     let mut recv_buf = [0u8; 4];
 
     for round in 0..ROUNDS {
-        // Every 12th round exceeds Uring::ENTRIES (64) to prove SQ-full file queuing coexists with net+wake.
         let file_ops = if round % 12 == 0 {
             Uring::ENTRIES as usize + 17
         } else {
@@ -416,7 +405,6 @@ fn shared_uring_delivers_concurrent_file_net_and_wake_completions_without_eventf
             );
         }
 
-        // Verify a file read on the same Uring sees the last written bytes.
         let read_slot = FileSlot {
             result: AtomicI32::new(-1),
             calls: AtomicU32::new(0),

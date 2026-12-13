@@ -1,8 +1,6 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-/// Sub-millisecond deadline waits and zero idle wakeups across every live
-/// poller backend (epoll timerfd, io_uring EXT_ARG, kqueue EVFILT_TIMER).
 #[test]
 fn subms_poll_timeout_and_zero_idle_wakeups() {
     #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
@@ -19,10 +17,6 @@ fn subms_poll_timeout_and_zero_idle_wakeups() {
             events.0[..events.1].iter().map(|e| e.token()).collect()
         };
 
-        // 1. A 200 µs deadline is never early and is not rounded up to a
-        // coarser tick or slack. Load only delays a wake, so the fastest of
-        // 32 waits measures the backend's own floor: a millisecond tick puts
-        // every one of them at least 800 µs late.
         let target = Duration::from_micros(200);
         let mut fastest = Duration::MAX;
         for _ in 0..32 {
@@ -49,8 +43,6 @@ fn subms_poll_timeout_and_zero_idle_wakeups() {
             "{backend:?}: every 200 µs wait overshot by at least {fastest:?}"
         );
 
-        // 2. A wake ends a timed wait long before its deadline: the turn
-        // reports the wake, which a deadline expiry never does.
         let wake_early = poller.clone();
         let waker = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(2));
@@ -69,8 +61,6 @@ fn subms_poll_timeout_and_zero_idle_wakeups() {
         drop(events);
         waker.join().unwrap();
 
-        // 3. The deadline a wake cut short never surfaces once its time
-        // passes, so a later idle wait cannot be woken by it.
         poller.wake();
         let events = poller.poll(Some(10_000_000)).unwrap().unwrap();
         assert_eq!(
@@ -89,8 +79,6 @@ fn subms_poll_timeout_and_zero_idle_wakeups() {
     }
 }
 
-/// A refused timer arm comes back as an `EV_ERROR` event under the timer's
-/// own filter and identity; it is the kernel's errno, never an expiry.
 #[cfg(target_vendor = "apple")]
 #[test]
 fn a_refused_timer_arm_decodes_to_its_error() {

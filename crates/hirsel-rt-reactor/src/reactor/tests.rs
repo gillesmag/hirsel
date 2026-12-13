@@ -3,8 +3,6 @@ use super::*;
 use std::os::fd::FromRawFd;
 use std::{io::Write, os::unix::net::UnixStream};
 
-/// An edge wakes only its direction. A batch collected before closing a
-/// socket cannot wake a waiter on the replacement in the same slot.
 #[test]
 fn s0_net_rearm_ignores_stale_directional_readiness() {
     use crate::ready::Ready;
@@ -65,7 +63,6 @@ fn a_busy_driver_turn_leaves_readiness_for_the_next_worker() {
     assert_eq!(sockets.dispatch_polled(events, |_| unreachable!()), 0);
 }
 
-/// Poll until `token` is readied or two seconds pass.
 fn readied(sockets: &mut Sockets, token: u64) -> bool {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while std::time::Instant::now() < deadline {
@@ -112,8 +109,6 @@ fn refused_submit_keeps_a_closed_socket_until_consumed() {
     assert!(owner.upgrade().is_none(), "retained after SQ consumption");
 }
 
-/// Workers migrate, so the thread that registered a socket may be gone
-/// when it becomes readable. io_uring ties a poll to its submitting task.
 #[test]
 fn a_socket_registered_by_an_exited_thread_still_reports_readiness() {
     let mut sockets = Sockets::default();
@@ -130,23 +125,12 @@ fn a_socket_registered_by_an_exited_thread_still_reports_readiness() {
             .unwrap()
     });
     let mut sockets = sockets;
-    // The registration's first report, before any byte arrived.
     sockets.poll(Some(0), |_| {}).unwrap();
     peer.write_all(b"x").unwrap();
     sockets.arm(key, false, 6).unwrap();
     assert!(readied(&mut sockets, 6), "{:?}", reactor());
 }
 
-/// Each direction of a socket waits on its own readiness. A writer that
-/// parks on a full socket while a reader's wait is already in the kernel
-/// is woken once the peer drains it, and that wakes no reader, on epoll
-/// and, where the kernel offers it, on io_uring.
-///
-/// Slot pollers, with epoll as the oracle: a socket registered on slot 0
-/// and released from slot 1 (not its home) is unregistered at its home
-/// and closed, so its peer reads the end of stream; a socket opened next,
-/// usually on the freed descriptor number, and registered on slot 0 is
-/// reported under its own token alone, never the released one's.
 #[test]
 fn a_writer_parked_beside_a_waiting_reader_is_woken_alone() {
     use std::io::Read;
@@ -174,10 +158,8 @@ fn a_writer_parked_beside_a_waiting_reader_is_woken_alone() {
         let fd = socket.try_clone().unwrap();
         let key = sockets.insert(fd.into()).unwrap();
         sockets.arm(key, false, 1).unwrap();
-        // Let any first report settle so the reader's wait is in the kernel.
         sockets.poll(Some(0), |_| {}).unwrap();
         sockets.arm(key, false, 1).unwrap();
-        // The writer parks only after its write would block.
         let chunk = [0u8; 4096];
         while socket.write(&chunk).is_ok() {}
         sockets.arm(key, true, 2).unwrap();
@@ -194,10 +176,6 @@ fn a_writer_parked_beside_a_waiting_reader_is_woken_alone() {
     }
 }
 
-/// See `a_writer_parked_beside_a_waiting_reader_is_woken_alone`. Returns
-/// whether the new socket reused the released one's number, whether the
-/// home reported nothing before B turned readable, whether the released
-/// socket's peer read its end, and the tokens the home reported.
 fn cross_home_release(make: fn() -> io::Result<Arc<Poller>>) -> (bool, bool, bool, Vec<u64>) {
     use std::cell::Cell;
     use std::io::Read;
@@ -232,12 +210,9 @@ fn cross_home_release(make: fn() -> io::Result<Arc<Poller>>) -> (bool, bool, boo
     at(0);
     let ka = sockets.insert(a.into()).unwrap();
     sockets.arm(ka, false, 1).unwrap();
-    // The home's turn puts the poll in the kernel; then A turns readable.
     turn(&mut sockets, &mut woken);
     woken.clear();
     peer_a.write_all(b"x").unwrap();
-    // Released by a unit now on slot 1: the removal goes to slot 0, and
-    // the descriptor closes with A's readiness still pending there.
     at(1);
     assert!(sockets.release(ka));
     let (b, mut peer_b) = UnixStream::pair().unwrap();
@@ -246,7 +221,6 @@ fn cross_home_release(make: fn() -> io::Result<Arc<Poller>>) -> (bool, bool, boo
     at(0);
     let kb = sockets.insert(b.into()).unwrap();
     sockets.arm(kb, false, 2).unwrap();
-    // Nothing is readable on B yet: no report may reach its reader.
     turn(&mut sockets, &mut woken);
     let quiet = woken.is_empty();
     peer_b.write_all(b"y").unwrap();
@@ -267,7 +241,6 @@ fn cross_home_release(make: fn() -> io::Result<Arc<Poller>>) -> (bool, bool, boo
 fn reaping_counts_every_completion() {
     use io_uring::opcode::PollRemove;
 
-    // Removal completions produce no event in the caller's array.
     let ring = Uring::with_cq_size(512).unwrap();
     let mut events = [crate::ready::Event::EMPTY; 128];
     let pending = || ring.ring.cq_len();
@@ -343,8 +316,6 @@ fn replaced_watch_leaves_one_poll() {
     settle();
     assert_eq!(poll_count(), baseline);
 
-    // Thirty-two replacements followed by another recovery before reaping.
-    // The second recovery has 32 old removals and 64 replacement SQEs.
     for tag in 1..=32 {
         ring.add(tag, fd.clone()).unwrap();
     }
@@ -364,9 +335,6 @@ fn replaced_watch_leaves_one_poll() {
     assert_eq!(poll_count(), baseline);
 }
 
-/// More sockets turn ready at once than the io_uring completion queue
-/// holds. Every one must still be reported: none of the edges past the
-/// queue's capacity may be lost.
 #[test]
 fn readiness_beyond_the_completion_queue_is_all_reported() {
     const CQ_ENTRIES: u32 = 128;
@@ -397,9 +365,6 @@ fn readiness_beyond_the_completion_queue_is_all_reported() {
         keys.push(key);
         peers.push(peer);
     }
-    // Each registration's first report, before any byte arrived. A reader
-    // woken now finds no byte and waits again, as a real waiter does. The
-    // reactor must settle: no readiness is reported while nothing changes.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut woken = Vec::new();
     while sockets.poll(Some(0), |token| woken.push(token)).unwrap() != 0 {
@@ -435,9 +400,6 @@ fn readiness_beyond_the_completion_queue_is_all_reported() {
     );
 }
 
-/// A ready listener whose watch waits in the mailbox behind more idle
-/// watches than the SQ holds must still be reported: the owner may not
-/// sleep while mailbox work is unsubmitted.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_ready_listener_behind_a_full_sq_of_idle_watches_is_reported() {
@@ -460,7 +422,6 @@ fn a_ready_listener_behind_a_full_sq_of_idle_watches_is_reported() {
     let ready_tag = idle.len() as u64 + 1;
     ring.add(ready_tag, Arc::new(ready.try_clone().unwrap().into()))
         .unwrap();
-    // The completion ring's watch and the idle ones fill the SQ first.
     assert!(ring.pending_submissions() > Uring::ENTRIES as usize + 1);
 
     let bound = std::time::Duration::from_secs(5);
@@ -477,8 +438,6 @@ fn a_ready_listener_behind_a_full_sq_of_idle_watches_is_reported() {
     assert!(reported, "ready listener unreported after {bound:?}");
 }
 
-/// A registered loopback client whose writes back up after a few
-/// 16 KiB buffers, and its peer.
 pub(super) fn small_pair() -> (Sockets, u64, std::net::TcpStream) {
     use std::net::{TcpListener, TcpStream};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -504,8 +463,6 @@ pub(super) fn small_pair() -> (Sockets, u64, std::net::TcpStream) {
     (sockets, key, peer)
 }
 
-/// `auto` treats every loopback form as loopback, including an IPv4
-/// loopback peer of an IPv6 socket, and nothing else.
 #[cfg(target_os = "linux")]
 #[test]
 fn auto_send_zc_skips_loopback_peers_only() {
@@ -529,8 +486,6 @@ fn auto_send_zc_skips_loopback_peers_only() {
     ))));
 }
 
-/// A send that starts after an abandoned one takes back its reset: the
-/// close then delivers every queued byte and a FIN, under both reactors.
 #[test]
 fn a_send_after_an_abandoned_one_closes_without_a_reset() {
     use std::io::Read;
@@ -561,8 +516,6 @@ fn a_send_after_an_abandoned_one_closes_without_a_reset() {
     assert_eq!(received.len(), queued);
 }
 
-/// Releasing a listener frees its address on return, as closing it
-/// does, including when another thread registered it.
 #[test]
 fn a_released_listener_can_be_bound_again_at_once() {
     for _ in 0..50 {
@@ -587,7 +540,6 @@ fn a_released_listener_can_be_bound_again_at_once() {
     }
 }
 
-/// Feature bits returned by a direct io_uring setup probe.
 #[cfg(target_os = "linux")]
 fn io_uring_features() -> Option<u32> {
     // struct io_uring_params: 120 bytes, `features` at byte 20.
@@ -602,8 +554,6 @@ fn io_uring_features() -> Option<u32> {
     Some(params[5])
 }
 
-/// Whether a ring with the features the reactor needs (NODROP, EXT_ARG)
-/// can be set up here, asked of the kernel directly.
 #[cfg(target_os = "linux")]
 fn kernel_offers_io_uring() -> bool {
     const FEAT_NODROP: u32 = 1 << 1;
@@ -739,7 +689,6 @@ fn uring_probe_is_cached_once_and_completion_ring_opens_lazily() {
     assert!(second.completion().is_none());
     assert!(third.completion().is_none());
 
-    // Readiness polling alone keeps the secondary Completion ring unopened.
     let poller = Poller::from_uring(first);
     assert!(!poller.has_completion_ring());
     let (socket, _peer) = UnixStream::pair().unwrap();
@@ -751,7 +700,6 @@ fn uring_probe_is_cached_once_and_completion_ring_opens_lazily() {
         "readiness poll must not open Completion ring"
     );
 
-    // First transmit slot lazily opens the Completion ring.
     let slot = poller.tx_slot(16);
     if slot.is_some() {
         assert!(

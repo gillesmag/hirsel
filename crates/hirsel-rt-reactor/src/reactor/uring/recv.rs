@@ -35,16 +35,11 @@ const GROUP: u16 = 0;
 const ENTRY_BYTES: usize = 16;
 const TAIL_AT: usize = 14;
 
-/// One completion of a shared receive's socket, in arrival order.
 pub(in crate::reactor) struct Arrival {
-    /// The registry key of the socket's read half.
     pub(in crate::reactor) socket: u64,
-    /// The pool slot of the ring that holds `buffer`.
     pub(in crate::reactor) home: usize,
-    /// Bytes received, 0 at the end of the stream, or `-errno`.
     pub(in crate::reactor) result: i32,
     pub(in crate::reactor) buffer: Option<u16>,
-    /// Bytes of the buffer already taken.
     pub(in crate::reactor) taken: u32,
 }
 
@@ -76,7 +71,6 @@ impl Arrivals {
     }
 }
 
-/// The ring's receive buffers: `entries` of `bytes` each.
 struct Pool {
     ring: Mapping,
     data: Mapping,
@@ -115,7 +109,6 @@ impl Pool {
         Ok(pool)
     }
 
-    /// Put buffer `id` back in the ring.
     fn give(&self, id: u16) {
         let mut tail = self.tail.lock().unwrap_or_else(|e| e.into_inner());
         let at = (*tail & (self.entries - 1)) as usize * ENTRY_BYTES;
@@ -134,7 +127,6 @@ impl Pool {
         }
     }
 
-    /// The bytes of buffer `id`.
     fn buffer(&self, id: u16) -> *const u8 {
         debug_assert!(id < self.entries);
         // SAFETY: the buffer lies inside the data mapping.
@@ -150,14 +142,11 @@ enum ReceiveState {
 }
 
 struct Receive {
-    /// None once the socket was removed via `shared_remove`.
     fd: Option<Arc<OwnedFd>>,
-    /// The socket's event tag.
     tag: u64,
     socket: u64,
     home: usize,
     arrivals: Arc<Arrivals>,
-    /// A multishot receive is in the kernel or the mailbox.
     armed: bool,
     state: ReceiveState,
     cancel_queued: bool,
@@ -168,10 +157,8 @@ pub(in crate::reactor) struct Receives {
     pool: Option<Pool>,
     live: HashMap<u64, Receive>,
     next: u64,
-    /// Receives the kernel ended for want of a buffer, oldest first.
     starved: VecDeque<u64>,
     last_dropped: u32,
-    /// Buffers out of the ring: with a queued arrival, or being taken.
     out: usize,
 }
 
@@ -282,7 +269,6 @@ impl Uring {
         false
     }
 
-    /// Whether multishot receive `id` still has an in-flight kernel request.
     pub(in crate::reactor) fn receive_is_live(&self, id: u64) -> bool {
         self.receives().live.contains_key(&id)
     }
@@ -306,7 +292,6 @@ impl Uring {
         }
     }
 
-    /// The bytes of a queued arrival's buffer.
     pub(in crate::reactor) fn receive_buffer(&self, buffer: u16) -> *const u8 {
         self.receives().pool.as_ref().unwrap().buffer(buffer)
     }
@@ -340,8 +325,6 @@ impl Uring {
         armed
     }
 
-    /// One receive completion on the owner's turn: the socket's event tag
-    /// when it queued an arrival or finished a detach.
     pub(super) fn receive_completed(&self, cqe: &cqueue::Entry) -> Option<u64> {
         let id = cqe.user_data() & !RECV;
         let more = cqueue::more(cqe.flags());

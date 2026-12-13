@@ -127,7 +127,6 @@ fn first_receive_into_a_fresh_pool_takes_no_page_faults() {
         usage.ru_minflt
     }
 
-    // 64 slots of 1,536 bytes span 24 pages; each datagram lands in its own slot.
     let options = Options::new(64, 1_536, 0, 0).unwrap();
     let loopback = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
     let sender = Socket::open(false, options).unwrap();
@@ -226,8 +225,6 @@ fn every_member_writer_is_woken() {
     assert_eq!(visits.into_iter().flatten().collect::<Vec<_>>(), [a]);
 }
 
-/// Bug caught: ignoring UdpOptions recv_bytes/send_bytes or silently accepting
-/// the kernel's clamp to net.core.{r,w}mem_max instead of refusing with ENOBUFS.
 #[test]
 fn udp_socket_buffers_apply_and_refuse_kernel_clamp() {
     use crate::udp::{Options, Socket};
@@ -301,9 +298,6 @@ fn udp_socket_buffers_apply_and_refuse_kernel_clamp() {
     }
 }
 
-/// Bug caught: DSCP dropped, unshifted or overlapping the ECN bits in IP_TOS, or a GSO
-/// train merging packets whose DSCP differs so the later one leaves with the first's
-/// class. The oracle is RFC 2474: the kernel reports `dscp << 2 | ecn` as sent.
 #[cfg(target_os = "linux")]
 #[test]
 fn udp_send_writes_dscp_above_ecn_per_packet() {
@@ -371,10 +365,6 @@ fn udp_send_writes_dscp_above_ecn_per_packet() {
     assert_eq!(classes, [46 << 2 | 1, 46 << 2 | 1, 1, 63 << 2 | 1]);
 }
 
-/// P3 S5 UDP symmetry: `SO_TIMESTAMPING` on Linux (`recvmmsg` cmsg) delivers `Software`/`Exact`
-/// for uncoalesced datagrams, `Software`/`Coalesced` for `UDP_GRO` trains, `Hardware`/`Unavailable`
-/// (zero fallback to `ts[0]`) on loopback, and `None` on unstamped sockets. Also verifies
-/// `member_queue` preserves `Option<RxStamp>` end to end.
 #[test]
 fn udp_receive_captures_rx_stamps_and_member_queue_preserves_stamp() {
     use crate::udp::{
@@ -400,7 +390,6 @@ fn udp_receive_captures_rx_stamps_and_member_queue_preserves_stamp() {
     let receiver = Socket::open(false, sw_opts).unwrap();
     let to = receiver.bind(loopback).unwrap();
 
-    // 1. Single uncoalesced datagram -> Software + Exact + ns > 0.
     let single = TxPacket {
         to,
         at: 0,
@@ -428,7 +417,6 @@ fn udp_receive_captures_rx_stamps_and_member_queue_preserves_stamp() {
     );
     pool.advance();
 
-    // 2. Linux UDP_GRO coalesced train -> Software + Coalesced + ns > 0.
     #[cfg(target_os = "linux")]
     {
         let data = [[0x41; 1200], [0x42; 1200]].concat();
@@ -462,7 +450,6 @@ fn udp_receive_captures_rx_stamps_and_member_queue_preserves_stamp() {
             pool.advance();
         }
 
-        // 3. Hardware RX on loopback -> Unavailable (never falls back to ts[0]!).
         let hw_stamps = Some(TimestampConfig {
             domain: TimestampDomain::Hardware,
             mask: TimestampMask {
@@ -501,7 +488,6 @@ fn udp_receive_captures_rx_stamps_and_member_queue_preserves_stamp() {
         hw_pool.advance();
     }
 
-    // 4. Member queue preserves RxStamp across push_at / front.
     let (mut prod, mut rdr) = member_queue(plain_opts).unwrap();
     let expected = Some(RxStamp {
         domain: TimestampDomain::Software,

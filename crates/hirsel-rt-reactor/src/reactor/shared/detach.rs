@@ -7,16 +7,10 @@
 //! when the member has already reached EOF or error.
 use super::*;
 
-/// Outcome of finalizing a `SharedReceive` read-half detach.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SharedDetached {
-    /// The read half is still live and now owned by the caller (not closed).
     Live,
-    /// The member reached peer EOF (either already taken or drained from in-flight
-    /// completions); the read half was released/closed.
     Ended,
-    /// The member failed with `errno` (either already taken or drained from
-    /// in-flight completions); the read half was released/closed.
     Failed(i32),
 }
 
@@ -52,8 +46,6 @@ impl Sockets {
         }
     }
 
-    /// Whether read half `key` has no in-flight `io_uring` multishot receive
-    /// remaining and is ready for [`Self::shared_detach_reader_finish`].
     pub fn shared_detach_reader_ready(&self, key: u64) -> bool {
         #[cfg(not(target_os = "linux"))]
         {

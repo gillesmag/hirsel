@@ -49,8 +49,6 @@ fn turn_budget_starts_only_what_fits() {
     let (mut next, next_addr) = open();
     let data = vec![0u8; LARGE];
     {
-        // The first source begins with five captures from previous turns.
-        // The second source's two datagrams remain in the kernel.
         let mut groups = poller.udp_groups.get().unwrap().lock().unwrap();
         let capture = groups.live.get_mut(&first.group().tag).unwrap();
         for _ in 0..5 {
@@ -67,7 +65,6 @@ fn turn_budget_starts_only_what_fits() {
             assert_eq!(sender.send_to(&data, next_addr).unwrap(), LARGE);
         }
 
-        // The retired source still has an entry at the head of the ready list.
         for member in [&retired, &first, &next] {
             let tag = member.group().tag;
             let Groups { live, runnable, .. } = &mut *groups;
@@ -102,8 +99,6 @@ fn turn_budget_starts_only_what_fits() {
         2,
         "the next live source starts with a fresh budget"
     );
-    // Each datagram is charged once: 3 * 65,507 = 196,521 <= 262,144, so the fifth copy
-    // still fits after the next source's two in the same turn.
     assert_eq!(
         pop(&mut first),
         1,
@@ -244,7 +239,6 @@ fn network_turn_settings_refuse_invalid_work_and_rotate_funded_sources() {
     };
     assert_eq!(payload, b"b");
 
-    // Independently constrain the datagram count, with room for all three reads.
     let bound = read("udp_batch: Some(2)")
         .unwrap()
         .bind(super::super::ReactorPlan::readiness(
@@ -271,7 +265,6 @@ fn udp_batch_128_captures_all_queued_datagrams_without_panic() {
         ))
         .unwrap();
     let poller = Poller::new_readiness_with(plan).unwrap();
-    // 128 slots of 1,536 bytes (payload_room = 1,280); 262,144 / 1,280 = 204 >= 128.
     let options = Options::new(128, 1_536, 0, 0).unwrap();
     let loopback = "127.0.0.1:0".parse().unwrap();
     let receiver = Socket::open(false, options).unwrap();
@@ -335,9 +328,6 @@ fn udp_batch_128_captures_all_queued_datagrams_without_panic() {
 fn udp_bytes_65536_captures_and_dispatches_40000_byte_datagram_in_one_turn() {
     use crate::reactor::plan::NetworkSettings;
 
-    // Independent hand-derived oracle: udp_bytes = 65_536, datagram = 40_000 bytes.
-    // Charged once per turn: 65_536 - 40_000 = 25_536 >= 0, so capture + dispatch fits in 1 turn.
-    // Charged twice per turn (bug): 40_000 + 40_000 = 80_000 > 65_536, so dispatch fails.
     const PAYLOAD_LEN: usize = 40_000;
     let settings =
         NetworkSettings::read(b"host_v1.Network(net: Some(NetSettings(udp_bytes: Some(65536))))")
@@ -401,7 +391,6 @@ fn udp_bytes_65536_captures_and_dispatches_40000_byte_datagram_in_one_turn() {
     reader.advance();
     assert!(reader.front().is_none());
 
-    // Also verify the maximum IPv4 UDP payload (65,507 <= 65,536) fits in one turn.
     let max_expected: Vec<u8> = (0..65_507usize)
         .map(|i| ((i.wrapping_mul(17) + 3) & 0xff) as u8)
         .collect();

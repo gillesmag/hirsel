@@ -1,7 +1,5 @@
 use super::*;
 
-/// epoll and kqueue honour the plan's completion budget as io_uring does: with 96 descriptors
-/// ready and `host.net.completions = 7`, one turn returns at most 7 events (oracle: the plan).
 #[test]
 fn readiness_turn_returns_at_most_the_planned_completions() {
     let plan = crate::reactor::plan::NetworkSettings::read(

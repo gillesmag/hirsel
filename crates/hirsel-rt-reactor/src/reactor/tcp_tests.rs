@@ -47,16 +47,13 @@ fn tcp_kernel_allowance_reserves_refuses_and_refunds_across_socket_transfer() {
     let allowance = Arc::new(TcpKernelAllowance::new(2_097_152, 131_072, 16_384));
     assert_eq!(allowance.available(), 2_097_152);
 
-    // Over-budget explicit request fails with zero leaked reservation.
     assert!(TcpKernelAllowance::reserve_arc(&allowance, 1_500_000, 1_000_000).is_none());
     assert_eq!(allowance.available(), 2_097_152);
 
-    // Zero limit refuses default and explicit opens.
     let zero = Arc::new(TcpKernelAllowance::new(0, 1, 0));
     assert!(TcpKernelAllowance::reserve_arc(&zero, 0, 0).is_none());
     assert!(TcpKernelAllowance::reserve_arc(&zero, 4096, 4096).is_none());
 
-    // Reserve explicit buffers, attach to a reactor socket, transfer across Units, and close once.
     let charge = TcpKernelAllowance::reserve_arc(&allowance, 65_536, 32_768).unwrap();
     assert_eq!(charge.bytes(), 98_304);
     assert_eq!(allowance.available(), 2_097_152 - 98_304);
@@ -75,7 +72,6 @@ fn tcp_kernel_allowance_reserves_refuses_and_refunds_across_socket_transfer() {
     assert_eq!(source.tcp_charge_bytes(src_key), Some(98_304));
 
     let transfer = source.detach(src_key).unwrap();
-    // Moving into SocketTransfer neither double-charges nor prematurely refunds.
     assert_eq!(allowance.available(), 2_097_152 - 98_304);
 
     let mut dest = Sockets::default();
@@ -85,14 +81,12 @@ fn tcp_kernel_allowance_reserves_refuses_and_refunds_across_socket_transfer() {
     assert_eq!(dest.tcp_charge_bytes(dst_key), Some(98_304));
     assert_eq!(allowance.available(), 2_097_152 - 98_304);
 
-    // Split halves keep the charge until the final half closes.
     let (r, w) = dest.split(dst_key);
     assert!(!dest.release(r));
     assert_eq!(allowance.available(), 2_097_152 - 98_304);
     assert!(dest.release(w));
     assert_eq!(allowance.available(), 2_097_152);
 
-    // Dropping a SocketTransfer mid-transit refunds exactly once.
     let (sock2, _peer2) = UnixStream::pair().unwrap();
     let charge2 = TcpKernelAllowance::reserve_arc(&allowance, 0, 0).unwrap();
     assert_eq!(charge2.bytes(), 131_072 + 16_384);
@@ -112,7 +106,6 @@ fn tcp_kernel_allowance_reserves_refuses_and_refunds_across_socket_transfer() {
 fn default_tcp_kernel_bytes_admits_high_concurrency_without_exhaustion() {
     use super::plan::NetworkSettings;
 
-    // Linux nominal default SO_RCVBUF + SO_SNDBUF (tcp_rmem[1] + tcp_wmem[1]).
     const LINUX_DEFAULT_RECV: u64 = 131_072;
     const LINUX_DEFAULT_SEND: u64 = 16_384;
     const SIMULTANEOUS_SOCKETS: usize = 4_096;
@@ -272,7 +265,6 @@ fn linux_rx_tx_timestamps_epoll_and_uring_parity() {
         sockets.poller = Some(poller);
         let set = sockets.shared_open();
 
-        // 1. Stamped socket (RX + TX) + unstamped socket in a mixed SharedReceive set.
         let (client, mut server) = tcp_pair();
         set_ts(client.as_raw_fd(), SOF_RX_SW | SOF_OPT_ID_TSONLY);
         let mut opts = TcpOptions::defaults();
@@ -298,7 +290,6 @@ fn linux_rx_tx_timestamps_epoll_and_uring_parity() {
         let (pr, _pw) = sockets.split(pkey);
         sockets.shared_add(set, pr, 20).unwrap();
 
-        // Plain 5 bytes advance tx_byte_cursor -> 5; stamped 10 bytes -> seq 14; stamped 3 bytes -> seq 17.
         assert_eq!(
             sockets.shared_send(cw, b"12345", &[]),
             SharedSent::Committed(5)
@@ -327,7 +318,6 @@ fn linux_rx_tx_timestamps_epoll_and_uring_parity() {
         }
         assert_eq!(&peer_buf[..18], b"123450123456789abc");
 
-        // Drain TX stamps across poller turns: EPOLLERR (SO_ERROR == 0) must deliver stamps without reset!
         let mut tx_stamps = Vec::new();
         while tx_stamps.len() < 6 {
             assert!(std::time::Instant::now() < deadline, "got {tx_stamps:?}");
@@ -353,7 +343,6 @@ fn linux_rx_tx_timestamps_epoll_and_uring_parity() {
             }
         }
 
-        // Socket must STILL be healthy after EPOLLERR: reply from server & unstamped peer!
         server.write_all(b"pong").unwrap();
         plain_s.write_all(b"plain").unwrap();
         let mut saw_stamped_rx = false;
@@ -380,7 +369,6 @@ fn linux_rx_tx_timestamps_epoll_and_uring_parity() {
             }
         }
 
-        // 2. Overflow + tiny batch cap (queue=2, batch=1): drops newest, increments counter, never stalls!
         sockets.shared_set_tx_stamp_limits(set, 2, 1);
         for _ in 0..5 {
             assert!(matches!(
@@ -407,13 +395,11 @@ fn linux_rx_tx_timestamps_epoll_and_uring_parity() {
             sockets.shared_tx_stamps_dropped(set) > 0,
             "expected overflow drops with queue=2"
         );
-        // Removing writer must purge uncollected TxStamp entries for key 10.
         sockets.shared_unlend(cw);
         assert_eq!(sockets.shared_tx_stamp(set), None);
         sockets.shared_remove(cr);
         sockets.shared_remove(pr);
 
-        // 3. Hardware domain purity on loopback: ts[2] == 0 -> Unavailable (never falls back to ts[0]).
         let (hw_c, mut hw_s) = tcp_pair();
         set_ts(hw_c.as_raw_fd(), SOF_RX_HW);
         let mut hw_opts = TcpOptions::defaults();

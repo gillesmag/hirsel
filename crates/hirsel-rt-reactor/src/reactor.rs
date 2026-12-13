@@ -1,4 +1,4 @@
-//! Readiness interests, adapted from Go runtime/netpoll_epoll.go.
+//! Readiness interests over epoll and io_uring.
 //! Slot generations identify sockets across poll and dispatch. Two persistent
 //! kernel interfaces carry them: epoll (edge-triggered) and io_uring (multishot
 //! poll). Each poller is owned by a worker slot or tied-run driver; other threads
@@ -49,9 +49,7 @@ use uring::{Uring, msg_ring_wake};
 /// What a transmit slot's latest send has done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TxState {
-    /// Nothing submitted since the slot was taken.
     Filling,
-    /// The kernel has not answered the send yet.
     Sending,
     /// The kernel accepted this many bytes, or failed with `-errno`. Its
     /// bytes stay immutable until the slot is dropped.
@@ -68,7 +66,6 @@ const REMOVED: u64 = u64::MAX - 1;
 #[cfg(target_os = "linux")]
 const REGISTER_SEND_MSG_RING: libc::c_long = 31;
 
-/// The kernel interface behind the Net transport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reactor {
     #[cfg(target_os = "linux")]
@@ -127,7 +124,6 @@ fn send_zc() -> SendZc {
     *SEND_ZC.get().unwrap_or(&SendZc::Auto)
 }
 #[cfg(target_os = "linux")]
-/// The ring and wake descriptor the probe built, for the first poller.
 static PROBED: Mutex<Option<Uring>> = Mutex::new(None);
 
 #[cfg(target_os = "linux")]
@@ -208,17 +204,14 @@ pub fn reactor() -> io::Result<Reactor> {
     reactor_with(configured_plan(ReactorPlan::DEFAULT)?).map(Choice::reactor)
 }
 
-/// The host's IMDSv2 token lifetime, checked before binding credentials.
 pub fn imds_ttl_s() -> io::Result<u32> {
     NetworkSettings::configured().map(NetworkSettings::imds_ttl_s)
 }
 
-/// Read the process's typed UDP policy before opening native sockets.
 pub fn udp_settings() -> io::Result<UdpSettings> {
     NetworkSettings::configured().map(|settings| settings.udp)
 }
 
-/// Read the requested provider before planning its kernel resources.
 pub fn udp_backend() -> io::Result<UdpBackend> {
     NetworkSettings::configured().map(|settings| settings.backend)
 }
@@ -319,7 +312,6 @@ enum Backend {
         sends: ManuallyDrop<Mutex<socket_send::ReadySends>>,
         batch: ReadinessBatch,
     },
-    /// Dropped by `PollOperations::release`.
     #[cfg(target_os = "linux")]
     Uring(ManuallyDrop<Box<Uring>>),
     /// The kqueue, whose wake is a user event in it.
@@ -432,7 +424,6 @@ impl Poller {
             },
         })
     }
-    /// The interface this poller waits on.
     pub fn reactor(&self) -> Reactor {
         match self.backend {
             #[cfg(target_os = "linux")]
@@ -565,7 +556,7 @@ pub struct Here {
     pub slot: usize,
 }
 
-/// mc-units-light: one poller per worker slot of a unit pool. A unit's
+/// One poller per worker slot of a unit pool. A unit's
 /// registry adds each descriptor to the poller of the slot it registers on
 /// (its home), tagged with the owning unit, and never polls it: the slot
 /// polls and hands each edge to its unit, which dispatches it as one of its
@@ -649,11 +640,8 @@ struct Record {
     registered: bool,
     read_drained: bool,
     read_terminal: bool,
-    /// A listener this process created, and so the only holder of its socket.
     own_listener: bool,
-    /// Its last send was abandoned, so it closes with a reset.
     abandoned: bool,
-    /// Whether sends to its peer go zero-copy, once a send has asked.
     #[cfg(target_os = "linux")]
     zero_copy: Option<bool>,
     home: usize,
@@ -679,9 +667,8 @@ pub struct Sockets {
     registrations: Option<&'static dispatch::Registrations>,
     live: usize,
     waiting: usize,
-    /// mc-units-light: registered in the pool's slot pollers as this unit.
+    /// Registered in the pool's slot pollers as this unit.
     shared: Option<Shared>,
-    /// Shared receives, by id.
     sets: shared::Sets,
 }
 struct Shared {
@@ -738,7 +725,6 @@ impl Sockets {
             None => (self.poller.as_ref().unwrap(), true),
         }
     }
-    /// Unregister a removed record from its home poller.
     fn unregister(&self, record: &Record, tag: u64, closing: bool) -> io::Result<()> {
         let (poller, owner) = self.home(record.home);
         poller.remove(record.fd.as_raw_fd(), tag, closing, owner)
@@ -837,7 +823,6 @@ impl Sockets {
         record
     }
 
-    /// Detach a whole socket or listener before publishing it.
     pub fn detach(&mut self, key: u64) -> io::Result<SocketTransfer> {
         assert_eq!(key & 3, 0);
         let index = ((key >> 2) as u32) as usize;
@@ -855,7 +840,6 @@ impl Sockets {
         Ok(SocketTransfer(record))
     }
 
-    /// Give a carrier a fresh identity and register it for this unit.
     pub fn attach(&mut self, carrier: SocketTransfer) -> io::Result<u64> {
         let key = self
             .insert_record(carrier.0)
@@ -918,7 +902,6 @@ impl Sockets {
         self.record_mut(key).owners = 6;
         (key | 1, key | 2)
     }
-    /// Restore whole ownership of a TCP socket without touching its fd.
     pub fn rejoin(&mut self, key: u64) {
         self.record_mut(key).owners = 1;
     }

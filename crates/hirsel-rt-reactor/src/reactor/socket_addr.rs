@@ -3,12 +3,10 @@ use std::io;
 use std::os::fd::{AsRawFd, RawFd};
 
 impl SocketTransfer {
-    /// Local bound socket address, if this transfer holds an IP socket.
     pub fn local_addr(&self) -> io::Result<std::net::SocketAddr> {
         socket_addr(self.0.fd.as_raw_fd(), false)
     }
 
-    /// Remote peer socket address, if this transfer holds a connected IP socket.
     pub fn peer_addr(&self) -> io::Result<std::net::SocketAddr> {
         socket_addr(self.0.fd.as_raw_fd(), true)
     }

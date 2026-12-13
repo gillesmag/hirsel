@@ -12,23 +12,16 @@ use std::{
 };
 pub use sys::Child;
 
-/// The conditions a readiness event reports, or a watch asks for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ready(pub(crate) u32);
 
 impl Ready {
     pub const EMPTY: Ready = Ready(0);
-    /// Data or a connection can be taken without blocking.
     pub const READABLE: Ready = Ready(sys::READABLE);
-    /// Data can be written without blocking.
     pub const WRITABLE: Ready = Ready(sys::WRITABLE);
-    /// The peer shut its sending side: reading reaches the end.
     pub const READ_CLOSED: Ready = Ready(sys::READ_CLOSED);
-    /// Both directions hung up.
     pub const HANG_UP: Ready = Ready(sys::HANG_UP);
-    /// The descriptor has a pending error.
     pub const ERROR: Ready = Ready(sys::ERROR);
-    /// A watched kernel file's contents changed (a cgroup's `cgroup.events`).
     pub const CHANGED: Ready = Ready(sys::CHANGED);
 
     pub const fn is_empty(self) -> bool {
@@ -151,15 +144,12 @@ impl Selector {
     fn fd(&self) -> RawFd {
         sys::handle_fd(self.handle().0)
     }
-    /// Watch `fd` for `interest` under `token`.
     pub fn add(&self, fd: RawFd, token: u64, interest: Ready, trigger: Trigger) -> io::Result<()> {
         sys::add(self.fd(), fd, token, interest.0, trigger)
     }
-    /// Replace the interest of a watched `fd`.
     pub fn modify(&self, fd: RawFd, token: u64, interest: Ready) -> io::Result<()> {
         sys::modify(self.fd(), fd, token, interest.0)
     }
-    /// Stop watching `fd`.
     pub fn remove(&self, fd: RawFd) -> io::Result<()> {
         sys::remove(self.fd(), fd)
     }
@@ -184,7 +174,6 @@ impl Wake {
     pub fn wake(&self) {
         sys::wake(sys::waker_id(&self.0))
     }
-    /// Take the pending wake, so the selector stops reporting it.
     pub fn reset(&self) {
         sys::reset(&self.0)
     }

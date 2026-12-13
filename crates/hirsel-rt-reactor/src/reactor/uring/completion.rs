@@ -66,7 +66,6 @@ impl Completion {
         enter_queue(&self.ring, &self.sq, None, false)
     }
 
-    /// Posted or overflowed completions, or entries to submit.
     pub(super) fn due(&self) -> bool {
         queue_due(&self.ring, &self.sq)
     }

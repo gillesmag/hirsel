@@ -116,7 +116,6 @@ struct Probe {
     ops: [ProbeOp; PROBE_OPS],
 }
 
-/// Process-wide cache of supported `io_uring` opcodes from `IORING_REGISTER_PROBE`.
 #[derive(Clone, Copy)]
 struct OpSupport {
     last_op: u8,
@@ -171,7 +170,6 @@ struct RsrcUpdate2 {
     resv2: u32,
 }
 
-/// `struct io_uring_buf_reg`.
 #[repr(C)]
 #[derive(Default)]
 struct BufferRing {
@@ -244,7 +242,6 @@ impl Mapping {
         Ok(mapping)
     }
 
-    /// `count` values of `T` at byte `offset`, checked to lie inside the mapping.
     fn at<T>(&self, offset: u32, count: usize) -> io::Result<*mut T> {
         let end = (offset as usize).checked_add(count * mem::size_of::<T>());
         if end.is_none_or(|end| end > self.len) || offset as usize % mem::align_of::<T>() != 0 {
@@ -405,7 +402,6 @@ impl Ring {
         true
     }
 
-    /// Submissions the kernel has not consumed yet.
     pub(in crate::reactor) fn sq_len(&self) -> usize {
         Self::load(self.sq_tail, Ordering::Relaxed)
             .wrapping_sub(Self::load(self.sq_head, Ordering::Acquire)) as usize
@@ -426,12 +422,10 @@ impl Ring {
         self.sq_flags() & SQ_CQ_OVERFLOW != 0
     }
 
-    /// Completions the kernel dropped for want of room.
     pub(in crate::reactor) fn dropped(&self) -> u32 {
         Self::load(self.cq_dropped, Ordering::Acquire)
     }
 
-    /// Posted completions not yet taken.
     pub(in crate::reactor) fn cq_len(&self) -> usize {
         Self::load(self.cq_tail, Ordering::Acquire)
             .wrapping_sub(Self::load(self.cq_head, Ordering::Relaxed)) as usize
@@ -549,7 +543,6 @@ impl Ring {
         Ok(self.probe_ops()?.supports_all(ops))
     }
 
-    /// Cap the ring's io-wq at `bounded` and `unbounded` workers.
     pub(in crate::reactor) fn iowq_max_workers(
         &self,
         bounded: u32,
@@ -601,7 +594,6 @@ impl Ring {
             .map(drop)
     }
 
-    /// Register `nr` empty fixed-buffer slots.
     pub(in crate::reactor) fn buffers_sparse(&self, nr: u32) -> io::Result<()> {
         let rr = RsrcRegister {
             nr,

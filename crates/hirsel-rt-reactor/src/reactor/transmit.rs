@@ -58,9 +58,7 @@ struct Entry {
     held: bool,
     send_id: u64,
     cancel_queued: bool,
-    /// The owning socket's registration tag, readied at each completion.
     tag: u64,
-    /// The first completion of the latest send, once it has arrived.
     result: Option<i32>,
 }
 
@@ -86,18 +84,13 @@ pub(super) struct Table {
     entries: Vec<Entry>,
     next_send: u64,
     sends: HashMap<u64, Flight>,
-    /// Entries with no bytes and nothing in the kernel.
     free: Vec<u32>,
-    /// Idle entries that keep their (registered) bytes.
     idle: Vec<u32>,
-    /// Slots taken so far, and the count and time at the last trim check.
     taken: u64,
     trim_seen: u64,
     trim_since: Option<std::time::Instant>,
-    /// Notifications whose data the kernel copied after all.
     pub(super) copied: u64,
     pub(super) notified: u64,
-    /// Zero-copy sends the kernel refused to pin (`-ENOMEM`).
     pub(super) refused: u64,
 }
 
@@ -129,8 +122,6 @@ pub struct TxSlot {
 unsafe impl Send for TxSlot {}
 
 impl Poller {
-    /// A transmit slot of `len` bytes, when this poller is an io_uring ring
-    /// that sends zero-copy. None under epoll.
     pub fn tx_slot(self: &Arc<Self>, len: usize) -> Option<TxSlot> {
         self.allocate_tx(len, true)
     }
@@ -214,7 +205,6 @@ impl Poller {
         Ok(slot)
     }
 
-    /// Notifications so far, and how many of them report a copy.
     pub fn tx_notifications(&self) -> (u64, u64) {
         match &self.backend {
             Backend::Uring(ring) => {
@@ -242,7 +232,6 @@ impl TxSlot {
         self.len == 0
     }
 
-    /// The slot's bytes, before its first send.
     pub fn bytes(&mut self) -> &mut [u8] {
         assert!(!self.submitted, "a sent slot's bytes belong to the kernel");
         self.unsubmitted(0)
@@ -257,7 +246,6 @@ impl TxSlot {
         unsafe { std::slice::from_raw_parts_mut(self.data.add(from), self.len - from) }
     }
 
-    /// Whether the kernel has released all submitted bytes.
     pub fn released(&self) -> bool {
         !self.ring().tx().entries[self.index as usize].busy()
     }
@@ -341,7 +329,6 @@ impl TxSlot {
         }
     }
 
-    /// Consume the accepted count or negative errno exactly once.
     pub fn take_result(&mut self) -> Option<i32> {
         self.ring().tx().entries[self.index as usize].result.take()
     }
@@ -438,7 +425,6 @@ impl Uring {
         let _ = unsafe { completion.ring.update_buffer(index, iov) };
     }
 
-    /// An entry neither held nor busy keeps its bytes for the next send.
     fn recycle(&self, table: &mut Table, index: u32) {
         let entry = &mut table.entries[index as usize];
         entry.result = None;
@@ -450,7 +436,6 @@ impl Uring {
         }
     }
 
-    /// Whether idle slots wait for a trim, so a blocking turn must wake for it.
     pub(super) fn tx_kept(&self) -> bool {
         !self.tx().idle.is_empty()
     }
@@ -490,7 +475,6 @@ impl Uring {
         }
     }
 
-    /// Apply one transmit completion. Returns the tag to ready, if any.
     pub(super) fn tx_complete(&self, user_data: u64, result: i32, flags: u32) -> Option<u64> {
         use io_uring::cqueue;
         let mut table = self.tx();
@@ -737,11 +721,6 @@ mod tests {
         }
     }
 
-    /// A zero-copy send the kernel refuses to pin is sent again by copying
-    /// exactly once, whether or not the refusal owes a notification and in
-    /// either order of that notification and the copy's answer. The slot is
-    /// released only at the last of them. Cancelled before the refusal
-    /// arrives, it is not sent again and answers `-ECANCELED`.
     #[test]
     fn a_refused_zero_copy_send_is_copied_once_and_released_last() {
         const MORE: u32 = 2;
@@ -754,8 +733,6 @@ mod tests {
         let (socket, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
         let tag = 7;
         poller.add(&Arc::new(socket.into()), tag, true).unwrap();
-        // (a notification follows the refusal, it precedes the copy's answer,
-        // the send was cancelled first)
         for (notif, early, cancel) in [
             (true, true, false),
             (true, false, false),
@@ -769,7 +746,6 @@ mod tests {
             slot.queue(tag, 0..8, true).unwrap();
             let index = slot.index as usize;
             let id = ring.tx().entries[index].send_id;
-            // Stand in for the kernel consuming the zero-copy send.
             assert!(ring.completion().unwrap().withdraw(id));
             if cancel {
                 slot.cancel();
@@ -786,7 +762,6 @@ mod tests {
                 assert_eq!(answer, None, "{case}");
                 let copy = ring.tx().entries[index].send_id;
                 assert_ne!(copy, id, "{case}");
-                // The copy is queued once, for the kernel to consume.
                 assert!(ring.completion().unwrap().withdraw(copy), "{case}");
                 assert!(!ring.completion().unwrap().withdraw(copy), "{case}");
                 assert_eq!(slot.state(), TxState::Sending, "{case}");

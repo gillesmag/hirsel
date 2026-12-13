@@ -1,4 +1,3 @@
-//! `Sockets::tcp_info` lookup with bounds, generation, and descriptor-kind checks.
 use super::*;
 use crate::host::tcp_info::{TcpInfoError, tcp_info_fd};
 use hirsel_core_net::tcp_options::TcpInfo;

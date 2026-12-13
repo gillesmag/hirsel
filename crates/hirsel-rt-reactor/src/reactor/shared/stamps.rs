@@ -1,4 +1,4 @@
-//! P3 (`NET-1a`) Slice S3: `SharedReceive` TX timestamp sends, bounded errqueue ring, and batch drain.
+//! `SharedReceive` TX timestamp sends, bounded errqueue ring, and batch drain.
 use super::*;
 use hirsel_core_net::tcp_options::{TimestampConfig, TxStamp};
 
@@ -34,8 +34,6 @@ pub(super) fn drain_tx_errqueue_for_set(
 }
 
 impl Sockets {
-    /// Nonblocking stamped send on a lent plain TCP write half `key` with per-send
-    /// `SO_TIMESTAMPING` `cmsg`, returning `(committed, seq)` for `OPT_ID` correlation.
     pub fn shared_send_stamped(
         &mut self,
         key: u64,
@@ -76,8 +74,6 @@ impl Sockets {
         }
     }
 
-    /// Pop the next queued TX timestamp completion for `set`, draining a rescheduled
-    /// batch-capped socket if the ring is currently empty.
     pub fn shared_tx_stamp(&mut self, set: u32) -> Option<TxStamp> {
         if let Some(stamp) = self
             .sets
@@ -107,12 +103,10 @@ impl Sockets {
         None
     }
 
-    /// Total TX timestamp completions dropped because `set`'s ring reached `tx_stamp_queue`.
     pub fn shared_tx_stamps_dropped(&self, set: u32) -> u64 {
         self.sets.entries[&set].tx_stamps_dropped
     }
 
-    /// Override `tx_stamp_queue` and `tx_stamp_batch` for a single set in unit tests.
     #[cfg(test)]
     pub(in crate::reactor) fn shared_set_tx_stamp_limits(
         &mut self,

@@ -1,8 +1,6 @@
 use super::*;
 use crate::ready::Ready;
 
-/// What an edge changes: the registry's slots, its count of waiters, and its
-/// shared receives.
 pub(super) struct Edges<'a> {
     pub(super) slots: &'a mut [Slot],
     pub(super) waiting: &'a mut usize,
@@ -28,7 +26,6 @@ impl Sockets {
             return Ok(());
         }
         self.poller()?;
-        // A pool registry registers on the calling thread's slot.
         let (home, owner) = match &self.shared {
             Some(shared) => (shared.slots.here)().map_or((0, false), |h| (h.slot, true)),
             None => (0, true),
@@ -198,7 +195,6 @@ impl Sockets {
         (poller.operations.poll_registry)(&poller, self.edges(), timeout_ns, &mut ready)
     }
 
-    /// A live backend brings the private registry's turn and socket dispatch.
     pub(super) fn poll_registry(
         poller: &Poller,
         edges: Edges<'_>,

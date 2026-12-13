@@ -20,7 +20,6 @@ pub(crate) type HandleId = (RawFd, RawFd);
 /// A wake is an eventfd: woken by an eight-byte add, reported by its set.
 pub(crate) type WakerId = RawFd;
 pub(crate) type WakeSource = OwnedFd;
-/// The child a selector watches for exit: its pidfd.
 pub type Child<'a> = BorrowedFd<'a>;
 
 pub(crate) fn selector_handle(fd: RawFd) -> HandleId {
@@ -39,7 +38,6 @@ pub(crate) const READ_CLOSED: u32 = libc::EPOLLRDHUP as u32;
 pub(crate) const HANG_UP: u32 = libc::EPOLLHUP as u32;
 pub(crate) const ERROR: u32 = libc::EPOLLERR as u32;
 pub(crate) const CHANGED: u32 = libc::EPOLLPRI as u32;
-/// A socket's persistent interest: every direction and the peer's shutdown.
 pub(super) const INTEREST: u32 = READABLE | WRITABLE | READ_CLOSED;
 
 pub(crate) const fn raw_event(token: u64, ready: u32) -> RawEvent {
@@ -188,7 +186,6 @@ pub(crate) fn wait(
     }
 }
 
-/// Write one to an eventfd counter, retrying an interrupted write.
 pub(crate) fn wake(eventfd: RawFd) {
     let one = 1u64;
     loop {
@@ -202,7 +199,6 @@ pub(crate) fn wake(eventfd: RawFd) {
     }
 }
 
-/// Take an eventfd's pending count.
 pub(crate) fn reset(eventfd: &WakeSource) {
     let mut pending = 0u64;
     // SAFETY: a nonblocking eventfd reads exactly one u64.
@@ -253,12 +249,10 @@ pub(crate) fn remove(epoll: RawFd, fd: RawFd) -> io::Result<()> {
     ctl(epoll, libc::EPOLL_CTL_DEL, fd, 0, 0)
 }
 
-/// A pidfd turns readable once its process exits.
 pub(crate) fn add_exit(epoll: RawFd, pidfd: BorrowedFd<'_>, token: u64) -> io::Result<()> {
     add(epoll, pidfd.as_raw_fd(), token, READABLE, Trigger::Once)
 }
 
-/// A level-triggered eventfd watched under `token`.
 pub(crate) fn wake_source(epoll: RawFd, token: u64) -> io::Result<OwnedFd> {
     let fd = eventfd()?;
     add(epoll, fd.as_raw_fd(), token, READABLE, Trigger::Level)?;
@@ -365,7 +359,6 @@ impl Poller {
         Ok(Some(PollEvents(events, visible)))
     }
 
-    /// The wake eventfd, registered edge-triggered under `WAKE`.
     pub(super) fn wake_fd(&self) -> i32 {
         match &self.backend {
             Backend::Epoll { wake, .. } => wake.as_raw_fd(),
@@ -373,7 +366,6 @@ impl Poller {
         }
     }
 
-    /// The deadline timerfd, registered edge-triggered under `TIMER`.
     fn timer_fd(&self) -> i32 {
         match &self.backend {
             Backend::Epoll { timer, .. } => timer.as_raw_fd(),

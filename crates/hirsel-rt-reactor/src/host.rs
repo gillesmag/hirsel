@@ -21,7 +21,6 @@ pub(crate) fn checked(result: i32) -> std::io::Result<i32> {
     }
 }
 
-/// Set a socket option that takes one native int.
 pub(crate) fn set_option(
     fd: &impl std::os::fd::AsRawFd,
     level: i32,
@@ -41,7 +40,6 @@ pub(crate) fn set_option(
     Ok(())
 }
 
-/// Read a socket option that yields one native int.
 pub(crate) fn get_option(
     fd: &impl std::os::fd::AsRawFd,
     level: i32,

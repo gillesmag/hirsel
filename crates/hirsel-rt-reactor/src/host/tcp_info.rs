@@ -13,12 +13,10 @@ use std::{
     os::fd::RawFd,
 };
 
-/// Result of querying transport metrics on an OS file descriptor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TcpInfoError {
     /// The descriptor is not a TCP socket (e.g. Unix stream, pipe, datagram) or the OS lacks support.
     Unsupported,
-    /// Unexpected OS errno from `getsockopt`.
     Os(i32),
 }
 
@@ -174,7 +172,6 @@ const fn covers(optlen: usize, offset: usize, field_size: usize) -> bool {
     optlen >= offset + field_size
 }
 
-/// Map Linux `TCP_*` (`1..=11`) state constants to portable `TcpState`.
 pub(crate) const fn linux_state(code: u8) -> TcpState {
     match code {
         1 => TcpState::Established,
@@ -192,7 +189,6 @@ pub(crate) const fn linux_state(code: u8) -> TcpState {
     }
 }
 
-/// Map Darwin XNU `TCPS_*` (`0..=10`) state constants to portable `TcpState`.
 pub(crate) const fn darwin_state(code: u8) -> TcpState {
     match code {
         0 => TcpState::Close,
@@ -520,7 +516,7 @@ mod tests {
 
     fn full_linux_sample() -> LinuxTcpInfo {
         LinuxTcpInfo {
-            tcpi_state: 1, // TCP_ESTABLISHED
+            tcpi_state: 1,
             tcpi_flags_bitfield: if cfg!(target_endian = "little") {
                 1
             } else {
@@ -572,7 +568,6 @@ mod tests {
     fn linux_optlen_truncation_guards_extended_fields() {
         let raw = full_linux_sample();
 
-        // Legacy 104-byte Linux struct (up to tcpi_total_retrans): every extended field must be None.
         let legacy = normalize_linux(&raw, 104);
         assert_eq!(legacy.state, TcpState::Established);
         assert_eq!(legacy.rtt_us, 1234);
@@ -590,7 +585,6 @@ mod tests {
         assert_eq!(legacy.delivery_rate_app_limited, None);
         assert_eq!(legacy.bytes_sent, None);
 
-        // Partial cutoffs: byte 151 is 1 byte short of tcpi_min_rtt (148..152).
         let short_min_rtt = normalize_linux(&raw, 151);
         assert_eq!(short_min_rtt.bytes_acked, Some(4096));
         assert_eq!(short_min_rtt.bytes_received, Some(8192));
@@ -599,19 +593,16 @@ mod tests {
         assert_eq!(short_min_rtt.delivery_rate_app_limited, None);
         assert_eq!(short_min_rtt.bytes_sent, None);
 
-        // Byte 152 includes tcpi_min_rtt, still excludes delivery_rate (160..168) and app_limited.
         let with_min_rtt = normalize_linux(&raw, 152);
         assert_eq!(with_min_rtt.min_rtt_us, Some(420));
         assert_eq!(with_min_rtt.delivery_rate_bps, None);
         assert_eq!(with_min_rtt.delivery_rate_app_limited, None);
 
-        // Byte 168 includes delivery_rate + app_limited, excludes bytes_sent (200..208).
         let with_delivery = normalize_linux(&raw, 168);
         assert_eq!(with_delivery.delivery_rate_bps, Some(9_800_000));
         assert_eq!(with_delivery.delivery_rate_app_limited, Some(true));
         assert_eq!(with_delivery.bytes_sent, None);
 
-        // Zero optlen yields Unknown and zeroed/None fields without reading raw payload.
         let empty = normalize_linux(&raw, 0);
         assert_eq!(empty.state, TcpState::Unknown);
         assert_eq!(empty.rtt_us, 0);
@@ -638,7 +629,6 @@ mod tests {
         assert_eq!(info.snd_cwnd_bytes, u32::MAX);
         assert_eq!(info.snd_ssthresh_bytes, u32::MAX);
 
-        // Every Linux TCP_* state (1..=11) + unrecognized codes -> Unknown.
         let expected = [
             (0, TcpState::Unknown),
             (1, TcpState::Established),
@@ -663,12 +653,12 @@ mod tests {
     #[test]
     fn darwin_normalization_ms_to_us_bytes_preserved_and_linux_fields_none() {
         let raw = DarwinTcpConnectionInfo {
-            tcpi_state: 4, // TCPS_ESTABLISHED
+            tcpi_state: 4,
             tcpi_maxseg: 1448,
             tcpi_snd_ssthresh: 65_536,
-            tcpi_snd_cwnd: 28_960, // already bytes on XNU
-            tcpi_srtt: 12,         // ms -> 12_000 us
-            tcpi_rttvar: 3,        // ms -> 3_000 us
+            tcpi_snd_cwnd: 28_960,
+            tcpi_srtt: 12,
+            tcpi_rttvar: 3,
             tcpi_txbytes: 123_456,
             tcpi_rxbytes: 654_321,
             tcpi_txretransmitpackets: 5,
@@ -684,7 +674,6 @@ mod tests {
         assert_eq!(info.retransmits, 5);
         assert_eq!(info.bytes_sent, Some(123_456));
         assert_eq!(info.bytes_received, Some(654_321));
-        // All Linux-only fields must be strictly None (never fabricated zeroes).
         assert_eq!(info.min_rtt_us, None);
         assert_eq!(info.reordering, None);
         assert_eq!(info.lost_packets, None);
@@ -694,7 +683,6 @@ mod tests {
         assert_eq!(info.delivery_rate_bps, None);
         assert_eq!(info.delivery_rate_app_limited, None);
 
-        // Saturation on ms -> us conversion and short optlen guard.
         let overflow = DarwinTcpConnectionInfo {
             tcpi_srtt: u32::MAX,
             tcpi_rttvar: 5_000_000,
@@ -704,7 +692,7 @@ mod tests {
         assert_eq!(sat.rtt_us, u32::MAX);
         assert_eq!(sat.rttvar_us, u32::MAX);
 
-        let truncated = normalize_darwin(&raw, 64); // stops before tcpi_txbytes (64..72)
+        let truncated = normalize_darwin(&raw, 64);
         assert_eq!(truncated.bytes_sent, None);
         assert_eq!(truncated.bytes_received, None);
         assert_eq!(truncated.retransmits, 0);
@@ -760,11 +748,9 @@ mod tests {
         #[cfg(target_os = "linux")]
         assert!(after.bytes_acked.unwrap() >= before.bytes_acked.unwrap() + 4096);
 
-        // Unix stream socket -> Unsupported.
         let (u1, _u2) = UnixStream::pair().unwrap();
         assert_eq!(tcp_info_fd(u1.as_raw_fd()), Err(TcpInfoError::Unsupported));
 
-        // Pipe fd -> Unsupported.
         let mut fds = [0; 2];
         // SAFETY: `fds` is a valid 2-element i32 array.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);

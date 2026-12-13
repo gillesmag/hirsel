@@ -1,6 +1,5 @@
 use super::*;
 
-/// Set by the choice law for the fresh process it runs this test in.
 const EXPECT_ENV: &str = "HIRSEL_NET_REACTOR_LAW_EXPECT";
 
 const REFUSE_ENV: &str = "HIRSEL_NET_REACTOR_LAW_REFUSE";
@@ -44,7 +43,6 @@ fn refuse_io_uring_setup() {
     }
 }
 
-/// The fresh-process half of the choice law below.
 #[test]
 #[ignore = "run by the reactor choice law in a fresh process"]
 fn the_reactor_this_process_chose() {
@@ -71,7 +69,6 @@ fn the_reactor_this_process_chose() {
         );
         return;
     }
-    // The choice names its reactor and why; "epoll:" leaves the reason open.
     let chosen = selected.unwrap().to_string();
     if expected.ends_with(':') {
         assert!(chosen.starts_with(&expected), "{chosen}");
@@ -89,10 +86,6 @@ fn the_reactor_this_process_chose() {
     assert!(readied(&mut sockets, 4));
 }
 
-/// D5: with the variable unset, a process takes io_uring wherever the
-/// kernel offers it and is not below the release gate, and epoll, still
-/// carrying readiness, where `io_uring_setup` is refused; the choice says
-/// which reason put it on epoll.
 #[test]
 fn an_unset_reactor_takes_io_uring_where_offered_and_epoll_where_refused() {
     let released = release_allows_uring(&kernel_release());
@@ -133,9 +126,6 @@ fn an_unset_reactor_takes_io_uring_where_offered_and_epoll_where_refused() {
     }
 }
 
-/// The gate admits 6.13 and later by numeric (major, minor), whatever
-/// the distribution suffix; everything through 6.12.y, and an unreadable
-/// release, stays on epoll.
 #[test]
 fn the_release_gate_admits_6_13_and_later_only() {
     for (release, allowed) in [

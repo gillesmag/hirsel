@@ -8,7 +8,6 @@ const IOWAIT_READY_ENV: &str = "HIRSEL_IOWAIT_PRESSURE_READY";
 #[cfg(target_os = "linux")]
 fn idle_cq_wait_worker() -> ! {
     let ring = Uring::open().unwrap();
-    // Arm 64 idle multishot receives, as a shared receive's sockets have.
     let arrivals = Arc::<uring::recv::Arrivals>::default();
     let _idle: Vec<_> = (0..64u64)
         .map(|n| {
@@ -18,8 +17,6 @@ fn idle_cq_wait_worker() -> ! {
             peer
         })
         .collect();
-    // Arm them and the completion ring's idle multishot poll, then wait on
-    // the CQ.
     ring.enter(Some(0));
     if let Some(path) = std::env::var_os(IOWAIT_READY_ENV) {
         std::fs::write(path, b"ready").unwrap();
@@ -54,7 +51,6 @@ fn io_pressure_some_total(path: &std::path::Path) -> u64 {
         .unwrap()
 }
 
-/// An idle reactor blocked in a CQ wait does not count as iowait.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_idle_reactor_blocked_in_a_cq_wait_is_not_iowait() {

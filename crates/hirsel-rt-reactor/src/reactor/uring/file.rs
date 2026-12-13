@@ -287,7 +287,6 @@ impl CompletedFiles {
     }
 }
 
-/// Per-ring file-op slot table, SQ-full wait list, and fixed-buffer registration.
 pub(in crate::reactor) struct FileQueue {
     state: Mutex<State>,
     pending: AtomicUsize,
@@ -499,7 +498,6 @@ impl<'a> FileIssuer<'a> {
     }
 }
 
-/// Standalone file ring for a tied (non-pool) thread.
 pub struct FileRing {
     ring: Ring,
     owner: ThreadId,
@@ -568,7 +566,6 @@ impl FileRing {
         Ok(())
     }
 
-    /// Submit queued entries and dispatch CQEs in kernel order.
     pub fn drive(&self, wait: bool) -> io::Result<usize> {
         self.check_owner();
         if !self.files.has_pending() {
@@ -622,12 +619,10 @@ impl FileRing {
         self.issuer().write_entry(fd, bytes, offset)
     }
 
-    /// Select this pair on the current issuer.
     pub fn register_buffers(&self, buffers: &FileBuffers) -> io::Result<()> {
         self.issuer().register_buffers(buffers)
     }
 
-    /// Pin each slot only through the last byte the issuer has been asked to write.
     pub fn register_write(&self, buffers: &FileBuffers, bytes: &[u8]) -> io::Result<()> {
         self.issuer().register_write(buffers, bytes)
     }
@@ -667,7 +662,6 @@ mod tests {
     fn overflowed_file_ring() -> FileRing {
         let files = FileRing::new(1).unwrap();
         let ring = &files.ring;
-        // Bypass slot admission to fill the CQ and force one NODROP overflow.
         for id in 0..=ring.cq_entries() as u64 {
             let entry = opcode::Nop::new().build().user_data(id);
             // SAFETY: the test owns the ring, and NOP has no borrowed operands.

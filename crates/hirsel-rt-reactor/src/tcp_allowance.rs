@@ -8,7 +8,6 @@ use std::{
     },
 };
 
-/// Process-wide kernel buffer budget shared across native TCP sockets and accepted connections.
 pub struct TcpKernelAllowance {
     limit: u64,
     left: AtomicU64,
@@ -121,7 +120,6 @@ impl TcpKernelAllowance {
         Some(needed)
     }
 
-    /// Reserve nominal receive + send buffer bytes from the static process allowance.
     pub fn reserve(&'static self, recv_bytes: u32, send_bytes: u32) -> Option<TcpKernelCharge> {
         let bytes = self.try_reserve(recv_bytes, send_bytes)?;
         Some(TcpKernelCharge {
@@ -130,7 +128,6 @@ impl TcpKernelAllowance {
         })
     }
 
-    /// Reserve nominal receive + send buffer bytes from an owned allowance instance.
     pub fn reserve_arc(
         this: &Arc<Self>,
         recv_bytes: u32,

@@ -342,7 +342,6 @@ impl NetworkSettings {
     }
 }
 
-/// Readiness batch and completion ring sizes for a worker's poller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReactorPlan {
     pub poll_batch: u32,
@@ -391,8 +390,6 @@ impl ReactorPlan {
     }
 }
 
-/// Why a process's pollers wait for readiness (epoll, kqueue) rather than
-/// complete on io_uring rings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Fallback {
     /// The plan asked for readiness pollers: `host.udp.backend: Epoll`, a
@@ -408,7 +405,6 @@ pub enum Fallback {
     Setup(i32),
 }
 
-/// The reactor a process's pollers use and, for readiness pollers, why.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Choice {
     #[cfg(target_os = "linux")]
@@ -428,7 +424,6 @@ impl Choice {
         }
     }
 
-    /// Why the pollers wait for readiness, or None for io_uring rings.
     pub fn fallback(self) -> Option<Fallback> {
         match self {
             #[cfg(target_os = "linux")]
@@ -444,7 +439,6 @@ impl Choice {
     }
 }
 
-/// `io_uring`, or the readiness reactor and its reason (`epoll:memlock`).
 impl std::fmt::Display for Choice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let name = self.reactor().name();
@@ -466,8 +460,6 @@ impl std::fmt::Display for Choice {
 }
 
 impl Poller {
-    /// Whether this poller has opened its secondary `io_uring` transmit
-    /// completion ring (`Completion`).
     pub fn has_completion_ring(&self) -> bool {
         match &self.backend {
             #[cfg(target_os = "linux")]
@@ -478,7 +470,6 @@ impl Poller {
 }
 
 impl SlotPollers {
-    /// Which reactor these pollers are, and why when it is not io_uring.
     pub fn choice(&self) -> Choice {
         self.choice
     }
@@ -491,7 +482,6 @@ impl SlotPollers {
         self.pollers.is_empty()
     }
 
-    /// Borrow slot `ix`'s poller if it has already been opened.
     pub fn get(&self, ix: usize) -> Option<&Arc<Poller>> {
         self.pollers.get(ix)?.get()
     }
@@ -502,7 +492,6 @@ impl SlotPollers {
             .expect("slot poller initialized before use")
     }
 
-    /// Open slot `ix`'s poller lazily on first use, or return the existing one.
     pub fn get_or_init(&self, ix: usize) -> io::Result<Arc<Poller>> {
         if let Some(poller) = self.pollers[ix].get() {
             return Ok(poller.clone());
@@ -512,14 +501,12 @@ impl SlotPollers {
         Ok(self.slot_ref(ix).clone())
     }
 
-    /// Open every slot poller up front (used by the deterministic interleaving checker).
     pub fn init_all(&self) -> io::Result<Vec<Arc<Poller>>> {
         (0..self.pollers.len())
             .map(|ix| self.get_or_init(ix))
             .collect()
     }
 
-    /// How many worker slots have opened a poller so far.
     pub fn opened_count(&self) -> usize {
         self.pollers
             .iter()
@@ -527,7 +514,6 @@ impl SlotPollers {
             .count()
     }
 
-    /// Whether any opened slot poller has opened its secondary `Completion` ring.
     pub fn any_completion_ring_open(&self) -> bool {
         self.pollers
             .iter()
@@ -544,17 +530,14 @@ fn open_slot_poller(choice: Choice, plan: ReactorPlan) -> io::Result<Arc<Poller>
     }
 }
 
-/// Read the process's typed TCP policy before opening native sockets.
 pub fn tcp_settings() -> io::Result<TcpSettings> {
     NetworkSettings::configured().map(|settings| settings.tcp)
 }
 
-/// Read the process's configured `host.net.busy_poll_us` ceiling (default 0).
 pub fn busy_poll_us() -> io::Result<u32> {
     NetworkSettings::configured().map(|settings| settings.busy_poll_us)
 }
 
-/// Read the process's configured timestamp settings (`hw_timestamps`, `tx_stamp_queue`, `tx_stamp_batch`).
 pub fn timestamp_settings() -> io::Result<TimestampSettings> {
     NetworkSettings::configured().map(|settings| settings.timestamps)
 }

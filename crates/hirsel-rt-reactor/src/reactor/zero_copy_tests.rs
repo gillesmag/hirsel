@@ -1,19 +1,11 @@
-//! Zero-copy transmit slots against a real kernel: a slot is reused or freed
-//! only once the kernel can no longer read it, on whichever path a send
-//! takes, zero-copy or (once the kernel refuses to pin) copied.
 use super::*;
 
 #[cfg(target_os = "linux")]
 const SLOT: usize = 256 << 10;
 
-/// A loopback TCP connection whose peer has stopped reading, with small
-/// buffers, so a large send waits in the kernel. None unless this
-/// process's poller sends zero-copy.
 #[cfg(target_os = "linux")]
 fn stuck_peer() -> Option<(Sockets, u64, Arc<Poller>, u64, std::net::TcpStream)> {
     let (mut sockets, key, peer) = small_pair();
-    // These laws are about the slots, so their loopback peer sends
-    // zero-copy as under `always`.
     sockets.record_mut(key).zero_copy = Some(true);
     let (poller, tag) = sockets.send_target(key).unwrap()?;
     Some((sockets, key, poller, tag, peer))
@@ -74,7 +66,6 @@ impl Drop for NoPins {
     }
 }
 
-/// Reap completions until `done` holds, for at most five seconds.
 fn reap_until(sockets: &mut Sockets, mut done: impl FnMut() -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !done() {
@@ -83,13 +74,6 @@ fn reap_until(sockets: &mut Sockets, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// A burst of sole-record completions far past the completion CQ: zero-copy
-/// sends (a result and a notification each) and one-shot file operations,
-/// entered without reaping so the kernel parks the excess on its overflow
-/// list. Every operation submitted completes exactly once, and no turn
-/// sleeps while the overflow holds completions. Again with no memory-lock
-/// limit left: every zero-copy send is refused and sent again by copying,
-/// and the peer still reads every byte once.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_completion_overflow_burst_loses_no_completion() {
@@ -113,8 +97,6 @@ fn a_completion_overflow_burst_loses_no_completion() {
     );
 }
 
-/// Set in a test process of its own, which runs the one test that lowers
-/// its memory-lock limit.
 #[cfg(target_os = "linux")]
 const ISOLATED: &str = "HIRSEL_TEST_NO_PINS";
 
@@ -219,8 +201,6 @@ unsafe fn count(context: *const (), _: i32) {
     calls.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
 
-/// A slot whose send waits, cancelled once part of it is in the kernel's
-/// write queue: the kernel still reads that part from the slot.
 #[cfg(target_os = "linux")]
 fn cancelled_send(
     sockets: &mut Sockets,
@@ -253,7 +233,6 @@ fn cancelled_send(
     slot
 }
 
-/// Whether the kernel has released every slot of the poller's ring.
 #[cfg(target_os = "linux")]
 fn all_released(poller: &Poller) -> bool {
     let Backend::Uring(ring) = &poller.backend else {
@@ -270,7 +249,6 @@ fn sent(slot: &TxSlot) -> usize {
     }
 }
 
-/// Fill the slots the next sends would take.
 #[cfg(target_os = "linux")]
 fn refill(poller: &Arc<Poller>) -> Vec<TxSlot> {
     (0..4)
@@ -294,9 +272,6 @@ fn read_all_a(peer: &mut std::net::TcpStream, n: usize) {
     );
 }
 
-/// A send's answer does not end the kernel's reads of its slot: until
-/// the notification, the queued part is still read from it. A claim
-/// dropped after the answer must not hand the slot to the next send.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_answered_slot_is_not_reused_before_its_notification() {
@@ -314,8 +289,6 @@ fn an_answered_slot_is_not_reused_before_its_notification() {
     reap_until(&mut sockets, || all_released(&poller));
 }
 
-/// A claim dropped before its cancelled send answers: the answer comes
-/// with more to follow, and the slot waits for that notification too.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_cancelled_send_keeps_its_slot_until_the_notification() {
@@ -327,7 +300,6 @@ fn a_cancelled_send_keeps_its_slot_until_the_notification() {
     let (notified, _) = poller.tx_notifications();
     slot.cancel();
     drop(slot);
-    // The answer, and not yet the notification, which waits for the peer.
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
     while std::time::Instant::now() < deadline {
         sockets.poll(Some(10_000_000), |_| {}).unwrap();
@@ -364,8 +336,6 @@ fn a_cancelled_send_keeps_its_slot_until_the_notification() {
     reap_until(&mut sockets, || all_released(&poller));
 }
 
-/// A ring closed while the kernel still reads a slot: those bytes must
-/// never return to the allocator.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_ring_dropped_with_notifications_owed_keeps_their_bytes() {
@@ -386,9 +356,6 @@ fn a_ring_dropped_with_notifications_owed_keeps_their_bytes() {
     drop(reused);
 }
 
-/// Slots stay kept while sends go on, and a ring that stopped sending
-/// frees them: a blocking turn wakes for the trim, which comes a full
-/// interval after the last slot taken, so idle memory returns to 0.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_ring_that_stopped_sending_frees_its_slots() {
@@ -422,9 +389,6 @@ fn a_ring_that_stopped_sending_frees_its_slots() {
     );
 }
 
-/// An abandoned send on a peer that stopped reading: its queued bytes
-/// are dropped at the close, the peer sees a reset rather than every
-/// committed byte, and the slot is released promptly.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_abandoned_send_leaves_no_queued_bytes_after_close() {

@@ -25,16 +25,11 @@ pub use detach::SharedDetached;
 pub use ready::{SharedReady, SharedReadyQueue};
 use stamps::drain_tx_errqueue_for_set;
 
-/// A socket's membership of a shared receive.
 pub(super) struct Member {
     set: u32,
-    /// The holder's name for the socket.
     user: u64,
-    /// In the set's ready queue.
     queued: bool,
-    /// Its end or failure was taken.
     done: bool,
-    /// Its multishot receive, on an io_uring poller.
     receive: Option<u64>,
     /// Its bytes pass through a session the holder keeps: a take names the
     /// readable socket and reads nothing.
@@ -42,14 +37,11 @@ pub(super) struct Member {
     paused: bool,
 }
 
-/// A socket's write half, lent to the holder of a shared receive.
 pub(super) struct Writer {
     pub(super) set: u32,
-    /// The holder's name for the socket.
     pub(super) user: u64,
     /// A send would block: its next writable edge is wanted.
     armed: bool,
-    /// In the set's writable queue.
     queued: bool,
 }
 
@@ -69,7 +61,6 @@ impl Writer {
 }
 
 impl Member {
-    /// A readable or terminal edge of the member whose read half is `key`.
     fn readable(&mut self, key: u64, sets: &mut BTreeMap<u32, Set>) {
         if self.receive.is_none() && !self.queued && !self.done && !self.paused {
             self.queued = true;
@@ -80,19 +71,12 @@ impl Member {
 
 struct Set {
     notify: Option<SharedReady>,
-    /// Read halves to try, oldest edge first.
     ready: VecDeque<u64>,
-    /// Write halves whose blocked send can go on, oldest edge first.
     writable: VecDeque<u64>,
-    /// Bounded queue of keyed TX timestamp completions drained from `MSG_ERRQUEUE`.
     tx_stamps: VecDeque<TxStamp>,
-    /// Total TX timestamp completions dropped on queue overflow.
     tx_stamps_dropped: u64,
-    /// Per-set cap (`host.net.tx_stamp_queue`, default 256).
     tx_stamp_queue: usize,
-    /// Max `MSG_ERRQUEUE` entries drained per socket per poller turn (`host.net.tx_stamp_batch`).
     tx_stamp_batch: usize,
-    /// Lent writer keys that hit `tx_stamp_batch` before `EAGAIN` and need another drain pass.
     errqueue_reschedule: VecDeque<u64>,
     #[cfg(target_os = "linux")]
     arrivals: Arc<uring::recv::Arrivals>,
@@ -216,17 +200,14 @@ impl Drop for Sets {
 /// under.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SharedTaken {
-    /// Nothing is available now.
     Empty,
     Bytes {
         key: u64,
         len: usize,
     },
-    /// The peer ended the stream. Nothing more is taken from this socket.
     Ended {
         key: u64,
     },
-    /// The socket failed with `errno`. Nothing more is taken from it.
     Failed {
         key: u64,
         errno: i32,
@@ -242,27 +223,23 @@ pub enum SharedTaken {
 /// One send on a lent write half. It never waits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SharedSent {
-    /// The socket took this prefix of the offered bytes.
     Committed(usize),
     /// The socket took nothing. The half is armed: its name is queued when
     /// the socket can take bytes again.
     Blocked,
-    /// The socket failed with `errno` and took nothing.
     Failed(i32),
 }
 
-/// One stamped send on a lent plain TCP write half (`shared_send_stamped`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SharedSentStamped {
     /// Committed `len` bytes; `seq` is the wrapping `u32` byte-offset `tskey` of the last byte.
-    Committed { len: usize, seq: u32 },
-    /// The socket took nothing; the half is armed for writable readiness.
+    Committed {
+        len: usize,
+        seq: u32,
+    },
     Blocked,
-    /// Writer was not opened with at least one `tx_*` timestamp flag (`Other(22)`).
     Invalid,
-    /// Host OS or socket does not support stamped TX sends (`Other(OPTION_UNSUPPORTED)`).
     Unsupported,
-    /// The socket failed with `errno` and took nothing.
     Failed(i32),
 }
 
@@ -271,12 +248,10 @@ fn slot_of(key: u64) -> usize {
 }
 
 impl Sockets {
-    /// A new shared receive with no sockets.
     pub fn shared_open(&mut self) -> u32 {
         self.open_shared(None)
     }
 
-    /// A shared receive whose sources mark `ready` when work arrives.
     pub fn shared_open_with_ready(&mut self, ready: SharedReady) -> u32 {
         self.open_shared(Some(ready))
     }
@@ -306,7 +281,6 @@ impl Sockets {
         set
     }
 
-    /// Close `set` and the read half of every socket in it.
     pub fn shared_close(&mut self, set: u32) {
         for index in 0..self.slots.len() {
             let slot = &self.slots[index];
@@ -464,7 +438,6 @@ impl Sockets {
         self.release(key)
     }
 
-    /// Whether a take, writable wake, or TX timestamp from `set` would find something to try.
     pub fn shared_pending(&self, set: u32) -> bool {
         let set = &self.sets.entries[&set];
         #[cfg(target_os = "linux")]
@@ -717,13 +690,10 @@ impl Sockets {
         }
     }
 
-    /// The holder took the end or failure of the layered read half `socket`.
     pub fn shared_finish(&mut self, socket: u64) {
         self.record_mut(socket).shared.as_mut().unwrap().done = true;
     }
 
-    /// Lend the write half `key` to the holder of `set` under the name
-    /// `user`.
     pub fn shared_lend(&mut self, set: u32, key: u64, user: u64) -> io::Result<()> {
         assert_eq!(key & 3, 2, "a shared receive is lent a write half");
         self.register(key)?;
@@ -825,7 +795,6 @@ impl Sockets {
         }
     }
 
-    /// The name of the next lent write half whose blocked send can go on.
     pub fn shared_writable(&mut self, set: u32) -> Option<u64> {
         let key = self
             .sets
@@ -839,7 +808,6 @@ impl Sockets {
         Some(writer.user)
     }
 
-    /// Receive buffers of this registry's ring that are out of it.
     #[cfg(test)]
     pub(super) fn shared_buffers_out(&self) -> usize {
         match &self.poller.as_ref().unwrap().backend {
