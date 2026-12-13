@@ -77,7 +77,6 @@ impl Ip {
 /// such records.
 pub const IP_RECORD_LEN: usize = 17;
 
-/// One address as a resolved address record.
 pub fn ip_record(address: IpAddr) -> [u8; IP_RECORD_LEN] {
     let mut record = [0; IP_RECORD_LEN];
     match address {

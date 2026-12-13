@@ -137,7 +137,6 @@ enum Phase {
     Ended,
 }
 
-/// The kind of an effect whose completion is still owed.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Owed {
     Credential,
@@ -322,7 +321,6 @@ impl ClientState {
         self.phase == Phase::Offline
     }
 
-    /// The close code of the last loss, when the peer sent one.
     pub fn last_close_code(&self) -> Option<u32> {
         self.last_close_code
     }

@@ -85,8 +85,6 @@ impl Drop for Attributes {
     }
 }
 
-/// Spawn `program` with `actions`, `attributes`, `argv` and `envp`.
-///
 /// # Safety
 /// `argv` and `envp` must be NUL-terminated arrays of valid NUL-terminated C
 /// string pointers pinned for the duration of the call, and every source

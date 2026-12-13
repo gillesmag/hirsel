@@ -327,7 +327,6 @@ fn abi_and_wire_codecs_roundtrip_and_reject_malformed_bytes() {
     let darwin_wire = encode_tcp_info(&darwin_info);
     assert_eq!(decode_tcp_info(&darwin_wire), Some(darwin_info));
 
-    // RxStamp & TxStamp ABI codecs.
     let rx = RxStamp {
         domain: TimestampDomain::Software,
         quality: StampQuality::Coalesced,
@@ -345,7 +344,6 @@ fn abi_and_wire_codecs_roundtrip_and_reject_malformed_bytes() {
     };
     assert_eq!(TxStampAbi::encode(tx).decode(), Some(tx));
 
-    // UDP stamps flags roundtrip.
     assert_eq!(
         decode_udp_stamps_flags(encode_udp_stamps_flags(None)),
         Some(None)
@@ -365,7 +363,6 @@ fn abi_and_wire_codecs_roundtrip_and_reject_malformed_bytes() {
         Some(Some(udp_st))
     );
 
-    // UdpOptionsAbi encode/decode roundtrip, malformed rejection, and net_op_words packing.
     let tuned_udp =
         crate::udp::Options::with_tuning(32, 1536, 262_144, 131_072, 50, Some(udp_st)).unwrap();
     let udp_abi = UdpOptionsAbi::encode(tuned_udp, 0xfeed_face);

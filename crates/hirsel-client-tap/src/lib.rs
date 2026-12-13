@@ -110,7 +110,6 @@ pub struct TapEntry {
     pub at: u64,
     /// The step input, as `tag.variant`.
     pub input: String,
-    /// The intent a Call names.
     pub intent: Option<String>,
     /// Each effect as `operation:request`.
     pub effects: Vec<String>,
@@ -484,7 +483,6 @@ impl TapRecorder {
         }));
     }
 
-    /// A copy of the recording.
     pub fn recording(&self) -> TapRecording {
         let recorder = self.recorder.lock().unwrap();
         TapRecording {

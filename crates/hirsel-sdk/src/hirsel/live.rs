@@ -29,7 +29,6 @@ pub(super) fn render_live(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Resul
          // Depends only on `std@1` and `runner@1` (authority `[]`).\n"
     )?;
 
-    // Book type holding immutable decoded subscription images and ended outcomes.
     writeln!(out, "pub opaque type Book: shareable + send {{")?;
     writeln!(out, "    version: u64,")?;
     writeln!(out, "    ended: Map[u32, runner.Outcome],")?;

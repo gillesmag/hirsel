@@ -94,7 +94,6 @@ impl<Arguments: Wire, Returned: Wire> CallBinding<Arguments, Returned> {
     }
 }
 
-/// An entry a host subscribes to.
 pub struct QueryBinding<Arguments, Value> {
     pub index: usize,
     pub arguments: Codec<Arguments>,

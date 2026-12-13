@@ -26,10 +26,8 @@ pub fn random<const N: usize>() -> std::io::Result<[u8; N]> {
     Ok(bytes)
 }
 
-/// What a transport has for its driver.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Read {
-    /// Nothing complete has arrived.
     Idle,
     /// One binary message, in `Transport::message` until the next `read`.
     Message,
@@ -71,7 +69,6 @@ impl From<std::io::Error> for DialError {
     }
 }
 
-/// Where a `ws://` Place listens.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Address {
     pub host: String,
@@ -170,7 +167,6 @@ impl Socket for TcpSocket {
 pub struct WebSocket<S = TcpSocket> {
     stream: S,
     input: Vec<u8>,
-    /// Where the unread bytes of `input` begin.
     at: usize,
     message: Vec<u8>,
     fragmented: bool,

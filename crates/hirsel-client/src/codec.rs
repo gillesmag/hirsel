@@ -162,7 +162,6 @@ fn decode_with<T: Wire>(bytes: &[u8], key: bool) -> Result<T, CodecError> {
     Ok(value)
 }
 
-/// Decodes one key from the front of `bytes` and returns it with the bytes it took.
 pub fn decode_key_prefix<T: Wire>(bytes: &[u8]) -> Result<(T, usize), CodecError> {
     let mut reader = Reader::new(bytes, true);
     let value = T::read(&mut reader)?;
@@ -604,7 +603,6 @@ macro_rules! wire {
         }
 
         impl $name {
-            /// The variant's name, without its fields.
             pub const fn case(&self) -> &'static str {
                 match self {
                     $(Self::$variant { .. } => stringify!($variant),)+

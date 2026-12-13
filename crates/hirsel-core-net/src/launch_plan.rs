@@ -310,7 +310,6 @@ impl LaunchPlan {
         derived_grant_mask(&self.parameters)
     }
 
-    /// Whether the entry declares a parameter of `kind`.
     pub fn has_kind(&self, kind: GrantKind) -> bool {
         self.parameters.iter().any(|p| p.kind() == kind)
     }

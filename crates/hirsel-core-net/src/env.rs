@@ -150,7 +150,6 @@ impl std::fmt::Display for ReservedEnvRefusal {
 }
 
 impl ReservedEnv {
-    /// No reserved name.
     pub const EMPTY: Self = Self(Vec::new());
 
     pub fn new(

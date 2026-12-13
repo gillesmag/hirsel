@@ -170,7 +170,6 @@ fn range(width: u8, prefix: u128, bits: u8) -> (u128, u128) {
     (prefix, prefix | (!mask(width, bits) & mask(width, width)))
 }
 
-/// Whether the IPv4 prefix holds a public address.
 fn v4_public(prefix: u32, bits: u8) -> bool {
     let (lo, hi) = range(32, u128::from(prefix), bits);
     uncovered(

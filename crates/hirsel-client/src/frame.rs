@@ -14,8 +14,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, sync_channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type Dialed = Result<Box<dyn Transport>, DialError>;
-/// Opens one connection. It runs on its own thread and may block.
-/// Opens one transport, presenting the credential it is given in the upgrade request.
+/// Runs on its own thread, may block, and presents the given credential in the upgrade request.
 pub type Dial = Arc<dyn Fn(Option<&[u8]>) -> Dialed + Send + Sync>;
 
 enum Link {
@@ -41,7 +40,6 @@ pub struct Driver {
 }
 
 impl Driver {
-    /// A session with `place` that `dial` connects.
     pub fn new(place: PlaceConfiguration, nonce: u64, dial: Dial) -> Self {
         Self {
             state: ClientState::new(place, nonce),
@@ -97,7 +95,6 @@ impl Driver {
         &mut self.state
     }
 
-    /// Why the last dial failed.
     pub fn dial_error(&self) -> Option<&DialError> {
         self.dial_error.as_ref()
     }
@@ -243,7 +240,6 @@ impl Driver {
         }
     }
 
-    /// Steps the session and performs every effect that follows.
     fn drive(&mut self, input: StepInput, bytes: usize, from_peer: bool) -> StepOutput {
         let output = self.apply(input, bytes, from_peer);
         while let Some(effect) = self.work.pop_front() {

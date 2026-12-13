@@ -73,7 +73,6 @@ impl TlsRule {
         Self::parse_checked(text).ok()
     }
 
-    /// Parse a `Tls` rule, returning a human-readable reason on failure.
     pub fn parse_checked(text: &str) -> Result<Self, String> {
         Self::parse_kind_checked(text, "Tls")
     }
@@ -84,7 +83,6 @@ impl TlsRule {
         Self::parse_client_checked(text).ok()
     }
 
-    /// Parse a `TlsClient` rule, returning a human-readable reason on failure.
     pub fn parse_client_checked(text: &str) -> Result<Self, String> {
         let rule = Self::parse_kind_checked(text, "TlsClient")?;
         if !matches!(rule.trust, TlsTrust::Roots(_)) {
