@@ -1,4 +1,7 @@
 import { readInstallationRows, type Installation, type InstallationRows, type InstallationScope, type Lease, type QueueEdits, type Storage, type StreamEdits } from './persistence.js';
+import { NodeKept } from './node-kept.js';
+export { KeptImages } from './kept.js';
+export { NodeKept } from './node-kept.js';
 export declare class NodeStorage implements Storage {
     readonly version = 8;
     readonly durability: "crash";
@@ -6,7 +9,10 @@ export declare class NodeStorage implements Storage {
     private readonly walPath;
     private readonly imagesPath;
     private cached?;
-    constructor(directory: string);
+    readonly kept?: NodeKept;
+    constructor(directory: string, options?: {
+        codeBytesMax?: number;
+    });
     lock(name: string, wait: boolean): Promise<Lease | null>;
     read(): Promise<Installation | null>;
     [readInstallationRows](scope: InstallationScope): Promise<InstallationRows | undefined>;

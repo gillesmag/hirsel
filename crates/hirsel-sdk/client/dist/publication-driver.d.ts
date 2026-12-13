@@ -38,6 +38,7 @@ interface Session {
     applyCredit(grant: CallCredit): void;
     pump(): void;
     published(subs: readonly Sub[]): void;
+    suspend(): Promise<void>;
 }
 export declare class PublicationDriver {
     private readonly subscriptions;

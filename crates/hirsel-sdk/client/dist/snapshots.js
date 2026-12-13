@@ -2,6 +2,10 @@
  * @import {Image, Sub} from './image.js'
  */
 /**
+ * @import {Authority} from './kept.js'
+ */
+import { KeptImages } from './kept.js';
+/**
  * @import {Caller, Snapshot, Storage} from './persistence.js'
  */
 import { decodeSnapshot, encodeSnapshot, imageKey, sameCaller } from './persistence.js';
@@ -31,16 +35,22 @@ export class Snapshots {
      */
     (new WeakMap()));
     /**
+     * @type {KeptImages}
+     */
+    kept;
+    /**
      * @param {Storage} storage
      * @param {number} bytesMax
      * @param {() => Caller | null} caller
      * @param {(sub: Sub) => boolean} stored
+     * @param {() => Authority} authority
      */
-    constructor(storage, bytesMax, caller, stored) {
+    constructor(storage, bytesMax, caller, stored, authority) {
         this.storage = storage;
         this.bytesMax = bytesMax;
         this.caller = caller;
         this.stored = stored;
+        this.kept = new KeptImages(storage, bytesMax, authority);
     }
     /**
      * @param {Sub} sub
@@ -103,14 +113,16 @@ export class Snapshots {
         }
         this.flushing = false;
     }
-    /** Deletes every snapshot of the installation once the writes already started are done. */
+    /** Deletes every snapshot of the installation once the writes already started are done. Kept
+     * records become tombstones, and no pin staged before this call can commit after it. */
     /**
      * @returns {Promise<void>}
      */
     clear() {
         this.deletions++;
         this.dirty.clear();
-        const done = this.chain.then(() => this.storage.clearImages());
+        const revoked = this.kept.revoke();
+        const done = this.chain.then(() => revoked).then(() => this.storage.clearImages());
         this.chain = done.catch(() => { });
         return done;
     }

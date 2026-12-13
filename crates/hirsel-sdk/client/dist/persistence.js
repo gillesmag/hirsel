@@ -6,6 +6,9 @@ import { StorageVersion } from './client-api.js';
 /**
  * @import {Outcome} from './outcome.js'
  */
+/**
+ * @import {KeptDriver} from './kept.js'
+ */
 export const formContentType = 'application/x-www-form-urlencoded';
 /**
  * @typedef {{ readonly path: string; readonly body?: string; readonly contentType?: typeof formContentType }} HttpRequest
@@ -71,7 +74,7 @@ export const patchMemory = Symbol('patchMemory');
 export const readInstallationRows = Symbol('readInstallationRows');
 export const memoryLedger = Symbol('memoryLedger');
 /**
- * @typedef {{ [patchMemory]?(scope: InstallationScope, streams: StreamEdits, queue: QueueEdits, shareRequest: boolean): boolean | undefined; [runMemoryInstallation]?<T>(work: () => T | Promise<T>): {value: T | Promise<T>} | undefined; [tryMemoryLock]?(): boolean; [unlockMemoryLock]?(): void; [readInstallationRows]?(scope: InstallationScope): InstallationRows | undefined | Promise<InstallationRows | undefined>; [memoryLedger]?(scope: InstallationScope): MemoryLedger | undefined; readonly version: number; readonly durability?: 'crash'; lock(name: string, wait: boolean): Promise<Lease | null>; read(): Promise<Installation | null>; write(state: Installation): Promise<void>; patch(scope: InstallationScope, streams: StreamEdits, queue: QueueEdits): Promise<boolean>; image(key: string): Promise<Uint8Array | null>; putImage(key: string, snapshot: Uint8Array, bytesMax: number): Promise<void>; clearImages(): Promise<void> }} Storage
+ * @typedef {{ [patchMemory]?(scope: InstallationScope, streams: StreamEdits, queue: QueueEdits, shareRequest: boolean): boolean | undefined; [runMemoryInstallation]?<T>(work: () => T | Promise<T>): {value: T | Promise<T>} | undefined; [tryMemoryLock]?(): boolean; [unlockMemoryLock]?(): void; [readInstallationRows]?(scope: InstallationScope): InstallationRows | undefined | Promise<InstallationRows | undefined>; [memoryLedger]?(scope: InstallationScope): MemoryLedger | undefined; readonly version: number; readonly durability?: 'crash'; readonly kept?: KeptDriver; lock(name: string, wait: boolean): Promise<Lease | null>; read(): Promise<Installation | null>; write(state: Installation): Promise<void>; patch(scope: InstallationScope, streams: StreamEdits, queue: QueueEdits): Promise<boolean>; image(key: string): Promise<Uint8Array | null>; putImage(key: string, snapshot: Uint8Array, bytesMax: number): Promise<void>; clearImages(): Promise<void> }} Storage
  */
 /**
  * @typedef {{ readonly slot: number; readonly key: Uint8Array; readonly value: Uint8Array }} SnapshotRow
@@ -348,7 +351,7 @@ export function installationRows(state, next = (/**
     return { caller: state.caller, stream: name => state.streams[name], intent: key => state.queue[key], nextDeliveryUnit: next };
 }
 /**
- * @param {Installation | StatePatch | StreamRecord | Stored} value
+ * @param {object} value
  * @returns {string}
  */
 export function encodeState(value) {
@@ -399,7 +402,7 @@ function reviveState(value) {
  * @param {string} text
  * @returns {unknown}
  */
-function parseRecoveryValue(text, installation = false) {
+export function parseRecoveryValue(text, installation = false) {
     try {
         const value = JSON.parse(text);
         if (installation)

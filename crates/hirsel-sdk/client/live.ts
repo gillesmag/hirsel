@@ -26,6 +26,7 @@ import type {IntentPhase, Open} from './protocol/step.js';
 import {callHeader, SendWindow} from './credit.js';
 import {LinkProbe} from './round-trip.js';
 export type {RoundTrip} from './round-trip.js';
+export type {Artifact, Basis, CodeRef, KeptHeader, KeptImages, OfflinePolicy, OpenResult, PinRequest, PinResult, Progress, QueueProof} from './kept.js';
 import {subprotocol} from './protocol/frame.js';
 // Offered after `subprotocol`. A Place on another wire revision selects it, then sends Close 4405.
 const neutralSubprotocol = 'hirsel';

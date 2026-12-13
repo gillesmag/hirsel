@@ -11,6 +11,7 @@ import {signalLaws} from './client_signals.mjs';
 import {realRecoveryLaws, within} from './client_recovery.mjs';
 import {corpusLaws as corpusTests} from './client_corpus.mjs';
 import {tapLaws, tapLawNames} from './client_tap.mjs';
+import {keptLaws} from './client_kept.mjs';
 
 const source = new URL('../../../../crates/hirsel-sdk/client/', import.meta.url);
 const bytes = (...values) => Uint8Array.of(...values);
@@ -280,7 +281,7 @@ export async function loadRuntime(mutant) {
     await writeFile(join(root,'package.json'),'{"type":"module"}');
     await cp(new URL('protocol/',source),join(dir,'protocol'),{recursive:true});
     await cp(new URL('http-subscribe.js',source),join(dir,'http-subscribe.js'));
-    for(const name of ['bindings','browser','live','client-api','credit','deadlines','delivery','durable-browser','event','fifo','image','inbox','kernel','lanes','memory','node','ordered','outcome','persistence','publication','publication-driver','queues','recovery-driver','room','round-trip','session','signals','snapshots','state','subscriptions','tap','testing']) {
+    for(const name of ['bindings','browser','live','client-api','credit','deadlines','delivery','durable-browser','event','fifo','image','inbox','kept','kernel','lanes','memory','node','node-kept','ordered','outcome','persistence','publication','publication-driver','queues','recovery-driver','room','round-trip','session','signals','snapshots','state','subscriptions','tap','testing']) {
       let text=await readFile(new URL(name+'.ts',source),'utf8');
       if(mutant)text=mutant(name,text);
       await writeFile(join(dir,name+'.js'),stripTypeScriptTypes(text,{mode:'transform'}));
@@ -3036,6 +3037,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   };
   Object.assign(tests,signalLaws({signals:runtime.signals,setup,ready,want,bytes,row,complete,delta,batch,queueReply,settle,returned,entries}));
   Object.assign(tests,tapLaws({runtime,setup,ready,settle,want,bytes,returned}));
+  Object.assign(tests,keptLaws({runtime,setup,ready,settle}));
   if(corpus)Object.assign(tests,corpusTests({tap:runtime.tap,setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,delta,row,batch,want,returned,credential}));
   let cases=0;
   try {

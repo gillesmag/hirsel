@@ -150,7 +150,7 @@ const extras = ts.parseJsonConfigFileContent({
 }, ts.sys, root);
 const extrasProgram = ts.createProgram(extras.fileNames, extras.options);
 check([...extras.errors, ...ts.getPreEmitDiagnostics(extrasProgram)]);
-const extraFiles = new Set(['node.js', 'node.d.ts', 'tap.js', 'tap.d.ts']);
+const extraFiles = new Set(['node.js', 'node.d.ts', 'node-kept.js', 'node-kept.d.ts', 'tap.js', 'tap.d.ts']);
 check(extrasProgram.emit(undefined, (file, contents, bom) => {
   if (!extraFiles.has(path.basename(file))) return;
   const source = file.endsWith('.js') ? '// @ts-nocheck\n' + contents : contents;

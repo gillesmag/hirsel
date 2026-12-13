@@ -5,6 +5,7 @@ import {fresh, runMemoryInstallation, tryMemoryLock, unlockMemoryLock, maxU64, r
   type Lease, type MemoryLedger, type MemorySlot, type QueueEdits, type Stored, type StreamEdits, type StreamId, type StreamRecord} from './persistence.js';
 import {Subscriptions} from './subscriptions.js';
 import {Snapshots} from './snapshots.js';
+import type {KeptImages} from './kept.js';
 import {eventCallback} from './event.js';
 import {PublicationDriver} from './publication-driver.js';
 import {credential, type Event, type Phase} from './state.js';
@@ -98,6 +99,8 @@ export abstract class Session {
   protected readonly ordered: OrderedDispatch;
   protected readonly release = new ReleaseObserver();
   protected readonly snapshots: Snapshots;
+  /** The installation's kept images: durable pins and their offline reopen policy. */
+  get kept(): KeptImages { return this.snapshots.kept; }
   protected readyResolve!: () => void;
   protected readyReject!: (error: unknown) => void;
   protected ready: Promise<void>;
@@ -159,7 +162,7 @@ export abstract class Session {
       (cause, retried) => this.run({tag: retried ? 'Unbound' : 'CredentialLost', cause}),
       work => this.enqueue(work));
     this.snapshots = new Snapshots(options.storage, settings.imagesBytes, () => this.caller,
-      sub => bindingFor(sub.want)?.kind === 'query');
+      sub => bindingFor(sub.want)?.kind === 'query', () => ({caller: this.caller, generation: this.generation}));
     this.kernel = opened;
     this.subscriptions = this.makeSubscriptions();
     this.publications = new PublicationDriver(this.subscriptions, {
@@ -182,6 +185,7 @@ export abstract class Session {
       applyCredit: grant => { if (this.window?.apply(this.window.epoch, grant)) this.schedulePump(); },
       pump: () => this.schedulePump(),
       published: subs => this.snapshots.published(subs),
+      suspend: () => this.snapshots.kept.suspend(this.caller),
     });
     if (options.onPublication) this.publications.observe(options.onPublication);
     this.ready = new Promise((resolve, reject) => {this.readyResolve = resolve; this.readyReject = reject;});
@@ -305,7 +309,11 @@ export abstract class Session {
     // A stored intent waits through every other state (CLIENT-SPEC §6 "Open").
     if (state === 'Closed' || state === 'Fenced' || state === 'StorageUnavailable') this.queues.detachAll(connectionError(this.phase, state));
     // The snapshots go when the binding ends (CLIENT-SPEC §6 "Image snapshot").
-    if (state === 'Unbound' || state === 'BindingRevoked') void this.enqueue(() => this.snapshots.clear()).catch(() => {});
+    if (state === 'Unbound' || state === 'BindingRevoked') {
+      // The kept records are revoked now, before any queued work can commit a pin.
+      void this.snapshots.kept.revoke().catch(() => {});
+      void this.enqueue(() => this.snapshots.clear()).catch(() => {});
+    }
     if (this.stateListeners.size !== 0) {
       for (const listen of [...this.stateListeners]) eventCallback(() => listen(state, this.closeCode));
     }

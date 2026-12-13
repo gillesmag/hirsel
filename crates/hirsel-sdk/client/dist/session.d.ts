@@ -4,6 +4,7 @@ import { type Clock, type Socket } from './browser.js';
 import { type Caller, type Installation, type Lease, type MemorySlot, type QueueEdits, type Stored, type StreamEdits, type StreamRecord } from './persistence.js';
 import { Subscriptions } from './subscriptions.js';
 import { Snapshots } from './snapshots.js';
+import type { KeptImages } from './kept.js';
 import { PublicationDriver } from './publication-driver.js';
 import { type Event, type Phase } from './state.js';
 import { type KernelEvent, type KernelState, type SessionAction, type Transition } from './kernel.js';
@@ -76,6 +77,8 @@ export declare abstract class Session {
     protected readonly ordered: OrderedDispatch;
     protected readonly release: ReleaseObserver;
     protected readonly snapshots: Snapshots;
+    /** The installation's kept images: durable pins and their offline reopen policy. */
+    get kept(): KeptImages;
     protected readyResolve: () => void;
     protected readyReject: (error: unknown) => void;
     protected ready: Promise<void>;

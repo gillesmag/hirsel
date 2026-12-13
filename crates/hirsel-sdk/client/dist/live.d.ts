@@ -19,6 +19,7 @@ export type { Access, CallOptions, Change, Frozen, RowChange, Subscription, Subs
 import { type Phase } from './state.js';
 import { type SessionAction } from './kernel.js';
 export type { RoundTrip } from './round-trip.js';
+export type { Artifact, Basis, CodeRef, KeptHeader, KeptImages, OfflinePolicy, OpenResult, PinRequest, PinResult, Progress, QueueProof } from './kept.js';
 import type { Done, Frame, Want } from './protocol/frame.js';
 import type { Outcome } from './outcome.js';
 export type { Done, Entry, Fault, Frame, Group, Part, Refusal, Room, RoomUpdate, Row as SlotRow, Want } from './protocol/frame.js';

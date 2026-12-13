@@ -1,6 +1,7 @@
 import type { Caller, StreamId, Want } from './protocol/frame.js';
 export type { Caller, StreamId } from './protocol/frame.js';
 import type { Outcome } from './outcome.js';
+import type { KeptDriver } from './kept.js';
 export declare const formContentType = "application/x-www-form-urlencoded";
 export interface HttpRequest {
     readonly path: string;
@@ -167,6 +168,7 @@ export interface Storage {
     [memoryLedger]?(scope: InstallationScope): MemoryLedger | undefined;
     readonly version: number;
     readonly durability?: 'crash';
+    readonly kept?: KeptDriver;
     lock(name: string, wait: boolean): Promise<Lease | null>;
     read(): Promise<Installation | null>;
     write(state: Installation): Promise<void>;
@@ -215,18 +217,11 @@ export declare function randomGeneration(): bigint;
 export declare function intact(s: Installation): boolean;
 export declare function nextDeliveryUnit(queue: Installation['queue']): bigint;
 export declare function installationRows(state: Installation, next?: (_lastGroup: number) => bigint): InstallationRows;
-export declare function encodeState(value: Installation | StatePatch | StreamRecord | Stored): string;
+export declare function encodeState(value: object): string;
+export declare function parseRecoveryValue(text: string, installation?: boolean): unknown;
 export declare function decodeState(text: string): Installation;
 export declare function decodeStored(text: string, key: string): Stored;
 export declare function decodeRecord(text: string, name: string): StreamRecord;
-interface StatePatch {
-    directory?: string[];
-    bound?: {
-        caller: Caller | null;
-    };
-    streams: Record<string, StreamRecord | null>;
-    queue?: Record<string, Stored | null>;
-}
 export declare const encodeEdits: (streams: StreamEdits, queue: QueueEdits) => string;
 export declare function encodePatch(before: Installation, after: Installation): string;
 export declare function applyPatch(state: Installation, text: string): void;

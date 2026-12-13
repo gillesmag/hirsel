@@ -1,4 +1,5 @@
 import type {Image, Sub} from './image.js';
+import {KeptImages, type Authority} from './kept.js';
 import {decodeSnapshot, encodeSnapshot, imageKey, sameCaller, type Caller, type Snapshot, type Storage} from './persistence.js';
 
 // The client's image snapshots (CLIENT-SPEC §6 "Image snapshot"): a handle's committed image is
@@ -13,9 +14,12 @@ export class Snapshots {
   // Counts deletions, so a read that a deletion overtook restores nothing.
   private deletions = 0;
   private readonly keys = new WeakMap<Sub, {caller: Caller; key: Promise<string>}>();
+  readonly kept: KeptImages;
 
   constructor(private readonly storage: Storage, private readonly bytesMax: number,
-    private readonly caller: () => Caller | null, private readonly stored: (sub: Sub) => boolean) {}
+    private readonly caller: () => Caller | null, private readonly stored: (sub: Sub) => boolean, authority: () => Authority) {
+    this.kept = new KeptImages(storage, bytesMax, authority);
+  }
 
   private key(sub: Sub, caller: Caller): Promise<string> {
     const known = this.keys.get(sub);
@@ -58,11 +62,13 @@ export class Snapshots {
     this.flushing = false;
   }
 
-  /** Deletes every snapshot of the installation once the writes already started are done. */
+  /** Deletes every snapshot of the installation once the writes already started are done. Kept
+   * records become tombstones, and no pin staged before this call can commit after it. */
   clear(): Promise<void> {
     this.deletions++;
     this.dirty.clear();
-    const done = this.chain.then(() => this.storage.clearImages());
+    const revoked = this.kept.revoke();
+    const done = this.chain.then(() => revoked).then(() => this.storage.clearImages());
     this.chain = done.catch(() => {});
     return done;
   }

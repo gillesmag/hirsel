@@ -13,6 +13,9 @@ import { defaultClock } from './browser.js';
 import { fresh, runMemoryInstallation, tryMemoryLock, unlockMemoryLock, maxU64, randomGeneration } from './persistence.js';
 import { Subscriptions } from './subscriptions.js';
 import { Snapshots } from './snapshots.js';
+/**
+ * @import {KeptImages} from './kept.js'
+ */
 import { eventCallback } from './event.js';
 import { PublicationDriver } from './publication-driver.js';
 /**
@@ -249,6 +252,11 @@ export class Session {
      * @type {Snapshots}
      */
     snapshots;
+    /** The installation's kept images: durable pins and their offline reopen policy. */
+    /**
+     * @returns {KeptImages}
+     */
+    get kept() { return this.snapshots.kept; }
     /**
      * @type {() => void}
      */
@@ -340,7 +348,7 @@ export class Session {
             retry: (ms, fn) => this.clock.set(fn, ms), fail: () => this.incompatible(1008),
         }, nativeCodec);
         this.httpAuthority = new HttpAuthority(() => this.state, () => credential(this.phase), options.credential !== undefined, (cause, retried) => this.run({ tag: retried ? 'Unbound' : 'CredentialLost', cause }), work => this.enqueue(work));
-        this.snapshots = new Snapshots(options.storage, settings.imagesBytes, () => this.caller, sub => bindingFor(sub.want)?.kind === 'query');
+        this.snapshots = new Snapshots(options.storage, settings.imagesBytes, () => this.caller, sub => bindingFor(sub.want)?.kind === 'query', () => ({ caller: this.caller, generation: this.generation }));
         this.kernel = opened;
         this.subscriptions = this.makeSubscriptions();
         this.publications = new PublicationDriver(this.subscriptions, {
@@ -364,6 +372,7 @@ export class Session {
                 this.schedulePump(); },
             pump: () => this.schedulePump(),
             published: subs => this.snapshots.published(subs),
+            suspend: () => this.snapshots.kept.suspend(this.caller),
         });
         if (options.onPublication)
             this.publications.observe(options.onPublication);
@@ -585,8 +594,11 @@ export class Session {
         if (state === 'Closed' || state === 'Fenced' || state === 'StorageUnavailable')
             this.queues.detachAll(connectionError(this.phase, state));
         // The snapshots go when the binding ends (CLIENT-SPEC §6 "Image snapshot").
-        if (state === 'Unbound' || state === 'BindingRevoked')
+        if (state === 'Unbound' || state === 'BindingRevoked') {
+            // The kept records are revoked now, before any queued work can commit a pin.
+            void this.snapshots.kept.revoke().catch(() => { });
             void this.enqueue(() => this.snapshots.clear()).catch(() => { });
+        }
         if (this.stateListeners.size !== 0) {
             for (const listen of [...this.stateListeners])
                 eventCallback(() => listen(state, this.closeCode));

@@ -67,7 +67,7 @@ function codecFate({ intent, deliveryVersion, outcome, localRefusal }, state) {
  * @typedef {{ readonly fate: Fate; readonly call?: Waiter }} Delivery
  */
 /**
- * @typedef {{ readonly plainReduce: boolean; phase(): Phase; state(): KernelState; owed(): RecoveryIdentity[]; run(event: Event): Promise<void>; reduce(event: KernelEvent): Transition; publishVersion(epoch: number, version: bigint): void; inspectOutcomes(done: readonly Done[], local: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined; collectAnswers(rows: readonly Done[], version: bigint, seen: Set<Lane>, out: Completion[]): void; complete(done: readonly Completion[]): Promise<void>; outcomes(rows: readonly Done[], version: bigint): Promise<void>; adjacent(frames: readonly BatchFrame[], publish: (frame: BatchFrame) => boolean | Promise<boolean>): boolean | undefined | Promise<boolean | undefined>; handoff(publish: () => boolean): boolean | Promise<boolean>; ordered(rows: readonly QueueReply[], version: bigint): Promise<boolean>; finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): Promise<void>; incompatible(code: number, epoch: number): Promise<void>; resubscribe(): Promise<void>; applyCredit(grant: CallCredit): void; pump(): void; published(subs: readonly Sub[]): void }} Session
+ * @typedef {{ readonly plainReduce: boolean; phase(): Phase; state(): KernelState; owed(): RecoveryIdentity[]; run(event: Event): Promise<void>; reduce(event: KernelEvent): Transition; publishVersion(epoch: number, version: bigint): void; inspectOutcomes(done: readonly Done[], local: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined; collectAnswers(rows: readonly Done[], version: bigint, seen: Set<Lane>, out: Completion[]): void; complete(done: readonly Completion[]): Promise<void>; outcomes(rows: readonly Done[], version: bigint): Promise<void>; adjacent(frames: readonly BatchFrame[], publish: (frame: BatchFrame) => boolean | Promise<boolean>): boolean | undefined | Promise<boolean | undefined>; handoff(publish: () => boolean): boolean | Promise<boolean>; ordered(rows: readonly QueueReply[], version: bigint): Promise<boolean>; finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): Promise<void>; incompatible(code: number, epoch: number): Promise<void>; resubscribe(): Promise<void>; applyCredit(grant: CallCredit): void; pump(): void; published(subs: readonly Sub[]): void; suspend(): Promise<void> }} Session
  */
 export class PublicationDriver {
     subscriptions;
@@ -613,6 +613,8 @@ export class PublicationDriver {
             if (current(this.session.phase(), { epoch })) {
                 await this.session.run({ tag: 'PublishedVersion', epoch, version });
             }
+            // A Reset ends every saved prefix: no kept image may reopen offline before a new Complete.
+            await this.session.suspend();
             const publish = () => {
                 const visible = this.emit({ tag: 'Gap', after, handles, events, fates: delivered.map(row => row.fate) }, frame);
                 if (visible)

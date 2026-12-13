@@ -9,6 +9,9 @@ import {
   matchesRecords, matchesScope, readInstallationRows, RECOVERY_VERSION, type ImageIndex, type Installation, type InstallationRows,
   type InstallationScope, type Lease, type QueueEdits, type Storage, type StreamEdits,
 } from './persistence.js';
+import {NodeKept} from './node-kept.js';
+export {KeptImages} from './kept.js';
+export {NodeKept} from './node-kept.js';
 
 const magic = 0x48535731; // HSW1
 const headerBytes = 16;
@@ -31,15 +34,18 @@ export class NodeStorage implements Storage {
   private readonly walPath: string;
   private readonly imagesPath: string;
   private cached?: Journal;
+  // Kept images, present when the host gives a code cache bound for offline releases.
+  readonly kept?: NodeKept;
 
-  constructor(directory: string) {
+  constructor(directory: string, options: {codeBytesMax?: number} = {}) {
     this.directory = resolve(directory);
     this.walPath = join(this.directory, 'state.wal');
     this.imagesPath = join(this.directory, 'images');
+    if (options.codeBytesMax !== undefined) this.kept = new NodeKept(this.directory, this.imagesPath, options.codeBytesMax);
   }
 
   async lock(name: string, wait: boolean): Promise<Lease | null> {
-    const base = join(this.directory, name === 'install' ? 'install.lease'
+    const base = join(this.directory, name === 'install' || name === 'kept' ? name + '.lease'
       : name + (name.startsWith('queue-') ? '.lease' : '.stream.lease'));
     const staging = join(this.directory, '.lease-claims');
     await mkdir(staging, {recursive: true, mode: 0o700});
@@ -166,7 +172,9 @@ export class NodeStorage implements Storage {
     }
     files.sort(([a, x], [b, y]) => x.mtimeNs < y.mtimeNs ? -1 : x.mtimeNs > y.mtimeNs ? 1 : a < b ? -1 : 1);
     for (const [name, found] of files) index.entries[name] = [Number(found.size), ++index.seq];
-    const name = imageFile(key), {store, evict} = admitImage(index, name, snapshot.length, bytesMax);
+    // Kept bytes are charged first: an ordinary snapshot never displaces a pin.
+    const room = bytesMax - (await this.kept?.bytes() ?? 0);
+    const name = imageFile(key), {store, evict} = admitImage(index, name, snapshot.length, room);
     for (const old of evict) await unlink(join(this.imagesPath, old)).catch(missing);
     if (!store) return;
     const temporary = join(this.imagesPath, `.image-${process.pid}-${crypto.randomUUID()}`);

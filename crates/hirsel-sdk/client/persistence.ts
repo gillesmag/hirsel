@@ -3,6 +3,7 @@ export type {Caller, StreamId} from './protocol/frame.js';
 import {equal} from './image.js';
 import {StorageVersion} from './client-api.js';
 import type {Outcome} from './outcome.js';
+import type {KeptDriver} from './kept.js';
 
 export const formContentType = 'application/x-www-form-urlencoded';
 export interface HttpRequest {
@@ -132,6 +133,8 @@ export interface Storage {
   // image snapshots of that version. A client refuses a driver of any other version at open.
   readonly version: number;
   readonly durability?: 'crash';
+  // Kept images and the host code cache. Absent on a host that cannot reopen a release offline.
+  readonly kept?: KeptDriver;
   lock(name: string, wait: boolean): Promise<Lease | null>;
   read(): Promise<Installation | null>;
   write(state: Installation): Promise<void>;
@@ -282,7 +285,7 @@ export function installationRows(state: Installation, next = (_lastGroup: number
   return {caller: state.caller, stream: name => state.streams[name], intent: key => state.queue[key], nextDeliveryUnit: next};
 }
 
-export function encodeState(value: Installation | StatePatch | StreamRecord | Stored): string {
+export function encodeState(value: object): string {
   return JSON.stringify(value, (_, value) => typeof value === 'bigint' ? {$bigint: value.toString()}
     : value instanceof Uint8Array ? {$bytes: [...value]} : value);
 }
@@ -314,7 +317,7 @@ function reviveState(value: unknown): unknown {
   }
   return object;
 }
-function parseRecoveryValue(text: string, installation = false): unknown {
+export function parseRecoveryValue(text: string, installation = false): unknown {
   try {
     const value = JSON.parse(text);
     if (installation) checkVersion(value);

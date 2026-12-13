@@ -56,6 +56,8 @@ interface Session {
   pump(): void;
   // The handles whose images a publication changed, once it is published.
   published(subs: readonly Sub[]): void;
+  // Suspends the Caller's kept images, durably, before a Reset is published.
+  suspend(): Promise<void>;
 }
 
 export class PublicationDriver {
@@ -387,6 +389,8 @@ export class PublicationDriver {
       if (current(this.session.phase(), {epoch})) {
         await this.session.run({tag: 'PublishedVersion', epoch, version});
       }
+      // A Reset ends every saved prefix: no kept image may reopen offline before a new Complete.
+      await this.session.suspend();
       const publish = () => {
         const visible = this.emit({tag: 'Gap', after, handles, events, fates: delivered.map(row => row.fate)}, frame);
         if (visible) this.deliver(delivered);

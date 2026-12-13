@@ -1096,6 +1096,37 @@ a checkpoint holds all three. Memory storage holds them for the life of the
 process. A custom storage driver implements all three or the client refuses
 it at open with `StorageUnavailable`.
 
+A kept image is an image record with its keep bit set.
+Only a crash-durable driver with a code cache keeps one: `new NodeStorage(dir,
+{codeBytesMax})` stores them, and Browser and Memory storage answer a pin with
+`Unsupported`. Each key has one header, `HSK1`, a SHA-256 of its payload and the
+payload: the key, the Caller, a 128-bit pin identity, a generation, the state
+(`eligible`, `suspended` or `revoked`), the basis (deployment, history, branch,
+version), the release's code references (name, SHA-256, length), the content
+digest and length, the progress of each queue the image covers, and the query's
+`max_bytes`. A progress entry binds `through` to the proof `(Caller, history,
+generation, token, StreamId)`, so a saved prefix answers for no other queue.
+Content and code are immutable files named by SHA-256, and code lives in a cache
+of its own bound. A pin stages its code and content outside the installation
+lease, then, holding the installation lease and the `kept` lease, rechecks the
+Caller, the generation and every revocation since it began, evicts the oldest
+ordinary snapshots for room, and swaps the header only if it still holds the
+bytes it read. A refresh keeps the pin identity and, for unchanged content,
+rewrites only the header; an unpin removes only the pin its token names.
+Ordinary snapshots are admitted within `imagesBytes` less the kept bytes, and
+never replace a kept record. A header of any other format is refused by every
+operation and left as it is.
+
+A Reset suspends the Caller's kept images, durably, before its Gap is
+published; only a refresh from a new Complete makes one eligible again. A new
+Caller, `Unbound` and `BindingRevoked` turn every header into a tombstone with
+no content before any reopen, and no pin staged before them commits. Reopening
+offline (`kept.open`) needs the device policy `allow` for that Caller (the
+default is locked), the same release, every code artifact and the content
+present with matching digests; nothing is written. A saved prefix behind a
+settled cursor reopens as historical. `kept.remove(caller)` deletes a Caller's
+records strictly.
+
 #### Adapters
 
 `openPlace` in `@hirsel/react` and `@hirsel/svelte` awaits `whenOpen()`, so a
