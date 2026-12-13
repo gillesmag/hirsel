@@ -378,7 +378,13 @@ class CallEvaluator:
         if cache_key not in self.binaries:
             m = json.loads(inputs_path.read_text())
             sources = m['packages'][-1]['sources']
-            source = Path(next(s['file'] for s in sources if s['modules'] == ['runner_calls']))
+            rows = [
+                s for s in sources
+                if s['modules'] == ['runner_calls'] and Path(s['file']).name == 'runner_calls.hirsel'
+            ]
+            if len(rows) != 1:
+                raise ValueError(f'expected one runner_calls.hirsel source row, found {len(rows)}')
+            source = Path(rows[0]['file'])
             dispatch = ['pub fn main(out: Stdout, err: Stderr, c: Clock, r: Random, tasks: Tasks, n: Net, d: Dir, t: Telemetry, argv: Args) -> Result[(), Exit] waits {',
                         '    let name = option.unwrap(args.get(argv, 0))', '    let good = false']
             names = dict(Stdout='out', Stderr='err', Clock='c', Random='r', Tasks='tasks', Net='n', Dir='d', Telemetry='t')
@@ -560,8 +566,11 @@ def observed_manifest(root, work):
     m = json.loads(path.read_text())
     sources = m['packages'][-1]['sources']
     calls = [s for s in sources if s['modules'] == ['runner_calls']]
-    calls[0]['file'] = str(traced_calls([s['file'] for s in calls if Path(s['file']).name != 'client-corpus.hirsel'], work))
-    sources[:] = [s for s in sources if s['modules'] != ['runner_calls'] or s is calls[0]]
+    target = [s for s in calls if Path(s['file']).name == 'runner_calls.hirsel']
+    if len(target) != 1:
+        raise ValueError(f'expected one runner_calls.hirsel source row, found {len(target)}')
+    target[0]['file'] = str(traced_calls([s['file'] for s in calls if Path(s['file']).name != 'client-corpus.hirsel'], work))
+    sources[:] = [s for s in sources if s['modules'] != ['runner_calls'] or s is target[0]]
     http = next(s for s in sources if Path(s['file']).name == 'runner-http-laws.hirsel')
     traced_http = without_tests(Path(http['file']).read_text())
     traced_http = replace(traced_http, 'pub fn law_j2_binding(',

@@ -268,7 +268,13 @@ def runner_batches(group):
 def runner_inputs(group, work, queue_bytes=None):
     inputs = runner_tests.runner_inputs(ROOT)
     sources = inputs['packages'][-1]['sources']
-    row = next(row for row in sources if row['modules'] == ['runner_calls'])
+    rows = [
+        row for row in sources
+        if row['modules'] == ['runner_calls'] and Path(row['file']).name == 'runner_calls.hirsel'
+    ]
+    if len(rows) != 1:
+        raise ValueError(f'expected one runner_calls.hirsel source row, found {len(rows)}')
+    row = rows[0]
     source = Path(row['file']).read_text() + std_native.simulation_support('std.sim', queue_bytes=queue_bytes)
     entries = {}
     for law, types in group.items():
