@@ -1,0 +1,104 @@
+// Reads the first token of `text` as an integer of type `ty`.
+fn read_as(text: String, ty: u8, negative: bool) -> Result[Integer, u8] {
+    let src = string.as_bytes(text)
+    let tokens = match lex.scan(src, 64) {
+        Ok(t) => t,
+        Error(_) => return Error(0),
+    }
+    integer(src, tokens[0], ty, negative)
+}
+
+fn accepts(text: String, ty: u8, negative: bool, want: u64) -> Result[(), String] {
+    match read_as(text, ty, negative) {
+        Ok(v) => if word(v) != want {
+            return Error("\(text) read as word \(word(v)), want \(want)")
+        },
+        Error(code) => return Error("\(text) refused with \(code)"),
+    }
+    Ok(())
+}
+
+fn refuses(text: String, ty: u8, negative: bool, code: u8) -> Result[(), String] {
+    match read_as(text, ty, negative) {
+        Ok(v) => Error("\(text) accepted as word \(word(v))"),
+        Error(got) => if got == code {
+            Ok(())
+        } else {
+            Error("\(text) refused with \(got), want \(code)")
+        },
+    }
+}
+
+/// bug: A range check is off by one at a type's maximum, lets a value wrap through u64, or
+/// treats a negative limit like a positive one.
+/// oracle: Two's-complement ranges: unsigned [0, 2^n - 1], signed [-2^(n-1), 2^(n-1) - 1];
+/// the word of -128 is 2^64 - 128.
+@test
+fn integer_ranges_are_exact() -> Result[(), String] {
+    accepts("255", U8, false, 255)?
+    refuses("256", U8, false, OUT_OF_RANGE)?
+    accepts("65535", U16, false, 65535)?
+    refuses("65536", U16, false, OUT_OF_RANGE)?
+    accepts("127", I8, false, 127)?
+    refuses("128", I8, false, OUT_OF_RANGE)?
+    accepts("128", I8, true, 18446744073709551488)?
+    refuses("129", I8, true, OUT_OF_RANGE)?
+    accepts("18446744073709551615", U64, false, 18446744073709551615)?
+    refuses("18446744073709551616", U64, false, OUT_OF_RANGE)?
+    refuses("99999999999999999999999", U64, false, OUT_OF_RANGE)?
+    accepts("9223372036854775808", I64, true, 9223372036854775808)?
+    refuses("9223372036854775808", I64, false, OUT_OF_RANGE)?
+    refuses("9223372036854775809", I64, true, OUT_OF_RANGE)?
+    accepts("0", I32, true, 0)?
+    Ok(())
+}
+
+/// bug: A negative unsigned value is wrapped, or a suffix naming another type is accepted.
+/// oracle: hirsel-data scalar rules: a negated unsigned literal is refused, even `-0`, and a
+/// suffix must name the expected type exactly.
+@test
+fn sign_and_suffix_must_match_the_type() -> Result[(), String] {
+    refuses("0", U8, true, NEGATIVE_UNSIGNED)?
+    refuses("1", U32, true, NEGATIVE_UNSIGNED)?
+    accepts("7u16", U16, false, 7)?
+    refuses("1u8", U16, false, SUFFIX_MISMATCH)?
+    refuses("1i64", U64, false, SUFFIX_MISMATCH)?
+    accepts("0xffu8", U8, false, 255)?
+    refuses("0x100u8", U8, false, OUT_OF_RANGE)?
+    refuses("1.0", U8, false, NOT_INTEGER)?
+    refuses("\"1\"", U8, false, NOT_INTEGER)?
+    Ok(())
+}
+
+/// bug: A prefix or separator is folded into the value, or the radix is wrong.
+/// oracle: Positional notation by hand: 0b1111_1111 = 255, 0o777 = 511, 0xDead_beef = 3735928559.
+@test
+fn prefixes_and_separators_read_in_their_radix() -> Result[(), String] {
+    accepts("0b1111_1111", U8, false, 255)?
+    accepts("0o777", U16, false, 511)?
+    accepts("0xDead_beef", U32, false, 3735928559)?
+    accepts("1_000_000", U32, false, 1000000)?
+    Ok(())
+}
+
+/// bug: The suffix is read from the wrong place, so `0x1f32` or `1e5f64` are typed wrongly.
+/// oracle: LANG-3: hex digits include `f`, so `0x1f32` has no suffix; a decimal `u`/`i` run
+/// at the end names the type.
+@test
+fn suffix_type_reads_the_trailing_suffix() -> Result[(), String] {
+    let src = string.as_bytes("0x1f32 9u64 3i8 12")
+    let tokens = match lex.scan(src, 64) {
+        Ok(t) => t,
+        Error(_) => return Error("scan refused"),
+    }
+    if suffix_type(src, tokens[0].span) != 0 {
+        return Error("hex digits read as a suffix")
+    }
+    if suffix_type(src, tokens[1].span) != U64 || suffix_type(src, tokens[2].span) != I8 {
+        return Error("suffix misread")
+    }
+    if suffix_type(src, tokens[3].span) != 0 {
+        return Error("unsuffixed literal given a suffix")
+    }
+    Ok(())
+}

@@ -1,0 +1,461 @@
+// The workspace pin document of docs/spec/hcfg.md, with a comment between arguments.
+const PIN: String =
+    #|pkg_v1.Workspace(
+    #|    members: ["app"],
+    #|    // The launcher reads only this field.
+    #|    toolchain: Some(ToolchainPin(
+    #|        request: "pre",
+    #|        release: "1.0.0-pre.2",
+    #|        record_sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    #|    )),
+    #|)
+    #|
+
+// core/programs/wire/hirsel.hcfg, verbatim.
+const MANIFEST: String =
+    #|pkg_v1.Package(
+    #|    name: "hirsel.ai/wire",
+    #|    version: "1.0.0",
+    #|    min_hirsel: "0.6.0",
+    #|    charge: ChargeV1,
+    #|    sources: [
+    #|        ("echo.hirsel", "echo"),
+    #|        ("finish.hirsel", "finish"),
+    #|        ("session.hirsel", "session"),
+    #|        ("admission.hirsel", "admission"),
+    #|        ("migration.hirsel", "migration"),
+    #|        ("edge.hirsel", "edge"),
+    #|        ("h2spec.hirsel", "h2spec"),
+    #|        ("edge_latency.hirsel", "edge_latency"),
+    #|        ("qns_h3.hirsel", "qns_h3"),
+    #|    ],
+    #|    dependencies: [
+    #|        (
+    #|            "assets",
+    #|            Published(
+    #|                package: "hirsel.ai/assets",
+    #|                major: 1,
+    #|                root: "sha256:824d5d896962e61293cae8f05f16106e01997a035622d4f466f833f6cee25465",
+    #|                locator: Store,
+    #|                authority: [Dir, Stderr],
+    #|            ),
+    #|        ),
+    #|        (
+    #|            "runner_fixtures",
+    #|            Path(
+    #|                package: "hirsel.ai/runner_fixtures",
+    #|                major: 1,
+    #|                path: "../runner/fixtures",
+    #|                authority: [Dir, Net, Clock, Random, Stderr, Tasks, Telemetry, Args],
+    #|            ),
+    #|        ),
+    #|        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    #|        (
+    #|            "store",
+    #|            Path(
+    #|                package: "store",
+    #|                major: 1,
+    #|                path: "../store",
+    #|                authority: [Dir, Clock, Random, Telemetry, Tasks],
+    #|            ),
+    #|        ),
+    #|        (
+    #|            "runner",
+    #|            Path(
+    #|                package: "runner",
+    #|                major: 1,
+    #|                path: "../runner",
+    #|                authority: [
+    #|                    Dir,
+    #|                    Net,
+    #|                    Clock,
+    #|                    Random,
+    #|                    Telemetry,
+    #|                    Stderr,
+    #|                    Process,
+    #|                    Tasks,
+    #|                    Args,
+    #|                    Secret,
+    #|                    Cred,
+    #|                    Places,
+    #|                ],
+    #|            ),
+    #|        ),
+    #|        (
+    #|            "platform",
+    #|            Path(
+    #|                package: "platform",
+    #|                major: 1,
+    #|                path: "../platform",
+    #|                authority: [
+    #|                    Dir,
+    #|                    Net,
+    #|                    Clock,
+    #|                    Random,
+    #|                    Telemetry,
+    #|                    Stdin,
+    #|                    Stdout,
+    #|                    Stderr,
+    #|                    Tasks,
+    #|                    Args,
+    #|                    Secret,
+    #|                    Cred,
+    #|                ],
+    #|            ),
+    #|        ),
+    #|    ],
+    #|    program: Some(Program(
+    #|        module: Some("admission"),
+    #|        exports: Some([
+    #|            ("admission", Export(role: Replay, module: Some("admission"), function: "replay")),
+    #|            ("migration", Export(role: Replay, module: Some("migration"), function: "replay")),
+    #|        ]),
+    #|    )),
+    #|)
+    #|
+
+fn bytes_of(text: String) -> Bytes {
+    let b = string.as_bytes(text)
+    let mut out: Bytes = list.with_capacity(list.len(b))
+    list.append(mut out, b)
+    out
+}
+
+fn show(r: lex.Refusal) -> String {
+    "refused code \(r.code) at \(r.span.start)+\(r.span.len)"
+}
+
+fn parse(text: String, limits: Limits) -> Result[Document, String] {
+    match read(bytes_of(text), limits) {
+        Ok(take doc) => Ok(doc),
+        Error(r) => Error("\(show(r)) for: \(text)"),
+    }
+}
+
+fn refuses_with(
+    text: String,
+    limits: Limits,
+    code: u8,
+    start: u32,
+    len: u32,
+) -> Result[(), String] {
+    match read(bytes_of(text), limits) {
+        Ok(_) => Error("accepted: \(text)"),
+        Error(r) => if r.code == code && r.span.start == start && r.span.len == len {
+            Ok(())
+        } else {
+            Error("\(show(r)) for: \(text)")
+        },
+    }
+}
+
+fn refuses(text: String, code: u8, start: u32, len: u32) -> Result[(), String] {
+    refuses_with(text, limits(), code, start, len)
+}
+
+// The node reached by following child indices from the root.
+fn at(doc: Document, path: List[u32]) -> Node {
+    let mut id = root()
+    for k in path {
+        id = child(doc, id, k)
+    }
+    node(doc, id)
+}
+
+fn expect(
+    doc: Document,
+    path: List[u32],
+    kind: u8,
+    start: u32,
+    len: u32,
+    count: u32,
+) -> Result[(), String] {
+    let n = at(doc, path)
+    if n.kind != kind || n.span.start != start || n.span.len != len {
+        return Error(
+            "node kind \(n.kind) at \(n.span.start)+\(n.span.len), want kind \(kind) at \(start)+\(len)",
+        )
+    }
+    if n.count != count {
+        return Error("node has \(n.count) children, want \(count)")
+    }
+    Ok(())
+}
+
+fn spelling(doc: Document, n: Node) -> Bytes {
+    let s = token(doc, n.token).span
+    let mut out: Bytes = list.new()
+    list.append(mut out, list.slice(doc.source, int.widen(s.start), lex.end(s)))
+    out
+}
+
+fn dups(take r: Result[List[Duplicate], lex.Refusal]) -> Result[List[Duplicate], String] {
+    match r {
+        Ok(take d) => Ok(d),
+        Error(e) => Error(show(e)),
+    }
+}
+
+/// bug: An empty or rootless document reads, or is refused somewhere other than its first token.
+/// oracle: hcfg.md: a document is exactly one `module.Type(...)` root then end of input.
+@test
+fn root_shape_is_required() -> Result[(), String] {
+    refuses("", lex.EXPECTED_ROOT, 0, 0)?
+    refuses("// only a comment\n", lex.EXPECTED_ROOT, 18, 0)?
+    refuses("Package()", lex.EXPECTED_ROOT, 7, 1)?
+    refuses("fn.B()", lex.KEYWORD_NAME, 0, 2)?
+    refuses("a.B() x", lex.EXPECTED_END, 6, 1)?
+    refuses("a.B(", lex.EXPECTED_VALUE, 4, 0)?
+    let doc = parse("pkg_v1.Package()", limits())?
+    expect(doc, [], ROOT, 0, 16, 0)?
+    if spelling(doc, at(doc, [])) != bytes_of("pkg_v1") {
+        return Error("root token is not the module name")
+    }
+    Ok(())
+}
+
+/// bug: A value form is classified wrongly: `(x)` taken as a tuple, `(x,)` as a group, `()`
+/// as a group, a trailing comma refused, or a call's span cut short.
+/// oracle: hcfg.md value grammar; spans counted by hand over `a.B(u: (), g: (1), t: (1,), l: [1, 2,], c: C(d: x))`.
+@test
+fn value_forms_and_spans() -> Result[(), String] {
+    let doc = parse("a.B(u: (), g: (1), t: (1,), l: [1, 2,], c: C(d: x))", limits())?
+    expect(doc, [], ROOT, 0, 51, 5)?
+    expect(doc, [0], LABELLED, 4, 5, 1)?
+    expect(doc, [0, 0], UNIT, 7, 2, 0)?
+    expect(doc, [1, 0], GROUP, 14, 3, 1)?
+    expect(doc, [1, 0, 0], LITERAL, 15, 1, 0)?
+    expect(doc, [2, 0], TUPLE, 22, 4, 1)?
+    expect(doc, [3, 0], LIST, 31, 7, 2)?
+    expect(doc, [3, 0, 1], LITERAL, 35, 1, 0)?
+    expect(doc, [4], LABELLED, 40, 10, 1)?
+    expect(doc, [4, 0], CALL, 43, 7, 1)?
+    expect(doc, [4, 0, 0, 0], NAME, 48, 1, 0)?
+    refuses("a.B(x: 1 y: 2)", lex.EXPECTED_SEPARATOR, 9, 1)?
+    refuses("a.B(,)", lex.EXPECTED_VALUE, 4, 1)?
+    refuses("a.B(x: )", lex.EXPECTED_VALUE, 7, 1)?
+    refuses("a.B(x: [1)", lex.EXPECTED_SEPARATOR, 9, 1)?
+    Ok(())
+}
+
+/// bug: A negated literal loses its sign or span, or a negated name is accepted.
+/// oracle: hcfg.md: `-` applies only to a numeric literal; the node spans both tokens.
+@test
+fn negation_takes_one_number() -> Result[(), String] {
+    let doc = parse("a.B(x: -5, y: - 1.5)", limits())?
+    expect(doc, [0, 0], NEGATE, 7, 2, 1)?
+    expect(doc, [0, 0, 0], LITERAL, 8, 1, 0)?
+    expect(doc, [1, 0], NEGATE, 14, 5, 1)?
+    refuses("a.B(x: -y)", lex.NEGATED_NON_NUMBER, 8, 1)?
+    refuses("a.B(x: -\"1\")", lex.NEGATED_NON_NUMBER, 8, 3)?
+    Ok(())
+}
+
+/// bug: A keyword is read as a value name, or refused as a label.
+/// oracle: LANG-2: keywords are never names; a field label may be any word before `:`.
+@test
+fn keywords_are_labels_never_values() -> Result[(), String] {
+    let doc = parse("a.B(type: 1, true: false, in: [])", limits())?
+    expect(doc, [], ROOT, 0, 33, 3)?
+    expect(doc, [1, 0], LITERAL, 19, 5, 0)?
+    refuses("a.B(x: fn)", lex.KEYWORD_NAME, 7, 2)?
+    refuses("a.B(x: [let])", lex.KEYWORD_NAME, 8, 3)?
+    refuses("a.B(x:\n#| y\n)", lex.RAW_LINE_DATA, 7, 4)?
+    Ok(())
+}
+
+/// bug: Opening one more delimiter than the depth budget is accepted, or the refusal blames
+/// a token other than the opener.
+/// oracle: Depth counts open delimiters with the root's parenthesis as 1; with depth 3 the third
+/// bracket at offset 9 of `a.B(x: [[[1]]])` is the fourth open delimiter.
+@test
+fn depth_budget_is_exact() -> Result[(), String] {
+    let three = Limits(bytes: 1024, depth: 3, nodes: 1024)
+    let _ = parse("a.B(x: [[1]])", three)?
+    refuses_with("a.B(x: [[[1]]])", three, lex.TOO_DEEP, 9, 1)?
+    let _ = parse("a.B(x: C(D(1)))", three)?
+    refuses_with("a.B(x: C(D(E(1))))", three, lex.TOO_DEEP, 12, 1)?
+    refuses_with("a.B()", Limits(bytes: 1024, depth: 0, nodes: 1024), lex.TOO_DEEP, 3, 1)?
+    let _ = parse("a.B()", Limits(bytes: 1024, depth: 1, nodes: 1024))?
+    Ok(())
+}
+
+fn nested(n: u64) -> String {
+    let mut s = string.from("a.B(x: ")
+    for _ in 0u64 .. n {
+        string.push(mut s, "[")
+    }
+    for _ in 0u64 .. n {
+        string.push(mut s, "]")
+    }
+    string.push(mut s, ")")
+    s
+}
+
+/// bug: The reader recurses on input nesting, so a deep document overflows the host stack
+/// instead of reading or being refused by budget.
+/// oracle: The default depth is 64: offset 7 + 63 holds the bracket that would open depth 65.
+/// A hundred thousand levels under a large budget read without host recursion.
+@test
+fn deep_nesting_is_bounded_work() -> Result[(), String] {
+    refuses(nested(100000), lex.TOO_DEEP, 70, 1)?
+    let deep = Limits(bytes: 1048576, depth: 200000, nodes: 131072)
+    let doc = parse(nested(100000), deep)?
+    if list.len(doc.nodes) != 100002 {
+        return Error("deep document has \(list.len(doc.nodes)) nodes, want 100002")
+    }
+    expect(doc, [0, 0], LIST, 7, 200000, 1)?
+    Ok(())
+}
+
+/// bug: The node budget is checked after the push or off by one.
+/// oracle: `a.B(x: 1)` has three nodes (root, label, literal): a budget of three reads, two
+/// refuses at the literal.
+@test
+fn node_budget_is_exact() -> Result[(), String] {
+    let _ = parse("a.B(x: 1)", Limits(bytes: 64, depth: 8, nodes: 3))?
+    refuses_with("a.B(x: 1)", Limits(bytes: 64, depth: 8, nodes: 2), lex.TOO_MANY_NODES, 7, 1)?
+    refuses_with("a.B(x: 1)", Limits(bytes: 8, depth: 8, nodes: 3), lex.TOO_LARGE, 0, 0)?
+    Ok(())
+}
+
+/// bug: Real manifest and pin documents fail to read, lose document order, or the pin field
+/// is found under the wrong label.
+/// oracle: The documents above, by hand: the wire manifest root has seven labelled arguments in
+/// written order, nine sources, six dependencies whose authority lists hold 2, 8, 12 and 12
+/// names, and the pin's `toolchain` value is `Some(ToolchainPin(...))` with three fields.
+@test
+fn real_documents_read_in_order() -> Result[(), String] {
+    let doc = parse(MANIFEST, limits())?
+    let top = at(doc, [])
+    if top.kind != ROOT || top.count != 7 {
+        return Error("manifest root has \(top.count) arguments")
+    }
+    let order = ["name", "version", "min_hirsel", "charge", "sources", "dependencies", "program"]
+    for k in 0u32 .. 7 {
+        if spelling(doc, at(doc, [k])) != bytes_of(order[int.widen(k)]) {
+            return Error("argument \(k) out of order")
+        }
+    }
+    if at(doc, [4, 0]).count != 9 || at(doc, [5, 0]).count != 6 {
+        return Error("sources or dependencies misread")
+    }
+    let published = at(doc, [5, 0, 0, 1])
+    if published.kind != CALL || spelling(doc, published) != bytes_of("Published") {
+        return Error("first dependency misread")
+    }
+    if at(doc, [5, 0, 0, 1, 4, 0]).count != 2
+        || at(doc, [5, 0, 1, 1, 3, 0]).count != 8
+        || at(doc, [5, 0, 4, 1, 3, 0]).count != 12
+        || at(doc, [5, 0, 5, 1, 3, 0]).count != 12 {
+        return Error("authority lists misread")
+    }
+    let mut b = budget()
+    if list.len(dups(map_keys(doc, child(doc, child(doc, root(), 5), 0), mut b))?) != 0 {
+        return Error("distinct dependency names reported as duplicates")
+    }
+    let pin = parse(PIN, limits())?
+    let Ok(Some(value)) = field(pin, root(), "toolchain") else {
+        return Error("toolchain field not found")
+    }
+    let some = node(pin, value)
+    if some.kind != CALL || spelling(pin, some) != bytes_of("Some") {
+        return Error("toolchain value is not Some(...)")
+    }
+    if node(pin, child(pin, value, 0)).count != 3 {
+        return Error("pin record misread")
+    }
+    let Ok(None) = field(pin, root(), "toolchains") else {
+        return Error("absent field found")
+    }
+    Ok(())
+}
+
+/// bug: A repeated label is missed, blames the first occurrence, or only the first repeat is
+/// reported; or the pin reader accepts a repeated `toolchain`.
+/// oracle: hirsel-data reports each later occurrence and relates the first; offsets by hand.
+@test
+fn duplicate_labels_blame_the_later_occurrence() -> Result[(), String] {
+    let doc = parse("a.B(x: 1, y: 2, x: 3, x: 4)", limits())?
+    let mut b = budget()
+    let found = dups(labels(doc, root(), mut b))?
+    if list.len(found) != 2 {
+        return Error("\(list.len(found)) duplicates, want 2")
+    }
+    if found[0] != Duplicate(later: lex.Span(start: 16, len: 1), first: lex.Span(start: 4, len: 1))
+        || found[1]
+            != Duplicate(later: lex.Span(start: 22, len: 1), first: lex.Span(start: 4, len: 1)) {
+        return Error("duplicate origins differ")
+    }
+    let pin = parse("p.W(toolchain: None, toolchain: None)", limits())?
+    let Error(d) = field(pin, root(), "toolchain") else {
+        return Error("repeated toolchain accepted")
+    }
+    if d != Duplicate(later: lex.Span(start: 21, len: 9), first: lex.Span(start: 4, len: 9)) {
+        return Error("pin duplicate origins differ")
+    }
+    Ok(())
+}
+
+/// bug: Map keys compare by spelling, so an escaped and a plain key that decode alike both pass.
+/// oracle: hirsel-data compares decoded keys: `"k"` and `"\x6b"`, `"é"` and `"\u{e9}"` collide.
+@test
+fn map_keys_compare_decoded_text() -> Result[(), String] {
+    let doc = parse("a.B(m: [(\"k\", 1), (\"\\x6b\", 2)])", limits())?
+    let mut b = budget()
+    let found = dups(map_keys(doc, child(doc, child(doc, root(), 0), 0), mut b))?
+    if list.len(found) != 1
+        || found[0]
+            != Duplicate(later: lex.Span(start: 19, len: 6), first: lex.Span(start: 9, len: 3)) {
+        return Error("escaped key collision differs")
+    }
+    let doc = parse("a.B(m: [(\"é\", 1), (\"\\u{e9}\", 2), (\"e\", 3)])", limits())?
+    let mut b = budget()
+    if list.len(dups(map_keys(doc, child(doc, child(doc, root(), 0), 0), mut b))?) != 1 {
+        return Error("unicode key collision missed")
+    }
+    Ok(())
+}
+
+fn map_refusal(text: String, given: Budget) -> Result[lex.Refusal, String] {
+    let mut b = given
+    let doc = parse(text, limits())?
+    match map_keys(doc, child(doc, child(doc, root(), 0), 0), mut b) {
+        Ok(_) => Error("map accepted: \(text)"),
+        Error(r) => Ok(r),
+    }
+}
+
+/// bug: A map element that is not a string-keyed pair passes, or the comparison and decoded
+/// budgets are off by one.
+/// oracle: Two distinct one-byte keys cost one comparison of 1 + min(1, 1) = 2 units; their
+/// decoded bytes total 2.
+@test
+fn map_shape_and_budgets() -> Result[(), String] {
+    let r = map_refusal("a.B(m: [1])", budget())?
+    if r.code != lex.MAP_PAIR || r.span != lex.Span(start: 8, len: 1) {
+        return Error(show(r))
+    }
+    let r = map_refusal("a.B(m: [(k, 1)])", budget())?
+    if r.code != lex.MAP_KEY || r.span != lex.Span(start: 9, len: 1) {
+        return Error(show(r))
+    }
+    let text = "a.B(m: [(\"a\", 1), (\"b\", 2)])"
+    let doc = parse(text, limits())?
+    let pairs = child(doc, child(doc, root(), 0), 0)
+    let mut exact = Budget(comparisons: 2, decoded: 2)
+    if list.len(dups(map_keys(doc, pairs, mut exact))?) != 0
+        || exact.comparisons != 0
+        || exact.decoded != 0 {
+        return Error("exact budgets not spent exactly")
+    }
+    let r = map_refusal(text, Budget(comparisons: 1, decoded: 2))?
+    if r.code != lex.TOO_MANY_COMPARISONS || r.span != lex.Span(start: 7, len: 20) {
+        return Error(show(r))
+    }
+    let r = map_refusal(text, Budget(comparisons: 2, decoded: 1))?
+    if r.code != lex.TOO_MANY_DECODED || r.span != lex.Span(start: 19, len: 3) {
+        return Error(show(r))
+    }
+    Ok(())
+}

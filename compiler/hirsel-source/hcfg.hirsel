@@ -1,0 +1,363 @@
+// Bounded HCFG structural reader. One pass over the token table builds a preorder node
+// table with an explicit frame stack, so input nesting never grows the host stack.
+// Values keep document order; every node records its byte span in the owned source.
+
+/// The position of a row in a node table.
+pub type NodeId: plain + key {
+    index: u32
+}
+
+/// One syntax node. Children are `count` consecutive entries of the edge table from
+/// `first`. `token` is the label, constructor name or literal token, or has index NONE;
+/// the root's `parent` has index NONE.
+pub type Node: plain + key {
+    kind: u8,
+    span: lex.Span,
+    token: lex.TokenId,
+    parent: NodeId,
+    first: u32,
+    count: u32
+}
+
+/// Reader budgets. `depth` counts open delimiters, the root's parentheses included.
+/// `nodes` counts rows of the node table.
+pub type Limits: plain + key {
+    bytes: u64,
+    depth: u64,
+    nodes: u64
+}
+
+/// A read document. It owns the source bytes every span and token indexes.
+pub type Document {
+    source: Bytes,
+    tokens: List[lex.Token],
+    nodes: List[Node],
+    edges: List[u32]
+}
+
+pub const NONE: u32 = 4294967295
+
+/// The root `module.Type(...)`. Its token is the module name; the type name is two later.
+pub const ROOT: u8 = 1
+
+/// `Name(arguments)`.
+pub const CALL: u8 = 2
+
+/// A bare name such as `None` or `ChargeV1`.
+pub const NAME: u8 = 3
+
+/// `label: value`, with the value as its only child.
+pub const LABELLED: u8 = 4
+
+pub const LITERAL: u8 = 5
+
+/// `-` and a numeric literal child.
+pub const NEGATE: u8 = 6
+
+pub const UNIT: u8 = 7
+
+pub const GROUP: u8 = 8
+
+pub const TUPLE: u8 = 9
+
+pub const LIST: u8 = 10
+
+/// The default budgets of the data reader.
+pub fn limits() -> Limits {
+    Limits(bytes: 1048576, depth: 64, nodes: 131072)
+}
+
+pub fn root() -> NodeId {
+    NodeId(index: 0)
+}
+
+pub fn node(doc: Document, id: NodeId) -> Node {
+    doc.nodes[int.widen(id.index)]
+}
+
+/// The k-th child of a node.
+pub fn child(doc: Document, id: NodeId, k: u32) -> NodeId {
+    let n = node(doc, id)
+    let at: u64 = int.widen(n.first)
+    let offset: u64 = int.widen(k)
+    NodeId(index: doc.edges[at + offset])
+}
+
+pub fn token(doc: Document, id: lex.TokenId) -> lex.Token {
+    doc.tokens[int.widen(id.index)]
+}
+
+type Frame: plain {
+    node: u32,
+    close: u8,
+    base: u64,
+    comma: bool
+}
+
+// Skip comment and doc rows. Past the end it stays on the closing EOF row.
+fn significant(tokens: List[lex.Token], from: u64) -> u64 {
+    if from >= list.len(tokens) {
+        return list.len(tokens) - 1
+    }
+    let mut i = from
+    while tokens[i].kind == lex.COMMENT || tokens[i].kind == lex.DOC {
+        i += 1
+    }
+    i
+}
+
+fn refuse(code: u8, t: lex.Token) -> lex.Refusal {
+    lex.Refusal(code: code, span: t.span)
+}
+
+fn literal(kind: u8) -> bool {
+    kind == lex.INTEGER
+        || kind == lex.FLOAT
+        || kind == lex.STRING
+        || kind == lex.BYTES
+        || kind == lex.CHAR
+        || kind == lex.BYTE
+        || kind == lex.BOOL
+}
+
+// Append a node under the innermost frame, refusing past the node budget.
+fn add(
+    mut nodes: List[Node],
+    mut pending: List[u32],
+    limits: Limits,
+    kind: u8,
+    t: lex.Token,
+    token: u64,
+    parent: u32,
+) -> Result[u32, lex.Refusal] {
+    if list.len(nodes) >= limits.nodes {
+        return Error(refuse(lex.TOO_MANY_NODES, t))
+    }
+    let id: u32 = int.narrow(list.len(nodes))
+    let mark: u32 = if token == 4294967295 {
+        NONE
+    } else {
+        int.narrow(token)
+    }
+    list.push(
+        mut nodes,
+        Node(
+            kind: kind,
+            span: t.span,
+            token: lex.TokenId(index: mark),
+            parent: NodeId(index: parent),
+            first: 0,
+            count: 0,
+        ),
+    )
+    if parent != NONE {
+        list.push(mut pending, id)
+    }
+    Ok(id)
+}
+
+fn close(mut nodes: List[Node], mut edges: List[u32], mut pending: List[u32], f: Frame, stop: u64) {
+    let at: u64 = int.widen(f.node)
+    let first: u32 = int.narrow(list.len(edges))
+    let count = list.len(pending) - f.base
+    for k in f.base .. list.len(pending) {
+        list.push(mut edges, pending[k])
+    }
+    list.truncate(mut pending, f.base)
+    let mut n = nodes[at]
+    n.first = first
+    n.count = int.narrow(count)
+    let start: u64 = int.widen(n.span.start)
+    n.span = lex.span(start, stop)
+    if n.kind == GROUP {
+        n.kind = if count == 0 {
+            UNIT
+        } else if count == 1 && !f.comma {
+            GROUP
+        } else {
+            TUPLE
+        }
+    }
+    nodes[at] = n
+}
+
+const VALUE: u8 = 0
+
+const START: u8 = 1
+
+const AFTER: u8 = 2
+
+/// Read one HCFG document: a qualified root constructor, its values and end of input.
+/// Refuses the first lexical or structural error, or the first exceeded budget, with
+/// its byte span. Work and host stack use are independent of nesting.
+pub fn read(take source: Bytes, limits: Limits) -> Result[Document, lex.Refusal] {
+    let tokens = lex.scan(source, limits.bytes)?
+    let mut nodes: List[Node] = list.new()
+    let mut edges: List[u32] = list.new()
+    let mut pending: List[u32] = list.new()
+    let mut frames: List[Frame] = list.new()
+    let mut depth = 0u64
+    let mut p = significant(tokens, 0)
+    let head = [lex.IDENT, lex.DOT, lex.IDENT, lex.LPAREN]
+    for want in head {
+        let t = tokens[p]
+        if t.kind != want {
+            let code = if t.kind == lex.KEYWORD || t.kind == lex.BOOL {
+                lex.KEYWORD_NAME
+            } else {
+                lex.EXPECTED_ROOT
+            }
+            return Error(refuse(code, t))
+        }
+        if want == lex.LPAREN {
+            if limits.depth == 0 {
+                return Error(refuse(lex.TOO_DEEP, t))
+            }
+            let first = significant(tokens, 0)
+            let id = add(mut nodes, mut pending, limits, ROOT, tokens[first], first, NONE)?
+            list.push(mut frames, Frame(node: id, close: lex.RPAREN, base: 0, comma: false))
+            depth = 1
+        }
+        p = significant(tokens, p + 1)
+    }
+    let mut state = START
+    loop {
+        let t = tokens[p]
+        if state == AFTER {
+            if list.is_empty(frames) {
+                if t.kind != lex.EOF {
+                    return Error(refuse(lex.EXPECTED_END, t))
+                }
+                return Ok(Document(
+                    source: take source,
+                    tokens: take tokens,
+                    nodes: take nodes,
+                    edges: take edges,
+                ))
+            }
+            let f = frames[list.len(frames) - 1]
+            if f.close == 0 {
+                // A label frame closes after its one value, at that value's end.
+                let value = pending[list.len(pending) - 1]
+                let stop = lex.end(nodes[int.widen(value)].span)
+                close(mut nodes, mut edges, mut pending, f, stop)
+                let _ = list.pop(mut frames)
+                continue
+            }
+            if t.kind == lex.COMMA {
+                let k = list.len(frames) - 1
+                frames[k].comma = true
+                state = START
+                p = significant(tokens, p + 1)
+                continue
+            }
+            if t.kind == f.close {
+                close(mut nodes, mut edges, mut pending, f, lex.end(t.span))
+                let _ = list.pop(mut frames)
+                depth -= 1
+                p = significant(tokens, p + 1)
+                continue
+            }
+            return Error(refuse(lex.EXPECTED_SEPARATOR, t))
+        }
+        let f = frames[list.len(frames) - 1]
+        if state == START && t.kind == f.close {
+            state = AFTER
+            continue
+        }
+        let parent = f.node
+        let parent_kind = nodes[int.widen(parent)].kind
+        let next = significant(tokens, p + 1)
+        if state == START
+            && (parent_kind == CALL || parent_kind == ROOT)
+            && (t.kind == lex.IDENT || t.kind == lex.KEYWORD || t.kind == lex.BOOL)
+            && tokens[next].kind == lex.COLON {
+            let id = add(mut nodes, mut pending, limits, LABELLED, t, p, parent)?
+            list.push(mut frames, Frame(node: id, close: 0, base: list.len(pending), comma: false))
+            state = VALUE
+            p = significant(tokens, next + 1)
+            continue
+        }
+        if literal(t.kind) {
+            let _ = add(mut nodes, mut pending, limits, LITERAL, t, p, parent)?
+            state = AFTER
+            p = next
+            continue
+        }
+        if t.kind == lex.MINUS {
+            let operand = tokens[next]
+            if operand.kind != lex.INTEGER && operand.kind != lex.FLOAT {
+                return Error(refuse(lex.NEGATED_NON_NUMBER, operand))
+            }
+            let both = lex.Token(
+                kind: lex.MINUS,
+                span: lex.span(int.widen(t.span.start), lex.end(operand.span)),
+            )
+            let id = add(mut nodes, mut pending, limits, NEGATE, both, p, parent)?
+            let inner_base = list.len(pending)
+            let _ = add(mut nodes, mut pending, limits, LITERAL, operand, next, id)?
+            close(
+                mut nodes,
+                mut edges,
+                mut pending,
+                Frame(node: id, close: 0, base: inner_base, comma: false),
+                lex.end(operand.span),
+            )
+            state = AFTER
+            p = significant(tokens, next + 1)
+            continue
+        }
+        if t.kind == lex.IDENT {
+            if tokens[next].kind == lex.LPAREN {
+                if depth >= limits.depth {
+                    return Error(refuse(lex.TOO_DEEP, tokens[next]))
+                }
+                let id = add(mut nodes, mut pending, limits, CALL, t, p, parent)?
+                list.push(
+                    mut frames,
+                    Frame(node: id, close: lex.RPAREN, base: list.len(pending), comma: false),
+                )
+                depth += 1
+                state = START
+                p = significant(tokens, next + 1)
+                continue
+            }
+            let _ = add(mut nodes, mut pending, limits, NAME, t, p, parent)?
+            state = AFTER
+            p = next
+            continue
+        }
+        if t.kind == lex.LPAREN || t.kind == lex.LBRACKET {
+            if depth >= limits.depth {
+                return Error(refuse(lex.TOO_DEEP, t))
+            }
+            let kind = if t.kind == lex.LPAREN {
+                GROUP
+            } else {
+                LIST
+            }
+            let closer = if t.kind == lex.LPAREN {
+                lex.RPAREN
+            } else {
+                lex.RBRACKET
+            }
+            let id = add(mut nodes, mut pending, limits, kind, t, 4294967295, parent)?
+            list.push(
+                mut frames,
+                Frame(node: id, close: closer, base: list.len(pending), comma: false),
+            )
+            depth += 1
+            state = START
+            p = next
+            continue
+        }
+        let code = if t.kind == lex.KEYWORD {
+            lex.KEYWORD_NAME
+        } else if t.kind == lex.RAW_LINE {
+            lex.RAW_LINE_DATA
+        } else {
+            lex.EXPECTED_VALUE
+        }
+        return Error(refuse(code, t))
+    }
+}

@@ -1,0 +1,170 @@
+// Checked integer literal values (LANG-3). The lexer accepts the spelling; this module
+// reads its value at the type the schema or suffix selects, with exact refusals.
+
+pub const U8: u8 = 1
+
+pub const U16: u8 = 2
+
+pub const U32: u8 = 3
+
+pub const U64: u8 = 4
+
+pub const I8: u8 = 5
+
+pub const I16: u8 = 6
+
+pub const I32: u8 = 7
+
+pub const I64: u8 = 8
+
+/// A literal value as a sign and magnitude. A negative value is the negation of a
+/// magnitude, so the magnitude of a signed minimum is accepted only with the sign.
+pub type Integer: plain + key {
+    negative: bool,
+    magnitude: u64
+}
+
+pub const NOT_INTEGER: u8 = 1
+
+pub const SUFFIX_MISMATCH: u8 = 2
+
+pub const OUT_OF_RANGE: u8 = 3
+
+pub const NEGATIVE_UNSIGNED: u8 = 4
+
+pub fn signed(ty: u8) -> bool {
+    ty >= I8
+}
+
+pub fn bits(ty: u8) -> u32 {
+    let k = if signed(ty) {
+        ty - 4
+    } else {
+        ty
+    }
+    if k == 1 {
+        8
+    } else if k == 2 {
+        16
+    } else if k == 3 {
+        32
+    } else {
+        64
+    }
+}
+
+/// The type a suffix spells, or 0 for an unsuffixed integer.
+pub fn suffix_type(src: Bytes, s: lex.Span) -> u8 {
+    let start: u64 = int.widen(s.start)
+    let stop = lex.end(s)
+    let mut i = stop
+    while i > start && src[i - 1] != b'u' && src[i - 1] != b'i' {
+        i -= 1
+    }
+    // No digit of any radix is `u` or `i`, so the last one starts the suffix.
+    if i == start {
+        return 0
+    }
+    let suffix = lex.span(i - 1, stop)
+    let names = [U8, U16, U32, U64, I8, I16, I32, I64]
+    for ty in names {
+        if lex.spelled(src, suffix, name(ty)) {
+            return ty
+        }
+    }
+    0
+}
+
+pub fn name(ty: u8) -> String {
+    if ty == U8 {
+        "u8"
+    } else if ty == U16 {
+        "u16"
+    } else if ty == U32 {
+        "u32"
+    } else if ty == U64 {
+        "u64"
+    } else if ty == I8 {
+        "i8"
+    } else if ty == I16 {
+        "i16"
+    } else if ty == I32 {
+        "i32"
+    } else {
+        "i64"
+    }
+}
+
+/// The largest magnitude `ty` admits with the given sign.
+pub fn limit(ty: u8, negative: bool) -> u64 {
+    let b = bits(ty)
+    if !signed(ty) {
+        if b == 64 {
+            18446744073709551615
+        } else {
+            (1u64 << int.widen(b)) - 1
+        }
+    } else if negative {
+        1u64 << int.widen(b - 1)
+    } else {
+        (1u64 << int.widen(b - 1)) - 1
+    }
+}
+
+/// The value of an INTEGER token at type `ty`, negated when `negative`. The digits
+/// accumulate against the type's magnitude limit, so no intermediate overflows.
+pub fn integer(src: Bytes, t: lex.Token, ty: u8, negative: bool) -> Result[Integer, u8] {
+    if t.kind != lex.INTEGER {
+        return Error(NOT_INTEGER)
+    }
+    if negative && !signed(ty) {
+        return Error(NEGATIVE_UNSIGNED)
+    }
+    let start: u64 = int.widen(t.span.start)
+    let stop = lex.end(t.span)
+    let mut i = start
+    let mut radix = 10u32
+    if stop - start > 2 && src[start] == b'0' {
+        let p = src[start + 1]
+        if p == b'x' {
+            radix = 16
+        } else if p == b'o' {
+            radix = 8
+        } else if p == b'b' {
+            radix = 2
+        }
+    }
+    if radix != 10 {
+        i += 2
+    }
+    let ceiling = limit(ty, negative)
+    let mut value = 0u64
+    while i < stop {
+        let b = src[i]
+        if b == b'_' {
+            i += 1
+            continue
+        }
+        let Some(d) = int.ascii_digit(b, radix) else {
+            break
+        }
+        let Some(next) = int.accumulate_digit(value, radix, d, ceiling) else {
+            return Error(OUT_OF_RANGE)
+        }
+        value = next
+        i += 1
+    }
+    if i < stop && !lex.spelled(src, lex.span(i, stop), name(ty)) {
+        return Error(SUFFIX_MISMATCH)
+    }
+    Ok(Integer(negative: negative, magnitude: value))
+}
+
+/// The two's complement word of a checked value.
+pub fn word(v: Integer) -> u64 {
+    if v.negative {
+        int.wrapping_neg(v.magnitude)
+    } else {
+        v.magnitude
+    }
+}

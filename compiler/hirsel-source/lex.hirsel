@@ -1,0 +1,1111 @@
+// Shared lexical primitives for Hirsel source text and HCFG documents (LANG-1, LANG-2, LANG-3).
+// Every token is a kind and a byte range into the caller's source. No token copies its text.
+
+/// A half-open byte range of one source revision.
+pub type Span: plain + key {
+    start: u32,
+    len: u32
+}
+
+/// The position of a row in a token table.
+pub type TokenId: plain + key {
+    index: u32
+}
+
+/// One token row. Its spelling stays in the owning source.
+pub type Token: plain + key {
+    kind: u8,
+    span: Span
+}
+
+/// The first lexical or structural refusal of a document, with its byte span.
+pub type Refusal: plain + key {
+    code: u8,
+    span: Span
+}
+
+pub const EOF: u8 = 0
+
+pub const IDENT: u8 = 1
+
+pub const KEYWORD: u8 = 2
+
+pub const BOOL: u8 = 3
+
+pub const INTEGER: u8 = 4
+
+pub const FLOAT: u8 = 5
+
+pub const STRING: u8 = 6
+
+pub const BYTES: u8 = 7
+
+pub const CHAR: u8 = 8
+
+pub const BYTE: u8 = 9
+
+pub const LABEL: u8 = 10
+
+pub const COMMENT: u8 = 11
+
+pub const DOC: u8 = 12
+
+pub const RAW_LINE: u8 = 13
+
+pub const LPAREN: u8 = 20
+
+pub const RPAREN: u8 = 21
+
+pub const LBRACKET: u8 = 22
+
+pub const RBRACKET: u8 = 23
+
+pub const LBRACE: u8 = 24
+
+pub const RBRACE: u8 = 25
+
+pub const COMMA: u8 = 26
+
+pub const COLON: u8 = 27
+
+pub const SEMICOLON: u8 = 28
+
+pub const DOT: u8 = 29
+
+pub const MINUS: u8 = 30
+
+/// Any other operator. Its spelling is its span.
+pub const OPERATOR: u8 = 31
+
+// Refusal codes. `rule` maps each code to its specification rule.
+pub const INVALID_UTF8: u8 = 1
+
+pub const INVALID_CHARACTER: u8 = 2
+
+pub const BIDI_CONTROL: u8 = 3
+
+pub const BLOCK_COMMENT: u8 = 4
+
+pub const RAW_NEWLINE: u8 = 5
+
+pub const MALFORMED_NUMBER: u8 = 10
+
+pub const UNTERMINATED: u8 = 11
+
+pub const BAD_ESCAPE: u8 = 12
+
+pub const FORBIDDEN_CHARACTER: u8 = 13
+
+pub const BAD_CHARACTER: u8 = 14
+
+pub const BAD_HEX_BYTES: u8 = 15
+
+pub const RAW_LINE_POSITION: u8 = 16
+
+pub const KEYWORD_LABEL: u8 = 17
+
+pub const TOO_LARGE: u8 = 30
+
+pub const TOO_DEEP: u8 = 31
+
+pub const TOO_MANY_NODES: u8 = 32
+
+pub const TOO_MANY_COMPARISONS: u8 = 33
+
+pub const TOO_MANY_DECODED: u8 = 34
+
+pub const EXPECTED_ROOT: u8 = 40
+
+pub const EXPECTED_VALUE: u8 = 41
+
+pub const EXPECTED_SEPARATOR: u8 = 42
+
+pub const EXPECTED_END: u8 = 43
+
+pub const KEYWORD_NAME: u8 = 44
+
+pub const NEGATED_NON_NUMBER: u8 = 45
+
+pub const RAW_LINE_DATA: u8 = 46
+
+pub const MAP_PAIR: u8 = 50
+
+pub const MAP_KEY: u8 = 51
+
+pub const LIMIT: u8 = 0
+
+pub const LANG_1: u8 = 1
+
+pub const LANG_2: u8 = 2
+
+pub const LANG_3: u8 = 3
+
+pub const LANG_5: u8 = 5
+
+/// A data reader issue (`data.map_pair`, `data.map_key`) rather than a syntax rule.
+pub const DATA: u8 = 9
+
+/// The specification rule a refusal code belongs to, or LIMIT for a reader budget.
+pub fn rule(code: u8) -> u8 {
+    if code == KEYWORD_LABEL || code == KEYWORD_NAME {
+        LANG_2
+    } else if code < 10 {
+        LANG_1
+    } else if code < 30 || code == RAW_LINE_DATA {
+        LANG_3
+    } else if code < 40 {
+        LIMIT
+    } else if code < 50 {
+        LANG_5
+    } else {
+        DATA
+    }
+}
+
+/// The end offset of a span, computed without narrowing.
+pub fn end(s: Span) -> u64 {
+    let a: u64 = int.widen(s.start)
+    let b: u64 = int.widen(s.len)
+    a + b
+}
+
+/// A span from two offsets the caller has already bounded by the source length.
+pub fn span(start: u64, stop: u64) -> Span {
+    Span(start: int.narrow(start), len: int.narrow(stop - start))
+}
+
+pub fn refusal(code: u8, start: u64, stop: u64) -> Refusal {
+    Refusal(code: code, span: span(start, stop))
+}
+
+/// Whether the spelling of a token equals the given text.
+pub fn spelled(src: Bytes, s: Span, text: String) -> bool {
+    let want = string.as_bytes(text)
+    let n: u64 = int.widen(s.len)
+    if n != list.len(want) {
+        return false
+    }
+    let base: u64 = int.widen(s.start)
+    for i in 0u64 .. n {
+        if src[base + i] != want[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn letter(b: u8) -> bool {
+    (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || b == b'_'
+}
+
+fn digit(b: u8) -> bool {
+    b >= b'0' && b <= b'9'
+}
+
+fn name_byte(b: u8) -> bool {
+    letter(b) || digit(b)
+}
+
+fn at(src: Bytes, i: u64) -> u8 {
+    if i < list.len(src) {
+        src[i]
+    } else {
+        0
+    }
+}
+
+/// The first invalid UTF-8 span: the maximal invalid prefix at the first bad
+/// sequence, or the rest of the input for a sequence cut off by its end.
+pub fn utf8_error(src: Bytes) -> Option[Span] {
+    let n = list.len(src)
+    let mut i = 0u64
+    while i < n {
+        let b = src[i]
+        if b < 0x80 {
+            i += 1
+            continue
+        }
+        let width = if b >= 0xC2 && b <= 0xDF {
+            2u64
+        } else if b >= 0xE0 && b <= 0xEF {
+            3u64
+        } else if b >= 0xF0 && b <= 0xF4 {
+            4u64
+        } else {
+            0u64
+        }
+        if width == 0 {
+            return Some(span(i, i + 1))
+        }
+        if i + 1 >= n {
+            return Some(span(i, n))
+        }
+        let second = src[i + 1]
+        let (low, high) = if b == 0xE0 {
+            (0xA0u8, 0xBFu8)
+        } else if b == 0xED {
+            (0x80u8, 0x9Fu8)
+        } else if b == 0xF0 {
+            (0x90u8, 0xBFu8)
+        } else if b == 0xF4 {
+            (0x80u8, 0x8Fu8)
+        } else {
+            (0x80u8, 0xBFu8)
+        }
+        if second < low || second > high {
+            return Some(span(i, i + 1))
+        }
+        let mut k = 2u64
+        while k < width {
+            if i + k >= n {
+                return Some(span(i, n))
+            }
+            if src[i + k] < 0x80 || src[i + k] > 0xBF {
+                return Some(span(i, i + k))
+            }
+            k += 1
+        }
+        i += width
+    }
+    None
+}
+
+/// The scalar at i of valid UTF-8 and its encoded length.
+pub fn scalar(src: Bytes, i: u64) -> (u32, u64) {
+    let b: u32 = int.widen(src[i])
+    if b < 0x80 {
+        return (b, 1)
+    }
+    let c1: u32 = int.widen(src[i + 1] & 0x3F)
+    if b < 0xE0 {
+        return (((b & 0x1F) << 6) | c1, 2)
+    }
+    let c2: u32 = int.widen(src[i + 2] & 0x3F)
+    if b < 0xF0 {
+        return (((b & 0x0F) << 12) | (c1 << 6) | c2, 3)
+    }
+    let c3: u32 = int.widen(src[i + 3] & 0x3F)
+    (((b & 0x07) << 18) | (c1 << 12) | (c2 << 6) | c3, 4)
+}
+
+/// The Bidi_Control scalars refused everywhere in source (LANG-1).
+pub fn bidi(c: u32) -> bool {
+    c == 0x061C
+        || c == 0x200E
+        || c == 0x200F
+        || (c >= 0x202A && c <= 0x202E)
+        || (c >= 0x2066 && c <= 0x2069)
+}
+
+fn control(c: u32) -> bool {
+    c <= 0x1F || c == 0x7F
+}
+
+fn hex_value(b: u8) -> Option[u32] {
+    match int.ascii_digit(b, 16) {
+        Some(d) => Some(int.widen(d)),
+        None => None,
+    }
+}
+
+const KEYWORDS: String =
+    " fn let mut match if else loop while for in break continue return take copy view type resource scoped region pub opaque const where true false bytes "
+
+/// Whether the span spells one of the reserved keywords (LANG-2).
+pub fn keyword(src: Bytes, s: Span) -> bool {
+    let words = string.as_bytes(KEYWORDS)
+    let n: u64 = int.widen(s.len)
+    let base: u64 = int.widen(s.start)
+    let total = list.len(words)
+    let mut i = 1u64
+    while i < total {
+        let mut j = i
+        while words[j] != b' ' {
+            j += 1
+        }
+        if j - i == n {
+            let mut same = true
+            for k in 0u64 .. n {
+                if words[i + k] != src[base + k] {
+                    same = false
+                    break
+                }
+            }
+            if same {
+                return true
+            }
+        }
+        i = j + 1
+    }
+    false
+}
+
+// Skip a comment or raw line body to its line end, refusing a Bidi_Control scalar.
+fn line_end(src: Bytes, from: u64) -> Result[u64, Refusal] {
+    let n = list.len(src)
+    let mut i = from
+    while i < n && src[i] != b'\n' && src[i] != b'\r' {
+        if src[i] < 0x80 {
+            i += 1
+            continue
+        }
+        let (c, w) = scalar(src, i)
+        if bidi(c) {
+            return Error(refusal(BIDI_CONTROL, i, i + w))
+        }
+        i += w
+    }
+    Ok(i)
+}
+
+// One run of digits with single separators between digits (LANG-3 `digits`).
+fn digits(src: Bytes, from: u64, radix: u32) -> (u64, bool) {
+    let mut i = from
+    let mut previous = false
+    let mut valid = true
+    while i < list.len(src) {
+        let b = src[i]
+        if int.ascii_digit(b, radix) != None {
+            previous = true
+        } else if b == b'_' {
+            valid = valid && previous
+            previous = false
+        } else {
+            break
+        }
+        i += 1
+    }
+    (i, valid && previous && i > from)
+}
+
+fn suffix_is(src: Bytes, from: u64, stop: u64, text: String) -> bool {
+    spelled(src, span(from, stop), text)
+}
+
+// A numeric literal with its prefix, separators and suffix. Returns the kind and end.
+fn number(src: Bytes, start: u64, projection: bool) -> Result[(u8, u64), Refusal] {
+    let radix = if at(src, start) == b'0' && at(src, start + 1) == b'x' {
+        16u32
+    } else if at(src, start) == b'0' && at(src, start + 1) == b'o' {
+        8u32
+    } else if at(src, start) == b'0' && at(src, start + 1) == b'b' {
+        2u32
+    } else {
+        10u32
+    }
+    let mut i = if radix == 10 {
+        start
+    } else {
+        start + 2
+    }
+    let (after, ok) = digits(src, i, radix)
+    i = after
+    let mut valid = ok
+    let mut float = false
+    if radix == 10 && !projection {
+        if at(src, i) == b'.' && digit(at(src, i + 1)) {
+            float = true
+            let (fraction, fine) = digits(src, i + 1, 10)
+            i = fraction
+            valid = valid && fine
+        }
+        if at(src, i) == b'e' || at(src, i) == b'E' {
+            float = true
+            i += 1
+            if at(src, i) == b'+' || at(src, i) == b'-' {
+                i += 1
+            }
+            let (exponent, fine) = digits(src, i, 10)
+            i = exponent
+            valid = valid && fine
+        }
+    }
+    let suffix = i
+    while i < list.len(src) && name_byte(src[i]) {
+        i += 1
+    }
+    if radix == 10 && i > suffix && src[suffix] == b'f' {
+        float = true
+    }
+    let empty = i == suffix
+    valid = valid
+        && if float {
+            empty || suffix_is(src, suffix, i, "f32") || suffix_is(src, suffix, i, "f64")
+        } else {
+            empty
+                || suffix_is(src, suffix, i, "u8")
+                || suffix_is(src, suffix, i, "u16")
+                || suffix_is(src, suffix, i, "u32")
+                || suffix_is(src, suffix, i, "u64")
+                || suffix_is(src, suffix, i, "i8")
+                || suffix_is(src, suffix, i, "i16")
+                || suffix_is(src, suffix, i, "i32")
+                || suffix_is(src, suffix, i, "i64")
+        }
+    if !valid {
+        return Error(refusal(MALFORMED_NUMBER, start, i))
+    }
+    Ok((
+        if float {
+            FLOAT
+        } else {
+            INTEGER
+        },
+        i,
+    ))
+}
+
+// One escape starting at the backslash at `from`. Returns its end.
+fn escape(src: Bytes, from: u64, in_bytes: bool) -> Result[u64, Refusal] {
+    let n = list.len(src)
+    let mut i = from + 1
+    if i >= n || src[i] == b'\n' || src[i] == b'\r' {
+        return Error(refusal(BAD_ESCAPE, from, i))
+    }
+    let b = src[i]
+    if b == b'\\' || b == b'"' || b == b'\'' || b == b'n' || b == b'r' || b == b't' || b == b'0' {
+        return Ok(i + 1)
+    }
+    if b == b'x' {
+        i += 1
+        let mut value = 0u32
+        let mut count = 0u64
+        while count < 2 {
+            let Some(d) = hex_value(at(src, i)) else {
+                break
+            }
+            value = value * 16 + d
+            count += 1
+            i += 1
+        }
+        if count != 2 || (!in_bytes && value > 0x7F) {
+            return Error(refusal(BAD_ESCAPE, from, i))
+        }
+        return Ok(i)
+    }
+    if b == b'u' {
+        i += 1
+        let mut valid = !in_bytes
+        if at(src, i) == b'{' {
+            i += 1
+            let mut count = 0u64
+            let mut value = 0u32
+            let mut fits = true
+            while i < n {
+                let Some(d) = hex_value(src[i]) else {
+                    break
+                }
+                count += 1
+                if fits {
+                    match int.checked_mul(value, 16u32) {
+                        Some(v) => match int.checked_add(v, d) {
+                            Some(w) => {
+                                value = w
+                            },
+                            None => {
+                                fits = false
+                            },
+                        },
+                        None => {
+                            fits = false
+                        },
+                    }
+                }
+                i += 1
+            }
+            valid = valid && count >= 1 && count <= 6 && fits && char.from_u32(value) != None
+            if at(src, i) == b'}' {
+                i += 1
+            } else {
+                valid = false
+            }
+        } else {
+            valid = false
+        }
+        if !valid {
+            return Error(refusal(BAD_ESCAPE, from, i))
+        }
+        return Ok(i)
+    }
+    let (_, w) = scalar(src, i)
+    Error(refusal(BAD_ESCAPE, from, i + w))
+}
+
+// A quoted string or byte string. `from` is the opening quote.
+fn quoted(src: Bytes, start: u64, from: u64, in_bytes: bool) -> Result[u64, Refusal] {
+    let n = list.len(src)
+    let mut i = from + 1
+    while i < n {
+        let b = src[i]
+        if b == b'"' {
+            return Ok(i + 1)
+        }
+        if b == b'\n' || b == b'\r' {
+            break
+        }
+        if b == b'\\' {
+            i = escape(src, i, in_bytes)?
+            continue
+        }
+        if b < 0x80 {
+            if control(int.widen(b)) {
+                return Error(refusal(FORBIDDEN_CHARACTER, i, i + 1))
+            }
+            i += 1
+            continue
+        }
+        let (c, w) = scalar(src, i)
+        if bidi(c) {
+            return Error(refusal(BIDI_CONTROL, i, i + w))
+        }
+        if control(c) || in_bytes {
+            return Error(refusal(FORBIDDEN_CHARACTER, i, i + w))
+        }
+        i += w
+    }
+    Error(refusal(UNTERMINATED, start, i))
+}
+
+// The number of hashes of a raw literal opening at `from`, after its `r`.
+fn raw_hashes(src: Bytes, from: u64) -> Option[u64] {
+    let mut i = from
+    while at(src, i) == b'#' {
+        i += 1
+    }
+    if i < list.len(src) && src[i] == b'"' {
+        Some(i - from)
+    } else {
+        None
+    }
+}
+
+fn raw(src: Bytes, start: u64, body: u64, hashes: u64, in_bytes: bool) -> Result[u64, Refusal] {
+    let n = list.len(src)
+    let mut i = body
+    while i < n {
+        let b = src[i]
+        if b == b'"' && i + 1 + hashes <= n {
+            let mut closes = true
+            for k in 0u64 .. hashes {
+                if src[i + 1 + k] != b'#' {
+                    closes = false
+                    break
+                }
+            }
+            if closes {
+                return Ok(i + 1 + hashes)
+            }
+        }
+        if b == b'\n' || b == b'\r' {
+            return Error(refusal(RAW_NEWLINE, start, i))
+        }
+        if b < 0x80 {
+            i += 1
+            continue
+        }
+        let (c, w) = scalar(src, i)
+        if bidi(c) {
+            return Error(refusal(BIDI_CONTROL, i, i + w))
+        }
+        if in_bytes {
+            return Error(refusal(FORBIDDEN_CHARACTER, i, i + w))
+        }
+        i += w
+    }
+    Error(refusal(UNTERMINATED, start, i))
+}
+
+// The one scalar or escape of a character literal body, or None when malformed.
+fn character_body(src: Bytes, from: u64, stop: u64, byte: bool) -> bool {
+    if from >= stop {
+        return false
+    }
+    let mut i = from
+    if src[i] == b'\\' {
+        i += 1
+        if i >= stop {
+            return false
+        }
+        let b = src[i]
+        if b == b'n'
+            || b == b't'
+            || b == b'r'
+            || b == b'0'
+            || b == b'\\'
+            || b == b'"'
+            || b == b'\'' {
+            return i + 1 == stop
+        }
+        if b == b'x' {
+            if i + 3 != stop {
+                return false
+            }
+            let (Some(h), Some(l)) = (hex_value(src[i + 1]), hex_value(src[i + 2])) else {
+                return false
+            }
+            return byte || h * 16 + l <= 0x7F
+        }
+        if b == b'u' && !byte {
+            if at(src, i + 1) != b'{' || src[stop - 1] != b'}' {
+                return false
+            }
+            let count = stop - 1 - (i + 2)
+            if count == 0 || count > 6 {
+                return false
+            }
+            let mut value = 0u32
+            for k in i + 2 .. stop - 1 {
+                let Some(d) = hex_value(src[k]) else {
+                    return false
+                }
+                value = value * 16 + d
+            }
+            return char.from_u32(value) != None
+        }
+        return false
+    }
+    let (c, w) = scalar(src, i)
+    if control(c) || c == 0x27 || bidi(c) || (byte && c >= 0x80) {
+        return false
+    }
+    i + w == stop
+}
+
+// A character or byte literal: through its closing quote or to the line end.
+fn character_literal(src: Bytes, start: u64, byte: bool) -> Result[u64, Refusal] {
+    let n = list.len(src)
+    let open = if byte {
+        start + 2
+    } else {
+        start + 1
+    }
+    let mut i = open
+    let mut closed = false
+    while i < n {
+        let b = src[i]
+        if b == b'\n' || b == b'\r' {
+            break
+        }
+        i += 1
+        if b == b'\'' {
+            closed = true
+            break
+        }
+        if b == b'\\' && i < n && src[i] != b'\n' && src[i] != b'\r' {
+            i += 1
+        }
+    }
+    let valid = closed && character_body(src, open, i - 1, byte)
+    if !valid {
+        let mut j = start
+        while j < i {
+            if src[j] < 0x80 {
+                j += 1
+                continue
+            }
+            let (c, w) = scalar(src, j)
+            if bidi(c) {
+                return Error(refusal(BIDI_CONTROL, start, i))
+            }
+            j += w
+        }
+        return Error(refusal(BAD_CHARACTER, start, i))
+    }
+    Ok(i)
+}
+
+fn hex_bytes(src: Bytes, start: u64) -> Result[u64, Refusal] {
+    let n = list.len(src)
+    let mut i = start + 2
+    let mut pairs = true
+    while i < n && src[i] != b'"' && src[i] != b'\n' && src[i] != b'\r' {
+        if src[i] == b' ' || src[i] == b'\t' {
+            i += 1
+            continue
+        }
+        if hex_value(src[i]) == None || i + 1 >= n || hex_value(src[i + 1]) == None {
+            pairs = false
+            i += 1
+            continue
+        }
+        i += 2
+    }
+    if i < n && src[i] == b'"' && pairs {
+        return Ok(i + 1)
+    }
+    while i < n && src[i] != b'"' && src[i] != b'\n' && src[i] != b'\r' {
+        i += 1
+    }
+    let stop = if i < n && src[i] == b'"' {
+        i + 1
+    } else {
+        i
+    }
+    Error(refusal(BAD_HEX_BYTES, start, stop))
+}
+
+// Longest match on at most three bytes.
+fn punctuation(src: Bytes, i: u64) -> Option[(u8, u64)] {
+    let b = src[i]
+    let b1 = at(src, i + 1)
+    let b2 = at(src, i + 2)
+    if b == b'(' {
+        return Some((LPAREN, 1))
+    }
+    if b == b')' {
+        return Some((RPAREN, 1))
+    }
+    if b == b'[' {
+        return Some((LBRACKET, 1))
+    }
+    if b == b']' {
+        return Some((RBRACKET, 1))
+    }
+    if b == b'{' {
+        return Some((LBRACE, 1))
+    }
+    if b == b'}' {
+        return Some((RBRACE, 1))
+    }
+    if b == b',' {
+        return Some((COMMA, 1))
+    }
+    if b == b';' {
+        return Some((SEMICOLON, 1))
+    }
+    if b == b':' {
+        return Some(
+            if b1 == b':' {
+                (OPERATOR, 2)
+            } else {
+                (COLON, 1)
+            },
+        )
+    }
+    if b == b'@' || b == b'~' {
+        return Some((OPERATOR, 1))
+    }
+    if b == b'?' {
+        return Some(
+            if b1 == b'=' && b2 == b'>' {
+                (OPERATOR, 3)
+            } else {
+                (OPERATOR, 1)
+            },
+        )
+    }
+    if b == b'.' {
+        return Some(
+            if b1 == b'.' && b2 == b'=' {
+                (OPERATOR, 3)
+            } else if b1 == b'.' {
+                (OPERATOR, 2)
+            } else {
+                (DOT, 1)
+            },
+        )
+    }
+    if b == b'<' || b == b'>' {
+        return Some(
+            if b1 == b && b2 == b'=' {
+                (OPERATOR, 3)
+            } else if b1 == b || b1 == b'=' {
+                (OPERATOR, 2)
+            } else {
+                (OPERATOR, 1)
+            },
+        )
+    }
+    if b == b'-' {
+        return Some(
+            if b1 == b'>' || b1 == b'=' {
+                (OPERATOR, 2)
+            } else {
+                (MINUS, 1)
+            },
+        )
+    }
+    if b == b'=' {
+        return Some(
+            if b1 == b'>' || b1 == b'=' {
+                (OPERATOR, 2)
+            } else {
+                (OPERATOR, 1)
+            },
+        )
+    }
+    if b == b'&' || b == b'|' {
+        return Some(
+            if b1 == b || b1 == b'=' {
+                (OPERATOR, 2)
+            } else {
+                (OPERATOR, 1)
+            },
+        )
+    }
+    if b == b'!' || b == b'+' || b == b'*' || b == b'/' || b == b'%' || b == b'^' {
+        return Some(
+            if b1 == b'=' {
+                (OPERATOR, 2)
+            } else {
+                (OPERATOR, 1)
+            },
+        )
+    }
+    None
+}
+
+// A label is an apostrophe and a name with no closing apostrophe.
+fn label_end(src: Bytes, i: u64) -> Option[u64] {
+    if !letter(at(src, i + 1)) {
+        return None
+    }
+    let mut stop = i + 2
+    while stop < list.len(src) && name_byte(src[stop]) {
+        stop += 1
+    }
+    if at(src, stop) == b'\'' && stop < list.len(src) {
+        None
+    } else {
+        Some(stop)
+    }
+}
+
+/// Tokenize data text, stopping at the first refusal like the data lexer. Comments and doc
+/// lines stay in the table; an EOF row closes it. `max_bytes` bounds the input before any
+/// offset is narrowed to 32 bits.
+pub fn scan(src: Bytes, max_bytes: u64) -> Result[List[Token], Refusal] {
+    let n = list.len(src)
+    if n > max_bytes || n > 4294967295 {
+        return Error(Refusal(code: TOO_LARGE, span: Span(start: 0, len: 0)))
+    }
+    if let Some(bad) = utf8_error(src) {
+        return Error(Refusal(code: INVALID_UTF8, span: bad))
+    }
+    let mut tokens: List[Token] = list.new()
+    let mut i = 0u64
+    let mut newline = false
+    let mut previous = EOF
+    loop {
+        while i < n {
+            let b = src[i]
+            if b == b' ' || b == b'\t' {
+                i += 1
+            } else if b == b'\n' {
+                i += 1
+                newline = true
+            } else if b == b'\r' && at(src, i + 1) == b'\n' {
+                i += 2
+                newline = true
+            } else {
+                break
+            }
+        }
+        if i == n {
+            list.push(mut tokens, Token(kind: EOF, span: span(n, n)))
+            return Ok(take tokens)
+        }
+        let start = i
+        let b = src[i]
+        let mut kind = OPERATOR
+        if letter(b) {
+            if b == b'x' && at(src, i + 1) == b'"' {
+                kind = BYTES
+                i = hex_bytes(src, start)?
+            } else if b == b'r' && raw_hashes(src, i + 1) != None {
+                let Some(h) = raw_hashes(src, i + 1) else {
+                    return Error(refusal(UNTERMINATED, start, i))
+                }
+                kind = STRING
+                i = raw(src, start, i + 2 + h, h, false)?
+            } else if b == b'b' && at(src, i + 1) == b'\'' {
+                kind = BYTE
+                i = character_literal(src, start, true)?
+            } else if b == b'b' && at(src, i + 1) == b'"' {
+                kind = BYTES
+                i = quoted(src, start, i + 1, true)?
+            } else if b == b'b' && at(src, i + 1) == b'r' && raw_hashes(src, i + 2) != None {
+                let Some(h) = raw_hashes(src, i + 2) else {
+                    return Error(refusal(UNTERMINATED, start, i))
+                }
+                kind = BYTES
+                i = raw(src, start, i + 3 + h, h, true)?
+            } else {
+                i += 1
+                while i < n && name_byte(src[i]) {
+                    i += 1
+                }
+                let s = span(start, i)
+                kind = if spelled(src, s, "true") || spelled(src, s, "false") {
+                    BOOL
+                } else if keyword(src, s) {
+                    KEYWORD
+                } else {
+                    IDENT
+                }
+            }
+        } else if digit(b) {
+            let (k, stop) = number(src, start, previous == DOT)?
+            kind = k
+            i = stop
+        } else if b == b'/' && at(src, i + 1) == b'/' {
+            kind = if at(src, i + 2) == b'/' {
+                DOC
+            } else {
+                COMMENT
+            }
+            i = line_end(src, i + 2)?
+        } else if b == b'/' && at(src, i + 1) == b'*' {
+            let stop = line_end(src, i + 2)?
+            return Error(refusal(BLOCK_COMMENT, start, stop))
+        } else if b == b'#' && at(src, i + 1) == b'|' {
+            if !newline && list.len(tokens) > 0 {
+                return Error(refusal(RAW_LINE_POSITION, start, start + 2))
+            }
+            kind = RAW_LINE
+            i = line_end(src, i + 2)?
+        } else if b == b'"' {
+            kind = STRING
+            i = quoted(src, start, i, false)?
+        } else if b == b'\'' && label_end(src, i) != None {
+            let Some(stop) = label_end(src, i) else {
+                return Error(refusal(BAD_CHARACTER, start, i))
+            }
+            let name = span(start + 1, stop)
+            if spelled(src, name, "_") || keyword(src, name) {
+                return Error(refusal(KEYWORD_LABEL, start, stop))
+            }
+            kind = LABEL
+            i = stop
+        } else if b == b'\'' {
+            kind = CHAR
+            i = character_literal(src, start, false)?
+        } else {
+            match punctuation(src, i) {
+                Some((k, w)) => {
+                    kind = k
+                    i += w
+                },
+                None => {
+                    let (_, w) = scalar(src, i)
+                    return Error(refusal(INVALID_CHARACTER, start, start + w))
+                },
+            }
+        }
+        list.push(mut tokens, Token(kind: kind, span: span(start, i)))
+        if kind != COMMENT && kind != DOC {
+            previous = kind
+        }
+        newline = false
+    }
+}
+
+// Append one decoded byte, refusing when `limit` bytes are already decoded.
+fn emit(mut out: Bytes, byte: u8, limit: u64) -> bool {
+    if list.len(out) >= limit {
+        return false
+    }
+    list.push(mut out, byte)
+    true
+}
+
+/// Append the decoded bytes of a STRING or BYTES token the scanner accepted. Returns false
+/// without completing the value when the output would exceed `limit` bytes.
+pub fn decode(src: Bytes, t: Token, mut out: Bytes, limit: u64) -> bool {
+    let start: u64 = int.widen(t.span.start)
+    let stop = end(t.span)
+    let mut i = start
+    if src[i] == b'x' {
+        i += 2
+        while i < stop - 1 {
+            if src[i] == b' ' || src[i] == b'\t' {
+                i += 1
+                continue
+            }
+            let (Some(h), Some(l)) = (hex_value(src[i]), hex_value(src[i + 1])) else {
+                return false
+            }
+            if !emit(mut out, int.narrow(h * 16 + l), limit) {
+                return false
+            }
+            i += 2
+        }
+        return true
+    }
+    if src[i] == b'b' {
+        i += 1
+    }
+    if src[i] == b'r' {
+        let mut hashes = 0u64
+        i += 1
+        while src[i] == b'#' {
+            hashes += 1
+            i += 1
+        }
+        for k in i + 1 .. stop - 1 - hashes {
+            if !emit(mut out, src[k], limit) {
+                return false
+            }
+        }
+        return true
+    }
+    i += 1
+    while i < stop - 1 {
+        let b = src[i]
+        if b != b'\\' {
+            if !emit(mut out, b, limit) {
+                return false
+            }
+            i += 1
+            continue
+        }
+        let e = src[i + 1]
+        if e == b'x' {
+            let (Some(h), Some(l)) = (hex_value(src[i + 2]), hex_value(src[i + 3])) else {
+                return false
+            }
+            if !emit(mut out, int.narrow(h * 16 + l), limit) {
+                return false
+            }
+            i += 4
+            continue
+        }
+        if e == b'u' {
+            let mut value = 0u32
+            let mut k = i + 3
+            while src[k] != b'}' {
+                let Some(d) = hex_value(src[k]) else {
+                    return false
+                }
+                value = value * 16 + d
+                k += 1
+            }
+            let Some(c) = char.from_u32(value) else {
+                return false
+            }
+            for j in 0u64 .. char.utf8_len(c) {
+                if !emit(mut out, char.utf8_byte(c, j), limit) {
+                    return false
+                }
+            }
+            i = k + 1
+            continue
+        }
+        let byte = if e == b'n' {
+            b'\n'
+        } else if e == b't' {
+            b'\t'
+        } else if e == b'r' {
+            b'\r'
+        } else if e == b'0' {
+            0u8
+        } else {
+            e
+        }
+        if !emit(mut out, byte, limit) {
+            return false
+        }
+        i += 2
+    }
+    true
+}

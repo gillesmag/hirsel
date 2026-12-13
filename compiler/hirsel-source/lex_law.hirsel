@@ -1,0 +1,307 @@
+fn bytes_of(text: String) -> Bytes {
+    let b = string.as_bytes(text)
+    let mut out: Bytes = list.with_capacity(list.len(b))
+    list.append(mut out, b)
+    out
+}
+
+fn show(r: Refusal) -> String {
+    "refused code \(r.code) at \(r.span.start)+\(r.span.len)"
+}
+
+// The scan of `text` must refuse with `code` at [start, start + len).
+fn refuses(text: String, code: u8, start: u32, len: u32) -> Result[(), String] {
+    match scan(bytes_of(text), 1048576) {
+        Ok(_) => Error("accepted: \(text)"),
+        Error(r) => if r.code == code && r.span.start == start && r.span.len == len {
+            Ok(())
+        } else {
+            Error("\(show(r)) for: \(text)")
+        },
+    }
+}
+
+// The scan of `text` must give these kinds, each with its (start, len), then EOF.
+fn kinds(text: String, want: List[(u8, u32, u32)]) -> Result[(), String] {
+    let tokens = match scan(bytes_of(text), 1048576) {
+        Ok(t) => t,
+        Error(r) => return Error(show(r)),
+    }
+    if list.len(tokens) != list.len(want) + 1 {
+        return Error("token count differs for: \(text)")
+    }
+    for i in 0u64 .. list.len(want) {
+        let (kind, start, len) = want[i]
+        let t = tokens[i]
+        if t.kind != kind || t.span.start != start || t.span.len != len {
+            return Error("token \(i) differs for: \(text)")
+        }
+    }
+    if tokens[list.len(want)].kind != EOF {
+        return Error(("missing EOF row"))
+    }
+    Ok(())
+}
+
+fn raw_bytes(xs: List[u8]) -> Result[Span, String] {
+    match utf8_error(xs) {
+        Some(s) => Ok(s),
+        None => Error(("accepted invalid UTF-8")),
+    }
+}
+
+fn utf8_at(xs: List[u8], start: u32, len: u32) -> Result[(), String] {
+    let s = raw_bytes(xs)?
+    if s.start != start || s.len != len {
+        return Error(show(Refusal(code: INVALID_UTF8, span: s)))
+    }
+    Ok(())
+}
+
+/// bug: An empty source indexes past its end or produces no EOF row for the parser to stop on.
+/// oracle: LANG-1: an empty file has no tokens; the data lexer appends EOF at offset 0.
+@test
+fn empty_input_is_one_eof_row() -> Result[(), String] {
+    kinds("", [])?
+    kinds("  \n\t\r\n", [])?
+    Ok(())
+}
+
+/// bug: The UTF-8 pre-pass blames the wrong bytes: a whole sequence instead of its maximal
+/// invalid prefix, a surrogate or overlong form accepted, or a cut-off tail misplaced.
+/// oracle: Rust `str::from_utf8` valid_up_to/error_len (Unicode maximal subparts), by hand.
+@test
+fn invalid_utf8_is_refused_at_its_maximal_prefix() -> Result[(), String] {
+    utf8_at([0x61u8, 0xFF], 1, 1)?
+    utf8_at([0xC0u8, 0x80], 0, 1)?
+    utf8_at([0xE2u8, 0x82], 0, 2)?
+    utf8_at([0xE0u8, 0x80, 0x80], 0, 1)?
+    utf8_at([0xEDu8, 0xA0, 0x80], 0, 1)?
+    utf8_at([0xF0u8, 0x9F, 0x98, 0x41], 0, 3)?
+    utf8_at([0xF4u8, 0x90, 0x80, 0x80], 0, 1)?
+    utf8_at([0x80u8], 0, 1)?
+    if utf8_error([0xF0u8, 0x9F, 0x98, 0x80, 0xC3, 0xA9]) != None {
+        return Error(("refused valid UTF-8"))
+    }
+    match scan([0x61u8, 0x20, 0xC3], 16) {
+        Error(r) => if r.code != INVALID_UTF8 || r.span.start != 2 || r.span.len != 1 {
+            return Error(show(r))
+        },
+        Ok(_) => return Error(("scanned invalid UTF-8")),
+    }
+    Ok(())
+}
+
+/// bug: Identifiers admit non-ASCII letters, or Unicode text is refused inside strings and comments.
+/// oracle: LANG-1: identifiers are ASCII and one stray scalar is one invalid token; strings and
+/// comments take any scalar except controls and Bidi_Control.
+@test
+fn identifiers_are_ascii_and_text_is_unicode() -> Result[(), String] {
+    refuses("é", INVALID_CHARACTER, 0, 2)?
+    refuses("aé", INVALID_CHARACTER, 1, 2)?
+    refuses("\u{FEFF}a", INVALID_CHARACTER, 0, 3)?
+    kinds("na_me9 \"héllo \u{1F600}\" // ünï", [(IDENT, 0, 6), (STRING, 7, 13), (COMMENT, 21, 8)])?
+    kinds("'é' '\u{1F600}'", [(CHAR, 0, 4), (CHAR, 5, 6)])?
+    let src = bytes_of("\"h\\u{e9}\\x41\\n\"")
+    let tokens = match scan(src, 64) {
+        Ok(t) => t,
+        Error(r) => return Error(show(r)),
+    }
+    let mut out: Bytes = list.new()
+    if !decode(src, tokens[0], mut out, 64) || out != bytes_of("hé\x41\n") {
+        return Error(("escape decoding differs"))
+    }
+    Ok(())
+}
+
+/// bug: A Bidi_Control scalar slips through a comment or literal, or its escape is refused.
+/// oracle: LANG-1: U+061C, U+200E-F, U+202A-E, U+2066-9 are refused everywhere, comments
+/// included, while an escape may denote them; the span is the scalar.
+@test
+fn bidi_controls_are_refused_everywhere() -> Result[(), String] {
+    refuses("// \u{202E}", BIDI_CONTROL, 3, 3)?
+    refuses("\"a\u{2066}\"", BIDI_CONTROL, 2, 3)?
+    refuses("r\"\u{061C}\"", BIDI_CONTROL, 2, 2)?
+    refuses("'\u{200F}'", BIDI_CONTROL, 0, 5)?
+    kinds("\"\\u{202E}\"", [(STRING, 0, 10)])?
+    Ok(())
+}
+
+/// bug: A bare CR is taken as a newline, or `/*` opens a block comment.
+/// oracle: LANG-1: LF and CRLF are newlines, a bare CR is refused, and `/*` is one invalid token
+/// running to its line end.
+@test
+fn newlines_and_comment_forms() -> Result[(), String] {
+    kinds("a\r\nb", [(IDENT, 0, 1), (IDENT, 3, 1)])?
+    refuses("a\rb", INVALID_CHARACTER, 1, 1)?
+    refuses("x /* y\nz", BLOCK_COMMENT, 2, 4)?
+    kinds("/// d\n//! m", [(DOC, 0, 5), (COMMENT, 6, 5)])?
+    kinds("#| raw\n#|", [(RAW_LINE, 0, 6), (RAW_LINE, 7, 2)])?
+    refuses("a #| raw", RAW_LINE_POSITION, 2, 2)?
+    Ok(())
+}
+
+/// bug: Numeric spelling checks drift: a leading, doubled or trailing separator, a digit outside
+/// its radix, a bad suffix or a float suffix on an integer is accepted, or a projection lexes as a float.
+/// oracle: LANG-3 `digits`, `integer`, `float` and suffix grammar; `p.0.1` is `p . 0 . 1`.
+@test
+fn numeric_spelling() -> Result[(), String] {
+    kinds(
+        "0xff_FFu16 0o7_7 0b1_0i8 1_000 0x1f32",
+        [(INTEGER, 0, 10), (INTEGER, 11, 5), (INTEGER, 17, 7), (INTEGER, 25, 5), (INTEGER, 31, 6)],
+    )?
+    kinds(
+        "1.5e-3f32 2E+7 1f64 3.0",
+        [(FLOAT, 0, 9), (FLOAT, 10, 4), (FLOAT, 15, 4), (FLOAT, 20, 3)],
+    )?
+    kinds(
+        "1. p.0.1 1..2",
+        [
+            (INTEGER, 0, 1),
+            (DOT, 1, 1),
+            (IDENT, 3, 1),
+            (DOT, 4, 1),
+            (INTEGER, 5, 1),
+            (DOT, 6, 1),
+            (INTEGER, 7, 1),
+            (INTEGER, 9, 1),
+            (OPERATOR, 10, 2),
+            (INTEGER, 12, 1),
+        ],
+    )?
+    refuses("0x_1", MALFORMED_NUMBER, 0, 4)?
+    refuses("1__0", MALFORMED_NUMBER, 0, 4)?
+    refuses("1_", MALFORMED_NUMBER, 0, 2)?
+    refuses("0b102", MALFORMED_NUMBER, 0, 5)?
+    refuses("1e", MALFORMED_NUMBER, 0, 2)?
+    refuses("1u7", MALFORMED_NUMBER, 0, 3)?
+    refuses("1.5u8", MALFORMED_NUMBER, 0, 5)?
+    refuses("0x", MALFORMED_NUMBER, 0, 2)?
+    Ok(())
+}
+
+/// bug: An escape outside its literal's grammar is accepted, or its refusal span is wrong.
+/// oracle: LANG-3 `escape`: strings take `\xNN` up to 7F and `\u{..}` of one to six digits naming
+/// a scalar; byte strings take any `\xNN` and no `\u`; data text has no format fields.
+@test
+fn escapes_follow_their_literal() -> Result[(), String] {
+    refuses("\"\\x80\"", BAD_ESCAPE, 1, 4)?
+    kinds("b\"\\x80\"", [(BYTES, 0, 7)])?
+    refuses("\"\\u{110000}\"", BAD_ESCAPE, 1, 10)?
+    refuses("\"\\u{D800}\"", BAD_ESCAPE, 1, 8)?
+    refuses("\"\\u{}\"", BAD_ESCAPE, 1, 4)?
+    refuses("\"\\u{1234567}\"", BAD_ESCAPE, 1, 11)?
+    refuses("\"\\q\"", BAD_ESCAPE, 1, 2)?
+    refuses("\"\\(x)\"", BAD_ESCAPE, 1, 2)?
+    refuses("b\"\\u{41}\"", BAD_ESCAPE, 2, 6)?
+    refuses("\"a\tb\"", FORBIDDEN_CHARACTER, 2, 1)?
+    refuses("b\"é\"", FORBIDDEN_CHARACTER, 2, 2)?
+    refuses("\"abc", UNTERMINATED, 0, 4)?
+    refuses("\"a\nb\"", UNTERMINATED, 0, 2)?
+    Ok(())
+}
+
+/// bug: Character, byte, label, raw and hex forms take the wrong extent or validity.
+/// oracle: LANG-3 `character`, `byte`, `raw-string`, `hex-bytes`; a label is an apostrophe and
+/// a non-keyword name with no closing apostrophe (LANG-2).
+@test
+fn quoted_forms() -> Result[(), String] {
+    kinds(
+        "'a' b'\\xff' '\\u{1F600}' 'outer",
+        [(CHAR, 0, 3), (BYTE, 4, 7), (CHAR, 12, 11), (LABEL, 24, 6)],
+    )?
+    refuses("'ab'", BAD_CHARACTER, 0, 4)?
+    refuses("''", BAD_CHARACTER, 0, 2)?
+    refuses("'\\x80'", BAD_CHARACTER, 0, 6)?
+    refuses("b'é'", BAD_CHARACTER, 0, 5)?
+    refuses("'fn", KEYWORD_LABEL, 0, 3)?
+    refuses("'_", KEYWORD_LABEL, 0, 2)?
+    kinds("r#\"a\"b\"# br\"x\" r\"\"", [(STRING, 0, 8), (BYTES, 9, 5), (STRING, 15, 3)])?
+    refuses("r\"a", UNTERMINATED, 0, 3)?
+    refuses("r\"a\nb\"", RAW_NEWLINE, 0, 3)?
+    kinds("x\"de ad\tbe\" x\"\"", [(BYTES, 0, 11), (BYTES, 12, 3)])?
+    refuses("x\"d e\"", BAD_HEX_BYTES, 0, 6)?
+    refuses("x\"zz\"", BAD_HEX_BYTES, 0, 5)?
+    let src = bytes_of("x\"de ad\" r#\"q\"\"#")
+    let tokens = match scan(src, 64) {
+        Ok(t) => t,
+        Error(r) => return Error(show(r)),
+    }
+    let mut hex: Bytes = list.new()
+    let mut text: Bytes = list.new()
+    if !decode(src, tokens[0], mut hex, 64) || hex != [0xDEu8, 0xAD] {
+        return Error(("hex bytes decode differs"))
+    }
+    if !decode(src, tokens[1], mut text, 64) || text != bytes_of("q\"") {
+        return Error(("raw string decode differs"))
+    }
+    Ok(())
+}
+
+/// bug: Keywords are taken as names, a longer name containing a keyword is a keyword, or
+/// operators split before their longest match.
+/// oracle: LANG-2 keyword list; LANG-1 longest match over at most three bytes.
+@test
+fn keywords_and_punctuation() -> Result[(), String] {
+    kinds(
+        "fn fnx true bytes None",
+        [(KEYWORD, 0, 2), (IDENT, 3, 3), (BOOL, 7, 4), (KEYWORD, 12, 5), (IDENT, 18, 4)],
+    )?
+    kinds(
+        "..= :: ?=> <<= -> - :",
+        [
+            (OPERATOR, 0, 3),
+            (OPERATOR, 4, 2),
+            (OPERATOR, 7, 3),
+            (OPERATOR, 11, 3),
+            (OPERATOR, 15, 2),
+            (MINUS, 18, 1),
+            (COLON, 20, 1),
+        ],
+    )?
+    refuses("a # b", INVALID_CHARACTER, 2, 1)?
+    Ok(())
+}
+
+/// bug: The input bound is applied after narrowing offsets or off by one, or a span end at the
+/// largest u32 offset wraps.
+/// oracle: The caller's byte budget: exactly that many bytes scan, one more is refused; the end
+/// of the span at offset 2^32 - 1 of length 1 is 2^32.
+@test
+fn input_bytes_bound_is_exact() -> Result[(), String] {
+    if end(Span(start: 4294967295, len: 1)) != 4294967296 {
+        return Error("span end wrapped at the u32 maximum")
+    }
+    let src = bytes_of("a.B()")
+    match scan(src, 5) {
+        Ok(_) => {},
+        Error(r) => return Error(show(r)),
+    }
+    match scan(src, 4) {
+        Error(r) => if r.code != TOO_LARGE {
+            return Error(show(r))
+        },
+        Ok(_) => return Error(("over-budget input scanned")),
+    }
+    Ok(())
+}
+
+/// bug: Decoding ignores the decoded-byte budget or stops one byte early.
+/// oracle: `"abé"` decodes to four bytes: a limit of four fits, three refuses.
+@test
+fn decode_bound_is_exact() -> Result[(), String] {
+    let src = bytes_of("\"ab\\u{e9}\"")
+    let tokens = match scan(src, 64) {
+        Ok(t) => t,
+        Error(r) => return Error(show(r)),
+    }
+    let mut fits: Bytes = list.new()
+    let mut over: Bytes = list.new()
+    if !decode(src, tokens[0], mut fits, 4) || list.len(fits) != 4 {
+        return Error(("exact decode refused"))
+    }
+    if decode(src, tokens[0], mut over, 3) {
+        return Error(("over-budget decode accepted"))
+    }
+    Ok(())
+}

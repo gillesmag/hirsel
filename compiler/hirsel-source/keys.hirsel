@@ -1,0 +1,224 @@
+// Duplicate labels and map keys of a read document, and single-field lookup.
+// Keys sort with a bottom-up merge sort over index lists, so work is O(n log n)
+// comparisons with no recursion, and every byte compared is charged first.
+
+/// A repeated key: the later written occurrence and the first one it repeats.
+pub type Duplicate: plain + key {
+    later: lex.Span,
+    first: lex.Span
+}
+
+/// Remaining work for key checks. A comparison of two keys costs one plus the shorter
+/// key's length. `decoded` bounds the bytes decoded from map key literals.
+pub type Budget: plain + key {
+    comparisons: u64,
+    decoded: u64
+}
+
+/// The default budgets of the data reader.
+pub fn budget() -> Budget {
+    Budget(comparisons: 16777216, decoded: 4194304)
+}
+
+// One key: `len` bytes from `at` in its arena, written at `origin`.
+type Key: plain {
+    at: u64,
+    len: u64,
+    origin: lex.Span
+}
+
+// Order two keys by bytes, then by written position. Charges the comparison first.
+fn before(arena: Bytes, keys: List[Key], a: u32, b: u32, mut left: u64) -> Option[bool] {
+    let x = keys[int.widen(a)]
+    let y = keys[int.widen(b)]
+    let shorter = if x.len < y.len {
+        x.len
+    } else {
+        y.len
+    }
+    let cost = shorter + 1
+    if cost > left {
+        return None
+    }
+    left -= cost
+    for k in 0u64 .. shorter {
+        let p = arena[x.at + k]
+        let q = arena[y.at + k]
+        if p != q {
+            return Some(p < q)
+        }
+    }
+    if x.len != y.len {
+        return Some(x.len < y.len)
+    }
+    Some(a < b)
+}
+
+fn equal(arena: Bytes, x: Key, y: Key) -> bool {
+    if x.len != y.len {
+        return false
+    }
+    for k in 0u64 .. x.len {
+        if arena[x.at + k] != arena[y.at + k] {
+            return false
+        }
+    }
+    true
+}
+
+// Every key that repeats an earlier one, in written order, each related to the first.
+fn repeats(arena: Bytes, keys: List[Key], mut left: u64) -> Option[List[Duplicate]] {
+    let n = list.len(keys)
+    let mut order: List[u32] = list.with_capacity(n)
+    for i in 0u64 .. n {
+        list.push(mut order, int.narrow(i))
+    }
+    let mut scratch: List[u32] = list.new()
+    list.fill(mut scratch, n, 0u32)
+    let mut width = 1u64
+    while width < n {
+        let mut lo = 0u64
+        while lo < n {
+            let mid = if lo + width < n {
+                lo + width
+            } else {
+                n
+            }
+            let hi = if mid + width < n {
+                mid + width
+            } else {
+                n
+            }
+            let mut a = lo
+            let mut b = mid
+            let mut out = lo
+            while a < mid && b < hi {
+                let Some(first) = before(arena, keys, order[b], order[a], mut left) else {
+                    return None
+                }
+                if first {
+                    scratch[out] = order[b]
+                    b += 1
+                } else {
+                    scratch[out] = order[a]
+                    a += 1
+                }
+                out += 1
+            }
+            while a < mid {
+                scratch[out] = order[a]
+                a += 1
+                out += 1
+            }
+            while b < hi {
+                scratch[out] = order[b]
+                b += 1
+                out += 1
+            }
+            lo = hi
+        }
+        for k in 0u64 .. n {
+            order[k] = scratch[k]
+        }
+        width = width * 2
+    }
+    // In sorted order a run of equal keys starts with its first written occurrence.
+    let mut first_of: List[u32] = list.new()
+    list.fill(mut first_of, n, NONE)
+    let mut run = 0u64
+    for k in 1u64 .. n {
+        let current = order[k]
+        let head = order[run]
+        if equal(arena, keys[int.widen(head)], keys[int.widen(current)]) {
+            first_of[int.widen(current)] = head
+        } else {
+            run = k
+        }
+    }
+    let mut out: List[Duplicate] = list.new()
+    for i in 0u64 .. n {
+        let f = first_of[i]
+        if f != NONE {
+            list.push(mut out, Duplicate(later: keys[i].origin, first: keys[int.widen(f)].origin))
+        }
+    }
+    Some(take out)
+}
+
+/// The repeated labels of a root or constructor's arguments, compared by spelling.
+pub fn labels(doc: Document, call: NodeId, mut b: Budget) -> Result[List[Duplicate], lex.Refusal] {
+    let n = node(doc, call)
+    let mut keys: List[Key] = list.new()
+    for k in 0u32 .. n.count {
+        let arg = node(doc, child(doc, call, k))
+        if arg.kind == LABELLED {
+            let label = token(doc, arg.token).span
+            list.push(
+                mut keys,
+                Key(at: int.widen(label.start), len: int.widen(label.len), origin: label),
+            )
+        }
+    }
+    match repeats(doc.source, keys, mut b.comparisons) {
+        Some(found) => Ok(take found),
+        None => Error(lex.Refusal(code: lex.TOO_MANY_COMPARISONS, span: n.span)),
+    }
+}
+
+/// The repeated keys of a list read as `Map[String, T]`: each element a pair whose key is
+/// a string literal. Keys compare by decoded bytes, so differing escapes still collide.
+pub fn map_keys(
+    doc: Document,
+    pairs: NodeId,
+    mut b: Budget,
+) -> Result[List[Duplicate], lex.Refusal] {
+    let n = node(doc, pairs)
+    let mut arena: Bytes = list.new()
+    let mut keys: List[Key] = list.new()
+    for k in 0u32 .. n.count {
+        let pair_id = child(doc, pairs, k)
+        let pair = node(doc, pair_id)
+        if pair.kind != TUPLE || pair.count != 2 {
+            return Error(lex.Refusal(code: lex.MAP_PAIR, span: pair.span))
+        }
+        let key = node(doc, child(doc, pair_id, 0))
+        if key.kind != LITERAL || token(doc, key.token).kind != lex.STRING {
+            return Error(lex.Refusal(code: lex.MAP_KEY, span: key.span))
+        }
+        let at = list.len(arena)
+        if !lex.decode(doc.source, token(doc, key.token), mut arena, b.decoded) {
+            return Error(lex.Refusal(code: lex.TOO_MANY_DECODED, span: key.span))
+        }
+        list.push(mut keys, Key(at: at, len: list.len(arena) - at, origin: key.span))
+    }
+    b.decoded -= list.len(arena)
+    match repeats(arena, keys, mut b.comparisons) {
+        Some(found) => Ok(take found),
+        None => Error(lex.Refusal(code: lex.TOO_MANY_COMPARISONS, span: n.span)),
+    }
+}
+
+/// The value of the one argument labelled `name`, None when absent, or the first repeat.
+/// The project pin reader decodes only `toolchain` this way.
+pub fn field(doc: Document, call: NodeId, name: String) -> Result[Option[NodeId], Duplicate] {
+    let n = node(doc, call)
+    let mut found: Option[NodeId] = None
+    let mut first = lex.Span(start: 0, len: 0)
+    for k in 0u32 .. n.count {
+        let arg_id = child(doc, call, k)
+        let arg = node(doc, arg_id)
+        if arg.kind != LABELLED {
+            continue
+        }
+        let label = token(doc, arg.token).span
+        if !lex.spelled(doc.source, label, name) {
+            continue
+        }
+        if found != None {
+            return Error(Duplicate(later: label, first: first))
+        }
+        first = label
+        found = Some(child(doc, arg_id, 0))
+    }
+    Ok(found)
+}
