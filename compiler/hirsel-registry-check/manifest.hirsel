@@ -1,0 +1,428 @@
+// Registry consumer check of one package manifest. Syntax, labels and map keys are read
+// only through hirsel.ai/source; this module applies the package rules of packages.md
+// section 1 and MIN-1 to the few decoded values a registry consumes.
+
+/// `MAJOR.MINOR.PATCH`, each part canonical ASCII digits that fit a u32.
+pub type Core: plain + key {
+    major: u32,
+    minor: u32,
+    patch: u32
+}
+
+/// One dependency binding: its import alias, the package it binds and that major.
+pub type Edge {
+    alias: Bytes,
+    package: Bytes,
+    major: u32
+}
+
+/// The identity a registry records for an accepted manifest. `pre` is empty for none.
+pub type Identity {
+    name: Bytes,
+    version: Core,
+    pre: Bytes,
+    min_hirsel: Core,
+    edges: List[Edge]
+}
+
+/// The first refusal. `field` names the manifest field it concerns, or 0 for the
+/// document. For READER and BAD_MAJOR, `reader` is the hirsel.ai/source code.
+pub type Refusal: plain + key {
+    code: u8,
+    field: u8,
+    reader: u8,
+    span: source.lex.Span
+}
+
+/// hirsel.ai/source refused the document or a map; its code is in `reader`.
+pub const READER: u8 = 1
+
+/// The root is not `pkg_v1.Package(...)`.
+pub const NOT_PACKAGE: u8 = 2
+
+/// A label is written twice; the span is the later one.
+pub const DUPLICATE_FIELD: u8 = 3
+
+/// A consumed field is absent; the span is the enclosing call.
+pub const MISSING_FIELD: u8 = 4
+
+/// A field that takes a string literal holds another value.
+pub const NOT_STRING: u8 = 5
+
+/// A decoded string is longer than its field admits.
+pub const TOO_LONG: u8 = 6
+
+/// `name` is neither scoped (`HOST[/TENANT]/NAME`) nor local (`local/NAME`).
+pub const BAD_NAME: u8 = 7
+
+/// `version` is not `MAJOR.MINOR.PATCH[-PRE]`.
+pub const BAD_VERSION: u8 = 8
+
+/// `min_hirsel` is not `MAJOR.MINOR.PATCH`.
+pub const BAD_MIN_HIRSEL: u8 = 9
+
+/// `dependencies` is not a list.
+pub const NOT_LIST: u8 = 10
+
+/// A dependency alias is written twice; the span is the later key.
+pub const DUPLICATE_DEPENDENCY: u8 = 11
+
+/// A dependency binding is not a constructor call.
+pub const NOT_BINDING: u8 = 12
+
+/// A binding's `major` is not a u32 integer literal.
+pub const BAD_MAJOR: u8 = 13
+
+pub const NAME: u8 = 1
+
+pub const VERSION: u8 = 2
+
+pub const MIN_HIRSEL: u8 = 3
+
+pub const DEPENDENCIES: u8 = 4
+
+pub const PACKAGE: u8 = 5
+
+pub const MAJOR: u8 = 6
+
+// Longest accepted name (packages.md section 1); one more byte proves the excess.
+const NAME_LIMIT: u64 = 256
+
+const TEXT_LIMIT: u64 = 1024
+
+fn refuse(code: u8, field: u8, span: source.lex.Span) -> Refusal {
+    Refusal(code: code, field: field, reader: 0, span: span)
+}
+
+fn reader(field: u8, r: source.lex.Refusal) -> Refusal {
+    Refusal(code: READER, field: field, reader: r.code, span: r.span)
+}
+
+fn document(take text: Bytes) -> Result[source.hcfg.Document, Refusal] {
+    match source.hcfg.read(take text, source.hcfg.limits()) {
+        Ok(take doc) => Ok(doc),
+        Error(r) => Error(reader(0, r)),
+    }
+}
+
+// The root's type name: the second significant token after its module name.
+fn root_type(doc: source.hcfg.Document) -> source.lex.Token {
+    let n = source.hcfg.node(doc, source.hcfg.root())
+    let mut i: u64 = int.widen(n.token.index)
+    let mut seen = 0u64
+    loop {
+        i += 1
+        let t = doc.tokens[i]
+        if t.kind == source.lex.COMMENT || t.kind == source.lex.DOC {
+            continue
+        }
+        seen += 1
+        if seen == 2 {
+            return t
+        }
+    }
+}
+
+fn required(
+    doc: source.hcfg.Document,
+    call: source.hcfg.NodeId,
+    name: String,
+    field: u8,
+) -> Result[source.hcfg.NodeId, Refusal] {
+    match source.hcfg.field(doc, call, name) {
+        Ok(Some(id)) => Ok(id),
+        Ok(None) => Error(refuse(MISSING_FIELD, field, source.hcfg.node(doc, call).span)),
+        Error(d) => Error(refuse(DUPLICATE_FIELD, field, d.later)),
+    }
+}
+
+// The decoded bytes of a string literal node, at most `limit` of them.
+fn string(
+    doc: source.hcfg.Document,
+    id: source.hcfg.NodeId,
+    field: u8,
+    limit: u64,
+) -> Result[Bytes, Refusal] {
+    let n = source.hcfg.node(doc, id)
+    if n.kind != source.hcfg.LITERAL || source.hcfg.token(doc, n.token).kind != source.lex.STRING {
+        return Error(refuse(NOT_STRING, field, n.span))
+    }
+    let mut out: Bytes = list.new()
+    if !source.lex.decode(doc.source, source.hcfg.token(doc, n.token), mut out, limit) {
+        return Error(refuse(TOO_LONG, field, n.span))
+    }
+    Ok(take out)
+}
+
+fn lower_or_digit(b: u8) -> bool {
+    (b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9')
+}
+
+fn digit(b: u8) -> bool {
+    b >= b'0' && b <= b'9'
+}
+
+// `[a-z][a-z0-9_]*`, at most 64 bytes.
+fn identifier(text: Bytes, from: u64, to: u64) -> bool {
+    if to <= from || to - from > 64 || text[from] < b'a' || text[from] > b'z' {
+        return false
+    }
+    for i in from + 1 .. to {
+        if !lower_or_digit(text[i]) && text[i] != b'_' {
+            return false
+        }
+    }
+    true
+}
+
+// 1 to `max` bytes of `[a-z0-9-]` that do not start or end with `-`.
+fn label(text: Bytes, from: u64, to: u64, max: u64) -> bool {
+    if to <= from || to - from > max || text[from] == b'-' || text[to - 1] == b'-' {
+        return false
+    }
+    for i in from .. to {
+        if !lower_or_digit(text[i]) && text[i] != b'-' {
+            return false
+        }
+    }
+    true
+}
+
+// At most 253 bytes of 2 to 127 dot-separated labels, the last not all digits.
+fn host(text: Bytes, from: u64, to: u64) -> bool {
+    if to - from > 253 {
+        return false
+    }
+    let mut labels = 0u64
+    let mut start = from
+    let mut numeric = false
+    for i in from .. to + 1 {
+        if i == to || text[i] == b'.' {
+            if !label(text, start, i, 63) {
+                return false
+            }
+            labels += 1
+            numeric = true
+            for k in start .. i {
+                if !digit(text[k]) {
+                    numeric = false
+                }
+            }
+            start = i + 1
+        }
+    }
+    labels >= 2 && labels <= 127 && !numeric
+}
+
+fn find(text: Bytes, from: u64, to: u64, b: u8) -> Option[u64] {
+    for i in from .. to {
+        if text[i] == b {
+            return Some(i)
+        }
+    }
+    None
+}
+
+// `HOST/NAME`, `HOST/TENANT/NAME` or `local/NAME`.
+fn package_name(text: Bytes) -> bool {
+    let n = list.len(text)
+    if n > 255 {
+        return false
+    }
+    let mut last = n
+    for i in 0u64 .. n {
+        if text[i] == b'/' {
+            last = i
+        }
+    }
+    if last == n || !identifier(text, last + 1, n) {
+        return false
+    }
+    if last == 5 && source.lex.spelled(text, source.lex.span(0, 5), "local") {
+        return true
+    }
+    match find(text, 0, last, b'/') {
+        Some(tenant) => host(text, 0, tenant) && label(text, tenant + 1, last, 64),
+        None => host(text, 0, last),
+    }
+}
+
+// Canonical ASCII digits that fit a u32.
+fn number(text: Bytes, from: u64, to: u64) -> Option[u32] {
+    if to <= from || (to - from > 1 && text[from] == b'0') {
+        return None
+    }
+    let mut value = 0u64
+    for i in from .. to {
+        let Some(d) = int.ascii_digit(text[i], 10) else {
+            return None
+        }
+        let Some(next) = int.accumulate_digit(value, 10, d, 4294967295) else {
+            return None
+        }
+        value = next
+    }
+    Some(int.narrow(value))
+}
+
+fn core(text: Bytes, from: u64, to: u64) -> Option[Core] {
+    let mut parts: List[u32] = list.new()
+    let mut start = from
+    for i in from .. to + 1 {
+        if i == to || text[i] == b'.' {
+            if list.len(parts) == 3 {
+                return None
+            }
+            let Some(v) = number(text, start, i) else {
+                return None
+            }
+            list.push(mut parts, v)
+            start = i + 1
+        }
+    }
+    if list.len(parts) != 3 {
+        return None
+    }
+    Some(Core(major: parts[0], minor: parts[1], patch: parts[2]))
+}
+
+// Dot-joined identifiers of `[0-9A-Za-z-]`, 1 to 64 bytes each, numeric ones without a
+// leading zero; at most 255 bytes.
+fn prerelease(text: Bytes, from: u64, to: u64) -> bool {
+    if to - from > 255 {
+        return false
+    }
+    let mut start = from
+    for i in from .. to + 1 {
+        if i == to || text[i] == b'.' {
+            if i == start || i - start > 64 {
+                return false
+            }
+            let mut numeric = true
+            for k in start .. i {
+                let b = text[k]
+                let alnum = digit(b) || (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z')
+                if !alnum && b != b'-' {
+                    return false
+                }
+                if !digit(b) {
+                    numeric = false
+                }
+            }
+            if numeric && i - start > 1 && text[start] == b'0' {
+                return false
+            }
+            start = i + 1
+        }
+    }
+    true
+}
+
+fn edge(doc: source.hcfg.Document, pair: source.hcfg.NodeId) -> Result[Edge, Refusal] {
+    let alias = string(doc, source.hcfg.child(doc, pair, 0), DEPENDENCIES, TEXT_LIMIT)?
+    let call = source.hcfg.child(doc, pair, 1)
+    let binding = source.hcfg.node(doc, call)
+    if binding.kind != source.hcfg.CALL {
+        return Error(refuse(NOT_BINDING, DEPENDENCIES, binding.span))
+    }
+    let package = string(doc, required(doc, call, "package", PACKAGE)?, PACKAGE, NAME_LIMIT)?
+    let major_id = required(doc, call, "major", MAJOR)?
+    let m = source.hcfg.node(doc, major_id)
+    if m.kind != source.hcfg.LITERAL {
+        return Error(refuse(BAD_MAJOR, MAJOR, m.span))
+    }
+    let major = match source.number.integer(
+        doc.source,
+        source.hcfg.token(doc, m.token),
+        source.number.U32,
+        false,
+    ) {
+        Ok(v) => v,
+        Error(code) => {
+            return Error(Refusal(code: BAD_MAJOR, field: MAJOR, reader: code, span: m.span))
+        },
+    }
+    Ok(Edge(alias: take alias, package: take package, major: int.narrow(major.magnitude)))
+}
+
+/// Check one manifest's bytes as a registry consumer: read once with hirsel.ai/source,
+/// require the `pkg_v1.Package` root and unique labels, then decode and check `name`,
+/// `version`, `min_hirsel` and each dependency's alias, `package` and `major`.
+/// Other fields are left to the build that consumes them.
+pub fn check(take text: Bytes) -> Result[Identity, Refusal] {
+    let doc = document(take text)?
+    let root = source.hcfg.root()
+    let r = source.hcfg.node(doc, root)
+    let module = source.hcfg.token(doc, r.token).span
+    if !source.lex.spelled(doc.source, module, "pkg_v1") {
+        return Error(refuse(NOT_PACKAGE, 0, module))
+    }
+    let ty = root_type(doc).span
+    if !source.lex.spelled(doc.source, ty, "Package") {
+        return Error(refuse(NOT_PACKAGE, 0, ty))
+    }
+    let mut budget = source.hcfg.budget()
+    let repeated = match source.hcfg.labels(doc, root, mut budget) {
+        Ok(take found) => found,
+        Error(e) => return Error(reader(0, e)),
+    }
+    if !list.is_empty(repeated) {
+        return Error(refuse(DUPLICATE_FIELD, 0, repeated[0].later))
+    }
+
+    let name_id = required(doc, root, "name", NAME)?
+    let name = string(doc, name_id, NAME, NAME_LIMIT)?
+    if !package_name(name) {
+        return Error(refuse(BAD_NAME, NAME, source.hcfg.node(doc, name_id).span))
+    }
+
+    let version_id = required(doc, root, "version", VERSION)?
+    let version_text = string(doc, version_id, VERSION, TEXT_LIMIT)?
+    let n = list.len(version_text)
+    let dash = match find(version_text, 0, n, b'-') {
+        Some(at) => at,
+        None => n,
+    }
+    let bad_version = refuse(BAD_VERSION, VERSION, source.hcfg.node(doc, version_id).span)
+    let Some(version) = core(version_text, 0, dash) else {
+        return Error(bad_version)
+    }
+    let mut pre: Bytes = list.new()
+    if dash < n {
+        if !prerelease(version_text, dash + 1, n) {
+            return Error(bad_version)
+        }
+        list.append(mut pre, list.slice(version_text, dash + 1, n))
+    }
+
+    let min_id = required(doc, root, "min_hirsel", MIN_HIRSEL)?
+    let min_text = string(doc, min_id, MIN_HIRSEL, TEXT_LIMIT)?
+    let Some(min_hirsel) = core(min_text, 0, list.len(min_text)) else {
+        return Error(refuse(BAD_MIN_HIRSEL, MIN_HIRSEL, source.hcfg.node(doc, min_id).span))
+    }
+
+    let deps = required(doc, root, "dependencies", DEPENDENCIES)?
+    let d = source.hcfg.node(doc, deps)
+    if d.kind != source.hcfg.LIST {
+        return Error(refuse(NOT_LIST, DEPENDENCIES, d.span))
+    }
+    let aliases = match source.hcfg.map_keys(doc, deps, mut budget) {
+        Ok(take found) => found,
+        Error(e) => return Error(reader(DEPENDENCIES, e)),
+    }
+    if !list.is_empty(aliases) {
+        return Error(refuse(DUPLICATE_DEPENDENCY, DEPENDENCIES, aliases[0].later))
+    }
+    let mut edges: List[Edge] = list.new()
+    for k in 0u32 .. d.count {
+        let e = edge(doc, source.hcfg.child(doc, deps, k))?
+        list.push(mut edges, take e)
+    }
+    Ok(Identity(
+        name: take name,
+        version: version,
+        pre: take pre,
+        min_hirsel: min_hirsel,
+        edges: take edges,
+    ))
+}

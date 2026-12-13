@@ -8,6 +8,13 @@ pkg_v1.Lock(
             ),
             edges: ["hirsel.ai/source@1", "std@1"],
         )),
+        ("hirsel.ai/registry_check@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: "hirsel-registry-check",
+            ),
+            edges: ["hirsel.ai/source@1"],
+        )),
         ("hirsel.ai/source@1", LockRow(
             kind: Member(
                 version: "1.0.0",

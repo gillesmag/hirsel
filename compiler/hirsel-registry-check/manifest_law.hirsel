@@ -1,0 +1,289 @@
+// A minimal neutral library manifest in the shape `hirsel new` writes.
+const MINIMAL: String =
+    #|pkg_v1.Package(
+    #|    name: "fixture.test/minimal",
+    #|    version: "1.2.3",
+    #|    min_hirsel: "0.6.0",
+    #|    charge: ChargeV1,
+    #|    sources: [("lib.hirsel", "lib")],
+    #|    dependencies: [],
+    #|)
+    #|
+
+// A neutral library with a tenant scope, a prerelease and one binding of each kind.
+const WITH_DEPS: String =
+    #|// A library with dependencies.
+    #|pkg_v1.Package(
+    #|    name: "fixture.test/team/with_deps",
+    #|    version: "2.0.1-rc.1",
+    #|    min_hirsel: "0.6.0",
+    #|    description: Some("Neutral fixture."),
+    #|    charge: ChargeV1,
+    #|    sources: [("lib.hirsel", "lib"), ("util.hirsel", "lib")],
+    #|    dependencies: [
+    #|        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    #|        (
+    #|            "util",
+    #|            Path(package: "fixture.test/util", major: 3, path: "../util", authority: []),
+    #|        ),
+    #|        (
+    #|            "codec",
+    #|            Published(
+    #|                package: "fixture.test/codec",
+    #|                major: 12,
+    #|                root: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    #|                locator: Store,
+    #|                authority: [],
+    #|            ),
+    #|        ),
+    #|    ],
+    #|)
+    #|
+
+fn bytes_of(text: String) -> Bytes {
+    let b = string.as_bytes(text)
+    let mut out: Bytes = list.with_capacity(list.len(b))
+    list.append(mut out, b)
+    out
+}
+
+fn show(r: Refusal) -> String {
+    "refused code \(r.code) field \(r.field) reader \(r.reader) at \(r.span.start)+\(r.span.len)"
+}
+
+fn accept(text: String) -> Result[Identity, String] {
+    match check(bytes_of(text)) {
+        Ok(take id) => Ok(id),
+        Error(r) => Error("\(show(r)) for: \(text)"),
+    }
+}
+
+fn refuses(
+    text: String,
+    code: u8,
+    field: u8,
+    reader: u8,
+    start: u32,
+    len: u32,
+) -> Result[(), String] {
+    let Error(r) = check(bytes_of(text)) else {
+        return Error("accepted: \(text)")
+    }
+    let want = Refusal(
+        code: code,
+        field: field,
+        reader: reader,
+        span: source.lex.Span(start: start, len: len),
+    )
+    if r != want {
+        return Error("\(show(r)) for: \(text)")
+    }
+    Ok(())
+}
+
+fn core_is(got: Core, major: u32, minor: u32, patch: u32) -> Result[(), String] {
+    if got.major != major || got.minor != minor || got.patch != patch {
+        return Error("got \(got.major).\(got.minor).\(got.patch), want \(major).\(minor).\(patch)")
+    }
+    Ok(())
+}
+
+fn edge_is(e: Edge, alias: String, package: String, major: u32) -> Result[(), String] {
+    if e.alias != bytes_of(alias) || e.package != bytes_of(package) || e.major != major {
+        return Error("edge \(alias) does not bind \(package)@\(major)")
+    }
+    Ok(())
+}
+
+// One-line documents: `pkg_v1.Package(` is 15 bytes, so a field list starts at 15.
+fn package(fields: String) -> String {
+    "pkg_v1.Package(\(fields))"
+}
+
+/// bug: An accepted manifest yields the wrong identity: a tenant scope, a prerelease or a
+/// local name refused, a prerelease folded into PATCH, an edge dropped, reordered or bound
+/// to the alias instead of the package, or a commented root not recognised as Package.
+/// oracle: packages.md section 1 and the literal fixture text.
+@test
+fn registry_identity_is_exact() -> Result[(), String] {
+    let min = accept(MINIMAL)?
+    if min.name != bytes_of("fixture.test/minimal") || !list.is_empty(min.pre) {
+        return Error("minimal identity")
+    }
+    core_is(min.version, 1, 2, 3)?
+    core_is(min.min_hirsel, 0, 6, 0)?
+    if !list.is_empty(min.edges) {
+        return Error("minimal has edges")
+    }
+
+    let deps = accept(WITH_DEPS)?
+    if deps.name != bytes_of("fixture.test/team/with_deps") || deps.pre != bytes_of("rc.1") {
+        return Error("with_deps identity")
+    }
+    core_is(deps.version, 2, 0, 1)?
+    if list.len(deps.edges) != 3 {
+        return Error("with_deps has \(list.len(deps.edges)) edges, want 3")
+    }
+    edge_is(deps.edges[0], "std", "std", 1)?
+    edge_is(deps.edges[1], "util", "fixture.test/util", 3)?
+    edge_is(deps.edges[2], "codec", "fixture.test/codec", 12)?
+
+    let local = accept(package(
+        "name: \"local/tool\", version: \"0.1.0\", min_hirsel: \"0.6.0\", dependencies: []",
+    ))?
+    if local.name != bytes_of("local/tool") {
+        return Error("local identity")
+    }
+    let commented = accept(
+        "pkg_v1.// gap\nPackage(name: \"fixture.test/c\", version: \"0.1.0\", min_hirsel: \"0.6.0\", dependencies: [])",
+    )?
+    core_is(commented.version, 0, 1, 0)
+}
+
+/// bug: A Workspace or other root, a repeated label or a syntax error is accepted, or is
+/// refused with a span other than the offending token, or a reader code is replaced.
+/// oracle: hcfg.md root rule and labels; spans counted by hand over each line.
+@test
+fn root_labels_and_syntax_are_refused() -> Result[(), String] {
+    refuses("pkg_v1.Workspace(members: [])", NOT_PACKAGE, 0, 0, 7, 9)?
+    refuses("cfg_v1.Package(name: \"fixture.test/a\")", NOT_PACKAGE, 0, 0, 0, 6)?
+    refuses(
+        package("name: \"fixture.test/a\", version: \"1.0.0\", name: \"fixture.test/b\""),
+        DUPLICATE_FIELD,
+        0,
+        0,
+        57,
+        4,
+    )?
+    refuses(
+        package("name: \"fixture.test/a\" version: \"1.0.0\""),
+        READER,
+        0,
+        source.lex.EXPECTED_SEPARATOR,
+        38,
+        7,
+    )
+}
+
+/// bug: A consumed field may be absent or hold a non-string or non-list value and still
+/// produce an identity.
+/// oracle: pkg_v1.hirsel: name and version are required Strings, dependencies a required
+/// Map; MIN-1: a scoped or local package declares min_hirsel.
+@test
+fn consumed_fields_are_required_and_typed() -> Result[(), String] {
+    let tail = "min_hirsel: \"0.6.0\", dependencies: []"
+    refuses(package("version: \"1.0.0\", \(tail)"), MISSING_FIELD, NAME, 0, 0, 71)?
+    refuses(
+        package("name: \"fixture.test/a\", min_hirsel: \"0.6.0\", dependencies: []"),
+        MISSING_FIELD,
+        VERSION,
+        0,
+        0,
+        77,
+    )?
+    refuses(
+        package("name: \"fixture.test/a\", version: \"1.0.0\", dependencies: []"),
+        MISSING_FIELD,
+        MIN_HIRSEL,
+        0,
+        0,
+        74,
+    )?
+    refuses(
+        package("name: \"fixture.test/a\", version: 1, \(tail)"),
+        NOT_STRING,
+        VERSION,
+        0,
+        48,
+        1,
+    )?
+    refuses(
+        package(
+            "name: \"fixture.test/a\", version: \"1.0.0\", min_hirsel: \"0.6.0\", dependencies: None",
+        ),
+        NOT_LIST,
+        DEPENDENCIES,
+        0,
+        92,
+        4,
+    )
+}
+
+/// bug: A non-canonical or overflowing version part, a bad prerelease, a two-part minimum
+/// or a bare, dashed or numeric-host name is accepted.
+/// oracle: packages.md section 1 (Version::parse, prerelease, scoped, local) and Core::parse.
+@test
+fn identity_values_follow_the_package_rules() -> Result[(), String] {
+    let tail = "min_hirsel: \"0.6.0\", dependencies: []"
+    let name = "name: \"fixture.test/a\""
+    refuses(package("\(name), version: \"1.02.3\", \(tail)"), BAD_VERSION, VERSION, 0, 48, 8)?
+    refuses(package("\(name), version: \"1.0.0-rc.01\", \(tail)"), BAD_VERSION, VERSION, 0, 48, 13)?
+    refuses(
+        package("\(name), version: \"4294967296.0.0\", \(tail)"),
+        BAD_VERSION,
+        VERSION,
+        0,
+        48,
+        16,
+    )?
+    refuses(
+        package("\(name), version: \"1.0.0\", min_hirsel: \"0.6\", dependencies: []"),
+        BAD_MIN_HIRSEL,
+        MIN_HIRSEL,
+        0,
+        69,
+        5,
+    )?
+    refuses(package("name: \"minimal\", version: \"1.0.0\", \(tail)"), BAD_NAME, NAME, 0, 21, 9)?
+    refuses(
+        package("name: \"fixture.test/bad-name\", version: \"1.0.0\", \(tail)"),
+        BAD_NAME,
+        NAME,
+        0,
+        21,
+        23,
+    )?
+    refuses(
+        package("name: \"fixture.123/a\", version: \"1.0.0\", \(tail)"),
+        BAD_NAME,
+        NAME,
+        0,
+        21,
+        15,
+    )
+}
+
+/// bug: Two aliases that decode equal are both bound, or a major outside u32 or a negated
+/// major is truncated into an edge.
+/// oracle: pkg_v1 dependencies is Map[String, Dependency] keyed by decoded text; major is
+/// a u32; spans counted by hand.
+@test
+fn dependency_aliases_and_majors_are_checked() -> Result[(), String] {
+    let head = "name: \"fixture.test/a\", version: \"1.0.0\", min_hirsel: \"0.6.0\", dependencies: "
+    refuses(
+        package(
+            "\(head)[(\"u\", Toolchain(package: \"std\", major: 1)), (\"\\u{75}\", Toolchain(package: \"std\", major: 1))]",
+        ),
+        DUPLICATE_DEPENDENCY,
+        DEPENDENCIES,
+        0,
+        138,
+        8,
+    )?
+    refuses(
+        package("\(head)[(\"u\", Path(package: \"fixture.test/u\", major: 4294967296))]"),
+        BAD_MAJOR,
+        MAJOR,
+        source.number.OUT_OF_RANGE,
+        138,
+        10,
+    )?
+    refuses(
+        package("\(head)[(\"u\", Path(package: \"fixture.test/u\", major: -1))]"),
+        BAD_MAJOR,
+        MAJOR,
+        0,
+        138,
+        2,
+    )
+}
