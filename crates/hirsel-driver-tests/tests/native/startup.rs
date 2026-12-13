@@ -355,6 +355,127 @@ fn startup_refusals(backend: Backend) {
         assert_eq!(std::fs::read_dir(effects).unwrap().count(), 0);
     }
 }
+/// A movable bundle's `InstalledDir` resolves beneath the directory that holds the running
+/// image, wherever the bundle now lies and whatever the working directory. Bug: a relative
+/// read-only grant resolved against the launch cwd, so a moved bundle run from `/` did not
+/// start. Each escape or missing directory refuses before main.
+fn installed_dir_moves_with_its_image(backend: Backend) {
+    use hirsel_core_ids::launch::{INSTALLED_DIR_MARKER, READ_ONLY_DIR_PREFIX, installed_dir_slot};
+    use std::os::unix::fs::symlink;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = native_options(backend, dir.path());
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let source = r#"pub fn main(assets: Dir, output: Stdout) -> Result[(), Exit] waits {
+        let mut file = result.unwrap(host.open(assets, "a.txt", Read))
+        let mut data: Bytes = list.with_capacity(64)
+        let _ = result.unwrap(host.read(mut file, mut data))
+        result.unwrap(host.close(take file))
+        result.unwrap(stdout.write_bytes(output, data))
+        Ok(())
+    }"#;
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(product.accepted());
+    options.grant_mask = 1 << hirsel_pkg::grant::kind("Stdout").unwrap();
+    let mut bundle = |name: &str, slot: String| {
+        options.directories = vec![slot];
+        options.output = dir.path().join(format!("{name}.out"));
+        let built = product.build(&entry, &options).unwrap();
+        let staged = dir.path().join(format!("{name}.staged"));
+        std::fs::create_dir_all(staged.join("assets")).unwrap();
+        std::fs::copy(&built.executable, staged.join("app")).unwrap();
+        std::fs::write(staged.join("assets/a.txt"), format!("{name} asset\n")).unwrap();
+        let moved = dir.path().join(format!("{name}.moved"));
+        std::fs::rename(&staged, &moved).unwrap();
+        moved
+    };
+    let run = |image: &Path| Command::new(image).current_dir("/").output().unwrap();
+
+    let moved = bundle("installed", installed_dir_slot("assets").unwrap());
+    let output = run(&moved.join("app"));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"installed asset\n");
+    // A link to the image from elsewhere still names the bundle it points into.
+    let elsewhere = dir.path().join("bin");
+    std::fs::create_dir(&elsewhere).unwrap();
+    symlink(moved.join("app"), elsewhere.join("app")).unwrap();
+    std::fs::create_dir(elsewhere.join("assets")).unwrap();
+    std::fs::write(elsewhere.join("assets/a.txt"), "beside the link\n").unwrap();
+    let output = run(&elsewhere.join("app"));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"installed asset\n");
+
+    let refusal = |path: &str, reason: &str| {
+        format!(
+            "not started: installed directory grant `{path}` ({}): {reason}\n",
+            moved.join(path).display()
+        )
+    };
+    // The asset directory replaced by a link out of the installation.
+    let outside = dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("a.txt"), "outside\n").unwrap();
+    std::fs::rename(moved.join("assets"), moved.join("kept")).unwrap();
+    symlink(&outside, moved.join("assets")).unwrap();
+    assert_not_started(
+        &run(&moved.join("app")),
+        &refusal("assets", "leaves the installation through a symbolic link"),
+    );
+    std::fs::remove_file(moved.join("assets")).unwrap();
+    assert_not_started(
+        &run(&moved.join("app")),
+        &refusal(
+            "assets",
+            "directory does not exist beneath the installation root",
+        ),
+    );
+    // A cwd that holds `assets` never stands in for the installation's.
+    let output = Command::new(moved.join("app"))
+        .current_dir(&elsewhere)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(103), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+
+    // A slot naming `..` or an absolute path is refused before any open, even one the
+    // grant parser would never write.
+    for (name, path, reason) in [
+        (
+            "parent",
+            "../outside",
+            "leaves the installation through `.` or `..`",
+        ),
+        (
+            "absolute",
+            "/tmp",
+            "is absolute; an installed path is relative to the installation root",
+        ),
+    ] {
+        assert!(installed_dir_slot(path).is_err());
+        let moved = bundle(
+            name,
+            format!("{READ_ONLY_DIR_PREFIX}{INSTALLED_DIR_MARKER}{path}"),
+        );
+        let shown = match path.strip_prefix('/') {
+            Some(_) => format!("`{path}`"),
+            None => format!("`{path}` (/{path})"),
+        };
+        assert_not_started(
+            &run(&moved.join("app")),
+            &format!("not started: installed directory grant {shown}: {reason}\n"),
+        );
+    }
+}
+#[test]
+#[ignore = "explicit native integration target"]
+fn installed_dir_moves_with_its_image_cranelift() {
+    installed_dir_moves_with_its_image(Backend::Cranelift);
+}
 #[test]
 #[ignore = "explicit native integration target"]
 fn prog3_startup_refusals_cranelift() {

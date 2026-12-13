@@ -99,9 +99,9 @@ impl CeilingBinding {
                 .values
                 .iter()
                 .map(|slot| {
-                    use hirsel_core_ids::launch::{dir_display, read_only_dir_path};
-                    match read_only_dir_path(slot) {
-                        Some(path) => format!("ReadOnlyDir={path}"),
+                    use hirsel_core_ids::launch::{dir_display, read_only_grant_display};
+                    match read_only_grant_display(slot) {
+                        Some(grant) => grant,
                         None => format!("Dir={}", dir_display(slot)),
                     }
                 })

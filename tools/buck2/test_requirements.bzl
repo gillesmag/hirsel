@@ -254,6 +254,7 @@ OPENAT2_TEST_CASES = {
     "core-driver-backend-native": [
         "startup::prog3_startup_refusals_llvm",
         "startup::prog3_startup_refusals_cranelift",
+        "startup::installed_dir_moves_with_its_image_cranelift",
         "entries::prog3_prog6_llvm_source_entries_link_run_and_reuse",
         "entries::prog3_prog6_cranelift_source_entries_link_run_and_reuse",
         "host_ops::host_operations_llvm",

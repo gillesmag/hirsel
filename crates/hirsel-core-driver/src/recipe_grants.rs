@@ -89,9 +89,9 @@ pub(super) fn grant_name(kind: GrantKind) -> &'static str {
 }
 
 pub(super) fn directory_grant(slot: &str) -> String {
-    use hirsel_core_ids::launch::{dir_display, read_only_dir_path};
-    match read_only_dir_path(slot) {
-        Some(path) => format!("ReadOnlyDir={path}"),
+    use hirsel_core_ids::launch::{dir_display, read_only_grant_display};
+    match read_only_grant_display(slot) {
+        Some(grant) => grant,
         None if slot == hirsel_core_ids::launch::SIM_DIR_SLOT => "SimDir".to_owned(),
         None if slot == hirsel_core_ids::launch::SIM_FS_SLOT => "SimFs".to_owned(),
         None => format!("Dir={}", dir_display(slot)),

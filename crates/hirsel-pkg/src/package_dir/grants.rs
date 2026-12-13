@@ -120,6 +120,11 @@ impl Grants {
                 .push(hirsel_core_ids::launch::read_only_dir_slot(path)?);
         } else if value == "ReadOnlyDir" {
             return Err("ReadOnlyDir requires --grant ReadOnlyDir=PATH".into());
+        } else if let Some(path) = value.strip_prefix("InstalledDir=") {
+            self.directories
+                .push(hirsel_core_ids::launch::installed_dir_slot(path)?);
+        } else if value == "InstalledDir" {
+            return Err("InstalledDir requires --grant InstalledDir=PATH".into());
         } else if let Some(pool) = value.strip_prefix("Loader=") {
             self.loader(pool)?;
         } else if value == "Loader" {
@@ -298,6 +303,7 @@ pub(super) fn directory(dir: D) -> Result<String, String> {
         D::ReadOnlyDir(path) => {
             hirsel_core_ids::launch::read_only_dir_slot(&path).map_err(str::to_owned)
         }
+        D::InstalledDir(path) => hirsel_core_ids::launch::installed_dir_slot(&path),
         D::ScopedDir { kind, app } => {
             let form = match kind {
                 cfg::DirectoryKind::ConfigDir => 0,
@@ -512,6 +518,7 @@ pub fn decode(values: impl IntoIterator<Item = G>) -> Result<Grants, String> {
             }
             G::Dir(p) => out.directories.push(directory(D::Dir(p))?),
             G::ReadOnlyDir(p) => out.directories.push(directory(D::ReadOnlyDir(p))?),
+            G::InstalledDir(p) => out.directories.push(directory(D::InstalledDir(p))?),
             G::ScopedDir { kind, app } => {
                 out.directories.push(directory(D::ScopedDir { kind, app })?)
             }

@@ -125,7 +125,8 @@ give the entry parameter the same authority as `host.read_only`.
   never recognises one by reading a path. A relative directory whose name starts
   like a form is written with `./`: `--dir ./xdg-config:foo` is that path. Displays
   (`Dir=` in the release manifest, `--dir` in a refusal) write the form as `--dir`
-  takes it. A read-only slot has its own tag and always names a literal path.
+  takes it. A read-only slot has its own tag and names a literal path, or carries the
+  installed tag of an `InstalledDir` grant ("Installed directories").
 - **Base.** For `xdg-config` it is `$XDG_CONFIG_HOME` when that is set and absolute,
   else `$HOME/.config`; for `xdg-cache`, `$XDG_CACHE_HOME` or `$HOME/.cache`; for
   `xdg-data`, `$XDG_DATA_HOME` or `$HOME/.local/share`; for `xdg-state`,
@@ -158,6 +159,42 @@ give the entry parameter the same authority as `host.read_only`.
 
 `tmp:` is not a form: a shared temporary directory needs a private per-run directory
 and its cleanup, which are their own design.
+
+### Installed directories
+
+A movable installation, such as a desktop bundle, reads its own read-only files wherever it
+is moved and whatever directory it is started from. A manifest grants such a directory with
+`InstalledDir("path")`, and the command line with `--grant InstalledDir=path`. The grant is
+read-only, like `ReadOnlyDir`, and binds the next `Dir` parameter in slot order.
+
+- **Root.** The installation root is the directory that holds the image file the process
+  runs: the executable the kernel started, or a development slab's script, which the slab
+  host records before `main`. It is resolved once at startup. Nothing else supplies the root:
+  not argv, the environment, the working directory, a recipe or the build. A link to the
+  image from another directory still names the directory of the file it points to. Before
+  any open the root must still hold that same file (device and inode) under its name; a
+  bundle moved or replaced after the start refuses with `the running image no longer lies in
+  its installation`.
+- **Path.** `path` is `.` (the root) or `/`-separated, non-empty components, none `.` or
+  `..`, never absolute and without NUL. The build and `--grant` refuse any other path, and
+  startup refuses it again.
+- **Opening.** Startup opens the directory beneath the root without following any symbolic
+  link and without leaving the root. A missing directory, a link anywhere on the path or a
+  non-directory refuses the start (status 103) before `main`, with one line:
+  ``not started: installed directory grant `PATH` (ROOT/PATH): REASON``, where REASON is
+  `directory does not exist beneath the installation root`, `leaves the installation
+  through a symbolic link` or `is not a directory beneath the installation as installed`.
+  Paths below the opened root are opened beneath it like any `Dir` (CAP-4).
+- **Encoding.** The slot is the read-only tag followed by NUL, `install:` and the path, so the
+  form is told from a path by its tag. Displays write `InstalledDir=path`.
+- **Scope.** A plain `Dir` or `ReadOnlyDir` path keeps its working-directory meaning
+  ("Working directory"). A start the launcher runs for a group (one it hands a launch image,
+  a Store, a staged asset tree, a work directory or the application's XDG home) and an
+  in-process execution have no installation, and refuse an `InstalledDir` slot before
+  `main`. The [law gate](#the-law-gate-and-the-settler) denies the grant.
+  `hirsel run --rebind-dir` and `hirsel test --fixture` can stand in another directory for
+  the parameter ([cli](cli.md#rebinding-a-local-directory)). An installed Exec helper's cwd
+  label uses the [same root rule](exec.md#installed-profiles) from its policy file.
 
 ## Describe launch
 
@@ -606,7 +643,8 @@ says which.
 
 **Working directory.** A directory path in a recipe stays as given. A relative path is resolved
 when the executable starts, against the launch's working directory, which is an input of the
-launch and never of the recipe. `hirsel run` and `hirsel build --manifest` launch in the
+launch and never of the recipe. An `InstalledDir` grant resolves against the installation
+root instead ("Installed directories"). `hirsel run` and `hirsel build --manifest` launch in the
 caller's working directory. The launcher starts every child of a seated group (describe,
 preview, prepare, install, serving and Store control) in its Place directory
 `STATE/places/<P>/<I>/`, and every child of a group with no Fleet seat in that group's
@@ -2651,7 +2689,7 @@ nothing:
    working directory (PROG-4). The gate stops with `Denied`, naming the test and the grant,
    and runs no test, when any of these holds:
    - the tree grants any test anything else (`Net`, `Env`, `Exec`, `Process`, `Secret`,
-     `Cred`, `Foreign`, an absolute `Dir`);
+     `Cred`, `Foreign`, `InstalledDir`, an absolute `Dir`);
    - a test's reach holds a foreign function, as `hirsel test` reports it;
    - the configuration names a property corpus or a recording.
 

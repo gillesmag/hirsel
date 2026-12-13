@@ -398,7 +398,9 @@ impl CompilerFlags {
             use hirsel_core_ids::launch::{read_only_dir_path, read_only_dir_slot, xdg_slot};
             for slot in &mut flags.grants.directories {
                 let read_only = read_only_dir_path(slot);
-                if read_only.is_none() && xdg_slot(slot.as_bytes()).is_some() {
+                if read_only.is_none() && xdg_slot(slot.as_bytes()).is_some()
+                    || hirsel_core_ids::launch::installed_dir_path(slot).is_some()
+                {
                     continue;
                 }
                 let path = std::path::absolute(read_only.unwrap_or(slot))?

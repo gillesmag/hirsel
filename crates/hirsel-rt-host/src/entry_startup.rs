@@ -4,8 +4,8 @@ use crate::os::directory_grant::{self, Directory};
 use hirsel_core_ids::{
     host_op::DIR_READ_ONLY,
     launch::{
-        FIRST_INHERITED_FD, GRANT_NAMES, GrantKind, INHERITED_SLOT, READ_ONLY_DIR_PREFIX,
-        SIM_DIR_SLOT, XDG_FORMS, path_grant_refusal, xdg_slot,
+        FIRST_INHERITED_FD, GRANT_NAMES, GrantKind, INHERITED_SLOT, INSTALLED_DIR_MARKER,
+        READ_ONLY_DIR_PREFIX, SIM_DIR_SLOT, XDG_FORMS, path_grant_refusal, xdg_slot,
     },
 };
 use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
@@ -606,6 +606,14 @@ pub(crate) unsafe fn open_slots(
     use crate::os::launcher_paths::GrantBoundary;
 
     let mut slots = DirectorySlots::default();
+    // A start the launcher runs for a group lies in its content store or work directory,
+    // which is no installation.
+    let managed = inherited_store.is_some()
+        || isolated.is_some()
+        || workdir.is_some()
+        || assets.is_some()
+        || xdg_home.is_some()
+        || std::env::var_os(hirsel_core_ids::launch::LAUNCH_IMAGE_ENV).is_some();
     let boundary = if input.directories_len > 0 && isolated.is_none() {
         GrantBoundary::for_application(workdir, assets)?
     } else {
@@ -686,6 +694,20 @@ pub(crate) unsafe fn open_slots(
             os.mark_sim(handle);
             pending.push((handle, path, names));
             handle
+        } else if let Some(path) = slot
+            .strip_prefix(INSTALLED_DIR_MARKER.as_bytes())
+            .filter(|_| rights != 0)
+        {
+            let path = std::str::from_utf8(path).map_err(|_| invalid_installed())?;
+            if managed {
+                return Err(StartupError::Xdg(format!(
+                    "installed directory grant `{path}`: a start the launcher runs for a group has no installation"
+                )));
+            }
+            let fd = open_installed_slot(path)?;
+            exposes(boundary.as_ref(), &fd, Path::new(path))?;
+            os.adopt(fd)
+                .map_err(|error| directory_error(Path::new(path), error))?
         } else if rights != 0 {
             let path = Path::new(std::ffi::OsStr::from_bytes(slot));
             let fd = directory_grant::open_read_only(workdir, assets, path)
@@ -780,6 +802,36 @@ fn read_only_error(assets: Option<BorrowedFd<'_>>, path: &Path, error: io::Error
     } else {
         directory_error(path, error)
     }
+}
+
+fn invalid_installed() -> StartupError {
+    StartupError::Xdg("an installed directory grant names no valid path".into())
+}
+
+/// `InstalledDir(path)` opened beneath the installation root (launch.md "Installed
+/// directories"). Each refusal names the grant and the directory the launch tried.
+fn open_installed_slot(path: &str) -> Result<OwnedFd, StartupError> {
+    let refuse = |root: &Path, error: io::Error, reason: &str| {
+        let reason = path_grant_refusal("installed directory grant", Path::new(path), root, reason);
+        StartupError::PathGrant(reason, error)
+    };
+    if let Some(why) = hirsel_core_ids::launch::installed_path_problem(path) {
+        let error = io::Error::from_raw_os_error(libc::EINVAL);
+        return Err(refuse(Path::new("/"), error, why));
+    }
+    let (root, fd) = directory_grant::installation_root().map_err(|error| {
+        let reason = format!("the installation root is unavailable: {error}");
+        refuse(Path::new("/"), error, &reason)
+    })?;
+    directory_grant::open_installed(fd.as_fd(), path).map_err(|error| {
+        let reason = match error.raw_os_error() {
+            Some(libc::ENOENT) => "directory does not exist beneath the installation root",
+            Some(libc::ELOOP | libc::EXDEV) => "leaves the installation through a symbolic link",
+            Some(libc::ENOTDIR) => "is not a directory beneath the installation as installed",
+            _ => return directory_error(&root.join(path), error),
+        };
+        refuse(&root, error, reason)
+    })
 }
 
 fn invalid_xdg() -> StartupError {

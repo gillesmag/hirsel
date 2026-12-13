@@ -323,6 +323,7 @@ pub type Directory: codec =
     Dir(String)
     | ScopedDir(kind: DirectoryKind, app: String)
     | ReadOnlyDir(String)
+    | InstalledDir(String)
 
 pub type NonDirGrant: codec =
     Compiler

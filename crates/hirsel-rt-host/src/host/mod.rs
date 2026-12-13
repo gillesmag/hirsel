@@ -72,6 +72,20 @@ pub(crate) fn dir_windows_backed(directory: std::os::fd::BorrowedFd<'_>) -> std:
     }
 }
 
+/// The image file this process runs as the kernel names it, with the device and inode the
+/// kernel holds for it when the platform reports them.
+pub(crate) fn running_image() -> std::io::Result<(std::path::PathBuf, Option<(u64, u64)>)> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let running = std::fs::metadata("/proc/self/exe")?;
+        let path = std::fs::read_link("/proc/self/exe")?;
+        Ok((path, Some((running.dev(), running.ino()))))
+    }
+    #[cfg(target_vendor = "apple")]
+    Ok((std::fs::canonicalize(std::env::current_exe()?)?, None))
+}
+
 pub(crate) fn write_ring() -> std::io::Result<bool> {
     #[cfg(target_os = "linux")]
     return linux::file::write_ring();

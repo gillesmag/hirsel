@@ -84,6 +84,9 @@ pub(super) fn authority(tree: &Tree) -> Result<(), Failure> {
                 }
                 format!("Dir {dir:?}")
             }
+            // A gated test's image lies in the content store, so its installation root
+            // would expose the store beside it.
+            Grant::InstalledDir(_) => "InstalledDir".into(),
             Grant::ScopedDir { .. } => "ScopedDir".into(),
             Grant::Cores(_) => "Cores".into(),
             Grant::Stdin => "Stdin".into(),
@@ -123,6 +126,7 @@ pub(super) fn authority(tree: &Tree) -> Result<(), Failure> {
                     let grant = match dir {
                         Directory::Dir(p) => Grant::Dir(p),
                         Directory::ReadOnlyDir(p) => Grant::ReadOnlyDir(p),
+                        Directory::InstalledDir(p) => Grant::InstalledDir(p),
                         Directory::ScopedDir { kind, app } => Grant::ScopedDir { kind, app },
                     };
                     check(&test, &grant)?;

@@ -99,10 +99,16 @@ impl Package {
                 let dirs = self.grants.iter().filter(|g| {
                     matches!(
                         g,
-                        Grant::Dir(_) | Grant::ReadOnlyDir(_) | Grant::ScopedDir { .. }
+                        Grant::Dir(_)
+                            | Grant::ReadOnlyDir(_)
+                            | Grant::InstalledDir(_)
+                            | Grant::ScopedDir { .. }
                     )
                 });
-                if !matches!(dirs.into_iter().nth(index), Some(Grant::ReadOnlyDir(_))) {
+                if !matches!(
+                    dirs.into_iter().nth(index),
+                    Some(Grant::ReadOnlyDir(_) | Grant::InstalledDir(_))
+                ) {
                     return Err("asset needs a read-only Dir grant".into());
                 }
             }

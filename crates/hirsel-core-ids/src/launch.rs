@@ -102,6 +102,11 @@ macro_rules! grant_kinds {
 
 include!(concat!(env!("OUT_DIR"), "/grant_kinds.rs"));
 
+mod installed;
+pub use installed::{
+    INSTALLED_DIR_MARKER, installed_dir_path, installed_dir_slot, installed_path_problem,
+    read_only_grant_display,
+};
 mod isolation;
 pub use isolation::{Isolation, IsolationRule};
 
@@ -198,6 +203,7 @@ pub fn read_only_dir_slot(path: &str) -> Result<String, &'static str> {
 pub fn read_only_dir_path(slot: &str) -> Option<&str> {
     slot.strip_prefix(READ_ONLY_DIR_PREFIX)
 }
+
 /// The launcher-resolved directory forms (launch.md, Launcher-resolved
 /// directories): each form's name, its base variable and the base's default
 /// under `$HOME`.

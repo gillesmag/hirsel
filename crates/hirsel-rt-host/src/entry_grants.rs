@@ -202,6 +202,9 @@ impl ExecutionGrants {
             .directories()
             .map(|slot| {
                 let path = slot.strip_prefix(READ_ONLY_DIR_PREFIX).unwrap_or(slot);
+                if hirsel_core_ids::launch::installed_dir_path(slot).is_some() {
+                    return Err(ExecutionRefusal::Designation(slot.to_owned()));
+                }
                 if scope.xdg_home.is_some() || !path.starts_with('\0') {
                     return Ok(slot.to_owned());
                 }

@@ -185,7 +185,7 @@ pub(super) fn bind_fixtures(
     directories: &mut Vec<String>,
     rebind: Option<&super::DirRequests>,
 ) -> Result<(), NativeStop> {
-    use hirsel_core_ids::launch::read_only_dir_path;
+    use hirsel_core_ids::launch::{installed_dir_path, read_only_dir_path};
 
     if fixtures.is_empty() {
         return Ok(());
@@ -197,7 +197,7 @@ pub(super) fn bind_fixtures(
         hirsel_pkg::grant::kind_of_type(&parameter.ty) == hirsel_pkg::grant::kind("Dir")
     }) {
         let configured = existing.peek().and_then(|slot| {
-            let name = read_only_dir_path(slot)?;
+            let name = installed_dir_path(slot).or_else(|| read_only_dir_path(slot))?;
             fixtures.get(name).map(|path| (name, path))
         });
         let named = fixtures.get(&parameter.name);

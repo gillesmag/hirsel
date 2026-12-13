@@ -51,6 +51,54 @@ pub(crate) fn open_directory_at(
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
+/// The installation root of the running image: the directory that holds the image file this
+/// process runs (a linked executable, or a development slab's script), as the kernel or the
+/// slab host recorded it. Never argv, the environment or the working directory. The root
+/// must still hold that same file under its name, so a bundle moved or replaced after the
+/// start refuses rather than resolving elsewhere.
+pub(crate) fn installation_root() -> io::Result<(std::path::PathBuf, OwnedFd)> {
+    let (image, held) = match hirsel_rt_kernel::running_image::slab() {
+        Some((path, dev, ino)) => (path.to_owned(), Some((dev, ino))),
+        None => crate::host::running_image()?,
+    };
+    let (Some(root), Some(name)) = (image.parent(), image.file_name()) else {
+        return Err(io::Error::from_raw_os_error(libc::ENOENT));
+    };
+    let fd = open(root)?;
+    if let Some((dev, ino)) = held {
+        let name = CString::new(name.as_bytes())?;
+        let mut found = std::mem::MaybeUninit::<libc::stat>::zeroed();
+        // SAFETY: fstatat writes one `struct stat`; the root and name are live for the call.
+        let status = unsafe {
+            libc::fstatat(
+                fd.as_raw_fd(),
+                name.as_ptr(),
+                found.as_mut_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        // SAFETY: on success fstatat initialized `found`.
+        let found = (status == 0).then(|| unsafe { found.assume_init() });
+        if !found.is_some_and(|found| found.st_dev as u64 == dev && found.st_ino as u64 == ino) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "the running image no longer lies in its installation",
+            ));
+        }
+    }
+    Ok((root.to_owned(), fd))
+}
+
+/// Open the read-only grant `InstalledDir(path)` beneath `root`, following no symbolic link
+/// and never leaving the root. `path` is `.` or a checked root-relative path.
+pub(crate) fn open_installed(root: BorrowedFd<'_>, path: &str) -> io::Result<OwnedFd> {
+    if hirsel_core_ids::launch::installed_path_problem(path).is_some() {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    let path = CString::new(path)?;
+    hirsel_core_net::unix::open_beneath(root, &path, libc::O_RDONLY | libc::O_DIRECTORY)
+}
+
 /// Open the read-only grant `path`. A relative path whose first component the staged asset
 /// tree `assets` holds opens in that tree and only there, so a grant at, under or above a
 /// staged root reads the generation its start was given and never a workdir directory a

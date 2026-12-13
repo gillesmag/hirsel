@@ -4,7 +4,7 @@ use super::slots::InheritedSlots;
 use hirsel_core_driver::{CheckProduct, native::EntryDecl};
 use hirsel_core_ids::{
     DefPath,
-    launch::{INHERITED_SLOT, READ_ONLY_DIR_PREFIX, read_only_dir_path},
+    launch::{INHERITED_SLOT, READ_ONLY_DIR_PREFIX, installed_dir_path, read_only_dir_path},
 };
 use hirsel_pkg::package_dir::TestRuns;
 use serde::Serialize;
@@ -87,7 +87,7 @@ impl DirRequests {
             let directory = directories.get_mut(slot).ok_or_else(|| format!("--rebind-dir: {definition} parameter {parameter:?} has no bound physical manifest directory"))?;
             let read_only = read_only_dir_path(directory);
             let old_root = read_only.unwrap_or(directory);
-            if old_root.starts_with('\0') {
+            if old_root.starts_with('\0') && installed_dir_path(directory).is_none() {
                 return Err(format!(
                     "--rebind-dir: {definition} parameter {parameter:?} has a scoped or simulated directory slot"
                 ));
@@ -100,7 +100,10 @@ impl DirRequests {
             resolved.push(Rebinding {
                 definition: definition.to_string(),
                 parameter: parameter.to_owned(),
-                old_root: old_root.to_owned(),
+                old_root: installed_dir_path(directory).map_or_else(
+                    || old_root.to_owned(),
+                    |path| format!("InstalledDir={path}"),
+                ),
                 new_root: new_root.clone(),
                 rights,
                 slot,

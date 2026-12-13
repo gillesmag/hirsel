@@ -54,8 +54,25 @@ pub unsafe extern "C" fn hirsel_core_slab_main(
     let path = std::path::Path::new(
         <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path.to_bytes()),
     );
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
+    let read = || {
+        use std::io::Read as _;
+        use std::os::unix::fs::MetadataExt as _;
+        let mut file = std::fs::File::open(path)?;
+        let held = file.metadata()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        let image = hirsel_rt_kernel::running_image::SlabImage {
+            path: std::fs::canonicalize(path)?,
+            dev: held.dev(),
+            ino: held.ino(),
+        };
+        Ok::<_, std::io::Error>((bytes, image))
+    };
+    let bytes = match read() {
+        Ok((bytes, image)) => {
+            hirsel_rt_kernel::running_image::record_slab(image);
+            bytes
+        }
         Err(error) => return refuse(&format!("{}: {error}", path.display())),
     };
     let Some(start) = hirsel_mod::slab::image_start(&bytes) else {

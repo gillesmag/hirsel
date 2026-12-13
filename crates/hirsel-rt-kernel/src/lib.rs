@@ -73,6 +73,7 @@ pub mod region;
 pub mod retention;
 mod returns;
 pub mod run_stop;
+pub mod running_image;
 #[cfg(any(test, feature = "testing", feature = "unit-check"))]
 pub mod schedule_script;
 pub mod shards;

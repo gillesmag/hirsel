@@ -1150,7 +1150,7 @@ the guest exit code or signal.
 ### Rebinding a local directory
 
 `hirsel run DIR --rebind-dir PARAM=ABS_PATH` replaces the root of an existing
-manifest `Dir` or `ReadOnlyDir` grant for the named parameter of the checked
+manifest `Dir`, `ReadOnlyDir` or `InstalledDir` grant for the named parameter of the checked
 entry. `hirsel test DIR --exact DEFINITION --rebind-dir PARAM=ABS_PATH` does the
 same for one checked test, using that test's effective manifest grants.
 Repeat the flag for distinct parameters. The first `=` separates the parameter
@@ -2340,7 +2340,7 @@ refusal case.
 
 A local `hirsel test --fixture NAME=DIR` makes an existing directory available
 to a test's `Dir` parameter named `NAME`, with read-only authority. A manifest's
-`ReadOnlyDir("NAME")` can also refer to the binding. A relative `DIR` resolves
+`ReadOnlyDir("NAME")` or `InstalledDir("NAME")` can also refer to the binding. A relative `DIR` resolves
 from the invoking directory. A workspace test passes explicit `--grant Exec=…`
 and `--grant Foreign=…` options to each selected member. A `Foreign[I]` parameter
 needs a test binding for its exact interface. A manifest's `Foreign("DEFINITION")`

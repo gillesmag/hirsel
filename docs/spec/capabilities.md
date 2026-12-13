@@ -126,7 +126,9 @@ for a declared `Cores` parameter does not start, while `Cores=0` is legal and st
 come only from `cores.split` (CAP-7).
 
 A `Dir` parameter is granted a writable path (`Dir`), a read-only path
-(`ReadOnlyDir`), or a writable directory relative to an XDG base (`ScopedDir`).
+(`ReadOnlyDir`), a read-only directory beneath the installation root of the running
+image (`InstalledDir`, [launch](launch.md#installed-directories)), or a writable
+directory relative to an XDG base (`ScopedDir`).
 The launcher creates missing writable directories after checking the other entry
 grants. A missing read-only directory refuses startup and tells the invoker to
 create it. A grant whose XDG form has no base or whose path names a non-directory

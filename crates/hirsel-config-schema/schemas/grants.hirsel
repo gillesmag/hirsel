@@ -17,6 +17,7 @@ pub type Grant: codec =
     | Exec(policy: String, profiles: List[String])
     | Loader(String)
     | ReadOnlyDir(String)
+    | InstalledDir(String)
     | Telemetry
     | Places(parameter: String, class: String)
     | Hub(parameter: String, entry: String)

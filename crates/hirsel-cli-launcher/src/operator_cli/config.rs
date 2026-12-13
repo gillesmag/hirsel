@@ -31,6 +31,7 @@ fn grant(g: G) -> String {
         G::Places { parameter, class } => format!("Places:{parameter}={class}"),
         G::Dir(p) => format!("Dir={p}"),
         G::ReadOnlyDir(p) => format!("ReadOnlyDir={p}"),
+        G::InstalledDir(p) => format!("InstalledDir={p}"),
         G::Loader(pool) => format!("Loader={pool}"),
         G::Compiler => "Compiler".into(),
         G::Handover => "Handover".into(),
