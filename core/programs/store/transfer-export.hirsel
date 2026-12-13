@@ -15,8 +15,6 @@ pub type ExportStampRep: codec + send {
 
 pub type ExportSource: send = ExportLog(Dir, Bytes) | ExportObject(ObjectExportCopy)
 
-// A deploy export makes a fresh subdirectory of its scratch. A backup (§15)
-// writes into the empty target its caller named.
 pub type ExportInto: send = Scratch(Dir) | Target(Dir)
 
 pub type ObjectExportCopy: send {
@@ -79,7 +77,6 @@ fn object_export_fetch_via(
     Error(Io(Closed))
 }
 
-// An `m-` or `e-` object of the exported Place.
 pub fn object_export_fetch(
     plan: ObjectExportCopy,
     lead: String,
@@ -98,8 +95,7 @@ pub fn object_export_fetch(
     )
 }
 
-// A pack of the exporting Store `id`. A Directory holds only packs bound to
-// its own identity, so a pack another Store wrote is refused (D-38).
+// A Directory holds only packs bound to its own identity, so foreign-writer packs are refused.
 pub fn object_export_pack(
     journal_worker: Sender[object_writer.JournalMsg],
     health: Latest[status.Health],
@@ -150,8 +146,6 @@ fn export_write(mut file: HostFile, raw: Bytes) -> Result[(), DeployFailure] wai
     }
 }
 
-// The journal bytes from `end` of segment `terminal` through `final_end` of
-// segment `final_seq`. A rotated segment ends where its successor's header says.
 pub fn tail_bytes(
     from: Dir,
     id: types.StoreKey,
@@ -193,8 +187,6 @@ pub fn segment_boundary(
     }
 }
 
-// Appends bytes [low, high) of `name` in `from` to the copy of `name` in `to`,
-// which holds exactly `low` bytes.
 fn append_export_range(
     from: Dir,
     to: Dir,
@@ -272,7 +264,6 @@ fn object_export_file(
     object_export_rewrite(to, id, lead, reference, role, local, take raw)
 }
 
-// A fetched object of the Store `id`, checked and rebound to a Directory header.
 fn object_export_rewrite(
     to: Dir,
     id: types.StoreKey,

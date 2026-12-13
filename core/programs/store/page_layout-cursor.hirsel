@@ -1,4 +1,3 @@
-// A forward or reverse cursor over the leaves of a resident page tree.
 type CursorSlot: send {
     page: Arc[Page],
     next_slot: u64,
@@ -20,7 +19,6 @@ pub type CursorRow: send {
     collection: Option[Arc[Page]]
 }
 
-/// Whether this leaf holds the full encoded key at the given slot.
 pub fn leaf_key_matches(image: Image, slot: u64, key: Bytes) -> bool noalloc {
     page_inline.matches_key(image.raw, slot, key)
 }
@@ -62,7 +60,6 @@ fn cursor_leaf_stop(
 fn cursor_path(mut cursor: Cursor, root: Arc[Page], boundary: Option[Bytes], inclusive: bool) {
     let mut walking = arc.share(root)
     while count(walking.image) != 0 forever {
-        // Unbounded: walks down the tree to a leaf.
         let n = count(walking.image)
         if level(walking.image) == 0 {
             let position = match boundary {
@@ -173,7 +170,6 @@ fn cursor_row(page: Arc[Page], slot: u64) -> CursorRow {
 
 fn cursor_step(mut cursor: Cursor) -> Option[u64] {
     while list.len(cursor.path) != 0 forever {
-        // Unbounded: unwinds the cursor path.
         let top = list.len(cursor.path) - 1
         let stop = cursor.path[top].stop_slot
         let candidate = cursor.path[top].next_slot
@@ -229,7 +225,6 @@ pub fn cursor_next_key(mut cursor: Cursor, mut out: Bytes, leading: Bytes) -> Op
     Some(slot)
 }
 
-/// Borrow the value at a slot returned by `cursor_next_key` on this leaf.
 pub fn cursor_value(cursor: Cursor, slot: u64) -> Option[View[Bytes]] in cursor noalloc {
     let Some(top) = list.last(cursor.path) else {
         return None
@@ -237,7 +232,6 @@ pub fn cursor_value(cursor: Cursor, slot: u64) -> Option[View[Bytes]] in cursor 
     value_at(top.page, slot)
 }
 
-// Whether the cursor's next row lies past the leaf it reads now.
 pub fn cursor_leaf_spent(cursor: Cursor) -> bool noalloc {
     let depth = list.len(cursor.path)
     if depth == 0 || level(cursor.path[depth - 1].page.image) != 0 {
@@ -259,7 +253,6 @@ pub fn visit_leaves[E](
     visit: scoped fn(Bytes, Bytes, Bytes) -> Result[bool, E],
 ) -> Result[bool, E] {
     let mut cursor = take ordered
-    // Unbounded: each iteration consumes one leaf.
     while let Some(first) = cursor_step(mut cursor) forever {
         let depth = list.len(cursor.path) - 1
         let stop = cursor.path[depth].stop_slot
@@ -301,15 +294,12 @@ fn slot_value_at(page: Arc[Page], cell: u64) -> View[Bytes] in page noalloc {
     }
 }
 
-/// Decode from the positioned leaf with a key buffer shared across advances.
 pub fn cursor_read[T](mut cursor: Cursor, visit: scoped[view] fn(Bytes, Bytes) -> T) -> Option[T] {
     let (key, raw) = cursor_read_row(mut cursor)?
     Some(visit(key, raw))
 }
 
 fn cursor_read_row(mut cursor: Cursor) -> Option[(View[Bytes], View[Bytes])] in cursor {
-    // A next slot on the current leaf is taken here; cursor_step handles the
-    // rest: popping a finished page and descending to the next leaf.
     let depth = list.len(cursor.path)
     let mut slot: u64 = 0
     let mut stepped = false

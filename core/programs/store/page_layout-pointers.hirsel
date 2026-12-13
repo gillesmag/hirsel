@@ -1,8 +1,4 @@
-// Store page pointers: the 36-byte PagePtr and 42-byte BlobRef encodings and
-// the in-memory LocatedFrame a writer or planner records (STORE-FORMAT).
-
-// `len` is the PAGE image's logical length and `wire` its payload in the
-// pack: equal for Raw, smaller for Zstd1 (STORE-FORMAT §5.2).
+// `len` is the logical page length; `wire` equals `len` for Raw or is smaller for Zstd1.
 pub type PagePtr: key {
     pack: u64,
     offset: u64,
@@ -12,8 +8,7 @@ pub type PagePtr: key {
     stamp: u64
 }
 
-// `len` is the value's logical length and `wire` its body in the pack after
-// the 8-byte stamp: equal for Raw, smaller for Zstd1 (STORE-FORMAT §5.2).
+// `len` and `wire` exclude the 8-byte stamp; `wire < len` for Zstd1.
 pub type BlobRef: key {
     stamp: u64,
     len: u64,
@@ -24,10 +19,7 @@ pub type BlobRef: key {
     body: u16
 }
 
-// A written or planned frame's place in memory. `logical` and `wire` are
-// frame payload lengths (a BLOB's include its 8-byte stamp): `logical` is the
-// decoded payload, `wire` the payload in the pack. They need u32 because a
-// BLOB's exceed u16, so a PagePtr names only a PAGE (page_place).
+// Frame payload lengths (`logical` and `wire`) include a BLOB's 8-byte stamp.
 pub type LocatedFrame: key {
     pack: u64,
     offset: u64,
@@ -45,7 +37,6 @@ pub fn unlocated_frame(id: u64) -> LocatedFrame noalloc {
     LocatedFrame(pack: 0, offset: 0, logical: 0, wire: 0, checksum: 0, stamp: id)
 }
 
-/// A PAGE frame's place as its parent records it.
 pub fn page_place(frame: LocatedFrame) -> PagePtr noalloc {
     assert(frame.logical <= int.truncate(PAGE_MAX) && frame.wire <= frame.logical)
     PagePtr(
@@ -69,8 +60,6 @@ pub fn page_frame(ptr: PagePtr) -> LocatedFrame noalloc {
     )
 }
 
-/// A BLOB frame's reference as its parent records it: a LocatedFrame's
-/// lengths count the 8-byte stamp, a BlobRef's do not.
 pub fn blob_place(frame: LocatedFrame, body: u16) -> BlobRef noalloc {
     assert(frame.logical > 8 && frame.wire > 8 && frame.wire <= frame.logical)
     BlobRef(
@@ -84,8 +73,6 @@ pub fn blob_place(frame: LocatedFrame, body: u16) -> BlobRef noalloc {
     )
 }
 
-/// A hot BLOB's reference before the cut places it: Raw, so its wire length
-/// is its logical one, and its pack and offset are filled in when written.
 pub fn hot_blob_ref(stamp: u64, value: Bytes, width: u64, body: u16) -> BlobRef {
     BlobRef(
         stamp,
@@ -122,7 +109,6 @@ fn ptr_at(raw: Bytes, at: u64) -> PagePtr noalloc {
     )
 }
 
-/// Overwrite the 36 bytes at `at` with the pointer encoding. Alloc: none.
 pub fn put_ptr(mut raw: Bytes, at: u64, ptr: PagePtr) noalloc {
     list.set_word_le(mut raw, at, ptr.pack)
     list.set_word_le(mut raw, at + 8, ptr.offset)
@@ -134,7 +120,6 @@ pub fn put_ptr(mut raw: Bytes, at: u64, ptr: PagePtr) noalloc {
     list.set_word_le(mut raw, at + 28, ptr.stamp)
 }
 
-/// Append the 36-byte pointer encoding. Alloc: growth of `out` by 36.
 pub fn encode_ptr(mut out: Bytes, ptr: PagePtr) {
     let at = list.len(out)
     list.reserve(mut out, PTR_BYTES)
@@ -153,9 +138,6 @@ pub fn decode_ptr(raw: Bytes) -> Result[PagePtr, Error] noalloc {
     Ok(ptr)
 }
 
-// An unlocated pointer names no frame; a located one names a PAGE of HEADER
-// to PAGE_MAX logical bytes whose wire is no longer, and a Zstd1 wire is at
-// least the smallest zstd frame (STORE-FORMAT §5.2).
 pub fn valid_ptr(ptr: PagePtr) -> bool noalloc {
     if ptr.pack == 0 {
         return ptr.offset == 0 && ptr.len == 0 && ptr.wire == 0 && ptr.checksum == 0
@@ -204,7 +186,6 @@ pub fn valid_ref(blob: BlobRef) -> bool noalloc {
         || (blob.len <= ZSTD1_LOGICAL_MAX && blob.wire >= int.widen(ZSTD1_WIRE_MIN))
 }
 
-/// Append the 42-byte BLOB reference encoding. Alloc: growth of `out` by 42.
 pub fn encode_ref(mut out: Bytes, blob: BlobRef) {
     let at = list.len(out)
     list.reserve(mut out, REF_BYTES)

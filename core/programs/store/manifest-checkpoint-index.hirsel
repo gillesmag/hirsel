@@ -67,8 +67,7 @@ fn finish_checkpoint_node(raw: Bytes, start: u64) -> page_layout.CheckpointExten
     )
 }
 
-// Input is the live location index in stamp order, after the pack writer
-// has sealed the frames. A parent follows its children in the immutable file.
+// Expects frames in stamp order; each parent is written after its children.
 pub fn encode_checkpoint_index(
     frames: List[CheckpointRecord],
     mut raw: Bytes,
@@ -284,7 +283,6 @@ fn find_checkpoint_entry(
     let mut extent = root
     let mut expected: Option[(u8, u64)] = None
     let mut lower = 0u64
-    // Each child is before its parent and has exactly one less level.
     loop forever {
         let node = read_checkpoint_node(leaf_width, mut file, path, extent, end, lower, expected)?
         let mut selected: Option[u64] = None
@@ -329,8 +327,6 @@ pub fn find_checkpoint_frame(
     }
 }
 
-// The index binds a frame to one stamp and physical location. Check the
-// caller's entire pointer before using either its range or its class.
 pub fn read_checkpoint_frame(
     d: Dir,
     indexed: CheckpointFrame,
@@ -382,7 +378,6 @@ fn checkpoint_frame_file(
     Ok(take file)
 }
 
-// A scrub hashes large BLOBs through bounded scratch.
 fn scrub_checkpoint_frame(d: Dir, frame: CheckpointFrame) -> Result[(), types.Failure] waits {
     let place = frame.place
     let mut file = checkpoint_frame_file(d, frame, place, frame.class)?
@@ -422,8 +417,6 @@ fn open_checkpoint_index(
     Ok(take file)
 }
 
-// Keep the index file open for a tree walk. Every frame is bound to the
-// root selected by MANIFEST, including list and catalog pages.
 fn indexed_wire(
     d: Dir,
     mut index: HostFile,
@@ -454,8 +447,6 @@ pub fn indexed_list_page(
     Ok((take name, take image))
 }
 
-// The index file stays open with cached B-tree nodes across a lookup in the
-// collection map and the selected collection. A zero root represents an empty tree.
 fn checkpoint_leaf(
     mut source: CheckpointReader,
     tree: pages.DirectoryTree,
@@ -1606,7 +1597,6 @@ pub fn write_checkpoint_index(
     let mut raw = types.capacity(format.disk_header_bytes(context, 0, 0, 2))?
     let mut frames: List[CheckpointRecord] = list.new()
     let mut rows = std.omap.range(locations.frames.values, Unbounded, Unbounded)
-    // Unbounded: consumes each located stamp of the selected generation once.
     while let Some((stamp, row)) = std.omap.next(mut rows) forever {
         // The index is the last pack of its cut. A later class-4 pack was
         // adopted from the journal and must be authenticated at its own place.

@@ -1,4 +1,3 @@
-// Page-tree splits, single-key edits, sorted batch updates, and collection edits.
 type PageSlot: shareable + send {
     row: Entry,
     kid: Option[Slot],
@@ -64,7 +63,6 @@ fn append_owned_slots(mut slots_out: List[PageSlot], page: Page, take first_key:
     }
 }
 
-// A leaf slot read in place: key_at is where its key suffix starts in the image.
 type PackedSlot {
     key_at: u64,
     key_len: u64,
@@ -72,7 +70,6 @@ type PackedSlot {
     at: u64
 }
 
-// Copies key bytes from .. to of a slot to raw at dst.
 fn copy_slot_key(
     mut raw: Bytes,
     dst: u64,
@@ -457,8 +454,6 @@ fn refresh_child(mut page: Page, slot: u64) noalloc {
     changed_totals(mut page, old_rows, old_charge, rows, charge)
 }
 
-// Puts the pieces that replace the child at slot into the private page itself
-// while they fit, and rebuilds the page into pieces only when one does not.
 fn adopt_children(
     mut page: Page,
     slot: u64,
@@ -609,8 +604,6 @@ fn split_insert(
     Ok(take parts)
 }
 
-// The boolean tracks a decrease in this page's sealed size. Child totals alone
-// do not change a branch's size, so only a rebuilt branch can pass it upward.
 fn resident_edit_frame(_place: PagePtr) -> Result[Arc[Page], Error] noalloc {
     fail("page: cold child requires a resolver")
 }
@@ -1314,7 +1307,6 @@ fn finish_split(mut root: Arc[Page], parts: List[PagePiece], mut next: u64) -> R
     Ok(())
 }
 
-/// Delete one row, rebalancing its path and collapsing a unary root.
 pub fn remove(
     mut root: Arc[Page],
     key: Bytes,
@@ -1324,8 +1316,6 @@ pub fn remove(
     remove_to(mut root, key, None, private_from, mut next, resident_edit_frame)
 }
 
-/// Delete one row, using the caller's stamp-zero empty leaf of the same domain
-/// if the root becomes empty.
 pub fn remove_with_empty(
     mut root: Arc[Page],
     key: Bytes,
@@ -1336,8 +1326,6 @@ pub fn remove_with_empty(
     remove_to(mut root, key, Some(view empty_root), private_from, mut next, resident_edit_frame)
 }
 
-/// Delete a row in a private candidate. A Cold child needed for the edit
-/// is supplied by the caller's verified page resolver.
 pub fn remove_resolved(
     mut root: Arc[Page],
     key: Bytes,
@@ -1520,8 +1508,6 @@ fn remove_checked_path(
     ))
 }
 
-/// Delete one row in a single B-tree descent, optionally verifying `expected_prior`
-/// at the leaf before mutating.
 pub fn remove_checked_resolved(
     mut root: Arc[Page],
     key: Bytes,
@@ -1601,9 +1587,7 @@ fn finish_remove(
     Ok(())
 }
 
-/// Upsert one row, copying a shared path and keeping private pages editable.
-/// Collection descriptors supply the collection root as their owning child.
-/// Replay passes zero to re-stamp unique pages outside a live store.
+/// Pass `private_from == 0` during replay to re-stamp unique pages outside a live store.
 pub fn insert(
     mut root: Arc[Page],
     key: Bytes,
@@ -1627,7 +1611,6 @@ pub fn insert(
     )
 }
 
-/// Share the value body with the journal operation when the row uses a BLOB.
 pub fn insert_shared(
     mut root: Arc[Page],
     key: Bytes,
@@ -1650,7 +1633,6 @@ pub fn insert_shared(
     )
 }
 
-/// Append the greatest key, packing the left piece of an overflowing page.
 pub fn append_row(
     mut root: Arc[Page],
     key: Bytes,
@@ -1674,8 +1656,6 @@ pub fn append_row(
     )
 }
 
-/// Stage a row in a private candidate, resolving Cold child pages through
-/// the caller's verified pins. Rightmost mode uses the Log append split rule.
 pub fn insert_shared_resolved(
     mut root: Arc[Page],
     key: Bytes,
@@ -1700,7 +1680,6 @@ pub fn insert_shared_resolved(
     )
 }
 
-/// Upsert one row, resolving Cold child pages through the caller's resolver.
 pub fn insert_resolved(
     mut root: Arc[Page],
     key: Bytes,
@@ -1769,8 +1748,6 @@ fn insert_value(
     insert_slot(mut root, take incoming, private_from, rightmost, mut next, load)
 }
 
-/// Upsert one row in a single descent, verifying `expected_prior` at the leaf
-/// before mutating and avoiding redundant key/value copies on same-size overwrites.
 pub fn insert_checked_resolved(
     mut root: Arc[Page],
     key: Bytes,
@@ -1818,8 +1795,6 @@ pub fn insert_checked_resolved(
     Ok(())
 }
 
-/// Insert an already sealed BLOB using its reserved stamp. The edited leaf
-/// assigns the body ordinal. The caller supplies the resolver for Cold pages.
 pub fn insert_blob_ref(
     mut root: Arc[Page],
     key: Bytes,
@@ -1939,7 +1914,6 @@ fn refresh_collection(mut page: Page, slot: u64) noalloc {
     }
 }
 
-/// Edit a collection through the unique path that holds its descriptor.
 pub fn edit_collection(
     mut root: Arc[Page],
     key: Bytes,
@@ -1950,8 +1924,6 @@ pub fn edit_collection(
     edit_collection_resolved(mut root, key, private_from, mut next, edit, resident_edit_frame)
 }
 
-/// Edit a collection through the unique path that holds its descriptor,
-/// resolving a Cold collection root through the caller's resolver.
 pub fn edit_collection_resolved(
     mut root: Arc[Page],
     key: Bytes,

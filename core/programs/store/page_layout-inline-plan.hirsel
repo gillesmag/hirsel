@@ -71,7 +71,6 @@ fn leaf_prefix_unchanged(n: u64, first_byte: u16, last_byte: u16) -> bool noallo
     }
 }
 
-/// Whether every planned leaf keeps its existing canonical common prefix (AP3).
 pub fn inline_plan_canonical(plan: InlinePlan) -> bool noalloc {
     if !plan.prefix_ok {
         return false
@@ -92,7 +91,6 @@ fn record_inline_fit(mut plan: InlinePlan, row: u64, fit: page_inline.Fit) {
     }
 }
 
-/// Plan an edit (put or delete), optionally reusing the collection-relative descent from its fetch.
 pub fn plan_inline_row(
     mut plan: InlinePlan,
     root: Arc[Page],
@@ -369,7 +367,6 @@ pub fn stamp_inline_plan(mut plan: InlinePlan, mut next: u64) -> Result[(), Erro
     Ok(())
 }
 
-/// Whether the plan preserves every existing row's key and slot.
 pub fn inline_preserves_slots(plan: InlinePlan) -> bool noalloc {
     if let Some(write) = plan.first_row {
         if !write.1.hit || write.1.delete {
@@ -401,7 +398,6 @@ pub fn inline_shadow_pages(plan: InlinePlan) -> u64 noalloc {
     copied
 }
 
-/// Sum (old_charge, new_charge) across non-rewrite leaf edits in a collection's inline plan.
 pub fn inline_plan_rows_delta(plan: InlinePlan) -> (u64, u64) noalloc {
     let mut old_total = 0u64
     let mut new_total = 0u64
@@ -425,7 +421,6 @@ pub fn inline_plan_rows_delta(plan: InlinePlan) -> (u64, u64) noalloc {
     (old_total, new_total)
 }
 
-/// Visit every planned Hot page in a collection subtree; stops early if `visit` returns false.
 pub fn inline_visit_hot_pages(
     root: Arc[Page],
     plan: InlinePlan,
@@ -447,8 +442,6 @@ pub fn inline_visit_hot_pages(
     true
 }
 
-/// Visit each touched collection root (Hot page, raw descriptor, child plan) in a CollectionMap plan.
-/// Stops early and returns false if `visit` returns false.
 pub fn inline_visit_collection_roots(
     root: Arc[Page],
     plan: InlinePlan,
@@ -486,7 +479,6 @@ pub fn inline_visit_collection_roots(
     true
 }
 
-// Logical cost of making this page private, regardless of its holder count.
 fn inline_copy_charge(root: Arc[Page]) -> u64 {
     option.unwrap(charge.counted(bytes[Page]))
         + option.unwrap(charge.seq(1, list.len(root.image.raw)))
@@ -616,9 +608,7 @@ pub fn apply_inline_plan(mut root: Arc[Page], mut plan: InlinePlan, source: Inli
     ))
 }
 
-/// Install a prepared tree without allocating. Reuse the Arc of each
-/// uniquely held page while its ancestors stay unique. A shape change
-/// takes the prepared child list and a shared page takes its replacement.
+/// Install a prepared tree without allocating, reusing uniquely held Arcs.
 pub fn install_planned(mut root: Arc[Page], take replacement: Arc[Page]) {
     if stamp(root.image) == stamp(replacement.image) {
         return ()
@@ -637,7 +627,6 @@ pub fn install_planned(mut root: Arc[Page], take replacement: Arc[Page]) {
                     let mut fresh = take page
                     if level(installed.image) == level(fresh.image)
                         && list.len(installed.kids) == list.len(fresh.kids) {
-                        // Unbounded: walks a cursor until its rows run out.
                         while let Some(take descendant) = list.pop(mut fresh.kids) forever {
                             let slot = list.len(fresh.kids)
                             match take descendant {
@@ -765,13 +754,10 @@ fn trim_path(
     build_pieces(kept_slots, Collection, lvl, false, mut next)
 }
 
-/// Remove keys below an existing boundary of a resident collection.
 pub fn cut_before(root: Arc[Page], key: Bytes, mut next: u64) -> Result[Arc[Page], Error] {
     cut_before_resolved(root, key, mut next, resident_edit_frame)
 }
 
-/// Trim a private candidate. The boundary and any donor spine are resolved
-/// through the caller's verified pins.
 pub fn cut_before_resolved(
     root: Arc[Page],
     key: Bytes,

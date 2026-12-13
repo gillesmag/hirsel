@@ -7,7 +7,6 @@ pub type JournalCadence: cross {
     end_interval_ms: u64
 }
 
-/// `end_groups` is the writer's group_commits: it sets the END cadence in groups.
 pub fn directory_cadence(bulk_bytes: u64, small_groups: u64, end_groups: u32) -> JournalCadence {
     JournalCadence(bulk_bytes, small_groups, end_groups, end_interval_ms: 10)
 }
@@ -53,10 +52,8 @@ pub fn journal_buffers() -> Result[JournalBuffers, Capacity] {
     Ok(JournalBuffers(end_bytes: take end_bytes, binding: take schema_binding))
 }
 
-// END's bytes and checksum binding reuse storage admitted at spawn. The END
-// file is a fixed 96 bytes, rewritten in place through the handle opened when
-// its segment was created; a torn rewrite fails its checksum like a torn
-// truncate-and-write would, and only loses detection (§3.4 step 5).
+// Fixed 96-byte END file rewritten in place; a torn rewrite fails its checksum
+// and only loses truncation detection.
 pub fn journal_write_end(
     id: types.StoreKey,
     seq: u64,
@@ -97,7 +94,6 @@ pub fn journal_write_end(
     Ok(())
 }
 
-// Keep the admitted worker grant compatible with existing Store plans.
 pub fn journal_group_room(limit: u64) -> u64 {
     (limit + 4095) / 4096 * 4096 + 4096
 }
@@ -307,7 +303,6 @@ fn log_unit_run(
 ) -> Result[(), types.Failure] waits {
     let mut segment_file = take segment
     let mut end_handle = take end_file
-    // Only multipart groups and oversized frames need reassembly storage.
     let mut active: Bytes = list.new()
     let mut seq = initial_seq
     let mut end = 72u64
@@ -325,7 +320,6 @@ fn log_unit_run(
     let mut schema_binding = take initial_binding
     let mut oversized_bytes = 0u64
     let mut timing: Option[WaitBatch] = None
-    // Unbounded: the Log Unit's service loop.
     loop forever {
         let mut next_message: Option[DirJournalMsg] = None
         let mut closing = false
@@ -588,7 +582,6 @@ pub fn disk_new_segment(
         },
     )?
     let mut file = manifest.disk_io(host.open(d, path, Durable))?
-    // Unbounded: waits until the lock is free.
     while !manifest.disk_io(host.try_lock(mut file))? forever {
         std.clock.sleep_ns(c, poll_ns)
     }

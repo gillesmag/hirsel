@@ -1,4 +1,3 @@
-/// Whether a collection-map leaf names any Tiered collection.
 pub fn has_tiered_roots(image: Image) -> bool noalloc {
     if image.domain != CollectionMap || level(image) != 0 {
         return false
@@ -30,9 +29,7 @@ pub fn tiered_root_at(image: Image, slot: u64) -> Option[PagePtr] noalloc {
     }
 }
 
-/// Visit nonempty row leaves drawn at or above the watermark in key order,
-/// giving each leaf's first row rank in the tree.
-/// The caller supplies a resident tree whose fresh leaves have fresh ancestors.
+/// Requires a resident tree whose fresh leaves have fresh ancestors.
 pub fn visit_recent_leaves(root: Arc[Page], first: u64, visit: scoped fn(Arc[Page], u64)) {
     if stamp(root.image) >= first {
         walk_recent_leaves(root, first, 0, visit)
@@ -98,7 +95,6 @@ pub fn collection_child(root: Arc[Page], key: Bytes) -> Option[View[Arc[Page]]] 
     }
 }
 
-/// Find a collection descriptor and its root slot without resolving it.
 pub fn collection_slot(
     root: Arc[Page],
     key: Bytes,
@@ -116,8 +112,6 @@ pub fn collection_slot(
     None
 }
 
-/// Find a collection's root slot and its descriptor's residency byte (offset 53)
-/// in one map search, without building a descriptor view.
 pub fn collection_residency(
     root: Arc[Page],
     key: Bytes,
@@ -172,8 +166,6 @@ pub fn rank(root: Arc[Page], key: Bytes, inclusive: bool) -> u64 noalloc {
     }
 }
 
-// The charge strictly below key. Whole children supply AP10's checked
-// subtree total; only the boundary leaf needs its individual row weights.
 pub fn charge_before(root: Arc[Page], key: Bytes) -> u64 noalloc {
     let child = descend(root.image, key)
     let stop = match child {
@@ -194,13 +186,10 @@ pub fn charge_before(root: Arc[Page], key: Bytes) -> u64 noalloc {
     total
 }
 
-/// Total rows stored under a resident page.
 pub fn page_rows(page: Arc[Page]) -> u64 noalloc {
     page.rows
 }
 
-/// Borrow the resident leaf containing the zero-based row rank, along with
-/// the zero-based rank of that leaf's first row.
 pub fn leaf_at_rank_with_start(
     root: Arc[Page],
     ordinal: u64,
@@ -253,7 +242,6 @@ fn leaf_at_rank_from(
     None
 }
 
-/// Borrow the resident leaf containing the zero-based row rank.
 pub fn leaf_at_rank(root: Arc[Page], ordinal: u64) -> Option[View[Arc[Page]]] in root noalloc {
     if ordinal >= root.rows {
         return None
@@ -339,7 +327,6 @@ fn probe_words(
     }
     let mut offset = matched
     loop forever {
-        // Unbounded: runs until an exit inside the body.
         let i = order.min(offset, width - 8)
         let left: u64 = list.word_be(a, at + i)
         let right: u64 = list.word_be(b, bt + i)
@@ -459,7 +446,6 @@ fn search_slots(raw: Bytes, key: Bytes, fields: u64) -> (u64, bool) noalloc {
             }
         }
         while lo < hi forever {
-            // Unbounded: each comparison halves the remaining slot interval.
             let mid = (lo + hi) / 2
             let cell = short_order(raw, start, mid)
             if cell < wanted {
@@ -473,7 +459,6 @@ fn search_slots(raw: Bytes, key: Bytes, fields: u64) -> (u64, bool) noalloc {
         return (lo, false)
     }
     while lo < hi forever {
-        // Unbounded: runs until its data-dependent condition fails.
         let mid = (lo + hi) / 2
         let slot: u16 = list.word_le(raw, start + 2 * mid)
         let at: u64 = int.widen(slot)
@@ -502,7 +487,6 @@ fn search_slots(raw: Bytes, key: Bytes, fields: u64) -> (u64, bool) noalloc {
     (lo, false)
 }
 
-/// In a leaf, the first slot at or above key and whether it equals key.
 pub fn search(image: Image, key: Bytes) -> (u64, bool) noalloc {
     search_slots(image.raw, key, list.word_le(image.raw, 0))
 }
@@ -572,7 +556,6 @@ pub fn diff_leaves(
     let mut i = a
     let mut j = b
     while i < na && j < nb forever {
-        // Unbounded: runs until its data-dependent condition fails.
         let at = u16_at(raw_a, slots_a + 2 * i)
         let bt = u16_at(raw_b, slots_b + 2 * j)
         let ac = at + 2 + u16_at(raw_a, at)
@@ -663,7 +646,6 @@ pub fn owning_edge(image: Image, slot: u64) -> Option[Edge] noalloc {
     None
 }
 
-/// Append the first or last key under a resident page.
 pub fn extreme_key(mut out: Bytes, root: Arc[Page], right: bool) {
     let i = if right {
         count(root.image) - 1
@@ -682,7 +664,6 @@ pub fn slot_prior(image: Image, slot: u64) -> u32 noalloc {
     page_inline.prior_at(image.raw, entry_at(image, slot))
 }
 
-/// Raw-slice AP3 readers for zero-copy traversal over packed `Shared[Bytes]` slabs.
 pub fn raw_level(raw: Bytes) -> u8 noalloc {
     raw[0u64]
 }

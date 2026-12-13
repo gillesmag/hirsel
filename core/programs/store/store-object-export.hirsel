@@ -29,9 +29,7 @@ fn prepare_object_export_lane(
 ] waits {
     let receipt = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0, 0))
     deploy_result(durable(mut db, receipt))?
-    // §12.11.11 M5: export/backup/advance on an attached Place cuts when `sealed`
-    // is non-empty (returning its refusal if refused), or settles keeping ATTACH
-    // when `sealed` is empty so the holder keeps serving with ATTACH intact.
+    // Attached Place: cut when sealed is non-empty; otherwise settle keeping ATTACH intact.
     let (is_attached, has_sealed) = match disk_state(db).object {
         Some(obj) => object_writer.attachment(obj.state),
         None => (false, false),
@@ -164,7 +162,6 @@ fn object_export_capture(
     take stop: Receiver[()],
 ) -> Result[ExportCopy, DeployError] waits {
     let head = object_writer.paused_head(lane)
-    // A backup (no activation) takes the activation the head has.
     let activation = match wanted {
         Some(given) => given,
         None => head.activation
@@ -224,7 +221,6 @@ fn object_export_capture(
                 Unbounded,
                 Unbounded,
             )
-            // Unbounded: walks a cursor until its rows run out.
             while let Some((_, row)) = std.omap.next(mut direct_rows) forever {
                 let Some(reference) = row.pack.object else {
                     return Error(Lost)

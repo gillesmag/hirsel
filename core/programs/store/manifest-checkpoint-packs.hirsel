@@ -1,4 +1,3 @@
-// The MANIFEST names one fixed-size directory of authenticated table roots.
 pub type CheckpointTables: key {
     frames: page_layout.CheckpointExtent,
     packs: page_layout.CheckpointExtent

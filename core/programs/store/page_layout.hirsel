@@ -1,21 +1,15 @@
-// Store page payloads (STORE-SPEC AP3, AP8, AP13, AP20).
 pub const HEADER: u64 = 24
 
 const TARGET: u64 = 4096
 
 pub const PAGE_MAX: u64 = 8384
 
-// A Zstd1 frame's logical bound (a PAGE always fits; a BLOB value at most
-// this long may compress) and the smallest wire a zstd frame can have
-// (STORE-FORMAT §5.1, §5.2).
 pub const ZSTD1_LOGICAL_MAX: u64 = 131072
 
 pub const ZSTD1_WIRE_MIN: u32 = 9
 
 const PRIVATE_MAX: u64 = 16384
 
-// AP8: a stored value (schema prefix and codec bytes) of at most this width
-// stays inline in its leaf; a wider one is a BlobRef to its own BLOB frame.
 pub const INLINE_MAX: u64 = 1024
 
 pub const VALUE_MAX: u64 = 16711680
@@ -67,9 +61,9 @@ pub opaque type Page: shareable + send {
     blobs: List[BlobSlot],
     rows: u64,
     charge: u64,
-    // This page's own image may be out of canonical form (AP3).
+    // Own image may be out of canonical form.
     loose: bool,
-    // A page under this one may be loose; when clear, none is.
+    // A descendant may be loose; when clear, none is.
     loose_below: bool
 }
 
@@ -327,8 +321,6 @@ fn changed_totals(mut page: Page, old_rows: u64, old_charge: u64, rows: u64, cha
     page.charge = int.saturating_add(page.charge - old_charge, charge)
 }
 
-// A built or loaded image is canonical; `loose_below` marks kids that an edit
-// may have left loose.
 fn new_page(
     take image: Image,
     take kids: List[Slot],
@@ -597,7 +589,6 @@ fn compressed(sum: u64, keys: u64, p: u64) -> u64 noalloc {
     HEADER + sum - (order.max(keys, 1) - 1) * p
 }
 
-// Sum of the live entry and slot widths with each key written in full.
 fn uncompressed_width(image: Image) -> u64 noalloc {
     let n = count(image)
     let keyed = n - order.min(first_key_slot(level(image)), n)
@@ -608,7 +599,6 @@ fn uncompressed_width(image: Image) -> u64 noalloc {
     live + keyed * prefix + 2 * n
 }
 
-/// Canonical size for layout planning without allocating a canonical image.
 pub fn sealed_size(image: Image) -> u64 noalloc {
     let n = count(image)
     let keyed = n - order.min(first_key_slot(level(image)), n)
@@ -672,8 +662,7 @@ fn pack_entries(rows: List[Entry], lvl: u8, id: u64, domain: Domain) -> Result[I
     Ok(Image(raw: take raw, domain: domain))
 }
 
-/// Build a canonical image from ordered entries with their disk references.
-/// Keys are in the page's domain, with the collection id already stripped.
+/// Keys are in the page's domain, with any collection id already stripped.
 pub fn encode(rows: List[Entry], lvl: u8, id: u64, domain: Domain) -> Result[Image, Error] {
     if id == 0 || list.len(rows) == 0 || list.len(rows) > (PAGE_MAX - HEADER) / 7 {
         return Error(MalformedPage)
@@ -691,7 +680,6 @@ pub fn encode(rows: List[Entry], lvl: u8, id: u64, domain: Domain) -> Result[Ima
     pack_entries(rows, lvl, id, domain)
 }
 
-/// Attach the loader's already resolved edges, in slot and body order.
 pub fn attach(
     take image: Image,
     take kids: List[Slot],
@@ -701,8 +689,6 @@ pub fn attach(
     Ok(arc.new(new_page(take image, take kids, take blobs, false)))
 }
 
-/// A sealed Tiered data page keeps its referring edges without their owners.
-/// Its root may be held by a Memory collection-map page.
 pub fn attach_cold(take image: Image) -> Result[Arc[Page], Error] {
     if image.domain != Collection || count(image) == 0 || u16_at(image.raw, 6) != 0 {
         return Error(MalformedPage)
@@ -710,7 +696,6 @@ pub fn attach_cold(take image: Image) -> Result[Arc[Page], Error] {
     attach_checkpoint_page(take image)
 }
 
-/// Attach an immutable checkpoint image with unresolved edges.
 pub fn attach_checkpoint_page(take image: Image) -> Result[Arc[Page], Error] {
     let mut kids: List[Slot] = list.new()
     let mut blobs: List[BlobSlot] = list.new()
@@ -737,7 +722,6 @@ pub fn attach_checkpoint_page(take image: Image) -> Result[Arc[Page], Error] {
     Ok(arc.new(new_page(take image, take kids, take blobs, false)))
 }
 
-/// Attach without copying the adopted image, returning an allocation refusal.
 pub fn attach_fallible(
     take image: Image,
     take kids: List[Slot],
@@ -785,7 +769,6 @@ pub fn attach_fallible(
     Ok(Ok(take resident))
 }
 
-/// Replace a page's child and blob slots while preserving its image and looseness.
 pub fn with_slots(
     page: Arc[Page],
     take kids: List[Slot],
@@ -1048,17 +1031,12 @@ fn sealed_image(image: Image, bodies_held: u64) -> Result[(Image, List[u16]), Er
     Ok((Image(raw: take raw, domain: image.domain), take bodies))
 }
 
-/// Put each loose page in its canonical image (AP3): no dead space, entries
-/// packed in slot order under the longest common prefix, blob bodies
-/// numbered in slot order. A commit's edits and a load of that commit then
-/// leave the same images, and a body's steps over them (MEM-30) do not depend
-/// on how its base was loaded. Builders and writes that keep a page canonical
-/// leave it unmarked, so only pages an edit left loose are rewritten.
+/// Rewrite loose pages into canonical form (no dead space, longest common prefix,
+/// slot-ordered blob bodies).
 pub fn canonicalize(mut root: Arc[Page]) -> Result[(), Error] {
     if !root.loose && !root.loose_below {
         return Ok(())
     }
-    // A loose page a draft still shares is copied before it is rewritten.
     arc.update(
         mut root,
         scoped fn(mut page: Page) -> Result[(), Error] {
@@ -1079,7 +1057,6 @@ pub fn canonicalize(mut root: Arc[Page]) -> Result[(), Error] {
     )
 }
 
-/// Whether every page under root is in its canonical image and unmarked (AP3).
 pub fn canonical(root: Arc[Page]) -> Result[bool, Error] {
     if root.loose || root.loose_below {
         return Ok(false)
@@ -1127,9 +1104,8 @@ fn canonical_page(mut page: Page) -> Result[(), Error] {
     Ok(())
 }
 
-/// Append a canonical PAGE with intact Cold edges and locations for Hot
-/// children. Number its blob references in slot order. `size` is the page's
-/// sealed_size, which the caller already took to lay out the PAGE.
+/// Caller must pass `size == sealed_size(page.image)`. Appends a canonical page
+/// with Cold edges intact and Hot edges resolved via `locate`.
 pub fn seal_located(
     mut raw: Bytes,
     page: Arc[Page],
@@ -1140,7 +1116,6 @@ pub fn seal_located(
     let extension = checked_extension(image, size)?
     let branch = level(image) != 0
     let collection_map = image.domain == CollectionMap
-    // A packed inline leaf has no pointers or blob ordinals to relocate.
     if !branch
         && !collection_map
         && !page.loose
@@ -1252,7 +1227,6 @@ fn open_slot[T](mut xs: List[T], slot: u64, take value: T) {
     let mut i = list.len(xs)
     list.push(mut xs, take value)
     while i > slot forever {
-        // Unbounded: runs until its data-dependent condition fails.
         list.swap(mut xs, i, i - 1)
         i -= 1
     }
@@ -1272,8 +1246,7 @@ fn entry_size(image: Image, slot: u64) -> u64 noalloc {
     value - start + cell_size(image.raw, level(image), value)
 }
 
-// Rebuild when a new key shortens the prefix or dead entries exhaust the image.
-// The replacement keeps the private stamp and the existing body numbering.
+// Keeps the private stamp and existing body numbering.
 fn repack(
     image: Image,
     row: Entry,
@@ -1639,8 +1612,6 @@ scoped type BulkRow {
     charge: u64
 }
 
-// Each source lends its row for one visit. Leaf packing only depends on the
-// borrowed bytes and charge, including during the nested first-key lookup.
 type BulkSource = scoped fn(u64, scoped fn(BulkRow) -> Result[(), Error]) -> Result[(), Error]
 
 fn bulk_row_width(row: BulkRow, inline: u64) -> u64 noalloc {
@@ -1706,7 +1677,6 @@ fn bulk_leaf(
     mut next: u64,
     mut bulk_blobs: Option[u64],
 ) -> Result[Built, Error] {
-    // The rows go directly into the image without a copy of their inline values.
     let mut refs: List[BlobRef] = list.new()
     let mut blobs: List[BlobSlot] = list.new()
     let mut charge = 0u64
@@ -1861,7 +1831,6 @@ fn bulk_level(nodes: List[Built], domain: Domain, mut next: u64) -> Result[List[
     let mut out: List[Built] = list.new()
     let mut lo = 0u64
     while lo < n forever {
-        // Unbounded: runs until its data-dependent condition fails.
         let mut hi = branch_end(seps, lo)
         if hi == n - 1 {
             // Merge a unary tail with a two-child predecessor, or borrow its
@@ -1899,8 +1868,8 @@ fn reserve_stamps(mut next: u64, rows: u64, blobs: u64) -> Result[u64, Error] no
     Ok(start)
 }
 
-/// AP13 over sorted, distinct stored keys. The caller supplies each row's
-/// logical charge. The reserved stamp interval stays consumed after a refusal.
+/// Caller supplies sorted, distinct stored keys and each row's logical charge.
+/// Reserved stamps stay consumed after a refusal.
 pub fn bulk(
     rows: List[Row],
     domain: Domain,
@@ -1940,7 +1909,6 @@ pub fn bulk(
     let mut nodes: List[Built] = list.new()
     let mut lo = 0u64
     while lo < n forever {
-        // Unbounded: runs until its data-dependent condition fails.
         let (hi, prefix, width) = bulk_leaf_end(row_at, lo, n, inline)?
         list.push(
             mut nodes,
@@ -1949,7 +1917,6 @@ pub fn bulk(
         lo = hi
     }
     while list.len(nodes) > 1 forever {
-        // Unbounded: runs until its data-dependent condition fails.
         nodes = bulk_level(nodes, domain, mut cursor)?
     }
     Ok(Some(arc.share(nodes[0u64].root)))

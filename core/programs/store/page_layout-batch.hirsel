@@ -1,4 +1,3 @@
-// Sorted batch updates, branch-row compaction, and direct leaf merges.
 type BranchRow {
     key: Bytes,
     kid: Slot,
@@ -194,26 +193,21 @@ fn merge_two_leaves(a: Arc[Page], b: Arc[Page], id: u64) -> Result[Arc[Page], Er
     Ok(arc.new(new_page(take image, list.new(), take blobs, false)))
 }
 
-/// The value of a sorted edit. A shared value can become an overflow body
-/// without copying its bytes.
 pub type BatchValue: shareable + send = BatchBytes(Bytes) | BatchShared(Arc[Bytes])
 
-/// One edit to a resident row tree. An expected prior is the previous value's
-/// length plus one, with zero for an absent row.
+/// `prior` is the expected previous value length plus one, or 0 for an absent row.
 pub type BatchEdit: shareable + send {
     key: Bytes,
     value: Option[BatchValue],
     prior: Option[u32]
 }
 
-/// An edit borrows its encoded key, value and optional overflow backing.
 pub scoped type SourceEdit {
     key: View[Bytes],
     value: Option[(View[Bytes], Option[View[Arc[Bytes]]])],
     prior: Option[u32]
 }
 
-/// Visit one edit while the source lends its bytes.
 pub type EditSource[
     T,
 ] = scoped fn(T, u64, scoped fn(SourceEdit) -> Result[(), Error]) -> Result[(), Error]
@@ -308,7 +302,6 @@ fn merge_batch_leaf[T](
                 while row < total
                     && page_inline.compare_key(root.image.raw, total, row, edit.key)
                         == Less forever {
-                    // Unbounded: runs until its data-dependent condition fails.
                     list.push(mut merged, leaf_owned_slot(root, row))
                     row += 1
                 }
@@ -346,8 +339,6 @@ fn merge_batch_leaf[T](
     Ok((take merged, changed))
 }
 
-// Pack a merged run in key order. In a branch, pass the original divider up
-// and keep at least two entries in each piece when the run has siblings.
 fn batch_pieces(
     items: List[PageSlot],
     domain: Domain,
@@ -358,11 +349,9 @@ fn batch_pieces(
     let mut parts: List[PagePiece] = list.new()
     let mut lo = 0u64
     while lo < n forever {
-        // Unbounded: runs until its data-dependent condition fails.
         let mut sum = full_size(items[lo].row)
         let mut hi = lo + 1
         while hi < n forever {
-            // Unbounded: runs until its data-dependent condition fails.
             sum += full_size(items[hi].row)
             if !legal(lvl, hi - lo + 1, slot_size_with_prefix(items, lvl, lo, hi + 1, sum)) {
                 break
@@ -399,11 +388,9 @@ fn batch_branch_pieces(
     let mut parts: List[PagePiece] = list.new()
     let mut lo = 0u64
     while lo < n forever {
-        // Unbounded: runs until its data-dependent condition fails.
         let mut sum = 4 + BRANCH_BYTES + list.len(items[lo].key)
         let mut hi = lo + 1
         while hi < n forever {
-            // Unbounded: runs until its data-dependent condition fails.
             sum += 4 + BRANCH_BYTES + list.len(items[hi].key)
             if !legal(lvl, hi - lo + 1, branch_section_size(items, lo, hi + 1, sum)) {
                 break
@@ -438,7 +425,6 @@ fn batch_branch_children(
 ) -> Result[(), Error] {
     let mut i = 0u64
     while i < list.len(rows) && list.len(rows) > 1 forever {
-        // Unbounded: merges or steps rows.
         let (unary, room) = match rows[i].kid {
             ColdPage(_) => (false, false),
             HotPage(selected) => {
@@ -569,8 +555,6 @@ fn settle_copy(mut page: Page) -> Result[(), Error] {
     Ok(())
 }
 
-// A sorted edit already passed the key and value limits. Write its
-// borrowed bytes straight to a packed leaf when the current prefix fits.
 fn write_batch_inline(mut page: Page, key: Bytes, raw: Bytes, slot: u64, hit: bool) -> bool {
     if page.loose {
         return false
@@ -608,9 +592,7 @@ fn write_batch_inline(mut page: Page, key: Bytes, raw: Bytes, slot: u64, hit: bo
     true
 }
 
-// The leaf merge on one private copy. If an append splits it, the copy
-// already holds the first greedy piece. Only the suffix needs packing.
-// None leaves `next` alone for rebuild. A fit commits its draw before settling can refuse.
+// Returns None without advancing `next` to fall back to rebuild; a fit commits its stamp draw before settling.
 fn edit_batch_leaf[T](
     root: Arc[Page],
     source: T,
@@ -752,8 +734,6 @@ fn edit_batch_leaf[T](
     Ok(Some(take result))
 }
 
-// Keep packed separators when the replacement edges fit without a join
-// or a prefix change. Leaf splits can add several edges to the same parent.
 fn edit_batch_branch(
     root: Arc[Page],
     touched: List[(u64, List[PagePiece])],
@@ -883,7 +863,6 @@ fn batch_path[T](
     let mut at = start
     let size = count(root.image)
     while at < end forever {
-        // Unbounded: runs until its data-dependent condition fails.
         let from = at
         let mut slot = size - 1
         if !rightmost {
@@ -904,7 +883,6 @@ fn batch_path[T](
             // against the compressed upper separator before scanning a run.
             let mut probe = end - 1
             while at < end forever {
-                // Unbounded: one tail probe, then advance to the next child.
                 let mut before = false
                 edit_at(
                     source,
@@ -975,10 +953,7 @@ fn batch_path[T](
     batch_branch_pieces(rows, root.image.domain, lvl, mut next)
 }
 
-/// Apply strictly increasing, distinct edits to a resident row tree.
-/// The root is replaced only after the candidate and prior checks succeed.
-/// A touched page is edited on a private copy and rebuilt only on a split,
-/// a join or an emptied leaf, with the pages and stamps of a rebuild.
+/// Apply strictly increasing, distinct edits. Replaces `root` only after all prior checks succeed.
 pub fn apply_sorted_batch(
     mut root: Arc[Page],
     ops: List[BatchEdit],
@@ -999,7 +974,6 @@ pub fn apply_sorted_batch(
     )
 }
 
-// A strict rightmost comparison without assembling the leaf's compressed key.
 fn above_rightmost(
     root: Arc[Page],
     key: Bytes,
@@ -1014,7 +988,6 @@ fn above_rightmost(
     above_rightmost(edit_page(root.kids[n - 1], level(image) - 1, load)?, key, load)
 }
 
-/// Apply strictly increasing edits without a separate copy of the source rows.
 pub fn apply_sorted_source[T](
     mut root: Arc[Page],
     source: T,
@@ -1038,7 +1011,6 @@ pub fn apply_sorted_source[T](
     )
 }
 
-/// Apply strictly increasing edits, resolving Cold child pages via `load`.
 pub fn apply_sorted_source_resolved[T](
     mut root: Arc[Page],
     source: T,
@@ -1218,7 +1190,6 @@ fn bulk_from_source(
     let mut prior_key: Bytes = list.new()
     let mut lo = start
     while lo < end forever {
-        // Unbounded: runs until its data-dependent condition fails.
         let (hi, common, width) = bulk_leaf_end(row_at, lo, end, inline)?
         let leaf = bulk_leaf(
             row_at,
@@ -1255,7 +1226,6 @@ fn finish_source_batch(
         return Ok(())
     }
     while list.len(parts) > 1 forever {
-        // Unbounded: runs until its data-dependent condition fails.
         let lvl = level(parts[0u64].root.image) + 1
         let mut rows: List[BranchRow] = list.with_capacity(list.len(parts))
         for i in 0 .. list.len(parts) {
@@ -1270,7 +1240,6 @@ fn finish_source_batch(
     }
     let mut reduced = arc.share(parts[0u64].root)
     while level(reduced.image) != 0 && count(reduced.image) == 1 forever {
-        // Unbounded: descends.
         let descendant = edit_page(reduced.kids[0u64], level(reduced.image) - 1, load)?
         reduced = take descendant
     }
@@ -1458,9 +1427,6 @@ fn fast_overwrite_in_place(
     }
 }
 
-/// Fast path for replay same-size inline overwrites on unique collection trees
-/// of any depth: verifies `expected_prior`, stamps and overwrites in-place with
-/// zero `PagePiece` / `refresh_child` / `totals` overhead.
 fn try_fast_overwrite_checked(
     mut root: Arc[Page],
     key: Bytes,
@@ -1472,8 +1438,6 @@ fn try_fast_overwrite_checked(
     Ok(option.is_some(fast_overwrite_in_place(mut root, key, value, n, expected_prior, mut next)?))
 }
 
-/// Insert an already sealed BLOB using its reserved stamp, verifying `expected_prior`
-/// at the leaf in a single descent.
 pub fn insert_blob_ref_checked(
     mut root: Arc[Page],
     key: Bytes,

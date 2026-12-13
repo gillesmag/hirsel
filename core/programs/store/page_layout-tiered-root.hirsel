@@ -1,5 +1,3 @@
-// Edits of a Tiered collection's descriptor in place along its restamped map path.
-
 fn edit_tiered_descriptor(
     mut root: Arc[Page],
     key: Bytes,
@@ -36,8 +34,8 @@ fn edit_tiered_descriptor(
     Ok(())
 }
 
-/// Restamp a Tiered collection's map path with replay's row totals and bounds.
-/// The collection slot still holds the unchanged base that the overlay reads.
+/// Restamp a Tiered collection's map path with replay totals; leaves the base
+/// collection slot unchanged for the overlay.
 pub fn replay_collection_totals(
     mut root: Arc[Page],
     key: Bytes,
@@ -68,7 +66,6 @@ pub fn replay_collection_totals(
     )
 }
 
-/// Write a Tiered collection's compress policy, byte 54, along a restamped path.
 pub fn set_tiered_compress(
     mut root: Arc[Page],
     key: Bytes,
@@ -90,8 +87,6 @@ pub fn set_tiered_compress(
     )
 }
 
-/// Replace a Tiered collection's root without changing its logical descriptor.
-/// A fold can install a Hot image and publication can replace it with a location.
 pub fn install_tiered_root(
     mut root: Arc[Page],
     key: Bytes,

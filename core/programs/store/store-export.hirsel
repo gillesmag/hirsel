@@ -93,8 +93,6 @@ fn charge_export_stamp(stamp: ExportStamp, mut room: u64) -> Result[(), DeployEr
     restore_spend(mut room, size)
 }
 
-/// Capture a leased Directory under the job's byte allowance. The lease pins
-/// every pack and the selected segment prefixes until the host releases it.
 pub fn export_fork_directory(
     take job: ExportCopy,
     capture_bytes: u64,
@@ -172,8 +170,6 @@ pub fn export_copy(take job: ExportCopy) -> Result[Exported, DeployError] waits 
     Ok(Exported(dir: to, name: take name, stamp: take stamp))
 }
 
-// E1 takes the manifest and the acknowledged extent under the writer's LOCK.
-// An export task copies those immutable names while the head continues.
 pub fn begin_export(
     mut db: Db,
     tasks: Tasks,
@@ -202,8 +198,7 @@ pub fn begin_export_copy(
     begin_copy(mut db, Scratch(scratch), take attempt, Some(activation), None)
 }
 
-// §15.3: a backup is the export lease and copy, into an empty target, with no
-// activation. The caller runs export_copy, then release_export.
+// Caller runs export_copy, then release_export.
 pub fn begin_backup(
     mut db: Db,
     target: Dir,
@@ -234,9 +229,7 @@ fn begin_copy(
     activation: Option[u64],
     allowance: Option[u64],
 ) -> Result[ExportCopy, DeployError] waits {
-    // The lease names the installed generation's packs beside the MANIFEST
-    // read from disk, so the cut in flight installs first. A queued removal
-    // of a leased name holds it (STORE-SPEC TEND-7).
+    // Finish any cut in flight so the lease names the same generation's packs as MANIFEST on disk.
     deploy_result(finish_tended_cut(mut db))?
     deploy_result(healthy(db))?
     if !is_disk(db) || list.len(attempt) != 16 {
@@ -248,9 +241,7 @@ fn begin_copy(
     if let Target(target) = into {
         transfer_result(transfer.require_empty(target, "backup target"))?
     }
-    // An owner-3 pin here is an orphan (a kept import needs a lease, and a hot
-    // build holds `mut db`): cut every one away so the copied MANIFEST never
-    // carries one (§3.5a "Orphans").
+    // Any owner-3 pin here is an orphan; cut it away so the copied MANIFEST never carries one.
     if list.len(orphan_owner3_pins(db)) != 0 {
         let _ = deploy_result(checkpoint(mut db))?
     }
@@ -324,7 +315,6 @@ fn begin_copy(
                 Unbounded,
                 Unbounded,
             )
-            // Unbounded: walks a cursor until its retained suffix rows run out.
             while let Some((seq, _)) = std.omap.next(mut direct) forever {
                 if option.is_none(manifest.disk_index_get(known.packs, seq)) {
                     list.push(mut retained, seq)
@@ -384,8 +374,6 @@ type ExportTailRunner: send =
         own[send] fn(Dir, types.StoreKey, u64, u64, u64, u64) -> Result[u64, DeployError] waits,
     )
 
-// A catch-up round's journal tail (STORE-SPEC §3.5a "Catch-up"): OLD's bytes after the
-// previous round's end, through the head this round's barrier made durable.
 pub opaque type ExportTail: send {
     frame_batch: u64,
     source: ExportTailRunner,
@@ -401,12 +389,6 @@ pub fn tail_head(tail: ExportTail) -> u64 {
 
 pub type ExportRound: send = Tail(ExportTail) | Full(ExportCopy)
 
-// One catch-up round on the leased attempt. The writer is held for one
-// durable barrier; the lease moves to the new head under the same attempt.
-// A tail over a hundredth of the resident bytes would touch more than about
-// N/100 leaves, where a fresh full export is cheaper than the replay (M5),
-// so the round releases the lease and begins a full copy instead. The schema
-// commits main published since the lease last moved count with the tail.
 pub fn advance_export(
     mut db: Db,
     scratch: Dir,
@@ -464,8 +446,7 @@ pub fn advance_export(
         file_end(db),
     )))?
     let tail = int.saturating_add(journaled, transfer.step_bytes(steps))
-    // Past 1/100 of what a full copy re-reads, the Memory and Tiered bytes,
-    // replaying costs more than copying again (§3.5a).
+    // Past 1/100 of live bytes, replaying touches enough leaves that a fresh full copy is cheaper.
     if tail > int.saturating_add(db.accounting.resident, db.accounting.tiered) / 100 {
         scratch_result(require_writable_directory(scratch, "Store export scratch"))?
         release_export(mut db, attempt)
@@ -522,11 +503,6 @@ pub fn advance_export(
     )))
 }
 
-// Appends the tail to the export directory, writes the round's STEPS, then
-// rewrites EXPORT with the round's stamp: on Directory the rest of the
-// previous terminal segment and every rotated segment through its end; on
-// Bucket the resealed GROUP frames from the entries committed since the
-// previous round (including across checkpoints) plus any direct blob packs.
 pub fn copy_export_tail(take tail: ExportTail, to: Dir) -> Result[u64, DeployError] waits {
     scratch_result(require_writable_directory(to, "Store export target"))?
     let ExportTail(
@@ -569,15 +545,12 @@ pub fn copy_export_tail(take tail: ExportTail, to: Dir) -> Result[u64, DeployErr
     Ok(total)
 }
 
-// R1 has no LOCK, cleanup, rotation or worker. Only this module has a Db
-// for the recovered export; callers can stage schema operations on it.
 pub opaque type Preparation {
     frame_batch: u64,
     db: Db,
     stamp: ExportStamp,
     // Set once PREPARED is written: every later round ships a ROUND delta.
     shipped: Option[transfer.ShippedImport],
-    // M3b-S3: export directory and child scratch-pack state for Tiered builds.
     dir: Dir,
     next_pack: core.Cell[u64],
     pack_bytes: u64,
@@ -615,11 +588,6 @@ fn open_export_funded(
     open_copied(d, c, attempt, options, true)
 }
 
-// A deploy export comes from a runner store, so its FENCE level is at least 1. A backup
-// (§15.3 R4) keeps whatever supported level its source had.
-// Lazy AP21-T opener over the read-only recovery core (§13.7, §13.10a):
-// attaches only the Memory graph, keeps Tiered roots Cold with their read
-// inventory, and takes the Tiered plan reserve iff a Tiered collection is held.
 fn open_copied(
     d: Dir,
     c: Clock,
@@ -828,11 +796,8 @@ fn read_export_stamp(d: Dir) -> Result[ExportStamp, DeployError] waits {
     Ok(take stamp)
 }
 
-// Replays the copied journal from offset `from` of segment `first` through
-// `limit` of `terminal`. A full open starts at 72; a catch-up round starts
-// where the previous round ended (STORE-SPEC §3.5a "Catch-up"), and applies
-// the round's STEPS where main's versions fall: each before the first main
-// commit or fork of main that follows it, the rest at the end.
+// Applies each step before the first main commit or fork of main that follows
+// its version, and the rest at the end.
 fn replay_export(
     d: Dir,
     id: StoreId,

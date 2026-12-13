@@ -1,5 +1,3 @@
-// Restore the installed writer's in-memory pages from their exact disk extents.
-// Keep shared subtrees shared across every branch and pin of the generation.
 const CHECKPOINT_INDEX_OPEN_BULK_LIMIT: u64 = 49152
 
 const CHECKPOINT_INDEX_BULK_LIMIT: u64 = 262144
@@ -1364,8 +1362,6 @@ pub fn recover_indexed_holders_from_packs(
     Ok(take graph)
 }
 
-// Hydrate one snapshot's CollectionMap and all its collection trees locally
-// when a read-only `look` callback performs an in-transaction range or lookup.
 pub fn recover_indexed_collection_tree(
     d: Dir,
     tree: pages.DirectoryTree,
@@ -1568,8 +1564,6 @@ fn hydrate_page_node(
     let mut blobs: List[page_layout.BlobSlot] = list.new()
     let mut changed = false
     if owns_kids {
-        // A selected collection needs only its path through the resident map.
-        // Below that slot, resolve every page and spilled value of the collection.
         let selected = match only {
             Some(key) if domain == CollectionMap => {
                 let image = page_layout.image_of(page)
@@ -1686,8 +1680,6 @@ fn hydrate_page_node(
     Ok((take ready, changed))
 }
 
-/// Hydrate one lazily opened PageTree in place (preserving any replayed hot pages
-/// and resolving all ColdPage/ColdBlob subtrees via the authenticated checkpoint index).
 pub fn hydrate_page_tree(
     d: Dir,
     tree: pages.PageTree,
@@ -1744,8 +1736,6 @@ pub fn hydrate_collections(
     ))
 }
 
-/// Hydrate every live holder's collection tree in place across all branches and pins,
-/// sharing one CheckpointReader and deduplicating hydrated pages and blobs across holders.
 pub fn hydrate_page_roots_all(
     d: Dir,
     id: types.StoreKey,

@@ -93,8 +93,6 @@ fn checkpoint_location(
     ))
 }
 
-// Hydrate the AP16 records directly from the authenticated index. A frame's
-// bytes and decoded page are independent of its ownership record.
 fn checkpoint_locations_under(
     mut file: HostFile,
     path: String,
