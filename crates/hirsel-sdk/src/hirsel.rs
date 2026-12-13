@@ -66,7 +66,7 @@ fn generate_ir(ir: &BindingIr<'_>, package_name: &str) -> Result<BTreeMap<String
         "pkg_v1.Package(\n\
          \x20   name: \"local/{package_name}\",\n\
          \x20   version: \"1.0.0\",\n\
-         \x20   min_hirsel: \"0.5.0\",\n\
+         \x20   min_hirsel: \"0.6.0\",\n\
          \x20   charge: ChargeV1,\n\
          \x20   sources: [\n\
          \x20       (\"place.hirsel\", \"place\"),\n\
