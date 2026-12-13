@@ -363,7 +363,6 @@ fn describe_registered[G: send, H: shareable + inert + send](
 }
 
 fn preview_schema[H](
-    clock: Clock,
     raw: Bytes,
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
 ) -> Result[Option[String], store.Error] {
@@ -392,11 +391,54 @@ fn preview_schema[H](
 
 type DescribeSource = FromLaunch(LaunchEnv) | FromImage(ReleaseImage, Option[Bytes])
 
+/// Describe an admitted release image (DRV-5): register `place` at `n_place` and declare
+/// `schema` over an empty scratch catalog, and encode the `Describe`. A grant-free Host
+/// operation: it takes no Clock, Random, Dir, Net or Tasks, no serving configuration, and
+/// opens no Store or listener.
+pub fn describe_release[G: send, H: shareable + inert + send](
+    take image: ReleaseImage,
+    n_place: u64,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+) -> Result[Bytes, DescribeError] {
+    describe_error(describe_place(FromImage(take image, None), n_place, place, schema))
+}
+
+/// Preview an admitted release image against the served release (DRV-5). `previous` is
+/// the codec of (old exported list, `store.CatalogSnapshot`). The answer is the encoded
+/// `Preview` (tag 0), or the schema plan's refusal text (tag 1, `decode_preview_refusal`).
+/// Grant-free as `describe_release`: the snapshot is planned on an empty scratch catalog.
+pub fn preview_release[G: send, H: shareable + inert + send](
+    take image: ReleaseImage,
+    take previous: Bytes,
+    n_place: u64,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+) -> Result[Bytes, DescribeError] {
+    describe_error(describe_place(
+        FromImage(take image, Some(take previous)),
+        n_place,
+        place,
+        schema,
+    ))
+}
+
+// The Clock-taking form `describe_served_image` still calls; the Clock is unused.
 fn describe_response[G: send, H: shareable + inert + send](
     input: DescribeSource,
     n_place: u64,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
-    clock: Clock,
+    _clock: Clock,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+) -> Result[Result[Bytes, RegisterError], store.Error] {
+    describe_place(input, n_place, place, schema)
+}
+
+// Describe and Preview's one body, for a launch and for an admitted image alike.
+fn describe_place[G: send, H: shareable + inert + send](
+    input: DescribeSource,
+    n_place: u64,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
 ) -> Result[Result[Bytes, RegisterError], store.Error] {
     let run = code.callable(place)
@@ -417,7 +459,7 @@ fn describe_response[G: send, H: shareable + inert + send](
                     let Ok((take entries, take snapshot)) = std.codec.decode(codec, raw) else {
                         return Ok(Ok(Error(Bounds)))
                     }
-                    match preview_schema(clock, snapshot, schema) {
+                    match preview_schema(snapshot, schema) {
                         Ok(Some(take why)) => return Ok(Ok(encode_preview_refusal(why))),
                         Ok(None) => (),
                         Error(take problem) => return Ok(Error(take problem)),
@@ -490,7 +532,7 @@ pub fn launch_factory[G: send, H: shareable + inert + send, F](
     }
     let launch = launch_env()
     if launch.describe {
-        describe_launch(launch, place, clock, schema)?
+        describe_launch(launch, place, schema)?
         return Ok(None)
     }
     Ok(Some(factory))
@@ -499,44 +541,16 @@ pub fn launch_factory[G: send, H: shareable + inert + send, F](
 fn describe_launch[G: send, H: shareable + inert + send](
     launch: LaunchEnv,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
-    clock: Clock,
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
 ) -> Result[(), Exit] {
-    let error: DescribeError = match describe_response(
-        FromLaunch(launch),
-        launch.n_place,
-        place,
-        clock,
-        schema,
-    ) {
-        Ok(Ok(take payload)) => return if launch_emit(payload) {
+    let n_place = launch.n_place
+    let error = match describe_error(describe_place(FromLaunch(launch), n_place, place, schema)) {
+        Ok(take payload) => return if launch_emit(payload) {
             Ok(())
         } else {
             Error(Exit(status: 1u8))
         },
-        Error(problem) => {
-            let mut text = string.new()
-            push_store_error(mut text, problem)
-            Migrate(take text)
-        },
-        Ok(Error(take e)) => match take e {
-            Full(c) => PlaceCapacity(capacity_room(c)),
-            GrantFull(short) => PlaceCapacity(capacity_room(start_room(short))),
-            AlreadyRegistered(take key) => AlreadyRegistered(take key),
-            InvalidBinding(take problem) => BadHttpBinding(take problem),
-            Bounds => Bounds,
-            EventLimit(_) => Bounds,
-            RoomBounds => Bounds,
-            Unservable(take u) => {
-                let UnservableBound(entry: take entry, requested, available) = take u
-                UnservableView(take entry, Room(requested, available))
-            },
-            // Registration alone never raises it; the publisher does at open.
-            Unfunded(take u) => {
-                let UnservableBound(entry: take entry, requested, available) = take u
-                UnservableView(take entry, Room(requested, available))
-            },
-        },
+        Error(take e) => take e,
     }
     let codec: std.codec.Codec[DescribeError] = std.codec.of()
     let mut out: Bytes = list.new()
@@ -547,6 +561,40 @@ fn describe_launch[G: send, H: shareable + inert + send](
         Error(_) => (),
     }
     Error(Exit(status: 2u8))
+}
+
+// The reported form of a Describe or Preview failure.
+fn describe_error(
+    take answer: Result[Result[Bytes, RegisterError], store.Error],
+) -> Result[Bytes, DescribeError] {
+    match take answer {
+        Ok(Ok(take payload)) => Ok(take payload),
+        Error(problem) => {
+            let mut text = string.new()
+            push_store_error(mut text, problem)
+            Error(Migrate(take text))
+        },
+        Ok(Error(take e)) => Error(
+            match take e {
+                Full(c) => PlaceCapacity(capacity_room(c)),
+                GrantFull(short) => PlaceCapacity(capacity_room(start_room(short))),
+                AlreadyRegistered(take key) => AlreadyRegistered(take key),
+                InvalidBinding(take problem) => BadHttpBinding(take problem),
+                Bounds => Bounds,
+                EventLimit(_) => Bounds,
+                RoomBounds => Bounds,
+                Unservable(take u) => {
+                    let UnservableBound(entry: take entry, requested, available) = take u
+                    UnservableView(take entry, Room(requested, available))
+                },
+                // Registration alone never raises it; the publisher does at open.
+                Unfunded(take u) => {
+                    let UnservableBound(entry: take entry, requested, available) = take u
+                    UnservableView(take entry, Room(requested, available))
+                },
+            },
+        ),
+    }
 }
 
 type HostStop: send {

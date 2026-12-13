@@ -431,20 +431,19 @@ pub fn launch_server[G: send, H: shareable + inert + send](
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     start_server: scoped fn() -> Result[(), Exit] waits,
 ) -> Result[(), Exit] waits {
-    launch_with(launch_env(), place, clock, schema, start_server)
+    launch_with(launch_env(), place, schema, start_server)
 }
 
 fn launch_with[G: send, H: shareable + inert + send](
     launch: LaunchEnv,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
-    clock: Clock,
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     start_server: scoped fn() -> Result[(), Exit] waits,
 ) -> Result[(), Exit] waits {
     if !launch.describe {
         return start_server()
     }
-    describe_launch(launch, place, clock, schema)
+    describe_launch(launch, place, schema)
 }
 
 // A compute call in the caller's task, under the entry's n. A key that names no compute

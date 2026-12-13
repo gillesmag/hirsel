@@ -263,3 +263,130 @@ fn head_uses_registered_query_slot(
 fn placing_law_gone(mut r: Registry[(), ()]) -> Result[(), RegisterError] {
     retain_gone(mut r, b"retired-entry")
 }
+
+fn placing_describe_schema(mut d: store.Declare) -> Result[store.Table[u64, u64], store.Error] {
+    let table = store.declare_table_with(
+        mut d,
+        "placing.rows",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
+    store.finish(mut d, take table)
+}
+
+// A preview's served release: `old`'s exported list and a catalog snapshot with
+// format word `format` and no collection.
+fn placing_preview_payload(old: Describe, format: u64) -> Bytes {
+    let mut entries: Bytes = list.new()
+    let list_codec: std.codec.Codec[List[Exported]] = std.codec.of_list()
+    result.unwrap(std.codec.encode(list_codec, mut entries, old.exported))
+    let snapshot = store.CatalogSnapshot(
+        format,
+        describe: describe_version(),
+        next_table: 1u32,
+        disk: false,
+        entries: list.new(),
+    )
+    let mut taken: Bytes = list.new()
+    let snapshot_codec: std.codec.Codec[store.CatalogSnapshot] = std.codec.of()
+    result.unwrap(std.codec.encode(snapshot_codec, mut taken, snapshot))
+    let mut out: Bytes = list.new()
+    let pair: std.codec.Codec[(Bytes, Bytes)] = std.codec.of()
+    result.unwrap(std.codec.encode(pair, mut out, (take entries, take taken)))
+    take out
+}
+
+// Describe or preview `place`, from a function that takes no Clock, Random, Dir,
+// Net or Tasks, no serving configuration, and does not wait (DRV-5).
+fn placing_describe(
+    place: StaticFn[fn(mut Registry[(), store.Table[u64, u64]]) -> Result[(), RegisterError]],
+    take previous: Option[Bytes],
+) -> Result[Bytes, DescribeError] {
+    let image = ReleaseImage(
+        revision: registry_bytes(32u64, 9u8),
+        digest: registry_bytes(32u64, 8u8),
+        target: "t",
+    )
+    let schema = code.describe(placing_describe_schema)
+    match take previous {
+        None => describe_release(take image, 262144u64, place, schema),
+        Some(take raw) => preview_release(take image, take raw, 262144u64, place, schema),
+    }
+}
+
+fn placing_describe_single(
+    mut reg: Registry[(), store.Table[u64, u64]],
+) -> Result[(), RegisterError] {
+    compute(mut reg, placing_law_double, 4096u64, DEFAULT_STEPS)
+}
+
+fn placing_describe_pair(
+    mut reg: Registry[(), store.Table[u64, u64]],
+) -> Result[(), RegisterError] {
+    placing_describe_single(mut reg)?
+    compute(mut reg, placing_law_same, 4096u64, DEFAULT_STEPS)
+}
+
+fn placing_describe_swapped(
+    mut reg: Registry[(), store.Table[u64, u64]],
+) -> Result[(), RegisterError] {
+    compute(mut reg, placing_law_same, 4096u64, DEFAULT_STEPS)?
+    placing_describe_single(mut reg)
+}
+
+// G-161 (DRV-5): the grant-free Describe keeps registration order and the image,
+// allowance and schema's declared collection; the grant-free Preview answers each
+// old entry by its key (Ready at its old slot, Gone when the candidate dropped it),
+// and refuses a snapshot of another Store format with the platform line. Bugs: a
+// Describe that sorts exports would equal pair and swapped; a Preview that answers
+// by candidate slot or drops the snapshot plan would answer [Ready(0), Ready(1)] or
+// serve a format 24 Store.
+@test
+fn describe_and_preview_hold_no_grant() -> Result[(), u64] {
+    let double = code.identity(code.describe(placing_law_double))
+    let same = code.identity(code.describe(placing_law_same))
+    let pair = decode_description(placing_describe(placing_describe_pair, None) ?=> |_| 1u64)
+        ?=> |_| 2u64
+    let swapped = decode_description(placing_describe(placing_describe_swapped, None) ?=> |_| 3u64)
+        ?=> |_| 4u64
+    if list.len(pair.exported) != 2u64
+        || pair.exported[0u64].described.identity != double
+        || pair.exported[1u64].described.identity != same
+        || swapped.exported[0u64].described.identity != same
+        || swapped.exported[1u64].described.identity != double {
+        return Error(5u64)
+    }
+    if pair.n_place != 262144u64
+        || pair.target != "t"
+        || pair.digest != registry_bytes(32u64, 8u8) {
+        return Error(6u64)
+    }
+    if list.len(pair.tables) != 1u64 || pair.tables[0u64].name != "placing.rows" {
+        return Error(7u64)
+    }
+    let payload = placing_preview_payload(pair, 25u64)
+    let raw = placing_describe(placing_describe_single, Some(take payload)) ?=> |_| 8u64
+    let preview = decode_preview(raw) ?=> |_| 9u64
+    if list.len(preview.describe.exported) != 1u64 || list.len(preview.release) != 32u64 {
+        return Error(10u64)
+    }
+    if list.len(preview.answers) != 2u64 {
+        return Error(11u64)
+    }
+    let Ready(0u32) = preview.answers[0u64] else {
+        return Error(11u64)
+    }
+    let Gone = preview.answers[1u64] else {
+        return Error(11u64)
+    }
+    let stale = placing_preview_payload(pair, 24u64)
+    let refused = placing_describe(placing_describe_single, Some(take stale)) ?=> |_| 12u64
+    let Some(text) = decode_preview_refusal(refused) else {
+        return Error(13u64)
+    }
+    if text
+        != "the store's format word is 24 and this release's is 25: no upgrade exists; this release needs a new Store" {
+        return Error(14u64)
+    }
+    Ok(())
+}
