@@ -133,8 +133,8 @@ fn encode_server_binary_frame(payload: &[u8]) -> Vec<u8> {
 
 #[test]
 fn partial_write_timeout_resumes_exact_rfc6455_frame_bytes() {
-    // Bug: WebSocket::wait used write_all, discarding k > 0 bytes already accepted on a
-    // write timeout and resending that prefix on retry, corrupting the RFC 6455 stream.
+    // Bug: a WebSocket::wait that discards k > 0 bytes already accepted on a write timeout
+    // resends that prefix on retry, corrupting the RFC 6455 stream.
     // Oracle: independent RFC 6455 client-to-server masked frame decoder.
     const PAYLOAD_LEN: usize = 16 * 1024 * 1024;
     const PARTIAL_DRAIN: usize = 256 * 1024;
@@ -237,8 +237,8 @@ fn partial_write_timeout_resumes_exact_rfc6455_frame_bytes() {
 
 #[test]
 fn split_tcp_frame_blocks_without_busy_spin() {
-    // Bug: WebSocket::wait returned immediately whenever self.at < self.input.len(),
-    // causing a 100% CPU busy loop on any frame split across two TCP segments.
+    // Bug: a WebSocket::wait that returns immediately whenever self.at < self.input.len()
+    // busy-loops at 100% CPU on any frame split across two TCP segments.
     // Oracle (derived wakeup bound): at most 1 wait() before segment 1 arrives + 1 wait()
     // blocking ~50 ms between segments + 1 wakeup margin = at most 3 waits (4 reads).
     const MAX_WAITS: usize = 3;
@@ -298,8 +298,8 @@ fn split_tcp_frame_blocks_without_busy_spin() {
 
 #[test]
 fn wait_bounds_write_and_read_under_single_deadline() {
-    // Bug: WebSocket::wait set both write_timeout(limit) and read_timeout(limit)
-    // independently, allowing a single wait(limit) to block up to 2 * limit.
+    // Bug: a WebSocket::wait that sets write_timeout(limit) and read_timeout(limit)
+    // independently lets a single wait(limit) block up to 2 * limit.
     // Oracle: with write finishing at ~60 ms and no peer reply, wait(100 ms) must return
     // under one 100 ms deadline (< 140 ms), not 60 ms + 100 ms = 160 ms.
     const PAYLOAD_LEN: usize = 16 * 1024 * 1024;

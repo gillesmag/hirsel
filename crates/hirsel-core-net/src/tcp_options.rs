@@ -4,7 +4,7 @@
 /// does not support the requested socket option, timestamp domain, or `TcpInfo` query.
 pub const OPTION_UNSUPPORTED: u32 = 0x4000_0002;
 
-/// Portable `NetError::Other` code for `G-134` fail-closed refusal under tape recording/replay.
+/// Portable `NetError::Other` code for fail-closed refusal under tape recording/replay.
 pub const RECORDING_UNSUPPORTED: u32 = 0x4000_0003;
 
 /// Upper bound on `host.net.busy_poll_us` operator setting (50 ms).

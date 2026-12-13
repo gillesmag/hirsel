@@ -78,8 +78,8 @@ impl Options {
         self.stamps
     }
 
-    /// True iff any P3 S5 extension (`busy_poll_us > 0` or `stamps.is_some()`) is requested.
-    /// Used by the `G-134` tape fail-closed gate so legacy UDP records/replays unchanged.
+    /// True iff any extension (`busy_poll_us > 0` or `stamps.is_some()`) is requested.
+    /// The tape fail-closed gate refuses only these, so plain UDP records and replays unchanged.
     pub fn has_p3_options(self) -> bool {
         self.busy_poll_us > 0 || self.stamps.is_some()
     }

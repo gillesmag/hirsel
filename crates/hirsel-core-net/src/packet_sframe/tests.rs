@@ -1,6 +1,6 @@
 // bug: a ratchet from a base key longer than 32 bytes leaves the old key's tail in the slot,
 // or derives from the stale length (TLS-8 PC11, base key slot erasure).
-// oracle: Python `hmac` over RFC 9605 §5.1 and §4.4.2 (sframe-import-build-2702/oracle.py),
+// oracle: Python `hmac` over RFC 9605 §5.1 and §4.4.2,
 // base `00..3f`, one step, KID 9.
 use super::*;
 use crate::SframeDirection;

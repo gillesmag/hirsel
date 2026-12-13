@@ -449,7 +449,6 @@ fn emit_subscribable_entry(
         });
     }
 
-    // Image & State types
     writeln!(out, "pub opaque type {image_ty}: shareable + send {{")?;
     writeln!(out, "    version: Option[u64],")?;
     writeln!(out, "    value: {val_ty},")?;
@@ -703,7 +702,6 @@ fn emit_subscribable_entry(
         return Ok(());
     }
 
-    // Handle + live subscription helpers for Query and Event entries
     writeln!(
         out,
         "pub opaque type {handle_ty}: shareable + send {{\n\

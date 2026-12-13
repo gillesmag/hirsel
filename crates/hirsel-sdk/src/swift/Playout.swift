@@ -48,9 +48,8 @@ struct RoomPlayback: Sendable {
         self.tick = tick
     }
 
-    /// The playout delay covers one publication interval plus the arrival jitter, as NetEq's does:
-    /// its buffer span counts the newest packet's duration on top of the arrival-delay quantile it
-    /// targets (webrtc modules/audio_coding/neteq/packet_buffer.cc, PacketBuffer::GetSpanSamples).
+    /// The playout delay covers one publication interval plus the arrival jitter: the buffer span
+    /// counts the newest state's duration on top of the arrival-delay quantile it targets.
     /// Jitter is the nearest-rank 95th percentile transit above the least, rounded up to the end of
     /// its millisecond; the interval is the lower median gap between retained states' media times.
     static func delayUs(_ track: Track, minDelayUs: UInt32) -> Int64 {

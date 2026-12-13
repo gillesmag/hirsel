@@ -269,8 +269,7 @@ impl GrantRule {
 }
 
 // A row's tag decides how it decodes, so no text tag may equal an address
-// direction's tag (15c5e91f gave TlsClient UdpBind's 6 and dropped every UDP
-// bind grant).
+// direction's tag.
 const _: () = {
     let text = [
         RuleView::TLS,

@@ -52,7 +52,7 @@ impl RandomStream {
     }
 }
 
-/// SplitMix64 (Steele, Lea and Flood 2014), eight little-endian bytes a step.
+/// SplitMix64, eight little-endian bytes a step.
 fn split_mix(seed: &mut u64) -> [u8; 8] {
     *seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
     let mut word = *seed;

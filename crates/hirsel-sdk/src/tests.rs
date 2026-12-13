@@ -724,9 +724,9 @@ fn sdk_event_entry_contract() {
     );
 }
 
-/// 063b292f put type comments into the shared codec and compute runtimes and grew the
-/// scalar compute package's `index.js` + `codec.js` past the release ceiling, which only the
-/// three-hour release build checked. The bound is the one `compute_smoke.py` enforces.
+/// Type comments in the shared codec and compute runtimes can grow the scalar compute
+/// package's `index.js` + `codec.js` past the release ceiling, which only the three-hour
+/// release build checks. The bound is the one `compute_smoke.py` enforces.
 #[test]
 fn sdk_compute_loader_fits_release_ceiling() {
     let ceiling: usize = include_str!("compute_loader_bytes").trim().parse().unwrap();

@@ -127,7 +127,6 @@ pub(super) fn render_live(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Resul
     }
     writeln!(out, "    take entries\n}}\n")?;
 
-    // initial_book()
     write!(
         out,
         "fn initial_book() -> Book {{\n    Book(version: 0u64, ended: map.new()"
@@ -137,7 +136,6 @@ pub(super) fn render_live(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Resul
     }
     writeln!(out, ")\n}}\n")?;
 
-    // project_book(...)
     writeln!(
         out,
         "fn project_book(prev: Book, take unit: runner.live.Unit,\n\
@@ -227,7 +225,6 @@ pub(super) fn render_live(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Resul
     }
     writeln!(out, "), Publication(unit: take unit)))\n}}\n")?;
 
-    // binding(), wake, defaults, open_live, open_live_notifying, status, pull, pending, acknowledge, close, wait helpers
     out.push_str(
         "pub fn binding() -> runner.live.Binding[Book, Publication] {\n\
          \x20   runner.live.make_binding(entry_metas(), initial_book(), fn(prev: Book,\n\
@@ -455,7 +452,6 @@ pub(super) fn render_live(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Resul
         );
     }
 
-    // Per-entry typed live APIs.
     for (i, (entry, plan)) in ir.entries.iter().zip(planned).enumerate() {
         let p = &plan.type_prefix;
         let f = &plan.fn_name;

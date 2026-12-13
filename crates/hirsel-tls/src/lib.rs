@@ -4,7 +4,7 @@ use rustls::{CipherSuite, CommonState, HandshakeKind, NamedGroup, ProtocolVersio
 use std::io;
 use std::sync::Arc;
 
-/// Phase 0 keeps each route's existing certificate or raw-key verifier.
+/// Each route keeps its existing certificate or raw-key verifier.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OwnedKex {
     Hybrid,

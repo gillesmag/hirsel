@@ -154,7 +154,7 @@ pub fn credential_expiration_ns(text: &[u8]) -> Option<u64> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 59 {
         return None;
     }
-    // Days from the civil date (H. Hinnant's algorithm).
+    // Days from the civil date.
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
