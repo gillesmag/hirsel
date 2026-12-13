@@ -671,7 +671,7 @@ fn backup_residual_fence(
     let seq = file_seq(db)
     let terminal = failure_result_from_rep(manifest.journal_path(seq, ""))?
     let end_file = failure_result_from_rep(manifest.journal_path(seq, ".end"))?
-    close(take db)?
+    close_without_cut(take db)?
     failure_result_from_rep(manifest.disk_write_synced(
         source,
         end_file,
