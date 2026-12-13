@@ -1,4 +1,4 @@
-//! Executed failure-model-884 families at native ABI boundaries. The scheduler
+//! Executed failure-model families at native ABI boundaries. The scheduler
 //! records runnable choices, then replays them. The oracle is unique custody,
 //! the spec's reverse cleanup and complete causes, not runtime implementation state.
 use hirsel_rt_kernel::schedule_script::{ScheduleScript, UNTAPED};

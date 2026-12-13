@@ -1,4 +1,4 @@
-//! Test-only store `Db` teardown hook (`DESIGN.md` / store-trust-teardown-3021).
+//! Test-only store `Db` teardown hook.
 //! Active only in `@test` binaries that register `store@1/store/verify_teardown`.
 
 use hirsel_rt_kernel::Context;
