@@ -550,11 +550,29 @@ fn app_private_delivery_never_expands_rights() {
         let a = app.program("client","desktop")
         let b = app.program("server","other")
         let e = app.program_endpoint(b,"in",app.Stream)
-        app.new("notes",[app.entry(a),app.entry(b),app.default(a),app.expose(e),app.program_input(a,"peer",e,true)])
+        app.new("notes",[app.entry(a),app.entry(b),app.default(a),app.expose(e),app.program_input(a,"NOTES_SYNC",e,true)])
     }"#;
     let dev = p.plan(entries, Command::Dev).unwrap();
     assert_eq!(dev.own.foreground.as_deref(), Some("client"));
     assert_eq!(dev.own.providers, ["server"]);
+    assert!(
+        p.plan(&entries.replace("NOTES_SYNC", "UNDECLARED"), Command::Dev)
+            .unwrap_err()
+            .message
+            .contains("input outside requested Env grant")
+    );
+    let no_env = r#"pub fn compose() -> app.App {
+        let a = app.program("client","cli")
+        let b = app.program("server","other")
+        let e = app.program_endpoint(b,"in",app.Stream)
+        app.new("notes",[app.entry(a),app.entry(b),app.default(a),app.expose(e),app.program_input(a,"NOTES_SYNC",e,true)])
+    }"#;
+    assert!(
+        p.plan(no_env, Command::Dev)
+            .unwrap_err()
+            .message
+            .contains("missing Env parameter")
+    );
     let c = p.capture(".").unwrap();
     let disconnected = Selection {
         disconnected: true,
@@ -593,4 +611,58 @@ fn app_revalidate_before_effects() {
     p.write("art/themes/base", "ink");
     p.write("app.hirsel", RENDER);
     assert_eq!(e.revalidate(&plan).err().unwrap().category, "APP-STALE");
+}
+
+#[test]
+fn app_program_argument_binding() {
+    let p = Project::new();
+    let source = r#"pub fn compose() -> app.App {
+        let client = app.program("client", "cli")
+        let daemon = app.program("daemon", "other")
+        let ep = app.program_endpoint(daemon, "rpc", app.Stream)
+        app.new("demo", [
+            app.entry(client),
+            app.default(client),
+            app.local_program(daemon),
+            app.expose(ep),
+            app.program_argument(client, "endpoint", ep),
+        ])
+    }"#;
+    let dev = p.plan(source, Command::Dev).unwrap();
+    assert_eq!(dev.own.foreground.as_deref(), Some("client"));
+    assert_eq!(dev.own.providers, ["daemon"]);
+    assert_eq!(dev.connect.bindings.len(), 1);
+    assert_eq!(dev.connect.bindings[0].consumer, "client");
+    assert_eq!(dev.connect.bindings[0].slot, "endpoint");
+    assert_eq!(dev.connect.bindings[0].provider, "daemon");
+    assert_eq!(dev.connect.bindings[0].delivery, Kind::Argument);
+    assert_eq!(dev.connect.bindings[0].source, Binding::Session);
+
+    assert!(
+        p.plan(source, Command::Run)
+            .unwrap_err()
+            .message
+            .contains("missing binding")
+    );
+    assert!(
+        p.plan(&source.replace("app.expose(ep),", ""), Command::Dev)
+            .unwrap_err()
+            .message
+            .contains("missing or incompatible export")
+    );
+    let duplicate = source.replace(
+        r#"app.program_argument(client, "endpoint", ep),"#,
+        r#"app.program_argument(client, "endpoint", ep), app.program_argument(client, "endpoint", ep),"#,
+    );
+    let conflict = p.plan(&duplicate, Command::Dev).unwrap_err();
+    assert!(conflict.message.contains("conflicting destination"));
+    assert_eq!(conflict.sites.len(), 2);
+    assert_ne!(conflict.sites[0].start, conflict.sites[1].start);
+
+    // Dev-only LocalProgram stays excluded from plain default build.
+    let build = p.plan(source, Command::Build).unwrap();
+    assert_eq!(build.selected, ["client"]);
+    assert!(build.ship.input_digest.contains_key("client"));
+    assert!(!build.ship.input_digest.contains_key("daemon"));
+    assert!(build.release.roots.is_empty());
 }

@@ -68,6 +68,7 @@ impl Package {
                 | Kind::PlaceAssets
                 | Kind::Link
                 | Kind::PrivateEnv
+                | Kind::ProgramInput
                 | Kind::Bundle
         ) {
             let parameters = self.entries.get(function).ok_or("missing public entry")?;
@@ -87,7 +88,7 @@ impl Package {
                     return Err("asset needs a read-only Dir grant".into());
                 }
             }
-            if matches!(r.kind, Kind::Link | Kind::PrivateEnv)
+            if matches!(r.kind, Kind::Link | Kind::PrivateEnv | Kind::ProgramInput)
                 && !parameters.iter().any(|(_, ty)| ty == "Env")
             {
                 return Err("missing Env parameter".into());
@@ -105,7 +106,7 @@ impl Package {
         {
             return Err("missing Exec profile".into());
         }
-        if matches!(r.kind, Kind::Link | Kind::PrivateEnv) {
+        if matches!(r.kind, Kind::Link | Kind::PrivateEnv | Kind::ProgramInput) {
             let decoded = grants::decode(self.grants.clone())?;
             if !decoded.env.is_some_and(|env| env.covers(&r.slot)) {
                 return Err("input outside requested Env grant".into());

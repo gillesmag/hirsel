@@ -11,7 +11,7 @@ to register entries, hosted Places, local providers and release jobs.
 Exec profile. A site input uses `optional` or `require` and needs a matching
 [HTTP publication](http.md). For a private service, use `endpoint` or
 `program_endpoint`, declare the export with `expose` and name the consumer
-input with `argument`, `program_input` or `private_env`. An address supplies
+input with `argument`, `program_argument`, `program_input` or `private_env`. An address supplies
 no authority. Only explicit readiness predicates block startup.
 
 A class names its manager, template, code policy, limits, room and fork

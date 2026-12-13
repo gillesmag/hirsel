@@ -262,6 +262,17 @@ pub fn argument(p: PlaceRef, name: String, e: Endpoint) -> Decl {
     one(take row)
 }
 
+pub fn program_argument(p: ProgramRef, name: String, e: Endpoint) -> Decl {
+    let mut row = fact(Argument, p.key, p.package, name, e.name)
+    row.peer = string.from(e.owner.key)
+    row.selector = string.from(e.owner.package)
+    row.protocol = e.protocol
+    row.program = e.program
+    row.address = string.from(e.address)
+    row.required = true
+    one(take row)
+}
+
 pub fn sdk(p: PlaceRef, language: String, output: String) -> Decl {
     one(fact(Sdk, p.key, p.package, language, output))
 }

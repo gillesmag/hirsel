@@ -148,6 +148,7 @@ pub(super) fn composition(
                     | "app.sdk_protocol"
                     | "app.local_program"
                     | "app.route_tool"
+                    | "app.program_argument"
                     | "app.program_input"
                     | "http.publish"
                     | "http.private_path"

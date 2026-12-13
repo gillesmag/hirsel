@@ -245,8 +245,9 @@ pub fn project(a: App, s: Selection) -> Projection {
             && (
                 owner == n
                     || rows[owner].package != r.package
-                    || program_owner
-                        != (rows[owner].kind == Entry || rows[owner].kind == LocalProgram)
+                    || r.kind != Argument
+                        && program_owner
+                            != (rows[owner].kind == Entry || rows[owner].kind == LocalProgram)
                     || r.kind == Default && rows[owner].kind != Entry
             ) {
             refuse(mut out, "unknown owner, kind or selector", i, owner)
