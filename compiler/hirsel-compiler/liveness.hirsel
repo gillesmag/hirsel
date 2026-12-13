@@ -1,0 +1,231 @@
+// Liveness of a body's names, read by the capture frame and the resume plan.
+//
+// A set of names is a row of `words` u64 words, name `k` at bit `k % 64` of word
+// `k / 64`. Rows sit in flat tables at multiples of `words`. Bits past the last name
+// stay clear.
+
+pub type LiveError = TooManyNames | NoFixpoint
+
+// The names live just after each wanted instruction: row `i` of `rows` (at
+// `i * words`) belongs to the instruction `sites[i]`, in ascending instruction order.
+pub type Live {
+    names: u64,
+    words: u64,
+    sites: List[u64],
+    rows: List[u64]
+}
+
+const NO_ROW: u64 = 18446744073709551615
+
+// The words of a row of `names` names; an empty body still has one.
+pub fn words_for(names: u64) -> u64 {
+    let whole = names / 64
+    let w = if names % 64 == 0 {
+        whole
+    } else {
+        whole + 1
+    }
+    if w == 0 {
+        1
+    } else {
+        w
+    }
+}
+
+// The bits of a row's last word that name something.
+pub fn tail_mask(names: u64, words: u64) -> u64 {
+    let used = names - (words - 1) * 64
+    if used >= 64 {
+        18446744073709551615
+    } else {
+        (1u64 << int.narrow(used)) - 1
+    }
+}
+
+pub fn has(rows: List[u64], base: u64, k: u64) -> bool {
+    let w = rows[base + k / 64]
+    (w >> int.narrow(k % 64)) & 1 == 1
+}
+
+fn put(mut rows: List[u64], base: u64, k: u64) {
+    let at = base + k / 64
+    let w = rows[at]
+    rows[at] = w | (1u64 << int.narrow(k % 64))
+}
+
+fn cut(mut rows: List[u64], base: u64, k: u64) {
+    let at = base + k / 64
+    let w = rows[at]
+    rows[at] = w & ~(1u64 << int.narrow(k % 64))
+}
+
+// `into[0..words] |= from[base..base + words]`.
+fn join(mut into: List[u64], from: List[u64], base: u64, words: u64) {
+    for i in 0u64 .. words {
+        let w = from[base + i]
+        let x = into[i]
+        into[i] = x | w
+    }
+}
+
+// The row of live names after instruction `k`, if it was wanted.
+pub fn row_of(live: Live, k: u64) -> Option[u64] {
+    for i in 0u64 .. list.len(live.sites) {
+        if live.sites[i] == k {
+            return Some(i * live.words)
+        }
+    }
+    None
+}
+
+// Names live just after each instruction `k` with `wanted[k]`: read on some path from
+// there before being defined again, on the instruction's own failure edge included.
+// An instruction's results are among them when something later reads them.
+pub fn live_after(b: ir.Body, wanted: List[bool]) -> Result[Live, LiveError] {
+    let names = ir.names(b)
+    let words = words_for(names)
+    let n = list.len(b.blocks)
+    let Some(cells) = int.checked_mul(n, words) else {
+        return Error(TooManyNames)
+    }
+    let mut live_in: List[u64] = list.new()
+    list.fill(mut live_in, cells, 0)
+    let mut slot: List[u64] = list.new()
+    let mut sites: List[u64] = list.new()
+    for k in 0u64 .. list.len(b.insts) {
+        if k < list.len(wanted) && wanted[k] {
+            list.push(mut slot, list.len(sites))
+            list.push(mut sites, k)
+        } else {
+            list.push(mut slot, NO_ROW)
+        }
+    }
+    let Some(out_cells) = int.checked_mul(list.len(sites), words) else {
+        return Error(TooManyNames)
+    }
+    let mut rows: List[u64] = list.new()
+    list.fill(mut rows, out_cells, 0)
+    let mut scratch = Scratch(
+        now: list.new(),
+        other: list.new(),
+        succ: list.new(),
+        uses: list.new(),
+        defs: list.new(),
+    )
+    list.fill(mut scratch.now, words, 0)
+    list.fill(mut scratch.other, words, 0)
+    // Each pass that changes something adds a name to some block's set, so the sets
+    // settle within `n * names` changing passes.
+    let Some(grown) = int.checked_mul(n, names) else {
+        return Error(TooManyNames)
+    }
+    let Some(limit) = int.checked_add(grown, 2) else {
+        return Error(TooManyNames)
+    }
+    let mut passes = 0u64
+    while pass(b, words, mut live_in, false, slot, mut rows, mut scratch) {
+        passes += 1
+        if passes > limit {
+            return Error(NoFixpoint)
+        }
+    }
+    let _ = pass(b, words, mut live_in, true, slot, mut rows, mut scratch)
+    let mask = tail_mask(names, words)
+    for i in 0u64 .. list.len(sites) {
+        let at = i * words + words - 1
+        let w = rows[at]
+        rows[at] = w & mask
+    }
+    Ok(Live(names: names, words: words, sites: take sites, rows: take rows))
+}
+
+type Scratch {
+    now: List[u64],
+    other: List[u64],
+    succ: List[u64],
+    uses: List[u64],
+    defs: List[u64]
+}
+
+fn pass(
+    b: ir.Body,
+    words: u64,
+    mut live_in: List[u64],
+    record: bool,
+    slot: List[u64],
+    mut rows: List[u64],
+    mut s: Scratch,
+) -> bool {
+    let n = list.len(b.blocks)
+    let mut changed = false
+    for r in 0u64 .. n {
+        let block = n - 1 - r
+        list.fill_slice(mut s.now, 0, words, 0)
+        list.clear(mut s.succ)
+        ir.successors(b, block, mut s.succ)
+        for j in 0u64 .. list.len(s.succ) {
+            let t = s.succ[j]
+            // What the successor needs, less the parameters this edge defines.
+            list.copy_from_slice(mut s.other, 0, list.slice(live_in, t * words, t * words + words))
+            let params = b.blocks[t].params
+            for p in 0u64 .. int.widen(params.len) {
+                cut(mut s.other, 0, ir.value_name(ir.param(b, t, p)))
+            }
+            join(mut s.now, s.other, 0, words)
+        }
+        list.clear(mut s.uses)
+        ir.terminator_uses(b, block, mut s.uses)
+        for j in 0u64 .. list.len(s.uses) {
+            put(mut s.now, 0, s.uses[j])
+        }
+        let range = b.blocks[block].insts
+        let first: u64 = int.widen(range.start)
+        let count: u64 = int.widen(range.len)
+        for j in 0u64 .. count {
+            let k = first + count - 1 - j
+            let inst = b.insts[k]
+            let fail = ir.fail_of(b, inst)
+            if record && slot[k] != NO_ROW {
+                // A site's failure continues with what its fail block needs.
+                let base = slot[k] * words
+                for i in 0u64 .. words {
+                    let w = s.now[i]
+                    rows[base + i] = w
+                }
+                match fail {
+                    Some(f) => {
+                        let from = int.widen(f.id) * words
+                        for i in 0u64 .. words {
+                            let w = live_in[from + i]
+                            let x = rows[base + i]
+                            rows[base + i] = x | w
+                        }
+                    }
+                    None => {}
+                }
+            }
+            list.clear(mut s.uses)
+            list.clear(mut s.defs)
+            ir.operands(b, inst, mut s.uses, mut s.defs)
+            for d in 0u64 .. list.len(s.defs) {
+                cut(mut s.now, 0, s.defs[d])
+            }
+            for u in 0u64 .. list.len(s.uses) {
+                put(mut s.now, 0, s.uses[u])
+            }
+            match fail {
+                Some(f) => join(mut s.now, live_in, int.widen(f.id) * words, words),
+                None => {}
+            }
+        }
+        let base = block * words
+        for i in 0u64 .. words {
+            let w = s.now[i]
+            if live_in[base + i] != w {
+                live_in[base + i] = w
+                changed = true
+            }
+        }
+    }
+    changed
+}

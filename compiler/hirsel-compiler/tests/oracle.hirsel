@@ -1,0 +1,267 @@
+// An independent liveness oracle: a name is live just after instruction `k` when some
+// path from there reaches a read of it before a write of it. The path continues to
+// the next instruction or terminator, along `k`'s own failure edge, along each later
+// instruction's failure edge before that instruction writes anything, and along every
+// terminator edge, switch default and cleanup into a block whose parameters it does
+// not define. It walks the raw tables one name and one path at a time and shares no
+// code with the package's operand decoding, successor lists or word rows.
+
+fn base_reads(b: ir.Body, a: u64, x: u64) -> bool {
+    let row = b.addresses[a]
+    let values: u64 = int.widen(b.values)
+    let hit = match row.base {
+        ir.ValueBase(v) => int.widen(v.id) == x,
+        ir.BaseAddress(y) => values + int.widen(y.id) == x,
+        ir.SlotBase(_) => false,
+    }
+    if hit {
+        return true
+    }
+    let stop: u64 = int.widen(row.steps.start) + int.widen(row.steps.len)
+    for i in int.widen(row.steps.start) .. stop {
+        let hit = match b.steps[i] {
+            ir.Index(v) => is_value(x, v),
+            ir.Element(v) => is_value(x, v),
+            ir.Byte(v) => is_value(x, v),
+            _ => false,
+        }
+        if hit {
+            return true
+        }
+    }
+    false
+}
+
+fn is_value(x: u64, v: ir.ValueId) -> bool {
+    int.widen(v.id) == x
+}
+
+fn is_address(b: ir.Body, x: u64, a: ir.AddressId) -> bool {
+    let n: u64 = int.widen(b.values) + int.widen(a.id)
+    n == x
+}
+
+fn in_pool(b: ir.Body, r: ir.Range, x: u64) -> bool {
+    let stop: u64 = int.widen(r.start) + int.widen(r.len)
+    for i in int.widen(r.start) .. stop {
+        if is_value(x, b.pool[i]) {
+            return true
+        }
+    }
+    false
+}
+
+fn reads(b: ir.Body, k: u64, x: u64) -> bool {
+    match b.insts[k] {
+        ir.Const(..) => false,
+        ir.Binary(left: l, right: r, ..) => is_value(x, l) || is_value(x, r),
+        ir.Place(address: a, ..) => base_reads(b, int.widen(a.id), x),
+        ir.Read(address: a, ..) => is_address(b, x, a),
+        ir.Store(address: a, value: v) => is_address(b, x, a) || is_value(x, v),
+        ir.Drop(address: a, ..) => is_address(b, x, a),
+        ir.Tick(..) => false,
+        ir.Call(call: c) => {
+            let row = b.calls[int.widen(c.id)]
+            let callee = match row.callee {
+                ir.Indirect(v) => is_value(x, v),
+                ir.Closure(a) => is_address(b, x, a),
+                _ => false,
+            }
+            if callee {
+                return true
+            }
+            let stop: u64 = int.widen(row.args.start) + int.widen(row.args.len)
+            for i in int.widen(row.args.start) .. stop {
+                let hit = match b.args[i] {
+                    ir.ByValue(v) => is_value(x, v),
+                    ir.ByAddress(a) => is_address(b, x, a),
+                }
+                if hit {
+                    return true
+                }
+            }
+            false
+        }
+    }
+}
+
+fn writes(b: ir.Body, k: u64, x: u64) -> bool {
+    match b.insts[k] {
+        ir.Const(result: r, ..) => is_value(x, r),
+        ir.Binary(result: r, ..) => is_value(x, r),
+        ir.Place(address: a, ..) => is_address(b, x, a),
+        ir.Read(result: r, ..) => is_value(x, r),
+        ir.Call(call: c) => in_pool(b, b.calls[int.widen(c.id)].results, x),
+        _ => false,
+    }
+}
+
+fn fails_to(b: ir.Body, k: u64) -> Option[u64] {
+    let f = match b.insts[k] {
+        ir.Binary(fail: f, ..) => f,
+        ir.Place(fail: f, ..) => f,
+        ir.Drop(fail: f, ..) => f,
+        ir.Tick(fail: f) => f,
+        ir.Call(call: c) => b.calls[int.widen(c.id)].fail,
+        _ => None,
+    }
+    match f {
+        Some(x) => Some(int.widen(x.id)),
+        None => None,
+    }
+}
+
+fn edge_reads(b: ir.Body, e: ir.EdgeId, x: u64) -> bool {
+    in_pool(b, b.edges[int.widen(e.id)].args, x)
+}
+
+fn term_reads(b: ir.Body, block: u64, x: u64) -> bool {
+    match b.blocks[block].term {
+        ir.Jump(e) => edge_reads(b, e, x),
+        ir.Branch(
+            condition: c,
+            yes: y,
+            no: n,
+        ) => is_value(x, c) || edge_reads(b, y, x) || edge_reads(b, n, x),
+        ir.Switch(value: v, arms: arms, otherwise: o) => {
+            if is_value(x, v) || edge_reads(b, o, x) {
+                return true
+            }
+            let stop: u64 = int.widen(arms.start) + int.widen(arms.len)
+            for i in int.widen(arms.start) .. stop {
+                if edge_reads(b, b.arms[i].edge, x) {
+                    return true
+                }
+            }
+            false
+        }
+        ir.Raise(cause: c, ..) => match c {
+            ir.Fail(a) => is_address(b, x, a),
+            ir.Unwrap(Some(a)) => is_address(b, x, a),
+            ir.Assert(text: t, left: l, right: r, ..) => {
+                is_address(b, x, t) || is_address(b, x, l) || is_address(b, x, r)
+            }
+            ir.Capacity(requested: q, available: a) => is_value(x, q) || is_value(x, a),
+            _ => false,
+        },
+        ir.Return(r) => in_pool(b, r, x),
+        ir.Propagate => false,
+        ir.Unreachable => false,
+    }
+}
+
+fn target(b: ir.Body, e: ir.EdgeId) -> u64 {
+    int.widen(b.edges[int.widen(e.id)].target.id)
+}
+
+fn targets(b: ir.Body, block: u64, mut out: List[u64]) {
+    match b.blocks[block].term {
+        ir.Jump(e) => list.push(mut out, target(b, e)),
+        ir.Branch(yes: y, no: n, ..) => {
+            list.push(mut out, target(b, y))
+            list.push(mut out, target(b, n))
+        }
+        ir.Switch(arms: arms, otherwise: o, ..) => {
+            list.push(mut out, target(b, o))
+            let stop: u64 = int.widen(arms.start) + int.widen(arms.len)
+            for i in int.widen(arms.start) .. stop {
+                list.push(mut out, target(b, b.arms[i].edge))
+            }
+        }
+        ir.Raise(cleanup: Some(c), ..) => list.push(mut out, int.widen(c.id)),
+        _ => {}
+    }
+}
+
+// A program point: before instruction `k` (point `k`), or before block `n`'s
+// terminator (point `insts + n`).
+fn block_start(b: ir.Body, block: u64) -> u64 {
+    let r = b.blocks[block].insts
+    if r.len > 0 {
+        int.widen(r.start)
+    } else {
+        list.len(b.insts) + block
+    }
+}
+
+fn block_of(b: ir.Body, k: u64) -> u64 {
+    for n in 0u64 .. list.len(b.blocks) {
+        let r = b.blocks[n].insts
+        if k >= int.widen(r.start) && k < int.widen(r.start) + int.widen(r.len) {
+            return n
+        }
+    }
+    fail("instruction outside every block")
+}
+
+// The point after instruction `k`.
+fn next_point(b: ir.Body, k: u64) -> u64 {
+    let n = block_of(b, k)
+    let r = b.blocks[n].insts
+    if k + 1 < int.widen(r.start) + int.widen(r.len) {
+        k + 1
+    } else {
+        list.len(b.insts) + n
+    }
+}
+
+fn is_param(b: ir.Body, block: u64, x: u64) -> bool {
+    in_pool(b, b.blocks[block].params, x)
+}
+
+// Whether a read of `x` is reachable from any point in `from` before a write of it.
+fn reaches(b: ir.Body, from: List[u64], x: u64) -> bool {
+    let insts = list.len(b.insts)
+    let mut seen: List[bool] = list.new()
+    list.fill(mut seen, insts + list.len(b.blocks), false)
+    let mut work: List[u64] = list.new()
+    for i in 0u64 .. list.len(from) {
+        list.push(mut work, from[i])
+    }
+    let mut succ: List[u64] = list.new()
+    while list.len(work) > 0 {
+        let Some(p) = list.pop(mut work) else {
+            break
+        }
+        if seen[p] {
+            continue
+        }
+        seen[p] = true
+        if p < insts {
+            if reads(b, p, x) {
+                return true
+            }
+            match fails_to(b, p) {
+                Some(f) => list.push(mut work, block_start(b, f)),
+                None => {}
+            }
+            if !writes(b, p, x) {
+                list.push(mut work, next_point(b, p))
+            }
+        } else {
+            let n = p - insts
+            if term_reads(b, n, x) {
+                return true
+            }
+            list.clear(mut succ)
+            targets(b, n, mut succ)
+            for i in 0u64 .. list.len(succ) {
+                if !is_param(b, succ[i], x) {
+                    list.push(mut work, block_start(b, succ[i]))
+                }
+            }
+        }
+    }
+    false
+}
+
+// Whether name `x` is live just after instruction `k`.
+pub fn live_after(b: ir.Body, k: u64, x: u64) -> bool {
+    let mut from: List[u64] = list.new()
+    list.push(mut from, next_point(b, k))
+    match fails_to(b, k) {
+        Some(f) => list.push(mut from, block_start(b, f)),
+        None => {}
+    }
+    reaches(b, from, x)
+}

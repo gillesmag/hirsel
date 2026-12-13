@@ -1,0 +1,93 @@
+// Reads one canonical raw graph from standard input and writes, in order: the names
+// live just after every instruction, the capture frame's homes and saved names by
+// site, and the resume plan or its refusal. GRAPH.md describes both formats.
+
+fn name(mut out: String, values: u64, n: u64) {
+    if n < values {
+        string.push(mut out, " v\(n)")
+    } else {
+        string.push(mut out, " a\(n - values)")
+    }
+}
+
+// The report for a loaded body.
+pub fn report(b: ir.Body) -> Result[String, liveness.LiveError] {
+    let values: u64 = int.widen(b.values)
+    let mut every: List[bool] = list.new()
+    list.fill(mut every, list.len(b.insts), true)
+    let live = liveness.live_after(b, every)?
+    let mut out = string.new()
+    for i in 0u64 .. list.len(live.sites) {
+        string.push(mut out, "after i\(live.sites[i]):")
+        for n in 0u64 .. live.names {
+            if liveness.has(live.rows, i * live.words, n) {
+                name(mut out, values, n)
+            }
+        }
+        string.push(mut out, "\n")
+    }
+    let f = frame.frame(b)?
+    string.push(mut out, "frame size \(f.size)\n")
+    for n in 0u64 .. list.len(f.homes) {
+        if f.homes[n] != frame.NO_HOME {
+            string.push(mut out, "home")
+            name(mut out, values, n)
+            string.push(mut out, " \(f.homes[n])\n")
+        }
+    }
+    for i in 0u64 .. list.len(f.sites) {
+        string.push(mut out, "site i\(f.sites[i]):")
+        let r = f.at[i]
+        for j in int.widen(r.start) .. ir.end(r) {
+            name(mut out, values, f.saved[j])
+        }
+        string.push(mut out, "\n")
+    }
+    match frame.resume(b) {
+        Ok(plan) => {
+            for i in 0u64 .. list.len(plan.sites) {
+                string.push(mut out, "resume i\(plan.sites[i]):")
+                let r = plan.at[i]
+                for j in int.widen(r.start) .. ir.end(r) {
+                    string.push(mut out, " a\(plan.again[j].id)")
+                }
+                string.push(mut out, "\n")
+            }
+        }
+        Error(frame.LiveAddress(site: k, address: a)) => {
+            string.push(mut out, "resume refused i\(k) a\(a.id)\n")
+        }
+        Error(frame.Liveness(e)) => return Error(e),
+    }
+    Ok(take out)
+}
+
+pub fn main(input: Stdin, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+    let mut raw: Bytes = list.new()
+    loop {
+        let mut chunk: Bytes = list.with_capacity(65536)
+        let n = stdin.read(input, mut chunk, Never) ?=> |_| Exit(status: 74)
+        if n == 0 {
+            break
+        }
+        list.append(mut raw, list.slice(chunk, 0, n))
+    }
+    let Ok(take text) = string.from_utf8(take raw) else {
+        return Error(Exit(status: 65))
+    }
+    let b = match graph.parse(text) {
+        Ok(take b) => b,
+        Error(e) => {
+            let _ = stderr.write(
+                err, "raw graph refused at line \(e.line): \(graph.fault_name(e.fault))\n",
+            )
+            return Error(Exit(status: 65))
+        }
+    }
+    let Ok(take text) = report(b) else {
+        let _ = stderr.write(err, "liveness did not settle\n")
+        return Error(Exit(status: 70))
+    }
+    stdout.write(out, text) ?=> |_| Exit(status: 74)
+    Ok(())
+}

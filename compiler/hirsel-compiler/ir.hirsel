@@ -1,0 +1,339 @@
+// A body's compact tables: plain IDs, offset/length ranges into shared pools, and raw
+// operations whose operand roles are decoded here, never stored.
+//
+// Names are values, then addresses: value `v` is name `v`, address `a` is name
+// `values + a`. A block's instructions are the range `insts` of the body's instruction
+// table, so an instruction's index in that table is its site index.
+
+pub type ValueId: key {
+    id: u32
+}
+
+pub type AddressId: key {
+    id: u32
+}
+
+pub type BlockId: key {
+    id: u32
+}
+
+pub type EdgeId: key {
+    id: u32
+}
+
+pub type SlotId: key {
+    id: u32
+}
+
+pub type CallId: key {
+    id: u32
+}
+
+// `len` entries of a pool starting at `start`.
+pub type Range {
+    start: u32,
+    len: u32
+}
+
+pub type AddressBase = SlotBase(SlotId) | ValueBase(ValueId) | BaseAddress(AddressId)
+
+pub type Step = Field(u32) | Index(ValueId) | Element(ValueId) | Byte(ValueId) | Deref
+
+// An address: its base and its steps, a range of `Body.steps`.
+pub type AddressRow {
+    base: AddressBase,
+    steps: Range
+}
+
+pub type BinaryOp = Add | Sub | Mul | Div | Rem | Shl | Shr | BitAnd | BitOr | BitXor | Min | Max
+
+pub type CompareOp = Eq | Ne | Lt | Le | Gt | Ge
+
+// A runtime operation is named by its spelling, a range of `Body.spelling`.
+pub type Callee = Direct(u32) | Indirect(ValueId) | Closure(AddressId) | Runtime(Range)
+
+pub type Arg = ByValue(ValueId) | ByAddress(AddressId)
+
+// A call: its arguments (a range of `Body.args`), its results (a range of `Body.pool`)
+// and the block its failure continues in.
+pub type CallRow {
+    callee: Callee,
+    args: Range,
+    results: Range,
+    fail: Option[BlockId]
+}
+
+pub type Inst =
+    Const(result: ValueId, bits: u64)
+    | Binary(op: BinaryOp, result: ValueId, left: ValueId, right: ValueId, fail: Option[BlockId])
+    | Place(address: AddressId, fail: Option[BlockId])
+    | Read(result: ValueId, address: AddressId)
+    | Store(address: AddressId, value: ValueId)
+    | Drop(address: AddressId, fail: Option[BlockId])
+    | Tick(fail: Option[BlockId])
+    | Call(call: CallId)
+
+// An edge: its target and its arguments, a range of `Body.pool`.
+pub type Edge {
+    target: BlockId,
+    args: Range
+}
+
+pub type Arm {
+    key: u64,
+    edge: EdgeId
+}
+
+pub type Cause =
+    Bounds
+    | Unwrap(Option[AddressId])
+    | Fail(AddressId)
+    | Assert(op: CompareOp, text: AddressId, left: AddressId, right: AddressId)
+    | Capacity(requested: ValueId, available: ValueId)
+
+pub type Terminator =
+    Jump(EdgeId)
+    | Branch(condition: ValueId, yes: EdgeId, no: EdgeId)
+    | Switch(value: ValueId, arms: Range, otherwise: EdgeId)
+    | Raise(cause: Cause, cleanup: Option[BlockId])
+    | Return(Range)
+    | Propagate
+    | Unreachable
+
+// A block: its parameters (a range of `Body.pool`), its instructions (a range of
+// `Body.insts`) and its terminator.
+pub type Block {
+    params: Range,
+    insts: Range,
+    term: Terminator
+}
+
+pub type Body {
+    values: u32,
+    addresses: List[AddressRow],
+    steps: List[Step],
+    blocks: List[Block],
+    insts: List[Inst],
+    calls: List[CallRow],
+    edges: List[Edge],
+    arms: List[Arm],
+    pool: List[ValueId],
+    args: List[Arg],
+    spelling: String,
+}
+
+pub fn empty() -> Body {
+    Body(
+        values: 0,
+        addresses: list.new(),
+        steps: list.new(),
+        blocks: list.new(),
+        insts: list.new(),
+        calls: list.new(),
+        edges: list.new(),
+        arms: list.new(),
+        pool: list.new(),
+        args: list.new(),
+        spelling: string.new(),
+    )
+}
+
+// The number of names: values, then addresses.
+pub fn names(b: Body) -> u64 {
+    int.widen(b.values) + list.len(b.addresses)
+}
+
+pub fn value_name(v: ValueId) -> u64 {
+    int.widen(v.id)
+}
+
+pub fn address_name(b: Body, a: AddressId) -> u64 {
+    int.widen(b.values) + int.widen(a.id)
+}
+
+// The end of a range, which a loaded body keeps within its pool.
+pub fn end(r: Range) -> u64 {
+    int.widen(r.start) + int.widen(r.len)
+}
+
+pub fn param(b: Body, block: u64, i: u64) -> ValueId {
+    b.pool[int.widen(b.blocks[block].params.start) + i]
+}
+
+// The block an instruction's failure continues in.
+pub fn fail_of(b: Body, inst: Inst) -> Option[BlockId] {
+    match inst {
+        Binary(fail: f, ..) => f,
+        Place(fail: f, ..) => f,
+        Drop(fail: f, ..) => f,
+        Tick(fail: f) => f,
+        Call(call: c) => b.calls[int.widen(c.id)].fail,
+        Const(..) => None,
+        Read(..) => None,
+        Store(..) => None,
+    }
+}
+
+// Whether a runtime operation's spelling is `word`.
+pub fn spelled(b: Body, r: Range, word: String) -> bool {
+    let have = string.as_bytes(b.spelling)
+    let w = string.as_bytes(word)
+    if int.widen(r.len) != string.byte_len(word) {
+        return false
+    }
+    for i in 0u64 .. int.widen(r.len) {
+        if have[int.widen(r.start) + i] != w[i] {
+            return false
+        }
+    }
+    true
+}
+
+// Whether instruction `k` opens a handler: a catch stays first in its block, and no
+// task is suspended at it.
+pub fn opens_handler(b: Body, k: u64) -> bool {
+    match b.insts[k] {
+        Call(call: c) => match b.calls[int.widen(c.id)].callee {
+            Runtime(r) => spelled(b, r, "isolate_catch"),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+// The names an instruction uses and defines, appended to `uses` and `defs`: an
+// address's base and step operands, a call's callee, arguments and results.
+pub fn operands(b: Body, inst: Inst, mut uses: List[u64], mut defs: List[u64]) {
+    match inst {
+        Const(result: r, ..) => list.push(mut defs, value_name(r)),
+        Binary(result: r, left: l, right: x, ..) => {
+            list.push(mut uses, value_name(l))
+            list.push(mut uses, value_name(x))
+            list.push(mut defs, value_name(r))
+        }
+        Place(address: a, ..) => {
+            address_operands(b, a, mut uses)
+            list.push(mut defs, address_name(b, a))
+        }
+        Read(result: r, address: a) => {
+            list.push(mut uses, address_name(b, a))
+            list.push(mut defs, value_name(r))
+        }
+        Store(address: a, value: v) => {
+            list.push(mut uses, address_name(b, a))
+            list.push(mut uses, value_name(v))
+        }
+        Drop(address: a, ..) => list.push(mut uses, address_name(b, a)),
+        Tick(..) => {}
+        Call(call: c) => {
+            let row = b.calls[int.widen(c.id)]
+            match row.callee {
+                Indirect(v) => list.push(mut uses, value_name(v)),
+                Closure(a) => list.push(mut uses, address_name(b, a)),
+                Direct(_) => {}
+                Runtime(_) => {}
+            }
+            for i in int.widen(row.args.start) .. end(row.args) {
+                match b.args[i] {
+                    ByValue(v) => list.push(mut uses, value_name(v)),
+                    ByAddress(a) => list.push(mut uses, address_name(b, a)),
+                }
+            }
+            for i in int.widen(row.results.start) .. end(row.results) {
+                list.push(mut defs, value_name(b.pool[i]))
+            }
+        }
+    }
+}
+
+// The names an address's evaluation reads: its base value or base address and the
+// values of its index, element and byte steps.
+pub fn address_operands(b: Body, a: AddressId, mut uses: List[u64]) {
+    let row = b.addresses[int.widen(a.id)]
+    match row.base {
+        SlotBase(_) => {}
+        ValueBase(v) => list.push(mut uses, value_name(v)),
+        BaseAddress(x) => list.push(mut uses, address_name(b, x)),
+    }
+    for i in int.widen(row.steps.start) .. end(row.steps) {
+        match b.steps[i] {
+            Index(v) => list.push(mut uses, value_name(v)),
+            Element(v) => list.push(mut uses, value_name(v)),
+            Byte(v) => list.push(mut uses, value_name(v)),
+            Field(_) => {}
+            Deref => {}
+        }
+    }
+}
+
+fn edge_args(b: Body, e: EdgeId, mut uses: List[u64]) {
+    let edge = b.edges[int.widen(e.id)]
+    for i in int.widen(edge.args.start) .. end(edge.args) {
+        list.push(mut uses, value_name(b.pool[i]))
+    }
+}
+
+// The names block `block`'s terminator uses: its condition or scrutinee, its edges'
+// arguments, its results, a raise cause's addresses or values.
+pub fn terminator_uses(b: Body, block: u64, mut uses: List[u64]) {
+    match b.blocks[block].term {
+        Jump(e) => edge_args(b, e, mut uses),
+        Branch(condition: c, yes: y, no: n) => {
+            list.push(mut uses, value_name(c))
+            edge_args(b, y, mut uses)
+            edge_args(b, n, mut uses)
+        }
+        Switch(value: v, arms: arms, otherwise: o) => {
+            list.push(mut uses, value_name(v))
+            for i in int.widen(arms.start) .. end(arms) {
+                edge_args(b, b.arms[i].edge, mut uses)
+            }
+            edge_args(b, o, mut uses)
+        }
+        Raise(cause: cause, ..) => match cause {
+            Fail(a) => list.push(mut uses, address_name(b, a)),
+            Unwrap(Some(a)) => list.push(mut uses, address_name(b, a)),
+            Assert(text: t, left: l, right: r, ..) => {
+                list.push(mut uses, address_name(b, t))
+                list.push(mut uses, address_name(b, l))
+                list.push(mut uses, address_name(b, r))
+            }
+            Capacity(requested: q, available: a) => {
+                list.push(mut uses, value_name(q))
+                list.push(mut uses, value_name(a))
+            }
+            Unwrap(None) => {}
+            Bounds => {}
+        },
+        Return(r) => {
+            for i in int.widen(r.start) .. end(r) {
+                list.push(mut uses, value_name(b.pool[i]))
+            }
+        }
+        Propagate => {}
+        Unreachable => {}
+    }
+}
+
+// The blocks control leaves block `block` for through its terminator: its edges'
+// targets, every switch arm and the default, a raise's cleanup.
+pub fn successors(b: Body, block: u64, mut out: List[u64]) {
+    match b.blocks[block].term {
+        Jump(e) => list.push(mut out, int.widen(b.edges[int.widen(e.id)].target.id)),
+        Branch(yes: y, no: n, ..) => {
+            list.push(mut out, int.widen(b.edges[int.widen(y.id)].target.id))
+            list.push(mut out, int.widen(b.edges[int.widen(n.id)].target.id))
+        }
+        Switch(arms: arms, otherwise: o, ..) => {
+            for i in int.widen(arms.start) .. end(arms) {
+                list.push(mut out, int.widen(b.edges[int.widen(b.arms[i].edge.id)].target.id))
+            }
+            list.push(mut out, int.widen(b.edges[int.widen(o.id)].target.id))
+        }
+        Raise(cleanup: Some(c), ..) => list.push(mut out, int.widen(c.id)),
+        Raise(cleanup: None, ..) => {}
+        Return(_) => {}
+        Propagate => {}
+        Unreachable => {}
+    }
+}

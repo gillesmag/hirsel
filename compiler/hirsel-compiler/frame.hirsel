@@ -1,0 +1,189 @@
+// What a suspension keeps, read off the live sets: the capture frame of a body, where
+// each name live across a site has a home, and the resume plan, which evaluates every
+// address live across a site again from entry values or refuses the body.
+
+// A frame's site word and parent link come first.
+pub const HOMES: u64 = 16
+
+pub const NO_HOME: u64 = 18446744073709551615
+
+// Where a body's capture frame keeps what, in bytes from the frame's start. Every name
+// takes one 8-byte word. `saved[at[i]]` are the names live across `sites[i]` and
+// defined before it, ascending.
+pub type Frame {
+    size: u64,
+    homes: List[u64],
+    sites: List[u64],
+    saved: List[u64],
+    at: List[ir.Range]
+}
+
+// A body's sites: every call and every `step`. The catch that opens a handler is not
+// one.
+pub fn sites(b: ir.Body) -> List[bool] {
+    let mut wanted: List[bool] = list.new()
+    for k in 0u64 .. list.len(b.insts) {
+        let site = match b.insts[k] {
+            ir.Call(..) => !ir.opens_handler(b, k),
+            ir.Tick(..) => true,
+            _ => false,
+        }
+        list.push(mut wanted, site)
+    }
+    wanted
+}
+
+fn range(start: u64, stop: u64) -> ir.Range {
+    ir.Range(start: int.narrow(start), len: int.narrow(stop - start))
+}
+
+pub fn frame(b: ir.Body) -> Result[Frame, liveness.LiveError] {
+    let live = liveness.live_after(b, sites(b))?
+    let names = live.names
+    let mut kept: List[bool] = list.new()
+    list.fill(mut kept, names, false)
+    let mut saved: List[u64] = list.new()
+    let mut at: List[ir.Range] = list.new()
+    let mut uses: List[u64] = list.new()
+    let mut defs: List[u64] = list.new()
+    for i in 0u64 .. list.len(live.sites) {
+        let k = live.sites[i]
+        list.clear(mut uses)
+        list.clear(mut defs)
+        ir.operands(b, b.insts[k], mut uses, mut defs)
+        let start = list.len(saved)
+        for name in 0u64 .. names {
+            if liveness.has(live.rows, i * live.words, name) && !contains(defs, name) {
+                list.push(mut saved, name)
+                kept[name] = true
+            }
+        }
+        list.push(mut at, range(start, list.len(saved)))
+    }
+    let mut homes: List[u64] = list.new()
+    list.fill(mut homes, names, NO_HOME)
+    let mut size = HOMES
+    for name in 0u64 .. names {
+        if kept[name] {
+            homes[name] = size
+            size += 8
+        }
+    }
+    Ok(Frame(
+        size: size,
+        homes: take homes,
+        sites: clone(live.sites),
+        saved: take saved,
+        at: take at,
+    ))
+}
+
+fn contains(xs: List[u64], x: u64) -> bool {
+    for i in 0u64 .. list.len(xs) {
+        if xs[i] == x {
+            return true
+        }
+    }
+    false
+}
+
+pub type ResumeError = Liveness(liveness.LiveError) | LiveAddress(site: u64, address: ir.AddressId)
+
+// The addresses each site's resume evaluates again, bases first: `again[at[i]]` for
+// `sites[i]`.
+pub type Resume {
+    sites: List[u64],
+    again: List[ir.AddressId],
+    at: List[ir.Range]
+}
+
+// The values a resume can compute from entry: the entry block's parameters and
+// constants.
+fn entry_values(b: ir.Body) -> List[bool] {
+    let mut entry: List[bool] = list.new()
+    list.fill(mut entry, int.widen(b.values), false)
+    let params = b.blocks[0].params
+    for p in 0u64 .. int.widen(params.len) {
+        entry[ir.value_name(ir.param(b, 0, p))] = true
+    }
+    for k in 0u64 .. list.len(b.insts) {
+        match b.insts[k] {
+            ir.Const(result: r, ..) => {
+                entry[ir.value_name(r)] = true
+            }
+            _ => {}
+        }
+    }
+    entry
+}
+
+fn derefs(b: ir.Body, a: ir.AddressId) -> bool {
+    let steps = b.addresses[int.widen(a.id)].steps
+    for i in int.widen(steps.start) .. ir.end(steps) {
+        match b.steps[i] {
+            ir.Deref => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+// An address needed after a site is evaluated again at the resume, under its own name,
+// from entry values alone; one that reads through a pointer, or needs a value computed
+// after entry, keeps the body from resuming.
+pub fn resume(b: ir.Body) -> Result[Resume, ResumeError] {
+    let live = liveness.live_after(b, sites(b)) ?=> Liveness
+    let entry = entry_values(b)
+    let values: u64 = int.widen(b.values)
+    let mut again: List[ir.AddressId] = list.new()
+    let mut at: List[ir.Range] = list.new()
+    let mut chain: List[ir.AddressId] = list.new()
+    let mut operands: List[u64] = list.new()
+    for i in 0u64 .. list.len(live.sites) {
+        let k = live.sites[i]
+        let start = list.len(again)
+        for name in values .. live.names {
+            if !liveness.has(live.rows, i * live.words, name) {
+                continue
+            }
+            // Walk the chain down to its root: each base is an earlier address, so the
+            // walk takes at most `name - values + 1` steps.
+            list.clear(mut chain)
+            let mut x = Some(ir.AddressId(id: int.narrow(name - values)))
+            loop {
+                let Some(y) = x else {
+                    break
+                }
+                if derefs(b, y) {
+                    return Error(LiveAddress(site: k, address: y))
+                }
+                list.clear(mut operands)
+                ir.address_operands(b, y, mut operands)
+                x = None
+                for j in 0u64 .. list.len(operands) {
+                    let n = operands[j]
+                    if n >= values {
+                        x = Some(ir.AddressId(id: int.narrow(n - values)))
+                    } else if !entry[n] {
+                        return Error(LiveAddress(site: k, address: y))
+                    }
+                }
+                list.push(mut chain, y)
+            }
+            for j in 0u64 .. list.len(chain) {
+                let y = chain[list.len(chain) - 1 - j]
+                let mut seen = false
+                for m in start .. list.len(again) {
+                    if again[m] == y {
+                        seen = true
+                    }
+                }
+                if !seen {
+                    list.push(mut again, y)
+                }
+            }
+        }
+        list.push(mut at, range(start, list.len(again)))
+    }
+    Ok(Resume(sites: clone(live.sites), again: take again, at: take at))
+}

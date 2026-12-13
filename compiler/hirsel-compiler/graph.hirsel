@@ -1,0 +1,1023 @@
+// The canonical raw-graph text of a body, read by `parse` and written by `print`.
+//
+// It is the body grammar of the CoreIR text form with types, anchors and cold marks
+// left out: raw operations, edges, failure continuations, operands, block parameters,
+// switch defaults and cleanup, and nothing computed from them. GRAPH.md is the full
+// grammar. `parse` accepts exactly the bytes `print` writes for the body it returns.
+
+pub type GraphFault: key =
+    BadHeader
+    | Expected
+    | BadName
+    | BadNumber
+    | UnknownOperation
+    | OutOfOrder
+    | OutOfRange
+    | MissingTerminator
+    | NoBlocks
+    | TooLarge
+    | NotCanonical
+
+// What `parse` refused, at a 1-based line.
+pub type GraphError {
+    line: u64,
+    fault: GraphFault
+}
+
+pub fn fault_name(f: GraphFault) -> String {
+    match f {
+        BadHeader => "bad header",
+        Expected => "unexpected token",
+        BadName => "bad name",
+        BadNumber => "bad number",
+        UnknownOperation => "unknown operation",
+        OutOfOrder => "out of order",
+        OutOfRange => "out of range",
+        MissingTerminator => "missing terminator",
+        NoBlocks => "no blocks",
+        TooLarge => "too large",
+        NotCanonical => "not canonical",
+    }
+}
+
+type Tok {
+    start: u64,
+    stop: u64
+}
+
+type Cursor {
+    toks: List[Tok],
+    at: u64,
+    line: u64
+}
+
+const MAX_ID: u64 = 4294967294
+
+fn fault(c: Cursor, f: GraphFault) -> GraphError {
+    GraphError(line: c.line, fault: f)
+}
+
+fn single(x: u8) -> bool {
+    x == 40 || x == 41 || x == 44 || x == 91 || x == 93 || x == 58 || x == 61 || x == 38
+}
+
+// The tokens of `src[lo..hi]`: punctuation one byte each, `->` as one, and runs of
+// other non-space bytes.
+fn tokens(src: String, lo: u64, hi: u64, mut out: List[Tok]) {
+    let s = string.as_bytes(src)
+    let mut at = lo
+    while at < hi {
+        let x = s[at]
+        if x == 32 {
+            at += 1
+        } else if single(x) {
+            list.push(mut out, Tok(start: at, stop: at + 1))
+            at += 1
+        } else if x == 45 && at + 1 < hi && s[at + 1] == 62 {
+            list.push(mut out, Tok(start: at, stop: at + 2))
+            at += 2
+        } else {
+            let start = at
+            while at < hi && s[at] != 32 && !single(s[at]) {
+                at += 1
+            }
+            list.push(mut out, Tok(start: start, stop: at))
+        }
+    }
+}
+
+fn is(src: String, c: Cursor, w: String) -> bool {
+    if c.at >= list.len(c.toks) {
+        return false
+    }
+    let t = c.toks[c.at]
+    let s = string.as_bytes(src)
+    let b = string.as_bytes(w)
+    if t.stop - t.start != string.byte_len(w) {
+        return false
+    }
+    for i in 0u64 .. string.byte_len(w) {
+        if s[t.start + i] != b[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn eat(src: String, mut c: Cursor, w: String) -> bool {
+    if is(src, c, w) {
+        c.at += 1
+        true
+    } else {
+        false
+    }
+}
+
+fn expect(src: String, mut c: Cursor, w: String) -> Result[(), GraphError] {
+    if eat(src, mut c, w) {
+        Ok(())
+    } else {
+        Error(fault(c, Expected))
+    }
+}
+
+fn done(c: Cursor) -> Result[(), GraphError] {
+    if c.at == list.len(c.toks) {
+        Ok(())
+    } else {
+        Error(fault(c, Expected))
+    }
+}
+
+// A decimal number at `s[lo..hi]` within `limit`, without a leading zero.
+fn digits(s: View[Bytes], lo: u64, hi: u64, limit: u64) -> Option[u64] {
+    if lo >= hi || (s[lo] == 48 && hi - lo > 1) {
+        return None
+    }
+    let mut value = 0u64
+    for i in lo .. hi {
+        let Some(d) = int.ascii_digit(s[i], 10) else {
+            return None
+        }
+        let Some(next) = int.accumulate_digit(value, 10, d, limit) else {
+            return None
+        }
+        value = next
+    }
+    Some(value)
+}
+
+fn num(src: String, mut c: Cursor) -> Result[u64, GraphError] {
+    if c.at >= list.len(c.toks) {
+        return Error(fault(c, Expected))
+    }
+    let t = c.toks[c.at]
+    match digits(string.as_bytes(src), t.start, t.stop, 18446744073709551615) {
+        Some(v) => {
+            c.at += 1
+            Ok(v)
+        }
+        None => Error(fault(c, BadNumber)),
+    }
+}
+
+// An ID spelled `prefix` then its number, as in `v12`, `a0` or `closure.a3`.
+fn id_after(src: String, mut c: Cursor, prefix: String) -> Result[u32, GraphError] {
+    if c.at >= list.len(c.toks) {
+        return Error(fault(c, Expected))
+    }
+    let t = c.toks[c.at]
+    let s = string.as_bytes(src)
+    let p = string.as_bytes(prefix)
+    let n = string.byte_len(prefix)
+    if t.stop - t.start <= n {
+        return Error(fault(c, BadName))
+    }
+    for i in 0u64 .. n {
+        if s[t.start + i] != p[i] {
+            return Error(fault(c, BadName))
+        }
+    }
+    match digits(s, t.start + n, t.stop, MAX_ID) {
+        Some(v) => {
+            c.at += 1
+            Ok(int.narrow(v))
+        }
+        None => Error(fault(c, BadName)),
+    }
+}
+
+fn starts(src: String, c: Cursor, prefix: String) -> bool {
+    if c.at >= list.len(c.toks) {
+        return false
+    }
+    let t = c.toks[c.at]
+    let s = string.as_bytes(src)
+    let p = string.as_bytes(prefix)
+    if t.stop - t.start <= string.byte_len(prefix) {
+        return false
+    }
+    for i in 0u64 .. string.byte_len(prefix) {
+        if s[t.start + i] != p[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn value(src: String, mut c: Cursor, b: ir.Body) -> Result[ir.ValueId, GraphError] {
+    let id = id_after(src, mut c, "v")?
+    if id >= b.values {
+        return Error(fault(c, OutOfRange))
+    }
+    Ok(ir.ValueId(id: id))
+}
+
+fn address(src: String, mut c: Cursor, b: ir.Body) -> Result[ir.AddressId, GraphError] {
+    let id = id_after(src, mut c, "a")?
+    if int.widen(id) >= list.len(b.addresses) {
+        return Error(fault(c, OutOfRange))
+    }
+    Ok(ir.AddressId(id: id))
+}
+
+// A block is named before it is declared; `check_blocks` bounds every name.
+fn block(src: String, mut c: Cursor) -> Result[ir.BlockId, GraphError] {
+    Ok(ir.BlockId(id: id_after(src, mut c, "b")?))
+}
+
+fn fail(src: String, mut c: Cursor) -> Result[Option[ir.BlockId], GraphError] {
+    if eat(src, mut c, "fail") {
+        Ok(Some(block(src, mut c)?))
+    } else {
+        Ok(None)
+    }
+}
+
+fn count(c: Cursor, n: u64) -> Result[u32, GraphError] {
+    match (int.try_narrow(n) : Option[u32]) {
+        Some(x) => Ok(x),
+        None => Error(fault(c, TooLarge)),
+    }
+}
+
+// A range of the pool from `start` to its current end.
+fn pool_range(c: Cursor, b: ir.Body, start: u64) -> Result[ir.Range, GraphError] {
+    Ok(ir.Range(start: count(c, start)?, len: count(c, list.len(b.pool) - start)?))
+}
+
+// `( v, v )` into the pool; nothing when no `(` follows.
+fn values(
+    src: String,
+    mut c: Cursor,
+    mut b: ir.Body,
+    required: bool,
+) -> Result[ir.Range, GraphError] {
+    let start = list.len(b.pool)
+    if !eat(src, mut c, "(") {
+        if required {
+            return Error(fault(c, Expected))
+        }
+        return pool_range(c, b, start)
+    }
+    if !eat(src, mut c, ")") {
+        loop {
+            let v = value(src, mut c, b)?
+            list.push(mut b.pool, v)
+            if eat(src, mut c, ")") {
+                break
+            }
+            expect(src, mut c, ",")?
+        }
+    }
+    pool_range(c, b, start)
+}
+
+fn edge(src: String, mut c: Cursor, mut b: ir.Body) -> Result[ir.EdgeId, GraphError] {
+    let target = block(src, mut c)?
+    let args = values(src, mut c, mut b, false)?
+    let id = count(c, list.len(b.edges))?
+    list.push(mut b.edges, ir.Edge(target: target, args: args))
+    Ok(ir.EdgeId(id: id))
+}
+
+fn address_line(src: String, mut c: Cursor, mut b: ir.Body) -> Result[(), GraphError] {
+    let own = id_after(src, mut c, "a")?
+    if int.widen(own) != list.len(b.addresses) {
+        return Error(fault(c, OutOfOrder))
+    }
+    expect(src, mut c, "=")?
+    let base = if starts(src, c, "s") {
+        ir.SlotBase(ir.SlotId(id: id_after(src, mut c, "s")?))
+    } else if starts(src, c, "v") {
+        ir.ValueBase(value(src, mut c, b)?)
+    } else {
+        // An address is based only on an earlier one, so every chain ends.
+        let x = id_after(src, mut c, "a")?
+        if x >= own {
+            return Error(fault(c, OutOfRange))
+        }
+        ir.BaseAddress(ir.AddressId(id: x))
+    }
+    let start = list.len(b.steps)
+    while c.at < list.len(c.toks) {
+        let step = if eat(src, mut c, "field") {
+            let k = num(src, mut c)?
+            ir.Field(count(c, k)?)
+        } else if eat(src, mut c, "index") {
+            ir.Index(value(src, mut c, b)?)
+        } else if eat(src, mut c, "element") {
+            ir.Element(value(src, mut c, b)?)
+        } else if eat(src, mut c, "byte") {
+            ir.Byte(value(src, mut c, b)?)
+        } else if eat(src, mut c, "deref") {
+            ir.Deref
+        } else {
+            return Error(fault(c, UnknownOperation))
+        }
+        list.push(mut b.steps, step)
+    }
+    let steps = ir.Range(start: count(c, start)?, len: count(c, list.len(b.steps) - start)?)
+    list.push(mut b.addresses, ir.AddressRow(base: base, steps: steps))
+    Ok(())
+}
+
+fn binary_op(src: String, c: Cursor) -> Option[ir.BinaryOp] {
+    if is(src, c, "add") {
+        Some(ir.Add)
+    } else if is(src, c, "sub") {
+        Some(ir.Sub)
+    } else if is(src, c, "mul") {
+        Some(ir.Mul)
+    } else if is(src, c, "div") {
+        Some(ir.Div)
+    } else if is(src, c, "rem") {
+        Some(ir.Rem)
+    } else if is(src, c, "shl") {
+        Some(ir.Shl)
+    } else if is(src, c, "shr") {
+        Some(ir.Shr)
+    } else if is(src, c, "bitand") {
+        Some(ir.BitAnd)
+    } else if is(src, c, "bitor") {
+        Some(ir.BitOr)
+    } else if is(src, c, "bitxor") {
+        Some(ir.BitXor)
+    } else if is(src, c, "min") {
+        Some(ir.Min)
+    } else if is(src, c, "max") {
+        Some(ir.Max)
+    } else {
+        None
+    }
+}
+
+fn compare_op(src: String, c: Cursor) -> Option[ir.CompareOp] {
+    if is(src, c, "eq") {
+        Some(ir.Eq)
+    } else if is(src, c, "ne") {
+        Some(ir.Ne)
+    } else if is(src, c, "lt") {
+        Some(ir.Lt)
+    } else if is(src, c, "le") {
+        Some(ir.Le)
+    } else if is(src, c, "gt") {
+        Some(ir.Gt)
+    } else if is(src, c, "ge") {
+        Some(ir.Ge)
+    } else {
+        None
+    }
+}
+
+fn runtime_name(src: String, mut c: Cursor, mut b: ir.Body) -> Result[ir.Range, GraphError] {
+    let t = c.toks[c.at]
+    let s = string.as_bytes(src)
+    let start = string.byte_len(b.spelling)
+    if t.stop - t.start == 3 {
+        return Error(fault(c, BadName))
+    }
+    for i in t.start + 3 .. t.stop {
+        let x = s[i]
+        if !((x >= 97 && x <= 122) || (x >= 48 && x <= 57) || x == 95) {
+            return Error(fault(c, BadName))
+        }
+    }
+    string.push(mut b.spelling, string.slice(src, t.start + 3, t.stop))
+    c.at += 1
+    Ok(ir.Range(start: count(c, start)?, len: count(c, t.stop - t.start - 3)?))
+}
+
+fn call(
+    src: String,
+    mut c: Cursor,
+    mut b: ir.Body,
+    results: ir.Range,
+) -> Result[ir.Inst, GraphError] {
+    expect(src, mut c, "call")?
+    let callee = if starts(src, c, "rt.") {
+        ir.Runtime(runtime_name(src, mut c, mut b)?)
+    } else if starts(src, c, "closure.a") {
+        let id = id_after(src, mut c, "closure.a")?
+        if int.widen(id) >= list.len(b.addresses) {
+            return Error(fault(c, OutOfRange))
+        }
+        ir.Closure(ir.AddressId(id: id))
+    } else if starts(src, c, "f") {
+        ir.Direct(id_after(src, mut c, "f")?)
+    } else {
+        ir.Indirect(value(src, mut c, b)?)
+    }
+    expect(src, mut c, "(")?
+    let start = list.len(b.args)
+    if !eat(src, mut c, ")") {
+        loop {
+            let arg = if eat(src, mut c, "&") {
+                ir.ByAddress(address(src, mut c, b)?)
+            } else {
+                ir.ByValue(value(src, mut c, b)?)
+            }
+            list.push(mut b.args, arg)
+            if eat(src, mut c, ")") {
+                break
+            }
+            expect(src, mut c, ",")?
+        }
+    }
+    let args = ir.Range(start: count(c, start)?, len: count(c, list.len(b.args) - start)?)
+    let f = fail(src, mut c)?
+    let id = count(c, list.len(b.calls))?
+    list.push(mut b.calls, ir.CallRow(callee: callee, args: args, results: results, fail: f))
+    Ok(ir.Call(call: ir.CallId(id: id)))
+}
+
+// An instruction line after its indent.
+fn inst(src: String, mut c: Cursor, mut b: ir.Body) -> Result[ir.Inst, GraphError] {
+    if eat(src, mut c, "address") {
+        let a = address(src, mut c, b)?
+        return Ok(ir.Place(address: a, fail: fail(src, mut c)?))
+    }
+    if eat(src, mut c, "store") {
+        let a = address(src, mut c, b)?
+        expect(src, mut c, ",")?
+        return Ok(ir.Store(address: a, value: value(src, mut c, b)?))
+    }
+    if eat(src, mut c, "drop") {
+        let a = address(src, mut c, b)?
+        return Ok(ir.Drop(address: a, fail: fail(src, mut c)?))
+    }
+    if eat(src, mut c, "step") {
+        return Ok(ir.Tick(fail: fail(src, mut c)?))
+    }
+    if is(src, c, "call") {
+        let none = pool_range(c, b, list.len(b.pool))?
+        return call(src, mut c, mut b, none)
+    }
+    let start = list.len(b.pool)
+    loop {
+        let v = value(src, mut c, b)?
+        list.push(mut b.pool, v)
+        if eat(src, mut c, "=") {
+            break
+        }
+        expect(src, mut c, ",")?
+    }
+    let defs = pool_range(c, b, start)?
+    if is(src, c, "call") {
+        return call(src, mut c, mut b, defs)
+    }
+    // Every other operation has one result, which leaves the pool.
+    if defs.len != 1 {
+        return Error(fault(c, Expected))
+    }
+    let result = b.pool[start]
+    list.truncate(mut b.pool, start)
+    if eat(src, mut c, "const") {
+        return Ok(ir.Const(result: result, bits: num(src, mut c)?))
+    }
+    if eat(src, mut c, "read") {
+        return Ok(ir.Read(result: result, address: address(src, mut c, b)?))
+    }
+    let Some(op) = binary_op(src, c) else {
+        return Error(fault(c, UnknownOperation))
+    }
+    c.at += 1
+    let left = value(src, mut c, b)?
+    expect(src, mut c, ",")?
+    let right = value(src, mut c, b)?
+    Ok(ir.Binary(op: op, result: result, left: left, right: right, fail: fail(src, mut c)?))
+}
+
+fn cause(src: String, mut c: Cursor, b: ir.Body) -> Result[ir.Cause, GraphError] {
+    if eat(src, mut c, "bounds") {
+        return Ok(ir.Bounds)
+    }
+    if eat(src, mut c, "unwrap") {
+        if starts(src, c, "a") {
+            return Ok(ir.Unwrap(Some(address(src, mut c, b)?)))
+        }
+        return Ok(ir.Unwrap(None))
+    }
+    if eat(src, mut c, "fail") {
+        return Ok(ir.Fail(address(src, mut c, b)?))
+    }
+    if eat(src, mut c, "assert") {
+        let Some(op) = compare_op(src, c) else {
+            return Error(fault(c, UnknownOperation))
+        }
+        c.at += 1
+        let text = address(src, mut c, b)?
+        expect(src, mut c, ",")?
+        let left = address(src, mut c, b)?
+        expect(src, mut c, ",")?
+        return Ok(ir.Assert(op: op, text: text, left: left, right: address(src, mut c, b)?))
+    }
+    if eat(src, mut c, "capacity") {
+        let requested = value(src, mut c, b)?
+        expect(src, mut c, ",")?
+        return Ok(ir.Capacity(requested: requested, available: value(src, mut c, b)?))
+    }
+    Error(fault(c, UnknownOperation))
+}
+
+// A terminator line after its indent, or None for an instruction.
+fn terminator(
+    src: String,
+    mut c: Cursor,
+    mut b: ir.Body,
+) -> Result[Option[ir.Terminator], GraphError] {
+    if eat(src, mut c, "jump") {
+        return Ok(Some(ir.Jump(edge(src, mut c, mut b)?)))
+    }
+    if eat(src, mut c, "branch") {
+        let condition = value(src, mut c, b)?
+        expect(src, mut c, ",")?
+        let yes = edge(src, mut c, mut b)?
+        expect(src, mut c, ",")?
+        return Ok(Some(ir.Branch(condition: condition, yes: yes, no: edge(src, mut c, mut b)?)))
+    }
+    if eat(src, mut c, "switch") {
+        let scrutinee = value(src, mut c, b)?
+        expect(src, mut c, "[")?
+        let start = list.len(b.arms)
+        if !eat(src, mut c, "]") {
+            loop {
+                let key = num(src, mut c)?
+                expect(src, mut c, "->")?
+                let e = edge(src, mut c, mut b)?
+                list.push(mut b.arms, ir.Arm(key: key, edge: e))
+                if eat(src, mut c, "]") {
+                    break
+                }
+                expect(src, mut c, ",")?
+            }
+        }
+        let arms = ir.Range(start: count(c, start)?, len: count(c, list.len(b.arms) - start)?)
+        expect(src, mut c, "else")?
+        return Ok(Some(ir.Switch(
+            value: scrutinee,
+            arms: arms,
+            otherwise: edge(src, mut c, mut b)?,
+        )))
+    }
+    if eat(src, mut c, "raise") {
+        let why = cause(src, mut c, b)?
+        let cleanup = if eat(src, mut c, "cleanup") {
+            Some(block(src, mut c)?)
+        } else {
+            None
+        }
+        return Ok(Some(ir.Raise(cause: why, cleanup: cleanup)))
+    }
+    if eat(src, mut c, "return") {
+        let start = list.len(b.pool)
+        if c.at < list.len(c.toks) {
+            loop {
+                let v = value(src, mut c, b)?
+                list.push(mut b.pool, v)
+                if !eat(src, mut c, ",") {
+                    break
+                }
+            }
+        }
+        return Ok(Some(ir.Return(pool_range(c, b, start)?)))
+    }
+    if eat(src, mut c, "propagate") {
+        return Ok(Some(ir.Propagate))
+    }
+    if eat(src, mut c, "unreachable") {
+        return Ok(Some(ir.Unreachable))
+    }
+    Ok(None)
+}
+
+fn bounded(id: Option[ir.BlockId], blocks: u64) -> bool {
+    match id {
+        Some(x) => int.widen(x.id) < blocks,
+        None => true,
+    }
+}
+
+// Every block a loaded body names exists.
+fn check_blocks(b: ir.Body) -> bool {
+    let n = list.len(b.blocks)
+    for i in 0u64 .. list.len(b.edges) {
+        if int.widen(b.edges[i].target.id) >= n {
+            return false
+        }
+    }
+    for i in 0u64 .. list.len(b.calls) {
+        if !bounded(b.calls[i].fail, n) {
+            return false
+        }
+    }
+    for i in 0u64 .. list.len(b.insts) {
+        match b.insts[i] {
+            ir.Binary(fail: f, ..) => if !bounded(f, n) {
+                return false
+            },
+            ir.Place(fail: f, ..) => if !bounded(f, n) {
+                return false
+            },
+            ir.Drop(fail: f, ..) => if !bounded(f, n) {
+                return false
+            },
+            ir.Tick(fail: f) => if !bounded(f, n) {
+                return false
+            },
+            _ => {}
+        }
+    }
+    for i in 0u64 .. n {
+        match b.blocks[i].term {
+            ir.Raise(cleanup: c, ..) => if !bounded(c, n) {
+                return false
+            },
+            _ => {}
+        }
+    }
+    true
+}
+
+// The body a canonical raw graph describes.
+pub fn parse(src: String) -> Result[ir.Body, GraphError] {
+    let total = string.byte_len(src)
+    if total > MAX_ID {
+        return Error(GraphError(line: 0, fault: TooLarge))
+    }
+    let s = string.as_bytes(src)
+    if total == 0 || s[total - 1] != 10 {
+        return Error(GraphError(line: 0, fault: NotCanonical))
+    }
+    let mut b = ir.empty()
+    let mut c = Cursor(toks: list.new(), at: 0, line: 0)
+    // The open block: its parameters and its first instruction.
+    let mut open = false
+    let mut params = ir.Range(start: 0, len: 0)
+    let mut first = 0u64
+    let mut lo = 0u64
+    while lo < total {
+        let mut hi = lo
+        while s[hi] != 10 {
+            hi += 1
+        }
+        c.line += 1
+        list.clear(mut c.toks)
+        c.at = 0
+        let indented = hi - lo >= 2 && s[lo] == 32
+        tokens(src, lo, hi, mut c.toks)
+        if c.line == 1 {
+            expect(src, mut c, "graph")?
+            expect(src, mut c, "v1")?
+            done(c)?
+        } else if c.line == 2 {
+            expect(src, mut c, "values")?
+            let n = num(src, mut c)?
+            if n > MAX_ID {
+                return Error(fault(c, TooLarge))
+            }
+            b.values = int.narrow(n)
+            done(c)?
+        } else if indented {
+            if !open {
+                return Error(fault(c, Expected))
+            }
+            match terminator(src, mut c, mut b)? {
+                Some(term) => {
+                    done(c)?
+                    let insts = ir.Range(
+                        start: count(c, first)?,
+                        len: count(c, list.len(b.insts) - first)?,
+                    )
+                    list.push(mut b.blocks, ir.Block(params: params, insts: insts, term: term))
+                    open = false
+                }
+                None => {
+                    let i = inst(src, mut c, mut b)?
+                    done(c)?
+                    let _ = count(c, list.len(b.insts) + 1)?
+                    list.push(mut b.insts, i)
+                }
+            }
+        } else if is(src, c, "addr") {
+            if open || list.len(b.blocks) > 0 {
+                return Error(fault(c, OutOfOrder))
+            }
+            c.at += 1
+            address_line(src, mut c, mut b)?
+        } else {
+            if open {
+                return Error(fault(c, MissingTerminator))
+            }
+            let id = id_after(src, mut c, "b")?
+            if int.widen(id) != list.len(b.blocks) {
+                return Error(fault(c, OutOfOrder))
+            }
+            params = values(src, mut c, mut b, false)?
+            expect(src, mut c, ":")?
+            done(c)?
+            first = list.len(b.insts)
+            open = true
+        }
+        lo = hi + 1
+    }
+    if c.line < 2 {
+        return Error(GraphError(line: c.line, fault: BadHeader))
+    }
+    if open {
+        return Error(fault(c, MissingTerminator))
+    }
+    if list.len(b.blocks) == 0 {
+        return Error(fault(c, NoBlocks))
+    }
+    if !check_blocks(b) {
+        return Error(GraphError(line: 0, fault: OutOfRange))
+    }
+    // One spelling per body: what was read must be what `print` writes.
+    let canonical = print(b)
+    if canonical != src {
+        return Error(GraphError(line: first_difference(src, canonical), fault: NotCanonical))
+    }
+    Ok(take b)
+}
+
+// The 1-based line of the first byte where `a` and `b` differ.
+fn first_difference(a: String, b: String) -> u64 {
+    let x = string.as_bytes(a)
+    let y = string.as_bytes(b)
+    let mut line = 1u64
+    let mut i = 0u64
+    while i < string.byte_len(a) && i < string.byte_len(b) && x[i] == y[i] {
+        if x[i] == 10 {
+            line += 1
+        }
+        i += 1
+    }
+    line
+}
+
+fn v(mut out: String, x: ir.ValueId) {
+    string.push(mut out, "v\(x.id)")
+}
+
+fn a(mut out: String, x: ir.AddressId) {
+    string.push(mut out, "a\(x.id)")
+}
+
+fn pool_list(mut out: String, b: ir.Body, r: ir.Range) {
+    for i in int.widen(r.start) .. ir.end(r) {
+        if i > int.widen(r.start) {
+            string.push(mut out, ", ")
+        }
+        v(mut out, b.pool[i])
+    }
+}
+
+fn print_edge(mut out: String, b: ir.Body, e: ir.EdgeId) {
+    let row = b.edges[int.widen(e.id)]
+    string.push(mut out, "b\(row.target.id)")
+    if row.args.len > 0 {
+        string.push(mut out, "(")
+        pool_list(mut out, b, row.args)
+        string.push(mut out, ")")
+    }
+}
+
+fn print_fail(mut out: String, f: Option[ir.BlockId]) {
+    match f {
+        Some(x) => string.push(mut out, " fail b\(x.id)"),
+        None => {}
+    }
+}
+
+fn binary_name(op: ir.BinaryOp) -> String {
+    match op {
+        ir.Add => "add",
+        ir.Sub => "sub",
+        ir.Mul => "mul",
+        ir.Div => "div",
+        ir.Rem => "rem",
+        ir.Shl => "shl",
+        ir.Shr => "shr",
+        ir.BitAnd => "bitand",
+        ir.BitOr => "bitor",
+        ir.BitXor => "bitxor",
+        ir.Min => "min",
+        ir.Max => "max",
+    }
+}
+
+fn compare_name(op: ir.CompareOp) -> String {
+    match op {
+        ir.Eq => "eq",
+        ir.Ne => "ne",
+        ir.Lt => "lt",
+        ir.Le => "le",
+        ir.Gt => "gt",
+        ir.Ge => "ge",
+    }
+}
+
+fn print_inst(mut out: String, b: ir.Body, inst: ir.Inst) {
+    string.push(mut out, "  ")
+    match inst {
+        ir.Const(result: r, bits: bits) => {
+            v(mut out, r)
+            string.push(mut out, " = const \(bits)")
+        }
+        ir.Binary(op: op, result: r, left: l, right: x, fail: f) => {
+            v(mut out, r)
+            string.push(mut out, " = ")
+            string.push(mut out, binary_name(op))
+            string.push(mut out, " ")
+            v(mut out, l)
+            string.push(mut out, ", ")
+            v(mut out, x)
+            print_fail(mut out, f)
+        }
+        ir.Place(address: x, fail: f) => {
+            string.push(mut out, "address ")
+            a(mut out, x)
+            print_fail(mut out, f)
+        }
+        ir.Read(result: r, address: x) => {
+            v(mut out, r)
+            string.push(mut out, " = read ")
+            a(mut out, x)
+        }
+        ir.Store(address: x, value: y) => {
+            string.push(mut out, "store ")
+            a(mut out, x)
+            string.push(mut out, ", ")
+            v(mut out, y)
+        }
+        ir.Drop(address: x, fail: f) => {
+            string.push(mut out, "drop ")
+            a(mut out, x)
+            print_fail(mut out, f)
+        }
+        ir.Tick(fail: f) => {
+            string.push(mut out, "step")
+            print_fail(mut out, f)
+        }
+        ir.Call(call: id) => {
+            let row = b.calls[int.widen(id.id)]
+            if row.results.len > 0 {
+                pool_list(mut out, b, row.results)
+                string.push(mut out, " = ")
+            }
+            string.push(mut out, "call ")
+            match row.callee {
+                ir.Direct(f) => string.push(mut out, "f\(f)"),
+                ir.Indirect(x) => v(mut out, x),
+                ir.Closure(x) => string.push(mut out, "closure.a\(x.id)"),
+                ir.Runtime(r) => {
+                    string.push(mut out, "rt.")
+                    string.push(mut out, string.slice(b.spelling, int.widen(r.start), ir.end(r)))
+                }
+            }
+            string.push(mut out, " (")
+            for i in int.widen(row.args.start) .. ir.end(row.args) {
+                if i > int.widen(row.args.start) {
+                    string.push(mut out, ", ")
+                }
+                match b.args[i] {
+                    ir.ByValue(x) => v(mut out, x),
+                    ir.ByAddress(x) => {
+                        string.push(mut out, "&")
+                        a(mut out, x)
+                    }
+                }
+            }
+            string.push(mut out, ")")
+            print_fail(mut out, row.fail)
+        }
+    }
+    string.push(mut out, "\n")
+}
+
+fn print_terminator(mut out: String, b: ir.Body, term: ir.Terminator) {
+    string.push(mut out, "  ")
+    match term {
+        ir.Jump(e) => {
+            string.push(mut out, "jump ")
+            print_edge(mut out, b, e)
+        }
+        ir.Branch(condition: x, yes: y, no: n) => {
+            string.push(mut out, "branch ")
+            v(mut out, x)
+            string.push(mut out, ", ")
+            print_edge(mut out, b, y)
+            string.push(mut out, ", ")
+            print_edge(mut out, b, n)
+        }
+        ir.Switch(value: x, arms: arms, otherwise: o) => {
+            string.push(mut out, "switch ")
+            v(mut out, x)
+            string.push(mut out, " [")
+            for i in int.widen(arms.start) .. ir.end(arms) {
+                if i > int.widen(arms.start) {
+                    string.push(mut out, ", ")
+                }
+                string.push(mut out, "\(b.arms[i].key) -> ")
+                print_edge(mut out, b, b.arms[i].edge)
+            }
+            string.push(mut out, "] else ")
+            print_edge(mut out, b, o)
+        }
+        ir.Raise(cause: why, cleanup: cleanup) => {
+            string.push(mut out, "raise ")
+            match why {
+                ir.Bounds => string.push(mut out, "bounds"),
+                ir.Unwrap(None) => string.push(mut out, "unwrap"),
+                ir.Unwrap(Some(x)) => {
+                    string.push(mut out, "unwrap ")
+                    a(mut out, x)
+                }
+                ir.Fail(x) => {
+                    string.push(mut out, "fail ")
+                    a(mut out, x)
+                }
+                ir.Assert(op: op, text: t, left: l, right: r) => {
+                    string.push(mut out, "assert ")
+                    string.push(mut out, compare_name(op))
+                    string.push(mut out, " ")
+                    a(mut out, t)
+                    string.push(mut out, ", ")
+                    a(mut out, l)
+                    string.push(mut out, ", ")
+                    a(mut out, r)
+                }
+                ir.Capacity(requested: q, available: x) => {
+                    string.push(mut out, "capacity ")
+                    v(mut out, q)
+                    string.push(mut out, ", ")
+                    v(mut out, x)
+                }
+            }
+            match cleanup {
+                Some(x) => string.push(mut out, " cleanup b\(x.id)"),
+                None => {}
+            }
+        }
+        ir.Return(r) => {
+            string.push(mut out, "return")
+            if r.len > 0 {
+                string.push(mut out, " ")
+                pool_list(mut out, b, r)
+            }
+        }
+        ir.Propagate => string.push(mut out, "propagate"),
+        ir.Unreachable => string.push(mut out, "unreachable"),
+    }
+    string.push(mut out, "\n")
+}
+
+// The canonical raw-graph text of `b`.
+pub fn print(b: ir.Body) -> String {
+    let mut out = string.new()
+    string.push(mut out, "graph v1\nvalues \(b.values)\n")
+    for i in 0u64 .. list.len(b.addresses) {
+        let row = b.addresses[i]
+        string.push(mut out, "addr a\(i) = ")
+        match row.base {
+            ir.SlotBase(x) => string.push(mut out, "s\(x.id)"),
+            ir.ValueBase(x) => v(mut out, x),
+            ir.BaseAddress(x) => a(mut out, x),
+        }
+        for j in int.widen(row.steps.start) .. ir.end(row.steps) {
+            match b.steps[j] {
+                ir.Field(k) => string.push(mut out, " field \(k)"),
+                ir.Index(x) => {
+                    string.push(mut out, " index ")
+                    v(mut out, x)
+                }
+                ir.Element(x) => {
+                    string.push(mut out, " element ")
+                    v(mut out, x)
+                }
+                ir.Byte(x) => {
+                    string.push(mut out, " byte ")
+                    v(mut out, x)
+                }
+                ir.Deref => string.push(mut out, " deref"),
+            }
+        }
+        string.push(mut out, "\n")
+    }
+    for i in 0u64 .. list.len(b.blocks) {
+        let row = b.blocks[i]
+        string.push(mut out, "b\(i)")
+        if row.params.len > 0 {
+            string.push(mut out, "(")
+            pool_list(mut out, b, row.params)
+            string.push(mut out, ")")
+        }
+        string.push(mut out, ":\n")
+        for k in int.widen(row.insts.start) .. ir.end(row.insts) {
+            print_inst(mut out, b, b.insts[k])
+        }
+        print_terminator(mut out, b, row.term)
+    }
+    out
+}

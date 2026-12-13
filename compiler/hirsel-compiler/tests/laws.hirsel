@@ -1,0 +1,411 @@
+// Liveness, its consumers and the raw-graph loader on small hand-written bodies.
+// Expected sets were worked by hand from each graph; the path oracle checks every
+// other instruction and name by walking paths.
+
+fn load(text: String) -> ir.Body {
+    match graph.parse(text) {
+        Ok(take b) => b,
+        Error(e) => fail("fixture refused at line \(e.line): \(graph.fault_name(e.fault))"),
+    }
+}
+
+fn live_all(b: ir.Body) -> liveness.Live {
+    let mut every: List[bool] = list.new()
+    list.fill(mut every, list.len(b.insts), true)
+    match liveness.live_after(b, every) {
+        Ok(take live) => live,
+        Error(_) => fail("liveness did not settle"),
+    }
+}
+
+// The row after instruction `k` holds exactly `names`, and nothing past the last name.
+fn exact(live: liveness.Live, k: u64, names: List[u64]) -> bool {
+    let Some(base) = liveness.row_of(live, k) else {
+        return false
+    }
+    for n in 0u64 .. live.words * 64 {
+        let want = n < live.names && contains(names, n)
+        if liveness.has(live.rows, base, n) != want {
+            return false
+        }
+    }
+    true
+}
+
+// `s` with its first occurrence of `from` replaced by `to`.
+fn swap(s: String, from: String, to: String) -> String {
+    let n = string.byte_len(from)
+    let len = string.byte_len(s)
+    let mut i = 0u64
+    while i + n <= len {
+        if string.slice(s, i, i + n) == from {
+            let mut out = string.new()
+            string.push(mut out, string.slice(s, 0, i))
+            string.push(mut out, to)
+            string.push(mut out, string.slice(s, i + n, len))
+            return out
+        }
+        i = i + 1
+    }
+    fail("fixture has no \(from)")
+}
+
+fn contains(xs: List[u64], x: u64) -> bool {
+    for i in 0u64 .. list.len(xs) {
+        if xs[i] == x {
+            return true
+        }
+    }
+    false
+}
+
+// Every instruction's row agrees with the path oracle on every name.
+fn agrees(b: ir.Body) -> bool {
+    let live = live_all(b)
+    for k in 0u64 .. list.len(b.insts) {
+        let Some(base) = liveness.row_of(live, k) else {
+            return false
+        }
+        for n in 0u64 .. live.names {
+            if liveness.has(live.rows, base, n) != live_after(b, k, n) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+// A call whose failure block alone reads a0, then an add whose failure block alone
+// reads a1, an address through a pointer. Names: v0..v3 are 0..3, a0 is 4, a1 is 5.
+fn failure_edges() -> String {
+    #|graph v1
+    #|values 4
+    #|addr a0 = v0 field 1
+    #|addr a1 = v0 deref
+    #|b0(v0, v1):
+    #|  address a0
+    #|  address a1
+    #|  v2 = call f1 (v1) fail b1
+    #|  v3 = add v2, v1 fail b2
+    #|  return v3
+    #|b1:
+    #|  raise fail a0
+    #|b2:
+    #|  raise fail a1
+    #|
+}
+
+// b1 jumps to itself with its parameters swapped; its add fails into b2.
+fn cyclic() -> String {
+    #|graph v1
+    #|values 7
+    #|b0(v0, v1):
+    #|  v2 = const 0
+    #|  jump b1(v2, v0)
+    #|b1(v3, v4):
+    #|  v5 = add v3, v1 fail b2
+    #|  step
+    #|  branch v5, b1(v4, v3), b3(v5)
+    #|b2:
+    #|  return v4
+    #|b3(v6):
+    #|  return v6, v1
+    #|
+}
+
+// v2 reaches the switch's default edge and nothing else.
+fn switch_default() -> String {
+    #|graph v1
+    #|values 5
+    #|b0(v0, v1, v2):
+    #|  v3 = call f0 (v0)
+    #|  switch v3 [0 -> b1, 7 -> b2(v0)] else b2(v2)
+    #|b1:
+    #|  return v1
+    #|b2(v4):
+    #|  return v4
+    #|
+}
+
+// a0 is dropped only by the raise's cleanup block.
+fn cleanup() -> String {
+    #|graph v1
+    #|values 2
+    #|addr a0 = s0
+    #|b0(v0, v1):
+    #|  address a0
+    #|  step
+    #|  raise capacity v0, v1 cleanup b1
+    #|b1:
+    #|  drop a0
+    #|  propagate
+    #|
+}
+
+fn zero_values() -> String {
+    #|graph v1
+    #|values 0
+    #|b0:
+    #|  step
+    #|  return
+    #|
+}
+
+// `values` parameters, a step, then a return of those named in `returned`.
+fn wide(values: u64, returned: List[u64]) -> String {
+    let mut out = string.new()
+    string.push(mut out, "graph v1\nvalues \(values)\nb0(")
+    for i in 0u64 .. values {
+        if i > 0 {
+            string.push(mut out, ", ")
+        }
+        string.push(mut out, "v\(i)")
+    }
+    string.push(mut out, "):\n  step\n  return")
+    for i in 0u64 .. list.len(returned) {
+        if i > 0 {
+            string.push(mut out, ",")
+        }
+        string.push(mut out, " v\(returned[i])")
+    }
+    string.push(mut out, "\n")
+    out
+}
+
+fn upto(n: u64) -> List[u64] {
+    let mut xs: List[u64] = list.new()
+    for i in 0u64 .. n {
+        list.push(mut xs, i)
+    }
+    xs
+}
+
+@test
+fn failure_edges_are_live() -> Result[(), ()] {
+    let b = load(failure_edges())
+    let live = live_all(b)
+    // A fallible site's row also holds what its own failure block reads: after the
+    // call, v1 and v2 for the add, a1 for the add's failure and a0 for the call's.
+    // After the add, v3 for the return and a1 for its failure.
+    assert(exact(live, 2, [1u64, 2, 4, 5]))
+    assert(exact(live, 3, [3u64, 5]))
+    assert(exact(live, 1, [1u64, 4, 5]))
+    assert(exact(live, 0, [0u64, 1, 4]))
+    assert(agrees(b))
+    Ok(())
+}
+
+@test
+fn cyclic_parameters_and_self_edges() -> Result[(), ()] {
+    let b = load(cyclic())
+    let live = live_all(b)
+    assert(exact(live, 0, [0u64, 1, 2]))
+    assert(exact(live, 1, [1u64, 3, 4, 5]))
+    assert(exact(live, 2, [1u64, 3, 4, 5]))
+    assert(agrees(b))
+    Ok(())
+}
+
+@test
+fn switch_default_edge() -> Result[(), ()] {
+    let b = load(switch_default())
+    let live = live_all(b)
+    assert(exact(live, 0, [0u64, 1, 2, 3]))
+    assert(agrees(b))
+    Ok(())
+}
+
+@test
+fn cleanup_successor() -> Result[(), ()] {
+    let b = load(cleanup())
+    let live = live_all(b)
+    assert(exact(live, 1, [0u64, 1, 2]))
+    assert(exact(live, 0, [0u64, 1, 2]))
+    assert(agrees(b))
+    let f = match frame.frame(b) {
+        Ok(take f) => f,
+        Error(_) => fail("frame"),
+    }
+    // The step keeps v0, v1 and a0, each in its own word after the site word and link.
+    assert(f.size == 40 && f.homes[0] == 16 && f.homes[1] == 24 && f.homes[2] == 32)
+    Ok(())
+}
+
+@test
+fn zero_names() -> Result[(), ()] {
+    let b = load(zero_values())
+    let live = live_all(b)
+    assert(live.words == 1 && list.len(live.rows) == 1 && live.rows[0] == 0)
+    let f = match frame.frame(b) {
+        Ok(take f) => f,
+        Error(_) => fail("frame"),
+    }
+    assert(f.size == frame.HOMES && list.len(f.homes) == 0 && list.len(f.sites) == 1)
+    assert(f.at[0].len == 0)
+    Ok(())
+}
+
+@test
+fn word_boundaries() -> Result[(), ()] {
+    // 64 names fill one word; the 65th starts a second whose other 63 bits stay clear.
+    let all64 = live_all(load(wide(64, upto(64))))
+    assert(all64.words == 1 && all64.rows[0] == 18446744073709551615)
+    let all65 = live_all(load(wide(65, upto(65))))
+    assert(all65.words == 2 && all65.rows[0] == 18446744073709551615 && all65.rows[1] == 1)
+    let last = load(wide(65, [64u64]))
+    let only = live_all(last)
+    assert(only.rows[0] == 0 && only.rows[1] == 1)
+    assert(agrees(last))
+    let edge = load(wide(65, [63u64, 64]))
+    let pair = live_all(edge)
+    assert(pair.rows[0] == 9223372036854775808 && pair.rows[1] == 1)
+    assert(agrees(edge))
+    let none = live_all(load(wide(64, list.new())))
+    assert(none.words == 1 && none.rows[0] == 0)
+    Ok(())
+}
+
+// The capture frame homes every name live across the call, both names its failures
+// read included.
+@test
+fn frame_keeps_failure_reads() -> Result[(), ()] {
+    let b = load(failure_edges())
+    let f = match frame.frame(b) {
+        Ok(take f) => f,
+        Error(_) => fail("frame"),
+    }
+    assert(list.len(f.sites) == 1 && f.sites[0] == 2)
+    let r = f.at[0]
+    assert(r.len == 3)
+    let s: u64 = int.widen(r.start)
+    assert(f.saved[s] == 1 && f.saved[s + 1] == 4 && f.saved[s + 2] == 5)
+    assert(f.homes[1] == 16 && f.homes[4] == 24 && f.homes[5] == 32 && f.size == 40)
+    assert(f.homes[0] == frame.NO_HOME && f.homes[2] == frame.NO_HOME)
+    Ok(())
+}
+
+// a1 reads through a pointer and is live across the call only through the add's
+// failure, so no resume can evaluate it again.
+@test
+fn resume_refuses_failure_address() -> Result[(), ()] {
+    let b = load(failure_edges())
+    match frame.resume(b) {
+        Error(frame.LiveAddress(site: k, address: a)) => assert(k == 2 && a.id == 1),
+        _ => fail("resume accepted a pointer read live across the call"),
+    }
+    Ok(())
+}
+
+@test
+fn resume_evaluates_entry_addresses() -> Result[(), ()] {
+    // The same body with a1 based on the entry parameter alone.
+    let text = swap(failure_edges(), "addr a1 = v0 deref", "addr a1 = a0 index v1")
+    let b = load(text)
+    let plan = match frame.resume(b) {
+        Ok(take plan) => plan,
+        Error(_) => fail("resume refused entry-based addresses"),
+    }
+    let r = plan.at[0]
+    assert(r.len == 2)
+    let s: u64 = int.widen(r.start)
+    assert(plan.again[s].id == 0 && plan.again[s + 1].id == 1)
+    Ok(())
+}
+
+fn refused(text: String, line: u64, fault: graph.GraphFault) -> bool {
+    match graph.parse(text) {
+        Ok(_) => false,
+        Error(e) => e.line == line && e.fault == fault,
+    }
+}
+
+@test
+fn loader_refuses_malformed_graphs() -> Result[(), ()] {
+    let good = failure_edges()
+    assert(refused("", 0, graph.NotCanonical))
+    assert(refused("graph v1\nvalues 1", 0, graph.NotCanonical))
+    assert(refused("graph v2\nvalues 0\nb0:\n  return\n", 1, graph.Expected))
+    assert(refused("graph v1\nvalues 0\n", 2, graph.NoBlocks))
+    // Spacing is canonical: two spaces after a comma is refused at its line.
+    assert(refused(swap(good, "v2, v1", "v2,  v1"), 9, graph.NotCanonical))
+    assert(refused(swap(good, "add v2", "nop v2"), 9, graph.UnknownOperation))
+    assert(refused(swap(good, "(v1)", "(v4)"), 8, graph.OutOfRange))
+    assert(refused(swap(good, "(v1)", "(v01)"), 8, graph.BadName))
+    assert(refused(swap(good, "fail b1\n", "fail b9\n"), 0, graph.OutOfRange))
+    assert(refused(swap(good, "b2:\n", "b3:\n"), 13, graph.OutOfOrder))
+    assert(refused(swap(good, "  return v3\n", ""), 10, graph.MissingTerminator))
+    assert(refused(swap(good, "return v3", "return v3 v3"), 10, graph.Expected))
+    assert(refused(swap(good, "= v0 field 1", "= a1 field 1"), 3, graph.OutOfRange))
+    assert(refused(swap(good, "values 4", "values 4294967295"), 2, graph.TooLarge))
+    assert(refused(swap(good, "(v1)", "(v4294967295)"), 8, graph.BadName))
+    assert(refused(swap(good, "call f1", "call rt."), 8, graph.BadName))
+    Ok(())
+}
+
+@test
+fn print_inverts_parse() -> Result[(), ()] {
+    let texts = [failure_edges(), cyclic(), switch_default(), cleanup(), zero_values(), canonical()]
+    for t in texts {
+        let b = load(t)
+        assert(graph.print(b) == t)
+    }
+    Ok(())
+}
+
+// A hand-authored raw graph: an entry block computing a sum under a step, a loop whose
+// call fails into a block reading an address only there, a switch default and a
+// cleanup. Its bytes are pinned by SHA-256.
+fn canonical() -> String {
+    #|graph v1
+    #|values 9
+    #|addr a0 = s0
+    #|addr a1 = a0 field 2
+    #|addr a2 = v0 index v1 deref
+    #|b0(v0, v1):
+    #|  v2 = const 1
+    #|  address a0
+    #|  address a1
+    #|  step fail b4
+    #|  jump b1(v2)
+    #|b1(v3):
+    #|  v4 = add v3, v1 fail b4
+    #|  address a2
+    #|  v5 = call rt.compare_bytes (v4, &a1) fail b3
+    #|  switch v5 [0 -> b1(v4), 1 -> b2(v4)] else b5
+    #|b2(v6):
+    #|  v7 = read a1
+    #|  store a0, v6
+    #|  return v7
+    #|b3:
+    #|  raise fail a2 cleanup b4
+    #|b4:
+    #|  drop a0
+    #|  propagate
+    #|b5:
+    #|  v8 = call v0 (v3) fail b4
+    #|  return v8
+    #|
+}
+
+const CANONICAL_SHA256: String = "6135d1ec9c2bb67fe203a845da7a7ef619691d63543ed0730522ee1367dd4b4d"
+
+fn hex(d: Inline[u8, 32]) -> String {
+    let mut raw: Bytes = list.with_capacity(32)
+    for b in d {
+        list.push(mut raw, b)
+    }
+    "\(raw:x)"
+}
+
+@test
+fn canonical_graph_is_pinned() -> Result[(), ()] {
+    let text = canonical()
+    assert(hex(std.sha256.hash(string.as_bytes(text))) == CANONICAL_SHA256)
+    let b = load(text)
+    assert(agrees(b))
+    let live = live_all(b)
+    // The call (i6) fails into b3, which alone reads a2; a0 is dropped on cleanup.
+    // Names: v0..v8 are 0..8, a0 is 9, a1 is 10, a2 is 11.
+    assert(exact(live, 6, [0u64, 1, 3, 4, 5, 9, 10, 11]))
+    Ok(())
+}
