@@ -249,3 +249,31 @@ fn wasm_differential_smoke() {
          or no root step exhaustion or refused reservation"
     );
 }
+
+#[path = "support/spans.rs"]
+mod spans;
+
+#[test]
+fn span_residue_wasm_parity() {
+    let (program, names) = SourceProgram::lower(spans::SOURCE, None);
+    let func = names["probe"];
+    let calls: Vec<_> = spans::CASES
+        .iter()
+        .map(|&(which, p, _)| CallSpec {
+            label: format!("probe({which},{p})"),
+            func,
+            args: vec![which, p],
+            limit: LIMIT,
+            steps: u64::MAX,
+        })
+        .collect();
+    let exports = [program.identity(program.functions[func.index()].instance)];
+    let expected = wasm::run_eval_observed(&program, &calls);
+    let mut planned = (*program).clone();
+    hirsel_core_ir::residue::specialize(&mut planned, Some(&[func, names["public_read"]]));
+    let actual = wasm::run_wasm_module(&planned, &exports, &calls, &kit(), PROFILE).unwrap();
+    assert_eq!(actual.len(), calls.len());
+    for ((call, want), got) in calls.iter().zip(expected).zip(actual) {
+        assert!(want.matches(&got), "{}: {want:?} vs {got:?}", call.label);
+    }
+}

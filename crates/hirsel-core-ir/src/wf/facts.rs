@@ -21,6 +21,7 @@ mod helpers;
 mod kill;
 mod lemmas;
 mod live;
+mod preop;
 mod readonly;
 mod sizes;
 mod sorted;
@@ -33,6 +34,7 @@ pub(super) use helpers::Part;
 use helpers::*;
 use lemmas::*;
 use live::EntryUse;
+pub(crate) use preop::{Removal, verified_removals};
 use sizes::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -353,6 +355,7 @@ fn visit_entry_states(
     analysis: &Analysis<'_>,
     b: &Body,
     scratch: &Debit<'_>,
+    mut charge: impl FnMut(usize, &State) -> Result<(), Error>,
     mut visit: impl FnMut(usize, State) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let blocks = b.blocks.len();
@@ -379,7 +382,9 @@ fn visit_entry_states(
         while let Some(block) = queue.pop_front() {
             scratch.check()?;
             in_queue[block] = false;
-            let state = entry[block].clone().expect("queued block has entry facts");
+            let state = entry[block].as_ref().expect("queued block has entry facts");
+            charge(block, state)?;
+            let state = state.clone();
             propagate_block(analysis, b, block, state, scratch, |target, state| {
                 let changed = match &mut entry[target] {
                     None => {
@@ -605,7 +610,7 @@ pub(super) fn check(
             .push(acc.row.clone().filter(|r| !r.cut && !pl.cut));
     }
 
-    visit_entry_states(&analysis, b, &scratch, |bi, mut st| {
+    let verify_block = |bi: usize, mut st: State| {
         let insts = b.blocks[bi].insts.get(&b.insts).unwrap_or_default();
         let first = b.blocks[bi].insts.start as usize;
         let needs_verify = insts
@@ -644,7 +649,8 @@ pub(super) fn check(
             analysis.step_inst(&mut st, inst);
         }
         Ok(())
-    })?;
+    };
+    visit_entry_states(&analysis, b, &scratch, |_, _| Ok(()), verify_block)?;
     Ok(ledger)
 }
 
@@ -666,84 +672,6 @@ pub(crate) fn check_body_facts(
     check(m, sig, b, &ats, &roots, recipes, &debit)
         .map(drop)
         .map_err(|e| format!("{e:?}"))
-}
-
-/// Inline-array `Step::Element` addresses in `b` whose final element index is
-/// proven below the array length by `wf::facts` at every `Inst::Address` site.
-pub(crate) fn proven_element_addresses(
-    m: &Module,
-    sig: &Signature,
-    b: &Body,
-    recipes: &[RecipeRow],
-) -> BTreeSet<AddressId> {
-    let mut element_info: Vec<Option<(ValueId, u64)>> = vec![None; b.addresses.len()];
-    let mut ats = Vec::with_capacity(b.addresses.len());
-    let mut any = false;
-    for (i, a) in b.addresses.iter().enumerate() {
-        let mut last_elem = None;
-        if places::address(m, b, &mut ats, i, a, |idx, len, _| {
-            last_elem = Some((idx, len));
-        })
-        .is_err()
-        {
-            return BTreeSet::new();
-        }
-        if let Some(steps) = a.steps.get(&b.pools.steps)
-            && matches!(steps.last(), Some(Step::Element(_)))
-            && let Some(el) = last_elem
-        {
-            element_info[i] = Some(el);
-            any = true;
-        }
-    }
-    if !any {
-        return BTreeSet::new();
-    }
-    let budget = crate::decode::DecodeBudget::built();
-    let debit = budget.debit();
-    let Ok(roots) = Roots::new(b, &ats, &debit) else {
-        return BTreeSet::new();
-    };
-    let scratch = debit.scratch();
-    let Ok(analysis) = Analysis::new(m, sig, b, &ats, &roots, recipes, &scratch) else {
-        return BTreeSet::new();
-    };
-    let mut proven: BTreeSet<AddressId> = element_info
-        .iter()
-        .enumerate()
-        .filter_map(|(i, e)| e.map(|_| AddressId(i as u32)))
-        .collect();
-    let solved = visit_entry_states(&analysis, b, &scratch, |bi, mut st| {
-        let insts = b.blocks[bi].insts.get(&b.insts).unwrap_or_default();
-        if !insts
-            .iter()
-            .any(|i| matches!(i, Inst::Address { address, .. } if proven.contains(address)))
-        {
-            return Ok(());
-        }
-        close_lemmas(&mut st.val, &analysis.adds, &analysis.subs);
-        for inst in insts {
-            if let Inst::Address { address, .. } = *inst
-                && proven.contains(&address)
-                && let Some((idx, len)) = element_info[address.index()]
-            {
-                let mut ok = st.val.proves_lt(analysis.term_of(idx), Term::Const(len));
-                if !ok {
-                    close_lemmas(&mut st.val, &analysis.adds, &analysis.subs);
-                    ok = st.val.proves_lt(analysis.term_of(idx), Term::Const(len));
-                }
-                if !ok {
-                    proven.remove(&address);
-                }
-            }
-            analysis.step_inst(&mut st, inst);
-        }
-        Ok(())
-    });
-    if solved.is_err() {
-        return BTreeSet::new();
-    }
-    proven
 }
 
 fn apply_edge_params(b: &Body, edge: &Edge, st: &mut State) {

@@ -1,53 +1,22 @@
 //! Specialize the checked instruction at the point its operands have been proved.
 use super::*;
+use wf::facts::Removal as Rewrite;
 
-enum Rewrite {
-    Replace(Inst),
-    Narrow {
-        result: ValueId,
-        flag: ValueId,
-        operand: ValueId,
-    },
-    Arithmetic {
-        result: ValueId,
-        flag: Option<ValueId>,
-        op: ArithOp,
-        left: ValueId,
-        right: ValueId,
-    },
-    Element(AddressId),
-}
-
-fn decide(
-    f: &Facts,
-    s: &State,
-    inst: &Inst,
-    proven_elements: &BTreeSet<AddressId>,
-) -> Option<Rewrite> {
+fn decide(f: &Facts, s: &State, inst: &Inst) -> Option<Rewrite> {
     let b = f.b;
     match *inst {
         Inst::Compare {
-            result,
-            op,
-            left,
-            right,
+            op, left, right, ..
         } => {
-            let known = if s.implies(f, left, op, right) {
-                true
+            if s.implies(f, left, op, right) {
+                Some(Rewrite::Compare(true))
             } else if s.implies(f, left, domain::invert(op), right) {
-                false
+                Some(Rewrite::Compare(false))
             } else {
-                return None;
-            };
-            Some(Rewrite::Replace(Inst::Const {
-                result,
-                bits: u64::from(known),
-            }))
+                None
+            }
         }
         Inst::Address { address, .. } => {
-            if !proven_elements.contains(&address) {
-                return None;
-            }
             let a = &b.addresses[address.index()];
             let &Step::Element(index) = a.steps.get(&b.pools.steps)?.last()? else {
                 return None;
@@ -63,45 +32,26 @@ fn decide(
         }
         Inst::Convert {
             result,
-            flag: Some(flag),
+            flag: Some(_),
             operand,
             mode: ConvertMode::TryNarrow,
         } => {
             let proven = Interval::of(b.values[result.index()])?.contains(s.range(f, operand)?);
-            proven.then_some(Rewrite::Narrow {
-                result,
-                flag,
-                operand,
-            })
+            proven.then_some(Rewrite::Narrow)
         }
         Inst::Binary {
-            op,
-            result,
+            op: op @ (BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul),
             left,
             right,
             ..
-        } => {
-            let arith = match op {
-                BinaryOp::Add => ArithOp::Add,
-                BinaryOp::Sub => ArithOp::Sub,
-                BinaryOp::Mul => ArithOp::Mul,
-                _ => return None,
-            };
-            proven_arithmetic(f, s, op, left, right).then_some(Rewrite::Arithmetic {
-                result,
-                flag: None,
-                op: arith,
-                left,
-                right,
-            })
-        }
+        } => proven_arithmetic(f, s, op, left, right).then_some(Rewrite::Arithmetic),
         Inst::IntArith {
-            result,
-            flag: Some(flag),
+            flag: Some(_),
             op,
             mode: ArithMode::Checked,
             left,
             right,
+            ..
         } => {
             let binary = match op {
                 ArithOp::Add => BinaryOp::Add,
@@ -109,13 +59,7 @@ fn decide(
                 ArithOp::Mul => BinaryOp::Mul,
                 ArithOp::Div => return None,
             };
-            proven_arithmetic(f, s, binary, left, right).then_some(Rewrite::Arithmetic {
-                result,
-                flag: Some(flag),
-                op,
-                left,
-                right,
-            })
+            proven_arithmetic(f, s, binary, left, right).then_some(Rewrite::Arithmetic)
         }
         _ => None,
     }
@@ -180,14 +124,46 @@ fn rewrite(b: &mut Body, mut edits: BTreeMap<usize, Rewrite>) {
                 continue;
             };
             match edit {
-                Rewrite::Replace(new) => emit(new),
-                Rewrite::Arithmetic {
-                    result,
-                    flag,
-                    op,
-                    left,
-                    right,
-                } => {
+                Rewrite::Compare(known) => {
+                    let Inst::Compare { result, .. } = inst else {
+                        unreachable!("only a verified comparison can be folded")
+                    };
+                    emit(Inst::Const {
+                        result,
+                        bits: u64::from(known),
+                    });
+                }
+                Rewrite::Arithmetic => {
+                    let (result, flag, op, left, right) = match inst {
+                        Inst::Binary {
+                            result,
+                            op,
+                            left,
+                            right,
+                            ..
+                        } => {
+                            let op = match op {
+                                BinaryOp::Add => ArithOp::Add,
+                                BinaryOp::Sub => ArithOp::Sub,
+                                BinaryOp::Mul => ArithOp::Mul,
+                                _ => unreachable!(
+                                    "the verifier admits only addition, subtraction and multiplication"
+                                ),
+                            };
+                            (result, None, op, left, right)
+                        }
+                        Inst::IntArith {
+                            result,
+                            flag,
+                            op,
+                            left,
+                            right,
+                            ..
+                        } => (result, flag, op, left, right),
+                        _ => unreachable!(
+                            "an arithmetic removal requires a checked binary or integer operation"
+                        ),
+                    };
                     emit(Inst::IntArith {
                         result,
                         flag: None,
@@ -200,11 +176,16 @@ fn rewrite(b: &mut Body, mut edits: BTreeMap<usize, Rewrite>) {
                         emit(Inst::Const { result, bits: 0 });
                     }
                 }
-                Rewrite::Narrow {
-                    result,
-                    flag,
-                    mut operand,
-                } => {
+                Rewrite::Narrow => {
+                    let Inst::Convert {
+                        result,
+                        flag: Some(flag),
+                        mut operand,
+                        ..
+                    } = inst
+                    else {
+                        unreachable!("a verified narrowing conversion has a success flag")
+                    };
                     let (signed, width) = b.values[operand.index()].int().unwrap();
                     let (dest_signed, dest_width) = b.values[result.index()].int().unwrap();
                     let mode = if dest_width <= width {
@@ -299,18 +280,17 @@ pub(super) fn checked(pass: &str, verify: impl FnOnce() -> Result<(), String>) {
 }
 
 fn plan(m: &mut Module, roots: Option<&[FuncId]>) -> bool {
-    let recipes = hirsel_core_layout::compute(&m.types).unwrap_or_default();
+    let Ok(recipes) = hirsel_core_layout::compute(&m.types) else {
+        return false;
+    };
     let mut edits = BTreeMap::<FuncId, BTreeMap<usize, Rewrite>>::new();
     bodies(
         m,
         roots,
-        |id, f| {
-            let sig = &m.signatures[m.functions[id.index()].signature.index()];
-            wf::facts::proven_element_addresses(m, sig, f.b, &recipes)
-        },
-        |id, f, proven_elements, _, at, s| {
+        |_, _| (),
+        |id, f, _, _, at, s| {
             if let Some(i) = at
-                && let Some(change) = decide(f, s, &f.b.insts[i], proven_elements)
+                && let Some(change) = decide(f, s, &f.b.insts[i])
             {
                 edits.entry(id).or_default().insert(i, change);
             }
@@ -321,7 +301,18 @@ fn plan(m: &mut Module, roots: Option<&[FuncId]>) -> bool {
     let mut changed = false;
     for (id, changes) in edits {
         let sig_id = m.functions[id.index()].signature;
-        let orig = m.functions[id.index()].body.as_ref().unwrap().clone();
+        let original = m.functions[id.index()].body.as_ref().unwrap();
+        let changes = wf::facts::verified_removals(
+            m,
+            &m.signatures[sig_id.index()],
+            original,
+            &recipes,
+            changes,
+        );
+        if changes.is_empty() {
+            continue;
+        }
+        let orig = original.clone();
         rewrite(m.functions[id.index()].body.as_mut().unwrap(), changes);
         let sig = &m.signatures[sig_id.index()];
         let body = m.functions[id.index()].body.as_ref().unwrap();
