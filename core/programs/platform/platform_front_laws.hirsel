@@ -140,6 +140,14 @@ fn media_fronts_share_a_catalog_owner(c: Clock, rnd: Random) -> Result[(), ()] w
     let Error(FrontConfig(InvalidListener(_))) = add_group(mut r.h, external) else {
         fail("TURN accepted a non-loopback PROXY handoff")
     }
+    let expired = group_with_front(
+        "expired",
+        "127.0.0.1:5350",
+        front_with("relay.example.org", Turn(0u32)),
+    )
+    let Error(FrontConfig(InvalidListener(_))) = add_group(mut r.h, expired) else {
+        fail("TURN accepted a zero allocation lifetime")
+    }
     Ok(())
 }
 
@@ -163,7 +171,29 @@ fn front_catalog_accepts_distinct_paths(c: Clock, rnd: Random) -> Result[(), ()]
     )
     let reqs2 = must(add_group(mut r.h, submit), "distinct path registration")
     pump(mut r, take reqs2)
+    let mut tools_policy = runner.edge_default_policy()
+    tools_policy.prefix = Some("/admin/tools")
+    let tools = group_with_front(
+        "tools",
+        "127.0.0.1:8085",
+        front_with("web.example", Http([take tools_policy])),
+    )
+    let reqs3 = must(add_group(mut r.h, tools), "nested public path registration")
+    pump(mut r, take reqs3)
     let active_table = edge_routes_bytes(r.h)
+    // A private prefix registered after a public path beneath it would deny that path.
+    let mut lock_policy = runner.edge_default_policy()
+    lock_policy.prefix = Some("/admin")
+    lock_policy.exposure = Private
+    let lock = group_with_front(
+        "lock",
+        "127.0.0.1:8086",
+        front_with("web.example", Http([clone(lock_policy)])),
+    )
+    let Error(FrontConfig(NameTaken(shadowed))) = add_group(mut r.h, lock) else {
+        fail("private prefix admitted over an existing public path")
+    }
+    expect(shadowed == "web.example", "private shadow refusal named another host")
     let dup = group_with_front(
         "duplicate",
         "127.0.0.1:8083",
@@ -185,6 +215,14 @@ fn front_catalog_accepts_distinct_paths(c: Clock, rnd: Random) -> Result[(), ()]
         option.is_some(active_table) && active_table == edge_routes_bytes(r.h),
         "rejected edit changed the published table",
     )
+    lock_policy.prefix = Some("/vault")
+    let vault = group_with_front(
+        "vault",
+        "127.0.0.1:8087",
+        front_with("web.example", Http([take lock_policy])),
+    )
+    let reqs4 = must(add_group(mut r.h, vault), "private path beneath the public fallback")
+    pump(mut r, take reqs4)
     Ok(())
 }
 
