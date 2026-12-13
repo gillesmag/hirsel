@@ -662,6 +662,126 @@ fn open_publish_assembly_refuses_pack7_violation() {
     }
 }
 
+/// Bug law (PACK-7, launch.md "Fixed classes"): the deploy CLI audits a `Pinned` class
+/// template with the host's own PACK-7 rule before anything is submitted. A template whose
+/// packed import table reaches a runtime row outside the serving pool's mask is refused
+/// with the host's diagnostic naming the row; the same template without that reach plans.
+#[test]
+fn offline_plan_refuses_pinned_template_violating_pack7() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let executable = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
+        .join("hirsel")
+        .canonicalize()
+        .unwrap();
+    let command = |cwd: &Path| {
+        let mut command = Command::new(&executable);
+        command
+            .current_dir(cwd)
+            .env("XDG_RUNTIME_DIR", work.join("run"))
+            .env("XDG_CACHE_HOME", work.join("cache"));
+        command
+    };
+    let code = work.join("code");
+    let template = |name: &str, compute: &str| {
+        let app = work.join(name);
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("hirsel.hcfg"), format!(concat!(
+            "pkg_v1.Package(\n",
+            "    name: \"local/{}\",\n",
+            "    version: \"1.0.0\",\n",
+            "    min_hirsel: \"0.6.0\",\n",
+            "    charge: ChargeV1,\n",
+            "    sources: [(\"main.hirsel\", \"main\")],\n",
+            "    dependencies: [\n",
+            "        (\"runner\", Toolchain(package: \"runner\", major: 1, authority: [])),\n",
+            "        (\"std\", Toolchain(package: \"std\", major: 1, authority: [])),\n",
+            "        (\"store\", Toolchain(package: \"store\", major: 1, authority: [])),\n",
+            "    ],\n",
+            "    program: Some(Program(grants: Some([Clock, Random]))),\n",
+            ")\n",
+        ), name)).unwrap();
+        fs::write(app.join("main.hirsel"), format!(concat!(
+            "type Handles: shareable + send {{\n",
+            "    table: store.Table[u64, u64],\n",
+            "}}\n",
+            "fn compute(take x: u64) -> Result[u64, Capacity] {{\n",
+            "{}",
+            "}}\n",
+            "fn place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {{\n",
+            "    runner.compute(mut r, code.describe(compute), 65536u64, 1000u64)\n",
+            "}}\n",
+            "fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {{\n",
+            "    let codec: std.codec.Codec[u64] = std.codec.of()\n",
+            "    let declaration = store.declare_table_with(mut d, \"items\", std.codec.key_u64(), codec)?\n",
+            "    Ok(Handles(table: store.finish(mut d, take declaration)?))\n",
+            "}}\n",
+            "fn serve(_a: Args, _c: Clock, _r: Random) -> Result[(), Exit] {{\n",
+            "    Ok(())\n",
+            "}}\n",
+            "pub fn main(a: Args, c: Clock, r: Random) -> Result[(), Exit] {{\n",
+            "    let Some(factory) = runner.launch_factory(c, code.describe(place), code.describe(schema), code.describe(serve))? else {{ return Ok(()) }}\n",
+            "    let start = code.callable(factory)\n",
+            "    start(a, c, r)\n",
+            "}}\n",
+        ), compute)).unwrap();
+        let built = command(&app)
+            .args(["build", "--emit", "recipe", "--code-store"])
+            .arg(&code)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{built:?}");
+        String::from_utf8(built.stdout).unwrap().trim().to_owned()
+    };
+    let bad = template(
+        "pack7_bad",
+        "    let rights = runner.secret_rights()\n    Ok(x + list.len(rights))\n",
+    );
+    let clean = template("pack7_clean", "    Ok(x + 1u64)\n");
+    let plan = |recipe: &str| {
+        let manifest = work.join("stack.hcfg");
+        fs::write(&manifest, format!(r#"pkg_v1.Stack(members: [
+    ("hub", StackMember(role: Root, recipe: Some("{clean}"), trusted: Some(true), package: Package(
+        name: "local/hub", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1,
+        sources: [], dependencies: [], program: Some(Program(grants: Some([Clock, Random]))),
+        deploy: Some(Deploy(places: [Class(param: "apps", code: Pinned("tmpl"), children: 4, retire: Keep)])),
+    ))),
+    ("tmpl", StackMember(role: Template, recipe: Some("{recipe}"), package: Package(
+        name: "local/tmpl", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1,
+        sources: [], dependencies: [], program: Some(Program(grants: Some([Clock, Random]))),
+        deploy: Some(Deploy(places: [])),
+    ))),
+])"#)).unwrap();
+        command(work)
+            .args([
+                "deploy",
+                "--plan",
+                "--offline",
+                "--json",
+                "stack.hcfg",
+                "--code-store",
+            ])
+            .arg(&code)
+            .output()
+            .unwrap()
+    };
+    let symbol = "hirsel_core_ingress_right";
+    let row = hirsel_mod::row(symbol).unwrap();
+    let refused = plan(&bad);
+    let text = String::from_utf8_lossy(&refused.stdout);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        text.contains(&format!(
+            "Places `apps`: PACK-7: serving pool refuses import row {row} ({symbol}, class launch)"
+        )),
+        "{refused:?}"
+    );
+    let planned = plan(&clean);
+    assert!(planned.status.success(), "{planned:?}");
+}
+
 /// A packed fleet-journal Place builds ONLY its packed module (zero standalone ELF).
 /// Cold assembly starts from the published recipe, with the production 2 GiB guard.
 #[test]

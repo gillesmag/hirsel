@@ -1212,6 +1212,51 @@ fn fixed_class_template_streams_from_operator_or_refuses_clearly(
     Ok(())
 }
 
+// A live class approval whose template assembly the launcher refuses under PACK-7 fails the
+// request with the host's exact diagnostic naming the class parameter, template recipe and
+// import row, writes no class image, and keeps that diagnostic across a host reopen.
+@test
+fn pack7_template_refusal_is_durable(
+    dir: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut prefix = string.with_capacity(64u64)
+    string.push(mut prefix, "platform-class-pack7-")
+    let directory = result.unwrap(host.mkdtemp(dir, mut prefix))
+    let options = store.writer_opening(Directory, 1074790400u64, store.default_settings())
+    let db = result.unwrap(store.open(tasks, directory, c, rnd, options))
+    let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
+    let mut r = rig_on(take db, rnd, launcher.fake(), settings(Some(8u64), Some(1000u64)), now)
+    let template = bytes_of(32u64, 0x7bu8)
+    let d = request_id(94u64)
+    let a = approve_hub(mut r, d, "hub", template)
+    template_grants(mut r, a, template, repos_bindings())
+    expect(asked_assemble(r, a), "admitted template did not assemble")
+    let mut refused: List[launcher.Event] = list.new()
+    list.push(mut refused, AdmissionFailed(a, Pack7(41u32, "hirsel_core_ingress_right", "launch")))
+    feed(mut r, take refused)
+    let expected = "template of Places `repos` (recipe \(hex_of(template))): PACK-7: serving pool refuses import row 41 (hirsel_core_ingress_right, class launch)"
+    let refusal = fn(phase: Option[operator.Phase]) -> bool {
+        match phase {
+            Some(FailedPhase(DeniedClass, why, _)) => why == expected,
+            _ => false,
+        }
+    }
+    expect(
+        refusal(status_of(mut r, d)),
+        "PACK-7 template refusal did not fail the request with its diagnostic",
+    )
+    expect(list.len(class_rows(r, "hub")) == 0u64, "PACK-7 template refusal left a class row")
+    let mut again = reopen_rollout_catalog(take r, directory, c, tasks)
+    expect(
+        refusal(status_of(mut again, d)),
+        "PACK-7 template refusal did not survive a host reopen",
+    )
+    Ok(())
+}
+
 // The last Admit the rig's launcher was sent, including its wall-clock deadline.
 fn last_admit_deadline(r: Rig) -> Option[(launcher.Attempt, launcher.Input, u64)] {
     let mut found: Option[(launcher.Attempt, launcher.Input, u64)] = None

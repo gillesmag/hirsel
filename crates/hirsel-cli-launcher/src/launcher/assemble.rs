@@ -125,37 +125,20 @@ pub(super) fn assemble<'a>(
     let launch_target = verified.recipe().launch.target.clone();
     let launch_backend = verified.recipe().launch.backend;
     let launch_allowance = verified.recipe().launch.n_place;
-    let executable = hirsel_host_tools::compiler_executable().map_err(|e| unassembled(&e))?;
-    crate::toolchain::native_target(&launch_target).map_err(Failure::Unassembled)?;
-    let installed = crate::toolchain::require_installation(&executable, "launcher assembly", "")
-        .map_err(|e| unassembled(&e))?;
     let flavour = hirsel_core_driver::installation::Flavour {
         record: recording,
         ..hirsel_core_driver::installation::Flavour::PLAIN
     };
-    let runtime = crate::toolchain::installed_runtime(&installed, &launch_target, flavour)
-        .map_err(|e| unassembled(&e))?;
-    let link = crate::toolchain::installed_link(&installed, &launch_target)
-        .map_err(|e| unassembled(&e))?;
     let staging = tempfile::tempdir_in(ad.state.join("assemble")).map_err(|e| unassembled(&e))?;
-    let mut native = NativeOptions::development(
+    let (installed, native) = crate::toolchain::assembly_options(
         ad.identity,
-        launch_target.clone(),
-        runtime,
-        link,
+        "launcher assembly",
+        &launch_target,
+        launch_backend,
+        recording,
         staging.path().join("image"),
-        hirsel_store::collect::user().map_err(|e| unassembled(&e))?,
-    );
-    native.registered_runtime_digest = installed
-        .registered_runtime_digest(&launch_target, flavour)
-        .map_err(|e| unassembled(&e))?;
-    native.platform = installed
-        .platform_pack(ad.identity, &launch_target)
-        .map_err(|e| unassembled(&e))?;
-    native.codegen = hirsel_core_ids::CodegenProfile::native_default(
-        launch_backend == hirsel_core_ir::release_recipe::Backend::Llvm,
-    );
-    native.recording = recording;
+    )
+    .map_err(Failure::Unassembled)?;
 
     let wants_packed = executor == ServingExecutor::Packed;
     // The recipe is published only for an installation whose runtime is the

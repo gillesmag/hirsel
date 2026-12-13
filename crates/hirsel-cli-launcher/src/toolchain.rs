@@ -158,6 +158,86 @@ pub fn require_installation(
     })
 }
 
+/// The installation this executable belongs to and the options it assembles a release for
+/// `target` with: the registered runtime, link inputs and platform pack, and the native
+/// codegen profile of `backend`, writing the artifact to `output`. Launcher assembly and the
+/// deploy-time template audit assemble with the same options.
+pub fn assembly_options(
+    identity: hirsel_core_ids::CompilerIdentity,
+    request: &str,
+    target: &str,
+    backend: hirsel_core_ir::release_recipe::Backend,
+    recording: bool,
+    output: PathBuf,
+) -> Result<(Installed, hirsel_core_driver::NativeOptions), String> {
+    let text = |e: io::Error| e.to_string();
+    let executable = hirsel_host_tools::compiler_executable().map_err(text)?;
+    native_target(target)?;
+    let installed = require_installation(&executable, request, "").map_err(text)?;
+    let flavour = Flavour {
+        record: recording,
+        ..Flavour::PLAIN
+    };
+    let runtime = installed_runtime(&installed, target, flavour).map_err(text)?;
+    let link = installed_link(&installed, target).map_err(text)?;
+    let mut native = hirsel_core_driver::NativeOptions::development(
+        identity,
+        target.to_owned(),
+        runtime,
+        link,
+        output,
+        hirsel_store::collect::user().map_err(text)?,
+    );
+    native.registered_runtime_digest = installed
+        .registered_runtime_digest(target, flavour)
+        .map_err(text)?;
+    native.platform = installed.platform_pack(identity, target).map_err(text)?;
+    native.codegen = hirsel_core_ids::CodegenProfile::native_default(
+        backend == hirsel_core_ir::release_recipe::Backend::Llvm,
+    );
+    native.recording = recording;
+    Ok((installed, native))
+}
+
+/// PACK-7 for a fixed class template before it reaches a host: assemble the packed module a
+/// pack host would serve the stored template `recipe` from, with this installation, and
+/// return the refusal the host's class approval would give when its import table leaves the
+/// serving pool's mask (`check_serving_pack7`, the single rule both apply). A template the
+/// selection rule serves in a dedicated process has no packed module and passes.
+///
+/// Only that refusal is a verdict. When this installation cannot assemble for the template's
+/// target, or assembly fails for any other reason, the host's approval stays the only check
+/// and the result is `Ok(false)` (unchecked); `Ok(true)` means the packed module was checked.
+pub fn template_pack7(
+    identity: hirsel_core_ids::CompilerIdentity,
+    store: &hirsel_core_driver::code_store::CodeStore,
+    recipe: hirsel_core_ids::ContentHash,
+    launch: &hirsel_core_ir::release_recipe::Launch,
+    limits: &hirsel_core_driver::code_admission::AdmissionLimits,
+) -> Result<bool, String> {
+    if launch.target != hirsel_core_driver::host::HOST_TARGET.triple() {
+        return Ok(false);
+    }
+    let Ok(scratch) = tempfile::tempdir() else {
+        return Ok(false);
+    };
+    let Ok((_, options)) = assembly_options(
+        identity,
+        "template audit",
+        &launch.target,
+        launch.backend,
+        false,
+        scratch.path().join("module"),
+    ) else {
+        return Ok(false);
+    };
+    match hirsel_core_driver::native::recipe_build::packed_module(store, recipe, limits, &options) {
+        Err(stop @ NativeStop::Pack7 { .. }) => Err(stop.to_string()),
+        Err(_) => Ok(false),
+        Ok(_) => Ok(true),
+    }
+}
+
 pub fn native_target(target: &str) -> Result<Target, String> {
     Target::from_triple(target).ok_or_else(|| Refusal::UnsupportedTarget(target).render())
 }

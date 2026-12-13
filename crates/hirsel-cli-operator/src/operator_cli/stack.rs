@@ -46,6 +46,7 @@ pub(super) fn stack_root(begin: &Ask, dependencies: Vec<StackDependency>, job: b
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn submit(
+    compiler: hirsel_core_ids::CompilerIdentity,
     inputs: Inputs,
     declaration: Declaration,
     target: &Target,
@@ -82,6 +83,7 @@ pub(super) fn submit(
         let mut inputs = inputs.clone();
         inputs.member = Some(name.into());
         let prepared = inputs.prepare(
+            compiler,
             &bounds,
             prior.as_ref().map(|r| r.input_digest.as_str()),
             group,

@@ -287,7 +287,9 @@ pub(super) fn run(
             operator_cli::stack_bind(request)?;
             conclude(Outcome::Exit(0))
         }
-        Invocation::Deploy(request) => conclude(Outcome::Exit(operator_cli::deploy(request))),
+        Invocation::Deploy(request) => {
+            conclude(Outcome::Exit(operator_cli::deploy(compiler, request)))
+        }
         Invocation::Decide(request) => {
             conclude(Outcome::Exit(operator_cli::decide(compiler, request)))
         }
