@@ -111,14 +111,21 @@ pub struct OsProvider {
     next: AtomicU64,
     temporary: AtomicU64,
     pub(crate) inherited_listener: Mutex<Option<OwnedFd>>,
-    /// The launcher's operator listener and the one peer UID it admits, until the first
-    /// UNIX_LISTEN adopts it (docs/spec/launch.md "Starting the host").
-    pub inherited_unix: Mutex<Option<(OwnedFd, u32)>>,
+    /// The launcher's operator listener until the first UNIX_LISTEN adopts it.
+    pub inherited_unix: Mutex<Option<InheritedOperator>>,
     /// The adopted operator listener's socket key and its admitted peer UID.
     pub(crate) operator: Mutex<Option<(u64, u32)>>,
     stdout: Option<OwnedFd>,
     stderr: Option<OwnedFd>,
 }
+/// The launcher's operator listener, the one peer UID it admits and the device and inode
+/// of the socket file it was bound at (docs/spec/launch.md "Starting the host").
+pub struct InheritedOperator {
+    pub listener: OwnedFd,
+    pub uid: u32,
+    pub bound: (u64, u64),
+}
+
 impl OsProvider {
     #[cfg_attr(hirsel_runtime_size, optimize(size))]
     pub fn new(stdout: OwnedFd, stderr: OwnedFd) -> Self {

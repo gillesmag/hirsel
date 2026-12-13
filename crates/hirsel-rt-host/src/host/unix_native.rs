@@ -98,37 +98,39 @@ impl crate::os::launcher_paths::GrantBoundary {
     }
 }
 
-/// The environment naming the launcher's operator listener: `PPID:3:UID`.
+/// The environment naming the launcher's operator listener: `PPID:3:UID:DEV:INO`.
 pub(crate) const OPERATOR_ENV: &str = "HIRSEL_OPERATOR_LISTEN";
 const OPERATOR_FD: i32 = 3;
 
 /// Take custody of the operator listener the launcher passed at descriptor 3, with the
-/// one peer UID its connections may have (docs/spec/launch.md "Starting the host").
+/// one peer UID its connections may have and the socket file it is bound at
+/// (docs/spec/launch.md "Starting the host").
 /// Metadata left by a launcher that is not this process's parent is not this process's.
 /// # Safety
 /// Call during startup, before any other thread can access the environment, and before
 /// any open can reuse descriptor 3.
-pub(crate) unsafe fn receive_operator() -> io::Result<Option<(OwnedFd, u32)>> {
+pub(crate) unsafe fn receive_operator() -> io::Result<Option<crate::os::InheritedOperator>> {
     let Some(value) = std::env::var_os(OPERATOR_ENV) else {
         return Ok(None);
     };
     let invalid = || io::Error::from_raw_os_error(libc::EINVAL);
-    let fields: Vec<u32> = value
+    let fields: Vec<u64> = value
         .to_str()
         .ok_or_else(invalid)?
         .split(':')
         .map(|f| f.parse().map_err(|_| invalid()))
         .collect::<io::Result<_>>()?;
-    let [parent, fd, uid] = fields[..] else {
+    let [parent, fd, uid, dev, ino] = fields[..] else {
         return Err(invalid());
     };
+    let uid = u32::try_from(uid).map_err(|_| invalid())?;
     // SAFETY: the environment is read before any other thread starts.
     unsafe { std::env::remove_var(OPERATOR_ENV) };
     // SAFETY: getppid has no failure.
-    if parent != unsafe { libc::getppid() } as u32 {
+    if parent != unsafe { libc::getppid() } as u64 {
         return Ok(None);
     }
-    if fd != OPERATOR_FD as u32 || std::env::var_os("LISTEN_PID").is_some() {
+    if fd != OPERATOR_FD as u64 || std::env::var_os("LISTEN_PID").is_some() {
         return Err(invalid());
     }
     let option = |name| {
@@ -161,51 +163,35 @@ pub(crate) unsafe fn receive_operator() -> io::Result<Option<(OwnedFd, u32)>> {
     unsafe {
         retry(|| libc::fcntl(OPERATOR_FD, libc::F_SETFD, libc::FD_CLOEXEC) as isize)
             .map_err(io::Error::from_raw_os_error)?;
-        Ok(Some((OwnedFd::from_raw_fd(OPERATOR_FD), uid)))
+        Ok(Some(crate::os::InheritedOperator {
+            listener: OwnedFd::from_raw_fd(OPERATOR_FD),
+            uid,
+            bound: (dev, ino),
+        }))
     }
-}
-
-/// Whether `listener` is bound at the socket `root`/`path` names: the same inode.
-fn bound_at(listener: &OwnedFd, root: BorrowedFd<'_>, path: &str) -> bool {
-    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
-    // SAFETY: integer-only address storage, sized by len.
-    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-    let mut len = size_of::<libc::sockaddr_un>() as libc::socklen_t;
-    if unsafe { libc::getsockname(listener.as_raw_fd(), (&raw mut addr).cast(), &mut len) } < 0 {
-        return false;
-    }
-    let bytes: Vec<u8> = addr.sun_path
-        [..(len as usize).saturating_sub(offset_of!(libc::sockaddr_un, sun_path))]
-        .iter()
-        .map(|&c| c as u8)
-        .take_while(|&b| b != 0)
-        .collect();
-    if bytes.first() != Some(&b'/') {
-        return false;
-    }
-    let Ok(bound) = std::fs::symlink_metadata(std::ffi::OsStr::from_bytes(&bytes)) else {
-        return false;
-    };
-    let Ok(target) = pinned_socket(root, path) else {
-        return false;
-    };
-    target
-        .identity()
-        .is_ok_and(|identity| identity == (bound.dev(), bound.ino()))
 }
 
 /// Adopt the launcher's operator listener for a UNIX_LISTEN that names its socket.
+/// The socket's own name cannot be checked: the launcher may bind through a
+/// `/proc/self/fd` path to a directory descriptor this process never holds.
 fn adopt_operator(
     os: &OsProvider,
     n: &UnixRequest,
     sockets: &mut Sockets,
-    listener: OwnedFd,
-    uid: u32,
+    inherited: crate::os::InheritedOperator,
 ) -> Outcome {
+    let crate::os::InheritedOperator {
+        listener,
+        uid,
+        bound,
+    } = inherited;
     let Some(root) = os.unix_roots.get(n.root) else {
         return DENIED;
     };
-    if !bound_at(&listener, root.as_fd(), n.path) {
+    if !pinned_socket(root.as_fd(), n.path)
+        .and_then(|target| target.identity())
+        .is_ok_and(|identity| identity == bound)
+    {
         return DENIED;
     }
     let flags = unsafe { libc::fcntl(listener.as_raw_fd(), libc::F_GETFL) };
@@ -523,13 +509,13 @@ pub(super) unsafe fn step(os: &OsProvider, request: &mut Request, token: u64, fi
     let op = request.operation;
     if first {
         if op == UNIX_LISTEN
-            && let Some((listener, uid)) = os
+            && let Some(inherited) = os
                 .inherited_unix
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take()
         {
-            return done(adopt_operator(os, n, sockets, listener, uid));
+            return done(adopt_operator(os, n, sockets, inherited));
         }
         if matches!(op, UNIX_LISTEN | DATAGRAM_BIND) {
             return done(bound(os, n, sockets, op == UNIX_LISTEN, |fd, backlog| {

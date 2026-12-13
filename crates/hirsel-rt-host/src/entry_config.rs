@@ -35,7 +35,7 @@ pub struct SocketActivation {
         &[hirsel_core_net::RuleView],
         Option<std::os::fd::BorrowedFd<'_>>,
     ) -> Result<(), StartupError>,
-    pub(crate) operator: unsafe fn() -> io::Result<Option<(OwnedFd, u32)>>,
+    pub(crate) operator: unsafe fn() -> io::Result<Option<crate::os::InheritedOperator>>,
     pub(crate) receive_launch: fn(bool) -> Result<LaunchChannels, StartupError>,
     pub(crate) receive_rights: crate::secret::rights::Receive,
     /// Answers the launcher's ingress challenge, whose rights are Net sockets.

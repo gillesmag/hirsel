@@ -328,7 +328,7 @@ OPENAT2_TEST_CASES = {
         "provider_tests::guarded_root_routes_real_os_calls_through_the_separate_host_stack",
         "provider_tests::locks_are_exclusive_idempotent_and_end_at_close",
         "host::host::linux::file_tests::provider_drop_releases_flock_with_a_live_duplicate",
-        "provider_tests::operator_listener_is_private",
+        "host::operator_listener_tests::operator_listener_is_private",
         "provider_tests::paths_cannot_escape_grants_and_tree_drop_never_follows_links",
         "provider_tests::unix_endpoints_retain_authority_and_datagrams_commit_exactly_one_packet",
         "unix_join_tests::unix_stream_halves_never_rejoin",

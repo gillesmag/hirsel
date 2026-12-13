@@ -77,11 +77,15 @@ fn serving_process_worker_caps_follow_the_launcher_mode() {
         ("pack_host", pack_command(&prod)),
         (
             "platform_main ctl",
-            bootstrap::command(program, Some(0), bootstrap::CatalogMode::Service),
+            bootstrap::command(program, Some((0, (0, 0))), bootstrap::CatalogMode::Service),
         ),
         (
             "dev launcher ctl",
-            bootstrap::command(program, Some(0), bootstrap::CatalogMode::Development),
+            bootstrap::command(
+                program,
+                Some((0, (0, 0))),
+                bootstrap::CatalogMode::Development,
+            ),
         ),
         (
             "platform_main ingress",

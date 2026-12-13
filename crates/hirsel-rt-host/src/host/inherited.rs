@@ -26,7 +26,7 @@ pub(crate) unsafe fn receive_listener() -> io::Result<Option<OwnedFd>> {
 }
 
 #[cfg(target_os = "ios")]
-pub(crate) unsafe fn receive_operator() -> io::Result<Option<(OwnedFd, u32)>> {
+pub(crate) unsafe fn receive_operator() -> io::Result<Option<crate::os::InheritedOperator>> {
     Ok(None)
 }
 

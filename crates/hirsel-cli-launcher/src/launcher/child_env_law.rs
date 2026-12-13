@@ -367,7 +367,7 @@ fn children_inherit_only_their_allowlist() {
         }),
         ("bootstrap", |p| {
             use super::super::bootstrap;
-            bootstrap::command(p, Some(0), bootstrap::CatalogMode::Service)
+            bootstrap::command(p, Some((0, (0, 0))), bootstrap::CatalogMode::Service)
         }),
         ("ingress", |p| {
             super::super::ingress::command(

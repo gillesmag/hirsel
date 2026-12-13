@@ -889,7 +889,9 @@ fn hosted(rig: &mut Rig, script: &str) -> PathBuf {
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let state = work.join("state");
     super::admit::write_envelope(&state, &super::limits(), Default::default()).unwrap();
-    let operator = super::bind_control(&work.join("operator.sock")).unwrap();
+    let operator =
+        super::bootstrap::Operator::new(super::bind_control(&work.join("operator.sock")).unwrap())
+            .unwrap();
     rig.launcher.bootstrap = Some(Bootstrap::new(
         program,
         vec![],

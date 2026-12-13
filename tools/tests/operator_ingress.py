@@ -208,7 +208,9 @@ def session(host, state, operator, control, ingress):
             "1048576", "60000", "-", "1", "1048576", "00" * 32, str(os.geteuid()), "-",
             "1048576", "65536", "268435456", "536870912", "262144", "1048576",
             str(state), f"{os.uname().machine}-unknown-linux-gnu", "4096", "4", "1"]
-    env = dict(os.environ, HIRSEL_OPERATOR_LISTEN=f"{os.getpid()}:3:{os.geteuid()}")
+    bound = os.stat(state / "operator.sock")
+    env = dict(os.environ,
+               HIRSEL_OPERATOR_LISTEN=f"{os.getpid()}:3:{os.geteuid()}:{bound.st_dev}:{bound.st_ino}")
     with subprocess.Popen([host, *args], cwd=state, env=env, pass_fds=(3,)) as child:
         with control.accept()[0] as ctl:
             assert read(ctl) == u32(0), "host did not send Hello"

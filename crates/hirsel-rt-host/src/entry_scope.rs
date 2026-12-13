@@ -30,7 +30,7 @@ pub(crate) struct Scope<'a> {
     pub(crate) env: Option<crate::env::Binding>,
     pub(crate) launch: Box<Metadata>,
     pub(crate) listener: Option<OwnedFd>,
-    pub(crate) operator: Option<(OwnedFd, u32)>,
+    pub(crate) operator: Option<crate::os::InheritedOperator>,
     pub(crate) resolver: crate::host::resolver::Resolver,
     pub(crate) seat:
         Option<hirsel_rt_kernel::installed::Installed<Box<crate::secret::rights::SeatRights>>>,

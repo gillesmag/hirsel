@@ -406,6 +406,7 @@ pub fn run(
             }
             (None, None) => unreachable!("platform host has operator socket"),
         };
+        let operator_listener = bootstrap::Operator::new(operator_listener)?;
         if let Some(listen) = fleet_listen.as_deref() {
             let link = crate::operator_cli::installed("fleet_link")?;
             if !link.is_file() {

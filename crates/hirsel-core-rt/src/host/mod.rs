@@ -30,6 +30,8 @@ mod entry_grants {
     use hirsel_rt_host::entry::grants::*;
     mod tests;
 }
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod operator_listener_tests;
 #[cfg(test)]
 mod host {
     mod compiler {

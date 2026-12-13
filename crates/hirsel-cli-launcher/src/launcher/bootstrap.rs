@@ -18,6 +18,30 @@ pub(super) const OPERATOR_FD: i32 = 3;
 
 pub(crate) const OPERATOR_ENV: &str = "HIRSEL_OPERATOR_LISTEN";
 
+/// The operator listener the host adopts, with the device and inode of its socket file.
+pub(crate) struct Operator {
+    listener: UnixListener,
+    bound: (u64, u64),
+}
+
+impl Operator {
+    /// Call while the listener's own address still resolves: a socket bound through
+    /// `/proc/self/fd` names a directory descriptor the host never receives.
+    pub(crate) fn new(listener: UnixListener) -> io::Result<Self> {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        let address = listener.local_addr()?;
+        let path = address.as_pathname().ok_or(io::ErrorKind::InvalidInput)?;
+        let meta = std::fs::symlink_metadata(path)?;
+        if !meta.file_type().is_socket() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(Self {
+            listener,
+            bound: (meta.dev(), meta.ino()),
+        })
+    }
+}
+
 const LINK_SOCKET: &str = "fleet-link.sock";
 
 use crate::launch_settings::HostPolicy;
@@ -89,7 +113,7 @@ impl<I: super::Images> super::Launcher<I> {
         program: PathBuf,
         state: PathBuf,
         control_name: OsString,
-        (operator_name, operator): (OsString, Option<UnixListener>),
+        (operator_name, operator): (OsString, Option<Operator>),
         policy: HostPolicy,
         settings: CatalogSettings<'_>,
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -196,7 +220,7 @@ pub(super) struct Bootstrap {
     program: PathBuf,
     args: Vec<OsString>,
     cwd: PathBuf,
-    operator: Option<UnixListener>,
+    operator: Option<Operator>,
     uid: u32,
     mode: CatalogMode,
     sinks: Option<Sinks>,
@@ -206,13 +230,20 @@ pub(super) struct Bootstrap {
     stopped: Option<i32>,
 }
 
-pub(super) fn command(program: &std::path::Path, uid: Option<u32>, mode: CatalogMode) -> Command {
+pub(super) fn command(
+    program: &std::path::Path,
+    operator: Option<(u32, (u64, u64))>,
+    mode: CatalogMode,
+) -> Command {
     let mut command =
         crate::child_env::platform_command(program, matches!(mode, CatalogMode::PackageDev));
-    if let Some(uid) = uid {
+    if let Some((uid, (dev, ino))) = operator {
         // SAFETY: getpid has no failure.
         let parent = unsafe { libc::getpid() };
-        command.env(OPERATOR_ENV, format!("{parent}:{OPERATOR_FD}:{uid}"));
+        command.env(
+            OPERATOR_ENV,
+            format!("{parent}:{OPERATOR_FD}:{uid}:{dev}:{ino}"),
+        );
     }
     command
 }
@@ -222,7 +253,7 @@ impl Bootstrap {
         program: PathBuf,
         args: Vec<OsString>,
         cwd: PathBuf,
-        operator: Option<UnixListener>,
+        operator: Option<Operator>,
         policy: HostPolicy,
         sinks: Option<Sinks>,
         mode: CatalogMode,
@@ -281,7 +312,7 @@ impl Bootstrap {
         }
         let mut command = command(
             &self.program,
-            self.operator.as_ref().map(|_| self.uid),
+            self.operator.as_ref().map(|o| (self.uid, o.bound)),
             self.mode,
         );
         command.args(&self.args);
@@ -292,7 +323,10 @@ impl Bootstrap {
             (above_launch_slots(libc::STDERR_FILENO)?, Catalog::Stderr),
         ];
         if let Some(operator) = &self.operator {
-            slots.push((above_launch_slots(operator.as_raw_fd())?, Catalog::Operator));
+            slots.push((
+                above_launch_slots(operator.listener.as_raw_fd())?,
+                Catalog::Operator,
+            ));
         }
         let lease = telemetry::inherit(
             self.sinks.as_ref(),

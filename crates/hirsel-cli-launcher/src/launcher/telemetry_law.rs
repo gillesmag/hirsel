@@ -38,7 +38,13 @@ fn telemetry_exit_64_reaches_the_operator_socket() {
     rig.launcher
         .listen(super::bind_control(&state.join("launcher.sock")).unwrap())
         .unwrap();
-    let listener = super::bind_control(&state.join("operator.sock")).unwrap();
+    // Bound through the launcher's directory descriptor, which the host never holds.
+    let listener = crate::host::with_socket_path(
+        &fs::File::open(&state).unwrap(),
+        Path::new("operator.sock"),
+        |path| super::bootstrap::Operator::new(super::bind_control(path)?),
+    )
+    .unwrap();
     let program = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(std::env::var_os("HIRSEL_PLACE_TEST_HOST").unwrap())

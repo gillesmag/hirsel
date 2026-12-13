@@ -2228,12 +2228,14 @@ The envelope governs new admissions. Previously admitted releases keep
 their assembly records and can still start, replay, or be collected after a grant changes.
 
 **The operator listener.** The launcher passes the operator listener as descriptor 3 and
-names it in `HIRSEL_OPERATOR_LISTEN=PPID:3:UID`: the launcher's PID, the descriptor and the
-operator's UID (the launcher's effective UID). The host's runtime takes it at startup only
-when PPID is its parent and the descriptor is a listening `AF_UNIX` stream socket, marks it
-close-on-exec and removes the variable. The host's first `listen_unix` adopts it, and only
-when the grant's root and path name the very socket it is bound at (same inode); any other
-first listen is Denied. Accept on the adopted listener reads the peer's `SO_PEERCRED` and
+names it in `HIRSEL_OPERATOR_LISTEN=PPID:3:UID:DEV:INO`: the launcher's PID, the descriptor,
+the operator's UID (the launcher's effective UID) and the device and inode of the socket file
+the launcher bound it at, read while that file's path still resolved. The host's runtime takes
+it at startup only when PPID is its parent and the descriptor is a listening `AF_UNIX` stream
+socket, marks it close-on-exec and removes the variable. The host's first `listen_unix` adopts
+it, and only when the socket the grant's root and path name has that device and inode; any
+other first listen is Denied. The socket's own address is not consulted: the launcher may bind
+through a `/proc/self/fd` path to a directory descriptor the host never holds. Accept on the adopted listener reads the peer's `SO_PEERCRED` and
 closes a connection from any other UID before the program sees it. No other listener is
 affected, and a tenant never receives descriptor 3 or the variable.
 
