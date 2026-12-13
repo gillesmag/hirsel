@@ -1,0 +1,254 @@
+// Laws of the package dev Catalog (`platform-dev.hirsel`, launch.md "Launcher services"): a
+// dev session keeps the one Store its group opened. The launcher's `Dev*` events enter
+// through the host's event dispatch; the rig is the streamed bucket host of
+// `platform_place_want_laws.hirsel`. Oracles are the group row's recorded Store, the
+// `dev_launches` intent row, the wake generation and the requests the host sent.
+
+// The dev group's Place and the Store the first accepted generation opens.
+const DEV_PLACE: u64 = 1u64
+
+// A streamed, enrolled package dev host whose `dev` group holds its Fleet Order and the
+// controller's stream grant, so `DevLaunch` may start a generation.
+fn dev_rig(c: Clock, rnd: Random) -> Rig waits {
+    let mut r = bucket_rig(c, rnd)
+    stream_host(mut r)
+    enable_package_dev(mut r.h)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll the dev host")
+    expect(r.h.binds_sent, "dev law: the rig's launcher never reconciled")
+    feed(mut r, [DevRegister(1u64, "127.0.0.1:0")])
+    expect(
+        has_group(r, "dev") && option.is_some(dev_answer(r, 1u64)),
+        "dev law: the first registration did not create the dev group",
+    )
+    let conn = order_place(mut r, rnd, "dev", DEV_PLACE)
+    expect(option.is_none(error_on(r, conn)), "dev law: the dev group's Order was refused")
+    let entry = operator.StreamEntry(
+        place: DEV_PLACE,
+        node: 7u64,
+        incarnation: 1u64,
+        root: "streams/",
+        stream_hi: 1u64,
+        stream_lo: 2u64,
+    )
+    let signature = fleet_signed_by_key(rnd, operator.stream_grant_message(entry, 1u64, list.new()))
+    let grant_conn = 1000u64 + list.len(r.got)
+    link_send(
+        mut r,
+        grant_conn,
+        StreamGrantAsk(operator.StreamGrant(
+            entry,
+            generation: 1u64,
+            pool: list.new(),
+            signature: take signature,
+        )),
+    )
+    expect(option.is_none(error_on(r, grant_conn)), "dev law: the stream grant was refused")
+    feed(mut r, [DevRegister(2u64, "127.0.0.1:0")])
+    expect(
+        dev_answer(r, 2u64) == Some((None, string.from(""))),
+        "dev law: a placed, granted dev group did not register",
+    )
+    r
+}
+
+// The last `DevResult` the host sent for request `id`: its child and refusal text.
+fn dev_answer(r: Rig, id: u64) -> Option[(Option[launcher.Child], String)] {
+    let mut found: Option[(Option[launcher.Child], String)] = None
+    for q in r.asked {
+        if let DevResult(n, child, why) = q {
+            if n == id {
+                found = Some((clone(child), string.from(why)))
+            }
+        }
+    }
+    found
+}
+
+fn dev_serve(store_id: Option[(u64, u64)]) -> launcher.Mode {
+    ServingMode(
+        0u64,
+        launcher.Serve(
+            activation: 0u64,
+            idle: 1000u64,
+            candidate: None,
+            store_id,
+            witness: None,
+            move_envelope: list.new(),
+            room: OwnerPool("dev"),
+            horizon: list.new(),
+            recipe: None,
+            classes: list.new(),
+            hub_bindings: b"",
+        ),
+    )
+}
+
+fn dev_ready(store_hi: u64, store_lo: u64) -> runner.PlaceReady {
+    runner.PlaceReady(
+        version: 1u64,
+        store_hi,
+        store_lo,
+        release: release_at(1u64),
+        ready_ns: 0u64,
+        ingress_sockets: 0u64,
+        read: claim_read(1u64, 5u8),
+        describe: list.new(),
+    )
+}
+
+// What a refusal must leave untouched: the recorded Store, the launch intent, the wake
+// generation and the count of requests sent to the launcher other than `DevResult`.
+type DevState {
+    store_id: Option[(u64, u64)],
+    intent: Option[DevLaunchRow],
+    gen: u64,
+    effects: u64
+}
+
+fn dev_state(r: Rig) -> DevState waits {
+    let g = option.unwrap(must(group_row(r.h, "dev"), "dev law: group row"))
+    let reader = result.unwrap(store.reader(r.h.db))
+    let intent = result.unwrap(store.get(reader, store.snapshot(r.h.db), r.h.t.dev_launches, "dev"))
+    let gen = match wake_row(r.h, "dev") {
+        Some(w) => w.gen,
+        None => 0u64,
+    }
+    let mut effects = 0u64
+    for q in r.asked {
+        if let DevResult(_, _, _) = q {
+            continue
+        }
+        effects += 1u64
+    }
+    DevState(store_id: g.store_id, intent: take intent, gen, effects)
+}
+
+fn same_state(a: DevState, b: DevState) -> bool {
+    a.store_id == b.store_id
+        && a.gen == b.gen
+        && a.effects == b.effects
+        && match (view a.intent, view b.intent) {
+            (
+                Some(x),
+                Some(y),
+            ) => launcher.same_child(
+                launcher.Child(group: clone(x.launch.group), role: launcher.role_of(x.launch.mode)),
+                launcher.Child(group: clone(y.launch.group), role: launcher.role_of(y.launch.mode)),
+            )
+                && x.launch.assembly == y.launch.assembly
+                && option.is_some(x.staged) == option.is_some(y.staged),
+            (None, None) => true,
+            _ => false,
+        }
+}
+
+fn served_store(r: Rig) -> Option[Option[(u64, u64)]] {
+    let mut found: Option[Option[(u64, u64)]] = None
+    for l in r.sent {
+        if l.group.name == "dev" {
+            if let ServingMode(_, serve) = l.mode {
+                found = Some(serve.store_id)
+            }
+        }
+    }
+    found
+}
+
+// A launched, accepted dev generation's child: its first launch opened Store (1, 2).
+fn dev_opened(mut r: Rig, launch_id: u64, accept_id: u64) -> launcher.Child waits {
+    feed(mut r, [DevLaunch(launch_id, image(), list.new(), dev_serve(None))])
+    let Some((Some(child), _)) = dev_answer(r, launch_id) else {
+        fail("dev law: the first dev launch did not start a generation")
+    }
+    expect(
+        served_store(r) == Some(None),
+        "dev law: a first dev launch selected a Store the group never opened",
+    )
+    feed(mut r, [DevAccept(accept_id, clone(child), dev_ready(1u64, 2u64))])
+    expect(
+        dev_answer(r, accept_id) == Some((None, string.from(""))),
+        "dev law: the dev Catalog did not accept the opened generation",
+    )
+    expect(
+        dev_state(r).store_id == Some((1u64, 2u64)),
+        "dev law: the accepted generation's Store was not recorded",
+    )
+    take child
+}
+
+/// oracle: a dev relaunch, class install or staged edit naming another Store is refused with
+/// zero effects, and the session's next launch still selects the Store it first opened.
+@test
+fn package_dev_keeps_the_store_it_opened(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = dev_rig(c, rnd)
+    let first = dev_opened(mut r, 3u64, 4u64)
+    // A staged edit naming another Store reaches no place and stages nothing.
+    let before_edit = dev_state(r)
+    let other_stage = runner.HostStage(
+        list.new(),
+        list.new(),
+        "",
+        3u64,
+        4u64,
+        0u64,
+        list.new(),
+        0u64,
+        [0u8; 32],
+    )
+    feed(mut r, [DevEdit(5u64, clone(first), take other_stage)])
+    expect(
+        dev_answer(r, 5u64)
+            == Some((
+                None,
+                string.from(refused_text(Denied("the package dev edit selected another Store"))),
+            )),
+        "dev law: an edit naming another Store was not refused",
+    )
+    expect(same_state(before_edit, dev_state(r)), "dev law: a refused edit wrote or sent something")
+    // The generation exits; the Catalog's Store remains the one it opened.
+    let ended = launcher.end(mut r.f, first, Code(0i32), Some(None))
+    feed(mut r, take ended)
+    let idle = dev_state(r)
+    expect(idle.store_id == Some((1u64, 2u64)), "dev law: an ended generation lost its Store")
+    // A relaunch supplying another Store is refused before any write.
+    feed(mut r, [DevLaunch(6u64, image_two(), list.new(), dev_serve(Some((3u64, 4u64))))])
+    expect(
+        dev_answer(r, 6u64)
+            == Some((None, string.from(refused_text(Denied("package dev Store changed"))))),
+        "dev law: a relaunch naming another Store was not refused",
+    )
+    expect(same_state(idle, dev_state(r)), "dev law: a refused relaunch wrote or sent something")
+    // A class install over another Store has no matching predecessor.
+    let wrong_install: launcher.Mode = InstallMode(
+        0u64,
+        ClassInstall(1u64, 3u64, 4u64, image(), list.new(), list.new(), None),
+        list.new(),
+    )
+    feed(mut r, [DevLaunch(7u64, image_two(), list.new(), take wrong_install)])
+    expect(
+        dev_answer(r, 7u64)
+            == Some((
+                None,
+                string
+                    .from(refused_text(Denied("package dev install has no matching predecessor"))),
+            )),
+        "dev law: an install over another Store was not refused",
+    )
+    expect(same_state(idle, dev_state(r)), "dev law: a refused install wrote or sent something")
+    // Control: a relaunch that supplies no Store, or the opened one, serves that Store.
+    feed(mut r, [DevLaunch(8u64, image_two(), list.new(), dev_serve(Some((1u64, 2u64))))])
+    let Some((Some(second), _)) = dev_answer(r, 8u64) else {
+        fail("dev law: a relaunch over the opened Store was refused")
+    }
+    expect(
+        served_store(r) == Some(Some((1u64, 2u64))) && dev_state(r).gen == idle.gen + 1u64,
+        "dev law: the relaunch did not select the opened Store at the next generation",
+    )
+    feed(mut r, [DevAccept(9u64, clone(second), dev_ready(1u64, 2u64))])
+    expect(
+        dev_answer(r, 9u64) == Some((None, string.from("")))
+            && dev_state(r).store_id == Some((1u64, 2u64)),
+        "dev law: the relaunched generation did not keep the opened Store",
+    )
+    Ok(())
+}

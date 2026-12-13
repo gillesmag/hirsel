@@ -210,6 +210,7 @@ pkg_v1.Package(
             ("platform_prea4_fixture.hirsel", "platform"),
             ("platform_class_extra_laws.hirsel", "platform"),
             ("platform_place_want_laws.hirsel", "platform"),
+            ("platform_dev_catalog_laws.hirsel", "platform"),
             ("platform_affinity_laws.hirsel", "platform"),
             ("platform_asset_laws.hirsel", "platform"),
             ("platform-migration-laws.hirsel", "platform"),
