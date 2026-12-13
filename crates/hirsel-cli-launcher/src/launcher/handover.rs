@@ -471,6 +471,17 @@ impl HandoverBroker {
         new: &mut Endpoint,
         process: &mut impl Custody,
     ) -> Claim {
+        self.claim_fenced(group, id, new, process, || Ok(()))
+    }
+
+    fn claim_fenced(
+        &mut self,
+        group: &Group,
+        id: u64,
+        new: &mut Endpoint,
+        process: &mut impl Custody,
+        release: impl FnOnce() -> io::Result<()>,
+    ) -> Claim {
         self.expire(Instant::now());
         if !new.claimant {
             return self.refused_claim(group, id, Refused::Failed);
@@ -495,6 +506,12 @@ impl HandoverBroker {
             .held
             .remove(group)
             .expect("matched escrow under exclusive custody");
+        if release().is_err() {
+            new.wire.close();
+            drop(escrow);
+            let _ = process.reap(Duration::ZERO, false);
+            return Claim::Consumed(Activation::Lost);
+        }
         Claim::Consumed(escrow.activate(new))
     }
 }
@@ -512,3 +529,6 @@ impl Outcome {
 
 #[cfg(test)]
 mod laws;
+
+#[path = "../host/linux/cross_kernel.rs"]
+pub(super) mod cross_kernel;

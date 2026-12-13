@@ -164,3 +164,4 @@ mod pipe_laws {
         }
     }
 }
+pub mod external_wire;

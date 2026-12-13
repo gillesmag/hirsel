@@ -2353,6 +2353,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-tcp-repair"
+version = "0.1.0"
+dependencies = [
+ "hirsel-core-net",
+ "hirsel-durable-publish",
+ "hirsel-guard",
+ "libc",
+ "serde",
+ "serde_json",
+ "socket2",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
 name = "hirsel-test-platform"
 version = "0.2.0-pre"
 dependencies = [

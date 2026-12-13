@@ -582,9 +582,8 @@ fn recorded_child_never_starts_claim() {
 }
 
 use crate::launcher::session::{Recording, Serve, ServingRoom};
-#[test]
-fn recorded_serving_launch_refuses_live_handover() {
-    let mut l = Launch {
+pub(super) fn serving_launch() -> Launch {
+    Launch {
         group: group(),
         assembly: vec![0; 32],
         args: vec![],
@@ -611,7 +610,11 @@ fn recorded_serving_launch_refuses_live_handover() {
                 classes: Vec::new(),
             },
         ),
-    };
+    }
+}
+#[test]
+fn recorded_serving_launch_refuses_live_handover() {
+    let mut l = serving_launch();
     assert!(crate::launcher::handover::allowed(&l));
     l.recording = Some(Recording {
         id: vec![1; 16],

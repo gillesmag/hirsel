@@ -19,6 +19,7 @@ pub use env::{EnvPatterns, EnvSnapshot, TEST_PROPERTY_CORPUS, TEST_SIM_SEED, too
 pub use hirsel_resolver as resolver;
 pub use hirsel_resolver::{Name, Pattern, ResolveRule, StsSource, pool};
 pub use host::darwin_spawn;
+pub use host::external_wire;
 pub use host::ingress;
 pub use host::prepare_pipe_write;
 pub use host::unix;

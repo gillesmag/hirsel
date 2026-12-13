@@ -77,12 +77,20 @@ impl Channel {
         &self,
         frame: &Frame,
         right: Option<BorrowedFd<'_>>,
-        mut check: impl FnMut() -> io::Result<()>,
+        check: impl FnMut() -> io::Result<()>,
     ) -> io::Result<()> {
         if frame.carries_fd() != right.is_some() {
             return Err(invalid());
         }
-        let bytes = frame.encode()?;
+        self.send_bytes(&frame.encode()?, right, check)
+    }
+
+    pub(crate) fn send_bytes(
+        &self,
+        bytes: &[u8],
+        right: Option<BorrowedFd<'_>>,
+        mut check: impl FnMut() -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut at = 0;
         while at < bytes.len() {
             if let Err(e) = check() {
@@ -144,7 +152,14 @@ impl Channel {
     }
 
     pub fn try_receive(&mut self) -> io::Result<Option<(Frame, Option<OwnedFd>)>> {
-        match self.read_frame() {
+        let result = self.read_body(3, &mut || Ok(())).and_then(|()| {
+            let frame = Frame::decode(&self.body)?;
+            if frame.carries_fd() != self.right.is_some() {
+                return Err(invalid());
+            }
+            Ok(frame)
+        });
+        match result {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
             Err(e) => {
                 self.close();
@@ -155,14 +170,51 @@ impl Channel {
         }
     }
 
-    fn read_frame(&mut self) -> io::Result<Frame> {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn external_body(&mut self, end: Instant) -> io::Result<(&[u8], Option<OwnedFd>)> {
         loop {
-            let buf = if self.filled < 4 {
+            match self.read_body(64, &mut Self::deadline(end)) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => self.wait(libc::POLLIN)?,
+                Err(e) => return Err(e),
+                Ok(()) => return Ok((&self.body, self.right.take())),
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn finish_write(&self) -> io::Result<()> {
+        self.stream.shutdown(std::net::Shutdown::Write)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn expect_eof(&self, end: Instant) -> io::Result<()> {
+        use std::io::Read;
+        loop {
+            Self::deadline(end)()?;
+            match (&self.stream).read(&mut [0]) {
+                Ok(0) => return Ok(()),
+                Ok(_) => return Err(invalid()),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => self.wait(libc::POLLIN)?,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    fn read_body(
+        &mut self,
+        min: usize,
+        check: &mut impl FnMut() -> io::Result<()>,
+    ) -> io::Result<()> {
+        loop {
+            check()?;
+            let buf = if min == 64 && self.filled == 0 {
+                &mut self.prefix[..1]
+            } else if self.filled < 4 {
                 &mut self.prefix[self.filled..]
             } else {
                 &mut self.body[self.filled - 4..]
             };
-            let (n, fd) = receive(&self.stream, buf)?;
+            let (n, fd) = receive(&self.stream, buf, min == 64)?;
             if fd.is_some() {
                 if self.filled != 0 {
                     return Err(invalid());
@@ -172,17 +224,13 @@ impl Channel {
             self.filled += n;
             if self.filled == 4 {
                 let len = u32::from_le_bytes(self.prefix) as usize;
-                if !(3..=MAX_HANDOVER_FRAME).contains(&len) {
+                if !(min..=MAX_HANDOVER_FRAME).contains(&len) {
                     return Err(invalid());
                 }
                 self.body.resize(len, 0);
             } else if self.filled == 4 + self.body.len() {
-                let frame = Frame::decode(&self.body)?;
-                if frame.carries_fd() != self.right.is_some() {
-                    return Err(invalid());
-                }
                 self.filled = 0;
-                return Ok(frame);
+                return Ok(());
             }
         }
     }
@@ -194,7 +242,11 @@ const NO_SIGNAL: libc::c_int = 0;
 
 /// One `recvmsg` into `buf`, owning all delivered descriptors. End of
 /// stream, an error, a truncated control message or a second descriptor all fail closed.
-fn receive(stream: &UnixStream, buf: &mut [u8]) -> io::Result<(usize, Option<OwnedFd>)> {
+fn receive(
+    stream: &UnixStream,
+    buf: &mut [u8],
+    strict: bool,
+) -> io::Result<(usize, Option<OwnedFd>)> {
     let mut fds = Vec::new();
     let mut control = [0u64; 8];
     loop {
@@ -235,11 +287,14 @@ fn receive(stream: &UnixStream, buf: &mut [u8]) -> io::Result<(usize, Option<Own
                         }
                         fds.push(fd);
                     }
+                } else if strict {
+                    message.msg_flags |= libc::MSG_CTRUNC;
                 }
                 header = libc::CMSG_NXTHDR(&message, header);
             }
         }
-        if n == 0 || fds.len() > 1 || message.msg_flags & libc::MSG_CTRUNC != 0 {
+        if n == 0 || fds.len() > 1 || message.msg_flags & (libc::MSG_CTRUNC | libc::MSG_TRUNC) != 0
+        {
             return Err(invalid());
         }
         return Ok((n as usize, fds.pop()));

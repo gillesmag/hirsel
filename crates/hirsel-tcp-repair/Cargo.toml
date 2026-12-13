@@ -1,0 +1,25 @@
+[package]
+name = "hirsel-tcp-repair"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+hirsel-guard = { path = "../hirsel-guard" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+hirsel-core-net = { path = "../hirsel-core-net" }
+hirsel-durable-publish = { path = "../hirsel-durable-publish" }
+libc = { version = "0.2", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+socket2 = "=0.6.5"
+tempfile = "3"
+zeroize = "=1.9.2"
+
+[[test]]
+name = "loopback"
+path = "src/host/loopback.rs"
