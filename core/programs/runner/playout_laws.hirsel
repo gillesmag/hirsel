@@ -56,3 +56,181 @@ fn playout_converges_to_p95() -> Result[(), ()] {
     }
     Ok(())
 }
+
+fn target_of(history: u64, min_us: u64, max_us: u64, transits: List[i64]) -> u64 {
+    let mut p = playout.new(1000000, history, min_us, max_us)
+    for t in transits {
+        playout.observe(mut p, 1000000000, int.narrow(t + 1000000000))
+    }
+    playout.target_us(p)
+}
+
+fn ramp(n: u64) -> List[i64] {
+    let mut out: List[i64] = list.new()
+    for i in 0 .. n {
+        let at: i64 = int.narrow(i)
+        list.push(mut out, 1000 * at)
+    }
+    out
+}
+
+fn runs(zeros: u64, value: i64, count: u64) -> List[i64] {
+    let mut out: List[i64] = list.new()
+    list.fill(mut out, zeros, 0)
+    for _ in 0 .. count {
+        list.push(mut out, value)
+    }
+    out
+}
+
+@test
+fn playout_rank_thresholds_by_hand() -> Result[(), ()] {
+    let cases: List[
+        (u64, u64),
+    ] = [
+        (1, 1000),
+        (19, 19000),
+        (20, 19000),
+        (39, 38000),
+        (40, 38000),
+        (59, 57000),
+        (60, 57000),
+        (64, 61000),
+        (65, 62000),
+        (80, 76000),
+    ]
+    for (n, want) in cases {
+        let history = if n > 64 {
+            n
+        } else {
+            64
+        }
+        if target_of(history, 0, 250000, ramp(n)) != want {
+            fail("nearest-rank p95 of a 1 ms ramp")
+        }
+    }
+    if target_of(64, 0, 250000, runs(61, 100000, 3)) != 1000
+        || target_of(64, 0, 250000, runs(60, 100000, 4)) != 101000
+        || target_of(64, 0, 250000, runs(19, 7000, 1)) != 1000
+        || target_of(64, 0, 250000, runs(18, 7000, 2)) != 8000 {
+        fail("duplicate high buckets count toward the rank")
+    }
+    Ok(())
+}
+
+@test
+fn playout_bucket_edges_and_bounds() -> Result[(), ()] {
+    let edges: List[
+        (i64, u64),
+    ] = [(999, 1000), (1000, 2000), (248999, 249000), (249000, 250000), (250001, 250000)]
+    for (v, want) in edges {
+        if target_of(64, 0, 250000, [0, v]) != want {
+            fail("millisecond bucket edges and the saturated top bucket")
+        }
+    }
+    if target_of(64, 0, 60000, [0, 100000]) != 60000
+        || target_of(64, 0, 60000, [0, 59000]) != 60000
+        || target_of(64, 0, 60000, [0, 58999]) != 59000
+        || target_of(64, 120000, 200000, [0, 5000]) != 120000
+        || target_of(64, 7000, 200000, list.new()) != 7000 {
+        fail("top bucket follows max_us; min_us clamps and answers an empty history")
+    }
+    let mut p = playout.new(1000000, 64, 0, 250000)
+    for i in 0u64 .. 128 {
+        let jitter: u64 = if i < 64 && i % 2 == 0 {
+            100000
+        } else {
+            0
+        }
+        playout.observe(mut p, 1000000000, 1000000000 + jitter)
+    }
+    if playout.target_us(p) != 1000 {
+        fail("evicted transits still ranked")
+    }
+    let mut wide = playout.new(1, 64, 0, 250000)
+    playout.observe(mut wide, -9000000000000, 0)
+    playout.observe(mut wide, 9000000000000, 0)
+    let rank: scoped[view] fn() -> u64 = scoped fn() -> u64 {
+        playout.target_us(wide)
+    }
+    let Ok(Error(_)) = isolate(rank) else {
+        fail("a transit spread past i64 must fail, not wrap")
+    }
+    Ok(())
+}
+
+fn sorted_rank(transits: List[i64]) -> u64 {
+    let n = list.len(transits)
+    let mut least = transits[0]
+    for t in transits {
+        if t < least {
+            least = t
+        }
+    }
+    let mut buckets: List[u64] = list.new()
+    for t in transits {
+        let delay: u64 = int.narrow(t - least)
+        list.push(mut buckets, std.order.min(delay / 1000, 250))
+    }
+    list.sort_ordered(mut buckets)
+    (buckets[(95 * n + 99) / 100 - 1] + 1) * 1000
+}
+
+@test
+fn playout_matches_sorted_nearest_rank() -> Result[(), ()] {
+    let sizes: List[u64] = [1, 2, 3, 4, 5, 19, 20, 21, 39, 40, 41, 59, 60, 61, 63, 64, 65]
+    for n in sizes {
+        let history = std.order.max(n, 64)
+        for a in 0 .. n + 1 {
+            for b in 0 .. n - a + 1 {
+                let mut values: List[i64] = list.new()
+                list.fill(mut values, a, -1)
+                for _ in 0 .. b {
+                    list.push(mut values, 999)
+                }
+                for _ in 0 .. n - a - b {
+                    list.push(mut values, 251000)
+                }
+                let mut reversed: List[i64] = list.new()
+                let mut interleaved: List[i64] = list.new()
+                for i in 0 .. n {
+                    list.push(mut reversed, values[n - 1 - i])
+                    if i % 2 == 0 {
+                        list.push(mut interleaved, values[i])
+                    }
+                }
+                for i in 0 .. n {
+                    if i % 2 == 1 {
+                        list.push(mut interleaved, values[i])
+                    }
+                }
+                let want = std.order.min(sorted_rank(values), 250000)
+                if target_of(history, 0, 250000, values) != want
+                    || target_of(history, 0, 250000, reversed) != want
+                    || target_of(history, 0, 250000, interleaved) != want {
+                    fail("rank differs from the sorted nearest-rank oracle")
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+@test
+fn playout_room_target_allocates_nothing() -> Result[(), ()] {
+    let mut p = playout.new(1000000, 64, 0, 250000)
+    for i in 0u64 .. 64 {
+        playout.observe(mut p, 1000000000, 1000000000 + (37 * i) % 64 * 1000)
+    }
+    let Ok(target) = (
+        bound bytes 0 {
+            playout.target_us(p)
+        }
+    ) else {
+        fail("a 64-transit target refused under bound bytes 0")
+    }
+    if target != 61000 {
+        fail("p95 of 0..63 ms is the fourth largest bucket, 60")
+    }
+    Ok(())
+}

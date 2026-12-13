@@ -56,23 +56,28 @@ pub fn target_us(p: Playout) -> u64 {
     }
     let n = list.len(p.transits)
     let top = p.max_us / 1000
-    let mut counts: List[u64] = list.new()
-    list.fill(mut counts, top + 1, 0)
-    for t in p.transits {
-        let delay: u64 = int.narrow(t - least)
-        let bucket = if delay / 1000 > top {
-            top
-        } else {
-            delay / 1000
+    let bucket = if n <= 64 {
+        high_bucket(p.transits, least, top, n / 20)
+    } else {
+        let mut counts: List[u64] = list.new()
+        list.fill(mut counts, top + 1, 0)
+        for t in p.transits {
+            let delay: u64 = int.narrow(t - least)
+            let at = if delay / 1000 > top {
+                top
+            } else {
+                delay / 1000
+            }
+            counts[at] += 1
         }
-        counts[bucket] += 1
-    }
-    let need = (95 * n + 99) / 100
-    let mut seen: u64 = 0
-    let mut bucket: u64 = 0
-    while seen + counts[bucket] < need {
-        seen += counts[bucket]
-        bucket += 1
+        let need = (95 * n + 99) / 100
+        let mut seen: u64 = 0
+        let mut at: u64 = 0
+        while seen + counts[at] < need {
+            seen += counts[at]
+            at += 1
+        }
+        at
     }
     let target = (bucket + 1) * 1000
     if target < p.min_us {
@@ -81,5 +86,46 @@ pub fn target_us(p: Playout) -> u64 {
         p.max_us
     } else {
         target
+    }
+}
+
+// The nearest-rank p95 of n buckets is the (1 + n / 20)th largest, counting duplicates, so
+// up to 64 transits need only the four largest.
+fn high_bucket(transits: List[i64], least: i64, top: u64, rank: u64) -> u64 {
+    let mut b0 = 0u64
+    let mut b1 = 0u64
+    let mut b2 = 0u64
+    let mut b3 = 0u64
+    for t in transits {
+        let delay: u64 = int.narrow(t - least)
+        let bucket = if delay / 1000 > top {
+            top
+        } else {
+            delay / 1000
+        }
+        if bucket > b3 {
+            b3 = bucket
+            if b3 > b2 {
+                b3 = b2
+                b2 = bucket
+                if b2 > b1 {
+                    b2 = b1
+                    b1 = bucket
+                    if b1 > b0 {
+                        b1 = b0
+                        b0 = bucket
+                    }
+                }
+            }
+        }
+    }
+    if rank == 0 {
+        b0
+    } else if rank == 1 {
+        b1
+    } else if rank == 2 {
+        b2
+    } else {
+        b3
     }
 }
