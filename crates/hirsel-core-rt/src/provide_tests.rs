@@ -316,6 +316,10 @@ fn a_run_stop_settles_the_served_calls_of_the_stacks_it_releases() {
         (0, 0, 0),
         "the torn-down caller's call is settled before its request goes"
     );
+    // Run teardown forgets the port's cells while their root limit is live,
+    // as hirsel_core_run does; `files` owns their table and drops first.
+    // SAFETY: the run has ended; the registry's files are sole-owned.
+    unsafe { files.close_all(&mut context) };
 }
 
 /// CA-verification V4 Tier 2: a `SimTelemetry` record is stamped by the test's
