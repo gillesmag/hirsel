@@ -148,6 +148,19 @@ fn media_fronts_share_a_catalog_owner(c: Clock, rnd: Random) -> Result[(), ()] w
     let Error(FrontConfig(InvalidListener(_))) = add_group(mut r.h, expired) else {
         fail("TURN accepted a zero allocation lifetime")
     }
+    // One owner's HTTP and TURN fronts need distinct names whatever the HTTP paths are.
+    let mut api_policy = runner.edge_default_policy()
+    api_policy.prefix = Some("/api")
+    let mut mixed = group_with_front(
+        "mixed",
+        "127.0.0.1:5351",
+        front_with("mixed.example.org", Http([take api_policy])),
+    )
+    list.push(mut mixed.fronts, front_with("Mixed.Example.org", Turn(14400u32)))
+    let Error(FrontConfig(NameTaken(shared))) = add_group(mut r.h, mixed) else {
+        fail("one owner served HTTP and TURN under the same name")
+    }
+    expect(shared == "mixed.example.org", "the HTTP and TURN conflict named another host")
     Ok(())
 }
 
