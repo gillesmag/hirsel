@@ -4,7 +4,33 @@
 //! (authority `[]`), never linking server table selectors, registry construction, or granted
 //! entry bodies.
 use crate::binding::{BindingEntry, BindingIr, EntryBinding, QueryBinding, SlotKeyIndex};
-use crate::{Describe, Error, Recovery, SlotKind};
+use crate::{Describe, Error, Recovery, Retention, SlotKind};
+
+// Which scoped reads each slot answers and whether a query's result may be saved. This native
+// client keeps no local view, so it reports no scoped read, offline reopen or local execution.
+const LOCAL_DECLARATIONS: &str = "\
+pub type SlotAccess: codec + shareable + send =
+    Opaque
+    | Keyed
+    | Log
+    | Cell
+
+pub type Retention: codec + shareable + send =
+    Volatile
+    | Cached
+    | Pinnable(u64)
+
+pub type LocalCapability: codec + shareable + send {
+    scoped_reads: bool,
+    offline_reopen: bool,
+    execution: bool,
+}
+
+pub fn local_capability() -> LocalCapability {
+    LocalCapability(scoped_reads: false, offline_reopen: false, execution: false)
+}
+
+";
 use hirsel_core_syntax::{ParseMode, format_generated};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -93,7 +119,9 @@ fn generate_ir(ir: &BindingIr<'_>, package_name: &str) -> Result<BTreeMap<String
 }
 
 fn render_place(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Result<String, Error> {
-    let mut reserved_types = BTreeSet::new();
+    let mut reserved_types: BTreeSet<String> = ["SlotAccess", "Retention", "LocalCapability"]
+        .map(str::to_owned)
+        .into();
     for (entry, plan) in ir.entries.iter().zip(planned) {
         let p = &plan.type_prefix;
         reserved_types.insert(format!("{p}Args"));
@@ -209,6 +237,7 @@ fn render_place(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Result<String, 
         )?;
     }
     writeln!(out, "    take keys\n}}\n")?;
+    out.push_str(LOCAL_DECLARATIONS);
 
     out.push_str(
         "pub opaque type Api {\n\
@@ -603,6 +632,24 @@ fn emit_subscribable_entry(
         out,
         "pub fn {f}_value(i: {image_ty}) -> View[{val_ty}] in i noalloc {{\n    view i.value\n}}\n"
     )?;
+
+    let retention = match query.retention {
+        Retention::Volatile => "Volatile".to_owned(),
+        Retention::Cached => "Cached".to_owned(),
+        Retention::Pinnable { max_bytes } => format!("Pinnable({max_bytes}u64)"),
+    };
+    writeln!(
+        out,
+        "pub fn {f}_retention() -> Retention {{\n    {retention}\n}}\n"
+    )?;
+    for (sp, slot) in slots.iter().zip(&query.slots) {
+        writeln!(
+            out,
+            "pub fn {}_access() -> SlotAccess {{\n    {}\n}}\n",
+            sp.stem,
+            slot.access().name()
+        )?;
+    }
 
     for sp in &slots {
         let stem = &sp.stem;

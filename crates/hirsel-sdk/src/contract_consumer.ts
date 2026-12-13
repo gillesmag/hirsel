@@ -1,5 +1,6 @@
 import {Args0, Payload0} from './codec.js';
-import type {bind} from './entries.js';
+import type {Shape6, bind} from './entries.js';
+import {local, replace, type Bound, type Command, type Input, type Scope} from '../client/local.js';
 import {openPlace} from './place.js';
 import {Frame, type Part} from './protocol/frame.js';
 import {StepEffect, StepInput, PullResult} from './protocol/step.js';
@@ -51,3 +52,40 @@ await openPlace('/hirsel', {profile: 'dev', timeCall: true});
 StepInput.encode({tag:'Host', value: () => open});
 // @ts-expect-error Operation IDs must preserve all 64 bits.
 StepEffect.encode({operation:1, request:{tag:'Send',value:frame}});
+const cards = entries.subscribeDecoded.modules.kanban.entries.cards;
+const moveCard = entries.call.modules.kanban.entries.move_card;
+const cardsKey: 'kanban/cards' = cards.entry.key;
+const moveKey: 'kanban/move_card' = moveCard.entry.key;
+const pinned: bigint | undefined = cards.entry.retention.tag === 'Pinnable' ? cards.entry.retention.maxBytes : undefined;
+const command: Command<bigint> = moveCard;
+void cardsKey;
+void moveKey;
+void pinned;
+const cardsDisclosed: Shape6['slots']['cards']['disclosed'] = true;
+// @ts-expect-error An opaque slot's shape is not disclosed.
+const commentsDisclosed: Shape6['slots']['comments']['disclosed'] = true;
+void cardsDisclosed;
+void commentsDisclosed;
+const view = local(cards(undefined), [replace(command, 'cards', id => id, (row: string) => ({tag: 'Ok', value: row}))]);
+const upper: Bound<bigint> = {tag: 'Excluded', key: 9n};
+const window = (scope: Scope<Shape6>, lo: bigint): Input<number> =>
+  scope.range('cards', {tag: 'Included', key: lo}, upper).map(rows => rows.length);
+view.read(window, 1n);
+view.read(scope => scope.point('cards', 1n), undefined);
+view.read(scope => scope.rows('comments'), undefined);
+const stored: Promise<void> | undefined = moveCard(1n).stored;
+void stored;
+// @ts-expect-error An opaque slot discloses no boundaries, so it answers no point read.
+view.read(scope => scope.point('comments', 1n), undefined);
+// @ts-expect-error An opaque slot answers no range read.
+view.read(scope => scope.range('comments', {tag: 'Unbounded'}, {tag: 'Unbounded'}), undefined);
+// @ts-expect-error A query scope names only its declared slots.
+view.read(scope => scope.rows('membership'), undefined);
+// @ts-expect-error A point read takes the slot's key type.
+view.read(scope => scope.point('cards', 'one'), undefined);
+// @ts-expect-error A stub's entry descriptor cannot be replaced.
+cards.entry = cards.entry;
+// @ts-expect-error A descriptor's fields are immutable.
+cards.entry.retention = {tag: 'Cached'};
+// @ts-expect-error A call entry declares no read surface.
+void moveCard.entry.slots;

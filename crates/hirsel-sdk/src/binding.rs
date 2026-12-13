@@ -103,10 +103,66 @@ pub struct RoomBinding {
     pub message_max: u32,
 }
 
-/// A subscribable entry's value and row slots.
+wire_enum! {
+    /// Whether a slot's key boundaries are published. Only a disclosed slot answers exact
+    /// reads beyond its returned rows.
+    Disclosure(u32, "slot disclosure") {
+        0 => Opaque = "opaque",
+        1 => Disclosed = "disclosed",
+    }
+}
+
+/// Whether a client may save a query's result, declared once for the whole result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Retention {
+    Volatile,
+    Cached,
+    Pinnable { max_bytes: u64 },
+}
+
+#[derive(Serialize, serde::Deserialize)]
+#[serde(tag = "tag", rename_all = "lowercase")]
+enum RetentionJson {
+    Volatile,
+    Cached,
+    Pinnable { max_bytes: String },
+}
+
+impl Serialize for Retention {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match *self {
+            Self::Volatile => RetentionJson::Volatile,
+            Self::Cached => RetentionJson::Cached,
+            Self::Pinnable { max_bytes } => RetentionJson::Pinnable {
+                max_bytes: max_bytes.to_string(),
+            },
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Retention {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let malformed = || serde::de::Error::custom("Malformed: query retention");
+        Ok(match RetentionJson::deserialize(deserializer)? {
+            RetentionJson::Volatile => Self::Volatile,
+            RetentionJson::Cached => Self::Cached,
+            RetentionJson::Pinnable { max_bytes } => Self::Pinnable {
+                max_bytes: max_bytes
+                    .parse()
+                    .ok()
+                    .filter(|bytes| *bytes > 0)
+                    .ok_or_else(malformed)?,
+            },
+        })
+    }
+}
+
+/// A subscribable entry's value, row slots and result retention.
 pub struct QueryBinding {
     pub value: Schema,
     pub slots: Vec<QuerySlot>,
+    pub retention: Retention,
 }
 
 /// What an entry of each kind carries beyond the fields every entry has.
@@ -171,6 +227,49 @@ impl EntryBinding {
             _ => &[],
         }
     }
+
+    pub fn retention(&self) -> Option<Retention> {
+        match self {
+            EntryBinding::Query(query)
+            | EntryBinding::Room { query, .. }
+            | EntryBinding::Event { query, .. } => Some(query.retention),
+            _ => None,
+        }
+    }
+}
+
+/// Which exact reads a slot answers beyond its returned rows (`rows` is always available).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotAccess {
+    Opaque,
+    /// `point` and `range` over a disclosed table, sequence table or groups.
+    Keyed,
+    /// `point`, `range` and `tail` over a disclosed log.
+    Log,
+    /// `cell` over a disclosed cell.
+    Cell,
+}
+
+impl SlotAccess {
+    pub fn of(kind: SlotKind, disclosure: Disclosure) -> Self {
+        match (disclosure, kind) {
+            (Disclosure::Opaque, _) => Self::Opaque,
+            (Disclosure::Disclosed, SlotKind::Cell) => Self::Cell,
+            (Disclosure::Disclosed, SlotKind::Log) => Self::Log,
+            (Disclosure::Disclosed, SlotKind::Table | SlotKind::Groups | SlotKind::SeqTable) => {
+                Self::Keyed
+            }
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Opaque => "Opaque",
+            Self::Keyed => "Keyed",
+            Self::Log => "Log",
+            Self::Cell => "Cell",
+        }
+    }
 }
 
 pub struct BindingEntry<'a> {
@@ -194,6 +293,10 @@ pub enum SlotKeyIndex {
 }
 
 impl QuerySlot {
+    pub fn access(&self) -> SlotAccess {
+        SlotAccess::of(self.kind, self.disclosure)
+    }
+
     pub fn key_index(&self) -> SlotKeyIndex {
         if self.kind == SlotKind::Cell || self.key.is_hirsel_key() {
             SlotKeyIndex::TypedKey

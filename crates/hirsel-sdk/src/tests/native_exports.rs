@@ -59,3 +59,40 @@ fn native_exports_keep_delimiter_and_escape_lookalikes_distinct() {
         );
     }
 }
+
+#[test]
+fn native_exports_gate_slot_reads_on_declared_disclosure() {
+    let d = Describe {
+        digest: vec![1],
+        target: "t".into(),
+        n_place: 16,
+        revision: vec![],
+        exported: board_entries(),
+        tables: vec![],
+        bindings: vec![],
+        hooks: vec![],
+        host_entries: vec![],
+        sizing: None,
+    };
+    let out = tempfile::tempdir().unwrap();
+    let frame = include_bytes!("../../../../core/programs/runner/frame-schema.bin");
+    let rust = out.path().join("native_place");
+    write_rust_remote(&d, frame, &rust).unwrap();
+    let rust = std::fs::read_to_string(rust.join("src/lib.rs")).unwrap();
+    let swift = out.path().join("swift_place");
+    write_swift_remote(&d, frame, &swift).unwrap();
+    let swift = std::fs::read_to_string(swift.join("Sources/SwiftPlace/Place.swift")).unwrap();
+    for (slot, access) in [("0, \"cards\"", "Keyed"), ("1, \"comments\"", "Opaque")] {
+        let declared = format!("access::{access}> = hirsel_client::bindings::Slot::new({slot})");
+        assert!(rust.has(&declared), "{declared}");
+    }
+    assert!(rust.has("hirsel_client::bindings::Retention::Pinnable { max_bytes: 1048576 }"));
+    for (slot, access) in [
+        ("0, name: \"cards\"", "Keyed"),
+        ("1, name: \"comments\"", "Opaque"),
+    ] {
+        let declared = format!("{access}Slot>(index: {slot})");
+        assert!(swift.has(&declared), "{declared}");
+    }
+    assert!(swift.has("retention: .pinnable(maxBytes: 1048576)"));
+}

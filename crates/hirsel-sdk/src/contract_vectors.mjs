@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {Frame} from './protocol/frame.js';
-import {want} from './entries.js';
+import {bind, stub, want} from './entries.js';
 import {openPlace} from './place.js';
 import {StepInput, StepEffect, PullResult, clientContractDigest} from './protocol/step.js';
 import {readFileSync} from 'node:fs';
@@ -184,3 +184,28 @@ for (const [transport, call] of Object.entries(transports)) {
 pendingRequest.contentType = formMedia;
 delete pendingRequest.body;
 assert.throws(() => decodeState(encodeState(installation)), CorruptState);
+
+// Each bound stub carries the frozen descriptor of its entry; binding adds no namespace key.
+const bound = bind({call: () => assert.fail('no call'), subscribe: () => assert.fail('no subscribe')});
+const cards = bound.subscribeDecoded.modules.kanban.entries.cards;
+const moveCard = bound.call.modules.kanban.entries.move_card;
+const cardsAt = stub.findIndex(entry => entry.key === 'kanban/cards');
+const moveAt = stub.findIndex(entry => entry.key === 'kanban/move_card');
+assert.equal(cards.entry, stub[cardsAt]);
+assert.equal(bound.subscribe.modules.kanban.entries.cards.entry, stub[cardsAt]);
+assert.equal(moveCard.entry, stub[moveAt]);
+assert.equal(cards.entry.want, want[cardsAt]);
+assert.equal(cards.entry.index, cardsAt);
+assert.deepEqual(Object.keys(bound.subscribeDecoded.modules.kanban.entries), ['cards']);
+assert.deepEqual(Object.keys(bound.call.modules.kanban.entries), ['move_card']);
+assert.deepEqual(cards.entry.slots, [
+  {name: 'cards', kind: 'table', disclosed: true},
+  {name: 'comments', kind: 'table', disclosed: false},
+]);
+assert.deepEqual(cards.entry.retention, {tag: 'Pinnable', maxBytes: 1048576n});
+assert.equal(moveCard.entry.recovery, 'recovered');
+assert.equal(moveCard.entry.kind, 'transact');
+assert.equal('slots' in moveCard.entry, false);
+for (const frozen of [stub, cards, cards.entry, cards.entry.slots, cards.entry.slots[0], cards.entry.retention, cards.entry.module])
+  assert.ok(Object.isFrozen(frozen));
+assert.throws(() => { cards.entry = {}; }, TypeError);

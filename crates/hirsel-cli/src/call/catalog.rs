@@ -1,6 +1,6 @@
 use super::{Error, Schema, Url};
 pub(super) use hirsel_sdk::EntryKind as Kind;
-use hirsel_sdk::{ExportKey, Recovery, check_export_keys};
+use hirsel_sdk::{Disclosure, ExportKey, Recovery, Retention, SlotKind, check_export_keys};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -30,6 +30,7 @@ pub(super) struct Entry {
     pub result_fp: String,
     pub recovery: Option<Recovery>,
     pub slots: Vec<Slot>,
+    pub retention: Option<Retention>,
     pub room: Option<Room>,
     pub event: Option<Event>,
 }
@@ -43,6 +44,8 @@ impl Entry {
 #[derive(Deserialize)]
 pub(super) struct Slot {
     pub name: String,
+    pub kind: SlotKind,
+    pub disclosure: Disclosure,
     pub key: Schema,
     pub value: Schema,
 }

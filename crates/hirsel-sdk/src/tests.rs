@@ -2,10 +2,13 @@ use super::*;
 use hirsel_core_syntax::{ParseMode, format_generated};
 
 mod describe_wire;
+mod export_keys;
 mod http_contract;
 mod native_exports;
 
-use describe_wire::{blob, entry, exported, query_result, room_result, scalar, slot};
+use describe_wire::{
+    blob, board_entries, declare, entry, exported, query_result, room_result, scalar, slot,
+};
 
 /// Whitespace-insensitive containment: line breaks belong to the printer, so
 /// generated declarations are matched over their token text.
@@ -92,99 +95,6 @@ fn namespace_entries() -> Vec<Exported> {
     ]
 }
 
-#[test]
-fn sdk_export_keys_separate_entries_from_child_modules() {
-    let mut d = Describe {
-        digest: vec![1],
-        target: "t".into(),
-        n_place: 16,
-        revision: vec![],
-        exported: namespace_entries(),
-        tables: vec![],
-        bindings: vec![],
-        hooks: vec![],
-        host_entries: vec![],
-        sizing: None,
-    };
-    let node = tool("HIRSEL_SDK_NODE").unwrap_or_else(|| "node".into());
-    for format in [TsOutput::Packaged, TsOutput::BrowserOnly] {
-        let output = tempfile::tempdir().unwrap();
-        let place = output.path().join("place");
-        let frame = include_bytes!("../../../core/programs/runner/frame-schema.bin");
-        write_with_frame_as(&d, frame, &place, format).unwrap();
-        assert!(std::process::Command::new(&node).current_dir(&place).args([
-            "--experimental-default-type=module", "--input-type=module", "-e",
-            r#"
-import assert from 'node:assert/strict';
-import {bind, stub, want} from './entries.js';
-const {call, subscribe, subscribeDecoded, room} = bind({call: (id, frame, decode) => {
-  assert.equal(id.args_fp, 0xffffffffffffffffn);
-  assert.equal(id.result_fp, 7n);
-  assert.equal(id.recovery.tag, 'None');
-  return [want.indexOf(id), decode(frame)];
-}});
-const a = call.modules.a;
-assert.deepEqual(a.modules.b.entries.c(123n), [0, 123n]);
-assert.deepEqual(a.entries.b(321n), [1, 321n]);
-assert.deepEqual(call.modules['a.b'].entries.c(42n), [2, 42n]);
-assert.deepEqual(call.modules.entries.modules.modules.entries.constructor(9n), [3, 9n]);
-assert.deepEqual(call.modules.__proto__.entries['a/b%%2E'](7n), [4, 7n]);
-assert.deepEqual(stub.map(row => row.key), ['a.b/c', 'a/b', 'a%2Eb/c', 'entries.modules/constructor', '__proto__/a%2Fb%25%252E']);
-for (const node of [call, a, a.modules.b, subscribe, subscribeDecoded, room]) {
-  for (const dictionary of [node, node.modules, node.entries]) assert.equal(Object.getPrototypeOf(dictionary), null);
-}
-"#,
-        ]).status().unwrap().success());
-    }
-    for (identity, expected) in [
-        ("app@1/x/%74oggle(take u64)->u64", "x/toggle"),
-        (
-            "runner@1/runner_launch/echo(take u64)->u64",
-            "runner_launch/echo",
-        ),
-        ("app@1/main/pick[u64]{plain[u64]}($0,$0)->$0", "main/pick"),
-        (
-            "app@1/main/swap[u64,core@1/core/Text]{send[u64]}(take($0,$1))->($1,$0)",
-            "main/swap",
-        ),
-        ("app@1/main/a%5Bb(u64)->u64", "main/a[b"),
-        ("app@1/a%2Eb/a%2Fb%252E(u64)->u64", "a%2Eb/a%2Fb%252E"),
-    ] {
-        let key = ExportKey::from_identity(format!("\x03{identity}").as_bytes()).unwrap();
-        assert_eq!(key.to_string(), expected);
-        assert_eq!(expected.parse::<ExportKey>().unwrap(), key);
-    }
-    for malformed in [
-        "a.b", "/b", "a./b", "a/", "a/b/c", "a/b.c", "a/%2e", "a/%+1",
-    ] {
-        assert!(
-            malformed.parse::<ExportKey>().is_err(),
-            "accepted {malformed}"
-        );
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let out = dir.path().join("absent");
-    // A different role and a different full identity still occupy the same logical pair.
-    let mut duplicate = exported("a", "%62", EntryKind::Granted, &scalar(6), &scalar(6), None);
-    duplicate.identity = b"\x03app@1/a/%62[u32]{plain[u32]}($0)->$0".to_vec();
-    d.exported.push(duplicate);
-    let error = write(&d, &out).unwrap_err().to_string();
-    assert!(error.starts_with("DuplicateStubName("), "{error}");
-    assert!(error.contains("app@1/a/b(take u64)->u64"), "{error}");
-    assert!(
-        error.contains("app@1/a/%62[u32]{plain[u32]}($0)->$0"),
-        "{error}"
-    );
-    assert!(!out.exists());
-    let existing = dir.path().join("existing");
-    std::fs::create_dir(&existing).unwrap();
-    std::fs::write(existing.join("codec.js"), "original").unwrap();
-    assert!(write(&d, &existing).is_err());
-    assert_eq!(
-        std::fs::read_to_string(existing.join("codec.js")).unwrap(),
-        "original"
-    );
-}
 #[test]
 fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
     let mut result = query_result(0, 2);
@@ -536,12 +446,14 @@ fn sdk_event_entry_contract() {
             "entries": [{"module":["main"],"name":"board","kind":"event","recovery":null,
                 "identity":feed.identity, "revision":feed.revision, "args_fp":"7465576384521540656",
                 "result_fp":fp.to_string(), "slots":[], "args":scalar_ast(0),
-                "result":scalar_ast(0), "event":{"payload":scalar_ast(3)}}],
+                "result":scalar_ast(0), "retention":{"tag":"cached"},
+                "event":{"payload":scalar_ast(3)}}],
             "hooks":[{"role":"connect","identity":b"\x03app@1/main/admit".to_vec(),
                 "revision":vec![1;32], "byte_limit":"8192", "step_limit":"50"}]
         })
     );
     extended.exported.extend(namespace_entries());
+    extended.exported.extend(board_entries());
     let frame = include_bytes!("../../../core/programs/runner/frame-schema.bin");
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
@@ -816,7 +728,12 @@ fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
         &scalar(6),
     );
     slot(&mut result, "counter", 1, &[], &scalar(0), &scalar(6));
-    let query = exported("main", "board", EntryKind::Query, &scalar(0), &result, None);
+    let mut query = exported("main", "board", EntryKind::Query, &scalar(0), &result, None);
+    declare(
+        &mut query,
+        &["ranked", "counter"],
+        Retention::Pinnable { max_bytes: 4096 },
+    );
 
     let mut ev_result = Vec::new();
     blob(&mut ev_result, b"hirsel.event.v1");
@@ -923,6 +840,30 @@ fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
     assert!(source.has("pub fn get_slot_main__board__scores__z(i: Entry_main__board__zImage, key: Entry_main__board__zSlot1Key) -> Option[View[Entry_main__board__zSlot1Row]] in i {"));
     assert!(source.has("encode_key_e2_s1(key)"));
     assert!(source.has("runner.client.decode_cell_slot(rows, 2u16)?"));
+    for (read, declared) in [
+        (
+            "entry_main__board__z_retention() -> Retention",
+            "Pinnable(4096u64)",
+        ),
+        ("entry_main__updates__z_retention() -> Retention", "Cached"),
+        (
+            "slot_main__board__ranked__z_access() -> SlotAccess",
+            "Keyed",
+        ),
+        (
+            "slot_main__board__scores__z_access() -> SlotAccess",
+            "Opaque",
+        ),
+        (
+            "slot_main__board__counter__z_access() -> SlotAccess",
+            "Cell",
+        ),
+    ] {
+        assert!(
+            source.has(&format!("pub fn {read} {{ {declared} }}")),
+            "{read}"
+        );
+    }
 
     // Typed live-actor facade (`live.hirsel`) backed by `runner@1/live` and LANG-14 safe wake.
     assert!(live.has("pub opaque type Live {"));

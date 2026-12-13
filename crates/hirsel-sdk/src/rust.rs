@@ -3,7 +3,7 @@ use crate::binding::BindingIr;
 use crate::contract::{
     CLIENT_CONTRACT_DIGEST, ClientSchema, ROW_KEY_TABLE_ID, SUBPROTOCOL, nominal_name, short_name,
 };
-use crate::{Error, Recovery};
+use crate::{Disclosure, Error, Recovery, Retention, SlotKind};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -185,17 +185,44 @@ fn render_place(ir: &BindingIr<'_>) -> Result<String, Error> {
         let arguments = codec(&entry["args"], "Args")?;
         let result = codec(&entry["result"], "Result")?;
         let mut slots = String::new();
-        for (s, slot) in array(&entry["slots"])?.iter().enumerate() {
+        let mut descriptors = String::new();
+        let mut typed_slots = String::new();
+        for (s, (slot, declared)) in array(&entry["slots"])?
+            .iter()
+            .zip(binding_entry.binding.slots())
+            .enumerate()
+        {
             let key = codec(&slot["key"], &format!("Slot{s}Key"))?;
             let value = codec(&slot["value"], &format!("Slot{s}Row"))?;
             write!(
                 slots,
                 "hirsel_client::bindings::SlotValidation {{ key: |bytes| {key}.check(bytes), value: |bytes| {value}.check(bytes) }}, "
             )?;
+            write!(
+                descriptors,
+                "hirsel_client::bindings::SlotDescriptor {{ name: {:?}, kind: hirsel_client::bindings::SlotKind::{}, disclosure: hirsel_client::bindings::Disclosure::{} }}, ",
+                declared.name,
+                slot_kind(declared.kind),
+                disclosure(declared.disclosure)
+            )?;
+            writeln!(
+                typed_slots,
+                "pub const ENTRY{i}_SLOT{s}: hirsel_client::bindings::Slot<{prefix}Slot{s}Key, {prefix}Slot{s}Row, hirsel_client::bindings::access::{}> = hirsel_client::bindings::Slot::new({s}, {:?});\n",
+                declared.access().name(),
+                declared.name
+            )?;
         }
         let kind = text(&entry["kind"])?;
+        let retention = match binding_entry.binding.retention() {
+            None => String::new(),
+            Some(Retention::Volatile) => "Volatile".to_owned(),
+            Some(Retention::Cached) => "Cached".to_owned(),
+            Some(Retention::Pinnable { max_bytes }) => {
+                format!("Pinnable {{ max_bytes: {max_bytes} }}")
+            }
+        };
         let query = format!(
-            "hirsel_client::bindings::QueryBinding::new({i}, crate::{arguments}, crate::{result})"
+            "hirsel_client::bindings::QueryBinding::new({i}, crate::{arguments}, crate::{result}, &[{descriptors}], hirsel_client::bindings::Retention::{retention})"
         );
         let (role, binding, ty) = match kind {
             "query" => (
@@ -245,6 +272,7 @@ fn render_place(ir: &BindingIr<'_>) -> Result<String, Error> {
             ),
             other => return Err(format!("unknown Place entry kind {other}").into()),
         };
+        rust.push_str(&typed_slots);
         let recovery = match serde_json::from_value::<Option<Recovery>>(entry["recovery"].clone())?
         {
             Some(recovery) => format!(
@@ -547,6 +575,23 @@ fn held_inline(expr: &Value, held: &mut Vec<usize>) {
                 .and_then(|index| usize::try_from(index).ok()),
         ),
         _ => {}
+    }
+}
+
+fn slot_kind(kind: SlotKind) -> &'static str {
+    match kind {
+        SlotKind::Table => "Table",
+        SlotKind::Cell => "Cell",
+        SlotKind::Log => "Log",
+        SlotKind::Groups => "Groups",
+        SlotKind::SeqTable => "SeqTable",
+    }
+}
+
+fn disclosure(disclosure: Disclosure) -> &'static str {
+    match disclosure {
+        Disclosure::Opaque => "Opaque",
+        Disclosure::Disclosed => "Disclosed",
     }
 }
 

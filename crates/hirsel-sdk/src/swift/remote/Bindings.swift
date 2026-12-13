@@ -82,15 +82,120 @@ public struct CallBinding<Arguments: WireValue, Result: WireValue>: Sendable {
     }
 }
 
+public enum SlotKind: Sendable, Equatable {
+    case table, cell, log, groups, seqTable
+}
+
+/// Whether the Place publishes a slot's key boundaries. An opaque slot answers only `rows`.
+public enum SlotDisclosure: Sendable, Equatable {
+    case opaque, disclosed
+}
+
+/// Whether a client may save a query's result. A host can restrict it further.
+public enum QueryRetention: Sendable, Equatable {
+    case volatile, cached
+    case pinnable(maxBytes: UInt64)
+}
+
+public struct SlotDescriptor: Sendable, Equatable {
+    public let name: String
+    public let kind: SlotKind
+    public let disclosure: SlotDisclosure
+
+    public init(name: String, kind: SlotKind, disclosure: SlotDisclosure) {
+        self.name = name
+        self.kind = kind
+        self.disclosure = disclosure
+    }
+}
+
+/// Which scoped reads a slot answers, fixed by its kind and disclosure.
+public protocol SlotAccess {}
+/// `point` and `range` over a disclosed key space.
+public protocol OrderedSlotAccess: SlotAccess {}
+/// `tail` over a disclosed log suffix.
+public protocol SuffixSlotAccess: OrderedSlotAccess {}
+/// `cell` over a disclosed cell.
+public protocol UnitSlotAccess: SlotAccess {}
+public enum OpaqueSlot: SlotAccess {}
+public enum KeyedSlot: OrderedSlotAccess {}
+public enum LogSlot: SuffixSlotAccess {}
+public enum CellSlot: UnitSlotAccess {}
+
+/// A typed handle on one slot of one query. `Access` decides which scoped reads accept it.
+public struct QuerySlot<Key: WireValue, Row: WireValue, Access: SlotAccess>: Sendable {
+    public let index: UInt16
+    public let name: String
+
+    public init(index: UInt16, name: String) {
+        self.index = index
+        self.name = name
+    }
+}
+
+/// An endpoint of a scoped range, in the slot's ordered key encoding.
+public enum ScopeBound<Key: WireValue>: Sendable, Equatable {
+    case unbounded
+    case included(Key)
+    case excluded(Key)
+}
+
+/// The public input a read lacks. It names only the published slot.
+public struct ScopeDemand: Sendable, Equatable {
+    public let slot: UInt16
+
+    public init(slot: UInt16) {
+        self.slot = slot
+    }
+}
+
+/// A scoped read over one image: a value proved by that image, or the public data it lacks.
+/// An authorized miss is `.known(nil)`.
+public enum ScopedRead<T> {
+    case known(T)
+    case needsData(ScopeDemand)
+}
+
+/// Reads over one immutable query image, each answered only within the published domain.
+public protocol QueryScope {
+    associatedtype Arguments
+    var arguments: Arguments { get }
+    func rows<Key, Row, Access>(_ slot: QuerySlot<Key, Row, Access>) -> ScopedRead<[Row]>
+    func point<Key, Row, Access: OrderedSlotAccess>(_ slot: QuerySlot<Key, Row, Access>, _ key: Key) -> ScopedRead<Row?>
+    func range<Key, Row, Access: OrderedSlotAccess>(
+        _ slot: QuerySlot<Key, Row, Access>, _ lo: ScopeBound<Key>, _ hi: ScopeBound<Key>
+    ) -> ScopedRead<[Row]>
+    func tail<Key, Row, Access: SuffixSlotAccess>(_ slot: QuerySlot<Key, Row, Access>, _ n: UInt64) -> ScopedRead<[Row]>
+    func cell<Key, Row, Access: UnitSlotAccess>(_ slot: QuerySlot<Key, Row, Access>) -> ScopedRead<Row?>
+}
+
+/// What this client does with a local view of a query.
+public struct LocalCapability: Sendable, Equatable {
+    public let scopedReads: Bool
+    public let offlineReopen: Bool
+    public let execution: Bool
+}
+
+/// This client keeps no local view: it answers no scoped read, reopens nothing offline and
+/// runs no local rule. A pin on it is unsupported.
+public let localCapability = LocalCapability(scopedReads: false, offlineReopen: false, execution: false)
+
 public struct QueryBinding<Arguments: WireValue, Value: WireValue>: Sendable {
     public let want: Want
     public let arguments: HirselCodec<Arguments>
     public let value: HirselCodec<Value>
+    public let slots: [SlotDescriptor]
+    public let retention: QueryRetention
 
-    public init(want: Want, arguments: HirselCodec<Arguments>, value: HirselCodec<Value>) {
+    public init(
+        want: Want, arguments: HirselCodec<Arguments>, value: HirselCodec<Value>,
+        slots: [SlotDescriptor], retention: QueryRetention
+    ) {
         self.want = want
         self.arguments = arguments
         self.value = value
+        self.slots = slots
+        self.retention = retention
     }
 
     public func command(_ handle: UInt32, _ args: Arguments) throws -> HostCommand {

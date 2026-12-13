@@ -88,3 +88,57 @@ pub(super) fn room_result(peers: u32, state_max: u32, message_max: u32) -> Vec<u
     }
     result
 }
+
+/// Declares disclosure and retention, which this Describe layout does not carry.
+pub(super) fn declare(entry: &mut Exported, disclosed: &[&str], retention: Retention) {
+    let (EntryBinding::Query(query)
+    | EntryBinding::Room { query, .. }
+    | EntryBinding::Event { query, .. }) = &mut entry.binding
+    else {
+        panic!("only a subscribable entry declares slots");
+    };
+    query.retention = retention;
+    for slot in &mut query.slots {
+        if disclosed.contains(&slot.name.as_str()) {
+            slot.disclosure = Disclosure::Disclosed;
+        }
+    }
+}
+
+/// The local board: a disclosed `cards` table, an opaque `comments` table, a pinnable cut and a
+/// recovered `move_card`.
+pub(super) fn board_entries() -> Vec<Exported> {
+    let mut result = query_result(0, 2);
+    for name in ["cards", "comments"] {
+        slot(
+            &mut result,
+            name,
+            0,
+            &[4, 0, 0, 0, 0, 6],
+            &scalar(6),
+            &scalar(13),
+        );
+    }
+    let mut cards = exported(
+        "kanban",
+        "cards",
+        EntryKind::Query,
+        &scalar(0),
+        &result,
+        None,
+    );
+    declare(
+        &mut cards,
+        &["cards"],
+        Retention::Pinnable { max_bytes: 1048576 },
+    );
+    let move_card = exported(
+        "kanban",
+        "move_card",
+        EntryKind::Transact,
+        &scalar(6),
+        &scalar(6),
+        Some(Recovery::Recovered),
+    );
+    vec![cards, move_card]
+}

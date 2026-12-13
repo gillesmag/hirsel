@@ -1,6 +1,6 @@
 use super::{
-    CollectionKind, DeclaredCollection, Describe, EntryKind, Error, Exported, Hook, HookRole,
-    HttpBinding, QuerySlot, Reader, Reads, Recovery, Schema, SlotKind,
+    CollectionKind, DeclaredCollection, Describe, Disclosure, EntryKind, Error, Exported, Hook,
+    HookRole, HttpBinding, QuerySlot, Reader, Reads, Recovery, Retention, Schema, SlotKind,
     binding::{EntryBinding, QueryBinding, RoomBinding},
     codec_fingerprint,
 };
@@ -8,6 +8,10 @@ use hirsel_core_ids::launch::{MAX_SIZING_DECLARATION, SIZING_DECLARATION_VERSION
 use sha2::{Digest, Sha256};
 
 const DESCRIBE_MAGIC: usize = u32::MAX as usize;
+
+// This Describe layout carries no disclosure or retention declaration, so every slot is opaque
+// and every query result keeps the default Cached retention.
+const DECLARED_RETENTION: Retention = Retention::Cached;
 
 impl Exported {
     pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
@@ -93,6 +97,7 @@ fn read_result(
             EntryBinding::Query(QueryBinding {
                 value,
                 slots: read_slots(&mut r)?,
+                retention: DECLARED_RETENTION,
             })
         }
         EntryKind::Room => {
@@ -106,7 +111,11 @@ fn read_result(
                 return Err("Malformed: room state and message need value schemas".into());
             }
             EntryBinding::Room {
-                query: QueryBinding { value, slots: rows },
+                query: QueryBinding {
+                    value,
+                    slots: rows,
+                    retention: DECLARED_RETENTION,
+                },
                 room: RoomBinding {
                     state,
                     message,
@@ -128,7 +137,11 @@ fn read_result(
                 return Err("Malformed: event payload needs a value schema".into());
             }
             EntryBinding::Event {
-                query: QueryBinding { value, slots },
+                query: QueryBinding {
+                    value,
+                    slots,
+                    retention: DECLARED_RETENTION,
+                },
                 payload,
             }
         }
@@ -161,6 +174,7 @@ fn read_slots(r: &mut Reader<'_>) -> Result<Vec<QuerySlot>, Error> {
             name,
             key,
             row,
+            disclosure: Disclosure::Opaque,
         });
     }
     Ok(slots)

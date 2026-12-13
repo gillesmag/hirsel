@@ -1,8 +1,9 @@
 //! Source-only Swift packages from Describe and the reflected Runner contract.
 use super::{Error, codec, upper_camel};
 use crate::binding::BindingIr;
+use crate::binding::SlotAccess;
 use crate::contract::{CLIENT_CONTRACT_DIGEST, ClientSchema, ROW_KEY_TABLE_ID, SUBPROTOCOL};
-use crate::{ExportKey, check_export_keys};
+use crate::{Disclosure, ExportKey, Retention, SlotKind, check_export_keys};
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
@@ -224,14 +225,53 @@ pub(super) fn render_place(manifest: &Value, identity: &str) -> Result<String, E
 fn descriptor(swift: &mut String, entry: &Value, prefix: &str, i: usize) -> Result<String, Error> {
     codec::emit(swift, &entry["args"], &format!("{prefix}Args"))?;
     codec::emit(swift, &entry["result"], &format!("{prefix}Result"))?;
+    let mut descriptors = Vec::new();
+    let mut handles = String::new();
     for (s, slot) in codec::array(&entry["slots"])?.iter().enumerate() {
         codec::emit(swift, &slot["key"], &format!("{prefix}Slot{s}Key"))?;
         codec::emit(swift, &slot["value"], &format!("{prefix}Slot{s}Row"))?;
+        let name = codec::text(&slot["name"])?;
+        let kind = SlotKind::deserialize(&slot["kind"])?;
+        let disclosure = Disclosure::deserialize(&slot["disclosure"])?;
+        descriptors.push(format!(
+            "SlotDescriptor(name: {}, kind: .{}, disclosure: .{})",
+            json!(name),
+            match kind {
+                SlotKind::Table => "table",
+                SlotKind::Cell => "cell",
+                SlotKind::Log => "log",
+                SlotKind::Groups => "groups",
+                SlotKind::SeqTable => "seqTable",
+            },
+            disclosure.name()
+        ));
+        writeln!(
+            handles,
+            "    public static let {} = QuerySlot<{prefix}Slot{s}Key, {prefix}Slot{s}Row, {}Slot>(index: {s}, name: {})",
+            export_identifier(name),
+            SlotAccess::of(kind, disclosure).name(),
+            json!(name)
+        )?;
+    }
+    if !descriptors.is_empty() {
+        writeln!(swift, "public enum {prefix}Slots {{\n{handles}}}\n")?;
     }
     let args = format!("want: placeConfiguration.entries[{i}].want, arguments: {prefix}ArgsCodec");
     let result = format!("{prefix}ResultCodec");
+    let query = |args: &str| -> Result<String, Error> {
+        let retention = match Option::<Retention>::deserialize(&entry["retention"])? {
+            None => return Err("Malformed: query entry lacks its retention".into()),
+            Some(Retention::Volatile) => ".volatile".to_owned(),
+            Some(Retention::Cached) => ".cached".to_owned(),
+            Some(Retention::Pinnable { max_bytes }) => format!(".pinnable(maxBytes: {max_bytes})"),
+        };
+        Ok(format!(
+            "QueryBinding({args}, value: {result}, slots: [{}], retention: {retention})",
+            descriptors.join(", ")
+        ))
+    };
     Ok(match codec::text(&entry["kind"])? {
-        "query" => format!("QueryBinding({args}, value: {result})"),
+        "query" => query(&args)?,
         "event" => {
             codec::emit(
                 swift,
@@ -239,7 +279,8 @@ fn descriptor(swift: &mut String, entry: &Value, prefix: &str, i: usize) -> Resu
                 &format!("{prefix}Payload"),
             )?;
             format!(
-                "EventBinding(query: QueryBinding({args}, value: {result}), payload: {prefix}PayloadCodec)"
+                "EventBinding(query: {}, payload: {prefix}PayloadCodec)",
+                query(&args)?
             )
         }
         "room" => {
@@ -250,7 +291,8 @@ fn descriptor(swift: &mut String, entry: &Value, prefix: &str, i: usize) -> Resu
                 &format!("{prefix}Message"),
             )?;
             format!(
-                "RoomBinding(query: QueryBinding({args}, value: {result}), state: {prefix}StateCodec, message: {prefix}MessageCodec)"
+                "RoomBinding(query: {}, state: {prefix}StateCodec, message: {prefix}MessageCodec)",
+                query(&args)?
             )
         }
         "granted" | "transact" | "compute" => format!("CallBinding({args}, result: {result})"),
