@@ -1,4 +1,4 @@
-//! P3 S1 Law 6 (`G-134`): fail-closed recording gates for TcpOptions surfaces while
+//! Fail-closed recording gates for TcpOptions surfaces while
 //! default `connect_with`/`listen_with` record & replay cleanly on v34 tapes.
 use super::*;
 use crate::tape::tests::{Counted, REVISION, Store, expect, header};
@@ -166,7 +166,7 @@ fn p3_s1_law6_g134_recording_defaults_pass_and_tuned_ops_fail_closed() {
             );
             assert_eq!(c_bad.error, EXPECTED_REC_UNSUPPORTED);
 
-            // Live P3 option ops fail closed under active recording.
+            // Live option ops fail closed under active recording.
             let socket = c.value;
             files.tcp_routes.insert(
                 socket,
@@ -185,7 +185,7 @@ fn p3_s1_law6_g134_recording_defaults_pass_and_tuned_ops_fail_closed() {
             assert_eq!(qa_res.error, EXPECTED_REC_UNSUPPORTED);
             assert_eq!(eff_res.error, EXPECTED_REC_UNSUPPORTED);
 
-            // S3 timestamp ops fail closed under active recording before Group::reach or host I/O.
+            // Timestamp ops fail closed under active recording before Group::reach or host I/O.
             let mut rx_buf = empty_buffer();
             let mut rx_stamp = RxStampAbi::default();
             let recv_st = hirsel_core_host_recv_stamped(
@@ -218,7 +218,7 @@ fn p3_s1_law6_g134_recording_defaults_pass_and_tuned_ops_fail_closed() {
             assert_eq!(send_st.error, EXPECTED_REC_UNSUPPORTED);
             assert_eq!(tx_st.error, EXPECTED_REC_UNSUPPORTED);
 
-            // Zero host calls were made for any refused P3 op.
+            // Zero host calls were made for any refused op.
             assert_eq!(ISSUED_OPS.load(Ordering::Relaxed), 2);
             assert_eq!(host.calls.get(), calls_after_defaults);
         }
@@ -379,7 +379,7 @@ fn p3_s5_g134_udp_recording_defaults_pass_and_p3_options_fail_closed() {
             let calls_after_defaults = host.calls.get();
             assert_eq!(UDP_ISSUED.load(Ordering::Relaxed), 2);
 
-            // P3 UDP options (busy_poll_us > 0 or stamps: Some(_)) fail closed before host I/O.
+            // UDP options (busy_poll_us > 0 or stamps: Some(_)) fail closed before host I/O.
             assert_eq!(
                 hirsel_core_host_udp_open(&mut context, n, false, &busy_udp, 1).error,
                 EXPECTED_REC_UNSUPPORTED
@@ -422,14 +422,14 @@ fn p3_s5_g134_udp_recording_defaults_pass_and_p3_options_fail_closed() {
                 EXPECTED_REC_UNSUPPORTED
             );
 
-            // Zero host calls were made for any refused P3 UDP op.
+            // Zero host calls were made for any refused UDP op.
             assert_eq!(UDP_ISSUED.load(Ordering::Relaxed), 2);
             assert_eq!(host.calls.get(), calls_after_defaults);
         }
         tape.end(&Ending::returned(&[])).unwrap();
     }
 
-    // Phase 2: Replay mode verifies default UDP replays cleanly while P3 UDP still fails closed.
+    // Replay mode verifies default UDP replays cleanly while extended UDP options still fail closed.
     {
         let host = Counted::new(None);
         let h = header(REVISION);

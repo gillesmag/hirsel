@@ -1,4 +1,4 @@
-//! The returnable boundary under the interleaving checker (mc-units-receive-park).
+//! The returnable boundary under the interleaving checker.
 //!
 //! A unit runs a task scheduler whose client task waits at an owned network
 //! boundary in the returnable form: it keeps its frames in its frame record

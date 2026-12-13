@@ -158,7 +158,7 @@ struct Handle {
     state: State,
     /// A split socket's write half; None until `net.split`.
     write: Option<State>,
-    /// P3 timestamp capability bits for served sockets/listeners (bit 0: rx, bit 1: tx, bit 2: hw, bit 3: enabled).
+    /// Timestamp capability bits for served sockets/listeners (bit 0: rx, bit 1: tx, bit 2: hw, bit 3: enabled).
     stamp_flags: u8,
 }
 
@@ -201,7 +201,7 @@ const NET_VERIFY: u64 = 28;
 /// `connect_presenting`'s client handshake: `Handshake`'s fields, then the
 /// chain; the key is never sent (TLS-1).
 const NET_PRESENT: u64 = 30;
-/// P3 (`NET-1a`) symmetric TCP options, timestamps, and transport telemetry.
+/// `NET-1a` symmetric TCP options, timestamps, and transport telemetry.
 const NET_CONNECT_WITH: u64 = 31;
 const NET_LISTEN_WITH: u64 = 32;
 const NET_TCP_SET_OPTION: u64 = 33;

@@ -1,4 +1,4 @@
-//! Host-level Slice S3 verification tests (`CrossedSocket::SimWorld`, `Carrier::SimWorld`,
+//! Host-level sim-world verification tests (`CrossedSocket::SimWorld`, `Carrier::SimWorld`,
 //! `RunGrants::sim_world`, `sim_world::{net_provider, fs_provider}`, and `UnitSocket`
 //! refusal parity for split halves, TLS streams, and `Cell::Port` virtual sockets).
 

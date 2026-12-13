@@ -257,8 +257,6 @@ impl Store {
     }
 }
 
-// ---------- driving operations ----------
-
 /// One observation: the delivered outcome and the carrier's bytes after it.
 /// A handle a delivery creates is compared by its ordinal (low 32 bits): the
 /// generation differs between a recording and its replay.
@@ -523,8 +521,6 @@ pub(super) fn boundaries(t: &[u8]) -> Vec<usize> {
     }
     at
 }
-
-// ---------- laws ----------
 
 /// Wrong implementation caught: a block check that differs from libxxhash
 /// (wrong seed, secret, a streaming state reset between parts).

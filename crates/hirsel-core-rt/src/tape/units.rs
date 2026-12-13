@@ -210,8 +210,7 @@ fn noting<R>(group: Option<Group>, f: impl FnOnce(&mut Live) -> R) -> Option<R> 
 }
 
 /// What a unit's recording, replay, and opaque metadata all number:
-/// `Shared` nodes and connections whose snapshots a recorded neighbor reads
-/// (P6b Trap T5).
+/// `Shared` nodes and connections whose snapshots a recorded neighbor reads.
 fn noting_metadata<R>(group: Option<Group>, f: impl FnOnce(&mut Live) -> R) -> Option<R> {
     group?
         .with(|live| (live.recording() || live.replaying() || live.opaque()).then(|| f(live)))

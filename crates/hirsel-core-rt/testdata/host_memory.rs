@@ -32,7 +32,7 @@ impl Drop for NativeArtifacts {
     }
 }
 
-/// FORM#91 internal caller-site argument; the test process ABI is unchanged.
+/// Internal caller-site argument; the test process ABI is unchanged.
 pub fn check_with_site(
     emit: impl FnOnce(&Module) -> Vec<u8>,
     symbol: impl Fn(&Module, FuncId) -> String,

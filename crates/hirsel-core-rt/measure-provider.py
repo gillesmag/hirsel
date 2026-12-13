@@ -21,7 +21,6 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 CRATE = ROOT / 'crates/hirsel-core-rt'
 LLVM = ROOT / 'tools/buck2/toolchains/llvm-files'
-# 3,758,110 on a0e660e5 (release, 2026-11-16), plus 0.5%.
 WRAPPER_LINE = 3_776_900
 
 

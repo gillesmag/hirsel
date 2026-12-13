@@ -38,7 +38,6 @@ ROOT = Path(__file__).resolve().parents[2]
 CRATE = ROOT / 'crates/hirsel-core-rt'
 LLVM = ROOT / 'tools/buck2/toolchains/llvm-files'
 N = 20_000
-# 1,532 (LLVM) and 3,018.5 (Cranelift) per call on 2026-11-16, plus 0.5%.
 LINES = {'llvm': 1_540, 'cranelift': 3_034}
 ENGINES = ('cranelift', 'llvm')
 # Corpus sources and repetition counts for each shorter arm of the slope.

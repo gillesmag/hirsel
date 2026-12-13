@@ -1,4 +1,4 @@
-//! Live bounded flight-recorder spool ring (`HIRSEL_RECORD_KEEP_EPOCHS=K`, P6d).
+//! Live bounded flight-recorder spool ring (`HIRSEL_RECORD_KEEP_EPOCHS=K`).
 //!
 //! Spools root, blobs, opaque headers, and active/kept child streams inside a
 //! private staging directory beside the destination tape path. When finished

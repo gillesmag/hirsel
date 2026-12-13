@@ -388,8 +388,6 @@ fn run(rec: &mut Rec, lifo_choice: bool, body: unsafe fn(*mut Context, *mut Rec)
 }
 const READ: u8 = hirsel_rt_host::provider::READ;
 
-// ---- (b): W, cancelled ----
-
 fn park(_: &mut Rec, _: u64, _: u64, _: usize) -> Wait {
     Wait {
         kind: WAIT_PARK,
@@ -418,8 +416,6 @@ fn s0_b_cancel_in_w_fails_cancelled_without_issue() {
     // The request's wake re-ran wait, outside the task, then failed it.
     assert_eq!(rec.count(1, Cb::Wait), 2);
 }
-
-// ---- (c): I ----
 
 fn pending_forever(_: &mut Rec, _: u64, _: u64, _: usize) -> Step {
     pending(0)
@@ -655,8 +651,6 @@ fn an_old_readiness_cannot_resume_a_rearmed_operation() {
     assert!(ready.is_empty());
 }
 
-// ---- F1: callbacks at the wake, outside any task ----
-
 fn ready_both_on_second_issue(rec: &mut Rec, _: u64, _: u64, _: usize) -> Step {
     let issued: Vec<u64> = rec
         .calls
@@ -671,7 +665,7 @@ fn ready_both_on_second_issue(rec: &mut Rec, _: u64, _: u64, _: usize) -> Step {
     }
     pending(0)
 }
-/// F1: resume runs at the wake, before any pop, outside any task. Two jobs are
+/// Resume runs at the wake, before any pop, outside any task. Two jobs are
 /// woken in one order and, with a last-first choice, popped in the other.
 #[test]
 fn s0_f1_resume_runs_at_the_wake_not_at_the_pop() {
@@ -715,8 +709,6 @@ fn s0_f1_resume_runs_at_the_wake_not_at_the_pop() {
     assert!(resumes.iter().all(|c| !c.in_task));
 }
 
-// ---- F2: a token names one operation ----
-
 /// Jobs 1 and 2 park at their first wait; every other wait is Ready.
 fn park_first(_: &mut Rec, site: u64, _: u64, nth: usize) -> Wait {
     if nth == 0 && site != 9 {
@@ -728,7 +720,7 @@ fn park_first(_: &mut Rec, site: u64, _: u64, nth: usize) -> Wait {
         Wait::default()
     }
 }
-/// F2: a ready wakes only its own operation. Unknown and finished tokens are
+/// A ready wakes only its own operation. Unknown and finished tokens are
 /// ignored, and two readies of one token in one turn are one wake.
 #[test]
 fn s0_f2_ready_wakes_only_its_token() {
@@ -770,8 +762,6 @@ fn s0_f2_ready_wakes_only_its_token() {
     }
 }
 
-// ---- C at entry, for every kind ----
-
 /// C: a pending request fails every cancellable operation Cancelled at entry
 /// with no provider call; wall_ms and mono_ns are not cancellation points
 /// (CONC-7): they run through wait, issue and deliver, and the request stays
@@ -804,8 +794,6 @@ fn s0_entry_cancel_checks_every_cancellable_kind() {
         assert_eq!(calls, if clock { 3 } else { 0 }, "kind {operation}");
     }
 }
-
-// ---- W timers ----
 
 static UNTIL_AT: AtomicU64 = AtomicU64::new(0);
 fn until_once(_: &mut Rec, _: u64, _: u64, nth: usize) -> Wait {
@@ -1068,8 +1056,6 @@ fn s0_pending_cancel_then_deadline_is_one_abort() {
     assert_eq!(rec.count(1, Cb::Deliver), 1);
 }
 
-// ---- cancellation against a later ready ----
-
 /// A ready takes effect at the scheduler turn that takes it (section 3 step
 /// 3: the wake's moment); a cancellation request at its CANCEL event, which a
 /// task emits before that turn. So a request made before the turn precedes
@@ -1160,7 +1146,6 @@ fn s0_cancel_after_taken_wake_allows_issue() {
     assert_eq!((outcome.status, outcome.value, check), (0, 1, 1));
 }
 
-// ---- what a cancelled operation consumed ----
 const FILE_SITE: u64 = 77;
 fn park_file_op(_: &mut Rec, site: u64, _: u64, nth: usize) -> Wait {
     if site == FILE_SITE && nth == 0 {
@@ -1351,7 +1336,6 @@ fn s0_aborted_close_is_not_closed_again() {
     assert_eq!(rec.count(FILE_SITE, Cb::Abort(ABORT_CANCEL)), 1);
     assert_eq!(closes(&rec), 1, "only the program's own close was issued");
 }
-// ---- the first wait: direct call against the scheduler switch ----
 
 unsafe extern "C" fn nothing(_: *mut Context, _: *mut u8, _: *mut u8) -> u8 {
     0
@@ -1498,7 +1482,7 @@ fn s0_direct_entry_wait_matches_the_scheduler_switch() {
             }
         }
     }
-    /// Two jobs whose second issue readies both (F1): woken in one order,
+    /// Two jobs whose second issue readies both: woken in one order,
     /// popped, with last-first choice, in the other. Driven by joins only.
     unsafe fn joined(context: *mut Context, rec: *mut Rec) {
         unsafe {
@@ -1571,8 +1555,6 @@ fn s0_direct_entry_wait_matches_the_scheduler_switch() {
         }
     }
 }
-
-// ---- shields: a finalizer or shielded region observes no cancellation ----
 
 /// How a shielded job is shielded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1852,8 +1834,6 @@ fn s0_a_shield_holds_a_cancellation_until_after_it() {
         );
     }
 }
-
-// ---- the OS provider's own callbacks: by identity, by pointer, forwarded ----
 
 #[derive(Clone, Copy)]
 enum OsStep {

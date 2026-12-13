@@ -103,7 +103,7 @@ impl SyncHost {
     }
 }
 
-/// The bypass law on the real host, every S1 operation kind, each issued by
+/// The bypass law on the real host, every operation kind, each issued by
 /// a task through the scheduler. Wrong implementation caught: one op kind
 /// whose Replay reaches the host, or whose recorded answer (value, error,
 /// written, carrier bytes) is lost; a parked SYNC whose ISSUE and DONE do not

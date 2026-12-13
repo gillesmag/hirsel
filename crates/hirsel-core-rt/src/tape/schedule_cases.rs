@@ -1,4 +1,4 @@
-//! S1's bypass law runs both the S2 scheduling cases and the no-host laws.
+//! The bypass law runs both the scheduling cases and the no-host laws.
 use super::{tests::*, *};
 use hirsel_rt_kernel::{counted, latest, tasks};
 mod callback;

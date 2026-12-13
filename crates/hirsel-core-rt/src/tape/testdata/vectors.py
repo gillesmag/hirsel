@@ -23,7 +23,6 @@ x.XXH3_64bits.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
 x.XXH3_64bits.restype = ctypes.c_uint64
 def xxh3(b): return x.XXH3_64bits(bytes(b), len(b))
 
-# ---- xxh3 vectors: the image of core/std/tests/check.hirsel ----
 image = bytes([77] * 11) + bytes((i * 17 + 3) & 0xff for i in range(4096)) + bytes([99] * 13)
 text = (ROOT / 'core/std/tests/check.hirsel').read_text()
 lengths = [int(v) for v in re.findall(r'(\d+)u64', re.search(r'LENGTHS[^=]*=\s*\[([^\]]*)\]', text).group(1))]
@@ -35,7 +34,6 @@ for n, h in zip(lengths, hashes):
     rows += struct.pack('<QQ', n, h)
 (HERE / 'xxh3.bin').write_bytes(rows)
 
-# ---- the format, by hand from section 5 ----
 def vi(n):
     out = bytearray()
     while n >= 128: out.append((n & 127) | 128); n >>= 7

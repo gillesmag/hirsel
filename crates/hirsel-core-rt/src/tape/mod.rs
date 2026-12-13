@@ -1,4 +1,4 @@
-//! Tapes: Record and Replay of provider operations (REPLAY-SPEC v2.4 S1/S2).
+//! Tapes: Record and Replay of provider operations (REPLAY-SPEC v2.4).
 //!
 //! A tape is a provider over the four-state ABI (section 3). `on_tape` turns a
 //! capability's (provider, handle) into a substitute: the tape's provider with
@@ -6,7 +6,7 @@
 //! dynamic grant like any other (host_file.rs). Every operation on it, and on
 //! every HostFile or Dir made through it, reaches the tape at issue.
 //!
-//! Record forwards operations and records their issue and production. S2 also
+//! Record forwards operations and records their issue and production, plus
 //! records waiting, external cancellation and non-FIFO scheduling at semantic
 //! event coordinates. Replay has no inner provider and supplies those inputs
 //! at scheduler turns; malformed pairings and positions give Schedule.
@@ -264,7 +264,7 @@ struct Live {
     sockets: BTreeMap<usize, unit::sockets::Snapshot>,
 }
 
-/// Lightweight state for a native-reaching opaque helper unit (`FFI-8`, P6b):
+/// Lightweight state for a native-reaching opaque helper unit (`FFI-8`):
 /// writes zero tape frames and installs no scheduler hooks, while still
 /// populating crossing metadata (`NODES`, `CONNS`, `BLOB_STREAM`) and allowing
 /// pure-Hirsel children spawned by the opaque unit to record normally.
@@ -957,7 +957,7 @@ fn pending() -> Step {
     }
 }
 
-/// mc-units-untied: `HIRSEL_TAPE_ORDER_ONLY` records large payloads as their
+/// `HIRSEL_TAPE_ORDER_ONLY` records large payloads as their
 /// length only (a cost bound; such a tape cannot replay).
 fn order_only() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

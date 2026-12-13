@@ -249,7 +249,7 @@ fn streamed_seat_refuses_legacy_bucket_rights_and_requires_object_link() {
     }
 }
 
-/// A fork worker's set-3 right holds its coordinates and fork links only (G-103 C1): a code
+/// A fork worker's set-3 right holds its coordinates and fork links only: a code
 /// link needs a place link, and a credential, Net, journal slot or checkpoint key beside a
 /// fork link refuses the start, as does a serving (wake) start: fork links belong to the
 /// launcher's fork helpers alone.

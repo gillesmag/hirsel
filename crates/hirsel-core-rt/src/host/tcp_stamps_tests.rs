@@ -1,4 +1,4 @@
-//! P3 (`NET-1a`) Slice S3 native runtime laws: Law 4 (`Clock`-gated RX/TX timestamps,
+//! `NET-1a` native TCP timestamp tests (`Clock`-gated RX/TX timestamps,
 //! `host.net.hw_timestamps`, `tx_stamp_queue` overflow, `recv_stamped` refusal, and domain purity).
 #[cfg(not(target_os = "linux"))]
 use hirsel_core_net::tcp_options::OPTION_UNSUPPORTED;

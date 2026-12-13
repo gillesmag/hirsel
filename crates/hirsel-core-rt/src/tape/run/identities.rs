@@ -17,7 +17,7 @@ use hirsel_rt_kernel::unit::spawn::SpawnEntry;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 /// Spawn table flag bit 0: the spawned helper unit's static unit-local closure
-/// reaches native foreign code (`FFI-8` per-unit opacity, P6b).
+/// reaches native foreign code (`FFI-8` per-unit opacity).
 pub(crate) const SPAWN_OPAQUE: u64 = 1;
 
 static INDEX: AtomicPtr<u64> = AtomicPtr::new(std::ptr::null_mut());

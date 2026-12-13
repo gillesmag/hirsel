@@ -267,7 +267,7 @@ pub(super) unsafe fn record_out(
         && r.buffer.len.saturating_sub(before) > 256
         && order_only()
     {
-        // mc-units-untied order-only variant (not replayable): a payload over
+        // Order-only mode (not replayable): a payload over
         // 256 bytes is recorded as its length only (`value`), no bytes, no digest.
         TAPE_COUNTS[3].fetch_add(
             (r.buffer.len - before) as u64,

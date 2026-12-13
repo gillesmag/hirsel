@@ -359,7 +359,7 @@ fn captured_waits_across_rearm_and_reuse(run: &mut Scheduler, tasks: &mut [Box<T
     });
 }
 
-/// S05-F1 law: `hirsel_core_ready(token)` routes through `WAITERS` to its single
+/// `hirsel_core_ready(token)` routes through `WAITERS` to its single
 /// owner without waking sibling registered waiters, unknown tokens wake none,
 /// and a stale token after unregister + slot reuse wakes none.
 #[test]

@@ -1,4 +1,4 @@
-//! Signal chaining, publication race, and replaced-handler laws for Slice 2s.
+//! Signal chaining, publication race, and replaced-handler tests.
 use super::{recurse_bytes, test_config};
 use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::fiber::{self, ArmError};
@@ -25,9 +25,6 @@ fn spawn_child(test_name: &str, mode: &str) -> std::process::Output {
         .unwrap()
 }
 
-// ---------------------------------------------------------------------------
-// Law 6: Publication race — every concurrent fault reaches host handler.
-// ---------------------------------------------------------------------------
 static PROBE_ADDR: AtomicUsize = AtomicUsize::new(0);
 static PROBE_LEN: AtomicUsize = AtomicUsize::new(0);
 static HOST_SEGV_HITS: AtomicUsize = AtomicUsize::new(0);
@@ -127,9 +124,6 @@ fn publication_race_child() {
     assert_eq!(HOST_SEGV_HITS.load(Ordering::Acquire), ITERS);
 }
 
-// ---------------------------------------------------------------------------
-// Law 7: Unrelated faults and software signals chain with flags.
-// ---------------------------------------------------------------------------
 #[test]
 fn unrelated_faults_and_software_signals_chain_with_flags() {
     // (a) Host thread fault while running AND after stop reaches host handler.
@@ -369,9 +363,6 @@ fn chaining_child() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Law 8: Replaced handler is refused without reinstalling.
-// ---------------------------------------------------------------------------
 #[test]
 fn replaced_fault_handler_is_refused_without_reinstalling() {
     let out = spawn_child("embed_stop_tests::signal::replaced_handler_child", "run");

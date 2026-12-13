@@ -30,10 +30,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-// ---------------------------------------------------------------------------
-// Dialer capture hook (called by `units_lang.rs::hirsel_core_conn_new`)
-// ---------------------------------------------------------------------------
-
 /// A starting place's dialer capture: armed by its `on_emit([1])`, filled by
 /// the dial connection opened by that Front Unit.
 #[derive(Default)]
@@ -101,10 +97,6 @@ impl Drop for Dialing {
         drop(bridge);
     }
 }
-
-// ---------------------------------------------------------------------------
-// Embedded process state & lifecycle startup channel
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
 pub(crate) enum LaunchStatus {

@@ -1,5 +1,5 @@
-//! P3 (`NET-1` Slice S2) runtime tests for portable `net.info`, `net.read_info`,
-//! `net.write_info`, and `host.shared_info` (Laws 5 & 6).
+//! `NET-1` runtime tests for portable `net.info`, `net.read_info`,
+//! `net.write_info`, and `host.shared_info`.
 use hirsel_core_net::{
     Rule, RuleView, TlsRule,
     tcp_options::{OPTION_UNSUPPORTED, TcpInfoAbi, TcpState},

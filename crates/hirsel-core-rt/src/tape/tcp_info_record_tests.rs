@@ -1,4 +1,4 @@
-//! P3 (`NET-1` Slice S2) Law 6 (`G-134`): `net.info`, `net.read_info`, `net.write_info`,
+//! `NET-1` recording/replay fail-closed tests: `net.info`, `net.read_info`, `net.write_info`,
 //! and `host.shared_info` fail closed under active recording and replay before `getsockopt`.
 use super::{
     Mode, Tape,
@@ -89,7 +89,7 @@ unsafe extern "C" fn recorded_info_fail_closed_root(
             hirsel_core_host_shared_add_writer(context, sr, w, 20, 8).error,
             IoError::OK
         );
-        // All shared_info queries (read member, lent writer, missing key) fail closed under G-134.
+        // All shared_info queries (read member, lent writer, missing key) fail closed while recording.
         assert_eq!(
             hirsel_core_host_shared_info(context, sr, 10, &mut abi, 9).error,
             want
@@ -102,7 +102,7 @@ unsafe extern "C" fn recorded_info_fail_closed_root(
             hirsel_core_host_shared_info(context, sr, 999, &mut abi, 11).error,
             want
         );
-        // R7 S0: shared_detach_reader / shared_detach_writer fail closed under G-134.
+        // shared_detach_reader / shared_detach_writer fail closed while recording.
         let mut residual = Buffer {
             data: ptr::null_mut(),
             len: 0,

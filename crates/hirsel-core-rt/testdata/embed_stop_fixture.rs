@@ -1,5 +1,5 @@
 //! Rust fixture for the C `-Wl,--wrap=exit,--wrap=_exit,--wrap=mprotect,--wrap=munmap,--wrap=malloc`
-//! fault harness (Slice 2s laws). Links against the embed-slot `hirsel-core-rt`
+//! fault harness. Links against the embed-slot `hirsel-core-rt`
 //! (`features = []`).
 use hirsel_core_rt::isa;
 use hirsel_rt_kernel::Context;

@@ -6,7 +6,7 @@
 //!
 //! A capability its entry holds is designated again on its cell, so the
 //! helper's operations on it reach its own stream and never its parent's.
-//! An entry holding what this slice does not write (a handle other than a
+//! An entry holding an unsupported value (a handle other than a
 //! capability, a closure, a capability without a snapshot) gives the helper
 //! a stream truncated at 0 and the reason in the launcher's report.
 use super::{
@@ -514,7 +514,7 @@ unsafe fn spawn(
         )),
     };
 
-    // Check whether the spawned helper entry is statically marked opaque (FFI-8, P6b).
+    // Check whether the spawned helper entry is statically marked opaque (FFI-8).
     let opaque_identity = {
         let owners = x.owners();
         match owners.first() {

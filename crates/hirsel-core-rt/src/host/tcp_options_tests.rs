@@ -1,4 +1,4 @@
-//! P3 (`NET-1a`) Slice S1 native runtime laws: Laws 1, 2, 3, crossing, and inherited `LISTEN_FDS`.
+//! `NET-1a` native TCP option tests: crossing and inherited `LISTEN_FDS`.
 use hirsel_core_net::tcp_options::{
     OPTION_UNSUPPORTED, TcpEffectiveOptionsAbi, TcpKeepalive, TcpOptions, TcpOptionsAbi,
     TimestampConfig, TimestampDomain, TimestampMask,

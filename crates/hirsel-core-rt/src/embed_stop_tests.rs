@@ -1,4 +1,4 @@
-//! Slice 2s laws: contained run stops, fault classification, signal chaining
+//! Contained run stops, fault classification, signal chaining
 //! with flags, guard rule (already-writable room), embed-safe pipes, and busy
 //! pure-code peer worker teardown (EMB-3).
 use hirsel_core_ids::launch::{GrantKind, HUB_PLACES_RIGHT, Metadata, PLACES_ENABLED_RIGHT};
@@ -251,9 +251,6 @@ fn spawn_child(test_name: &str, mode: &str) -> std::process::Output {
 // and `standalone_allocator.rs` lives in `tools/tests/core_embed_stop_laws.py`
 // (target `//:core-embed-stop-laws`), where Buck2 mounts every source file.
 
-// ---------------------------------------------------------------------------
-// Law 2: Host survives a recoverable guard fault and starts generation 2.
-// ---------------------------------------------------------------------------
 #[test]
 fn host_survives_recoverable_guard_fault_and_restarts() {
     unsafe extern "C" fn overflow_entry(
@@ -302,9 +299,6 @@ fn host_survives_recoverable_guard_fault_and_restarts() {
     assert_eq!(gen2.end_reason(), None);
 }
 
-// ---------------------------------------------------------------------------
-// Law 3: Native foreign stack overflow is NOT recovered.
-// ---------------------------------------------------------------------------
 #[test]
 fn native_foreign_stack_overflow_is_not_recovered() {
     let dfl = spawn_child("embed_stop_tests::native_foreign_overflow_child", "sig_dfl");
@@ -398,9 +392,6 @@ fn native_foreign_overflow_child() {
     panic!("native foreign stack overflow was unexpectedly recovered: {res:?}");
 }
 
-// ---------------------------------------------------------------------------
-// Law 4: Closed child pipe under SIG_DFL delivers Reset & preserves SIG_DFL.
-// ---------------------------------------------------------------------------
 #[test]
 fn closed_child_pipe_under_sig_dfl_delivers_reset_and_preserves_disposition() {
     let out = spawn_child("embed_stop_tests::closed_pipe_sig_dfl_child", "run");
@@ -500,9 +491,6 @@ fn closed_pipe_sig_dfl_child() {
     let _ = child.wait();
 }
 
-// ---------------------------------------------------------------------------
-// Law 5: Host signal stack is untouched and distinct from the worker's.
-// ---------------------------------------------------------------------------
 #[test]
 fn host_signal_stack_is_untouched_and_distinct_from_worker() {
     let mut host_buf = vec![0u8; 64 << 10];
@@ -563,9 +551,6 @@ fn host_signal_stack_is_untouched_and_distinct_from_worker() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Law 9: Returned stops release locks (`CountOverflow` + lock-held `HostMemory`).
-// ---------------------------------------------------------------------------
 #[test]
 fn returned_stops_release_locks_and_allow_restart() {
     hirsel_rt_kernel::run_stop::ContainedWorker::scope(run_restarts).unwrap();
@@ -726,9 +711,6 @@ fn run_restarts(worker: &mut hirsel_rt_kernel::run_stop::ContainedWorker) {
     assert_eq!(*PROVIDER_LOCK.lock().unwrap(), 11);
 }
 
-// ---------------------------------------------------------------------------
-// Law 10: Room check (already-writable room near guard & across growth edge).
-// ---------------------------------------------------------------------------
 #[test]
 fn room_check_prevents_guard_hit_and_growth_fault_in_lock() {
     // Fault counters are shared by every contained worker in the process.
@@ -831,9 +813,6 @@ fn room_check_prevents_guard_hit_and_growth_fault_in_lock() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Law 11: Busy pure-code peer worker exits on both run stop and host stop.
-// ---------------------------------------------------------------------------
 #[test]
 fn busy_pure_code_peer_worker_exits_on_run_stop_and_host_stop() {
     struct LoopState {

@@ -486,8 +486,6 @@ unsafe fn prepare(
         ) {
             return Err(DENIED);
         }
-        // 6. A key whose `mtls_client_id` patterns cover the verification
-        // name; 7. a chain within `tls.accept`'s limits.
         let client = match present {
             None => None,
             Some((chain, secret)) => {

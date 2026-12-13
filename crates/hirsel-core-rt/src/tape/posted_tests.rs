@@ -1,4 +1,4 @@
-//! Law 5 Stage-2 (`FORMAT = 36`) unit tests for `Posted[T]` in record-capable builds:
+//! Unit tests (`FORMAT = 36`) for `Posted[T]` in record-capable builds:
 //! 1. Recording OFF (`current_group() == None`) runs `posted` normally with 0 leaks.
 //! 2. Recording ON emits `POST_PUBLISH`, coalesced `Arrival::PostedRead` (`repeat_count`),
 //!    `BLOB_STREAM` entries, `CLOSE`, and `Arrival::PostedRelease`; replays to `Sealed`;
@@ -135,7 +135,6 @@ fn posted_runs_normally_when_recording_is_off() {
 fn posted_records_coalesces_replays_and_verifies_format_36() {
     let mut store = Box::<Store>::default();
     let h = header(REVISION);
-    // 1. Record.
     let (tape, _) =
         unsafe { Tape::open(REVISION, store.dir(), b"t", Mode::Record, &h, &expect()) }.unwrap();
     assert_eq!(run_with_group(Some(tape.group())), 0);
@@ -143,7 +142,6 @@ fn posted_records_coalesces_replays_and_verifies_format_36() {
 
     let recorded = store.file().to_vec();
 
-    // 2. Verify C1-C7 passes cleanly.
     let report = format::verify::verify(read_slice(&recorded)).unwrap();
     assert!(
         report.is_consistent(),
@@ -153,7 +151,6 @@ fn posted_records_coalesces_replays_and_verifies_format_36() {
     assert_eq!(report.sealed, 1);
     assert_eq!(report.blobs, 2);
 
-    // 3. Inspect coalesced repeat_count values on Arrival::PostedRead.
     let (mut index, _) = format::Index::open(read_slice(&recorded)).unwrap();
     let mut blocks = index.take(0).unwrap();
     let mut decoder = blocks.decoder(read_slice(&recorded)).unwrap();
@@ -176,14 +173,13 @@ fn posted_records_coalesces_replays_and_verifies_format_36() {
         ]
     );
 
-    // 4. Replay to Sealed.
     let (replay_tape, _) =
         unsafe { Tape::open(REVISION, store.dir(), b"t", Mode::Replay, &h, &expect()) }.unwrap();
     assert_eq!(run_with_group(Some(replay_tape.group())), 0);
     replay_tape.end(&ending()).unwrap();
 
-    // 5. Tamper 1 byte inside the second BLOB_STREAM block (re-sealing block xxh3 so
-    //    block framing stays valid while SHA-256 blob verification catches the tamper).
+    // Tamper 1 byte inside the second BLOB_STREAM block (re-sealing block xxh3 so
+    // block framing stays valid while SHA-256 blob verification catches the tamper).
     let (tamper_index, hdr) = format::Index::open(read_slice(&recorded)).unwrap();
     let second_blob = tamper_index
         .blobs()

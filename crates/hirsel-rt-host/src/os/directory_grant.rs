@@ -115,7 +115,7 @@ pub(crate) fn open_installed_file(root: BorrowedFd<'_>, path: &str) -> io::Resul
 /// release dropped or a sibling of a staged root; any other path opens in `base` as
 /// [`open_in`]. With a tree, a relative path naming `..` is refused: it could leave the
 /// tree for the workdir. An absolute path never consults the tree.
-// Hirsel gap: only read-only grants naming a path consult the tree, so a staged root reached
+// Only read-only grants naming a path consult the tree, so a staged root reached
 // through `Dir(".")` or a writable grant is not served, and a read-only grant above a staged
 // root sees only the tree's contents there, not the workdir's.
 pub fn open_read_only(

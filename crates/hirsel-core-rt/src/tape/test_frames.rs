@@ -43,7 +43,7 @@ pub(in crate::tape) fn tape_frames(mut bytes: &[u8]) -> Vec<Frame> {
 }
 
 /// Runs `body` as the root task of a scheduler run; Record under the
-/// recording schedule script, as the S2 cases do.
+/// recording schedule script.
 pub(in crate::tape) fn in_task(record: bool, body: &mut dyn FnMut(*mut hirsel_rt_kernel::Context)) {
     type Body<'a> = &'a mut dyn FnMut(*mut hirsel_rt_kernel::Context);
     unsafe extern "C" fn root(

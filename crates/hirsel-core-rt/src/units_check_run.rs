@@ -14,7 +14,7 @@ mod returnable;
 static RETURNABLE: &[Case] = &[
     // 16. A client that returned its stack at an owned receive boundary is
     // woken by its provider after another task reused and overwrote that
-    // stack (mc-units-receive-park). Its provider sequence and carrier
+    // stack. Its provider sequence and carrier
     // lengths equal the stackful client's (`units_returnable_check.rs`).
     Case {
         name: "returnable_stack_reuse",

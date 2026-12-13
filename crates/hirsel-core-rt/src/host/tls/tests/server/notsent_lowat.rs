@@ -1,4 +1,4 @@
-//! P3 S1 Law 1 (Closing F11): `tls.accept` never silently overwrites `TCP_NOTSENT_LOWAT`.
+//! `tls.accept` never silently overwrites `TCP_NOTSENT_LOWAT`.
 use super::*;
 use hirsel_core_net::tcp_options::{TcpOptions, TcpOptionsAbi};
 

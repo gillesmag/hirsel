@@ -70,7 +70,7 @@ fn maybe_capture_dialer(client: &hirsel_rt_kernel::unit::ledger::conn::Client) {
 }
 
 /// Register a compiled Hirsel program from its generated `OsConfig` link tables
-/// plus native-Describe manifest JSON bytes (Slice 2 real-place link harness).
+/// plus native-Describe manifest JSON bytes.
 ///
 /// # Safety
 /// `input`, `parameter_names`, `sources`, and `manifest` must point to valid

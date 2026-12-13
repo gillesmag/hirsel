@@ -64,7 +64,7 @@ pub(super) unsafe fn on_pool(
 }
 
 /// Start the unit pool alongside the native foreign helper pool/lanes for a
-/// live recording run that spawns opaque native-reaching helper units (P6b).
+/// live recording run that spawns opaque native-reaching helper units.
 /// # Safety
 /// `input` and its `foreign_pins` slice remain pinned for the run.
 pub(super) unsafe fn on_pool_foreign(

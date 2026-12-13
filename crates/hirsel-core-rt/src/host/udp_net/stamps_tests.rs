@@ -1,4 +1,4 @@
-//! P3 (`NET-1a`) Slice S5 native UDP symmetry laws:
+//! `NET-1a` native UDP option and timestamp tests:
 //! 1. Loopback UDP with `Stamps(clock, Software, { rx: true, .. })` delivers `Some(RxStamp { Software, Exact, ns > 0 })`.
 //! 2. `tx_ack: true` on `UdpOptions` refused with `Other(22)` before issue.
 //! 3. `busy_poll_us > host.net.busy_poll_us` and `Hardware` with `host.net.hw_timestamps = false` refused with `Exhausted` (zero kernel-buffer leak); `SocketCeiling` refuses with `Denied`.

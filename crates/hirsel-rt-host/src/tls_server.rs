@@ -545,7 +545,6 @@ unsafe fn client_check(
             return Ok(None);
         }
         let n = client.n;
-        // 1. A Net of the provider that issued the socket.
         let net_provider = &*crate::entry::hirsel_core_capability_provider(context, n);
         let grant = crate::entry::hirsel_core_capability_handle(context, n);
         if !crate::port::grant_live(net_provider, grant) {
@@ -556,11 +555,9 @@ unsafe fn client_check(
         {
             return Err(DENIED);
         }
-        // 2. Roots that hold a certificate and no malformed PEM.
         let Some((pin, Some(store))) = tls::trust(1, view_bytes(&client.roots)) else {
             return Err(tls_failure(3, 0));
         };
-        // 3. A TlsClient rule that holds the local port and the digest.
         #[cfg(feature = "record")]
         let grant = if hirsel_rt_kernel::recording::owns(net_provider) {
             crate::recording::net_rules(net_provider, grant)

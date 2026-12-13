@@ -1,11 +1,11 @@
 //! Cross-unit published register (`Posted[T]` / `Publisher[T]` / `Reader[T]`)
-//! tape recording and replay (`FORMAT = 36`, P2 Slice S4).
+//! tape recording and replay (`FORMAT = 36`).
 //!
 //! - `posted.new(first)`: no frame; allocates `(reg_ord, pub_ord, rdr_ord)` in
 //!   home stream and registers `(home_stream, home_reg_ord, flat_bytes, owners)`
 //!   in `POSTED_ROOTS` (or per-unit `live.takes.replay_posted_roots` on replay).
 //! - `posted.reader(r)`: no frame; allocates local `rdr_ord`.
-//! - `posted.publish(p, v)`: pushes `v`'s `BlobKind::SharedPayload` to P6's
+//! - `posted.publish(p, v)`: pushes `v`'s `BlobKind::SharedPayload` to
 //!   `BLOB_STREAM` (O(1) dedup) and emits `OP(POST_PUBLISH)`. On replay:
 //!   verifies `(pub_ord, home_stream, home_reg_ord, new_version, blob_digest)`
 //!   (`Diverged(Op)` on mismatch).

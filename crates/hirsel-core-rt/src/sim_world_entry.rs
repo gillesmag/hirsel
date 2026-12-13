@@ -1,5 +1,4 @@
-//! Standalone `--sim` world entry point and host `SimNet` / `SimFs` provider binders
-//! (P1 Cross-Unit DST, Slice S4).
+//! Standalone `--sim` world entry point and host `SimNet` / `SimFs` provider binders.
 //!
 //! Compiled strictly under `#[cfg(feature = "sim-world")]` (classified `"test-only"` in
 //! `tools/buck2/production-features.json`). Production runtime archives never link this module.

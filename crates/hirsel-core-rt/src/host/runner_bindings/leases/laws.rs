@@ -58,7 +58,7 @@ fn serving() -> (Arc<Execution>, [UnixStream; 2]) {
     (execution, [front_peer, control_peer])
 }
 
-/// The 10:00Z lease ruling: one current and one staged generation, no dispatch to
+/// One current and one staged generation, no dispatch to
 /// the candidate before the cut, and an abandoned candidate leaves OLD serving.
 #[test]
 fn staged_generation_dispatches_only_after_publication() {
