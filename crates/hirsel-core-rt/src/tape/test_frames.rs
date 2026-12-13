@@ -62,8 +62,10 @@ pub(in crate::tape) fn in_task(record: bool, body: &mut dyn FnMut(*mut hirsel_rt
     let mut body: Body<'_> = body;
     let mut input: *mut Body<'_> = &mut body;
     // SAFETY: the body and its borrows are pinned for the cooperative run.
+    // The run's teardown forgets its cells while their limits are live, as
+    // `hirsel_core_run` does; `files` drops before `context`.
     let mut execute = || unsafe {
-        hirsel_rt_kernel::tasks::run_root(
+        let status = hirsel_rt_kernel::tasks::run_root(
             &mut context,
             root,
             (&mut input as *mut *mut Body<'_>).cast(),
@@ -71,7 +73,9 @@ pub(in crate::tape) fn in_task(record: bool, body: &mut dyn FnMut(*mut hirsel_rt
             size_of::<*mut Body<'_>>(),
             0,
             hirsel_rt_kernel::tasks::SchedulerProvider::default(),
-        )
+        );
+        files.close_all(&mut context);
+        status
     };
     let status = if record {
         std::sync::Arc::new(hirsel_rt_kernel::schedule_script::ScheduleScript::last())

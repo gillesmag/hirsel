@@ -251,9 +251,11 @@ pub(crate) fn check() {
             context.host_files = files.handle().into();
             causes::task_start(&mut context).unwrap();
             let mut input = &raw mut case;
-            // SAFETY: pinned cooperative fixture and copy of its address.
+            // SAFETY: pinned cooperative fixture and copy of its address. The
+            // run's teardown forgets its cells while their limits are live, as
+            // `hirsel_core_run` does; `files` drops before `context`.
             let status = unsafe {
-                run_root(
+                let status = run_root(
                     &mut context,
                     run,
                     (&raw mut input).cast(),
@@ -261,7 +263,9 @@ pub(crate) fn check() {
                     size_of::<*mut Case>(),
                     0,
                     SchedulerProvider::default(),
-                )
+                );
+                files.close_all(&mut context);
+                status
             };
             assert_eq!(status, 0);
             assert_eq!(case.result.take(), Some(Ok(())));
