@@ -102,9 +102,9 @@ http_archive(
 
 http_archive(
     name = "qns-quic-src",
-    urls = ["https://github.com/hirsel-lang/quic/archive/aa80186af7819452587de4dad439f247be3e1602.tar.gz"],
-    sha256 = "41db40abe0e2eb76e9bfffe1888c0329b0fd3c5c1d58c4f0efb708e10211c24f",
-    strip_prefix = "quic-aa80186af7819452587de4dad439f247be3e1602",
+    urls = ["https://github.com/hirsel-lang/quic/archive/39175b05d82033e2730594c55887d6438989ac36.tar.gz"],
+    sha256 = "bcac66f2dcd6c788b033e09b994c8321512a784628b87df865b7dbdf4d516131",
+    strip_prefix = "quic-39175b05d82033e2730594c55887d6438989ac36",
     visibility = ["PUBLIC"],
 )
 

@@ -61,6 +61,10 @@ async function raw(credential = randomBytes(16), entries = want, demand = oneCal
       return;
     }
     if (frame.tag === 'Welcome') credit = frame.values[2];
+    if (frame.tag === 'Batch' && frame.values[7].tag === 'Some') {
+      credit = frame.values[7].value;
+      creditWake?.();
+    }
     push(frame);
   });
   socket.addEventListener('close', event => {
@@ -104,9 +108,9 @@ async function welcome(credential, entries = want, demand = oneCall) {
 
 async function call(client, p, bit) {
   const arg = values.u32.encode(bit);
-  await client.spendCall(40 + arg.byteLength);
-  client.send({tag: 'Call', values: [[{stream: client.stream, p, slot: client.slots[0],
-    deadline_ms: 30000, arg, trace: none}], []]});
+  await client.spendCall(48 + arg.byteLength);
+  client.send({tag: 'Call', values: [[{tag: 'StreamStart', values: [arg.byteLength, {stream: client.stream, p,
+    slot: client.slots[0], deadline_ms: 30000, arg, trace: none}]}], []]});
 }
 
 async function image(client, sub) {

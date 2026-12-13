@@ -327,6 +327,7 @@ fn event_connection(ev: quic.Event) -> quic.ConnectionHandle {
         Reset(c: c, ..) => c,
         Stopped(c: c, ..) => c,
         Datagram(c: c, ..) => c,
+        DatagramRoomChanged(c: c, ..) => c,
         Closed(c, _) => c,
     }
 }

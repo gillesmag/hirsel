@@ -6,7 +6,7 @@ Mirrors the recurring gate structure of tools/tests/h2spec_gate.py:
     1. `endpoint-h3` (`core/programs/wire/qns_h3.hirsel`) running the live Edge Front
        `runner.serve_edge_h3` (1189b64c) + `local_edge_front_routed` + `std.router` for `http3`.
     2. `endpoint-hq` (`tools/qns/endpoint.hirsel`) against pinned `hirsel.ai/h3@cfef5175` +
-       `hirsel.ai/quic@aa80186a` for HTTP/0.9 (`hq-interop`) cases and the loopback client.
+       `hirsel.ai/quic@39175b05` for HTTP/0.9 (`hq-interop`) cases and the loopback client.
 - Stages the unified QNS server Docker context (`Dockerfile`, `run_endpoint.sh`,
   `endpoint-h3`, `endpoint-hq`).
 - Verifies run_endpoint.sh's QNS case dispatch contract across the 7 ordinary standards
@@ -36,7 +36,7 @@ from wire_process import start_listening, stop_process  # noqa: E402
 
 QNS_DIR = ROOT / 'tools/qns'
 H3_REV = 'cfef517538825d125bf5ee0d426ca150b7748fcd'
-QUIC_REV = 'aa80186af7819452587de4dad439f247be3e1602'
+QUIC_REV = '39175b05d82033e2730594c55887d6438989ac36'
 
 QNS_CASES = ('handshake', 'transfer', 'multiplexing', 'retry', 'resumption', 'zerortt', 'http3')
 ACTIVE_CASES = QNS_CASES
