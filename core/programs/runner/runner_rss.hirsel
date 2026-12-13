@@ -1,7 +1,4 @@
-// L4's native case (RUNNER-SPEC v2.5 §8): one program, two modes, compared by
-// core/tools/runner_tests.py on the charge-observation runtime's peak_retained_bytes.
-// argv: number of malformed calls before the valid call. Each malformed call appends
-// one byte to a 4,096-byte String, so the decoder reads the full String before refusal.
+// Each malformed call is a 4,096-byte String plus one byte, so the decoder reads it whole before refusal.
 type Hd: shareable + send {
     t: store.Table[u64, u64]
 }

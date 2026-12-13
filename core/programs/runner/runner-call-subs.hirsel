@@ -1,4 +1,4 @@
-// L17 on the wire (RUNNER-SPEC §8.2; v2.12's one publisher inbox): a Subscribe reaches the
+// L17 on the wire (RUNNER-SPEC §8.2): a Subscribe reaches the
 // publisher in order with the head's Releases. Query `everything` covers keys 0 to 1,000 of
 // "data". On stream 0: write(10) commits at 2; Subscribe 1 is then answered by one Batch at
 // 2 naming 1 in `complete`, holding row 10; write(20) commits at 3, its row in a Batch at 3
@@ -145,7 +145,6 @@ fn content(
     }
 }
 
-// Keys from, from + 10, ... (n of them).
 fn keys(from: u8, n: u8) -> List[u8] {
     let mut out: List[u8] = list.new()
     for i in 0 .. n {
@@ -338,7 +337,7 @@ fn quiet_repair(a: Conn, mut c: Cache, n: u64) -> () waits {
     want(exact(c, n), "repair: A's image after a quiet drain is exact")
 }
 
-// L23 (RUNNER-SPEC v2.20, publisher_never_blocks): A subscribes sub 1 and stops reading; B's
+// L23 (publisher_never_blocks): A subscribes sub 1 and stops reading; B's
 // writes each reach B in their round while A's inbox is full. A then drains while B keeps
 // writing: A's sub is never ended or reset, no diff crosses the hole the bounce made, and
 // one replacing `complete` brings A's cache to the exact rows.
@@ -372,7 +371,7 @@ fn drive_publisher_never_blocks(take d: Drive) -> () waits {
     hang(take b)
 }
 
-// L24 (RUNNER-SPEC v2.20, repair_delivered): L23's stall, then B stops and the place is quiet;
+// L24 (repair_delivered): L23's stall, then B stops and the place is quiet;
 // A's repair still comes, after the rounds that fit, with the exact rows. Then again, with a
 // replacing Subscribe of sub 1 while it is due, so a wake spent on the first bounce cannot
 // carry the second. Then a third stall, with an Unsubscribe while sub 1 is due: A drains the
@@ -439,7 +438,6 @@ fn test_repair_delivered(
     }
 }
 
-// The keys `first` and then `rest`, in order.
 fn key_list(first: Option[u64], rest: Option[u64]) -> List[u64] {
     let mut out: List[u64] = list.new()
     if let Some(k) = first {
@@ -637,7 +635,7 @@ fn test_query_as_caller(
     }
 }
 
-// query_as_via_caller (G1): the same caller-scoped subscriptions through `query_as_via`. A and
+// query_as_via_caller: the same caller-scoped subscriptions through `query_as_via`. A and
 // B (subject bytes 1 and 2) subscribe `mine_via`, which covers keys from subject byte plus the
 // descriptor's shift (2): A from 3, B from 4. Each image is worked out by hand from the writes.
 // - Subscribe: W wrote key 3 at 2. A's image is {3}; B's is empty.
@@ -819,14 +817,8 @@ fn clock_tick_commit(mut tx: store.Tx, _nothing: ()) -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: a query that filters on time keeps showing a row after its expiry until some
-/// unrelated write reruns it, or reads wall time and so answers differently when it is run
-/// again on the same Snapshot.
-/// oracle: the row's own `expires_at` against the wall clock. The subscription shows the row
-/// at the write's version; with no further call it drops the row at the next version, not
-/// before the wall clock reaches `expires_at`. A query run on the Snapshot taken before the
-/// expiry still answers "not yet" after the wall clock has passed it, and the Snapshot of
-/// the next commit answers "due".
+// A time-filtered query drops an expired row at the next version once the wall clock passes
+// `expires_at`; a query rerun on an earlier Snapshot still answers "not yet".
 pub fn law_subscription_drops_expired_row(
     clock: Clock,
     random: Random,

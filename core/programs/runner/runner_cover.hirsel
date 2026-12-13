@@ -1,12 +1,6 @@
-// L20's native case (RUNNER-SPEC v2.11 §8, cover_only_retention): one program, two modes,
-// compared by core/tools/runner_tests.py on the charge-observation runtime's retained bytes
-// at the `subscribed` checkpoint. argv: mode. Both modes store the same 1,954 rows and hold
-// one subscription to `span`, which makes no lookup; its Cover spans 10 rows (mode 0) or all
-// 1,954 (mode 1). The client takes the initial Batch and drops it, then takes a barrier
-// subscription's empty Batch (the session and the publisher handle events in order, so both
-// are past the first Batch by then; the barrier is the same in both modes), then calls
-// task.check_cancel(), the event at which core/tools/runner_mark.c records the checkpoint.
-// A subscription keeps its Cover and read set, never its rows, so the two figures are equal.
+// The barrier Subscribe orders both modes past the first Batch before drive's
+// task.check_cancel(), where runner_mark.c checkpoints. drive must stay the only
+// 32 MiB spawn (runner_tests.py MARK_SPAWN_BYTES).
 type Hc: shareable + send {
     t: store.Table[u64, u64]
 }
@@ -22,7 +16,6 @@ fn schema(mut d: store.Declare) -> Result[Hc, store.Error] {
     Ok(Hc(t: t))
 }
 
-// Keys 0 to n - 1 of "data".
 fn query_table(h: Hc) -> store.Table[u64, u64] {
     clone(h.t)
 }
@@ -40,7 +33,6 @@ fn place(mut r: Spans) -> Result[(), runner.RegisterError] {
     runner.query(mut r, span, query_slots()?, 524288u64, runner.DEFAULT_STEPS)
 }
 
-// identity ++ fingerprint(A) ++ fingerprint(row schemas), as a client builds a query's key.
 fn k_span() -> Bytes {
     let result_schema = result
         .unwrap(runner.query_result_schema(std.codec.of_unit(), result.unwrap(query_slots())))
@@ -68,7 +60,6 @@ type D: send {
     covered: u64
 }
 
-// The initial Batch of `sub`, whole: it names sub complete and carries `rows` rows.
 fn initial(cn: wire_client.Conn, sub: u32, rows: u64) -> () waits {
     match wire_client.next(cn) {
         Ok(Batch(_, _, _, take groups, _, _, _, _)) => {

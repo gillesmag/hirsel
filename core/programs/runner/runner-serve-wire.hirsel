@@ -1,5 +1,3 @@
-// W3-1: Cross-Unit wire helpers and Serve row/service entrypoints.
-
 const CROSS_RETRY_ID: u64 = 18446744073709551614u64
 
 const CROSS_OUTBOX_MAX_ITEMS: u64 = 64u64
@@ -464,7 +462,6 @@ fn serve_rows_cross[C: send, S: send](
     let proxies: List[std.net.Prefix] = clone(seed.proxies)
     let pub_to = share_post(seed.publisher)
     let to = channel.sender(seed.to)
-    // The §3.1 ledger, the encoder and the Registry's allocator, shared by every row.
     let mut shared = wire_shared(
         tasks,
         config,
@@ -1123,7 +1120,6 @@ fn serve_wire_until[C: send](
     if let Some(shortage) = wire_credit_budget(c, c.n_pool, max_sessions, window) {
         return Error(Allocation(window_budget_capacity(shortage)))
     }
-    // The caller supplies an allocator that already owns its Registry.
     let required = match room_serving_bytes(
         c,
         bytes[Service[C]],
@@ -1719,7 +1715,6 @@ fn wire_begin_hello[G: send](
     Ok(())
 }
 
-// Embedded hosts and socket fixtures supply their launch target directly.
 pub fn wire_target_service[G: send](
     random: Random,
     take session_wire: Option[BindGrant[G]],

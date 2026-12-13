@@ -6,14 +6,13 @@ fn limited_reply(take b: Bytes, available: u64) -> Outcome noalloc {
     }
 }
 
-// The wire owner owns this state.
 type WireOwed: send {
     generation: u64,
     reply: Bytes,
     credit: Option[CreditPart],
 }
 
-// v2.19: `fence` is the session's fence root, made at join, and `round` the place's round
+// `fence` is the session's fence root, made at join, and `round` the place's round
 // register, from the join's answer. `check` and `sending_rows` are the unit handed out last:
 // its version, and a copy of its Outcome rows, which a Dropped Reset carries (§3).
 //
@@ -443,7 +442,7 @@ type WireServiceSeat: send {
     next_sub: u64,
     // §3 "Repair": the drain token's sender, made at each join; the publisher holds the receiver.
     progress: Option[Latest[bool]],
-    // v2.22 (§3 "Repair"): this join's taken register, which holds the count last published,
+    // §3 "Repair": this join's taken register, which holds the count last published,
     // and the `complete`s taken for this join.
     taken: Option[Latest[Taken]],
     completes: u64
@@ -1361,7 +1360,6 @@ fn wire_service_allocate[G: send, H: shareable + inert + send](
     }
 }
 
-// Classify a Hello entry against the shared Registry.
 fn wire_known_entry[G: send, H: shareable + inert + send](
     r: Registry[G, H],
     take key: Bytes,
@@ -1411,7 +1409,7 @@ fn wire_accept_hello[G: send, H: shareable + inert + send](
     Ok(take reply_bounds)
 }
 
-// v2.22 (§3 "Repair"): once the owner holds no `complete` it took and has not sent, it publishes
+// §3 "Repair": once the owner holds no `complete` it took and has not sent, it publishes
 // how many it has taken for this join and wakes the publisher, so a due sub held back for an
 // unsent repair is repaired without waiting for another drain.
 // The register holds the last count published for this join, until its lease retires it.
@@ -1572,9 +1570,7 @@ fn wire_step_input[G: send](
                 frame = Some(take credit)
                 return Ok(())
             }
-            // Same-turn piggyback: when a non-droppable Batch is already ready to write,
-            // carry any pending CallCredit on that Batch instead of emitting two frames.
-            // Never hold Credit or Batch when the other is not ready.
+            // Pending CallCredit rides a ready non-droppable Batch; neither waits for the other.
             let pending_credit = wire_has_pending_credit(work)
             if !wire_has_window_refusal(work)
                 && (!pending_credit || wire_front_piggybackable(work)) {
@@ -1608,7 +1604,6 @@ fn wire_step_input[G: send](
     Ok(())
 }
 
-// These messages transfer channel endpoints, a client frame, a notice or a plan.
 fn wire_owned_input[G: send](
     mut s: WireSession[G],
     mut work: WireWork,
