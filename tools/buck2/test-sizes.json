@@ -1,4 +1,20 @@
 {
+  "core-runner-r1-calls-deadline-hung-llvm": {
+    "cpu_class": "",
+    "cpu_count": 1,
+    "memory_kb": 5046272,
+    "memory_kills": 1,
+    "pss_runs": 0,
+    "runs": 0
+  },
+  "core-runner-r1-calls-runs-once-llvm": {
+    "cpu_class": "",
+    "cpu_count": 1,
+    "memory_kb": 5046272,
+    "memory_kills": 1,
+    "pss_runs": 0,
+    "runs": 0
+  },
   "gate-native-toolchain-pin": {
     "cpu_class": "",
     "cpu_count": 1,
