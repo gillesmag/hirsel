@@ -1,11 +1,9 @@
-// Sorting, hash map and set, ordered map, and the binary record codec.
 const SORT_N: u64 = 100000
 
 const MAP_N: u64 = 10000
 
 const CODEC_N: u64 = 1000
 
-// In-place sort of 100k uniform random u64 (copy included).
 pub fn sort_u64(iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let mut src: List[u64] = list.with_capacity(SORT_N)
     for i in 0u64 .. SORT_N {
@@ -25,7 +23,6 @@ pub fn sort_u64(iters: u64, mut g: support.Gate) -> support.Outcome waits {
     support.outcome(iters * SORT_N, h)
 }
 
-// Stable sort of 100k (key, index) pairs on a 16-value key, so order inside a key shows.
 pub fn sort_stable(iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let mut src: List[(u64, u64)] = list.with_capacity(SORT_N)
     for i in 0u64 .. SORT_N {
@@ -54,7 +51,6 @@ pub fn sort_stable(iters: u64, mut g: support.Gate) -> support.Outcome waits {
     support.outcome(iters * SORT_N, h)
 }
 
-// Insert 10k keys, then look up 20k (half hit).
 pub fn map(iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let mut h = support.FOLD_INIT
     let t = support.start(mut g)
@@ -166,7 +162,6 @@ fn kind_index(k: Kind) -> u64 {
     }
 }
 
-// Encode 1,000 records with std.codec and decode them back.
 pub fn codec(iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let recs = records()
     let c: std.codec.Codec[List[Rec]] = std.codec.of()

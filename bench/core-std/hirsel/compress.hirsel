@@ -1,4 +1,3 @@
-// std.zstd and std.flate (Gzip) over the 64 KiB text corpus.
 const MAX: u64 = 1048576
 
 fn decoded(out: Bytes, i: u64, mut h: u64) {

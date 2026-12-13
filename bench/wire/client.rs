@@ -24,21 +24,16 @@ pub struct Client {
     pub bookmark: Option<Position>,
     pub toggle_slot: u32,
     pub board_slot: u32,
-    /// The one stream this principal's calls use. A reconnect that resends a call keeps it.
     pub stream: StreamId,
-    /// `Complete`s that replaced a live image: the publisher's repairs (RUNNER-SPEC §3 "Repair").
     pub repairs: usize,
     resubscribes: usize,
     subscribed: bool,
     sub: u32,
-    /// The current subscription's first `Complete` has not arrived.
     pending: bool,
     window: Window,
-    /// Frames read while waiting for call credit, in wire order.
     deferred: VecDeque<(Instant, Frame)>,
 }
 
-/// The connection's call credit (RUNNER-SPEC §3 "Call credit"), as the Runner's wire client keeps it.
 struct Window {
     epoch: u64,
     grant: CallCredit,
@@ -53,7 +48,6 @@ impl Window {
             && amount <= self.grant.byte_count.saturating_sub(self.spent_bytes)
             && amount + codec::CALL_FRAME_HEADER_BYTES <= u64::from(self.frame_max)
     }
-    /// Grants are cumulative, so a stale or smaller one changes nothing.
     fn grant(&mut self, epoch: u64, credit: CallCredit) {
         if epoch == self.epoch
             && credit.calls >= self.grant.calls
@@ -276,7 +270,6 @@ impl Client {
             version,
         });
     }
-    /// Read one frame, applying a Credit to the window; any other frame is returned.
     async fn read_update(&mut self) -> Result<Option<(Instant, Frame)>> {
         let (at, frame) = read_frame_timed(&mut self.socket).await?;
         match frame {
@@ -291,8 +284,6 @@ impl Client {
             frame => Ok(Some((at, frame))),
         }
     }
-    /// Spend credit for one item, first asking for it with a Window if the grant is short.
-    /// Frames read meanwhile are kept for `receive`, like the Runner's wire client.
     async fn spend(&mut self, amount: u64) -> Result<()> {
         if !self.window.can_send(amount) {
             if amount + codec::CALL_FRAME_HEADER_BYTES > u64::from(self.window.frame_max) {
@@ -401,8 +392,7 @@ fn apply_batch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    // A repair's `Complete` without a chunk the image holds clears that chunk: merging it into
-    // the image would leave the chunk painted forever (overload-advice-1449).
+    // A repair's `Complete` replaces the image from empty so omitted chunks are cleared.
     #[test]
     fn every_complete_replaces_the_image_from_empty() -> Result<()> {
         let mut image = vec![0; IMAGE_BYTES];
@@ -483,7 +473,6 @@ pub struct Converged {
     pub checksum: u64,
 }
 
-/// Identical driver for both servers. The oracle depends only on Returned calls.
 pub async fn converge(
     url: &str,
     wants: &[Want],

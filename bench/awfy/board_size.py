@@ -11,7 +11,6 @@ import elf_census
 
 SIZE_ROW = "AWFY original-14 harness"
 SIZE_IDENTITY = ("strip_version", "strip_flags", "verified_workloads", "pins")
-# DECISIONS.md#2026-11-30-awfy-cap-after-the-3890-cuts
 RUNTIME_SPLIT_SIZE_CAP = 514_720
 # Checkbox release text plus the larger of 1 KiB and 0.5% per module.
 STORE_TEXT_BUDGETS = {
@@ -27,7 +26,6 @@ STORE_TEXT_BUDGETS = {
     "maintenance": 68_082,
     "manifest": 652_204,
     "object_writer": 413_689,
-    # Moved from std@1 into store@1 in cab6710c (-384 B whole Checkbox .text).
     "page_descriptor": 4_895,
     "page_inline": 26_236,
     "page_layout": 588_598,

@@ -1,5 +1,3 @@
-# Installed by tools/toolchain-dist/canary install; `install --live` adds the
-# publication drop-in. Start this unit manually.
 [Unit]
 Description=Build, qualify and publish a Hirsel canary of main
 

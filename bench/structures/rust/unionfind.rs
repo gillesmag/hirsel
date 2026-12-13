@@ -1,8 +1,5 @@
-//! Union-find: the structure and its cases, matched to bench/structures/hirsel.
 use crate::*;
 
-/// Disjoint-set forest in one flat i32 array: a root holds minus its set
-/// size, any other element its parent. Union by size, path halving.
 pub struct Uf {
     data: Vec<i32>,
     sets: u32,
@@ -62,7 +59,6 @@ impl Uf {
     }
 }
 
-// ---------------------------------------------------------------- cases
 
 fn pair_at(salt: u64, j: u64, m: u64) -> (u32, u32) {
     let r = rnd(salt, j);
@@ -81,7 +77,6 @@ fn permutation(m: u64, salt: u64) -> Vec<u32> {
     }
     p
 }
-/// (root, depth) through parent() only.
 fn walk_root(uf: &Uf, x: u32) -> (u32, u32) {
     let (mut y, mut d) = (x, 0);
     loop {

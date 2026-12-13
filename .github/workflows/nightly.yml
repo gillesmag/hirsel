@@ -1,8 +1,4 @@
 name: Nightly
-# Builds both Linux hosts from one commit of main under a rolling `nightly` tag and qualifies it
-# through the Release workflow's installer and smoke jobs, without training, PGO or BOLT.
-# It holds no signing key and no catalog credential: the signing host verifies the
-# attested inventory and the receipt (`sign-release nightly --run`), then signs and publishes.
 on:
   schedule:
     - cron: '40 1 * * *'

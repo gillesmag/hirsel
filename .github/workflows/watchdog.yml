@@ -1,8 +1,4 @@
 name: CI watchdog
-# Posts ci/watchdog on main's head from GitHub's schedule: the one clock off the host whose timer
-# (tools/ci/cadence.py) dispatches tiers M and N. GitHub runs this repository's crons hours late or
-# drops some, which a 30 h ci/nightly bound tolerates; when the host timer stops, tier M's own
-# ci/watchdog posts stop with it and this one turns red. Never issues or comments.
 on:
   schedule:
     - cron: '37 */4 * * *'

@@ -10,8 +10,6 @@ check.
 
 namespace Hirsel.CoreIR.Own
 
-/-! ## What the tables promise -/
-
 theorem wfAddr_names {P : Prog} {a : Nat} {r : Pl} (h : P.wfAddr a = true)
     (hr : r ∈ P.names a) : r.root < P.roots := by
   simp only [Prog.wfAddr, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
@@ -95,8 +93,6 @@ theorem inside_congr {a a' p : Pl} (hr : a'.root = a.root) (hs : a'.steps = a.st
 theorem reads_get {P : Prog} {ri : Nat} (hr : ri < P.reads.length) :
     P.reads[ri]? = some (P.reads.getD ri 0) := by
   simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hr]
-
-/-! ## What an address is -/
 
 theorem Den.base {P : Prog} {σ : Store} {a v : Nat} {rel : Path} {y : Option Pl}
     (hd : Den P σ a y) (hb : P.base a = some (v, rel)) :

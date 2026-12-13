@@ -148,7 +148,6 @@ fn recovery_refuses_corrupt_receipt_and_revoked_active(
     let mut coord = result.unwrap(front_reload.open(state, snapshot, kept, stage))
     assert(result.unwrap(front_reload.apply(mut coord, 1, Reload(string.from(next_id)), stage)) == 2)
     let _ = take coord
-    // The shape and the inputs match, so a refused build is a fault, not a stale record.
     assert(
         match front_reload.open(state, snapshot, kept, revoked) {
             Error(Binding(_)) => true,
@@ -230,7 +229,6 @@ fn replaced(snapshot: Bytes, from: String, to: String) -> Bytes {
     string.into_bytes(take new)
 }
 
-// A start as `serve` opens it: the deployed baseline's launch, its stage and its probe.
 fn start(
     state: Dir,
     deploy: Dir,
@@ -255,7 +253,6 @@ fn start(
     )
 }
 
-// Commit `bundle` on top of whatever `state` holds, under `baseline`.
 fn commit(
     state: Dir,
     deploy: Dir,
@@ -303,10 +300,6 @@ fn started(
     }
 }
 
-// The committed record names the baseline shape and the inputs its build read. A deploy
-// that changes that shape, or takes one of those inputs away, starts a new lineage from
-// the deployed baseline at the next epoch; a deploy that changes neither keeps the
-// committed epoch (README, Commands).
 @test
 fn stale_record_starts_a_new_lineage(
     files: Dir,
@@ -325,16 +318,13 @@ fn stale_record_starts_a_new_lineage(
     result.unwrap(std.file.replace(deploy, "moved.json", b"{}"))
     let a = config(files, "pkg.hirsel.ai")
     let a_id = result.unwrap(front_plan.compile(a)).digest
-    // The committed bundle serves its File route from moved.json, which the baseline does not read.
     let moved = replaced(config(files, "next.hirsel.ai"), "enrollment.json", "moved.json")
     let moved_id = result.unwrap(front_plan.compile(moved)).digest
     assert(commit(state, deploy, a, moved, n, c, tasks) == 2)
-    // Only a baseline route changes, then only the served file's bytes: the epoch is kept.
     let route = replaced(a, "/.well-known/hirsel-registry.json", "/.well-known/registry.json")
     assert(started(start(state, deploy, route, n, c, tasks), 2, moved_id))
     result.unwrap(std.file.replace(deploy, "moved.json", b"{\"changed\": true}"))
     assert(started(start(state, deploy, a, n, c, tasks), 2, moved_id))
-    // The deploy removes the committed File route's file.
     result.unwrap(std.file.remove(deploy, "moved.json"))
     let coord = result.unwrap(start(state, deploy, a, n, c, tasks))
     receipt(coord, 3, a_id)
@@ -346,15 +336,12 @@ fn stale_record_starts_a_new_lineage(
         },
     )
     let _ = take lineage
-    // The new lineage is durable: the next start keeps it.
     assert(started(start(state, deploy, a, n, c, tasks), 3, a_id))
-    // The deploy changes one intake ceiling.
     result.unwrap(std.file.replace(deploy, "moved.json", b"{}"))
     assert(commit(state, deploy, a, moved, n, c, tasks) == 4)
     let ceiling = replaced(a, "sockets: 256", "sockets: 255")
     let ceiling_id = result.unwrap(front_plan.compile(ceiling)).digest
     assert(started(start(state, deploy, ceiling, n, c, tasks), 5, ceiling_id))
-    // The deploy moves an upstream the committed bundle forwards to.
     assert(commit(state, deploy, ceiling, replaced(moved, "sockets: 256", "sockets: 255"), n, c, tasks) == 6)
     let upstream = replaced(ceiling, "Upstream(port: 8113", "Upstream(port: 8114")
     let upstream_id = result.unwrap(front_plan.compile(upstream)).digest

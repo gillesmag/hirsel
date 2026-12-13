@@ -1,5 +1,3 @@
-/// The publisher owns this lock and the only mutable lifecycle state. Readers hold the
-/// generation selected by Latest, so replacing it never invalidates an admitted exchange.
 pub opaque type Coordinator[G: shareable + send]: send {
     state: Dir,
     lock: std.file.Lock,
@@ -38,14 +36,11 @@ pub type ReloadError: send =
     | NoRollback
     | EpochExhausted
 
-/// What building a bundle reads outside it: a file under the config grant, the asset
-/// root, or a launch upstream. A deploy can take each one away.
 pub type Input: codec + key + send =
     File(String)
     | AssetRoot(String)
     | Upstream(id: String, authority: String, port: u16)
 
-/// A staged plan's value and every input its build read, once each.
 pub type Staged[G: shareable + send]: send {
     value: Arc[G],
     inputs: List[Input],
@@ -58,9 +53,6 @@ type Bundle: codec + send {
     snapshot: Bytes,
 }
 
-// A record is rebuilt at every start, so it names every outside input that can make that
-// build refuse: the baseline's launch shape (front_plan.launch_shape) and what the active
-// bundle's build read.
 type Record: codec + send {
     version: u64,
     epoch: u64,
@@ -74,8 +66,6 @@ const STATE_FILE: String = "committed.front"
 
 const RECORD_VERSION: u64 = 2
 
-// Each input's names appear in the active bundle's bytes, and there is at most one per
-// file, per upstream (front_plan.limits collection: 4096 each) and for the asset root.
 const INPUTS_MAX: u64 = front_plan.CONFIG_BYTES_MAX + (2 * 4096 + 1) * 32
 
 const RECORD_MAX: u64 = 2 * front_plan.CONFIG_BYTES_MAX + INPUTS_MAX + 512
@@ -86,7 +76,6 @@ pub fn current[G: shareable + send](coord: Coordinator[G]) -> Arc[Generation[G]]
     latest.read(coord.plans)
 }
 
-// Serving gets a handle it can consume without access to Latest.publish.
 pub opaque type Plans[G: shareable + send]: send {
     root: Latest[Generation[G]],
 }
@@ -226,7 +215,6 @@ fn read_record(state: Dir) -> Result[Option[Record], ReloadError] waits {
     Ok(Some(take record))
 }
 
-// Whether the deploy still provides what the record's active bundle was built from.
 fn built_from(
     record: Record,
     shape: String,
@@ -243,11 +231,6 @@ fn built_from(
     Ok(true)
 }
 
-/// Recover the committed epoch, or start a lineage from the deployed baseline. A record
-/// built under another baseline shape, or naming an input `present` reports gone, is
-/// stale: the baseline becomes the next epoch, with no previous bundle. Any other record
-/// must build, and its failure is fatal. Both routes validate the bundle under the
-/// caller's current grants before serving.
 pub fn open[G: shareable + send](
     state: Dir,
     baseline: Bytes,
@@ -313,8 +296,6 @@ fn reclaim[G: shareable + send](mut coord: Coordinator[G]) -> Result[(), ReloadE
     }
 }
 
-/// Refuse before staging if the compare fails or the previous generation still has readers.
-/// The staged generation and the draining generation never overlap with each other.
 pub fn apply[G: shareable + send](
     mut coord: Coordinator[G],
     expected: u64,
@@ -373,8 +354,6 @@ type Manifest: codec {
     rollback: bool,
 }
 
-/// The wake carries no policy or pathname. The sender publishes this small manifest
-/// with atomic replacement before waking Front.
 pub fn wake[G: shareable + send](
     mut coord: Coordinator[G],
     stage: scoped[view] fn(take front_plan.Plan) -> Result[Staged[G], ReloadError] waits,

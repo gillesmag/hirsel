@@ -6,8 +6,6 @@ pub type Control: send {
     events: Sender[Event],
 }
 
-// A connected peer under the private launcher grant can queue one wake. The
-// listener takes another peer only after it reports this outcome.
 pub fn accept_wake(take job: Control) waits {
     let Control(listener: take owned, clock: c, events: take events) = take job
     let mut listener = take owned
@@ -43,7 +41,6 @@ fn post(events: Sender[Event], take event: Event) {
     }
 }
 
-// The tasks that post to `events`; see `post`.
 const FRONT_EVENT_SENDERS: u64 = 5u64
 
 fn request_wake(events: Sender[Event]) -> Option[String] waits {
@@ -245,8 +242,6 @@ fn serve(
     let _ = std.task.cancel_join(take signaller)
     let public_exit = task.join(take public)
     let private_exit = task.join(take private)
-    // Every connection, and with it every lease, has ended; the ledger still waits on
-    // this function's own handle.
     let _ = std.task.cancel_join(take ledger)
     match (failure, public_exit, private_exit) {
         (false, Ok(Ok(())), Ok(Ok(()))) => Ok(()),

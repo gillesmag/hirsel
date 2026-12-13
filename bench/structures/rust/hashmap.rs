@@ -1,12 +1,8 @@
-//! Hash map: the structure and its cases, matched to bench/structures/hirsel.
 use crate::*;
 
 const HASH: u64 = 0x9E3779B97F4A7C15;
 const NONE: usize = usize::MAX;
 
-/// Linear probing, one flat table of parallel key and value arrays. Key 0
-/// marks an empty slot except at `zero_slot`, the slot that holds key 0.
-/// Deletion shifts later entries back, so there are no tombstones.
 pub struct Map {
     keys: Vec<i64>,
     vals: Vec<i64>,
@@ -35,7 +31,6 @@ impl Map {
     fn is_empty_slot(&self, i: usize) -> bool {
         self.keys[i] == 0 && i != self.zero_slot
     }
-    /// (true, slot of k) or (false, first empty slot on k's sequence).
     fn probe(&self, k: i64) -> (bool, usize) {
         if k == 0 && self.zero_slot != NONE {
             return (true, self.zero_slot);
@@ -132,7 +127,6 @@ impl Map {
     }
 }
 
-// ---------------------------------------------------------------- cases
 
 const EDGE: [i64; 5] = [0, -1, 1, i64::MIN, i64::MAX];
 

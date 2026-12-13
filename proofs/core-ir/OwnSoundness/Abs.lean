@@ -79,8 +79,6 @@ theorem mem_expand {P : Prog} {t x : Pl} :
     simp only [List.mem_map, Option.some.injEq, exists_eq_left']
     exact ⟨fun ⟨y, hy, he⟩ => ⟨y, hy, he.symm⟩, fun ⟨y, hy, he⟩ => ⟨y, hy, he.symm⟩⟩
 
-/-! ## Adding states -/
-
 /-- `s'` holds every state `s` does: more reachable halves, more dropped states, more
 borrows in force, more stale reads. -/
 structure Sub (P : Prog) (s s' : AState) : Prop where
@@ -130,8 +128,6 @@ theorem AState.le.hole {P : Prog} {s t : AState} (h : s.le P t = true) : s.hole 
 theorem DCur.mono {P : Prog} {σ : Store} {s s' : AState} {q : Pl} (h : DCur P σ s q)
     (hs : Sub P s s') : DCur P σ s' q :=
   fun x b ho hc => hs.d x b (owner_lt ho) (h x b ho hc)
-
-/-! ## A change of flags -/
 
 /-- Each cell's state in `s'` under a flag value of `σ'` covers its state in `s` under one
 of `σ`. -/
@@ -201,8 +197,6 @@ theorem Abs.init {P : Prog} {σ : Store} (hi : Initial P σ) : Abs P σ AState.i
   fresh := fun ri _ hst => by cases hst
   binds := hi.under
   plain := hi.plain
-
-/-! ## Marks -/
 
 theorem Bits.drops_mono (s : Bits) (b : Bool) :
     (s.half b = true → s.drops.half b = true) ∧ (s.d b = true → s.drops.d b = true) := by
@@ -280,8 +274,6 @@ theorem dropPlace_sub (P : Prog) (s : AState) (q : Pl) (strong : Bool) :
     Sub P s (dropPlace P s q strong) :=
   (mark_sub P s [q] strong).trans (invalidate_sub ..)
 
-/-! ## Folds -/
-
 theorem foldl_sub {α : Type} {P : Prog} {f : AState → α → AState}
     (hf : ∀ s e, Sub P s (f s e)) : ∀ (l : List α) (s : AState), Sub P s (l.foldl f s)
   | [], s => Sub.refl P s
@@ -298,8 +290,6 @@ theorem foldl_mem {α : Type} {P : Prog} {f : AState → α → AState} {Q : ASt
     rcases List.mem_cons.mp h with rfl | h
     · exact hQ _ _ (foldl_sub hf l _) (hstep s (Sub.refl P s))
     · exact foldl_mem hf hQ l (f s e') h fun s0 hs0 => hstep s0 ((hf s e').trans hs0)
-
-/-! ## Views left dangling -/
 
 /-- The store after a drop or a rewrite of an anchor, described by a state `s'` that adds
 to `s` the dropped state of each place killed and each view left dangling. -/
@@ -358,8 +348,6 @@ theorem Abs.hung {P : Prog} {σ σ' : Store} {s s' : AState} {seed : Borrow → 
   · intro v x hj ho
     rw [hh.bind]
     exact h.plain v x hj ho
-
-/-! ## Places given a new value -/
 
 /-- The store after some places are given a new value, described by a state `s'` that
 clears the dropped state only of tracked places `R` picks, all of which are live again. -/

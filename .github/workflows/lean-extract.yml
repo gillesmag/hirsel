@@ -1,12 +1,4 @@
 name: Lean extraction proofs
-# proofs-lean-extract: `build` compiles `hirsel` and the contract evaluator once, and `extract` runs
-# tools/lean/check.py on them (the Fleet register probe and Lean compilation, extraction, the
-# Lean proofs with their axiom audit and sensitivity breaks, and the evaluator differentials).
-# Tier M (linux-ci.yml) passes TESTED as `base` and runs only when an extracted source, the
-# extractor, the evaluator or the proofs changed since then; tier N (linux-full.yml) passes no base
-# and runs every night, so a compiler change outside those paths that breaks extraction is seen
-# the next morning.
-# `gates` maps `lean-build` and `proofs-lean-extract` to their outcomes for ci/main and ci/nightly.
 on:
   workflow_call:
     inputs:
@@ -22,7 +14,6 @@ on:
     outputs:
       gates:
         description: lean-build or proofs-lean-extract to its outcome
-        # The extract job's gates when it ran; otherwise the build's (a red or skipped compile).
         value: ${{ jobs.extract.outputs.gates || jobs.build.outputs.gates }}
 
 permissions:
@@ -30,9 +21,8 @@ permissions:
 
 jobs:
   build:
-    # The path gate lives here so an unrelated landing pays no compile.
     name: Build the Lean extraction inputs
-    # A caller can pass runner labels, but cannot make an untrusted ref use the pool.
+    # Untrusted refs cannot opt into the pool even if a caller passes runner labels.
     runs-on: >-
       ${{ fromJSON((github.event_name == 'workflow_dispatch' &&
         github.workflow_ref == 'hirsel-lang/hirsel/.github/workflows/linux-full.yml@refs/heads/main' &&
@@ -42,7 +32,6 @@ jobs:
       run:
         shell: bash
     env:
-      # The path gate diffs BASE..HEAD; an empty BASE runs it.
       BASE: ${{ inputs.base }}
     outputs:
       lean: ${{ steps.lean.outputs.run }}
@@ -55,8 +44,6 @@ jobs:
       - name: Select the Lean extraction proofs
         id: lean
         run: |
-          # Without a base it runs; otherwise when an extracted source, the extractor, the evaluator
-          # or the proofs change. Compiler changes elsewhere are caught by tier N's ungated run.
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               tools/lean core/programs/runner core/programs/store core/programs/fleet_kernel \
               core/programs/claim_rule core/std/omap.hirsel \
@@ -97,7 +84,6 @@ jobs:
           cp "$(jq -er '."root//:hirsel-cli-bin-hirsel"' "$RUNNER_TEMP/build.json")" "$RUNNER_TEMP/lean-inputs/hirsel"
           cp "$(jq -er '."root//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"' "$RUNNER_TEMP/build.json")" \
             "$RUNNER_TEMP/lean-inputs/evaluator"
-          # check.py reads package configs through the projections prepare.py wrote for this checkout.
           cp .buck2/config-projections.json "$RUNNER_TEMP/lean-inputs/"
           # A tarball keeps the executable bits that upload-artifact drops.
           tar -C "$RUNNER_TEMP/lean-inputs" -cf "$RUNNER_TEMP/lean-inputs.tar" .

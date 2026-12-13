@@ -1,6 +1,4 @@
 name: Darwin anti-rot
-# Per change: tools/ci/cadence.py's host timer dispatches this on main when a landing touches its
-# DARWIN_PATHS. The cron is the one nightly backstop, on a clock off that host.
 on:
   schedule:
     - cron: '15 4 * * *'

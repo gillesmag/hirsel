@@ -1,11 +1,5 @@
-# Buck2 build of the Cargo workspace (tools/buck2/README.md). Cargo manifests and
-# Cargo.lock stay the source of truth; tools/buck2/sync.py derives the root and
-# third-party BUCK files, which are gitignored. The Buck2 client wrapper
-# checks that they are current before running build or test.
-# Remote execution settings live in the ignored, generated .buckconfig.local.
 [cells]
 root = .
-# The bundled prelude with tools/buck2/prelude_overlay.py applied (bootstrap.py).
 prelude = .buck2/prelude
 toolchains = tools/buck2/toolchains
 none = none
@@ -23,23 +17,15 @@ name = BUCK
 target_platform_detector_spec = target:root//...->root//tools/buck2:checked target:toolchains//...->prelude//platforms:default
 [build]
 execution_platforms = root//tools/buck2:platforms
-# Many lanes share one host: cap each daemon's local parallelism.
+# Cap per-daemon local parallelism on shared hosts.
 threads = 8
-# The daemon otherwise starts one async worker per CPU (24–32 seen per lane).
 num_tokio_workers = 8
 [buck2]
-# Reclaim idle daemons. Buck2 restarts this timer only when a command starts
-# (`inactivity_timeout` in app/buck2_server/src/daemon/server.rs), so it must
-# exceed the longest single command: 1800 s killed the release's PGO+BOLT
-# toolchain bundle build at 30 minutes (run 46258444351).
+# Buck2 restarts this timer only on command start, so it must exceed the longest command.
 daemon_idle_timeout_s = 10800
 digest_algorithms = SHA256
 sqlite_materializer_state = true
 defer_write_actions = true
-# Prune inactive outputs hourly after 6 h; below 10% free, adapt down to 1 h.
-# Keep active artifacts and the adaptive minimum TTL protected. The pinned
-# Buck2 skips a tick while any command runs (tools/buck2/README.md, "Stale
-# outputs"); releases before 2026-11-01 deleted in-flight outputs.
 clean_stale_enabled = true
 clean_stale_artifact_ttl_hours = 6
 clean_stale_period_hours = 1
@@ -52,10 +38,9 @@ clean_stale_low_disk_adaptive_unmaterialize_active = false
 [project]
 ignore = .git, buck-out, .buck2/bin, .buck2/*.json, .buck2/*.lock, .buck2/cargo-deny-*, target, tools/buck2/bin, .hirsel-core, **/.hirsel-core, **/.hirsel-core/**
 [buck2_re_client]
-# Bound the number of remote actions one daemon keeps in flight.
 execution_concurrency_limit = 32
 max_concurrent_uploads_per_action = 1
 [test]
-# The pinned OSS runner has no unbounded mode. One outer bound covers all tests.
+# The pinned OSS runner has no unbounded mode.
 timeout_default_s = 86400
 v2_test_executor = tools/buck2/test_executor.py

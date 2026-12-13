@@ -25,7 +25,7 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 
-# structure -> (cases, full size). Upstream demodin-eval sizes.
+# structure -> (cases, full size).
 STRUCTURES = {
     'hashmap': (['get_hit', 'get_miss', 'insert', 'mixed', 'churn'], 2_000_000),
     'heap': (['hold', 'replace', 'push_random', 'pop_all', 'merge'], 3_000_000),
@@ -51,9 +51,7 @@ CHECK_SIZES = (1, 17, GATED_N)
 ARMS = {'hirsel': 'structures-hirsel', 'rust': 'structures-rust'}
 FILL = 'fill'  # a regular file of gate bytes, for ungated runs
 
-# Independent signatures from the upstream C driver and reference solution at
-# ben-chmarks.com (radix driver.c and Gemini 4 Neon High radix.c), pinned by
-# megaalive/demodin at 1a34790. Not produced by either benchmark arm.
+# Independent reference signatures; not produced by either benchmark arm.
 RADIX_REFERENCE = {
     1: {
         'insert': [1, 1, 76032582398834394],

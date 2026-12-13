@@ -31,7 +31,6 @@ type target struct {
 	expect  expectation
 }
 
-// An expectation bounds the Content-Length and checks the content type and every body byte.
 type expectation struct {
 	kind   string
 	limit  int
@@ -69,7 +68,6 @@ type sample struct {
 	requestFailure string
 }
 
-// verify reads the body into buffer, which holds expect.limit bytes.
 func (t target) verify(response *http.Response, buffer []byte) error {
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || response.Close ||

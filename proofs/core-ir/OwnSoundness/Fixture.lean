@@ -62,8 +62,6 @@ def refuses (P : Prog) (start : Nat → Option AState) (bi : Nat) : Bool :=
     | some b, some s => !blockOk P s b
     | _, _ => false
 
-/-! ## Runs to a fault -/
-
 /-- The moves that may change `c`: the instruction and its failure edge, or the
 terminator's edges. -/
 def moves (P : Prog) : Cfg → List Move

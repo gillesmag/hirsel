@@ -1,5 +1,3 @@
-//! zstd (libzstd 1.5.7 through zstd-safe) and gzip (flate2 on zlib-rs).
-
 use crate::{FOLD_INIT, Gate, Outcome, fold, read};
 use flate2::Compression;
 use flate2::read::GzDecoder;

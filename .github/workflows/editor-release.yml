@@ -59,8 +59,6 @@ jobs:
           overwrite: true
 
   real-server:
-    # The packaged VSIX against the hirsel server built from this commit. The mock run above
-    # fixes the protocol shape; this one catches a code rename or a method the server refuses.
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 120

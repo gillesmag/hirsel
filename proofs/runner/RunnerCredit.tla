@@ -165,7 +165,6 @@ vars == <<creditVars, writer>>
 floors == <<floor, fq, withdrew>>
 client == <<q, lastWant, S, seen, adv, inb>>
 
-\* ---------------------------------------------------------------------------
 \* The session task's decision, over the state x after the event.
 
 Unused(x, g, c) == Sub(g[c], x.A[c])
@@ -343,7 +342,6 @@ Settle(lv, w, a, r, p, fl0, wq0) ==
                         wshare |-> [d \in Conns |-> WShareOf(lv, w, fl, d)],
                         share |-> [d \in Conns |-> ShareOf(lv, w, fl, d)]]))
 
-\* ---------------------------------------------------------------------------
 
 CreditInit ==
     /\ live = [c \in Conns |-> TRUE]
@@ -571,7 +569,6 @@ FenceAccounting ==
 
 FenceProgress == <>(writer.sent = <<1, 2, 3>> /\ writer.fates = <<1, 3>>)
 
-\* ---------------------------------------------------------------------------
 \* Bounds (check_proofs.py substitutes these for Caller and Queue). Two
 \* connections of Caller 1 and one of Caller 2. The third connection's item
 \* is above MaxItem. In Items the first connection holds credit for its
@@ -587,7 +584,6 @@ OneItem == <<<<2>>, <<3>>, <<4>>>>
 OneEach == <<1, 2>>
 FloorItems == <<<<1, 1>>, <<3>>>>
 
-\* ---------------------------------------------------------------------------
 \* Properties
 
 Oldest == IF fifo = <<>> THEN 0 ELSE Head(fifo)

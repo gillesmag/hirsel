@@ -61,8 +61,6 @@ these messages changes.
 
 namespace Hirsel.CoreIR.Own
 
-/-! ### The proof -/
-
 /--
 info: 'Hirsel.CoreIR.Own.act_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
@@ -147,8 +145,6 @@ info: 'Hirsel.CoreIR.Own.no_dead_element' depends on axioms: [propext, Classical
 #guard_msgs in
 #print axioms no_dead_element
 
-/-! ### Runs of the machine -/
-
 /--
 info: 'Hirsel.CoreIR.Own.exec_steps' depends on axioms: [propext, Quot.sound]
 -/
@@ -172,8 +168,6 @@ info: 'Hirsel.CoreIR.Own.rejected_of_faults' depends on axioms: [propext, Classi
 -/
 #guard_msgs in
 #print axioms rejected_of_faults
-
-/-! ### The test bodies -/
 
 /--
 info: 'Hirsel.CoreIR.Own.Fixture.verdicts' depends on axioms: [propext, Classical.choice, Quot.sound]

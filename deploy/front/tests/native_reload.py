@@ -38,7 +38,6 @@ import time
 
 PACKAGE = Path(__file__).resolve().parents[1]
 ADDRESS = b"Host: front.example\r\nCF-Connecting-IP: 192.0.2.1\r\n"
-# The Registry's response transform, verbatim: the law's oracle is its configured values.
 TRANSFORM = re.search(r'\(\s*"text-gzip",\s*(Gzip\(.*?\)),\s*\)',
                       (PACKAGE / "fixtures/registry.hcfg").read_text(), re.S)[1]
 MIN_BYTES = int(re.search(r"min_bytes: (\d+)", TRANSFORM)[1])
@@ -47,7 +46,6 @@ MEDIA = re.search(r'media_prefixes: \["([^"]+)"', TRANSFORM)[1]
 
 
 def balanced(text, start):
-    """The parenthesized expression that opens at the first `(` from start."""
     depth, at = 0, text.index("(", start)
     for end in range(at, len(text)):
         depth += {"(": 1, ")": -1}.get(text[end], 0)
@@ -57,7 +55,6 @@ def balanced(text, start):
 
 
 REGISTRY = (PACKAGE / "fixtures/registry.hcfg").read_text()
-# The Registry's admission, verbatim, with its submit class's client bucket and caps.
 ADMISSION = balanced(REGISTRY, REGISTRY.index("Admission("))
 SUBMIT = balanced(ADMISSION, re.search(r'"submit",\s*Class\(', ADMISSION).end() - 1)
 CLIENT = re.search(r'client: "([^"]+)"', SUBMIT)[1]
@@ -67,19 +64,14 @@ PER_CLIENT = int(re.search(r"active_per_client: Some\((\d+)\)", SUBMIT)[1])
 ACTIVE = int(re.search(r"\bactive: Some\((\d+)\)", SUBMIT)[1])
 # Incompressible: its gzip stream is longer than the input, the codec's worst case.
 NOISE = random.Random(4492).randbytes(MAX_BYTES + 1)
-# Served by the upstream on GET and HEAD; `ETag` is strong so its weakening is visible.
 TEXTS = {
     "/text/large": b"".join(b"line %d of a compressible document\n" % i for i in range(200)),
     "/text/small": b"s" * (MIN_BYTES - 1),
     "/text/ceiling": NOISE[:MAX_BYTES],
     "/text/over": NOISE,
 }
-# Upstream bodies whose length the head does not give: chunked, ended by close, a
-# chunked body cut before its last chunk, or a slow one. Each block is one upstream chunk
-# or write.
 BLOCKS = [b"first block\n", b"second block\n" * 40, b"third\n"]
 UNMEASURED = b"".join(BLOCKS)
-# The origin intake's handler_ms, which is also its write_ms (front_serving `limits`).
 HANDLER_MS = 2000
 # The slow upstream waits this long before each block: under the route's 2000 ms deadline
 # (each read's idle bound) and under write_ms, while the whole body outlasts write_ms.
@@ -228,7 +220,6 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(length)
         if self.path == "/v1/submit":
             if body == b"w":
-                # Slow-sink response: handler already returned; wire settles only on gate.
                 gate = threading.Event()
                 self.server.gates.put(gate)
                 self.send_response(200)
@@ -243,7 +234,6 @@ class Upstream(http.server.BaseHTTPRequestHandler):
                 except BrokenPipeError:
                     pass
                 return
-            # An empty reply and a relayed body both end their exchange Completed.
             reply = b"ok" if body == b"s" else b""
             self.send_response(200)
             self.send_header("Content-Length", str(len(reply)))
@@ -270,8 +260,6 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.text(False)
 
     def unmeasured(self, body):
-        """An unknown-length reply: chunked, close-delimited, chunked and cut mid-body, or
-        chunked with a pause before each block."""
         kind = self.path.rsplit("/", 1)[1]
         self.send_response(200)
         self.send_header("Content-Type", "text/plain")
@@ -355,7 +343,6 @@ def stop(child):
 
 
 def compression(origin):
-    """nginx-tests gzip.t: compress when asked, keep identity otherwise, and HEAD has no body."""
     def send(sock, method, path, coding):
         accept = f"Accept-Encoding: {coding}\r\n".encode() if coding else b""
         sock.sendall(f"{method} {path} HTTP/1.1\r\n".encode() + ADDRESS + accept + b"\r\n")
@@ -366,7 +353,6 @@ def compression(origin):
             return read_full(incoming, method)
 
     large = TEXTS["/text/large"]
-    # Both compressed replies share one connection: a compressed reply keeps it open.
     with unix(origin) as sock, sock.makefile("rb") as incoming:
         for path in ("/text/large", "/text/ceiling"):
             send(sock, "GET", path, "gzip")
@@ -375,17 +361,13 @@ def compression(origin):
             assert "accept-encoding" in headers["Vary"].lower(), headers
             assert headers["ETag"] == 'W/"v1"', headers
             assert gzip.decompress(body) == TEXTS[path], path
-    # One byte past max_bytes stays identity.
     status, headers, body = exchange("GET", "/text/over", "gzip")
     assert (status, body) == (200, NOISE) and "Content-Encoding" not in headers, headers
-    # A zero quality refuses gzip (RFC 9110 12.5.3): identity, still varying on the field.
     for coding in (None, "gzip;q=0"):
         status, headers, body = exchange("GET", "/text/large", coding)
         assert (status, body) == (200, large), (coding, status)
         assert "Content-Encoding" not in headers and headers["ETag"] == '"v1"', headers
         assert "accept-encoding" in headers["Vary"].lower(), headers
-    # HEAD sends the GET's fields (RFC 9110 9.3.2) without the encoded length, and no body:
-    # the next response on its connection parses from its first byte.
     with unix(origin) as sock, sock.makefile("rb") as incoming:
         send(sock, "HEAD", "/text/large", "gzip")
         status, headers, body = read_full(incoming, "HEAD")
@@ -399,7 +381,6 @@ def compression(origin):
 
 
 def read_chunked(incoming):
-    """A chunked body (RFC 9112 7.1) and whether it ended with its last chunk."""
     body = b""
     while (line := incoming.readline()).endswith(b"\r\n"):
         size = int(line.split(b";")[0], 16)
@@ -414,7 +395,6 @@ def read_chunked(incoming):
 
 
 def unmeasured(origin):
-    """nginx-tests proxy_chunked.t and http_keepalive.t: a reply of unknown length."""
     def send(sock, method, path, version="1.1"):
         sock.sendall(f"{method} /unmeasured/{path} HTTP/{version}\r\n".encode() + ADDRESS + b"\r\n")
 
@@ -423,29 +403,24 @@ def unmeasured(origin):
         assert line and line[0] == f"HTTP/{version}".encode(), line
         return int(line[1]), http.client.parse_headers(incoming)
 
-    # HEAD sends the GET's framing field and no body; the connection reads on.
     with unix(origin) as sock, sock.makefile("rb") as incoming:
         send(sock, "HEAD", "chunked")
         status, headers = head(incoming)
         assert status == 200 and headers["Transfer-Encoding"] == "chunked", dict(headers)
         assert "Content-Length" not in headers, dict(headers)
         assert request(sock, incoming) == (200, b"old\n")
-    # HTTP/1.0 cannot carry chunked: no framing field, and the close ends the body.
     with unix(origin) as sock, sock.makefile("rb") as incoming:
         send(sock, "GET", "chunked", "1.0")
         status, headers = head(incoming, "1.0")
         assert status == 200, status
         assert "Transfer-Encoding" not in headers and "Content-Length" not in headers, dict(headers)
         assert incoming.read() == UNMEASURED
-    # An upstream cut mid-body gets no last chunk, and the connection closes.
     with unix(origin) as sock, sock.makefile("rb") as incoming:
         send(sock, "GET", "cut")
         status, headers = head(incoming)
         assert status == 200 and headers["Transfer-Encoding"] == "chunked", dict(headers)
         assert read_chunked(incoming) == (BLOCKS[0], False)
         assert incoming.read() == b""
-    # HTTP/1.1 frames it chunked and keeps the connection (RFC 9112 6.3, 7.1): the next
-    # request on the same socket gets its whole body too.
     with unix(origin) as sock, sock.makefile("rb") as incoming:
         for path in ("chunked", "eof"):
             send(sock, "GET", path)
@@ -453,9 +428,6 @@ def unmeasured(origin):
             assert status == 200 and headers["Transfer-Encoding"] == "chunked", (path, dict(headers))
             assert "Content-Length" not in headers and headers["Connection"] != "close", dict(headers)
             assert read_chunked(incoming) == (UNMEASURED, True), path
-    # nginx proxy_read_timeout and send_timeout bound each read and write, not the whole
-    # body: a slow but steady upstream that outlasts write_ms is relayed whole, with its
-    # last chunk, and the connection carries the next request.
     assert SLOW_GAP_S * 1000 < HANDLER_MS < SLOW_GAP_S * 1000 * len(BLOCKS)
     with unix(origin) as sock, sock.makefile("rb") as incoming:
         began = time.monotonic()
@@ -478,7 +450,6 @@ def submit(sock, incoming, ip):
 
 
 def hold(origin, ip):
-    """A submit admitted and held open: its 100 (Continue) means the handler has it."""
     sock = unix(origin)
     incoming = sock.makefile("rb")
     sock.sendall(b"POST /v1/submit HTTP/1.1\r\n" + source(ip) +
@@ -500,7 +471,6 @@ def admitted_again(origin, ip):
 
 
 def rate(origin):
-    """limit_req.t with burst=N nodelay: N+1 pass, N+2 gets 429, and returns the refill time."""
     first = "198.51.100.1"
     with unix(origin) as sock, sock.makefile("rb") as incoming:
         for _ in range(BURST + 1):
@@ -516,7 +486,6 @@ def rate(origin):
 
 
 def leases(origin):
-    """limit_conn.t: a client holds at most its per-client cap, and each end returns a lease."""
     client, other = "198.51.100.3", "198.51.100.4"
     with contextlib.ExitStack() as live:
         held = []
@@ -530,13 +499,11 @@ def leases(origin):
         incoming.close()
         sock.close()
         assert status == 503, status
-        # The class cap is wider than one client's: another source is admitted meanwhile.
         assert PER_CLIENT < ACTIVE
         sock, incoming, status = hold(origin, other)
         live.callback(sock.close)
         live.callback(incoming.close)
         assert status == 100, status
-        # A peer that goes away returns its lease.
         lost, lost_reading = held.pop(0)
         lost_reading.close()
         lost.close()
@@ -544,7 +511,6 @@ def leases(origin):
         live.callback(sock.close)
         live.callback(incoming.close)
         held.append((sock, incoming))
-        # A completed exchange returns its lease while its connection stays open.
         done, done_reading = held.pop(0)
         done.sendall(b"x")
         assert read_full(done_reading)[0] == 200
@@ -552,7 +518,6 @@ def leases(origin):
         live.callback(sock.close)
         live.callback(incoming.close)
         held.append((sock, incoming))
-        # A relayed reply returns its lease when its body ends.
         streamed, streamed_reading = held.pop(0)
         streamed.sendall(b"s")
         assert read_full(streamed_reading)[::2] == (200, b"ok")
@@ -562,7 +527,6 @@ def leases(origin):
 
 
 def slow_sink_credits(origin, server):
-    """Class SendCredit stays held while responses are mid-wire after the handler returned."""
     def open_slow(ip):
         sock = unix(origin)
         incoming = sock.makefile("rb")
@@ -577,7 +541,6 @@ def slow_sink_credits(origin, server):
 
     with contextlib.ExitStack() as live:
         held = []
-        # Fill the class cap (ACTIVE == 4) using distinct clients so per_client (2) is not hit.
         for idx in range(ACTIVE):
             ip = f"198.51.100.{20 + idx // PER_CLIENT}"
             sock, incoming, gate = open_slow(ip)
@@ -585,10 +548,8 @@ def slow_sink_credits(origin, server):
             live.callback(sock.close)
             live.callback(incoming.close)
             held.append((sock, incoming, gate))
-        # A fresh client has zero per-client leases; only the class SendCredit cap refuses it.
         with unix(origin) as sock, sock.makefile("rb") as incoming:
             assert submit(sock, incoming, "198.51.100.99")[0] == 503
-        # Settling one response on the wire returns its SendCredit to the class channel.
         _, incoming0, gate0 = held.pop(0)
         gate0.set()
         assert incoming0.read(4) == b"efgh"
@@ -634,10 +595,8 @@ def run(hirsel, binary, work, libraries, server):
            f"UnixRoot control {control_dir};UnixListen control reload.sock;"
            f"Listen ::/0 {port}-{port};Listen 0.0.0.0/0 {port}-{port};"
            f"Connect 127.0.0.1/32 {upstream_port}-{upstream_port};"
-           # The Registry's own listener and upstreams, for `--check-config registry.hcfg`.
            f"Listen ::/0 {ready_port}-{ready_port};Listen 0.0.0.0/0 {ready_port}-{ready_port};"
            f"Connect 127.0.0.1/32 {registry_ports[0]}-{registry_ports[-1]}")
-    # `assets@1` comes from the package's committed vendor store, offline.
     command = [hirsel, "build", PACKAGE, "--frozen", "--package-store", PACKAGE / "vendor",
                "--entry", "hirsel.ai/front@1/main/main",
                "--output", binary, "--set", "build.root_limit=134217728"]
@@ -657,7 +616,6 @@ def run(hirsel, binary, work, libraries, server):
     assert unchecked.returncode == 65, unchecked
     child = start(binary, work, origin, control)
     try:
-        # The refill wait outlasts an idle connection, so admission runs before any is held.
         limited_source, refilled = rate(origin)
         leases(origin)
         slow_sink_credits(origin, server)
@@ -677,18 +635,15 @@ def run(hirsel, binary, work, libraries, server):
                 start_upload(limited, 2)
                 assert read_response(limiting)[0] == 413
                 assert server.transfers == []
-            # Admitted on epoch 1; its body is sent only after epoch 2 publishes.
             start_upload(held, 1)
             assert read_response(holding)[0] == 100
             assert wake(control, state, 1, next_digest) == b"ok 2"
             assert request(keep, reading) == (200, b"new\n")
             assert wake(control, state, 2, first).startswith(b"error epoch 1 still draining")
             held.sendall(b"x")
-            # The upstream handler refuses a relayed CF-Connecting-IP, X-Forwarded-For or Cookie.
             assert read_response(holding)[0] == 200
             refused = settled(control, state, 2, unbound)
             assert refused.startswith(b"error file route"), refused
-            # `--check-config` refuses with the reload's own diagnostic.
             assert unchecked.stderr == b"Front: " + refused[len(b"error "):] + b"\n", unchecked
             assert wake(control, state, 2, rollback=True) == b"ok 3"
             assert request(keep, reading) == (200, b"old\n")
@@ -708,8 +663,6 @@ def run(hirsel, binary, work, libraries, server):
         assert get(origin) == (200, b"three\n")
     finally:
         stop(child)
-    # The next deploy removes the file the committed File route reads. The record names it,
-    # so the start serves a new lineage from the deployed baseline instead of exiting 65.
     (config / "three.txt").unlink()
     child = restart(binary, work, origin, control)
     try:
@@ -718,8 +671,6 @@ def run(hirsel, binary, work, libraries, server):
         assert wake(control, state, 7, rollback=True) == b"error no previous bundle"
     finally:
         stop(child)
-    # The next deploy changes one intake ceiling and only replaces `baseline.hcfg`: the
-    # committed epoch was built under the old shape, so the new lineage starts from this one.
     (config / "baseline.hcfg").write_bytes(settings(port, upstream_port, "two.txt",
                                                     ready_body_ms=1400))
     child = restart(binary, work, origin, control)

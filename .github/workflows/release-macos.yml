@@ -134,7 +134,6 @@ jobs:
             --bin hirsel-install --bin hirsel-launcher --example fault-worker
           built="$RUNNER_TEMP/build-work/target/$TARGET/dist"
           mkdir "$RUNNER_TEMP/qualify"
-          # The fault-worker example qualifies the unsigned candidate and is not shipped.
           install -m 755 "$built/examples/fault-worker" "$RUNNER_TEMP/qualify/fault-worker"
           codesign --force --sign - "$RUNNER_TEMP/qualify/fault-worker"
           worker="$RUNNER_TEMP/release/hirsel-install-$TARGET"

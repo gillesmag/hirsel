@@ -1,11 +1,9 @@
-//! B-tree: the structure and its cases, matched to bench/structures/hirsel.
 use crate::*;
 
 pub const MAX_KEYS: usize = 31;
 const MIN_KEYS: usize = 15;
 const NONE: u32 = u32::MAX;
 
-/// A node of minimum degree 16 with its entries and child links inline.
 #[derive(Clone, Copy)]
 pub struct Node {
     keys: [i64; MAX_KEYS],
@@ -15,8 +13,6 @@ pub struct Node {
     leaf: bool,
 }
 
-/// Classic B-tree (CLRS 18): entries in every node, nodes in one arena
-/// with a free list, no sibling or parent links.
 pub struct BTree {
     nodes: Vec<Node>,
     free: Vec<u32>,
@@ -48,7 +44,6 @@ impl BTree {
             }
         }
     }
-    /// First position whose key is not below `k`.
     fn lower_bound(&self, x: u32, k: i64) -> usize {
         let node = &self.nodes[x as usize];
         let (mut lo, mut hi) = (0usize, node.n as usize);
@@ -163,7 +158,6 @@ impl BTree {
             x = self.nodes[xu].children[i];
         }
     }
-    /// Merge child i+1 of x and the separator key i into child i.
     fn merge(&mut self, x: u32, i: usize) {
         let xu = x as usize;
         let l = self.nodes[xu].children[i] as usize;
@@ -192,7 +186,6 @@ impl BTree {
         self.nodes[xu].n = (n - 1) as u32;
         self.free.push(r);
     }
-    /// Restore the minimum of child i of x after a removal below it.
     fn fix_child(&mut self, x: u32, i: usize) {
         let xu = x as usize;
         let c = self.nodes[xu].children[i] as usize;
@@ -309,7 +302,6 @@ impl BTree {
         }
         true
     }
-    /// Push the next entries with lo <= key <= hi; true once done.
     fn range_from(&self, x: u32, lo: i64, hi: i64, limit: usize, out: &mut Vec<(i64, i64)>) -> bool {
         let mut i = self.lower_bound(x, lo);
         let node = &self.nodes[x as usize];
@@ -340,7 +332,6 @@ impl BTree {
     }
 }
 
-// ---------------------------------------------------------------- cases
 
 fn sat_add(a: i64, span: i64) -> i64 {
     if a > i64::MAX - span { i64::MAX } else { a + span }

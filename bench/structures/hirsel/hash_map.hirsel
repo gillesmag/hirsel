@@ -1,7 +1,3 @@
-// Open addressing with linear probing (demodin-eval hashmap PROMPT.md): one
-// flat table of parallel key and value arrays. Key 0 marks an empty slot except
-// at zero_slot, the slot that holds key 0. Deletion shifts later entries back,
-// so there are no tombstones.
 const HASH: u64 = 0x9E3779B97F4A7C15u64
 
 const NONE: u64 = 0xFFFFFFFFFFFFFFFFu64
@@ -38,7 +34,6 @@ fn is_empty_slot(m: Map, i: u64) -> bool {
     m.keys[i] == 0 && i != m.zero_slot
 }
 
-// (true, slot of k) or (false, first empty slot on k's probe sequence).
 fn probe(m: Map, k: i64) -> (bool, u64) {
     if k == 0 && m.zero_slot != NONE {
         return (true, m.zero_slot)
@@ -146,7 +141,6 @@ pub fn scan(m: Map, mut ks: List[i64], mut vs: List[i64]) {
     }
 }
 
-// ---------------------------------------------------------------- cases
 
 fn hit_value(mut acc: u64, got: Option[i64]) {
     match got {

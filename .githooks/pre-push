@@ -14,7 +14,6 @@ UPDATES
 
 remote_refs_loaded=false
 while read -r _local sha _remote old; do
-    # A deletion publishes no commits.
     case $sha in
         *[!0]*) ;;
         *) continue ;;
@@ -34,9 +33,6 @@ while read -r _local sha _remote old; do
             .githooks/scan-secrets "$tip" "^$base"
             ;;
         *)
-            # Determine what the destination already has for new branches and tags.
-            # An unknown advertised object is omitted from the exclusions, so it
-            # can only increase the scan. Stale local tracking refs cannot hide commits.
             if [ "$remote_refs_loaded" = false ]; then
                 if ! refs=$(git ls-remote --refs -- "$2" 2>/dev/null); then
                     echo 'pre-push: cannot read destination refs for secret scanning' >&2
@@ -53,7 +49,6 @@ $refs
 REFS
                 remote_refs_loaded=true
             fi
-            # Exclusions consist only of Git-generated object IDs.
             # shellcheck disable=SC2086
             .githooks/scan-secrets "$tip" $exclusions
             ;;

@@ -14,8 +14,6 @@ not live.
 
 namespace Hirsel.CoreIR.Own
 
-/-! ## The views left dangling, computed -/
-
 /-- The dests reached in at most `n` steps from the borrows `seed` picks. -/
 def hang (P : Prog) (on : Nat → Bool) (seed : Borrow → Bool) : Nat → List Pl
   | 0 => P.seeds on seed
@@ -96,8 +94,6 @@ theorem hung_exec {P : Prog} {σ : Store} {seed : Borrow → Bool} {kill : Pl �
 
 theorem never (p : Pl) : False ↔ (fun (_ : Pl) => false) p = true :=
   ⟨False.elim, fun h => Bool.false_ne_true h⟩
-
-/-! ## One act -/
 
 /-- The place an address is: of an address into a slot, its first name. -/
 def den (P : Prog) (σ : Store) (a : Nat) : Option Pl :=
@@ -526,8 +522,6 @@ theorem execActs_sound {P : Prog} {wr : Bool} : ∀ (acts : List Act) (σ : Stor
         obtain rfl : Res.fault k = res := Option.some.inj h
         exact .fault (execAct_sound he)
 
-/-! ## A run -/
-
 /-- What to do next: the instruction or the terminator's acts, an instruction's failure
 edge, or the terminator's edge `n`. -/
 inductive Move where
@@ -706,8 +700,6 @@ theorem Steps.trans {P : Prog} {a b c : Cfg} (h1 : Steps P a b) (h2 : Steps P b 
 theorem exec_steps (P : Prog) (wr : Bool) : ∀ ms c, Steps P c (exec P wr ms c)
   | [], _ => .refl
   | m :: ms, c => (execMove_steps P wr m c).trans (exec_steps P wr ms _)
-
-/-! ## From entry -/
 
 /-- An entry store: every flag holds `fl`, each parameter that names one place and is
 no join points at it, each owner `v` holds block `v`, and every other pointer owns

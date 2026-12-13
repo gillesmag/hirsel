@@ -9,8 +9,6 @@ describes the store after the act.
 
 namespace Hirsel.CoreIR.Own
 
-/-! ## `renew` -/
-
 theorem renew_half {P : Prog} {s : AState} {Q : List Pl} {f : Bits → Bits} {x : Nat}
     {b : Bool} (hf : ∀ t : Bits, (f t).half b = t.half b) (h : (s.bits x).half b = true) :
     ((renew P s Q f).bits x).half b = true := by
@@ -75,8 +73,6 @@ theorem renew_drops_dcur {P : Prog} {σ : Store} {s : AState} {Q : List Pl} {q :
       · exact absurd (List.contains_iff_mem.mpr hq) h1
       · exact absurd (List.contains_iff_mem.mpr hq) h2
 
-/-! ## Borrows a new value ends -/
-
 theorem endLoans_true {P : Prog} {σ : Store} {fresh : Pl → Bool} {k : Nat}
     (h : σ.endLoans P fresh k = true) :
     σ.loan k = true ∧ ∀ b d, P.borrows[k]? = some b → b.dest = [d] → fresh d = false := by
@@ -102,8 +98,6 @@ theorem endAll_true {P : Prog} {lend : Nat → Bool} {Q : List Pl} {k : Nat}
       | nil =>
         exact Bool.eq_false_iff.mpr fun hc => h b d hb hd (List.contains_iff_mem.mp hc)
       | cons _ _ => rfl
-
-/-! ## `covers` -/
 
 theorem covers_iff {P : Prog} {w t : Pl} :
     P.covers w t = true ↔
@@ -141,8 +135,6 @@ theorem revives_of_covers {P : Prog} {y q p : Pl} (hc : P.covers y q = true)
     · show P.soleChain y.root q.steps (y.steps.drop q.steps.length) = true
       rw [hroot]
       exact hsole
-
-/-! ## The store after a write -/
 
 theorem revive_cut {P : Prog} {σ : Store} {y : Pl} (h : y.cut = true) :
     Store.revive P σ y = σ := by
@@ -190,8 +182,6 @@ theorem Abs.revive_keep {P : Prog} {σ : Store} {s : AState} (h : Abs P σ s) (y
       (fun k hk hl => ?_) (fun _ hs => hs)
     rw [revive_loan hcut] at hl
     exact h.loan k hk (endLoans_true hl).1
-
-/-! ## A write's flags and dangling views -/
 
 theorem havoc_sub (P : Prog) (s : AState) (a : Nat) : Sub P s (havoc P s a) := by
   refine (invalidate_sub P s (rewrites P a)).trans
@@ -275,8 +265,6 @@ theorem write_flags {P : Prog} {σ1 : Store} {s : AState} {a : Nat} {y : Pl} {fl
     show σ1.read ri = fl (P.reads.getD ri 0)
     rw [hfl _ hne]
     exact h1.fresh ri hr hst.1
-
-/-! ## The places a write begins -/
 
 theorem applyWrite_cases (P : Prog) (s : AState) (a : Nat) :
     (∃ r, P.places a = [r] ∧ r.cut = false ∧
@@ -438,8 +426,6 @@ theorem write_sound {P : Prog} {σ σ1 : Store} {s : AState} {a : Nat} {y : Pl}
     exact write_renew hwf hw h2 hd2 hpl hrc
   · rw [he]
     exact h2.revive_keep y
-
-/-! ## `live` and `dead` -/
 
 theorem begin_sound {P : Prog} {σ σ1 : Store} {s : AState} {slot : Nat} (hwf : P.wf = true)
     (hslot : slot < P.slots) (h : Abs P σ s)

@@ -1,4 +1,3 @@
-//! Path-compressed byte trie and the upstream radix workloads.
 use super::{fold, mix64, rnd, Gate, Outcome, FOLD_INIT};
 use std::mem::{size_of, take};
 

@@ -36,11 +36,8 @@ AREAS = ("store", "runner", "fleet")
 SHARED = {"proofs/formal_tools.py", "proofs/cells.py", "tools/lib/verdict.py", ".github/workflows/formal-proofs.yml"}
 # The tools a cell installs besides Java and the TLC jars.
 TOOLS = {"Veil": "veil", "python": "none"}
-# Cells only tier N runs, and their job timeout in minutes (others take TIMEOUT). The deep Store
-# baselines (the fork row and the export lease, S&R review on lane 5369) are 5-25 minutes each on
-# 8 workers locally, but the fork row alone took 103 min on a hosted runner (run 47554650272) and
-# the pair overran 240 min; 360 is the hosted-runner ceiling. The timeout grows, never the bounds shrink.
-# The park model's deep bound (two parks, two unhold settles) is 8 minutes on 2 workers locally.
+# Cells only tier N runs, and their job timeout in minutes (others take TIMEOUT).
+# The timeout grows rather than shrinking model bounds.
 NIGHTLY = {"store-StoreRetention-deep": 360, "store-StoreStreamPark-deep": 240}
 TIMEOUT = 120
 COUNTS = re.compile(r"^\s*(\d+)/(\d+) (?:head )?mutants (?:caught|refused)$", re.MULTILINE)

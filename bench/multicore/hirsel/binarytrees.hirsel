@@ -1,5 +1,3 @@
-// Benchmarks Game Rust #5. Each tree owns a region. Each depth task
-// runs a parallel sum over ranges of trees.
 const BLOCKS: u64 = 16
 
 @compact(u32)

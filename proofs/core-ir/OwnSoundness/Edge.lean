@@ -10,8 +10,6 @@ read keeps.
 
 namespace Hirsel.CoreIR.Own
 
-/-! ## What the tables promise of an edge argument -/
-
 theorem wfArg_names {P : Prog} {w : Nat} {src : Src} {x : Pl} (h : P.wfArg w src = true)
     (hx : x ∈ P.srcNames src) : x ∈ P.under w := by
   simp only [Prog.wfArg, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h
@@ -80,8 +78,6 @@ theorem app_inj {z x : Pl} {rel : Path} (hz : z.cut = false) (hx : x.cut = false
       simp only at hz hx
       subst h1 h2' hz hx
       rfl
-
-/-! ## Where an argument points -/
 
 /-- Where an argument points, it names, and not under a run-time offset. -/
 theorem eval_names {P : Prog} {σ : Store} {s : AState} {src : Src} {y : Pl} (h : Abs P σ s)
@@ -175,8 +171,6 @@ theorem enter_bind_none {σ : Store} {args : List (Nat × Src)} {w : Nat}
     (h : args.lookup w = none) : (σ.enter args).bind w = σ.bind w := by
   simp only [Store.enter, h]
 
-/-! ## `transfer`, cell by cell -/
-
 theorem paramOf_low {P : Prog} {t : Pl} (h : t.root < P.roots) : P.paramOf t = none := by
   simp [Prog.paramOf, h]
 
@@ -221,8 +215,6 @@ theorem transfer_dcur {P : Prog} {σ : Store} {s : AState} {args : List (Nat × 
   obtain ⟨g, hcell⟩ := owner_iff.mp ho
   rw [transfer_pair_none hcell ha]
   exact hd x b ho hc
-
-/-! ## A join's state -/
 
 theorem joinBits_half (P : Prog) (s : AState) (src : Src) (t : Pl) (b : Bool) :
     (joinBits P s src t).half b = true := by
@@ -312,8 +304,6 @@ theorem join_any {P : Prog} {σ : Store} {s : AState} {src : Src} {t p y : Pl} {
             by rw [heq]; exact app_total hin' hin''⟩
   | «at» x' => exact hgen hyn
   | none => exact hgen hyn
-
-/-! ## A bind state -/
 
 theorem Bits.isZero_of_d {v : Bits} {b : Bool} (h : v.d b = true) : v.isZero = false := by
   cases v with
@@ -553,8 +543,6 @@ theorem transfer_half {P : Prog} {σ : Store} {s : AState} {args : List (Nat × 
       | some src =>
         rw [transfer_bind_some hcell ha]
         exact bindBits_half hwf h hcell hc
-
-/-! ## The edge -/
 
 /-- An edge taken from a store the state describes: `transfer`'s state describes the
 store with the target's parameters bound. -/

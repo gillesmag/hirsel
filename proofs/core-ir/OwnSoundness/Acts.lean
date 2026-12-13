@@ -10,8 +10,6 @@ not fault, and the state `apply` gives describes the store the act leaves.
 
 namespace Hirsel.CoreIR.Own
 
-/-! ## Flags, flag reads and borrows -/
-
 theorem flag_sound {P : Prog} {σ : Store} {s : AState} {f : Nat} {v : Option Bool} {b : Bool}
     (h : Abs P σ s) (hv : ∀ c, v = some c → b = c) :
     Abs P { σ with flag := fun g => if g == f then b else σ.flag g }
@@ -80,8 +78,6 @@ theorem lend_sound {P : Prog} {σ : Store} {s : AState} {k : Nat} (h : Abs P σ 
   show (j == k || s.lend j) = true
   simp only [Bool.or_eq_true] at hl' ⊢
   exact hl'.imp id (h.loan j hj)
-
-/-! ## Owners -/
 
 theorem contains_of_mem {l : List Nat} {x : Nat} (h : x ∈ l) : l.contains x = true := by
   simpa using h
@@ -291,8 +287,6 @@ theorem Heap.holds {P : Prog} {σ : Store} {s : AState} {v : Nat} (h : Heap P σ
     · exact .inr ⟨b, hb, hh, ho', hcv⟩
   · rw [ifNeg ho] at hc
     exact .inl (h.null v (List.elem_iff.mp hc))
-
-/-! ## One act -/
 
 /-- An act went well: it did not fault, and `s'` describes the store it left and its
 owners. -/

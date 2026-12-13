@@ -1,5 +1,3 @@
-// Upstream driver helpers (demodin-eval driver.c), all modulo 2^64, and the
-// READY/DONE gate that brackets each timed region for the harness.
 pub const FOLD_INIT: u64 = 0xCBF29CE484222325u64
 
 pub const I64_MIN: i64 = -9223372036854775808
@@ -19,7 +17,6 @@ pub fn mix64(seed: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-// The two's-complement bits of an i64, and back.
 pub fn u(x: i64) -> u64 {
     int.truncate(x)
 }

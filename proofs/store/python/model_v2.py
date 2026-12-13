@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""STORE-SPEC v2 crash model (lane store-spec-1001), adapted from review 1006's model.py.
+"""STORE-SPEC v2 crash model.
 
 Changes from the reviewer's v1 model:
   * every cut is checked against an oracle: the reopened state must be one of the states the

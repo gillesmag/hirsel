@@ -265,7 +265,6 @@ jobs:
           cargo fetch --locked
           HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
           export HIRSEL_CONFIG_EXPORTER
-          # Each host's bundle names the profiles it was built with.
           profiles=$(python3 tools/toolchain-dist/product.py profiles "$RELEASE_TAG" "$RUNNER_TEMP/release" "$TARGET")
           if [[ -z "$profiles" ]]; then
             version=${RELEASE_TAG%%+*}

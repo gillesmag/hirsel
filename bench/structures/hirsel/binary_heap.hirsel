@@ -1,5 +1,3 @@
-// Array-based binary min-heap (demodin-eval heap PROMPT.md): position i has
-// children 2i+1 and 2i+2; entries order by key, then value. Sifts move a hole.
 pub type Entry {
     key: i64,
     value: i64
@@ -19,7 +17,6 @@ pub fn new() -> Heap {
     Heap(a: list.new())
 }
 
-// Floyd's bottom-up construction.
 pub fn build(ks: List[i64], vs: List[i64]) -> Heap {
     let mut a: List[Entry] = list.with_capacity(list.len(ks))
     for i in 0u64 .. list.len(ks) {
@@ -121,7 +118,6 @@ pub fn push_pop(mut h: Heap, key: i64, value: i64) -> Entry {
     top
 }
 
-// ---------------------------------------------------------------- cases
 
 fn or_zero(x: Option[Entry]) -> Entry {
     match x {
@@ -261,7 +257,6 @@ pub fn pop_all(n: u64, mut g: support.Gate) -> support.Outcome waits {
     support.Outcome(ops: n, checksum: acc, verify: verify_full(mut hp))
 }
 
-// hold pops then pushes; replace does both in one sift.
 pub fn hold(n: u64, use_replace: bool, mut g: support.Gate) -> support.Outcome waits {
     let step = 4096u64
     let span = n * step
@@ -295,7 +290,6 @@ pub fn hold(n: u64, use_replace: bool, mut g: support.Gate) -> support.Outcome w
     support.Outcome(ops: n, checksum: acc, verify: verify_full(mut hp))
 }
 
-// k-way merge of sorted runs; an entry's value is its run.
 pub fn merge(n: u64, mut g: support.Gate) -> support.Outcome waits {
     let k = support.min(n, 4096)
     let per = 4 * n / k

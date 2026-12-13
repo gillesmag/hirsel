@@ -16,7 +16,6 @@ pub enum Recovery {
     Participating,
 }
 
-/// A connection's call demand: queued calls, their total item bytes and the first item's bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WindowWant {
     pub calls: u32,
@@ -24,7 +23,6 @@ pub struct WindowWant {
     pub head_bytes: u32,
 }
 
-/// The cumulative call credit granted to a connection, and its current fair share.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CallCredit {
     pub calls: u64,
@@ -33,7 +31,6 @@ pub struct CallCredit {
     pub share_bytes: u64,
 }
 
-/// A recovered call on a client-minted stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallItem {
     pub stream: StreamId,
@@ -51,7 +48,6 @@ impl CallItem {
     }
 }
 
-/// A connection-local call on an unrecovered entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalItem {
     pub id: u64,
@@ -67,11 +63,8 @@ pub struct LocalDone {
     pub outcome: Outcome,
 }
 
-/// The most calls one Window may ask for (runner `CALLS_MAX`).
 pub const CALLS_MAX: u32 = 256;
-/// The Call frame's tag and its two list lengths.
 pub const CALL_FRAME_HEADER_BYTES: u64 = 12;
-/// Four empty lists and the absent credit tag after the Batch header.
 pub const BATCH_BYTES: usize = 44;
 pub const SUBPROTOCOL: &str = "hirsel.15";
 
@@ -153,7 +146,6 @@ pub enum Outcome {
     Abandoned,
     InDoubt,
 }
-/// A client-minted stream: its wall-clock mint time in ms and a random nonce.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StreamId {
     pub t: u64,
@@ -195,11 +187,9 @@ impl Group {
             Self::Complete(_, _, rows) | Self::Delta(_, _, rows, _) => rows,
         }
     }
-    /// A board image from empty. The board has no result value.
     pub fn whole(sub: u32, rows: Vec<Row>) -> Self {
         Self::Complete(sub, Vec::new(), rows)
     }
-    /// Changed board rows over the image the subscription holds.
     pub fn changed(sub: u32, rows: Vec<Row>) -> Self {
         Self::Delta(sub, None, rows, Vec::new())
     }
@@ -232,7 +222,6 @@ pub struct RoomUpdate {
     pub lost: u32,
 }
 
-/// Waiting carries only subscription and reason. Complete assigns the seat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part {
     Waiting(u32, RoomFullReason),
@@ -341,8 +330,6 @@ pub enum Frame {
         Option<[u8; 25]>,
     ),
     Unsubscribe(u32),
-    /// Caller, epoch, initial credit, frame limit, budget, executable, target, n_place,
-    /// keyed time, retention, store, branch and queue limits.
     Welcome(
         Caller,
         u64,
@@ -374,18 +361,14 @@ pub enum Frame {
     Set(u32, Option<Vec<u8>>),
     Send(u32, Option<u32>, Vec<u8>),
     Live(Vec<Part>),
-    /// Epoch, demand, spent calls and spent bytes.
     Window(u64, WindowWant, u64, u64, Vec<SettledCursor>),
     Credit(u64, CallCredit),
-    /// Epoch, head bytes and the largest admissible item.
     WindowRefused(u64, u32, u32),
     SubjectTooLong(u64, u64),
-    /// Room `Send` frames the session may have sent since it opened.
     SendCredit(u64),
     Ping(u64),
     Pong(u64),
     Latest(StreamId),
-    /// The stream's latest completed position and its request digest.
     LatestPosition(StreamId, Option<(u64, Vec<u8>)>),
     RefusedOpen(Refusal),
     QueueResume(ResumeQueue),
@@ -395,7 +378,6 @@ pub enum Frame {
 }
 
 impl Frame {
-    /// One recovered call, the shape every bench client sends.
     pub fn call(stream: StreamId, p: u64, slot: u32, deadline_ms: u32, arg: Vec<u8>) -> Self {
         Self::Call(
             vec![CallStart::StreamStart(
@@ -708,7 +690,6 @@ pub fn bearer_token(credential: &[u8]) -> String {
         .collect()
 }
 
-/// The credential bytes of an upgrade's `Authorization` value, as `bearer_token` wrote them.
 pub fn bearer_credential(authorization: &str) -> Option<Vec<u8>> {
     let hex = authorization.strip_prefix("Bearer ")?;
     if hex.len() % 2 != 0 || !hex.is_ascii() {

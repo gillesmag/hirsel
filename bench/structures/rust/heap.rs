@@ -1,4 +1,3 @@
-//! Binary heap: the structure and its cases, matched to bench/structures/hirsel.
 use crate::*;
 
 #[derive(Clone, Copy)]
@@ -10,7 +9,6 @@ fn less(a: Entry, b: Entry) -> bool {
     a.key < b.key || (a.key == b.key && a.value < b.value)
 }
 
-/// Array-based binary min-heap; position i has children 2i+1 and 2i+2.
 pub struct Heap {
     a: Vec<Entry>,
 }
@@ -108,7 +106,6 @@ impl Heap {
     }
 }
 
-// ---------------------------------------------------------------- cases
 
 const EDGE: [(i64, i64); 8] = [
     (i64::MIN, 5), (i64::MAX, 0), (i64::MIN, -5), (0, 0),

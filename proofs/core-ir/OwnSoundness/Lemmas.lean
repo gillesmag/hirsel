@@ -6,8 +6,6 @@ import OwnSoundness.Model
 
 namespace Hirsel.CoreIR.Own
 
-/-! ## Pairing states -/
-
 namespace Bits
 
 theorem drops_d (s : Bits) (b : Bool) : s.drops.d b = s.half b := by cases b <;> rfl
@@ -86,8 +84,6 @@ theorem ifPos {α : Sort u} {c : Prop} [Decidable c] {a b : α} (h : c) :
 theorem ifNeg {α : Sort u} {c : Prop} [Decidable c] {a b : α} (h : ¬ c) :
     (if c then a else b) = b := by simp [h]
 
-/-! ## Places -/
-
 theorem overlap_iff {a b : Pl} :
     overlap a b = true ↔ a.root = b.root ∧ (b.steps <+: a.steps ∨ a.steps <+: b.steps) := by
   simp [overlap, List.isPrefixOf_iff_prefix]
@@ -164,8 +160,6 @@ theorem one_some {l : List Pl} {x : Pl} :
         simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, beq_iff_eq]
         exact ⟨hc, fun z hz => hall z (Or.inr hz)⟩
       simp [this]
-
-/-! ## The tables -/
 
 theorem owner_iff {P : Prog} {x : Nat} {q : Pl} :
     P.owner x = some q ↔ ∃ g, P.cells[x]? = some (.pair q g) := by
@@ -319,8 +313,6 @@ theorem mem_of_lookup {α : Type} : ∀ {l : List (Nat × α)} {w : Nat} {s : α
       subst hw
       exact List.mem_cons_self ..
     · exact List.mem_cons_of_mem _ (mem_of_lookup h)
-
-/-! ## The walk of `invalidate` reaches every view left dangling -/
 
 /-- How many places of `V` are not in `seen`: what bounds the walk. -/
 def unseen (V seen : List Pl) : Nat := V.countP fun v => !seen.contains v

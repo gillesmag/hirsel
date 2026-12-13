@@ -10,7 +10,7 @@ Checks, in order:
      counterexample (the Tiered-idle partial-probe hole, export catch-up F1), and
      so must the two park wake checks that read too little (StoreStreamPark).
   3. Mutants: every line of mutants.txt must be caught by its named invariant.
-     The retention mutants include review 3177 F1's broken idle reading. The
+     The retention mutants include the broken idle reading. The
      StoreInPlace mutants are the in-place edit's controls (README "In-place edit")
      and the tended cut's (STORE-SPEC TEND-5, TEND-6; README "The tended cut").
   4. Reachability witnesses: each behaviour the v2.164 fold adds (the idle
@@ -60,8 +60,7 @@ BOUNDS = {
         "WithExport": "FALSE", "WithFork": "FALSE", "WithBuild": "FALSE", "WithTail": "FALSE",
         "WithInPlace": "FALSE",
     },
-    # The fork row and its lineage cells (review 3177 F3). One key and no crash
-    # keep it tractable; the crash interleavings are the retention bound's.
+    # Fork row and lineage cells; one key and no crash keep it tractable.
     "retention_fork": {
         "NKeys": "1", "MaxStamp": "3", "MaxPack": "3", "MaxCrash": "0",
         "WithExport": "FALSE", "WithFork": "TRUE", "WithBuild": "FALSE", "WithTail": "FALSE",
@@ -87,7 +86,7 @@ BOUNDS = {
         "WithExport": "FALSE", "WithFork": "FALSE", "WithBuild": "FALSE",
         "WithTail": "TRUE", "WithInPlace": "FALSE",
     },
-    # Lane H: Tiered Hot in-place edits beside Snapshots, cuts, compaction and crashes.
+    # Tiered Hot in-place edits beside Snapshots, cuts, compaction and crashes.
     "retention_inplace": {
         "NKeys": "1", "MaxStamp": "4", "MaxPack": "2", "MaxCrash": "1",
         "WithExport": "FALSE", "WithFork": "FALSE", "WithBuild": "FALSE",
@@ -191,9 +190,7 @@ BASELINES = [
     ("retention-v2164-export", "StoreRetention", "v2164", "retention_export", True),
 ]
 
-# Baselines that are their own proofs-tla cell (`--module StoreRetention-<suffix>`): one TLC run
-# each, 34, 22, 16 and 8 minutes on 4 hosted workers (run 47545522852), against about 5 minutes for
-# the rest of StoreRetention. The deep baselines are the cell StoreRetention-deep.
+# Baselines that run as their own proofs-tla cell (`--module StoreRetention-<suffix>`).
 OWN_CELL = {"retention-count3157": "count3157", "retention-v2164": "v2164",
             "retention-v2164-build": "build", "retention-v2164-tail": "tail"}
 
@@ -308,11 +305,8 @@ def tlc(module, rules, mutant, bounds, invariants, tmp, track=False, properties=
     return outcome is not None, stats, out
 
 
-# ---- retention traces ---------------------------------------------------------
-# retention-trace-f1 is retention-trace-green with the generation-6 cut (the
-# first after Tiered -> Memory) retiring P while its drain left P's rows queued
-# (review 3177 F1), as the idle_predicts_drain reading does; the rows after it
-# follow that store.
+# retention-trace-f1 is retention-trace-green with the generation-6 cut retiring P
+# while its drain left P's rows queued.
 TRACE_GREEN = HERE / "traces" / "retention-trace-green.ndjson"
 TRACE_F1 = HERE / "traces" / "retention-trace-f1.ndjson"
 TRACE_F1_GENERATION = 6

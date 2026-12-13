@@ -20,10 +20,8 @@
 // turn makes its calls in parallel tasks, each on its own tool connection.
 //
 // The root reports `session turns=<n> groups=<n> svc=<n>` at the end.
-// A session task: buffers for one tool connection plus its requests.
 const SESSION_BYTES: u64 = 98304
 
-// A par session: 16 tool connections and their call tasks.
 const PAR_SESSION_BYTES: u64 = 2097152
 
 const UNIT_BYTES: u64 = 1048576
@@ -40,7 +38,6 @@ const SVC_ROUNDS: u64 = 1000
 
 const PAR_TOOLS: u64 = 16
 
-// How long a session unit waits for a connection's hello.
 const HELLO_NS: u64 = 1000000000
 
 // A session unit's word to the root once it has all its sessions; any other
@@ -110,7 +107,6 @@ fn size_of(code: u8) -> u64 {
     65536
 }
 
-// ---- partition units: one committer each, group commit.
 type Commit: cross {
     rec: Bytes,
     ack: Client[u64]
@@ -179,7 +175,6 @@ fn partition(take job: Partition) -> u64 waits {
     groups
 }
 
-// ---- the shared service unit.
 type SvcReq: cross {
     x: u64,
     reply: Client[u64]
@@ -203,14 +198,12 @@ fn service(take job: Service) -> u64 waits {
     calls
 }
 
-// ---- tool calls.
 type Tool: send {
     r: ReadHalf,
     w: WriteHalf,
     buf: Bytes,
 }
 
-// Returns (first digest word, held ns).
 fn tool_call(mut t: Tool, size: u64, seed: u64) -> (u64, u64) waits {
     let mut req: Bytes = list.with_capacity(16)
     list.put_word_le(mut req, size)
@@ -252,7 +245,6 @@ fn open_tool(nw: Net, clock: Clock, port: u64) -> Tool waits {
     Tool(r: take rh, w: take wh, buf: list.with_capacity(65536 + 8))
 }
 
-// ---- one session: a task in a session unit, owning its client's socket.
 type Session: send {
     tasks: Tasks,
     nw: Net,
@@ -366,7 +358,6 @@ fn session(take job: Session) -> u64 waits {
     turns
 }
 
-// Session units run one task per client.
 type Front: cross {
     tasks: Tasks,
     nw: Net,

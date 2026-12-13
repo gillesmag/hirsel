@@ -11,8 +11,6 @@ hypothesis besides `Accepted`.
 
 namespace Hirsel.CoreIR.Own
 
-/-! ## Blocks -/
-
 theorem mem_allActs_inst {P : Prog} {b pc : Nat} {blk : Block} {i : Inst} {a : Act}
     (hb : P.blocks[b]? = some blk) (hi : blk.insts[pc]? = some i) (ha : a ∈ i.acts) :
     a ∈ P.allActs := by
@@ -77,8 +75,6 @@ theorem failOuts_at {P : Prog} : ∀ (insts : List Inst) (s : AState) (pc : Nat)
     right
     exact failOuts_at insts _ pc i t h hf
 
-/-! ## What `validate` checks -/
-
 theorem validate_wf {P : Prog} {start : Nat → Option AState} (h : validate P start = true) :
     P.wf = true := by
   unfold validate at h
@@ -110,8 +106,6 @@ theorem validate_block {P : Prog} {start : Nat → Option AState} {b : Nat} {blk
   cases hst : start t with
   | none => simp [hst] at hout
   | some s'' => exact ⟨s'', rfl, by simpa [hst] using hout⟩
-
-/-! ## Owners an edge gives -/
 
 theorem nodup_snd : ∀ {l : List (Nat × Nat)} {p : Nat → Bool} {x y z : Nat},
     ((l.map Prod.snd).filter p).Nodup → (x, z) ∈ l → (y, z) ∈ l → p z = true → x = y
@@ -247,8 +241,6 @@ theorem pass_sound {P : Prog} {σ : Store} {s : AState} {e : Edge} (hwf : P.wf =
       simp only [Bool.and_eq_true] at this ⊢
       exact this) hok.2 hgv
 
-/-! ## A branch on a flag read -/
-
 /-- The edge a branch on a flag read takes carries a state that describes the store: a
 read that is not stale saw the flag's value, so the edge taken is the one refined to it. -/
 theorem branch_out {P : Prog} {σ : Store} {s : AState} {ri : Nat} {yes no : Edge}
@@ -305,8 +297,6 @@ theorem branch_out {P : Prog} {σ : Store} {s : AState} {ri : Nat} {yes no : Edg
         have ha := pass_sound hwf hn gn (refine_sound f h) (hR _ _) hon
         rw [← hfr, hr] at ha
         exact ⟨_, List.mem_cons_of_mem _ (List.mem_cons_self ..), ha.1, ha.2, rfl⟩
-
-/-! ## The invariant -/
 
 /-- The invariant of a run: at instruction `pc` of block `b`, the block's start state
 carried through its first `pc` instructions describes the store. A fault never holds it. -/

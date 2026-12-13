@@ -1,5 +1,3 @@
-//! Sorting, hash map and set, ordered map, and the binary record codec.
-
 use crate::{FOLD_INIT, Gate, Outcome, fold, mix64};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -8,7 +6,6 @@ pub const SORT_N: u64 = 100_000;
 pub const MAP_N: u64 = 10_000;
 pub const CODEC_N: u64 = 1_000;
 
-/// Unstable sort of 100k uniform random u64 (copy included).
 pub fn sort_u64(iters: u64, g: &mut Gate) -> Outcome {
     let src: Vec<u64> = (0..SORT_N).map(mix64).collect();
     let mut work = Vec::with_capacity(src.len());
@@ -29,7 +26,6 @@ pub fn sort_u64(iters: u64, g: &mut Gate) -> Outcome {
     }
 }
 
-/// Stable sort of 100k (key, index) pairs on a 16-value key, so order inside a key shows.
 pub fn sort_stable(iters: u64, g: &mut Gate) -> Outcome {
     let src: Vec<(u64, u64)> = (0..SORT_N).map(|i| (mix64(i) >> 60, i)).collect();
     let mut work = Vec::with_capacity(src.len());
@@ -50,7 +46,6 @@ pub fn sort_stable(iters: u64, g: &mut Gate) -> Outcome {
     }
 }
 
-/// Insert 10k keys, then look up 20k (half hit).
 pub fn map(iters: u64, g: &mut Gate) -> Outcome {
     let mut h = FOLD_INIT;
     let t = g.start();
@@ -152,7 +147,6 @@ fn records() -> Vec<Rec> {
         .collect()
 }
 
-/// Encode 1,000 records with postcard and decode them back.
 pub fn codec(iters: u64, g: &mut Gate) -> Outcome {
     let recs = records();
     let mut h = FOLD_INIT;

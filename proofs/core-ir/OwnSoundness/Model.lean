@@ -7,8 +7,6 @@ definition to the Rust it models and lists what the model leaves out.
 
 namespace Hirsel.CoreIR.Own
 
-/-! ## Places (`own_names.rs`) -/
-
 /-- One static step, as `own_names.rs` `Steps` holds it: `(0, field, 0)`,
 `(1, case, field)` or `(2, seq word, 0)`. -/
 abbrev PStep := Nat × Nat × Nat
@@ -110,8 +108,6 @@ def le (s t : Bits) : Bool :=
   (!s.zt || t.zt) && (!s.zf || t.zf) && (!s.dt || t.dt) && (!s.df || t.df)
 
 end Bits
-
-/-! ## Programs: the acts of a body and the tables `check` builds -/
 
 /-- What a pointer's `dead` or consume ends it with: the block an owner holds, or a
 slot. -/
@@ -483,8 +479,6 @@ def wf (P : Prog) : Bool :=
   P.allEdges.all fun e => e.gives.all P.wfGive
 
 end Prog
-
-/-! ## The analysis (`own.rs` `apply`, `own_flow.rs` `solve`, `transfer`) -/
 
 /-- The analysis state: `bits x` is `now[x]` for cell `x`, `lend k` is `now[base + k] != 0`,
 `stale ri` is `now[stale_base + ri] != 0`, and `derived` is the may-view-derived bit
@@ -909,8 +903,6 @@ def validate (P : Prog) (start : Nat → Option AState) : Bool :=
 /-- The model's `wf::own` accepts the body. The block start states `solve` computes are
 meant to be such a `start`; that `solve` ends at one is not proved. -/
 def Accepted (P : Prog) : Prop := ∃ start, validate P start = true
-
-/-! ## The machine -/
 
 /-- A place's contents: live, dropped, or a view whose anchor was dropped or rewritten. -/
 inductive PSt where

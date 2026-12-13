@@ -1,12 +1,4 @@
 name: Formal proofs
-# proofs-tla: TLC for Store and Runner modules and Fleet election, plus the Store
-# Python models and Fleet's Veil proof. Fleet move refinement runs with the fleet_kernel laws.
-# One matrix cell per module (proofs/cells.py). A surviving mutant, an unreached
-# witness or a cell that ran no check is red.
-# Tier M (linux-ci.yml) passes TESTED as `base` and runs the cells of each area the diff touches;
-# tier N (linux-full.yml, and a dispatch by default) runs every cell, including the nightly-only
-# StoreRetention-deep baselines.
-# `gates` maps `tla-<cell>` to its outcome for ci/main and ci/nightly.
 on:
   workflow_dispatch:
     inputs:

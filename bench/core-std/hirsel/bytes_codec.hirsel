@@ -1,5 +1,3 @@
-// Byte search, UTF-8 validation, base64 and hex.
-// Counts every 'z' in 64 KiB of text.
 pub fn find_byte(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let b = support.read(dir, "text.bin")
     let n = list.len(b)
@@ -29,7 +27,6 @@ pub fn utf8_validate(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outco
     support.outcome(iters * list.len(b), h)
 }
 
-// Standard padded base64 encode then decode of 64 KiB of random bytes.
 pub fn base64(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let mut b = support.read(dir, "random.bin")
     let n = list.len(b)
@@ -52,7 +49,6 @@ pub fn base64(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome wait
     support.outcome(iters * n, h)
 }
 
-// Lowercase hex encode then decode of 64 KiB of random bytes.
 pub fn hex(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let mut b = support.read(dir, "random.bin")
     let n = list.len(b)

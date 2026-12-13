@@ -1,4 +1,3 @@
-# Installed by tools/main-sentinel install.
 [Unit]
 Description=Periodically check origin/main HEAD and record compile state for fix-forward alerts
 

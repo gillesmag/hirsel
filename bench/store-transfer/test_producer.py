@@ -322,8 +322,7 @@ class LawBoardEnvironmentTest(unittest.TestCase):
         )
 
     def test_default_stores_stay_on_disk_and_each_member_store_is_removed(self):
-        # S&R 12-06: a law-board Store grew to 9.1 GiB in /dev/shm. Host rules put Stores in
-        # $HOME/.cache/hirsel-scratch; only a law's TMPDIR is tmpfs.
+        # Keep Stores on disk-backed scratch; only a law's TMPDIR is tmpfs.
         import external_pins
         with tempfile.TemporaryDirectory() as tmp:
             home, shm = Path(tmp) / "home", Path(tmp) / "shm"

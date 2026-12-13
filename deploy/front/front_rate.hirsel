@@ -1,11 +1,8 @@
-/// The publisher validates names against the launch-time namespace. Debt lives
-/// in this one process-wide owner and remains charged across generation changes.
 pub type Rule: shareable + send {
     zone: u64,
     class_id: u64,
     client: (u64, u64),
     global: Option[(u64, u64)],
-    /// The class's concurrent request cap, and its cap per client.
     active: Option[u64],
     per_client: Option[u64],
 }
@@ -14,13 +11,8 @@ pub opaque type Handle: send {
     queue: Sender[Request],
 }
 
-/// `Limited` carries the whole seconds until the rate would admit the request.
-/// `Busy` means a concurrency cap is full.
 pub type Decision: key + send = Admit | Limited(u64) | Busy | Unavailable
 
-/// A connection's claim on its class's per-client concurrency count. The ledger arms it
-/// when it admits a per-client capped request. Class concurrency is bounded by a
-/// `std.http.SendCredit` minted from the class's credit channel instead.
 pub opaque resource type Lease: send {
     release: Sender[Request],
     class_id: u64,
@@ -63,9 +55,7 @@ type Ledger {
     shared: List[u64],
     clients_max: u64,
     next_sweep: u64,
-    // One bounded credit channel per capped class; a SendCredit returns to it on wire settlement.
     credits: List[Option[ClassCredits]],
-    // Admitted per-client capped requests.
     holders: Map[ClientKey, u64],
 }
 
@@ -76,7 +66,6 @@ type Job: send {
     class_caps: List[Option[u64]],
 }
 
-/// The ledger's funding: refused here, before any listener binds, on check and serve alike.
 pub fn funding(launch: front_v1.Admission) -> Result[u64, front_reload.ReloadError] noalloc {
     let Some(total) = ledger_bytes(launch) else {
         return Error(Binding("rate ledger budget overflows"))
@@ -132,18 +121,14 @@ fn ledger_bytes(launch: front_v1.Admission) -> Option[u64] noalloc {
     Some(total)
 }
 
-/// Another sender to the same ledger.
 pub fn share(ledger: Handle) -> Handle {
     Handle(queue: channel.sender(ledger.queue))
 }
 
-/// The charge of one lease's block.
 pub fn lease_bytes() -> Option[u64] noalloc {
     charge.block(bytes[(Sender[Request], u64, Ip, bool)], 0u64)
 }
 
-/// An unarmed lease on the ledger. A refused literal leaves the connection without one,
-/// and its per-client capped requests are then unavailable.
 pub fn unarmed(ledger: Handle) -> Option[Lease] {
     match Lease(
         release: channel.sender(ledger.queue),
@@ -156,7 +141,6 @@ pub fn unarmed(ledger: Handle) -> Option[Lease] {
     }
 }
 
-/// Releases an armed lease's per-client count and keeps the lease for the next request.
 pub fn release(mut lease: Lease) waits {
     if !lease.armed {
         return
@@ -206,13 +190,10 @@ fn position[T](rows: Map[String, T], name: String) -> u64 noalloc {
     fail("validated rate namespace lost a binding")
 }
 
-/// Whether the rule's requests hold a per-client lease while they run.
 pub fn leased(rule: Rule) -> bool noalloc {
     rule.per_client != None
 }
 
-/// Asks the ledger to admit one request. A class-capped rule returns one `SendCredit`
-/// drawn from its class's bounded channel; a per-client capped rule arms `lease`.
 pub fn admit(
     ledger: Handle,
     rule: Rule,
@@ -258,7 +239,6 @@ fn unsent(take refused: Request) -> Option[Lease] {
     }
 }
 
-// Returns one unit token to a class channel whose capacity covers every slot.
 fn put_token(tx: Sender[()]) {
     match channel.try_send(tx, ()) {
         Ok(()) => (),
@@ -432,7 +412,7 @@ fn decide(
     has_lease: bool,
     at: u64,
 ) -> (Decision, Option[std.http.SendCredit]) {
-    // A concurrency refusal charges no rate debt (nginx limit_req.t: rejects not counted).
+    // Concurrency refusal charges no rate debt.
     let credit: Option[std.http.SendCredit] = if let Some(cap) = rule.active {
         match take_credit(mut ledger, rule.class_id, cap) {
             Ok(take held) => Some(take held),
@@ -483,7 +463,6 @@ fn free(mut ledger: Ledger, class_id: u64, ip: Ip) {
     }
 }
 
-// Whole seconds, rounded up, for Retry-After.
 fn seconds(wait: u64) -> u64 noalloc {
     order.max(
         1u64,
@@ -496,8 +475,6 @@ fn seconds(wait: u64) -> u64 noalloc {
     )
 }
 
-// The bucket admits when the debt after this request stays within its window; else it
-// returns how long until it would.
 fn reserve(previous: u64, at: u64, bucket: (u64, u64)) -> Result[u64, u64] noalloc {
     let (interval, burst) = bucket
     let Some(next) = int.checked_add(order.max(previous, at), interval) else {

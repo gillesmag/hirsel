@@ -1,5 +1,3 @@
-// JSON, HTTP/1.1 heads, WebSocket client masking, URIs, string search, Unicode
-// normalization and case folding, and integer and float conversion.
 const NONE: u64 = 0xFFFFFFFFFFFFFFFFu64
 
 const NEEDLE: String = " quixotic zephyr"
@@ -100,7 +98,6 @@ fn read_records(s: String, mut c: std.json.Cursor) -> Result[List[Record], std.j
     Ok(take out)
 }
 
-// Typed streaming decode of every record through the composable Cursor readers.
 pub fn json_cursor(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let doc = support.read_text(dir, "doc.json")
     let mut h = support.FOLD_INIT
@@ -221,7 +218,6 @@ fn skip_document(s: String, mut c: std.json.Cursor) -> Result[(), std.json.Error
     std.json.skip_value(s, mut c)
 }
 
-// Validate and skip the whole document without building values.
 pub fn json_skip(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let doc = support.read_text(dir, "doc.json")
     let mut h = support.FOLD_INIT
@@ -267,7 +263,6 @@ pub fn http1_response(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outc
     support.outcome(iters * list.len(b), h)
 }
 
-// Case-insensitive ASCII comparison of header-name pairs (half equal, half not).
 pub fn equal_ascii(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let rows = support.lines(dir, "headers.txt")
     let mut left: List[Bytes] = list.new()
@@ -296,7 +291,6 @@ pub fn equal_ascii(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome
     support.outcome(iters * n, h)
 }
 
-// Encode one masked 16 KiB binary client frame per iteration.
 pub fn ws_mask(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let all = support.read(dir, "random.bin")
     let mut payload: Bytes = list.with_capacity(16384)
@@ -392,7 +386,6 @@ pub fn nfc(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome waits {
     support.outcome(iters * string.byte_len(s), h)
 }
 
-// Full case fold; the corpus holds only scalars whose fold equals their lowercase.
 pub fn case_fold(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let s = support.read_text(dir, "fold.txt")
     let mut out = string.with_capacity(2 * string.byte_len(s))
@@ -409,7 +402,6 @@ pub fn case_fold(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome w
     support.outcome(iters * string.byte_len(s), h)
 }
 
-// Parse each decimal i64 and format it back.
 pub fn int(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let values = support.lines(dir, "ints.txt")
     let mut total = 0u64
@@ -453,7 +445,6 @@ pub fn float_parse(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome
     support.outcome(iters * total, h)
 }
 
-// Shortest round-trip formatting of each value; the harness parses the dump back.
 pub fn float_format(dir: Dir, iters: u64, mut g: support.Gate) -> support.Outcome waits {
     let lines = support.lines(dir, "floats.txt")
     let mut values: List[f64] = list.with_capacity(list.len(lines))

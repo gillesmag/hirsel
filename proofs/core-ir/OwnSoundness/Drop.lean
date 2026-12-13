@@ -9,8 +9,6 @@ that describes the store after the drop.
 
 namespace Hirsel.CoreIR.Own
 
-/-! ## `drop_bound` and `drop_shadow` only add states -/
-
 /-- `drop_bound`'s state before its `invalidate`. -/
 def boundSt (P : Prog) (s : AState) (q : Pl) (own : List Pl) : AState :=
   { s with bits := fun x =>
@@ -103,8 +101,6 @@ theorem isBound_true {P : Prog} {own : List Pl} {routed : Bool} {r : Pl}
     obtain ⟨rfl, ht⟩ := hm
     exact ⟨hr, t, p, g, hc, ht⟩
 
-/-! ## A join bound to the place dropped -/
-
 /-- The drop of `y` goes through join place `rj`, whose parameter points at `x0`: `rj` is
 `y` now. -/
 structure Routed (P : Prog) (σ : Store) (own : List Pl) (y rj : Pl) (v : Nat) (x0 : Pl) :
@@ -193,8 +189,6 @@ theorem dropShadow_dcur {P : Prog} {σ : Store} {s : AState} {own : List Pl} {y 
       rfl
   simp [dropShadow, ho, Bits.or_d, hsd]
 
-/-! ## One name of the address -/
-
 /-- What a drop of `y` must leave in the analysis state: `y` dropped, the views anchored
 on it and their join places dropped, and each join place that may be `y` dropped, or
 overlapping the join the drop goes through, itself dropped. -/
@@ -219,8 +213,6 @@ theorem Dropped.mono {P : Prog} {σ : Store} {own : List Pl} {y : Pl} {s s' : AS
 theorem dropPlace_dcur {P : Prog} {σ : Store} {s : AState} (h : Abs P σ s) (q : Pl)
     (strong : Bool) : DCur P σ (dropPlace P s q strong) q :=
   (mark_dcur strong h (List.mem_singleton.mpr rfl)).mono (invalidate_sub ..)
-
-/-! ## Finer join places -/
 
 theorem finer_iff {P : Prog} {q t u : Pl} : P.finer q t u = true ↔
     t.cut = false ∧ u.cut = false ∧ u.root = t.root ∧ t.steps.length < u.steps.length ∧
@@ -389,8 +381,6 @@ theorem dropName_spec {P : Prog} {σ : Store} {s : AState} {own : List Pl}
         rcases kept_or_finer hm with hk | ⟨u, hu, hfin⟩
         · exact Or.inl (hkept t hk)
         · exact Or.inr (Or.inr ⟨u, mem_keptMarks hu, hfin, hkept u hu⟩)
-
-/-! ## The act -/
 
 /-- A drop of a place the pass names, not under a run-time offset. -/
 theorem drop_sound {P : Prog} {σ σ' : Store} {s : AState} {a : Nat} {y : Pl}

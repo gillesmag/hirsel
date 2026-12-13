@@ -54,7 +54,6 @@ def main():
         check_control()
     if checks.want("Veil", "veil/FleetMoveVeil.lean"):
         fleet_veil()
-    # Each check exits on its first red, so reaching here means every selected check passed.
     return checks.finish([], started)
 
 

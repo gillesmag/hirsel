@@ -1,11 +1,8 @@
-/// Each head sees this router and state together. The underlying listener,
-/// connection accounting and source policy belong to the serving task.
 pub type Serving: shareable + send {
     router: Arc[std.router.Router[Handled]],
     state: Arc[State],
 }
 
-// What a handler sees: the head's plan state beside its connection's own context.
 type Handled = std.http.PlannedState[State, Connection]
 
 pub opaque type State: shareable + send {
@@ -15,17 +12,12 @@ pub opaque type State: shareable + send {
     rules: List[Option[front_rate.Rule]],
 }
 
-/// What one connection owns: a sender to the rate ledger and a one-item park for its
-/// lease. A capped request parks its armed lease there until the request ends on the
-/// wire, after its whole reply body.
 pub type Connection: send {
     rate: front_rate.Handle,
     slot: Sender[front_rate.Lease],
     parked: Receiver[front_rate.Lease],
 }
 
-/// The per-connection allowance: the park, the lease and room for the three places std
-/// holds the context (its channel slot home and its two guards).
 pub fn connection_bytes() -> Option[u64] noalloc {
     int.checked_add(
         int.checked_add(charge.channel(bytes[front_rate.Lease], 1)?, front_rate.lease_bytes()?)?,
@@ -42,8 +34,6 @@ fn connection(rate: front_rate.Handle) -> Connection {
     Connection(rate: front_rate.share(rate), slot: take slot, parked: take parked)
 }
 
-// Releases a per-client lease once a non-transferred request has ended on the wire.
-// Promoted streams keep the connection context until the stream ends.
 fn request_done(own: Connection, end: std.http.RequestEnd) waits {
     if let Transferred = end {
         return
@@ -56,9 +46,6 @@ fn request_done(own: Connection, end: std.http.RequestEnd) waits {
     park(own, take lease)
 }
 
-// Puts the connection's one lease back in its cap-1 slot. Each caller took that lease
-// from the slot, and the connection mints no other, so the slot is empty: the put never
-// finds it full, and `own` holds its receiver open.
 fn park(own: Connection, take lease: front_rate.Lease) {
     match channel.try_send(own.slot, take lease) {
         Ok(()) => (),
@@ -90,8 +77,6 @@ pub fn stable_intakes(
     Ok(())
 }
 
-/// Stage a proposed plan on the origin intake, refusing what a reload refuses, and report
-/// what its build read outside the bundle.
 pub fn stage(
     take proposed: front_plan.Plan,
     launch: Launch,
@@ -102,9 +87,6 @@ pub fn stage(
     Ok(front_reload.Staged(value: take value, inputs: take inputs))
 }
 
-/// Whether this launch still provides an input a committed bundle's build read. Only an
-/// absent file or asset root, or an upstream the baseline no longer grants, is gone; any
-/// other I/O error is a fault.
 pub fn present(
     input: front_reload.Input,
     launch: Launch,
@@ -137,8 +119,6 @@ fn read(mut inputs: List[front_reload.Input], take input: front_reload.Input) {
     list.push(mut inputs, take input)
 }
 
-/// Bind all route payloads before publication. Files are read into immutable storage
-/// from the named launcher directory and are never reopened for a request.
 pub fn bind(
     take plan: Arc[front_plan.Plan],
     intake: u64,
@@ -305,8 +285,6 @@ fn handle(
     }
 }
 
-/// Binds one admission credit to a handler outcome (`Reply` via `http.hold_send_credit`,
-/// `Stream` via `stream.hold_send_credit`) so the slot returns when the wire settles.
 pub fn hold_outcome_credit(
     take outcome: std.http.Outcome,
     take credit: Option[std.http.SendCredit],
@@ -357,15 +335,12 @@ fn admitted(
         }
     }
     let (decision, take credit) = front_rate.admit(own.rate, rule, ip, mut lease)
-    // The ledger hands back only the lease it was given, which came from the slot.
     if let Some(take back) = take lease {
         park(own, take back)
     }
     (decision, take credit)
 }
 
-// nginx answers limit_req with its status and limit_conn with 503; the Front's rate
-// status is 429 with Retry-After (RFC 6585 section 4).
 fn refusal(decision: front_rate.Decision) -> Result[std.http.Response, std.http.HandlerError] {
     let mut response = match decision {
         Limited(wait) => {
@@ -436,15 +411,11 @@ pub fn limits(intake: front_plan.Intake) -> std.http.Config noalloc {
     config.body_ms = intake.limits.body_ms
     config.handler_ms = intake.limits.handler_ms
     config.handler_bytes = intake.limits.handler_bytes
-    // One gzip output per connection at a time (front_proxy.compress).
     config.reads_max = intake.limits.sockets
     config.write_ms = intake.limits.handler_ms
     take config
 }
 
-/// Everything the image's grants decide before a listener binds. `--check-config` and
-/// `--serve` both build their launch here and `prepare` it, so check accepts exactly
-/// what serve accepts.
 pub fn make_launch(
     take plan: front_plan.Plan,
     files: Dir,
@@ -466,8 +437,6 @@ pub fn make_launch(
     ))
 }
 
-/// The launch plan bound on both intakes, with its listener shapes, rate ledger and
-/// supervisor budgets checked.
 pub type Prepared: send {
     ready: Arc[Serving],
     origin_cfg: std.http.Config,

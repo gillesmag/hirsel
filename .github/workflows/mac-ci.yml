@@ -292,8 +292,6 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.mac_driver_inputs_reason == '' }}
     runs-on: ubuntu-24.04
-    # One cold local build of both parts took 21 min in run 47311159252 and passed 30 min,
-    # still building, in run 47524950899. The Place packages alone are 1606 of its 2227 actions.
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -340,7 +338,6 @@ jobs:
     needs: [plan, mac_driver_inputs]
     if: ${{ needs.plan.outputs.mac_driver_build_reason == '' }}
     runs-on: macos-26
-    # The driver build alone took 58 min in run 46405104715, and the Swift client check 3 more.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -598,8 +595,6 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.nightly_cross_reason == '' }}
     runs-on: ubuntu-24.04
-    # The full local distribution build ran 70 min to its helper actions in run 47524950899,
-    # before the bundle, the runtime export and the corpus.
     timeout-minutes: 120
     env:
       IMAGE: quay.io/pypa/manylinux_2_28_x86_64@sha256:55a36963bc0504cdf004011001c1072306402f0b8b83be5a5eba7068f93eec53
@@ -608,12 +603,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.source_commit || github.sha }}
-      # The local distribution build fills more disk than the runner image leaves free,
-      # as in the release's own Linux build (_dist-pipeline.yml).
       - name: Free runner disk and pull manylinux image
         run: tools/toolchain-dist/free-runner-disk "$IMAGE"
-      # A Linux bundle links against the build host's glibc, so it builds in the
-      # release's manylinux_2_28 image (tools/toolchain-dist/build refuses elsewhere).
+      # Linux bundles link against the build host's glibc, so build in manylinux_2_28.
       - name: Build the Linux toolchain
         env:
           RELEASE_TAG: v0.0.0-nightly

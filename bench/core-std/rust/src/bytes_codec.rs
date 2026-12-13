@@ -1,11 +1,8 @@
-//! Byte search, UTF-8 validation, base64 and hex.
-
 use crate::{FOLD_INIT, Gate, Outcome, fold, read};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use std::hint::black_box;
 
-/// Count every 'z' in 64 KiB of text, one memchr call per hit.
 pub fn find_byte(iters: u64, g: &mut Gate) -> Outcome {
     let b = read("text.bin");
     let mut h = FOLD_INIT;
@@ -38,7 +35,6 @@ pub fn utf8_validate(iters: u64, g: &mut Gate) -> Outcome {
     }
 }
 
-/// Standard padded base64 encode then decode of 64 KiB of random bytes.
 pub fn base64(iters: u64, g: &mut Gate) -> Outcome {
     let mut b = read("random.bin");
     let n = b.len() as u64;
@@ -63,7 +59,6 @@ pub fn base64(iters: u64, g: &mut Gate) -> Outcome {
     }
 }
 
-/// Lowercase hex encode then decode of 64 KiB of random bytes.
 pub fn hex(iters: u64, g: &mut Gate) -> Outcome {
     let mut b = read("random.bin");
     let n = b.len() as u64;

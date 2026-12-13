@@ -1,4 +1,3 @@
-/// A launch-time binding. A request can select an endpoint but cannot derive one.
 pub type Endpoint: shareable + send {
     name: String,
     authority: String,
@@ -8,8 +7,6 @@ pub type Endpoint: shareable + send {
     tasks: Tasks,
 }
 
-/// Narrow once per named endpoint for the process lifetime. Reload only looks up
-/// these handles. A failed connect is classified later as an upstream failure.
 pub fn endpoints(
     plan: front_plan.Plan,
     n: Net,
@@ -68,11 +65,8 @@ pub fn find(
 
 const BLOCK_BYTES: u64 = 8192
 
-/// The bound on each upstream read of a relayed body; the route deadline lowers it.
 const IDLE_MS: u64 = 5000
 
-/// std owns the upstream framing, upload race, response decoder and relayed body.
-/// Front binds the endpoint and applies the selected header and failure policy.
 pub fn relay(
     req: std.http.Request,
     mut body: std.http.Responder,
@@ -201,8 +195,6 @@ fn finish(
             list.push(mut fields, (b"Vary", b"Accept-Encoding"))
         }
         if let (Compress, Some(n)) = (chosen, size) {
-            // A HEAD sends the GET's fields without the encoded length, which only the GET
-            // pays to compute.
             if head {
                 let mut response = std.http.response_unmeasured(status, no_body)?
                 encoded_fields(mut response, take fields)?
@@ -211,8 +203,6 @@ fn finish(
             return compress(body, tasks, take upstream, status, n, take fields, gzip, failure)
         }
     }
-    // std frames the reply from the upstream decoder: its length, chunked or close-delimited
-    // when unknown, and on HEAD the GET's framing with no body (HTTP-10).
     let mut response = std.http.response_relayed(
         status,
         take upstream,
@@ -236,15 +226,10 @@ fn gzip_bound(length: u64) -> u64 noalloc {
     length + (length / 32768 + 1) * 6 + 18
 }
 
-/// The byte grant of one gzip exchange: the input, the codec and the output, which
-/// `gzipped` reserves once at its bound.
 pub fn gzip_work(length: u64) -> u64 noalloc {
     length + gzip_bound(length) + GZIP_CODEC_BYTES
 }
 
-/// What a route's gzip transform does to one response. The rules are the Runner Front's
-/// (`runner-front-encode.hirsel` `front_encoding`), with the route's configured length
-/// bounds and media prefixes in place of the Runner's fixed ones.
 type Encoding: key = Unchanged | VaryOnly | Compress
 
 fn encoding(
@@ -324,9 +309,6 @@ fn varies(fields: List[(Bytes, Bytes)]) -> bool {
     false
 }
 
-/// Reads the whole fixed upstream body and replies with its gzip encoding. A read slot
-/// bounds outstanding outputs across plan generations (api/http_client.md
-/// `transform_fixed`); its grant holds the input, the codec and the output.
 fn compress(
     body: std.http.Responder,
     tasks: Tasks,
@@ -368,7 +350,6 @@ fn compress(
     Ok(Reply(take response))
 }
 
-/// The upstream fields of a gzip reply, with a strong ETag weakened, and its encoding.
 fn encoded_fields(
     mut response: std.http.Response,
     take fields: List[(Bytes, Bytes)],

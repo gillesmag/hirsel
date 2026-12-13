@@ -1,4 +1,3 @@
-// The Benchmarks Game Go #3 starts each chunk by factoradic rank.
 const BLOCKS: u64 = 64
 
 type Job: send {

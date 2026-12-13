@@ -41,10 +41,7 @@ jobs:
       - name: Free runner disk and pull manylinux image
         run: |
           tools/toolchain-dist/free-runner-disk "$IMAGE"
-          # The instrumented fat-LTO link of the ARM64 compiler exceeds 14 GiB.
-          # The ARM64 runner has 16 GiB, so that link pages to a swap file. The
-          # container may swap 22 GiB (36g - 14g); with the image's 3 GiB /swapfile,
-          # 20 GiB more covers it. The file shares the root disk with the build.
+          # The instrumented fat-LTO ARM64 link exceeds the 16 GiB runner RAM and pages to swap.
           if [[ "$TRAIN" == true && "$LINUX_TARGET" == aarch64-unknown-linux-gnu ]]; then
             sudo fallocate -l 20G /hirsel-release-swap
             sudo chmod 600 /hirsel-release-swap
@@ -105,14 +102,11 @@ jobs:
               export XDG_CACHE_HOME=/cache/xdg
               . tools/toolchain-dist/linux-release-setup.sh
               if [[ "$TRAIN" == true ]]; then
-                # The glibc and BOLT gates run on the first compiler link, which
-                # shares every library compile with training, before training and packing.
                 tools/toolchain-dist/build --check-link generate --local --num-threads 4
                 tools/toolchain-dist/build --train-profile /profiles --work /tmp/train-work \
                   --cpu 3 --local --num-threads 4
                 rm -rf /tmp/train-work
-                # Training writes a BOLT profile only for a compiler that is BOLTed: not
-                # aarch64, whose Cortex-A53 erratum workaround BOLT cannot keep.
+                # BOLT cannot keep the aarch64 Cortex-A53 erratum workaround, so fdata may be absent.
                 shopt -s nullglob
                 profdata=(/profiles/*.profdata)
                 fdata=(/profiles/*.fdata)
@@ -125,8 +119,6 @@ jobs:
               fi
               tools/toolchain-dist/pack-release --prefix /tmp/hirsel-prefix \
                 --release "$RELEASE_TAG" --output /release
-              # The launcher is the public command. The worker installs it. The
-              # fault-worker example qualifies the unsigned candidate and is not shipped.
               .buck2/bin/buck2 build --target-platforms //tools/buck2:dist \
                 --num-threads 4 --no-remote-cache --show-json-output \
                 //:hirsel-distribution-bin-hirsel-install //:hirsel-distribution-bin-hirsel-launcher \
@@ -194,7 +186,6 @@ jobs:
             python3 "$tools/product.py" installer "$RELEASE_TAG" "$PWD" --linux > install.sh
             "$tools/release-assets" "$RELEASE_TAG" --linux
           fi
-          # The hosts qualify this record before anything is published or signed.
           chmod +x "$RUNNER_TEMP/qualify/fault-worker"
           python3 "$tools/candidate" build --host x86_64-unknown-linux-gnu --host aarch64-unknown-linux-gnu "$RELEASE_TAG" "$GITHUB_SHA" "$PWD" \
             "$RUNNER_TEMP/qualify/fault-worker" "$RUNNER_TEMP/candidate"

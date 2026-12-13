@@ -1,8 +1,3 @@
-// The immutable Front plan. One function, `compile`, turns one bounded byte
-// snapshot into a Plan for startup, `--check-config` and reload alike. The
-// plan carries the exact router rows serving registers, so check and serve
-// resolve requests through the same index.
-/// Decoding limits of one front_v1 snapshot.
 pub fn limits() -> std.data.Limits noalloc {
     std.data.Limits(
         input_bytes: CONFIG_BYTES_MAX,
@@ -27,9 +22,6 @@ pub type Row: shareable + send {
 
 pub type Table: shareable + send {
     name: String,
-    /// The router rows: every path of every unrefined route of the table, once
-    /// per registered method, so a method mismatch never falls through to a
-    /// broader route.
     rows: List[Row],
     index: std.router.RouteIndex,
 }
@@ -58,14 +50,12 @@ pub type Route: shareable + send {
     action: Action,
     admission: Option[String],
     request_body_max: u64,
-    /// The static router cap. Head admission can lower it for the selected policy.
     registration_body_max: u64,
     response_body_max: Option[u64],
     deadline_ms: u64,
     strip_cookie: bool,
     cache: front_v1.Cache,
     gzip: Option[(String, front_v1.Gzip)],
-    /// The refined route selected inside this one, in declaration order.
     refinements: List[u64],
     refinement: Option[front_v1.Refinement],
 }
@@ -74,27 +64,22 @@ pub type Intake: shareable + send {
     id: String,
     listener: front_v1.Listener,
     source: front_v1.Source,
-    /// The required Host value, or None for any authority.
     host: Option[String],
     table: u64,
     limits: front_v1.Limits,
 }
 
 pub type Plan: shareable + send {
-    /// sha256 of the configuration bytes, lowercase hex.
     digest: String,
     host: String,
     intakes: List[Intake],
     tables: List[Table],
     routes: List[Route],
-    /// Additional request fields stripped alongside the reserved identity family.
     strip: List[String],
     cache: front_v1.CachePolicy,
     admission: front_v1.Admission,
 }
 
-/// Decode and compile one snapshot. The witness's hook has already refused
-/// every reference, ambiguity and size error, so compilation is total.
 pub fn compile(input: Bytes) -> Result[Plan, std.data.Report] {
     let cfg = std.data.decode(front_v1.witness(), input, limits())?
     Ok(build(cfg, sha256_hex(input)))
@@ -111,9 +96,6 @@ fn sha256_hex(input: Bytes) -> String {
     take digest
 }
 
-// What the launch fixes for the life of a process: the listeners, their connection
-// accounting and the rate ledger. Buckets and classes are keyed by name, so their
-// declaration order is not part of it.
 type Shape: codec {
     intakes: List[IntakeShape],
     clients_max: u64,
@@ -130,10 +112,6 @@ type IntakeShape: codec {
     table: String,
 }
 
-/// The sha256, lowercase hex, of the plan's launch shape: each intake's id, authority,
-/// listener, source, ceilings and table name, the rate client bound, the client bucket
-/// names and each class's client bucket. A reload keeps it, and a committed epoch names
-/// the shape it was built under.
 pub fn launch_shape(plan: Plan) -> String {
     let mut intakes: List[IntakeShape] = list.with_capacity(list.len(plan.intakes))
     for intake in plan.intakes {
@@ -274,7 +252,6 @@ fn build_tables(cfg: front_v1.Config, names: List[String], routes: List[Route]) 
         for row in rows {
             list.push(mut published, (string.from(row.method), string.from(row.pattern)))
         }
-        // The hook admitted every pattern, so indexing cannot fail.
         let index = result.unwrap(std.router.published_index(published))
         list.push(
             mut tables,
@@ -465,9 +442,6 @@ fn sitemap(host: String, paths: List[String]) -> Bytes {
     string.into_bytes(take xml)
 }
 
-/// Whether a client request field may reach the route's upstream. The reserved
-/// identity family, configured strips and connector fields never do; cookies
-/// do not on a cookie-stripping route. Hop-by-hop fields are std's.
 pub fn forwarded(plan: Plan, route: u64, name: Bytes) -> bool {
     let Some(text) = string.view_utf8(name) else {
         return false
@@ -483,15 +457,10 @@ pub fn forwarded(plan: Plan, route: u64, name: Bytes) -> bool {
     !(plan.routes[route].strip_cookie && front_v1.ascii_equal(text, "cookie"))
 }
 
-/// The outcome of selecting a route for one request head.
 pub type Selection: send =
     Admit(u64)
-    /// A refusal status. 405 carries the selected route's Allow value.
     | Refused(status: u16, allow: Option[String])
 
-/// Select the route for a request head on an intake. Order: authority (421),
-/// canonical target (400), route (404/405 from the rows), refinement, query
-/// (400), route method (405).
 pub fn select(
     plan: Plan,
     intake: u64,
@@ -640,9 +609,6 @@ fn query_allowed(rule: Query, query: Option[View[Bytes]]) -> bool {
     true
 }
 
-/// Attribute the client address for a parsed head (std.http.SourcePolicy).
-/// A TCP peer is its own source. A restricted connector must supply exactly
-/// one canonical IP in its field; anything else is 400.
 pub fn attribute(
     plan: Plan,
     intake: u64,

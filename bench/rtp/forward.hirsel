@@ -18,7 +18,7 @@ const STEP: u32 = 960
 const STEP_NS: u64 = 20000000
 
 fn packet() -> Bytes {
-    // The Chrome vector's 32-byte header (str0m 2ada76a, hb1), then payload
+    // 32-byte RTP header, then payload
     // and a 12-byte pad to 1,200 bytes.
     let mut pkt: Bytes = list.with_capacity(SIZE)
     list.append(

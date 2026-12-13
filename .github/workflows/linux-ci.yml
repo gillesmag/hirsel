@@ -1,10 +1,4 @@
 name: Linux CI
-# Tier M: over `<TESTED>..HEAD`, where TESTED is the newest first-parent ancestor with a completed
-# `ci/main` status. The host timer in tools/ci/cadence.py dispatches it on main whenever no main run
-# is in flight and HEAD has no ci/main; GitHub's `schedule` fired hours late or not at all. Adding
-# `push: branches: [main]` is the whole change to run it per landing; every job keys off TESTED, not
-# the event. Tier M runs the fixed set plus a small affected set; the whole universe is tier N's
-# (linux-full.yml, ci/nightly). The status job also posts ci/watchdog on main's head.
 on:
   pull_request:
     branches: [main]
@@ -112,7 +106,6 @@ jobs:
             sudo install -m 0755 -- "$RUNNER_TEMP/hirsel-cat" /bin/cat
           fi
           [[ -f /bin/cat && -x /bin/cat && ! -L /bin/cat ]]
-          # Delegated-cgroup and user-scope laws run in the user manager's tree, as on the host.
           tools/ci/user_tree.sh provision
       - name: Cache Cargo downloads
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -128,7 +121,6 @@ jobs:
           rustup toolchain install --no-self-update
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
-      # Every known red runs here too; ci/main separates known from new reds.
       - name: Run the shard's test leaves
         env:
           PLAN: ${{ needs.plan.outputs.plan }}
@@ -158,10 +150,8 @@ jobs:
           retention-days: 14
 
   release-records:
-    # Kept out of the laws job so a stale record or a repro red never hides law results.
     name: Release notices and reproducibility
     needs: plan
-    # A plan failure still runs these; ci/main then reports job:plan.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -213,7 +203,6 @@ jobs:
   core:
     name: Core build and laws
     needs: plan
-    # A plan failure still runs these; ci/main then reports job:plan.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -221,7 +210,6 @@ jobs:
       run:
         shell: bash
     env:
-      # Path gates diff BASE..HEAD; an empty BASE runs every gate.
       BASE: ${{ needs.plan.outputs.base }}
     outputs:
       gates: ${{ steps.gates.outputs.gates }}
@@ -261,7 +249,6 @@ jobs:
           rustup toolchain install --no-self-update
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
-      # Every later gate runs once the build succeeds, so one red gate never hides the laws after it.
       - name: Build the compiler and runtime
         id: build
         if: ${{ !inputs.release_cut }}
@@ -295,7 +282,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: h2spec
         run: |
-          # Without a base every gate runs; otherwise when the h2 front path changes.
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               'core/programs/runner/runner-front-*.hirsel' core/programs/runner/hirsel.hcfg \
               core/programs/hirsel.lock core/vendor core/programs/wire/h2spec.hirsel \
@@ -310,7 +296,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: h3spec
         run: |
-          # Without a base every gate runs; otherwise when the h3 front path changes.
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               'core/programs/runner/runner-front-h3*.hirsel' core/programs/runner/hirsel.hcfg \
               core/programs/hirsel.lock core/vendor core/programs/wire/qns_h3.hirsel \
@@ -326,7 +311,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: runner-front
         run: |
-          # Without a base every gate runs; otherwise when the Front, its std HTTP or its host Rust changes.
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               'core/programs/runner/runner-front-*.hirsel' core/programs/runner/http_front.hirsel core/programs/runner/hirsel.hcfg \
               core/programs/hirsel.lock core/vendor core/core/net.hirsel core/std/net.hirsel \
@@ -353,7 +337,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: autobahn
         run: |
-          # Without a base every gate runs; otherwise when std WebSocket or the wire fixtures change.
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               'core/std/websocket*.hirsel' 'core/std/wsock*.hirsel' core/programs/wire \
               tools/tests/wire_autobahn.py tools/tests/wire_build.py | grep -q .; then
@@ -370,7 +353,6 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          # Every scheduled and dispatched run; a pull request when the checkbox fixture or its harness changes.
           if [[ "$EVENT" != pull_request ]] || git diff --name-only "$BASE" HEAD -- \
               core/programs/checkbox core/programs/checkbox_rules tools/tests/checkbox_wire.py | grep -q .; then
             echo run=true >> "$GITHUB_OUTPUT"
@@ -383,7 +365,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: deploy-front
         run: |
-          # Without a base every gate runs; otherwise when the Front or its native entry changes.
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               deploy/front crates/hirsel-core-driver/src/host/front_reload_fixture.rs \
               crates/hirsel-core-driver/src/host/front_hup_law.rs \
@@ -399,7 +380,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: edge-prep
         run: |
-          # Without a base every gate runs; otherwise when QNS, asset preload, or edge front changes.
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               'core/programs/runner/runner-front-*.hirsel' core/programs/runner/hirsel.hcfg \
               core/programs/hirsel.lock core/vendor core/programs/wire/edge_latency.hirsel \
@@ -416,9 +396,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: wasm-parity
         run: |
-          # Without a base every gate runs; otherwise when the compute packages, the wasm32 backend,
-          # its kit or the parity sweep changes. Every shard runs in tier N; front_cases 7/8 (39 programs,
-          # about 2 min on RE) is the fixed shard here because it is green on main.
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               core/programs/wasm_laws core/programs/compute crates/hirsel-core-driver/src/compute \
               crates/hirsel-core-driver/src/compute.rs crates/hirsel-compute \
@@ -461,7 +438,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: vopr
         run: |
-          # Without a base every gate runs; otherwise when the nightly VOPR's tools change.
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               'core/tools/vopr_*' 'core/tools/test_vopr_*' core/tools/sim_campaign.py \
               'tools/sim-campaign*' tools/test_sim_campaign.py tools/nightly-vopr.sh \
@@ -484,7 +460,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: vscode
         run: |
-          # Without a base every gate runs; otherwise when the extension, its grammar or the server changes.
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               editors/vscode editors/tree-sitter-hirsel crates/hirsel-cli crates/hirsel-core-diag \
               .github/workflows/linux-ci.yml | grep -q .; then
@@ -568,12 +543,8 @@ jobs:
         run: tools/toolchain-dist/full-tests -j4 --target //:core-deploy-e2e-golden-path --target //:core-hub-calls
 
   qns-quinn:
-    # NW-H3: quinn fetches 1 MiB from the Edge Front, which drains with GOAWAY once it accepts the
-    # request (tools/tests/qns_external.py `goaway`). The full quiche and quinn matrix is weekly
-    # (qns-http3.yml).
     name: quinn HTTP/3 interop with GOAWAY
     needs: plan
-    # A plan failure still runs these; ci/main then reports job:plan.
     if: ${{ !cancelled() && !inputs.release_cut }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -581,7 +552,6 @@ jobs:
       run:
         shell: bash
     env:
-      # Path gates diff BASE..HEAD; an empty BASE runs every gate.
       BASE: ${{ needs.plan.outputs.base }}
     outputs:
       gates: ${{ steps.gates.outputs.gates }}
@@ -593,7 +563,6 @@ jobs:
       - name: Select the quinn interop gate
         id: qns
         run: |
-          # Without a base every gate runs; otherwise when the h3 front path changes.
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               'core/programs/runner/runner-front-h3*.hirsel' core/programs/runner/hirsel.hcfg \
               core/programs/hirsel.lock core/vendor core/programs/wire/qns_h3.hirsel \
@@ -663,7 +632,6 @@ jobs:
   cargo:
     name: Cargo release build and laws
     needs: plan
-    # A plan failure still runs these; ci/main then reports job:plan.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -705,14 +673,10 @@ jobs:
           target/release/hirsel check "$RUNNER_TEMP/cargo-smoke" --libraries core
 
   clippy:
-    # Every first-party Rust target's Clippy twin, the whole tree each run: an error-level
-    # diagnostic (a deny lint or a compile error) is red as gate:clippy, warnings pass.
     name: Clippy
     needs: plan
-    # A plan failure still runs these; ci/main then reports job:plan.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    # The whole tree took 18.5 minutes on ubuntu-latest (2026-12-06).
     timeout-minutes: 60
     defaults:
       run:
@@ -763,7 +727,6 @@ jobs:
   proofs:
     name: CoreIR ownership proof
     needs: plan
-    # A plan failure still runs these; ci/main then reports job:plan.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -803,7 +766,6 @@ jobs:
             "$RUNNER_TEMP/elan-init" -y --default-toolchain none --no-modify-path
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      # elan installs the toolchain `proofs/core-ir/lean-toolchain` names on first use.
       - name: Check the ownership soundness proof
         id: lean
         run: python3 proofs/lean_check.py core-ir
@@ -815,9 +777,6 @@ jobs:
         run: echo "gates=$(jq -c . <<< "$OUTCOMES")" >> "$GITHUB_OUTPUT"
 
   proofs-lean-extract:
-    # The Lean extraction proofs when an extracted source, the extractor, the evaluator or the
-    # proofs change since TESTED (every time without a base). A plan failure still runs them;
-    # ci/main then reports job:plan.
     needs: plan
     if: ${{ !cancelled() && !inputs.release_cut }}
     uses: ./.github/workflows/lean-extract.yml
@@ -825,8 +784,6 @@ jobs:
       base: ${{ needs.plan.outputs.base }}
 
   proofs-tla:
-    # The Store, Runner and Fleet cells with inputs changed since TESTED (every cell without
-    # a base). A plan failure still runs them; ci/main then reports job:plan.
     needs: plan
     if: ${{ !cancelled() && !inputs.release_cut }}
     uses: ./.github/workflows/formal-proofs.yml
@@ -835,7 +792,6 @@ jobs:
       base: ${{ needs.plan.outputs.base }}
 
   status:
-    # Posts ci/main on the main commit it tested; never issues or comments.
     name: Post ci/main
     needs: [plan, shards, release-records, core, qns-quinn, cargo, clippy, proofs, proofs-lean-extract, proofs-tla]
     if: >-

@@ -1,24 +1,11 @@
-# Clippy's configuration for every workspace crate. A crate denies
-# `clippy::disallowed_methods` at its root to make an entry here a refusal.
 disallowed-methods = [
-    # Runtime crates take bytes from C callers: a label, name or message is
-    # kept as bytes and escaped where it is written, never trusted as UTF-8.
-    # A site whose bytes are UTF-8 by construction expects the lint with its proof.
     { path = "core::str::from_utf8_unchecked", reason = "keep foreign bytes as bytes; validate or escape them on use" },
     { path = "core::str::from_utf8_unchecked_mut", reason = "keep foreign bytes as bytes; validate or escape them on use" },
     { path = "str::from_utf8_unchecked", reason = "keep foreign bytes as bytes; validate or escape them on use" },
     { path = "str::from_utf8_unchecked_mut", reason = "keep foreign bytes as bytes; validate or escape them on use" },
     { path = "alloc::string::String::from_utf8_unchecked", reason = "keep foreign bytes as bytes; validate or escape them on use" },
     { path = "alloc::str::from_boxed_utf8_unchecked", reason = "keep foreign bytes as bytes; validate or escape them on use" },
-    # A joined thread's panic is that thread's fault, not the joiner's: a
-    # runtime thread posts its completions in a drop guard (invariant B), and
-    # the joiner handles the join result instead of unwrapping it.
     { path = "std::thread::JoinHandle::join", reason = "post completions in a drop guard and handle the join result; never unwrap it" },
-    # Invariant D: a name becomes visible only through hirsel_durable_publish::durable_publish
-    # or durable_publish_new. Every crate that publishes durable state denies these
-    # (hirsel-cli, hirsel-core-driver, hirsel-sdk, hirsel-prof, hirsel-test-runner,
-    # hirsel-pkg, hirsel-distribution); a hand-synced publisher or a move that publishes
-    # nothing expects the lint with its reason.
     { path = "std::fs::rename", reason = "publish through hirsel_durable_publish::durable_publish (invariant D)" },
     { path = "tempfile::NamedTempFile::persist", reason = "publish through hirsel_durable_publish::durable_publish (invariant D)" },
     { path = "tempfile::NamedTempFile::persist_noclobber", reason = "publish through hirsel_durable_publish::durable_publish_new (invariant D)" },
@@ -29,9 +16,5 @@ disallowed-methods = [
     { path = "std::fs::hard_link", reason = "publish through hirsel_durable_publish::durable_publish_new (invariant D)" },
     { path = "tempfile::TempPath::persist_noclobber", reason = "publish through hirsel_durable_publish::durable_publish_new (invariant D)" },
     { path = "libc::renameat2", reason = "publish through hirsel_durable_publish::durable_publish(_new) (invariant D)", allow-invalid = true },
-    # A child's environment is built from its kind's list (launch.md "Child environments"):
-    # hirsel-cli starts every child through crate::child_env, which clears the environment
-    # first. A site that runs a fixed system tool, or is child_env itself, expects the lint
-    # with its reason.
     { path = "std::process::Command::new", reason = "start a child through crate::child_env, which builds its environment from its kind's list" },
 ]

@@ -6,8 +6,6 @@ fn wake_listener(take input: (Net, Clock, Sender[main.Event])) waits {
     main.accept_wake(main.Control(listener: take listener, clock: c, events: take events))
 }
 
-// Answers the next call with `r` when it is the expected op (ListenUnix when
-// `accept` is false, AcceptUnix on listener 5 when true), else with Done.
 fn serve_wake(mut s: Served[NetOp], accept: bool, r: NetReply) -> bool waits {
     let Some(take call) = provide.next(mut s) else {
         return false

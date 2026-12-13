@@ -1,6 +1,3 @@
-// Disjoint-set forest (demodin-eval unionfind PROMPT.md) in one flat i32 array:
-// a root holds minus its set size, any other element its parent. Union by
-// size, path halving.
 pub type Uf {
     data: List[i32],
     sets: u32
@@ -79,7 +76,6 @@ pub fn set_size(mut uf: Uf, x: u32) -> u32 {
     index(-uf.data[r])
 }
 
-// ---------------------------------------------------------------- cases
 
 fn pair_at(salt: u64, j: u64, m: u64) -> (u32, u32) {
     let r = support.rnd(salt, j)
@@ -106,7 +102,6 @@ fn permutation(m: u64, salt: u64) -> List[u32] {
     p
 }
 
-// (root, depth) through parent() only.
 fn walk_root(uf: Uf, x: u32) -> (u32, u32) {
     let mut y = x
     let mut d = 0u32

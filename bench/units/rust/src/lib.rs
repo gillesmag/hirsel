@@ -1,4 +1,3 @@
-//! Shared helpers for the mc-units-proto Rust side.
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::time::Duration;
@@ -75,9 +74,6 @@ pub fn kernel(seed: u64, rounds: u64) -> u64 {
     x
 }
 
-// ---- Part 3 session workload: shared definitions (load generator, tool
-// server, Tokio twin). The hirsel server (bench/units/session_u.hirsel) speaks
-// the same wire format.
 
 pub const REQ: usize = 48;
 pub const REPLY: usize = 24;
@@ -105,7 +101,6 @@ pub fn tool_data() -> Vec<u8> {
 
 pub fn offset(seed: u64) -> usize { ((seed & 0xfff) as usize) * 16 }
 
-/// First little-endian word of SHA-256 of each (offset, size code) slice.
 pub fn digest_table(data: &[u8]) -> Vec<[u64; 3]> {
     use sha2::{Digest, Sha256};
     (0..OFFSETS).map(|o| {
@@ -155,7 +150,6 @@ impl Turn {
         Turn { id: u64::from_le_bytes(b[0..8].try_into().unwrap()), seed: u64::from_le_bytes(b[8..16].try_into().unwrap()),
                ncalls: b[16], par: b[17], shared: b[18], codes }
     }
-    /// The checksum a correct server returns, from the digest table.
     pub fn expected(&self, table: &[[u64; 3]]) -> u64 {
         let mut acc = 0u64;
         for i in 0..self.ncalls as u64 {

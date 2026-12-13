@@ -6,8 +6,8 @@
  *
  * Holders are a pin and an optional live-head fork of main
  * (WithFork), whose row files kills into lineage holder cells (§13.6 "Deadlist
- * cells"), so cells can exist in a Tiered-idle generation (review 3177 F3).
- * The drain is optional, and a cut can drop its probe progress (review 3177 F2).
+ * cells"), so cells can exist in a Tiered-idle generation.
+ * The drain is optional, and a cut can drop its probe progress.
  *
  * One Tiered collection of NKeys rows. Each row is one leaf frame named by its
  * stamp. A Cold reference is (pack, PACK_INDEX row, stamp). A cut is one atomic
@@ -22,14 +22,14 @@
  *                   and a later reading probe resumes there ("Progress").
  *   "v2157_restart" v2.157 with the only other reading: a reading probe restarts an
  *                   idle-advanced cursor at row 0, which "Progress" forbids.
- *   "v2164"         the current text: v2.161 (D-TI-1) as amended by v2.164 (review
+ *   "v2164"         the current text: v2.161 as amended by v2.164
  *                   3177 F1-F3). An idle cut reads nothing, never installs or moves a
  *                   cursor, and takes every listed class-3/4 pack in sequence order,
  *                   selected or not, retiring each whole and deleting its lineage cells
  *                   (budget 1 takes one pack); idle is decided over installed plus added
  *                   queue rows; promotion copies a frame of a pack an idle cut retired
  *                   through the Snapshot's lease.
- *   "count3157"     review 3157's alternative, which v2.161 rejects as sound but
+ *   "count3157"     alternative rejected by v2.161 as sound but
  *                   costlier: idle progress is a count apart from the probe cursor,
  *                   and the first non-idle cut restarts it at row 0, as a third reset.
  *   "tend"          "v2164" with the cut run as `tend` quanta (STORE-SPEC TEND-5):
@@ -51,7 +51,7 @@
  * pin of main), a Snapshot whose primary may be Memory while it carries the image
  * as a tail base, lease expiry, and the projector releasing the image while the
  * capture can still read it.
- * WithInPlace adds Lane H (AP10 for Tiered Hot pages): Hot pages live in a mutable
+ * WithInPlace adds AP10 for Tiered Hot pages: Hot pages live in a mutable
  * Arc pool (`hot.pages`). A uniquely owned Tiered Hot page mutates in place and
  * restamps (`WriteInPlace`), while a Hot page shared with a live Snapshot or a
  * tended cut pin (`stg.from`), or any Cold page, copies on write (`Write`).
@@ -253,7 +253,7 @@ Write(x) ==
     /\ rewind' = "none"
     /\ UNCHANGED <<gen, packRows, files, nextPack, cursor, snap, export, bld, acked, pending, fault, stg, crashes>>
 
-\* Lane H: Tiered Hot in-place edit (AP10). Mutates a uniquely owned Hot page
+\* Tiered Hot in-place edit (AP10). Mutates a uniquely owned Hot page
 \* in place and restamps it. Mutant inplace_edits_cold tries to mutate a Cold
 \* pack frame in place; mutant inplace_keeps_stamp skips restamping; mutants
 \* inplace_ignores_snap and inplace_ignores_tend skip sharing checks in HotShared.
@@ -338,7 +338,7 @@ RequestPin ==
 \* compaction probe (0 for none). Selection by compact_ratio or repair_cuts is
 \* left free: any listed pack without a probe can be chosen. dr says whether the
 \* drain runs: it is optional (§13.6a T8 step 4 runs it "unless its own allocation
-\* is refused", and free_budget bounds it; review 3177 F2 of the model brief).
+\* is refused", and free_budget bounds it).
 \* pg says whether the cut keeps its probe progress: a refused allocation or the
 \* mandatory-only retry drops the probe step, its relocation and the Tiered-idle
 \* step alike, and the installed cursors stand (§13.6 "Tiered-idle cuts", AP16
@@ -348,7 +348,7 @@ RequestPin ==
 \* roots, and the fork row holds main's chain at the row's watermark (§13.6
 \* "Holders": the fork's parent side). A fork of a Memory head has no Tiered
 \* descriptor, so a generation can be Tiered-idle while the row's watermark files
-\* drained frames into holder cells (review 3177 F2 trace A, F3). op "unfork" is
+\* drained frames into holder cells. op "unfork" is
 \* `delete_branch` of the child: its Cold roots that no other holder shares go to
 \* the candidate queue as added rows (§13.6 "Deferred frees"), and the row goes
 \* with it (ghost rows are abstracted: the model has one branch id per queue row).
@@ -371,7 +371,7 @@ Ops == {"plain", "pin", "unpin", "toMemory", "toTiered",
 \* listed class-3/4 packs in sequence order and finishes one it starts, so one
 \* budget row takes exactly the lowest-numbered listed pack (§13.6 "A Tiered-idle
 \* cut decides whole packs"). Mutant idle_selected_only keeps v2.161's wording
-\* before review 3177 F2: only a pack a probe already selected.
+\* only a pack a probe already selected.
 IdleTake(listed, cur) ==
     LET cand == IF Mutant = "idle_selected_only"
                 THEN {p \in listed : cur[p].on} ELSE listed
@@ -399,7 +399,6 @@ Cut(op, sel, dr, pg) ==
     /\ (~dr => gen.queue # {})
     /\ (~pg => gen.listed # {})
     /\ LET
-        \* ---- H (AP16 item 0) ----
         hRes == CASE op = "toMemory" -> "M" [] op = "toTiered" -> "T" [] OTHER -> head.res
         hRefs0 == CASE op = "toMemory" -> MemRefs
                     [] op = "toTiered" -> [x \in Keys |-> Hot(nextStamp + x - 1)]
@@ -407,7 +406,7 @@ Cut(op, sel, dr, pg) ==
                     [] OTHER -> head.refs
         \* U goes Memory with main. The graft takes U's current root; mutant
         \* graft_stale_root takes the staging head's, which a build cut's probe may
-        \* have moved (review 3228 F3).
+        \* have moved.
         uRef0 == CASE op = "toMemory" -> Mem
                    [] op = "graft" /\ Mutant = "graft_stale_root" -> bld.stage
                    [] OTHER -> head.u
@@ -423,7 +422,6 @@ Cut(op, sel, dr, pg) ==
         forkW == IF op = "fork" THEN nextStamp ELSE gen.fork.w
         imgOn == CASE op = "image" -> TRUE [] op = "unimage" -> FALSE [] OTHER -> gen.img.on
         imgRefs0 == IF op = "image" THEN head.refs ELSE gen.img.refs
-        \* ---- the candidate queue's added rows (T8 step 3) ----
         \* §13.8: Tiered -> Memory hands the old Cold root to the queue.
         addMem == IF op = "toMemory" THEN {r \in {head.refs[x] : x \in Keys} \cup {head.u} : r.k = "C"} ELSE {}
         \* The graft supersedes the source: its old Cold base goes to the queue.
@@ -444,11 +442,10 @@ Cut(op, sel, dr, pg) ==
                    ELSE {}
         added == addMem \cup addFork \cup addGraft
         qPart == gen.queue \cup added            \* installed rows plus this cut's added rows
-        \* ---- Tiered-idle: a property of the generation this cut publishes ----
         \* §13.6 "Tiered-idle cuts": no holder root (branch head, pin, import pin)
         \* has a Tiered descriptor, the candidate queue (installed rows and this cut's
         \* added rows) is empty. Mutant idle_predicts_drain is
-        \* review 3177 F1's unsound reading: idle when the drain is predicted to empty
+        \* Unsound reading: idle when the drain is predicted to empty
         \* the queue (no added row and at most one installed row, free_budget 1),
         \* decided before the drain runs. Mutant idle_ignores_forks drops the child.
         queueEmpty == IF Mutant = "idle_predicts_drain"
@@ -467,7 +464,6 @@ Cut(op, sel, dr, pg) ==
                     IF resetIdle /\ cursor[p].on /\ cursor[p].idle
                     THEN [cursor[p] EXCEPT !.rows = 0, !.known = 0, !.idle = FALSE]
                     ELSE cursor[p]]
-        \* ---- promotion (§13.5 steps 2-3) ----
         lookup == {hRefs0[x] : x \in Keys} \cup qPart
                   \cup (IF forkOn THEN {forkRefs0[x] : x \in Keys} ELSE {})
                   \cup (IF imgOn THEN {imgRefs0[x] : x \in Keys} ELSE {})
@@ -486,7 +482,6 @@ Cut(op, sel, dr, pg) ==
         copyFault == op = "pin" /\ \E x \in Keys :
                         LET r == snap.refs[x] IN
                         r.k = "C" /\ Found(r.s) = {} /\ r.p \notin gen.listed /\ r.p \notin files
-        \* ---- T2: emit every Hot page of every published root into the fresh pack ----
         roots1 == {hRefs0[x] : x \in Keys} \cup {uRef0}
                   \cup (IF buildOn THEN {buildRefs0[x] : x \in Keys} ELSE {})
                   \cup (IF pinOn THEN {pinRefs1[x] : x \in Keys} ELSE {})
@@ -503,7 +498,6 @@ Cut(op, sel, dr, pg) ==
         uRef2 == Seal(uRef0)
         buildRefs2 == [x \in Keys |-> Seal(buildRefs0[x])]
         imgRefs2 == [x \in Keys |-> Seal(imgRefs0[x])]
-        \* ---- AP16 item 3: one probe step (probe_budget = 1, shared in pack order) ----
         named == {hRefs2[x] : x \in Keys} \cup {uRef2}
                  \cup (IF buildOn THEN {buildRefs2[x] : x \in Keys} ELSE {})
                  \cup (IF pinOn THEN {pinRefs2[x] : x \in Keys} ELSE {})
@@ -530,11 +524,9 @@ Cut(op, sel, dr, pg) ==
         imgRefs3 == [x \in Keys |-> Move(imgRefs2[x])]
         finishes == tp # 0 /\ row = Len(packRows[tp])
         idleRetired == IF pg /\ v2164Idle THEN IdleTake(gen.listed, cur0) ELSE {}
-        \* ---- §13.6 "Deferred frees": drain one installed row this cut did not move ----
         eligible == {r \in gen.queue : Move(r) = r}
         drained == IF ~dr \/ eligible = {} THEN {} ELSE {CHOOSE r \in eligible : TRUE}
         queueOut == {Move(r) : r \in qPart} \ drained
-        \* ---- accounting: `live` and cells are advisory (§13.6 "What drifts") ----
         holderOut == {hRefs3[x] : x \in Keys} \cup {uRef3}
                      \cup (IF buildOn THEN {buildRefs3[x] : x \in Keys} ELSE {})
                      \cup (IF pinOn THEN {pinRefs3[x] : x \in Keys} ELSE {})
@@ -581,15 +573,13 @@ Cut(op, sel, dr, pg) ==
                     ELSE {s \in gen.live[p] :
                             /\ s \notin DeadAt(p)
                             /\ ~(matched /\ loc.p = p /\ loc.s = s)}]
-        \* ---- retirement: only by a finished probe (Fable F6) or a Tiered-idle
-        \* cut (D-TI-1), plus the mutant's rule ----
         zeroLive == IF Mutant = "zero_live_retires"
                     THEN {p \in gen.listed : gen.live[p] = {} /\ Len(packRows[p]) > 0}
                     ELSE {}
         retired == (IF finishes THEN {tp} ELSE {}) \cup idleRetired \cup zeroLive
         \* §13.6 "Probe completion and retirement" (and T8 step 7): the cut that
         \* retires a pack deletes every cell naming it. Mutant idle_keeps_cells skips
-        \* the deletion at a Tiered-idle retirement (review 3177 F3).
+        \* the deletion at a Tiered-idle retirement.
         cellsOut == {c \in cellsMoved :
                         c.p \notin retired
                         \/ (Mutant = "idle_keeps_cells" /\ c.p \in idleRetired)}
@@ -639,7 +629,7 @@ Cut(op, sel, dr, pg) ==
                           img |-> IF imgOn THEN [on |-> TRUE, refs |-> imgRefs3, w |-> 0] ELSE NoRoot,
                           cells |-> cellsOut,
                           \* Mutant build_unlisted: a build step's frames go into a pack outside the
-                          \* cut's list (lane 3220's live child_cut_tiered).
+                          \* cut's list.
                           listed |-> (gen.listed \ retired)
                                      \cup (IF needFresh /\ ~(Mutant = "build_unlisted" /\ op = "build")
                                            THEN {fresh} ELSE {}),
@@ -894,7 +884,7 @@ NoTendRebase == ~(stg.on /\ \E x \in Keys : head.refs[x] # stg.from[x] /\ stg.he
 \* P4 (§13.6 "Probe completion and retirement", "A Tiered-idle cut decides whole
 \* packs", T8 step 7): no lineage cell names a pack that has left the list. A cut
 \* that retires a pack deletes its cells; one that kept them would later subtract
-\* from a pack nothing lists (review 3177 F3).
+\* from a pack nothing lists.
 CellsListed == \A c \in gen.cells : c.p \in gen.listed
 
 \* P6 (§13.6 "Deadlist cells", "Filing a kill", "Dropping"; §13.10a "Hot Tiered
@@ -911,11 +901,11 @@ LiveCoversCells ==
     /\ \A r \in {gen.hrefs[x] : x \in Keys} \cup {gen.hu} \cup RootRefs(gen.fork) \cup RootRefs(gen.build) :
           r.k = "C" => r.s \in gen.live[r.p]
 
-\* P5 (§13.6 "Progress", v2.164; review 3177 F2): a Tiered-idle cut that keeps its
+\* P5 (§13.6 "Progress", v2.164): a Tiered-idle cut that keeps its
 \* progress and lists a class-3/4 pack retires at least one, selected or not.
 IdleProgress == ~V2164 \/ "idleNoRetire" \notin ev
 
-\* Lane H (AP6, AP10, TEND-5): Tiered Hot in-place edit safety invariants.
+\* (AP6, AP10, TEND-5): Tiered Hot in-place edit safety invariants.
 \* Every live Snapshot reads the exact values captured when it was taken.
 HotSnapStable ==
     ~WithInPlace \/ ~snap.on \/

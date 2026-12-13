@@ -1,5 +1,3 @@
-/// `--check-config FILE` compiles FILE from the config directory and prepares it as
-/// `--serve` prepares its baseline, under the same grants, without binding a listener.
 pub fn run(
     files: Dir,
     asset_files: Dir,
@@ -40,7 +38,6 @@ pub fn run(
     }
 }
 
-/// The one refusal line `--serve` and `--check-config` print for a launch they refuse.
 pub fn refused(err: Stderr, take error: front_reload.ReloadError) -> Exit waits {
     let _ = stderr.write(err, "Front: \(front_reload.describe(error))\n")
     Exit(status: 65)

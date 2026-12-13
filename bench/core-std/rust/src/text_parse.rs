@@ -1,6 +1,3 @@
-//! JSON, HTTP/1.1 heads, WebSocket client masking, URIs, string search, Unicode
-//! normalization and case folding, and integer and float conversion.
-
 use crate::{FOLD_INIT, Gate, Outcome, fold, lines, mix64, read, read_text};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -43,7 +40,6 @@ struct Record {
     nested: Nested,
 }
 
-/// Typed streaming decode of every record (serde derive over serde_json's reader).
 pub fn json_cursor(iters: u64, g: &mut Gate) -> Outcome {
     let doc = read_text("doc.json");
     let mut h = FOLD_INIT;
@@ -110,7 +106,6 @@ pub fn json_writer(iters: u64, g: &mut Gate) -> Outcome {
     }
 }
 
-/// Validate and skip the whole document without building values.
 pub fn json_skip(iters: u64, g: &mut Gate) -> Outcome {
     let doc = read_text("doc.json");
     let mut h = FOLD_INIT;
@@ -167,7 +162,6 @@ pub fn http1_response(iters: u64, g: &mut Gate) -> Outcome {
     }
 }
 
-/// Case-insensitive ASCII comparison of header-name pairs (half equal, half not).
 pub fn equal_ascii(iters: u64, g: &mut Gate) -> Outcome {
     let pairs: Vec<(Vec<u8>, Vec<u8>)> = lines("headers.txt")
         .iter()
@@ -193,7 +187,6 @@ pub fn equal_ascii(iters: u64, g: &mut Gate) -> Outcome {
     }
 }
 
-/// tungstenite-style word-at-a-time XOR mask.
 fn apply_mask(buf: &mut [u8], mask: [u8; 4]) {
     let word = u32::from_ne_bytes(mask);
     let wide = u64::from(word) | (u64::from(word) << 32);
@@ -206,7 +199,6 @@ fn apply_mask(buf: &mut [u8], mask: [u8; 4]) {
     }
 }
 
-/// Encode one masked 16 KiB binary client frame per iteration.
 pub fn ws_mask(iters: u64, g: &mut Gate) -> Outcome {
     let mut payload = read("random.bin");
     payload.truncate(16384);
@@ -297,7 +289,6 @@ pub fn nfc(iters: u64, g: &mut Gate) -> Outcome {
     }
 }
 
-/// Per-scalar full lowercase mapping; the corpus avoids scalars whose case fold differs.
 pub fn case_fold(iters: u64, g: &mut Gate) -> Outcome {
     let s = read_text("fold.txt");
     let mut out = String::with_capacity(s.len() * 2);
@@ -319,7 +310,6 @@ pub fn case_fold(iters: u64, g: &mut Gate) -> Outcome {
     }
 }
 
-/// Parse each decimal i64 and format it back.
 pub fn int(iters: u64, g: &mut Gate) -> Outcome {
     let values = lines("ints.txt");
     let total: usize = values.iter().map(String::len).sum();
@@ -364,7 +354,6 @@ pub fn float_parse(iters: u64, g: &mut Gate) -> Outcome {
     }
 }
 
-/// Shortest round-trip formatting (`{:?}`) of each value; the harness parses the dump back.
 pub fn float_format(iters: u64, g: &mut Gate) -> Outcome {
     let values: Vec<f64> = lines("floats.txt")
         .iter()

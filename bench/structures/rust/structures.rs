@@ -10,7 +10,6 @@
 use std::io::{Read, Write};
 use std::time::Instant;
 
-// ---------------------------------------------------------------- support
 
 fn mix64(mut x: u64) -> u64 {
     x = x.wrapping_add(0x9E3779B97F4A7C15);

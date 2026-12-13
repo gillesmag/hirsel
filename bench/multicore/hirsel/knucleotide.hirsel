@@ -30,7 +30,6 @@ fn extract(take file: HostFile) -> Bytes waits {
     }
     list.clear(mut line)
     while result.unwrap(std.io.read_until_lf(mut input, mut line)) {
-        // Rust #3 excludes the last byte returned by read_until.
         for i in 0 .. list.len(line) - 1 {
             list.push(mut dna, base(line[i]))
         }

@@ -2,7 +2,6 @@
 all-features = true
 
 [licenses]
-# SPDX choices for the Rust dependencies listed in NOTICES.md.
 allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
@@ -23,13 +22,13 @@ deny = [
     { crate = "openssl-sys", use-instead = "rustls" },
 ]
 skip = [
-    # supply-chain-1546: ring requires 0.2; tempfile requires 0.4.
+    # ring requires 0.2; tempfile requires 0.4.
     "getrandom@=0.2.17",
-    # supply-chain-1546: gimli and the front end use 0.16; Cranelift uses 0.17.
+    # gimli and the front end use 0.16; Cranelift uses 0.17.
     "hashbrown@=0.16.1",
-    # supply-chain-1546: diagnostic tests use the syn 2 API; serde_derive uses syn 3.
+    # diagnostic tests use syn 2; serde_derive uses syn 3.
     "syn@=2.0.119",
-    # supply-chain-1546: ring needs these Windows bindings; rustix and tempfile use 0.61.
+    # ring needs these Windows bindings; rustix and tempfile use 0.61.
     "windows-sys@=0.52.0",
     # Wasmtime 48 uses its own ELF reader and SHA-256 stack.
     "object@=0.39.1",
@@ -38,8 +37,7 @@ skip = [
     "cpufeatures@=0.2.17",
     "crypto-common@=0.1.7",
     "digest@=0.10.7",
-    # ML-DSA-65 (6329): libcrux's cfg(hax) proof dependencies, which no target builds, pin
-    # hax-lib 0.3 through core-models and 0.4 directly.
+    # libcrux's unbuilt cfg(hax) proof dependencies pin hax-lib 0.3 and 0.4.
     "hax-lib@=0.3.7",
     "hax-lib-macros@=0.3.7",
     "hax-lib-macros-types@=0.3.7",

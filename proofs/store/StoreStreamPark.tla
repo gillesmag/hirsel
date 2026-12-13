@@ -121,7 +121,6 @@ Init ==
     /\ cl = [c \in Toks |-> Claim("idle")]
     /\ nset = 0 /\ npark = 0 /\ ev = {}
 
-\* ---- the Place and the writer cycle (§12.11.4) ----
 
 Commit ==
     /\ px = "open" /\ sInc # 0 /\ sEp = pEp /\ nf < MaxFrame
@@ -187,7 +186,6 @@ AckStale ==
     /\ acked' = acked \cup Pending
     /\ UNCHANGED <<regv, batv, head, svcv, slot, nf, ended, plv, cl, cnt, ev>>
 
-\* ---- unhold and the removal rules (§12.11.6) ----
 
 \* (b) Every row the last body showed for an epoch is Abandoned: remove those tokens.
 \* Mutant unhold_newer_token: the removal takes every row of the epoch.
@@ -279,7 +277,6 @@ RuleF ==
     /\ UNCHANGED <<inc, term, batv, head, sInc, sEp, sStall, sFix, tkv,
                    px, pEp, pTag, pState, pk, wHead, wReg, cl, cnt>>
 
-\* ---- exits (§12.11.11) and the park (§12.11.16) ----
 
 \* Close: every frame has its outcome; the last head write drops ATTACH.
 Close ==
@@ -356,7 +353,6 @@ Drop ==
     /\ ev' = Note(px = "open" /\ "admit" \in ev /\ Tail({"made", "out"}) # {}, "wake_dropped")
     /\ UNCHANGED <<regv, batv, head, sInc, sSeen, sRows, sFix, nf, acked, cl, cnt>>
 
-\* ---- election, the terminal fence and the no-hold claim (§12.11.7) ----
 
 \* (d) An election clears the rows. With self the host's own service restarts
 \* or re-elects after a latch and its volatile state is gone; otherwise another
@@ -393,7 +389,6 @@ ReopenA ==
     /\ ev' = Note(px = "parked", "park_new_inc")
     /\ UNCHANGED <<regv, batv, sInc, sSeen, sRows, sFix, tkv, cl, cnt>>
 
-\* ---- a claimant on another host, or the host's janitor (§12.11.5) ----
 
 \* Step 1: GET head.
 C1(c) ==
@@ -470,7 +465,6 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-\* ---- invariants ----
 
 \* Lemmas 1 and 2 (§12.11.4, §12.11.5): a frame acked Ok is in the history X's head names.
 AckedDurable == acked \subseteq Durable
@@ -494,7 +488,6 @@ ParkedIdle ==
 \* The holder's state covers the history its head names, a create that may still land included.
 NoStray == (px = "open" /\ head.ep = pEp) => Reach \subseteq pState
 
-\* ---- reachability witnesses (Track on; each must be violated) ----
 
 NoWakeAck == "wake_ack" \notin ev            \* a commit after an admitted wake is acked
 NoRivalOnPark == "rival_on_park" \notin ev   \* a claimant's H applies on the parked bytes

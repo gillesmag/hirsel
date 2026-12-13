@@ -1,25 +1,7 @@
-# libmimalloc-sys 0.1.49 build.rs without features on Linux: mimalloc v3's
-# single-translation-unit static.c, release flags, initial-exec TLS. Transparent
-# huge pages are off by default (MI_DEFAULT_ALLOW_THP=0): with the kernel's
-# madvise defrag, faulting mimalloc's arenas in ran direct compaction, which
-# doubled a hello-world check's wall time. MIMALLOC_ALLOW_THP=1 re-enables them.
-# Arenas commit on demand (MI_DEFAULT_ARENA_EAGER_COMMIT=0): an eagerly committed
-# arena is a writable mapping that hirsel-guard's RLIMIT_DATA counts in full
-# before any of it is used.
-# mimalloc reserves no arena of its own (MI_DEFAULT_ARENA_RESERVE=0). Its Linux
-# purge leaves a free range writable, so RLIMIT_DATA would go on counting an
-# arena's highest use; the driver instead hands it arenas whose purge stops the
-# count (hirsel-core-driver working_sets::configure_allocator). On Darwin,
-# early C allocations must not create a second arena before the guard's.
-# MI_MALLOC_OVERRIDE mirrors build.rs for the `override` feature, which the
-# driver enables: mimalloc then defines malloc, free and the C++ new and delete
-# operators, so the dlopened LLVM engine allocates from mimalloc too (rustc
-# does the same with jemalloc for LLVM). Program runtime archives do not link
-# mimalloc, so images are unaffected. The Store retain helper's host archive
-# does: hirsel_guard installs mimalloc, whose static.c brings a constructor
-# (.init_array, __mod_init_func) that the helper's host link runs; its archive
-# role is "host" (tools/buck2/runtime_parts.py). Reindeer fixups cannot test
-# features.
+# THP off avoids direct compaction stalls on arena fault.
+# On-demand commit and zero self-reserve keep unused arenas out of RLIMIT_DATA
+# (hirsel-core-driver supplies arenas whose purge releases RLIMIT_DATA).
+# MI_MALLOC_OVERRIDE routes dlopened LLVM allocations through mimalloc.
 buildscript.run = false
 
 [[cxx_library]]

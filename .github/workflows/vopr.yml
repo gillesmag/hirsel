@@ -1,15 +1,4 @@
 name: VOPR nightly
-# The nightly VOPR (tools/nightly-vopr.sh) on hosted runners: one build, 8 shards that each prepare
-# a slice of the simulation-law inventory (rotated by the night's day of year), replay their laws'
-# earlier reds and sweep fresh seeds until 45 minutes after the shard started, with shard 0 also
-# running the night's controls (negative control, W2 cross-build, ACE, both second witnesses); then
-# one verdict that joins the shards into one night and writes its receipt with every gate of a
-# single-machine night. A failing seed, a missed control or a lost shard turns the verdict red.
-# The night's seed ledger (each batch's gzipped JSONL) is the `vopr-night` artifact; the night
-# receipts, the failure history and the last green W2 set live on the rolling `nightly-vopr` release,
-# since artifacts expire (nightly.yml's rolling `nightly` is a catalog channel, not a GitHub
-# release). Boat stays for one-off deep campaigns (tools/sim-campaign dispatch).
-# The host timer in tools/ci/cadence.py dispatches it on main after 01:15Z when the cron is late.
 on:
   schedule:
     - cron: '15 1 * * *'
