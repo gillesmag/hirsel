@@ -354,7 +354,7 @@ def crashes(args, root, work, engine, name, scenarios=CRASHES, include_poison=Tr
                        adapter='runner_crash.c')
     if include_poison:
         for scenario in (POISON, 'provider-concurrent'):
-            checked([str(build / (engine + '-crash') / 'store'), scenario, 'count'], env, engine=engine)
+            checked([str(build / (engine + '-crash') / 'store'), scenario, 'count'], env, engine=engine, fixture=True)
     return rows
 
 def drain_deadline(args, root, work, engine, name, runner=None, part='deadline'):

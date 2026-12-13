@@ -93,7 +93,7 @@ def qualify_fixture_image(output, *, count=1):
             raise RuntimeError(f'{image}: law executable is not a self-contained static PIE')
 
 
-def checked(command, env=None, *, engine, case=None, fixture=True):
+def checked(command, env=None, *, engine, case=None, fixture=False):
     label = case or ' '.join(command[1:])
 
     def launch(argv, **options):
@@ -130,7 +130,7 @@ def run_cuts(executable, engine, env=None, scenarios=SCENARIOS, receipts=False, 
             raise RuntimeError(f'{scenario}: trace does not name steps 1 through {count} exactly once in order')
         cuts = range(count + 1) if shard is None else cut_range(count + 1, shard)
         for cut in cuts:
-            result = checked([str(executable), scenario, str(cut)], env, engine=engine)
+            result = checked([str(executable), scenario, str(cut)], env, engine=engine, fixture=True)
             if not receipts:
                 continue
             got = re.findall(r'^w2-receipt ([0-9]+) (.+)$', result.stderr, re.M)
@@ -175,7 +175,7 @@ def eio_cases(executable, scenario, trace, engine, env):
     failures = []
     for case in cases:
         try:
-            injected = checked([str(executable), scenario, 'eio:' + case], env, engine=engine)
+            injected = checked([str(executable), scenario, 'eio:' + case], env, engine=engine, fixture=True)
             got = re.findall(r'^w2-eio-receipt (.+)$', injected.stderr, re.M)
             if got != [case.replace(':', ' ', 3)]:
                 raise RuntimeError(f'{scenario} EIO {case}: receipt {got}')
@@ -204,7 +204,7 @@ def late_writes(executable, engine, env, scenarios=LATE_SCENARIOS):
     a power cut at r (before the bytes are readable) and every later point."""
     rows = []
     for scenario in scenarios:
-        result = checked([str(executable), scenario, 'count'], env, engine=engine)
+        result = checked([str(executable), scenario, 'count'], env, engine=engine, fixture=True)
         match = re.fullmatch(r'points ([0-9]+)\n', result.stdout)
         if match is None or int(match[1]) < 2:
             raise RuntimeError(f'{scenario}: no schedule points: {result.stdout!r}')
@@ -212,7 +212,7 @@ def late_writes(executable, engine, env, scenarios=LATE_SCENARIOS):
         schedules = 0
         for readable in range(1, points + 1):
             expected = len({readable + 1, points + 1}) * (points - readable + 3)
-            ran = checked([str(executable), scenario, f'sweep:{readable}:{points}'], env, engine=engine)
+            ran = checked([str(executable), scenario, f'sweep:{readable}:{points}'], env, engine=engine, fixture=True)
             count = re.fullmatch(r'schedules ([0-9]+)\n', ran.stdout)
             if count is None or int(count[1]) != expected:
                 raise RuntimeError(f'{scenario} sweep:{readable}:{points}: expected {expected} schedules, got {ran.stdout!r}')
@@ -223,7 +223,7 @@ def late_writes(executable, engine, env, scenarios=LATE_SCENARIOS):
 
 
 def count_cuts(executable, scenario, engine, env):
-    result = checked([str(executable), scenario, 'count'], env, engine=engine)
+    result = checked([str(executable), scenario, 'count'], env, engine=engine, fixture=True)
     match = re.fullmatch(r'cuts ([0-9]+)\n', result.stdout)
     if match is None or int(match[1]) == 0:
         raise RuntimeError(f'{scenario}: no mutation count: {result.stdout!r}')
@@ -313,7 +313,7 @@ def replay_crashes(executable, engine, env, scenarios, *, count_only=(), sectors
         return rows
     rows = run_cuts(executable, engine, env, scenarios, receipts, traces=traces, shard=shard)
     for scenario in count_only:
-        checked([str(executable), scenario, 'count'], env, engine=engine)
+        checked([str(executable), scenario, 'count'], env, engine=engine, fixture=True)
         rows.append(dict(scenario=scenario, passed=True))
     if sectors:
         if sector_images(executable, sectors, engine, env):

@@ -680,7 +680,7 @@ def runner_wake_report(args, work, engine, row, base, store, dir_for):
     command = [str(args.compiler.resolve()), 'build', *package, '--source-core',
                '--source-std', '--backend', engine, '--runtime', str(args.runtime.resolve()),
                '--store', str(store),
-               '--set', 'build.root_limit=134217728', '--dir', str(dir_for(store)),
+               '--set', 'build.root_limit=268435456', '--dir', str(dir_for(store)),
                '--grant', 'Net=Listen 127.0.0.0/8 0-65535', '-o', str(child)]
     for capability in ('Clock', 'Tasks', 'Random', 'Telemetry', 'Process', 'Stderr'):
         command += ['--grant', capability]

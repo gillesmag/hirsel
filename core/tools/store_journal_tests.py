@@ -52,7 +52,7 @@ CADENCE_CUTS = ('journal-group-cadence', 'journal-rotate-cadence')
 def provider_checks(executable, engine, env):
     rows = []
     for scenario in FAILURES:
-        checked([str(executable), scenario, 'count'], env, engine=engine)
+        checked([str(executable), scenario, 'count'], env, engine=engine, fixture=True)
         rows.append(dict(scenario=scenario, passed=True))
     print(f'{engine}: {len(FAILURES)} named I/O failure laws passed', flush=True)
     # BL2: an interrupted Direct or Durable write recovers under the commit law
@@ -63,38 +63,38 @@ def provider_checks(executable, engine, env):
         raise RuntimeError(f'{engine}: a tail-block sector subset broke the commit law or none was wide')
     rows.append(dict(scenario='sector-images', passed=True))
     # Drift guard 4: syncs and END opens per §3.2, checked by store_crash.c.
-    checked([str(executable), 'journal-sync-count', 'count'], env, engine=engine)
+    checked([str(executable), 'journal-sync-count', 'count'], env, engine=engine, fixture=True)
     rows.append(dict(scenario='journal-sync-count', passed=True))
-    count = checked([str(executable), 'journal-cancel', 'count'], env, engine=engine)
+    count = checked([str(executable), 'journal-cancel', 'count'], env, engine=engine, fixture=True)
     match = re.fullmatch(r'cuts ([0-9]+)\n', count.stdout)
     if match is None or int(match[1]) == 0:
         raise RuntimeError('cancellation inventory executed no wait entries')
     waits = int(match[1])
     for cut in range(waits):
-        checked([str(executable), 'journal-cancel', str(cut)], env, engine=engine)
+        checked([str(executable), 'journal-cancel', str(cut)], env, engine=engine, fixture=True)
     rows.append(dict(cancellation_wait_entries=waits, passed=True))
     print(f'{engine}: {waits}/{waits} cancellation wait entries passed', flush=True)
     # The journal worker is cancelled while its issued sync is in flight; the
     # head must end the place as Broken, never unwrap the closed ack channel.
-    count = checked([str(executable), 'journal-worker-cancel', 'count'], env, engine=engine)
+    count = checked([str(executable), 'journal-worker-cancel', 'count'], env, engine=engine, fixture=True)
     match = re.fullmatch(r'cuts ([0-9]+)\n', count.stdout)
     if match is None or int(match[1]) == 0:
         raise RuntimeError('journal worker issued no sync to cancel across')
     issued = int(match[1])
     for cut in range(issued):
-        checked([str(executable), 'journal-worker-cancel', str(cut)], env, engine=engine)
+        checked([str(executable), 'journal-worker-cancel', str(cut)], env, engine=engine, fixture=True)
     rows.append(dict(scenario='journal-worker-cancel', issued_syncs=issued, passed=True))
     print(f'{engine}: {issued}/{issued} journal worker cancels across an issued sync passed', flush=True)
     # L24 (iv)(a): syncs held for one writer turn; every schedule must finish.
-    checked([str(executable), 'journal-ack', 'count'], env, engine=engine)
+    checked([str(executable), 'journal-ack', 'count'], env, engine=engine, fixture=True)
     for seed in range(1, 33):
-        checked([str(executable), 'journal-ack', 'count', str(seed)], env, engine=engine)
+        checked([str(executable), 'journal-ack', 'count', str(seed)], env, engine=engine, fixture=True)
     rows.append(dict(scenario='journal-ack', schedules=33, passed=True))
     print(f'{engine}: journal-ack held syncs passed 33 schedules', flush=True)
     for scenario in ('journal-group', 'journal-rotate'):
         hashes = set()
         for seed in range(1, 33):
-            result = checked([str(executable), scenario, 'count', str(seed)], env, engine=engine)
+            result = checked([str(executable), scenario, 'count', str(seed)], env, engine=engine, fixture=True)
             match = re.fullmatch(r'cuts [0-9]+\nevents ([0-9]+)\n', result.stdout)
             if match is None:
                 raise RuntimeError(f'schedule {seed} emitted no event hash: {result.stdout!r}')
