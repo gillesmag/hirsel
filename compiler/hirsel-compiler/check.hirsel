@@ -1104,7 +1104,7 @@ fn binary(
         if !types.plain(m, c.tys, c.field_ty, ty) {
             return Error(refuse(
                 m,
-                t, "equality outside the subset: \(text(m, c, ty)) holds a list",
+                t, "equality outside the subset: \(text(m, c, ty)) is not key or holds a list",
             ))
         }
     } else if !types.is_integer(ty) {

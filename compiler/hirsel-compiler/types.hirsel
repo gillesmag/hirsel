@@ -216,8 +216,7 @@ pub fn tags(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> u32 {
     }
 }
 
-// Whether a value of `t` is its words alone, so two values are equal exactly when their
-// words are: no list inside.
+// Whether `==` applies to `t` and compares its words alone: a key type with no list inside.
 pub fn plain(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t: u32) -> bool {
     if is_integer(t) || t == BOOL || t == UNIT || t == EXIT {
         return true
@@ -227,6 +226,9 @@ pub fn plain(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t
     }
     match tys[int.widen(t)] {
         RecordOf(r) => {
+            if !m.records[int.widen(r)].key {
+                return false
+            }
             let fs = m.records[int.widen(r)].fields
             for i in check.low(fs) .. check.high(fs) {
                 if !plain(m, tys, field_ty, field_ty[i]) {
@@ -236,6 +238,7 @@ pub fn plain(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t
             true
         }
         ListOf(_) => false,
+        SumOf(x) if !m.sums[int.widen(x)].key => false,
         _ => {
             for k in 0u32 .. tags(m, tys, t) {
                 let ps = payload(m, tys, field_ty, t, k)

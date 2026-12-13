@@ -826,34 +826,52 @@ fn call_args(
     Ok(out)
 }
 
-// The arguments of a call of a function: a `mut` argument by the address of its local's
-// words, any other by its words.
+// The arguments of a call of a function: the address of the result's region when
+// `result` is one, then a `mut` argument by the address of its local's words, any other by
+// its words. Every address is taken after every argument is evaluated.
 fn direct_args(
     m: source.syntax.Module,
     c: check.Checked,
     mut l: Lower,
     args: source.syntax.Range,
+    result: u32,
     mut out: List[ir.Arg],
 ) -> Result[(), String] {
+    let mut values: List[List[ir.ValueId]] = list.new()
     for i in 0u64 .. int.widen(args.len) {
         let a = m.args[int.widen(args.start) + i]
         if a.mode == source.syntax.MUT {
-            let local: u64 = int.widen(c.target[int.widen(a.value.index)])
-            let p = l.ptr[local]
-            if p != check.NONE {
-                list.push(mut out, ir.ByValue(ir.ValueId(id: p)))
-            } else {
-                if l.slot[local] == check.NONE {
-                    return Error("a `mut` argument without a home")
-                }
-                let addr = slot_address(mut l, l.slot[local])
-                list.push(mut out, ir.ByAddress(addr))
-            }
+            list.push(mut values, list.new())
         } else {
             let v = sub(m, c, mut l, a.value)?
-            for k in 0u64 .. list.len(v) {
-                list.push(mut out, ir.ByValue(v[k]))
+            list.push(mut values, take v)
+        }
+    }
+    if l.cur == None {
+        return Ok(())
+    }
+    if result != check.NONE {
+        let addr = slot_address(mut l, result)
+        list.push(mut out, ir.ByAddress(addr))
+    }
+    for i in 0u64 .. int.widen(args.len) {
+        let a = m.args[int.widen(args.start) + i]
+        if a.mode != source.syntax.MUT {
+            for k in 0u64 .. list.len(values[i]) {
+                list.push(mut out, ir.ByValue(values[i][k]))
             }
+            continue
+        }
+        let local: u64 = int.widen(c.target[int.widen(a.value.index)])
+        let p = l.ptr[local]
+        if p != check.NONE {
+            list.push(mut out, ir.ByValue(ir.ValueId(id: p)))
+        } else {
+            if l.slot[local] == check.NONE {
+                return Error("a `mut` argument without a home")
+            }
+            let addr = slot_address(mut l, l.slot[local])
+            list.push(mut out, ir.ByAddress(addr))
         }
     }
     Ok(())
@@ -956,13 +974,12 @@ fn call_expr(
             words(m, c, ty)
         }
         let mut passed: List[ir.Arg] = list.new()
-        let mut base = check.NONE
-        if n > 2 {
-            base = slots_for(mut l, n)
-            let addr = slot_address(mut l, base)
-            list.push(mut passed, ir.ByAddress(addr))
+        let base = if n > 2 {
+            slots_for(mut l, n)
+        } else {
+            check.NONE
         }
-        direct_args(m, c, mut l, args, mut passed)?
+        direct_args(m, c, mut l, args, base, mut passed)?
         if l.cur == None {
             return Ok(None)
         }

@@ -498,8 +498,13 @@ pub fn variant(
             if m.sums[i].unit == unit {
                 match check.tag_in(m, int.narrow(i), n) {
                     Some(tag) => {
+                        if found != None {
+                            return Error(check.refuse(
+                                m,
+                                n, "two visible types declare the variant `\(check.token_text(m, n))`",
+                            ))
+                        }
                         found = Some((int.narrow(i), tag))
-                        break
                     }
                     None => {}
                 }
