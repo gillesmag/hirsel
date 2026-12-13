@@ -523,8 +523,8 @@ fn test_l98_memory_index_cost(
     }
     // Case order is empty, hit, miss, prefix, partial, exhausted.
     // MEM-30 includes bulk work. The D7-S4 byte ceilings still apply.
-    let memory_steps: Inline[u64, 6] = [188, 548, 310, 611, 318, 425]
-    let mixed_steps: Inline[u64, 6] = [193, 628, 316, 691, 318, 425]
+    let memory_steps: Inline[u64, 6] = [194, 548, 310, 611, 318, 425]
+    let mixed_steps: Inline[u64, 6] = [196, 628, 316, 691, 318, 425]
     let byte_ceiling: Inline[u64, 6] = [64, 568, 432, 568, 424, 472]
     for mixed in [false, true] {
         if mixed {

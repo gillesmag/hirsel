@@ -312,13 +312,12 @@ pub fn tx_tiered_descriptor[Event: inert + shareable + send](
     }
     let held = tx_roots(tx)
     let tree = view held.collections
-    let Some(descriptor) = page_layout.lookup(tree.root, catalog.prefix(collection)?) else {
+    let Some(
+        (_, residency),
+    ) = page_layout.collection_residency(tree.root, catalog.prefix(collection)?) else {
         return Ok(false)
     }
-    Ok(
-        pages.collection_descriptor(descriptor).residency == ResidentTiered
-            || option.is_some(tree.checkpoint),
-    )
+    Ok(residency != 0 || option.is_some(tree.checkpoint))
 }
 
 pub fn tx_tiered_rows[Event: inert + shareable + send](

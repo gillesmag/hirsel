@@ -5825,14 +5825,14 @@ pub type TieredRefusal: shareable + cross = Memory | Export | Scan | Shared
 
   | Cursor case | Memory-only steps | Mixed steps | Logical bytes |
   |---|---:|---:|---:|
-  | Empty | 188 | 193 | 64 |
+  | Empty | 194 | 196 | 64 |
   | Hit | 548 | 628 | 568 |
   | Miss | 310 | 316 | 432 |
   | Prefix | 611 | 691 | 568 |
   | Partial | 318 | 318 | 424 |
   | Exhausted | 425 | 425 | 472 |
 
-  The fixture checks a Memory index in both an all-Memory store and a store with an unrelated Tiered collection.
+  The fixture checks a Memory index in both an all-Memory store and a store with an unrelated Tiered collection. An empty range still pays the Tx start, the catalog readability check and the open's lazy-checkpoint guards. A Tx starts its caches from constants, and an index scan looks up its descriptor only over a lazy checkpoint.
 - **Writes and build.** An index edit on a Tiered index resolves its key through the commit plan (≤ 3h pages, pinned against `writer_pin_bytes`) and carries its prior row. Building into a Tiered index (`rebuild_index`, `index_build_step`, a new index in the prepare child) uses `index_build_step` commits within `dirty_bytes`. AP13 builds Memory targets only.
 - **M1: windows.** A Tx attempt's window starts at eight and doubles per delivered demand in the current pin set, with siblings bounded by their parent and by room. One logical range can span several demands, attempts and I/O windows. D7 adds no read primitive.
 - **IVF.** IVF stores its data in projector tables and needs no D7 index. `read_tail` reads a Tiered source through the Tx cursor and the deciding attempt, including the published image pin, replay and staged edits. An IVF query on a Memory source can independently read Tiered blocks. The two residency cases compare hits and exact scores to a Memory twin in `ivf_tiered_source` and `ivf_tiered_blocks`. L-TAIL's `test_tail_tiered` compares the paged tail to model rows across a cut that retires a published pin's old pack. IVF reads its projector source and its block tables each through its own descriptor, and its tail through §1.14 "The tail". The image's source and the Tx's source may differ in residency, including after the last Tiered table on main becomes Memory: a Cold image pin under an all-Memory head is read, not refused. Its attempt is admitted over the captured set (§13.3 "The captured read roots") and its misses are served through the image's inventory ("A miss names its source tree"). The public `look` path checks the attempt window with a matched Tiered image, as well as with a Tiered source and with a Tiered block table (L104).

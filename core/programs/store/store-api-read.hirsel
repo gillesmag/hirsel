@@ -1152,7 +1152,8 @@ pub fn entries[J, K, V, P](
     check_index_read(tx, ix)?
     let low = index_bound(ix.id, ix.key, lo, false)?
     let high = index_bound(ix.id, ix.key, hi, true)?
-    let tree = if failure_result_from_rep(txn.tx_tiered_descriptor(tx.inner, ix.id))? {
+    let lazy = option.is_some(txn.tx_roots(tx.inner).collections.checkpoint)
+    let tree = if lazy && failure_result_from_rep(txn.tx_tiered_descriptor(tx.inner, ix.id))? {
         pages.share_page_tree(txn.tx_roots(tx.inner).collections)
     } else {
         failure_result_from_rep(txn.transaction_collection_pages(tx.inner))?

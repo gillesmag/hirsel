@@ -157,7 +157,7 @@ pub fn start_directory(
             (core.Cell[Bytes], core.Cell[bool], core.Cell[GroupMark]),
             types.Failure,
         ] {
-            Ok(group_head_cells(group_bytes))
+            group_head_cells(group_bytes)
         },
     )?
     let group = group_head_from_cells(group_bytes, take cells, take returned_receive)

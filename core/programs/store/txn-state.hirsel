@@ -94,9 +94,7 @@ type TxInlineKey: plain {
     words: Inline[u64, 4]
 }
 
-fn empty_inline_key() -> TxInlineKey noalloc {
-    TxInlineKey(len: 0, words: [0u64; 4])
-}
+const EMPTY_INLINE_KEY: TxInlineKey = TxInlineKey(len: 0, words: [0u64; 4])
 
 fn pack_tail_u64(raw: Bytes, start: u64, rem: u64) -> u64 noalloc {
     let mut out = 0u64
@@ -230,9 +228,12 @@ type TxCatalogCacheEntry: plain {
     no_indexes: u8
 }
 
-fn empty_catalog_entry() -> TxCatalogCacheEntry noalloc {
-    TxCatalogCacheEntry(id: 0, key: empty_inline_key(), readable: false, no_indexes: 0)
-}
+const EMPTY_CATALOG_ENTRY: TxCatalogCacheEntry = TxCatalogCacheEntry(
+    id: 0,
+    key: EMPTY_INLINE_KEY,
+    readable: false,
+    no_indexes: 0,
+)
 
 type TxCatalogCache: plain {
     stamp: u64,
@@ -242,15 +243,13 @@ type TxCatalogCache: plain {
     e1: TxCatalogCacheEntry
 }
 
-fn empty_catalog_cache() -> TxCatalogCache noalloc {
-    TxCatalogCache(
-        stamp: 0,
-        count: 0,
-        next: 0,
-        e0: empty_catalog_entry(),
-        e1: empty_catalog_entry(),
-    )
-}
+const EMPTY_CATALOG_CACHE: TxCatalogCache = TxCatalogCache(
+    stamp: 0,
+    count: 0,
+    next: 0,
+    e0: EMPTY_CATALOG_ENTRY,
+    e1: EMPTY_CATALOG_ENTRY,
+)
 
 type TxPathCacheEntry: plain {
     valid: bool,
@@ -261,16 +260,14 @@ type TxPathCacheEntry: plain {
     child_depth: u8
 }
 
-fn empty_path_entry() -> TxPathCacheEntry noalloc {
-    TxPathCacheEntry(
-        valid: false,
-        key: empty_inline_key(),
-        found: false,
-        prior: 0,
-        path: None,
-        child_depth: 0,
-    )
-}
+const EMPTY_PATH_ENTRY: TxPathCacheEntry = TxPathCacheEntry(
+    valid: false,
+    key: EMPTY_INLINE_KEY,
+    found: false,
+    prior: 0,
+    path: None,
+    child_depth: 0,
+)
 
 type TxPathCache: plain {
     stamp: u64,
@@ -280,9 +277,13 @@ type TxPathCache: plain {
     e1: TxPathCacheEntry
 }
 
-fn empty_path_cache() -> TxPathCache noalloc {
-    TxPathCache(stamp: 0, count: 0, next: 0, e0: empty_path_entry(), e1: empty_path_entry())
-}
+const EMPTY_PATH_CACHE: TxPathCache = TxPathCache(
+    stamp: 0,
+    count: 0,
+    next: 0,
+    e0: EMPTY_PATH_ENTRY,
+    e1: EMPTY_PATH_ENTRY,
+)
 
 fn record_catalog_readable[Event: inert + shareable + send](
     tx: TxState[Event],
@@ -355,7 +356,7 @@ fn record_catalog_no_indexes[Event: inert + shareable + send](
         let _ = cell.replace(tx.catalog_cache, state)
         return ()
     }
-    let entry = TxCatalogCacheEntry(id: id, key: empty_inline_key(), readable: false, no_indexes: 1)
+    let entry = TxCatalogCacheEntry(id: id, key: EMPTY_INLINE_KEY, readable: false, no_indexes: 1)
     if state.count == 0 {
         state.e0 = entry
         state.count = 1
@@ -487,19 +488,19 @@ fn take_cached_row_path[Event: inert + shareable + send](
 }
 
 fn clear_cached_row_paths[Event: inert + shareable + send](tx: TxState[Event]) {
-    let _ = cell.replace(tx.path_cache, empty_path_cache())
+    let _ = cell.replace(tx.path_cache, EMPTY_PATH_CACHE)
 }
 
 fn invalidate_row_paths[Event: inert + shareable + send](mut tx: TxState[Event]) {
-    let _ = cell.replace(tx.path_cache, empty_path_cache())
+    let _ = cell.replace(tx.path_cache, EMPTY_PATH_CACHE)
     tx.ops.rows.paths = [None, None]
 }
 
 fn invalidate_tx_roots_cache[Event: inert + shareable + send](mut tx: TxState[Event]) {
     tx.base_collection = None
     tx.ops.rows.paths = [None, None]
-    let _ = cell.replace(tx.catalog_cache, empty_catalog_cache())
-    let _ = cell.replace(tx.path_cache, empty_path_cache())
+    let _ = cell.replace(tx.catalog_cache, EMPTY_CATALOG_CACHE)
+    let _ = cell.replace(tx.path_cache, EMPTY_PATH_CACHE)
 }
 
 fn share_tx_view(cache: core.Cell[Option[TxView]]) -> Option[TxView] {
@@ -1770,8 +1771,8 @@ pub fn begin_tx[Event: inert + shareable + send](
         cell_priors: map.new(),
         tiered_writes: None,
         view_tree: cell.new(None),
-        catalog_cache: cell.new(empty_catalog_cache()),
-        path_cache: cell.new(empty_path_cache()),
+        catalog_cache: cell.new(EMPTY_CATALOG_CACHE),
+        path_cache: cell.new(EMPTY_PATH_CACHE),
         stream_ops: pages.empty_ops(),
         window_commit: None,
         keyed: None,
@@ -1818,8 +1819,8 @@ pub fn fork_tx[Event: inert + shareable + send](tx: TxState[Event]) -> TxState[E
         cell_priors: clone(tx.cell_priors),
         tiered_writes: take tiered_writes,
         view_tree: cell.new(share_tx_view(tx.view_tree)),
-        catalog_cache: cell.new(empty_catalog_cache()),
-        path_cache: cell.new(empty_path_cache()),
+        catalog_cache: cell.new(EMPTY_CATALOG_CACHE),
+        path_cache: cell.new(EMPTY_PATH_CACHE),
         stream_ops: pages.empty_ops(),
         window_commit: None,
         keyed: None,

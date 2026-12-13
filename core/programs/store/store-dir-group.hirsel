@@ -55,10 +55,13 @@ pub fn group_storage(reserve: u64) -> u64 {
 
 pub fn group_head_cells(
     group_bytes: u32,
-) -> (core.Cell[Bytes], core.Cell[bool], core.Cell[GroupMark]) {
-    let limit = group_payload(int.widen(group_bytes))
-    let active: Bytes = list.with_capacity(limit)
-    (cell.new(take active), cell.new(true), cell.new(GroupMark(frames: 0, size: 0, last_frame: 0)))
+) -> Result[(core.Cell[Bytes], core.Cell[bool], core.Cell[GroupMark]), types.Failure] {
+    let active = manifest.disk_read_buffer(group_payload(int.widen(group_bytes)))?
+    Ok((
+        cell.new(take active),
+        cell.new(true),
+        cell.new(GroupMark(frames: 0, size: 0, last_frame: 0)),
+    ))
 }
 
 pub fn group_head_from_cells(
@@ -77,7 +80,7 @@ pub fn group_head_from_cells(
 }
 
 pub fn group_head(group_bytes: u32, take returned: Inbox[()]) -> GroupHead {
-    group_head_from_cells(group_bytes, group_head_cells(group_bytes), take returned)
+    group_head_from_cells(group_bytes, result.unwrap(group_head_cells(group_bytes)), take returned)
 }
 
 pub fn group_limit(group: GroupHead) -> u64 noalloc {

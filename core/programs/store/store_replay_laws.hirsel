@@ -202,8 +202,14 @@ fn replay_law_lower_resident(
             rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
         }
         let recovered = accounts(db)
-        if recovered.directory_used != 5928
-            || recovered.directory_grant != recovered.directory_used {
+        // Four 24-byte head slots, plus the live 128-row Flat bank: 88 + 3 x 512.
+        // A lazy reopen leaves the bank Absent under the 64-slot default grant.
+        let (used, grant) = if change_mode == 0 {
+            (1720u64, 1720u64)
+        } else {
+            (96u64, 952u64)
+        }
+        if recovered.directory_used != used || recovered.directory_grant != grant {
             fail("the lowered resident limit must fund every recovered head slot")
         }
         if recovered.logical != 12292 {
@@ -242,7 +248,7 @@ fn replay_law_lower_resident(
             fail("the new resident ceiling must allow draining admitted rows")
         }
         let drained = accounts(db)
-        if drained.directory_grant != 3112 || drained.directory_used >= drained.directory_grant {
+        if drained.directory_grant != 952 || drained.directory_used >= drained.directory_grant {
             fail("draining recovered rows must release excess directory funding")
         }
         let Committed(granted) = run(mut db, None, rows, add)? else {
