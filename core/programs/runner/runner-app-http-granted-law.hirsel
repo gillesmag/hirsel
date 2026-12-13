@@ -1196,8 +1196,7 @@ type PlaceWedgeRig {
     to: Sender[LifeEvent],
     head_to: Sender[HeadInput],
     head_held: Receiver[HeadInput],
-    serve_to: Sender[ServeInput],
-    serve_held: Receiver[ServeInput],
+    serve_asked: Receiver[()],
     head_hold: Sender[()],
     done: Receiver[bool],
     place: Task[()],
@@ -1207,7 +1206,7 @@ type PlaceWedgeRun: send {
     to: Sender[LifeEvent],
     inbox: Receiver[LifeEvent],
     head_to: Sender[HeadInput],
-    serve_to: Sender[ServeInput],
+    serve_asked: Sender[()],
     hold: Receiver[()],
     clock: Clock,
     tasks: Tasks,
@@ -1229,6 +1228,44 @@ fn place_wedge_vote(take voter: PlaceWedgeVoter) -> () waits {
     idle_vote(voter.to, voter.head, None)
 }
 
+type PlaceWedgeServe: send {
+    control: Inbox[ServeControl],
+    lifecycle: core.Reader[ServeLifecycle],
+    to: Sender[LifeEvent],
+    asked: Sender[()],
+    clock: Clock,
+}
+
+// The serve Unit's stand-in reports an idle check and ends once a wake finds the drain
+// deadline past; it answers nothing else.
+fn place_wedge_serve(take serve: PlaceWedgeServe) -> () waits {
+    let PlaceWedgeServe(
+        control: take control,
+        lifecycle: lifecycle,
+        to: take to,
+        asked: take asked,
+        clock: c,
+    ) = take serve
+    while let Ok(take ctrl) = conn.receive(control) {
+        match take ctrl {
+            CtrlCheckIdle => {
+                // try_send-drop-ok: the law reads one idle check
+                let _ = channel.try_send(asked, ())
+            },
+            CtrlWake => {
+                let seen = posted.read(lifecycle)
+                if seen.value.phase == 3u8
+                    && seen.value.drain_deadline != 0u64
+                    && host.mono_ns(c) >= seen.value.drain_deadline {
+                    let _ = channel.send(to, ServeEnded(Ok(0u64)))
+                    return
+                }
+            },
+            _ => (),
+        }
+    }
+}
+
 fn place_wedge_events(take to: Sender[LifeEvent]) -> () waits {
     let _ = channel.send(to, StopRequested(RequestedStop))
     for _ in 0 .. 12u64 {
@@ -1247,7 +1284,7 @@ fn place_wedge_run(take run: PlaceWedgeRun) -> () waits {
         to: take to,
         inbox: take inbox,
         head_to: take head_to,
-        serve_to: take serve_to,
+        serve_asked: take serve_asked,
         hold: take hold,
         clock: c,
         tasks: tasks,
@@ -1273,24 +1310,15 @@ fn place_wedge_run(take run: PlaceWedgeRun) -> () waits {
     let initial: Option[DrainWindow] = None
     let CutActivity(root: take cut, ..) = result.unwrap(cut_activity())
     let heading = task.spawn(tasks, bytes 4096u64, take hold, place_wedge_head)
-    let (
-        hint_to,
-        hint_held,
-    ): (
-        Sender[(Sender[Bytes], u64, bool)],
-        Receiver[(Sender[Bytes], u64, bool)],
-    ) = channel.new(1u64)
-    let (
-        front_to,
-        front_held,
-    ): (Sender[Box[PlaceFront]], Receiver[Box[PlaceFront]]) = channel.new(1u64)
-    let (take wedge_life_pub, _wedge_life_rd) = new_lifecycle_register()
+    let (take wedge_life_pub, wedge_life_rd) = new_lifecycle_register()
+    let (take listen, _dialing) = result.unwrap(local_listen())
+    let serve_events = channel.sender(to)
     let seed = PlaceLoopSeed(
         report_wake: false,
         front_generation: 1u64,
         wire_config: wire_defaults(65536u64, std.http_origin.native_origin()),
         limit: 1u64,
-        listen: Attached,
+        listen: Configured(take listen, Some(code.describe(start_shared_front))),
         net: None,
         tasks: tasks,
         clock: c,
@@ -1328,13 +1356,51 @@ fn place_wedge_run(take run: PlaceWedgeRun) -> () waits {
         take _status_img: Shared[StatusImage],
         _replace_front: bool,
     ) -> Result[(ServeHandle, RootServeRelays, Option[Addr]), StartError] waits {
-        fail("the wedge law never publishes a front")
+        let (
+            serve_ctrl,
+            control,
+        ): (
+            core.Client[ServeControl],
+            Inbox[ServeControl],
+        ) = result.unwrap(conn.new(SERVE_CONTROL_CAP, bytes SERVE_CONTROL_BYTES))
+        let (
+            to_serve,
+            _heads,
+        ): (
+            core.Client[HeadToServe],
+            Inbox[HeadToServe],
+        ) = result.unwrap(conn.new(1u64, bytes 65536u64))
+        let (
+            measure_ask,
+            _measured,
+        ): (
+            Sender[Sender[ServeChargeSample]],
+            Receiver[Sender[ServeChargeSample]],
+        ) = channel.new(1u64)
+        let (workers_ask, _workers): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
+        let stand_in = PlaceWedgeServe(
+            control: take control,
+            lifecycle: posted.reader(wedge_life_rd),
+            to: channel.sender(serve_events),
+            asked: channel.sender(serve_asked),
+            clock: c,
+        )
+        let serving = task.spawn(tasks, bytes 16384u64, take stand_in, place_wedge_serve)
+        let relays = RootServeRelays(
+            head_ingress: task.spawn(tasks, bytes 4096u64, (), empty_place_wire_reader),
+            pub_relay: task.spawn(tasks, bytes 4096u64, (), empty_place_wire_reader),
+            life_relay: task.spawn(tasks, bytes 4096u64, (), empty_place_wire_reader),
+            to_serve: take to_serve,
+            serve_ctrl: take serve_ctrl,
+            measure_ask: take measure_ask,
+            workers_ask: take workers_ask,
+        )
+        Ok((LocalServe(take serving), take relays, None))
     }
     let start_staging = scoped fn(take _asked: Box[StageRequest]) -> Option[Task[()]] {
         None
     }
     let ended = serve_place_loop(take seed, on_ready, start_serving, start_staging)
-    let _ = (take hint_held, take front_held)
     // try_send-drop-ok: the law's one-slot result channel, sent once
     let _ = channel.try_send(
         done,
@@ -1354,17 +1420,14 @@ fn place_wedge_rig(
 ) -> PlaceWedgeRig {
     let (to, inbox): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(12u64)
     let (head_to, head_held): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(child_slots)
-    let (
-        serve_to,
-        serve_held,
-    ): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(child_slots)
+    let (serve_asked_to, serve_asked): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (head_hold, hold): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (done_to, done): (Sender[bool], Receiver[bool]) = channel.new(1u64)
     let run = PlaceWedgeRun(
         to: channel.sender(to),
         inbox: take inbox,
         head_to: channel.sender(head_to),
-        serve_to: channel.sender(serve_to),
+        serve_asked: take serve_asked_to,
         hold: take hold,
         clock: c,
         tasks: tasks,
@@ -1377,8 +1440,7 @@ fn place_wedge_rig(
         to: take to,
         head_to: take head_to,
         head_held: take head_held,
-        serve_to: take serve_to,
-        serve_held: take serve_held,
+        serve_asked: take serve_asked,
         head_hold: take head_hold,
         done: take done,
         place: take place,
@@ -1471,14 +1533,11 @@ fn place_wedge_receive_head(c: Clock, held: Receiver[HeadInput]) -> bool waits {
     }
 }
 
-fn place_wedge_receive_serve(c: Clock, held: Receiver[ServeInput]) -> bool waits {
+fn place_wedge_receive_serve(c: Clock, asked: Receiver[()]) -> bool waits {
     let bound = std.clock.deadline_after_ms(host.mono_ns(c), 10000u64)
-    loop {
-        match channel.receive_until(held, At(c, bound)) {
-            Ok(CheckServeIdle) => return true,
-            Ok(_) => continue,
-            _ => return false,
-        }
+    match channel.receive_until(asked, At(c, bound)) {
+        Ok(()) => true,
+        _ => false,
     }
 }
 
@@ -1486,7 +1545,6 @@ fn place_wedge_receive_serve(c: Clock, held: Receiver[ServeInput]) -> bool waits
 fn app_http_place_stop_with_full_child_inboxes(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let rig = place_wedge_rig(c, tasks, None, 4u64, None)
     while let Ok(()) = channel.try_send(rig.head_to, SyncWake) {}
-    while let Ok(()) = channel.try_send(rig.serve_to, ServeWake) {}
     while let Ok(()) = channel.try_send(rig.to, HeadIdle(false)) {}
     let events = task.spawn(tasks, bytes 4096u64, channel.sender(rig.to), place_wedge_events)
     let ended = place_wedge_ends(c, take rig)
@@ -1500,10 +1558,15 @@ fn app_http_place_stop_with_full_child_inboxes(c: Clock, tasks: Tasks) -> Result
 @test
 fn app_http_place_idle_stop_with_full_head_inbox(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let rig = place_wedge_rig(c, tasks, Some(1u64), 4u64, None)
+    let (
+        pub_to,
+        _pub_held,
+    ): (Sender[PublisherMessage[Never]], Receiver[PublisherMessage[Never]]) = channel.new(1u64)
+    result.unwrap(channel.send(rig.to, Published(PlainPost(take pub_to))))
     result.unwrap(channel.send(rig.to, ServePrepared))
     result.unwrap(channel.send(rig.to, HeadIdle(true)))
     result.unwrap(channel.send(rig.to, ServeIdle(true)))
-    if !place_wedge_receive_serve(c, rig.serve_held) {
+    if !place_wedge_receive_serve(c, rig.serve_asked) {
         fail("the Place did not ask the serve loop for its idle vote")
     }
     let serve_vote = task.spawn(
@@ -1691,24 +1754,12 @@ fn place_widen_run(take run: PlaceWidenRun) -> () waits {
     ) = take run
     let (to, inbox): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(8u64)
     let (head_to, _head_held): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
-    let (serve_to, _serve_held): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(4u64)
     let status = result.unwrap(status_root())
     let current = copy_status(latest.read(status))
     let initial: Option[DrainWindow] = None
     let CutActivity(root: take cut, ..) = result.unwrap(cut_activity())
     let head_job = WidenHeadRun(to: channel.sender(to), clock: c, done: take head_done)
     let heading = task.spawn(tasks, bytes 16384u64, take head_job, widen_head_task)
-    let (
-        hint_to,
-        hint_held,
-    ): (
-        Sender[(Sender[Bytes], u64, bool)],
-        Receiver[(Sender[Bytes], u64, bool)],
-    ) = channel.new(1u64)
-    let (
-        front_to,
-        front_held,
-    ): (Sender[Box[PlaceFront]], Receiver[Box[PlaceFront]]) = channel.new(1u64)
     let (take wedge_life_pub, _wedge_life_rd) = new_lifecycle_register()
     let seed = PlaceLoopSeed(
         report_wake: false,
@@ -1759,7 +1810,6 @@ fn place_widen_run(take run: PlaceWidenRun) -> () waits {
         None
     }
     let ended = serve_place_loop(take seed, on_ready, start_serving, start_staging)
-    let _ = (take hint_held, take front_held)
     let _ = channel.try_send(
         place_done,
         match ended {
