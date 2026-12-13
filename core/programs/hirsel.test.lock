@@ -404,7 +404,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "runner",
             ),
-            edges: ["hirsel.ai/h2@4", "hirsel.ai/h3@1", "hirsel.ai/http_wire@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "std@1", "store@1"],
+            edges: ["hirsel.ai/explore@1", "hirsel.ai/h2@4", "hirsel.ai/h3@1", "hirsel.ai/http_wire@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "std@1", "store@1"],
         )),
         ("std@1", LockRow(
             kind: Toolchain,

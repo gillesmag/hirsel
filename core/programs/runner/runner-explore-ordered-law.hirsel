@@ -1,0 +1,653 @@
+// Generated interaction around one ordered queue: the plan chooses attempts on the real
+// wire session, Head and publisher; Head arrivals, reply frames and the Store cursor are
+// the observations an independent ledger checks.
+
+pub type OrderedMove: plain + key = Drain | Post | Deliver | Settle(u64) | Call(u64)
+
+const ORDERED_EXPLORE_CALLS: u64 = 6u64
+
+const ORDERED_EXPLORE_HEAD: u64 = 5u64
+
+const ORDERED_EXPLORE_STEPS: u64 = 40u64
+
+const ORDERED_EXPLORE_FINAL_ROUNDS: u64 = 64u64
+
+const ORDERED_EXPLORE_WAIT_MS: u64 = 10000u64
+
+const ORDERED_EXPLORE_GENERATOR: u64 = 1u64
+
+type OrderedLedger {
+    dispatched: u64,
+    owed: List[Option[u64]],
+    requested: Option[u64],
+    head_settled: Option[u64],
+    arrived: u64,
+    replied: u64,
+    delivered: Option[u64],
+    held_arrivals: u64,
+    owed_checks: u64,
+    contested: u64,
+    changed_after_wait: u64,
+    attempts: List[OrderedMove]
+}
+
+type OrderedFixture: send + plain {
+    clock: Clock,
+    random: Random,
+    sink: Telemetry,
+    overtake: bool
+}
+
+fn ordered_ledger() -> OrderedLedger {
+    OrderedLedger(
+        dispatched: 0u64,
+        owed: list.new(),
+        requested: None,
+        head_settled: None,
+        arrived: 0u64,
+        replied: 0u64,
+        delivered: None,
+        held_arrivals: 0u64,
+        owed_checks: 0u64,
+        contested: 0u64,
+        changed_after_wait: 0u64,
+        attempts: list.new(),
+    )
+}
+
+fn ordered_covers(have: Option[u64], need: Option[u64]) -> bool {
+    match need {
+        None => true,
+        Some(n) => match have {
+            Some(h) => h >= n,
+            None => false,
+        },
+    }
+}
+
+fn ordered_move_source(m: OrderedMove, mut out: String) {
+    match m {
+        Drain => string.push(mut out, "Drain"),
+        Post => string.push(mut out, "Post"),
+        Deliver => string.push(mut out, "Deliver"),
+        Settle(t) => string.push(mut out, "Settle(\(t)u64)"),
+        Call(p) => string.push(mut out, "Call(\(p)u64)"),
+    }
+}
+
+fn ordered_attempts_source(ledger: OrderedLedger) -> String {
+    let mut out = string.from("explore.plan.exact([")
+    let mut first = true
+    for m in ledger.attempts {
+        if !first {
+            string.push(mut out, ", ")
+        }
+        first = false
+        ordered_move_source(m, mut out)
+    }
+    string.push(mut out, "])")
+    out
+}
+
+fn ordered_finding(ledger: OrderedLedger, take claim: String) -> String {
+    let mut out = take claim
+    string.push(mut out, " | attempted ")
+    string.push(mut out, ordered_attempts_source(ledger))
+    out
+}
+
+fn ordered_pending(rig: W3cRig) -> bool {
+    list.len(rig.work.state.requests.posts) != 0u64
+        || list.len(rig.work.state.requests.queue_cursors) != 0u64
+}
+
+fn ordered_menu(rig: W3cRig, ledger: OrderedLedger) -> List[OrderedMove] {
+    let mut menu: List[OrderedMove] = list.new()
+    if channel.depth(rig.requests) != 0u64 {
+        list.push(mut menu, Drain)
+    }
+    if ordered_pending(rig) {
+        list.push(mut menu, Post)
+    }
+    if ledger.arrived > ledger.replied {
+        list.push(mut menu, Deliver)
+    }
+    if let Some(d) = ledger.delivered {
+        if !ordered_covers(ledger.requested, Some(d)) {
+            list.push(mut menu, Settle(d))
+        }
+    }
+    if ledger.dispatched < ORDERED_EXPLORE_CALLS {
+        list.push(mut menu, Call(ledger.dispatched))
+    }
+    menu
+}
+
+// The planted defect: a held call batch goes to Head before the cursor report held with it.
+fn ordered_overtaking_post(mut work: WireWork, me: WirePort) -> HeadPost {
+    if list.len(work.state.requests.posts) != 0u64 {
+        let PostedHead(lease) = view work.state.retained.head else {
+            fail("runner: missing head lease")
+        }
+        let posts = replace(mut work.state.requests.posts, list.new())
+        match try_head(lease.head, Requests(to: Some(copy_port(me)), items: take posts)) {
+            Posted => (),
+            InboxFull(take back) => {
+                let Requests(items: take kept, ..) = take back
+                work.state.requests.posts = take kept
+                return PostHeld
+            },
+            InboxClosed => return PostLost,
+        }
+    }
+    wire_post(mut work, me)
+}
+
+fn ordered_post(mut rig: W3cRig, mut ledger: OrderedLedger, overtake: bool) -> HeadPost {
+    if list.len(rig.work.state.requests.posts) != 0u64
+        && list.len(rig.work.state.requests.queue_cursors) != 0u64 {
+        ledger.contested += 1u64
+    }
+    if overtake {
+        ordered_overtaking_post(mut rig.work, wire_me(rig.owner))
+    } else {
+        wire_post(mut rig.work, wire_me(rig.owner))
+    }
+}
+
+fn ordered_fill(rig: W3cRig) -> Result[(), String] {
+    let LifecycleHead(head) = view rig.owner.head else {
+        return Error("harness: missing Head inbox")
+    }
+    while channel.depth(rig.requests) < ORDERED_EXPLORE_HEAD {
+        if let Error(_) = channel.try_send(head, HeadWake) {
+            return Error("harness: Head inbox refused a wake below its capacity")
+        }
+    }
+    Ok(())
+}
+
+fn ordered_arrival(mut ledger: OrderedLedger, input: HeadInput) -> Result[(), String] {
+    match input {
+        RunRequests(batch) => {
+            for item in batch.items {
+                let Requested(request) = item else {
+                    return Error(ordered_finding(ledger, "order: Head received a local request"))
+                }
+                let p = request.p
+                if p != ledger.arrived || p >= ledger.dispatched {
+                    return Error(ordered_finding(
+                        ledger, "once: call p=\(p) reached Head as arrival \(ledger.arrived) of \(ledger.dispatched) dispatched",
+                    ))
+                }
+                let owed = ledger.owed[p]
+                if !ordered_covers(ledger.head_settled, owed) {
+                    let need = option.unwrap(owed)
+                    return Error(ordered_finding(
+                        ledger, "overtake: call p=\(p) reached Head before its settlement through \(need)",
+                    ))
+                }
+                if option.is_some(owed) {
+                    ledger.owed_checks += 1u64
+                }
+                if p == 0u64 {
+                    ledger.held_arrivals += 1u64
+                }
+                ledger.arrived += 1u64
+            }
+        },
+        QueueCursor(reports) => {
+            for report in reports {
+                let Some(t) = report.settled else {
+                    continue
+                }
+                if !ordered_covers(ledger.requested, Some(t))
+                    || !ordered_covers(Some(t), ledger.head_settled) {
+                    return Error(ordered_finding(
+                        ledger, "cursor: Head received settlement through \(t)",
+                    ))
+                }
+                ledger.head_settled = Some(t)
+            }
+        },
+        _ => (),
+    }
+    Ok(())
+}
+
+fn ordered_drain(mut rig: W3cRig, mut ledger: OrderedLedger) -> Result[(), String] waits {
+    let Ok(take input) = channel.try_receive(rig.requests) else {
+        return Error("harness: Head inbox was empty")
+    }
+    ordered_arrival(mut ledger, input)?
+    ordered_law_command(mut rig, take input)
+    Ok(())
+}
+
+fn ordered_poll(mut rig: W3cRig, mut ledger: OrderedLedger) -> Result[(), String] {
+    let frame = wire_step(mut rig.owner, mut rig.work, WPoll(true))
+        ?=> |code| "harness: poll closed with \(code)"
+    let Some(Batch(_, _, _, _, _, _, replies, _)) = frame else {
+        return Ok(())
+    }
+    for reply in replies {
+        let p = reply.position
+        if p != ledger.replied || reply.send_id != p || p >= ledger.arrived {
+            return Error(ordered_finding(
+                ledger, "reply: p=\(p) send \(reply.send_id) after \(ledger.replied) replies, \(ledger.arrived) at Head",
+            ))
+        }
+        let ended = match reply.result {
+            Decided(Returned(_)) => "",
+            Decided(Failed(Raised(k))) => "raised \(k)",
+            Decided(Failed(OutOfBytes(_))) => "out of bytes",
+            Decided(Failed(OutOfTime(k))) => "out of time at \(k) steps",
+            Decided(Failed(_)) => "failed",
+            Decided(Refused(_)) => "refused",
+            Decided(_) => "abandoned or in doubt",
+            Settled(_) => "settled",
+            _ => "retry",
+        }
+        if ended != "" {
+            return Error(ordered_finding(ledger, "reply: p=\(p) did not return: \(ended)"))
+        }
+        ledger.replied += 1u64
+        ledger.delivered = Some(p)
+    }
+    wire_sent(mut rig.owner, mut rig.work)
+    Ok(())
+}
+
+// Wait on the publisher only when nothing the session or Head holds can make progress.
+fn ordered_deliver(mut rig: W3cRig, mut ledger: OrderedLedger) -> Result[bool, String] waits {
+    let before = ledger.replied
+    while let Ok(_) = channel.try_receive(rig.inbox) {}
+    ordered_poll(mut rig, mut ledger)?
+    if ledger.replied != before || channel.depth(rig.requests) != 0u64 || ordered_pending(rig) {
+        return Ok(false)
+    }
+    let clock = rig.owner.origin.clock
+    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), ORDERED_EXPLORE_WAIT_MS))
+    let Ok(_) = channel.receive_until(rig.inbox, until) else {
+        return Error(ordered_finding(ledger, "harness: the publisher woke no session"))
+    }
+    ordered_poll(mut rig, mut ledger)?
+    Ok(true)
+}
+
+fn ordered_attempt(
+    mut rig: W3cRig,
+    mut ledger: OrderedLedger,
+    release: Sender[CreditRelease],
+    overtake: bool,
+    m: OrderedMove,
+) -> Result[bool, String] waits {
+    list.push(mut ledger.attempts, m)
+    match m {
+        Drain => ordered_drain(mut rig, mut ledger)?,
+        Post => {
+            if let PostLost = ordered_post(mut rig, mut ledger, overtake) {
+                return Error(ordered_finding(ledger, "harness: Head post lost"))
+            }
+        },
+        Deliver => return ordered_deliver(mut rig, mut ledger),
+        Settle(t) => {
+            cursor_backpressure_window(mut rig, t)?
+            ledger.requested = Some(t)
+        },
+        Call(p) => {
+            list.push(mut ledger.owed, ledger.requested)
+            ledger.dispatched += 1u64
+            cursor_backpressure_call(mut rig, release, p, [])?
+        },
+    }
+    Ok(false)
+}
+
+fn ordered_explore_open(
+    mut rig: W3cRig,
+    mut ledger: OrderedLedger,
+    release: Sender[CreditRelease],
+    overtake: bool,
+    take plan_in: explore.plan.Plan[OrderedMove],
+) -> Result[(), String] waits {
+    let mut plan = take plan_in
+    let mut menu = ordered_menu(rig, ledger)
+    while list.len(menu) != 0u64 {
+        let step = match explore.plan.next(mut plan, menu) {
+            Ok(step) => step,
+            Error(e) => return Error(ordered_plan_error(ledger, e)),
+        }
+        let Some(m) = step else {
+            break
+        }
+        let before = take menu
+        let waited = ordered_attempt(mut rig, mut ledger, release, overtake, m)?
+        menu = ordered_menu(rig, ledger)
+        if waited && menu != before {
+            ledger.changed_after_wait += 1u64
+        }
+    }
+    match explore.plan.finish(plan) {
+        Ok(()) => Ok(()),
+        Error(e) => Error(ordered_plan_error(ledger, e)),
+    }
+}
+
+fn ordered_plan_error(ledger: OrderedLedger, e: explore.plan.Error) -> String {
+    match e {
+        Empty(index) => ordered_finding(ledger, "harness: empty menu at step \(index)"),
+        Diverged(index) => ordered_finding(ledger, "diverged: step \(index) was not offered"),
+        Unused(
+            index,
+            remaining,
+        ) => ordered_finding(ledger, "diverged: \(remaining) steps unused from \(index)"),
+    }
+}
+
+fn ordered_explore_settle(
+    mut rig: W3cRig,
+    mut ledger: OrderedLedger,
+    release: Sender[CreditRelease],
+    overtake: bool,
+    owner: store.QueueOwner,
+) -> Result[(), String] waits {
+    for _ in 0u64 .. ORDERED_EXPLORE_FINAL_ROUNDS {
+        while channel.depth(rig.requests) != 0u64 {
+            ordered_drain(mut rig, mut ledger)?
+        }
+        if ordered_pending(rig) {
+            if let PostLost = ordered_post(mut rig, mut ledger, overtake) {
+                return Error(ordered_finding(ledger, "harness: Head post lost in the final drain"))
+            }
+            continue
+        }
+        if ledger.dispatched < ORDERED_EXPLORE_CALLS {
+            list.push(mut ledger.owed, ledger.requested)
+            let p = ledger.dispatched
+            ledger.dispatched += 1u64
+            cursor_backpressure_call(mut rig, release, p, [])?
+            continue
+        }
+        if ledger.arrived > ledger.replied {
+            let _ = ordered_deliver(mut rig, mut ledger)?
+            continue
+        }
+        if let Some(d) = ledger.delivered {
+            if !ordered_covers(ledger.requested, Some(d)) {
+                cursor_backpressure_window(mut rig, d)?
+                ledger.requested = Some(d)
+                continue
+            }
+        }
+        return ordered_explore_verdict(mut rig, ledger, owner)
+    }
+    Error(ordered_finding(ledger, "stuck: the final drain did not settle"))
+}
+
+fn ordered_explore_verdict(
+    mut rig: W3cRig,
+    ledger: OrderedLedger,
+    owner: store.QueueOwner,
+) -> Result[(), String] {
+    let n = ORDERED_EXPLORE_CALLS
+    if ledger.arrived != n || ledger.replied != n || ledger.held_arrivals != 1u64 {
+        return Error(ordered_finding(
+            ledger, "once: \(ledger.arrived) arrivals, \(ledger.replied) replies, held call arrived \(ledger.held_arrivals) times",
+        ))
+    }
+    let last = n - 1u64
+    if ledger.head_settled != Some(last) {
+        return Error(ordered_finding(ledger, "cursor: Head settled short of \(last)"))
+    }
+    let below = result.unwrap(store.queue_cursor(mut rig.head.db, owner, Some(last - 1u64)))
+    let at = result.unwrap(store.queue_cursor(mut rig.head.db, owner, Some(last)))
+    if below || !at {
+        return Error(ordered_finding(ledger, "cursor: the Store cursor is not \(last)"))
+    }
+    Ok(())
+}
+
+type OrderedRun {
+    verdict: Result[(), String],
+    ledger: OrderedLedger,
+    cleaned: bool
+}
+
+fn ordered_explore_run(
+    tasks: Tasks,
+    fixture: OrderedFixture,
+    take plan: explore.plan.Plan[OrderedMove],
+) -> OrderedRun waits {
+    let mut rig = w3c_rig(tasks, fixture.clock, fixture.random, fixture.sink)
+    let stream = w3c_stream(rig, 0u32)
+    let owner = ordered_law_claim(mut rig, stream, 1u64)
+    wire_install_queue(
+        mut rig.work,
+        stream,
+        1u64,
+        latest.new(arc.new(true)),
+        QueueReady(clone(owner), None, None),
+    )
+    let _ = replace(mut rig.work.state.requests.queue_ready, None)
+    let publishing = ordered_law_publisher(mut rig, tasks)
+    let (release, returned): (Sender[CreditRelease], Receiver[CreditRelease]) = channel.new(64u64)
+    let mut ledger = ordered_ledger()
+    let verdict = ordered_explore_drive(
+        mut rig,
+        mut ledger,
+        release,
+        fixture.overtake,
+        owner,
+        take plan,
+    )
+    result.unwrap(send_input(rig.head.out, Halt))
+    let joined = match task.join(take publishing) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+    w3c_close(take rig)
+    let _ = take returned
+    OrderedRun(verdict: take verdict, ledger: take ledger, cleaned: joined)
+}
+
+fn ordered_explore_drive(
+    mut rig: W3cRig,
+    mut ledger: OrderedLedger,
+    release: Sender[CreditRelease],
+    overtake: bool,
+    owner: store.QueueOwner,
+    take plan: explore.plan.Plan[OrderedMove],
+) -> Result[(), String] waits {
+    ordered_fill(rig)?
+    list.push(mut ledger.owed, ledger.requested)
+    ledger.dispatched = 1u64
+    cursor_backpressure_call(mut rig, release, 0u64, [])?
+    if let PostHeld = ordered_post(mut rig, mut ledger, overtake) {} else {
+        return Error("harness: the full Head inbox did not hold the owned call")
+    }
+    if channel.depth(rig.requests) != ORDERED_EXPLORE_HEAD {
+        return Error("harness: the held call reached the full Head inbox")
+    }
+    ordered_explore_open(mut rig, mut ledger, release, overtake, take plan)?
+    ordered_explore_settle(mut rig, mut ledger, release, overtake, owner)
+}
+
+fn ordered_explore_case(
+    take trial: std.prop.Case[List[u64], OrderedFixture],
+) -> Result[(), String] waits {
+    let words = clone(trial.value)
+    let OrderedRun(
+        verdict: take verdict,
+        ledger: take ledger,
+        cleaned,
+    ) = ordered_explore_run(trial.tasks, trial.context, explore.plan.generated(take words))
+    let _ = std.prop.sometimes("held call released once", ledger.held_arrivals == 1u64)
+    let _ = std.prop.sometimes("settlement owed at a call's arrival", ledger.owed_checks != 0u64)
+    let _ = std.prop.sometimes("held cursor and call posted together", ledger.contested != 0u64)
+    let _ = std.prop.sometimes(
+        "menu changed after a publisher wait",
+        ledger.changed_after_wait != 0u64,
+    )
+    if !cleaned {
+        return Error("harness: the fixture did not clean up")
+    }
+    take verdict
+}
+
+fn ordered_explore_label(message: String) -> u64 {
+    let codes = ["overtake:", "once:", "reply:", "cursor:", "order:", "stuck:", "diverged:"]
+    let mut label = 0u64
+    for code in codes {
+        label += 1u64
+        if string.find(message, 0u64, code) == Some(0u64) {
+            return label
+        }
+    }
+    0u64
+}
+
+fn ordered_explore_config() -> std.prop.Config {
+    let mut cfg = std.prop.config()
+    cfg.cases = 200u64
+    cfg.case_bytes = 33554432u64
+    cfg.case_steps = 4294967296u64
+    cfg
+}
+
+fn ordered_explore_words() -> std.prop.Gen[List[u64]] {
+    std.prop.list_of(
+        std.prop.u64_in(0u64, 18446744073709551615u64),
+        ORDERED_EXPLORE_STEPS,
+        ORDERED_EXPLORE_STEPS,
+    )
+}
+
+@test
+fn explore_ordered_queue_interactions(
+    e: Env,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    sink: Telemetry,
+) -> Result[(), ()] waits {
+    std.prop.check_tasks_corpus(
+        e,
+        tasks,
+        OrderedFixture(clock, random, sink, overtake: false),
+        std.prop.Corpus(generator: ORDERED_EXPLORE_GENERATOR, label: Some(ordered_explore_label)),
+        ordered_explore_config(),
+        ordered_explore_words(),
+        ordered_explore_case,
+    )
+}
+
+fn ordered_explore_search(take input: (Tasks, OrderedFixture)) -> Result[(), ()] waits {
+    let (tasks, fixture) = take input
+    std.prop.check_tasks(
+        tasks,
+        fixture,
+        ordered_explore_config(),
+        ordered_explore_words(),
+        ordered_explore_case,
+    )
+}
+
+@test
+fn explore_ordered_search_catches_overtake(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    sink: Telemetry,
+) -> Result[(), String] waits {
+    let fixture = OrderedFixture(clock, random, sink, overtake: true)
+    let search = task.spawn(tasks, bytes 134217728u64, (tasks, fixture), ordered_explore_search)
+    let Error(Failed(causes)) = task.join(take search) else {
+        return Error("generated search passed with the overtaking post")
+    }
+    for cause in causes {
+        if let Fail(message) = cause.kind {
+            if string.find(message, 0u64, "prop: falsified") == Some(0u64)
+                && option.is_some(string.find(message, 0u64, "overtake: call p=")) {
+                return Ok(())
+            }
+            return Error(string.from(message))
+        }
+    }
+    Error("generated search failed without a report")
+}
+
+// Found by explore_ordered_search_catches_overtake and shrunk by std.prop.
+fn ordered_explore_example() -> List[OrderedMove] {
+    [
+        Drain,
+        Call(1u64),
+        Drain,
+        Drain,
+        Drain,
+        Drain,
+        Post,
+        Call(2u64),
+        Call(3u64),
+        Drain,
+        Post,
+        Deliver,
+        Drain,
+        Deliver,
+        Drain,
+        Deliver,
+        Settle(3u64),
+        Call(4u64),
+        Post,
+        Drain,
+    ]
+}
+
+@test
+fn explore_ordered_overtake_regression(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    sink: Telemetry,
+) -> Result[(), String] waits {
+    let OrderedRun(
+        verdict: take faulty,
+        cleaned: faulty_cleaned,
+        ..,
+    ) = ordered_explore_run(
+        tasks,
+        OrderedFixture(clock, random, sink, overtake: true),
+        explore.plan.exact(ordered_explore_example()),
+    )
+    if !faulty_cleaned {
+        return Error("the faulty fixture did not clean up")
+    }
+    let Error(take found) = take faulty else {
+        return Error("the example passed with the overtaking post")
+    }
+    if string.find(found, 0u64, "overtake: call p=") != Some(0u64) {
+        return Error(take found)
+    }
+    let OrderedRun(
+        verdict: take verdict,
+        ledger: take ledger,
+        cleaned,
+    ) = ordered_explore_run(
+        tasks,
+        OrderedFixture(clock, random, sink, overtake: false),
+        explore.plan.exact(ordered_explore_example()),
+    )
+    if !cleaned {
+        return Error("the clean fixture did not clean up")
+    }
+    if let Error(take why) = take verdict {
+        return Error(take why)
+    }
+    if ledger.contested == 0u64 || ledger.owed_checks == 0u64 {
+        return Error("the example did not reach a held cursor and call")
+    }
+    if ledger.changed_after_wait == 0u64 {
+        return Error("the example's menu did not change after a publisher wait")
+    }
+    Ok(())
+}

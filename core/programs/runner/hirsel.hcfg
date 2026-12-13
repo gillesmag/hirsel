@@ -277,6 +277,12 @@ pkg_v1.Package(
         ),
     ],
     tests: Some(Tests(
+        dependencies: Some([
+            (
+                "explore",
+                Path(package: "hirsel.ai/explore", major: 1, path: "../explore", authority: []),
+            ),
+        ]),
         sources: [
             ("runner-bucket-credential-slots-law.hirsel", "runner"),
             ("fixtures/ingress.hirsel", "ingress_fixture"),
@@ -367,6 +373,7 @@ pkg_v1.Package(
             ("runner-session-admission-law.hirsel", "runner"),
             ("runner-call-argument-laws.hirsel", "runner"),
             ("runner-call-reply-laws.hirsel", "runner"),
+            ("runner-explore-ordered-law.hirsel", "runner"),
             ("admission-board-laws.hirsel", "runner"),
             ("runner-http-laws.hirsel", "runner"),
             ("runner-http-law-exchange.hirsel", "runner"),
@@ -468,6 +475,14 @@ pkg_v1.Package(
             Dir("."),
         ],
         runs: [
+            (
+                "runner@1/runner/explore_ordered_queue_interactions",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "runner@1/runner/explore_ordered_search_catches_overtake",
+                TestRun(root_limit: Some(268435456)),
+            ),
             (
                 "runner@1/runner/park_settlement_retires_deadlines",
                 TestRun(
