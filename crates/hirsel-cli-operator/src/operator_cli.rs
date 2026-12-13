@@ -39,6 +39,9 @@ mod scalar_law;
 mod slice2_law;
 mod source;
 mod stack;
+mod stack_bind;
+#[cfg(test)]
+mod stack_bind_law;
 #[cfg(test)]
 mod stack_rollback_law;
 mod submit;
@@ -53,6 +56,7 @@ pub use finite::get;
 #[cfg(test)]
 use hirsel_cli_launcher::operator_cli::test_root;
 pub use saved_plan::inspect;
+pub use stack_bind::stack_bind;
 pub use submit::deploy;
 
 use preview::{decision_json, grants_text, preview_json};

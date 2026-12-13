@@ -196,6 +196,10 @@ commands! {
             Json as Once, RegistryDryRun as Once, RegistryYes as Once;
         exits Registry [];
 
+    "stack", "stack <bind>", "Prepare a stack manifest.";
+        Simple(NoOption), Namespace: HELP;
+    "stack bind", "stack bind FILE --recipe MEMBER=HASH... [-o FILE]", "Bind every declared stack recipe and print the formatted manifest.";
+        StackBind(StackBindOption), One: HELP, MemberRecipe as Repeatable, Output as Once;
     "version", "version [--json]", "Show the running Hirsel installation.";
         [Version] Version(VersionOption), None: HELP, Json as Once;
     "upgrade", "upgrade [--check | --dry-run] [--version <ver> | --channel <name>] [--json]", "Check or plan a toolchain upgrade.";

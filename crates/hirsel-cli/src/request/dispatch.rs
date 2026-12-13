@@ -282,6 +282,10 @@ pub(super) fn run(
         Invocation::Observe(request) => {
             conclude(Outcome::Exit(operator_cli::observe::run(request)))
         }
+        Invocation::StackBind(request) => {
+            operator_cli::stack_bind(request)?;
+            conclude(Outcome::Exit(0))
+        }
         Invocation::Deploy(request) => conclude(Outcome::Exit(operator_cli::deploy(request))),
         Invocation::Decide(request) => {
             conclude(Outcome::Exit(operator_cli::decide(compiler, request)))

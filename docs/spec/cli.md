@@ -502,6 +502,29 @@ effects, and Installed reports committed even when the first start failed.
 returns that command's declaration, including its read contract, target,
 authority, completion, receipt and output properties. Both work offline.
 
+### Binding stack recipes
+
+`hirsel stack bind FILE --recipe MEMBER=HASH... [-o FILE]` reads a
+`pkg_v1.Stack` manifest. Repeat `--recipe` once for each Root, Job or Template
+with a declared `recipe: Some(...)`. Each hash must contain exactly 64 lowercase
+hexadecimal digits. The command lists missing bindings and refuses duplicate
+bindings, unknown members and bindings for templates with an omitted recipe
+or `recipe: None`.
+
+The command validates the input, replaces the selected string literals,
+formats the manifest with `hirsel fmt` and validates the result before writing.
+It prints the manifest to stdout by default. Use `-o FILE` or `--output FILE`
+to replace a file atomically, including the input file.
+
+```sh
+hirsel stack bind stack.hcfg --recipe api="$API_HASH" --recipe jobs="$JOBS_HASH" -o bound.hcfg
+hirsel deploy bound.hcfg --plan --offline
+```
+
+Binding does not look up the recipes or contact a host. Deploy reads the bound
+manifest directly. Its single `--recipe R` must agree with any declared recipe
+it applies to.
+
 ### Submitting a release
 
 `hirsel deploy [DIR|FILE] [--source ROOT | --recipe R] [--plan [--offline]] [--plan-out FILE] [--approve held|all|@FILE] [--wait[=DURATION]] [--request-id D]`

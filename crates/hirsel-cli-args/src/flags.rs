@@ -99,6 +99,7 @@ flags! {
     InspectLibrary ["--library"] => "Use library roots for --unused even if the package has a main function.";
     InspectStd ["--std"] => "Inspect the source standard library from --libraries or the bundled sources.";
     InspectCore ["--core"] => "Inspect core declarations from --libraries or the bundled sources.";
+    MemberRecipe ["--recipe"] "MEMBER=HASH" => "Set one declared member recipe to a 64-digit lowercase hexadecimal hash. Repeat for every declared recipe.";
     Recipe ["--recipe"] "HASH" => "Assemble an existing recipe in --code-store.";
     CodeStore ["--code-store"] "DIR" => "Select the immutable code store.";
     Control ["--control"] "SOCKET" => "Launcher control socket.";

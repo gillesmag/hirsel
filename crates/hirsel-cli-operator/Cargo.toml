@@ -19,6 +19,8 @@ hirsel-config-schema = { path = "../hirsel-config-schema" }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-ir = { path = "../hirsel-core-ir" }
+hirsel-core-syntax = { path = "../hirsel-core-syntax" }
+hirsel-data = { path = "../hirsel-data" }
 hirsel-distribution = { path = "../hirsel-distribution" }
 hirsel-guard = { path = "../hirsel-guard" }
 hirsel-envelope = { path = "../hirsel-envelope" }

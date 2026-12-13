@@ -1236,6 +1236,8 @@ dependencies = [
  "hirsel-core-driver",
  "hirsel-core-ids",
  "hirsel-core-ir",
+ "hirsel-core-syntax",
+ "hirsel-data",
  "hirsel-distribution",
  "hirsel-driver-fixtures",
  "hirsel-durable-publish",

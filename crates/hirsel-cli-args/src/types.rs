@@ -189,6 +189,7 @@ pub enum Invocation {
     Front(Request<FrontOption>),
     Secret(Request<SecretOption>),
     Launcher(Request<LauncherOption>),
+    StackBind(Request<StackBindOption>),
     Deploy(Request<DeployOption>),
     Observe(Request<ObserveOption>),
     Decide(Request<DecideOption>),

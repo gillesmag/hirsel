@@ -393,6 +393,12 @@ pub enum LauncherOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StackBindOption {
+    MemberRecipe(String),
+    Output(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeployOption {
     Recipe(String),
     SourceDir(String),
