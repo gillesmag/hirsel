@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
 """Isolated, deterministic, G-150-clean fixtures and harness helpers for G-160 App acceptance.
 
-Provides reusable Verification building blocks ready to bind against Compiler's checked
-`app.hirsel` integration candidate without depending on unreleased syntax or schemas:
-  - Synthetic `app.hirsel` reference workspaces (`notes` mixed app, `render` local-only CLI,
-    and negative/mutation case generators aligned with HIRSEL-APP-SPEC.md).
+IMPORTANT — Harness Self-Tests vs. Product Acceptance Checks:
+  This module provides reusable Verification building blocks and staged workspaces ready to
+  bind against Compiler's integrated `app.hirsel` candidate binary once available. Unit tests
+  in `test_app_acceptance_fixtures.py` are strictly **harness self-tests** validating these
+  helpers in isolation; they are NOT product acceptance checks and do NOT prove compiler,
+  runtime, deployment, or installation behavior on the `hirsel` binary.
+
+Provides:
+  - Staged `app.hirsel` reference workspaces (`notes` mixed app with typed consumers, real
+    `Place` member, real `Program.grants`, and `tools/indexer_v2` for `private_tool_change`;
+    `render` local-only CLI with `ReadOnlyDir` + `Stdout` and no `Net`; plus mutation cases).
   - Isolated loopback frontend tool fixture (HTTP + RFC 6455 WebSocket, ephemeral port restart,
     session/generation-fenced readiness announcements, stale-event rejection).
   - Isolated loopback peer fixtures (non-HTTP cyclic TCP peer pair and an independently owned
     shared daemon that survives client attachment and exit).
-  - Real CLI byte-piping, PTY terminal ownership, and movable installed-bundle verification
-    helpers (install-root-relative digest manifest, relocation, tamper and escape refusal).
+  - Real CLI byte-piping, Linux PTY controlling-terminal ownership (`TIOCSCTTY`, foreground
+    `tcgetpgrp`, and `CTRL-C`/`SIGINT` delivery), and movable installed-bundle helpers.
   - Non-destructive legacy public author-input removal-sweep scanner for APP-9 cutover checks.
 """
 
@@ -18,6 +25,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
+import fcntl
 import hashlib
 import http.server
 import json
@@ -31,6 +39,7 @@ import signal
 import socket
 import struct
 import subprocess
+import termios
 import threading
 import time
 from typing import Callable
@@ -38,184 +47,24 @@ from typing import Callable
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
-NOTES_APP_HIRSEL = """\
-pub fn compose() -> app.App {
-    let editor = app.program("editor", "desktop")
-    let importer = app.program("import", "tools/importer")
-    let sync = app.place("sync", "services/sync")
-    let api = http.site("sync.example", sync)
-
-    app.new("notes", [
-        app.entry(editor),
-        app.entry(importer),
-        app.default(editor),
-        app.host(sync),
-        http.publish(api),
-
-        app.assets(editor, "themes", "art/themes"),
-        app.bundle(editor, "index", "tools/indexer"),
-        app.optional(editor, "NOTES_SYNC", api),
-        app.require(importer, "NOTES_SYNC", api),
-    ])
-}
-"""
-
-RENDER_APP_HIRSEL = """\
-pub fn compose() -> app.App {
-    let render = app.program("render", "cli")
-    app.new("render", [
-        app.entry(render),
-        app.assets(render, "fonts", "assets/fonts"),
-    ])
-}
-"""
-
-# Mutation descriptors mirroring the 14 model cases + discovery/type negative cases.
-NOTES_MUTATIONS: dict[str, tuple[tuple[str, str], ...]] = {
-    "no_default": (('        app.default(editor),\n', ''),),
-    "wrong_package_same_name": (
-        ('app.default(editor),', 'app.default(app.program("editor", "other")),'),
-    ),
-    "double_default": (
-        ('app.default(editor),', 'app.default(editor),\n        app.default(importer),'),
-    ),
-    "duplicate_key": (
-        ('app.entry(importer),', 'app.entry(importer),\n        app.entry(editor),'),
-    ),
-    "missing_publication": (('        http.publish(api),\n', ''),),
-    "missing_provider": (('        app.host(sync),\n', ''),),
-    "two_instances_same_package": (
-        (
-            'app.host(sync),',
-            'app.host(sync),\n        app.host(app.place("secondary", "services/sync")),',
-        ),
-    ),
-    "helper_extraction": (
-        (
-            'pub fn compose() -> app.App {',
-            'fn sync_place() -> app.Place { app.place("sync", "services/sync") }\n'
-            'pub fn compose() -> app.App {',
-        ),
-        ('let sync = app.place("sync", "services/sync")', 'let sync = sync_place()'),
-    ),
-    "reordered_grouped": (
-        (
-            '    app.new("notes", [\n'
-            '        app.entry(editor),\n'
-            '        app.entry(importer),\n'
-            '        app.default(editor),\n'
-            '        app.host(sync),\n'
-            '        http.publish(api),\n'
-            '\n'
-            '        app.assets(editor, "themes", "art/themes"),\n'
-            '        app.bundle(editor, "index", "tools/indexer"),\n'
-            '        app.optional(editor, "NOTES_SYNC", api),\n'
-            '        app.require(importer, "NOTES_SYNC", api),\n'
-            '    ])',
-            '    app.new("notes", [\n'
-            '        app.require(importer, "NOTES_SYNC", api),\n'
-            '        app.group([\n'
-            '            app.optional(editor, "NOTES_SYNC", api),\n'
-            '            app.bundle(editor, "index", "tools/indexer"),\n'
-            '            app.assets(editor, "themes", "art/themes"),\n'
-            '        ]),\n'
-            '        http.publish(api),\n'
-            '        app.host(sync),\n'
-            '        app.default(editor),\n'
-            '        app.entry(importer),\n'
-            '        app.entry(editor),\n'
-            '    ])',
-        ),
-    ),
-    "private_tool_change": (('"tools/indexer"', '"tools/indexer_v2"'),),
-    "type_wrong_role": (('app.host(sync),', 'app.host(editor),'),),
-    "type_wrong_endpoint": (
-        ('app.optional(editor, "NOTES_SYNC", api)', 'app.optional(editor, "NOTES_SYNC", sync)'),
-    ),
-    "type_heterogeneous_list": (('app.entry(editor),', 'editor,'),),
-}
-
-
-def render_notes_variant(variant: str) -> str:
-    """Return the `notes` app.hirsel source with a named spec mutation applied."""
-    if variant == "baseline":
-        return NOTES_APP_HIRSEL
-    if variant not in NOTES_MUTATIONS:
-        raise KeyError(f"unknown notes variant: {variant}")
-    text = NOTES_APP_HIRSEL
-    for old, new in NOTES_MUTATIONS[variant]:
-        if text.count(old) != 1:
-            raise ValueError(f"mutation {variant!r} expected 1 occurrence of {old!r}")
-        text = text.replace(old, new, 1)
-    return text
-
-
-def stage_notes_workspace(root: Path, *, variant: str = "baseline") -> Path:
-    """Create a synthetic G-150-clean `notes` workspace layout on disk."""
-    root = Path(root)
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "app.hirsel").write_text(render_notes_variant(variant), encoding="utf-8")
-    (root / "hirsel.hcfg").write_text(
-        'pkg_v1.Workspace(members: ["desktop", "tools/importer", "tools/indexer", "services/sync"])\n',
-        encoding="utf-8",
+try:
+    from .app_acceptance_workspaces import (
+        NOTES_APP_HIRSEL,
+        NOTES_MUTATIONS,
+        RENDER_APP_HIRSEL,
+        render_notes_variant,
+        stage_notes_workspace,
+        stage_render_workspace,
     )
-    packages = (
-        ("desktop", "local/notes_editor"),
-        ("tools/importer", "local/notes_importer"),
-        ("tools/indexer", "local/notes_indexer"),
-        ("services/sync", "local/notes_sync"),
+except ImportError:
+    from app_acceptance_workspaces import (  # type: ignore[no-redef]
+        NOTES_APP_HIRSEL,
+        NOTES_MUTATIONS,
+        RENDER_APP_HIRSEL,
+        render_notes_variant,
+        stage_notes_workspace,
+        stage_render_workspace,
     )
-    for rel, pkg_name in packages:
-        pkg_dir = root / rel
-        pkg_dir.mkdir(parents=True, exist_ok=True)
-        (pkg_dir / "hirsel.hcfg").write_text(
-            f'pkg_v1.Package(\n'
-            f'    name: "{pkg_name}",\n'
-            f'    version: "0.1.0",\n'
-            f'    min_hirsel: "0.5.0",\n'
-            f'    charge: ChargeV1,\n'
-            f'    sources: [("main.hirsel", "main")],\n'
-            f'    dependencies: [],\n'
-            f')\n',
-            encoding="utf-8",
-        )
-        (pkg_dir / "main.hirsel").write_text(
-            'pub fn main() -> Result[(), Exit] { Ok(()) }\n',
-            encoding="utf-8",
-        )
-    themes = root / "art/themes"
-    themes.mkdir(parents=True, exist_ok=True)
-    (themes / "default.json").write_text('{"name":"neutral"}\n', encoding="utf-8")
-    return root
-
-
-def stage_render_workspace(root: Path) -> Path:
-    """Create a synthetic G-150-clean local-only `render` workspace layout on disk."""
-    root = Path(root)
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "app.hirsel").write_text(RENDER_APP_HIRSEL, encoding="utf-8")
-    (root / "hirsel.hcfg").write_text('pkg_v1.Workspace(members: ["cli"])\n', encoding="utf-8")
-    cli_dir = root / "cli"
-    cli_dir.mkdir(parents=True, exist_ok=True)
-    (cli_dir / "hirsel.hcfg").write_text(
-        'pkg_v1.Package(\n'
-        '    name: "local/render_cli",\n'
-        '    version: "0.1.0",\n'
-        '    min_hirsel: "0.5.0",\n'
-        '    charge: ChargeV1,\n'
-        '    sources: [("main.hirsel", "main")],\n'
-        '    dependencies: [],\n'
-        ')\n',
-        encoding="utf-8",
-    )
-    (cli_dir / "main.hirsel").write_text(
-        'pub fn main() -> Result[(), Exit] { Ok(()) }\n',
-        encoding="utf-8",
-    )
-    fonts = root / "assets/fonts"
-    fonts.mkdir(parents=True, exist_ok=True)
-    (fonts / "mono.txt").write_text("synthetic-font-metrics\n", encoding="utf-8")
-    return root
 
 
 # ---- Isolated loopback frontend tool fixture (Case 6) ----
@@ -472,17 +321,40 @@ def run_cli_bytes(
     return CliResult(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
 
 
+@dataclass(frozen=True)
+class PtyResult:
+    returncode: int
+    output: bytes
+    child_pid: int
+    child_pgid: int
+    foreground_pgrp: int | None
+
+
 def run_in_pty(
     command: list[str],
     *,
     send_bytes: bytes = b"",
+    wait_for_output_before_send: bytes | None = None,
     env: dict[str, str] | None = None,
     cwd: Path | None = None,
     timeout: float = 15.0,
-) -> tuple[int, bytes]:
-    """Run a command attached to a real Linux PTY to verify interactive terminal ownership."""
+) -> PtyResult:
+    """Run a command attached to a real Linux PTY with controlling-terminal ownership.
+
+    Creates a new session and acquires the slave PTY as the child's controlling terminal
+    via `TIOCSCTTY`, records the PTY foreground process group (`os.tcgetpgrp`), and
+    optionally writes `send_bytes` (e.g., `b"\\x03"` CTRL-C for real `SIGINT` delivery)
+    after `wait_for_output_before_send` is observed.
+    """
     master_fd, slave_fd = pty.openpty()
     output = bytearray()
+    sent = False
+    observed_fg_pgrp: int | None = None
+
+    def _acquire_ctty() -> None:
+        os.setsid()
+        fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
+
     try:
         proc = subprocess.Popen(
             command,
@@ -492,19 +364,32 @@ def run_in_pty(
             env=env,
             cwd=cwd,
             close_fds=True,
-            start_new_session=True,
+            preexec_fn=_acquire_ctty,
         )
         os.close(slave_fd)
         slave_fd = -1
-        if send_bytes:
+        child_pgid = proc.pid
+        if send_bytes and wait_for_output_before_send is None:
+            try:
+                observed_fg_pgrp = os.tcgetpgrp(master_fd)
+            except OSError:
+                pass
             os.write(master_fd, send_bytes)
+            sent = True
         deadline = time.monotonic() + timeout
         while True:
+            if observed_fg_pgrp is None:
+                try:
+                    fg = os.tcgetpgrp(master_fd)
+                    if fg > 0:
+                        observed_fg_pgrp = fg
+                except OSError:
+                    pass
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 proc.kill()
                 raise TimeoutError(f"PTY command timed out: {command}")
-            ready, _, _ = select.select([master_fd], [], [], min(0.1, remaining))
+            ready, _, _ = select.select([master_fd], [], [], min(0.05, remaining))
             if ready:
                 try:
                     chunk = os.read(master_fd, 4096)
@@ -513,9 +398,28 @@ def run_in_pty(
                 if not chunk:
                     break
                 output.extend(chunk)
+                if (
+                    send_bytes
+                    and not sent
+                    and wait_for_output_before_send is not None
+                    and wait_for_output_before_send in output
+                ):
+                    try:
+                        observed_fg_pgrp = os.tcgetpgrp(master_fd)
+                    except OSError:
+                        pass
+                    os.write(master_fd, send_bytes)
+                    sent = True
             elif proc.poll() is not None:
                 break
-        return proc.wait(timeout=5.0), bytes(output)
+        rc = proc.wait(timeout=5.0)
+        return PtyResult(
+            returncode=rc,
+            output=bytes(output),
+            child_pid=proc.pid,
+            child_pgid=child_pgid,
+            foreground_pgrp=observed_fg_pgrp,
+        )
     finally:
         if slave_fd >= 0:
             os.close(slave_fd)
@@ -613,12 +517,20 @@ LEGACY_AUTHOR_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("pkg_v1.Stack", re.compile(r"\bpkg_v1\.Stack\b")),
     ("StackMember", re.compile(r"\bStackMember\b")),
     ("StackRole", re.compile(r"\bStackRole\b")),
+    (
+        "Workspace.dev",
+        re.compile(r"(?:\bWorkspace\s*\((?:[^()]|\([^()]*\))*\bdev\s*:|\bWorkspace\.dev\b)"),
+    ),
     ("Workspace.dev_edges", re.compile(r"\bdev_edges\b")),
     ("DevPlace", re.compile(r"\bDevPlace\b")),
     ("DevArgument", re.compile(r"\bDevArgument\b")),
     ("DevSdk", re.compile(r"\bDevSdk\b")),
     ("hirsel_stack_bind", re.compile(r"\bstack\s+bind\b")),
-    ("Deploy.serve", re.compile(r"\bDeploy\s*\([^)]*\bserve\s*:")),
+    ("Deploy.serve", re.compile(r"\bDeploy\s*\((?:[^()]|\([^()]*\))*\bserve\s*:")),
+    (
+        "Package.deploy_places",
+        re.compile(r"\bdeploy\s*:\s*Some\s*\(\s*Deploy\s*\((?:[^()]|\([^()]*\))*\bplaces\s*:"),
+    ),
 )
 
 LEGACY_FILES_TO_REMOVE: tuple[str, ...] = (
@@ -629,17 +541,33 @@ LEGACY_FILES_TO_REMOVE: tuple[str, ...] = (
     "crates/hirsel-cli-operator/src/operator_cli/stack_bind_law.rs",
 )
 
+DEFAULT_REMOVAL_SCAN_PATHS: tuple[str, ...] = (
+    "bench",
+    "tools",
+    "core/tools",
+    "core/programs",
+    "crates",
+    "editors",
+    "docs",
+)
+
 
 def scan_removal_sweep(
     repo_root: Path,
     *,
-    scan_paths: tuple[str, ...] = ("bench", "tools", "core/tools", "crates", "editors", "docs/spec"),
+    scan_paths: tuple[str, ...] = DEFAULT_REMOVAL_SCAN_PATHS,
     exclude_files: frozenset[str] = frozenset({
         "tools/tests/app_acceptance_fixtures.py",
+        "tools/tests/app_acceptance_workspaces.py",
         "tools/tests/test_app_acceptance_fixtures.py",
     }),
 ) -> dict[str, object]:
-    """Return a structured report of remaining legacy public author inputs and files."""
+    """Return a structured report of remaining legacy public author inputs and files.
+
+    Covers `bench`, `tools`, `core/tools`, `core/programs`, `crates` (including generated
+    help text such as `crates/hirsel-cli-args/src/help_text.rs`), `editors`, and `docs`
+    (including `docs/` top-level guides, specs, and generated `.txt`/`.json` help files).
+    """
     repo_root = Path(repo_root)
     existing_legacy_files = [
         rel for rel in LEGACY_FILES_TO_REMOVE if (repo_root / rel).exists()
@@ -655,7 +583,17 @@ def scan_removal_sweep(
             rel = file.relative_to(repo_root).as_posix()
             if rel in exclude_files:
                 continue
-            if file.suffix not in (".rs", ".py", ".hirsel", ".hcfg", ".md", ".json", ".mjs", ".sh"):
+            if file.suffix not in (
+                ".rs",
+                ".py",
+                ".hirsel",
+                ".hcfg",
+                ".md",
+                ".txt",
+                ".json",
+                ".mjs",
+                ".sh",
+            ):
                 continue
             try:
                 text = file.read_text(encoding="utf-8", errors="ignore")
