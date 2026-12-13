@@ -1,17 +1,11 @@
-//! Immutable linker input. Only the compiler that emits a changed member reads
-//! its object file. The next layout resolves its neighbors from these symbol and section rows.
 use super::*;
 use std::ops::Range;
 use std::sync::OnceLock;
 
-/// A decoded object member borrowing its section payloads directly from `raw`
-/// without per-section `Box<[u8]>` copies.
 pub struct LinkMember {
     pub(super) header: MemberHeader,
 }
 
-/// Compact object metadata retained across Pass 1 and Pass 2 of a streaming
-/// link without keeping raw section payload bytes resident in memory.
 pub(super) struct MemberHeader {
     pub(super) format: ObjectFormat,
     pub(super) arch: object::Architecture,
@@ -20,13 +14,8 @@ pub(super) struct MemberHeader {
     backing: Arc<dyn AsRef<[u8]> + Send + Sync>,
     symbols: Box<[Symbol]>,
     sections: Box<[Section]>,
-    /// Dense map from object section index to position in `sections`, or `u32::MAX`.
     section_map: Box<[u32]>,
-    /// What names the member's cells: the global names it defines, or its bytes
-    /// when it defines none. Member order never reaches it.
     pub(super) key: ContentHash,
-    /// The digest of the member's bytes, which settles a weak definition two
-    /// members of one key give.
     pub(super) digest: ContentHash,
 }
 
@@ -101,13 +90,10 @@ pub(super) struct Section {
     pub(super) address: u64,
     pub(super) align: u64,
     pub(super) size: u64,
-    /// Byte range inside the owning object's `raw` bytes, or the read error.
     pub(super) data: Result<Range<usize>, String>,
     pub(super) relocations: Box<[Reloc]>,
     pub(super) functions: Box<[Function]>,
     pub(super) displacements: OnceLock<Box<[(u64, u8)]>>,
-    /// Content digest for deduplicable private, zero-relocation read-only constant
-    /// sections (excluding ELF `SHF_MERGE`), computed in Pass 1 without retaining bytes.
     pub(super) dedup_digest: Option<ContentHash>,
 }
 
@@ -667,15 +653,12 @@ impl LinkMember {
         Self::read_backed(raw)
     }
 
-    /// Retain the object's byte owner, for example an immutable mapped pack entry.
     pub fn read_backed(raw: impl AsRef<[u8]> + Send + Sync + 'static) -> Result<Self, String> {
         let raw: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(raw);
         let header = MemberHeader::parse_with(raw.as_ref().as_ref(), Some(Arc::clone(&raw)))?;
         Ok(Self { header })
     }
 
-    /// Decode a batch of shared object buffers in parallel via `hirsel_guard::in_order`,
-    /// preserving input order and returning the first error in input order.
     pub fn read_all_shared(objects: Vec<Arc<[u8]>>) -> Result<Vec<Arc<Self>>, String> {
         if objects.len() <= 1 || hirsel_guard::jobs() <= 1 {
             return objects
@@ -748,8 +731,6 @@ impl LinkMember {
 }
 
 impl Section {
-    /// The band of a kept section. A slab host keeps its data writable, so a slab
-    /// link places writable data there too.
     pub(super) fn band(&self, object: usize, writable: bool) -> Result<Band, String> {
         match self.kind {
             SectionKind::Band(band) => Ok(band),

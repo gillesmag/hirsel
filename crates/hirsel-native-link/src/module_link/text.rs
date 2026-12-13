@@ -1,5 +1,3 @@
-//! Writable Pass-2 text. A retained edit layout stores its stub prefix and
-//! occupied sections consecutively. Relocations always use image addresses.
 use super::{Arch, Band, KeptSectionSpec};
 
 #[derive(Debug)]
@@ -7,7 +5,6 @@ pub(super) struct TextBuffer {
     arch: Arch,
     pub(super) len: usize,
     pub(super) bytes: Vec<u8>,
-    // (image start, packed start, length), in image order.
     extents: Vec<(usize, usize, usize)>,
 }
 
@@ -40,7 +37,6 @@ impl TextBuffer {
             size += *length;
         }
         let mut bytes = vec![0; size];
-        // Relocation overwrites every section. Only stubs have partial writes.
         fill_traps(
             arch,
             len,
@@ -80,7 +76,6 @@ impl TextBuffer {
     }
 }
 
-/// Match the dense image at any offset, including a partial final AArch64 word.
 fn fill_traps(arch: Arch, len: usize, start: usize, dst: &mut [u8]) {
     match arch {
         Arch::X86_64 => dst.fill(0xcc),

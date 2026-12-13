@@ -1,4 +1,3 @@
-//! Sealed foreign inputs and the definition facts checked before linking.
 use crate::{AdmissionError, ObjectKind};
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::{
@@ -42,7 +41,6 @@ pub fn elf_version(name: &[u8], macho: bool) -> (&[u8], Option<&[u8]>) {
 
 pub struct SealedArchive {
     file: hirsel_host_tools::SealedFile,
-    /// Its members are Mach-O objects, whose symbols carry a leading `_`.
     macho: bool,
     indexed: BTreeMap<Vec<u8>, IndexedSymbol>,
     pub members: Vec<Member>,
@@ -70,7 +68,6 @@ struct ArchiveRow {
 }
 
 impl ArchiveInputs {
-    /// The budget for reading these archives' definitions, bounded by their listed lengths.
     pub fn listed_budget(&self) -> DecodeBudget {
         let len = self
             .0
@@ -140,7 +137,6 @@ impl ArchiveInputs {
         self.1.insert(pin, artifact);
     }
 
-    /// The precompiled artifact of the contained module pinned `pin`.
     pub fn artifact(&self, pin: ContentHash) -> Option<&[u8]> {
         self.1.get(&pin).map(Vec::as_slice)
     }
@@ -208,7 +204,6 @@ struct IndexedSymbol {
 pub struct Member {
     pub name: String,
     symbols: Vec<Symbol>,
-    /// The global and weak symbols the member leaves undefined, in symbol order.
     pub imports: Vec<Import>,
     abi: Vec<Option<Vec<u8>>>,
     bad_feature: Option<String>,
@@ -242,16 +237,13 @@ impl ArchiveOrigin<'_> {
 /// platform's leading `_`, which diagnostics leave out.
 pub struct ForeignDefinitions<'a> {
     pub defined: BTreeMap<&'a [u8], ArchiveOrigin<'a>>,
-    /// Archive selections in module order, including separate rows for shared pins.
     pub rows: Vec<SelectedArchive<'a>>,
-    /// The imports no input read so far defines.
     pub unresolved: BTreeSet<&'a [u8]>,
     pub macho: bool,
 }
 
 pub type SelectedArchive<'a> = (&'a SealedArchive, ArchiveOrigin<'a>, &'a [String]);
 
-/// `symbol` as C names it: Mach-O symbols carry a leading `_`.
 pub fn c_name(symbol: &[u8], macho: bool) -> std::borrow::Cow<'_, str> {
     let symbol = if macho {
         symbol.strip_prefix(b"_").unwrap_or(symbol)
@@ -415,8 +407,6 @@ impl SealedArchive {
             return Err(bad_ar());
         }
         let indexed = ar.symbols().map_err(|_| bad_ar())?.ok_or_else(bad_ar)?;
-        // The member list lives while the members parse; the index and the
-        // parsed members are held by the sealed archive.
         let listing = budget.scratch();
         let mut objects = Vec::new();
         for member in ar.members() {
@@ -516,7 +506,6 @@ impl SealedArchive {
         path: Option<&str>,
     ) -> Result<(), AdmissionError> {
         let context = context(archive, &leaf.module, target, path);
-        // Mach-O names a C symbol with a leading `_`.
         let mangle = if self.macho { "_" } else { "" };
         for function in &leaf.functions {
             let symbol = format!("{}{}", leaf.symbols, function.identity.definition.0.name);

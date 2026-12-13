@@ -1,8 +1,3 @@
-//! Compact verified body summaries retained by a dev worker for its last admitted recipe.
-//! Decoded `Module` and `Annex` allocations are streamed per body under `budget.scratch()`
-//! and dropped after WF/slot/engine checks, except the decodes a next admission would
-//! otherwise read again: the Serve entry before its constants bind, and the bodies the
-//! binding checks open.
 use super::*;
 use crate::fast_map::FxHashMap;
 use hirsel_core_ir::release_recipe::BodyRef;
@@ -58,7 +53,6 @@ struct CachedInstalledBody {
     bytes_debit: usize,
 }
 
-/// Verified facts retained between builds or serving admissions in one dev session.
 #[derive(Default)]
 pub struct DevFrames {
     groups: FxHashMap<Key, Arc<CachedGroup>>,
@@ -67,19 +61,13 @@ pub struct DevFrames {
     bodies: FxHashMap<Key, Arc<CachedBody>>,
     installed_bodies: FxHashMap<PairKey, Arc<CachedInstalledBody>>,
     values: FxHashMap<Key, (ContentHash, ContentHash, StaticValue)>,
-    /// The exact recipe member table of each pack object whose chunk verified.
     packs: FxHashMap<Key, Arc<[PairKey]>>,
     /// The Serve entry as it decoded, before its constants bound.
     entry: Option<RetainedEntry>,
-    /// Bodies a binding check decoded, by body key, with the bytes each charged.
     decoded: FxHashMap<Key, (Arc<DecodedBody>, usize)>,
-    /// Constant-slot pairs whose slots bound these (claim, value object) rows
-    /// and whose bound body passed WF.
     bound: BTreeSet<BoundFact>,
 }
 
-/// A constant-slot pair, the (claim, value object) each slot binds in slot
-/// order.
 pub(super) type BoundFact = (PairKey, Vec<(ContentHash, ContentHash)>);
 
 #[derive(Clone)]
@@ -87,7 +75,6 @@ struct RetainedEntry {
     pair: PairKey,
     body: Arc<DecodedBody>,
     annex: Arc<Annex>,
-    /// Bytes the full path's decode left absorbed into the request.
     bytes: usize,
 }
 
@@ -126,9 +113,6 @@ impl<'a> Frames<'a> {
         }
     }
 
-    /// A body a binding check opens: the previous frames' decode of the same
-    /// body, charged to `scratch` as its decode was, else `decode`'s, kept for
-    /// the next admission. A durable store's body is decoded again.
     pub(super) fn binding_body(
         &mut self,
         pair: &BodyRef,
@@ -157,8 +141,6 @@ impl<'a> Frames<'a> {
         Ok(body)
     }
 
-    /// The bound fact of a constant-slot pair, carried forward when the
-    /// previous frames hold it: its slots bind as before and need no decode.
     pub(super) fn bound_before(&mut self, fact: &BoundFact) -> bool {
         let hit = self
             .previous
@@ -268,8 +250,6 @@ impl<'a> Frames<'a> {
         }
         hirsel_meter::trace::count("admission pairs decoded", 1);
 
-        // Stream-verify this body under a per-body scratch debit. Everything except the
-        // compact summary (and the single Serve entry) is dropped and refunded on exit.
         let wire_scratch = budget.scratch();
         let bytes = load(ObjectKind::Body, &pair.body, &wire_scratch).map_err(|e| {
             e.with_limit_context(Some(root), Some(ObjectKind::Body), Some(pair.body.hash))
@@ -563,11 +543,6 @@ impl<'a> Frames<'a> {
             .is_some_and(|body| body.wf_ok)
     }
 
-    /// The previous facts for `pair` when they replay without decoding: an
-    /// unchanged body and annex that passed WF under coverage that still
-    /// holds. A constant-slot body's facts precede its binding, which
-    /// [`Frames::bound_before`] replays. The Serve entry replays only from
-    /// its retained decode.
     fn reusable(&self, pair: &BodyRef) -> Option<&'a Arc<CachedBody>> {
         let prior = self.previous?;
         let pair_key = (key(&pair.body), key(&pair.annex));
@@ -578,8 +553,6 @@ impl<'a> Frames<'a> {
             .then_some(cached)
     }
 
-    /// Ask the engine the remembered questions of `pair` in body order and
-    /// carry its facts into the next frames.
     #[allow(clippy::too_many_arguments)]
     fn replay(
         &mut self,
@@ -636,8 +609,6 @@ impl<'a> Frames<'a> {
         })
     }
 
-    /// The member table of a pack whose `members` are recipe body indices, when
-    /// these frames retain facts.
     pub(super) fn pack_table(&self, recipe: &Recipe, members: &[usize]) -> Option<Arc<[PairKey]>> {
         self.previous?;
         Some(
@@ -653,11 +624,6 @@ impl<'a> Frames<'a> {
         )
     }
 
-    /// Replay every member of `pack` when the previous frames verified this
-    /// exact object with this exact member table and every member replays.
-    /// Equal pack bytes decode to the same rows, so Extra, Missing and annex
-    /// hash refusals cannot differ from the verified chunk's. A durable pack is
-    /// read and hash-checked first. Returns None to take the full path.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn replay_pack(
         &mut self,
@@ -719,7 +685,6 @@ impl<'a> Frames<'a> {
         Ok(true)
     }
 
-    /// Remember the member table of a pack whose chunk verified.
     pub(super) fn record_pack(&mut self, pack: &ObjectRef, table: Arc<[PairKey]>) {
         self.next.packs.insert(key(pack), table);
     }
@@ -916,8 +881,6 @@ fn cap_fx_rows<K: Eq + std::hash::Hash, V>(rows: &mut FxHashMap<K, V>, cap: usiz
 }
 
 impl DevFrames {
-    /// Keep at most [`GENERATION_ROWS`] rows of each
-    /// replay table.
     pub(super) fn capped(mut self) -> Self {
         cap_fx_rows(&mut self.groups, GENERATION_ROWS);
         cap_fx_rows(&mut self.bodies, GENERATION_ROWS);
@@ -937,8 +900,6 @@ impl DevFrames {
 /// reuses at most this many of each, and makes the rest again.
 pub const GENERATION_ROWS: usize = 1 << 16;
 
-/// Keep the first `cap` rows of a generation table by key, dropping the
-/// rest: a dropped row is made again when a later build needs it.
 pub fn cap_rows<K: Ord, V>(rows: &mut std::collections::BTreeMap<K, V>, cap: usize) {
     while rows.len() > cap {
         rows.pop_last();

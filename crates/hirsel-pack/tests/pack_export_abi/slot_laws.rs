@@ -1,10 +1,5 @@
 use super::*;
 
-// ============================================================================
-// LAW 3: Same-carrier wrong signature + `waits` mismatch -> `NoEntry` with
-//        installed image count and slab bytes strictly unchanged.
-// ============================================================================
-
 #[test]
 fn law_3_same_carrier_wrong_signature_and_waits_mismatch_leave_slab_unchanged_on_both_backends() {
     let _alone = alone();
@@ -81,7 +76,6 @@ pub fn load_and_call_both(
             ],
             backend,
         );
-        // Admit callee_mod ONLY into the binding table — do NOT load it yet!
         loader.admit_module(&callee_mod.bytes).unwrap();
         loader.admit_module(&caller_mod.bytes).unwrap();
 
@@ -90,8 +84,6 @@ pub fn load_and_call_both(
         let waits_as_sync_code = caller_mod.load_raw(loader, "try_waits_as_sync");
         let both_code = caller_mod.load_raw(loader, "load_and_call_both");
 
-        // Snapshot installed bytes and image count (only `caller_mod` is installed;
-        // `callee_mod` is admitted but NOT yet published).
         let before_installed = loader.installed();
         let before_images = loader.live_images();
         assert_eq!(before_images, 1, "{backend:?}: only caller_mod installed");
@@ -124,7 +116,6 @@ pub fn load_and_call_both(
 
         let st = run_in_worker(1 << 20, |ctx| {
             let mut out = 0u64;
-            // 1. Same-carrier wrong nominal type (`Right` vs `Left`) -> NoEntry, zero publication.
             assert_eq!(
                 unsafe { wrong_nom(ctx, &mut out, loader_id, &callee_key, &sync_id) },
                 0
@@ -139,7 +130,6 @@ pub fn load_and_call_both(
                 "{backend:?}: wrong nominal type must not publish image"
             );
 
-            // 2. `waits` mismatch (requesting `waits` on sync entry) -> NoEntry, zero publication.
             out = 0;
             assert_eq!(
                 unsafe { sync_as_waits(ctx, &mut out, loader_id, &callee_key, &sync_id) },
@@ -152,7 +142,6 @@ pub fn load_and_call_both(
                 "{backend:?}: waits mismatch must not publish image"
             );
 
-            // 3. `waits` mismatch (requesting sync on `waits` entry) -> NoEntry, zero publication.
             out = 0;
             assert_eq!(
                 unsafe { waits_as_sync(ctx, &mut out, loader_id, &callee_key, &waits_id) },
@@ -165,7 +154,6 @@ pub fn load_and_call_both(
                 "{backend:?}: sync mismatch must not publish image"
             );
 
-            // 4. Absent entry identity -> NoEntry, zero publication.
             out = 0;
             assert_eq!(
                 unsafe { waits_as_sync(ctx, &mut out, loader_id, &callee_key, &absent_id) },
@@ -178,7 +166,6 @@ pub fn load_and_call_both(
                 "{backend:?}: absent id must not publish image"
             );
 
-            // 5. Valid matching signatures load, run, and produce exact results (41 and 42).
             out = 0;
             assert_eq!(
                 unsafe { call_both(ctx, &mut out, loader_id, &callee_key, &sync_id, &waits_id) },
@@ -198,12 +185,6 @@ pub fn load_and_call_both(
     }
 }
 
-// ============================================================================
-// LAW 4: `code.slot`, `code.activate` (`WrongPool`, `Stale`, valid swap),
-//        `code.dispatch` (`Empty`, hit, miss), reflection, and pinning across
-//        nested calls, unwind, task suspension / worker migration, and Unit end.
-// ============================================================================
-
 #[test]
 fn law_4_slot_activate_dispatch_and_pinning_on_both_backends() {
     crate::host_pool::in_child(
@@ -212,7 +193,6 @@ fn law_4_slot_activate_dispatch_and_pinning_on_both_backends() {
     );
 }
 
-/// `run_unit_end_pinning` spawns a Unit, so each backend runs on an untied pool.
 fn law_4() {
     let _alone = alone();
     let (loader_a, id_a) = primary_loader();
@@ -504,7 +484,6 @@ fn unit_local(take x: u64) -> u64 waits {
         let id_unit = v1_mod.entry_identity("unit_body").0;
 
         let (results, received) = std::sync::mpsc::channel();
-        // Each pool's workers exit, dropping their dispatch tables, before reclaim.
         let st = hirsel_rt_kernel::units::HostPool::scope(2, 128 << 20, |pool| {
             let execution = Arc::new(Execution::contained());
             let ended = crate::host_pool::admit(pool, &execution, 2 << 20, move |ctx| {
@@ -574,7 +553,6 @@ fn unit_local(take x: u64) -> u64 waits {
             unit_res.1
         );
 
-        // Drop all handles; the pool's tables went with its workers -> 100% of RX reclaims cleanly!
         drop(slot_fn_code);
         drop(suspend_fn_code);
         drop(unit_fn_code);
@@ -618,7 +596,6 @@ pub fn invoke(l: Loader, key: Inline[u8,32], id: Inline[u8,32]) -> u32 {
             *const [u8; 32],
             *const [u8; 32],
         ) -> u8;
-        // PACK-15 passes the loader word and two inline arrays to the checked adapter.
         let invoke: Invoke = unsafe { std::mem::transmute(code.entry()) };
         assert_eq!(
             run_in_worker(1 << 20, |ctx| {

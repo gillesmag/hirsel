@@ -1,6 +1,3 @@
-//! The geometry of a module file: every section's capacity, its partitions, the
-//! file offsets they give and the block table that binds their bytes.
-
 use crate::{ENTRY, FIXUP, HEADER, IMPORT, MAGIC, Malformed, SECTIONS, SLOTS, SPAN};
 use hirsel_core_ids::ContentHash;
 
@@ -94,8 +91,6 @@ impl Density {
         }
     }
 
-    /// The capacity a section or table of `count` records gets: exactly `count`
-    /// packed, else the power of two at least twice `count` and at least `floor`.
     pub fn capacity(self, count: usize, floor: usize) -> usize {
         match self {
             Self::Packed => count,
@@ -133,7 +128,6 @@ impl SectionId {
         Self::Sites,
     ];
 
-    /// Bytes per record.
     pub(crate) const fn record(self) -> usize {
         match self {
             Self::Imports => IMPORT,
@@ -144,7 +138,6 @@ impl SectionId {
         }
     }
 
-    /// The least capacity of an edit-density section, in records.
     pub(crate) const fn floor(self) -> usize {
         match self {
             Self::Imports | Self::Entries | Self::Spans => 8,
@@ -168,12 +161,9 @@ impl SectionId {
     }
 }
 
-/// The byte placement of every partition of one partitioned section.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PartLayout {
-    /// For each partition `p`, `(offset_in_section, slot_bytes)`.
     pub(crate) parts: Vec<(usize, usize)>,
-    /// Unquantized bytes used by the partition tables.
     pub(crate) used: usize,
 }
 
@@ -208,17 +198,12 @@ fn robin_hood_slots(homes: &[usize], cap: usize) -> Vec<usize> {
         .collect()
 }
 
-/// A section or partition: its capacity and the records it holds.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Part {
     pub cap: u32,
     pub count: u32,
 }
 
-/// Every section's capacity. The text and data bands are their own length; each
-/// other section holds records up to a capacity the density fixes. Text fixups,
-/// spans and names have one partition per text block, data fixups one per data
-/// block, and a record lives in the partition of the block its offset falls in.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Geometry {
     pub density: Density,
@@ -234,18 +219,15 @@ pub struct Geometry {
     pub data_fixups: Vec<Part>,
 }
 
-/// One entry of a module's block table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Block {
     pub section: SectionId,
     pub index: u32,
-    /// The block's offset in the file.
     pub offset: u64,
     pub len: u32,
     pub digest: ContentHash,
 }
 
-/// The digest of one block's bytes, bound to where it sits.
 pub(crate) fn block_digest(
     section: SectionId,
     index: u32,
@@ -264,12 +246,10 @@ pub(crate) fn block_digest(
     )
 }
 
-/// The module digest from the head, the geometry and the block table's Merkle root.
 pub(crate) fn composed(front: &[u8], table: &[u8]) -> ContentHash {
     composed_root(front, crate::merkle::merkle_root(table))
 }
 
-/// The module digest from the head, the geometry and a precomputed block-table root.
 pub(crate) fn composed_root(front: &[u8], root: ContentHash) -> ContentHash {
     ContentHash::of_parts("hirsel.mod.v2", [front, &root.0])
 }
@@ -289,7 +269,6 @@ pub(crate) fn blocks_of(len: usize) -> usize {
 }
 
 impl Geometry {
-    /// Capacities for these counts.
     pub(crate) fn new(
         density: Density,
         text: usize,
@@ -328,7 +307,6 @@ impl Geometry {
         10 + 6 * self.text_fixups.len() + 2 * self.data_fixups.len()
     }
 
-    /// The geometry's bytes in the file, zero padded to eight.
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity((4 * self.words()).next_multiple_of(8));
         let mut word = |w: u32| out.extend_from_slice(&w.to_le_bytes());
@@ -402,7 +380,6 @@ impl Geometry {
         Ok(geometry)
     }
 
-    /// The partitions of a partitioned section.
     pub(crate) fn parts(&self, id: SectionId) -> &[Part] {
         match id {
             SectionId::TextFixups => &self.text_fixups,
@@ -527,7 +504,6 @@ impl Geometry {
         }
     }
 
-    /// The file's layout: where the table and each section start, and its length.
     pub fn file(&self) -> File {
         let front = HEADER + (4 * self.words()).next_multiple_of(8);
         let blocks: usize = SectionId::ALL
@@ -558,13 +534,10 @@ impl Geometry {
     }
 }
 
-/// Where the parts of a module file lie.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct File {
-    /// The head and geometry's length; the block table follows them.
     pub front: usize,
     pub blocks: usize,
-    /// Each section's file offset and unpadded length.
     pub sections: [(usize, usize); SECTIONS],
     pub len: usize,
 }
@@ -589,7 +562,6 @@ impl File {
     }
 }
 
-/// The record counts the writer fixes capacities for.
 pub(crate) struct Counts {
     pub imports: usize,
     pub entries: usize,
@@ -601,14 +573,11 @@ pub(crate) struct Counts {
     pub data_fixups: Vec<usize>,
 }
 
-/// The head's geometry length and block count.
 pub(crate) fn front_lengths(head: &[u8]) -> (usize, usize) {
     let word = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().unwrap()) as usize;
     (word(128), word(132))
 }
 
-/// The geometry and file layout the front of a module gives, checked against its
-/// head.
 pub(crate) fn read_front(front: &[u8]) -> Result<(Geometry, File), Malformed> {
     let header = crate::Header::read(front)?;
     let (geometry_len, blocks) = front_lengths(front);

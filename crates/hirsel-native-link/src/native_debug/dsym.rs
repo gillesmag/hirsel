@@ -1,15 +1,9 @@
-//! The detached DWARF of a Mach-O release image as a `.dSYM` bundle, where
-//! `lldb` and Apple's tools look with no configuration: an `MH_DSYM` file with
-//! the image's `LC_UUID`, its segment layout without file contents, and the
-//! DWARF in a `__DWARF` segment. ld64 copies no DWARF into an image and the
-//! recipe passes `-S`, so there is no debug map and no `dsymutil`.
 use object::{Object as _, ObjectSection as _};
 use std::{
     io,
     path::{Path, PathBuf},
 };
 
-/// `NAME.dSYM/Contents/Resources/DWARF/NAME` for the image at `image`.
 pub(super) fn path(image: &Path) -> PathBuf {
     let name = image.file_name().unwrap_or_default();
     let mut bundle = image.as_os_str().to_owned();
@@ -19,7 +13,6 @@ pub(super) fn path(image: &Path) -> PathBuf {
         .join(name)
 }
 
-/// The `MH_DSYM` file of `image` carrying `debug`'s DWARF.
 pub fn file(image: &[u8], debug: &[u8]) -> io::Result<Vec<u8>> {
     use object::LittleEndian as LE;
     use object::macho::MachHeader64;
@@ -42,7 +35,6 @@ pub fn file(image: &[u8], debug: &[u8]) -> io::Result<Vec<u8>> {
         match command.variant().map_err(io::Error::other)? {
             LoadCommandVariant::Uuid(command) => uuid = Some(command.uuid),
             LoadCommandVariant::Segment64(segment, _) if segment.name() != b"__LINKEDIT" => {
-                // The layout without its contents: no file range anywhere.
                 let mut raw = command.raw_data().to_vec();
                 raw[40..56].fill(0);
                 for section in 0..segment.nsects.get(LE) as usize {
@@ -93,7 +85,6 @@ pub fn file(image: &[u8], debug: &[u8]) -> io::Result<Vec<u8>> {
     let u32le = |out: &mut Vec<u8>, value: u32| out.extend_from_slice(&value.to_le_bytes());
     let u64le = |out: &mut Vec<u8>, value: u64| out.extend_from_slice(&value.to_le_bytes());
     u32le(&mut out, MH_MAGIC_64);
-    // cputype and cpusubtype, as the image states them.
     out.extend_from_slice(&image[4..12]);
     u32le(&mut out, MH_DSYM);
     u32le(&mut out, 2 + segments.len() as u32);
@@ -113,7 +104,6 @@ pub fn file(image: &[u8], debug: &[u8]) -> io::Result<Vec<u8>> {
     u64le(&mut out, size.next_multiple_of(PAGE));
     u64le(&mut out, data_start);
     u64le(&mut out, size);
-    // maxprot and initprot: read, write, execute; read, write.
     u32le(&mut out, 7);
     u32le(&mut out, 3);
     u32le(&mut out, dwarf.len() as u32);
@@ -124,7 +114,6 @@ pub fn file(image: &[u8], debug: &[u8]) -> io::Result<Vec<u8>> {
         u64le(&mut out, base + at);
         u64le(&mut out, len);
         u32le(&mut out, (data_start + at) as u32);
-        // align, reloff, nreloc, flags, reserved1-3.
         for word in [0, 0, 0, S_ATTR_DEBUG, 0, 0, 0] {
             u32le(&mut out, word);
         }
@@ -143,7 +132,6 @@ fn section_name(name: &str) -> [u8; 16] {
     field
 }
 
-/// A `.debug_aranges` section for every unit in `sections` (Mach-O names).
 fn address_ranges(sections: &[([u8; 16], &[u8])]) -> Option<Vec<u8>> {
     use gimli::{EndianSlice, LittleEndian};
     let find = |name: &str| {
@@ -169,8 +157,6 @@ fn address_ranges(sections: &[([u8; 16], &[u8])]) -> Option<Vec<u8>> {
                 tuples.push((range.begin, range.end - range.begin));
             }
         }
-        // A DWARF32 set: a 12-byte header padded to 16, then the tuples and
-        // a terminating pair.
         let length = 12 + tuples.len() * 16 + 16;
         out.extend_from_slice(&(length as u32).to_le_bytes());
         out.extend_from_slice(&2u16.to_le_bytes());

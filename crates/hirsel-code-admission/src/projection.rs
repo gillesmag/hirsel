@@ -1,4 +1,3 @@
-//! Project each verified export onto the groups retained by its executable image.
 use super::*;
 
 pub(super) fn check_adapter(
@@ -99,9 +98,6 @@ pub(super) fn export_groups(
     Ok(exports)
 }
 
-// Record each internal edge when resolving the member's slots. The forward and
-// reverse searches then prove strong connectivity without decoding an edge again.
-// The edges of one group are given back when the next group is walked.
 pub(super) struct InternalEdges<'b> {
     forward: Vec<Vec<usize>>,
     reverse: Vec<Vec<usize>>,

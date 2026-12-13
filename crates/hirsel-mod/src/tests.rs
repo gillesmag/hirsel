@@ -13,8 +13,6 @@ fn put(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-// The hand layout of `sample` from the v2 tables: the 136-byte head, eighteen geometry
-// words, eight block digests, then each section padded to eight bytes.
 const GEOMETRY: usize = 136;
 const TABLE: usize = GEOMETRY + 18 * 4;
 const TEXT: usize = TABLE + 8 * 32;
@@ -27,7 +25,6 @@ const SPANS: usize = ENTRIES + 80;
 const NAMES: usize = SPANS + 16;
 const END: usize = NAMES + 8;
 
-/// The digest of one block, restated from the format.
 fn block(section: u32, offset: usize, bytes: &[u8]) -> [u8; 32] {
     ContentHash::of_parts(
         "hirsel.mod.v2.block",
@@ -42,7 +39,6 @@ fn block(section: u32, offset: usize, bytes: &[u8]) -> [u8; 32] {
     .0
 }
 
-/// Write the block table of a module with `sample`'s layout.
 fn seal(b: &mut [u8]) {
     let blocks = [
         (0, TEXT, DATA),
@@ -60,8 +56,6 @@ fn seal(b: &mut [u8]) {
     }
 }
 
-/// One packed x86-64 Linux module laid out by hand: 16 bytes of text, the import
-/// slots and one data word, row 7 imported, one fixup each way, one entry named `f`.
 fn sample() -> Vec<u8> {
     let mut b = vec![0u8; END];
     b[..8].copy_from_slice(b"HIRMOD\0\x03");
@@ -74,8 +68,6 @@ fn sample() -> Vec<u8> {
     put(&mut b, 124, 64);
     put(&mut b, 128, 72);
     put(&mut b, 132, 8);
-    // text, data; imports, entries, cfi and sites; text block 0's fixups, spans and
-    // names; data block 0's fixups. Packed, each capacity is its count.
     let words = [
         16,
         SLOTS as u32 + 8,
@@ -181,26 +173,17 @@ fn the_writer_and_reader_agree_with_the_specified_layout() {
     );
     assert_eq!(module.entry(&ContentHash([0x12; 32])), None);
     assert_eq!(module.spans().collect::<Vec<_>>(), [(image.spans[0], "f")]);
-    // The module digest composes the head, the geometry and the block table's Merkle root.
     let root = crate::merkle::merkle_root(&bytes[TABLE..TEXT]);
     let composed = ContentHash::of_parts("hirsel.mod.v2", [&bytes[..TABLE], &root.0]);
     assert_eq!(crate::digest(&bytes), composed);
     assert_eq!(crate::named(&bytes[..]).unwrap().1, composed);
 }
 
-/// Edit density leaves every table at least half free: capacities are the powers
-/// of two at least twice each count and at least each section's floor, partitioned
-/// sections give each partition up to its primary capacity a fixed slot and place
-/// overflow partitions in per-capacity Robin Hood tables, and side-table sections
-/// and the table-to-text boundary are quantized to powers of two.
 #[test]
 fn an_edit_density_module_has_the_capacities_its_counts_give() {
     let mut edit = image();
     edit.header.density = Density::Edit;
     let bytes = edit.encode();
-    // Front 208 and ten blocks (table ends at 528 -> text starts at 2048);
-    // text 16, data SLOTS + 8, imports 32, text fixups 2048, data fixups 1024,
-    // entries 640->1024, spans 4096, names 4096, cfi 256, sites 256.
     let text = 2048;
     let fixups = text + 16 + SLOTS + 8 + 32;
     assert_eq!(
@@ -214,11 +197,9 @@ fn an_edit_density_module_has_the_capacities_its_counts_give() {
         file.sections[crate::SectionId::TextFixups as usize].0,
         fixups
     );
-    // A record past its partition's count, inside its primary slot.
     let mut padded = bytes.clone();
     padded[fixups + 16 + 4] = Kind::Rel32Data as u8;
     assert_eq!(Module::parse(&padded).err(), Some(Malformed::TextFixups));
-    // Nonzero byte in the table-to-text gap is refused by both parse and digest.
     let mut gap = bytes.clone();
     gap[file.front + 32 * file.blocks] = 1;
     assert_eq!(Module::parse(&gap).err(), Some(Malformed::Sections));
@@ -226,12 +207,10 @@ fn an_edit_density_module_has_the_capacities_its_counts_give() {
         crate::digest(&gap),
         ContentHash::of_parts("hirsel.mod.v2.malformed", [&gap[..]])
     );
-    // Nonzero byte in a quantized section's tail (Entries 640..1024).
     let entries_off = file.sections[crate::SectionId::Entries as usize].0;
     let mut tail = bytes.clone();
     tail[entries_off + 900] = 1;
     assert_eq!(Module::parse(&tail).err(), Some(Malformed::Entries));
-    // A count over its capacity, and a capacity the count does not give.
     for (word, value) in [(11, 17), (10, 32), (2, 16)] {
         let mut geometry = bytes.clone();
         put(&mut geometry, GEOMETRY + 4 * word, value);
@@ -243,9 +222,6 @@ fn an_edit_density_module_has_the_capacities_its_counts_give() {
     }
 }
 
-/// Growing one partition across a power of two moves no later section and touches
-/// only its own partition's block inside the primary cap (1 block), or its vacated
-/// primary slot and overflow slot when crossing past `primary_cap` (<= 2 blocks).
 #[test]
 fn growing_a_partition_across_a_power_of_two_moves_no_later_section_or_other_class() {
     use crate::SectionId;
@@ -275,8 +251,6 @@ fn growing_a_partition_across_a_power_of_two_moves_no_later_section_or_other_cla
                 });
                 img.names.push(format!("fn_{b}_{i}"));
             }
-            // Partition 7 crosses primary_cap (128 -> 256, 64 -> 65 fixups) to test
-            // the primary-to-overflow transition as well as vacated-slot zero checking.
             let n_fixups = if b == 0 {
                 70
             } else if b == 7 {
@@ -312,7 +286,6 @@ fn growing_a_partition_across_a_power_of_two_moves_no_later_section_or_other_cla
     };
 
     let base = build(0, 0);
-    // Partition 5 crosses Spans cap 8 -> 16 (4 -> 5 spans) inside primary_cap: 1 block.
     let grown_spans = build(1, 0);
     let m_base = Module::parse(&base).unwrap();
     let m_spans = Module::parse(&grown_spans).unwrap();
@@ -345,8 +318,6 @@ fn growing_a_partition_across_a_power_of_two_moves_no_later_section_or_other_cla
         );
     }
 
-    // Partition 7 crosses TextFixups primary_cap 128 -> 256 (64 -> 65 fixups), leaving
-    // all later sections untouched and refusing any nonzero byte in its vacated primary slot.
     let grown_fixups = build(0, 1);
     let m_fixups = Module::parse(&grown_fixups).unwrap();
     assert_eq!(m_base.geometry().file(), m_fixups.geometry().file());
@@ -381,9 +352,6 @@ fn growing_a_partition_across_a_power_of_two_moves_no_later_section_or_other_cla
     }
 }
 
-/// Each fixup, span and name lives in the partition of the band block its offset
-/// falls in. Moving a record into the neighbouring partition keeps every byte in
-/// place and changes only the geometry's counts.
 #[test]
 fn a_record_in_the_wrong_partition_is_refused() {
     let moved = |image: Image, words: &[(usize, u32)]| {
@@ -401,13 +369,11 @@ fn a_record_in_the_wrong_partition_is_refused() {
         wide
     };
 
-    // Text block 1's fixup counted in block 0: words 10-11 and 16-17.
     let mut text = wide();
     text.text_fixups[0].site = BLOCK as u32 + 9;
     let words = [(10, 1), (11, 1), (16, 0), (17, 0)];
     assert_eq!(moved(text, &words), Some(Malformed::TextFixups));
 
-    // Block 1's span and name counted in block 0: words 12-15 and 18-21.
     let mut spans = wide();
     spans.spans = vec![
         Span {
@@ -432,7 +398,6 @@ fn a_record_in_the_wrong_partition_is_refused() {
     ];
     assert_eq!(moved(spans, &words), Some(Malformed::Spans));
 
-    // Data block 1's fixup counted in block 0: words 16-19 (one text block).
     let mut data = image();
     data.data = vec![0; BLOCK];
     data.data_fixups[0].site = BLOCK as u32 + 8;
@@ -442,8 +407,6 @@ fn a_record_in_the_wrong_partition_is_refused() {
 
 #[test]
 fn an_entry_descriptor_is_three_whole_words_of_data_past_the_import_slots() {
-    // 40 bytes past the slots: a descriptor's three words fit at the slots' end and
-    // 8 and 16 past it, and nowhere else.
     let described = |descriptor| {
         let mut image = image();
         image.data = vec![0; 40];
@@ -528,7 +491,6 @@ fn a_module_that_breaks_one_rule_is_refused() {
     trailing.extend_from_slice(&[0; 8]);
     assert_eq!(Module::parse(&trailing).err(), Some(Sections));
 
-    // Two fixups on one field, and two entries with one identity.
     let mut twice = image();
     twice.text_fixups.push(Fixup {
         site: 11,
@@ -539,7 +501,6 @@ fn a_module_that_breaks_one_rule_is_refused() {
     twice.entries.push(twice.entries[0]);
     assert_eq!(Module::parse(&twice.encode()).err(), Some(Entries));
 
-    // AArch64 text: an instruction field is a whole aligned instruction word.
     let mut arm = image();
     arm.header.target = Target::Aarch64Linux;
     arm.text_fixups[0] = Fixup {
@@ -555,9 +516,6 @@ fn a_module_that_breaks_one_rule_is_refused() {
     assert_eq!(Module::parse(&arm.encode()).err(), Some(TextFixups));
 }
 
-/// The block table binds every byte: a changed table entry, or a changed block
-/// under its old entry, gives no module's digest, and a changed block with a
-/// table to match gives another digest.
 #[test]
 fn a_tampered_block_table_fails_the_composed_digest() {
     let bytes = sample();
@@ -583,8 +541,6 @@ fn a_tampered_block_table_fails_the_composed_digest() {
     assert!(streamed(&body).is_err());
 }
 
-/// A file that refuses every write after the first at `cut`: a writer killed
-/// part way through.
 struct Cut {
     file: Cursor<Vec<u8>>,
     cut: u64,
@@ -619,9 +575,6 @@ impl ModuleFile for Cut {
     }
 }
 
-/// Written over a module of the same geometry, a module stores only the blocks
-/// that changed and ends with the bytes a fresh write gives, even over a write
-/// that was cut short.
 #[test]
 fn a_write_over_a_module_stores_only_the_changed_blocks() {
     let mut edited = image();
@@ -632,15 +585,12 @@ fn a_write_over_a_module_stores_only_the_changed_blocks() {
     assert_eq!((written.blocks, written.stored), (8, 1));
     assert_eq!(written.digest, crate::digest(file.get_ref()));
 
-    // A new geometry rewrites the file.
     let mut grown = edited.clone();
     grown.imports.push(9);
     let written = grown.clone().write_and_digest(&mut file).unwrap();
     assert_eq!(file.get_ref(), &grown.encode());
     assert_eq!(written.stored, written.blocks);
 
-    // At edit density a new record within its capacity changes a count in the
-    // geometry but moves no block, so only the imports block is stored again.
     let mut spaced = image();
     spaced.header.density = Density::Edit;
     let mut file = Cursor::new(spaced.clone().encode());
@@ -649,8 +599,6 @@ fn a_write_over_a_module_stores_only_the_changed_blocks() {
     assert_eq!(file.get_ref(), &spaced.encode());
     assert_eq!(written.stored, 1);
 
-    // Killed after storing the text block, before the table: the next write may
-    // not trust the old table.
     let mut cut = Cut {
         file: Cursor::new(sample()),
         cut: TEXT as u64,
@@ -662,7 +610,6 @@ fn a_write_over_a_module_stores_only_the_changed_blocks() {
     assert_eq!(file.into_inner(), sample());
 }
 
-/// A module comes off a socket: no prefix and no corrupted word may panic the reader.
 #[test]
 fn truncated_and_corrupted_modules_are_refused_without_a_panic() {
     let bytes = sample();
@@ -717,7 +664,6 @@ fn abi_revision_is_bumped_and_sites_section_is_validated() {
         assert_eq!(ROWS[idx as usize].1, crate::Class::Metered);
     }
 
-    // Valid sites table passes parsing.
     let encoded = source_positions::encode("line1\nline2\nfail");
     let sites = source_positions::encode_source_table(&[("app/main.hirsel", 1, &encoded, [0; 32])]);
     let mut good = image();
@@ -726,7 +672,6 @@ fn abi_revision_is_bumped_and_sites_section_is_validated() {
     let parsed = Module::parse(&raw).unwrap();
     assert_eq!(parsed.sites(), &sites[..]);
 
-    // Malformed sites tables are refused with Malformed::Sites.
     for bad_sites in [
         vec![1, 2, 3], // truncated header
         {
@@ -741,7 +686,6 @@ fn abi_revision_is_bumped_and_sites_section_is_validated() {
         {
             let mut v =
                 source_positions::encode_source_table(&[("a.hirsel", 1, &encoded, [0; 32])]);
-            // Corrupt path bytes to invalid UTF-8.
             v[8 + source_positions::SOURCE_ROW_BYTES] = 0xff;
             v
         },
@@ -784,9 +728,6 @@ enum Observed {
     Malformed(String),
 }
 
-/// The owner predicate of the module reader. Bytes the structural reader
-/// accepts go on to every checked view, and the writer must give the same
-/// bytes back for what the views hold.
 fn observe(bytes: &[u8]) -> Observed {
     let module = match Module::parse(bytes) {
         Ok(module) => module,
@@ -844,8 +785,6 @@ fn observe(bytes: &[u8]) -> Observed {
     Observed::Parsed(facts)
 }
 
-/// Discovery's entry to the owner predicate. `expect` is a declared status
-/// that the observation must also meet. Returns the observation.
 #[cfg(fuzzing)]
 fn discovered(input: &[u8], _schedule: usize, expect: Option<&str>) -> String {
     let observation = match observe(input) {
@@ -898,7 +837,6 @@ fn reviewed_module() {
             matches!(case.schedules.as_slice(), [one] if one.kind == "contiguous"),
             "{id}"
         );
-        // Two replays, each over its own copy of the bytes.
         let first = observe(&bytes.clone());
         assert_eq!(observe(&bytes.clone()), first, "{id}: replay");
         assert_eq!(first, case.expected, "{id}");
@@ -921,7 +859,6 @@ fn reviewed_module() {
             }
         }
     }
-    // One trusted product of each backend, and refusals of the structural reader.
     assert_eq!(products, ["cranelift", "llvm"]);
     assert!(refused > 0);
 }

@@ -193,15 +193,12 @@ fn compile_pack_target(
     }
 }
 
-/// A worker's stop diagnostic goes to the test's stderr, so a failed law names its cause.
 unsafe extern "C" fn report(_: *mut u8, text: *const u8, len: usize) {
     // SAFETY: the runtime passes `len` readable bytes.
     let text = unsafe { std::slice::from_raw_parts(text, len) };
     eprint!("{}", String::from_utf8_lossy(text));
 }
 
-/// Run `body` inside a real contained Hirsel worker with full `Context`, `Tasks`,
-/// stack, and payer limits.
 fn run_in_worker<F>(root_limit: u64, body: F) -> Result<u8, EndReason>
 where
     F: FnOnce(*mut Context) -> u8,

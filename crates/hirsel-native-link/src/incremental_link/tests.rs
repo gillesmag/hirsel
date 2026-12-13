@@ -22,7 +22,6 @@ fn assemble(dir: &Path, name: &str, source: &str) -> Vec<u8> {
     std::fs::read(output).unwrap()
 }
 
-/// The oracle: lld's own link of the objects.
 fn lld(dir: &Path, objects: &[&[u8]]) -> Vec<u8> {
     let paths: Vec<_> = objects
         .iter()
@@ -58,9 +57,6 @@ shared:
     .quad 7
 "#;
 
-/// A unit as the compiler emits one: code that references another object
-/// through a relaxable GOT load, read-only data named by a local symbol, a
-/// hidden debug symbol named by the unit's key, and a note outside memory.
 fn unit(constant: &str, data: u8, debug: char, note: u8) -> String {
     let key = debug.to_string().repeat(64);
     format!(
@@ -86,9 +82,6 @@ __hirsel_data_7:
     )
 }
 
-/// Law: a resident compiler's patched executable is lld's link of the same
-/// objects byte for byte, and an edit the patch cannot place is linked by
-/// lld again, after which edits patch over that link.
 #[test]
 fn a_patched_link_is_the_lld_link_of_the_edited_objects() {
     let dir = tempfile::tempdir().unwrap();
@@ -121,16 +114,12 @@ fn a_patched_link_is_the_lld_link_of_the_edited_objects() {
         }
     };
     step("cold", unit("movl $1, %eax", 5, 'a', 9), false);
-    // The constant, the data byte, the debug symbol's name and the note.
     step("constant", unit("movl $2, %eax", 6, 'b', 10), true);
     step("constant-again", unit("movl $3, %eax", 6, 'c', 10), true);
-    // A longer instruction moves everything after it.
     step("longer", unit("movabsq $3, %rax", 6, 'c', 10), false);
     step("after-fallback", unit("movabsq $4, %rax", 7, 'd', 11), true);
 }
 
-/// Plan both member edits, refuse a later member that grew, then link the
-/// earlier edit against the same remembered image before rearming with LLD.
 #[test]
 fn seeded_member_edits_match_lld_across_decline_retry_and_recovery() {
     use super::Decline;
@@ -228,8 +217,6 @@ fn seeded_member_edits_match_lld_across_decline_retry_and_recovery() {
             declines += 1;
         };
         decline(&mut linker, "late resize", &predecessor);
-        // Reuse the earlier edit from the declined pair and the unchanged
-        // right member. This also proves the first member was placeable.
         let retry = [Arc::clone(&resized[0]), Arc::clone(&both[1])];
         let retried = patch(&mut linker, "retry before LLD", &retry);
         decline(&mut linker, "resize after retry", &retried);
@@ -247,8 +234,6 @@ fn seeded_member_edits_match_lld_across_decline_retry_and_recovery() {
     }
 }
 
-/// A Cranelift unit with one static, `d0`, holding `byte`, which its
-/// function names; the function returns `value`.
 fn cranelift_unit(name: &str, byte: u8, value: u8) -> Vec<u8> {
     let text = format!(
         "core v1\nstatic d0 = align 1 hex {byte:02x}\nsig g0 = () -> (u64)\ninst n0 = app@1/main/{name} [] []\nfn f0 = n0 g0 {{\nb0():\n  v0: ptr(static d0) = static d0\n  v1: u64 = const {value}\n  return v1\n}}\n"
@@ -259,15 +244,11 @@ fn cranelift_unit(name: &str, byte: u8, value: u8) -> Vec<u8> {
         codegen: hirsel_core_ids::CodegenProfile::Dev,
         debug_lines: false,
     };
-    // As the driver keys a unit's object, by its content.
     hirsel_cranelift::core::emit_object(&module, &options, ContentHash::of_bytes(text.as_bytes()))
         .unwrap()
         .bytes
 }
 
-/// Law: two members whose statics share an index each place their own, so
-/// an edit to one member's static patches the image to lld's link of the
-/// edited objects instead of falling back to lld.
 #[test]
 fn an_edited_static_patches_beside_another_members_static_of_its_index() {
     let dir = tempfile::tempdir().unwrap();
@@ -298,10 +279,6 @@ fn an_edited_static_patches_beside_another_members_static_of_its_index() {
     assert!(patched == want, "the patched image is not lld's");
 }
 
-/// Law: the compiler defines each function weak under a name its body does
-/// not change, so a function-body edit patches the image to lld's link of
-/// the edited objects when lld keeps that slot's copy: two members, each the
-/// only definition of its function.
 #[test]
 fn a_function_body_edit_patches_the_weak_definition_lld_kept() {
     let dir = tempfile::tempdir().unwrap();
@@ -336,15 +313,10 @@ fn a_function_body_edit_patches_the_weak_definition_lld_kept() {
     assert_eq!(patched, 2, "a function-body edit fell back to lld");
 }
 
-/// `value` defined `bind` (`weak` or `globl`), returning `n`.
 fn defines_value(bind: &str, n: u8) -> String {
     format!(".text\n.{bind} value\nvalue:\n    movl ${n}, %eax\n    ret\n")
 }
 
-/// Law: lld keeps the first weak definition of a name, and a strong one over
-/// any weak one, from a slot or from an input outside the slots. An edit to
-/// a weak copy lld did not keep falls back to lld; patching it would write
-/// over the copy lld kept, whose bytes are the same.
 #[test]
 fn an_edited_weak_copy_lld_did_not_keep_falls_back() {
     let dir = tempfile::tempdir().unwrap();
@@ -355,8 +327,6 @@ fn an_edited_weak_copy_lld_did_not_keep_falls_back() {
         "main",
         ".text\n.globl start\nstart:\n    call value\n    ret\n",
     );
-    // Each case: the two members before and after the edit, and an object
-    // outside the slots.
     let cases = [
         ("second-weak", ["weak", "weak"], 1, None),
         ("second-strong", ["weak", "globl"], 0, None),
@@ -405,8 +375,6 @@ fn an_edited_weak_copy_lld_did_not_keep_falls_back() {
     }
 }
 
-/// lld's link of the objects as a development link makes it: collecting
-/// unreferenced sections, keeping `root`, and reporting what it removed.
 fn collecting_lld(dir: &Path, objects: &[&[u8]], root: &str) -> (Vec<u8>, Collection) {
     let paths: Vec<_> = objects
         .iter()
@@ -438,10 +406,6 @@ fn collecting_lld(dir: &Path, objects: &[&[u8]], root: &str) -> (Vec<u8>, Collec
     )
 }
 
-/// A unit with one function the entry calls, one nothing refers to, which
-/// names a static by a local symbol that carries the unit's key (as the
-/// compiler names one), and one that only the hidden global `root` names.
-/// The three functions' sections share one name, as the compiler's do.
 fn collected_unit(unused: u8, key: char, root: &str) -> String {
     format!(
         r#"
@@ -467,15 +431,6 @@ hirsel.core.static.{key}:
     )
 }
 
-/// Bug law: a development link collects unreferenced sections, and an edit
-/// to a function lld removed (its bytes, and the keyed local name of the
-/// static it reads) patches: the image is lld's collecting link of the
-/// edited objects, which holds nothing of that function. Red where the
-/// patch looks for the removed section in the image and falls back to lld
-/// on every edit of a unit that has one (09e1f2c9). A rename that moves a
-/// section out of or into what lld keeps is linked by lld: here the link
-/// keeps `rooted_a` by name (`--undefined`), so renaming its definition away
-/// removes the section and renaming it back restores it.
 #[test]
 fn an_edit_in_a_section_lld_collected_patches() {
     let dir = tempfile::tempdir().unwrap();
@@ -513,9 +468,7 @@ fn an_edit_in_a_section_lld_collected_patches() {
     };
     step("cold", collected_unit(1, 'a', "rooted_a"), false);
     step("removed", collected_unit(2, 'b', "rooted_a"), true);
-    // lld removes the rooted function's section once nothing keeps its name.
     step("unrooted", collected_unit(2, 'b', "rooted_b"), false);
     step("removed-again", collected_unit(3, 'c', "rooted_b"), true);
-    // And keeps it again under the name the link roots.
     step("rooted", collected_unit(3, 'c', "rooted_a"), false);
 }

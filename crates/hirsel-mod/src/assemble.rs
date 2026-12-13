@@ -1,7 +1,3 @@
-//! Admitting a module by its blocks: [`named`] reads the head and table a module
-//! claims, and [`assemble`] reads and checks only the blocks a verified base of
-//! the same pool does not already hold.
-
 use crate::geometry::{DIGEST, File, SectionId, block_digest, composed, front_lengths, read_front};
 use crate::{HEADER, Header, Malformed};
 use hirsel_core_ids::ContentHash;
@@ -9,10 +5,8 @@ use std::collections::HashMap;
 use std::io;
 use std::os::unix::fs::FileExt;
 
-/// Where a module's bytes are read from: a file at offsets, or bytes in memory.
 pub trait Source {
     fn len(&self) -> io::Result<u64>;
-    /// Fill `buf` with the bytes at `offset`.
     fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()>;
 }
 
@@ -49,14 +43,10 @@ impl Source for std::fs::File {
     }
 }
 
-/// Why [`assemble`] or [`named`] gave no module.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refused {
     Read(io::ErrorKind),
-    /// The bytes are no module.
     Malformed(Malformed),
-    /// The head and table compose to another digest, or a block disagrees with
-    /// its table entry.
     Digest,
 }
 
@@ -66,10 +56,8 @@ impl From<io::Error> for Refused {
     }
 }
 
-/// The checked head, geometry and table at the front of `source`.
 struct Front {
     header: Header,
-    /// The head and geometry.
     bytes: Vec<u8>,
     table: Vec<u8>,
     file: File,
@@ -136,13 +124,10 @@ impl std::fmt::Debug for Verified {
     }
 }
 
-/// What [`assemble`] did.
 #[derive(Debug)]
 pub struct Assembly {
     pub module: Verified,
-    /// The blocks read from the source and hashed.
     pub read: usize,
-    /// The blocks taken from the base.
     pub reused: usize,
 }
 
@@ -199,7 +184,6 @@ pub fn assemble(
             at += 1;
             continue;
         }
-        // One read for each run of blocks the base does not hold.
         let run = blocks[at..].iter().take_while(|block| !kept(block)).count();
         let from = blocks[at].0.2 as usize;
         let last = blocks[at + run - 1].0;
@@ -225,9 +209,6 @@ pub fn assemble(
     })
 }
 
-/// Blocks changed relative to an already-validated base file of identical geometry,
-/// allowing [`crate::Module::parse_incremental`] to skip re-validating clean partitioned
-/// sections.
 #[derive(Debug)]
 pub struct VerifiedDelta {
     pub(crate) changed_blocks: Vec<(SectionId, u32)>,
@@ -259,8 +240,6 @@ impl VerifiedFile {
     pub fn digest(&self) -> ContentHash {
         self.digest
     }
-    /// Record that the bytes in this backing file passed structural validation
-    /// (`Module::parse` or `Module::parse_incremental`).
     pub fn mark_validated(&mut self) {
         self.validated = true;
     }
@@ -275,16 +254,11 @@ impl std::fmt::Debug for VerifiedFile {
     }
 }
 
-/// What [`assemble_file`] did.
 #[derive(Debug)]
 pub struct FileAssembly {
     pub module: VerifiedFile,
-    /// The blocks read from the source and hashed.
     pub read: usize,
-    /// The blocks kept from the base file.
     pub reused: usize,
-    /// Present when `module` was assembled over a validated base with identical
-    /// geometry, naming every block whose bytes changed.
     pub delta: Option<VerifiedDelta>,
 }
 

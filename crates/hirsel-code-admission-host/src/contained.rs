@@ -1,4 +1,3 @@
-//! Admission and target precompilation of a pinned contained module.
 use hirsel_code_admission::{
     AdmissionError,
     foreign_header::{Abi, Argument, Return},
@@ -13,7 +12,6 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-/// FFI-15: the engine that precompiles for `target`, one per target.
 fn engine(target: Target) -> Result<&'static Engine, AdmissionError> {
     static ENGINES: OnceLock<Mutex<BTreeMap<&'static str, &'static Engine>>> = OnceLock::new();
     let mut engines = ENGINES.get_or_init(Default::default).lock().unwrap();

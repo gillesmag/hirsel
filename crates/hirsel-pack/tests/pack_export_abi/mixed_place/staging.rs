@@ -1,6 +1,3 @@
-//! The generated starter served from its Place module in a pool Execution, and
-//! switched to an edited release by its resident Runner (packing.md, "The host
-//! asks the resident Runner for the switch with two frames").
 use super::*;
 use hirsel_pack::packed_place::{
     HeadCheckout, PackedError, PackedImage, PackedPlace, PackedSlot, serving_launch,
@@ -11,7 +8,6 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-/// The starter's `PLACE_BYTES`.
 const N_PLACE: u64 = 16 << 20;
 const PAUSE_MS: u64 = 10_000;
 
@@ -22,8 +18,6 @@ struct Release {
     digest: [u8; 32],
 }
 
-/// Admits the one release in `code` and installs its module, as a pack host does
-/// under the installation the release was built against.
 fn admitted(installer: &hirsel_code::ServingInstaller, code: &Path, module: &Path) -> Release {
     use hirsel_core_driver::code_admission::{
         NativeSemantics, admit_local_installed, limits::local_admission_limits,
@@ -98,11 +92,9 @@ fn admitted(installer: &hirsel_code::ServingInstaller, code: &Path, module: &Pat
 
 #[derive(Debug, PartialEq, Eq)]
 enum Reply {
-    /// The staged activation and its Describe's image digest and revision.
     Staged(u64, Described),
     InstallRefused(u32, Vec<u8>),
     Refused(String),
-    /// The session task took the published generation's allocator and site lookup.
     Published,
     Other(u32),
 }
@@ -124,7 +116,6 @@ impl Host {
         self.0.write_all(&frame).unwrap();
     }
 
-    /// The Place's next answer, past write, wake and mailbox reports.
     fn answer(&mut self) -> Reply {
         loop {
             let frame = self.frame();
@@ -151,7 +142,6 @@ impl Host {
         }
     }
 
-    /// `HostStage` for `next`, to install over activation `activation` of `store`.
     fn stage(&mut self, next: &Release, store: (u64, u64), activation: u64, predecessor: &[u8]) {
         let mut w = Vec::new();
         let bytes = |w: &mut Vec<u8>, x: &[u8]| {
@@ -172,7 +162,6 @@ impl Host {
     }
 }
 
-/// The image digest and revision an encoded Describe names.
 type Described = (Vec<u8>, Vec<u8>);
 
 fn described(describe: &[u8]) -> Described {
@@ -335,18 +324,15 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
         let (mut activation, store) = (r.u64(), (r.u64(), r.u64()));
         let (_release, _ready_ns, _ingress_sockets, read) =
             (r.bytes(), r.u64(), r.u64(), r.bytes());
-        // The open reports the Describe of the release it serves.
         assert_eq!(
             described(&r.bytes()).1,
             first.recipe.factory.revision.0,
             "{}",
             said()
         );
-        // The Store read: its identity words, then the binding of its activation.
         let mut bound = read[20..52].to_vec();
         host.send(&4u32.to_le_bytes());
 
-        // A host that staged nothing gets `PlaceInstallRefused(InstallPlace)`.
         host.stage(&next, store, activation, &bound);
         assert_eq!(
             host.answer(),
@@ -355,17 +341,11 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
             said()
         );
 
-        // Each switch alternates the two releases. The predecessor drains until
-        // its Runner retires it after `HostPublished`; the host then reaps it, so
-        // the head holds only the serving generation and the next switch stages.
-        // Registration ids: the root is 1 and every stage takes the next one.
         let (mut serving_id, mut last_id) = (1, 1);
         let mut stale = bound.clone();
         stale[31] ^= 1;
         let mut root = Some(root);
         let mut current: Option<PackedPlace> = None;
-        // The published generation pins its own directory. A same-root Stage
-        // still checks the Store predecessor and can be abandoned independently.
         let same = PackedImage::live(installer, &first.recipe, ContentHash(first.digest))
             .unwrap()
             .unwrap();
@@ -384,8 +364,6 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
             let stage = |runtime: &mut ContainedWorker, head: &HeadCheckout| {
                 slot.stage_replacement(runtime, head, &to.image, to.plan.root_limit, N_PLACE)
             };
-            // A candidate staged over a binding the Store no longer holds is
-            // refused with the one it holds, and the current generation serves on.
             let refused =
                 stage(runtime, &head).unwrap_or_else(|e| panic!("switch {switch}: {e:?}"));
             last_id += 1;
@@ -415,7 +393,6 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
             );
             let published = staged.publish(runtime).unwrap();
             head = published.head_checkout();
-            // Until Runner retires the predecessor, the head holds two generations.
             assert_eq!(
                 stage(runtime, &head).err(),
                 Some(PackedError::Draining(serving_id)),
@@ -462,9 +439,6 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
         drop(current);
     })
     .unwrap();
-    // DRV-5 Ownership: the refused stages, the abandoned same-root candidate, the
-    // stale-predecessor handoffs and every retired predecessor left no orphan pin
-    // or owner. Once the releases give up their own images, the loader holds none.
     drop((first, next));
     loader.reclaim().unwrap();
     assert_eq!((loader.installed(), loader.live_images()), (0, 0));

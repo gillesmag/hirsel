@@ -1,4 +1,3 @@
-//! Bounded inventory of the externally stored recipe objects with exchange state.
 use crate::{
     AdmissionError, AdmissionLimits, Limit, LimitContext, ObjectKey, ObjectKind, charge_rows,
 };

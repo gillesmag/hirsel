@@ -1,9 +1,3 @@
-//! Run a Place's private activation and read the binding table it returns (PACK-17).
-//!
-//! The table is Hirsel's value. This host holds its storage and reaches it only
-//! through the three functions the image's directory names, so it never reads a
-//! guest layout. A stopped execution does not return here: its worker run reports
-//! the end.
 use hirsel_code::Bindings;
 use hirsel_mod::{BindingCandidate, BindingOperation};
 use hirsel_rt_kernel::Context;
@@ -16,7 +10,6 @@ type Activate = unsafe extern "C" fn(*mut Context, *mut u8, u64) -> u8;
 type Fact = unsafe extern "C" fn(*mut Context, *mut u64, *const u8, u64, u64) -> u8;
 type Release = unsafe extern "C" fn(*mut Context, *mut (), *mut u8) -> u8;
 
-/// Why registration refused, as the Place's `RegisterError` names it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RegisterRefusal {
     Full,
@@ -29,30 +22,20 @@ pub enum RegisterRefusal {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ActivationError {
-    /// Registration ran and refused. The refused table is already released.
     Refused(RegisterRefusal),
-    /// Hirsel code failed with this status; no table exists.
     Failed(u8),
-    /// The table broke its contract: an adapter the directory does not list, or a
-    /// fact outside its range.
     Contract,
-    /// The directory's table layout cannot be allocated.
     Layout,
 }
 
-/// Entry points resolved while the installation pins the image.
 pub(super) use hirsel_rt_host::runner_bindings::Adapters;
 
-/// One registration, in the order the Place made it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BoundRow {
     pub key: Vec<u8>,
-    /// The checked candidate this row's adapter descriptor names.
     pub candidate: BindingCandidate,
-    /// The adapter's address and its capture's, both owned by the table.
     pub(super) adapters: Adapters,
     pub capture: usize,
-    /// A query lends its registered Slots for this checkout.
     pub declarations: Option<std::num::NonZeroUsize>,
     pub bytes: u64,
     pub steps: u64,
@@ -150,7 +133,6 @@ impl Storage {
         unsafe { self.word(context, self.bindings.fact(), row, field) }
     }
 
-    /// Whether registration owns state beyond the checked adapter rows.
     pub(crate) unsafe fn keeps_registry(
         &self,
         context: *mut Context,

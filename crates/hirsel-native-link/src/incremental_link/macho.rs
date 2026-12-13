@@ -1,31 +1,3 @@
-//! The arm64 Mach-O resident link. An edit patches the image in place under
-//! the same rule as the ELF patch: every section keeps its size, and every
-//! relocation and symbol stays the same, except that a local name may change
-//! at the same length. Then no address moves. lld's layout, its branch
-//! thunks, stubs, chained fixups, `__LINKEDIT` tables and export trie all
-//! stay as they were, so the patch writes no branch island of its own.
-//!
-//! Two parts of the image are digests of the rest, and the patch derives
-//! them again as lld does (lld/MachO `Writer::writeUuid` and
-//! `CodeSignatureSection::writeHashes`):
-//! - `LC_UUID` is xxh3-64 over the xxh3-64 of each 1 MiB chunk of the image
-//!   and of the output's file name, `program`. The UUID field and the
-//!   signature's hash slots are zero while the chunks are hashed. Only the
-//!   chunks an edit touches are hashed again.
-//! - the ad-hoc signature's SHA-256 hash of each 4 KiB page below the
-//!   signature. Only the pages an edit or the new UUID touch are hashed
-//!   again.
-//!
-//! Every other byte of a patched image is the byte lld writes for the
-//! edited objects. The image is remembered only when a recomputed UUID and
-//! signature equal lld's own.
-//!
-//! lld splits a section at each symbol (`subsections_via_symbols`) and
-//! keeps one copy of a weak definition, dropping the pieces of the others.
-//! So each piece is placed by a symbol of its own that the image holds once,
-//! and a piece that defines a weak symbol is patched only when lld provably
-//! kept that piece's copy (`super::Previous::kept`). Any edit outside these
-//! rules is linked again by lld.
 use super::Edit;
 use rustc_hash::FxHashMap;
 use sha2::Digest as _;
@@ -108,8 +80,6 @@ impl Section {
         self.segname.split(|&b| b == 0).next() == Some(segment)
             && self.sectname.split(|&b| b == 0).next() == Some(section)
     }
-    /// A section whose bytes lld copies, cut at symbols, and relocates
-    /// only in its relocations' fields.
     fn patchable(&self) -> bool {
         self.flags & SECTION_TYPE == S_REGULAR
             && self.flags & S_ATTR_DEBUG == 0
@@ -134,7 +104,6 @@ impl Nlist {
     fn weak(&self) -> bool {
         self.desc & N_WEAK_DEF != 0
     }
-    /// Named across objects: an exported or private-extern symbol.
     fn exported(&self) -> bool {
         self.kind & N_EXT != 0 && self.kind & N_PEXT == 0
     }
@@ -145,15 +114,12 @@ fn private_label(name: &[u8]) -> bool {
     name.first().is_some_and(|&c| c == b'l' || c == b'L')
 }
 
-/// A little-endian arm64 64-bit Mach-O file of one file type.
 struct MachO<'a> {
     bytes: &'a [u8],
     flags: u32,
     sections: Vec<Section>,
-    /// symoff, nsyms, stroff, strsize.
     symtab: Option<(usize, usize, usize, usize)>,
     uuid: Option<usize>,
-    /// dataoff, datasize.
     signature: Option<(usize, usize)>,
     hints: u32,
 }
@@ -244,7 +210,6 @@ impl<'a> MachO<'a> {
         let data = table.get(symbol.strx as usize..)?;
         Some(&data[..data.iter().position(|&b| b == 0)?])
     }
-    /// Where the `len` bytes at image address `address` lie in the file.
     fn offset(&self, address: u64, len: u64) -> Option<usize> {
         self.sections.iter().find_map(|s| {
             (!s.zerofill() && address >= s.addr && address + len <= s.addr + s.size)
@@ -253,18 +218,13 @@ impl<'a> MachO<'a> {
     }
 }
 
-/// The parts of an image lld derives from the rest of it, and the chunk
-/// digests its UUID is made of.
 struct Seal {
     chunks: Vec<u64>,
     uuid: usize,
-    /// The signature's page hash slots, and the bytes they cover.
     slots: usize,
     limit: usize,
 }
 impl Seal {
-    /// The image's seal, when lld's algorithm gives back its UUID and its
-    /// signature exactly.
     fn of(image: &[u8]) -> Option<Self> {
         let file = MachO::parse(image, MH_EXECUTE)?;
         let uuid = file.uuid?;
@@ -310,8 +270,6 @@ impl Seal {
                 .all(|page| seal.page(image, page) == image[slots + page * HASH..][..HASH]);
         matches.then_some(seal)
     }
-    /// A chunk's digest as lld takes it: before the UUID and the page
-    /// hashes are written.
     fn chunk(&self, image: &[u8], n: usize) -> u64 {
         let range = n * CHUNK..((n + 1) * CHUNK).min(image.len());
         let blanks = [
@@ -333,7 +291,6 @@ impl Seal {
         }
         twox_hash::XxHash3_64::oneshot(&chunk)
     }
-    /// lld's `LCUuid::writeUuid`.
     fn uuid_bytes(&self) -> [u8; 16] {
         let mut hashes: Vec<u8> = self.chunks.iter().flat_map(|h| h.to_le_bytes()).collect();
         hashes.extend(twox_hash::XxHash3_64::oneshot(OUTPUT_NAME).to_le_bytes());
@@ -348,7 +305,6 @@ impl Seal {
         let start = page * PAGE;
         sha2::Sha256::digest(&image[start..(start + PAGE).min(self.limit)]).into()
     }
-    /// Derive the UUID and the page hashes again after `dirty` changed.
     fn reseal(&mut self, image: &mut [u8], dirty: &[(usize, usize)]) {
         let mut chunks: Vec<usize> = dirty
             .iter()
@@ -375,8 +331,6 @@ impl Seal {
     }
 }
 
-/// The image's symbols by name: how many share it and the last one's
-/// index; and how many share each string.
 struct Symbols {
     by_name: FxHashMap<Vec<u8>, (u32, usize)>,
     strings: FxHashMap<u32, u32>,
@@ -402,7 +356,6 @@ impl Symbols {
             stroff: file.symtab?.2,
         })
     }
-    /// The one defined image symbol named `name`.
     fn unique(&self, name: &[u8]) -> Option<&Nlist> {
         match self.by_name.get(name) {
             Some(&(1, n)) if self.symbols[n].defined() => Some(&self.symbols[n]),
@@ -411,15 +364,12 @@ impl Symbols {
     }
 }
 
-/// An arm64 Mach-O image the resident link patches.
 pub(super) struct Resident {
     seal: Seal,
     symbols: OnceCell<Option<Symbols>>,
 }
 
 impl Resident {
-    /// An image lld linked and signed, whose UUID and signature this module
-    /// derives exactly as lld did.
     pub(super) fn of(image: &[u8]) -> Option<Self> {
         Some(Self {
             seal: Seal::of(image)?,
@@ -429,9 +379,6 @@ impl Resident {
     pub(super) fn is_macho(image: &[u8]) -> bool {
         u32_at(image, 0) == Some(MH_MAGIC_64)
     }
-    /// The edits that turn `image`, linked with `old`, into lld's link with
-    /// `new` in its place. `kept` says whether lld kept this slot's
-    /// definition of a weak name.
     pub(super) fn edit(
         &self,
         image: &[u8],
@@ -464,17 +411,12 @@ impl Resident {
     }
 }
 
-/// One piece lld cuts a section into: a byte range of the section and the
-/// symbols in it.
 struct Piece {
     start: u64,
     end: u64,
     symbols: Vec<usize>,
 }
 
-/// The pieces of section `index`: cut at each symbol but an alternative
-/// entry when the object uses subsections via symbols, else one piece
-/// (lld/MachO `ObjFile::parseSymbols`).
 fn cut_section(file: &MachO<'_>, symbols: &[Nlist], index: usize) -> Vec<Piece> {
     let section = &file.sections[index];
     let mut own: Vec<usize> = (0..symbols.len())
@@ -541,9 +483,6 @@ fn place(
     })
 }
 
-/// The bytes of `object`'s section `index` that lld writes from its
-/// relocations rather than copies; None for a relocation this link does not
-/// patch around.
 fn fixed(object: &MachO<'_>, index: usize) -> Option<Vec<bool>> {
     let section = &object.sections[index];
     let mut fixed = vec![false; section.size as usize];
@@ -566,8 +505,6 @@ fn fixed(object: &MachO<'_>, index: usize) -> Option<Vec<bool>> {
     Some(fixed)
 }
 
-/// The global and weak names a Mach-O object defines, each with whether it
-/// is weak.
 pub(super) fn globals(object: &[u8]) -> Option<Vec<(&[u8], bool)>> {
     let file = MachO::parse(object, MH_OBJECT)?;
     file.symbols()?
@@ -689,7 +626,6 @@ fn edit(
                     d += 1;
                     continue;
                 }
-                // lld copied this byte from the old object.
                 if h != a[d] {
                     return None;
                 }

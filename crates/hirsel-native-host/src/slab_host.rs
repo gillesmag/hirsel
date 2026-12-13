@@ -1,12 +1,5 @@
-//! The slab host's process entry (Gavel CS-3). A development program is a slab image,
-//! delivered as a script that execs `HOST SCRIPT ARGS...`. The host maps the image
-//! at the offset recorded by the launcher prefix and binds its imports
-//! to this host's own definitions and runs the image's `main` as an executable would
-//! run it, with `ARGS` and the script's path as its name. The host's generated
-//! `main` passes the table of names it defines, sorted by name.
 use std::ffi::{CStr, c_char};
 
-/// One name the host defines.
 #[repr(C)]
 pub struct HostSymbol {
     name: *const u8,
@@ -20,7 +13,7 @@ type Main = unsafe extern "C" fn(i32, *const *const c_char) -> i32;
 const NOT_STARTED: i32 = 103;
 
 /// Written straight to fd 2, as the runtime's own stops are: a second caller of
-/// std's `Stderr` formatting changes how a release program inlines it (AWFY).
+/// std's `Stderr` formatting changes how a release program inlines it.
 fn refuse(reason: &str) -> i32 {
     use std::io::Write as _;
     use std::os::fd::FromRawFd as _;

@@ -1,16 +1,3 @@
-//! `.hirsel-mod` v2 (PACK-2): the pointer-free release image a pack host installs.
-//!
-//! [`Image`] is what a compiler writes and [`Module`] is what a host reads. A module
-//! arrives from a content store or a socket, so [`Module::parse`] checks every length,
-//! offset, count, kind and identifier before a loader uses it.
-//!
-//! A module is a head, its [`Geometry`], a block table and the sections. The geometry
-//! fixes every section's capacity, so a section that changes within its capacity moves
-//! nothing after it. Fixups, spans and names are partitioned by the 64 KiB band block
-//! their offset falls in. The block table holds a digest of each [`BLOCK`] of each
-//! section, bound to its section, index, file offset and length, and the module digest
-//! composes the head, geometry and table ([`digest`]).
-
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{Arch, Target};
 
@@ -42,16 +29,12 @@ hirsel_guard::install!();
 mod tests;
 
 pub const MAGIC: [u8; 8] = *b"HIRMOD\0\x03";
-/// The fixed head: the header fields, then the geometry's byte length and the
-/// block count.
 pub const HEADER: usize = 136;
 pub const SECTIONS: usize = 10;
 /// The import slots at the start of every module's data: the slot of row `r` is the
 /// word at `8 * r`, so the prefix is a runtime ABI constant.
 pub const SLOTS: usize = 8 * ROWS.len();
-/// Request tape recording instrumentation in module code.
 pub const RECORDING: u64 = 1;
-/// All policy bits in a module header.
 pub const POLICY: u64 = RECORDING;
 pub const NO_DESCRIPTOR: u32 = u32::MAX;
 /// The fixed words of a PROG-9 descriptor in a module's data: the distance from the
@@ -65,7 +48,6 @@ pub(crate) const ENTRY: usize = 80;
 /// A span's start and length, and the end of its name in its partition's names.
 pub(crate) const SPAN: usize = 12;
 
-/// An import row's class. A loader's mask is a set of these (PACK-7).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum Class {
@@ -78,14 +60,11 @@ pub enum Class {
     Launch = 6,
 }
 
-/// A set of import classes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Mask(u8);
 
 impl Mask {
-    /// The mask of a pure-Hirsel pool.
     pub const PURE: Self = Self::of(&[Class::Pure, Class::Metered, Class::Task]);
-    /// The mask of a pool with virtual providers.
     pub const PROVIDER: Self =
         Self::of(&[Class::Pure, Class::Metered, Class::Task, Class::Provider]);
     pub const fn of(classes: &[Class]) -> Self {
@@ -110,14 +89,12 @@ impl Mask {
     }
 }
 
-/// The row a symbol names.
 pub fn row(symbol: &str) -> Option<u32> {
     ROWS.binary_search_by(|(name, _)| (*name).cmp(symbol))
         .ok()
         .map(|i| i as u32)
 }
 
-/// The digest of the row table, one input of a runtime ABI digest.
 pub fn rows_digest() -> ContentHash {
     let classes: Vec<[u8; 1]> = ROWS.iter().map(|(_, c)| [*c as u8]).collect();
     let parts = ROWS
@@ -129,30 +106,8 @@ pub fn rows_digest() -> ContentHash {
 
 /// The runtime ABI revision: the layouts and calling rules loaded code shares with the
 /// runtime. A change to either adds one.
-/// Revision 4 introduced PACK-14/15 typed export adapters (distinct from the
-/// program-root ABI). Revision 5 introduced PACK-16 `Held` lowering, literal ownership
-/// by an image's `CauseData` and stop custody. Revision 6 admits ordered Arc release
-/// under the same metered class as the other Arc operations. Revision 7 admits
-/// reading the current task's root byte limit under this class. Revision 8 uses
-/// PROG-9 version 2 identities in native descriptors. Revision 9 requires PACK-15
-/// callback custody for result places and mutable loans.
-/// Revision 10 records callable and activation roles in the entry table.
-/// Revision 11 binds the checked Store schema in a packed serving image.
-/// Revision 12 carries the native capture recipe's plain bit on each binding candidate.
-/// Revision 13 makes PROG-9 descriptors self-relative: their code and revision
-/// words are distances from the descriptor, and a revision carrier holds its
-/// bytes inline.
-/// Revision 14 returns the kind and limit together from the metered byte-grant query.
-/// Revision 15 retains registrations with live owners outside the checked rows.
-/// Revision 16 identifies each binding operation and its closed capture type.
-/// Revision 17 binds the same-image serving handoff to its closed result.
-/// Revision 18 freezes the reusable-slot byte-bound fast path offsets in Context and SlotState.
-/// Revision 19 binds the private class Install entry to the checked Serve member.
-/// Revision 20 adds the one-shot Packed root Prepare entry.
-/// Revision 21 uses PROG-9 version 3 identities in native code and descriptors.
 pub const ABI: u32 = 21;
 
-/// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {
     ContentHash::of_parts(
         "hirsel.mod-abi.v1",
@@ -177,12 +132,10 @@ pub struct Header {
     pub coreir: ContentHash,
     pub text_align: u32,
     pub data_align: u32,
-    /// How the linker sized the cell tables and section capacities.
     pub density: Density,
 }
 
 impl Header {
-    /// The module key: two modules with one key are the same code.
     pub fn key(&self) -> ContentHash {
         ContentHash::of_parts(
             "hirsel.mod-key.v2",
@@ -225,7 +178,6 @@ impl Kind {
             _ => return None,
         })
     }
-    /// The patched field's width in bytes.
     pub const fn width(self) -> u32 {
         match self {
             Self::Abs64Text | Self::Abs64Data | Self::Rel64Text => 8,
@@ -276,7 +228,6 @@ impl Kind {
             }
         })
     }
-    /// Whether the kind is one `arch`'s text may carry.
     pub(crate) const fn text(self, arch: Arch) -> bool {
         let arm = matches!(
             self,
@@ -356,7 +307,6 @@ pub struct Image<Text = Vec<u8>> {
     pub header: Header,
     pub text: Text,
     pub data: Vec<u8>,
-    /// The rows the code imports, each through its slot.
     pub imports: Vec<u32>,
     pub text_fixups: Vec<Fixup>,
     pub data_fixups: Vec<Fixup>,
@@ -368,7 +318,6 @@ pub struct Image<Text = Vec<u8>> {
 }
 
 impl<Text> Image<Text> {
-    /// Replace the storage of the image's text band, keeping its other sections.
     pub fn map_text<T>(self, map: impl FnOnce(Text) -> T) -> Image<T> {
         let Self {
             header,

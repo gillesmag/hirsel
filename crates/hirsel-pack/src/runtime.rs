@@ -1,10 +1,3 @@
-//! Runtime `CodeOps` bridge joining `hirsel-core-rt` and `hirsel-code` (PACK-14).
-//!
-//! Manages host-issued `Loader` capability handles, reference-counted `Code[F]`
-//! handles (matching `CodeHeader { code, descriptor }`), `CodeSlot[F]` handles,
-//! and thread-local `Worker` dispatch tables with borrow promotion for parked
-//! continuations and worker migration.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ptr;
@@ -30,7 +23,6 @@ struct DynamicCode {
     raw: RawCode,
 }
 
-/// Dynamic `CodeSlot[F]` handle layout.
 struct DynamicSlot {
     pool_id: u64,
     slot: RawSlot,
@@ -354,7 +346,6 @@ unsafe fn worker_park() {
     });
 }
 
-/// Active worker borrow count on the current OS thread (for white-box pinning laws).
 pub fn current_thread_active_borrows() -> u32 {
     DISPATCH.with(|cell| {
         cell.borrow()

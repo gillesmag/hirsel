@@ -1,5 +1,3 @@
-//! The native call side of Runner's checked binding adapters. Only the
-//! checked Hirsel caller constructs Store drafts, handles, grants and results.
 use crate::packed_place::{Capture, Entry, PackedError};
 use hirsel_code::Refusal;
 use hirsel_rt_kernel::Context;
@@ -27,12 +25,10 @@ impl<'a> RunnerCall<'a> {
         self.execution
     }
 
-    /// The registration bounds to give this task when starting a granted job.
     pub fn entry(&self) -> &Entry {
         self.entry
     }
 
-    /// The declarations lent by this checked-out Query row.
     pub fn query_declarations(&self) -> Option<*const c_void> {
         self.capture
             .declarations

@@ -1,4 +1,3 @@
-//! Preserve the host FDEs and bind each live Cranelift FDE to its placed text.
 use super::*;
 use object::RelocationTarget;
 use rustc_hash::FxHashMap;

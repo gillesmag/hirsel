@@ -1,5 +1,3 @@
-//! One link-time compilation unit built from source-neutral side products.
-//! No code object is opened or changed here.
 mod lines;
 use super::elf::{self, error};
 use gimli::write::{self, Address, AttributeValue, FileId, LineProgram, LineString, UnitEntryId};
@@ -48,22 +46,17 @@ impl FileIndex {
     }
 }
 
-/// A file some position names: its annex points or, failing those, its line
-/// index once needed.
 struct File<'a> {
     points: Option<&'a [(u32, u32)]>,
     index: Option<FileIndex>,
 }
 
-/// Where one location of a product's rows lands: the map's file, when
-/// resolving the location reached one, and the line and column there.
 #[derive(Clone, Copy, Debug)]
 pub struct Located {
     pub file: Option<u32>,
     at: Option<(u64, u64)>,
 }
 
-/// A caller can reuse a product's resolved locations across debug bindings.
 pub trait ProductLocations {
     fn resolve(
         &mut self,
@@ -81,7 +74,6 @@ impl ProductLocations for () {
     fn finish(self) {}
 }
 
-/// Resolve the files and item bindings used by native debug records.
 pub trait SourceBindings {
     fn files(&self) -> &[SourceFile];
     fn points(&self, file: &str) -> Option<&[(u32, u32)]>;
@@ -140,8 +132,6 @@ impl<'a> Sources<'a> {
         }
     }
 
-    /// Where `location` lands in a product whose items are `items`; `owners`
-    /// remembers each item's map entry across the product's lookups.
     fn locate(
         &mut self,
         items: &[DefPath],
@@ -194,8 +184,6 @@ impl<'a> Sources<'a> {
         }
     }
 
-    /// The line program's entry for a located position, its file added at
-    /// the first position to name it.
     fn position(&mut self, located: Located, lines: &mut LineProgram) -> Option<Position> {
         let file = located.file?;
         let map = self.map;
@@ -459,7 +447,6 @@ fn write_source_digests(
     Ok(())
 }
 
-/// Bind each product's rows to the linked image using the caller's location lookup.
 pub fn bind_linked<'a, L: ProductLocations>(
     products: impl IntoIterator<Item = (&'a NativeDebug, L)>,
     sources: &dyn SourceBindings,

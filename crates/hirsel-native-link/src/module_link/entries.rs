@@ -1,5 +1,3 @@
-//! The entries a link adds after placement: local callables and an activation's
-//! binding table.
 use super::*;
 
 pub(super) fn finish_bindings<Text>(
@@ -16,7 +14,6 @@ pub(super) fn finish_bindings<Text>(
         if let Some(descriptor) = binding.prepare.as_ref() {
             append_private_descriptor(image, hirsel_mod::EntryRole::Prepare, descriptor)?;
         }
-        // An adapter the Place's code never names has no descriptor and no row.
         let texts: FxHashMap<ContentHash, u32> = image
             .entries
             .iter()
@@ -81,8 +78,6 @@ pub(super) fn finish_bindings<Text>(
     Ok(())
 }
 
-/// The private entry has the checked Serve identity, a revision carrier and a
-/// code distance to the Install wrapper. No ordinary callable names this row.
 fn append_private_descriptor<Text>(
     image: &mut Image<Text>,
     role: hirsel_mod::EntryRole,
@@ -170,7 +165,6 @@ pub(super) fn local_callables(
     Ok(())
 }
 
-/// The code identity a function symbol `h<64 hex digits>` spells.
 pub(super) fn identity(symbol: &str) -> Option<ContentHash> {
     let hex = symbol.strip_prefix('h')?.as_bytes();
     if hex.len() != 64 {

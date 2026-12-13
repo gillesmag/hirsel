@@ -1,5 +1,3 @@
-//! Derive the placement from the descriptors passed by Serve. Only its private
-//! activation adds a root to the ordinary PROG-10 group walk.
 use super::*;
 use hirsel_core_ir::FuncId;
 use hirsel_core_ir::release_recipe::{MemberBinding, Serve};

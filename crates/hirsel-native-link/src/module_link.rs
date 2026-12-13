@@ -1,17 +1,3 @@
-//! The link of a `.hirsel-mod` (PACK-2): a release's relocatable objects become one
-//! pointer-free image. It runs in the `Compiler` worker; a pack host only applies the
-//! image's closed fixups.
-//!
-//! Sections reached from the roots are laid out in two bands. Every call and branch
-//! inside the image is resolved here. A reference to an import goes through the import's
-//! slot at the start of `data`; a reference the code makes through a global-offset
-//! entry goes through a pointer slot after them, or, where the instruction can take the
-//! address directly, straight to its target.
-//!
-//! The same linker links a development program for a slab host ([`link_slab`], Gavel
-//! CS-3): there an import is any host symbol by name, a data word may hold an import's
-//! address, and writable data is kept, since the slab host leaves its data band
-//! writable. Nothing but the import policy differs.
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{Arch, ObjectFormat};
 use hirsel_mod::{Class, Entry, Fixup, Header, Image, Kind, NO_DESCRIPTOR, ROWS, Span};
@@ -51,7 +37,6 @@ mod pass2;
 use pass2::{KeptSectionSpec, emit_stubs, relocate_pass};
 mod reuse;
 
-/// Link `objects` into an image whose entries are `roots`.
 pub fn link(
     header: Header,
     objects: &[&[u8]],
@@ -65,8 +50,6 @@ pub fn link(
         .map(|image| image.map_text(Text::into_owned))
 }
 
-/// Link predecoded members. A retained layout supplies unmodified section ranges
-/// after an edit. The recipe root and all exported descriptors come from this call.
 pub fn link_members(
     header: Header,
     objects: &[Arc<LinkMember>],
@@ -87,9 +70,6 @@ pub fn link_members(
     }
 }
 
-/// Link predecoded members into `layout` in place so the caller can borrow the
-/// linked image via [`Layout::image`] without cloning `Image<Text>` on full links
-/// or warm edits.
 pub fn link_members_in_place(
     header: Header,
     objects: &[Arc<LinkMember>],
@@ -131,10 +111,6 @@ pub fn link_members_in_place(
     Ok(())
 }
 
-/// Two-pass streaming cold module link: Pass 1 parses compact symbol/section headers
-/// in parallel via `hirsel_guard::in_order` and immediately drops each member's raw
-/// object bytes; Pass 2 reloads only kept members on demand in parallel, copying
-/// sections directly into pre-sized disjoint band slices and relocating in place.
 pub fn link_streaming<B, F>(
     header: Header,
     member_count: usize,
@@ -168,7 +144,6 @@ where
 
 struct Linked {
     image: Image<Text>,
-    /// A slab link's host import names, by slot.
     hosts: Vec<String>,
     words: Vec<hirsel_mod::slab::Word>,
     sections: slab::Sections,
@@ -249,7 +224,6 @@ where
     let arch = header.target.arch();
     let retain_layout = layout.is_some();
 
-    // Pass 1: build the prehashed global symbol table.
     // A strong definition replaces a weak one; among weak ones the member of the
     // least key holds, then the member of the least bytes, so member order never
     // chooses.
@@ -298,7 +272,6 @@ where
         }
     }
 
-    // Pass 1: keep the sections reached from `roots`.
     let mut at = Placement::new(headers);
     let mut hosts: PrehashedMap<'a, u32> = PrehashedMap::default();
     let mut pending = Vec::new();
@@ -569,8 +542,6 @@ where
     let pointer_count = pointer_cells.len();
     drop((part_keys, pointer_cells));
 
-    // Pass 1: place the cells. Text holds a 16-byte stub slot for every slot in
-    // data, then the text cells; data holds the slots, then the data cells.
     let density = header.density;
     // A serving Place installs and retires the whole text band on each edit.
     // Pack its code cells even on a cold link, so both paths assign identical
@@ -662,8 +633,6 @@ where
         at.row_stubs[row as usize] = 16 * u64::from(at.row_slot(row));
     }
 
-    // Pass 2: reuse unchanged relocated sections from `prior` when possible, or
-    // allocate bands once, then emit stubs + pointer cells.
     let stub_fixups = match arch {
         Arch::X86_64 => ordered_row_stubs.len(),
         Arch::Aarch64 => 2 * ordered_row_stubs.len(),
@@ -745,7 +714,6 @@ where
     let next_layout = retain_layout
         .then(|| Layout::from_members(loaded.expect("retained layout requires loaded members")));
 
-    // Freeze Pass-1 state for lock-free parallel Pass 2.
     let resolved = ResolvedLink {
         headers,
         globals,

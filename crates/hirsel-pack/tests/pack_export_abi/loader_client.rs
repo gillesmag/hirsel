@@ -110,7 +110,6 @@ fn loader_resolution_requires_the_package_grant() {
         .unwrap();
     assert_eq!(handle, expected);
 
-    // An out-of-band grant cannot designate a pool for an old package.
     fs::write(
         dir.path().join("hirsel.hcfg"),
         r#"pkg_v1.Package(name: "local/loader_client",

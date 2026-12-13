@@ -1,6 +1,3 @@
-//! The writer: [`Image::encode`], [`Image::write_and_digest`], and
-//! [`Image::write_and_digest_over`].
-
 use crate::geometry::{
     BLOCK, Counts, DIGEST, File, Geometry, PartLayout, SectionId, block_digest, blocks_of,
     composed_root, copy_overlap, entry_bytes, fixup_bytes, front_lengths, is_all_zero,
@@ -47,12 +44,9 @@ fn next_write_id() -> u64 {
     NEXT_WRITE_ID.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Text bytes supplied to the canonical module writer. The writer emits exactly
-/// `byte_len` bytes of text before the other sections.
 pub trait TextBand {
     fn byte_len(&self) -> usize;
     fn write_to(&self, out: &mut impl Write) -> io::Result<()>;
-    /// Copy `dst.len()` bytes starting at `start` into `dst`.
     fn copy_range(&self, start: usize, dst: &mut [u8]);
 }
 
@@ -70,7 +64,6 @@ impl TextBand for Vec<u8> {
     }
 }
 
-/// A file a module is written over in place.
 pub trait ModuleFile: Read + Write + Seek {
     fn set_len(&mut self, len: u64) -> io::Result<()>;
 }
@@ -88,21 +81,13 @@ impl ModuleFile for Cursor<Vec<u8>> {
     }
 }
 
-/// What sections or byte ranges an edit may have changed relative to a prior
-/// [`WriteState`] identified by `base_id`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Dirty {
-    /// The [`WriteState::id`] these dirty ranges are measured against.
     pub base_id: u64,
-    /// Byte ranges in the text band that may differ from `base_id`.
     pub text: Vec<Range<usize>>,
-    /// Byte ranges in [`Image::data`] (excluding [`SLOTS`]) that may differ.
     pub data: Vec<Range<usize>>,
-    /// Text block indices whose `text_fixups` partition may differ.
     pub text_fixups_parts: Vec<usize>,
-    /// Data block indices whose `data_fixups` partition may differ.
     pub data_fixups_parts: Vec<usize>,
-    /// Text block indices whose `spans` or `names` partition may differ.
     pub spans_parts: Vec<usize>,
     pub imports: bool,
     pub entries: bool,
@@ -110,8 +95,6 @@ pub struct Dirty {
     pub sites: bool,
 }
 
-/// Retained block table and Merkle tree from the last written module, allowing
-/// subsequent edits with the same file layout to hash and update only dirty blocks.
 #[derive(Clone, Debug)]
 pub struct WriteState {
     order: order::FixupOrder,
@@ -124,28 +107,21 @@ pub struct WriteState {
 }
 
 impl WriteState {
-    /// Monotonic identifier of this written generation.
     pub fn id(&self) -> u64 {
         self.id
     }
 
-    /// Module digest of this written generation.
     pub fn digest(&self) -> ContentHash {
         self.digest
     }
 }
 
-/// What a write did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Written {
     pub digest: ContentHash,
-    /// The file's block count.
     pub blocks: usize,
-    /// The blocks the write stored: those whose bytes the file did not hold.
     pub stored: usize,
-    /// The blocks whose bytes the write hashed.
     pub hashed: usize,
-    /// Internal Merkle node hashes computed for the module digest.
     pub merkle_ops: usize,
 }
 
@@ -215,8 +191,6 @@ impl PartLayouts {
     }
 }
 
-/// Writes the sections block by block, storing a block only where the prior table
-/// differs, and reusing cached block digests for clean blocks when available.
 struct Sink<'a, F: ModuleFile> {
     out: &'a mut F,
     prior: Option<Vec<u8>>,
@@ -272,8 +246,6 @@ impl<F: ModuleFile> Sink<'_, F> {
 
     fn zeros(&mut self, mut len: usize) -> io::Result<()> {
         const ZERO: [u8; 4096] = [0; 4096];
-        // Fast path: when writing sparsely to a fresh zero-filled file and reusing
-        // cached block digests, skip whole clean all-zero blocks in O(1).
         while len > 0 {
             if self.sparse
                 && self.buf.is_empty()
@@ -411,8 +383,6 @@ fn dirty_block_mask(
 }
 
 impl<Text: TextBand> Image<Text> {
-    /// Order the tables into canonical order (fixups by site, entries by identity,
-    /// spans by start with their names), partition them as index ranges and fix the geometry.
     fn plan(&self, order: &mut order::FixupOrder) -> io::Result<Plan<'_>> {
         let invalid = |e: &str| io::Error::new(io::ErrorKind::InvalidInput, e.to_owned());
         let text_fixups = order.text.sorted(&self.text_fixups);
@@ -504,8 +474,6 @@ impl<Text: TextBand> Image<Text> {
         out
     }
 
-    /// Materialize a single section block (zero-initialized `dst`) without streaming
-    /// the rest of the image.
     fn fill_block(
         &self,
         plan: &Plan<'_>,
@@ -610,8 +578,6 @@ impl<Text: TextBand> Image<Text> {
         }
     }
 
-    /// Stream every section through `sink` in file order, each padded to its
-    /// capacity and to eight bytes.
     fn sections<F: ModuleFile>(
         &self,
         plan: &Plan<'_>,
@@ -738,7 +704,6 @@ impl<Text: TextBand> Image<Text> {
         Ok(())
     }
 
-    /// The file bytes.
     pub fn encode(self) -> Vec<u8> {
         let mut out = Cursor::new(Vec::new());
         self.write_and_digest(&mut out)
@@ -746,7 +711,6 @@ impl<Text: TextBand> Image<Text> {
         out.into_inner()
     }
 
-    /// The file bytes, without consuming `self`.
     pub fn encode_ref(&self) -> Vec<u8> {
         let mut out = Cursor::new(Vec::new());
         let mut state = None;
@@ -776,8 +740,6 @@ impl<Text: TextBand> Image<Text> {
         self.write_and_digest_over_ref(out, state, dirty)
     }
 
-    /// Borrowed form of [`Self::write_and_digest_over`] that avoids cloning a retained
-    /// linked image before writing.
     pub fn write_and_digest_over_ref(
         &self,
         out: &mut impl ModuleFile,
@@ -950,8 +912,6 @@ fn write_front_and_table(
     out.flush()
 }
 
-/// The front and block table of the module `out` holds, when its blocks lie where
-/// `file`'s do: each prior digest then binds the bytes now at that block's place.
 fn prior_front_and_table(
     out: &mut impl ModuleFile,
     file: &File,

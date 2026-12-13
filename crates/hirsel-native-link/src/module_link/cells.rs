@@ -1,18 +1,7 @@
-//! Where a link puts its cells: a pure function of the set of `(key, align, len)`
-//! it places, so neither member order nor an edit's history reaches the bytes.
-//!
-//! Cells of one alignment fall into size classes that step by a quarter. Each class
-//! is a table of equal slots; a cell's home slot comes from its key, and the cells of
-//! a class lie in key order around the table from their homes on, each in the first
-//! free slot at or after its home (linear probing in Robin Hood order, ties broken by
-//! key). At edit density a table has a power-of-two capacity at least twice its count,
-//! so an inserted or removed cell moves only the run it joins; a packed table has
-//! exactly as many slots as cells. The tables follow one another by `(align, size)`.
 use hirsel_core_ids::ContentHash;
 use hirsel_mod::Density;
 use std::collections::BTreeMap;
 
-/// One cell to place.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Item {
     pub(super) key: ContentHash,
@@ -20,15 +9,12 @@ pub(super) struct Item {
     pub(super) len: u64,
 }
 
-/// Each item's offset from the start of the region, and the region's length.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Placed {
     pub(super) offsets: Vec<u64>,
     pub(super) len: u64,
 }
 
-/// The slot size of the class a cell of `len` bytes and `align` falls in, where the
-/// smallest slot holds `least` bytes.
 pub(super) fn class(align: u64, len: u64, least: u64) -> u64 {
     let mut size = least.max(align).next_multiple_of(align);
     while size < len {
@@ -37,7 +23,6 @@ pub(super) fn class(align: u64, len: u64, least: u64) -> u64 {
     size
 }
 
-/// The slots a class of `count` cells has.
 pub(super) fn capacity(density: Density, count: usize) -> usize {
     match density {
         Density::Edit => (2 * count).next_power_of_two(),
@@ -45,15 +30,11 @@ pub(super) fn capacity(density: Density, count: usize) -> usize {
     }
 }
 
-/// The home slot of `key` in a table of `cap` slots.
 pub(super) fn home(key: &ContentHash, cap: usize) -> usize {
     let word = u64::from_le_bytes(key.0[..8].try_into().unwrap());
     ((u128::from(word) * cap as u128) >> 64) as usize
 }
 
-/// The slots of a table of `cap` slots that cells with these homes take, given in
-/// `(home, key)` order: each takes the first free slot at or after its home. The
-/// cells that run past the end wrap to the start, ahead of the cells homed there.
 pub(super) fn slots(homes: &[usize], cap: usize) -> Vec<usize> {
     let n = homes.len();
     debug_assert!(n <= cap && homes.windows(2).all(|pair| pair[0] <= pair[1]));
@@ -76,8 +57,6 @@ pub(super) fn slots(homes: &[usize], cap: usize) -> Vec<usize> {
         .collect()
 }
 
-/// Place `items`, the smallest slot holding `least` bytes. Two items with one key are
-/// refused: a key names one cell.
 pub(super) fn place(items: &[Item], density: Density, least: u64) -> Result<Placed, String> {
     let mut classes: BTreeMap<(u64, u64), Vec<(ContentHash, usize)>> = BTreeMap::new();
     for (i, item) in items.iter().enumerate() {

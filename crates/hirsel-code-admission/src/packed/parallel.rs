@@ -1,5 +1,3 @@
-//! Check independent ranges of a local pack, then commit their summaries and
-//! ask the embedding engine its questions in the original body order.
 use super::*;
 use hirsel_core_ir::{decode::DecodeBudget, normal::EngineTag};
 
@@ -9,11 +7,6 @@ pub(super) type PendingPack<'a> = (
     Option<Arc<[((ContentHash, u64), (ContentHash, u64))]>>,
 );
 
-/// Verify waves of independent packs in parallel (decompression, decoding,
-/// and core verification) while keeping peak live memory strictly bounded and
-/// committing summaries, errors, and dev frames in exact pack order.
-/// Returns any packs that could not run in parallel (e.g. tight memory budget
-/// or single remaining pack) for the single-pack path.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn verify_packs<'a>(
     root: ContentHash,
@@ -124,8 +117,6 @@ pub(super) fn verify_packs<'a>(
                 (*pack_ref, members.as_slice(), loaded.as_deref().ok())
             })
             .collect();
-        // Verify each loaded pack in parallel; a load error propagates in exact
-        // pack order after all earlier packs in the wave succeed.
         let work = hirsel_guard::in_order_on(
             hirsel_guard::Pool {
                 threads,
@@ -243,7 +234,6 @@ pub(super) fn verify_packs<'a>(
         let mut retained = 0usize;
         for (((pack_ref, members, table), loaded), verified) in wave.into_iter().zip(results) {
             let Some(range) = verified else {
-                // Earlier packs in this wave all succeeded; surface this pack's load error.
                 loaded?;
                 unreachable!("None result only produced for failed load");
             };
@@ -362,7 +352,6 @@ pub(super) fn verify_chunk(
         |range: &[usize]| {
             let local = DecodeBudget::new(limits);
             let held = local.debit();
-            // A worker authenticates every member it is given from the pack.
             let mut frames = dev_frames::Frames::new(previous, false);
             let mut tags = Vec::new();
             // stream_packed_body asks about each distinct tag at most once.

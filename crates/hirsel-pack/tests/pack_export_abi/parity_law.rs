@@ -1,11 +1,5 @@
 use super::*;
 
-// ============================================================================
-// LAW 2: By-value arg mutation before failure, partial result + pending-result
-//        finalizer failure, cleanup trace, cause chain, and bound/payer parity
-//        against identically compiled linked calls.
-// ============================================================================
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ParitySummary {
@@ -400,7 +394,6 @@ pub fn raise_direct() -> u64 {
             loaded, linked,
             "{backend:?}: loaded PACK-15 call must match identically compiled linked call"
         );
-        // Verify every semantic invariant actually fired (not vacuous zeros!):
         assert_eq!(
             (loaded.orig_a, loaded.orig_b, loaded.orig_c, loaded.orig_d),
             (10, 20, 30, 40),
@@ -414,7 +407,6 @@ pub fn raise_direct() -> u64 {
         assert_eq!(loaded.trace1, 3, "{backend:?}: local guard cleaned on fail");
         assert_eq!(loaded.causes1_count, 1);
         assert_eq!(loaded.causes1_fail_len, "callee-boom".len() as u64);
-        // Pending result `g1` (tag 5) AND local failing guard (tag 4) both cleaned!
         assert!(
             loaded.trace2 == 45 || loaded.trace2 == 54,
             "{backend:?}: expected both pending result (5) and local guard (4) cleaned, got {}",
@@ -429,8 +421,6 @@ pub fn raise_direct() -> u64 {
             "{backend:?}: payer balance delta must match linked call"
         );
 
-        // PACK-9.7 provenance: raise from loaded module, unload + reclaim 100% of RX,
-        // and verify formatted cause message + source site survive reclaim intact.
         drop(linked_code);
         drop(loaded_code);
         let raise_code = compiled.load_raw(loader, "raise_direct");

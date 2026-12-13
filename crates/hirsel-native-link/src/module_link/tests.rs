@@ -116,8 +116,6 @@ fn elf_function_size_must_fit_the_module_span() {
     }
 }
 
-/// An entry whose one pointer load reads `import`, or whose one address word is in a
-/// section of `kind`.
 fn reaching(import: &str, kind: SectionKind) -> Vec<u8> {
     let mut object = x86();
     let code = section(
@@ -145,9 +143,6 @@ fn reaching(import: &str, kind: SectionKind) -> Vec<u8> {
     object.write().unwrap()
 }
 
-/// Calls, pointer loads and address words resolve to the values the layout fixes.
-/// Every expected number is derived by hand from the layout rules of PACK-2: text
-/// sections in order at their alignment with trap fill, import slots first in data.
 #[test]
 fn a_link_resolves_each_reference_kind_to_its_laid_out_target() {
     let mut object = x86();
@@ -169,7 +164,6 @@ fn a_link_resolves_each_reference_kind_to_its_laid_out_target() {
         &words,
         8,
     );
-    // Nothing reaches this section, so its unknown import is not a refusal.
     let dead = section(
         &mut object,
         ".text.dead",
@@ -194,11 +188,6 @@ fn a_link_resolves_each_reference_kind_to_its_laid_out_target() {
         .encode();
     let module = Module::parse(&image).unwrap();
     let text = module.text();
-    // Derived by hand. The stub slots of the 395 rows (6320 bytes) round up to a
-    // page, so the text cells start at 8192. Packed, each class has one slot per
-    // cell, and the tables follow by size: `.text.b` (1 byte) takes the 16-byte
-    // class at 8192, `.text.a` (20 bytes) the 32-byte class at 8208. The data cells
-    // start at the page past the 3160 bytes of slots: `k` at 4096.
     let (a, b, k) = (8208usize, 8192usize, 4096usize);
     assert_eq!(text.len(), 8240);
     assert!(text[..b].iter().all(|byte| *byte == 0xcc));
@@ -270,12 +259,6 @@ fn a_link_resolves_each_reference_kind_to_its_laid_out_target() {
     );
 }
 
-/// The aarch64 forms: a `bl` is encoded in its 26-bit word field, and a GOT pair
-/// becomes a page fixup and a load fixup against the slot it reads. Derived by hand:
-/// the 4104 bytes of `.text.a` (aligned to 4) take the class of 4440 (16, 20, 28,
-/// 36, ... each a quarter more, rounded to 4) at 8192, the first table; `.text.b`
-/// takes the 16-byte class at the next multiple of 16 past it, 12640. The data
-/// cells `k` and the pointer to it share the 8-byte class: two slots at 4096.
 #[test]
 fn a_link_resolves_the_aarch64_reference_forms() {
     for (format, target) in [
@@ -395,13 +378,10 @@ fn a_link_resolves_the_aarch64_reference_forms() {
         let text = module.text();
         let (a, b) = (8192usize, 12640usize);
         assert_eq!(text.len(), b + 16);
-        // b is 4448 bytes ahead: 0x458 instructions.
         assert_eq!(text[a..a + 4], 0x9400_0458u32.to_le_bytes());
         assert_eq!(module.header.text_align, 4096);
-        // One page from 0x2000 to 0x3000, then b's 0x160 within its page.
         assert_eq!(text[a + 24..a + 28], 0xb000_0002u32.to_le_bytes());
         assert_eq!(text[a + 28..a + 32], 0x9105_8042u32.to_le_bytes());
-        // The pointer loads stay loads, and the rest of the cells trap.
         assert_eq!(text[a + 4..a + 24], a_bytes[4..24]);
         let brk = 0xd420_0000u32.to_le_bytes();
         for at in (a + 4104..b).step_by(4).chain((0..a).step_by(4)) {
@@ -456,8 +436,6 @@ fn a_link_resolves_the_aarch64_reference_forms() {
     }
 }
 
-/// A release that reaches outside the closed row table, into a foreign row, or into
-/// writable static data has no module (PACK-2, PACK-7).
 #[test]
 fn a_link_refuses_what_a_module_cannot_hold() {
     let stop = |objects: &[&[u8]]| link(header(), objects, &root(), vec![], None).unwrap_err();
@@ -557,7 +535,6 @@ fn local_data_aarch64_relocations_keep_the_symbol_offset() {
     let expected: Vec<_> = forms
         .iter()
         .enumerate()
-        // The text cell starts at 8192 and `.rodata` at 4096, past the slots.
         .map(|(i, &(_, _, kind))| Fixup {
             site: 8192 + 4 * i as u32,
             kind,
@@ -570,7 +547,6 @@ fn local_data_aarch64_relocations_keep_the_symbol_offset() {
 
 #[test]
 fn local_data_pc32_uses_instruction_end_and_checks_target() {
-    // cmp byte ptr [rip+disp32], 7: the byte immediate follows its displacement.
     let link_cmp = |addend| {
         let mut obj = x86();
         let code = section(
@@ -599,8 +575,6 @@ fn local_data_pc32_uses_instruction_end_and_checks_target() {
             }
         );
     }
-    // `.rodata` (16 bytes aligned to 1) takes the 17-byte class at 4096, so data
-    // ends at 4113.
     for addend in [-4096 - 6, 13, i64::MIN, i64::MAX] {
         assert!(link_cmp(addend).unwrap_err().contains("PC32"));
     }
@@ -615,7 +589,6 @@ fn pc32_text_accepts_both_signed_limits_and_refuses_overflow() {
         relocate(&mut obj, section, 1, target, elf::R_X86_64_PC32, addend);
         link(header(), &[&obj.write().unwrap()], &root(), vec![], None)
     };
-    // S = 8192, P = 8193: the displacement is A - 1.
     for limit in [i32::MIN, i32::MAX] {
         let image = branch(i64::from(limit) + 1).unwrap();
         assert_eq!(image.text[8193..8197], limit.to_le_bytes());
@@ -625,8 +598,6 @@ fn pc32_text_accepts_both_signed_limits_and_refuses_overflow() {
     }
 }
 
-/// Moving a caller also moves its callee. Its old displacements cannot be
-/// copied, even when the callee's ELF member is unchanged.
 #[test]
 fn edited_member_relocates_against_retained_sections() {
     let caller = |padding: usize| {
@@ -679,8 +650,6 @@ fn edited_member_relocates_against_retained_sections() {
     }
 }
 
-/// Same-size edits retain the relocated layout. A new root or relocation
-/// target still needs symbol resolution even when all section lengths match.
 #[test]
 fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
     let leaf = |value: u8| {
@@ -737,9 +706,6 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
     let expected = link(h, &[&replacement], &root(), vec![], None).unwrap();
     assert_eq!(actual.encode(), expected.encode());
 
-    // A replaced section with the same relocations takes them again: its new
-    // bytes get the call's displacement, and a stale copy would keep the old
-    // immediate or drop the data reference's fixup.
     let relocated = |value: u8| {
         let mut obj = x86();
         let bytes = [
@@ -774,12 +740,6 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
         assert_eq!(actual.encode(), expected.encode());
     }
 
-    // An emitter names a rebuilt object's debug aliases by the object's key, and
-    // no cell key reads them. A rename no resolution reads keeps the edit. One
-    // another member reads does not: a stale edit would keep the caller's branch
-    // to a symbol the new members no longer define. The renamed member's own
-    // branch to its renamed alias resolves as the full link resolved it, by the
-    // old name. A renamed global of any other name renames the member's cells.
     let keyed = |value: u8, own: &str| {
         let mut obj = x86();
         let code = [0xb0, value, 0xe9, 0, 0, 0, 0, 0xc3];
@@ -828,10 +788,6 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
     }
 }
 
-/// Cold and retained links apply each relocation as they resolve it, without
-/// buffering `Vec<Reference>`. Both must produce identical
-/// encoded images across x86-64 (including PC32-to-data RIP displacement lookup,
-/// GOT relaxation, and weak/strong symbol precedence) and AArch64 ELF/Mach-O.
 #[test]
 fn streaming_cold_link_matches_retained_layout_byte_for_byte() {
     let mut obj_a = x86();
@@ -920,13 +876,9 @@ fn streaming_cold_link_matches_retained_layout_byte_for_byte() {
         .encode();
     assert_eq!(cold, retained);
     let parsed = Module::parse(&cold).unwrap();
-    // The 27-byte entry takes the 32-byte class past the 16-byte one of the
-    // strong `helper`, which the cells start with at 8192.
     assert_eq!(parsed.text()[8208 + 20], 0x8d);
     assert_eq!(parsed.spans().count(), 2);
 
-    // Two-pass streaming link must match both cold and retained links byte-for-byte
-    // and only reload kept members in Pass 2.
     let raw_inputs: Vec<Arc<[u8]>> = vec![
         Arc::from(bytes_a.as_slice()),
         Arc::from(bytes_weak.as_slice()),
@@ -951,8 +903,6 @@ fn streaming_cold_link_matches_retained_layout_byte_for_byte() {
     .unwrap()
     .encode();
     assert_eq!(streamed, cold);
-    // obj_a and obj_strong are kept (Pass 1 + Pass 2 = 2 loads); obj_weak is unreached
-    // because strong overrides weak, so Pass 2 skips reloading it (1 load only).
     assert_eq!(loads[0].load(std::sync::atomic::Ordering::Relaxed), 2);
     assert_eq!(loads[1].load(std::sync::atomic::Ordering::Relaxed), 1);
     assert_eq!(loads[2].load(std::sync::atomic::Ordering::Relaxed), 2);

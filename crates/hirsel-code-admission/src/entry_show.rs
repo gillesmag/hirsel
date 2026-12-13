@@ -1,4 +1,3 @@
-//! The entry error description carried in a recipe annex.
 use hirsel_core_layout::Scalar;
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +10,6 @@ pub enum Shown {
     Array(Box<Shown>, u64),
     Boxed(Box<Shown>),
     Tuple(Vec<Shown>),
-    /// A declared record or variant, by its index in [`ErrorShown::defs`].
     Def(u32),
 }
 
@@ -28,7 +26,6 @@ pub enum ShownDef {
     Variant(Vec<ShownCase>),
 }
 
-/// `E` of an entry's `Result[(), E]`, described at check.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ErrorShown {
     pub defs: Vec<ShownDef>,
@@ -40,7 +37,6 @@ pub struct ErrorShown {
 const WIRE_DEPTH: usize = 128;
 
 impl ErrorShown {
-    /// The description a recipe's entry annex carries (PROG-3 on a recipe build).
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         count(&mut out, self.defs.len());
@@ -66,7 +62,6 @@ impl ErrorShown {
         out
     }
 
-    /// Reads [`Self::encode`]'s bytes; refuses a `Def` naming no definition.
     pub fn decode(bytes: &[u8]) -> Result<Self, &'static str> {
         let mut input = Input(bytes);
         let defs = input.list(|input| {

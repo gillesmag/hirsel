@@ -1,5 +1,3 @@
-//! A retained link patches fixups in section order, while the wire orders
-//! them by site. Remember only the permutation, never the fixup values.
 use super::{Cow, Fixup};
 
 #[derive(Clone, Debug, Default)]

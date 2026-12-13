@@ -188,8 +188,6 @@ impl From<io::Error> for AdmissionError {
 
 pub use hirsel_core_ir::normal::SlotContract;
 
-/// Compact verified metadata for one recipe body; decoded `Module` and `Annex`
-/// payloads are dropped immediately after per-body streaming verification.
 #[derive(Clone)]
 pub struct BodySummary {
     pub identity: Identity,

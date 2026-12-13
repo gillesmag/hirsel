@@ -1,25 +1,12 @@
-//! Pass-2 relocation reuse across full links when `Layout::edit` declines
-//! (e.g. size-class change, added/removed member, or changed deduplicated constant).
-//!
-//! Pass 1 still computes the exact canonical [`Placement`] from scratch so output
-//! bytes are identical to a cold link by construction. Before Pass 2 runs, this
-//! module identifies every kept section whose owning `LinkMember` (`Arc::ptr_eq`),
-//! placement, local sibling sections, referenced global symbol resolutions, and
-//! pointer slots are unchanged from the prior link, reuses its relocated bytes and
-//! fixups directly, and runs Pass 2 only on the remaining dirty sections.
-
 use super::*;
 use std::ops::Range;
 
-/// Resolved address of a global definition or pointer target in a completed link.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) enum ResolvedAddr {
     Band(Band, u64),
     Absolute(u64),
 }
 
-/// Global definition metadata retained in [`layout::Names`] for both `Layout::edit`
-/// and Pass-2 reuse diffing.
 #[derive(Clone, Copy)]
 pub(super) struct DefinedGlobal {
     hash: u64,
@@ -55,28 +42,17 @@ impl layout::Names {
     }
 }
 
-/// Compact per-link metadata retained on `layout::Linked` for Pass-2 reuse.
 #[derive(Default)]
 pub(super) struct ReuseMeta {
-    /// Kept section specs `(part, band, buf_start, len)` from the prior link.
     pub(super) kept: Vec<KeptSectionSpec>,
-    /// Map from global/undefined symbol `name_hash` to sorted deduped member indices
-    /// whose kept sections contain a relocation referencing that symbol.
     pub(super) global_readers: FxHashMap<u64, Vec<u32>>,
-    /// Map from non-import pointer target resolved address to its data cell offset.
     pub(super) pointer_slots: FxHashMap<ResolvedAddr, u64>,
-    /// Data band offsets (excluding `slots`) of every 8-byte `DataCell::Pointer`.
     pub(super) pointer_ranges: Vec<usize>,
-    /// Sorted deduped member indices that have a `!takes_address` non-import
-    /// `Use::Pointer` or `Use::PointerLow` relocation.
     pub(super) pointer_members: Vec<u32>,
-    /// Ordered runtime rows that had 16-byte indirect-jump stubs in `text`.
     pub(super) row_stubs: Vec<u32>,
-    /// Whether any kept section's AArch64 local-text relocation required 4 KiB align.
     pub(super) text_align_4k_parts: FxHashSet<Part>,
 }
 
-/// Result of preparing Pass-2 reuse against a prior retained link.
 pub(super) struct PreparedReuse {
     pub(super) text: text::TextBuffer,
     pub(super) data: Vec<u8>,
@@ -86,9 +62,6 @@ pub(super) struct PreparedReuse {
     pub(super) dirty_sections: Option<Vec<KeptSectionSpec>>,
     pub(super) reused_count: usize,
     pub(super) text_align_4k_parts: FxHashSet<Part>,
-    /// When the text and data band lengths are unchanged and `prior.write_id != 0`,
-    /// the exact dirty ranges/partitions relative to `prior.write_id` (before
-    /// `finish_bindings` and `imports` comparison).
     pub(super) dirty: Option<ReuseDirty>,
 }
 
@@ -138,8 +111,6 @@ pub(super) fn resolve_pointer_slots(at: &Placement) -> FxHashMap<ResolvedAddr, u
     out
 }
 
-/// Record global/undefined symbol readers and pointer-slot readers for Pass 1 kept
-/// sections when `retain_layout` is true.
 pub(super) fn build_reuse_meta(
     arch: Arch,
     headers: &HeaderStore<'_>,
@@ -174,8 +145,6 @@ pub(super) fn build_reuse_meta(
         }
     };
 
-    // Kept sections are emitted per band, so sort references by object to deduplicate
-    // per-member global hashes cheaply.
     let mut by_obj: Vec<Part> = kept.iter().map(|spec| spec.part).collect();
     by_obj.sort_unstable();
     for (obj, pos) in by_obj {
@@ -246,9 +215,6 @@ fn push_blocks(out: &mut Vec<usize>, start: usize, end: usize) {
     }
 }
 
-/// Diff Pass 1's new `kept_sections`, `globals`, and `at` against `prior`, reuse
-/// unchanged relocated section bytes and fixups, and return the dirty sections that
-/// still need Pass 2 relocation.
 #[allow(clippy::too_many_arguments)]
 fn prepare_reuse(
     loaded: &[Arc<LinkMember>],
@@ -270,7 +236,6 @@ fn prepare_reuse(
     let prior_members = std::mem::take(&mut prior.members);
     let linked = prior.linked.take().expect("compatible retained link");
 
-    // 1. Match new members to prior members by `Arc::as_ptr` identity.
     let mut prior_by_ptr: FxHashMap<usize, usize> =
         FxHashMap::with_capacity_and_hasher(prior_members.len(), Default::default());
     for (old_obj, member) in prior_members.iter().enumerate() {
@@ -281,7 +246,6 @@ fn prepare_reuse(
         new_to_old.push(prior_by_ptr.get(&(Arc::as_ptr(member) as usize)).copied());
     }
 
-    // 2. Mark any prior member whose local sections (kept OR deduped) changed band or start.
     let mut old_member_dirty = vec![false; prior_members.len()];
     for (new_obj, old_opt) in new_to_old.iter().enumerate() {
         let Some(old_obj) = *old_opt else {
@@ -300,8 +264,6 @@ fn prepare_reuse(
         }
     }
 
-    // 3. Mark any prior member that reads a global symbol whose resolved address changed,
-    //    was added, or was removed.
     let mark_hash_readers = |hash: u64, dirty: &mut [bool]| {
         if let Some(readers) = linked.reuse.global_readers.get(&hash) {
             for &old_obj in readers {
@@ -310,8 +272,6 @@ fn prepare_reuse(
         }
     };
     let prior_headers = HeaderStore::Loaded(&prior_members);
-    // Only globals with prior readers can make a retained member dirty.
-    // Compare removals and moves by walking the prior definitions once.
     for &def in &linked.names.defined {
         if !linked.reuse.global_readers.contains_key(&def.hash) {
             continue;
@@ -324,7 +284,6 @@ fn prepare_reuse(
             mark_hash_readers(name.hash, &mut old_member_dirty);
         }
     }
-    // A formerly undefined name might now resolve to a new definition.
     for name in globals.keys() {
         if linked.reuse.global_readers.contains_key(&name.hash)
             && linked.names.get(&prior_headers, *name).is_none()
@@ -333,7 +292,6 @@ fn prepare_reuse(
         }
     }
 
-    // 4. Mark pointer-slot readers dirty if any non-import pointer slot moved.
     if !linked.reuse.pointer_members.is_empty() {
         let new_ptr_slots = resolve_pointer_slots(at);
         let pointers_moved = linked
@@ -348,8 +306,6 @@ fn prepare_reuse(
         }
     }
 
-    // 5. Index prior kept sections so we only reuse sections that were actually
-    //    materialized (not deduped aliases) at the exact same `(band, buf_start, len)`.
     let mut prior_kept_map: FxHashMap<Part, (Band, usize, usize)> =
         FxHashMap::with_capacity_and_hasher(linked.reuse.kept.len(), Default::default());
     for spec in &linked.reuse.kept {
@@ -375,7 +331,6 @@ fn prepare_reuse(
         }
     }
 
-    // 6. Reuse or allocate `text` and `data` buffers.
     let prior_text = linked.image.text;
     let prior_data = linked.image.data;
     let same_len =
@@ -398,7 +353,6 @@ fn prepare_reuse(
 
     let data = if same_len {
         let mut data = prior_data;
-        // Old stubs are absent from fresh text. Tell the writer which slots changed.
         for &row in &linked.reuse.row_stubs {
             let start = 16 * row as usize;
             if let Some(d) = &mut dirty {
@@ -417,7 +371,6 @@ fn prepare_reuse(
                 }
             }
         }
-        // Wipe prior pointer cells in data back to zero.
         for &ptr_off in &linked.reuse.pointer_ranges {
             data[ptr_off..ptr_off + 8].fill(0);
             if let Some(d) = &mut dirty {
@@ -429,7 +382,6 @@ fn prepare_reuse(
                 );
             }
         }
-        // Clear old data slots and mark old text and data ranges for the writer.
         for old_spec in &linked.reuse.kept {
             if reused_old_parts.contains(&old_spec.part) {
                 continue;
@@ -494,7 +446,6 @@ fn prepare_reuse(
     }
     drop(prior_text);
 
-    // 7. Copy applied fixups for every reused section.
     let mut text_fixups = Vec::with_capacity(stub_fixups_cap + text_fixups_cap);
     let mut data_fixups = Vec::with_capacity(pointer_cells_cap + data_fixups_cap);
     let mut applied = FxHashMap::with_capacity_and_hasher(kept_sections.len(), Default::default());
@@ -533,8 +484,6 @@ fn prepare_reuse(
     }
 }
 
-/// Initialize Pass-2 buffers, reusing unchanged relocated sections from `prior` when
-/// available and compatible, or allocating fresh bands otherwise.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn init_pass2(
     header: Header,
@@ -588,7 +537,6 @@ pub(super) fn init_pass2(
     }
 }
 
-/// Build the retained [`layout::Names`] with resolved global addresses for Pass-2 reuse.
 pub(super) fn build_names(
     headers: &HeaderStore<'_>,
     at: &Placement,
@@ -615,8 +563,6 @@ pub(super) fn build_names(
     }
 }
 
-/// Complete a [`ReuseDirty`] record after new pointer cells and `finish_bindings`
-/// have been appended, producing the [`hirsel_mod::Dirty`] passed to the writer.
 pub(super) fn finish_reuse_dirty(
     mut dirty: ReuseDirty,
     new_pointer_ranges: &[usize],

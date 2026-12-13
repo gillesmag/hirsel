@@ -1,10 +1,3 @@
-//! Binary Merkle tree over a module's 32-byte block table digests.
-//!
-//! An empty table hashes to `SHA-256("hirsel.mod.v2.empty")`; a single block
-//! digest is its own root; internal nodes hash pairs with domain
-//! `"hirsel.mod.v2.node"`; an odd trailing node at any level is promoted
-//! unchanged.
-
 use crate::geometry::DIGEST;
 use hirsel_core_ids::ContentHash;
 
@@ -16,7 +9,6 @@ fn node(left: ContentHash, right: ContentHash) -> ContentHash {
     ContentHash::of_parts("hirsel.mod.v2.node", [&left.0[..], &right.0[..]])
 }
 
-/// The Merkle root of a packed `32 * blocks`-byte block table.
 pub(crate) fn merkle_root(table: &[u8]) -> ContentHash {
     debug_assert_eq!(table.len() % DIGEST, 0);
     let count = table.len() / DIGEST;
@@ -41,7 +33,6 @@ pub(crate) fn merkle_root(table: &[u8]) -> ContentHash {
     level[0]
 }
 
-/// Retained Merkle levels for O(k log N) root updates when `k` leaves change.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MerkleTree {
     levels: Vec<Vec<ContentHash>>,
@@ -82,9 +73,6 @@ impl MerkleTree {
             .unwrap_or_else(empty_root)
     }
 
-    /// Update the leaves named in `dirty` from `table` and recompute only their
-    /// ancestors. Returns the new root and the number of internal node hashes
-    /// computed.
     pub(crate) fn update(&mut self, dirty: &[usize], table: &[u8]) -> (ContentHash, usize) {
         if self.levels.is_empty() || dirty.is_empty() {
             return (self.root(), 0);

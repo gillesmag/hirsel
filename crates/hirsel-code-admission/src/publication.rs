@@ -1,4 +1,3 @@
-//! Exact, bounded publication frames accepted by the Store receiver and the host.
 use super::*;
 use hirsel_pkg::package_content::{PackageArchive, Root};
 use hirsel_pkg::publication_closure::{BundleReader, Key, LIBRARY};
@@ -46,7 +45,6 @@ fn framing(error: String) -> AdmissionError {
     }
 }
 
-/// The expected typed root and exactly the bytes admitted for that root.
 pub struct AdmittedPublication {
     root: Key,
     rows: CanonicalRows,

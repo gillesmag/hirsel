@@ -1,4 +1,3 @@
-//! PACK-17 G8c counts the slot and checkout of every installed Place.
 use super::*;
 use hirsel_pack::packed_place::{PackedImage, PackedSlot};
 use hirsel_rt_kernel::run_stop::ContainedWorker;
@@ -8,17 +7,11 @@ fn dormant_dispatch_places() {
     dormant_places("dispatch_main", place_installer(), false);
 }
 
-/// The same registration in an image whose factory takes it from its installation.
 #[test]
 fn dormant_handoff_places() {
     dormant_places("handoff_main", place_installer(), true);
 }
 
-/// Place classes L7 (docs/spec/launch.md "Cold children", "Front route"): registering
-/// 50,000 cold class children through the 9050 path (`Bind(group, "")` with no listener)
-/// leaves the pack host's resident memory ledger and installed set unchanged, opens zero
-/// descriptors in the launcher, and keeps the launcher's resident delta under the G8c
-/// 512 B/Place and 25 MiB ceilings.
 #[test]
 fn cold_class_children_through_place_route() {
     use std::io::{Read, Write};
@@ -44,7 +37,6 @@ fn cold_class_children_through_place_route() {
     }
 
     fn write_bind_frame(out: &mut Vec<u8>, name: &[u8; 33], incarnation: u64) {
-        // Request::Bind(Group { name, incarnation }, "")
         let body_len = (4 + 4 + name.len() + 8 + 4) as u32;
         out.extend_from_slice(&body_len.to_le_bytes());
         out.extend_from_slice(&REQUEST_BIND.to_le_bytes());
@@ -90,8 +82,6 @@ fn cold_class_children_through_place_route() {
         .unwrap();
     let control = state.join("c.sock");
 
-    // A listener-less Bind needs the installed launcher and its supervisor.
-    // The test process below hosts the Place itself.
     let install = tempfile::tempdir_in(std::env::var_os("XDG_CACHE_HOME").unwrap()).unwrap();
     let prefix = install_toolchain(install.path());
     let helpers = prefix.join("libexec/hirsel");
@@ -140,7 +130,6 @@ fn cold_class_children_through_place_route() {
         .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
 
-    // Warm the pack host image with one install + retire + reclaim, matching `dormant_places`.
     let installer = place_installer();
     let loader = installer.loader();
     let place = input("HIRSEL_MIXED_CRANELIFT_PLACE");
@@ -162,7 +151,6 @@ fn cold_class_children_through_place_route() {
     })
     .unwrap();
 
-    // Handshake and warm one listener-less Bind + Close on the launcher.
     let mut send_buf = Vec::with_capacity(BATCH * 64);
     let mut recv_buf = Vec::with_capacity(256);
     send_buf.extend_from_slice(&4u32.to_le_bytes());
@@ -248,7 +236,6 @@ fn cold_class_children_through_place_route() {
         launcher_delta as f64 / COUNT as f64,
     );
 
-    // Retiring/closing a bound cold child withdraws it cleanly.
     place_key(0, &mut key);
     send_buf.clear();
     write_close_frame(&mut send_buf, &key, 2);
@@ -330,7 +317,6 @@ fn dormant_places(entry: &str, installer: &'static hirsel_code::ServingInstaller
             Some(hirsel_rt_kernel::run_stop::EndReason::HostStop)
         );
         assert_eq!(places[0].2.end_reason(), None);
-        // Dispatch after measuring, when all the later activations have released their builders.
         assert_eq!(
             serving::served(
                 worker,

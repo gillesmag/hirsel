@@ -1,21 +1,3 @@
-//! The files a link recipe makes the link editor read, and the paths whose
-//! absence its searches rely on. Every argument of a recipe is parsed by one
-//! table ([`OPTIONS`]); an argument the table does not know refuses the
-//! recipe, so no flag reaches ld.lld with an operand the key does not hold.
-//!
-//! The closure follows ld.lld's rules (lld/ELF Driver.cpp and
-//! ScriptParser.cpp): every `-L` directory applies to every library,
-//! wherever it stands; `-l` takes the first `lib<name>.so` (unless static)
-//! or `lib<name>.a` along them, `-l:<file>` the first `<file>`; a file that
-//! is neither ELF, an archive nor bitcode is a linker script, whose
-//! `INPUT`, `GROUP`, `AS_NEEDED` and `INCLUDE` operands are read in turn: an
-//! absolute name as is (under the sysroot when the script is), `=` under
-//! the sysroot, `-l` as a library, and a relative name beside the script,
-//! then in the working directory, then along the search directories. The
-//! link runs in an empty directory of its own, so the working directory
-//! holds nothing. Each path a search tried before its match is recorded as
-//! absent: a file that later appears there would be read instead, so the
-//! recipe is stale once one does.
 use hirsel_core_layout::ObjectFormat;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -41,20 +23,12 @@ pub fn for_format(format: ObjectFormat, args: &[String], marker: &str) -> io::Re
     }
 }
 
-/// How an ELF option uses its operand.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// No operand.
     Flag,
-    /// An operand that names no file.
     Value,
-    /// A file read as data: its bytes are keyed and it names nothing.
     Read,
-    /// A positional input: an object, archive or shared object, or a linker
-    /// script, which is followed.
     Input,
-    /// A linker script given with `-T`: searched like a script's relative
-    /// name, keyed and followed.
     Script,
     Library,
     SearchDirectory,
@@ -138,7 +112,6 @@ const OPTIONS: &[(&str, Kind)] = &[
     ("S", Kind::Flag),
     ("x", Kind::Flag),
 ];
-/// One-letter options whose operand may be joined (`-Ldir`) or follow.
 const SHORT: &[(char, Kind)] = &[
     ('L', Kind::SearchDirectory),
     ('l', Kind::Library),
@@ -150,16 +123,10 @@ const SHORT: &[(char, Kind)] = &[
     ('e', Kind::Value),
     ('O', Kind::Value),
 ];
-/// Options whose operand only ever follows, never a separate word: `-O1`,
-/// `--build-id=sha1`.
 fn joined_only(name: &str) -> bool {
     matches!(name, "O" | "build-id")
 }
 
-/// An option argument's name, how it uses its operand, and an operand joined
-/// to it; `None` for an option the tables do not know. A one-letter option
-/// with its operand joined (`-lc`, `-zrelro`, `-melf_x86_64`) is named by
-/// its letter.
 fn option(arg: &str) -> Option<(&str, Kind, Option<&str>)> {
     let body = arg.strip_prefix('-')?;
     let body = body.strip_prefix('-').unwrap_or(body);
@@ -223,22 +190,16 @@ pub fn kept_names(args: &[String], marker: &str) -> Option<Vec<Vec<u8>>> {
     Some(names)
 }
 
-/// The files a recipe's link reads and the paths its searches found absent,
-/// each sorted.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Closure {
     pub files: Vec<PathBuf>,
-    /// The binary inputs, including those named by a linker script.
     pub binaries: Vec<PathBuf>,
     pub absent: Vec<PathBuf>,
     pub directories: Vec<PathBuf>,
 }
 
-/// The closure of `args`. The input marker stands for the request's own inputs.
 pub fn closure(args: &[String], marker: &str, require_libraries: bool) -> io::Result<Closure> {
     let refuse = |what: String| io::Error::other(format!("link recipe refused: {what}"));
-    // First pass: the options, the search directories and the sysroot,
-    // which hold for every library wherever they stand.
     let mut words: Vec<(Kind, &str)> = Vec::new();
     let mut sysroot: Option<PathBuf> = None;
     let mut directories: Vec<&str> = Vec::new();
@@ -367,14 +328,11 @@ struct Walk {
     files: Vec<PathBuf>,
     binaries: Vec<PathBuf>,
     absent: Vec<PathBuf>,
-    /// The scripts being read, so an `INCLUDE` cycle ends.
     stack: Vec<PathBuf>,
     require_libraries: bool,
 }
 
 impl Walk {
-    /// The first of `candidates` that exists; those before it are recorded
-    /// absent.
     fn first(&mut self, candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
         for candidate in candidates {
             if candidate.exists() {
@@ -409,8 +367,6 @@ impl Walk {
         Ok(found)
     }
 
-    /// A `-T` or `INCLUDE` name: as given (absolute, or relative to the
-    /// empty working directory), else along the search directories.
     fn script_name(&mut self, name: &str) -> io::Result<Option<PathBuf>> {
         let path = Path::new(name);
         if path.is_absolute() {
@@ -420,7 +376,6 @@ impl Walk {
         Ok(self.first(search.iter().map(|dir| dir.join(name))))
     }
 
-    /// Key `path`, a file read as data.
     fn read(&mut self, path: &Path) -> io::Result<()> {
         if !path.is_file() {
             return Err(missing(path.display()));
@@ -429,8 +384,6 @@ impl Walk {
         Ok(())
     }
 
-    /// Key `path`, and follow it when it is a linker script (`script`: it
-    /// is one whatever its first bytes).
     fn input(&mut self, path: &Path, script: bool) -> io::Result<()> {
         let refuse = |what: String| io::Error::other(format!("link recipe refused: {what}"));
         self.read(path)?;
@@ -524,7 +477,6 @@ impl Walk {
         Ok(())
     }
 
-    /// One `INPUT` or `GROUP` operand of the script at `script`.
     fn script_file(&mut self, script: &Path, name: &str, under_sysroot: bool) -> io::Result<()> {
         let found = if let Some(library) = name.strip_prefix("-l") {
             self.library(library, false)?
@@ -555,7 +507,6 @@ impl Walk {
     }
 }
 
-/// `path` with `.` and `..` resolved lexically.
 fn normal(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -570,9 +521,6 @@ fn normal(path: &Path) -> PathBuf {
     out
 }
 
-/// A linker script's tokens: words, quoted strings and the punctuation
-/// `(`, `)`, `,`, `;`, `{`, `}`; comments (`/* */` and `#` to the end of the
-/// line) are dropped.
 fn tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut chars = text.chars().peekable();

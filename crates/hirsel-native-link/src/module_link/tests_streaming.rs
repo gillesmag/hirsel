@@ -1,8 +1,5 @@
 use super::*;
 
-/// Many-member streaming and parallel links produce byte-for-byte identical images
-/// to in-memory retained links, borrow section payloads without copying into per-section
-/// buffers, and report member-read errors in deterministic input order.
 #[test]
 fn streaming_and_parallel_multi_member_link_is_deterministic_and_zero_copy() {
     let count = 48usize;
@@ -51,7 +48,6 @@ fn streaming_and_parallel_multi_member_link_is_deterministic_and_zero_copy() {
         raw_objects.push(Arc::from(obj.write().unwrap()));
     }
 
-    // Verify F6 zero-copy borrowing: decoded section slices point inside `raw_objects[i]`.
     let members = LinkMember::read_all_shared(raw_objects.clone()).unwrap();
     for (raw, member) in raw_objects.iter().zip(&members) {
         let base = raw.as_ptr() as usize;
@@ -94,7 +90,6 @@ fn streaming_and_parallel_multi_member_link_is_deterministic_and_zero_copy() {
     assert_eq!(in_memory, retained);
     assert_eq!(streamed, retained);
 
-    // AArch64 Mach-O & ELF streaming parity (exercises pre-decoded Mach-O implicit addends).
     for (format, target) in [
         (BinaryFormat::Elf, Target::Aarch64Linux),
         (BinaryFormat::MachO, Target::Aarch64Darwin),
@@ -165,7 +160,6 @@ fn streaming_and_parallel_multi_member_link_is_deterministic_and_zero_copy() {
         assert_eq!(streamed, direct);
     }
 
-    // Parallel read_all_shared reports errors deterministically (first failing input).
     let mut bad = raw_objects.clone();
     bad[5] = Arc::from(b"not an elf".as_slice());
     bad[19] = Arc::from(b"".as_slice());
@@ -176,10 +170,6 @@ fn streaming_and_parallel_multi_member_link_is_deterministic_and_zero_copy() {
     assert_eq!(err, expected_err);
 }
 
-/// F2+F3: private zero-relocation read-only constant sections are deduplicated by
-/// `(align, len, digest)` across members while skipping ELF `SHF_MERGE` and global
-/// sections, and retained `Layout::edit` safely refuses an in-place edit when a
-/// shared constant's bytes change.
 #[test]
 fn private_rodata_constants_dedupe_skipping_shf_merge_and_keeping_layout_edit_sound() {
     let payload = [0x5au8; 64];
@@ -228,7 +218,6 @@ fn private_rodata_constants_dedupe_skipping_shf_merge_and_keeping_layout_edit_so
         Arc::from(obj.write().unwrap())
     };
 
-    // 1. Two members with identical private zero-reloc `.rodata` collapse to one copy.
     let m0 = make_member(ENTRY, Some("helper"), &payload, false, false, 0x90);
     let m1 = make_member("helper", None, &payload, false, false, 0x90);
     let members = LinkMember::read_all_shared(vec![Arc::clone(&m0), Arc::clone(&m1)]).unwrap();
@@ -245,8 +234,6 @@ fn private_rodata_constants_dedupe_skipping_shf_merge_and_keeping_layout_edit_so
     )
     .unwrap();
     assert_eq!(retained.clone().encode(), streamed.encode());
-    // The data cells start at the page past the slots, 936 bytes into the band past
-    // them; a 64-byte constant takes the 72-byte class (8, 16, 24, 32, 40, 56, 72).
     let (base, cell) = (4096 - hirsel_mod::SLOTS, 72);
     assert_eq!(
         retained.data.len(),
@@ -259,7 +246,6 @@ fn private_rodata_constants_dedupe_skipping_shf_merge_and_keeping_layout_edit_so
         "both members' references must resolve to the same canonical data offset"
     );
 
-    // 2. Editing an unrelated instruction byte keeps the retained layout in place.
     let m1_nop = make_member("helper", None, &payload, false, false, 0xf8);
     let m1_same = LinkMember::read_shared(m1_nop).unwrap();
     let mut edited_same = members.clone();
@@ -275,8 +261,6 @@ fn private_rodata_constants_dedupe_skipping_shf_merge_and_keeping_layout_edit_so
     .unwrap();
     assert!(layout.refusal().is_none());
 
-    // 3. Changing one member's shared constant refuses in-place edit and relinks cleanly
-    //    so both members keep their distinct constant bytes without corrupting the other.
     let changed_payload = [0xa5u8; 64];
     let m1_changed = Arc::new(
         LinkMember::read_shared(make_member(
@@ -312,7 +296,6 @@ fn private_rodata_constants_dedupe_skipping_shf_merge_and_keeping_layout_edit_so
     held.sort();
     assert_eq!(held, [&payload[..], &changed_payload[..]]);
 
-    // 4. ELF SHF_MERGE sections are explicitly skipped (not deduplicated).
     let merge0 = make_member(ENTRY, Some("helper"), &payload, false, true, 0x90);
     let merge1 = make_member("helper", None, &payload, false, true, 0x90);
     let merge_img = link(header(), &[&merge0, &merge1], &root(), vec![], None).unwrap();
@@ -322,7 +305,6 @@ fn private_rodata_constants_dedupe_skipping_shf_merge_and_keeping_layout_edit_so
         "ELF SHF_MERGE sections must not be deduplicated"
     );
 
-    // 5. Global read-only constant sections are not deduplicated.
     let glob0 = make_member(ENTRY, Some("helper"), &payload, true, false, 0x90);
     let glob1 = make_member("helper", None, &payload, true, false, 0x90);
     let glob_img = link(header(), &[&glob0, &glob1], &root(), vec![], None).unwrap();

@@ -1,10 +1,8 @@
-//! PACK-17 private candidates in the literal band of a Place module.
 use crate::{Image, Malformed, Module};
 use hirsel_core_ids::ContentHash;
 
 pub const ACTIVATOR: &str = "hirsel_pack_place_bind";
 const WIDTH: usize = 3 * 32 + 5 * 4;
-/// Three accessor text offsets, the table's size and alignment, and the row count.
 const FOOTER: usize = 7 * 4;
 const SCHEMA: usize = 32;
 
@@ -16,7 +14,6 @@ pub fn has_bindings_getter(mut imports: impl Iterator<Item = u32>) -> bool {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Handoff {
-    /// Local callable descriptor of the factory's checked ownership transfer.
     pub descriptor: u32,
     pub output: ContentHash,
 }
@@ -30,15 +27,12 @@ pub struct BindingCandidate {
     pub operation: BindingOperation,
     pub capture_type: ContentHash,
     pub waits: bool,
-    /// The closed capture can be copied bitwise and has no destructor.
     pub plain: bool,
     pub adapter: u32,
     pub size: u32,
     pub align: u32,
 }
 
-/// The native contract of an activation's result. The reader holds the table as
-/// `size` bytes at `align` and reaches it only through these functions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BindingTable {
     /// `fact(table, row, field) -> u64`.
@@ -48,14 +42,12 @@ pub struct BindingTable {
     pub key: u32,
     /// `release(take table)`.
     pub release: u32,
-    /// Checked schema commitment for a serving installation.
     pub schema: Option<ContentHash>,
     pub size: u32,
     pub align: u32,
 }
 
 impl<Text> Image<Text> {
-    /// Write the directory once the linker has assigned final text offsets.
     pub fn append_bindings(
         &mut self,
         candidates: &mut [BindingCandidate],
@@ -110,13 +102,10 @@ impl<Text> Image<Text> {
 }
 
 impl Module<'_> {
-    /// The closed instance a pack host selects to assemble and install this Place.
-    /// Callable and program roots have no registration authority.
     pub fn registration(&self) -> Result<Option<super::Descriptor<'_>>, Malformed> {
         self.private_descriptor(crate::EntryRole::Activation)
     }
 
-    /// The package's checked serving entry, available only to its launch endpoint.
     pub fn serving_factory(&self) -> Result<Option<super::Descriptor<'_>>, Malformed> {
         self.private_descriptor(crate::EntryRole::ServingFactory)
     }
@@ -141,7 +130,6 @@ impl Module<'_> {
         Ok(self.bindings()?.map(|(_, rows)| rows))
     }
 
-    /// The activation result's native contract.
     pub fn binding_table(&self) -> Result<Option<BindingTable>, Malformed> {
         Ok(self.bindings()?.map(|(table, _)| table))
     }

@@ -164,9 +164,6 @@ pub(super) fn check_bindings(
     let mut unsupported = None;
     let mut checked_targets = BTreeSet::new();
 
-    // An installed group is closed over the same content-addressed groups on
-    // every recipe. Its projection supplies their membership in one lookup.
-    // Different app roots may import overlapping projections.
     let mut imported = Vec::new();
     budget.reserve(&mut imported, groups.len())?;
     imported.resize(groups.len(), false);
@@ -198,7 +195,6 @@ pub(super) fn check_bindings(
                         &mut conflict,
                         budget,
                     )?;
-                    // An embedding engine supplies its own builtin versions.
                     for (slot, target) in body.slots.iter().zip(&row.slots) {
                         budget.check()?;
                         if let Binding::Builtin(version) = target {
@@ -275,8 +271,6 @@ pub(super) fn check_bindings(
                             let function = foreign
                                 .reach(address)
                                 .ok_or(AdmissionError::Missing(address))?;
-                            // FFI-16: a contained module reaches each import
-                            // target by its recorded address and identity.
                             for row in function.imports {
                                 budget.check()?;
                                 let target = *addresses
@@ -528,8 +522,6 @@ pub(super) fn check_bindings(
         .body
         .expect("walked entry body");
     check_launch(recipe, entry_body, bodies, entry_candidate, budget)?;
-    // HC-6: the launcher passes the `places` stream to a run that accepts same-host
-    // links, so the recipe's fact must be the closure's.
     let accepts_place_links = identities
         .keys()
         .any(|identity| identity.definition.is_core("places.accept"));
@@ -855,8 +847,6 @@ fn check_launch(
         } else {
             hirsel_pkg::grant::kind_of_type(&parameter.ty) == Some(grant.kind as u8)
         };
-        // A grant parameter is carried as its type is: a capability as its provider word,
-        // and a resource (`Secret`) by address of its own type's row.
         let carried = match abi {
             Param::Value(Ty::Scalar(Scalar::U64)) => true,
             Param::Address {
@@ -890,7 +880,6 @@ fn check_launch(
             "entry exit status differs from its result shape",
         ));
     }
-    // PROG-3: an error other than `Exit` is written from this description.
     let described = entry_annex
         .2
         .as_deref()
@@ -910,7 +899,6 @@ pub fn send_order(
     groups: &[Group],
     budget: &Debit<'_>,
 ) -> Result<Vec<usize>, AdmissionError> {
-    // Only the order outlives the walk.
     let work = budget.scratch();
     let loose_hashes: Vec<ContentHash> = recipe.groups.iter().map(|g| g.hash).collect();
     let GroupIndex { addresses, .. } = index(recipe, groups, &loose_hashes, &[], &work)?;

@@ -1,19 +1,3 @@
-//! PACK-14 & PACK-15 compiled ABI + real loader Acceptance Gate (Cranelift + LLVM).
-//!
-//! Exercises all four Slice 3 laws end to end on BOTH Cranelift and LLVM:
-//! 1. Overlapping frozen `view` parameters (observing actual caller arg & result
-//!    addresses in the ABI harness) returning a nontrivial aggregate.
-//! 2. By-value plain argument mutated before failure, partial result + pending-result
-//!    finalizer failure, legal `mut` writes, cleanup trace, cause chain (including
-//!    PACK-9.7 provenance across RX reclaim), and step/byte bound/payer parity against
-//!    an identically compiled linked call.
-//! 3. Same-carrier wrong signature + `waits` mismatch returning `NoEntry` with
-//!    installed image count and slab bytes strictly unchanged.
-//! 4. `code.slot`, `code.activate` (`WrongPool`, `Stale`, valid swap), `code.dispatch`
-//!    (`Empty`, hit, miss), reflection (`code.identity`/`code.revision`/`code.bind`/
-//!    `code.share`), and pinning across nested calls, unwind, task suspension /
-//!    worker migration, and `task.spawn_unit` end publication.
-
 use hirsel_rt_host::abi_sites;
 use hirsel_rt_kernel::causes::Causes;
 use std::mem::MaybeUninit;
@@ -37,7 +21,6 @@ fn secondary_loader() -> (&'static Loader, u64) {
     })
 }
 
-/// PROG-9 descriptor for the Rust ABI observer, with an empty revision carrier.
 #[repr(C, align(16))]
 struct ObserverDescriptor {
     entry_offset: i64,
@@ -58,10 +41,6 @@ impl ObserverDescriptor {
         descriptor
     }
 }
-
-// ============================================================================
-// LAW 1: Overlapping frozen `view` parameters + direct result-place construction
-// ============================================================================
 
 static OBS_ARG0: AtomicUsize = AtomicUsize::new(0);
 static OBS_ARG1: AtomicUsize = AtomicUsize::new(0);
@@ -221,8 +200,6 @@ pub fn call_via_bind() -> Big {
 
         let mut phase = "direct";
         let status = run_in_worker(1 << 20, |ctx| {
-            // 1. Direct ABI harness -> compiled Hirsel `overlap_sum` with identical
-            //    overlapping `view` pointers and caller-owned uninit `result_place`.
             let input = [11u64, 22, 33, 44];
             let mut direct_out = MaybeUninit::<[u64; 4]>::new([0xdead; 4]);
             let st1 = unsafe { sum_fn(ctx, direct_out.as_mut_ptr(), &input, &input) };
@@ -234,7 +211,6 @@ pub fn call_via_bind() -> Big {
                 "{backend:?}: direct overlap_sum value"
             );
 
-            // Bind the process-lifetime observer, then call it via a CodeSlot.
             phase = "observer slot";
             let desc = (&raw const **observer).cast();
             let obs_code_word =
@@ -245,9 +221,6 @@ pub fn call_via_bind() -> Big {
             assert_eq!(st, 0, "{backend:?}: probe_slot observer failed");
             assert_eq!(unsafe { slot_out.assume_init() }, [22, 44, 66, 88]);
 
-            // 2. Compiled Hirsel caller `probe_overlap` -> Rust observer:
-            //    proves arg0 == arg1 (exact same caller place address, zero copy)
-            //    AND result_place == outer caller's result_place (direct construction!).
             phase = "observer overlap";
             OBS_ARG0.store(0, Ordering::SeqCst);
             OBS_ARG1.store(0, Ordering::SeqCst);
@@ -271,10 +244,8 @@ pub fn call_via_bind() -> Big {
                 "{backend:?}: result must be constructed directly in caller's result_place"
             );
 
-            // 3. Compiled Hirsel caller -> compiled Hirsel loaded callee (`overlap_sum`).
             phase = "loaded overlap";
             let mut loaded_out = MaybeUninit::<[u64; 4]>::uninit();
-            // The loader's descriptor holds the same distance the observer's does.
             let sum_desc = sum_code.descriptor() as *const usize;
             assert_eq!(
                 sum_desc.addr().wrapping_add(unsafe { sum_desc.read() }),
@@ -295,7 +266,6 @@ pub fn call_via_bind() -> Big {
             assert_eq!(st3, 0, "{backend:?}: probe_overlap loaded callee failed");
             assert_eq!(unsafe { loaded_out.assume_init() }, [22, 44, 66, 88]);
 
-            // 4. Compiled Hirsel `code.bind(overlap_sum)` invoked in Hirsel.
             phase = "local bind";
             let mut bind_out = MaybeUninit::<[u64; 4]>::uninit();
             let st4 = unsafe { bind_fn(ctx, bind_out.as_mut_ptr()) };

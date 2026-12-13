@@ -1,4 +1,3 @@
-//! PACK-16 exercises the compiled producers and consumers in separate loaded images.
 include!("../support/pack.rs");
 hirsel_guard::install!();
 use hirsel_core_ids::launch::GrantKind;
@@ -129,8 +128,6 @@ pub fn retry(take h: Held) -> Held {
         backend,
     );
 
-    // Bundle holds a resource pointer and a u64. The adapters take owned
-    // aggregate arguments by address and construct their result in caller storage.
     type MakeResource = unsafe extern "C" fn(*mut Context, *mut usize) -> u8;
     type Extract = unsafe extern "C" fn(*mut Context, *mut [usize; 2], *mut usize) -> u8;
     type Finish = unsafe extern "C" fn(*mut Context, *mut u64, *mut [usize; 2]) -> u8;
@@ -338,7 +335,6 @@ pub fn consume_frozen(take f: FrozenBytes) -> u64 {
         if st != 0 {
             return st;
         }
-        // Unload A completely while its owned String & FrozenBytes literals survive in Held!
         drop((text, frozen));
         loader.reclaim().unwrap();
         a_unloaded = loader.resolve(text_pc).is_none();
@@ -382,7 +378,6 @@ pub fn consume_frozen(take f: FrozenBytes) -> u64 {
             fail_msg = abi_sites::format_cell(cell, std::ptr::null());
         }
         drop(causes);
-        // Dropping the root task's primary cause cell refunds its prepaid 32 bytes.
         assert_eq!((*ctx).available(), balance[0] + 32);
         0
     });
@@ -447,7 +442,6 @@ fn list_and_string_capacity(backend: Backend) {
         let mut balance = (0, 0);
         let status = run_in_worker(1 << 20, |ctx| unsafe {
             balance.0 = (*ctx).available();
-            // PACK-15: a no-argument export writes its bool through the destination.
             let call: unsafe extern "C" fn(*mut Context, *mut u8) -> u8 =
                 std::mem::transmute(entry.entry());
             let status = call(ctx, &mut answer);
@@ -474,7 +468,6 @@ fn list_and_string_capacity_llvm() {
 
 fn stop(backend: Backend) {
     let _alone = alone();
-    // A separate pool makes the balance independent of any other stopped test.
     let loader = hirsel_pack::start(hirsel_pack::config(
         0,
         Mask::PURE,
@@ -682,7 +675,6 @@ fn recipe_lifetime(make_source: &str, finish_source: &str) {
         drop(make);
         loader.reclaim().unwrap();
         if loader.resolve(producer_pc).is_none() {
-            // Leave the worker before running a recipe from the retired producer.
             hirsel_rt_kernel::run_stop::raise(hirsel_rt_kernel::run_stop::Stop::from_static(
                 b"MissingRecipePin",
             ));

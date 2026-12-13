@@ -1,4 +1,3 @@
-//! Native command fixtures shared by the driver and CLI law harnesses.
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -89,7 +88,6 @@ impl ClosedTestDriver {
         self.run_exact(law, &full)
     }
 
-    /// Run `args` as given, with no fixture settings added.
     pub fn run_exact(&self, law: &PackageLaw, args: &[String]) -> (Option<i32>, String, String) {
         let mut command = Command::new(&self.0);
         command

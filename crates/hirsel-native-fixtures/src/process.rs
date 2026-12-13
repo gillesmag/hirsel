@@ -37,11 +37,10 @@ pub fn request_command_at(
     command
 }
 
-/// Exercise the real CLI request in the existing process child harness.
 pub fn tape_request(args: &[String], directory: &Path) -> (Option<i32>, String, String) {
     tape_request_output(tape_request_command(args, directory))
 }
-/// Run a prepared request child and split its output after the child mark.
+
 pub fn tape_request_output(mut command: std::process::Command) -> (Option<i32>, String, String) {
     let output = command.output().unwrap();
     let after = |bytes: &[u8]| {
@@ -55,8 +54,7 @@ pub fn tape_request_output(mut command: std::process::Command) -> (Option<i32>, 
         after(&output.stderr),
     )
 }
-/// Start the resident laws' server in `directory` under `runtime`, and wait
-/// until it listens.
+
 pub fn start_resident(
     runtime: &Path,
     directory: &Path,
@@ -65,7 +63,6 @@ pub fn start_resident(
     start_resident_serving(runtime, directory, &[], shared)
 }
 
-/// [`start_resident`], with `serve`'s options after `hirsel serve`.
 pub fn start_resident_serving(
     runtime: &Path,
     directory: &Path,
@@ -115,7 +112,6 @@ pub fn start_resident_serving(
     server
 }
 
-/// Stop the resident laws' server under `runtime`.
 pub fn stop_resident(runtime: &Path, directory: &Path, mut server: std::process::Child) {
     let mut stop = tape_request_command(&["serve".into(), "--stop".into()], directory);
     stop.env("XDG_RUNTIME_DIR", runtime);

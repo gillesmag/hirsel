@@ -1,6 +1,3 @@
-//! A live generation's checked binding directory serves a later Start or Stage of
-//! the same assembly and recipe; anything else installs cold through the
-//! ordinary refusals (PACK-17).
 use super::*;
 use hirsel_code::{Refusal, ServingInstallation, ServingInstaller};
 use hirsel_mod::ServingRecipe;
@@ -20,9 +17,7 @@ fn live(
     pool.live_place(recipe, digest).unwrap()
 }
 
-/// `images` are distinct assemblies, each with its admitted recipe.
 pub(super) fn exercise(images: &[(Vec<u8>, ServingRecipe)]) {
-    // A pool of its own: quarantine is permanent for the pool.
     let pool = installer(Mask::PROVIDER);
     let digests: Vec<_> = images
         .iter()
@@ -37,7 +32,6 @@ pub(super) fn exercise(images: &[(Vec<u8>, ServingRecipe)]) {
         );
         held.push(pool.install_place(recipe, bytes, digest).unwrap());
     }
-    // Each root of a mixed pool hits only its own directory.
     for (((_, recipe), &digest), cold) in images.iter().zip(&digests).zip(&held) {
         assert!(same(&live(pool, recipe, digest).unwrap(), cold));
     }
@@ -45,16 +39,11 @@ pub(super) fn exercise(images: &[(Vec<u8>, ServingRecipe)]) {
 
     let (bytes, recipe) = &images[0];
     let digest = digests[0];
-    // A caller with its own bytes verifies them too. Its temporary installation
-    // must not replace the only weak reference to the serving directory.
     let duplicate = pool.install_place(recipe, bytes, digest).unwrap();
     assert!(same(&duplicate, &held[0]));
     drop(duplicate);
     assert!(same(&live(pool, recipe, digest).unwrap(), &held[0]));
 
-    // An edit-density install is the pool's base. A file whose text block
-    // disagrees with an entry equal to the base's is not read there: the pool
-    // serves the verified image, never the tampered byte.
     let tamper = |bytes: &[u8]| {
         let module = hirsel_mod::Module::parse(bytes).unwrap();
         let text = module.geometry().file().sections[hirsel_mod::SectionId::Text as usize].0;
@@ -68,8 +57,6 @@ pub(super) fn exercise(images: &[(Vec<u8>, ServingRecipe)]) {
         &pool.install_place(recipe, &tampered, digest).unwrap(),
         &held[0]
     ));
-    // A packed install, which no edit relinks, is no base: its tampered block is
-    // read and refused while its image is live.
     let (packed, packed_recipe) = &images[1];
     pool.install_place(packed_recipe, packed, digests[1])
         .unwrap();
@@ -81,7 +68,6 @@ pub(super) fn exercise(images: &[(Vec<u8>, ServingRecipe)]) {
         Some(Refusal::NotAdmitted)
     );
 
-    // Another assembly digest or recipe is a miss, and the cold path refuses it.
     let mut unknown = digest;
     unknown.0[0] ^= 1;
     assert!(live(pool, recipe, unknown).is_none());
@@ -97,8 +83,6 @@ pub(super) fn exercise(images: &[(Vec<u8>, ServingRecipe)]) {
         Some(Refusal::Mismatch("Store schema"))
     );
 
-    // A burst of Starts shares the one directory; a refused candidate's cleanup
-    // drops only its own handle.
     let burst: Vec<_> = std::thread::scope(|scope| {
         let starts: Vec<_> = (0..16)
             .map(|_| scope.spawn(|| live(pool, recipe, digest).unwrap()))
@@ -112,8 +96,6 @@ pub(super) fn exercise(images: &[(Vec<u8>, ServingRecipe)]) {
     drop(burst);
     assert!(same(&live(pool, recipe, digest).unwrap(), &held[0]));
 
-    // The last pin retires the directory with its generation; the next install
-    // is cold and checked again.
     let text = held[0].bindings().activator();
     hirsel_rt_kernel::run_stop::ContainedWorker::scope(|runtime| {
         use hirsel_pack::packed_place::{PackedImage, PackedSlot};
@@ -137,9 +119,6 @@ pub(super) fn exercise(images: &[(Vec<u8>, ServingRecipe)]) {
     let again = pool.install_place(recipe, bytes, digest).unwrap();
     assert!(same(&live(pool, recipe, digest).unwrap(), &again));
 
-    // Quarantine after the first install refuses the hit, not a fresh read.
-    // The live install of a quarantined digest is no base, so a tampered block
-    // is read and refused.
     pool.loader().quarantine(digest);
     assert_eq!(
         pool.install_place(recipe, &tampered, digest).err(),

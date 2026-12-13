@@ -1,13 +1,9 @@
-//! Structure checks for a linked Hirsel Mach-O image.
 use hirsel_core_layout::Target;
 use object::LittleEndian as LE;
 use object::macho::*;
 use object::read::macho::{LoadCommandVariant, MachHeader as _, Section as _, Segment as _};
 use std::{io, path::Path};
 
-/// Check a thin arm64 macOS executable against the Hirsel link policy.
-///
-/// Returns an error if the file cannot be read or violates the policy.
 pub fn macho_structure(path: &Path) -> io::Result<()> {
     let bytes = std::fs::read(path)?;
     executable_uuid(&bytes)

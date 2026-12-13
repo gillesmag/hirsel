@@ -177,7 +177,6 @@ pub(super) fn exercise_factory(
     use hirsel_core_driver::{Link, NativeOptions};
     use hirsel_rt_host::entry::{ExecutionGrants, ExecutionScope};
     use std::path::PathBuf;
-    // The plan takes every grant field from the admitted recipe.
     let plan = release
         .launch_plan(&NativeOptions::development(
             hirsel_compiler_id::IDENTITY,

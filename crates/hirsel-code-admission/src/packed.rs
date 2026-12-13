@@ -1,6 +1,3 @@
-//! Zstd-framed pooled closure packing and bounded streaming unpacking.
-//! Packed chunks are stored under `ObjectKind::Body` in `CodeStore` and transferred
-//! over the existing control socket protocol with zero wire-tag changes.
 use super::{
     AdmissionError, BackendSemantics, BodySummary, Limit, LimitContext, ObjectKind,
     PreparedEvidence, VerifyCore, charge_rows, check_hash, dev_frames, engine,
@@ -10,11 +7,9 @@ use hirsel_core_ir::address::Group;
 use hirsel_core_ir::decode::Debit;
 use hirsel_core_ir::normal::{self, Annex, DecodedBody, PackedClosure};
 use hirsel_core_ir::release_recipe::{ObjectRef, Recipe};
-/// Max decompressed bytes per publisher pack and admission worker range.
 pub const PACK_CHUNK_RAW_CAP: usize = 8 << 20;
 use std::sync::Arc;
 
-/// Decompress a zstd-framed `PackedClosure` under a live `Debit` and upper byte cap.
 pub fn decompress_pack(
     frame: &[u8],
     pack_hash: ContentHash,
@@ -47,7 +42,6 @@ pub fn decompress_pack(
     Ok(out)
 }
 
-/// Decompress and decode one packed closure chunk under `chunk_scratch`.
 pub fn decode_pack(
     compressed: &[u8],
     pack_hash: ContentHash,
@@ -63,8 +57,6 @@ pub fn decode_pack(
     Ok(decoded)
 }
 
-/// Merge decoded loose groups (`recipe.groups`) and inline groups (`recipe.inline_groups`)
-/// into one strictly-ascending-hash table so binding checks and projection stay uniform.
 pub(super) fn merge_groups(
     root: ContentHash,
     recipe: &Recipe,
@@ -129,8 +121,6 @@ pub(super) fn merge_groups(
     Ok((groups, hashes, is_loose, addresses))
 }
 
-/// Stream-verify all loose and packed bodies in `recipe`, keeping peak live memory
-/// bounded to one pack chunk + one unpacked body at a time.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn stream_verify_bodies(
     root: ContentHash,
@@ -341,7 +331,6 @@ pub(super) fn stream_verify_bodies(
         .collect())
 }
 
-/// Single-chunk admission cache for on-demand body decoding during binding/constant checks.
 pub(super) type PackCache<'b> = Option<(u32, PackedClosure, Debit<'b>)>;
 
 pub(super) fn unpack_verified_body(
@@ -365,8 +354,6 @@ pub(super) fn unpack_verified_body(
     Ok(bytes)
 }
 
-/// Decode one body on demand during binding/constant/placement checks, handling both
-/// loose and packed bodies while keeping at most one pack chunk cached under `budget`.
 pub(super) fn decode_body_for<'b>(
     root: ContentHash,
     recipe: &Recipe,

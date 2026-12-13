@@ -2,8 +2,6 @@ use super::*;
 use std::io::{self, Write};
 use std::ops::Range;
 
-/// The relocated text owned by a full link. An edit shares that text and
-/// supplies the changed sections to the canonical writer in offset order.
 #[derive(Clone, Debug)]
 pub struct Text(TextStorage);
 
@@ -85,8 +83,6 @@ fn patch_range(patches: &[(usize, Vec<u8>)], start: usize, dst: &mut [u8]) {
     }
 }
 
-/// Dirty ranges recorded by the last [`Layout::edit`] relative to the retained base
-/// full link.
 #[derive(Clone, Default)]
 pub(super) struct EditDirty {
     pub(super) text: Vec<Range<usize>>,
@@ -95,23 +91,15 @@ pub(super) struct EditDirty {
     pub(super) data_fixups_parts: Vec<usize>,
 }
 
-/// The last full link. Member order indexes the retained placement, including
-/// the shared addresses of deduplicated constants.
 #[derive(Default)]
 pub struct Layout {
     pub(super) members: Vec<Arc<LinkMember>>,
     pub(super) linked: Option<Linked>,
-    /// Why the link that made this layout could not edit the one before it.
     pub(super) refused: Option<&'static str>,
-    /// The [`hirsel_mod::WriteState::id`] of the last written module matching this layout.
     pub(super) write_id: u64,
-    /// Dirty bands of the last [`Layout::edit`] relative to `self.linked`.
     pub(super) prev_dirty: Option<EditDirty>,
-    /// Dirty description for the most recent link, consumed by the incremental writer.
     pub(super) last_dirty: Option<hirsel_mod::Dirty>,
-    /// Kept sections whose Pass-2 bytes and fixups were reused from the prior link.
     pub(super) reused_sections: usize,
-    /// Kept sections relocated by Pass 2 in the last full link.
     pub(super) relocated_sections: usize,
 }
 
@@ -123,29 +111,22 @@ impl Layout {
         }
     }
 
-    /// Why the last link through this layout was a full link. `None` after
-    /// an edit of the retained image.
     pub fn refusal(&self) -> Option<&'static str> {
         self.refused
     }
 
-    /// Number of kept sections reused from the prior link during the last full link.
     pub fn reused_sections(&self) -> usize {
         self.reused_sections
     }
 
-    /// Number of kept sections relocated by Pass 2 during the last full link.
     pub fn relocated_sections(&self) -> usize {
         self.relocated_sections
     }
 
-    /// The sections and ranges that may differ from the last written module, when
-    /// the last link reused the retained image.
     pub fn dirty(&self) -> Option<&hirsel_mod::Dirty> {
         self.last_dirty.as_ref()
     }
 
-    /// Borrow the linked image held by this layout after [`super::link_members_in_place`].
     pub fn image(&self) -> Option<&Image<Text>> {
         self.linked.as_ref().map(|linked| &linked.image)
     }
@@ -231,8 +212,6 @@ impl Layout {
         }
     }
 
-    /// Record the [`hirsel_mod::WriteState::id`] produced by writing the last linked
-    /// image so the next edit can hash only its changed blocks.
     pub fn record_written(&mut self, write_id: u64) {
         self.write_id = write_id;
     }
@@ -286,18 +265,12 @@ impl Layout {
     }
 }
 
-/// The global names of a link. A member may rename a symbol only when no
-/// other member's resolution can read the old or the new name.
 #[derive(Default)]
 pub(super) struct Names {
-    /// Global definitions in name-hash order; their bytes live in the members.
     pub(super) defined: Vec<reuse::DefinedGlobal>,
-    /// Debug aliases a member leaves undefined or more than one member defines.
     pub(super) shared_aliases: FxHashSet<Box<[u8]>>,
 }
 
-/// Reversible delta applied on top of `Linked::image` during an in-place edit or
-/// binding suffix so `Linked::image` never needs to be cloned across warm edits.
 #[derive(Default)]
 pub(super) struct EditUndo {
     header: Option<Header>,
@@ -320,7 +293,6 @@ pub(super) struct Linked {
 }
 
 impl Linked {
-    /// Restore `self.image` to its exact pre-edit, pre-`finish_bindings` base state.
     pub(super) fn restore_base(&mut self) {
         if let Some(header) = self.undo.header.take() {
             self.image.header = header;
@@ -349,8 +321,6 @@ impl Linked {
         }
     }
 
-    /// Snapshot the pre-`finish_bindings` lengths and entries before mutating
-    /// `self.image` with `sites` and `finish_bindings`.
     pub(super) fn snapshot_for_bindings(&mut self) {
         if self.undo.base_data_len.is_none() {
             self.undo.base_data_len = Some(self.image.data.len());
@@ -418,16 +388,6 @@ impl Layout {
         self.edit_in_place(header, members, roots)
     }
 
-    /// An equal-sized edit with the same symbols and relocations leaves every
-    /// address, displacement and descriptor in place. Compare the complete
-    /// symbol and relocation inputs of each replacement before copying its
-    /// bytes. The writer streams changed text sections over the retained text.
-    /// A replacement takes its relocations again at the retained placement,
-    /// and its fixups replace the ones it had. Roots and binding tables come
-    /// from the new verified publication.
-    ///
-    /// Mutates `self.linked.image` in place (recording a tiny undo delta) to avoid
-    /// cloning all spans, names, fixups and data on every warm edit.
     pub(super) fn edit_in_place(
         &mut self,
         header: Header,
@@ -495,7 +455,6 @@ impl Layout {
                 if old_name == new_name {
                     continue;
                 }
-                // A sized function's name is its span's name in the image.
                 if old.undefined()
                     || prior.sections().iter().any(|section| {
                         section
@@ -564,7 +523,6 @@ impl Layout {
                 if section.dedup_digest.is_some() {
                     return Err("a constant changed, and its bytes key its cell");
                 }
-                // A changed zero-filled section takes the full linker.
                 if raw.len() != range.len() {
                     return Err("a zero-filled section changed");
                 }
@@ -687,8 +645,6 @@ impl Layout {
         if text_align != u64::from(linked.image.header.text_align) {
             return Err("the text alignment changed");
         }
-        // All fallible checks passed — commit the staged patches onto `linked.image`
-        // and record their exact undo slices.
         linked.undo.header = Some(linked.image.header);
         linked.image.header = Header {
             text_align: linked.image.header.text_align,

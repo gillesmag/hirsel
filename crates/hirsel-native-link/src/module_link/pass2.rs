@@ -1,13 +1,9 @@
-//! Pass 2 of `module_link`: import stub emission, disjoint band slice carving, and
-//! parallel relocation via `hirsel_guard::in_order`.
 use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) struct KeptSectionSpec {
     pub(super) part: Part,
     pub(super) band: Band,
-    /// Offset inside `text` (for `Band::Text`) or `data` (excluding `slots`, for `Band::Data`).
-    /// Cells lie in key order, so a member's sections need not be adjacent.
     pub(super) buf_start: usize,
     pub(super) len: usize,
 }
@@ -32,8 +28,6 @@ pub(super) struct RelocatedPass {
     pub(super) text_align_4k_parts: FxHashSet<Part>,
 }
 
-/// Write the stub of each row a direct branch calls at the text offset its slot
-/// fixes: `16 * slot`. The text around them already traps.
 pub(super) fn emit_stubs(
     arch: Arch,
     at: &Placement,
@@ -199,8 +193,6 @@ where
     let text_len = text.len as u64;
     let data_len = data.len() as u64;
 
-    // Carve `text` and `data` into disjoint mutable section slices in offset order,
-    // then group them by member (zero unsafe).
     let mut order = kept_sections.to_vec();
     for spec in &mut order {
         if spec.band == Band::Text {
@@ -248,8 +240,6 @@ where
     let mut applied = FxHashMap::default();
     let mut text_align_4k_parts = FxHashSet::default();
 
-    // Single-worker path streams straight into the pre-sized output fixup vectors
-    // without allocating duplicate per-chunk fixup buffers.
     if member_work.len() <= 1 || hirsel_guard::jobs() <= 1 {
         for work in member_work {
             relocate_member(

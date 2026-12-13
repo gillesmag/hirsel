@@ -1,5 +1,3 @@
-//! The host-only argument and result plan emitted with the Store retain adapter.
-
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Layout {

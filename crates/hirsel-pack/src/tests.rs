@@ -1,6 +1,3 @@
-//! The join's laws. Each expected offset is the hand-assembled instruction's place in
-//! its text; each digest is `hirsel_mod::digest` of the module's bytes.
-
 use std::sync::OnceLock;
 
 use hirsel_code::{Code, Loader, Refusal, Signature};
@@ -14,7 +11,6 @@ use super::*;
 
 mod row_abi;
 
-/// A root entry as `run_contained_worker` calls it.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
 struct Root(hirsel_rt_kernel::process::Entry);
@@ -23,7 +19,6 @@ unsafe impl Signature for Root {
     const DIGEST: ContentHash = ContentHash([7; 32]);
 }
 
-/// `memset`'s C type.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
 struct Fill(unsafe extern "C" fn(*mut u8, i32, usize) -> *mut u8);
@@ -34,8 +29,6 @@ unsafe impl Signature for Fill {
 
 const IDENTITY: ContentHash = ContentHash([0xaa; 32]);
 
-/// The laws share one loader, and one of them calls a recycled address,
-/// so they run one at a time.
 fn alone() -> std::sync::MutexGuard<'static, ()> {
     static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     ALONE
@@ -68,7 +61,6 @@ fn words(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|word| word.to_le_bytes()).collect()
 }
 
-/// A root entry that returns 0.
 fn sound() -> Vec<u8> {
     if x86() {
         vec![0x31, 0xc0, 0xc3] // xor eax, eax; ret
@@ -77,7 +69,6 @@ fn sound() -> Vec<u8> {
     }
 }
 
-/// A root entry that loads from address zero, and the offset of that load.
 fn wild() -> (Vec<u8>, u32) {
     if x86() {
         // 0: xor eax, eax; 2: mov eax, [rax]; 4: ret
@@ -88,7 +79,6 @@ fn wild() -> (Vec<u8>, u32) {
     }
 }
 
-/// A root entry that reaches a trap, and the trap's offset.
 fn trap() -> (Vec<u8>, u32) {
     if x86() {
         (vec![0x90, 0xcc, 0xc3], 1) // 0: nop; 1: int3; 2: ret
@@ -98,7 +88,6 @@ fn trap() -> (Vec<u8>, u32) {
     }
 }
 
-/// A jump to the slot of import `row`.
 fn jump(row: u32) -> (Vec<u8>, Vec<Fixup>) {
     let fixup = |site, kind, bias| Fixup {
         site,
@@ -124,8 +113,6 @@ fn jump(row: u32) -> (Vec<u8>, Vec<Fixup>) {
     }
 }
 
-/// A module of one span named `name` with one entry at its start. `seed` makes its
-/// digest its own.
 fn module(
     seed: u8,
     name: &str,
@@ -182,7 +169,6 @@ fn load<F: Signature>(bytes: &[u8]) -> Result<Code<F>, Refusal> {
 
 unsafe extern "C" fn silent(_: *mut u8, _: *const u8, _: usize) {}
 
-/// Run `entry` as the root of a contained execution on its own worker.
 fn run(execution: &Execution, entry: hirsel_rt_kernel::process::Entry) -> Result<u8, EndReason> {
     let config = hirsel_rt_kernel::process::Config {
         launch: std::ptr::null(),
@@ -213,9 +199,6 @@ fn stopped(result: Result<u8, EndReason>) -> Vec<u8> {
     }
 }
 
-/// PACK-9 item 6 for a hardware fault and for a trap: the pool stops with `Code`, the
-/// report names the module, the text offset and the span, the digest is quarantined,
-/// and the process goes on to run other loaded code.
 #[test]
 fn a_fault_in_loaded_code_stops_its_execution_names_its_image_and_quarantines_it() {
     let _alone = alone();
@@ -225,7 +208,6 @@ fn a_fault_in_loaded_code_stops_its_execution_names_its_image_and_quarantines_it
         let code = load::<Root>(&bytes).unwrap();
         let execution = Execution::contained();
         assert_eq!(stopped(run(&execution, code.entry().0)), b"Code");
-        // The report may come after the image has died and been reclaimed.
         let pc = code.text() + at as usize;
         drop(code);
         loader().reclaim();
@@ -245,8 +227,6 @@ fn a_fault_in_loaded_code_stops_its_execution_names_its_image_and_quarantines_it
     assert_eq!(report(&execution), None);
 }
 
-/// A call through an address kept past its image's death never runs code: it stops the
-/// execution with `Code`, and the report names no image and quarantines none.
 #[test]
 fn a_stale_code_address_stops_its_execution_and_names_no_image() {
     let _alone = alone();
@@ -257,8 +237,6 @@ fn a_stale_code_address_stops_its_execution_and_names_no_image() {
     loader().reclaim();
     let execution = Execution::contained();
     assert_eq!(stopped(run(&execution, entry)), b"Code");
-    // Images loaded before the report may take the dead one's address. None of them
-    // faulted, so none is quarantined.
     let later: Vec<Vec<u8>> = (0..4).map(|n| root(8 + n, "later", sound())).collect();
     let held: Vec<Code<Root>> = later.iter().map(|bytes| load(bytes).unwrap()).collect();
     assert_eq!(
@@ -271,12 +249,9 @@ fn a_stale_code_address_stops_its_execution_and_names_no_image() {
     );
     drop(held);
     assert!(later.iter().all(|bytes| load::<Root>(bytes).is_ok()));
-    // The module itself did nothing wrong, so it still loads.
     assert!(load::<Root>(&bytes).is_ok());
 }
 
-/// A row import binds to the runtime symbol its row names: loaded code that jumps to
-/// the `memset` row fills the bytes it is given. A row this image lacks has no address.
 #[test]
 fn a_row_import_binds_to_the_named_symbol_of_this_image() {
     let _alone = alone();
@@ -292,8 +267,6 @@ fn a_row_import_binds_to_the_named_symbol_of_this_image() {
     assert_eq!(rows::address(absent), None);
 }
 
-/// PACK-9 item 5: of a sampled stack, each address in a live image gives its index,
-/// text offset and digest prefix, and an address outside any image gives nothing.
 #[test]
 fn a_sampled_stack_resolves_its_loaded_code_frames() {
     let _alone = alone();
@@ -307,9 +280,6 @@ fn a_sampled_stack_resolves_its_loaded_code_frames() {
     let low = u64::from_le_bytes(digest[..8].try_into().unwrap());
     let high = u64::from_le_bytes(digest[8..16].try_into().unwrap());
     assert_eq!(out, [1, 2, low, high, 3, 0, low, high]);
-    // A second pool is a pool like the first: the runtime resolves its frames too,
-    // and each pool has one handle however often and through whichever clone of its
-    // loader it is asked.
     let other = start(config(
         0,
         Mask::PURE,
@@ -335,30 +305,18 @@ fn a_sampled_stack_resolves_its_loaded_code_frames() {
     assert!(handles.0.is_some() && handles.1.is_some() && handles.0 != handles.1);
 }
 
-/// Entry that records a cause using its own `hirsel_core_cause_owner` import slot
-/// and a literal stored in its own data band (or a caller-supplied literal pointer):
-/// `fn(ctx, site_ordinal, foreign_lit_ptr_or_null, foreign_lit_len)`.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
 struct RaiseEntry(unsafe extern "C" fn(*mut hirsel_rt_kernel::Context, u64, *const u8, u64));
-// SAFETY: every L2 law module with this signature implements the C ABI above.
+// SAFETY: every test module with this signature implements the C ABI above.
 unsafe impl Signature for RaiseEntry {
     const DIGEST: ContentHash = ContentHash([0x2b; 32]);
 }
 
-/// Build an L2 law module whose entry:
-/// 1. Loads `*hirsel_core_cause_owner` from its slot and writes it to `[ctx + CONTEXT_SITE_OWNER]`.
-/// 2. If `rdx/x2` (`foreign_lit_ptr`) is null, loads the module's own literal pointer
-///    and length from `data` after the import slots; otherwise uses `(foreign_lit_ptr, foreign_lit_len)`.
-/// 3. Tail-calls `hirsel_core_raise_string(ctx, site_ordinal, data_ptr, len, 0)` through its slot.
 fn cause_module(seed: u64, literal: &[u8], sites: Vec<u8>) -> Vec<u8> {
     let owner_row = hirsel_mod::row("hirsel_core_cause_owner").unwrap();
     let raise_row = hirsel_mod::row("hirsel_core_raise_string").unwrap();
     let imports = vec![owner_row.min(raise_row), owner_row.max(raise_row)];
-    // Row `r`'s slot is the data word at `8 * r`, and `Image::encode` lays down every
-    // row's slot before `data`:
-    //   SLOTS..SLOTS + 8: literal length (u64 LE)
-    //   SLOTS + 8..: literal UTF-8 bytes
     let (owner, raise) = (8 * i64::from(owner_row), 8 * i64::from(raise_row));
     let (len, lit) = (SLOTS as i64, SLOTS as i64 + 8);
     let mut data = Vec::with_capacity(8 + literal.len());
@@ -529,9 +487,6 @@ fn cause_module(seed: u64, literal: &[u8], sites: Vec<u8>) -> Vec<u8> {
     .encode()
 }
 
-/// Shared host `core`-style helper that inherits its caller's `(site, site_owner)`.
-/// Even if an unrelated active slot changes before it raises, it must restore the
-/// captured `caller_site_owner` and never infer from the active slot or ordinal.
 unsafe fn shared_core_inheriting_helper(
     ctx: *mut hirsel_rt_kernel::Context,
     caller_site: u64,
@@ -549,12 +504,6 @@ unsafe fn shared_core_inheriting_helper(
     }
 }
 
-/// PACK-9.7 (L2): one cause chain containing causes from two releases with the
-/// same site ordinal, a foreign literal at the other release's site, a full long
-/// literal (FAIL-10 zero truncation), a moved heap string, a shared-core inherited
-/// site, and a failing finalizer. Exhausts the payer before recording, unloads and
-/// reclaims 100% of RX while the chain survives, reuses the addresses, then formats
-/// and drops the chain verifying exact bytes, ordinals, order, and payer refund.
 #[test]
 fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     use hirsel_core_layout::source_positions;
@@ -572,8 +521,6 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     let _ = loader.reclaim();
     assert_eq!(loader.installed(), 0);
 
-    // Release A and Release B share the EXACT SAME site ordinal `SAME_ORDINAL = 15`,
-    // mapping to completely different source files and line:column positions.
     const SAME_ORDINAL: u64 = 15;
     const FIN_ORDINAL: u64 = 12;
     let src_a = "fn alpha()\n  fail(\"long\")\n"; // byte 14 (site 1+14=15) => line 2, col 4
@@ -591,7 +538,6 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
         ("beta/finalizer.hirsel", fin_start, &enc_b_fin, [0; 32]),
     ]);
 
-    // Full >8 KiB literal in Release A to prove FAIL-10 zero truncation.
     let long_lit_a: String = (0..300)
         .map(|i| format!("[A-chunk-{i:03}:0123456789abcdef]"))
         .collect();
@@ -611,18 +557,13 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     assert_ne!(owner_a_ptr, owner_b_ptr);
     assert!(loader.installed() > 0);
 
-    // Put Release A in a slot so we can swap the active slot to Release B mid-flight
-    // (proving inherited sites never infer from the currently active slot).
     let slot = loader.slot::<RaiseEntry>();
     assert_eq!(slot.activate(0, code_a.clone()), Ok(1));
 
-    // Set up a task context with 5 prepaid cells (1 primary + 4 resources whose
-    // finalizer cells let us build one multi-cause chain cleanly under zero payer room).
     let mut ctx = hirsel_rt_kernel::context::new(8192);
     causes::task_start(&mut ctx).unwrap();
     let after_task_start = ctx.available();
 
-    // Allocate a moved heap String BEFORE exhausting the payer.
     let heap_msg = b"moved-heap-string-survives-unload-and-refunds";
     let heap_cap = 64u64;
     let heap_block = Block::new(&ctx, Some(heap_cap), heap_cap as usize, 8).unwrap();
@@ -632,22 +573,17 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
         std::ptr::copy_nonoverlapping(heap_msg.as_ptr(), heap_ptr, heap_msg.len());
     }
 
-    // Reserve 4 resource cells (for causes 2..=5 in the single chain).
     let resources: Vec<_> = (0..4)
         .map(|_| unsafe { causes::resource_new(&ctx, 8, 0, 8, 8) }.unwrap())
         .collect();
 
-    // EXHAUST the payer to 0 available bytes BEFORE recording ANY cause!
     let leftover = ctx.available();
     let drain = Block::new(&ctx, Some(leftover), leftover as usize, 8).unwrap();
     assert_eq!(ctx.available(), 0);
     assert!(Block::new(&ctx, Some(8), 8, 8).is_err());
 
-    // 1. Primary cause: Release A raises its full >8 KiB literal at SAME_ORDINAL.
     code_a.with_entry(|f| unsafe { (f.0)(&mut ctx, SAME_ORDINAL, std::ptr::null(), 0) });
 
-    // 2. Foreign literal at the other release's site: Release B raises Release A's
-    //    literal (pointing into Release A's data band while A is pinned) at SAME_ORDINAL!
     unsafe {
         causes::finalizer_begin(&mut ctx, resources[0]);
         code_b.with_entry(|f| {
@@ -662,8 +598,6 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
         causes::resource_free(resources[0], 8);
     }
 
-    // 3. Shared host `core`-style helper inheriting Release A's site while an active
-    //    slot concurrently swaps from Release A to Release B and clobbers ctx.site_owner!
     unsafe {
         causes::finalizer_begin(&mut ctx, resources[1]);
         ctx.site_owner = owner_a_ptr;
@@ -675,7 +609,6 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
         causes::resource_free(resources[1], 8);
     }
 
-    // 4. Moved heap string raised at Release B's site (capacity > 0 -> moved buffer).
     unsafe {
         causes::finalizer_begin(&mut ctx, resources[2]);
         ctx.site_owner = owner_b_ptr;
@@ -690,7 +623,6 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
         causes::resource_free(resources[2], 8);
     }
 
-    // 5. Failing finalizer from Release B at `fin_site`.
     unsafe {
         causes::finalizer_begin(&mut ctx, resources[3]);
         ctx.site_owner = owner_b_ptr;
@@ -702,15 +634,11 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
         causes::resource_free(resources[3], 8);
     }
 
-    // Take the chain out (simulating splice/catch/join delivery) and drop `drain`.
     // SAFETY: `ctx` owns this complete chain.
     let raw_chain = unsafe { hirsel_core_causes_take(&mut ctx) };
     drop(drain);
-    // While the 5-cause chain survives, 4 extra resource cells (4 * 32) + 64-byte heap
-    // string + the primary cell (already charged in `after_task_start`) remain charged.
     assert_eq!(ctx.available(), after_task_start - 4 * 32 - heap_cap);
 
-    // UNLOAD & RECLAIM 100% of RX while the cause chain survives!
     drop(slot);
     drop(code_a);
     drop(code_b);
@@ -722,7 +650,6 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     );
     assert_eq!(loader.retired(), 0);
 
-    // REUSE the dead text & data addresses with fresh modules!
     let mut reused_text = false;
     let mut churn_kept = Vec::new();
     for k in 200..280u64 {
@@ -744,13 +671,11 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     loader.reclaim().unwrap();
     assert_eq!(loader.installed(), 0);
 
-    // Now format and verify EVERY cause in the surviving chain!
     // SAFETY: `raw_chain` is exclusively owned.
     let chain = unsafe { Causes::from_raw(raw_chain) };
     let cells: Vec<&causes::Cell> = chain.iter_cells().collect();
     assert_eq!(cells.len(), 5);
 
-    // Exact unchanged release-local site ordinals (zero address, owner tag, or prefix).
     let ordinals: Vec<u64> = cells.iter().map(|c| c.cause().site).collect();
     assert_eq!(
         ordinals,
@@ -763,11 +688,9 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
         ]
     );
 
-    // Cell 1 (foreign literal at B's site) must be a tagged pair (B, A); cell 0 single A.
     assert_eq!(cells[0].owner_word() & 1, 0);
     assert_eq!(cells[1].owner_word() & 1, 1);
 
-    // Exact formatted diagnostics against source fixtures!
     let formatted: Vec<String> = cells
         .iter()
         .map(|cell| unsafe { abi_sites::format_cell(cell, std::ptr::null()) })
@@ -787,14 +710,11 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     );
     assert_eq!(formatted[4], "Division at beta/finalizer.hirsel:2:3");
 
-    // Detached message bytes copy owns its backing and survives chain drop.
     let detached = cells[1].detached_message_bytes().unwrap();
     assert_eq!(detached, long_lit_a.as_bytes());
 
-    // Drop the chain -> releases CauseData owners + moved heap string + all 5 cells!
     drop(chain);
     assert_eq!(detached, long_lit_a.as_bytes());
-    // All 5 cells (including primary cell's 32 bytes) + 64-byte moved heap string refunded!
     assert_eq!(
         ctx.available(),
         after_task_start + 32,
@@ -804,8 +724,6 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     assert_eq!(loader.installed(), 0);
 }
 
-/// PACK-9.7 (L2): 10^5 cause-surviving unload/reclaim/reuse/format/drop rounds
-/// with zero RX retention and bounded resident memory.
 #[test]
 fn l2_cause_surviving_reuse_churn_100k() {
     use hirsel_core_layout::source_positions;
@@ -819,8 +737,6 @@ fn l2_cause_surviving_reuse_churn_100k() {
     assert_eq!(loader.installed(), 0);
 
     const ROUNDS: usize = 100_000;
-    // Build a small ring of distinct modules with distinct source paths & literals
-    // so every round unloads, reclaims 100% RX, and recycles slab cohorts.
     let templates: Vec<(Vec<u8>, String)> = (0..4usize)
         .map(|i| {
             let path = format!("churn/r{i}.hirsel");
@@ -839,7 +755,6 @@ fn l2_cause_surviving_reuse_churn_100k() {
     causes::task_start(&mut ctx).unwrap();
     let baseline_avail = ctx.available();
 
-    // Warm up a few rounds before sampling RSS baseline (resident KiB via host seam).
     let mut rss_after_warmup = 0u64;
     let read_rss_kib = hirsel_rt_host::host::resident_kib;
 
@@ -860,7 +775,6 @@ fn l2_cause_surviving_reuse_churn_100k() {
         } else if code.text() == first_text {
             reused_count += 1;
         }
-        // Record a cause using `isolate` so the task keeps its primary cell across all 10^5 rounds.
         let entered = unsafe { hirsel_rt_kernel::isolate::hirsel_core_isolate_enter(&mut ctx) };
         assert!(entered.entered);
         place
@@ -878,7 +792,6 @@ fn l2_cause_surviving_reuse_churn_100k() {
         loader.reclaim().unwrap();
         assert_eq!(loader.installed(), 0);
 
-        // Format and drop the surviving cause after RX is gone.
         // SAFETY: `caught.causes` is exclusively owned.
         let chain = unsafe { Causes::from_raw(caught.causes) };
         let cell = chain.iter_cells().next().unwrap();
@@ -913,7 +826,6 @@ fn l2_cause_surviving_reuse_churn_100k() {
         reused_count > 0,
         "slab text addresses must be recycled across 10^5 rounds"
     );
-    // Ensure no unbounded memory leak across 10^5 rounds (< 32 MiB RSS growth after warmup).
     assert!(
         rss_end.saturating_sub(rss_after_warmup) < 32 * 1024,
         "RSS grew by {} KiB across {ROUNDS} rounds (warmup={rss_after_warmup}, end={rss_end})",
@@ -962,7 +874,6 @@ fn ended_place_refuses_registration_and_fresh_calls() {
     );
 }
 
-/// A serving installer's hardware fault retires the process before it can dispatch another Place.
 #[test]
 fn serving_code_fault_retires_the_pack_host_process() {
     const CHILD: &str = "HIRSEL_SERVING_FAULT_LAW";

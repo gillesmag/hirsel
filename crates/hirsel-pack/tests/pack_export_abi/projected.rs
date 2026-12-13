@@ -1,5 +1,3 @@
-//! A slot is the last external owner of A. Replace it after the task has
-//! parked, then reclaim before the projected row is read again.
 use super::*;
 use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_kernel::code;
@@ -32,7 +30,6 @@ unsafe extern "C" fn resume(_: *mut u8, _: *mut Request, _: u64) -> Step {
     Step::default()
 }
 
-/// The scheduler ends the pending sleep at its deadline, while the task is parked.
 unsafe extern "C" fn abort(state: *mut u8, _: *mut Request, _: u64, reason: u8) -> Outcome {
     if reason != ABORT_DEADLINE {
         return Outcome::CANCELLED;

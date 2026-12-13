@@ -1,4 +1,3 @@
-//! Select and read the authenticated prepared indexes from an installation.
 use crate::registration::Registration;
 use hirsel_code_admission::{AdmissionError, prepared::PreparedIndex};
 use hirsel_core_ids::{CompilerIdentity, ContentHash};

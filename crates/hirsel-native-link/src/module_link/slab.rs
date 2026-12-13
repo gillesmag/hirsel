@@ -1,12 +1,5 @@
-//! A development program's link for a slab host (Gavel CS-3). It is the same link
-//! with its host import policy ([`Imports::Host`]).
 use super::*;
 
-/// Link a development program's objects into a slab image whose entry is the
-/// generated `main`. Every name no object defines is a host import, which the slab
-/// host resolves against its own symbols at load. `launch` is the program's launch
-/// section, which its launcher reads before the host runs. Its symbols name no
-/// definitions; the caller knows which link name is which instance.
 pub fn link_slab(
     target: hirsel_core_layout::Target,
     objects: &[Arc<LinkMember>],
@@ -42,7 +35,6 @@ pub(super) fn placements(headers: &HeaderStore<'_>, at: &Placement) -> Sections 
         .collect()
 }
 
-/// Reproduce the undefined symbols LLD sees before section GC, in input order.
 pub fn archive_demands<'a>(objects: &'a [Arc<LinkMember>]) -> Result<Vec<&'a str>, String> {
     let defined: FxHashSet<_> = objects
         .iter()

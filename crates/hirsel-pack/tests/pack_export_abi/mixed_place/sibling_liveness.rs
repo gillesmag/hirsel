@@ -1,6 +1,3 @@
-//! PACK-13 liveness: while one Execution computes without a step bound on one
-//! of a pack host's two workers, the other worker goes on serving every sibling
-//! Execution, including one whose ready Unit was queued on the computing worker.
 use super::*;
 use crate::host_pool::{Ended, admit, in_child};
 use hirsel_rt_kernel::units::HostPool;
@@ -30,18 +27,9 @@ pub fn spin(stop: u64) -> u64 {
 }
 "#;
 
-/// `round(6)`: the helper's 6 * 7 + 3.
 const ROUND: u64 = 45;
-/// PACK-13: a live worker takes a ready Unit queued on another worker within
-/// 61 of its own turns for each other worker.
 const TURNS: u64 = 61;
-/// The clause's bound, in rounds the other siblings serve while one serves
-/// none. A round resumes its two Units a handful of times, each resume can
-/// wait `TURNS` turns of the one live worker, and every round the others serve
-/// takes that worker at least two turns. Sixteen such waits is above any round
-/// and far below the unbounded count a passed-over sibling shows.
 const PASSED_OVER: u64 = 16 * TURNS;
-/// Only a pool that serves nobody reaches this.
 const STALLED: Duration = Duration::from_secs(120);
 
 struct Sibling {
@@ -49,8 +37,6 @@ struct Sibling {
     end: Ended,
 }
 
-/// Every sibling serves `more` rounds past this call, and none is passed over
-/// for more than `PASSED_OVER` rounds of the others on the way.
 fn serve_on(siblings: &[Sibling], more: u64, during: &str) {
     let served = || -> Vec<u64> {
         siblings
@@ -59,7 +45,6 @@ fn serve_on(siblings: &[Sibling], more: u64, during: &str) {
             .collect()
     };
     let from = served();
-    // Each sibling's last seen count, and what the others had served by then.
     let mut last: Vec<(u64, u64)> = from
         .iter()
         .map(|&own| (own, from.iter().sum::<u64>() - own))
@@ -112,7 +97,6 @@ fn exercise(pool: &HostPool) {
     type Served = unsafe extern "C" fn(*mut Context, *mut u64, u64, u64) -> u8;
     type Rooted = unsafe extern "C" fn(*mut Context, *mut u64, u64) -> u8;
 
-    /// Lets every root leave when the test does, passing or not.
     struct Release(Arc<AtomicBool>, Vec<Arc<Execution>>);
     impl Drop for Release {
         fn drop(&mut self) {
@@ -124,7 +108,6 @@ fn exercise(pool: &HostPool) {
     }
     let mut release = Release(Arc::new(AtomicBool::new(false)), Vec::new());
 
-    // More siblings than workers, so the computing Unit's worker has siblings queued.
     let siblings: Vec<Sibling> = (0..3)
         .map(|_| {
             let rounds = Arc::new(AtomicU64::new(0));
@@ -146,7 +129,6 @@ fn exercise(pool: &HostPool) {
         .collect();
     serve_on(&siblings, 8, "admission");
 
-    // Each computing Execution is taken by a worker that is serving siblings.
     for _ in 0..8 {
         let computing = execution();
         release.1.push(computing.clone());

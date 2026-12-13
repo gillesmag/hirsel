@@ -1,6 +1,3 @@
-//! A standalone ELF container over the development atom layout. The host supplies
-//! the runtime, C startup, and admitted foreign symbols. App segments carry their
-//! own link addresses, unwind index, and relocations for the PIE loader.
 use crate::module_link::{ExecutableAtoms, LinkMember};
 use hirsel_core_layout::{Arch, Target};
 use object::elf::{self, ProgramHeader64, SectionHeader64};

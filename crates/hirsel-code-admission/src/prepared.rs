@@ -1,4 +1,3 @@
-//! Bounded read and authenticated lookup of install-time Core evidence.
 use super::{AdmissionError, Limit, LimitContext, ObjectKind};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::{
@@ -15,8 +14,6 @@ pub fn digest(compiler: ContentHash, target: &str, bytes: &[u8]) -> ContentHash 
     )
 }
 
-/// One installed prepared library's verified index buffer. Lookup borrows
-/// the same buffer charged to the admission attempt.
 pub struct PreparedIndex {
     index: Vec<u8>,
     body_offset: usize,
@@ -96,7 +93,6 @@ impl PreparedIndex {
         })
     }
 
-    /// The installed groups in content order, for a merge with a publication.
     pub fn group_hashes(&self) -> impl Iterator<Item = ContentHash> + '_ {
         self.index[56..self.body_offset]
             .as_chunks::<32>()

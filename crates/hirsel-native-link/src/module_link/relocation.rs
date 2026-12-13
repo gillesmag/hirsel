@@ -1,39 +1,27 @@
 use super::*;
 
-/// How a relocation type uses its target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Use {
-    /// A call or branch to code in the image.
     Branch,
-    /// A load of the target's address from a pointer slot.
     Pointer,
-    /// The second instruction of an aarch64 pointer load.
     PointerLow,
-    /// Direct AArch64 page or low-12 reference to a local symbol.
     Direct(Kind),
-    /// A 64-bit address word.
     Word,
-    /// A 64-bit distance from a data field to its target (a PROG-9
-    /// descriptor's code and revision words).
     Distance,
 }
 
 pub(super) enum RipSource<'a> {
-    /// Cold/streaming link: decode RIP displacements into a section-local scratch slot
-    /// on demand without retaining tables inside `LinkMember`.
     Cold {
         section: &'a Section,
         raw: &'a [u8],
         cache: &'a mut Option<Box<[(u64, u8)]>>,
     },
-    /// Retained dev layout: cache RIP displacements in `LinkMember`'s `OnceLock`.
     Retained {
         member: &'a LinkMember,
         section: &'a Section,
     },
 }
 
-/// Output target for relocating a single kept section into its disjoint band slice.
 pub(super) struct SectionOut<'a> {
     pub(super) bytes: &'a mut [u8],
     pub(super) text_len: u64,
@@ -243,8 +231,6 @@ pub(super) fn resolve_relocation_with(
 }
 
 impl Placement {
-    /// Write one resolved relocation into `out.bytes`, which holds the section's
-    /// disjoint slice of its band starting at `site == 0`.
     pub(super) fn apply(
         &self,
         arch: Arch,
@@ -268,7 +254,6 @@ impl Placement {
         let field = site as usize;
         match (kind, target) {
             (Use::Word, Target::Import(import)) if subtract.is_none() => {
-                // Only a slab link keeps such a word (`link_core` refuses it for a pack).
                 out.words.push(hirsel_mod::slab::Word {
                     site: offset32(at, "data")?,
                     import: self.row_slot(import),

@@ -1,10 +1,7 @@
-//! Laws of the Merkle block-table digest and incremental hashing writer.
 use super::image;
 use crate::{BLOCK, Density, Dirty, Image, Module, WriteState};
 use std::io::Cursor;
 
-/// Build an edit-density module with `text_blocks` 64 KiB text blocks and one span
-/// per block.
 fn sized(text_blocks: usize) -> Image {
     let mut img = image();
     img.header.density = Density::Edit;
@@ -21,9 +18,6 @@ fn sized(text_blocks: usize) -> Image {
     img
 }
 
-/// Updating `k` leaves in `MerkleTree` produces the exact same root as hashing the
-/// full table from scratch, across odd, even, power-of-two, single-block, and empty
-/// block counts, in at most `k * ceil(log2(n))` internal hashes.
 #[test]
 fn merkle_tree_incremental_update_matches_cold_root_and_scales_logarithmically() {
     for count in [0usize, 1, 2, 3, 4, 5, 7, 8, 9, 16, 17, 63, 64, 65] {
@@ -46,9 +40,6 @@ fn merkle_tree_incremental_update_matches_cold_root_and_scales_logarithmically()
     }
 }
 
-/// An incremental write over an existing file hashes only the dirty blocks (not the
-/// module), performs at most `changed * ceil(log2(blocks))` Merkle node hashes, and
-/// produces bytes and digest identical to a cold write and `hirsel_mod::digest`.
 #[test]
 fn incremental_write_hashes_only_dirty_blocks_and_matches_cold_digest() {
     let base_img = sized(32);
@@ -61,7 +52,6 @@ fn incremental_write_hashes_only_dirty_blocks_and_matches_cold_digest() {
     assert_eq!(first.hashed, first.blocks);
     assert_eq!(first.digest, crate::digest(file.get_ref()));
 
-    // Edit one byte in text block 5.
     let mut edited = base_img.clone();
     edited.text[5 * BLOCK + 17] = 0xcc;
     let dirty = Dirty {
@@ -84,8 +74,6 @@ fn incremental_write_hashes_only_dirty_blocks_and_matches_cold_digest() {
         crate::named(file.get_ref().as_slice()).unwrap().1
     );
 
-    // Reverting block 5 back to base hashes and stores only block 5 and restores the
-    // exact original digest.
     let revert = Dirty {
         base_id: state.as_ref().unwrap().id(),
         text: vec![5 * BLOCK + 17..5 * BLOCK + 18],
@@ -103,8 +91,6 @@ fn incremental_write_hashes_only_dirty_blocks_and_matches_cold_digest() {
         base_img.clone().encode().as_slice()
     );
 
-    // Writing into a brand-new empty file still reuses cached block digests and
-    // Merkle nodes for clean blocks while writing every block to the new file.
     let mut fresh = Cursor::new(Vec::new());
     let mut edited2 = base_img.clone();
     edited2.text[11 * BLOCK + 3] = 0xc3;
@@ -124,9 +110,6 @@ fn incremental_write_hashes_only_dirty_blocks_and_matches_cold_digest() {
     assert_eq!(fourth.digest, crate::digest(fresh.get_ref()));
 }
 
-/// If the on-disk file was tampered with (header/table mismatch or cut short) or
-/// `dirty.base_id` is stale, the writer never trusts stale on-disk bytes and emits
-/// exact cold bytes and digest.
 #[test]
 fn tampered_or_cut_short_file_falls_back_soundly() {
     let base_img = sized(16);
@@ -137,7 +120,6 @@ fn tampered_or_cut_short_file_falls_back_soundly() {
         .write_and_digest_over(&mut file, &mut state, None)
         .unwrap();
 
-    // Tamper the on-disk block table so the file disagrees with WriteState.
     let front = Module::parse(file.get_ref())
         .unwrap()
         .geometry()
@@ -160,7 +142,6 @@ fn tampered_or_cut_short_file_falls_back_soundly() {
     assert_eq!(file.get_ref().as_slice(), expected.as_slice());
     assert_eq!(written.digest, crate::digest(&expected));
 
-    // Stale base_id forces a full cold rehash.
     let stale = Dirty {
         base_id: state.as_ref().unwrap().id() + 99,
         ..Default::default()

@@ -1,5 +1,3 @@
-//! The reader: [`Module::parse`] and the checked views it gives a loader.
-
 use crate::{
     BLOCK, Backend, DESCRIPTOR, Density, ENTRY, Entry, EntryRole, FIXUP, Fixup, Geometry, HEADER,
     Header, IMPORT, Kind, MAGIC, NO_DESCRIPTOR, POLICY, ROWS, SECTIONS, SLOTS, SPAN, SectionId,
@@ -16,14 +14,11 @@ pub use binding::{
 mod descriptor;
 pub use descriptor::{Descriptor, InstallEntry, PinnedDescriptor, PrepareRecipe, ServingRecipe};
 
-/// Why bytes are not a well-formed version 2 module.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Malformed {
     Magic,
     Header,
-    /// The geometry is not the one its counts and density give.
     Geometry,
-    /// A block's bytes disagree with the block table.
     Blocks,
     Sections,
     Imports,
@@ -36,13 +31,11 @@ pub enum Malformed {
     Names,
 }
 
-/// A checked module over its file bytes.
 #[derive(Clone, Copy, Debug)]
 pub struct Module<'a> {
     pub header: Header,
     geometry: &'a [u8],
     table: &'a [u8],
-    /// Each section up to its capacity.
     sections: [&'a [u8]; SECTIONS],
 }
 
@@ -98,7 +91,6 @@ impl Header {
 }
 
 impl<'a> Module<'a> {
-    /// First import reserved to the launcher's serving installer.
     pub fn private_runner_import(&self) -> Option<u32> {
         self.imports().find(|&row| crate::private_runner_row(row))
     }
@@ -160,7 +152,6 @@ impl<'a> Module<'a> {
         u32_at(self.geometry, 4 * index)
     }
 
-    /// The records of a partitioned section, partition by partition.
     fn parted(&self, id: SectionId) -> Parted<'a> {
         let geometry = self.geometry();
         let layout = geometry.part_layout(id);
@@ -182,8 +173,6 @@ impl<'a> Module<'a> {
         }
     }
 
-    /// The block table: each block's place in the file and the digest its bytes
-    /// must have.
     pub fn blocks(&self) -> impl ExactSizeIterator<Item = crate::Block> + 'a {
         let geometry =
             Geometry::decode(self.header.density, self.geometry).expect("checked by parse");
@@ -200,7 +189,6 @@ impl<'a> Module<'a> {
         )
     }
 
-    /// The module's geometry.
     pub fn geometry(&self) -> Geometry {
         Geometry::decode(self.header.density, self.geometry).expect("checked by parse")
     }
@@ -395,7 +383,6 @@ impl<'a> Module<'a> {
                 parts_to_check.dedup();
                 for part in parts_to_check {
                     let mut free = if in_text { 0 } else { SLOTS as u64 };
-                    // Find the end of the last fixup in the closest preceding non-empty partition.
                     for prev in (0..part).rev() {
                         let c = counts[prev].count as usize;
                         if c != 0 {
@@ -488,7 +475,6 @@ impl<'a> Module<'a> {
             let starts = self
                 .find_span_name(&geometry, &span_layout, &name_layout, entry.text)
                 .is_some();
-            // A descriptor is whole words of the data past the import slots.
             let descriptor = u64::from(entry.descriptor);
             let described = entry.descriptor == NO_DESCRIPTOR
                 || (descriptor.is_multiple_of(8)
@@ -608,7 +594,6 @@ impl<'a> Module<'a> {
     pub fn text(&self) -> &'a [u8] {
         self.sections[0]
     }
-    /// The data image, import slots first.
     pub fn data(&self) -> &'a [u8] {
         self.sections[1]
     }
@@ -623,15 +608,12 @@ impl<'a> Module<'a> {
             .chunks_exact(IMPORT)
             .map(|record| u32_at(record, 0))
     }
-    /// Text fixups by site.
     pub fn text_fixups(&self) -> impl ExactSizeIterator<Item = Fixup> + 'a {
         self.parted(SectionId::TextFixups).map(fixup)
     }
-    /// Data fixups by site.
     pub fn data_fixups(&self) -> impl ExactSizeIterator<Item = Fixup> + 'a {
         self.parted(SectionId::DataFixups).map(fixup)
     }
-    /// The data fixups of the partitions that `range` of the data band touches.
     pub(crate) fn data_fixups_near(
         &self,
         range: std::ops::Range<usize>,
@@ -663,16 +645,13 @@ impl<'a> Module<'a> {
         &records[..end]
     }
 
-    /// Requested roots in identity order.
     pub fn entries(&self) -> impl ExactSizeIterator<Item = Entry> + 'a {
         self.export_table().iter().map(|r| checked_entry(r))
     }
 
-    /// All PACK-14 records, including descriptors bound only within this image.
     pub fn entry_records(&self) -> impl ExactSizeIterator<Item = Entry> + 'a {
         self.entry_table().chunks_exact(ENTRY).map(checked_entry)
     }
-    /// The entry with this identity, by binary search.
     pub fn entry(&self, identity: &ContentHash) -> Option<Entry> {
         let table = self.export_table();
         let (mut low, mut high) = (0, table.len());
@@ -687,7 +666,6 @@ impl<'a> Module<'a> {
         }
         None
     }
-    /// Each function span by start, with its name.
     pub fn spans(&self) -> impl ExactSizeIterator<Item = (Span, &'a str)> + 'a {
         let names = self.sections[SectionId::Names as usize];
         let name_offsets: Vec<usize> = self
@@ -728,11 +706,9 @@ impl<'a> Module<'a> {
     }
 }
 
-/// The live records of a partitioned section.
 #[derive(Clone)]
 struct Parted<'a> {
     bytes: &'a [u8],
-    /// `(offset_in_section, live_count)` per partition.
     parts: Vec<(usize, usize)>,
     record: usize,
     part: usize,
@@ -741,7 +717,6 @@ struct Parted<'a> {
 }
 
 impl<'a> Parted<'a> {
-    /// Each live record with its partition.
     fn with_part(self) -> impl ExactSizeIterator<Item = (usize, &'a [u8])> + 'a {
         WithPart(self)
     }

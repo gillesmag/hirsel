@@ -1,6 +1,3 @@
-//! The package binds a placement by passing named descriptors to the toolchain
-//! Runner's launch_factory in its Serve entry. Read the operands from that
-//! call in both the checked source module and the admitted normal form.
 use hirsel_core_ids::PackageId;
 use hirsel_core_ir::{
     AddressBase, Arg, Callee, FuncId, Inst, Module, ValueId,

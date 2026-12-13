@@ -1,4 +1,3 @@
-//! A pack host's install and invocation boundary for Runner Places.
 use crate::binding::{Adapters, Storage};
 pub use crate::runner_call::{RunnerCall, RunnerOperands, WriteOperands};
 use crate::{
@@ -13,9 +12,6 @@ use hirsel_rt_host::runner_bindings::{RegistrationLease, StageRefusal, StagedReg
 use hirsel_rt_kernel::run_stop::{ContainedWorker, DormantExecution, Execution};
 use std::sync::{Arc, Mutex, Weak};
 
-/// The launch words of a Place served from the module `digest` names. Its entry
-/// is the admitted serving factory, so that factory's revision is the launch's
-/// revision, and the host names the registration allowance.
 pub fn serving_launch(
     recipe: &ServingRecipe,
     digest: [u8; 32],
@@ -26,16 +22,11 @@ pub fn serving_launch(
         .with_launch_identity(Some(recipe.factory.revision.0), true)
 }
 
-/// A pool's last published registration, without its captures or a pin on
-/// either its directory or its code. A miss always takes ordinary registration.
 #[derive(Default)]
 pub struct PreparedRoutes(Weak<Routes>);
 
-/// A checked registration root and its private candidates, shared by every
-/// Place installed from these admitted bytes.
 pub struct PackedImage {
     bindings: Arc<Bindings>,
-    // The runtime's handle for the installer's pool, where every Place of this image runs.
     pool: u64,
     routes: Mutex<Vec<Weak<Routes>>>,
 }
@@ -57,9 +48,6 @@ impl PackedImage {
         })
     }
 
-    /// The image of `assembly_digest` from the binding directory a live generation
-    /// of this pool holds for exactly `recipe`, without reading the module. `None`
-    /// when no generation holds one; [`Self::open`] then installs cold.
     pub fn live(
         installer: &hirsel_code::ServingInstaller,
         recipe: &ServingRecipe,
@@ -80,8 +68,6 @@ impl PackedImage {
         self.bindings.registration()
     }
 
-    /// Seed a fresh live-image handle before registration. A digest alone
-    /// cannot authorize reuse across pools, retirement or a new installation.
     pub fn prestage(&mut self, prepared: &PreparedRoutes, n_place: u64, limit: u64) {
         if let Some(routes) = prepared.0.upgrade()
             && Arc::ptr_eq(&routes.image, &self.bindings)
@@ -116,8 +102,6 @@ impl PackedImage {
     }
 }
 
-/// The rows of one registration as shared entries and this table's captures.
-/// `copied` rows take their captures from a host copy at the entry's offset.
 fn entries(rows: Vec<BoundRow>, copied: bool) -> (Vec<Entry>, Box<[Capture]>) {
     let mut entries = Vec::with_capacity(rows.len());
     let mut captures = Vec::with_capacity(rows.len());
@@ -125,7 +109,6 @@ fn entries(rows: Vec<BoundRow>, copied: bool) -> (Vec<Entry>, Box<[Capture]>) {
     for row in rows {
         let capture_offset = offset;
         if copied {
-            // FrozenCaptures has already checked the total of these slot sizes.
             offset += row.candidate.size as usize + row.candidate.align as usize - 1;
         }
         captures.push(Capture {
@@ -144,7 +127,6 @@ fn entries(rows: Vec<BoundRow>, copied: bool) -> (Vec<Entry>, Box<[Capture]>) {
     (entries, captures.into())
 }
 
-/// An immutable row in the activation's registration order.
 #[derive(Eq, PartialEq)]
 pub struct Entry {
     capture_offset: usize,
@@ -185,13 +167,9 @@ pub enum PackedError {
     Worker(RunError),
     Adapter(u8),
     Admission(std::io::ErrorKind),
-    /// The resident Runner has not yet retired the generation this handle names,
-    /// so no replacement can stage.
     Draining(u64),
 }
 
-/// Owns publication permission for a packed Place. Calls on an old checkout
-/// that have already acquired their worker pin can finish during replacement.
 pub struct PackedSlot {
     slot: BindingSlot,
 }
@@ -239,7 +217,6 @@ impl PackedSlot {
         }
     }
 
-    /// Register under the candidate allowance while the current checkout remains callable.
     pub fn stage(
         &self,
         worker: &mut ContainedWorker,
@@ -251,7 +228,6 @@ impl PackedSlot {
         self.register(worker, expected, image, root_limit, n_place, None)
     }
 
-    /// Stage a replacement on the same Execution that owns the typed Store.
     pub fn stage_replacement(
         &self,
         worker: &mut ContainedWorker,
@@ -382,9 +358,6 @@ impl PackedSlot {
     }
 }
 
-/// The result of one registration. Dropping it abandons the candidate and releases its captures.
-/// A replacement of a Runner head holds its generation's lease: the resident Runner takes its
-/// typed owners once, and dispatch reaches them only after `publish`.
 pub struct StagedPlace {
     // Dropped before the instance whose table it names.
     lease: Option<StagedRegistration>,
@@ -398,10 +371,6 @@ impl StagedPlace {
         &self.routes.entries
     }
 
-    /// Make this registration callable only if its predecessor is still current.
-    /// For a leased replacement, call this after the Store acknowledges the durable
-    /// activation. The checkout and Runner dispatch switch together, and a candidate
-    /// the resident Runner never took is refused.
     pub fn publish(mut self, worker: &mut ContainedWorker) -> Result<PackedPlace, PackedError> {
         let slot = || self.binding.publish().map_err(PackedError::Slot);
         let published = match self.lease.take() {
@@ -427,22 +396,18 @@ impl StagedPlace {
         })
     }
 
-    /// Give the candidate up while its Execution runs: release its lease, then
-    /// finish its table on `worker`.
     pub fn abandon(mut self, worker: &mut ContainedWorker) -> Result<(), PackedError> {
         drop(self.lease.take());
         self.instance.close(worker)
     }
 }
 
-/// Identifies the dispatch version and execution of a resident Runner head.
 pub struct HeadCheckout {
     checkout: Checkout,
     execution: Arc<Execution>,
 }
 
 enum Instance {
-    /// The dormant form. It owns nothing in the guest.
     Frozen {
         execution: Arc<DormantExecution>,
         // None when a row's capture has guest owners. Only a handoff image freezes
@@ -455,7 +420,6 @@ enum Instance {
     },
 }
 
-/// The admitted root retains the live table until every caller has retired.
 struct ServingDirectory {
     routes: Arc<Routes>,
     captures: Box<[Capture]>,
@@ -529,7 +493,6 @@ impl PlaceStop {
         }
     }
 
-    /// Ask the Place's Process grant to stop: its ordinary drain.
     pub fn request_drain(&self, request: &hirsel_rt_host::entry::StopRequest) {
         match &self.0 {
             StopDomain::Frozen(domain) => request.request(domain.execution()),
@@ -553,7 +516,6 @@ impl Instance {
         }
     }
 
-    /// Register again under the installed allowance before lending the table.
     fn wake(
         &mut self,
         runtime: &mut ContainedWorker,
@@ -630,9 +592,6 @@ impl Instance {
     }
 }
 
-/// The root generation of a served Place: its Runner registration and table.
-/// The host reaps it once the resident Runner retired it; otherwise the root's
-/// retirement closes it.
 #[derive(Clone)]
 pub struct ServedGeneration(Arc<Mutex<Option<Instance>>>);
 
@@ -644,7 +603,6 @@ impl ServedGeneration {
             .take()
     }
 
-    /// Whether the resident Runner retired this generation and it is still held.
     pub fn retired(&self) -> bool {
         self.0
             .lock()
@@ -653,7 +611,6 @@ impl ServedGeneration {
             .is_some_and(Instance::retired)
     }
 
-    /// Close a retired generation's table on `worker`. Returns whether it reaped one.
     pub fn reap(&self, worker: &mut ContainedWorker) -> Result<bool, PackedError> {
         let reaped = {
             let mut held = self
@@ -672,8 +629,6 @@ impl ServedGeneration {
     }
 }
 
-/// A pinned checkout with its checked captures. A mutable borrow transfers
-/// exclusive use of the send-only table to this invocation.
 pub struct PackedPlace {
     instance: Instance,
     routes: Arc<Routes>,
@@ -705,7 +660,6 @@ impl PackedPlace {
         })
     }
 
-    /// Whether the resident Runner retired this generation; the host may then retire it.
     pub fn retired(&self) -> bool {
         self.instance.retired()
     }
@@ -823,8 +777,6 @@ impl PackedPlace {
             .ok_or(PackedError::Entry(Refusal::NoEntry))?
     }
 
-    /// Lend a selected row while Runner executes its Store operation. The pin
-    /// stays on the host stack through worker return, including contained stops.
     pub fn with_entry<R>(
         &mut self,
         runtime: &mut ContainedWorker,

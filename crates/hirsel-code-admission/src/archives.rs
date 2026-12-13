@@ -1,4 +1,3 @@
-//! Verification of foreign native archives and contained Wasm modules for a recipe.
 use super::{AdmissionError, ObjectKey, ObjectKind, charge_rows, require_object};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::decode::Debit;

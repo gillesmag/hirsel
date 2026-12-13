@@ -53,8 +53,6 @@ pub fn input_definitions<E>(
     Some(Ok(()))
 }
 
-/// The symbols a TBD stub exports: each `symbols`, `weak-symbols` and
-/// `thread-local-symbols` list in its `exports` and `reexports`.
 fn tbd_definitions<E>(
     text: &str,
     defined: &mut dyn FnMut(&[u8]) -> Result<(), E>,

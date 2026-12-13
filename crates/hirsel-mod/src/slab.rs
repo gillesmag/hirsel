@@ -1,20 +1,8 @@
-//! A development slab image (Gavel CS-1/CS-3): one program's atoms, linked by
-//! `module_link` for a slab host instead of a link editor. It holds the same two
-//! bands and closed fixups as a `.hirsel-mod`, but its imports are host symbols by
-//! name, which the slab host resolves against itself. A pack loader never reads one.
-//!
-//! Layout, all integers little-endian:
-//! `MAGIC`, then the words target, text alignment, data alignment, entry text
-//! offset, and the lengths of text, data, the import name table, import words,
-//! text fixups, data fixups, the launch section and the symbol table; then each
-//! of those in order.
-
 use crate::{FIXUP, Fixup, Kind};
 use hirsel_core_layout::Target;
 
 pub const MAGIC: [u8; 8] = *b"HIRSLAB\x02";
 pub const HEADER: usize = 8 + 4 * 12;
-/// The bytes of one import word: site, import, addend.
 const WORD: usize = 4 + 4 + 8;
 
 const LAUNCHER: &[u8] = b"#!/bin/sh\n# hirsel slab ";
@@ -49,8 +37,6 @@ pub fn script_prefix(host: &[u8]) -> Vec<u8> {
     prefix
 }
 
-/// The host path a [`script_prefix`] names, so a launcher can run
-/// `HOST SCRIPT ARGS...` itself instead of through `/bin/sh`.
 pub fn script_host(script: &[u8]) -> Option<Vec<u8>> {
     let command = script.get(SCRIPT_HEADER..script_offset(script)?)?;
     let quoted = command
@@ -72,8 +58,6 @@ pub fn script_host(script: &[u8]) -> Option<Vec<u8>> {
     Some(host)
 }
 
-/// The slab host a development slab script at `path` names. None when `path` is
-/// not a slab script (or cannot be opened, as for a bare name on `PATH`).
 #[cfg(unix)]
 pub fn script_host_of(path: &std::path::Path) -> std::io::Result<Option<std::path::PathBuf>> {
     use std::io;
@@ -99,7 +83,6 @@ pub fn script_host_of(path: &std::path::Path) -> std::io::Result<Option<std::pat
     Ok(Some(std::ffi::OsStr::from_bytes(&host).into()))
 }
 
-/// Read the payload offset without scanning the shell command or its path.
 pub fn script_offset(prefix: &[u8]) -> Option<usize> {
     let field = prefix.strip_prefix(LAUNCHER)?.get(..OFFSET_LEN + 1)?;
     let digits = std::str::from_utf8(field.strip_suffix(b"\n")?).ok()?;
@@ -107,13 +90,11 @@ pub fn script_offset(prefix: &[u8]) -> Option<usize> {
     (offset >= SCRIPT_HEADER).then_some(offset)
 }
 
-/// Where the slab image inside the delivered script starts.
 pub fn image_start(script: &[u8]) -> Option<usize> {
     let start = script_offset(script)?;
     script.get(start..)?.starts_with(&MAGIC).then_some(start)
 }
 
-/// Where the launch section lies, given the image header and file offset.
 pub fn launch_range(header: &[u8; HEADER], start: u64) -> Option<std::ops::Range<u64>> {
     if !header.starts_with(&MAGIC) {
         return None;
@@ -126,10 +107,8 @@ pub fn launch_range(header: &[u8; HEADER], start: u64) -> Option<std::ops::Range
     Some(at..at + word(10))
 }
 
-/// A data word that holds the address of an import plus `addend`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Word {
-    /// Offset in data, counting the import slots.
     pub site: u32,
     pub import: u32,
     pub addend: i64,
@@ -140,33 +119,24 @@ pub struct Image {
     pub target: Target,
     pub text_align: u32,
     pub data_align: u32,
-    /// The text offset of the program's `main(argc, argv)`.
     pub entry: u32,
     pub text: Vec<u8>,
-    /// The data band after its import slots.
     pub data: Vec<u8>,
-    /// The host symbol each import slot holds the address of, slot `i` at data
-    /// offset `8 * i`.
     pub imports: Vec<String>,
     pub words: Vec<Word>,
     pub text_fixups: Vec<Fixup>,
     pub data_fixups: Vec<Fixup>,
-    /// The program's launch section (`hirsel_launch`), which its launcher reads.
     pub launch: Vec<u8>,
     /// The text's functions by start, which a profiler names samples by: the
     /// host maps the text anonymously, so no file symbol table covers it.
     pub symbols: Vec<Symbol>,
 }
 
-/// One function in the text band.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Symbol {
     pub start: u32,
     pub len: u32,
-    /// The link name.
     pub name: String,
-    /// The Hirsel definition the function is an instance of; empty for runtime
-    /// and generated code.
     pub definition: String,
 }
 
@@ -218,7 +188,6 @@ fn parse_symbols(mut bytes: &[u8], text: usize) -> Result<Vec<Symbol>, &'static 
 }
 
 impl Image {
-    /// The bytes of the data band, import slots included.
     pub fn data_len(&self) -> usize {
         8 * self.imports.len() + self.data.len()
     }
@@ -227,8 +196,6 @@ impl Image {
         self.encode_prefixed(&[])
     }
 
-    /// Encode this slab image directly behind `prefix`, avoiding a second full
-    /// copy of the image bytes when delivering a slab script.
     pub fn encode_with_prefix(self, prefix: &[u8]) -> Vec<u8> {
         let names: Vec<u8> = self
             .imports
@@ -336,7 +303,6 @@ impl Image {
         out
     }
 
-    /// Read an image, checking every length, count, kind and name.
     pub fn parse(bytes: &[u8]) -> Result<Self, &'static str> {
         let header = bytes
             .get(..HEADER)

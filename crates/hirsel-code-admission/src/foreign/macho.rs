@@ -1,11 +1,9 @@
-//! FFI-3 admission of a Mach-O archive member.
 use super::{Import, Member, Symbol, c_name};
 use hirsel_core_ir::decode::{Debit, DecodeResult};
 use hirsel_core_layout::AppleRecord;
 use hirsel_native_link::macho_input::{MachO, MachSection, u32_at};
 use object::macho::{LC_SEGMENT_64, LC_SYMTAB, N_EXT, N_SECT, N_TYPE};
 
-// Mach-O, as LLVM's `BinaryFormat/MachO.h` names it.
 const MH_OBJECT: u32 = 0x1;
 const CPU_TYPE_ARM64: u32 = 0x0100_000c;
 const CPU_SUBTYPE_ARM64_ALL: u32 = 0;
@@ -15,7 +13,6 @@ const S_ATTR_SOME_INSTRUCTIONS: u32 = 0x400;
 const S_ATTR_PURE_INSTRUCTIONS: u32 = 0x8000_0000;
 const N_SYMBOL_RESOLVER: u16 = 0x100;
 
-/// The load commands FFI-3 admits, and the names of those it refuses.
 const LOAD_COMMANDS: &[(u32, &str, bool)] = &[
     (0x1, "LC_SEGMENT", false),
     (LC_SYMTAB.0, "LC_SYMTAB", true),
@@ -128,7 +125,6 @@ fn section_feature(section: &MachSection<'_>) -> Option<String> {
     })
 }
 
-/// A relocatable arm64 Mach-O member for this Apple platform and floor.
 pub(super) fn parse_member(
     bytes: &[u8],
     name: &str,
@@ -168,7 +164,6 @@ pub(super) fn parse_member(
         abi: vec![],
         bad_feature: None,
     };
-    // Load commands in order, a segment's sections where it stands.
     let mut section_start = 0;
     for (kind, command) in &commands {
         if member.bad_feature.is_some() {

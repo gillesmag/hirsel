@@ -1,5 +1,3 @@
-//! Bounded verification of a typed release closure, independent of how the host obtains its bytes.
-
 mod archives;
 mod closure;
 mod constants;
@@ -138,7 +136,6 @@ pub trait BackendSemantics {
     fn supports_tag(&self, backend: Backend, tag: EngineTag) -> bool;
 }
 
-/// The semantics implemented by this installation's two native engines.
 pub struct NativeSemantics;
 
 impl BackendSemantics for NativeSemantics {
@@ -168,7 +165,6 @@ impl BackendSemantics for NativeSemantics {
     }
 }
 
-/// The decoded projections the host uses to assemble a verified release.
 pub struct VerifiedCore {
     pub entry_idx: usize,
     pub groups: Vec<Group>,

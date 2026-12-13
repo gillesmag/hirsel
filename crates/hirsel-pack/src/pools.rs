@@ -1,4 +1,3 @@
-//! Registration shared by the pack host and native entries.
 use crate::runtime;
 use hirsel_code::{CauseDataHandle, CauseDataOps, Config, Loader, Refusal};
 use hirsel_mod::Mask;
@@ -28,10 +27,6 @@ unsafe fn release_cause_data(owner: usize) {
     unsafe { CauseData::release(std::ptr::with_exposed_provenance(owner)) };
 }
 
-/// A loader configuration for this host image: this build's runtime ABI, its row
-/// addresses, no prelinked images, independent R/NX cause data owners (PACK-9.7),
-/// and the default batch interval. `policy` is the pool's policy bits
-/// (PACK-2): a module loads only when its own are equal.
 pub(crate) fn config(
     row: fn(u32) -> Option<usize>,
     policy: u64,
@@ -58,12 +53,9 @@ pub(crate) fn config(
     }
 }
 
-/// Why [`start`] gave no loader.
 #[derive(Debug)]
 pub enum Refused {
     Loader(Refusal),
-    /// The fault handler could not be installed for the signals a trap in loaded code
-    /// raises.
     Signals(ArmError),
 }
 
@@ -77,7 +69,6 @@ pub(crate) unsafe fn loader_of(band: &hirsel_rt_kernel::code::Band) -> &'static 
     unsafe { &*band.loader.cast::<Loader>() }
 }
 
-/// The pool a `Loader` capability handle names.
 pub(crate) fn pool(handle: u64) -> Option<&'static Loader> {
     hirsel_rt_kernel::code::pools()
         .find(|(issued, _)| *issued == handle)
@@ -85,9 +76,6 @@ pub(crate) fn pool(handle: u64) -> Option<&'static Loader> {
         .map(|(_, band)| unsafe { loader_of(band) })
 }
 
-/// The host-issued `Loader` capability handle of `loader`'s pool for Hirsel code: the
-/// same handle however often it is asked, and `None` for a loader [`start`] did not
-/// make.
 pub fn loader_handle(loader: &Loader) -> Option<u64> {
     hirsel_rt_kernel::code::pools()
         // SAFETY: a registered band is one of `start`'s.
@@ -95,9 +83,6 @@ pub fn loader_handle(loader: &Loader) -> Option<u64> {
         .map(|(handle, _)| handle)
 }
 
-/// Make a pool's loader and register its text and data bands with the runtime, so that
-/// the fault handler, profile sampler, cause recorder and handle rows resolve
-/// addresses through it. The loader lives as long as the process.
 pub fn start(config: Config) -> Result<&'static Loader, Refused> {
     let loader: &'static Loader =
         Box::leak(Box::new(Loader::new(config).map_err(Refused::Loader)?));

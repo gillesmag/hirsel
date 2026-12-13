@@ -1,5 +1,3 @@
-//! Laws whose guests spawn Units run them on an untied pool, the way production
-//! hosts Units; a contained worker has none.
 use super::*;
 use hirsel_rt_kernel::units::HostPool;
 use std::process::Command;
@@ -25,7 +23,6 @@ pub(crate) fn in_child(name: &str, body: impl FnOnce()) {
     );
 }
 
-/// Admit `body` as the root Unit of `execution`.
 pub(crate) fn admit<F>(
     pool: &HostPool,
     execution: &Arc<Execution>,
@@ -77,7 +74,6 @@ where
                 let held = held;
                 // SAFETY: every Unit of the execution has retired.
                 drop(unsafe { Box::from_raw(held.0.cast::<Option<F>>()) });
-                // The test may have failed and gone.
                 let _ = ended.send(result);
             },
         )

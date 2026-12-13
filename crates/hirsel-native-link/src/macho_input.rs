@@ -1,4 +1,3 @@
-//! Mach-O commands, sections and external symbols of a link input.
 use object::macho::{
     LC_SEGMENT_64, LC_SYMTAB, MH_MAGIC_64, N_ABS, N_EXT, N_INDR, N_PBUD, N_SECT, N_STAB, N_TYPE,
     N_UNDF, SECTION_TYPE,
@@ -20,7 +19,6 @@ fn fixed_name(bytes: &[u8]) -> &[u8] {
     bytes.split(|byte| *byte == 0).next().unwrap_or(bytes)
 }
 
-/// A 64-bit little-endian Mach-O file: its header and load commands.
 pub struct MachO<'a> {
     bytes: &'a [u8],
     commands: &'a [u8],
@@ -87,7 +85,6 @@ impl<'a> MachO<'a> {
         u32_at(self.bytes, at).unwrap_or(0)
     }
 
-    /// Each load command's type and bytes, or `None` for a malformed table.
     pub fn commands(&self) -> Option<Vec<(u32, &'a [u8])>> {
         let mut at = 0usize;
         let mut commands = Vec::new();
@@ -126,7 +123,6 @@ impl<'a> MachO<'a> {
         Some(sections)
     }
 
-    /// The symbol table's entries, or `None` for a malformed or repeated `LC_SYMTAB`.
     pub fn symbols(&self) -> Option<impl Iterator<Item = Option<MachSymbol<'a>>>> {
         let mut tables = self
             .commands()?
@@ -173,8 +169,6 @@ impl<'a> MachSection<'a> {
     }
 }
 
-/// Call `defined` with each symbol a Mach-O link input defines, or `None`
-/// when `bytes` is not a well-formed Mach-O file.
 pub(crate) fn definitions<E>(
     bytes: &[u8],
     defined: &mut dyn FnMut(&[u8]) -> Result<(), E>,

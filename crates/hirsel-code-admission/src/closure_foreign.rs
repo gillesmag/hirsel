@@ -1,4 +1,3 @@
-//! FFI-16: the foreign functions a recipe binds, by address.
 use super::{AdmissionError, charge_map, charge_rows};
 use crate::fast_map::FxHashMap;
 use crate::foreign_header::Abi;
@@ -18,7 +17,6 @@ pub(super) struct ForeignSlot<'a> {
     pub(super) function: &'a ForeignFunction,
     pub(super) abi: Abi<'a>,
     pub(super) archive: ObjectRef,
-    /// A contained module's import rows, whose targets it reaches (FFI-16).
     pub(super) imports: &'a [ContainedImport],
     pub(super) reached: bool,
 }
@@ -135,12 +133,8 @@ pub(super) fn callback_matches(
             .all(|(&param, lane)| param == Param::Value(Ty::Scalar(lane.scalar())))
 }
 
-/// The layout name of `core.foreign.GuestMemory`.
 const GUEST_MEMORY: &str = "core@1/foreign/GuestMemory";
 
-/// FFI-12 Checked bodies, revalidated from the admitted IR: the member reach
-/// of an import target, every body of each reached module included, runs only
-/// admitted operations and binds no foreign function or builtin.
 pub(super) fn checked_reach(
     root: super::MemberIndex,
     groups: &[hirsel_core_ir::address::Group],

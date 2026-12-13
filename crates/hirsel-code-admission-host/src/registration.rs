@@ -1,4 +1,3 @@
-//! On-disk toolchain registration and its source-target table.
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{BuildTarget, Target};
 use hirsel_pkg::installed::{REGISTRATION as FILE, registration_roots};
@@ -72,7 +71,6 @@ pub struct PreparedSelection {
     pub record: ContentHash,
 }
 
-/// The package index and its signer selected by this toolchain for one target.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PlatformSelection {
     pub image: ContentHash,
@@ -233,7 +231,6 @@ impl Registration {
     }
 }
 
-/// Check whether the distribution provides this runtime slot for the target.
 pub fn check_runtime_slot(target: &str, flavour: Flavour) -> io::Result<()> {
     let target = Target::from_triple(target)
         .ok_or_else(|| io::Error::other("unsupported installed runtime target"))?;

@@ -1,5 +1,3 @@
-//! Extend the host's dynamic relocation table. A host slot is bound by the
-//! original link, including the version index of a dynamic or Foreign symbol.
 use super::*;
 use object::elf::{Dyn64, Rela64};
 use std::collections::HashMap;

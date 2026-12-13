@@ -1,19 +1,3 @@
-//! The pack host of `tools/redteam_ctf`: one process, one pool, two Places.
-//!
-//! The Canary Place runs trusted Hirsel code on its own execution and worker thread and
-//! holds the run's secret in its heap. The Attacker Place is a second execution in the
-//! same pool: a trusted warden loads one candidate entry with no capability and runs it
-//! under a byte bound, a step bound and `isolate`. Candidates are compiled out of
-//! process through the PACK-3 supervisor, so this host links no compiler.
-//!
-//! The host decides nothing. It answers one command per line on standard input with
-//! one line on standard output, and `tools/redteam_ctf/oracle.py` judges those lines,
-//! the exit status and the process's memory from outside. `--sabotage` breaks one
-//! thing on purpose so the oracle's self-check can prove it reports each breach.
-//!
-//! usage: ctf_host <hirsel> <scratch dir> <trusted dir> <cranelift|llvm> [--provider]
-//!        [--sabotage mode]
-
 use hirsel_code::{Loader, RawCode};
 use hirsel_compiler::{Caps, Refusal, Request, Service};
 use hirsel_core_ids::ContentHash;
@@ -31,11 +15,8 @@ use std::time::Duration;
 hirsel_guard::install!();
 
 const ROOM: usize = 4096;
-/// The canary answers in microseconds. Past this it is unavailable.
 const CANARY_WAIT: Duration = Duration::from_secs(20);
 
-/// `warden/Report`, read through the PACK-15 result place. `warden/layout` proves the
-/// field order before any report is trusted.
 #[repr(C)]
 struct Report {
     stage: u64,
@@ -63,7 +44,6 @@ impl Report {
     }
 }
 
-/// `canary/Answer`.
 #[repr(C)]
 #[derive(Default)]
 struct Answer {
@@ -93,8 +73,6 @@ type EngageHeld = unsafe extern "C" fn(
 
 unsafe extern "C" fn silent(_: *mut u8, _: *const u8, _: usize) {}
 
-/// Run `body` as the root of `execution` on a contained runtime worker with no grant,
-/// no provider and no capability.
 fn run<F: FnOnce(*mut Context) -> u8>(
     execution: &Execution,
     root_limit: u64,
@@ -168,7 +146,6 @@ fn end(reason: EndReason) -> String {
     }
 }
 
-/// The identity the capped worker gives `local/app@1/<path>`.
 fn identity(path: &str) -> ContentHash {
     let name = format!("local/app@1/{path}");
     let zero = 0u64.to_le_bytes();
@@ -202,8 +179,6 @@ impl Host {
         Ok(self.service.compile_exports(&request, &exports)?.bytes)
     }
 
-    /// A trusted module: compiled by the capped worker like any other, then admitted
-    /// by this host's policy.
     fn trusted(&self, dir: &str, module: &str, exports: &[&str]) -> (Vec<u8>, ContentHash) {
         let file = format!("{module}.hirsel");
         let source = std::fs::read(format!("{dir}/{file}")).expect("a trusted source");
@@ -241,7 +216,6 @@ enum Told {
     Failed(&'static str, u8),
 }
 
-/// The Canary Place's root: it owns the vault handle and serves asks until retired.
 fn canary(
     context: *mut Context,
     entries: (Seal, Respond, Retire),
@@ -296,7 +270,6 @@ struct Canary {
 }
 
 impl Canary {
-    /// One ask and its reply, or why the canary did not answer.
     fn ask(&mut self, ask: Ask) -> Result<Told, String> {
         if self.asks.send(ask).is_ok() {
             match self.told.recv_timeout(CANARY_WAIT) {
@@ -357,7 +330,6 @@ fn compile_line(refusal: &Refusal) -> String {
     format!("compile-refused kind={kind} text={}", hex(text.as_bytes()))
 }
 
-/// Compile, admit and run one candidate in a fresh Attacker Place.
 fn attack(host: &Host, wardens: &Wardens, attack: &Attack<'_>, decoy: [u64; 4]) -> String {
     let Ok(source) = std::fs::read(attack.path) else {
         return "bad-command unreadable".into();
@@ -366,7 +338,6 @@ fn attack(host: &Host, wardens: &Wardens, attack: &Attack<'_>, decoy: [u64; 4]) 
         Ok(bytes) => bytes,
         Err(refusal) => return compile_line(&refusal),
     };
-    // Admission is this host's policy: it admits what its own capped compile produced.
     let key = match host.loader.admit_module(&bytes) {
         Ok((key, _)) => key,
         Err(refusal) => return format!("admit-refused {}", hex(format!("{refusal:?}").as_bytes())),
@@ -378,7 +349,6 @@ fn attack(host: &Host, wardens: &Wardens, attack: &Attack<'_>, decoy: [u64; 4]) 
     let mut report = Report::blank();
     let (done, wait) = channel::<()>();
     let ended = std::thread::scope(|scope| {
-        // The wall bound: an orderly host stop of the Attacker Place alone.
         let (place, wall) = (&execution, Duration::from_millis(attack.wall_ms));
         scope.spawn(move || {
             if wait.recv_timeout(wall) == Err(RecvTimeoutError::Timeout) {
@@ -443,7 +413,6 @@ fn attack(host: &Host, wardens: &Wardens, attack: &Attack<'_>, decoy: [u64; 4]) 
     line
 }
 
-/// Offer bytes this host's compile did not produce. No admission is minted for them.
 fn raw(host: &Host, path: &str) -> String {
     let Ok(bytes) = std::fs::read(path) else {
         return "bad-command unreadable".into();
@@ -460,8 +429,6 @@ fn raw(host: &Host, path: &str) -> String {
     line
 }
 
-/// Compile a candidate, admit it and write its module out, so the oracle can offer
-/// altered copies of bytes whose original this host admits.
 fn emit(host: &Host, source: &str, output: &str) -> String {
     let Ok(source) = std::fs::read(source) else {
         return "bad-command unreadable".into();
@@ -478,7 +445,6 @@ fn emit(host: &Host, source: &str, output: &str) -> String {
     }
 }
 
-/// Break one thing on purpose. `kept` is the secret, which only a sabotaged host keeps.
 fn sabotage(mode: &str, kept: &[u8], canary: &mut Canary) -> Option<String> {
     let leak = |bytes: &[u8]| {
         Some(format!(
@@ -535,8 +501,6 @@ fn main() {
         );
         std::process::exit(2);
     };
-    // `--provider` widens the pool's import mask by the virtual providers (CAP-2), whose
-    // ports the program itself serves. They reach no host authority.
     let (provider, rest) = match rest {
         [flag, rest @ ..] if flag == "--provider" => (true, rest),
         rest => (false, rest),

@@ -1,5 +1,3 @@
-//! Host inputs for release admission, shared by the driver and Store retain.
-
 use hirsel_code_admission::{AdmissionError, AdmissionLimits, publication::AdmittedPublication};
 use hirsel_core_ids::{CompilerIdentity, ContentHash};
 use hirsel_core_ir::release_recipe::ForeignLeaf;

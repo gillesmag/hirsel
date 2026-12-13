@@ -1,4 +1,3 @@
-//! Compare nine public Serve builds with a dev compiler that retains its link.
 use super::*;
 use hirsel_core_driver::code_admission::{
     NativeSemantics, admit_local_installed, limits::local_admission_limits,
@@ -80,8 +79,6 @@ fn run(sources: bool) {
         }
         args
     };
-    // Each cold build runs against an empty cache. Buck groups three per
-    // action, independently of this process and its retained dev worker.
     let mut references = Vec::new();
     for edit in 0..PROGRAMS {
         let oracle = input(&format!("HIRSEL_RECIPE_{arm}_{}", edit / 3)).join(edit.to_string());
@@ -89,7 +86,6 @@ fn run(sources: bool) {
         let code = oracle.join("release");
         let expected_path = oracle.join("place.mod");
         let clean_reads = reads(&std::fs::read_to_string(oracle.join("trace")).unwrap());
-        // Read the independently published root from the oracle's code store.
         let roots: Vec<_> = std::fs::read_dir(code.join("recipes"))
             .unwrap()
             .map(|e| e.unwrap().file_name())
@@ -126,9 +122,6 @@ fn run(sources: bool) {
         let after = Module::parse(&after).unwrap();
         assert_eq!(before.header.text_align, after.header.text_align);
         if !LEAF_EDITS.contains(&at) {
-            // Adding/removing overflow, specializing, and growing the body
-            // change the packed text cell set or class. Require evidence in
-            // the clean spans before comparing the full warm image below.
             let sizes = |module: &Module<'_>| {
                 module
                     .spans()
@@ -201,7 +194,6 @@ fn run(sources: bool) {
         let expected = std::fs::read(expected_path).unwrap();
         std::fs::write(fixture.join("main.hirsel"), text).unwrap();
         let output = work.join("dev.mod");
-        // The worker's `RequestKind::Build` with no resident image.
         let request = (args(&output), serde_json::json!({ "Build": null }));
         let position = diagnostics.seek(SeekFrom::End(0)).unwrap();
         let start = hirsel_rt_kernel::tasks::clock::monotonic_ns();
@@ -215,16 +207,12 @@ fn run(sources: bool) {
             std::io::Read::read_to_string(&mut diagnostics, &mut trace).unwrap();
             trace
         };
-        // An empty reply is end of file: the worker has exited, so name how.
         let exit = reply.is_empty().then(|| child.wait().unwrap());
         assert!(
             reply.contains("Built"),
             "dev reply {reply} (worker exit {exit:?}): {}",
             diagnostic()
         );
-        // Call B as dev's host takes it: the launcher names the module by the
-        // digest its head and table compose to, then the pack host opens the
-        // file against that digest, reading the blocks its base does not hold.
         let replied = hirsel_rt_kernel::tasks::clock::monotonic_ns();
         let digest = launcher_digest(&output);
         let named = hirsel_rt_kernel::tasks::clock::monotonic_ns();
@@ -251,7 +239,6 @@ fn run(sources: bool) {
             if sources {
                 "source checked: explicit library source"
             } else {
-                // L57: an installed toolchain reads the package images it shipped.
                 "image used: package images"
             }
         );
@@ -288,7 +275,6 @@ fn run(sources: bool) {
                 result,
                 Ok(match program {
                     1..=5 | 8 => 7 + program as i64,
-                    // 7 * 3 + 7 / 7 + 7 % 5 + 7 * 7 + 7 / 3.
                     7 => 75,
                     _ => 7,
                 })
@@ -296,8 +282,6 @@ fn run(sources: bool) {
             place.retire(runtime).unwrap();
         })
         .unwrap();
-        // An edit pool retains one copy of each image it serves, so every later
-        // open runs with the earlier images live.
         live.push(image);
         if LEAF_EDITS.contains(&edit) {
             let phases = records(&trace, "hirsel-request-phases ").pop().unwrap();
@@ -354,7 +338,6 @@ fn run(sources: bool) {
     }
     drop(client);
     assert!(child.wait().unwrap().success());
-    // Removing the function edit 6 added restores edit 0's bytes.
     assert_eq!(hashes[0], hashes[7]);
     assert_eq!(
         hashes[..7]
@@ -364,8 +347,6 @@ fn run(sources: bool) {
             .len(),
         PROGRAMS
     );
-    // Program 1 reached from program 0 and from the grown program 7 is one image:
-    // `compute`'s cell left its size class and came back to the slot it had.
     let grown: Vec<_> = starts[1]
         .iter()
         .filter_map(|(name, &(start, length))| {
@@ -400,16 +381,10 @@ fn run(sources: bool) {
     );
 }
 
-/// The programs `run` builds clean, and the order its dev worker edits through them.
 const PROGRAMS: usize = 9;
 const PATH: [usize; 11] = [0, 1, 2, 3, 4, 5, 6, 0, 7, 1, 8];
-// Program 0 is the identity. Programs 1..=5 and 8 change the literal in
-// the same checked addition, 6 adds a generic function and 7 grows the body.
-// Keep five distinct leaf measurements, including a fresh edit after regrowth.
 const LEAF_EDITS: [usize; 5] = [2, 3, 4, 5, 10];
 
-/// Maximum changed 64 KiB blocks by section when the text shape is stable.
-/// Every unlisted section must be unchanged.
 const CHANGED_BOUND: [(&str, usize); 6] = [
     ("Text", 8),
     ("TextFixups", 4),
@@ -419,8 +394,6 @@ const CHANGED_BOUND: [(&str, usize); 6] = [
     ("Sites", 2),
 ];
 
-/// The blocks of `after` whose digest differs from `before`'s block of the same
-/// section and index, counted by section.
 fn changed_blocks(before: &[u8], after: &[u8]) -> BTreeMap<String, usize> {
     let old: BTreeMap<_, _> = hirsel_mod::Module::parse(before)
         .unwrap()
@@ -436,14 +409,12 @@ fn changed_blocks(before: &[u8], after: &[u8]) -> BTreeMap<String, usize> {
     changed
 }
 
-/// The digest dev's launcher names a Place module by before its host opens it.
 fn launcher_digest(module: &Path) -> hirsel_core_ids::ContentHash {
     hirsel_mod::named(&std::fs::File::open(module).unwrap())
         .unwrap()
         .1
 }
 
-/// A module file that counts the bytes the host reads from it.
 struct Counted {
     file: std::fs::File,
     read: std::cell::Cell<u64>,
@@ -469,22 +440,6 @@ fn source_recipe_leaf_edits() {
     run(true);
 }
 
-/// Laws of the Place objects a module build keeps in the user's content
-/// store and emits on several threads. Oracle: a build on one thread into an
-/// empty cache, as every build was before objects were stored. One cache is
-/// shared by every build below, so each takes the units an earlier one kept.
-/// - Parallel: edit 0 into the empty cache, on every CPU, is the serial
-///   bytes. Red when members join out of unit order, or a cleanup object is
-///   taken from another thread's emission of different bytes.
-/// - Body: edit 1 is its serial bytes. Red when a unit's object is keyed
-///   without its CoreIR body: the edited unit takes edit 0's object.
-/// - Hit: edit 0 again compiles no unit and is the serial bytes. Red when
-///   no stored unit is ever taken, or one is restored with wrong sites or
-///   cleanup objects.
-/// - Codegen: the LLVM backend over the stored Cranelift objects is its own
-///   serial bytes. Red when the key omits the emission environment, which
-///   also carries the target, toolchain and optimization
-///   (object_key_native holds the laws for those).
 #[test]
 fn stored_place_objects_are_fresh_emissions() {
     let _alone = alone();
@@ -500,8 +455,6 @@ fn stored_place_objects_are_fresh_emissions() {
         std::fs::write(fixture.join("main.hirsel"), text).unwrap();
     };
     let shared = work.join("shared");
-    // All parallel builds share one cache. The serial references are
-    // independent single-threaded builds, each with a fresh store.
     let build = |backend: &str| {
         let output = work.join("place.mod");
         let mut command = Command::new(work.join("toolchain/hirsel"));

@@ -1,5 +1,3 @@
-//! Preserve the native debugger's section names and symbol addresses. The
-//! host's sections keep their indices, including all dynamic symbol indices.
 use super::*;
 use object::elf::FileHeader64;
 use object::read::elf::SectionHeader as _;

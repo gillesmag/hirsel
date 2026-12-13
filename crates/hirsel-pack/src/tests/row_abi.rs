@@ -1,7 +1,5 @@
 use crate::rows;
 
-/// Constant evaluation rejects a data address used as a function pointer, even
-/// when both have the same machine representation after linking.
 #[test]
 fn pack_rows_preserve_function_and_data_addresses() {
     use hirsel_core_rt::pack_rows;

@@ -1,5 +1,3 @@
-//! Enter a synchronous Place's execution. The operation and result live on the
-//! host stack, which a contained stop always returns to.
 use hirsel_rt_kernel::run_stop::{ContainedWorker, Execution};
 use hirsel_rt_kernel::{
     Context,
@@ -67,13 +65,11 @@ where
     call.result.ok_or(RunError::Startup(status))
 }
 
-/// The live, native capture values of a registration that needs no guest owners.
 pub(super) struct FrozenCaptures {
     storage: Box<[MaybeUninit<u8>]>,
 }
 
 impl FrozenCaptures {
-    /// Each route reserves its native size plus alignment padding at its shared offset.
     pub(super) fn capture(&self, offset: usize, align: usize) -> usize {
         let at = self.storage[offset..].as_ptr();
         at.wrapping_add(at.align_offset(align)).expose_provenance()

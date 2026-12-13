@@ -223,8 +223,6 @@ fn place_installer() -> &'static hirsel_code::ServingInstaller {
     LOADER.get_or_init(|| installer(Mask::PROVIDER))
 }
 
-/// The pack host's budget: a dev edit pool keeps every image it served live, and an
-/// edit-density image is two to four times its packed size.
 fn installer(mask: Mask) -> &'static hirsel_code::ServingInstaller {
     hirsel_pack::start_serving(hirsel_pack::config(0, mask, 1 << 30, 1 << 30, 256 << 20)).unwrap()
 }
@@ -341,9 +339,6 @@ fn packed_starter_switches_its_resident_generation() {
     .unwrap();
 }
 
-/// PACK-17 at assembly: a Place executable's entry activates its registration and
-/// its factory takes that table through its handoff, so a factory whose handoff reads
-/// another registration's table is refused before anything links.
 #[test]
 fn own_process_place_refuses_a_factory_of_another_registration() {
     let dir = tempfile::tempdir().unwrap();
@@ -372,8 +367,6 @@ fn own_process_place_refuses_a_factory_of_another_registration() {
     assert!(!output.exists());
 }
 
-/// The same Place as a process of its own. A host serves it through a Front,
-/// so its entry registers under the launch's allowance and enters the factory.
 fn exercise_own_process(backend: &str, image: &Path) {
     use std::os::fd::OwnedFd;
     use std::os::unix::net::UnixStream;
@@ -528,8 +521,6 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
         .unwrap();
         assert_eq!(image.registration(), &root);
         let slot = hirsel_pack::packed_place::PackedSlot::new(loader);
-        // Reject a different schema revision before registration, even when that
-        // registration would refuse for its own reason.
         let mut stale = recipe.clone();
         stale.schema.0[0] ^= 1;
         let mismatch = hirsel_pack::packed_place::PackedImage::open(
@@ -590,7 +581,6 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
         }
         exercise_checkout(loader, &slot, &image, &probes);
 
-        // The serving install does not create an ordinary Loader admission.
         let row = module
             .private_runner_import()
             .expect("checked Prepare preflight imports its fields");

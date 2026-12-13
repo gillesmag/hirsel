@@ -1,52 +1,3 @@
-//! The resident development link: a resident compiler remembers its last
-//! link's objects and the executable lld made of them, and links an edit
-//! whose objects keep every section's size, every relocation and every
-//! symbol (a symbol's name may change at the same length) by writing the
-//! changed bytes into that executable in place, as Zig's incremental ELF
-//! linker patches a changed atom where it already lies. The executable is
-//! lld's for the new objects byte for byte: the layout, the symbol values
-//! and every relocation's result are unchanged, and the bytes lld copies from
-//! a section outside its relocations' fields are the section's own. Any other
-//! edit, a link outside a resident compiler, and a release link (which folds
-//! identical code) are linked by lld.
-//!
-//! A development ELF link collects unreferenced sections (`--gc-sections`),
-//! and lld reports each one it removes; a full link's report is remembered
-//! with it ([`Collection`]). The report names a section by its file and
-//! name, and a compiler names every function's section alike, so among the
-//! sections of one name the removed ones are those none of whose symbols
-//! the image holds, when they are as many as the report counts. An edit
-//! inside a removed section changes nothing lld wrote, so the patch passes
-//! over it. What lld removes is a
-//! function of the relocations, section headers and symbols, which a patched
-//! edit keeps, and of the names it resolves and roots by. A local symbol's
-//! name is neither, so a local renamed in a removed section is passed over
-//! too. A renamed non-local symbol is linked by lld when its section was
-//! removed, when either name is one the link keeps by (the entry,
-//! `--undefined`, `__start_`/`__stop_`), or when another slot defines the
-//! new name: any of these could make a removed section live or a live one
-//! removed.
-//!
-//! The patch handles x86-64 ELF images and arm64 Mach-O images. A Mach-O
-//! image also carries two digests of itself, its `LC_UUID` and its ad-hoc
-//! code signature's page hashes. The patch derives both again as lld does,
-//! so the patched image is still lld's byte for byte ([`macho`]).
-//!
-//! The patch never pads or moves a section: the executable stays the one a
-//! full link of the same objects makes, so a build in an empty store and an
-//! incremental build deliver the same bytes.
-//!
-//! The compiler defines every function weak, by its code identity, so a
-//! function-body edit lies under a weak name. The linker keeps one definition
-//! of a weak name, so the patch places a weak definition only where that
-//! choice is provably the edited slot's ([`Previous::kept`]): no earlier slot
-//! defines the name, no slot defines it strong, no input outside the slots
-//! (the runtime, foreign archives, the C library or the system's stubs)
-//! defines it, and the linker reads the slots in slot order. Any other weak
-//! definition is linked by lld.
-//!
-//! Each working set remembers one link as part of the resident compiler's
-//! retention budget. Once the compiler evicts a set, its next link is lld's.
 use hirsel_core_ids::ContentHash;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
@@ -63,24 +14,13 @@ pub enum Slot<'a> {
     Keyed((ContentHash, u64), Arc<[u8]>),
 }
 
-/// What a full link collected (`--gc-sections`) and keeps by name. The
-/// default is a link that collected nothing and names no root.
 #[derive(Default)]
 pub struct Collection {
-    /// By slot, then by section name: how many of the slot's sections of
-    /// that name lld removed. lld names a removed section by its file and
-    /// its name, not by its index.
     removed: FxHashMap<usize, FxHashMap<Vec<u8>, usize>>,
-    /// The names the link keeps, defines or resolves by, whatever the
-    /// objects say (`link_closure::kept_names`).
     roots: FxHashSet<Vec<u8>>,
 }
 
 impl Collection {
-    /// From ld.lld's `--print-gc-sections` report, one line for each input
-    /// section it removed: `removing unused section <file>:(<section>)`.
-    /// `slot` is the slot lld reads from the file it names so, `None` for an
-    /// input outside the slots.
     pub fn of(
         report: &[u8],
         slot: &dyn Fn(&[u8]) -> Option<usize>,
@@ -110,8 +50,6 @@ impl Collection {
             roots: roots.into_iter().collect(),
         }
     }
-    /// Whether the link keeps or resolves by `name` whatever refers to it:
-    /// a root, or a section's `__start_`/`__stop_` bound.
     fn rooted(&self, name: &[u8]) -> bool {
         self.roots.contains(name) || name.starts_with(b"__start_") || name.starts_with(b"__stop_")
     }
@@ -130,30 +68,17 @@ struct Remembered {
 }
 
 struct Previous {
-    /// Every argument of the link that is not one of its objects.
     frame: ContentHash,
     objects: Vec<Remembered>,
-    /// Publication may still hold the previous bytes when a new edit arrives.
     image: Arc<Vec<u8>>,
     format: Format,
     collection: Collection,
-    /// Every slot's global definitions, made when a patch first asks which
-    /// copy of a weak name the linker kept; `None` inside when a slot's
-    /// symbols cannot be read.
     definitions: OnceCell<Option<Definitions>>,
-    /// The names defined weak in a slot that an input outside the slots
-    /// also defines; `None` inside when one of those inputs cannot be read.
-    /// The frame names those inputs, so this holds until the next full link.
     outside: OnceCell<Option<FxHashSet<Vec<u8>>>>,
 }
 
-/// The inputs of a link besides its slots: the runtime, foreign archives and
-/// the recipe's own binaries (the C library, its start files, the system's
-/// text stubs).
 pub type Outside<'a> = &'a dyn Fn(&mut dyn FnMut(&[u8])) -> Option<()>;
 
-/// Each global name the slots define: the slots that define it, in slot
-/// order, and whether each definition is weak.
 #[derive(Default)]
 struct Definitions(FxHashMap<Vec<u8>, Vec<(usize, bool)>>);
 
@@ -185,8 +110,6 @@ impl Definitions {
     }
 }
 
-/// The global and weak names an object defines, each with whether it is
-/// weak.
 fn globals(object: &[u8]) -> Option<Vec<(&[u8], bool)>> {
     if macho::Resident::is_macho(object) {
         return macho::globals(object);
@@ -228,9 +151,6 @@ impl Previous {
         };
         !defined.contains(name)
     }
-    /// Whether a slot defines the global `name`, in a section the image
-    /// holds or in one lld removed; true when a slot's symbols cannot be
-    /// read.
     fn defines(&self, name: &[u8]) -> bool {
         self.definitions
             .get_or_init(|| Definitions::of(&self.objects))
@@ -239,8 +159,6 @@ impl Previous {
     }
 }
 
-/// The names that a slot defines weak and an input outside the slots also
-/// defines.
 fn outside_names(definitions: &Definitions, outside: Outside<'_>) -> Option<FxHashSet<Vec<u8>>> {
     let mut names = FxHashSet::default();
     outside(&mut |name| {
@@ -255,20 +173,14 @@ fn outside_names(definitions: &Definitions, outside: Outside<'_>) -> Option<FxHa
     Some(names)
 }
 
-/// What the patch knows of the remembered image, by its object format.
 enum Format {
-    /// An x86-64 ELF image's symbols, made by the first patch over it.
     Elf(OnceCell<Symbols>),
-    /// An arm64 Mach-O image's seal and symbols ([`macho`]).
     MachO(Box<macho::Resident>),
 }
 
-/// A resident compiler's last development link: its objects and the
-/// executable lld made of them, patched since by each edit it linked.
 #[derive(Default)]
 pub struct Incremental(Option<Previous>);
 
-/// Why an incremental link needs a full link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Decline {
     NoPredecessor,
@@ -301,8 +213,6 @@ impl Incremental {
         })
     }
 
-    /// The executable lld would make of `objects` under `frame`, written
-    /// over the remembered one, when only patchable edits separate them.
     pub fn patch(
         &mut self,
         frame: ContentHash,
@@ -393,8 +303,6 @@ impl Incremental {
         Ok(Arc::clone(&previous.image))
     }
 
-    /// Remember the executable lld made of `objects` under `frame`, and
-    /// what that link collected.
     pub fn remember(
         &mut self,
         frame: ContentHash,
@@ -497,8 +405,6 @@ struct Section {
     entsize: u64,
 }
 impl Section {
-    /// Every field but where the section's bytes and its name lie in its
-    /// file.
     fn layout(&self) -> Section {
         Section {
             name: 0,
@@ -518,7 +424,6 @@ struct Sym {
     size: u64,
 }
 
-/// A little-endian x86-64 ELF64 file.
 struct Elf<'a> {
     bytes: &'a [u8],
     sections: Vec<Section>,
@@ -579,7 +484,6 @@ impl<'a> Elf<'a> {
     fn name(&self, section: &Section) -> &'a [u8] {
         self.string(&self.names, section.name).unwrap_or_default()
     }
-    /// The symbol table and its strings.
     fn symtab(&self) -> Option<(Section, Vec<Sym>)> {
         let table = self.sections().find(|s| s.kind == SHT_SYMTAB)?;
         let data = self.data(&table)?;
@@ -600,8 +504,6 @@ impl<'a> Elf<'a> {
     }
 }
 
-/// The image's symbols by name: how many share it, and the last one's
-/// index; and where the string table lies.
 #[derive(Default)]
 struct Symbols {
     by_name: rustc_hash::FxHashMap<Vec<u8>, (u32, usize)>,
@@ -626,7 +528,6 @@ impl Symbols {
             strings,
         })
     }
-    /// The one image symbol named `name`.
     fn unique(&self, name: &[u8]) -> Option<&Sym> {
         match self.by_name.get(name) {
             Some(&(1, n)) => Some(&self.symbols[n]),
@@ -641,8 +542,6 @@ impl Symbols {
     }
 }
 
-/// The bytes lld may write at and around a relocation's offset, by type;
-/// None for a type this link does not patch around.
 fn window(kind: u32) -> Option<(i64, i64)> {
     Some(match kind {
         0 => (0, 0),
@@ -660,22 +559,13 @@ fn window(kind: u32) -> Option<(i64, i64)> {
     })
 }
 
-/// What the remembered link says of an edited slot.
 struct Link<'a> {
-    /// Whether lld kept this slot's definition of a weak name.
     kept: &'a dyn Fn(&[u8]) -> bool,
-    /// How many of the slot's sections of each name lld removed; `None`
-    /// when it removed none.
     removed: Option<&'a FxHashMap<Vec<u8>, usize>>,
-    /// Whether the link keeps or resolves by a name ([`Collection::rooted`]).
     rooted: &'a dyn Fn(&[u8]) -> bool,
-    /// Whether a slot defines a global name ([`Previous::defines`]).
     defined: &'a dyn Fn(&[u8]) -> bool,
 }
 
-/// The edits that turn the image linked with `old` into the one lld links
-/// with `new` in its place, if `new` differs from `old` only as this module
-/// patches.
 fn edit(
     image: &[u8],
     symbols: &Symbols,
@@ -699,8 +589,6 @@ fn edit(
     if old_symbols.len() != new_symbols.len() {
         return None;
     }
-    // Whether the image holds a symbol named as one of the old object's
-    // section `index`; `None` for a section that has no named symbol.
     let absent = std::cell::OnceCell::new();
     let absent = |index: usize| -> Option<bool> {
         let absent = absent.get_or_init(|| {
@@ -743,7 +631,6 @@ fn edit(
         .position(|s| s.kind == SHT_SYMTAB)
         .map(|n| o.sections[n].link as usize)?;
     let mut edits = Vec::new();
-    // Where each input section lies in the image, found once.
     let mut placed: rustc_hash::FxHashMap<usize, Option<usize>> = Default::default();
     let mut place = |index: usize| -> Option<usize> {
         *placed.entry(index).or_insert_with(|| {
@@ -769,8 +656,6 @@ fn edit(
         if an == bn {
             continue;
         }
-        // A renamed symbol keeps its length and its definition, and is
-        // never exported, so only its string in the image changes.
         let bind = a.info >> 4;
         if an.len() != bn.len()
             || a.shndx == 0
@@ -826,7 +711,6 @@ fn edit(
         if a == b || index == symtab_strings || section.kind == SHT_SYMTAB {
             continue;
         }
-        // lld wrote none of a removed section's bytes.
         if removed(index)? {
             continue;
         }
@@ -869,7 +753,6 @@ fn edit(
                 d += 1;
                 continue;
             }
-            // lld copied this byte from the old object.
             if held[d] != a[d] {
                 return None;
             }

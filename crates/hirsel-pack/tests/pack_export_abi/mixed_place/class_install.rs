@@ -1,8 +1,4 @@
-//! A class-install module admits only through its checked recipe and entry rows,
-//! and a malformed Prepare carrier is refused at install.
 use super::*;
-// A borrowed carrier with an incomplete revision length. Only the negative-control
-// install resolves the row here. All other cases use the production Execution provider.
 unsafe extern "C" fn malformed_prepare_fields(
     _ctx: *const Context,
     out: *mut hirsel_rt_kernel::provider::Buffer,
@@ -17,10 +13,6 @@ unsafe extern "C" fn malformed_prepare_fields(
     }
 }
 
-/// `bytes`, laid out as `module`, with the table entry of the block that holds
-/// `at` rewritten for that block's bytes: the format's block digest over its
-/// section, index, offset, length and bytes. The module is sealed again, so only
-/// its records can refuse it.
 fn resealed(module: &Module<'_>, mut bytes: Vec<u8>, at: usize) -> Vec<u8> {
     let (position, block) = module
         .blocks()
@@ -122,10 +114,6 @@ pub(super) fn exercise(artifacts: &Path) {
             admit_prepare(&prepare, &altered).err(),
             Some(Refusal::NotAdmitted)
         );
-        // A block that disagrees with its entry is refused when it is read. An
-        // edit-density image just installed is the pool's base, whose entry is
-        // equal, so the block is not read and the pool keeps serving the verified
-        // image; a packed image is no base.
         if Module::parse(&bytes).unwrap().header.density == hirsel_mod::Density::Edit {
             let again = admit(&recipe, &altered).unwrap();
             assert!(Arc::ptr_eq(again.bindings(), installed.bindings()));
@@ -188,7 +176,6 @@ pub(super) fn exercise(artifacts: &Path) {
         let malformed = malformed_pool
             .install_prepare(&prepare, &bytes, digest)
             .unwrap();
-        // None and empty fate entries are two little-endian u32 zeros.
         let valid = [0; 8];
         for (entry, argc, fates, expected_exit, expected_cause) in [
             (installed_class, 0, None, capture, None),
@@ -250,8 +237,6 @@ pub(super) fn exercise(artifacts: &Path) {
                 64 << 20,
                 &[],
                 |ctx| {
-                    // The initializer pins the five checked startup words and the Args vector;
-                    // the admitted role specifies the same Entry ABI as a program launch.
                     let entry: Entry = unsafe { std::mem::transmute(entry) };
                     let status = unsafe { entry(ctx, (*ctx).run, &mut result) };
                     if status != 0 {

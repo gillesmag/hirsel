@@ -1,4 +1,3 @@
-//! The reexport install names in Apple's YAML text stubs.
 use std::io;
 
 pub(super) fn reexports(text: &str) -> io::Result<Vec<String>> {

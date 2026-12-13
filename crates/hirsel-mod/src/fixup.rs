@@ -1,6 +1,3 @@
-//! Fixup application (PACK-2): a pure function of the bytes and the two addresses, so
-//! it runs the same on every host and on a private copy.
-
 use crate::{Fixup, Kind};
 use hirsel_core_layout::Arch;
 
@@ -55,7 +52,6 @@ fn in_data(data: &mut [u8], t: u64, d: u64, text: usize, fixup: Fixup) -> Option
     let value = match fixup.kind {
         Kind::Abs64Text => inside(t, text, fixup.addend)?,
         Kind::Abs64Data => inside(d, data.len(), fixup.addend)?,
-        // The distance from the field to the text target, either sign.
         Kind::Rel64Text => {
             inside(t, text, fixup.addend)?.wrapping_sub(d.wrapping_add(u64::from(fixup.site)))
         }

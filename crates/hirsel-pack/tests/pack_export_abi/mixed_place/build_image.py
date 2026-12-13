@@ -44,7 +44,6 @@ def build(backend, kind, output, base, packages):
         if kind == "starter":
             subprocess.run([driver, "new", "app", "--place"], check=True, cwd=work, env=env)
             source = work / "app" / "main.hirsel"
-            # The second release is the first with one registered body edited.
             for module, release, owner in (("place", "release", "local"),
                                            ("next", "next-release", "edited")):
                 text = source.read_text()
@@ -68,8 +67,6 @@ def build(backend, kind, output, base, packages):
             shutil.copyfile(fixture / name, package / name)
         subprocess.run([driver, "lock", package], check=True, cwd=work, env=env)
         if kind in ("serial0", "serial1"):
-            # Each serial reference starts with a fresh object store, even
-            # relative to the lock command. Only the module leaves this action.
             if kind == "serial1":
                 source = package / "main.hirsel"
                 source.write_text(source.read_text().replace("Ok(x)", "Ok(x + 1u64)", 1))

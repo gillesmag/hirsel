@@ -73,13 +73,10 @@ mod tests {
 
 pub enum Identity<'a> {
     BuildId(&'a [u8]),
-    /// A Mach-O release image's `LC_UUID`, which ld64 derives from its
-    /// content as a GNU build ID is derived.
     Uuid([u8; 16]),
     ImageDigest(ContentHash),
 }
 
-/// The Hirsel object format of a native image or object.
 pub fn format(format: object::BinaryFormat) -> io::Result<ObjectFormat> {
     match format {
         object::BinaryFormat::Elf => Ok(ObjectFormat::Elf),
@@ -110,7 +107,6 @@ impl<'a> Identity<'a> {
         Ok(recorded.unwrap_or_else(|| Self::ImageDigest(ImageDigest::Detached.hash(image))))
     }
 
-    /// Where the debug file of the image at `image` lives.
     pub fn path(&self, image: &Path) -> PathBuf {
         match self {
             Self::BuildId(bytes) => image.with_file_name(build_id_path(bytes)),
@@ -135,8 +131,6 @@ impl<'a> Identity<'a> {
         }
     }
 
-    /// The identity `debug`, a detached debug object, was bound to: the
-    /// note [`Self::write_note`] gave it.
     pub fn recorded(debug: &object::File<'a>) -> io::Result<Option<Self>> {
         if let Some(id) = debug.build_id().map_err(io::Error::other)?
             && !id.is_empty()
@@ -188,7 +182,6 @@ fn note(object: &mut object::write::Object<'_>, name: &str, owner: &[u8], kind: 
     object.append_section_data(section, &note_bytes(owner, kind, bytes), 4);
 }
 
-/// The best symbol source that matches the sampled ELF image.
 pub enum SymbolSource {
     EmbeddedDwarf,
     DetachedDwarf(Vec<u8>),
@@ -197,7 +190,6 @@ pub enum SymbolSource {
 }
 
 impl SymbolSource {
-    /// The symbol tier recorded for the mapping in a CPU profile.
     pub fn tier(&self) -> &'static str {
         match self {
             Self::EmbeddedDwarf | Self::DetachedDwarf(_) => "full_dwarf",

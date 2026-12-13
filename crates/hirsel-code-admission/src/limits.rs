@@ -37,11 +37,8 @@ pub fn local_budget() -> DecodeBudget {
     budget(&local_admission_limits(), None)
 }
 
-// Keep decoder stack use bounded independently of the launcher's byte and work grants.
 pub const DECODER_NESTING: usize = hirsel_core_ir::decode::NESTING;
 
-/// The control-only launcher's admission bounds, a test and embedding fixture. A launcher
-/// started with a platform host instead uses its declared admission envelope.
 pub fn control_limits() -> AdmissionLimits {
     AdmissionLimits {
         recipe_bytes: 16 << 20,

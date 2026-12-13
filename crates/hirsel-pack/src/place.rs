@@ -1,10 +1,7 @@
-//! A synchronous Place's activation authority and its generation-bound invocation state.
 use hirsel_code::{Checkout, Loader, Refusal, Registered, Signature, Slot, Stop, Worker};
 use hirsel_rt_kernel::run_stop::EndReason;
 use hirsel_rt_kernel::run_stop::Execution;
 
-/// The host retains the slot across replacements. Each activation gives its caller
-/// a checkout, an independent execution in this pool and its own launch bindings.
 pub struct PlaceSlot<F> {
     slot: Slot<F>,
     pool: u64,
@@ -18,8 +15,6 @@ impl<F: Signature> PlaceSlot<F> {
         })
     }
 
-    /// Run the launch's binder under its own execution before publishing its checkout.
-    /// A refusal leaves the slot untouched, including on a shared-image hit.
     pub fn activate<B, E>(
         &self,
         expected: u64,
@@ -58,8 +53,6 @@ pub enum DispatchError {
     Ended(EndReason),
 }
 
-/// A dormant synchronous instance. Worker storage is borrowed for each invocation.
-/// B contains the launch's typed arguments, limits and grant owners.
 pub struct Place<B> {
     // A bound owner may need its execution custody and checkout during destruction.
     bindings: B,

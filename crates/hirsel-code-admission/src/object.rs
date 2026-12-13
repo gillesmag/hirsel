@@ -9,12 +9,10 @@ pub enum ObjectKind {
     Group,
     Recipe,
     ForeignArchive,
-    /// A computed constant's value (PROG-10).
     Value,
 }
 
 impl ObjectKind {
-    /// The kind's code in a pack row.
     pub fn code(self) -> u8 {
         match self {
             Self::Body => 0,

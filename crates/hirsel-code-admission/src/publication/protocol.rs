@@ -4,7 +4,6 @@ use hirsel_core_ids::CompilerIdentity;
 use hirsel_pkg::publication_closure::Key;
 
 pub struct Request {
-    /// The owner's compiler, which prepared any installed library the root names.
     pub compiler: CompilerIdentity,
     pub root: Key,
     pub room: u64,

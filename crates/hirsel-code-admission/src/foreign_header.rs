@@ -1,4 +1,3 @@
-//! FFI-3's C declaration and ABI text, derived from the checked headers.
 use hirsel_core_ids::{DefPath, ForeignThread};
 use hirsel_core_ir::{Loan, Module, Param, PlaceTy, Result_, Signature};
 use hirsel_core_layout::{Body, Carried, FieldTy, Repr, Scalar, Ty};
@@ -96,7 +95,6 @@ impl<'a> Abi<'a> {
         self.format_line(symbol, mode)
     }
 
-    /// FFI-11's line for a contained module: the native line with MODE `contained`.
     pub fn contained_line(&self, symbol: &str) -> String {
         self.format_line(symbol, "contained")
     }
@@ -129,7 +127,6 @@ impl<'a> Abi<'a> {
         format!("{symbol} {mode} ({}) -> {result}", args.join(", "))
     }
 
-    /// FFI-12's Wasm core type of a contained function.
     pub fn matches_slot(&self, slot: &Signature, module: &Module) -> bool {
         let Some((&Param::Value(Ty::Scalar(Scalar::U64)), params)) = slot.params.split_first()
         else {
@@ -247,8 +244,6 @@ fn definition_path(text: &str) -> Option<&str> {
     .then_some(text)
 }
 
-/// What `inspect` prints for a foreign module: its C header, or the ABI text
-/// a contained module's build adds as its `hirsel_abi` section (FFI-10).
 pub fn c_scalar(scalar: Scalar) -> &'static str {
     match scalar {
         Scalar::I8 => "int8_t",

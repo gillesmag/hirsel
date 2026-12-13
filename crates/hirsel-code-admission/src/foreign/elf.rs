@@ -1,4 +1,3 @@
-//! FFI-3 admission of an ELF archive member.
 use super::SymbolKind;
 use super::{Import, Member, Symbol};
 use hirsel_core_ir::decode::{Debit, DecodeResult};
@@ -8,8 +7,6 @@ use object::{LittleEndian, elf};
 
 const LLVM_ADDRSIG: elf::SectionType = elf::SectionType(0x6fff_4c03);
 
-/// The member `bytes` holds, or `None` when it is not a relocatable object for
-/// `target`. What the member keeps is charged to `budget`.
 pub(super) fn parse_member(
     bytes: &[u8],
     name: &str,

@@ -1,15 +1,12 @@
-//! Read PROG-9 metadata before relocation, while all offsets still name file bytes.
 use super::{Malformed, Module};
 use crate::{DESCRIPTOR, Entry, NO_DESCRIPTOR};
 
-/// The source identity and optional release revision of a native export.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Descriptor<'a> {
     pub identity: &'a [u8],
     pub revision: Option<&'a [u8; 32]>,
 }
 
-/// The private members of a serving image, pinned by the admitted recipe.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ServingRecipe {
     pub root: hirsel_core_ids::ContentHash,
@@ -21,7 +18,6 @@ pub struct ServingRecipe {
     pub schema: hirsel_core_ids::ContentHash,
 }
 
-/// Checked startup contract for one invocation of a Packed root's Prepare entry.
 #[derive(Clone, Debug)]
 pub struct PrepareRecipe {
     pub root: hirsel_core_ids::ContentHash,
@@ -74,7 +70,6 @@ impl Descriptor<'_> {
 }
 
 impl<'a> Module<'a> {
-    /// Read the descriptor from the module file without following native pointers.
     pub fn descriptor(&self, entry: &Entry) -> Result<Option<Descriptor<'a>>, Malformed> {
         if entry.descriptor == NO_DESCRIPTOR {
             return Ok(None);

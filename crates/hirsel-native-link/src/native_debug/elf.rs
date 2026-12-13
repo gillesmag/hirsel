@@ -1,4 +1,3 @@
-//! ELF sections and relocations for the single link-time debug object.
 use gimli::LittleEndian;
 use gimli::write::{self, EndianVec, RelocateWriter, Relocation, RelocationTarget};
 use std::collections::BTreeMap;

@@ -1,4 +1,3 @@
-//! The ld64.lld inputs of a captured Mach-O recipe.
 use super::{Closure, missing};
 use object::read::macho::{LoadCommandVariant, MachHeader as _};
 use std::io::{self, Read};

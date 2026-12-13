@@ -1,4 +1,3 @@
-//! Object linking for the native compiler.
 mod input;
 pub use input::input_definitions;
 pub mod executable;

@@ -1,6 +1,3 @@
-//! Constant-slot binding (PROG-10): every constant slot of an admitted
-//! closure binds to a value object whose claim, type and hash agree.
-
 use super::VerifyCore;
 use super::types::{BodySummary, bind_module_constants};
 use super::{AdmissionError, ObjectKey, ObjectKind, dev_frames, require_object};
@@ -11,10 +8,6 @@ use hirsel_core_ir::normal::{Annex, DecodedBody};
 use hirsel_core_ir::release_recipe::Recipe;
 use hirsel_pkg::publication_closure::ExactClosure;
 
-/// Bind every constant slot of the closure to its value (PROG-10), so no
-/// verified body holds an unbound computed constant: a member's group binds
-/// each slot `Value(h)`, and the value object whose claim is `h` must have the
-/// slot's type and hash to `h` under it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bind_constant_slots(
     root: ContentHash,
@@ -186,7 +179,6 @@ pub(super) fn bind_constant_slots(
     Ok(())
 }
 
-/// Bind the checked Serve entry's constants when `at` is the entry's body.
 fn bind_entry_constants(
     entry_candidate: &mut Option<(usize, DecodedBody, std::sync::Arc<Annex>)>,
     at: usize,

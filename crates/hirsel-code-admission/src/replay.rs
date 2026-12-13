@@ -1,4 +1,3 @@
-//! Admission for the generated offline Replay entry.
 use super::{
     AdmissionError, BodySummary, Callee, Debit, DecodedBody, Export, Param, Recipe, Scalar, Ty,
 };

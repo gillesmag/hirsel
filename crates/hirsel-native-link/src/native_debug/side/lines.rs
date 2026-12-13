@@ -1,6 +1,3 @@
-//! DWARF v5 line rows in their encoded form. The compilation unit keeps the
-//! common file table and the first set-address instruction. Every following
-//! instruction can be encoded as soon as its row is bound.
 use super::Position;
 use gimli::LittleEndian;
 use gimli::write::{Address, DebugLine, EndianVec, FileId, LineProgram, Result, Writer};
@@ -9,7 +6,6 @@ use rustc_hash::FxHashMap;
 
 pub(super) struct Rows {
     bytes: EndianVec<LittleEndian>,
-    /// Insert each relocatable address between the bytes at this offset.
     symbols: Vec<(usize, Address)>,
     files: FxHashMap<FileId, u64>,
 }
@@ -80,8 +76,6 @@ impl Rows {
         self.bytes.write(&[0, 1, gimli::DW_LNE_end_sequence.0])
     }
 
-    /// Match gimli's DWARF v5 opcode selection for byte instructions, including
-    /// the one-byte constant PC advance when the remaining delta fits a special.
     fn row(&mut self, mut advance: u64, delta: i64) -> Result<()> {
         let encoding = gimli::LineEncoding::default();
         let base = 13; // The first special opcode after DW_LNS_set_isa.
@@ -134,7 +128,6 @@ impl Rows {
             start = offset;
         }
         section.write(&bytes[start..])?;
-        // One DWARF32 compilation unit starts at offset zero in this section.
         let length = (section.len() - 4) as u64;
         section.write_udata_at(0, length, 4)
     }

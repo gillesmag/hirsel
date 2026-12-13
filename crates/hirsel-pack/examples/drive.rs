@@ -1,9 +1,3 @@
-//! Load a `.hirsel-mod` whose root is `main() -> Result[(), Exit]` through the pack
-//! host join and run it as the root of a contained execution, `rounds` times.
-//! Prints each round's outcome: the entry's status, or the run stop and fault report.
-//!
-//! usage: drive <module> [rounds] [root limit bytes]
-
 use hirsel_code::Signature;
 use hirsel_core_ids::ContentHash;
 use hirsel_mod::Mask;
@@ -16,7 +10,6 @@ use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 
 hirsel_guard::install!();
 
-/// The program root for a grant-free `main() -> Result[(), Exit]`.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
 struct Main(unsafe extern "C" fn(*mut Context, *mut ExitResult, u64) -> u8);

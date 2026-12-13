@@ -19,7 +19,6 @@ unsafe extern "C" {
     fn hirsel_core_held_drop(context: *mut Context, handle: usize) -> u8;
 }
 
-// PACK-16's single-node graph for u64, with no outgoing edges.
 fn witness() -> [u8; 32] {
     let name = b"u64".as_slice();
     let native = ContentHash::of_parts("hirsel.core-closure.v4", [name]);

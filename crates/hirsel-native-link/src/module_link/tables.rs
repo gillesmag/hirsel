@@ -1,11 +1,7 @@
-//! Prehashed symbol lookup tables, dense section placement maps, and parallel
-//! worker dispatch helpers for `module_link`.
 use super::*;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 
-/// A symbol name paired with its precomputed `FxHasher` digest so global table
-/// insertions and lookups never re-hash symbol bytes.
 #[derive(Clone, Copy)]
 pub(super) struct PrehashedName<'a> {
     pub(super) hash: u64,
@@ -109,7 +105,6 @@ impl<'a> HeaderStore<'a> {
     }
 }
 
-/// Immutable Pass-2 symbol/placement state shared across parallel worker threads.
 pub(super) struct ResolvedLink<'a> {
     pub(super) headers: &'a HeaderStore<'a>,
     pub(super) globals: PrehashedMap<'a, (usize, SymbolIndex, bool)>,
@@ -128,26 +123,16 @@ struct SectionPlace {
     band: u8,
 }
 
-/// Where a link put its kept sections and slots. A retained layout keeps it to
-/// relocate a replaced section again without resolving a symbol.
 #[derive(Default)]
 pub(super) struct Placement {
-    /// Prefix sums of section counts per object (`len == member_count + 1`).
     member_section_offsets: Vec<usize>,
-    /// Dense placement entry per `(object, dense_section_pos)`.
     places: Vec<SectionPlace>,
-    /// Dense map from import row index to slot index, or `u32::MAX` if absent.
     rows: Vec<u32>,
-    /// The slots before the data cells: every row's for a pack image.
     pub(super) row_count: u32,
-    /// The data offset of the pointer cell each loaded target has.
     pub(super) pointers: FxHashMap<Target, u64>,
-    /// Dense map from import row index to text stub offset, or `u64::MAX` if absent.
     pub(super) row_stubs: Vec<u64>,
 }
 
-/// What `symbol` of `object` names. `global` gives the definition a global
-/// name resolved to in the link.
 pub(super) fn resolve_symbol<'a>(
     headers: &'a HeaderStore<'a>,
     global: impl Fn(PrehashedName<'a>) -> Option<(usize, SymbolIndex)>,
@@ -206,7 +191,6 @@ pub(super) fn resolve_symbol<'a>(
 }
 
 impl<'a> ResolvedLink<'a> {
-    /// What `symbol` of `object` names, with `addend` applied to a place.
     pub(super) fn resolve(
         &self,
         object: usize,
@@ -309,9 +293,6 @@ impl Placement {
         self.row_stubs[idx] = 0;
     }
 
-    /// The rows the code reaches, in order. A pack image reads row `r` through the
-    /// data word at `8 * r`, so its slot prefix is one ABI constant; a slab host's
-    /// imports take dense slots in name order of first reach.
     pub(super) fn finalize_rows(&mut self, imports: Imports) -> Vec<u32> {
         let mut ordered = Vec::new();
         for (row, slot) in self.rows.iter_mut().enumerate() {
@@ -372,7 +353,6 @@ impl Placement {
         Ok((band, place.start + offset))
     }
 
-    /// The data offset of the slot a pointer load of `target` reads.
     pub(super) fn slot(&self, target: Target) -> u64 {
         match target {
             Target::Import(row) => 8 * u64::from(self.row_slot(row)),
@@ -454,9 +434,6 @@ where
     Ok(headers)
 }
 
-/// An entry the image exports: optional explicit entry identity (else derived from
-/// `symbol`), its exported function symbol, optional PROG-9 descriptor symbol, the
-/// PACK-14 `hirsel.pack-export.v1` signature digest, and whether it waits.
 pub struct Root<'a> {
     pub role: hirsel_mod::EntryRole,
     pub identity: Option<ContentHash>,
@@ -466,22 +443,15 @@ pub struct Root<'a> {
     pub waits: bool,
 }
 
-/// The closed adapters a Place's instances define for its binding table, named
-/// by the code identity of each one's local callable descriptor.
 #[derive(Default)]
 pub struct Binding {
-    /// One row per closed adapter; its text offset is filled at link.
     pub candidates: Vec<hirsel_mod::BindingCandidate>,
-    /// The table's `fact`, `key` and `release` adapters.
     pub accessors: [Option<ContentHash>; 3],
     pub schema: Option<ContentHash>,
     pub prepare: Option<hirsel_mod::PinnedDescriptor>,
     pub class_install: Option<hirsel_mod::PinnedDescriptor>,
-    /// The table's size and alignment.
     pub table: (u32, u32),
     pub table_type: Option<ContentHash>,
-    /// Private transfer referenced by the serving factory. The three hashes
-    /// identify its descriptor, its registered table type and its result type.
     pub handoff: Option<(ContentHash, ContentHash, ContentHash)>,
 }
 
@@ -491,17 +461,14 @@ pub(super) enum Band {
     Data,
 }
 
-/// A section of one object: `(object, dense_section_pos)`.
 pub(super) type Part = (usize, usize);
 
-/// Sentinel dense section position for a symbol referencing an unallocated or missing section.
 pub(super) const MISSING_SECTION: usize = usize::MAX;
 
 /// The cells of each band start on a page past its stubs or slots, so neither the
 /// rows a link reaches nor its alignments below a page move a cell.
 pub(super) const PAGE: u64 = 4096;
 
-/// A data cell: a kept section of this many bytes, or the pointer a load reads.
 #[derive(Clone, Copy)]
 pub(super) enum DataCell {
     Section(Part, usize),
@@ -510,25 +477,18 @@ pub(super) enum DataCell {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(super) enum Target {
-    /// An import: a runtime row of a pack image, or the index of a host symbol's
-    /// name in a slab image.
     Import(u32),
-    /// An offset in a section the image holds.
     Place(Part, u64),
     Absolute(u64),
 }
 
-/// What an undefined name may resolve to.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Imports {
-    /// A runtime row a pack loader admits (PACK-7).
     Rows,
-    /// Any symbol of the slab host, by name.
     Host,
     Executable,
 }
 
-/// One resolved relocation of a kept section.
 #[derive(Clone, Copy)]
 pub(super) struct Reference {
     pub(super) part: Part,
@@ -540,8 +500,6 @@ pub(super) struct Reference {
     pub(super) takes_address: bool,
 }
 
-/// The fixups the relocations of one section produced, as ranges of the
-/// image's fixup sequences.
 pub(super) struct Applied {
     pub(super) text_fixups: std::ops::Range<usize>,
     pub(super) data_fixups: std::ops::Range<usize>,

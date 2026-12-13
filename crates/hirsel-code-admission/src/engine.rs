@@ -1,4 +1,3 @@
-//! Engine and authority requirements read from an exact canonical body.
 use super::*;
 use hirsel_core_ir::{Module, RtOp, Wait, normal};
 
