@@ -389,6 +389,18 @@ fn deliver_cross_batch[C: send, S: send](
     take ordered: List[CrossQueueReplyPayload],
     take deliveries: List[CrossOwnerDeliveryPayload],
 ) {
+    // The publisher settles a round's content and outcomes before its ordered queue
+    // replies, so a session applies the content at v before it exposes a reply at v.
+    for take d in deliveries {
+        let rid = d.row_id
+        let upd = decode_cross_owner_delivery(take d)
+        deliver_row_event(
+            mut owners,
+            mut ready,
+            rid,
+            wire_event(FromRunner(Notice(e: Updated(take upd)))),
+        )
+    }
     let n = list.len(ordered)
     if n == 1u64 {
         let rid = ordered[0u64].row_id
@@ -424,16 +436,6 @@ fn deliver_cross_batch[C: send, S: send](
                 deliver_cross_queue_replies(mut owners, mut ready, rid, take replies)
             }
         }
-    }
-    for take d in deliveries {
-        let rid = d.row_id
-        let upd = decode_cross_owner_delivery(take d)
-        deliver_row_event(
-            mut owners,
-            mut ready,
-            rid,
-            wire_event(FromRunner(Notice(e: Updated(take upd)))),
-        )
     }
 }
 

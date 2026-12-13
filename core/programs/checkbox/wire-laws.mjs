@@ -155,8 +155,10 @@ async function toggle_smoke() {
     await complete;
     const {toggle} = api.call.modules.main.entries;
     assert.deepEqual(await toggle(3), {tag: 'Returned', value: {tag: 'Ok', value: true}});
-    assert.equal(events[0].version, 2n);
-    assert.deepEqual(events, [{version: 2n, order: 0, payload: {index: 3, checked: true}, chunk: 8}]);
+    // v1 is the empty board, v2 the ordered queue's genesis header (STORE-SPEC "An ordered
+    // queue first claims its stream"), v3 the toggle; its event precedes its reply (rule 9).
+    assert.equal(events[0].version, 3n);
+    assert.deepEqual(events, [{version: 3n, order: 0, payload: {index: 3, checked: true}, chunk: 8}]);
     const valid = {tag: 'Returned', value: {tag: 'Ok', value: true}};
     const invalid = {tag: 'Refused', value: {tag: 'Malformed', value: {kind: 6, at: 0n}}};
     for (const [index, expected] of [[0, valid], [999999, valid], [1000000, invalid], [0xffffffff, invalid]]) {
