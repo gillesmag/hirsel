@@ -82,7 +82,14 @@ is refused as `not canonical`, at the first line that differs.
 
 ## Program output
 
-`hirsel run` reads one graph on standard input. It exits 65 when the text is refused,
+With a mode argument (`hirsel run -- <mode>`), standard input is a Hirsel source module
+of plain functions over `i64` and `bool` instead: `check` writes `accepted: <n>
+functions`, `lower` writes each function's raw graph after a line `f<i>`, and `native`
+writes a static x86-64 Linux executable that exits with the low byte of `main()`, or with
+the failure status when `main` fails. A refused module exits 65 with `line:column:
+<reason>` on standard error.
+
+Without one, `hirsel run` reads one graph on standard input. It exits 65 when the text is refused,
 writing `raw graph refused at line L: <fault>` to standard error, and exits 70 if
 liveness does not settle. Otherwise it writes, in order:
 
