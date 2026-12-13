@@ -164,7 +164,9 @@ def l20_retained(args, root, work, engine, modes=(('0', 'ten'), ('1', 'all')), e
     name = 'slot_image_retention' if entry else 'runner_cover'
     cc = c_compiler(args)
     support = work / f'{name}_mark_{engine}.o'
-    run_case(f'{name}:observer', engine, [str(cc), '-c', '-fPIC', str(root / 'core/tools/runner_mark.c'),
+    # runner_cover's client task is its one 32 MiB spawn; slot_image_retention marks from main.
+    marked = [] if entry else ['-DMARK_SPAWN_BYTES=33554432']
+    run_case(f'{name}:observer', engine, [str(cc), '-c', '-fPIC', *marked, str(root / 'core/tools/runner_mark.c'),
                     '-I' + str(root / 'crates/hirsel-core-rt/include'), '-o', str(support)], check=True)
     wrapper = work / f'{name}_mark_{engine}-cc'
     wrapper.write_text('#!/bin/sh\nexec ' + shlex.quote(str(cc)) + ' "$@" '
