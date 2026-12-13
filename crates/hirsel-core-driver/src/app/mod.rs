@@ -186,6 +186,17 @@ pub struct Release {
     pub packages: BTreeMap<String, String>,
 }
 
+#[derive(Clone)]
+pub(super) struct StoredSources(pub(super) hirsel_pkg_registry::package_sources::PackageSources);
+
+impl std::fmt::Debug for StoredSources {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PackageSources")
+            .field(&self.0.cache.path())
+            .finish()
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct CheckedPlan {
     pub selection: Selection,
@@ -207,12 +218,14 @@ pub struct CheckedPlan {
     pub effective_grants: BTreeMap<String, Vec<String>>,
     pub root_limits: BTreeMap<String, u64>,
     pub unresolved: Vec<String>,
+    #[serde(skip)]
+    pub(super) sources: StoredSources,
 }
 
 mod discovery;
 mod inventory;
 mod plan;
-pub use discovery::{Capture, Discovery, discover};
+pub use discovery::{Capture, Discovery, discover, discover_with_sources};
 mod eval;
 mod sink;
 pub use eval::Evaluator;

@@ -73,6 +73,24 @@ impl Capture {
 /// A directory examines exactly its own default. Ancestors are used only to establish
 /// the package context for a file the caller explicitly named.
 pub fn discover(invocation: &Path, position: &Path) -> Result<Discovery, Diagnostic> {
+    discover_in(invocation, position, None)
+}
+
+/// Like [`discover`], but resolves workspace package dependencies against the caller's
+/// [`PackageSources`] (honoring `--package-store`, transport mode, and registry bindings).
+pub fn discover_with_sources(
+    invocation: &Path,
+    position: &Path,
+    store: PackageSources,
+) -> Result<Discovery, Diagnostic> {
+    discover_in(invocation, position, Some(store))
+}
+
+fn discover_in(
+    invocation: &Path,
+    position: &Path,
+    store: Option<PackageSources>,
+) -> Result<Discovery, Diagnostic> {
     let selected = invocation.join(position);
     let at = Span {
         source: selected.clone(),
@@ -141,7 +159,10 @@ pub fn discover(invocation: &Path, position: &Path) -> Result<Discovery, Diagnos
     }
     let invalid = |e: String| at.error("APP-PACKAGE", e);
     let lock = Lock::capture(&workspace).map_err(invalid)?;
-    let store = PackageSources::new(None).map_err(|e| invalid(e.into()))?;
+    let store = match store {
+        Some(store) => store,
+        None => PackageSources::new(None).map_err(|e| invalid(e.into()))?,
+    };
     let resolution =
         Resolution::resolve(workspace, store, true).map_err(|e| invalid(e.to_string()))?;
     if lock.is_some() {

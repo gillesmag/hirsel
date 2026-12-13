@@ -69,7 +69,8 @@ impl Evaluator {
                 .ok_or_else(|| stale("invalid source".into()))?
         };
         let super::Discovery::Composition(capture) =
-            super::discover(&plan.workspace, selected).map_err(|e| stale(e.to_string()))?
+            super::discover_with_sources(&plan.workspace, selected, plan.sources.0.clone())
+                .map_err(|e| stale(e.to_string()))?
         else {
             return Err(stale("missing composition".into()));
         };
@@ -127,6 +128,7 @@ impl Evaluator {
             effective_grants: BTreeMap::new(),
             root_limits: BTreeMap::new(),
             unresolved: Vec::new(),
+            sources: super::StoredSources(capture.resolution.store.clone()),
         };
         plan.selected.sort();
         plan.selected.dedup();
