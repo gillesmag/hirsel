@@ -95,15 +95,15 @@ fn verify_ir(ir: &str) {
     }
 }
 
-/// The program `seed` names, lowered, and its runs as entry and argument words.
+/// A generated program, lowered, and its runs as entry and argument words.
 fn lower(
-    seed: u64,
+    generated: differential::Program,
 ) -> (
     differential::Program,
     SourceProgram,
     Vec<(FuncId, Vec<u64>)>,
 ) {
-    let generated = differential::generate(seed);
+    let seed = generated.seed;
     let (program, names) = SourceProgram::lower(&generated.source, None);
     wf::module(&program).unwrap_or_else(|e| {
         panic!(
@@ -230,8 +230,9 @@ fn contract_agrees(contract: &mut ContractEval, generated: &differential::Progra
     }
 }
 
-/// Every engine and build agrees with the evaluator on every seed; the
-/// failures name each disagreeing seed, engine and build.
+/// Every engine and build agrees with the evaluator on every seed, and the
+/// evaluator meets every outcome the generator fixed; the failures name each
+/// disagreeing seed, engine and build.
 fn agree(seeds: impl IntoIterator<Item = u64>) {
     let mut failures = Vec::new();
     let mut count = 0;
@@ -239,7 +240,9 @@ fn agree(seeds: impl IntoIterator<Item = u64>) {
     // Which edges the oracle reached, so a generator that stops failing shows.
     let mut tally = std::collections::BTreeMap::<String, usize>::new();
     for seed in seeds {
-        let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lower(seed)));
+        let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            lower(differential::generate(seed))
+        }));
         let (generated, program, runs) = match attempt {
             Ok(lowered) => lowered,
             Err(error) => {
@@ -258,6 +261,7 @@ fn agree(seeds: impl IntoIterator<Item = u64>) {
                 generated.closed()
             ));
         }
+        let mut outcomes = Vec::new();
         for (f, args) in &runs {
             let report = eval::run_injected(&program, *f, args, 1_000_000, None);
             let kind = match &report.outcome {
@@ -269,7 +273,9 @@ fn agree(seeds: impl IntoIterator<Item = u64>) {
             if !report.trace.is_empty() {
                 *tally.entry("drop trace".into()).or_default() += 1;
             }
+            outcomes.push(report.outcome);
         }
+        failures.extend(generated.unmet(|k| &outcomes[k]));
         for backend in [Backend::Cranelift, Backend::Llvm] {
             let engine = Engine {
                 program: &program,
@@ -320,6 +326,10 @@ fn native_differential_smoke() {
     match read("HIRSEL_DIFFERENTIAL_SEEDS") {
         None => agree(differential::SMOKE_SEEDS),
         Some(count) => {
+            assert!(
+                count > 0,
+                "HIRSEL_DIFFERENTIAL_SEEDS=0 requests no seeds; a campaign needs at least one"
+            );
             let first = read("HIRSEL_DIFFERENTIAL_FIRST").unwrap_or(differential::SMOKE_SEEDS.end);
             agree(first..first + count)
         }

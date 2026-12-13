@@ -15,6 +15,11 @@
 //! that does not is a generator bug. Entries take and return scalars only, so
 //! aggregates cross calls between generated functions, never the C boundary.
 //! The oracle is the evaluator on the same module, never a stored expectation.
+//! Shapes whose answer follows from their own parameters also carry an
+//! [`Expected`] outcome derived before lowering, so a translation error every
+//! engine shares still disagrees with the generator.
+
+use hirsel_core_eval::Outcome;
 
 /// The seeds every PR smoke run executes. Seed `k` below
 /// [`Shape::ALL`]`.len()` leads with shape `k`, so this set reproduces every
@@ -31,6 +36,18 @@ pub struct Program {
     /// Runs that need a task stack: recursion that ends in `Stack` and its
     /// shallow calls. A runner without a task stack skips them.
     pub stack_runs: Vec<(String, Vec<String>)>,
+    /// Outcomes known from the generator's parameters alone, by index into
+    /// `runs`, which every engine must report.
+    pub expected: Vec<(usize, Expected)>,
+}
+
+/// A run's outcome as the source program defines it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Expected {
+    /// The entry returns this one word.
+    Returns(u64),
+    /// The run fails with this primary cause.
+    Fails(&'static str),
 }
 
 /// splitmix64, shared with the A4 ownership shape generator.
@@ -288,6 +305,7 @@ struct Writer {
     source: String,
     runs: Vec<(String, Vec<String>)>,
     stack_runs: Vec<(String, Vec<String>)>,
+    expected: Vec<(usize, Expected)>,
     next: usize,
 }
 
@@ -367,7 +385,16 @@ impl Writer {
                     "fn first{n}(n: u64) -> u64 {{\n    let o: Option[u64] = if n > {limit} {{ Some(n) }} else {{ None }}\n    option.unwrap(take o) + n\n}}"
                 ));
                 let name = format!("first{n}");
+                // `None` at the limit; above it, `x + x`, which overflows at
+                // the top of `u64`.
                 for x in [limit, limit + 1, u64::MAX] {
+                    let expected = if x <= limit {
+                        Expected::Fails("Unwrap")
+                    } else {
+                        x.checked_add(x)
+                            .map_or(Expected::Fails("Overflow"), Expected::Returns)
+                    };
+                    self.expected.push((self.runs.len(), expected));
                     self.runs.push((name.clone(), vec![x.to_string()]));
                 }
             }
@@ -756,6 +783,7 @@ pub fn generate(seed: u64) -> Program {
         source: format!("// A3 native differential seed {seed}\n{PRELUDE}\n"),
         runs: Vec::new(),
         stack_runs: Vec::new(),
+        expected: Vec::new(),
         next: 0,
     };
     let lead = Shape::ALL[(seed % Shape::ALL.len() as u64) as usize];
@@ -769,10 +797,37 @@ pub fn generate(seed: u64) -> Program {
         source: writer.source,
         runs: writer.runs,
         stack_runs: writer.stack_runs,
+        expected: writer.expected,
     }
 }
 
 impl Program {
+    /// Each run whose [`Expected`] outcome `outcome` (by run index)
+    /// contradicts, naming the seed, run and both outcomes.
+    pub fn unmet<'a>(&self, outcome: impl Fn(usize) -> &'a Outcome) -> Vec<String> {
+        self.expected
+            .iter()
+            .filter_map(|&(k, expected)| {
+                let actual = outcome(k);
+                let met = match (expected, actual) {
+                    (Expected::Returns(v), Outcome::Returned(values)) => values == &[v],
+                    (Expected::Fails(cause), Outcome::Failed(causes)) => {
+                        causes.first().is_some_and(|c| c == cause)
+                    }
+                    _ => false,
+                };
+                let (name, args) = &self.runs[k];
+                (!met).then(|| {
+                    format!(
+                        "seed {} run {k} {name}({}): generator expects {expected:?}, got {actual:?}",
+                        self.seed,
+                        args.join(", ")
+                    )
+                })
+            })
+            .collect()
+    }
+
     /// The source with one parameterless entry `closedK` per run `K`, which
     /// calls the run's entry with its arguments as typed literals: the shape a
     /// driver that supplies no arguments can run.
@@ -832,4 +887,42 @@ fn typed_literal(ty: &str, arg: &str) -> String {
         ),
         int => format!("{arg}{int}"),
     }
+}
+
+/// The `Shape::Unwrap` expectation catches a comparison every engine shares:
+/// with the emitted `>` turned into `>=`, the evaluator returns at the limit
+/// where the source fails with `Unwrap`.
+#[test]
+fn unwrap_expectation_catches_a_shared_comparison_flip() {
+    let seed = 5;
+    let mut generated = generate(seed);
+    let shared = generated
+        .source
+        .replace("Option[u64] = if n > ", "Option[u64] = if n >= ");
+    assert_ne!(
+        shared, generated.source,
+        "seed {seed} leads with Shape::Unwrap"
+    );
+    generated.source = shared;
+    let (program, names) = crate::SourceProgram::lower(&generated.source, None);
+    hirsel_core_ir::wf::module(&program).unwrap();
+    let outcomes: std::collections::BTreeMap<usize, Outcome> = generated
+        .expected
+        .iter()
+        .map(|&(k, _)| {
+            let (name, args) = &generated.runs[k];
+            let args: Vec<u64> = args.iter().map(|a| a.parse().unwrap()).collect();
+            let report =
+                hirsel_core_eval::run_injected(&program, names[name], &args, 1_000_000, None);
+            (k, report.outcome)
+        })
+        .collect();
+    let unmet = generated.unmet(|k| &outcomes[&k]);
+    assert!(
+        unmet
+            .iter()
+            .any(|m| m.starts_with(&format!("seed {seed} "))
+                && m.contains("expects Fails(\"Unwrap\")")),
+        "{unmet:?}"
+    );
 }
