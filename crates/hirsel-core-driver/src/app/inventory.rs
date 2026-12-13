@@ -82,6 +82,9 @@ impl Package {
             r.kind,
             Kind::Entry
                 | Kind::LocalProgram
+                | Kind::Host
+                | Kind::Local
+                | Kind::Job
                 | Kind::Assets
                 | Kind::PlaceAssets
                 | Kind::Link

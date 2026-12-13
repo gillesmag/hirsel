@@ -183,6 +183,33 @@ fn add(mut out: Projection, index: u64, decision: Decision) {
     list.push(mut out.choices, Choice(index, decision))
 }
 
+fn valid_grants(value: String, count: u64) -> bool {
+    if count == 0 {
+        return string.is_empty(value)
+    }
+    let raw = string.as_bytes(value)
+    let len = list.len(raw)
+    if len == 0 {
+        return false
+    }
+    let mut seen: u64 = 0
+    let mut start: u64 = 0
+    for pos in 0 .. len {
+        if raw[pos] == 10u8 {
+            if pos == start {
+                return false
+            }
+            seen = seen + 1
+            start = pos + 1
+        }
+    }
+    if start == len {
+        return false
+    }
+    seen = seen + 1
+    seen == count
+}
+
 fn lower_host(host: String) -> String {
     let mut out = string.from(host)
     string.make_ascii_lower(mut out)
@@ -448,6 +475,14 @@ pub fn project(a: App, s: Selection) -> Projection {
         if r.kind == Class && rows[owner].kind != Host
             || r.kind == Publish && !service(rows[owner].kind) {
             refuse(mut out, "host required", i, owner)
+            return take out
+        }
+        if r.kind == Grants && !valid_grants(r.value, r.amount) {
+            refuse(mut out, "invalid grant ceiling", i, n)
+            return take out
+        }
+        if r.kind == RootLimit && r.amount < 288 {
+            refuse(mut out, "invalid root limit", i, n)
             return take out
         }
         for j in 0 .. i {

@@ -108,6 +108,8 @@ pub enum Kind {
     ProgramExport,
     RouteTool,
     LocalProgram,
+    Grants,
+    RootLimit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -203,6 +205,7 @@ pub struct CheckedPlan {
     pub requested_grants: BTreeMap<String, Vec<String>>,
     pub class_ceilings: BTreeMap<String, Vec<String>>,
     pub effective_grants: BTreeMap<String, Vec<String>>,
+    pub root_limits: BTreeMap<String, u64>,
     pub unresolved: Vec<String>,
 }
 

@@ -7,7 +7,8 @@ pub opaque type ProgramRef {
 
 pub opaque type PlaceRef {
     key: String,
-    package: String
+    package: String,
+    function: String
 }
 
 pub opaque type SiteRef {
@@ -81,6 +82,8 @@ pub type Kind: key =
     | ProgramExport
     | RouteTool
     | LocalProgram
+    | Grants
+    | RootLimit
 
 /// Normalized compiler input. Constructing a Fact cannot register a declaration.
 pub type Fact {
@@ -116,7 +119,15 @@ pub fn program_entry(key: String, package: String, function: String) -> ProgramR
 }
 
 pub fn place(key: String, package: String) -> PlaceRef {
-    PlaceRef(key: string.from(key), package: string.from(package))
+    place_entry(key, package, "")
+}
+
+pub fn place_entry(key: String, package: String, function: String) -> PlaceRef {
+    PlaceRef(
+        key: string.from(key),
+        package: string.from(package),
+        function: string.from(function),
+    )
 }
 
 fn fact(kind: Kind, key: String, package: String, slot: String, value: String) -> Fact {
@@ -154,15 +165,15 @@ pub fn default(p: ProgramRef) -> Decl {
 }
 
 pub fn host(p: PlaceRef) -> Decl {
-    one(fact(Host, p.key, p.package, "", ""))
+    one(fact(Host, p.key, p.package, "", p.function))
 }
 
 pub fn local(p: PlaceRef) -> Decl {
-    one(fact(Local, p.key, p.package, "", ""))
+    one(fact(Local, p.key, p.package, "", p.function))
 }
 
 pub fn job(p: PlaceRef) -> Decl {
-    one(fact(Job, p.key, p.package, "", ""))
+    one(fact(Job, p.key, p.package, "", p.function))
 }
 
 pub fn assets(p: ProgramRef, slot: String, directory: String) -> Decl {
@@ -383,6 +394,26 @@ pub fn placement(p: PlaceRef, location: String) -> Decl {
 pub fn limits(p: PlaceRef, memory_bytes: u64) -> Decl {
     let mut row = fact(Limits, p.key, p.package, "", "")
     row.amount = memory_bytes
+    one(take row)
+}
+
+pub fn grants(p: PlaceRef, allow: List[String]) -> Decl {
+    let mut encoded = ""
+    let count = list.len(allow)
+    for i in 0 .. count {
+        if i > 0 {
+            string.push(mut encoded, "\n")
+        }
+        string.push(mut encoded, allow[i])
+    }
+    let mut row = fact(Grants, p.key, p.package, "", encoded)
+    row.amount = count
+    one(take row)
+}
+
+pub fn root_limit(p: PlaceRef, limit_bytes: u64) -> Decl {
+    let mut row = fact(RootLimit, p.key, p.package, "", "")
+    row.amount = limit_bytes
     one(take row)
 }
 

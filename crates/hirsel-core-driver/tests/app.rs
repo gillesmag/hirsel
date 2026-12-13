@@ -994,3 +994,6 @@ fn app_class_ceiling_excludes_store_dir_and_effective_grants_bind_explicitly() {
 
 #[path = "app/edge_claim.rs"]
 mod edge_claim;
+
+#[path = "app/multi_place.rs"]
+mod multi_place;

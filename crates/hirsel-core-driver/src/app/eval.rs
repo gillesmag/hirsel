@@ -142,6 +142,8 @@ pub(super) fn composition(
                     | "app.class"
                     | "app.placement"
                     | "app.limits"
+                    | "app.grants"
+                    | "app.root_limit"
                     | "app.policy"
                     | "app.retention"
                     | "app.readiness"

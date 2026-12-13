@@ -125,6 +125,7 @@ impl Evaluator {
             requested_grants: BTreeMap::new(),
             class_ceilings: BTreeMap::new(),
             effective_grants: BTreeMap::new(),
+            root_limits: BTreeMap::new(),
             unresolved: Vec::new(),
         };
         plan.selected.sort();
@@ -135,10 +136,16 @@ impl Evaluator {
         let mut class_templates = BTreeSet::new();
         let mut bundle_edges: BTreeMap<&str, Vec<(&super::Fact, &super::Span)>> = BTreeMap::new();
         let mut destinations = BTreeSet::new();
+        let mut narrowed_grants: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let functions = result
             .rows
             .iter()
-            .filter(|(r, _)| matches!(r.kind, Kind::Entry | Kind::LocalProgram))
+            .filter(|(r, _)| {
+                matches!(
+                    r.kind,
+                    Kind::Entry | Kind::LocalProgram | Kind::Host | Kind::Local | Kind::Job
+                )
+            })
             .map(|(r, _)| (&r.key, r.value.as_str()))
             .collect::<BTreeMap<_, _>>();
         for (r, origin) in &result.rows {
@@ -220,6 +227,40 @@ impl Evaluator {
             if r.kind == Kind::Argument && r.amount == 0 {
                 return Err(fail("invalid argument position".into()));
             }
+            if r.kind == Kind::RootLimit {
+                hirsel_config_schema::launch::BUILD_ROOT
+                    .check(r.amount)
+                    .map_err(fail)?;
+                plan.root_limits.insert(r.key.clone(), r.amount);
+            }
+            if r.kind == Kind::Grants {
+                let narrowed: Vec<String> = if r.amount == 0 {
+                    if !r.value.is_empty() {
+                        return Err(fail("invalid grant ceiling".into()));
+                    }
+                    Vec::new()
+                } else {
+                    let items: Vec<String> = r.value.split('\n').map(str::to_owned).collect();
+                    if items.len() as u64 != r.amount || items.iter().any(|g| g.is_empty()) {
+                        return Err(fail("invalid grant ceiling".into()));
+                    }
+                    items
+                };
+                let declared = owner.requested();
+                let mut deduped = Vec::with_capacity(narrowed.len());
+                for grant in &narrowed {
+                    if !declared.contains(grant) {
+                        return Err(fail(format!(
+                            "grant {grant:?} widens declared ceiling for {}",
+                            r.key
+                        )));
+                    }
+                    if !deduped.contains(grant) {
+                        deduped.push(grant.clone());
+                    }
+                }
+                narrowed_grants.insert(r.key.clone(), deduped);
+            }
             owner
                 .check(r, functions.get(&r.key).copied().unwrap_or(""))
                 .map_err(fail)?;
@@ -256,6 +297,19 @@ impl Evaluator {
                 plan.class_ceilings
                     .insert(key.clone(), packages[selector].class_ceiling());
             }
+        }
+        for (key, narrowed) in narrowed_grants {
+            if let Some(ceiling) = plan.class_ceilings.get(&key) {
+                for grant in &narrowed {
+                    if !ceiling.contains(grant) {
+                        return Err(site.error(
+                            "APP-INPUT",
+                            format!("grant {grant:?} widens class ceiling for {key}"),
+                        ));
+                    }
+                }
+            }
+            plan.requested_grants.insert(key, narrowed);
         }
         for (index, decision) in result.choices {
             let r = &result.rows[index].0;

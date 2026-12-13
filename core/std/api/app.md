@@ -3,9 +3,12 @@
 [API overview](../API.md). [Declarations](../app.hirsel). [Selection](../app-check.hirsel).
 
 A program or Place reference pairs an explicit member key with a package
-directory. Creating a reference has no effect. Pass declarations to `new`
-to register entries, hosted Places, local providers and release jobs.
-`group` flattens nested declarations without assigning new names.
+directory, and `program_entry` or `place_entry` selects a specific public entry
+function within that package. Creating a reference has no effect. Pass
+declarations to `new` to register entries, hosted Places, local providers and
+release jobs. `group` flattens nested declarations without assigning new names.
+`grants` narrows a Place's grant ceiling without widening its declared grants,
+and `root_limit` sets a positive per-member root allowance.
 
 `assets` binds a read-only Dir parameter and `bundle` names an existing
 Exec profile. A site input uses `optional` or `require` and needs a matching
