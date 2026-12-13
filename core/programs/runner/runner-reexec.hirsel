@@ -22,6 +22,12 @@ pub fn replay_entry[G: send, H: shareable + inert + send](
     ReplayEntry(place, schema, n_place)
 }
 
+pub fn replay_registry[G: send, H: shareable + inert + send](
+    entry: ReplayEntry[G, H],
+) -> Result[Registry[G, H], RegisterError] {
+    placed(entry.place, entry.n_place)
+}
+
 pub fn replay_query[G: send, H: shareable + inert + send](
     take entry: ReplayEntry[G, H],
     source: store.ReadOnly,

@@ -54,12 +54,12 @@ fn push_event_limit(mut line: String, r: EventLimitRange) {
     string.push(mut line, "EventLimits.\(name) is \(r.value), allowed range is 1..=\(r.max)")
 }
 
-type EventDeclaration: shareable + send {
+pub type EventDeclaration: shareable + send {
     number: u32,
     schema: Bytes,
 }
 
-type EventDirectory = Arc[Map[Bytes, EventDeclaration]]
+pub type EventDirectory = Arc[Map[Bytes, EventDeclaration]]
 
 // A nested draft shares its parent's immutable prefix. On success its last
 // node becomes the parent's last node. A discarded suffix owns its charges.

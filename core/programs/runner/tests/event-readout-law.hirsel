@@ -1,0 +1,182 @@
+const READOUT_PLACE_BYTES: u64 = 4194304u64
+
+fn readout_admit(
+    _tx: store.Tx,
+    _h: (),
+    _caller: runner.Caller,
+    take _topic: u8,
+) -> Result[runner.Access[()], Capacity] {
+    Ok(runner.Deny)
+}
+
+fn readout_feed() -> runner.Feed[(), u8, (), u8] {
+    runner.feed(readout_admit, std.codec.of_u8())
+}
+
+fn readout_send(
+    mut tx: runner.EventTx,
+    _h: (),
+    _author: runner.Caller,
+    take letter: u8,
+) -> Result[u8, ()] {
+    result.unwrap(runner.emit(mut tx, readout_feed(), 7u8, letter))
+    Ok(letter)
+}
+
+fn readout_mark(
+    mut _tx: runner.EventTx,
+    _h: (),
+    _author: runner.Caller,
+    take value: u64,
+) -> Result[u64, ()] {
+    Ok(value)
+}
+
+fn readout_plain(
+    mut _tx: store.Tx,
+    _h: (),
+    _author: runner.Caller,
+    _boot: u64,
+    _session: u64,
+    take value: u64,
+) -> Result[u64, ()] {
+    Ok(value)
+}
+
+fn readout_fallback(
+    _request: std.http.Request,
+    _dir: Dir,
+    _path: String,
+    _errors: Stderr,
+) -> Result[std.http.Response, std.http.HandlerError] waits {
+    fail("readout: http fallback evaluated")
+}
+
+fn readout_place(
+    mut r: runner.Registry[(), ()],
+    send_limits: runner.EventLimits,
+) -> Result[(), runner.RegisterError] {
+    runner.http_fallback(mut r, readout_fallback)
+    runner.transact_emitting_recovered(
+        mut r,
+        readout_mark,
+        runner.EventLimits(count: 64u32, byte_count: 65536u64),
+        65536u64,
+        1000000u64,
+    )?
+    runner.event(mut r, readout_feed(), runner.slots(), 65536u64, 1000000u64)?
+    runner.transact_emitting_unrecovered(mut r, readout_send, send_limits, 65536u64, 1000000u64)?
+    runner.transact_participating(mut r, readout_plain, 65536u64, 1000000u64)
+}
+
+fn readout_narrow(mut r: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
+    readout_place(mut r, runner.EventLimits(count: 1u32, byte_count: 1024u64))
+}
+
+fn readout_wide(mut r: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
+    readout_place(mut r, runner.EventLimits(count: 9u32, byte_count: 4096u64))
+}
+
+fn readout_schema(mut _d: store.Declare) -> Result[(), store.Error] {
+    Ok(())
+}
+
+fn readout_registry(
+    place: StaticFn[fn(mut runner.Registry[(), ()]) -> Result[(), runner.RegisterError]],
+) -> runner.Registry[(), ()] {
+    let entry = runner.replay_entry(place, code.describe(readout_schema), READOUT_PLACE_BYTES)
+    result.unwrap(runner.replay_registry(entry))
+}
+
+fn same_limits(got: Option[runner.EventLimits], count: u32, byte_count: u64) -> bool {
+    match got {
+        Some(limits) => limits.count == count && limits.byte_count == byte_count,
+        None => false,
+    }
+}
+
+@test
+fn registered_writer_limits_follow_their_own_edit() -> Result[(), String] {
+    let send = code.identity(code.describe(readout_send))
+    let mark = code.identity(code.describe(readout_mark))
+    let narrow = readout_registry(code.describe(readout_narrow))
+    let wide = readout_registry(code.describe(readout_wide))
+    if !same_limits(runner.writer_limits(narrow, send), 1u32, 1024u64)
+        || !same_limits(runner.writer_limits(wide, send), 9u32, 4096u64) {
+        return Error("edited writer limits were not read back exactly")
+    }
+    if !same_limits(runner.writer_limits(narrow, mark), 64u32, 65536u64)
+        || !same_limits(runner.writer_limits(wide, mark), 64u32, 65536u64) {
+        return Error("a sibling writer's limits followed the edit")
+    }
+    let plain = runner.writer_limits(narrow, code.identity(code.describe(readout_plain)))
+    let feed = runner.writer_limits(narrow, code.identity(code.describe(readout_admit)))
+    let unknown = runner.writer_limits(narrow, b"readout-unknown")
+    if option.is_some(plain) || option.is_some(feed) || option.is_some(unknown) {
+        return Error("a non-emitting, feed or unknown identity returned limits")
+    }
+    Ok(())
+}
+
+fn readout_emit(
+    mut db: store.Db,
+    registered: runner.Registry[(), ()],
+    limits: runner.EventLimits,
+    events: u8,
+) -> store.Outcome[((), List[runner.EmittedEvent]), runner.EventAbort[()]] waits {
+    result
+        .unwrap(runner.run_event_tx_fixture(
+        mut db,
+        registered,
+        limits,
+        Some(1000000u64),
+        events,
+        fn(mut tx, events) -> Result[(), ()] {
+            for i in 0u8 .. events {
+                runner.emit(mut tx, readout_feed(), 7u8, 65u8 + i) ?=> |_| ()
+            }
+            Ok(())
+        },
+    ))
+}
+
+@test
+fn registered_feed_directory_drives_event_tx(
+    clock: Clock,
+    random: Random,
+) -> Result[(), String] waits {
+    let registered = readout_registry(code.describe(readout_narrow))
+    let directory = runner.event_directory(registered)
+    if map.len(directory) != 1u64 {
+        return Error("directory does not hold exactly the registered feed")
+    }
+    let Some(declared) = map.get(directory, code.identity(code.describe(readout_admit))) else {
+        return Error("registered feed is missing from the directory")
+    }
+    let mut schema: Bytes = list.new()
+    result.unwrap(std.codec.schema(std.codec.of_u8(), mut schema))
+    if declared.number != 1u32 || declared.schema != schema {
+        return Error("feed declaration differs from its registration ordinal or payload schema")
+    }
+    let limits = option
+        .unwrap(runner.writer_limits(registered, code.identity(code.describe(readout_send))))
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings()),
+    ))
+    let one = readout_emit(mut db, registered, limits, 1u8)
+    let Committed(store.Done(value: (_, take events), ..)) = take one else {
+        return Error("one event under the registered limits did not commit")
+    }
+    if list.len(events) != 1u64 || events[0u64].feed_id != 1u32 || events[0u64].topic != b"\x07" {
+        return Error("emitted event does not carry the registered feed number")
+    }
+    let two = readout_emit(mut db, registered, limits, 2u8)
+    let Aborted(store.Undone(value: runner.EmissionFault(runner.Budget(_)), ..)) = take two else {
+        return Error("a second event past the registered count limit was not refused")
+    }
+    result.unwrap(store.close(take db))
+    Ok(())
+}

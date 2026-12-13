@@ -430,6 +430,28 @@ fn participating_event_call[H, S: codec, A, R, E](
     (code.callable(definition))(mut tx, h, author, boot, installed, take arg)
 }
 
+pub fn writer_limits[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    identity: Bytes,
+) -> Option[EventLimits] {
+    for row in r.t.rows {
+        let Writer(at) = row.index else {
+            continue
+        }
+        let Some(exported) = row.exported else {
+            continue
+        }
+        if r.t.exported[exported].described.identity != identity {
+            continue
+        }
+        return match view r.writers[at] {
+            Emitting(_, _, writer) => Some(writer.limits),
+            Participating(..) => None,
+        }
+    }
+    None
+}
+
 pub fn transact_emitting_recovered[
     G: send,
     H: shareable + inert + send,

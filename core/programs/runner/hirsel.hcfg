@@ -289,6 +289,7 @@ pkg_v1.Package(
             ("runner-reader-relay-law.hirsel", "runner"),
             ("runner-stream-route-law.hirsel", "runner"),
             ("tests/proof-entry.hirsel", "proof_entry"),
+            ("tests/event-readout-law.hirsel", "event_readout"),
             ("runner-restore-trigger-law.hirsel", "runner"),
             ("runner-retention-activation-law.hirsel", "runner"),
             ("runner-place-registry-law.hirsel", "runner"),

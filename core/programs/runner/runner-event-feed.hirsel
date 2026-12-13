@@ -173,7 +173,7 @@ fn run_feed_body[H: shareable + inert + send, K: codec, R: codec, P](
     )
 }
 
-fn event_directory[G: send, H: shareable + inert + send](r: Registry[G, H]) -> EventDirectory {
+pub fn event_directory[G: send, H: shareable + inert + send](r: Registry[G, H]) -> EventDirectory {
     let mut entries: Map[Bytes, EventDeclaration] = map.new()
     for row in r.t.exported {
         if row.described.kind == Event {
