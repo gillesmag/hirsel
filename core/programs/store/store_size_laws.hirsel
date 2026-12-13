@@ -16,10 +16,10 @@ fn writer_law_room() -> u64 {
 // Five empty pages cost 5 × (round8(98 + 8) + 24) = 680 B. The inline
 // Page is 24 + 8 for its image, 2 × 24 for list descriptors, 2 × 8
 // for counters, and 2 for flags. The genesis branch keeps four Head
-// slots at 296 B each: 4 + 24 + 4 + 8 + 3 × 64 + 24 (the keyed tree list)
+// slots at 344 B each: 4 + 24 + 4 + 8 + 3 × 80 + 24 (the keyed tree list)
 // + 8 + 8 + 24 for the directory handle (Indexed | Absent). Db is inline and HostFile opens have no separate charge.
-// Total: 680 + 4 × 296 = 1,864 B.
-const GENESIS_WRITER_STATE: u64 = 1864
+// Total: 680 + 4 × 344 = 2,056 B.
+const GENESIS_WRITER_STATE: u64 = 2056
 
 fn granted_open_commit(take input: GrantedOpen) -> Result[(), Error] waits {
     let before = writer_law_room()
@@ -109,7 +109,9 @@ fn check_directory_sizing_boundary(o: Settings) {
 // group used to size inside a 39,839,262 B share. The need is the 64 MiB
 // group's lifetime terms plus its cut phase, with the real hashbank directory
 // envelope (grant + walk, 21,008 B at 1 MiB resident) and Format 24 cut_zstd
-// = 1,078,980 B: 137,133,744 B.
+// = 1,078,980 B, a 16,777,752 B cut output (the MANIFEST at its metadata
+// limit and the restore origin frame) and 1,960 B of writer state:
+// 137,133,992 B.
 @test
 fn directory_grant_covers_journal_worker(
     d: Dir,
@@ -121,7 +123,7 @@ fn directory_grant_covers_journal_worker(
         fail("§1.1: the five Directory connections cost 528 bytes")
     }
     let o = group_override(67108864)
-    let need = 137133744u64
+    let need = 137133992u64
     match (
         bound bytes 0u64 {
             directory_writer_need(o)
@@ -1134,8 +1136,8 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
             checksum: false,
         )
         let cut_zstd = std.zstd.encoder_bytes(zstd1, 131072) + 117964 + 64
-        let cut: u64 = 16777696 + 65536 + 2 * ((mib + 10) / 11) + 4096 + 16711680 + cut_zstd
-        let dir_floor = head_batch + worker + 528 + 1768 + banks + mib + cut
+        let cut: u64 = 16777752 + 65536 + 2 * ((mib + 10) / 11) + 4096 + 16711680 + cut_zstd
+        let dir_floor = head_batch + worker + 528 + 1960 + banks + mib + cut
         let directory_need = result.unwrap(place_need(Directory, o))
         if directory_need != dir_floor {
             fail(
@@ -1173,16 +1175,16 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
             + 195 * bytes[object_writer.ObjectAck]
             + bytes[object_writer.ObjectJournalStart]
             + 2 * bytes[journal.WriteNotice]
-        // The Bucket cut phase at the 16,777,696 B cut output: the output, the
+        // The Bucket cut phase at the 16,777,752 B cut output: the output, the
         // cut's history workspace (a CHECKPOINT packet of 229 + 33 B, 21,845
         // 48 B LOCATE rows and 255 32 B references, round8; a comparison
         // buffer of the output width; two head buffers; a 60 B key), the
         // MANIFEST PUT buffer, the fixed task, one step and cut_zstd.
         let packet: u64 = ((229 + 33 + 48 * 21845 + 32 * 255 + 7) / 8) * 8
-        let cut_workspace = packet + 16777696 + 2 * head_room + 64
-        let bucket_cut = 16777696
+        let cut_workspace = packet + 16777752 + 2 * head_room + 64
+        let bucket_cut = 16777752
             + cut_workspace
-            + 16777696
+            + 16777752
             + 65536
             + 16715776
             + cut_zstd
@@ -1193,7 +1195,7 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
             + remote_worker
             + timer
             + bucket_channels
-            + 1768
+            + 1960
             + banks
             + mib
             + bucket_cut

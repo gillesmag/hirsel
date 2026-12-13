@@ -932,6 +932,7 @@ fn twin_trim_uncut(
     let dir = host.open_dir(d, "s") ?=> Io
     let mut db = open_funded(tasks, dir, c, r, clone(options))?
     let target = twin_trim_declare(mut db, Open)?
+    hydrate_checkpoint_holders(mut db)?
     let id_key = failure_result_from_rep(catalog.prefix(target.binding.id))?
     let held = snapshot(db)
     let offset = file_end(db)

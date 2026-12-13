@@ -632,10 +632,10 @@ pub fn journal_law_recovery(d: Dir, c: Clock) -> bool waits {
         72,
         1,
     )
+    // The torn tail is a frame head whose body never landed.
+    let torn: Bytes = clone(list.slice(first, 0, 16))
     result.unwrap(host.write(mut old_file, first))
-    let mut junk: Bytes = list.new()
-    list.fill(mut junk, 16, 255u8)
-    result.unwrap(host.write(mut old_file, junk))
+    result.unwrap(host.write(mut old_file, torn))
     result.unwrap(host.sync(mut old_file))
     result.unwrap(host.close(take old_file))
     result.unwrap(host.close(take old_end))

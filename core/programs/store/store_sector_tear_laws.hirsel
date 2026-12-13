@@ -685,7 +685,7 @@ fn test_store_name_subset_checkpoint(tasks: Tasks, c: Clock) -> Result[(), Strin
         st_durable(mut db, "", rows, edits) ?=> |e| st_text("setup bulk commit", e)
         st_apply(mut want, "", edits)
     }
-    close(take db) ?=> |e| st_text("setup close after the bulk commits", e)
+    close_without_cut(take db) ?=> |e| st_text("setup close after the bulk commits", e)
     let image = sim_disk_unmount(take d, take server)
     let mut cases = 0u64
     for site in 0u64 .. 4096 {

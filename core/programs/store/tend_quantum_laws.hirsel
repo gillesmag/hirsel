@@ -674,7 +674,8 @@ fn disk_test_tend_cut_commits_preserve_directory_allocation(
     let mut next_key = 0u64
     for round in 0u64 .. 16 {
         // Grow past checkpoint_bytes (below TEND-6 high-water 2 * checkpoint_bytes)
-        // so the next tend quantum pins a multi-quantum cut.
+        // so the next tend quantum pins a multi-quantum cut. The values are
+        // incompressible, so COMMIT_ZSTD1 frames still count toward the cut.
         while !cut_due(db) limit 64 {
             let batch_end = next_key + 128
             let seeded = run(
@@ -683,7 +684,7 @@ fn disk_test_tend_cut_commits_preserve_directory_allocation(
                 (copy_env(t), next_key, batch_end),
                 fn(mut tx: Tx, env: (Table[u64, u64], u64, u64)) -> Result[(), Error] {
                     for k in env.1 .. env.2 {
-                        put(mut tx, env.0, k, k)?
+                        put(mut tx, env.0, k, splitmix64(k))?
                     }
                     Ok(())
                 },
@@ -721,7 +722,7 @@ fn disk_test_tend_cut_commits_preserve_directory_allocation(
                     (copy_env(t), next_key, overlap_end),
                     fn(mut tx: Tx, env: (Table[u64, u64], u64, u64)) -> Result[(), Error] {
                         for k in env.1 .. env.2 {
-                            put(mut tx, env.0, k, k)?
+                            put(mut tx, env.0, k, splitmix64(k))?
                         }
                         Ok(())
                     },

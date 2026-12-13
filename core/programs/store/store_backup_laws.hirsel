@@ -267,8 +267,9 @@ fn journal_test_backup_restore(
         || !backup_law_log_edit(mut db, events, 200u64, 2u64, None) {
         return Error(ExportMismatch)
     }
-    // Add enough rows so the capture exceeds 5 x 64 KiB chunks (>= 340 KiB)
-    // and crosses multiple object boundaries under the 131,072-byte slice seam.
+    // Add enough incompressible rows so the capture exceeds 5 x 64 KiB chunks
+    // (>= 340 KiB) under COMMIT_ZSTD1 and crosses multiple object boundaries
+    // under the 131,072-byte slice seam.
     for batch in 0u64 .. 24 {
         let base = 10000u64 + batch * 1000
         let out = run(
@@ -277,8 +278,8 @@ fn journal_test_backup_restore(
             (copy_env(other), base),
             fn(mut tx, call_env) -> Result[(), Error] {
                 for j in 0u64 .. 1000 {
-                    let k = call_env.1 + j
-                    put(mut tx, call_env.0, k, k * 11)?
+                    let k = splitmix64(call_env.1 + j)
+                    put(mut tx, call_env.0, k, splitmix64(k))?
                 }
                 Ok(())
             },

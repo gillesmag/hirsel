@@ -385,7 +385,16 @@ fn o5_expected(commits: u64) -> Map[u64, u8] {
     take rows
 }
 
-// Every row of main as its edit; a row whose value is not `csim_value` of
+// Seeds (edit 0) are tend_commit's noise rows; later edits are csim_value rows.
+fn o5_value(key: u64, edit: u8) -> Bytes {
+    if edit == 0u8 {
+        csim_noise_value(key, edit)
+    } else {
+        csim_value(key, edit)
+    }
+}
+
+// Every row of main as its edit; a row whose value is not `o5_value` of
 // its own key and edit fails the read. csim_read stops at CSIM_KEYS.
 fn o5_read(db: Db, rows: Table[u64, Bytes], s: Snapshot) -> Result[Map[u64, u8], Error] waits {
     let rd = reader(db)?
@@ -394,7 +403,7 @@ fn o5_read(db: Db, rows: Table[u64, Bytes], s: Snapshot) -> Result[Map[u64, u8],
     loop forever {
         match next(rd, mut scanned)? {
             Some((k, v)) => {
-                if list.len(v) == 0 || v != csim_value(k, v[0]) || map.contains(found, k) {
+                if list.len(v) == 0 || v != o5_value(k, v[0]) || map.contains(found, k) {
                     return Error(Missing("o5: a row reads a value it was never given"))
                 }
                 map.insert(mut found, k, v[0])

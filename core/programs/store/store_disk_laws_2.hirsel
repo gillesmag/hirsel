@@ -781,6 +781,8 @@ fn disk_test_publish_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
 pub fn disk_law_pack_bound(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 41943040
+    options.checkpoint_bytes = 41943040
+    options.journal_limit = 134217728
     options.resident_limit = 134217728
     let mut db = result.unwrap(open_funded(tasks, d, c, r, options))
     result.unwrap(law_table(mut db, "large", std.codec.key_u64(), std.codec.of_string()))

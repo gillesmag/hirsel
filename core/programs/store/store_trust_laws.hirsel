@@ -389,6 +389,7 @@ fn trust_teardown_session_reopen_case(take job: TeardownSessionCase) -> Result[(
         fail("store trust: the reopened session has a different StoreId")
     }
     let (_, by_v) = bind_declaration(mut reopened, Open, trust_indexed_schema)?
+    hydrate_checkpoint_holders(mut reopened)?
     walk_edit(mut reopened, by_v.id, walk_entry(20, Some(2)), None)?
     Ok(())
 }
