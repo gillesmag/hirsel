@@ -37,7 +37,7 @@ const row = (slot, key, value) => ({slot,key:bytes(key),value:value === undefine
   ? {tag:'None'} : {tag:'Some',value:bytes(value)}});
 const complete = (sub, rows, value = bytes()) => ({tag:'Complete',values:[sub,value,rows]});
 const delta = (sub, rows, value, events = []) => ({tag:'Delta',values:[sub,value === undefined ? {tag:'None'} : {tag:'Some',value},rows,events]});
-const batch = (version, groups, outcomes = [], queued = [], credit = {tag:'None'}) => ({tag:'Batch',values:[version, {tag:'Holder'}, 0n,groups,outcomes,[],queued,credit]});
+const batch = (version, groups, outcomes = [], queued = [], credit = {tag:'None'}, round = {tag:'None'}) => ({tag:'Batch',values:[version, {tag:'Holder'}, 0n,groups,outcomes,[],queued,credit,round]});
 const queueReply = ({send_id,frame:{handle,epoch,p}}, outcome) =>
   ({handle,epoch,send_id,position:p,result:{tag:'Decided',value:outcome}});
 
@@ -230,7 +230,7 @@ class Server {
     if(sent?.send_id!==undefined){
       const {handle,epoch}=sent.frame;
       const reply={handle,epoch,send_id:sent.send_id,position:p,result:{tag:result,value:outcome}};
-      this.emit(socket,tag==='Batch'?{tag,values:[version,{tag:'Holder'},0n,[],[],[],[reply],{tag:'None'}]}:
+      this.emit(socket,tag==='Batch'?{tag,values:[version,{tag:'Holder'},0n,[],[],[],[reply],{tag:'None'},{tag:'None'}]}:
         {tag,values:[version,{tag:'Holder'},0n,[],[],[reply]]});return;
     }
     const row={stream,p,outcome};
@@ -422,7 +422,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     await settle();
     const rows=h.server.calls.map(({send_id,frame})=>({send_id,handle:frame.handle,epoch:frame.epoch,position:frame.p,
       result:{tag:'Decided',value:returned(frame.arg[0])}}));
-    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[19n,{tag:'Holder'},0n,[],[],[],rows,{tag:'None'}]});
+    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[19n,{tag:'Holder'},0n,[],[],[],rows,{tag:'None'},{tag:'None'}]});
     await Promise.all(promises);
     await settle();
     cuts.set('receipt',structuredClone(storage.raw));
@@ -555,7 +555,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       h.server.answer(socket,head.stream,0n,returned(0));await a;await settle();
       assert.deepEqual(trace,['Returned','U sent']);
       const item=u.item, row={send_id:item.id,handle:item.handle,epoch:item.epoch,position:item.id,result:{tag:'OnceDecided',value:outcome}};
-      h.server.emit(socket,{tag:'Batch',values:[2n,{tag:'Holder'},0n,[],[],[],[row],{tag:'None'}]});await settle();
+      h.server.emit(socket,{tag:'Batch',values:[2n,{tag:'Holder'},0n,[],[],[],[row],{tag:'None'},{tag:'None'}]});await settle();
       if(outcome.tag==='Abandoned'){
         assert.deepEqual(trace,['Returned','U sent','fence']);assert.equal(h.server.calls.length,1);
         releaseClaim();await settle();
@@ -565,7 +565,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       assert.equal(h.server.calls[1].frame.p,1n);
       const suffix=h.server.calls[1].frame;
       h.server.emit(socket,{tag:'Batch',values:[3n,{tag:'Holder'},0n,[],[],[],[{send_id:h.server.calls[1].send_id,
-        handle:suffix.handle,epoch:suffix.epoch,position:1n,result:{tag:'Decided',value:returned(2)}}],{tag:'None'}]});
+        handle:suffix.handle,epoch:suffix.epoch,position:1n,result:{tag:'Decided',value:returned(2)}}],{tag:'None'},{tag:'None'}]});
       assert.deepEqual(await z,returned(2));await h.client.close();
     }
   };
@@ -1497,7 +1497,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const h=await setup(new Memory(),{prepare:server=>{server.welcome=false;}});
     h.client.observeState((state,code)=>states.push([state,code]));
     const refused=assert.rejects(h.client.whenReady(),{code:'Incompatible'});
-    assert.deepEqual(h.server.sockets[0].protocols.slice(0,2),['hirsel.15','hirsel']);
+    assert.deepEqual(h.server.sockets[0].protocols.slice(0,2),['hirsel.16','hirsel']);
     h.server.close(h.server.sockets[0],4405);
     await refused;await h.time.advance(120000);
     assert.equal(h.client.state,'Incompatible');assert.deepEqual(states.at(-1),['Incompatible',4405]);
@@ -1951,7 +1951,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
         const [{send_id}]=server.calls;
         server.emit(socket,{tag:'Batch',values:[1n,{tag:'Holder'},0n,[],[],[],[{
           handle:frame.handle,epoch:frame.epoch,position:frame.p,send_id,result:{tag:'RetryNumbered',value:outcome},
-        }],{tag:'None'}]});
+        }],{tag:'None'},{tag:'None'}]});
       };
     }});
     assert(directory.length>0);
@@ -2255,7 +2255,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     try {
       await emit(first,{tag:'Batch',values:[4n,{tag:'Holder'},0n,[complete(3,[secret],bytes(91))],[],[],[{
         handle:sent.handle,epoch:sent.epoch,position:0n,send_id,result:{tag:'Decided',value:returned(5)},
-      }],{tag:'None'}]});
+      }],{tag:'None'},{tag:'None'}]});
       assert.equal(typeof release,'function','reply settlement must be in progress when the socket closes');
       const late=first.onmessage;
       h.server.close(first,1001);
@@ -2586,7 +2586,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
         origEmit(s, frame);
       };
       server.onCall = (f, s) => server.answer(s, f.stream, f.p, returned(f.arg[0]));
-      server.onLocal = (f, s) => server.emit(s, {tag: 'Batch', values: [1n, {tag: 'Holder'}, 0n, [], [], [{id: f.id, outcome: returned(f.arg[0])}], [], {tag: 'None'}]});
+      server.onLocal = (f, s) => server.emit(s, {tag: 'Batch', values: [1n, {tag: 'Holder'}, 0n, [], [], [{id: f.id, outcome: returned(f.arg[0])}], [], {tag: 'None'}, {tag: 'None'}]});
       client = await runtime.Client.open({
         url: 'ws://scripted', storage, frame: codec, wants: [want, compute], kinds: ['transact', 'compute'],
         socket: syncSocket, clock: time, credential: async () => credential,

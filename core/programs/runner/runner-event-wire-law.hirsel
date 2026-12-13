@@ -110,6 +110,7 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
             list.new(),
             list.new(),
             None,
+            None,
         )
         if arm == 1u64 {
             latest.publish(fence, arc.new(std.http.ReleaseFence(prior: 0u64, latest: 8u64)))
@@ -139,6 +140,7 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
                 _,
                 _,
                 items,
+                _,
                 _,
                 _,
                 _,
@@ -175,7 +177,7 @@ fn event_observe_answer(
     let ack = result
         .unwrap(encode_published_frame(
         WsFraming(out),
-        Batch(at, Holder, 0u64, list.new(), take done, list.new(), list.new(), None),
+        Batch(at, Holder, 0u64, list.new(), take done, list.new(), list.new(), None, None),
         list.new(),
     ))
     let mut pos = 0u64
@@ -405,6 +407,7 @@ fn event_law_batch() -> Bytes {
         list.new(),
         list.new(),
         list.new(),
+        None,
         None,
     )
     let codec: std.codec.Codec[Frame] = std.codec.of()

@@ -104,7 +104,7 @@ pub fn validate_limits(limits: Limits) -> Result[(), String] {
 pub fn frame_cost(frame: runner.Frame, encoded_len: u64) -> Budget noalloc {
     let mut work = 0u64
     match frame {
-        Batch(_, _, _, groups, done, local, _, _) => {
+        Batch(_, _, _, groups, done, local, _, _, _) => {
             work += list.len(done) + list.len(local)
             for group in groups {
                 match group {

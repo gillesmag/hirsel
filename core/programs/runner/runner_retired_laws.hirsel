@@ -763,6 +763,7 @@ fn retired_owner(take seed: RetiredOwner) -> Result[(), ()] waits {
                     _,
                     _,
                     _,
+                    _,
                 ) => Batched(KeyedBatch(
                     version: v,
                     complete: complete_subs(groups),

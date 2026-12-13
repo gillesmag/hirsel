@@ -267,7 +267,7 @@ fn process_frame[B: shareable + send, P: send](
             process_credit_grant(mut a, epoch, grant)
             return
         },
-        Batch(_, _, _, _, _, _, _, Some(grant)) => {
+        Batch(_, _, _, _, _, _, _, Some(grant), _) => {
             let epoch = client.client_window(a.client).epoch
             process_credit_grant(mut a, epoch, grant)
         },
@@ -288,7 +288,7 @@ fn process_frame[B: shareable + send, P: send](
     if !budget_fits(cost, usable) {
         let mut extra_fates: List[Fate] = list.new()
         match view frame {
-            Batch(version, _, _, _, done, local, _, _) => {
+            Batch(version, _, _, _, done, local, _, _, _) => {
                 if let Ok(take matched) = match_and_validate_replies(a, version, done, local) {
                     extra_fates = settle_matched_replies(mut a, take matched)
                 }
@@ -308,7 +308,7 @@ fn process_frame[B: shareable + send, P: send](
         return
     }
     match take frame {
-        Batch(version, _, _, take groups, take done, take local, _, _) => {
+        Batch(version, _, _, take groups, take done, take local, _, _, _) => {
             if version < a.published_version {
                 enter_terminal(mut a, ProtocolMalformed(string.from("batch version decreased")))
                 return

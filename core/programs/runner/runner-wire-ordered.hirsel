@@ -398,7 +398,17 @@ fn ordered_wire_batch(
     if list.len(replies) == 0u64 {
         return Ok(None)
     }
-    let frame = Batch(version, Holder, 0u64, list.new(), list.new(), list.new(), take replies, None)
+    let frame = Batch(
+        version,
+        Holder,
+        0u64,
+        list.new(),
+        list.new(),
+        list.new(),
+        take replies,
+        None,
+        None,
+    )
     if wire_output_size(frame) > maximum {
         return Error(1009u16)
     }

@@ -1800,7 +1800,7 @@ fn accept_wire(c: Conn, take event: Incoming, idle: bool) -> Option[Incoming] {
     if let Woke(_) = event {} else {
         cell.set(c.read_pending, false)
     }
-    if let Got(Batch(_, _, _, _, _, _, _, Some(g)), _) = event {
+    if let Got(Batch(_, _, _, _, _, _, _, Some(g), _), _) = event {
         let epoch = cell.get(c.window).epoch
         accept_wire_credit(c, epoch, g, idle)
         return Some(take event)

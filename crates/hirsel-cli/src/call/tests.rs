@@ -237,7 +237,7 @@ fn serve_stream_place(
         let accept = BASE64.encode(hirsel_client::live::sha1(
             format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
         ));
-        write!(stream, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: hirsel.15\r\n\r\n").unwrap();
+        write!(stream, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: hirsel.16\r\n\r\n").unwrap();
         stream.flush().unwrap();
         message(&mut stream).unwrap();
         let credit = wire::CallCredit {
@@ -302,6 +302,7 @@ fn serve_stream_place(
                         vec![done],
                         vec![],
                         vec![],
+                        None,
                         None,
                     )
                 }

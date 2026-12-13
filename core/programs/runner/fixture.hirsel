@@ -1021,7 +1021,7 @@ type RelayPipe: send {
 fn relay_outcome(payload: Bytes) -> bool {
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     match result.unwrap(std.codec.decode(codec, payload)) {
-        Batch(_, _, _, _, done, local, _, _) => list.len(done) + list.len(local) > 0u64,
+        Batch(_, _, _, _, done, local, _, _, _) => list.len(done) + list.len(local) > 0u64,
         Reset(_, _, _, done, local, _) => list.len(done) + list.len(local) > 0u64,
         _ => false
     }

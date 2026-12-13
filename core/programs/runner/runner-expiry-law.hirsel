@@ -73,7 +73,7 @@ fn expiry_ends(wire: wire_client.Conn, context: String) -> () waits {
     loop {
         match wire_client.wait(wire) {
             Got(
-                Batch(_, _, _, _, done, _, _, _),
+                Batch(_, _, _, _, done, _, _, _, _),
                 _,
             ) if list.len(done) != 0u64 => fail(clone(context)),
             Got(_, _) => (),
@@ -365,7 +365,7 @@ fn drive_revoked(take job: Revocable) -> () waits {
     loop {
         match wire_client.wait(wire) {
             Got(
-                Batch(_, _, _, _, done, _, _, _),
+                Batch(_, _, _, _, done, _, _, _, _),
                 _,
             ) if list.len(done)
                 != 0u64 => fail("bind_revoked: a revoked session was sent an outcome"),

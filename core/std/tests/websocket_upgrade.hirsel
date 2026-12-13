@@ -3,7 +3,7 @@ fn challenge() -> Bytes {
 }
 
 fn request_bytes() -> Bytes {
-    b"GET /hirsel HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.15\r\n\r\n"
+    b"GET /hirsel HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.16\r\n\r\n"
 }
 
 fn response_bytes() -> Bytes {
@@ -11,7 +11,7 @@ fn response_bytes() -> Bytes {
 }
 
 fn selected_response_bytes() -> Bytes {
-    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.15\r\n\r\n"
+    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.16\r\n\r\n"
 }
 
 fn status(b: Bytes) -> u16 {
@@ -162,10 +162,10 @@ fn upgrade_checks() -> bool {
 fn protocol_and_ambiguity() -> bool {
     for refused in [
         "Sec-WebSocket-Protocol: hirsel.1\r\n",
-        "Sec-WebSocket-Protocol: hirsel.14\r\n",
+        "Sec-WebSocket-Protocol: hirsel.15\r\n",
         "Sec-WebSocket-Protocol: HIRSEL.7\r\n",
-        "Sec-WebSocket-Protocol: hirsel.15\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
-        "Sec-WebSocket-Protocol: hirsel.15\r\nContent-Length: 3\r\n",
+        "Sec-WebSocket-Protocol: hirsel.16\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+        "Sec-WebSocket-Protocol: hirsel.16\r\nContent-Length: 3\r\n",
     ] {
         if status(request_with(
             "GET",
@@ -187,7 +187,7 @@ fn protocol_and_ambiguity() -> bool {
         "WeBsOcKeT",
         "13",
         "dGhlIHNhbXBsZSBub25jZQ==",
-        "Sec-WebSocket-Protocol: other, hirsel.15\r\n",
+        "Sec-WebSocket-Protocol: other, hirsel.16\r\n",
     ))
         == 101
 }
@@ -219,11 +219,11 @@ fn credential_of(extra: String) -> Option[Bytes] {
 // expect: run credential_spellings() = true
 fn credential_spellings() -> bool {
     for refused in [
-        "Sec-WebSocket-Protocol: hirsel.15, hirsel.bearer.__4\r\nAuthorization: Bearer x\r\n",
-        "Sec-WebSocket-Protocol: hirsel.15, hirsel.bearer.__4, hirsel.bearer.__4\r\n",
-        "Sec-WebSocket-Protocol: hirsel.15, hirsel.bearer.__4=\r\n",
-        "Sec-WebSocket-Protocol: hirsel.15, hirsel.bearer.++4\r\n",
-        "Sec-WebSocket-Protocol: hirsel.15, hirsel.bearer.\r\n",
+        "Sec-WebSocket-Protocol: hirsel.16, hirsel.bearer.__4\r\nAuthorization: Bearer x\r\n",
+        "Sec-WebSocket-Protocol: hirsel.16, hirsel.bearer.__4, hirsel.bearer.__4\r\n",
+        "Sec-WebSocket-Protocol: hirsel.16, hirsel.bearer.__4=\r\n",
+        "Sec-WebSocket-Protocol: hirsel.16, hirsel.bearer.++4\r\n",
+        "Sec-WebSocket-Protocol: hirsel.16, hirsel.bearer.\r\n",
     ] {
         if status(request_with(
             "GET",
@@ -241,10 +241,10 @@ fn credential_spellings() -> bool {
     let mut page: Bytes = clone(b"Bearer ")
     list.push(mut page, 0xffu8)
     list.push(mut page, 0xfeu8)
-    credential_of("Sec-WebSocket-Protocol: hirsel.15, hirsel.bearer.__4\r\n") == Some(take page)
-        && credential_of("Sec-WebSocket-Protocol: hirsel.15\r\nAuthorization: Bearer abc\r\n")
+    credential_of("Sec-WebSocket-Protocol: hirsel.16, hirsel.bearer.__4\r\n") == Some(take page)
+        && credential_of("Sec-WebSocket-Protocol: hirsel.16\r\nAuthorization: Bearer abc\r\n")
             == Some(clone(b"Bearer abc"))
-        && credential_of("Sec-WebSocket-Protocol: hirsel.15\r\n") == None
+        && credential_of("Sec-WebSocket-Protocol: hirsel.16\r\n") == None
         && status(request_with(
             "GET",
             "/hirsel",
@@ -252,7 +252,7 @@ fn credential_spellings() -> bool {
             "websocket",
             "13",
             "dGhlIHNhbXBsZSBub25jZQ==",
-            "Sec-WebSocket-Protocol: hirsel.15, hirsel.bearer.__4\r\n",
+            "Sec-WebSocket-Protocol: hirsel.16, hirsel.bearer.__4\r\n",
         ))
             == 101
 }
@@ -653,7 +653,7 @@ fn socket_origin_admission(tasks: Tasks) -> bool waits {
         let mut s = take served
         let child = task.spawn(tasks, bytes 65536, (n, c, required), served_origin)
         let base =
-            b"GET /hirsel HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.15\r\n"
+            b"GET /hirsel HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.16\r\n"
         let mut head: Bytes = list.with_capacity(256)
         list.append(mut head, base)
         list.append(mut head, string.as_bytes(header))
@@ -726,7 +726,7 @@ fn socket_multi_origin_admission(tasks: Tasks) -> bool waits {
         let mut s = take served
         let child = task.spawn(tasks, bytes 65536, (n, c), served_multi_origin)
         let base =
-            b"GET /hirsel HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.15\r\n"
+            b"GET /hirsel HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.16\r\n"
         let mut head: Bytes = list.with_capacity(256)
         list.append(mut head, base)
         list.append(mut head, string.as_bytes(header))
@@ -917,7 +917,7 @@ fn world_route(
     mut out: http.Responder,
     _state: (),
 ) -> Result[http.Outcome, http.HandlerError] {
-    http.websocket_upgrade(req, http_origin.native_origin(), Some("hirsel.15"), 4096, Context(7u64))
+    http.websocket_upgrade(req, http_origin.native_origin(), Some("hirsel.16"), 4096, Context(7u64))
 }
 
 fn world_context(

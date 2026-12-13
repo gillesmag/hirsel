@@ -38,7 +38,7 @@ canonical `core/programs/runner/frame-vectors.json`. The Rust convergence driver
 is a smoke test until the W4c/W6 SDK harness is available. A local Rust smoke
 pass does not qualify the Node/browser `converge` acceptance.
 
-The hand codec speaks `hirsel.15` (RUNNER-SPEC §3). The Welcome carries the
+The hand codec speaks `hirsel.16` (RUNNER-SPEC §3). The Welcome carries the
 Caller, launch target, `n_place`, the server's keyed time and its stream
 retention. A Call names a client-minted stream `(t, n)`: each client mints one
 at the Welcome's keyed time and keeps it across a reconnect that resends a
@@ -66,7 +66,7 @@ second overflow closes the connection. Cover subscriptions keep only their ids,
 not private row copies. Each send holds one of five call units until its outcome
 row reaches the writer. Up to five unsent V1 refusals are held separately; the
 next refusal closes with 1008. `DONE_MAX` is the constant 8,192 B, with an 8,172 B
-Returned payload bound. The outcome reserve is 41,140 B at q=4, leaving 220,944 B
+Returned payload bound. The outcome reserve is 41,140 B at q=4, leaving 220,940 B
 for rows in a Batch completing one subscription. Toggle's sole application
 reply is the five-byte value codec of `Ok(bool)`, within that bound by construction.
 Server, load, and echo sockets use 8 KiB read buffers, zero write-buffer

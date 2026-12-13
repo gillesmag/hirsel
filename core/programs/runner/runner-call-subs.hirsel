@@ -42,6 +42,7 @@ fn projected(take f: runner.Frame) -> runner.Down {
             _,
             _,
             _,
+            _,
         ) => Batched(runner.KeyedBatch(
             version: v,
             complete: runner.complete_subs(groups),

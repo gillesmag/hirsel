@@ -1,8 +1,8 @@
 //! The client contract's types. `hirsel sdk rust-protocol` writes this file.
 
 pub const CLIENT_CONTRACT_DIGEST: Option<&str> =
-    Some("f1e3190648175f7b1ac58180c7cbaaaea61497d7f5192a9459d5279da12fa8f2");
-pub const SUBPROTOCOL: &str = "hirsel.15";
+    Some("bc9cf7f38c0b84f2ab96cfae19b228e4990fd082f6d11afecbba4e6719547a83");
+pub const SUBPROTOCOL: &str = "hirsel.16";
 
 crate::wire! {
     type RowKeyTable = u32;
@@ -16,7 +16,7 @@ crate::wire! {
         3 => Unsubscribe(f0: u32),
         4 => Welcome(f0: Caller, f1: u64, f2: CallCredit, f3: u32, f4: u64, f5: Vec<u8>, f6: String, f7: u64, f8: u64, f9: u64, f10: StoreId, f11: u32, f12: QueueLimits),
         5 => Placed(f0: Entry),
-        6 => Batch(f0: u64, f1: Server, f2: u64, f3: Vec<Group>, f4: Vec<Done>, f5: Vec<LocalDone>, f6: Vec<QueueReply>, f7: Option<CallCredit>),
+        6 => Batch(f0: u64, f1: Server, f2: u64, f3: Vec<Group>, f4: Vec<Done>, f5: Vec<LocalDone>, f6: Vec<QueueReply>, f7: Option<CallCredit>, f8: Option<Round>),
         7 => Ended(f0: u32, f1: Outcome),
         8 => Reset(f0: u64, f1: Server, f2: u64, f3: Vec<Done>, f4: Vec<LocalDone>, f5: Vec<QueueReply>),
         9 => Set(f0: u32, f1: Option<Vec<u8>>),
@@ -330,6 +330,13 @@ crate::wire! {
         2 => RetryNumbered(f0: Outcome),
         3 => RetryOnce(f0: Outcome),
         4 => Settled(f0: u64),
+    }
+}
+
+crate::wire! {
+    struct Round {
+        advances: Vec<(u64, Option<u64>,)>,
+        due: Vec<u32>,
     }
 }
 

@@ -135,7 +135,7 @@ fn pre_upgrade_http_response_or_websocket(
         tasks,
         clock,
         network,
-        "GET /hirsel?q=1 HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.15\r\n\r\n",
+        "GET /hirsel?q=1 HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.16\r\n\r\n",
         1024u64,
         true,
     )
@@ -153,7 +153,7 @@ fn pre_upgrade_http_response_or_websocket(
         return Error("HEAD did not retain the callback's Content-Length and suppress the body")
     }
     let switching =
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.15\r\n\r\n"
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.16\r\n\r\n"
     if upgraded != switching {
         return Error("a declined request did not reach the WebSocket upgrade")
     }

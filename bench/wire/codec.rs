@@ -31,6 +31,14 @@ pub struct CallCredit {
     pub share_bytes: u64,
 }
 
+/// Queue progress a Batch states (RUNNER-SPEC §3): per queue handle, the terminal
+/// position its inclusion reached, and the subscriptions whose images are due.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Round {
+    pub advances: Vec<(u64, Option<u64>)>,
+    pub due: Vec<u32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallItem {
     pub stream: StreamId,
@@ -65,8 +73,8 @@ pub struct LocalDone {
 
 pub const CALLS_MAX: u32 = 256;
 pub const CALL_FRAME_HEADER_BYTES: u64 = 12;
-pub const BATCH_BYTES: usize = 44;
-pub const SUBPROTOCOL: &str = "hirsel.15";
+pub const BATCH_BYTES: usize = 48;
+pub const SUBPROTOCOL: &str = "hirsel.16";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
@@ -355,6 +363,7 @@ pub enum Frame {
         Vec<LocalDone>,
         Vec<QueueReply>,
         Option<CallCredit>,
+        Option<Round>,
     ),
     Ended(u32, Outcome),
     Reset(u64, Server, u64, Vec<Done>, Vec<LocalDone>, Vec<QueueReply>),
@@ -539,6 +548,7 @@ record!(CallCredit {
     share_calls,
     share_bytes
 });
+record!(Round { advances, due });
 record!(CallItem {
     stream,
     p,
@@ -651,7 +661,7 @@ sum!(Frame {
     2 => Subscribe(sub, slot, arg, resume, freshness, trace), 3 => Unsubscribe(sub),
     4 => Welcome(caller, epoch, credit, frame_max, budget, executable, target, n_place, keyed_at, retention, store, branch, limits),
     5 => Placed(entry),
-    6 => Batch(version, by, age_ms, groups, done, local, ordered, grant), 7 => Ended(sub, outcome),
+    6 => Batch(version, by, age_ms, groups, done, local, ordered, grant, round), 7 => Ended(sub, outcome),
     8 => Reset(version, by, age_ms, done, local, ordered),
     9 => Set(sub, state), 10 => Send(sub, to, message), 11 => Live(parts),
     12 => Window(epoch, demand, spent_calls, spent_bytes, cursors), 13 => Credit(epoch, credit),

@@ -620,7 +620,7 @@ fn window_trial(
                 let frame = option
                     .unwrap(result.unwrap(wire_take_output(service.context, mut work)))
                 let v = {
-                    let Batch(at, _, _, groups, done, _, _, _) = view frame else {
+                    let Batch(at, _, _, groups, done, _, _, _, _) = view frame else {
                         return Error("slow writer missing first batch")
                     }
                     if at != initial + 1u64 || list.len(groups) != 1u64 || list.len(done) != 1u64 {

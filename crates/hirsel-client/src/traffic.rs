@@ -149,7 +149,7 @@ impl ClientState {
             }
             (
                 Phase::Ready,
-                Frame::Batch(version, _, _, mut groups, stored, local, queued, credit),
+                Frame::Batch(version, _, _, mut groups, stored, local, queued, credit, _),
             ) => {
                 if let Some(grant) = credit
                     && self.credit.as_ref().is_some_and(|current| {

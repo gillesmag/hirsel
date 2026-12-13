@@ -280,7 +280,7 @@ fn reader_write_leg_receive(take job: ReaderWriteLegReceive) waits {
                 let Ok(take reply) = std.codec.decode(codec, message) else {
                     break 1007u16
                 }
-                if let Batch(_, _, _, _, _, _, _, Some(grant)) = view reply {
+                if let Batch(_, _, _, _, _, _, _, Some(grant), _) = view reply {
                     if grant.calls >= cur_grant.calls && grant.byte_count >= cur_grant.byte_count {
                         cur_grant = grant
                         latest.publish(
@@ -1291,7 +1291,7 @@ fn reader_emit_leg_batch[G: send](
     s.seat.last = order.max(s.seat.last, version)
     wire_queue(
         mut work.state.writes.output,
-        Batch(s.seat.last, by, age_ms, take groups, take done, take local, list.new(), None),
+        Batch(s.seat.last, by, age_ms, take groups, take done, take local, list.new(), None, None),
         take marks,
         list.new(),
     )
@@ -1306,7 +1306,7 @@ fn reader_apply_leg_frame[G: send](
         return Ok(())
     }
     match take frame {
-        Batch(version, _, _, take groups, take done, take local, _, _) => {
+        Batch(version, _, _, take groups, take done, take local, _, _, _) => {
             let mut filtered_groups: List[Group] = list.new()
             let mut cleared: List[u64] = list.new()
             let mut due = 0u64
@@ -1427,7 +1427,17 @@ fn reader_apply_leg_frame[G: send](
             reader_apply_leg_frame(
                 mut s,
                 mut work,
-                Batch(version, Holder, 0u64, list.new(), take done, take local, list.new(), None),
+                Batch(
+                    version,
+                    Holder,
+                    0u64,
+                    list.new(),
+                    take done,
+                    take local,
+                    list.new(),
+                    None,
+                    None,
+                ),
             )?;
             let empty_held = match work.state.writes.reader_named {
                 Some(named) => list.len(named.held) == 0u64,

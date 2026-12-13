@@ -77,7 +77,7 @@ pub fn law_repair_coalesced(tasks: Tasks, c: Clock, r: Random) -> bool {
     let mut reset = false
     while let Some(take frame) = transport_receive(mut owner, mut work) {
         match take frame {
-            Batch(_, _, _, take groups, _, _, _, _) => {
+            Batch(_, _, _, take groups, _, _, _, _, _) => {
                 let complete = complete_subs(groups)
                 let rows = publication_rows(take groups)
                 if list.len(complete) == 1u64 && complete[0] == 1u32 {
@@ -373,7 +373,7 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let held = repair_offer(mut b, mut joined) == 0u64 && joined[0].due
     let sent_complete = match wire_step(mut owner, mut work, WPoll(true)) {
         Ok(
-            Some(Batch(_, _, _, groups, _, _, _, _)),
+            Some(Batch(_, _, _, groups, _, _, _, _, _)),
         ) => list.len(groups) == 1u64
             && list.len(complete_subs(groups)) == 1u64
             && group_sub(groups[0u64]) == 1u32,

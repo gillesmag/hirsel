@@ -227,7 +227,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     }
     let mut retained = 0u64
     for o in work.state.writes.output {
-        if let Batch(_, _, _, _, ds, _, _, _) = o.frame {
+        if let Batch(_, _, _, _, ds, _, _, _, _) = o.frame {
             for d in ds {
                 retained += wire_done_size(d.outcome)
             }
@@ -488,7 +488,7 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
         ))
         let refused = match transport_receive(mut s, mut work) {
             Some(
-                Batch(0u64, _, _, _, ds, _, _, _),
+                Batch(0u64, _, _, _, ds, _, _, _, _),
             ) => list.len(ds) == 1u64
                 && match ds[0u64].outcome {
                     Refused(NoEntry) => true,
@@ -931,7 +931,7 @@ fn w3c_answer(
     expected: Outcome,
 ) -> bool {
     match frame {
-        Batch(v, _, _, rows, done, _, _, _) => {
+        Batch(v, _, _, rows, done, _, _, _, _) => {
             if v != version || list.len(rows) != 0u64 || list.len(done) != 1u64 {
                 return false
             }
@@ -1165,7 +1165,7 @@ fn reply_at_done_max_survives_claim_reopen(
     if !w3c_answer(sent, version, stream, 0u64, expected) {
         return Error(2u64)
     }
-    let Batch(_, _, _, _, done, _, _, _) = sent else {
+    let Batch(_, _, _, _, done, _, _, _, _) = sent else {
         return Error(2u64)
     }
     let outcomes: std.codec.Codec[Outcome] = std.codec.of()
@@ -1202,7 +1202,7 @@ fn reply_at_done_max_survives_claim_reopen(
     let outbound = std.wsock.outbound(Server, socket, None) ?=> |_| 10u64
     let encoded_frame = wire_encode(
         outbound,
-        Batch(version, Holder, 0u64, list.new(), take rows, list.new(), list.new(), None),
+        Batch(version, Holder, 0u64, list.new(), take rows, list.new(), list.new(), None, None),
     )
         ?=> |_| 11u64
     let mut decoder = std.websocket.decoder(Client, socket.max_frame)
@@ -1252,7 +1252,7 @@ fn wire_deliver_content(
 fn wire_initial_count(frame: Option[Frame], sub: u32, count: u64) -> bool {
     match frame {
         Some(
-            Batch(_, _, _, groups, done, _, _, _),
+            Batch(_, _, _, groups, done, _, _, _, _),
         ) => list.len(groups) == 1u64
             && list.len(complete_subs(groups)) == 1u64
             && group_sub(groups[0u64]) == sub
@@ -1419,7 +1419,7 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let after_end = transport_receive(mut owner, mut work)
     let other_sub_kept = match take after_end {
         Some(
-            Batch(_, _, _, groups, _, _, _, _),
+            Batch(_, _, _, groups, _, _, _, _, _),
         ) => list.len(groups) == 1u64
             && list.len(complete_subs(groups)) == 0u64
             && group_sub(groups[0u64]) == 10u32

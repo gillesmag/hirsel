@@ -54,12 +54,13 @@ fn rows_allowance_keeps_the_v211_refusal_reserve() {
             done,
             vec![],
             vec![],
-            None
+            None,
+            None,
         )));
         rx.try_recv().unwrap()
     }
-    // The row allowance is 262,144 - 5 * 8,228 = 221,004 B. The envelope (44 B), one Complete
-    // header (16 B) and one Delta header (20 B) leave 220,924 B: 2,454 rows of 90 B.
+    // The row allowance is 262,144 - 5 * 8,228 = 221,004 B. The envelope (48 B), one Complete
+    // header (16 B) and one Delta header (20 B) leave 220,920 B: 2,454 rows of 90 B.
     assert!(matches!(send(2454), Output::Frame(Frame::Batch(1, ..))));
     let Output::Frame(Frame::Reset(1, _, _, done, ..)) = send(2455) else {
         panic!("must retain the V1 refusal reserve");
@@ -175,7 +176,8 @@ fn slow_reader_coalesces_latest_chunk_without_losing_outcomes() {
             }],
             vec![],
             vec![],
-            None
+            None,
+            None,
         )));
     }
     assert!(matches!(
@@ -198,6 +200,7 @@ fn slow_reader_coalesces_latest_chunk_without_losing_outcomes() {
             done.clone(),
             vec![],
             vec![],
+            None,
             None,
         ),
         Frame::Reset(4, Server::Holder, 0, vec![], vec![], vec![]),

@@ -46,6 +46,24 @@ fn batch_empty() -> runner.Frame {
         list.new(),
         list.new(),
         None,
+        None,
+    )
+}
+
+fn batch_round() -> runner.Frame {
+    let mut advances: List[(u64, Option[u64])] = list.new()
+    list.push(mut advances, (0x1112131415161718u64, Some(0x2122232425262728u64)))
+    list.push(mut advances, (0x3132333435363738u64, None))
+    Batch(
+        0x0102030405060708u64,
+        Reader,
+        0x4142434445464748u64,
+        list.new(),
+        list.new(),
+        list.new(),
+        list.new(),
+        None,
+        Some(runner.Round(advances: take advances, due: one(0x51525354u32))),
     )
 }
 
@@ -58,6 +76,7 @@ fn batch_initial() -> runner.Frame {
         list.new(),
         list.new(),
         list.new(),
+        None,
         None,
     )
 }
@@ -72,6 +91,7 @@ fn batch_viewer() -> runner.Frame {
         list.new(),
         list.new(),
         None,
+        None,
     )
 }
 
@@ -84,6 +104,7 @@ fn batch_caller() -> runner.Frame {
         one(done()),
         list.new(),
         list.new(),
+        None,
         None,
     )
 }
@@ -102,6 +123,7 @@ fn batch_board() -> runner.Frame {
         list.new(),
         list.new(),
         None,
+        None,
     )
 }
 
@@ -117,6 +139,7 @@ fn batch_move() -> runner.Frame {
         list.new(),
         list.new(),
         list.new(),
+        None,
         None,
     )
 }
@@ -134,6 +157,7 @@ fn batch_events() -> runner.Frame {
         list.new(),
         list.new(),
         None,
+        None,
     )
 }
 
@@ -149,6 +173,7 @@ fn batch_replaced() -> runner.Frame {
         list.new(),
         list.new(),
         list.new(),
+        None,
         None,
     )
 }

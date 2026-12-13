@@ -12,8 +12,8 @@ It is the one WebSocket client in `std`.
 
 `accept_head` checks a parsed opening head and returns the key span. A route
 can pass a required subprotocol. `server` parses a bounded upgrade and returns
-the response and consumed byte offset. It selects `hirsel.15` wherever it appears in the offer.
-An offer that names the revision-neutral `hirsel` without `hirsel.15` is `Revision(end,
+the response and consumed byte offset. It selects `hirsel.16` wherever it appears in the offer.
+An offer that names the revision-neutral `hirsel` without `hirsel.16` is `Revision(end,
 response)`: the response selects `hirsel`, and its owner follows it with Close 4405
 `WireRevision` and no other frame. A missing header or an offer with neither gives HTTP 400.
 `upgrade_credential` reads an
@@ -159,7 +159,7 @@ End of stream before the head completes is `UnexpectedEof`.
 On success, `read_ahead[cursor..]` holds frame bytes that arrived with the response.
 A TCP caller passes `net.split` of its socket.
 A `wss://` caller passes the halves `tls.connect` returns.
-[`wsock.client`](wsock.md), the Runner's `hirsel.15` client, is built on `open`.
+[`wsock.client`](wsock.md), the Runner's `hirsel.16` client, is built on `open`.
 
 `offer_bearer` builds an offer with `Authorization: Bearer <token>` for a token the
 program holds. `offer_sealed` reserves that field for a `Secret`, and only

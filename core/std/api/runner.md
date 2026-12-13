@@ -384,17 +384,19 @@ position joins a pending answer when its digest matches. A mismatch closes
 the session with 1008. Each send has its own deadline. An unrecovered item
 uses a session-local identifier. `hang_up()` closes the session.
 
-`Frame` is the wire envelope of subprotocol `hirsel.15`. Its declared variants fix tags
+`Frame` is the wire envelope of subprotocol `hirsel.16`. Its declared variants fix tags
 0 through 25 in order. Hello reports the entry Wants, call demand and optional bookmark.
 Welcome carries the Caller, epoch, initial credit, frame maximum, budget, executable
 digest, target, `n_place`, keyed time, stream retention, Store ID, branch and queue limits.
 `Window` reports demand, cumulative spend and settled cursors. `Credit` reports the current share and cumulative
 grant. `WindowRefused` ends a demand that exceeds the maximum grant. Subscribe carries an
 optional freshness bound. CallItem, LocalItem and Subscribe each end with an optional 25-byte W3C trace context. Batch carries the version, serving endpoint, age in
-milliseconds, groups, recovered outcomes, local outcomes, ordered replies and optional
-call credit in that order. Even an empty Batch includes the four-byte credit option tag,
-for a 44-byte payload. Reset carries the same metadata and outcomes without groups or
-credit. A Group is a Complete or Delta for one subscription. Each
+milliseconds, groups, recovered outcomes, local outcomes, ordered replies, optional
+call credit and an optional `Round` in that order. Even an empty Batch includes both
+four-byte option tags, for a 48-byte payload. A `Round` lists queue handles with the
+highest terminal position the Batch's images include, and the subscriptions whose
+content is still due (RUNNER-SPEC §3 "Queue progress"). Reset carries the same metadata
+and outcomes without groups, credit or a round. A Group is a Complete or Delta for one subscription. Each
 Row is `{slot, key, value}`. A Row key
 is the logical key, with big-endian table and integer key components;
 its optional value contains the current value codec's bytes without a stored
@@ -408,8 +410,8 @@ a Reset with empty outcomes.
 Fault tags are Raised 0, OutOfBytes 1, OutOfTime 2, Gone 3, Conflict 4 and ReplyMax 5.
 ReplyMax carries ReplyOver { reply_max: u64, size: u64 }: the entry's bound and the
 encoded Returned row the reply would have taken.
-An offer containing neither `hirsel.15` nor `hirsel` receives HTTP 400. An offer containing
-the neutral `hirsel` without `hirsel.15` receives HTTP 101 selecting `hirsel`, then
+An offer containing neither `hirsel.16` nor `hirsel` receives HTTP 400. An offer containing
+the neutral `hirsel` without `hirsel.16` receives HTTP 101 selecting `hirsel`, then
 Close 4405 `WireRevision` before any Welcome.
 
 The head's stream state is the store's own (`store.admit` and `store.serve`). The gate waits on `store.durable` for the group's last ticket.

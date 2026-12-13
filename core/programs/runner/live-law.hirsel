@@ -187,7 +187,17 @@ fn script_peer(take job: ScriptPeer) waits {
                 mut w,
                 mut out,
                 clock,
-                Batch(7u64, Holder, 0u64, take groups, list.new(), list.new(), list.new(), None),
+                Batch(
+                    7u64,
+                    Holder,
+                    0u64,
+                    take groups,
+                    list.new(),
+                    list.new(),
+                    list.new(),
+                    None,
+                    None,
+                ),
             )
             let _ = wire_client.receive(mut r, mut w, mut out, clock, Never)
         },
@@ -228,7 +238,17 @@ fn script_peer(take job: ScriptPeer) waits {
                 mut w,
                 mut out,
                 clock,
-                Batch(9u64, Holder, 0u64, take groups, take done, list.new(), list.new(), None),
+                Batch(
+                    9u64,
+                    Holder,
+                    0u64,
+                    take groups,
+                    take done,
+                    list.new(),
+                    list.new(),
+                    None,
+                    None,
+                ),
             )
             let _ = wire_client.receive(mut r, mut w, mut out, clock, Never)
         },
@@ -254,7 +274,17 @@ fn script_peer(take job: ScriptPeer) waits {
                     .unwrap(std.codec.encode(
                     codec,
                     mut raw,
-                    Batch(v, Holder, 0u64, take groups, list.new(), list.new(), list.new(), None),
+                    Batch(
+                        v,
+                        Holder,
+                        0u64,
+                        take groups,
+                        list.new(),
+                        list.new(),
+                        list.new(),
+                        None,
+                        None,
+                    ),
                 ))
                 if let Error(_) = wire_client.send(mut w, mut out, 2u8, raw, clock) {
                     return
@@ -279,7 +309,17 @@ fn script_peer(take job: ScriptPeer) waits {
                 mut w,
                 mut out,
                 clock,
-                Batch(3u64, Holder, 0u64, take groups, list.new(), list.new(), list.new(), None),
+                Batch(
+                    3u64,
+                    Holder,
+                    0u64,
+                    take groups,
+                    list.new(),
+                    list.new(),
+                    list.new(),
+                    None,
+                    None,
+                ),
             )
             let _ = wire_client.receive(mut r, mut w, mut out, clock, Never)
         },

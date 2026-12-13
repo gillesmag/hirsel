@@ -33,6 +33,7 @@ fn event_crash_client(n: Net, argv: Args) waits {
         local,
         _,
         _,
+        _,
     ) = result.unwrap(std.codec.decode(codec, bytes_in)) else {
         fail("first batch")
     }

@@ -263,7 +263,7 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
       const [version,by,age,groups,outcomes,local,ordered,credit]=frame.values;
       assert.equal(ordered.length,0);
       const grant=credit.tag==='Some' ? {tag:'Some',value:p.socket().credit} : credit;
-      return {tag:'Batch',values:[version,by,age,groups.map(g=>({tag:g.tag,values:[p.handles.get(g.values[0]).id,...g.values.slice(1)]})),[],local,replies(outcomes),grant]};
+      return {tag:'Batch',values:[version,by,age,groups.map(g=>({tag:g.tag,values:[p.handles.get(g.values[0]).id,...g.values.slice(1)]})),[],local,replies(outcomes),grant,{tag:'None'}]};
     }
     if(frame.tag==='Reset')return {tag:'Reset',values:[...frame.values.slice(0,3),[],frame.values[4],replies(frame.values[3])]};
     return {tag:'Ended',values:[p.handles.get(frame.values[0]).id,frame.values[1]]};
@@ -452,7 +452,7 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
       const done=ordered?[]:[{stream:item.stream,p:item.p,outcome}];
       const replies=ordered ? [{handle:item.handle,epoch:item.epoch,position:item.position,send_id:socket.spentCalls-1n,
         result:{tag:labeled?'Decided':'OnceDecided',value:outcome}}] : [];
-      h.server.emit(socket,{tag:'Batch',values:[1n,{tag:'Holder'},0n,[],done,[],replies,{tag:'None'}]});
+      h.server.emit(socket,{tag:'Batch',values:[1n,{tag:'Holder'},0n,[],done,[],replies,{tag:'None'},{tag:'None'}]});
       await settle();
       if (route.end) {
         assert.equal(h.client.state, route.end, 'wire InDoubt must end the session');
@@ -476,7 +476,7 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
       late.id=p.subscribes().at(-1).values[0];
       const value=shape==='delta_with_value' ? {tag:'Some',value:bytes(9)} : {tag:'None'};
       const lateDelta={tag:'Delta',values:[late.id,value,groups[0].values[2],[]]};
-      const frame={tag:'Batch',values:[version, {tag:'Holder'}, 0n,[groups[0],lateDelta],outcomes,[],update.values[6],{tag:'None'}]};
+      const frame={tag:'Batch',values:[version, {tag:'Holder'}, 0n,[groups[0],lateDelta],outcomes,[],update.values[6],{tag:'None'}, {tag: 'None'}]};
       const start=p.log.length;
       p.h.server.emit(p.socket(),frame); await settle();
       assert.deepEqual(p.log.slice(start).filter(e=>e.tag!=='write' && !(e.tag==='change' && e.invalidated)).map(e=>e.tag),[],
@@ -562,7 +562,7 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
     const wire=h=>h.server.sent.findLast(frame=>frame.tag==='Subscribe').values[0];
     first.server.emit(old,batch(1n,[complete(wire(first),[row(0,1,5)])]));
     const answered=(version,groups,{frame,send_id},outcome)=>({tag:'Batch',values:[version,{tag:'Holder'},0n,groups,[],[],[
-      {handle:frame.handle,epoch:frame.epoch,position:frame.position,send_id,result:{tag:'Decided',value:outcome}}],{tag:'None'}]});
+      {handle:frame.handle,epoch:frame.epoch,position:frame.position,send_id,result:{tag:'Decided',value:outcome}}],{tag:'None'},{tag:'None'}]});
     second.server.emit(other,answered(1n,[complete(wire(second),[row(0,1,23)])],second.server.calls[0],returned(23)));
     await settle();
     assert.deepEqual(await another,returned(23));

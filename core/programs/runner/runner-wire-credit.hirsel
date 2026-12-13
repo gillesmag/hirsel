@@ -1683,7 +1683,7 @@ fn wire_front_piggybackable(work: WireWork) -> bool noalloc {
         return false
     }
     match head.frame {
-        Batch(_, _, _, _, _, _, _, None) => true,
+        Batch(_, _, _, _, _, _, _, None, _) => true,
         _ => false,
     }
 }
@@ -1692,7 +1692,7 @@ fn wire_piggyback_credit(mut work: WireWork, take frame: Frame, maximum: u64) ->
     if option.is_some(work.state.writes.check) {
         return take frame
     }
-    if let Batch(_, _, _, _, _, _, _, None) = frame {
+    if let Batch(_, _, _, _, _, _, _, None, _) = frame {
         let size = wire_output_size(frame)
             + cached_groups_size(work.state.writes.packing)
             + encoded_done_bytes(work.state.writes.encoded)
@@ -1703,8 +1703,8 @@ fn wire_piggyback_credit(mut work: WireWork, take frame: Frame, maximum: u64) ->
             return take frame
         }
         match take frame {
-            Batch(v, from, age, take gs, take ds, take ls, take qs, _) => {
-                Batch(v, from, age, take gs, take ds, take ls, take qs, Some(grant))
+            Batch(v, from, age, take gs, take ds, take ls, take qs, _, take r) => {
+                Batch(v, from, age, take gs, take ds, take ls, take qs, Some(grant), take r)
             },
             take other => take other,
         }

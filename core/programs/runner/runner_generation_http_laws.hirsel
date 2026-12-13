@@ -1172,7 +1172,7 @@ fn regen_law_answer(mut peer: ReclaimLawPeer, clock: Clock) -> Result[u64, u16] 
         loop {
             match wire_client.receive(mut input, mut peer.writer, mut peer.outgoing, clock, Never) {
                 Ok(Credit(_, _)) => (),
-                Ok(Batch(_, _, _, _, rows, _, _, _)) if list.len(rows) == 1u64 => {
+                Ok(Batch(_, _, _, _, rows, _, _, _, _)) if list.len(rows) == 1u64 => {
                     let row = view rows[0u64]
                     let Returned(payload) = row.outcome else {
                         fail("the granted job did not return")

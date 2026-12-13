@@ -33,7 +33,7 @@ class FramePool {
       return slot;
     }
     const credit: PooledCreditOption = {tag: 'Some', value: {calls: 0n, byte_count: 0n, share_calls: 0, share_bytes: 0n}};
-    const frame: Batch = {tag: 'Batch', values: [0n, holderServer, 0n, emptyList, [], emptyList, [], noCredit]};
+    const frame: Batch = {tag: 'Batch', values: [0n, holderServer, 0n, emptyList, [], emptyList, [], noCredit, noCredit]};
     const slot: BatchSlot = {frame, credit};
     this.batches.push(slot);
     this.batchUsed++;
@@ -143,12 +143,12 @@ function copyPayload(bytes: Uint8Array, start: number, length: number): Uint8Arr
 
 function decodeReplyBatch(bytes: Uint8Array, pool: FramePool): Batch | undefined {
   // Batch with only Returned replies, each Decided or OnceDecided.
-  if (bytes.byteLength < 44 || bytes[0] !== 6) return;
+  if (bytes.byteLength < 48 || bytes[0] !== 6) return;
   const by = readU32(bytes, 12);
   if (readU32(bytes, 0) !== 6 || by > 1 || readU32(bytes, 24) !== 0) return;
   const legacy = readU32(bytes, 28);
   if (!legacy && readU32(bytes, 32) !== 0) return;
-  const limit = bytes.byteLength - (legacy ? 12 : 4);
+  const limit = bytes.byteLength - (legacy ? 16 : 8);
   const count = legacy || readU32(bytes, 36), header = legacy ? 32 : 44;
   let at = legacy ? 32 : 40;
   if (!count || count > (limit - at) / header) return;
@@ -160,7 +160,8 @@ function decodeReplyBatch(bytes: Uint8Array, pool: FramePool): Batch | undefined
     scan = 84 + length;
     if (scan > limit) return;
     const creditTag = readU32(bytes, scan);
-    if (!((creditTag === 0 && scan + 4 === bytes.byteLength) || (creditTag === 1 && scan + 32 === bytes.byteLength))) return;
+    const roundAt = creditTag === 0 ? scan + 4 : scan + 32;
+    if (creditTag > 1 || roundAt + 4 !== bytes.byteLength || readU32(bytes, roundAt) !== 0) return;
     const slot = pool.takeBatch(), {values} = slot.frame;
     const outcome: ReturnedOutcome = {tag: 'Returned', value: copyPayload(bytes, 84, length)};
     values[6].push(pool.takeOrdered(readU64(bytes, 40), readU64(bytes, 48), readU64(bytes, 56), readU64(bytes, 64), decidedTags[result], outcome));
@@ -192,7 +193,8 @@ function decodeReplyBatch(bytes: Uint8Array, pool: FramePool): Batch | undefined
     scan += 8;
   }
   const creditTag = readU32(bytes, scan);
-  if (!((creditTag === 0 && scan + 4 === bytes.byteLength) || (creditTag === 1 && scan + 32 === bytes.byteLength))) return;
+  const roundAt = creditTag === 0 ? scan + 4 : scan + 32;
+  if (creditTag > 1 || roundAt + 4 !== bytes.byteLength || readU32(bytes, roundAt) !== 0) return;
   const slot = pool.takeBatch();
   const {values} = slot.frame;
   const done = values[4], ordered = values[6];

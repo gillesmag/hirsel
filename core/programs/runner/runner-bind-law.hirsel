@@ -215,7 +215,7 @@ fn accepted_session(
     let id = loop {
         let packet = result
             .unwrap(wire_client.receive(mut reader, mut writer, mut outgoing, time, Never))
-        if let Batch(_, _, _, _, done, _, _, _) = view packet {
+        if let Batch(_, _, _, _, done, _, _, _, _) = view packet {
             if list.len(done) == 0u64 {
                 continue
             }
@@ -646,7 +646,7 @@ fn observe_peer_loss(
     wire_client.send_frame(observer, Subscribe(1u32, 1u32, u64_arg(2u64), None, None, None))
     loop {
         match wire_client.next(observer) {
-            Ok(Batch(_, _, _, take groups, _, _, _, _)) => {
+            Ok(Batch(_, _, _, take groups, _, _, _, _, _)) => {
                 for row in runner.publication_rows(take groups) {
                     if row.value != Some(u64_arg(2u64)) {
                         return Error("peer loss cleanup recorded the wrong cause")
@@ -1528,23 +1528,23 @@ fn credential_canary_stays_out(
         5,
     ] = [
         (
-            b"Sec-WebSocket-Protocol: hirsel.15\r\nAuthorization: Bearer canary-30072-refused-kq7w\r\n",
+            b"Sec-WebSocket-Protocol: hirsel.16\r\nAuthorization: Bearer canary-30072-refused-kq7w\r\n",
             false,
         ),
         (
-            b"Sec-WebSocket-Protocol: hirsel.15, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlZnVzZWQta3E3dw\r\n",
+            b"Sec-WebSocket-Protocol: hirsel.16, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlZnVzZWQta3E3dw\r\n",
             false,
         ),
         (
-            b"Sec-WebSocket-Protocol: hirsel.15, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA\r\nAuthorization: Bearer canary-30072-renewed-m2xd\r\n",
+            b"Sec-WebSocket-Protocol: hirsel.16, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA\r\nAuthorization: Bearer canary-30072-renewed-m2xd\r\n",
             false,
         ),
         (
-            b"Sec-WebSocket-Protocol: hirsel.15\r\nAuthorization: Bearer canary-30072-renewed-m2xd\r\n",
+            b"Sec-WebSocket-Protocol: hirsel.16\r\nAuthorization: Bearer canary-30072-renewed-m2xd\r\n",
             true,
         ),
         (
-            b"Sec-WebSocket-Protocol: hirsel.15, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA\r\n",
+            b"Sec-WebSocket-Protocol: hirsel.16, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA\r\n",
             true,
         ),
     ]

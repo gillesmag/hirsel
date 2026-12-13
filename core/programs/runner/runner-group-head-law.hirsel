@@ -432,7 +432,7 @@ pub fn law_group_deadline_in_flight(
     let _ = result.unwrap(wire_step(mut rig.owner, mut rig.work, WRunner(take expired)))
     let abandoned = match transport_receive(mut rig.owner, mut rig.work) {
         Some(
-            Batch(_, _, _, rows, done, _, _, _),
+            Batch(_, _, _, rows, done, _, _, _, _),
         ) => list.len(rows) == 0u64
             && list.len(done) == 1u64
             && done[0u64].stream == stream
@@ -459,7 +459,7 @@ pub fn law_group_deadline_in_flight(
     let _ = result.unwrap(wire_step(mut rig.owner, mut rig.work, WRunner(take answer)))
     let once = match transport_receive(mut rig.owner, mut rig.work) {
         None => true,
-        Some(Batch(_, _, _, _, done, _, _, _)) => list.len(done) == 0u64,
+        Some(Batch(_, _, _, _, done, _, _, _, _)) => list.len(done) == 0u64,
         Some(_) => false,
     }
     let at_last = store.snapshot(rig.head.db)
@@ -571,13 +571,14 @@ fn digest_held_through_writer_reset(
             list.new(),
             list.new(),
             None,
+            None,
         ),
         list.new(),
         list.new(),
         Some(2u64),
     )
     let Some(
-        Batch(2u64, _, _, _, _, _, _, _),
+        Batch(2u64, _, _, _, _, _, _, _, _),
     ) = result.unwrap(wire_take_output(rig.owner, mut rig.work)) else {
         return Error("the writer did not receive the content unit")
     }
@@ -629,13 +630,13 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
         let CreditParts(owner: take older, ..) = credit_parts(to, 1u64, p, 40u64, 128u64, None)
         wire_queue_checked(
             mut work.state.writes.output,
-            Batch(4u64, Holder, 0u64, take whole, take done, list.new(), list.new(), None),
+            Batch(4u64, Holder, 0u64, take whole, take done, list.new(), list.new(), None, None),
             [WireMark(kind: Unit(b"older"), credit: Some(take older))],
             list.new(),
             Some(4u64),
         )
         let taken = match result.unwrap(wire_take_output(owner, mut work)) {
-            Some(Batch(_, _, _, _, _, _, _, _)) => true,
+            Some(Batch(_, _, _, _, _, _, _, _, _)) => true,
             _ => false,
         }
         let CreditParts(
@@ -652,6 +653,7 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
                 [Done(stream, p: p + 1u64, outcome: Refused(NoEntry))],
                 list.new(),
                 list.new(),
+                None,
                 None,
             ),
             [WireMark(kind: Unit(b"younger"), credit: Some(take younger))],
@@ -889,7 +891,7 @@ fn queue_writer_retires_fenced_sends(
         deque.push_back(mut wire.staged, take pending)
         rig.work.state.retained.ordered = Some(box.new(take wire))
         if cut != 2u64 {
-            let Batch(_, _, _, _, _, _, replies, _) = queue_law_writer(mut rig) else {
+            let Batch(_, _, _, _, _, _, replies, _, _) = queue_law_writer(mut rig) else {
                 return Error("the current owner did not receive its bytes")
             }
             assert(list.len(replies) == 1u64 && replies[0u64].send_id == id)
@@ -1748,6 +1750,7 @@ fn front_receipt_write_keeps_versions_and_credit_until_sent(
                     list.new(),
                     list.new(),
                     None,
+                    None,
                 ),
                 list.new(),
                 list.new(),
@@ -1767,6 +1770,7 @@ fn front_receipt_write_keeps_versions_and_credit_until_sent(
                     list.new(),
                     list.new(),
                     list.new(),
+                    None,
                     None,
                 ),
                 encoded: [EncodedDone(stream, p, raw: take raw)],
@@ -1796,7 +1800,7 @@ fn front_receipt_write_keeps_versions_and_credit_until_sent(
             return Error("a ready receipt waited for another Sent")
         }
         let Ok(
-            Batch(v, Holder, 0u64, _, done, _, _, _),
+            Batch(v, Holder, 0u64, _, done, _, _, _, _),
         ) = std.codec.decode((std.codec.of() : std.codec.Codec[Frame]), body) else {
             return Error("the peer did not receive a Batch")
         }

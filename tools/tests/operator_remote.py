@@ -355,7 +355,7 @@ def lifecycle(root, local, remote, run, host, fault_runtime):
             "Upgrade": "websocket",
             "Sec-WebSocket-Version": "13",
             "Sec-WebSocket-Key": base64.b64encode(b"the sample nonce").decode("ascii"),
-            "Sec-WebSocket-Protocol": "hirsel.15",
+            "Sec-WebSocket-Protocol": "hirsel.16",
         })
         try:
             urlopen(fault_upgrade, timeout=5).close()

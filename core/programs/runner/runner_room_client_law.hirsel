@@ -1533,7 +1533,7 @@ fn waiting_room_part_has_only_subscription_and_reason(
     }
     if !protocol_exchange(tasks, clock, random, network, b"hirsel.13, hirsel", Revision, false)
         || !protocol_exchange(tasks, clock, random, network, b"hirsel.13", BadRequest, false)
-        || !protocol_exchange(tasks, clock, random, network, b"hirsel.15", Current, false) {
+        || !protocol_exchange(tasks, clock, random, network, b"hirsel.16", Current, false) {
         return Error(14u64)
     }
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 4u64)

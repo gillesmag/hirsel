@@ -411,7 +411,7 @@ public struct ClientState: Sendable {
             }
         case let (.ready, .sendCredit(total)):
             sendCredit = max(sendCredit, total)
-        case let (.ready, .batch(version, _, _, groups, stored, local, queued, credit)) where queued.isEmpty:
+        case let (.ready, .batch(version, _, _, groups, stored, local, queued, credit, _)) where queued.isEmpty:
             if let grant = credit, let current = self.credit,
                grant.calls >= current.calls, grant.byte_count >= current.byte_count {
                 self.credit = grant

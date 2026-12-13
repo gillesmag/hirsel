@@ -107,7 +107,7 @@ fn websocket_length(bytes: &[u8]) -> Option<(usize, usize)> {
 }
 
 fn outcome_batch(payload: &[u8]) -> bool {
-    let Ok(Frame::Batch(_, Server::Holder, _, groups, done, local, queued, _)) = decode(payload)
+    let Ok(Frame::Batch(_, Server::Holder, _, groups, done, local, queued, _, _)) = decode(payload)
     else {
         return false;
     };

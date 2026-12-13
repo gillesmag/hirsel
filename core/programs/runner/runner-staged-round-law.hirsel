@@ -326,7 +326,7 @@ fn staged_packet(mut peer: StagedOwner, take notice: Notice) -> (u64, Bytes) {
     result.unwrap(wire_step(mut peer.owner, mut peer.work, WRunner(take notice)))
     let frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
     let version = match frame {
-        Batch(at, _, _, _, _, _, _, _) => at,
+        Batch(at, _, _, _, _, _, _, _, _) => at,
         _ => fail("L61 expected a subscription Batch"),
     }
     let out = result
@@ -1067,7 +1067,7 @@ fn test_zero_mutation_behind_latch(
     }
     result.unwrap(wire_step(mut peer.owner, mut peer.work, WRunner(take reply_notice)))
     let out_frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
-    let Batch(batch_at, _, _, sub_groups, reply_rows, _, _, _) = view out_frame else {
+    let Batch(batch_at, _, _, sub_groups, reply_rows, _, _, _, _) = view out_frame else {
         return Error("L91 F5: expected Batch reply frame")
     }
     if batch_at != v || list.len(sub_groups) != 0u64 || list.len(reply_rows) != 1u64 {
@@ -1105,7 +1105,7 @@ fn test_zero_mutation_behind_latch(
     let expected_bytes = result
         .unwrap(encode_published_frame(
         WsFraming(expected_ws),
-        Batch(v, Holder, 0u64, list.new(), take expected_rows, list.new(), list.new(), None),
+        Batch(v, Holder, 0u64, list.new(), take expected_rows, list.new(), list.new(), None, None),
         peer.work.state.writes.packing,
     ))
     if recorded_bytes != expected_bytes {

@@ -69,6 +69,7 @@ pub(super) fn coalesce(old: Frame, new: Frame) -> Option<Frame> {
                 vec![],
                 vec![],
                 None,
+                None,
             ))
         }
         (Frame::Reset(_, _, _, mut done, ..), Frame::Batch(version, _, _, _, outcomes, ..)) => {

@@ -101,7 +101,7 @@ the executable digest. With an AssetSet, it is SHA-256 over the UTF-8 bytes of
 bytes in that order. An unavailable executable identity yields an empty release.
 Generated bindings record digest, target and `n_place`.
 `Welcome` carries `(caller, epoch, grant, frame_max, argument_max, release, target, n_place, now_ms, retention_ms, store_id, branch, queue_limits)`
-under tag 4 of `hirsel.15`. Target and allowance are independent of the release digest.
+under tag 4 of `hirsel.16`. Target and allowance are independent of the release digest.
 When either identity is unavailable the diagnostic is "identity unknown", with
 no mismatch report. A differing available digest, target or `n_place` produces
 a developer diagnostic only. Compatibility is decided by entry identity and

@@ -619,7 +619,7 @@ fn took[S: codec, M: codec](
 ) -> Result[bool, RoomError] waits {
     let parts = match take frame {
         Ok(Live(take parts)) => take parts,
-        Ok(Batch(version, _, _, take groups, _, _, _, _)) => {
+        Ok(Batch(version, _, _, take groups, _, _, _, _, _)) => {
             let mut grant = room.grant
             let codec: std.codec.Codec[runner.Grant] = std.codec.of()
             for group in groups {

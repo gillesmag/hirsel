@@ -15,8 +15,12 @@ fn event_client_groups(
         mut writer,
         mut output,
         clock,
-        Batch(version, Holder, 0u64, take groups, list.new(), list.new(), list.new(), None),
+        Batch(version, Holder, 0u64, take groups, list.new(), list.new(), list.new(), None, None),
     )
+}
+
+fn reply_batch(take done: List[runner.Done], take local: List[runner.LocalDone]) -> runner.Frame {
+    Batch(1u64, Holder, 0u64, list.new(), take done, take local, list.new(), None, None)
 }
 
 fn event_client_peer(take seed: EventClientPeer) waits {
@@ -109,7 +113,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
             mut outgoing,
             mut output,
             seed.clock,
-            Batch(1u64, Holder, 0u64, take groups, list.new(), list.new(), list.new(), None),
+            Batch(1u64, Holder, 0u64, take groups, list.new(), list.new(), list.new(), None, None),
         )
     }
     let Subscribe(
@@ -143,7 +147,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         mut outgoing,
         mut output,
         seed.clock,
-        Batch(1u64, Holder, 0u64, take initial, list.new(), list.new(), list.new(), None),
+        Batch(1u64, Holder, 0u64, take initial, list.new(), list.new(), list.new(), None, None),
     )
     let Window(
         epoch,
@@ -217,7 +221,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         mut outgoing,
         mut output,
         seed.clock,
-        Batch(2u64, Holder, 0u64, take groups, list.new(), list.new(), list.new(), None),
+        Batch(2u64, Holder, 0u64, take groups, list.new(), list.new(), list.new(), None, None),
     )
     for expected in [(0u32, 65u8), (1u32, 66u8), (2u32, 65u8)] {
         if result.unwrap(channel.receive(seed.inspected)) != expected {
@@ -235,7 +239,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         mut outgoing,
         mut output,
         seed.clock,
-        Batch(2u64, Holder, 0u64, take repair, take replies, list.new(), list.new(), None),
+        Batch(2u64, Holder, 0u64, take repair, take replies, list.new(), list.new(), None, None),
     )
     let Subscribe(
         once,
@@ -272,7 +276,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         mut outgoing,
         mut output,
         seed.clock,
-        Batch(2u64, Holder, 0u64, take image, list.new(), list.new(), list.new(), None),
+        Batch(2u64, Holder, 0u64, take image, list.new(), list.new(), list.new(), None, None),
     )
     let Unsubscribe(
         ended,
@@ -451,6 +455,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
             [runner.Done(stream: head.stream, p: head.p, outcome: Returned(b""))],
             list.new(),
             list.new(),
+            None,
             None,
         ),
     )
@@ -767,7 +772,17 @@ fn bookmark_peer(take seed: BookmarkPeer) waits {
                 mut writer,
                 mut out,
                 seed.clock,
-                Batch(11u64, Reader, 8u64, list.new(), list.new(), list.new(), list.new(), None),
+                Batch(
+                    11u64,
+                    Reader,
+                    8u64,
+                    list.new(),
+                    list.new(),
+                    list.new(),
+                    list.new(),
+                    None,
+                    None,
+                ),
             )
         }
         if index == 3u64 {
@@ -939,7 +954,7 @@ fn changed_peer(take seed: ChangedPeer) waits {
             mut outgoing,
             mut output,
             seed.clock,
-            Batch(1u64, Holder, 0u64, take groups, list.new(), list.new(), list.new(), None),
+            Batch(1u64, Holder, 0u64, take groups, list.new(), list.new(), list.new(), None, None),
         )
         list.push(mut ids, id)
     }
@@ -953,7 +968,7 @@ fn changed_peer(take seed: ChangedPeer) waits {
         mut outgoing,
         mut output,
         seed.clock,
-        Batch(2u64, Holder, 0u64, take only_b, list.new(), list.new(), list.new(), None),
+        Batch(2u64, Holder, 0u64, take only_b, list.new(), list.new(), list.new(), None, None),
     )
     let mut only_a: List[runner.Group] = list.new()
     list.push(
@@ -964,7 +979,7 @@ fn changed_peer(take seed: ChangedPeer) waits {
         mut outgoing,
         mut output,
         seed.clock,
-        Batch(3u64, Holder, 0u64, take only_a, list.new(), list.new(), list.new(), None),
+        Batch(3u64, Holder, 0u64, take only_a, list.new(), list.new(), list.new(), None, None),
     )
     let Subscribe(
         over,
@@ -1012,7 +1027,7 @@ fn changed_peer(take seed: ChangedPeer) waits {
         mut outgoing,
         mut output,
         seed.clock,
-        Batch(3u64, Holder, 0u64, take before, list.new(), list.new(), list.new(), None),
+        Batch(3u64, Holder, 0u64, take before, list.new(), list.new(), list.new(), None, None),
     )
     result.unwrap(channel.receive(seed.go))
     event_client_send(
@@ -1054,7 +1069,7 @@ fn changed_peer(take seed: ChangedPeer) waits {
         mut outgoing,
         mut output,
         seed.clock,
-        Batch(6u64, Reader, 0u64, take repair, list.new(), list.new(), list.new(), None),
+        Batch(6u64, Reader, 0u64, take repair, list.new(), list.new(), list.new(), None, None),
     )
     result.unwrap(channel.receive(seed.go))
     event_client_send(
@@ -1356,12 +1371,7 @@ fn cut_peer(take job: CutPeer) waits {
             let mut answer: Bytes = list.new()
             result.unwrap(std.codec.encode(codec, mut answer, Ok(9u8)))
             list.push(mut local, runner.LocalDone(id: item.id, outcome: Returned(take answer)))
-            event_client_send(
-                mut w,
-                mut out,
-                server.clock,
-                Batch(1u64, Holder, 0u64, list.new(), list.new(), take local, list.new(), None),
-            )
+            event_client_send(mut w, mut out, server.clock, reply_batch(list.new(), take local))
             return
         }
         if let Unanswered = server.point {
@@ -1390,12 +1400,7 @@ fn cut_peer(take job: CutPeer) waits {
                 mut done,
                 runner.Done(stream: item.stream, p: item.p, outcome: Returned(b"\x09")),
             )
-            event_client_send(
-                mut w,
-                mut out,
-                server.clock,
-                Batch(1u64, Holder, 0u64, list.new(), take done, list.new(), list.new(), None),
-            )
+            event_client_send(mut w, mut out, server.clock, reply_batch(take done, list.new()))
             if connection_no == 2u64 {
                 return
             }
@@ -1435,7 +1440,7 @@ fn cut_peer(take job: CutPeer) waits {
             mut w,
             mut out,
             server.clock,
-            Batch(1u64, Holder, 0u64, list.new(), take done, take local, list.new(), None),
+            Batch(1u64, Holder, 0u64, list.new(), take done, take local, list.new(), None, None),
         )
         return
     }
@@ -1705,16 +1710,7 @@ fn start_peer(take job: StartPeer) waits {
                             mut w,
                             mut out,
                             server.clock,
-                            Batch(
-                                1u64,
-                                Holder,
-                                0u64,
-                                list.new(),
-                                take done,
-                                list.new(),
-                                list.new(),
-                                None,
-                            ),
+                            reply_batch(take done, list.new()),
                         )
                         seen += 1u64
                     }
@@ -2117,16 +2113,7 @@ fn tls_peer(take job: TlsPeer) waits {
                         mut w,
                         mut out,
                         server.clock,
-                        Batch(
-                            1u64,
-                            Holder,
-                            0u64,
-                            list.new(),
-                            take done,
-                            list.new(),
-                            list.new(),
-                            None,
-                        ),
+                        reply_batch(take done, list.new()),
                     )
                     return
                 },

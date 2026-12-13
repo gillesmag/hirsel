@@ -1445,7 +1445,7 @@ fn wire_carries_complete(f: Frame, tapes: List[OwedGroup]) -> bool noalloc {
             return true
         }
     }
-    if let Batch(_, _, _, groups, _, _, _, _) = f {
+    if let Batch(_, _, _, groups, _, _, _, _, _) = f {
         for group in groups {
             if let Complete(..) = group {
                 return true

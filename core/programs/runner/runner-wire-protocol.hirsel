@@ -116,6 +116,11 @@ pub type QueuePlacementStatus: codec + send =
     | TooEarly(u64)
     | QueueCapacity(u64, u64, u64)
 
+pub type Round: codec + send {
+    advances: List[(u64, Option[u64])],
+    due: List[u32],
+}
+
 pub type QueueLimits: codec + shareable + send {
     item_bytes: u32,
     positions: u32,
@@ -152,6 +157,7 @@ pub type Frame: codec + send =
         List[LocalDone],
         List[QueueReply],
         Option[CallCredit],
+        Option[Round],
     )
     | Ended(u32, Outcome)
     | Reset(u64, Server, u64, List[Done], List[LocalDone], List[QueueReply])
@@ -189,15 +195,37 @@ const POSITION_BYTES: u64 = 28u64
 
 const WELCOME_HEADER_BYTES: u64 = 125u64
 
-const BATCH_HEADER_BYTES: u64 = 44u64
+const BATCH_HEADER_BYTES: u64 = 48u64
 
 const CALL_CREDIT_BYTES: u64 = 28u64
+
+const ROUND_HEADER_BYTES: u64 = 8u64
+
+const ROUND_ADVANCE_BYTES: u64 = 12u64
+
+const ROUND_TERMINAL_BYTES: u64 = 8u64
+
+const ROUND_DUE_BYTES: u64 = 4u64
 
 fn wire_optional_credit_bytes(credit: Option[CallCredit]) -> u64 noalloc {
     match credit {
         Some(_) => CALL_CREDIT_BYTES,
         None => 0u64,
     }
+}
+
+fn wire_round_bytes(round: Option[Round]) -> u64 noalloc {
+    let Some(r) = round else {
+        return 0u64
+    }
+    let mut size = ROUND_HEADER_BYTES + ROUND_DUE_BYTES * list.len(r.due)
+    for (_, terminal) in r.advances {
+        size += ROUND_ADVANCE_BYTES
+        if let Some(_) = terminal {
+            size += ROUND_TERMINAL_BYTES
+        }
+    }
+    size
 }
 
 const COMPLETE_HEADER_BYTES: u64 = 16u64
@@ -447,8 +475,10 @@ fn wire_output_size(f: Frame) -> u64 noalloc {
             local,
             queued,
             credit,
+            round,
         ) => BATCH_HEADER_BYTES
             + wire_optional_credit_bytes(credit)
+            + wire_round_bytes(round)
             + queue_reply_bytes(queued)
             + wire_groups_size(groups)
             + wire_done_bytes(done)
@@ -644,6 +674,7 @@ fn materialize_frame(take frame: Frame, tapes: List[OwedGroup]) -> Frame {
         take local,
         take queued,
         credit,
+        take round,
     ) = take frame else {
         fail("runner: group tapes outside Batch")
     }
@@ -651,7 +682,7 @@ fn materialize_frame(take frame: Frame, tapes: List[OwedGroup]) -> Frame {
     for group in tapes {
         list.push(mut groups, unpack_group(group))
     }
-    Batch(version, by, age_ms, take groups, take done, take local, take queued, credit)
+    Batch(version, by, age_ms, take groups, take done, take local, take queued, credit, take round)
 }
 
 fn put_batch_prefix(mut dst: Bytes, version: u64, by: Server, age_ms: u64) {
@@ -670,7 +701,17 @@ fn encode_published_frame(
     if list.len(tapes) == 0u64 {
         return row_frame(framing, frame)
     }
-    let Batch(version, by, age_ms, extra_groups, done, local, queued, credit) = view frame else {
+    let Batch(
+        version,
+        by,
+        age_ms,
+        extra_groups,
+        done,
+        local,
+        queued,
+        credit,
+        round,
+    ) = view frame else {
         fail("runner: group tapes outside Batch")
     }
     let size = wire_output_size(frame) + cached_groups_size(tapes)
@@ -708,6 +749,8 @@ fn encode_published_frame(
             std.codec.encode(replies, mut bytes_out, queued) ?=> |_| 1011u16
             let grant: std.codec.Codec[Option[CallCredit]] = std.codec.of()
             std.codec.encode(grant, mut bytes_out, credit) ?=> |_| 1011u16
+            let marks: std.codec.Codec[Option[Round]] = std.codec.of()
+            std.codec.encode(marks, mut bytes_out, round) ?=> |_| 1011u16
             Ok(())
         },
     )?
@@ -737,6 +780,7 @@ fn filter_output_groups(
         take local,
         take queued,
         credit,
+        take round,
     ) = take frame else {
         return None
     }
@@ -764,11 +808,22 @@ fn filter_output_groups(
         && list.len(packed_rows) == 0u64
         && list.len(local) == 0u64
         && list.len(queued) == 0u64
-        && option.is_none(credit) {
+        && option.is_none(credit)
+        && option.is_none(round) {
         return None
     }
     Some(WireOutput(
-        frame: Batch(version, by, age_ms, take held, take done, take local, take queued, credit),
+        frame: Batch(
+            version,
+            by,
+            age_ms,
+            take held,
+            take done,
+            take local,
+            take queued,
+            credit,
+            take round,
+        ),
         encoded: take packed_rows,
         tapes: take tapes,
         marks: take marks,

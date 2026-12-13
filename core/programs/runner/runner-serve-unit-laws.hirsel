@@ -466,7 +466,7 @@ fn w3_1_anonymous_welcome_funds_first_write(
             match result
                 .unwrap(wire_client.receive(mut reader, mut writer, mut outgoing, clock, Never)) {
                 Credit(..) => (),
-                Batch(_, _, _, _, take done, _, _, _) => {
+                Batch(_, _, _, _, take done, _, _, _, _) => {
                     assert(list.len(done) == 1u64 && done[0].stream == stream && done[0].p == 0u64)
                     assert(w3_1_decode_u64(clone(done[0].outcome))? == 91u64)
                     break
@@ -560,7 +560,7 @@ fn w3_1_call_sync(
     wire_client.send_call(conn, conn.stream, p, slot, 60000u32, take arg)
     loop {
         match wire_client.next(conn) {
-            Ok(Batch(_, _, _, _, done, _, _, _)) => {
+            Ok(Batch(_, _, _, _, done, _, _, _, _)) => {
                 for item in done {
                     if item.p == p {
                         return w3_1_decode_u64(clone(item.outcome))
@@ -649,7 +649,7 @@ fn w3_1_send_ordered(
 fn w3_1_await_ordered(conn: wire_client.Conn, position: u64) -> Result[u64, String] waits {
     loop {
         match wire_client.next(conn) {
-            Ok(Batch(_, _, _, _, _, _, qreplies, _)) => {
+            Ok(Batch(_, _, _, _, _, _, qreplies, _, _)) => {
                 for r in qreplies {
                     if r.position == position {
                         return match clone(r.result) {
@@ -911,7 +911,7 @@ fn w3_1_full_head_inbox_backpressure_drain(
         let mut got_u1 = 0u64
         while got_q1 < 4u64 || got_u1 < 4u64 {
             match wire_client.next(c1) {
-                Ok(Batch(_, _, _, _, done, _, qreplies, _)) => {
+                Ok(Batch(_, _, _, _, done, _, qreplies, _, _)) => {
                     for d in done {
                         let _ = w3_1_decode_u64(clone(d.outcome))?
                         got_u1 += 1u64
@@ -934,7 +934,7 @@ fn w3_1_full_head_inbox_backpressure_drain(
         let mut got_u2 = 0u64
         while got_q2 < 4u64 || got_u2 < 4u64 {
             match wire_client.next(c2) {
-                Ok(Batch(_, _, _, _, done, _, qreplies, _)) => {
+                Ok(Batch(_, _, _, _, done, _, qreplies, _, _)) => {
                     for d in done {
                         let _ = w3_1_decode_u64(clone(d.outcome))?
                         got_u2 += 1u64
@@ -1236,7 +1236,7 @@ fn w3_1_await_sub_row(
     let want_val = Some(w3_1_u64_arg(want_value))
     loop {
         match wire_client.next(conn) {
-            Ok(Batch(_, _, _, take groups, _, _, _, _)) => {
+            Ok(Batch(_, _, _, take groups, _, _, _, _, _)) => {
                 let mut saw_complete = false
                 for done_sub in runner.complete_subs(groups) {
                     if done_sub == sub {
@@ -1677,7 +1677,7 @@ fn w3_1_local_call_sync(
     wire_client.try_send_local(conn, id, slot, 60000u32, take arg) ?=> |_| "try_send_local failed"
     loop {
         match wire_client.next(conn) {
-            Ok(Batch(_, _, _, _, _, local_done, _, _)) => {
+            Ok(Batch(_, _, _, _, _, local_done, _, _, _)) => {
                 for item in local_done {
                     if item.id == id {
                         return w3_1_decode_u64(clone(item.outcome))

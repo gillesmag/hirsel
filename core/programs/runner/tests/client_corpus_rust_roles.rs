@@ -41,6 +41,7 @@ pub fn entry_validators_follow_the_entry_variant() -> Law {
             Vec::new(),
             Vec::new(),
             None,
+            None,
         ))?;
         require(
             peer.page()?
@@ -60,6 +61,7 @@ pub fn entry_validators_follow_the_entry_variant() -> Law {
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            None,
             None,
         ))?;
         require(
@@ -89,6 +91,7 @@ pub fn entry_validators_follow_the_entry_variant() -> Law {
         Vec::new(),
         Vec::new(),
         Vec::new(),
+        None,
         None,
     ))?;
     peer.page()?;
@@ -190,7 +193,7 @@ pub(super) fn call_routes(file: &Path) -> Law {
                     p: item.p,
                     outcome: outcome.clone(),
                 };
-                Frame::Batch(1, Server::Holder, 0, Vec::new(), vec![done], Vec::new(), Vec::new(), None)
+                Frame::Batch(1, Server::Holder, 0, Vec::new(), vec![done], Vec::new(), Vec::new(), None, None)
             }
             Some("LocalItem") => {
                 let [CallStart::LocalStart(n, item)] = stream.as_slice() else {
@@ -204,7 +207,7 @@ pub(super) fn call_routes(file: &Path) -> Law {
                     id: item.id,
                     outcome: outcome.clone(),
                 };
-                Frame::Batch(1, Server::Holder, 0, Vec::new(), Vec::new(), vec![done], Vec::new(), None)
+                Frame::Batch(1, Server::Holder, 0, Vec::new(), Vec::new(), vec![done], Vec::new(), None, None)
             }
             _ => return Err("unknown wire list".into()),
         };

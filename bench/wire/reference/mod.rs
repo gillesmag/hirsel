@@ -516,6 +516,7 @@ impl Head {
                     vec![],
                     vec![],
                     None,
+                    None,
                 )) {
                     return false;
                 }
@@ -543,6 +544,7 @@ impl Head {
                     done,
                     vec![],
                     vec![],
+                    None,
                     None,
                 ))
             } else {
@@ -934,7 +936,7 @@ async fn session(
                 row = refusals.recv() => {
                     let Some(HeldRefusal { done, unit }) = row else { return Ok(1008); };
                     drop(unit);
-                    writer.send(Message::Binary(codec::encode(&Frame::Batch(last_version, Server::Holder, 0, vec![], vec![done], vec![], vec![], None)).into())).await?;
+                    writer.send(Message::Binary(codec::encode(&Frame::Batch(last_version, Server::Holder, 0, vec![], vec![done], vec![], vec![], None, None)).into())).await?;
                     continue;
                 }
             };

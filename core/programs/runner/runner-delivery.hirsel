@@ -71,7 +71,17 @@ fn materialize_outcomes(take frame: Frame, take packed: List[EncodedDone]) -> Fr
     if list.len(packed) == 0u64 {
         return take frame
     }
-    let Batch(version, by, age_ms, take groups, _, take local, _, credit) = take frame else {
+    let Batch(
+        version,
+        by,
+        age_ms,
+        take groups,
+        _,
+        take local,
+        _,
+        credit,
+        take round,
+    ) = take frame else {
         fail("runner: packed outcomes outside Batch")
     }
     Batch(
@@ -83,6 +93,7 @@ fn materialize_outcomes(take frame: Frame, take packed: List[EncodedDone]) -> Fr
         take local,
         list.new(),
         credit,
+        take round,
     )
 }
 
@@ -175,11 +186,12 @@ fn append_receipt_frame(
     frame: Frame,
     rows: List[EncodedDone],
 ) -> Result[(), std.wsock.Error] {
-    let Batch(version, by, age_ms, _, _, local, queued, credit) = view frame else {
+    let Batch(version, by, age_ms, _, _, local, queued, credit, round) = view frame else {
         fail("runner: packed outcomes outside Batch")
     }
     let size = BATCH_HEADER_BYTES
         + wire_optional_credit_bytes(credit)
+        + wire_round_bytes(round)
         + wire_local_done_bytes(local)
         + queue_reply_bytes(queued)
         + encoded_done_bytes(rows)
@@ -203,6 +215,8 @@ fn append_receipt_frame(
             std.codec.encode(ordered, mut dst, queued) ?=> |_| 1011u16
             let grant: std.codec.Codec[Option[CallCredit]] = std.codec.of()
             std.codec.encode(grant, mut dst, credit) ?=> |_| 1011u16
+            let marks: std.codec.Codec[Option[Round]] = std.codec.of()
+            std.codec.encode(marks, mut dst, round) ?=> |_| 1011u16
             Ok(())
         },
     )

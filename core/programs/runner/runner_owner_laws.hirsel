@@ -444,7 +444,7 @@ fn room_law_reached_barrier(connection: wire_client.Conn, c: Clock) -> bool wait
     wire_client.send_call(connection, stream, 0u64, 1u32, 2000u32, b"\x05\x00\x00\x00")
     for _ in 0 .. 8u64 {
         match wire_client.next(connection) {
-            Ok(Batch(_, _, _, _, done, _, _, _)) => {
+            Ok(Batch(_, _, _, _, done, _, _, _, _)) => {
                 for answer in done {
                     if answer.stream == stream && answer.p == 0u64 {
                         return match answer.outcome {

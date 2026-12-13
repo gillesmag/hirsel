@@ -2,7 +2,7 @@ use hirsel_wire_bench::Result;
 use hirsel_wire_bench::codec::{
     self, Bad, CallCredit, Caller, Done, Entry, Fault, Frame, Freshness, Group, GroupEvent,
     LocalDone, LocalItem, Outcome, Part, Position, Recovery, Refusal, ReplyOver, Room,
-    RoomFullReason, RoomUpdate, Row, Server, StoreId, StreamId, Want, WindowWant,
+    RoomFullReason, RoomUpdate, Round, Row, Server, StoreId, StreamId, Want, WindowWant,
 };
 
 const N: u32 = 0x01020304;
@@ -206,6 +206,7 @@ fn frame(name: &str) -> Frame {
                 result: codec::QueueResult::Decided(Outcome::Returned(bytes("aabb"))),
             }],
             (name == "ordered_decision_credit").then_some(GRANT),
+            None,
         ),
         "credit" => Frame::Credit(9, GRANT),
         "window_refused" => Frame::WindowRefused(9, 513, 512),
@@ -227,6 +228,7 @@ fn frame(name: &str) -> Frame {
                 outcome: Outcome::Returned(bytes("aabb")),
             }],
             vec![],
+            None,
             None,
         ),
         "subscribe_trace" => Frame::Subscribe(
@@ -324,6 +326,7 @@ fn frame(name: &str) -> Frame {
             vec![],
             vec![],
             None,
+            None,
         ),
         "row" | "viewer_update" => Frame::Batch(
             V,
@@ -334,8 +337,23 @@ fn frame(name: &str) -> Frame {
             vec![],
             vec![],
             None,
+            None,
         ),
-        "batch_empty" => Frame::Batch(V, Server::Reader, AGE, vec![], vec![], vec![], vec![], None),
+        "batch_empty" => Frame::Batch(V, Server::Reader, AGE, vec![], vec![], vec![], vec![], None, None),
+        "batch_round" => Frame::Batch(
+            V,
+            Server::Reader,
+            AGE,
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            None,
+            Some(Round {
+                advances: vec![(0x1112131415161718, Some(0x2122232425262728)), (0x3132333435363738, None)],
+                due: vec![0x51525354],
+            }),
+        ),
         "empty_initial" => Frame::Batch(
             V,
             Server::Reader,
@@ -344,6 +362,7 @@ fn frame(name: &str) -> Frame {
             vec![],
             vec![],
             vec![],
+            None,
             None,
         ),
         "caller_update" => Frame::Batch(
@@ -354,6 +373,7 @@ fn frame(name: &str) -> Frame {
             vec![done()],
             vec![],
             vec![],
+            None,
             None,
         ),
         "event_delta" => Frame::Batch(
@@ -379,6 +399,7 @@ fn frame(name: &str) -> Frame {
             vec![],
             vec![],
             None,
+            None,
         ),
         "delta_then_complete" => Frame::Batch(
             V,
@@ -392,6 +413,7 @@ fn frame(name: &str) -> Frame {
             vec![],
             vec![],
             None,
+            None,
         ),
         "full_board" => Frame::Batch(
             V,
@@ -401,6 +423,7 @@ fn frame(name: &str) -> Frame {
             vec![],
             vec![],
             vec![],
+            None,
             None,
         ),
         "slot_move" => Frame::Batch(
@@ -428,6 +451,7 @@ fn frame(name: &str) -> Frame {
             vec![],
             vec![],
             None,
+            None,
         ),
         "reset_empty" => Frame::Reset(V, Server::Holder, 0, vec![], vec![], vec![]),
         "done_refused_budget" => Frame::Reset(
@@ -446,6 +470,7 @@ fn frame(name: &str) -> Frame {
             vec![budget_refusal()],
             vec![],
             vec![],
+            None,
             None,
         ),
         "reset_one_refusal" => Frame::Reset(
@@ -558,7 +583,7 @@ fn frame_vectors_match_w3a_and_decode_strictly() -> Result<()> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../core/programs/runner/frame-vectors.json");
     let fixtures: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
-    assert_eq!(codec::SUBPROTOCOL, "hirsel.15");
+    assert_eq!(codec::SUBPROTOCOL, "hirsel.16");
     assert!(
         fixtures["contract"]
             .as_str()

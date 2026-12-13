@@ -216,7 +216,7 @@ pub fn publish(
             ..,
         ) if version < images.version => Error(Protocol("reset version decreased")),
         Ended(id, _) if id >= images.next_sub => Error(Protocol("unknown subscription instance")),
-        Batch(version, _, _, take groups, take done, take local, _, _) => {
+        Batch(version, _, _, take groups, take done, take local, _, _, _) => {
             let reply = inspect_replies(select, take done, take local)?
             let events = validate_groups(images, groups)?
             apply(mut images, version, take groups)

@@ -143,7 +143,7 @@ fn call_window_codec_range() -> Result[(), String] {
         Some(
             operator.OutOfRange(key, value: 4294967296u64, max: 4294967295u64, ..),
         ) if key == "place.call_window.calls" => Ok(()),
-        _ => Error("a share count wider than the hirsel.15 field must refuse"),
+        _ => Error("a share count wider than the hirsel.16 field must refuse"),
     }
 }
 
@@ -1408,16 +1408,7 @@ fn reclaim_law_calls(mut b: ReclaimLawPeer, clock: Clock, initial: CallCredit) -
                 Credit(epoch, current) if epoch == b.epoch => {
                     grant = reclaim_law_credit(grant, current, next)
                 },
-                Batch(
-                    _,
-                    _,
-                    _,
-                    _,
-                    rows,
-                    local,
-                    _,
-                    credit,
-                ) if list.len(rows) == 1u64 && list.len(local) == 0u64 => {
+                Batch(_, _, _, _, rows, local, _, credit, ..) if one_stream_row(rows, local) => {
                     if let Some(current) = credit {
                         grant = reclaim_law_credit(grant, current, next)
                     }
@@ -1438,6 +1429,10 @@ fn reclaim_law_calls(mut b: ReclaimLawPeer, clock: Clock, initial: CallCredit) -
             }
         }
     }
+}
+
+fn one_stream_row(rows: List[Done], local: List[LocalDone]) -> bool {
+    list.len(rows) == 1u64 && list.len(local) == 0u64
 }
 
 type ReclaimLawEnd: key + send = Forfeits | Expires | Leaves

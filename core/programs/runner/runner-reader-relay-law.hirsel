@@ -967,7 +967,7 @@ fn test_reader_b_l2_outcome_with_its_state(
         Subscribe(1u32, 0u32, no_arg(), None, None, None),
     )
     let Ok(
-        Batch(v0, Reader, _, g0, _, _, _, _),
+        Batch(v0, Reader, _, g0, _, _, _, _, _),
     ) = wire_client.receive(mut input, mut writer_s, mut out, time, At(time, due)) else {
         fail("B-L2: Follower query did not serve initial Complete from Reader")
     }
@@ -988,7 +988,7 @@ fn test_reader_b_l2_outcome_with_its_state(
         ) = wire_client.receive(mut input, mut writer_s, mut out, time, At(time, due)) else {
             fail("B-L2: Primary query never delivered Complete")
         }
-        if let Batch(_, _, _, gs, _, _, _, _) = f {
+        if let Batch(_, _, _, gs, _, _, _, _, _) = f {
             for g in gs {
                 if let Complete(2u32, _, _) = g {
                     primary_ready = true
@@ -1015,7 +1015,7 @@ fn test_reader_b_l2_outcome_with_its_state(
         let Ok(take f) = relay_law_next(mut pre, mut input, mut writer_s, mut out, time, due) else {
             fail("B-L2: closed before R4 Done arrived")
         }
-        if let Batch(v, by, _, gs, ds, _, _, _) = take f {
+        if let Batch(v, by, _, gs, ds, _, _, _, _) = take f {
             let _ = relay_law_apply_groups(mut image, gs, 1u32)
             for d in ds {
                 if d.stream == stream && d.p == 0u64 {
@@ -1299,7 +1299,7 @@ fn test_reader_b_l2_outcome_with_its_state(
         Subscribe(1u32, 0u32, no_arg(), None, None, None),
     )
     let Ok(
-        Batch(sv0, Reader, _, _, _, _, _, _),
+        Batch(sv0, Reader, _, _, _, _, _, _, _),
     ) = wire_client.receive(
         mut s_in,
         mut s_out_w,
@@ -1361,7 +1361,7 @@ fn test_reader_b_l2_outcome_with_its_state(
             ) else {
                 fail("B-L2 R5: background write did not reply")
             }
-            if let Batch(_, _, _, _, ds, _, _, _) = take f {
+            if let Batch(_, _, _, _, ds, _, _, _, _) = take f {
                 for d in ds {
                     if d.stream == bg_stream && d.p == bg_p {
                         let _ = relay_law_decode_count(d.outcome)
@@ -1409,7 +1409,7 @@ fn test_reader_b_l2_outcome_with_its_state(
                 }
                 reset_v = rv
             },
-            Batch(bv, _, _, _, ds, _, _, _) if list.len(ds) != 0u64 => {
+            Batch(bv, _, _, _, ds, _, _, _, _) if list.len(ds) != 0u64 => {
                 let kind = match view ds[0u64].outcome {
                     Returned(_) => "Returned",
                     InDoubt => "InDoubt",
@@ -1480,7 +1480,7 @@ fn test_reader_b_l2_outcome_with_its_state(
         Subscribe(1u32, 0u32, no_arg(), None, None, None),
     )
     let Ok(
-        Batch(rv_after, _, _, rg_after, _, _, _, _),
+        Batch(rv_after, _, _, rg_after, _, _, _, _, _),
     ) = wire_client.receive(
         mut r_in,
         mut r_out_w,
@@ -1768,7 +1768,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
     )
     let mut a_count = 0u64
     for take f in take a_pre {
-        if let Batch(_, _, _, _, ds, _, _, _) = take f {
+        if let Batch(_, _, _, _, ds, _, _, _, _) = take f {
             for d in ds {
                 if d.stream == a_stream && d.p == 0u64 {
                     a_count = relay_law_decode_count(d.outcome)
@@ -1782,7 +1782,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
         ) = wire_client.receive(mut a_in, mut a_out, mut a_pack, time, At(time, due)) else {
             fail("B-L4: anonymous relayed write call did not reply")
         }
-        if let Batch(_, _, _, _, ds, _, _, _) = take f {
+        if let Batch(_, _, _, _, ds, _, _, _, _) = take f {
             for d in ds {
                 if d.stream == a_stream && d.p == 0u64 {
                     a_count = relay_law_decode_count(d.outcome)
@@ -1838,7 +1838,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
     )
     let mut c1_count = 0u64
     for take f in take c1_pre {
-        if let Batch(_, _, _, _, ds, _, _, _) = take f {
+        if let Batch(_, _, _, _, ds, _, _, _, _) = take f {
             for d in ds {
                 if d.stream == c_stream && d.p == 0u64 {
                     c1_count = relay_law_decode_count(d.outcome)
@@ -1852,7 +1852,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
         ) = wire_client.receive(mut c_in, mut c_out, mut c_pack, time, At(time, due)) else {
             fail("B-L4: first named write did not reply")
         }
-        if let Batch(_, _, _, _, ds, _, _, _) = take f {
+        if let Batch(_, _, _, _, ds, _, _, _, _) = take f {
             for d in ds {
                 if d.stream == c_stream && d.p == 0u64 {
                     c1_count = relay_law_decode_count(d.outcome)
@@ -1905,7 +1905,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
     )
     let mut dup_count = 0u64
     for take f in take dup_pre {
-        if let Batch(_, _, _, _, ds, _, _, _) = take f {
+        if let Batch(_, _, _, _, ds, _, _, _, _) = take f {
             for d in ds {
                 if d.stream == c_stream && d.p == 0u64 {
                     dup_count = relay_law_decode_count(d.outcome)
@@ -1919,7 +1919,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
         ) = wire_client.receive(mut c_in, mut c_out, mut c_pack, time, At(time, due)) else {
             fail("B-L4: retried write across fresh leg did not reply")
         }
-        if let Batch(_, _, _, _, ds, _, _, _) = take f {
+        if let Batch(_, _, _, _, ds, _, _, _, _) = take f {
             for d in ds {
                 if d.stream == c_stream && d.p == 0u64 {
                     dup_count = relay_law_decode_count(d.outcome)
@@ -1945,7 +1945,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
     )
     let mut c2_count = 0u64
     for take f in take c2_pre {
-        if let Batch(_, _, _, _, ds, _, _, _) = take f {
+        if let Batch(_, _, _, _, ds, _, _, _, _) = take f {
             for d in ds {
                 if d.stream == c_stream && d.p == 1u64 {
                     c2_count = relay_law_decode_count(d.outcome)
@@ -1959,7 +1959,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
         ) = wire_client.receive(mut c_in, mut c_out, mut c_pack, time, At(time, due)) else {
             fail("B-L4: second named write on leg 2 did not reply")
         }
-        if let Batch(_, _, _, _, ds, _, _, _) = take f {
+        if let Batch(_, _, _, _, ds, _, _, _, _) = take f {
             for d in ds {
                 if d.stream == c_stream && d.p == 1u64 {
                     c2_count = relay_law_decode_count(d.outcome)
@@ -2017,7 +2017,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
             Error(Protocol(1008u16)) => {
                 got_1008 = true
             },
-            Ok(Batch(_, _, _, _, ds, _, _, _)) if list.len(ds) != 0u64 => {
+            Ok(Batch(_, _, _, _, ds, _, _, _, _)) if list.len(ds) != 0u64 => {
                 fail("B-L4: mismatched Caller write leg dispatched a call")
             },
             Ok(_) => (),
@@ -2060,7 +2060,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
         Subscribe(1u32, 0u32, no_arg(), None, None, None),
     )
     let Ok(
-        Batch(_, _, _, vg, _, _, _, _),
+        Batch(_, _, _, vg, _, _, _, _, _),
     ) = wire_client.receive(mut v_in, mut v_out, mut v_pack, time, At(time, due)) else {
         fail("B-L4: verification query failed")
     }

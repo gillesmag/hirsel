@@ -866,7 +866,7 @@ fn http_law_wire(
     wire_client.send_call(s, stream, p, index, deadline_ms, clone(data))
     loop {
         match result.unwrap(wire_client.next(s)) {
-            Batch(_, _, _, _, take outcomes, _, _, _) => {
+            Batch(_, _, _, _, take outcomes, _, _, _, _) => {
                 for row in outcomes {
                     if row.stream == stream && row.p == p {
                         return clone(row.outcome)

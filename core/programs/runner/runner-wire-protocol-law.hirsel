@@ -26,9 +26,29 @@ fn frame_sizer_matches_vectors() -> Result[(), u64] {
         list.new(),
         list.new(),
         None,
+        None,
     ))
-    if size != 92u64 {
+    if size != 96u64 {
         return Error(size)
+    }
+    let mut advances: List[(u64, Option[u64])] = list.new()
+    list.push(mut advances, (3u64, Some(9u64)))
+    list.push(mut advances, (4u64, None))
+    let mut due: List[u32] = list.new()
+    list.push(mut due, 7u32)
+    let rounded = wire_output_size(Batch(
+        0x6162636465666768u64,
+        Holder,
+        0u64,
+        list.new(),
+        list.new(),
+        list.new(),
+        list.new(),
+        None,
+        Some(Round(advances: take advances, due: take due)),
+    ))
+    if rounded != 92u64 {
+        return Error(rounded)
     }
     if !runner_wire.law_frame_vectors() {
         return Error(0u64)
@@ -268,7 +288,7 @@ fn protocol_exchange(
     }
     let mut owner = task.spawn(tasks, bytes allowance, take job, protocol_serve)
     let expected = if current {
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.15\r\n\r\n"
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.16\r\n\r\n"
     } else if answer == Revision {
         b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel\r\n\r\n\x88\x0e\x11\x35WireRevision"
     } else {
@@ -369,8 +389,8 @@ fn previous_batch_revision_closes_before_welcome(
     random: Random,
     network: Net,
 ) -> Result[(), ()] waits {
-    if protocol_exchange(tasks, clock, random, network, b"hirsel.14, hirsel", Revision, false)
-        && protocol_exchange(tasks, clock, random, network, b"hirsel.14", BadRequest, false) {
+    if protocol_exchange(tasks, clock, random, network, b"hirsel.15, hirsel", Revision, false)
+        && protocol_exchange(tasks, clock, random, network, b"hirsel.15", BadRequest, false) {
         Ok(())
     } else {
         Error(())
@@ -389,7 +409,7 @@ fn test_refuse_future_bookmark(
         ResetBookmark(0u64, 1u32, 0u64),
         ResetBookmark(1u64, 0u32, 0u64),
     ] {
-        if !protocol_exchange(tasks, clock, random, network, b"hirsel.15", bookmark, false) {
+        if !protocol_exchange(tasks, clock, random, network, b"hirsel.16", bookmark, false) {
             return Error(())
         }
     }
@@ -406,11 +426,11 @@ fn test_upgrade_protocol(
     let cases: List[
         (Bytes, ProtocolAnswer),
     ] = [
-        (b"hirsel.1, hirsel.15, hirsel.2", Current),
-        (b"hirsel.15, hirsel.2", Current),
-        (b"hirsel.2, hirsel.15", Current),
-        (b"hirsel.15, hirsel", Current),
-        (b"hirsel, hirsel.15", Current),
+        (b"hirsel.1, hirsel.16, hirsel.2", Current),
+        (b"hirsel.16, hirsel.2", Current),
+        (b"hirsel.2, hirsel.16", Current),
+        (b"hirsel.16, hirsel", Current),
+        (b"hirsel, hirsel.16", Current),
         (b"hirsel.13, hirsel", Revision),
         (b"hirsel.11, hirsel", Revision),
         (b"hirsel", Revision),
@@ -430,7 +450,7 @@ fn test_upgrade_protocol(
             return Error((false, i))
         }
     }
-    if !protocol_exchange(tasks, clock, random, network, b"hirsel.15", Current, true) {
+    if !protocol_exchange(tasks, clock, random, network, b"hirsel.16", Current, true) {
         return Error((true, 0u64))
     }
     Ok(())
@@ -836,7 +856,7 @@ fn placed_call_trial(tasks: Tasks, early: bool) waits {
         let unit = placed_call_unit(mut owner_in, mut front, session)
         received = placed_call_deliver(mut front, mut peer, take unit)
     }
-    let Batch(_, _, _, _, done, local, _, _) = received else {
+    let Batch(_, _, _, _, done, local, _, _, _) = received else {
         fail("expected the compute reply")
     }
     assert(list.len(done) == 1u64 && list.len(local) == 0u64)

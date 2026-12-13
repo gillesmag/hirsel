@@ -62,7 +62,7 @@ type D: send {
 
 fn initial(cn: wire_client.Conn, sub: u32, rows: u64) -> () waits {
     match wire_client.next(cn) {
-        Ok(Batch(_, _, _, take groups, _, _, _, _)) => {
+        Ok(Batch(_, _, _, take groups, _, _, _, _, _)) => {
             let complete = runner.complete_subs(groups)
             let got = runner.publication_rows(take groups)
             if list.len(complete) != 1u64 || complete[0u64] != sub || list.len(got) != rows {

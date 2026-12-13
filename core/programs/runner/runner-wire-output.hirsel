@@ -23,8 +23,10 @@ fn wire_output_charge(f: Frame, reserved: bool) -> u64 noalloc {
             local,
             _,
             credit,
+            round,
         ) => BATCH_HEADER_BYTES
             + wire_optional_credit_bytes(credit)
+            + wire_round_bytes(round)
             + retained_groups_charge(groups)
             + (
                 if reserved {
@@ -135,7 +137,7 @@ fn wire_funded_refusal[G: send](
     let version = s.seat.last
     wire_queue(
         mut work.state.writes.output,
-        Batch(version, Holder, 0u64, list.new(), take done, list.new(), list.new(), None),
+        Batch(version, Holder, 0u64, list.new(), take done, list.new(), list.new(), None, None),
         take marks,
         list.new(),
     )
@@ -157,7 +159,7 @@ fn wire_row(
     list.push(mut marks, WireMark(kind: Unit(clone(key)), credit: take credit))
     wire_queue(
         mut work.state.writes.output,
-        Batch(version, Holder, 0u64, list.new(), take done, list.new(), list.new(), None),
+        Batch(version, Holder, 0u64, list.new(), take done, list.new(), list.new(), None, None),
         take marks,
         list.new(),
     )
@@ -190,7 +192,7 @@ fn wire_funded_local[G: send](
     list.push(mut marks, WireMark(kind: LocalUnit(id), credit: take credit))
     wire_queue(
         mut work.state.writes.output,
-        Batch(s.seat.last, Holder, 0u64, list.new(), list.new(), take done, list.new(), None),
+        Batch(s.seat.last, Holder, 0u64, list.new(), list.new(), take done, list.new(), None, None),
         take marks,
         list.new(),
     )
@@ -277,6 +279,7 @@ fn wire_reset_ordered[G: send](
                 _,
                 take ds,
                 take ls,
+                _,
                 _,
                 _,
             ) => (staged_done(take ds, take packed_done), take ls),
@@ -518,13 +521,24 @@ fn continue_outcomes(
             take local,
             _,
             credit,
+            take round,
         ) => (
             at,
             by,
             age_ms,
             staged_done(take stream, take packed),
             take local,
-            Batch(at, by, age_ms, take groups, list.new(), list.new(), list.new(), credit),
+            Batch(
+                at,
+                by,
+                age_ms,
+                take groups,
+                list.new(),
+                list.new(),
+                list.new(),
+                credit,
+                take round,
+            ),
         ),
         Reset(
             at,
@@ -582,7 +596,17 @@ fn continue_outcomes(
                     checked_at,
                 ),
             )
-            frame = Batch(version, by, age_ms, list.new(), list.new(), list.new(), list.new(), None)
+            frame = Batch(
+                version,
+                by,
+                age_ms,
+                list.new(),
+                list.new(),
+                list.new(),
+                list.new(),
+                None,
+                None,
+            )
             stream_rows = list.new()
             local_rows = list.new()
             group_content = list.new()
@@ -641,7 +665,18 @@ fn continuation_unit(
             _,
             _,
             credit,
-        ) => Batch(version, by, age_ms, take groups, take stream, take local, list.new(), credit),
+            take round,
+        ) => Batch(
+            version,
+            by,
+            age_ms,
+            take groups,
+            take stream,
+            take local,
+            list.new(),
+            credit,
+            take round,
+        ),
         Reset(
             version,
             by,
@@ -705,7 +740,7 @@ fn wire_take_output[G: send](s: WireSession[G], mut work: WireWork) -> Result[Op
     let complete = wire_carries_complete(f, work.state.writes.packing)
     work.state.writes.sending_complete = complete
     if let Some(_) = check {
-        if let Batch(_, _, _, _, done, local, _, _) = f {
+        if let Batch(_, _, _, _, done, local, _, _, _) = f {
             let done_rows: List[Done] = if list.len(work.state.writes.encoded) != 0u64 {
                 materialize_done(clone(work.state.writes.encoded))
             } else {
@@ -1147,6 +1182,7 @@ fn wire_stage_update_with_held[G: send](
             take done,
             take local,
             list.new(),
+            None,
             None,
         )
         list.push(

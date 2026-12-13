@@ -168,7 +168,7 @@ fn law_call_argument_bounds(
         let stream: u32 = int.narrow(n)
         let recovered = w3c_send(mut rig, stream, 0, wire_slot, clone(raw))
         let local = argument_law_local(mut rig, wire_slot + 1u32, clone(raw))
-        let Batch(at, _, _, _, _, locals, _, _) = view local else {
+        let Batch(at, _, _, _, _, locals, _, _, _) = view local else {
             fail("missing local batch")
         }
         if list.len(locals) != 1 || locals[0].id != 7 {
@@ -725,7 +725,7 @@ fn assembled_argument_transacts(
     let answer = w3c_send(mut rig, 1u32, 0u64, 4u32, clone(raw))
     let stream = w3c_stream(rig, 1u32)
     if !w3c_answer(answer, at, stream, 0u64, w3c_ok(at)) {
-        let Batch(delivery, _, _, _, done, _, _, _) = view answer else {
+        let Batch(delivery, _, _, _, done, _, _, _, _) = view answer else {
             return Error("missing Batch")
         }
         let codec: std.codec.Codec[Outcome] = std.codec.of()
@@ -870,7 +870,7 @@ fn fenced_piece_behind_bounced_answer(
     )) else {
         return Error("partial Start escaped")
     }
-    let Batch(_, _, _, _, _, _, rows, _) = queue_law_writer(mut rig) else {
+    let Batch(_, _, _, _, _, _, rows, _, _) = queue_law_writer(mut rig) else {
         return Error("answer was never handed off")
     }
     assert(list.len(rows) == 1u64 && rows[0u64].send_id == 0u64)

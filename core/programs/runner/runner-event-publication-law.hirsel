@@ -99,6 +99,7 @@ fn board_packet(
         local,
         _,
         _,
+        _,
     ) = result.unwrap(std.codec.decode(codec, body)) else {
         return Error("expected a batch")
     }

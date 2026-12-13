@@ -109,7 +109,7 @@ fn terminal_age_case(
     let mut old_end_seen = false
     for item in work.state.writes.output {
         match item.frame {
-            Batch(9u64, _, _, _, _, _, _, _) => {
+            Batch(9u64, _, _, _, _, _, _, _, _) => {
                 if item.check != Some(9u64)
                     || list.len(item.tapes) != 1u64
                     || !item.tapes[0u64].complete
@@ -216,6 +216,7 @@ fn test_repair_complete_follows_delta(
             _,
             _,
             take groups,
+            _,
             _,
             _,
             _,

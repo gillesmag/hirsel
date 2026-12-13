@@ -212,7 +212,7 @@ func roomFull(_ fixture: RoomFullCases) throws {
     guard try FrameCodec.decode(encoded) == expected, try FrameCodec.encode(expected) == encoded else {
         throw LawFailure("membership quota frame")
     }
-    try require(subprotocolName == "hirsel.15", "Swift kernel must advertise hirsel.15")
+    try require(subprotocolName == "hirsel.16", "Swift kernel must advertise hirsel.16")
     let cases = fixture.waiting
     let (want, place) = roomPlace()
     for test in cases {

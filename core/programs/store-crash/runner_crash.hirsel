@@ -505,7 +505,7 @@ fn secret_client(take d: SecretClient) -> String waits {
         )
         let ok = match runner.wire_client.next(wire) {
             Ok(
-                Batch(_, _, _, _, ds, _, _, _),
+                Batch(_, _, _, _, ds, _, _, _, _),
             ) => list.len(ds) == 1u64
                 && ds[0u64].stream == store.StreamId(t: birth, n: 7u64)
                 && ds[0u64].p == p
@@ -688,7 +688,7 @@ fn heard(
     mut t: Tally,
 ) -> bool waits {
     let (v, done) = match runner.wire_client.next(cn) {
-        Ok(Batch(version, _, _, _, take done, _, _, _)) => (version, take done),
+        Ok(Batch(version, _, _, _, take done, _, _, _, _)) => (version, take done),
         Ok(_) => {
             t.bad = "runner_crash: a frame other than a Batch"
             return false
@@ -1500,7 +1500,7 @@ fn freeze_until_stop(
     let mut abandoned = 0u64
     while let Ok(take frame) = runner.wire_client.next(connection) {
         match frame {
-            Batch(_, _, _, _, done, _, _, _) => for outcome in done {
+            Batch(_, _, _, _, done, _, _, _, _) => for outcome in done {
                 if let Abandoned = outcome.outcome {
                     abandoned += 1u64
                 } else {

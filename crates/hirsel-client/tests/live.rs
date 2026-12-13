@@ -42,7 +42,7 @@ fn accept_protocol(listener: &TcpListener, selected: &str) -> TcpStream {
         head.push(byte[0]);
     }
     let head = String::from_utf8(head).unwrap();
-    assert!(head.contains("Sec-WebSocket-Protocol: hirsel.15, hirsel\r\n"));
+    assert!(head.contains("Sec-WebSocket-Protocol: hirsel.16, hirsel\r\n"));
     let key = head
         .split("\r\n")
         .find_map(|line| line.strip_prefix("Sec-WebSocket-Key: "))
@@ -352,15 +352,15 @@ fn wait_bounds_write_and_read_under_single_deadline() {
 
 #[test]
 fn previous_revision_closes_before_welcome() {
-    assert_eq!(SUBPROTOCOL, "hirsel.15");
+    assert_eq!(SUBPROTOCOL, "hirsel.16");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = Address::parse(&format!("ws://{}/hirsel", listener.local_addr().unwrap())).unwrap();
     let server = thread::spawn(move || {
-        // A hirsel.14 server can only select the neutral token from this offer.
+        // A hirsel.15 server can only select the neutral token from this offer.
         let mut stream = accept_protocol(&listener, "hirsel");
         stream.write_all(b"\x88\x0e\x11\x35WireRevision").unwrap();
         // Selecting an unoffered revision instead violates RFC 6455 section 4.1.
-        accept_protocol(&listener, "hirsel.14");
+        accept_protocol(&listener, "hirsel.15");
     });
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut socket = WebSocket::connect(&addr, None, deadline, 65_536).unwrap();
@@ -378,7 +378,7 @@ fn previous_revision_closes_before_welcome() {
     }
     let err = WebSocket::connect(&addr, None, deadline, 65_536)
         .err()
-        .expect("hirsel.14 response must be refused");
+        .expect("hirsel.15 response must be refused");
     assert_eq!(err.code, 1007);
     server.join().unwrap();
 }

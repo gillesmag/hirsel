@@ -180,6 +180,7 @@ mod tests {
             vec![],
             vec![],
             None,
+            None,
         );
         // The answer is chosen before expiry, then waits in the outgoing queue.
         calls.settle_at_delivery(&mut frame);
@@ -200,7 +201,8 @@ mod tests {
                 }],
                 vec![],
                 vec![],
-                None
+                None,
+                None,
             )
         );
     }
@@ -243,6 +245,7 @@ mod tests {
             }],
             vec![],
             vec![],
+            None,
             None,
         );
         calls.hand_to_writer(&mut frame);

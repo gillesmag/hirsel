@@ -48,7 +48,7 @@ async fn previous_revision_gets_close_before_welcome() -> Result<()> {
     let mut request = format!("ws://{}/hirsel", listener.local_addr()?).into_client_request()?;
     request
         .headers_mut()
-        .insert("Sec-WebSocket-Protocol", "hirsel.14, hirsel".parse()?);
+        .insert("Sec-WebSocket-Protocol", "hirsel.15, hirsel".parse()?);
     let (tx, rx) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(async move {
         reference::serve(

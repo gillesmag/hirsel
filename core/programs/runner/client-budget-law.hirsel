@@ -105,7 +105,7 @@ fn budget_peer(take job: (BudgetEndpoint, Clock, bool, bool)) waits {
             mut w,
             mut out,
             c,
-            Batch(1u64, Holder, 0u64, list.new(), take replies, list.new(), list.new(), None),
+            Batch(1u64, Holder, 0u64, list.new(), take replies, list.new(), list.new(), None, None),
         )
     }
 }

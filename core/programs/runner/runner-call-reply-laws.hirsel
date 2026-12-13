@@ -62,13 +62,13 @@ fn reply_law_calls(mut rig: W3cRig, stream: u32, retry: bool) -> () waits {
     for count in [280u32, 281u32] {
         let ok = count == 280u32
         let frame = w3c_send(mut rig, stream + count, 0, 4, w3c_arg(count))
-        let Batch(_, _, _, _, rows, _, _, _) = view frame else {
+        let Batch(_, _, _, _, rows, _, _, _, _) = view frame else {
             fail("missing recovered reply")
         }
         reply_law_outcome(rows[0].outcome, ok)
         if !retry {
             let local = argument_law_local(mut rig, 5, w3c_arg(count))
-            let Batch(_, _, _, _, _, answers, _, _) = view local else {
+            let Batch(_, _, _, _, _, answers, _, _, _) = view local else {
                 fail("missing local reply")
             }
             reply_law_outcome(answers[0].outcome, ok)
@@ -473,13 +473,13 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
         for count in [280u32, 281u32] {
             if row == 7 || row == 11 {
                 let got = w3c_send(mut rig, wire_slot * 1000 + count, 0, wire_slot, w3c_arg(count))
-                let Batch(_, _, _, _, recovered, _, _, _) = view got else {
+                let Batch(_, _, _, _, recovered, _, _, _, _) = view got else {
                     fail("missing stream answer")
                 }
                 reply_law_outcome(recovered[0].outcome, count == 280)
             } else {
                 let got = argument_law_local(mut rig, wire_slot, w3c_arg(count))
-                let Batch(_, _, _, _, _, answers, _, _) = view got else {
+                let Batch(_, _, _, _, _, answers, _, _, _) = view got else {
                     fail("missing local answer")
                 }
                 reply_law_outcome(answers[0].outcome, count == 280)
@@ -843,7 +843,7 @@ fn queue_burst_count(
     let mut encoded: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut encoded, frame))
     assert(list.len(encoded) <= frame_max)
-    let Batch(_, _, _, _, _, _, take replies, _) = take frame else {
+    let Batch(_, _, _, _, _, _, take replies, _, _) = take frame else {
         return Error("the writer failed to return numbered replies")
     }
     let mut next = first
@@ -1118,7 +1118,7 @@ fn cursor_backpressure_replies(mut rig: W3cRig, first: u64) -> Result[(), String
         ?=> |code| "reply authorization closed with \(code)"
     cursor_backpressure_drain(mut rig)
     let Some(
-        Batch(_, _, _, _, _, _, replies, _),
+        Batch(_, _, _, _, _, _, replies, _, _),
     ) = wire_step(mut rig.owner, mut rig.work, WPoll(true))
         ?=> |code| "reply drain closed with \(code)" else {
         return Error("numbered replies did not reach the writer")
@@ -1267,7 +1267,7 @@ fn ordered_outrun_server_zero_1013_closes(
             ?=> |code| "wave \(wave) authorization closed with \(code)"
         cursor_backpressure_drain(mut rig)
         let Some(
-            Batch(_, _, _, _, _, _, replies, _),
+            Batch(_, _, _, _, _, _, replies, _, _),
         ) = wire_step(mut rig.owner, mut rig.work, WPoll(true))
             ?=> |code| "wave \(wave) reply drain closed with \(code)" else {
             return Error("wave \(wave) replies did not reach the writer")
@@ -1751,7 +1751,17 @@ fn wire_credit_piggybacks_on_batch_without_holding(
     list.push(
         mut rig.work.state.writes.output,
         WireOutput(
-            frame: Batch(1u64, Holder, 0u64, list.new(), list.new(), list.new(), list.new(), None),
+            frame: Batch(
+                1u64,
+                Holder,
+                0u64,
+                list.new(),
+                list.new(),
+                list.new(),
+                list.new(),
+                None,
+                None,
+            ),
             encoded: list.new(),
             tapes: list.new(),
             marks: list.new(),
@@ -1775,7 +1785,7 @@ fn wire_credit_piggybacks_on_batch_without_holding(
         )),
     )
     let Some(
-        Batch(1u64, Holder, 0u64, _, _, _, _, Some(got_raised)),
+        Batch(1u64, Holder, 0u64, _, _, _, _, Some(got_raised), _),
     ) = result.unwrap(wire_step(mut rig.owner, mut rig.work, WPoll(true))) else {
         return Error("ready non-droppable Batch did not piggyback pending Credit")
     }
@@ -1815,7 +1825,17 @@ fn wire_credit_piggybacks_on_batch_without_holding(
     list.push(
         mut rig.work.state.writes.output,
         WireOutput(
-            frame: Batch(2u64, Holder, 0u64, list.new(), list.new(), list.new(), list.new(), None),
+            frame: Batch(
+                2u64,
+                Holder,
+                0u64,
+                list.new(),
+                list.new(),
+                list.new(),
+                list.new(),
+                None,
+                None,
+            ),
             encoded: list.new(),
             tapes: list.new(),
             marks: list.new(),
@@ -1851,7 +1871,7 @@ fn wire_credit_piggybacks_on_batch_without_holding(
     assert(got_protected == protected)
     wire_sent(mut rig.owner, mut rig.work)
     let Some(
-        Batch(2u64, Holder, 0u64, _, _, _, _, None),
+        Batch(2u64, Holder, 0u64, _, _, _, _, None, _),
     ) = result.unwrap(wire_step(mut rig.owner, mut rig.work, WPoll(true))) else {
         return Error("content Batch did not follow standalone Credit")
     }
@@ -1921,7 +1941,7 @@ fn wire_credit_piggybacks_on_batch_without_holding(
         )),
     )
     let Some(
-        Batch(_, Holder, 0u64, _, _, _, replies, Some(got_ordered)),
+        Batch(_, Holder, 0u64, _, _, _, replies, Some(got_ordered), _),
     ) = result.unwrap(wire_step(mut rig.owner, mut rig.work, WPoll(true))) else {
         return Error("checked ordered Batch did not piggyback pending Credit")
     }

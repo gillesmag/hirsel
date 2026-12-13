@@ -323,7 +323,7 @@ fn absorb(
             wire_client.grant(mut c.window, epoch, value)
             return Ok(())
         },
-        Batch(_, _, _, _, _, _, _, Some(value)) => {
+        Batch(_, _, _, _, _, _, _, Some(value), _) => {
             wire_client.grant(mut c.window, c.window.epoch, value)
         },
         WindowRefused(

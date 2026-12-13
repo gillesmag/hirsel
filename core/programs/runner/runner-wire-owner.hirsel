@@ -1911,7 +1911,7 @@ fn wire_owner_send[C: send](
             let relayed = match f {
                 Welcome(_, _, grant, ..) => Some(grant),
                 Credit(_, grant) => Some(grant),
-                Batch(_, _, _, _, _, _, _, Some(grant)) => Some(grant),
+                Batch(_, _, _, _, _, _, _, Some(grant), _) => Some(grant),
                 _ => None,
             }
             if option.is_some(st.work.state.writes.reader_relay) {

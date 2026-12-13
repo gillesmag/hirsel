@@ -67,8 +67,13 @@ def delta(sub, value, rows, events):
     return u32(1) + u32(sub) + changed + seq(rows) + seq([u32(order) + blob(payload) for order, payload in events])
 
 
-def batch(groups, outcomes, version=V, local=(), ordered=(), credit=None):
-    return pack('<IQIQ', 6, version, 1, AGE) + seq(groups) + seq(outcomes) + seq(local) + seq(ordered) + optional(credit)
+def batch(groups, outcomes, version=V, local=(), ordered=(), credit=None, round=None):
+    return (pack('<IQIQ', 6, version, 1, AGE) + seq(groups) + seq(outcomes) + seq(local) + seq(ordered) + optional(credit)
+            + optional(round))
+
+
+def advance(handle, terminal):
+    return pack('<Q', handle) + optional(None if terminal is None else pack('<Q', terminal))
 
 
 def vectors():
@@ -216,14 +221,17 @@ def vectors():
         row(3, key, None), 'slot u16, key blob and None tag')
     sample = board_row(0x05060708)
     add('row', 'Row', 'row(0x05060708u32)', sample, 'slot u16, key blob, Some tag and value blob')
-    frame('batch_empty', 'batch_empty()', batch([], []), 'Batch tag, version, reader, age, four empty lists and None credit')
+    frame('batch_empty', 'batch_empty()', batch([], []), 'Batch tag, version, reader, age, four empty lists, None credit and None round')
+    frame('batch_round', 'batch_round()',
+          batch([], [], round=seq([advance(0x1112131415161718, 0x2122232425262728), advance(0x3132333435363738, None)]) + seq([u32(0x51525354)])),
+          'Round with an advance to a terminal position, an advance with no terminal and one due subscription', True)
     frame('empty_initial', 'batch_initial()', batch([complete(7, b'', [])], []),
           'one Complete group with an empty value and no rows', True)
     update = delta(7, None, [sample], [])
     frame('viewer_update', 'batch_viewer()', batch([update], []), 'one Delta group with one row and no outcomes', True)
     frame('caller_update', 'batch_caller()', batch([update], [done]), 'one Delta group with one row and one Done', True)
     local_done = u32(0) + blob(bytes.fromhex('aabb'))
-    frame('local_update', f'Batch({HV}, Reader, 0x{AGE:016x}u64, list.new(), list.new(), one(runner.LocalDone(id: 7u64, outcome: Returned(b("aabb")))), list.new(), None)',
+    frame('local_update', f'Batch({HV}, Reader, 0x{AGE:016x}u64, list.new(), list.new(), one(runner.LocalDone(id: 7u64, outcome: Returned(b("aabb")))), list.new(), None, None)',
           batch([], [], local=[pack('<Q', 7) + local_done]), 'one local outcome with no subscription or stream outcomes')
     board = complete(7, b'', [board_row(chunk) for chunk in range(1954)])
     frame('full_board', 'batch_board()', batch([board], []), 'one Complete group with 1954 rows', True)
@@ -238,10 +246,10 @@ def vectors():
     reset = pack('<IQIQ', 8, V, 0, 0)
     frame('revoked_send', 'Revoked(7u64)', pack('<IQ', 25, 7), 'A send retirement without an outcome')
     ordered = 'runner.QueueReply(send_id: 7u64, handle: 8u64, epoch: 9u64, position: 2u64, result: Decided(Returned(b("aabb"))))'
-    frame('ordered_decision', f'Batch({HV}, Reader, 0x{AGE:016x}u64, list.new(), list.new(), list.new(), one({ordered}), None)',
+    frame('ordered_decision', f'Batch({HV}, Reader, 0x{AGE:016x}u64, list.new(), list.new(), list.new(), one({ordered}), None, None)',
           batch([], [], ordered=[pack('<QQQQII', 7, 8, 9, 2, 0, 0) + blob(identity)]),
           'A terminal decision names its transport send, handle, epoch and position')
-    frame('ordered_decision_credit', f'Batch({HV}, Reader, 0x{AGE:016x}u64, list.new(), list.new(), list.new(), one({ordered}), Some({grant}))',
+    frame('ordered_decision_credit', f'Batch({HV}, Reader, 0x{AGE:016x}u64, list.new(), list.new(), list.new(), one({ordered}), Some({grant}), None)',
           batch([], [], ordered=[pack('<QQQQII', 7, 8, 9, 2, 0, 0) + blob(identity)], credit=grant_bytes),
           'A terminal decision piggybacking a cumulative CallCredit grant', True)
     frame('reset_empty', f'Reset({HV}, Holder, 0u64, list.new(), list.new(), list.new())',
@@ -256,8 +264,8 @@ def vectors():
     budget_expr = f'runner.Done(stream: {HS}, p: 0x{POSITION:016x}u64, outcome: {budget})'
     budget_done = stream + pack('<QIIQQ', POSITION, 2, 4, 0x4142434445464748, 0x5152535455565758)
     add('done_refused_budget', 'Done', budget_expr, budget_done, '48 bytes: stream, position, two tags and Room')
-    frame('batch_one_refusal', f'Batch(0x{VERSION:016x}u64, Reader, 0x{AGE:016x}u64, list.new(), one({budget_expr}), list.new(), list.new(), None)',
-          batch([], [budget_done], VERSION), '44-byte Batch envelope and one 48-byte Done', True)
+    frame('batch_one_refusal', f'Batch(0x{VERSION:016x}u64, Reader, 0x{AGE:016x}u64, list.new(), one({budget_expr}), list.new(), list.new(), None, None)',
+          batch([], [budget_done], VERSION), '48-byte Batch envelope and one 48-byte Done', True)
     frame('reset_one_refusal', f'Reset(0x{VERSION:016x}u64, Holder, 0u64, one({budget_expr}), list.new(), list.new())',
           pack('<IQIQ', 8, VERSION, 0, 0) + seq([budget_done]) + seq([])+ seq([]), '36-byte Reset envelope and one 48-byte Done', True)
     future = f'Refused(StreamFuture(0x{NOW:016x}u64))'
@@ -334,7 +342,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', required=True, type=Path)
     args = parser.parse_args()
-    document = dict(contract='RUNNER-SPEC sections 3 and 16.3, hirsel.15',
+    document = dict(contract='RUNNER-SPEC sections 3 and 16.3, hirsel.16',
                     oracle='Derived from codec.md widths. hex is the payload; wire_bytes includes the unmasked server header.',
                     vectors=vectors())
     (RUNNER / 'frame-vectors.json').write_text(json.dumps(document, indent=2) + '\n')

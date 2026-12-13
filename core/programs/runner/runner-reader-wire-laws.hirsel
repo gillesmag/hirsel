@@ -143,7 +143,7 @@ fn test_reader_omission_fences_cached_content(
     omission_law_subscribe(mut writer, mut out, time, 1u32)
     let due = clock.deadline_after_ms(host.mono_ns(time), 5000u64)
     let Ok(
-        Batch(at, _, _, groups, _, _, _, _),
+        Batch(at, _, _, groups, _, _, _, _, _),
     ) = wire_client.receive(mut input, mut writer, mut out, time, At(time, due)) else {
         fail("omission: initial subscriber received no image")
     }

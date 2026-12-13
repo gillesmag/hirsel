@@ -392,6 +392,7 @@ mod tests {
             vec![],
             vec![],
             None,
+            None,
         ))
         .unwrap()
     }

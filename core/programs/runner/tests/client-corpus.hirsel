@@ -482,7 +482,7 @@ fn corpus_deliver(
     string.push(mut line, corpus_frame_hex(f))
     string.push(mut line, "\"")
     match f {
-        Batch(v, _, _, groups, outcomes, _, _, _) => {
+        Batch(v, _, _, groups, outcomes, _, _, _, _) => {
             want(v >= p.version, "corpus: a frame version went back (rule 9)")
             p.version = v
             string.push(mut line, ",\"unit\":\"batch\",\"version\":")
@@ -591,7 +591,7 @@ fn corpus_batch_shape(
     replies: u64,
 ) -> bool {
     match f {
-        Batch(v, _, _, groups, outcomes, _, _, _) => {
+        Batch(v, _, _, groups, outcomes, _, _, _, _) => {
             let mut whole = 0u64
             for g in groups {
                 if let Complete(_, _, _) = g {
@@ -736,7 +736,7 @@ fn case_stalled_reset(mut t: Tape, c: Corpus) -> () waits {
     loop {
         match corpus_down(mut t, c, mut a) {
             Reset(_, _, _, _, _, _) => break,
-            Batch(_, _, _, _, _, _, _, _) => {
+            Batch(_, _, _, _, _, _, _, _, _) => {
                 deltas += 1u64
             },
             _ => fail("stalled: only updates precede the Reset"),

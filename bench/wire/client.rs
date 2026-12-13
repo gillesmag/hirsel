@@ -277,7 +277,7 @@ impl Client {
                 self.window.grant(epoch, credit);
                 Ok(None)
             }
-            Frame::Batch(_, _, _, _, _, _, _, Some(credit)) => {
+            Frame::Batch(_, _, _, _, _, _, _, Some(credit), _) => {
                 self.window.grant(self.window.epoch, credit);
                 Ok(Some((at, frame)))
             }

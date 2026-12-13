@@ -178,7 +178,7 @@ type Got {
 
 fn received(take incoming: runner.Frame) -> Got {
     match take incoming {
-        Batch(v, _, _, take rows, take outcomes, _, _, _) => {
+        Batch(v, _, _, take rows, take outcomes, _, _, _, _) => {
             if list.len(rows) != 0u64 || list.len(outcomes) != 1u64 {
                 fail("observe drive: one outcome per Batch")
             }
