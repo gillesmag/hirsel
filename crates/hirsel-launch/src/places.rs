@@ -86,7 +86,9 @@ impl Harness {
     }
 
     pub fn stream(&self, seed: bool) -> io::Result<UnixStream> {
-        let mut stream = UnixStream::connect(self.dir.join("places.sock"))?;
+        let dir = std::fs::File::open(&self.dir)?;
+        let mut stream =
+            UnixStream::connect(hirsel_host_tools::fd_path(&dir)?.join("places.sock"))?;
         stream.write_all(&[u8::from(seed)])?;
         if seed {
             stream.write_all(&self.seed_grant)?;
