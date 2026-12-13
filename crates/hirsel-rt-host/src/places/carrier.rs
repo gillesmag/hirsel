@@ -38,32 +38,22 @@ struct QueueState {
     send_waiter: Option<Waiter>,
 }
 
-/// One direction of a link.
 pub(super) struct Queue {
     state: Mutex<QueueState>,
     ready: Condvar,
 }
 
-/// What a send finds.
 pub(super) enum Pushed {
-    /// The frame was queued.
     Queued,
-    /// Closed: the peer is gone.
     Closed,
-    /// Full; the waiter is parked until room opens or the queue closes.
     Parked(Vec<u8>),
-    /// Another send already waits on this end.
     Busy,
 }
 
-/// What a receive finds.
 pub(super) enum Taken {
     Frame(Vec<u8>),
-    /// Empty and closed: the peer is gone.
     Closed,
-    /// Empty; the waiter is parked until a frame or the close.
     Parked,
-    /// Another task already waits on this end.
     Busy,
 }
 
@@ -260,20 +250,15 @@ impl Endpoint {
         end
     }
 
-    /// Record `mask` (`CLOSE_IN` / `CLOSE_OUT`) as closed and return whether both halves
-    /// are now closed. Zero heap allocations.
     pub(super) fn mark_closed(&self, mask: u8) -> bool {
         let prev = self.closed.fetch_or(mask & CLOSE_BOTH, Ordering::AcqRel);
         (prev | (mask & CLOSE_BOTH)) == CLOSE_BOTH
     }
 
-    /// Whether the given half (`CLOSE_IN` or `CLOSE_OUT`) has been closed locally.
     pub(super) fn is_closed(&self, bit: u8) -> bool {
         (self.closed.load(Ordering::Acquire) & bit) != 0
     }
 
-    /// Apply the half-close(s) in `mask` to the underlying queues and (for Tier 1) socket.
-    /// Zero heap allocations and non-blocking.
     pub(super) fn apply_close(&self, mask: u8) {
         if mask & CLOSE_IN != 0 {
             self.inbound.close();

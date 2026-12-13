@@ -1,6 +1,3 @@
-//! Op-level unit checks for HC-6 link op 229 (`PLACE_LINK_CLOSE`), covering `BOTH` close,
-//! split-half close in both orders across Tier 0 and Tier 1 carriers, idempotency on
-//! closed/unknown ordinals, and recording-mode no-op behavior.
 use super::{
     Binding, Slot, carrier, hirsel_core_place_link_close, hirsel_core_place_link_recv,
     hirsel_core_place_link_send,
@@ -79,8 +76,6 @@ fn bind_pair(
     Ok((service.bind(a), service.bind(b)))
 }
 
-/// Op 229 (`PLACE_LINK_CLOSE`) with `mask = 3` (`BOTH`) signals `Gone` to the peer and
-/// frees the link slot immediately on both Tier 0 and Tier 1 carriers.
 #[expect(
     clippy::unwrap_used,
     reason = "a unit check stops at the first broken op outcome"
@@ -97,7 +92,6 @@ pub fn check_link_close_both() -> std::io::Result<()> {
         assert!(service.has_link(a));
         assert!(service.has_link(b));
 
-        // Frame queued before close is still delivered before the peer hears Gone.
         let msg = view(b"last-frame");
         let sent = unsafe { hirsel_core_place_link_send(&raw mut context, a, &raw const msg, 0) };
         assert_eq!((sent.status, sent.error, sent.value), (0, IoError::OK, 0));
@@ -113,7 +107,6 @@ pub fn check_link_close_both() -> std::io::Result<()> {
         );
         assert!(service.has_link(b));
 
-        // Local send/recv on the freed ordinal answer Gone (3).
         let after_send =
             unsafe { hirsel_core_place_link_send(&raw mut context, a, &raw const msg, 0) };
         assert_eq!(after_send.value, 3);
@@ -122,7 +115,6 @@ pub fn check_link_close_both() -> std::io::Result<()> {
             unsafe { hirsel_core_place_link_recv(&raw mut context, a, &raw mut unused, 0) };
         assert_eq!(after_recv.value, 3);
 
-        // Peer drains the pre-close frame, then hears Gone (3).
         let mut got = empty_buf();
         let r1 = unsafe { hirsel_core_place_link_recv(&raw mut context, b, &raw mut got, 0) };
         assert_eq!((r1.status, r1.error, r1.value), (0, IoError::OK, 0));
@@ -132,7 +124,6 @@ pub fn check_link_close_both() -> std::io::Result<()> {
         let r2 = unsafe { hirsel_core_place_link_recv(&raw mut context, b, &raw mut eof, 0) };
         assert_eq!((r2.status, r2.error, r2.value), (0, IoError::OK, 3));
 
-        // Clean up peer slot too.
         let cb = unsafe { hirsel_core_place_link_close(&raw mut context, b, 3, 0) };
         assert_eq!((cb.status, cb.error, cb.value), (0, IoError::OK, 0));
         assert!(!service.has_link(b));
@@ -141,12 +132,6 @@ pub fn check_link_close_both() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Op 229 (`PLACE_LINK_CLOSE`) split-half close in both orders (`OUT` then `IN`, and `IN`
-/// then `OUT`) on both Tier 0 and Tier 1 carriers:
-/// - `mask = 2` (`OUT`) signals `Gone` to peer's recv while inbound still works; subsequent
-///   `mask = 1` (`IN`) frees the slot.
-/// - `mask = 1` (`IN`) closes inbound while outbound still works; subsequent `mask = 2`
-///   (`OUT`) signals `Gone` to peer's recv and frees the slot.
 #[expect(
     clippy::unwrap_used,
     reason = "a unit check stops at the first broken op outcome"
@@ -158,7 +143,6 @@ pub fn check_link_close_split_half() -> std::io::Result<()> {
     context.run = &raw const config;
     let service = &binding.places[0].service;
 
-    // Order 1: OUT (2) then IN (1)
     for (tier1, token) in [(false, *b"split-out-in-t0!"), (true, [0; 16])] {
         let (a, b) = bind_pair(service, tier1, token)?;
 
@@ -167,7 +151,6 @@ pub fn check_link_close_split_half() -> std::io::Result<()> {
             unsafe { hirsel_core_place_link_send(&raw mut context, a, &raw const pre, 0) }.value,
             0
         );
-        // Close A's OUT half.
         let c_out = unsafe { hirsel_core_place_link_close(&raw mut context, a, 2, 0) };
         assert_eq!(
             (c_out.status, c_out.error, c_out.value),
@@ -177,12 +160,10 @@ pub fn check_link_close_split_half() -> std::io::Result<()> {
             service.has_link(a),
             "slot must stay live while IN is open (tier1={tier1})"
         );
-        // A cannot send anymore.
         assert_eq!(
             unsafe { hirsel_core_place_link_send(&raw mut context, a, &raw const pre, 0) }.value,
             3
         );
-        // B drains pre-close frame, then sees Gone (3).
         let mut got = empty_buf();
         assert_eq!(
             unsafe { hirsel_core_place_link_recv(&raw mut context, b, &raw mut got, 0) }.value,
@@ -194,7 +175,6 @@ pub fn check_link_close_split_half() -> std::io::Result<()> {
             unsafe { hirsel_core_place_link_recv(&raw mut context, b, &raw mut eof, 0) }.value,
             3
         );
-        // B -> A direction still works!
         let reply = view(b"still-alive-from-b");
         assert_eq!(
             unsafe { hirsel_core_place_link_send(&raw mut context, b, &raw const reply, 0) }.value,
@@ -207,7 +187,6 @@ pub fn check_link_close_split_half() -> std::io::Result<()> {
         );
         assert_eq!(buf_bytes(&a_got), b"still-alive-from-b");
 
-        // Now close A's IN half -> frees A's slot immediately.
         let c_in = unsafe { hirsel_core_place_link_close(&raw mut context, a, 1, 0) };
         assert_eq!((c_in.status, c_in.error, c_in.value), (0, IoError::OK, 0));
         assert!(
@@ -218,24 +197,20 @@ pub fn check_link_close_split_half() -> std::io::Result<()> {
         unsafe { hirsel_core_place_link_close(&raw mut context, b, 3, 0) };
     }
 
-    // Order 2: IN (1) then OUT (2)
     for (tier1, token) in [(false, *b"split-in-out-t0!"), (true, [0; 16])] {
         let (a, b) = bind_pair(service, tier1, token)?;
 
-        // Close A's IN half first.
         let c_in = unsafe { hirsel_core_place_link_close(&raw mut context, a, 1, 0) };
         assert_eq!((c_in.status, c_in.error, c_in.value), (0, IoError::OK, 0));
         assert!(
             service.has_link(a),
             "slot must stay live while OUT is open (tier1={tier1})"
         );
-        // A cannot recv anymore.
         let mut unused = empty_buf();
         assert_eq!(
             unsafe { hirsel_core_place_link_recv(&raw mut context, a, &raw mut unused, 0) }.value,
             3
         );
-        // A -> B direction still works!
         let msg = view(b"out-still-open");
         assert_eq!(
             unsafe { hirsel_core_place_link_send(&raw mut context, a, &raw const msg, 0) }.value,
@@ -248,7 +223,6 @@ pub fn check_link_close_split_half() -> std::io::Result<()> {
         );
         assert_eq!(buf_bytes(&b_got), b"out-still-open");
 
-        // Now close A's OUT half -> frees A's slot and signals Gone to B's recv.
         let c_out = unsafe { hirsel_core_place_link_close(&raw mut context, a, 2, 0) };
         assert_eq!(
             (c_out.status, c_out.error, c_out.value),
@@ -270,8 +244,6 @@ pub fn check_link_close_split_half() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Op 229 (`PLACE_LINK_CLOSE`) is idempotent on already-closed and unknown ordinals, and
-/// handles zero / extra mask bits cleanly without panicking.
 pub fn check_link_close_idempotent_and_unknown() -> std::io::Result<()> {
     let provider = sync_provider();
     let (binding, _peer, grants, launch, mut context) = close_harness(&provider)?;
@@ -279,7 +251,6 @@ pub fn check_link_close_idempotent_and_unknown() -> std::io::Result<()> {
     context.run = &raw const config;
     let service = &binding.places[0].service;
 
-    // Unknown ordinals with every mask -> clean no-op.
     for mask in [0u64, 1, 2, 3, u64::MAX] {
         let out = unsafe { hirsel_core_place_link_close(&raw mut context, 999, mask, 0) };
         assert_eq!((out.status, out.error, out.value), (0, IoError::OK, 0));
@@ -287,14 +258,12 @@ pub fn check_link_close_idempotent_and_unknown() -> std::io::Result<()> {
 
     let (a, b) = bind_pair(service, false, *b"idempotent-t0!!!")?;
 
-    // Zero mask and high-only bits leave the slot live.
     for mask in [0u64, 4, 1 << 63, !3u64] {
         let out = unsafe { hirsel_core_place_link_close(&raw mut context, a, mask, 0) };
         assert_eq!((out.status, out.error, out.value), (0, IoError::OK, 0));
         assert!(service.has_link(a));
     }
 
-    // Double-close on OUT is idempotent and does not free the slot until IN closes.
     for _ in 0..2 {
         let out = unsafe { hirsel_core_place_link_close(&raw mut context, a, 2, 0) };
         assert_eq!((out.status, out.error, out.value), (0, IoError::OK, 0));
@@ -304,13 +273,11 @@ pub fn check_link_close_idempotent_and_unknown() -> std::io::Result<()> {
     assert_eq!((out.status, out.error, out.value), (0, IoError::OK, 0));
     assert!(!service.has_link(a));
 
-    // Closing an already-freed ordinal repeatedly is a no-op.
     for mask in [1u64, 2, 3] {
         let out = unsafe { hirsel_core_place_link_close(&raw mut context, a, mask, 0) };
         assert_eq!((out.status, out.error, out.value), (0, IoError::OK, 0));
     }
 
-    // Extra high bits alongside BOTH (0xff03) close both halves and free the slot.
     let out = unsafe { hirsel_core_place_link_close(&raw mut context, b, 0xff03, 0) };
     assert_eq!((out.status, out.error, out.value), (0, IoError::OK, 0));
     assert!(!service.has_link(b));
@@ -318,8 +285,6 @@ pub fn check_link_close_idempotent_and_unknown() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Op 229 (`PLACE_LINK_CLOSE`) is a safe no-op under recording (`G-134`): it neither
-/// closes the underlying queues nor removes the link slot.
 #[cfg(feature = "record")]
 #[expect(
     clippy::unwrap_used,

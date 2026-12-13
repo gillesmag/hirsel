@@ -1,6 +1,6 @@
-//! P3 (`NET-1a`) Slice S5 UDP symmetry helpers: `UdpPacket`/`UdpTx` ABI carriers,
-//! `Option[RxStamp]` niche layout, native `busy_poll_us` / `hw_timestamps` allowances,
-//! and `G-134` fail-closed gate.
+//! Native UDP timestamp carriers, `Option[RxStamp]` niche layout,
+//! `busy_poll_us` / `hw_timestamps` allowances, and fail-closed recording gate.
+//!
 use super::transport;
 use crate::{
     net::other_code,
@@ -142,7 +142,7 @@ const _: () = {
     assert!(offset_of!(PacketCarrier, ecn) == 61);
 };
 
-/// `G-134` fail-closed recording gate: any UDP open/bind/bind_group requesting
+/// Fail-closed recording gate: any UDP open/bind/bind_group requesting
 /// `busy_poll_us > 0` or `stamps: Some(_)` fails closed with `Other(RECORDING_UNSUPPORTED)`
 /// under active recording/replay, while legacy default UDP continues unchanged.
 pub(super) fn check_recording_gate(
@@ -179,7 +179,6 @@ pub(super) fn check_native_allowances(options: Options) -> Result<(), Outcome> {
     Ok(())
 }
 
-/// Map `Socket::open` errors with `ENOPROTOOPT`/`EOPNOTSUPP` normalized to `OPTION_UNSUPPORTED`.
 pub(super) fn map_socket_error(problem: io::Error) -> Outcome {
     match problem.raw_os_error() {
         Some(libc::ENOPROTOOPT | libc::EOPNOTSUPP) => other_code(OPTION_UNSUPPORTED),

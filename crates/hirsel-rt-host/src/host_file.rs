@@ -289,7 +289,7 @@ pub struct RunGrants {
     /// the run: its operations read them as a recorded Net reads its source's.
     #[cfg(feature = "record")]
     pub unit_net_rules: Mutex<Vec<crate::net::RulesStorage>>,
-    /// Per-run `SimWorld` reference pinned across all Units under `--sim` (P1 §2.2).
+    /// Per-run `SimWorld` reference pinned across all Units under `--sim`.
     #[cfg(feature = "sim-world")]
     pub sim_world: OnceLock<Arc<dyn std::any::Any + Send + Sync>>,
 }

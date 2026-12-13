@@ -241,7 +241,7 @@ impl SeatRights {
             _ => return Err(refusal()),
         };
         // A fork worker's set-3 right carries its coordinates and fork links only: no
-        // journal slot, credential, Net or checkpoint key (G-103 C1). A code link needs a
+        // journal slot, credential, Net or checkpoint key. A code link needs a
         // place link beside it.
         let (fork_place, fork_code) = match (
             get(FLEET_SEAT, FORK_PLACE_LINK),
@@ -434,7 +434,6 @@ impl SeatRights {
         Ok(())
     }
 
-    /// Whether this seat still holds a fork link.
     fn has_fork_link(&self) -> bool {
         self.fork_place
             .lock()
@@ -447,7 +446,6 @@ impl SeatRights {
                 .is_some()
     }
 
-    /// Whether this seat carries a streamed Fleet journal slot right.
     pub(crate) fn has_journal(&self) -> bool {
         self.journal_data
             .lock()
@@ -473,7 +471,6 @@ fn refusal() -> io::Error {
     )
 }
 
-/// Every right of the descriptor behind `pipe`, read to its end.
 fn read_descriptor(pipe: OwnedFd) -> io::Result<Vec<SecretRight>> {
     // SAFETY: fstat fills the zeroed record for an owned descriptor.
     let fifo = unsafe {
@@ -521,7 +518,6 @@ fn public_rights(rights: Vec<SecretRight>) -> io::Result<Vec<(u64, Secret)>> {
         .collect()
 }
 
-/// Receives the public Secret grants of the descriptor.
 pub fn receive(pipe: OwnedFd) -> io::Result<Vec<(u64, Secret)>> {
     public_rights(read_descriptor(pipe)?)
 }
@@ -568,7 +564,7 @@ pub(crate) unsafe fn bootstrap(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = rights;
     // A journal slot belongs to a Store-opening (wake) start; a fork link belongs to a
-    // launcher fork helper, never to a serving start (G-103 C1).
+    // launcher fork helper, never to a serving start.
     if seat
         .as_ref()
         .is_some_and(|seat| (!wake && seat.has_journal()) || (wake && seat.has_fork_link()))
@@ -591,7 +587,6 @@ pub fn take(rights: &[(u64, Secret)], secrets: &mut Secrets, index: u64, what: u
     }
 }
 
-/// Read one secret right of this process.
 /// # Safety
 /// The guest entry pins the context and its host files on this worker.
 pub unsafe fn right(context: *mut Context, index: u64, what: u64) -> u64 {

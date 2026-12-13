@@ -1,4 +1,4 @@
-//! P3 (`NET-1a`) symmetric native TCP option application, refuse-never-clamp readback,
+//! Symmetric native TCP option application, refuse-never-clamp readback,
 //! `host.tcp.kernel_bytes` / `host.net.busy_poll_us` allowances, and live updates.
 #[cfg(feature = "unit-check")]
 use crate::os_net::NODELAY_FAULTS;
@@ -98,7 +98,6 @@ pub(crate) fn apply_socket_invariants(fd: i32, family: u8, listener: bool) -> Re
     Ok(())
 }
 
-/// Reserve `TcpKernelCharge` from the process-wide `host.tcp.kernel_bytes` allowance.
 pub(crate) fn reserve_tcp_charge(opts: &TcpOptions) -> Result<TcpKernelCharge, TcpOptionError> {
     let allowance = TcpKernelAllowance::configured().map_err(|e| match e.raw_os_error() {
         Some(libc::ENOBUFS) => TcpOptionError::Exhausted,
@@ -110,8 +109,6 @@ pub(crate) fn reserve_tcp_charge(opts: &TcpOptions) -> Result<TcpKernelCharge, T
         .ok_or(TcpOptionError::Exhausted)
 }
 
-/// Validate options and enforce pre-open allowances (`host.tcp.kernel_bytes`,
-/// `host.net.busy_poll_us`) before creating a descriptor.
 pub(crate) fn check_open_allowances(opts: &TcpOptions) -> Result<TcpKernelCharge, TcpOptionError> {
     if !validate_tcp_options(opts) {
         return Err(TcpOptionError::Invalid);
@@ -334,7 +331,6 @@ pub(crate) unsafe fn open_tcp_socket(
     Ok(key)
 }
 
-/// Extract `TcpOptions` from a `CONNECT`/`LISTEN`/`CONNECT_WITH`/`LISTEN_WITH` request.
 /// # Safety
 /// For `CONNECT_WITH` / `LISTEN_WITH`, `request.path` points to a pinned `TcpOptionRequest`.
 pub(crate) unsafe fn request_tcp_options(request: &Request) -> Result<TcpOptions, TcpOptionError> {
@@ -473,7 +469,6 @@ fn read_tcp_effective_options(
     })
 }
 
-/// Dispatch native `TCP_SET_OPTION`, `TCP_QUICK_ACK`, and `TCP_OPTIONS` inside `os_net`.
 /// # Safety
 /// `request.path` points to a pinned `TcpOptionRequest` and `request.handle` is a live socket key.
 pub(crate) unsafe fn step_tcp_option_op(

@@ -537,7 +537,7 @@ pub unsafe extern "C" fn hirsel_core_place_link_accept(
 
 /// Close one or both halves of a same-host link (`mask`: `1 = IN`, `2 = OUT`, `3 = BOTH`).
 /// Non-blocking, zero heap allocations, idempotent on already-closed or unknown ordinals,
-/// and a no-op under recording (`G-134`). Frees the link slot immediately once both
+/// and a no-op under recording. Frees the link slot immediately once both
 /// halves have been closed.
 ///
 /// # Safety

@@ -1,4 +1,4 @@
-//! Durable writes on Darwin (STORE-SPEC §3.3c, macOS decision D5): every
+//! Durable writes on Darwin (STORE-SPEC §3.3c): every
 //! durability point is `fcntl(F_FULLFSYNC)`, and nothing weaker. Plain `fsync`
 //! returns before the drive has flushed its cache, `O_DSYNC` is not documented
 //! to flush it, and `F_BARRIERFSYNC` only orders writes. The Darwin libSystem

@@ -1,4 +1,4 @@
-//! FORM #91: late source binding for the existing Cause.site word at offset24.
+//! Late source binding for the existing Cause.site word at offset 24.
 //! A linked site is its file's first site word plus a byte offset or an annex
 //! position ordinal. Failure reporting borrows the tables supplied by the driver.
 use crate::entry::OsProcess;

@@ -718,7 +718,7 @@ pub unsafe extern "C" fn hirsel_core_places_call(
                 ..Outcome::default()
             };
         }
-        // G-134: tag 7 (`RESOLVE_CUT`) and selector 3 (`ForkAt::Cut`) are not taped and fail
+        // Tag 7 (`RESOLVE_CUT`) and selector 3 (`ForkAt::Cut`) are not taped and fail
         // closed with `Unavailable` under recording before any frame is sent.
         #[cfg(feature = "record")]
         {

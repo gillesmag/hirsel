@@ -5,8 +5,7 @@
 //! extensions, or the ARMv8 SHA-2 instructions. Otherwise the portable code
 //! runs. Every path computes the same function, so the choice is never
 //! observable (SEM-8). `HIRSEL_SHA256=portable` selects the portable code on
-//! any CPU, so the laws can run both paths on one host, as Go's
-//! `GODEBUG=cpu.sha=off` does.
+//! any CPU, so the laws can run both paths on one host.
 
 use std::sync::OnceLock;
 

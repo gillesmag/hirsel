@@ -60,7 +60,6 @@ fn assert_lru_structure(lru: &UnwrapLru) {
     );
     assert_eq!(lru.len(), lru.by_key.len());
 
-    // Walk forward from head -> tail.
     let mut forward = Vec::new();
     let mut seen = HashSet::new();
     let mut cur = lru.head;
@@ -81,7 +80,6 @@ fn assert_lru_structure(lru: &UnwrapLru) {
     assert_eq!(expected_prev, lru.tail, "tail does not match forward end");
     assert_eq!(forward.len(), lru.len(), "forward walk len != by_key.len");
 
-    // Walk backward from tail -> head.
     let mut backward = Vec::new();
     let mut cur = lru.tail;
     let mut expected_next = None;
@@ -96,7 +94,6 @@ fn assert_lru_structure(lru: &UnwrapLru) {
     backward.reverse();
     assert_eq!(forward, backward, "forward and backward walks differ");
 
-    // Free list is disjoint, contains only None slots, and partitions nodes.
     let mut free_seen = HashSet::new();
     for &idx in &lru.free {
         assert!(free_seen.insert(idx), "duplicate free index {idx}");
@@ -109,7 +106,6 @@ fn assert_lru_structure(lru: &UnwrapLru) {
         "free + live != nodes.len"
     );
 
-    // Identity refcounts match exact live node counts and have no zero entries.
     let mut expected_counts: HashMap<u64, usize> = HashMap::new();
     for &idx in &forward {
         let id = lru.nodes[idx].as_ref().unwrap().identity_id;
@@ -134,7 +130,6 @@ pub fn check_unwrap_lru_cap_zero() {
 }
 
 pub fn check_unwrap_lru_shared_identity_refcount() {
-    // 1. Direct UnwrapLru refcount: two distinct keys sharing identity_id 42.
     let mut lru = UnwrapLru::new(2);
     let _ = lru.insert(1, blob_hash(1), "tls_serve".into(), secret_bytes(1), 42);
     let _ = lru.insert(2, blob_hash(1), "tls_serve".into(), secret_bytes(2), 42);
@@ -142,7 +137,6 @@ pub fn check_unwrap_lru_shared_identity_refcount() {
     assert!(lru.has_identity(42));
     assert_lru_structure(&lru);
 
-    // Evicting one key via LRU pressure must keep has_identity(42) == true.
     let (_, evicted) = lru.insert(3, blob_hash(3), "tls_serve".into(), secret_bytes(3), 99);
     assert_eq!(evicted.len(), 1);
     assert_eq!(evicted[0].identity_id, 42);
@@ -150,7 +144,6 @@ pub fn check_unwrap_lru_shared_identity_refcount() {
     assert!(lru.has_identity(99));
     assert_lru_structure(&lru);
 
-    // Evicting the remaining key sharing 42 via evict_kek drops has_identity(42) to false.
     let remaining_kek = if lru.get(1, blob_hash(1), "tls_serve").is_some() {
         1
     } else {
@@ -162,8 +155,6 @@ pub fn check_unwrap_lru_shared_identity_refcount() {
     assert!(lru.has_identity(99));
     assert_lru_structure(&lru);
 
-    // 2. Cache::on_secret_released integration: compiled ServerIdentity must stay cached
-    // while another unwrap entry still references identity_id 42.
     let cache = Cache::for_test(hirsel_rt_reactor::TlsSettings::DEFAULT);
     let _ = cache.insert_unwrap(1, blob_hash(1), "tls_serve".into(), secret_bytes(1), 42);
     let _ = cache.insert_unwrap(2, blob_hash(1), "tls_serve".into(), secret_bytes(2), 42);
@@ -171,7 +162,6 @@ pub fn check_unwrap_lru_shared_identity_refcount() {
     let _ = cache.intern_server_cert(42, leaf_sha256, certified);
     assert_eq!(cache.server_stats().cached_identities, 1);
 
-    // Releasing KEK 1 evicts only key 1; key 2 still backs identity 42.
     cache.on_secret_released(1, 999, false);
     assert_eq!(cache.server_stats().cached_identities, 1);
     assert!(
@@ -180,7 +170,6 @@ pub fn check_unwrap_lru_shared_identity_refcount() {
             .is_some()
     );
 
-    // Releasing KEK 2 evicts key 2 (the last reference to 42); identity 42 is now dropped.
     cache.on_secret_released(2, 999, false);
     assert_eq!(cache.server_stats().cached_identities, 0);
     assert!(
@@ -195,7 +184,6 @@ pub fn check_server_alpn_config_cap() {
     let (certified, leaf_sha256, chain) = dummy_certified_key(7);
     let interned = cache.intern_server_cert(100, leaf_sha256, certified);
 
-    // Insert 15 distinct ALPN lists (MAX_SERVER_ALPN_CONFIGS - 1).
     for i in 0..MAX_SERVER_ALPN_CONFIGS - 1 {
         let alpn = vec![format!("proto-{i}").into_bytes()];
         let cfg = dummy_server_config(interned.clone(), alpn.clone());
@@ -209,7 +197,6 @@ pub fn check_server_alpn_config_cap() {
         );
     }
 
-    // Re-inserting an existing ALPN list at len 15 must not consume the 16th slot.
     let dup_alpn = vec![b"proto-0".to_vec()];
     let dup_cfg = dummy_server_config(interned.clone(), dup_alpn.clone());
     cache.remember_server_config(
@@ -221,7 +208,6 @@ pub fn check_server_alpn_config_cap() {
         dup_cfg,
     );
 
-    // 16th distinct ALPN list (exact cap boundary) must be cached.
     let alpn_16 = vec![format!("proto-{}", MAX_SERVER_ALPN_CONFIGS - 1).into_bytes()];
     let cfg_16 = dummy_server_config(interned.clone(), alpn_16.clone());
     cache.remember_server_config(
@@ -244,7 +230,6 @@ pub fn check_server_alpn_config_cap() {
         .unwrap();
     assert!(hit_16.is_some(), "16th ALPN config must be cached");
 
-    // 17th distinct ALPN list (cap + 1) must NOT be cached.
     let alpn_17 = vec![format!("proto-{MAX_SERVER_ALPN_CONFIGS}").into_bytes()];
     let cfg_17 = dummy_server_config(interned.clone(), alpn_17.clone());
     cache.remember_server_config(
@@ -267,7 +252,6 @@ pub fn check_server_alpn_config_cap() {
         .unwrap();
     assert!(hit_17.is_none(), "17th ALPN config must exceed cap");
 
-    // All 16 previously cached ALPN configs remain present.
     for i in 0..MAX_SERVER_ALPN_CONFIGS {
         let alpn = vec![format!("proto-{i}").into_bytes()];
         let (_, hit) = cache
@@ -293,18 +277,14 @@ pub fn check_budget_boundaries() {
     assert!(b.insert(99));
     assert_eq!(b.used, 99);
     assert_eq!(b.refused, 0);
-    // Exact remaining (1) succeeds.
     assert!(b.insert(1));
     assert_eq!(b.used, 100);
     assert_eq!(b.refused, 0);
-    // Remaining + 1 (1 when remaining == 0) refuses.
     assert!(!b.insert(1));
     assert_eq!(b.used, 100);
     assert_eq!(b.refused, 1);
-    // Zero-byte insert at full budget succeeds without underflow.
     assert!(b.insert(0));
     assert_eq!(b.used, 100);
-    // Saturating guard if used ever exceeds limit.
     let mut over = Budget {
         limit: 10,
         used: 20,
@@ -386,7 +366,6 @@ pub fn check_unwrap_lru_differential_oracle() {
         for seed in 0u64..120 {
             let mut rng = SplitMix64(0x9500_cafe_0000_0000 ^ ((cap as u64) << 16) ^ seed);
             let mut lru = UnwrapLru::new(cap);
-            // Policy-clean reference model: exact set of live keys -> (byte_tag, identity_id).
             let mut live: HashMap<UnwrapKey, (u8, u64)> = HashMap::new();
 
             for _ in 0..80 {
@@ -401,7 +380,6 @@ pub fn check_unwrap_lru_differential_oracle() {
                 };
 
                 if op < 5 {
-                    // Insert
                     let tag = (rng.below(250) + 1) as u8;
                     let id = rng.below(MAX_IDS);
                     let bytes = secret_bytes(tag);
@@ -432,7 +410,6 @@ pub fn check_unwrap_lru_differential_oracle() {
                         live.insert(key, (tag, id));
                     }
                 } else if op < 8 {
-                    // Get
                     let got = lru.get(kek, blob_hash(blob), uses);
                     match live.get(&key) {
                         Some(&(exp_tag, exp_id)) => {
@@ -443,7 +420,6 @@ pub fn check_unwrap_lru_differential_oracle() {
                         None => assert!(got.is_none()),
                     }
                 } else {
-                    // EvictKek
                     let evicted = lru.evict_kek(kek);
                     let mut expected: HashMap<UnwrapKey, (u8, u64)> = HashMap::new();
                     live.retain(|k, v| {
@@ -463,7 +439,6 @@ pub fn check_unwrap_lru_differential_oracle() {
                     assert!(expected.is_empty());
                 }
 
-                // Policy-clean cache invariants after every step.
                 assert_eq!(lru.len(), live.len());
                 assert!(lru.len() <= cap);
                 for id in 0..MAX_IDS {

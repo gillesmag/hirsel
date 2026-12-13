@@ -1,11 +1,11 @@
-//! Process entry, grants and host provider ABI. FORM decision 44.
+//! Process entry, grants and host provider ABI.
 
 pub use crate::entry::{
     hirsel_core_capability_handle, hirsel_core_capability_provider, hirsel_core_entry_grant,
     hirsel_core_entry_grants_present, hirsel_core_os_process_config, hirsel_core_os_process_free,
     hirsel_core_os_process_new, hirsel_core_os_run,
 };
-/// Process/entry ABI (CAP-4, PROG-3), FORM decision 44 (e68de117).
+/// Process/entry ABI (CAP-4, PROG-3).
 /// Every capability and Args is a plain u64 provider handle. Main receives one
 /// u64 per parameter directly from Config.grants[i], in declaration order.
 /// The program never cleans these values. The run closes its grants AFTER
@@ -24,7 +24,7 @@ pub use crate::entry::{
 /// Stdin shares one input stream. Env reads a run-owned snapshot. Process supplies
 /// the first stop. Net has explicit rule lists and
 /// try-first socket operations over a per-run epoll driver. Tasks authorizes the
-/// source spawn; FORM #121 carries that designation through its provider. No
+/// source spawn, carrying that designation through its provider. No
 /// handle contains an address or reveals a descriptor to source code.
 ///
 /// Config.close_grants is the run-owned teardown callback; os_process_free
@@ -33,7 +33,7 @@ pub use crate::entry::{
 /// C declarations: include/hirsel_core_rt_host.h.
 use hirsel_rt_kernel::cause;
 
-/// FORM #50: closed provider rows resolve the capability or resource provider.
+/// Closed provider rows resolve the capability or resource provider.
 /// Read, read_at, next_entries and mkdtemp can change carrier length.
 /// Outcome is value@0, error-tag@8, code@12, written@16, status@24 and kind@25.
 /// Stat uses value for size and written for signed modification nanoseconds.
@@ -46,7 +46,7 @@ pub use crate::host_ops::{
 pub use crate::provider::hirsel_core_host;
 
 /// HostFile is an opaque u64 provider handle, with no cell, grant or charge
-/// (FORM #47, 778f4f0a). No field offsets are read inline. Open publishes
+/// No field offsets are read inline. Open publishes
 /// provider identity + native designation in run-owned bookkeeping. File calls
 /// retain that provider; explicit CLOSE and mechanical drop consume the key.
 /// Drop bypasses cancellation, admits nothing and ignores the close outcome.

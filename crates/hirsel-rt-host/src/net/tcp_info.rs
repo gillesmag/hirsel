@@ -1,9 +1,8 @@
-//! Portable `net.info`, `net.read_info`, `net.write_info`, and `host.shared_info` runtime handlers.
 use super::*;
 use hirsel_core_net::tcp_options::{OPTION_UNSUPPORTED, RECORDING_UNSUPPORTED, TcpInfoAbi};
 use hirsel_rt_reactor::TcpInfoError;
 
-/// True iff this call must fail closed under `G-134` tape recording/replay.
+/// True iff this call must fail closed under tape recording/replay.
 ///
 /// Inside a scheduled unit task (`current_group().is_some()`), `crate::recording::active()`
 /// checks `live.recording() || live.replaying()` so `Side::Opaque` units remain unblocked.
@@ -32,7 +31,6 @@ pub(super) unsafe fn recording_active_for(files: *mut host_file::Files, key: Opt
     false
 }
 
-/// Query normalized `TcpInfo` on a native socket/half key without touching TLS session state.
 unsafe fn native_tcp_info(files: *mut host_file::Files, key: u64, out: *mut TcpInfoAbi) -> Outcome {
     // SAFETY: `files` is pinned for this call and `out` is a writable 96-byte `TcpInfoAbi` slot.
     unsafe {
@@ -68,8 +66,6 @@ unsafe fn native_tcp_info(files: *mut host_file::Files, key: u64, out: *mut TcpI
     }
 }
 
-/// Runtime handler for `net.info(s)`, `net.read_info(r)`, and `net.write_info(w)`.
-///
 /// # Safety
 /// Live run context, socket or directional half key, and writable 96-byte `TcpInfoAbi` out slot.
 pub(super) unsafe fn query_socket_info(
@@ -102,8 +98,6 @@ pub(super) unsafe fn query_socket_info(
     }
 }
 
-/// Runtime handler for `host.shared_info(sr, key)`.
-///
 /// Lookup checks read members first, then lent writers by `name`; returns `Other(ENOENT)`
 /// if absent, `Other(OPTION_UNSUPPORTED)` for non-TCP streams, and fails closed with
 /// `Other(RECORDING_UNSUPPORTED)` under active recording/replay before any `getsockopt`.

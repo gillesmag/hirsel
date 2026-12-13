@@ -1,6 +1,3 @@
-//! Op-level unit checks for HC-6 link ops 225–228 (`PLACE_LINK_OPEN`, `PLACE_LINK_SEND`,
-//! `PLACE_LINK_RECV`, `PLACE_LINK_ACCEPT`), including recording fail-closed behavior and
-//! shared ordinal counter ordering.
 use super::{
     Binding, Call, Slot, UNAVAILABLE, carrier, hirsel_core_place_link_accept,
     hirsel_core_place_link_open, hirsel_core_place_link_recv, hirsel_core_place_link_send,
@@ -52,9 +49,6 @@ pub(super) unsafe extern "C" fn test_deliver(
     outcome
 }
 
-/// Synchronous test provider for `PLACES_CALL` and `RESOLVE`: drives parked `PLACES_CALL`
-/// steps to completion by waiting on their `Completion` slot, and resolves any host name
-/// to `127.0.0.1` for `Net` rule tests.
 pub(super) unsafe extern "C" fn test_issue(_: *mut u8, request: *mut Request, token: u64) -> Step {
     let op = unsafe { (*request).operation };
     if op == RESOLVE {
@@ -187,14 +181,6 @@ fn send_with_right(
     peer.write_all(&frame[n..])
 }
 
-/// Op-level unit checks for ops 225–228:
-/// - Op 225 (`PLACE_LINK_OPEN`): local refusals, TLS/Connect checks, wire reply translation
-///   (`Public`, Tier 0, Tier 1, and launcher refusals `3 | 4 | 5 | 10 | 20`).
-/// - Op 226/227 (`PLACE_LINK_SEND` / `PLACE_LINK_RECV`): unissued `Gone`, oversize `Busy`,
-///   and Tier 0 / Tier 1 happy-path framing + peer-close `Gone`.
-/// - Op 228 (`PLACE_LINK_ACCEPT`): non-serving `Denied`, missing service `Unavailable`,
-///   exact accept bytes for `Hub`/`Child`/`Host` + `Wire`/`Lifecycle`, and closed `Gone`.
-/// - Shared ordinal counter: monotonic, starting at 1, shared across opens and accepts.
 #[expect(
     clippy::unwrap_used,
     reason = "a unit check stops at the first broken op outcome"
@@ -269,7 +255,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
     let wss_no_tls = b"wss://other.example:8443/place/x/hirsel";
     let ftp_bad = b"ftp://127.0.0.1:8080/place/x/hirsel";
 
-    // --- Op 225 local refusal checks (must not write any frame) ---
     for (places_grant, place_bytes, base_bytes) in [
         (3u64, &birth[..], &ws_ok[..]),       // Slot::Hub cannot open links
         (1, &b"short"[..], &ws_ok[..]),       // wrong birth length
@@ -300,8 +285,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
         assert_eq!(out.len, 0);
     }
 
-    // --- Op 225 wire translation: Public (1), refusals (3/4/5/10/20), Tier 0 (ordinal 1),
-    //     and wss:// + Tier 1 (ordinal 3 after an interleaved accept takes ordinal 2) ---
     let token_t0 = *b"op225-tier0-tok!";
     let reg_t0: u64 = 41;
     let reg_t1: u64 = 42;
@@ -310,19 +293,16 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
     let target = [&birth[..], &[1]].concat();
     let peer_birth = birth;
     let server = std::thread::spawn(move || -> std::io::Result<()> {
-        // 1. Public reply [0, 0]
         let (op, id) = read_exchange(&mut peer)?;
         assert_eq!(op, exchange::LINK);
         peer.write_all(&encode_exchange(id, Message::Answer(&[0, 0])))?;
 
-        // 2. Refusals 3, 4, 5, 10, 20
         for code in [3u8, 4, 5, 10, 20] {
             let (op, id) = read_exchange(&mut peer)?;
             assert_eq!(op, exchange::LINK);
             peer.write_all(&encode_exchange(id, Message::Answer(&[code])))?;
         }
 
-        // Even a well-formed Tier 1 answer is invalid for a SamePack request.
         let (op, id) = read_exchange(&mut peer)?;
         assert_eq!(op, exchange::LINK);
         let (wrong, mut observer) = UnixStream::pair()?;
@@ -336,7 +316,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
         drop(wrong);
         assert_eq!(observer.read(&mut [0])?, 0, "unexpected socket retained");
 
-        // 3. Tier 0 open -> offer to holder first, then answer opener
         let (op, id) = read_exchange(&mut peer)?;
         assert_eq!(op, exchange::LINK);
         peer.write_all(&encode_exchange(
@@ -353,7 +332,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
         t0_reply.extend_from_slice(&token_t0);
         peer.write_all(&encode_exchange(id, Message::Answer(&t0_reply)))?;
 
-        // 4. Tier 1 open (over wss://) -> answer with SCM_RIGHTS socket
         let (op, id) = read_exchange(&mut peer)?;
         assert_eq!(op, exchange::LINK);
         let mut t1_reply = vec![0u8, 2];
@@ -365,7 +343,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
         )?;
         drop(tier1_ours);
 
-        // 5. Two more offers for op 228 accept byte tests: Hub (Tier 1, Lifecycle) and Host (Tier 0)
         send_with_right(
             &peer,
             &encode_exchange(
@@ -390,12 +367,10 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
             },
         ))?;
 
-        // Closing peer ends the stream so a subsequent accept sees Gone (3).
         drop(peer);
         Ok(())
     });
 
-    // 1. Public (1)
     {
         let (p, b) = (view(&target), view(ws_ok));
         let mut out = empty_buf();
@@ -417,8 +392,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
         assert_eq!(out.len, 0);
     }
 
-    // 2. Launcher refusal codes 3, 4, 5, 10, 20
-    // The final 5 is the rejected socket. The following Tier 0 open still gets ordinal 1.
     for code in [3u64, 4, 5, 10, 20, 5] {
         let (p, b) = (view(&target), view(ws_ok));
         let mut out = empty_buf();
@@ -441,7 +414,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
         assert_eq!(out.len, 0);
     }
 
-    // 3. Tier 0 open -> ordinal 1
     let mut out = empty_buf();
     let (p, b) = (view(&target), view(ws_ok));
     let outcome = unsafe {
@@ -469,7 +441,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
         reg_t0
     );
 
-    // Interleaved op 228 accept of the matching Tier 0 Child offer -> ordinal 2
     let mut accept_out = empty_buf();
     let outcome =
         unsafe { hirsel_core_place_link_accept(&raw mut context, 0, &raw mut accept_out, 0) };
@@ -486,7 +457,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
     assert_eq!(acc1[17], 1); // Source::Child
     assert_eq!(&acc1[18..59], &birth);
 
-    // --- Op 226/227 happy-path framing on Tier 0 (ordinals 1 <-> 2) ---
     let msg1 = view(b"hello-tier0");
     let outcome =
         unsafe { hirsel_core_place_link_send(&raw mut context, ord_open_t0, &raw const msg1, 0) };
@@ -520,7 +490,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
     );
     assert_eq!(buf_bytes(&recv_buf2), b"reply-tier0");
 
-    // Unissued ordinal -> Gone (3); oversize frame -> Busy (10)
     let outcome = unsafe { hirsel_core_place_link_send(&raw mut context, 999, &raw const msg1, 0) };
     assert_eq!(outcome.value, 3);
     let mut unused = empty_buf();
@@ -533,7 +502,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
     };
     assert_eq!(outcome.value, 10);
 
-    // 4. Tier 1 open over wss:// -> ordinal 3
     let probe = [&birth[..], &[2]].concat();
     let (p, b) = (view(&probe), view(wss_ok));
     let mut out_t1 = empty_buf();
@@ -561,7 +529,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
         reg_t1
     );
 
-    // Op 226/227 framing over Tier 1 + peer-close Gone (3)
     let t1_msg = view(b"ping-t1");
     let outcome =
         unsafe { hirsel_core_place_link_send(&raw mut context, ord_open_t1, &raw const t1_msg, 0) };
@@ -582,7 +549,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
         unsafe { hirsel_core_place_link_recv(&raw mut context, ord_open_t1, &raw mut t1_eof, 0) };
     assert_eq!(outcome.value, 3);
 
-    // 5. Op 228 accept Hub (Tier 1, Lifecycle) -> ordinal 4, and Host (Tier 0, Wire) -> ordinal 5
     let mut acc2_out = empty_buf();
     let outcome =
         unsafe { hirsel_core_place_link_accept(&raw mut context, 0, &raw mut acc2_out, 0) };
@@ -622,13 +588,11 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
         .join()
         .map_err(|_| std::io::Error::other("peer thread panicked"))??;
 
-    // Stream closed & offer queue drained -> op 228 returns Gone (3)
     let mut acc_closed = empty_buf();
     let outcome =
         unsafe { hirsel_core_place_link_accept(&raw mut context, 0, &raw mut acc_closed, 0) };
     assert_eq!(outcome.value, 3);
 
-    // --- Op 228 gates: non-serving -> Denied (4), null launch -> Denied (4), no service -> Unavailable (5) ---
     config.launch = &raw const launch_not_serving;
     let mut gated = empty_buf();
     let outcome = unsafe { hirsel_core_place_link_accept(&raw mut context, 0, &raw mut gated, 0) };
@@ -645,12 +609,6 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Recording fail-closed checks for ops 225–228:
-/// - Op 225 (`PLACE_LINK_OPEN`) returns `Unavailable` (5) before sending any frame.
-/// - Op 226/227 (`PLACE_LINK_SEND` / `PLACE_LINK_RECV`) return `Gone` (3) even when a live
-///   ordinal exists in `Service`, without touching its queues.
-/// - Op 228 (`PLACE_LINK_ACCEPT`) returns `Unavailable` (5) when serving (and `Denied` (4)
-///   when not serving), without taking any queued offer.
 #[cfg(feature = "record")]
 #[expect(
     clippy::unwrap_used,
@@ -670,7 +628,6 @@ pub fn check_link_ops_recording_refusal(taped: Provider) -> std::io::Result<()> 
     let net_grant = NetGrant::parse(["Connect 127.0.0.1/32 8080-8080"]).unwrap();
     let net_rules = RulesStorage::new(net_grant.rules);
 
-    // Pre-bind a live Tier 0 link in Service so send/recv would succeed if not fail-closed.
     let token = *b"rec-fail-closed!";
     let live_end = carrier::meet(token, true);
     let peer_end = carrier::meet(token, false);
@@ -713,7 +670,6 @@ pub fn check_link_ops_recording_refusal(taped: Provider) -> std::io::Result<()> 
     let mut context = hirsel_rt_kernel::context::new(1 << 20);
     context.run = &raw const config;
 
-    // Op 225 -> Unavailable (5)
     let birth = [b'c'; 41];
     let p = view(&birth);
     let b = view(b"ws://127.0.0.1:8080/place/x/hirsel");
@@ -734,7 +690,6 @@ pub fn check_link_ops_recording_refusal(taped: Provider) -> std::io::Result<()> 
         (0, IoError::OK, 5)
     );
 
-    // Op 226 -> Gone (3), without pushing to peer_end.inbound
     let frame = view(b"must-not-send");
     let outcome =
         unsafe { hirsel_core_place_link_send(&raw mut context, ordinal, &raw const frame, 0) };
@@ -743,7 +698,6 @@ pub fn check_link_ops_recording_refusal(taped: Provider) -> std::io::Result<()> 
         (0, IoError::OK, 3)
     );
 
-    // Op 227 -> Gone (3), without draining peer_end.outbound
     let outcome =
         unsafe { hirsel_core_place_link_recv(&raw mut context, ordinal, &raw mut out, 0) };
     assert_eq!(
@@ -751,14 +705,12 @@ pub fn check_link_ops_recording_refusal(taped: Provider) -> std::io::Result<()> 
         (0, IoError::OK, 3)
     );
 
-    // Op 228 -> Unavailable (5)
     let outcome = unsafe { hirsel_core_place_link_accept(&raw mut context, 0, &raw mut out, 0) };
     assert_eq!(
         (outcome.status, outcome.error, outcome.value),
         (0, IoError::OK, 5)
     );
 
-    // Zero frames reached the peer stream.
     drop(binding);
     let mut leaked = [0u8; 1];
     assert_eq!(peer.read(&mut leaked)?, 0);

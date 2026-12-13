@@ -1,8 +1,8 @@
 //! Fork and cut management wire shapes (`ENSURE_FROM` tag 8, `RESOLVE_CUT` tag 7),
-//! selector-3 (`Cut(CutId)`) admission, and G-134 recording refusal checks.
+//! selector-3 (`Cut(CutId)`) admission, and recording refusal checks.
 use super::{ENSURE_FROM, FULL, OK, RESOLVE_CUT, take_field, valid_full};
 
-/// Fixed 101-byte LE `CutId` wire representation (G-124 §1.1).
+/// Fixed 101-byte LE `CutId` wire representation.
 pub(super) const CUT_ID_BYTES: usize = 101;
 pub(super) const FORK_SELECTOR_CUT: u8 = 3;
 
@@ -10,7 +10,7 @@ pub(super) fn valid_fork_refusal(tag: u8, body: &[u8]) -> bool {
     match tag {
         FULL => valid_full(body),
         15 => matches!(body, [0..=5]),
-        // 20 = CutMismatch, 21 = CutExpired, 22 = Full(CutBudget) (G-124 §1.5).
+        // 20 = CutMismatch, 21 = CutExpired, 22 = Full(CutBudget).
         2..=6 | 10 | 13 | 14 | 16..=24 => body.is_empty(),
         _ => false,
     }
@@ -120,7 +120,7 @@ pub fn check_management_reply_shapes() -> std::io::Result<()> {
         (ENSURE, full(15, 0), false),
         (UPGRADE, full(12, 0), true),
         (UPGRADE, full(12, 0)[..9].to_vec(), false),
-        // G-124 §1.3–§1.5: `ENSURE_FROM` OK appends 101 B CutId; `RESOLVE_CUT` (tag 7)
+        // `ENSURE_FROM` OK appends 101 B CutId; `RESOLVE_CUT` (tag 7)
         // OK carries 101 B CutId. Fork refusals 20 through 24 have an empty body.
         (ENSURE_FROM, fork_ok(&[0x42; CUT_ID_BYTES]), true),
         (ENSURE_FROM, fork_ok(&[]), false),
@@ -157,7 +157,7 @@ pub fn check_management_reply_shapes() -> std::io::Result<()> {
         }
     }
 
-    // Selector 3 (`Cut(CutId)`, 101 B) and `RESOLVE_CUT` request grammar (G-124 §1.2, §1.4).
+    // Selector 3 (`Cut(CutId)`, 101 B) and `RESOLVE_CUT` request grammar.
     let put_field = |out: &mut Vec<u8>, value: &[u8]| {
         out.extend_from_slice(&(value.len() as u64).to_le_bytes());
         out.extend_from_slice(value);
@@ -211,7 +211,6 @@ pub fn check_management_reply_shapes() -> std::io::Result<()> {
     );
     assert_eq!(resolve_cut_key(&build_resolve_body(&[0], &[2])), None);
 
-    // Hand-built §1.1 101-byte LE vector oracle check.
     let mut vector = Vec::with_capacity(CUT_ID_BYTES);
     vector.extend_from_slice(&0x0102_0304_0506_0708u64.to_le_bytes());
     vector.extend_from_slice(&0x1112_1314_1516_1718u64.to_le_bytes());
@@ -231,7 +230,7 @@ pub fn check_management_reply_shapes() -> std::io::Result<()> {
     Ok(())
 }
 
-/// G-134: under recording (`recording::owns(&provider)`), `RESOLVE_CUT` (tag 7) and
+/// Under recording (`recording::owns(&provider)`), `RESOLVE_CUT` (tag 7) and
 /// `ENSURE_FROM` with selector 3 (`Cut`) refuse with `Unavailable` before sending any frame.
 #[cfg(all(feature = "unit-check", feature = "record"))]
 pub fn check_cut_recording_refusal(
@@ -331,7 +330,6 @@ pub fn check_cut_recording_refusal(
         assert_eq!(outcome.value, u64::from(UNAVAILABLE));
     }
 
-    // Closing the binding shuts down the writer; zero frames must have reached the peer.
     drop(binding);
     let mut leaked = [0u8; 1];
     assert_eq!(peer.read(&mut leaked)?, 0);

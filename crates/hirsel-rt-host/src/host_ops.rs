@@ -1,4 +1,4 @@
-//! FORM #50's closed provider rows. No operation allocates program storage.
+//! Closed provider rows. No operation allocates program storage.
 use crate::{
     entry::*,
     host_file::{self, *},

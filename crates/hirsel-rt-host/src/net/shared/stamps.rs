@@ -1,4 +1,4 @@
-//! P3 (`NET-1a`) Slice S3: `SharedReceive` stamped take/send and keyed TX timestamp draining.
+//! `SharedReceive` stamped take/send and keyed TX timestamp draining.
 use super::*;
 use hirsel_core_net::tcp_options::{
     OPTION_UNSUPPORTED, RECORDING_UNSUPPORTED, RxStampAbi, TxStampAbi,

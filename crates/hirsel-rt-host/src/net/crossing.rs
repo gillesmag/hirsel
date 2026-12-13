@@ -14,7 +14,7 @@ pub(crate) enum CrossedSocket {
         #[cfg(feature = "record")]
         taped: Option<Box<crate::recording::Departed>>,
     },
-    /// A `WorldSimNet` whole plain TCP socket or listener in transit across Units (P1 §2.2).
+    /// A `WorldSimNet` whole plain TCP socket or listener in transit across Units.
     #[cfg(feature = "sim-world")]
     SimWorld(crate::sim_world::SimSocketTransfer),
 }

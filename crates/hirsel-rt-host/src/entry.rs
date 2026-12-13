@@ -1,4 +1,4 @@
-//! FORM decision 44: capabilities and Args are plain u64 provider handles.
+//! Capabilities and Args are plain u64 provider handles.
 //! Config.grants is in main parameter order; the run closes its grants after
 //! main's cleanup. Grant closure cannot allocate, admit or fail.
 use crate::host_file;
@@ -735,7 +735,7 @@ pub unsafe extern "C" fn hirsel_core_os_run(
     // SAFETY: constructor copies all configuration; entry and names are pinned by caller.
     unsafe { run_with_probe(&*input, parameter_names, entry, OsProvider::probe_directory) }
 }
-/// Named OS entry with a borrowed current-source table (FORM #91).
+/// Named OS entry with a borrowed current-source table.
 /// # Safety
 /// Input/name/entry contracts are os_run's; sources follows
 /// abi_sites::hirsel_core_os_process_set_sources through reporting. The native

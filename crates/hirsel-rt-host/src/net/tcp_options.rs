@@ -1,4 +1,4 @@
-//! P3 (`NET-1a`) symmetric TCP options, timestamps, `TcpInfo`, and `SocketCeiling` adapters.
+//! Symmetric TCP options, timestamps, `TcpInfo`, and `SocketCeiling` adapters.
 use super::*;
 use hirsel_core_net::tcp_options::{
     OPTION_UNSUPPORTED, RECORDING_UNSUPPORTED, RxStampAbi, SocketCeiling, TcpEffectiveOptionsAbi,
@@ -6,7 +6,7 @@ use hirsel_core_net::tcp_options::{
     validate_tcp_options,
 };
 
-/// Extension request for P3 TCP options/info/timestamp calls on served ports.
+/// Extension request for TCP options/info/timestamp calls on served ports.
 /// `network` is the leading `#[repr(C)]` prefix so `call_until`, `authorize`, and
 /// `NetworkRequest` casts operate identically to `CONNECT`/`LISTEN`/`RECV_BOUNDED`.
 #[repr(C)]

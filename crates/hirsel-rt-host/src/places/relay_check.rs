@@ -1,7 +1,3 @@
-//! The split Hub pair (`split_hub_places`) over a stand-in broker that, like the Runner's,
-//! moves frames with plain reads and writes and so can carry no descriptor. The launcher
-//! end is played by hand; each carrier's far end is the independent observer: it hears
-//! the app's bytes, or end of stream once the relay closed the carrier.
 use super::{
     Completion, carrier, hirsel_core_place_link_open, hirsel_core_place_link_recv,
     hirsel_core_place_link_send, link, relay,
@@ -30,7 +26,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A Hub serving launch with one approved class: the shape `split_hub_places` splits.
 fn hub_launch() -> Metadata {
     let mut launch = Metadata::source("test", 1, false)
         .with_serving_generation(1)
@@ -52,8 +47,6 @@ fn hub_launch() -> Metadata {
     launch
 }
 
-/// Split a fresh launcher stream: the app's end, the Runner's ends of the app pair and of
-/// the launcher stream, and the launcher's end.
 fn split(launch: &Metadata) -> std::io::Result<(OwnedFd, OwnedFd, OwnedFd, UnixStream)> {
     let (theirs, launcher) = UnixStream::pair()?;
     let (Some(app), Some(local), Some(upstream)) =
@@ -64,9 +57,6 @@ fn split(launch: &Metadata) -> std::io::Result<(OwnedFd, OwnedFd, OwnedFd, UnixS
     Ok((app, local, upstream, launcher))
 }
 
-/// The stand-in broker between the Runner's two ends: app → launcher bytes as they come,
-/// launcher → app whole frames, except an answer whose id is in `withheld`, as the
-/// broker drops one for a call it no longer holds.
 fn broker(
     local: OwnedFd,
     upstream: OwnedFd,
@@ -116,7 +106,6 @@ fn broker(
     Ok(())
 }
 
-/// The launcher reads one frame: its opcode and id.
 fn read_frame(launcher: &mut UnixStream) -> std::io::Result<(u8, u64)> {
     let mut word = [0; 8];
     launcher.read_exact(&mut word)?;
@@ -126,7 +115,6 @@ fn read_frame(launcher: &mut UnixStream) -> std::io::Result<(u8, u64)> {
     Ok((body[0], decoded.id.get()))
 }
 
-/// The launcher answers `id` with `reply`, carrying `carrier` on the first byte.
 fn answer(
     launcher: &UnixStream,
     id: u64,
@@ -150,7 +138,6 @@ fn answer(
     launcher.write_all(&frame[sent..])
 }
 
-/// A `0c` open of parameter 3's holder `birth`.
 fn link_open<'a>(birth: &'a [u8; 41], tail: &'a [u8]) -> Message<'a> {
     Message::Link {
         policy: exchange::LinkPolicy::AnyHostLink,
@@ -165,15 +152,11 @@ fn tier1(registration: u64) -> Vec<u8> {
     [&[0, 2][..], &registration.to_le_bytes()].concat()
 }
 
-/// The carrier's far end hears end of stream: every copy of the passed descriptor closed.
 fn closed(holder: &mut UnixStream) -> bool {
     let _ = holder.set_read_timeout(Some(Duration::from_secs(5)));
     matches!(holder.read(&mut [0]), Ok(0))
 }
 
-/// One Tier 1 open (a) and one Tier 0 open (d) through the production start of a split
-/// Hub and ops 225–227: the app claims the relayed carrier and bytes cross it both ways,
-/// and Tier 0 meets as before.
 #[expect(
     clippy::unwrap_used,
     reason = "a unit check stops at the first broken op outcome"
@@ -262,7 +245,6 @@ fn check_ops_across_the_split(
         )
     };
 
-    // (a) Tier 1: the first ordinal, registration 42, then bytes both ways.
     assert_eq!(open(&mut context), (1, 42));
     let ping = view(b"ping");
     let outcome = unsafe { hirsel_core_place_link_send(&raw mut context, 1, &raw const ping, 0) };
@@ -275,7 +257,6 @@ fn check_ops_across_the_split(
     let outcome = unsafe { hirsel_core_place_link_recv(&raw mut context, 1, &raw mut got, 0) };
     assert_eq!((outcome.value, buf_bytes(&got)), (0, &b"pong"[..]));
 
-    // (d) Tier 0: the relayed token meets the holder's side in this process.
     assert_eq!(open(&mut context), (2, 41));
     let holder_t0 = carrier::meet(token, false);
     holder_t0.outbound.push(b"t0".to_vec()).unwrap();
@@ -294,8 +275,6 @@ fn check_ops_across_the_split(
     Ok(())
 }
 
-/// A carrier on a non-link answer (c), on a cancelled open (b) or on an open past its
-/// cutoff (b) is closed by the relay, and the split stream stays up for the next flight.
 #[expect(
     clippy::unwrap_used,
     reason = "a unit check stops at the first broken exchange"
@@ -330,7 +309,6 @@ fn check_carriers_without_a_claim() -> std::io::Result<()> {
     let tail = [&3u64.to_le_bytes()[..], &[0; 17]].concat();
     let far = Instant::now() + Duration::from_secs(60);
 
-    // (c) A call's answer carrying a descriptor: the answer arrives bare, the carrier closes.
     let (call, _) = issue(
         Message::Issue {
             slot: 3,
@@ -346,7 +324,6 @@ fn check_carriers_without_a_claim() -> std::io::Result<()> {
     assert_eq!(wait(&call), Some(((0, vec![b'k']), false)));
     assert!(closed(&mut holder), "a carrier on a call answer is closed");
 
-    // (b) A cancelled open whose answer the broker withholds: the carrier closes.
     let (_, id) = issue(link_open(&birth, &tail), far);
     assert_eq!(read_frame(&mut launcher)?, (exchange::LINK, id.get()));
     link.cancel(id);
@@ -356,7 +333,6 @@ fn check_carriers_without_a_claim() -> std::io::Result<()> {
     answer(&launcher, id.get(), &tier1(7), Some(ours))?;
     assert!(closed(&mut holder), "a cancelled open's carrier is closed");
 
-    // (b) An open answered in time but never relayed: its carrier closes at the cutoff.
     let (cut, id) = issue(
         link_open(&birth, &tail),
         Instant::now() + Duration::from_millis(300),
@@ -371,7 +347,6 @@ fn check_carriers_without_a_claim() -> std::io::Result<()> {
         "a carrier past its open's cutoff is closed"
     );
 
-    // The stream survived all three: a relayed Tier 1 answer still reaches its waiter.
     let (live, id) = issue(link_open(&birth, &tail), far);
     assert_eq!(read_frame(&mut launcher)?, (exchange::LINK, id.get()));
     let (ours, _holder) = UnixStream::pair()?;
@@ -381,8 +356,6 @@ fn check_carriers_without_a_claim() -> std::io::Result<()> {
     Ok(())
 }
 
-/// G-131 HC-6 Tier 1 links for a Hub with classes: the launcher's carrier crosses the
-/// split pair through the relay, and every carrier no flight claims is closed.
 pub fn check_split_hub_tier1_relay() -> std::io::Result<()> {
     let provider = sync_provider();
     check_ops_across_the_split(&provider)?;
@@ -397,7 +370,6 @@ fn check_streamed_frames() -> std::io::Result<()> {
     runner.set_read_timeout(Some(Duration::from_secs(5)))?;
     launcher.set_write_timeout(Some(Duration::from_secs(5)))?;
 
-    // An empty frame, a non-answer spanning two relay reads, and another frame.
     let size = (1 << 16) + 17u64;
     let mut frames = vec![0; 8];
     frames.extend_from_slice(&size.to_le_bytes());

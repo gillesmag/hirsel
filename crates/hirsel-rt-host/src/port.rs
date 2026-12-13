@@ -9,7 +9,7 @@ unsafe extern "Rust" {
     #[link_name = "hirsel_rt_port_socket_live"]
     pub safe fn socket_live(provider: &Provider, key: u64) -> bool;
 
-    /// P3 timestamp capability bits of a served socket/listener (bit 0: rx, bit 1: tx, bit 2: hw, bit 3: enabled).
+    /// Timestamp capability bits of a served socket/listener (bit 0: rx, bit 1: tx, bit 2: hw, bit 3: enabled).
     #[link_name = "hirsel_rt_port_socket_stamps"]
     pub safe fn socket_stamps(provider: &Provider, key: u64) -> u8;
 

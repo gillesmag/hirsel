@@ -1,7 +1,3 @@
-//! Op-level unit checks for parked op 226 (`PLACE_LINK_SEND`, G-131 Amendment v1.3 D-6):
-//! full-queue parking, second-parked-send `Busy` (10), wake-with-`0` in exact order without
-//! duplication or drop, peer-close wake-with-`3` (`Gone`) on both Tier 0 and Tier 1 carriers,
-//! and clean task cancellation (`abort` -> `unpark_send`).
 use super::{
     Binding, Call, Outgoing, Slot, carrier, hirsel_core_place_link_close,
     hirsel_core_place_link_recv, hirsel_core_place_link_send,
@@ -20,8 +16,6 @@ use hirsel_rt_kernel::{
 };
 use std::{os::unix::net::UnixStream, time::Duration};
 
-/// Shared state for a provider that tracks when op 226 is parked (`STEP_PENDING`)
-/// so the test thread can wait for persistent backpressure (not a transient pump burst).
 struct ParkSignal {
     state: std::sync::Mutex<(bool, u64)>,
     changed: std::sync::Condvar,
@@ -45,8 +39,6 @@ impl ParkSignal {
         self.changed.notify_all();
     }
 
-    /// Wait until a send stays parked without waking for `settle`, proving the full
-    /// carrier pipeline (including Tier 1 pump threads and kernel socket buffer) is full.
     fn wait_settled_parked(&self, settle: Duration) {
         let mut guard = self
             .state
@@ -165,14 +157,6 @@ fn frame_seq(bytes: &[u8]) -> u64 {
     u64::from_le_bytes(bytes[..8].try_into().unwrap())
 }
 
-/// R-1 (G-131 Amendment v1.3 D-6): parked op 226 (`PLACE_LINK_SEND`) laws across Tier 0
-/// and Tier 1 carriers:
-/// - With no reader, sending fills the carrier until one send parks (count not asserted).
-/// - A second send while one is parked answers `Busy` (10).
-/// - Taking frames wakes the parked send with `0`, and every frame arrives once in order.
-/// - Closing the peer while parked wakes the parked send with `Gone` (3).
-/// - Task cancellation (`abort`) unparks cleanly, clears the waiter so a later send does
-///   not see `Busy`, and never delivers the cancelled frame.
 #[expect(
     clippy::unwrap_used,
     reason = "a unit check stops at the first broken parked-send law"
@@ -235,8 +219,6 @@ pub fn check_link_send_parking_and_cancel() -> std::io::Result<()> {
         (false, 16usize, *b"park-wake-t0!!!!", *b"park-close-t0!!!"),
         (true, 4096usize, [0u8; 16], [0u8; 16]),
     ] {
-        // 1. Park -> second send returns Busy (10) -> peer recv wakes parked send with 0
-        //    -> exact frame order, no duplicate or drop.
         let (a, b) = bind_pair(tier1, token_wake)?;
         let signal = ParkSignal::new();
         let stop_sending = std::sync::atomic::AtomicBool::new(false);
@@ -278,7 +260,6 @@ pub fn check_link_send_parking_and_cancel() -> std::io::Result<()> {
 
                 signal.wait_settled_parked(Duration::from_millis(25));
 
-                // Second parked send on the same link answers Busy (10) immediately.
                 let second_payload = tagged_frame(u64::MAX, frame_size);
                 let second_view = view(&second_payload);
                 let busy = unsafe {
@@ -292,8 +273,6 @@ pub fn check_link_send_parking_and_cancel() -> std::io::Result<()> {
 
                 stop_sending.store(true, std::sync::atomic::Ordering::Release);
 
-                // Take frame 0 (and on Tier 1, as many frames as needed for the kernel socket
-                // buffer to unblock the write pump) until the parked send wakes with 0.
                 let mut next_expected = 0u64;
                 loop {
                     let mut buf = empty_buf();
@@ -318,7 +297,6 @@ pub fn check_link_send_parking_and_cancel() -> std::io::Result<()> {
                 Ok((sender.join().unwrap()?, next_expected))
             })?;
 
-        // Drain the remaining frames and verify exact order, no duplicate or drop.
         for expected in drained_during_wake..sent_count {
             let mut buf = empty_buf();
             let got = unsafe { hirsel_core_place_link_recv(&raw mut main_ctx, b, &raw mut buf, 0) };
@@ -343,7 +321,6 @@ pub fn check_link_send_parking_and_cancel() -> std::io::Result<()> {
         );
         let _ = unsafe { hirsel_core_place_link_close(&raw mut main_ctx, b, 3, 0) };
 
-        // 2. Park -> close peer -> parked send wakes with Gone (3).
         let (a2, b2) = bind_pair(tier1, token_close)?;
         let signal2 = ParkSignal::new();
         let closing_peer = std::sync::atomic::AtomicBool::new(false);
@@ -395,9 +372,6 @@ pub fn check_link_send_parking_and_cancel() -> std::io::Result<()> {
         let _ = unsafe { hirsel_core_place_link_close(&raw mut main_ctx, a2, 3, 0) };
     }
 
-    // 3. Cancellation of a parked 226 send (`abort_call` -> `unpark_send`):
-    //    unparks cleanly, clears the waiter so a subsequent send succeeds, and never
-    //    delivers the cancelled frame.
     let (a3, b3) = bind_pair(false, *b"park-cancel-t0!!")?;
     let end_a3 = service.end(a3).unwrap();
     let mut filled = 0u64;
@@ -430,14 +404,12 @@ pub fn check_link_send_parking_and_cancel() -> std::io::Result<()> {
         site: 0,
     };
 
-    // While parked, a second send answers Busy (10).
     let probe = tagged_frame(u64::MAX, 16);
     let probe_view = view(&probe);
     let busy =
         unsafe { hirsel_core_place_link_send(&raw mut main_ctx, a3, &raw const probe_view, 0) };
     assert_eq!((busy.status, busy.error, busy.value), (0, IoError::OK, 10));
 
-    // Abort cancels cleanly and clears `send_waiter`.
     let cancelled = unsafe { super::abort(&mut parked_row) };
     assert_eq!(
         (cancelled.status, cancelled.error, cancelled.value),
@@ -449,7 +421,6 @@ pub fn check_link_send_parking_and_cancel() -> std::io::Result<()> {
     );
     drop(parked_call);
 
-    // Take one frame (0), then send `filled + 1`: must succeed immediately with 0.
     let mut first = empty_buf();
     let got = unsafe { hirsel_core_place_link_recv(&raw mut main_ctx, b3, &raw mut first, 0) };
     assert_eq!((got.status, got.error, got.value), (0, IoError::OK, 0));
@@ -461,8 +432,6 @@ pub fn check_link_send_parking_and_cancel() -> std::io::Result<()> {
         unsafe { hirsel_core_place_link_send(&raw mut main_ctx, a3, &raw const after_view, 0) };
     assert_eq!((sent.status, sent.error, sent.value), (0, IoError::OK, 0));
 
-    // Drain all remaining frames: exact sequence is `1..filled` followed by `filled + 1`
-    // (the cancelled frame `filled` is never delivered).
     let _ = unsafe { hirsel_core_place_link_close(&raw mut main_ctx, a3, 3, 0) };
     for expected in (1..filled).chain(std::iter::once(filled + 1)) {
         let mut buf = empty_buf();

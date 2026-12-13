@@ -31,14 +31,11 @@ use std::{net::SocketAddr, sync::Arc};
 /// and Proc (`1 << 63`).
 pub const SIM_NET_TAG: u64 = 1 << 59;
 
-/// Allocate a fresh aligned (`key & 3 == 0`) Unit-local carrier key for a
-/// `WorldSimNet` socket or listener in `files`.
 pub(crate) fn alloc_sim_net_key(files: &mut Files) -> u64 {
     files.next_sim_socket = files.next_sim_socket.wrapping_add(1);
     SIM_NET_TAG | (files.next_sim_socket << 2)
 }
 
-/// Convert between `crate::net::Address` and `hirsel_rt_kernel::sim_hooks::SimNetAddr`.
 pub(crate) fn to_sim_addr(addr: Address) -> SimNetAddr {
     SimNetAddr {
         family: addr.family,
@@ -57,8 +54,6 @@ pub(crate) fn from_sim_addr(addr: SimNetAddr) -> Address {
     }
 }
 
-/// In-transit descriptor for a `WorldSimNet` whole plain TCP socket or listener
-/// crossing between Units (`CrossedSocket::SimWorld`).
 pub(crate) struct SimSocketTransfer {
     pub(crate) id: SimObjectId,
     pub(crate) route: Option<TcpRoute>,
@@ -66,8 +61,6 @@ pub(crate) struct SimSocketTransfer {
     pub(crate) meta: Option<SimSocketMeta>,
 }
 
-/// Simulated UDP socket handle owned by `udp_net::Carrier::SimWorld`, retaining
-/// the exact same `SocketCharge` / `SocketLedger` accounting as production sockets.
 pub(crate) struct SimUdpHandle {
     pub(crate) id: SimObjectId,
     pub(crate) _charge: Arc<SocketCharge>,
@@ -80,7 +73,7 @@ impl Drop for SimUdpHandle {
     }
 }
 
-/// Bind a per-run `SimWorld` reference on `RunGrants` (P1 §2.2, `sim-world` test-only).
+/// Bind a per-run `SimWorld` reference on `RunGrants` (`sim-world` test-only).
 pub fn bind_sim_world(
     grants: &crate::host_file::RunGrants,
     world: Arc<dyn std::any::Any + Send + Sync>,
@@ -118,7 +111,6 @@ pub unsafe fn run_sourced_sim(
     }
 }
 
-/// Construct the host-side `Provider` vtable backed by `SimWorld::{net, udp}`.
 pub fn net_provider() -> Provider {
     Provider {
         state: std::ptr::null_mut(),
@@ -130,7 +122,6 @@ pub fn net_provider() -> Provider {
     }
 }
 
-/// Whether `provider` is the host-side `WorldSimNet` / `WorldSimUdp` provider.
 pub fn owns_net(provider: &Provider) -> bool {
     std::ptr::fn_addr_eq(
         provider.issue,
@@ -138,7 +129,6 @@ pub fn owns_net(provider: &Provider) -> bool {
     )
 }
 
-/// Construct the host-side `Provider` vtable backed by `SimWorld::fs`.
 pub fn fs_provider() -> Provider {
     Provider {
         state: std::ptr::null_mut(),
@@ -150,7 +140,6 @@ pub fn fs_provider() -> Provider {
     }
 }
 
-/// Whether `provider` is the host-side `WorldSimFs` provider.
 pub fn owns_fs(provider: &Provider) -> bool {
     std::ptr::fn_addr_eq(
         provider.issue,
