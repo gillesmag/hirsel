@@ -1499,8 +1499,9 @@ fn test_prepared_nested_seed_under_writes(
         _ => fail("EV-6: a conflicting first pass did not identify the writers and target"),
     }
     deploy_result(ev_put(mut db, t.orgs, 2, 20))?
-    // Exceed the journal share with distinct writes. A full export must bind the
-    // dependency sets to the renewed head, including the source's new org.
+    // Exceed the journal share with distinct writes that compression cannot fold.
+    // A full export must bind the dependency sets to the renewed head, including
+    // the source's new org.
     let Committed(
         _,
     ) = deploy_result(run(
@@ -1509,7 +1510,7 @@ fn test_prepared_nested_seed_under_writes(
         copy_env(t),
         fn(mut tx, e) -> Result[(), Error] {
             for k in 1000 .. 1500u64 {
-                put(mut tx, e.plans, k, k)?
+                put(mut tx, e.plans, k, int.wrapping_mul(k, 0x9E3779B97F4A7C15u64))?
             }
             put(mut tx, e.users, 3u64, 5u64)
         },
