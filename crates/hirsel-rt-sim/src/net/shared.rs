@@ -1,4 +1,3 @@
-//! `SharedReceive` sets and keyed RX/TX timestamping over `WorldSimNet` streams.
 use super::*;
 use crate::{allowances::SimAllowances, clock::WorldSimClock, net::options::phc_ns};
 use hirsel_core_net::tcp_options::{TimestampDomain, TxStage, TxStamp};
@@ -7,7 +6,6 @@ use hirsel_rt_kernel::{
     sim_hooks::{SimClockId, SimSharedSent, SimSharedTaken},
 };
 
-/// A `SharedReceive` read member backed by a `WorldSimNet` stream.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SimSharedMember {
     pub socket: SimSocketId,
@@ -15,14 +13,12 @@ pub(super) struct SimSharedMember {
     pub done: bool,
 }
 
-/// A `SharedReceive` lent writer backed by a `WorldSimNet` stream.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SimSharedWriter {
     pub socket: SimSocketId,
     pub blocked: bool,
 }
 
-/// A `TxStamp` scheduled to arrive on `T_world` (e.g. `TxStage::Ack` after RTT).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimTxStampEvent {
     pub at_world_ns: u64,
@@ -36,7 +32,6 @@ pub struct SimTxStampEvent {
     pub target_unit: Option<SimUnitId>,
 }
 
-/// One `SharedReceive` set's `WorldSimNet` members, writers, and bounded `TxStamp` ring.
 pub(super) struct SimSharedSet {
     pub readies: Readies,
     pub owner_unit: Option<SimUnitId>,
@@ -92,7 +87,6 @@ impl WorldSimNet {
         std::mem::take(&mut self.pending_shared_readies)
     }
 
-    /// Open a `WorldSimNet`-backed `SharedReceive` set anchored to `readies`.
     pub fn shared_open(
         &mut self,
         set_id: SimObjectId,
@@ -103,7 +97,6 @@ impl WorldSimNet {
             .insert(set_id, SimSharedSet::new(readies, owner_unit));
     }
 
-    /// Close a `SharedReceive` set, detaching any remaining member/writer pointers.
     pub fn shared_close(&mut self, set_id: SimObjectId) {
         let Some(set) = self.shared_sets.remove(&set_id) else {
             return;
@@ -124,7 +117,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Whether `set_id` currently has any readable member, writable writer, or queued `TxStamp`.
     pub fn shared_pending(&self, set_id: SimObjectId) -> bool {
         let Some(set) = self.shared_sets.get(&set_id) else {
             return false;
@@ -132,7 +124,6 @@ impl WorldSimNet {
         !set.readable.is_empty() || !set.writable.is_empty() || !set.tx_stamps.is_empty()
     }
 
-    /// Add a `WorldSimNet` read half to `set_id` under `key`.
     pub fn shared_add_member(
         &mut self,
         set_id: SimObjectId,
@@ -163,7 +154,6 @@ impl WorldSimNet {
         Ok(())
     }
 
-    /// Update a bounded member's remaining credit in `set_id`.
     pub fn shared_credit(&mut self, set_id: SimObjectId, key: u64, credit: u64) {
         let socket = {
             let Some(set) = self.shared_sets.get_mut(&set_id) else {
@@ -186,7 +176,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Remove read member `key` from `set_id` (leaving no stale queued events for `key`).
     pub fn shared_remove_member(&mut self, set_id: SimObjectId, socket: SimSocketId, key: u64) {
         if let Some(set) = self.shared_sets.get_mut(&set_id) {
             set.members.remove(&key);
@@ -199,7 +188,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Take the next readable piece (with optional `RxStamp` when `stamped == true`) from `set_id`.
     pub fn shared_take(
         &mut self,
         set_id: SimObjectId,
@@ -282,7 +270,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Lend a `WorldSimNet` write half to `set_id` under `key`; returns whether TX stamping is enabled.
     pub fn shared_add_writer(
         &mut self,
         set_id: SimObjectId,
@@ -308,7 +295,6 @@ impl WorldSimNet {
         Ok(tx_stamped)
     }
 
-    /// Remove lent writer `key` from `set_id`, purging any uncollected `TxStamp` entries for `key` (§2.3).
     pub fn shared_remove_writer(&mut self, set_id: SimObjectId, socket: SimSocketId, key: u64) {
         if let Some(set) = self.shared_sets.get_mut(&set_id) {
             set.writers.remove(&key);
@@ -322,7 +308,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Nonblocking send (or stamped send) on lent writer `key` in `set_id`.
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     pub fn shared_send(
         &mut self,
@@ -497,7 +482,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Deliver a scheduled `TxStamp` event (e.g. `TxStage::Ack` after RTT) on `T_world`.
     pub fn deliver_tx_stamp_event(
         &mut self,
         ev: SimTxStampEvent,
@@ -539,7 +523,6 @@ impl WorldSimNet {
         set.owner_unit.or(ev.target_unit)
     }
 
-    /// Pop the next writable writer key for `set_id`.
     pub fn shared_writable(&mut self, set_id: SimObjectId) -> Option<u64> {
         let set = self.shared_sets.get_mut(&set_id)?;
         while let Some(key) = set.writable.pop_front() {
@@ -553,12 +536,10 @@ impl WorldSimNet {
         None
     }
 
-    /// Pop the next queued `TxStamp` completion from `set_id`.
     pub fn shared_tx_stamp(&mut self, set_id: SimObjectId) -> Option<TxStamp> {
         self.shared_sets.get_mut(&set_id)?.tx_stamps.pop_front()
     }
 
-    /// Total `TxStamp` completions dropped on `set_id` due to `tx_stamp_queue` overflow.
     pub fn shared_tx_stamps_dropped(&self, set_id: SimObjectId) -> u64 {
         self.shared_sets
             .get(&set_id)

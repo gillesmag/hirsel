@@ -1,4 +1,3 @@
-//! End-to-end single-worker `launch_sim` integration tests for Slice S1.
 use crate::{
     CrossingKind, ParkReason, SimCoordinator, SimProfile, SimRunOutcome, SimStrategy, SimUnitId,
     SkewMode, UnitSimState, launch_sim_with,
@@ -95,15 +94,9 @@ pub(super) fn run_root_fn(root_limit: u64, body: tasks::layout::Body) -> u8 {
     failed
 }
 
-// ---------------------------------------------------------------------------
-// 1. Producer + Consumer over `conn` with `Shared` payloads:
-//    - Bit-for-bit deterministic replay with the same seed and via recorded SimScript
-//    - Explores both delayed `SharedLastRelease` refund outcomes (Ok vs Capacity)
-// ---------------------------------------------------------------------------
-
 const SHARED_PAYLOAD_BYTES: u64 = 256;
-const SHARED_CHARGE: u64 = 40 + SHARED_PAYLOAD_BYTES; // Header (40) + payload (256) = 296
-const TIGHT_SHARED_LIMIT: u64 = SHARED_CHARGE + 128; // Fits 1 Shared node, not 2!
+const SHARED_CHARGE: u64 = 40 + SHARED_PAYLOAD_BYTES;
+const TIGHT_SHARED_LIMIT: u64 = SHARED_CHARGE + 128;
 
 static SHARED_SECOND_ALLOC_OK: AtomicBool = AtomicBool::new(false);
 static SHARED_CONSUMER_SUM: AtomicU64 = AtomicU64::new(0);
@@ -121,17 +114,14 @@ unsafe extern "C" fn shared_consumer(c: *mut Context, out: *mut u8, input: *mut 
         let made = hirsel_core_conn_new(c, 2, 64, &shared_desc, 8, 0);
         assert!(!made.inbox.is_null());
 
-        // Hand our client back to the producer over the handshake connection.
         let mut back = made.client;
         let sent = hirsel_core_conn_send(c, to_parent, (&raw mut back).cast(), 0, true);
         assert_eq!((sent.status, sent.outcome), (0, 0));
 
-        // Receive one Shared[Payload] holder, inspect it, and drop it (sending SharedRelease home).
         let mut holder: *mut u8 = ptr::null_mut();
         let rec = hirsel_core_conn_receive(c, made.inbox, (&raw mut holder).cast(), 0, true);
         assert_eq!(rec.code_and_requested, 0);
         assert!(!holder.is_null());
-        // Payload starts right after the 8-byte atomic refcount at `holder`.
         let first_word = holder.add(8).cast::<u64>().read_unaligned();
         SHARED_CONSUMER_SUM.fetch_add(first_word, Ordering::Relaxed);
         hirsel_core_shared_release(c, holder);
@@ -166,13 +156,11 @@ unsafe extern "C" fn shared_producer_root(c: *mut Context, out: *mut u8, _input:
         let spawned = hirsel_core_spawn_unit(c, 0, 8192, (&raw mut arg).cast(), &entry, 0);
         assert!(!spawned.task.is_null());
 
-        // Receive the consumer's `Client[Shared]` handle.
         let mut to_consumer: *mut ClientH = ptr::null_mut();
         let rec =
             hirsel_core_conn_receive(c, handshake.inbox, (&raw mut to_consumer).cast(), 0, true);
         assert_eq!(rec.code_and_requested, 0);
 
-        // Enter a tight byte limit that fits ONE Shared node, not TWO.
         (*c).limit_enter(TIGHT_SHARED_LIMIT)
             .expect("enter tight shared limit");
 
@@ -183,16 +171,12 @@ unsafe extern "C" fn shared_producer_root(c: *mut Context, out: *mut u8, _input:
             hirsel_core_shared_new(c, payload.as_ptr().cast(), &payload_desc, SHARED_CHARGE);
         assert!(!first.node.is_null(), "first Shared allocation must fit");
 
-        // Share a holder and send it across the connection to the consumer Unit.
         let mut for_consumer = hirsel_core_shared_share(first.node);
         let sent = hirsel_core_conn_send(c, to_consumer, (&raw mut for_consumer).cast(), 0, true);
         assert_eq!((sent.status, sent.outcome), (0, 0));
 
-        // Drop our own holder; home's limit is still charged until consumer's `SharedRelease` lands.
         hirsel_core_shared_release(c, first.node);
 
-        // Pump any already-delivered arrivals (including `SharedRelease`) via a non-blocking
-        // `conn.try_receive` before attempting the second allocation.
         let mut probe: *mut ClientH = ptr::null_mut();
         let probed =
             hirsel_core_conn_receive(c, handshake.inbox, (&raw mut probe).cast(), 0, false);
@@ -218,7 +202,6 @@ unsafe extern "C" fn shared_producer_root(c: *mut Context, out: *mut u8, _input:
         assert_eq!((j.kind, j.status), (0, 0));
         assert_eq!(joined_val, 0xCAFE_BABE);
 
-        // Close handshake inbox after joining (consumer has dropped its client).
         if !handshake_already_closed {
             let mut dummy: *mut ClientH = ptr::null_mut();
             let closed =
@@ -270,7 +253,6 @@ fn multi_unit_conn_shared_deterministic_replay_and_delayed_refund_exploration() 
         )
     };
 
-    // 1. Bit-for-bit identical replay across repeated runs with the same seed.
     let (ok_a, digest_a, script_a, log_a, intercepted_a, delivered_a) = run_seed(0x2a);
     let (ok_b, digest_b, _script_b, log_b, intercepted_b, delivered_b) = run_seed(0x2a);
     assert_eq!(ok_a, ok_b);
@@ -279,7 +261,6 @@ fn multi_unit_conn_shared_deterministic_replay_and_delayed_refund_exploration() 
     assert!(intercepted_a > 0 && intercepted_a == intercepted_b);
     assert!(delivered_a > 0 && delivered_a == delivered_b);
 
-    // 2. Replaying via the recorded `SimScript` reproduces the exact crossing log.
     SHARED_SECOND_ALLOC_OK.store(false, Ordering::Relaxed);
     SHARED_CONSUMER_SUM.store(0, Ordering::Relaxed);
     let replay_coord = SimCoordinator::with_script(0x2a, SimProfile::from_seed(0x2a), script_a);
@@ -291,8 +272,6 @@ fn multi_unit_conn_shared_deterministic_replay_and_delayed_refund_exploration() 
     assert_eq!(SHARED_SECOND_ALLOC_OK.load(Ordering::Relaxed), ok_a);
     assert_eq!(replay.coordinator.crossing_log, log_a);
 
-    // 3. Sweeping seeds discovers BOTH delayed-refund outcomes (Ok AND Capacity)
-    //    and distinct crossing interleavings.
     let mut saw_ok = false;
     let mut saw_capacity = false;
     let mut saw_shared_crossing = false;
@@ -326,10 +305,6 @@ fn multi_unit_conn_shared_deterministic_replay_and_delayed_refund_exploration() 
         "expected a seed where 2nd alloc ran before delayed SharedRelease refund landed"
     );
 }
-
-// ---------------------------------------------------------------------------
-// 2. Cancel-vs-Recv race exploration across seeds & deterministic replay
-// ---------------------------------------------------------------------------
 
 static CANCEL_RACE_RECEIVED: AtomicU64 = AtomicU64::new(0);
 
@@ -392,7 +367,6 @@ unsafe extern "C" fn cancel_race_root(c: *mut Context, out: *mut u8, _input: *mu
         let _ = hirsel_core_conn_send(c, to_consumer, (&raw mut v1).cast(), 0, true);
         let mut v2 = 2u64;
         let _ = hirsel_core_conn_send(c, to_consumer, (&raw mut v2).cast(), 0, true);
-        // Race cancellation against consumer receiving v1 and v2.
         hirsel_core_cancel(c, spawned.task);
 
         hirsel_core_client_drop(c, to_consumer);
@@ -430,10 +404,8 @@ fn cancel_vs_recv_race_explores_distinct_interleavings_and_replays() {
         (CANCEL_RACE_RECEIVED.load(Ordering::Relaxed), digest)
     };
 
-    // Deterministic replay on a fixed seed.
     assert_eq!(run(17), run(17));
 
-    // Across seeds, both early-cancel (< 2 items) and full-recv (2 items) must occur.
     let mut saw_early_cancel = false;
     let mut saw_full_recv = false;
     for seed in 0..80u64 {
@@ -453,10 +425,6 @@ fn cancel_vs_recv_race_explores_distinct_interleavings_and_replays() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// 3. Immediate `SimDeadlock` detection when two Units mutually park in `conn.receive`
-// ---------------------------------------------------------------------------
-
 unsafe extern "C" fn deadlock_peer(c: *mut Context, _out: *mut u8, input: *mut u8) -> u8 {
     unsafe {
         let to_parent = input.cast::<*mut ClientH>().read();
@@ -464,7 +432,6 @@ unsafe extern "C" fn deadlock_peer(c: *mut Context, _out: *mut u8, input: *mut u
         let made = hirsel_core_conn_new(c, 1, 64, &u64_desc, 8, 0);
         assert!(!made.inbox.is_null());
 
-        // Hand our client to root, then park forever in `conn.receive` while root also parks.
         let mut back = made.client;
         let sent = hirsel_core_conn_send(c, to_parent, (&raw mut back).cast(), 0, true);
         assert_eq!((sent.status, sent.outcome), (0, 0));
@@ -497,13 +464,11 @@ unsafe extern "C" fn deadlock_root(c: *mut Context, _out: *mut u8, _input: *mut 
         let spawned = hirsel_core_spawn_unit(c, 0, 8192, (&raw mut arg).cast(), &entry, 0);
         assert!(!spawned.task.is_null());
 
-        // Receive peer's client, keep it open, and park in `conn.receive` on handshake.inbox!
         let mut peer_client: *mut ClientH = ptr::null_mut();
         let rec =
             hirsel_core_conn_receive(c, handshake.inbox, (&raw mut peer_client).cast(), 0, true);
         assert_eq!(rec.code_and_requested, 0);
 
-        // Both root and peer are now mutually parked in `conn.receive` with live clients.
         let mut never: *mut ClientH = ptr::null_mut();
         let _ = hirsel_core_conn_receive(c, handshake.inbox, (&raw mut never).cast(), 0, true);
         hirsel_core_client_drop(c, peer_client);
@@ -552,10 +517,6 @@ fn sim_deadlock_detected_immediately_on_mutual_conn_receive() {
     assert!(diag.contains("LedgerWait"));
 }
 
-// ---------------------------------------------------------------------------
-// 4. `StepSlice` preemption preventing a CPU-bound Unit from starving a sibling on 1 worker
-// ---------------------------------------------------------------------------
-
 static SIBLING_RAN: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" fn sibling_worker(_c: *mut Context, out: *mut u8, _input: *mut u8) -> u8 {
@@ -581,7 +542,6 @@ unsafe extern "C" fn cpu_bound_root(c: *mut Context, out: *mut u8, _input: *mut 
         let spawned = hirsel_core_spawn_unit(c, 0, 8192, (&raw mut arg).cast(), &entry, 0);
         assert!(!spawned.task.is_null());
 
-        // Enter a step bound and spin exhausting deterministic step slices until sibling runs.
         assert!(hirsel_core_step_enter(c, 1_000_000));
         let mut slices = 0u64;
         while !SIBLING_RAN.load(Ordering::Acquire) {
@@ -634,16 +594,12 @@ fn step_slice_preemption_prevents_cpu_bound_unit_from_starving_sibling() {
         );
     }
 
-    // Force Root to run first after SpawnUnit using a Script so the CPU loop
-    // MUST exhaust a StepSlice to preempt and let the sibling execute!
     SIBLING_RAN.store(false, Ordering::Relaxed);
     let profile = SimProfile {
         strategy: SimStrategy::Uniform,
         skew_mode: SkewMode::Off,
         max_arrival_deferral: 8,
     };
-    // Decision 0 = RunUnit(0) (initial), Decision 1 = RunUnit(0) (after SpawnUnit -> stay on Root!),
-    // Decision 2 = RunUnit(1) (after Root's first StepSlice -> preempt to sibling!).
     let script = crate::SimScript::dense(vec![0, 0, 1]);
     let coord = SimCoordinator::with_script(0x511c, profile, script);
     let res = launch_sim_with(coord, 1, 1 << 20, &|| run_root_fn(1 << 20, cpu_bound_root))
@@ -658,10 +614,6 @@ fn step_slice_preemption_prevents_cpu_bound_unit_from_starving_sibling() {
         "expected CrossingKind::StepSlice preemption in crossing log"
     );
 }
-
-// ---------------------------------------------------------------------------
-// 5. Domain-separated intra-Unit `TestChooser` seeds per Unit
-// ---------------------------------------------------------------------------
 
 static OBSERVED_UNIT_SEEDS: Mutex<Vec<(SimUnitId, Option<u64>)>> = Mutex::new(Vec::new());
 
@@ -769,10 +721,6 @@ fn sparse_override_and_explicit_skew_replay_reproduces_trace_digest() {
     assert_eq!(replayed_rec.events().len(), first_rec.events().len());
 }
 
-// ---------------------------------------------------------------------------
-// Minimal host-link stubs for `hirsel-rt-sim` unit tests (keeps `hirsel-rt-sim`
-// independent of `hirsel-rt-host` / `hirsel-core-rt`).
-// ---------------------------------------------------------------------------
 mod host_stubs {
     use hirsel_rt_kernel::{
         Context,

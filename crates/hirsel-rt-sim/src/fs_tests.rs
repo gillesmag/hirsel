@@ -1,5 +1,3 @@
-//! Focused `WorldSimFs` durability and `MODE_DURABLE` (`O_DSYNC`) parity tests.
-
 use crate::{SIM_SECTOR_BYTES, SimCoordinator, SimFsFault, SimFsOutcome, SimMountId};
 use hirsel_core_ids::host_op::{CLOSE, MODE_DIRECT, MODE_DURABLE, OPEN};
 use hirsel_rt_kernel::provider::{Buffer, Request};
@@ -10,7 +8,6 @@ fn world_sim_fs_mode_durable_survives_power_cut_without_sync() {
     let mount_id = SimMountId(coord.alloc_object_id());
     let root = coord.world.fs.create_mount(mount_id);
 
-    // 1. Create durable, direct, buffered, overwrite-target, and mixed files, then sync_dir.
     let f_dur = coord
         .world
         .fs
@@ -52,7 +49,6 @@ fn world_sim_fs_mode_durable_survives_power_cut_without_sync() {
 
     coord.world.fs.sync_dir(root).expect("sync_dir");
 
-    // 2. Write to durable/direct/buffered handles WITHOUT calling sync_file on any of them.
     let dur_payload = vec![0x33u8; (SIM_SECTOR_BYTES * 2) as usize];
     coord
         .world
@@ -71,7 +67,6 @@ fn world_sim_fs_mode_durable_survives_power_cut_without_sync() {
         .write_file(f_buf, Some(0), b"unsynced-buffered-payload", 200)
         .expect("buffered write");
 
-    // Reopen overwrite.log in MODE_DURABLE (truncates) and write shorter payload without sync.
     let f_over_dur = coord
         .world
         .fs
@@ -84,7 +79,6 @@ fn world_sim_fs_mode_durable_survives_power_cut_without_sync() {
         .write_file(f_over_dur, Some(0), short_payload, 210)
         .expect("overwrite durable write");
 
-    // Mixed file: unsynced buffered write at offset 4096, then completed MODE_DURABLE write at 0.
     coord
         .world
         .fs
@@ -96,7 +90,6 @@ fn world_sim_fs_mode_durable_survives_power_cut_without_sync() {
         .write_file(f_mixed_dur, Some(0), b"DUR", 225)
         .expect("mixed durable write");
 
-    // 3. Create a MODE_DURABLE file WITHOUT calling sync_dir afterwards.
     let f_unsynced_dir = coord
         .world
         .fs
@@ -131,7 +124,6 @@ fn world_sim_fs_mode_durable_survives_power_cut_without_sync() {
         "completed MODE_DURABLE / MODE_DIRECT writes must not remain in pending_durable"
     );
 
-    // 4. Trigger `power_cut_dir` via the `//sim-world-fs/power_cut` control-plane request.
     let empty_buf = Buffer {
         data: std::ptr::null_mut(),
         len: 0,
@@ -172,7 +164,6 @@ fn world_sim_fs_mode_durable_survives_power_cut_without_sync() {
         "completed MODE_DURABLE writes must not tear on power_cut"
     );
 
-    // durable.log survives intact without host.sync.
     let r_dur = coord
         .world
         .fs
@@ -189,7 +180,6 @@ fn world_sim_fs_mode_durable_survives_power_cut_without_sync() {
     );
     coord.world.fs.close_file(r_dur).expect("close");
 
-    // direct.log survives intact without host.sync.
     let r_direct = coord
         .world
         .fs
@@ -207,7 +197,6 @@ fn world_sim_fs_mode_durable_survives_power_cut_without_sync() {
     );
     coord.world.fs.close_file(r_direct).expect("close");
 
-    // buffered.log drops on power_cut without host.sync.
     let r_buf = coord
         .world
         .fs
@@ -224,7 +213,6 @@ fn world_sim_fs_mode_durable_survives_power_cut_without_sync() {
     );
     coord.world.fs.close_file(r_buf).expect("close");
 
-    // overwrite.log retains the shorter durable overwrite, not the old longer baseline.
     let r_over = coord
         .world
         .fs
@@ -242,7 +230,6 @@ fn world_sim_fs_mode_durable_survives_power_cut_without_sync() {
     );
     coord.world.fs.close_file(r_over).expect("close");
 
-    // mixed.log keeps durable range [0..3] while dropping unsynced buffered range at 4096.
     let r_mixed = coord
         .world
         .fs
@@ -260,7 +247,6 @@ fn world_sim_fs_mode_durable_survives_power_cut_without_sync() {
     );
     coord.world.fs.close_file(r_mixed).expect("close");
 
-    // unsynced_dir.log directory entry still requires sync_dir to survive power_cut.
     assert_eq!(
         coord.world.fs.open_file(root, b"unsynced_dir.log", 0, 300),
         Err(2),
@@ -288,7 +274,6 @@ fn world_sim_fs_mode_durable_eio_tears_deterministically_across_seeds() {
             .write_file(fh, Some(0), &baseline, 150)
             .expect("baseline durable write");
 
-        // Script an Eio fault on the next MODE_DURABLE write so it becomes unacknowledged/pending.
         let site = coord.world.fs.mount(mount_id).expect("mount").site_counter;
         coord
             .world

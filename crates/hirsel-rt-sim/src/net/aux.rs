@@ -1,7 +1,6 @@
 use super::*;
 
 impl WorldSimNet {
-    /// Locate the unique simulated TCP stream endpoint with `local_addr == from` and `peer_addr == to`.
     pub fn find_connection_direction(
         &self,
         from: SocketAddr,
@@ -22,7 +21,6 @@ impl WorldSimNet {
         found
     }
 
-    /// Black-hole sends and graceful FIN in the direction `from -> to` on one unique TCP connection.
     pub fn black_hole(&mut self, from: SocketAddr, to: SocketAddr) -> bool {
         let Some(id) = self.find_connection_direction(from, to) else {
             return false;
@@ -37,7 +35,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Reset both directions of the unique TCP connection `(from, to)` and wake all waiters on both ends.
     pub fn abort_connection(
         &mut self,
         from: SocketAddr,
@@ -97,7 +94,6 @@ impl WorldSimNet {
         Some(wakes)
     }
 
-    /// Mark `id` as `InTransit` while it crosses a Unit boundary (`CrossedSocket::SimWorld`).
     pub fn detach_for_crossing(&mut self, id: SimSocketId) -> bool {
         let Some(ep) = self.sockets.get_mut(&id) else {
             return false;
@@ -117,16 +113,12 @@ impl WorldSimNet {
         true
     }
 
-    /// Bind `id` to `new_owner` in the receiving Unit (`CrossedSocket::SimWorld::attach`)
-    /// and return any buffered edge readiness (`Ready::READABLE` / `Ready::WRITABLE`)
-    /// that accumulated while in transit or is currently active on the pipe!
     pub fn attach_after_crossing(
         &mut self,
         id: SimSocketId,
         new_owner: SimUnitId,
         local_key: u64,
     ) -> Ready {
-        // First inspect peer state for streams before borrowing `id` mutably.
         let (is_stream, stream_ready) = match self.sockets.get(&id) {
             Some(SimTcpEndpoint::Stream(s)) => {
                 let pipe_cap = self.pipe_capacity(id, s.peer);
@@ -181,8 +173,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Register a `SharedReceive` arrival tag on `id` so byte landings and write-room
-    /// openings push `Ready` into the owning Unit's `SocketArrivals`.
     pub fn register_shared(&mut self, id: SimSocketId, tag: u64) -> bool {
         if let Some(SimTcpEndpoint::Stream(s)) = self.sockets.get_mut(&id) {
             s.shared_tag = Some(tag);
@@ -213,7 +203,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Resolve a scripted hostname using `resolve_as` / `resolve_sequence`.
     pub fn resolve(&mut self, hostname: &str, max_addrs: usize) -> Result<Vec<IpAddr>, IoError> {
         let key = hostname.to_ascii_lowercase();
         let Some(answers) = self.dns.get(&key) else {
@@ -225,7 +214,6 @@ impl WorldSimNet {
         Ok(answers[idx].iter().copied().take(max_addrs).collect())
     }
 
-    /// Cancel any waiter registered under `token` on `id`.
     pub fn abort(&mut self, id: SimSocketId, token: u64) {
         match self.sockets.get_mut(&id) {
             Some(SimTcpEndpoint::Listener(l)) => {
@@ -240,13 +228,10 @@ impl WorldSimNet {
         }
     }
 
-    /// Release a whole socket/listener (`part == 0`), read half (`1`), or write half (`2`).
     pub fn release(&mut self, id: SimSocketId, part: u8) -> Vec<SimNetWake> {
         self.release_with_allowances(id, part, None).0
     }
 
-    /// Release a socket/listener, refunding its `TcpKernelCharge` once to `allowances` and
-    /// returning any stall deadlines to cancel on `WorldSimClock`.
     pub fn release_with_allowances(
         &mut self,
         id: SimSocketId,
@@ -356,7 +341,6 @@ impl WorldSimNet {
         (wakes, cancels)
     }
 
-    /// Stage a peer-to-peer mock TLS client hello (`std.sim.net.accept_tls` / `handshake_as`).
     pub fn tls_client_hello(
         &mut self,
         client_id: SimSocketId,
@@ -390,7 +374,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Inspect a staged mock TLS client hello on the server side.
     pub fn tls_server_hello(&self, server_id: SimSocketId) -> Option<&SimTlsHello> {
         match self.sockets.get(&server_id) {
             Some(SimTcpEndpoint::Stream(s)) => s.tls_hello.as_ref(),
@@ -398,7 +381,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Complete a peer-to-peer mock TLS handshake from the server side.
     pub fn tls_server_accept(
         &mut self,
         server_id: SimSocketId,
@@ -428,7 +410,6 @@ impl WorldSimNet {
         Ok(handshake)
     }
 
-    /// Take a completed peer-to-peer mock TLS handshake result on the client side.
     pub fn tls_take_result(
         &mut self,
         client_id: SimSocketId,

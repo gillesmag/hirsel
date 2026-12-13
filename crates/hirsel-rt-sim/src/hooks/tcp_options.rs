@@ -1,4 +1,3 @@
-//! P3 (`NET-1a`) `WorldSimNet` option, timestamp, `TcpInfo`, stall-deadline, and `SharedReceive` hooks.
 use super::*;
 use crate::net::{SimDeadlineArm, SimDeadlineCancel, SimTxStampEvent};
 use hirsel_core_net::tcp_options::{

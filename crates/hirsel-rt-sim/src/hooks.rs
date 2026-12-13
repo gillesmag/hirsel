@@ -1,5 +1,3 @@
-//! RAII binding between `SimCoordinator`, `SimHooks`, `PoolHooks`, `unit::Wake`,
-//! and the single-worker `units::sim::launch_sim` execution loop.
 use crate::{
     arrivals::ArrivalLaneKey,
     clock::{
@@ -33,7 +31,6 @@ use hirsel_rt_kernel::{
 };
 use std::{cell::RefCell, collections::VecDeque, net::SocketAddr};
 
-/// Observed hook invocations recorded on the active `SimSession`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SimHookCounters {
     pub park_deadlines: Vec<Option<u64>>,
@@ -46,18 +43,13 @@ pub struct SimHookCounters {
     pub skew_events_fired: u64,
 }
 
-/// Terminal outcome of a `launch_sim` / `launch_sim_jobs` run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SimRunOutcome {
-    /// All Units finished cleanly; carries worst exit status.
     Exited(u8),
-    /// A runtime `Stop` ended the run.
     Stopped(Stop),
-    /// Whole-world quiescence reached with live parked Units remaining.
     Deadlock(SimDeadlock),
 }
 
-/// Complete result of a simulated execution including coordinator trace and hook counters.
 pub struct SimRunResult {
     pub outcome: SimRunOutcome,
     pub coordinator: SimCoordinator,
@@ -181,7 +173,7 @@ fn hook_on_crossing(point: CrossingPoint) {
     if let Some(target_t) = skew_target {
         // Eagerly fire every crossed timer/world event at `T_e <= target_t` in
         // ascending timestamp order (with seeded Fisher-Yates tie-breaks per
-        // equal timestamp) before yielding — never silently skip past `T_e` (§3.3).
+        // equal timestamp) before yielding — never silently skip past `T_e`.
         loop {
             let next = with_active(|state| {
                 let res = state.coordinator.pop_next_crossed_events(target_t);
@@ -426,8 +418,6 @@ fn hook_bind_sim_telemetry() {
     with_active(|state| state.coordinator.world.clock.bind_telemetry());
 }
 
-/// Borrow the active thread-local `SimWorld` inside a live `SimSession` / `launch_sim` run.
-/// Returns `None` if no `SimSession` is active on the current thread.
 pub fn with_active_world<R>(f: impl FnOnce(&mut crate::clock::SimWorld) -> R) -> Option<R> {
     ACTIVE.with(|cell| {
         let mut slot = cell.borrow_mut();
@@ -492,7 +482,7 @@ fn hook_wake_stop(_end: &RunEnd) {
 }
 
 fn hook_spin_peer(_key: UnitKey, _ready: &mut dyn FnMut() -> bool) -> bool {
-    // Disables `spin_connection` completely under `--sim` (P1 §1.1).
+    // Disables `spin_connection` completely under `--sim`.
     false
 }
 
@@ -603,7 +593,6 @@ pub struct SimSession {
 }
 
 impl SimSession {
-    /// Install `coordinator` on the current thread with all simulator hooks active.
     pub fn enter(coordinator: SimCoordinator) -> Self {
         let previous = ACTIVE.with(|cell| {
             cell.borrow_mut().replace(ActiveState {
@@ -637,7 +626,6 @@ impl SimSession {
         with_active(|state| state.counters.clone())
     }
 
-    /// Exit the session and return the accumulated `SimCoordinator` and hook counters.
     pub fn finish(self) -> (SimCoordinator, SimHookCounters) {
         let (coordinator, counters, _) = self.finish_inner();
         (coordinator, counters)
@@ -668,7 +656,6 @@ impl Drop for SimSession {
     }
 }
 
-/// `SimDriver` implementation delegating to the thread-local `ActiveState`.
 struct SessionDriver;
 
 impl SimDriver for SessionDriver {
@@ -721,7 +708,6 @@ impl SimDriver for SessionDriver {
                 {
                     Action::Run(key, sim_id)
                 } else {
-                    // Unit retired or already transitioned; re-poll.
                     Action::Deliver(ArrivalLaneKey::HelperCancel { child: sim_id }, None)
                 }
             }
@@ -779,7 +765,6 @@ impl SimDriver for SessionDriver {
                 SimNext::Delivered
             }
             Action::CheckPhase4 => {
-                // Phase 4: wake any parked legacy single-Unit `provide.next` server with `None`.
                 let woke_legacy =
                     hirsel_rt_kernel::cell::quiesce(hirsel_rt_kernel::cell::Scope::All);
                 if woke_legacy {
@@ -804,7 +789,6 @@ impl SimDriver for SessionDriver {
                 if let Some(payload) = payload {
                     payload.deliver();
                 }
-                // Ensure a parked target Unit wakes even if its port was not armed yet.
                 let wake_key = with_active(|state| {
                     let target = lane.target_unit();
                     if state.coordinator.is_unit_parked(target) {
@@ -831,7 +815,6 @@ impl SimDriver for SessionDriver {
     }
 }
 
-/// Launch a simulated multi-Unit run with `seed` on a single deterministic worker (`w = 1`).
 pub fn launch_sim(
     seed: u64,
     root_limit: u64,
@@ -840,7 +823,6 @@ pub fn launch_sim(
     launch_sim_with(SimCoordinator::new(seed), 1, root_limit, run)
 }
 
-/// Launch `k` root Units under a pre-configured `SimCoordinator` (`w = 1`, zero OS threads).
 pub fn launch_sim_with(
     coordinator: SimCoordinator,
     k: usize,
@@ -859,7 +841,6 @@ pub fn launch_sim_with(
     })
 }
 
-/// Launch explicit root `Job`s under `coordinator` (`w = 1`, zero OS threads).
 pub fn launch_sim_jobs(
     coordinator: SimCoordinator,
     root_limit: u64,

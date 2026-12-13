@@ -1,13 +1,3 @@
-//! Law 8 unit tests for P3 (`NET-1a`) semantics on `WorldSimNet`:
-//! - `SimAllowances` (`tcp_kernel_bytes` charge/refund, `busy_poll_us`, `hw_timestamps`)
-//!   and `SimOsProfile::Darwin` (`OPTION_UNSUPPORTED` after allowance checks + masked `TcpInfo`).
-//! - `Partition::Stall` arming & cancelling `user_timeout_ms` and `keepalive` deadlines at
-//!   exact virtual nanosecond `T_world`.
-//! - `notsent_lowat` `Ready::WRITABLE` transitions and `recv_bytes`/`send_bytes` pipe sizing.
-//! - RX/TX virtual timestamps (`Stamps.clock` drift/pause, `"hirsel.sim-phc.v1"` PHC domain,
-//!   `Unavailable` when `!hw_nic_stamping`, `tx_byte_cursor` wrapping, `tx_stamp_queue` cap +
-//!   `tx_stamps_dropped`, key purge on writer removal, and bit-for-bit seed reproducibility).
-
 use crate::{
     NET_ERR_EXHAUSTED, NET_ERR_OPTION_UNSUPPORTED, NET_ERR_RESET, SimAllowances, SimClockConfig,
     SimClockId, SimCoordinator, SimEventSeq, SimNetConfig, SimNetOwner, SimOsProfile, SimPartition,
@@ -60,7 +50,7 @@ fn p3_allowances_and_darwin_profile_enforcement() {
     net.set_config(SimNetConfig {
         queue_bytes: 65536,
         fragment_bytes: 1460,
-        latency_ns: 2_000_000, // 2ms -> rtt_us = 4000
+        latency_ns: 2_000_000,
         random_fragments: false,
     });
     net.set_source_ip(Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))));
@@ -70,7 +60,6 @@ fn p3_allowances_and_darwin_profile_enforcement() {
     let c_id = SimSocketId(SimObjectId(2));
     let s_id = SimSocketId(SimObjectId(3));
 
-    // Exceeding busy_poll_us allowance -> Exhausted.
     let too_busy = TcpOptions {
         busy_poll_us: 101,
         ..TcpOptions::default()
@@ -89,7 +78,6 @@ fn p3_allowances_and_darwin_profile_enforcement() {
         NET_ERR_EXHAUSTED
     );
 
-    // Requesting Hardware timestamps when hw_timestamps == false -> Exhausted.
     let want_hw = TcpOptions {
         stamps: Some(hw_rx_tx_stamps()),
         ..TcpOptions::default()
@@ -108,7 +96,6 @@ fn p3_allowances_and_darwin_profile_enforcement() {
         NET_ERR_EXHAUSTED
     );
 
-    // Valid Linux listen_with charging 8192 + 8192 = 16384 bytes.
     let sized = TcpOptions {
         recv_bytes: 8192,
         send_bytes: 8192,
@@ -130,7 +117,6 @@ fn p3_allowances_and_darwin_profile_enforcement() {
         .expect("listen_with within budget");
     assert_eq!(allowances.tcp_reserved_bytes, 16_384);
 
-    // Connecting with 16384 bytes succeeds (total 32768 = budget).
     let _ = net
         .connect_with(
             c_id,
@@ -145,7 +131,6 @@ fn p3_allowances_and_darwin_profile_enforcement() {
         .expect("connect_with fills remaining budget");
     assert_eq!(allowances.tcp_reserved_bytes, 32_768);
 
-    // Inspect Linux 2x readback and full TcpInfo while peer is live (Established).
     let eff_linux = net.tcp_options(c_id, &allowances).expect("linux options");
     assert_eq!(eff_linux.recv_bytes_requested, 8192);
     assert_eq!(eff_linux.recv_bytes_actual, 16_384);
@@ -163,8 +148,6 @@ fn p3_allowances_and_darwin_profile_enforcement() {
     assert!(info_linux.bytes_acked.is_some());
     assert!(info_linux.delivery_rate_app_limited.is_some());
 
-    // Accept inherits listener options (16384 bytes) -> exceeds 32768 -> Exhausted!
-    // Unfunded accept closes child s_id, moving c_id to CloseWait without leaking budget.
     assert_eq!(
         net.accept_with(l_id, SimNetOwner::Detached, 0, None, Some(&mut allowances))
             .unwrap_err(),
@@ -176,8 +159,6 @@ fn p3_allowances_and_darwin_profile_enforcement() {
         TcpState::CloseWait
     );
 
-    // Switch to Darwin profile:
-    // 1. Over-allowance busy_poll_us / hw_timestamps STILL returns Exhausted first!
     let mut darwin = SimAllowances::new(65_536, 65_536, 100, false, SimOsProfile::Darwin);
     let d_listener = SimSocketId(SimObjectId(10));
     assert_eq!(
@@ -212,7 +193,6 @@ fn p3_allowances_and_darwin_profile_enforcement() {
         .unwrap_err(),
         NET_ERR_EXHAUSTED
     );
-    // 2. Within-allowance Darwin-unsupported options return OPTION_UNSUPPORTED!
     for unsupported in [
         TcpOptions {
             quick_ack: true,
@@ -245,7 +225,6 @@ fn p3_allowances_and_darwin_profile_enforcement() {
             NET_ERR_OPTION_UNSUPPORTED
         );
     }
-    // 3. Darwin readback is 1x and masks Linux-only TcpInfo fields to None.
     let eff_darwin = net.tcp_options(c_id, &darwin).expect("darwin options");
     assert_eq!(eff_darwin.recv_bytes_actual, 8192);
     assert_eq!(eff_darwin.send_bytes_actual, 8192);
@@ -283,7 +262,6 @@ fn p3_allowances_and_darwin_profile_enforcement() {
     assert_eq!(info_darwin.delivery_rate_bps, None);
     assert_eq!(info_darwin.delivery_rate_app_limited, None);
 
-    // Refund verification on release.
     let _ = net.release_with_allowances(l_id, 0, Some(&mut allowances));
     assert_eq!(allowances.tcp_reserved_bytes, 16_384);
     let _ = net.release_with_allowances(c_id, 0, Some(&mut allowances));
@@ -324,7 +302,6 @@ fn p3_stall_user_timeout_and_keepalive_exact_t_world() {
             4,
         )
         .unwrap();
-    // 1. user_timeout_ms = 50ms -> expires at exact T_world = 50_000_000 ns under Stall.
     let ut_opts = TcpOptions {
         user_timeout_ms: 50,
         ..TcpOptions::default()
@@ -350,7 +327,6 @@ fn p3_stall_user_timeout_and_keepalive_exact_t_world() {
         .unwrap()
         .unwrap();
 
-    // Send data on stalled link -> blocks & registers send_waiter (token 7), arming user_timeout_ms!
     let _ = coord
         .world
         .net
@@ -377,7 +353,6 @@ fn p3_stall_user_timeout_and_keepalive_exact_t_world() {
     assert_eq!(arms[0].kind, SimDeadlineKind::UserTimeout);
     assert_eq!(arms[0].at_world_ns, 50_000_000);
 
-    // Fire deadline at exact T_world = 50_000_000 ns -> socket resets and retransmits increments.
     let arm = arms[0];
     let _ = coord
         .world
@@ -395,7 +370,6 @@ fn p3_stall_user_timeout_and_keepalive_exact_t_world() {
     assert_eq!(info.state, TcpState::Close);
     assert_eq!(info.retransmits, 1);
 
-    // 2. keepalive(idle=1s, interval=2s, count=3) -> 1 + 2*3 = 7s exact deadline, cancelled on restore.
     let _ = coord.world.net.restore(client_ip, server_ip);
     let c2 = SimSocketId(coord.alloc_object_id());
     let s2 = SimSocketId(coord.alloc_object_id());
@@ -439,7 +413,6 @@ fn p3_stall_user_timeout_and_keepalive_exact_t_world() {
     assert_eq!(ka_arms[0].kind, SimDeadlineKind::Keepalive);
     assert_eq!(ka_arms[0].at_world_ns, 1_000_000 + 7_000_000_000);
 
-    // Restore before deadline cancels cleanly; stale fire is a no-op!
     let _ = coord.world.net.restore(client_ip, server_ip);
     let (arms_after, cancels_after) =
         coord
@@ -485,18 +458,15 @@ fn p3_notsent_lowat_and_pipe_buffer_sizing() {
         .unwrap()
         .unwrap();
 
-    // Send 10 bytes -> unsent == 10 >= notsent_lowat(8) -> subsequent send blocks until drained below 8!
     let (sent, _) = net
         .send(c, b"0123456789", &[], 0, SimEventSeq(1), 0, Some(u))
         .unwrap();
     assert_eq!(sent.unwrap().0, 10);
-    // Sending more while >= notsent_lowat blocks (Ok(None)).
     let (blocked, _) = net
         .send(c, b"abc", &[], 0, SimEventSeq(2), 42, Some(u))
         .unwrap();
     assert!(blocked.is_none());
 
-    // Peer reads 3 bytes -> unsent becomes 7 < 8 -> writable and wakes token 42!
     let mut buf = [0u8; 3];
     let (got, wakes) = net.recv(s, &mut buf, 0, Some(u)).unwrap();
     assert_eq!(got, Some(3));
@@ -510,7 +480,6 @@ fn run_stamp_scenario(
 ) -> (u64, u64, Vec<(u32, TxStage, u64)>, u64) {
     let mut clock = WorldSimClock::new(seed);
     let c0 = SimClockId(0);
-    // Drifting/paused clock c0 (+1000 ppm, paused during [10ms, 15ms)).
     clock.configure_primary(SimClockConfig {
         start_mono_ns: 100_000,
         start_wall_ms: 1_700_000_000_000,
@@ -523,7 +492,7 @@ fn run_stamp_scenario(
     net.set_config(SimNetConfig {
         queue_bytes: 65536,
         fragment_bytes: 65536,
-        latency_ns: 2_000_000, // 2ms latency
+        latency_ns: 2_000_000,
         random_fragments: false,
     });
     let mut allowances = SimAllowances::default()
@@ -570,7 +539,6 @@ fn run_stamp_scenario(
         .unwrap()
         .unwrap();
 
-    // SharedReceive for TX stamps & stamped takes.
     let set_id = SimObjectId(99);
     let readies = Readies::for_unit(hirsel_rt_kernel::unit::UnitKey::NONE);
     net.shared_open(set_id, readies, None);
@@ -578,7 +546,6 @@ fn run_stamp_scenario(
     assert!(tx_stamped);
     net.shared_add_member(set_id, s, 8, None).unwrap();
 
-    // Send 5 bytes at t_world = 10ms (during pause!) via shared_send(stamped=true).
     let t_send = 10_000_000u64;
     let mut seq_n = 1u64;
     let mut alloc_seq = || {
@@ -603,20 +570,16 @@ fn run_stamp_scenario(
         other => panic!("expected Committed, got {other:?}"),
     };
     assert_eq!(len, 5);
-    assert_eq!(seq_cursor, 4); // 0 + 5 - 1 = 4
+    assert_eq!(seq_cursor, 4);
 
-    // Land the flight at t_send + 2ms = 12ms (still inside pause [10ms, 15ms)!).
     let flight = flight.expect("2ms latency flight");
     assert_eq!(flight.arrive_at_ns, 12_000_000);
     let _ = net.land_flight(flight.arrive_at_ns, flight.seq);
 
-    // Deliver all scheduled TX stamp events (Sched, Software, Ack).
     for ev in tx_events {
         let _ = net.deliver_tx_stamp_event(ev, ev.at_world_ns, &clock, &allowances);
     }
 
-    // Drain RX stamped via SharedReceive: because t_land=12ms is inside pause [10ms,15ms),
-    // the Software stamp equals c0's frozen reading at 10ms!
     let mut buf = [0u8; 16];
     let taken = net
         .shared_take(set_id, &mut buf, true, &clock, &allowances)
@@ -642,8 +605,6 @@ fn run_stamp_scenario(
     }
     let dropped = net.shared_tx_stamps_dropped(set_id);
 
-    // Hardware stamp test: verify distinct PHC domain when hw_nic_stamping=true,
-    // and StampQuality::Unavailable when hw_nic_stamping=false.
     let hw_opts = TcpOptions {
         stamps: Some(hw_rx_tx_stamps()),
         ..TcpOptions::default()
@@ -699,7 +660,6 @@ fn run_stamp_scenario(
         0
     };
 
-    // Removing writer purges any remaining TX stamps for that key.
     let (_, _, _, more_ev) = net.shared_send(
         set_id,
         c,
@@ -729,18 +689,16 @@ fn p3_rx_tx_virtual_stamps_phc_overflow_and_seed_reproducibility() {
         run1, run2,
         "same seed must reproduce timestamps bit-for-bit"
     );
-    assert_eq!(run1.2.len(), 3); // Sched, Software, Ack
+    assert_eq!(run1.2.len(), 3);
     assert_eq!(run1.2[0].1, TxStage::Sched);
     assert_eq!(run1.2[1].1, TxStage::Software);
     assert_eq!(run1.2[2].1, TxStage::Ack);
     assert_eq!(run1.3, 0);
 
-    // Queue cap = 2 drops the 3rd TX stamp and increments tx_stamps_dropped.
     let overflow = run_stamp_scenario(0x9541_CAFE, true, 2);
     assert_eq!(overflow.2.len(), 2);
     assert_eq!(overflow.3, 1);
 
-    // Missing HW NIC stamping yields StampQuality::Unavailable (ns == 0).
     let no_hw = run_stamp_scenario(0x9541_CAFE, false, 64);
     assert_eq!(no_hw.1, 0);
 }

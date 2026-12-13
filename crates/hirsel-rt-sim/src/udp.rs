@@ -1,9 +1,4 @@
-//! World-level simulated UDP provider (`WorldSimUdp`, P1 §2.2).
-//!
-//! Promotes `std.sim.udp` to a host-level provider owned by `SimWorld` using
-//! `DOMAIN_UDP` (`"hirsel.sim-udp.v1"`), Gilbert-Elliott Markov burst loss,
-//! delay/jitter/reorder/duplicate, NAT rebind, `Steer::Quic` group steering,
-//! ECN, GRO capture injection, and O(1) Unit crossing (`Carrier::SimWorld`).
+//! World-level simulated UDP provider (`WorldSimUdp`).
 
 use crate::profile::{DOMAIN_UDP, derive_stream};
 use hirsel_core_net::SplitMix64;
@@ -20,7 +15,6 @@ const PPM: u64 = 1_000_000;
 const UDP_ERR_IN_USE: IoError = IoError { tag: 4, code: 0 };
 const UDP_ERR_RESET: IoError = IoError { tag: 5, code: 0 };
 
-/// Gilbert-Elliott 2-state Markov burst loss probabilities (parts per million).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SimUdpLoss {
     pub good_to_bad: u64,
@@ -29,7 +23,6 @@ pub struct SimUdpLoss {
     pub bad_loss: u64,
 }
 
-/// Global UDP link physics configuration mirroring `core/std/sim/udp.hirsel`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimUdpConfig {
     pub loss: SimUdpLoss,
@@ -59,7 +52,6 @@ impl Default for SimUdpConfig {
     }
 }
 
-/// Per-directed-link impairment overriding global `SimUdpConfig`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SimUdpImpairment {
     pub loss: u64,
@@ -70,14 +62,12 @@ pub struct SimUdpImpairment {
     pub duplicate: u64,
 }
 
-/// State of one directed UDP link `(from_ip, to_ip)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimUdpLink {
     Cut,
     Impaired(SimUdpImpairment),
 }
 
-/// Steering policy for multi-member UDP bind groups (`NET-16`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SimUdpSteer {
     #[default]
@@ -85,7 +75,6 @@ pub enum SimUdpSteer {
     Quic,
 }
 
-/// Capture format for scripted external UDP traffic (`GRO` / ordinary).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimUdpCapture {
     Ordinary,
@@ -93,7 +82,6 @@ pub enum SimUdpCapture {
     UnknownBoundaries,
 }
 
-/// Scripted external UDP capture record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimUdpCaptureRecord {
     pub at_world_ns: u64,
@@ -104,7 +92,6 @@ pub struct SimUdpCaptureRecord {
     pub capture: SimUdpCapture,
 }
 
-/// Observed per-direction drop/reorder/duplicate counters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SimUdpLinkStats {
     pub lost: u64,
@@ -112,14 +99,12 @@ pub struct SimUdpLinkStats {
     pub duplicated: u64,
 }
 
-/// Current Unit ownership state of a simulated UDP endpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimUdpOwner {
     Unit(SimUnitId),
     InTransit,
 }
 
-/// One queued or in-flight UDP datagram.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimUdpDatagram {
     pub peer: SocketAddr,
@@ -128,7 +113,6 @@ pub struct SimUdpDatagram {
     pub data: Vec<u8>,
 }
 
-/// Scheduled UDP flight waiting on `T_world` (`EventDomain::WorldUdp`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimUdpFlight {
     pub arrive_at_ns: u64,
@@ -145,7 +129,6 @@ pub enum SimUdpFlightItem {
     Captured(SimUdpCaptureRecord),
 }
 
-/// Wake action produced when a UDP datagram lands in a socket's receive queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimUdpWake {
     pub unit: Option<SimUnitId>,
@@ -153,7 +136,6 @@ pub struct SimUdpWake {
     pub endpoint: SimObjectId,
 }
 
-/// One UDP binding shared by a standalone socket or a multi-member bind group.
 #[derive(Clone, Debug)]
 pub struct SimUdpBinding {
     pub id: SimObjectId,
@@ -166,7 +148,6 @@ pub struct SimUdpBinding {
     pub payload_room: usize,
 }
 
-/// One simulated UDP endpoint (standalone or group member).
 #[derive(Clone, Debug)]
 pub struct SimUdpEndpoint {
     pub id: SimObjectId,
@@ -185,7 +166,6 @@ struct LinkChain {
     jitter: u64,
 }
 
-/// NET-16 host steering function matching `core/std/sim/udp.hirsel:68-114`.
 pub fn steer_member(steer: SimUdpSteer, members: u16, peer: SocketAddr, data: &[u8]) -> u16 {
     if members <= 1 {
         return 0;
@@ -245,7 +225,6 @@ fn peer_hash(peer: SocketAddr) -> u64 {
     fnv1a(&key[..len])
 }
 
-/// World-level simulated UDP provider owned per `SimWorld` (zero globals).
 pub struct WorldSimUdp {
     config: SimUdpConfig,
     rng: SplitMix64,
@@ -261,7 +240,6 @@ pub struct WorldSimUdp {
 }
 
 impl WorldSimUdp {
-    /// Construct a fresh `WorldSimUdp` seeded from `DOMAIN_UDP` (`"hirsel.sim-udp.v1"`).
     pub fn new(root_seed: u64) -> Self {
         Self {
             config: SimUdpConfig::default(),
@@ -371,7 +349,6 @@ impl WorldSimUdp {
         None
     }
 
-    /// Create a standalone UDP socket or multi-member UDP bind group.
     #[allow(clippy::too_many_arguments)]
     pub fn create(
         &mut self,
@@ -442,9 +419,6 @@ impl WorldSimUdp {
         Ok(binding.local)
     }
 
-    /// Transmit a batch of datagrams from `id`, drawing Gilbert-Elliott loss,
-    /// delay/jitter, reorder, duplicate, and NAT rebind from `DOMAIN_UDP`.
-    /// Returns `(sent_count, immediate_wakes, scheduled_flights)`.
     #[allow(clippy::type_complexity)]
     pub fn send(
         &mut self,
@@ -590,7 +564,6 @@ impl WorldSimUdp {
         Ok((datagrams.len(), immediate_wakes, scheduled))
     }
 
-    /// Inject a scripted external capture record (ordinary or GRO) at `record.at_world_ns`.
     pub fn inject_capture(
         &mut self,
         record: SimUdpCaptureRecord,
@@ -618,7 +591,6 @@ impl WorldSimUdp {
         }
     }
 
-    /// Deliver a scheduled `SimUdpFlight` when `T_world` reaches `arrive_at_ns`.
     pub fn deliver_flight(&mut self, arrive_at_ns: u64, seq: SimEventSeq) -> Vec<SimUdpWake> {
         let Some(flight) = self.flights.remove(&(arrive_at_ns, seq)) else {
             return Vec::new();
@@ -745,8 +717,6 @@ impl WorldSimUdp {
         wakes
     }
 
-    /// Receive up to `max_packets` datagrams into `out_bytes`.
-    /// When empty and `waits == true`, registers `token` and returns `Ok(None)` (Pending).
     #[allow(clippy::type_complexity)]
     pub fn recv(
         &mut self,
@@ -799,7 +769,6 @@ impl WorldSimUdp {
         }
     }
 
-    /// O(1) crossing detach (`Carrier::SimWorld` moving out of sender Unit).
     pub fn detach_for_crossing(&mut self, id: SimObjectId) -> bool {
         if let Some(ep) = self.endpoints.get_mut(&id) {
             ep.owner = SimUdpOwner::InTransit;
@@ -809,8 +778,6 @@ impl WorldSimUdp {
         }
     }
 
-    /// O(1) crossing attach (`Carrier::SimWorld` arriving in receiver Unit).
-    /// Returns `true` if datagrams are already queued/landed while in transit.
     pub fn attach_after_crossing(&mut self, id: SimObjectId, new_owner: SimUnitId) -> bool {
         if let Some(ep) = self.endpoints.get_mut(&id) {
             ep.owner = SimUdpOwner::Unit(new_owner);

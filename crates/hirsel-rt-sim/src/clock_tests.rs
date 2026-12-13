@@ -1,6 +1,3 @@
-//! Slice S2 integration tests: 4-phase whole-world quiescence, simultaneous-event
-//! Fisher-Yates tie-breaking (Law 3), `ClockIdle` / `ClockIdleArmed` Phase 1 priority,
-//! and seeded crossing-point clock skew with causal monotonicity (Law 4).
 use crate::{
     DueEvent, EventDomain, ParkReason, QuiescenceStep, RecordedChoice, SimClockConfig, SimClockId,
     SimCoordinator, SimEventSeq, SimObjectId, SimProfile, SimRunOutcome, SimScript, SimStrategy,
@@ -43,8 +40,6 @@ fn quiescence_phase1_idle_and_idle_armed_priority_without_advancing_t_world() {
     });
     assert_eq!(c0, SimClockId(0));
 
-    // Park both Units: u_driver waits on `idle_armed` (no timer armed yet -> NOT eligible!),
-    // while a wall timer sits in Phase 3.
     assert!(coord.park_unit(
         u_driver,
         ParkReason::ClockIdle {
@@ -62,7 +57,6 @@ fn quiescence_phase1_idle_and_idle_armed_priority_without_advancing_t_world() {
             .register_idle_waiter(c0, 101, true, Some(u_driver), seq_idle_armed)
     );
 
-    // With no monotonic timer armed, `idle_armed` must stay parked; Phase 3 wall timer advances!
     let seq_wall = coord.alloc_event_seq();
     assert!(!coord.world.clock.register_wall_timer(
         c0,
@@ -90,7 +84,6 @@ fn quiescence_phase1_idle_and_idle_armed_priority_without_advancing_t_world() {
         "idle_armed must stay parked when unarmed"
     );
 
-    // Now arm a monotonic timer on c0 at deadline 50_000 AND park u_worker.
     assert!(coord.park_unit(
         u_worker,
         ParkReason::ClockTimer {
@@ -107,7 +100,6 @@ fn quiescence_phase1_idle_and_idle_armed_priority_without_advancing_t_world() {
         Some(u_worker),
         false
     ));
-    // Also register a regular `clock.idle` waiter (token 102) to verify canonical ordering.
     let seq_idle = coord.alloc_event_seq();
     assert!(
         !coord
@@ -116,8 +108,6 @@ fn quiescence_phase1_idle_and_idle_armed_priority_without_advancing_t_world() {
             .register_idle_waiter(c0, 102, false, Some(u_driver), seq_idle)
     );
 
-    // Phase 1 MUST wake BOTH eligible idle waiters with `earliest_deadline = Some(50_000)`
-    // and MUST NOT advance `T_world`!
     match coord.advance_quiescent() {
         QuiescenceStep::WokeIdle(woken) => {
             assert_eq!(woken.len(), 2);
@@ -133,7 +123,6 @@ fn quiescence_phase1_idle_and_idle_armed_priority_without_advancing_t_world() {
         _ => panic!("expected Phase 1 WokeIdle"),
     }
 
-    // Consume woken idle registrations; now park u_driver again (no idle waiters left).
     assert!(
         coord
             .world
@@ -149,7 +138,6 @@ fn quiescence_phase1_idle_and_idle_armed_priority_without_advancing_t_world() {
     ));
     assert!(coord.park_unit(u_driver, ParkReason::LedgerWait));
 
-    // Phase 2 now advances T_world to exact reach(50_000) = 49_000 (since start_mono_ns = 1_000).
     match coord.advance_quiescent() {
         QuiescenceStep::AdvancedWorld { to_world_ns, due } => {
             assert_eq!(to_world_ns, 49_000);
@@ -160,7 +148,6 @@ fn quiescence_phase1_idle_and_idle_armed_priority_without_advancing_t_world() {
         _ => panic!("expected Phase 2 AdvancedWorld"),
     }
 
-    // With both Units parked and zero remaining timers/events, Phase 4 reports deadlock check.
     assert!(coord.park_unit(u_worker, ParkReason::LedgerWait));
     assert!(matches!(
         coord.advance_quiescent(),
@@ -170,7 +157,7 @@ fn quiescence_phase1_idle_and_idle_armed_priority_without_advancing_t_world() {
 
 #[test]
 fn simultaneous_events_fisher_yates_explores_both_orders_and_replays_identically() {
-    const TARGET_T: u64 = 10_000_000; // 10 ms
+    const TARGET_T: u64 = 10_000_000;
 
     let run_simultaneous = |seed: u64, script: Option<SimScript>| {
         let profile = SimProfile {
@@ -197,7 +184,6 @@ fn simultaneous_events_fisher_yates_explores_both_orders_and_replays_identically
         ));
         assert!(coord.park_unit(u1, ParkReason::LedgerWait));
 
-        // Event A: monotonic timer expiring at exactly 10 ms.
         let seq_timer = coord.alloc_event_seq();
         assert!(!coord.world.clock.register_monotonic_timer(
             c0,
@@ -208,7 +194,6 @@ fn simultaneous_events_fisher_yates_explores_both_orders_and_replays_identically
             false
         ));
 
-        // Event B: simulated WorldNet packet arrival at the exact same 10 ms.
         let net_obj = coord.alloc_object_id();
         let _seq_net =
             coord.schedule_world_event(TARGET_T, EventDomain::WorldNet, net_obj, Some(u1), |_| {});
@@ -402,7 +387,6 @@ fn seeded_clock_skew_preserves_causal_monotonicity_and_fires_peer_deadlines_eage
     SKEW_MONOTONICITY_VIOLATIONS.store(0, Ordering::Relaxed);
     SKEW_NON_QUIESCENT_EXPIRED.store(0, Ordering::Relaxed);
 
-    // Run 120 seeds under SkewMode::Bounded + 120 seeds under SkewMode::Adversarial = 240 seeds!
     for (mode, seed_base) in [
         (SkewMode::Bounded, 1_000u64),
         (SkewMode::Adversarial, 2_000u64),
@@ -418,8 +402,6 @@ fn seeded_clock_skew_preserves_causal_monotonicity_and_fires_peer_deadlines_eage
 
             let mut coord = SimCoordinator::with_profile(seed, profile);
             coord.enable_recording(true);
-            // Schedule a peer deadline at 50 us so crossing-point jitter/stalls cross it
-            // during active non-quiescent ping-pong execution!
             let deadline_obj = SimObjectId(9_999);
             let _ = coord.schedule_world_event(
                 50_000,
@@ -453,7 +435,6 @@ fn seeded_clock_skew_preserves_causal_monotonicity_and_fires_peer_deadlines_eage
                 saw_recorded_delta = true;
             }
 
-            // Replay determinism check on representative seeds.
             if offset < 3 {
                 let d1 = res
                     .coordinator

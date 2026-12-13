@@ -1,4 +1,4 @@
-//! Test-only cross-Unit deterministic simulation runtime (P1 DST).
+//! Test-only cross-Unit deterministic simulation runtime.
 //!
 //! This crate is never linked into production Hirsel binaries. Production
 //! builds compile `hirsel-rt-kernel` without `feature = "sim-world"`, leaving

@@ -1,15 +1,4 @@
-//! World-level simulated in-memory crash-injectable filesystem (`WorldSimFs`, P1 §2.2).
-//!
-//! Promotes `std.sim.fs` and replaces host-tempdir `SimDir` under `--sim` with a
-//! pure in-memory multi-mount VFS (`BTreeMap<SimMountId, SimFsImage>`):
-//! - Zero real host filesystem I/O or tempdirs.
-//! - Sorted `BTreeMap` directory entries for deterministic `readdir`.
-//! - Deterministic monotonic inode numbering (`0` = root, `1..` per created node).
-//! - Virtual-clock metadata (`modified_ns` from `T_world`).
-//! - 4096 B sector-level pending vs durable write history, `sync` / `sync_dir` barriers,
-//!   `crash` and `power_cut` torn-sector cuts, write faults (`Corrupt` / `Misdirect` /
-//!   `LostWrite`), at-rest `Rot`, and structured `Receipt` / `IoEvent` capture.
-//! - Optional `io_latency_ns` scheduled on `T_world` via `EventDomain::WorldFs`.
+//! In-memory multi-mount crash-injectable simulated filesystem (`WorldSimFs`).
 
 use crate::profile::{DOMAIN_FS, derive_stream};
 use hirsel_core_ids::{
@@ -28,7 +17,6 @@ use hirsel_rt_kernel::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Cross-platform POSIX errno constants matching `IoError::from_errno` without pulling `libc`.
 mod libc {
     pub const ENOENT: i32 = 2;
     pub const EIO: i32 = 5;
@@ -44,15 +32,12 @@ mod libc {
     pub const ENOBUFS: i32 = 105;
 }
 
-/// 4096 B sector granularity for pending vs durable write history and torn-sector cuts.
 pub const SIM_SECTOR_BYTES: u64 = 4096;
 
-/// World-unique mount identifier.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SimMountId(pub SimObjectId);
 
-/// Injectible filesystem fault types mirroring `core/std/sim/world.hirsel`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimFsFault {
     Eio,
@@ -63,7 +48,6 @@ pub enum SimFsFault {
     Rot,
 }
 
-/// Mutually exclusive per-10,000 write fault rates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SimFsWriteFaults {
     pub corrupt: u64,
@@ -71,16 +55,12 @@ pub struct SimFsWriteFaults {
     pub lost_write: u64,
 }
 
-/// Torn-sector summary recorded when a power cut / crash tears a pending durable write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimFsTear {
-    /// Changed 4096 B sector ranges `(offset, length)` eligible to tear.
     pub candidates: Vec<(u64, u64)>,
-    /// Subset of candidate sector ranges kept on disk after the cut.
     pub kept: Vec<(u64, u64)>,
 }
 
-/// Outcome recorded in a `SimFsReceipt`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SimFsOutcome {
     Refused,
@@ -92,7 +72,6 @@ pub enum SimFsOutcome {
     Rotted,
 }
 
-/// Diagnostic receipt emitted on faults, tears, rots, or damaged reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimFsReceipt {
     pub mount: SimMountId,
@@ -109,7 +88,6 @@ pub struct SimFsReceipt {
     pub crashes: u64,
 }
 
-/// One unsynced directory name change reached by a crash/power cut.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimNameChange {
     pub sequence: u64,
@@ -118,7 +96,6 @@ pub struct SimNameChange {
     pub kept: bool,
 }
 
-/// Structured VFS operation log entry mirroring `core/std/sim/fs.hirsel::IoEvent`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SimFsIoEvent {
     FileChanged(u64),
@@ -140,7 +117,6 @@ pub enum SimFsIoEvent {
     },
 }
 
-/// Pending durable/direct write eligible for 4096 B torn-sector rollback on `power_cut` / `crash`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimPendingWrite {
     pub site: u64,
@@ -148,7 +124,6 @@ pub struct SimPendingWrite {
     pub sequence: u64,
     pub at: u64,
     pub len: u64,
-    /// Snapshot of the previous presented bytes in `[at, at + len)` before the write.
     pub old_bytes: Vec<u8>,
     pub old_size: u64,
 }
@@ -320,7 +295,6 @@ impl SimSectorImage {
     }
 }
 
-/// Fault destination and damage shared by live and committed crash images of one write.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SimWriteEffect {
     pub fault: Option<SimFsFault>,
@@ -354,19 +328,15 @@ pub struct SimInodeVersion {
     pub sequence: u64,
     pub modified_ns: i64,
     pub image: SimSectorImage,
-    /// Whether this revision opened the inode with `O_TRUNC`.
     pub truncated: bool,
-    /// Sorted directory entries (`BTreeMap` guarantees deterministic `readdir`).
     pub names: BTreeMap<Vec<u8>, u64>,
 }
 
-/// In-memory inode stored inside `SimFsImage`.
 #[derive(Clone, Debug)]
 pub struct SimInode {
     pub id: u64,
     pub directory: bool,
     pub history: Vec<SimInodeVersion>,
-    /// Advisory locks held by open file handle IDs (`true` = exclusive, `false` = shared).
     pub locks: BTreeMap<u64, bool>,
 }
 
@@ -412,9 +382,6 @@ impl SimInode {
         self.history.push(latest);
     }
 
-    /// Commit a completed `O_DSYNC` (`MODE_DURABLE` / `MODE_DIRECT`) write range into every
-    /// earlier crash image (mirroring `core/std/sim/fs_disk.hirsel::commit_range`).
-    /// Returns `true` when the entire inode state is now durable (`history.len() == 1`).
     fn commit_range(&mut self, at: u64, bytes: &[u8], effect: SimWriteEffect) -> bool {
         let latest = self.history.len() - 1;
         if latest == 0 {
@@ -447,7 +414,6 @@ impl SimInode {
     }
 }
 
-/// One in-memory crash-injectable filesystem mount image.
 pub struct SimFsImage {
     pub mount_id: SimMountId,
     inodes: BTreeMap<u64, SimInode>,
@@ -497,7 +463,6 @@ struct SimListing {
     cursor: usize,
 }
 
-/// Scheduled delayed FS completion when `WorldSimFs::io_latency_ns > 0`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimFsScheduledOp {
     pub complete_at_ns: u64,
@@ -506,7 +471,6 @@ pub struct SimFsScheduledOp {
     pub unit: Option<SimUnitId>,
 }
 
-/// World-level multi-mount simulated filesystem owned per `SimWorld` (zero host I/O).
 pub struct WorldSimFs {
     rng: SplitMix64,
     mounts: BTreeMap<SimMountId, SimFsImage>,
@@ -514,10 +478,7 @@ pub struct WorldSimFs {
     dirs: BTreeMap<u64, SimDirHandle>,
     files: BTreeMap<u64, SimOpenFile>,
     listings: BTreeMap<u64, SimListing>,
-    /// Optional artificial VFS I/O latency (ns); `0` completes synchronously.
     pub io_latency_ns: u64,
-    /// Pending latency completions (`token -> ready`).
     delayed_ready: BTreeSet<u64>,
-    /// Synthetic read-only control-plane response buffers (`//sim-world-fs/*`).
     control_buffers: BTreeMap<u64, (Vec<u8>, usize)>,
 }

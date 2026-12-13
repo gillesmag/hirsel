@@ -1,10 +1,3 @@
-//! Slice S3 verification tests: `WorldSimNet`, `WorldSimUdp`, `WorldSimFs`,
-//! `SimAllowances`, Law 2 (cross-Unit socket handoff + InTransit edge replay +
-//! directional `Partition::Stall`), Law 3 (simultaneous `WorldSimNet` arrival
-//! vs `ClockTimer` race), Gilbert-Elliott UDP loss/reorder/GRO/`Steer::Quic`,
-//! and multi-Unit shared `WorldSimFs` durability, `power_cut` torn-sector rollback,
-//! write faults, `Rot`, and zero host I/O.
-
 use crate::{
     EventDomain, NET_ERR_RESET, QuiescenceStep, SIM_SECTOR_BYTES, SimAllowances, SimClockConfig,
     SimClockId, SimCoordinator, SimEventSeq, SimFsFault, SimFsIoEvent, SimFsOutcome, SimMountId,
@@ -29,11 +22,6 @@ use std::{
     sync::Mutex,
 };
 
-// ---------------------------------------------------------------------------
-// Law 2: Cross-Unit Simulated TCP + UDP Socket Handoff with InTransit bytes,
-// directional Partition::Stall, deterministic timeout, restore, and completion
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Copy)]
 struct HandoffMsg {
     tcp_id: u64,
@@ -48,13 +36,9 @@ unsafe extern "C" fn law2_receiver_unit(c: *mut Context, out: *mut u8, arg: *mut
     let tcp_id = SimObjectId(msg.tcp_id);
     let udp_id = SimObjectId(msg.udp_id);
 
-    // Attach both sockets in Unit B: `net_attach` must immediately replay Ready::READABLE
-    // because bytes landed while the socket was `InTransit`!
     let replayed_edge = net_attach(tcp_id, 0x1000);
     udp_attach(udp_id);
 
-    // Apply directional Partition::Stall (client -> server) and verify Unit B stalls
-    // deterministically (returns Ok(None) / would block rather than reading).
     let client_ip = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
     let server_ip = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
     with_active_world(|w| {
@@ -64,7 +48,6 @@ unsafe extern "C" fn law2_receiver_unit(c: *mut Context, out: *mut u8, arg: *mut
     let stalled = net_recv(tcp_id, &mut stalled_buf, 0).expect("stalled recv must not reset");
     let saw_stall = stalled.is_none();
 
-    // Restore directional link and drain the full buffered TCP payload.
     with_active_world(|w| {
         let _ = w.net.restore(client_ip, server_ip);
     });
@@ -74,7 +57,6 @@ unsafe extern "C" fn law2_receiver_unit(c: *mut Context, out: *mut u8, arg: *mut
         .expect("buffered bytes ready after restore");
     let tcp_got = tcp_buf[..n].to_vec();
 
-    // Drain UDP datagram that crossed with the UDP socket.
     let mut udp_buf = [0u8; 64];
     let (_, recs) = udp_recv(udp_id, &mut udp_buf, 4, false, 0)
         .expect("udp recv")
@@ -105,7 +87,6 @@ unsafe extern "C" fn law2_root_unit(c: *mut Context, out: *mut u8, _arg: *mut u8
         w.net.set_source_ip(Some(client_ip));
     });
 
-    // Unit A binds TCP listener and connects + accepts.
     let (listener_id, listen_addr) =
         net_listen(SimNetAddr::from(SocketAddr::new(server_ip, 9000)), 8).expect("sim listen");
     let (client_id, _) = net_connect(listen_addr, false).expect("sim connect");
@@ -113,7 +94,6 @@ unsafe extern "C" fn law2_root_unit(c: *mut Context, out: *mut u8, _arg: *mut u8
         .expect("sim accept")
         .expect("queued peer");
 
-    // Unit A binds a WorldSimUdp receiver socket and sends one datagram to it.
     let udp_addr = SimNetAddr::from(SocketAddr::new(server_ip, 9001));
     let (udp_ids, bound_udp) = udp_create(SimUdpCreateOpts {
         endpoint: udp_addr,
@@ -140,12 +120,9 @@ unsafe extern "C" fn law2_root_unit(c: *mut Context, out: *mut u8, _arg: *mut u8
     .expect("sim udp open");
     let udp_tx = udp_tx_ids[0];
 
-    // Detach BOTH server_id and udp_rx into `InTransit` state BEFORE sending bytes,
-    // simulating bytes arriving while both sockets are crossing Units!
     net_detach(server_id);
     udp_detach(udp_rx);
 
-    // Send TCP payload and UDP datagram while both sockets are `InTransit`.
     let sent = net_send(client_id, b"hello-across-units", &[], 0)
         .expect("tcp send")
         .expect("sent bytes");
@@ -164,7 +141,6 @@ unsafe extern "C" fn law2_root_unit(c: *mut Context, out: *mut u8, _arg: *mut u8
     .expect("udp send");
     assert_eq!(sent_udp, 1);
 
-    // Spawn Unit B passing the detached socket IDs.
     let mut msg = HandoffMsg {
         tcp_id: server_id.0,
         udp_id: udp_rx.0,
@@ -224,10 +200,6 @@ fn law2_cross_unit_sim_tcp_and_udp_handoff_in_transit_stall_and_restore() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Law 3: Simultaneous WorldSimNet Arrival (latency = 10ms) vs ClockTimer Race
-// ---------------------------------------------------------------------------
-
 fn run_law3_race(seed: u64) -> &'static str {
     let mut coord = SimCoordinator::with_profile(
         seed,
@@ -242,7 +214,7 @@ fn run_law3_race(seed: u64) -> &'static str {
     let c0 = coord.create_clock(SimClockConfig::default());
     assert_eq!(c0, SimClockId(0));
 
-    let latency_ns = 10_000_000u64; // 10ms
+    let latency_ns = 10_000_000u64;
     coord.world.net.set_config(SimNetConfig {
         queue_bytes: 1024,
         fragment_bytes: 1024,
@@ -273,7 +245,6 @@ fn run_law3_race(seed: u64) -> &'static str {
         .expect("peer");
     assert_eq!(accepted.0, server);
 
-    // At T = 0: Unit A sends with latency_ns = 10ms.
     let fseq = coord.alloc_event_seq();
     let (sent_opt, _) = coord
         .world
@@ -292,7 +263,6 @@ fn run_law3_race(seed: u64) -> &'static str {
         |_t| {},
     );
 
-    // Unit B awaits recv with Until::At(c0, 10ms) and parks.
     let tseq = coord.alloc_event_seq();
     assert!(!coord.world.clock.register_monotonic_timer(
         c0,
@@ -318,8 +288,6 @@ fn run_law3_race(seed: u64) -> &'static str {
         }
     ));
 
-    // Whole-world quiescence advances T_world -> 10ms and Fisher-Yates permutes
-    // simultaneous [ClockTimer, WorldNet].
     match coord.advance_quiescent() {
         QuiescenceStep::AdvancedWorld { to_world_ns, due } => {
             assert_eq!(to_world_ns, latency_ns);
@@ -353,7 +321,6 @@ fn law3_simultaneous_world_sim_net_arrival_vs_clock_timer_race_explores_both_and
 
     for seed in 0..50u64 {
         let outcome = run_law3_race(seed);
-        // Replay determinism check: running the same seed again yields the exact same winner.
         assert_eq!(run_law3_race(seed), outcome, "replay drift on seed {seed}");
         match outcome {
             "delivery" => delivery_seeds.push(seed),
@@ -370,10 +337,6 @@ fn law3_simultaneous_world_sim_net_arrival_vs_clock_timer_race_explores_both_and
         "expected timeout-wins outcome across 50 seeds"
     );
 }
-
-// ---------------------------------------------------------------------------
-// WorldSimUdp: Gilbert-Elliott burst loss, reorder, Steer::Quic, GRO, crossing
-// ---------------------------------------------------------------------------
 
 #[test]
 fn world_sim_udp_deterministic_gilbert_elliott_loss_reorder_quic_steer_and_gro() {
@@ -460,7 +423,6 @@ fn world_sim_udp_deterministic_gilbert_elliott_loss_reorder_quic_steer_and_gro()
     assert!(stats_a.reordered > 0, "expected reordered deliveries");
     assert!(stats_a.duplicated > 0, "expected duplicate deliveries");
 
-    // Verify Steer::Quic short-header & long-header steering + GRO capture splitting + crossing.
     let mut udp = WorldSimUdp::new(99);
     let group_ids = vec![SimObjectId(10), SimObjectId(11), SimObjectId(12)];
     let group_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 4433);
@@ -475,7 +437,6 @@ fn world_sim_udp_deterministic_gilbert_elliott_loss_reorder_quic_steer_and_gro()
     )
     .expect("bind quic group");
 
-    // Short-header QUIC packet routing explicitly to member 2 (bytes [2..4] = 2u16 BE).
     let pkt = vec![0x40, 0x00, 0x00, 0x02, 0xaa, 0xbb];
     assert_eq!(
         steer_member(
@@ -487,7 +448,6 @@ fn world_sim_udp_deterministic_gilbert_elliott_loss_reorder_quic_steer_and_gro()
         2
     );
 
-    // Detach member 2 (`InTransit`), inject a 2-segment GRO capture targeting it, then attach in Unit 1!
     assert!(udp.detach_for_crossing(SimObjectId(12)));
     assert_eq!(
         udp.endpoint(SimObjectId(12)).expect("member 2").owner,
@@ -530,11 +490,6 @@ fn world_sim_udp_deterministic_gilbert_elliott_loss_reorder_quic_steer_and_gro()
     assert_eq!(recs[1].4, 3, "ECN preserved");
 }
 
-// ---------------------------------------------------------------------------
-// WorldSimFs: multi-Unit shared mount, deterministic readdir, sync vs
-// power_cut 4096 B torn-sector rollback, write faults, Rot, zero host I/O
-// ---------------------------------------------------------------------------
-
 #[test]
 fn world_sim_fs_multi_unit_durability_torn_sector_power_cut_faults_and_zero_host_io() {
     let mut coord = SimCoordinator::new(0xF5_0001);
@@ -546,7 +501,6 @@ fn world_sim_fs_multi_unit_durability_torn_sector_power_cut_faults_and_zero_host
         .share_mount_root(mount_id)
         .expect("shared mount root");
 
-    // Create files out of alphabetical order across two Units' handles; readdir must be sorted.
     for name in [b"zeta.dat".as_slice(), b"alpha.dat", b"mid.dat"] {
         let fh = coord
             .world
@@ -567,10 +521,8 @@ fn world_sim_fs_multi_unit_durability_torn_sector_power_cut_faults_and_zero_host
         "BTreeMap readdir order must be deterministic across Units"
     );
 
-    // Sync directory so the files survive power_cut.
     coord.world.fs.sync_dir(root_u0).expect("sync_dir");
 
-    // Write durable baseline to alpha.dat and sync; write unsynced data to mid.dat.
     let f_alpha = coord
         .world
         .fs
@@ -596,8 +548,6 @@ fn world_sim_fs_multi_unit_durability_torn_sector_power_cut_faults_and_zero_host
         .expect("write mid");
     coord.world.fs.close_file(f_mid).expect("close mid");
 
-    // Now open alpha.dat in MODE_DURABLE and inject an Eio fault on a 2x 4096 B sector write
-    // so the unacknowledged durable write stays in `pending_durable` and tears on power_cut!
     let f_dur = coord
         .world
         .fs
@@ -625,7 +575,6 @@ fn world_sim_fs_multi_unit_durability_torn_sector_power_cut_faults_and_zero_host
     coord.world.fs.close_file(f_dur).expect("close dur");
     coord.world.fs.close_file(f_alpha).expect("close alpha");
 
-    // Power cut rolls back unsynced `mid.dat` to empty AND records torn-sector receipt on `alpha.dat`!
     assert!(coord.world.fs.power_cut(mount_id));
     let f_mid_r = coord
         .world
@@ -664,7 +613,6 @@ fn world_sim_fs_multi_unit_durability_torn_sector_power_cut_faults_and_zero_host
         "IoEvent capture must record sync & sync_dir barriers"
     );
 
-    // Test write fault (Corrupt) + at-rest Rot + Receipt emission.
     let f_fault = coord
         .world
         .fs
@@ -736,7 +684,6 @@ fn s5_control_plane_dispatches_net_udp_clock_and_records_crossing_points() {
     );
     let session = crate::SimSession::enter(coord);
 
-    // 1. WorldSimNet partition cut/restore + connect_as + black_hole + abort via sim-net-link.
     let lo_u32 = u32::from(Ipv4Addr::LOCALHOST);
     assert_eq!(
         sim_hooks::net_control(&format!("1 4 {lo_u32} 0 4 {lo_u32} 0"), "sim-net-link"),
@@ -761,7 +708,6 @@ fn s5_control_plane_dispatches_net_udp_clock_and_records_crossing_points() {
         Some(None)
     );
 
-    // 2. WorldSimUdp link Cut + Impaired validation + restore via sim-udp-link.
     assert_eq!(
         sim_hooks::net_control(&format!("1 4 {lo_u32} 0 4 {lo_u32} 0"), "sim-udp-link"),
         Ok(true)
@@ -786,7 +732,6 @@ fn s5_control_plane_dispatches_net_udp_clock_and_records_crossing_points() {
         Ok(true)
     );
 
-    // 3. World control channel: net-config, net-allowances, skew, clock-drift/pause/step.
     assert_eq!(
         sim_hooks::net_control("net-config 16384 4096 250000", "sim-world-ctrl"),
         Ok(true)
@@ -808,7 +753,6 @@ fn s5_control_plane_dispatches_net_udp_clock_and_records_crossing_points() {
         sim_hooks::net_control("clock-step 0 1500 500", "sim-world-ctrl"),
         Ok(true)
     );
-    // Overlapping pause must return Ok(false) without panicking.
     assert_eq!(
         sim_hooks::net_control("clock-pause 0 1500 2500", "sim-world-ctrl"),
         Ok(false)

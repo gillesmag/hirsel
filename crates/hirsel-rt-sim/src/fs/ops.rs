@@ -1,7 +1,6 @@
 use super::*;
 
 impl WorldSimFs {
-    /// Construct a fresh `WorldSimFs` seeded from `DOMAIN_FS` (`"hirsel.sim-fs.v1"`).
     pub fn new(root_seed: u64) -> Self {
         Self {
             rng: derive_stream(DOMAIN_FS, &[&root_seed.to_le_bytes()]),
@@ -22,7 +21,6 @@ impl WorldSimFs {
         h
     }
 
-    /// Create a new empty in-memory mount and return its root directory handle.
     pub fn create_mount(&mut self, mount_id: SimMountId) -> u64 {
         self.mounts.insert(mount_id, SimFsImage::new(mount_id));
         let root_handle = self.alloc_handle();
@@ -36,7 +34,6 @@ impl WorldSimFs {
         root_handle
     }
 
-    /// Open a second root directory handle pointing at an existing mount (e.g. shared across Units).
     pub fn share_mount_root(&mut self, mount_id: SimMountId) -> Option<u64> {
         if !self.mounts.contains_key(&mount_id) {
             return None;
@@ -64,12 +61,10 @@ impl WorldSimFs {
         self.dirs.get(&dir_handle).map(|d| d.mount)
     }
 
-    /// Mark a delayed I/O token ready when its `EventDomain::WorldFs` timer fires.
     pub fn mark_delayed_ready(&mut self, token: u64) {
         self.delayed_ready.insert(token);
     }
 
-    /// Trigger a seeded `crash` on `mount_id` using the world's `DOMAIN_FS` stream.
     pub fn crash(&mut self, mount_id: SimMountId) -> bool {
         let Some(img) = self.mounts.get_mut(&mount_id) else {
             return false;
@@ -78,7 +73,6 @@ impl WorldSimFs {
         true
     }
 
-    /// Trigger a hard `power_cut` (durable-only + 4096 B torn sectors) on `mount_id`.
     pub fn power_cut(&mut self, mount_id: SimMountId) -> bool {
         let Some(img) = self.mounts.get_mut(&mount_id) else {
             return false;
@@ -87,17 +81,12 @@ impl WorldSimFs {
         true
     }
 
-    /// Flip one durable bit at rest on `mount_id` (`SimFsFault::Rot`).
     pub fn rot(&mut self, mount_id: SimMountId) -> bool {
         let Some(img) = self.mounts.get_mut(&mount_id) else {
             return false;
         };
         img.rot(&mut self.rng)
     }
-
-    // -----------------------------------------------------------------------
-    // Direct Rust VFS APIs (zero host I/O; shared across Units cleanly)
-    // -----------------------------------------------------------------------
 
     pub fn mkdir(&mut self, dir_handle: u64, path: &[u8], now_world_ns: u64) -> Result<(), i32> {
         let dh = *self.dirs.get(&dir_handle).ok_or(libc::EBADF)?;
@@ -450,7 +439,6 @@ impl WorldSimFs {
         Ok(data)
     }
 
-    /// Durable file `sync` barrier: commits pending history for `file_handle`.
     pub fn sync_file(&mut self, file_handle: u64) -> Result<(), i32> {
         let open = *self.files.get(&file_handle).ok_or(libc::EBADF)?;
         let img = self.mounts.get_mut(&open.mount).ok_or(libc::EBADF)?;
@@ -517,7 +505,6 @@ impl WorldSimFs {
         Ok(())
     }
 
-    /// Durable directory `sync_dir` barrier: persists entry updates on `dir_handle`.
     pub fn sync_dir(&mut self, dir_handle: u64) -> Result<(), i32> {
         let dh = *self.dirs.get(&dir_handle).ok_or(libc::EBADF)?;
         let img = self.mounts.get_mut(&dh.mount).ok_or(libc::EBADF)?;
@@ -550,7 +537,6 @@ impl WorldSimFs {
         Ok(())
     }
 
-    /// Deterministic sorted `readdir` of `path` beneath `dir_handle`.
     pub fn readdir(&self, dir_handle: u64, path: &[u8]) -> Result<Vec<(u8, Vec<u8>)>, i32> {
         let dh = *self.dirs.get(&dir_handle).ok_or(libc::EBADF)?;
         let img = self.mounts.get(&dh.mount).ok_or(libc::EBADF)?;
@@ -672,10 +658,6 @@ impl WorldSimFs {
         Ok(())
     }
 
-    /// Execute one Hirsel host `Provider` `Request` against `WorldSimFs` (zero host I/O).
-    /// When `self.io_latency_ns > 0` and `token != 0`, first call returns `STEP_PENDING`
-    /// together with `Some(SimFsScheduledOp)` to schedule on `EventDomain::WorldFs`.
-    ///
     /// # Safety
     /// `request` obeys the Hirsel `Provider::issue` / `resume` pinned buffer contract.
     pub unsafe fn handle_request(

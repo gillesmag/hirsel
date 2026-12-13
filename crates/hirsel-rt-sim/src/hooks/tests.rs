@@ -18,7 +18,6 @@ fn sim_session_wires_sim_hooks_pool_hooks_and_wake_contract() {
     let session = SimSession::enter(SimCoordinator::new(0x2a));
     assert!(sim_hooks::is_active());
 
-    // Logical ID allocation routes through SimCoordinator monotonically.
     assert_eq!(alloc_unit_id(), Some(SimUnitId(0)));
     assert_eq!(alloc_unit_id(), Some(SimUnitId(1)));
     assert_eq!(alloc_object_id(), Some(SimObjectId(0)));
@@ -26,7 +25,6 @@ fn sim_session_wires_sim_hooks_pool_hooks_and_wake_contract() {
     assert_eq!(alloc_event_seq(), Some(SimEventSeq(0)));
     assert_eq!(now_world_ns(), Some(0));
 
-    // P2 register hooks (Fable finding #6 completeness) & StepSlice record deterministically.
     let reg = on_register_new(0xfeed_0000);
     assert_eq!(reg, SimObjectId(1));
     on_register_publish(reg, CrossingPhase::Before);
@@ -37,7 +35,6 @@ fn sim_session_wires_sim_hooks_pool_hooks_and_wake_contract() {
     on_register_last_release(reg, CrossingPhase::After);
     on_step_slice();
 
-    // Scoped SimWorld telemetry clock binding.
     bind_sim_telemetry();
     assert_eq!(sim_telemetry_stamp(), Some(0));
     let c1 = clock_create(777_000, 1_700_000_000_000, true);
@@ -45,7 +42,6 @@ fn sim_session_wires_sim_hooks_pool_hooks_and_wake_contract() {
     clock_bind_telemetry(c1);
     assert_eq!(sim_telemetry_stamp(), Some(777_000));
 
-    // PoolHooks park / maybe_yield / has_xready / take_xready intercept cleanly.
     park(Some(5_000));
     maybe_yield();
     assert!(!has_xready());
@@ -57,7 +53,6 @@ fn sim_session_wires_sim_hooks_pool_hooks_and_wake_contract() {
     assert_eq!(seen, vec![(11, Ready::READABLE), (22, Ready::WRITABLE)]);
     assert!(!has_xready());
 
-    // Wake overrides disable spin_peer and route unit wakes & park_receiver.
     let key = UnitKey::new(3, 1);
     let mut ready_probe_called = false;
     assert!(!sim_spin_peer(key, &mut || {
@@ -110,7 +105,6 @@ fn sim_session_wires_sim_hooks_pool_hooks_and_wake_contract() {
         CrossingPoint::after(CrossingKind::StepSlice, None)
     );
 
-    // Second SimSession has completely isolated SimWorld telemetry state (zero global leak).
     let session2 = SimSession::enter(SimCoordinator::new(0x2b));
     assert_eq!(sim_telemetry_stamp(), None);
     bind_sim_telemetry();

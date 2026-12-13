@@ -1,8 +1,4 @@
-//! World-level simulated TCP network provider (`WorldSimNet`, P1 §2.2).
-//!
-//! Promotes `std.sim.net` to a host-level provider owned by `SimWorld` so whole
-//! plain TCP sockets and listeners cross Units cleanly (`CrossedSocket::SimWorld`)
-//! with zero `UnitSocket` stops and zero host socket syscalls.
+//! World-level simulated TCP network provider (`WorldSimNet`).
 
 use crate::{
     allowances::SimAllowances,
@@ -20,7 +16,6 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
 };
 
-/// NetError IoError tags matching `crates/hirsel-rt-host/src/os_net.rs`.
 pub const NET_ERR_DENIED: IoError = IoError { tag: 1, code: 0 };
 pub const NET_ERR_REFUSED: IoError = IoError { tag: 2, code: 0 };
 pub const NET_ERR_IN_USE: IoError = IoError { tag: 4, code: 0 };
@@ -33,21 +28,15 @@ pub const NET_ERR_OPTION_UNSUPPORTED: IoError = IoError {
 };
 pub const NET_ERR_EXHAUSTED: IoError = IoError { tag: 13, code: 0 };
 
-/// World-unique identifier for a simulated TCP socket or listener.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SimSocketId(pub SimObjectId);
 
-/// Link buffer, fragmentation, and propagation settings for `WorldSimNet`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimNetConfig {
-    /// Maximum unconsumed outgoing bytes buffered per pipe direction.
     pub queue_bytes: u64,
-    /// Maximum bytes committed per send or receive fragment.
     pub fragment_bytes: u64,
-    /// One-way propagation latency on `T_world` (nanoseconds).
     pub latency_ns: u64,
-    /// When `true`, draw seeded random fragment sizes in `1..=limit` from `DOMAIN_NET`.
     pub random_fragments: bool,
 }
 
@@ -63,7 +52,6 @@ impl Default for SimNetConfig {
 }
 
 impl SimNetConfig {
-    /// Compact 8-byte buffer / fragment preset mirroring `std.sim.net.defaults()`.
     pub const fn compact() -> Self {
         Self {
             queue_bytes: 8,
@@ -74,19 +62,14 @@ impl SimNetConfig {
     }
 }
 
-/// Directional link partition action (`std.sim.net.Partition`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimPartition {
-    /// Silently stall traffic in this direction until restored (deadlines still expire).
     Stall,
-    /// Immediately report connection reset (`NET_ERR_RESET`).
     Break,
 }
 
-/// Current Unit ownership state of a simulated TCP endpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimNetOwner {
-    /// Owned by a specific Unit.
     Unit(SimUnitId),
     /// Detached from sender's `Files` and travelling across a cross-Unit `conn`.
     /// Bytes arriving while `InTransit` buffer cleanly in the pipe and accumulate
@@ -94,42 +77,35 @@ pub enum SimNetOwner {
     InTransit,
     /// Fenced by the broker until activation or rollback. The peer pipe remains live.
     Escrowed(u64),
-    /// No Unit currently bound (e.g. listener backlog entry prior to `accept`).
     Detached,
 }
 
-/// Mock peer-to-peer TLS handshake result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimTlsHandshake {
     pub alpn: Vec<u8>,
     pub peer_name: String,
 }
 
-/// Mock TLS handshake failure detail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimTlsFailure {
     pub case: u8,
     pub detail: u8,
 }
 
-/// Client hello payload staged during a peer-to-peer mock TLS handshake.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimTlsHello {
     pub server_name: String,
     pub alpn: Vec<u8>,
 }
 
-/// P3 TCP socket options mirrored on each simulated TCP stream and listener.
 pub type SimTcpOptions = TcpOptions;
 
-/// A waiter parked on a simulated TCP endpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimNetWaiter {
     pub token: u64,
     pub unit: Option<SimUnitId>,
 }
 
-/// Wake action produced by a `WorldSimNet` state transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimNetWake {
     pub unit: Option<SimUnitId>,
@@ -138,7 +114,6 @@ pub struct SimNetWake {
     pub edge: Ready,
 }
 
-/// Simulated TCP listener state.
 #[derive(Clone, Debug)]
 pub struct SimTcpListener {
     pub id: SimSocketId,
@@ -154,7 +129,6 @@ pub struct SimTcpListener {
     pub kernel_charge: u64,
 }
 
-/// Simulated TCP stream endpoint state (one half of a connected pipe pair).
 #[derive(Clone, Debug)]
 pub struct SimTcpStream {
     pub id: SimSocketId,
@@ -166,7 +140,6 @@ pub struct SimTcpStream {
     /// The first `landed` bytes have arrived; the tail is still in flight on `T_world`.
     pub outgoing: VecDeque<u8>,
     pub landed: usize,
-    /// Landed segment chunks `(remaining_bytes, land_world_ns)` for coalesced RX timestamps.
     pub landed_stamps: VecDeque<(usize, u64)>,
     pub read_closed: bool,
     pub write_closed: bool,
@@ -247,7 +220,6 @@ impl SimTcpStream {
     }
 }
 
-/// An endpoint stored in `WorldSimNet::sockets`.
 #[derive(Clone, Debug)]
 pub enum SimTcpEndpoint {
     Listener(SimTcpListener),
@@ -270,7 +242,6 @@ impl SimTcpEndpoint {
     }
 }
 
-/// Bytes in flight from `sender` to its peer, scheduled to land at `arrive_at_ns`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimFlight {
     pub arrive_at_ns: u64,
@@ -279,7 +250,6 @@ pub struct SimFlight {
     pub count: usize,
 }
 
-/// World-level simulated TCP/DNS/TLS network owned per `SimWorld` (zero globals).
 pub struct WorldSimNet {
     root_seed: u64,
     config: SimNetConfig,
@@ -302,7 +272,6 @@ pub struct WorldSimNet {
 }
 
 impl WorldSimNet {
-    /// Construct a fresh `WorldSimNet` seeded from `DOMAIN_NET` (`"hirsel.sim-net.v1"`).
     pub fn new(root_seed: u64) -> Self {
         Self {
             root_seed,
@@ -359,12 +328,10 @@ impl WorldSimNet {
             .insert(hostname.into().to_ascii_lowercase(), outcome);
     }
 
-    /// Script a single DNS answer list for `hostname`.
     pub fn resolve_as(&mut self, hostname: impl Into<String>, addrs: Vec<IpAddr>) {
         self.resolve_sequence(hostname, vec![addrs]);
     }
 
-    /// Script an ordered sequence of DNS answers (replaying the last entry once exhausted).
     pub fn resolve_sequence(&mut self, hostname: impl Into<String>, answers: Vec<Vec<IpAddr>>) {
         assert!(!answers.is_empty(), "resolve_sequence requires >= 1 answer");
         let key = hostname.into().to_ascii_lowercase();
@@ -372,13 +339,10 @@ impl WorldSimNet {
         self.resolve_counts.remove(&key);
     }
 
-    /// Mark addresses as belonging to this simulated host (NET-18 public-only refusal).
     pub fn local_as(&mut self, addrs: impl IntoIterator<Item = IpAddr>) {
         self.local_addrs.extend(addrs);
     }
 
-    /// Install a directional partition from `from` to `to`.
-    /// Returns wakes for any parked waiters that immediately observe `Break` (Reset).
     pub fn cut(&mut self, from: IpAddr, to: IpAddr, action: SimPartition) -> Vec<SimNetWake> {
         self.partitions.insert((from, to), action);
         if action == SimPartition::Break {
@@ -388,14 +352,11 @@ impl WorldSimNet {
         }
     }
 
-    /// Remove a directional partition from `from` to `to` and wake all endpoints
-    /// whose stalled reads/writes/readiness can now progress.
     pub fn restore(&mut self, from: IpAddr, to: IpAddr) -> Vec<SimNetWake> {
         self.partitions.remove(&(from, to));
         self.wake_restored_endpoints(from, to)
     }
 
-    /// Remove all active directional partitions and wake all waiting endpoints.
     pub fn restore_all(&mut self) -> Vec<SimNetWake> {
         let links: Vec<_> = self.partitions.keys().copied().collect();
         self.partitions.clear();
@@ -463,7 +424,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Bind a simulated TCP listener at `wanted` with canonical default options.
     pub fn listen(
         &mut self,
         id: SimSocketId,
@@ -482,8 +442,6 @@ impl WorldSimNet {
         )
     }
 
-    /// Connect to a simulated TCP listener at `remote_addr` with canonical default options,
-    /// creating a matched `(client_id, server_id)` pipe pair and waking any parked `accept` waiter.
     pub fn connect(
         &mut self,
         client_id: SimSocketId,
@@ -504,8 +462,6 @@ impl WorldSimNet {
         )
     }
 
-    /// Accept the next queued peer from `listener_id`, assigning `caller_owner`.
-    /// Returns `Ok(None)` when the queue is empty and registers `token` as waiter.
     pub fn accept(
         &mut self,
         listener_id: SimSocketId,
@@ -516,8 +472,6 @@ impl WorldSimNet {
         self.accept_with(listener_id, caller_owner, token, caller_unit, None)
     }
 
-    /// Check NET-1 receive readiness on `id`: returns `Ok(true)` if the next receive
-    /// would not block, `Ok(false)` if parked, or `Err(NET_ERR_RESET)` on reset/break.
     pub fn recv_ready(
         &mut self,
         id: SimSocketId,
@@ -559,9 +513,6 @@ impl WorldSimNet {
         Ok(true)
     }
 
-    /// Receive up to `buf.len()` landed bytes from `id`'s peer pipe.
-    /// Returns `Ok((Some(n), wakes))` (with `n == 0` on EOF/empty buffer),
-    /// `Ok((None, []))` when waiting (registering `token`), or `Err(IoError)` on reset/break.
     pub fn recv(
         &mut self,
         id: SimSocketId,
@@ -698,10 +649,6 @@ impl WorldSimNet {
         Ok((Some((take_n, newest_land_ns)), wakes))
     }
 
-    /// Send bytes from `prefix` then `tail` over `id`.
-    /// When `latency_ns > 0`, returns `Some(SimFlight)` for the caller/coordinator to
-    /// schedule on `T_world` (`EventDomain::WorldNet`); when `latency_ns == 0`, bytes
-    /// land immediately and return receiver wakes.
     #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     pub fn send(
         &mut self,

@@ -1,12 +1,8 @@
-//! In-flight cross-Unit arrival holding and per-lane FIFO delivery (P1 §1.4).
-//!
-//! Models multi-core arrival visibility lag across Units while strictly
-//! preserving per-connection FIFO (CONC-17) and causal delivery ordering.
+//! In-flight cross-Unit arrival holding and per-lane FIFO delivery (CONC-17).
 pub use hirsel_rt_kernel::sim_hooks::ArrivalLaneKey;
 use hirsel_rt_kernel::sim_hooks::{SimArrival, SimEventSeq};
 use std::collections::{BTreeMap, VecDeque};
 
-/// One in-flight cross-Unit arrival queued on its `ArrivalLaneKey`.
 pub struct HeldArrival {
     pub seq: SimEventSeq,
     pub enqueued_step: u64,
@@ -25,8 +21,6 @@ impl std::fmt::Debug for HeldArrival {
     }
 }
 
-/// Cross-Unit arrivals produced by Units and held before becoming visible to
-/// their target Unit's port, grouped into canonical `BTreeMap` FIFO lanes.
 #[derive(Default)]
 pub struct InFlightArrivals {
     lanes: BTreeMap<ArrivalLaneKey, VecDeque<HeldArrival>>,
@@ -37,7 +31,6 @@ impl InFlightArrivals {
         Self::default()
     }
 
-    /// Enqueue an arrival onto `lane` in strict per-lane FIFO order.
     pub fn enqueue(
         &mut self,
         lane: ArrivalLaneKey,
@@ -54,7 +47,6 @@ impl InFlightArrivals {
         });
     }
 
-    /// Pop the oldest arrival on `lane`, pruning empty lanes from the map.
     pub fn pop_front(&mut self, lane: ArrivalLaneKey) -> Option<HeldArrival> {
         let queue = self.lanes.get_mut(&lane)?;
         let item = queue.pop_front();
@@ -64,40 +56,32 @@ impl InFlightArrivals {
         item
     }
 
-    /// Peek at the oldest arrival on `lane`.
     pub fn peek_front(&self, lane: ArrivalLaneKey) -> Option<&HeldArrival> {
         self.lanes.get(&lane).and_then(VecDeque::front)
     }
 
-    /// True when no arrival is held on any lane.
     pub fn is_empty(&self) -> bool {
         self.lanes.values().all(VecDeque::is_empty)
     }
 
-    /// Total number of held arrivals across all lanes.
     pub fn len(&self) -> usize {
         self.lanes.values().map(VecDeque::len).sum()
     }
 
-    /// Number of non-empty arrival lanes.
     pub fn lane_count(&self) -> usize {
         self.lanes.values().filter(|q| !q.is_empty()).count()
     }
 
-    /// Whether `lane` currently holds at least one arrival.
     pub fn contains_lane(&self, lane: &ArrivalLaneKey) -> bool {
         self.lanes.get(lane).is_some_and(|q| !q.is_empty())
     }
 
-    /// Non-empty arrival lanes in canonical ascending `ArrivalLaneKey` order.
     pub fn non_empty_lanes(&self) -> impl Iterator<Item = ArrivalLaneKey> + '_ {
         self.lanes
             .iter()
             .filter_map(|(&lane, q)| (!q.is_empty()).then_some(lane))
     }
 
-    /// Lanes whose front arrival has waited at least `max_deferral` crossing steps,
-    /// returned in canonical ascending `ArrivalLaneKey` order.
     pub fn overdue_lanes(&self, current_step: u64, max_deferral: u32) -> Vec<ArrivalLaneKey> {
         let cap = u64::from(max_deferral);
         self.lanes
@@ -109,7 +93,6 @@ impl InFlightArrivals {
             .collect()
     }
 
-    /// Drop all remaining held arrivals (called on teardown before dropping Units).
     pub fn clear(&mut self) {
         self.lanes.clear();
     }
@@ -150,7 +133,6 @@ mod tests {
         assert_eq!(lanes, vec![conn_a, conn_b, posted_refund]);
         assert_eq!(posted_refund.target_unit(), SimUnitId(0));
 
-        // Strict per-connection FIFO preserved on conn_b.
         assert_eq!(arrivals.pop_front(conn_b).map(|a| a.tag), Some(10));
         assert_eq!(arrivals.pop_front(conn_b).map(|a| a.tag), Some(20));
         assert!(arrivals.pop_front(conn_b).is_none());

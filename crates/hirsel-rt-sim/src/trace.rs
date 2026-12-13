@@ -9,16 +9,12 @@ use hirsel_core_ids::ContentHash;
 use hirsel_rt_kernel::sim_hooks::{CrossingPoint, SimObjectId, SimUnitId};
 use std::{collections::BTreeMap, fmt};
 
-/// Choice kind recorded in a verbose `SimDecision` trace entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordedChoice {
-    /// Cross-Unit move chosen from the canonical sorted `eligible_moves` list.
     Move(SimMove),
-    /// Seeded Fisher-Yates tie-break choice among simultaneous events at `at_world_ns`.
     TieBreak { at_world_ns: u64 },
 }
 
-/// One scheduling or simultaneous-event tie-break decision taken by `SimCoordinator`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimDecision {
     pub step: u64,
@@ -28,7 +24,6 @@ pub struct SimDecision {
     pub delta_ns: u64,
 }
 
-/// Compact decision recorder for deterministic replay and S4 schedule minimization.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SimTraceRecorder {
     decisions: Vec<u16>,
@@ -41,7 +36,6 @@ pub struct SimTraceRecorder {
 }
 
 impl SimTraceRecorder {
-    /// Create a compact recorder storing only `decisions: Vec<u16>`.
     pub fn compact() -> Self {
         Self {
             decisions: Vec::new(),
@@ -54,7 +48,6 @@ impl SimTraceRecorder {
         }
     }
 
-    /// Create a verbose recorder storing both compact `decisions` and full `SimDecision` events.
     pub fn verbose() -> Self {
         Self {
             decisions: Vec::new(),
@@ -99,7 +92,6 @@ impl SimTraceRecorder {
         }
     }
 
-    /// Record one seeded Fisher-Yates swap choice for simultaneous events at `at_world_ns`.
     pub fn record_tie_break(
         &mut self,
         step: u64,
@@ -124,7 +116,6 @@ impl SimTraceRecorder {
         }
     }
 
-    /// Record a non-zero crossing-point clock skew draw at `crossing_step`.
     pub fn record_skew(&mut self, crossing_step: u64, delta_ns: u64) {
         if delta_ns > 0 {
             self.skew_events.insert(crossing_step, delta_ns);
@@ -151,18 +142,14 @@ impl SimTraceRecorder {
         self.preemptions
     }
 
-    /// Convert recorded decisions into a dense replay `SimScript`.
     pub fn to_script(&self) -> SimScript {
         SimScript::dense(self.decisions.clone())
     }
 
-    /// Convert recorded non-greedy decisions into a sparse replay `SimScript`.
     pub fn to_sparse_script(&self) -> SimScript {
         SimScript::sparse(self.sparse_overrides.clone())
     }
 
-    /// Compute a deterministic BLAKE3 digest of the recorded decision sequence
-    /// and observed crossing log (used to assert bit-for-bit replay determinism).
     pub fn trace_digest(&self, crossings: &[CrossingRecord]) -> ContentHash {
         let mut buf = Vec::with_capacity(self.decisions.len() * 2 + crossings.len() * 32);
         buf.extend_from_slice(&(self.decisions.len() as u64).to_le_bytes());
@@ -176,7 +163,6 @@ impl SimTraceRecorder {
             buf.extend_from_slice(&c.now_world_ns.to_le_bytes());
             buf.extend_from_slice(&c.point.object.map_or(u64::MAX, |o| o.0).to_le_bytes());
             buf.push(c.point.phase as u8);
-            // Encode discriminant + inner id deterministically.
             let (tag, id) = encode_crossing_kind(c.point.kind);
             buf.push(tag);
             buf.extend_from_slice(&id.to_le_bytes());
@@ -210,7 +196,6 @@ fn encode_crossing_kind(kind: hirsel_rt_kernel::sim_hooks::CrossingKind) -> (u8,
     }
 }
 
-/// Snapshot of one live Unit participating in a `SimDeadlock`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimDeadlockUnit {
     pub id: SimUnitId,
@@ -220,8 +205,6 @@ pub struct SimDeadlockUnit {
     pub blocked_objects: Vec<SimObjectId>,
 }
 
-/// Structured whole-world deadlock diagnostic emitted when quiescence is
-/// reached with live parked Units and zero pending arrivals/timers/events.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimDeadlock {
     pub root_seed: u64,

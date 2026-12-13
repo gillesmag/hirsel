@@ -142,7 +142,6 @@ impl SimFsImage {
         });
     }
 
-    /// Resolve relative path beneath `base_dir` (refusing `..`, leading `/`, NUL).
     pub(super) fn resolve_parent(&self, base_dir: u64, path: &[u8]) -> Result<(u64, Vec<u8>), i32> {
         let parts = parse_relative_path(path)?;
         let Some((leaf, parents)) = parts.split_last() else {
@@ -172,7 +171,6 @@ impl SimFsImage {
         dir.current().names.get(&leaf).copied().ok_or(libc::ENOENT)
     }
 
-    /// Flip 1 seeded bit in one durable byte of a named file (`SimFsFault::Rot`).
     pub fn rot(&mut self, rng: &mut SplitMix64) -> bool {
         let mut named_files: Vec<(u64, u64)> = Vec::new();
         let mut total_bytes = 0u64;
@@ -217,17 +215,11 @@ impl SimFsImage {
         false
     }
 
-    /// Crash with a seeded cut point `cut in 0..=sequence`: keeps every synced
-    /// (`history[0]`) state, file operations `<= cut`, torn 4096 B sectors for
-    /// pending durable writes, and a seeded consistent subset of unsynced name changes.
     pub fn crash(&mut self, rng: &mut SplitMix64) {
         let cut = rng.choose((self.sequence + 1) as usize) as u64;
         self.apply_crash_cut(cut, false, rng);
     }
 
-    /// Hard power cut: rolls back EVERY unsynced file and directory strictly to its
-    /// last `sync`/`sync_dir` barrier (`history[0]`), while applying 4096 B torn-sector
-    /// cuts to any pending durable writes!
     pub fn power_cut(&mut self, rng: &mut SplitMix64) {
         self.apply_crash_cut(0, true, rng);
     }
@@ -308,7 +300,7 @@ impl SimFsImage {
 
         if !dir_edits.is_empty() && !strict_durable {
             dir_edits.sort_by_key(|e| e.0);
-            let mode = rng.choose(3); // 0 = keep none, 1 = keep all, 2 = seeded subset
+            let mode = rng.choose(3);
             let mut from = 0usize;
             while from < dir_edits.len() {
                 let seq = dir_edits[from].0;
@@ -340,7 +332,6 @@ impl SimFsImage {
                 from = to;
             }
         }
-        // Populate paths on torn-write receipts under the post-cut directory view.
         let torn_paths: Vec<String> = self
             .torn_writes
             .iter()
@@ -383,7 +374,6 @@ impl SimFsImage {
     }
 }
 
-/// Apply 4096 B torn-sector cut to `history` for an unacknowledged pending durable write `p`.
 fn apply_torn_sectors(
     history: &mut [SimInodeVersion],
     p: &SimPendingWrite,

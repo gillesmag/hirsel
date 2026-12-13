@@ -1,12 +1,4 @@
-//! Unified virtual clock (`WorldSimClock`), two-layer time model, and seeded
-//! crossing-point clock skew for P1 Cross-Unit DST (§3.1–§3.3).
-//!
-//! Two-layer time model:
-//! 1. Global world timeline `T_world: u64` (nanoseconds, strictly non-decreasing).
-//! 2. Per-clock `SimClockState` keyed by deterministic `SimClockId`, mapping
-//!    `T_world -> (mono_ns, boot_ns, wall_ms)` via the exact piecewise-linear
-//!    drift/pause/step formula from `core/std/sim/world.hirsel:645-709`, with
-//!    hard-checked monotonicity on every read and advance.
+//! Unified virtual clock (`WorldSimClock`), two-layer time model, and crossing-point clock skew.
 mod state;
 pub use state::{
     ClockIdleWaiter, ClockPause, ClockStep, ClockTimerEntry, DueEvent, EventDomain, ImmediateWake,
@@ -27,7 +19,6 @@ const STALL_MIN_NS: u64 = 100_000; // 100 us
 const STALL_BOUNDED_MAX_NS: u64 = 5_000_000; // 5 ms
 const STALL_ADVERSARIAL_MAX_NS: u64 = 50_000_000; // 50 ms
 
-/// Unified world-level simulated clock + extensible world-event scheduler (§3.1–§3.3).
 pub struct WorldSimClock {
     now_world_ns: u64,
     clocks: BTreeMap<SimClockId, SimClockState>,
@@ -40,8 +31,6 @@ pub struct WorldSimClock {
 }
 
 impl WorldSimClock {
-    /// Construct a `WorldSimClock` with primary `SimClockId(0)` starting at `(0, 0)`
-    /// and a BLAKE3 domain-separated skew stream (`"hirsel.sim-clock-skew.v1"`).
     pub fn new(root_seed: u64) -> Self {
         let skew_rng = derive_stream(
             DOMAIN_CLOCK_SKEW,
@@ -84,7 +73,6 @@ impl WorldSimClock {
         self.clocks.get_mut(&id)
     }
 
-    /// Insert or claim a clock at `id` starting at current `T_world`.
     pub fn insert_clock(&mut self, id: SimClockId, config: SimClockConfig) {
         if id == SimClockId(0) {
             self.primary_claimed = true;
@@ -93,14 +81,12 @@ impl WorldSimClock {
         self.clocks.insert(id, state);
     }
 
-    /// Configure `SimClockId(0)` before it has been claimed.
     pub fn configure_primary(&mut self, config: SimClockConfig) {
         self.primary_claimed = true;
         let state = SimClockState::new(SimClockId(0), self.now_world_ns, config);
         self.clocks.insert(SimClockId(0), state);
     }
 
-    /// Synchronize every clock's `(mono, boot)` to `t_world` (strictly non-decreasing).
     pub fn sync_all_to(&mut self, t_world: u64) {
         assert!(
             t_world >= self.now_world_ns,
@@ -131,8 +117,6 @@ impl WorldSimClock {
         self.clocks.get(&id).map(|c| c.wall_ms)
     }
 
-    /// Read a software timestamp in nanoseconds for `id` at world time `t_world`,
-    /// reflecting `id`'s exact drift, pauses, steps, and wall clock base.
     pub fn read_stamp_ns(&self, id: SimClockId, t_world: u64) -> u64 {
         let Some(c) = self.clocks.get(&id) else {
             return t_world;
@@ -204,7 +188,6 @@ impl WorldSimClock {
         clock.set_wall(wall_ms)
     }
 
-    /// Register a monotonic timer on `id`. Returns `true` if `deadline_ns` is already reached.
     pub fn register_monotonic_timer(
         &mut self,
         id: SimClockId,
@@ -240,8 +223,6 @@ impl WorldSimClock {
         false
     }
 
-    /// Arm a `ChannelClock` monotonic timer on `id`.
-    /// Returns `None` if already passed and `!observed`; otherwise `Some(((deadline, seq), already_passed))`.
     pub fn register_channel_timer(
         &mut self,
         id: SimClockId,
@@ -277,7 +258,6 @@ impl WorldSimClock {
         Some((key, passed))
     }
 
-    /// Register a wall-clock timer on `id`. Returns `true` if `deadline_ms` is already reached.
     pub fn register_wall_timer(
         &mut self,
         id: SimClockId,
@@ -308,8 +288,6 @@ impl WorldSimClock {
         false
     }
 
-    /// Register or poll a `clock.idle` / `clock.idle_armed` waiter.
-    /// Returns `true` when Phase 1 has already woken `token` (consuming its registration).
     pub fn register_idle_waiter(
         &mut self,
         id: SimClockId,
@@ -340,7 +318,6 @@ impl WorldSimClock {
         false
     }
 
-    /// Consume the earliest deadline answer recorded when Phase 1 woke `token`.
     pub fn take_idle_answer(&mut self, id: SimClockId, token: u64) -> Option<u64> {
         let clock = self.clocks.get_mut(&id)?;
         if let Some(answer) = clock.woken_idle_answers.remove(&token) {
@@ -349,7 +326,6 @@ impl WorldSimClock {
         clock.next_monotonic_deadline()
     }
 
-    /// Cancel any timer or idle waiter registered under `token` on `id`.
     pub fn cancel_wait(&mut self, id: SimClockId, token: u64) {
         let Some(clock) = self.clocks.get_mut(&id) else {
             return;
@@ -360,7 +336,6 @@ impl WorldSimClock {
         clock.woken_idle_answers.remove(&token);
     }
 
-    /// Cancel any synthetic `on_unit_parked(_, Some(deadline_ns))` timer for `unit`.
     pub fn cancel_unit_park_timer(&mut self, unit: SimUnitId) {
         for clock in self.clocks.values_mut() {
             clock
@@ -369,8 +344,6 @@ impl WorldSimClock {
         }
     }
 
-    /// Withdraw a clock cell (e.g. limit exit): returns all pending timers/idle waiters
-    /// as due events so they wake and observe `WITHDRAWN`, and clears telemetry binding if matching.
     pub fn withdraw_clock(&mut self, id: SimClockId) -> Vec<DueEvent> {
         if self.telemetry_clock == Some(id) {
             self.telemetry_clock = None;
@@ -416,13 +389,11 @@ impl WorldSimClock {
         wakes
     }
 
-    /// Schedule an extensible world-provider event at `event.at_world_ns`.
     pub fn schedule_world_event(&mut self, event: ScheduledWorldEvent) {
         self.world_events
             .insert((event.at_world_ns, event.key), event);
     }
 
-    /// Cancel a previously scheduled world-provider event if it has not yet fired.
     pub fn cancel_world_event(&mut self, at_world_ns: u64, key: WorldEventKey) -> bool {
         self.world_events.remove(&(at_world_ns, key)).is_some()
     }
@@ -439,10 +410,6 @@ impl WorldSimClock {
         self.immediate_wakes.is_empty()
     }
 
-    /// **Phase 1 (§3.2):** Collect all eligible `ClockIdle` / `ClockIdleArmed` waiters
-    /// across all clocks in canonical `(SimClockId, SimUnitId, SimEventSeq)` order,
-    /// mark them woken with their clock's earliest monotonic deadline, and do NOT
-    /// advance `T_world`.
     pub fn collect_eligible_idle_waiters(&mut self) -> Vec<WokenIdleWaiter> {
         let mut eligible: Vec<(SimClockId, Option<SimUnitId>, SimEventSeq, u64, Option<u64>)> =
             Vec::new();
@@ -476,10 +443,6 @@ impl WorldSimClock {
             .collect()
     }
 
-    /// Earliest future world-timeline instant `T_next >= now_world_ns` across:
-    /// - all auto-advancing clocks' monotonic timers (`reach_i(deadline)`),
-    /// - all unapplied `step_at` jumps,
-    /// - all scheduled `world_events` (S3 `WorldSimNet`/`Udp`/`Fs`).
     pub fn earliest_world_event_time(&self) -> Option<u64> {
         let now = self.now_world_ns;
         let mut earliest: Option<u64> = None;
@@ -501,9 +464,6 @@ impl WorldSimClock {
         earliest
     }
 
-    /// Advance `T_world` to `target_t`, synchronize EVERY clock's `(mono, boot)` before
-    /// collecting any events, and return all due events `E(target_t)` sorted in
-    /// canonical `(EventDomain, SimObjectId, SimEventSeq)` order.
     pub fn advance_and_collect_due(&mut self, target_t: u64) -> Vec<DueEvent> {
         self.sync_all_to(target_t);
         let mut due = Vec::new();
@@ -531,9 +491,7 @@ impl WorldSimClock {
         due
     }
 
-    /// **Phase 3 (§3.2):** Wall-clock-only auto-advance fallback when no monotonic timer
-    /// or world event exists. Advances `wall_ms` on the earliest-target auto-advancing
-    /// clock(s) without touching `mono_ns`, `boot_ns`, or `T_world`.
+    /// Advances `wall_ms` on the earliest-target auto-advancing clock(s) without touching `mono_ns`, `boot_ns`, or `T_world`.
     pub fn advance_wall_fallback(&mut self) -> Option<(u64, Vec<WallTimerEntry>)> {
         let min_wall = self
             .clocks
@@ -552,9 +510,6 @@ impl WorldSimClock {
         Some((min_wall, due))
     }
 
-    /// Draw crossing-point clock skew `Δt >= 0` from `DOMAIN_CLOCK_SKEW` (§3.3):
-    /// - 95% normal transit jitter: `0` with `p=0.5`, else uniform `1ns..=10us`.
-    /// - 5% rare OS preemption stall: `100us..=5ms` (`Bounded`), `100us..=50ms` (`Adversarial`).
     pub fn draw_skew_delta_ns(&mut self, mode: SkewMode) -> u64 {
         match mode {
             SkewMode::Off => 0,
@@ -578,19 +533,16 @@ impl WorldSimClock {
         }
     }
 
-    /// Bind this `SimWorld` to stamp `SimTelemetry` records from its scoped `SimClock`.
     pub fn bind_telemetry(&mut self) {
         self.telemetry_bound = true;
     }
 
-    /// Record the first `SimClock` bound on this `SimWorld` for `SimTelemetry` stamping.
     pub fn bind_telemetry_clock_if_unset(&mut self, id: SimClockId) {
         if self.telemetry_clock.is_none() {
             self.telemetry_clock = Some(id);
         }
     }
 
-    /// Read the `SimWorld`-scoped telemetry timestamp if `SimTelemetry` is bound on this world.
     pub fn telemetry_stamp(&mut self) -> Option<u64> {
         if !self.telemetry_bound {
             return None;
@@ -602,10 +554,7 @@ impl WorldSimClock {
     }
 }
 
-/// World-level simulated host state owned per simulated run (§2.2).
-///
-/// Owns `clock`, `net`, `udp`, `fs`, and `allowances` with per-`SimWorld`
-/// lifetime and zero process-wide mutable globals.
+/// World-level simulated host state owned per simulated run (no process-wide globals).
 pub struct SimWorld {
     pub clock: WorldSimClock,
     pub handover: crate::handover::SimHandoverBroker,
@@ -627,7 +576,6 @@ impl SimWorld {
         }
     }
 
-    /// True when no zero-latency world-provider wake is pending.
     pub fn immediate_wakes_empty(&self) -> bool {
         self.clock.immediate_wakes_empty()
     }
@@ -641,7 +589,6 @@ mod tests {
     fn drifting_paused_and_stepped_clocks_preserve_strict_monotonicity_and_exact_reach() {
         let mut world = WorldSimClock::new(0x1234);
 
-        // Positive drift (+500 ppm), negative drift (-500 ppm), and extreme negative drift (-999_999 ppm).
         let fast = SimClockId(1);
         let slow = SimClockId(2);
         let crawl = SimClockId(3);
@@ -673,43 +620,29 @@ mod tests {
             },
         );
 
-        // Pause `fast` over [200_000, 400_000) and schedule a jump landing inside the pause
-        // (must take effect at 400_000, the first instant outside the pause).
         assert!(world.add_pause(fast, 200_000, 400_000));
         assert!(world.add_step(fast, 250_000, 50_000, SimEventSeq(1)));
 
-        // Exact `reach` check on `+500 ppm` before pause:
-        // At T = 100_000: awake = 100_000, drift = 50, mono = 1_000 + 100_050 = 101_050.
         let fast_ref = world.clock(fast).expect("fast clock");
         assert_eq!(fast_ref.mono_at(100_000), 101_050);
         assert_eq!(fast_ref.reach(101_050, 0), Some(100_000));
         assert!(fast_ref.mono_at(99_999) < 101_050);
 
-        // Exact `reach` check across pause + deferred step_at jump:
-        // At T = 399_999 (inside pause): awake = 200_000, drift = 100, mono = 201_100.
-        // At T = 400_000 (pause ends, step +50_000 fires): mono = 251_100.
         assert_eq!(fast_ref.mono_at(399_999), 201_100);
         assert_eq!(fast_ref.mono_at(400_000), 251_100);
         assert_eq!(fast_ref.reach(220_000, 0), Some(400_000));
-        // Boot clock kept ticking during the pause: at T = 399_999, total = 399_999, drift = 199.
         assert_eq!(fast_ref.boot_at(399_999), 1_000 + 399_999 + 199);
 
-        // Exact `reach` check on `-500 ppm`:
-        // At T = 999_999: drift = floor(999_999 * 500 / 1_000_000) = 499,
-        // so mono = 500 + (999_999 - 499) = 1_000_000 (the exact earliest T reaching 1_000_000!).
         let slow_ref = world.clock(slow).expect("slow clock");
         assert_eq!(slow_ref.mono_at(999_999), 1_000_000);
         assert_eq!(slow_ref.mono_at(1_000_000), 1_000_000);
         assert_eq!(slow_ref.reach(1_000_000, 0), Some(999_999));
         assert!(slow_ref.mono_at(999_998) < 1_000_000);
 
-        // Unreachable deadline on negative drift returns None cleanly.
         assert_eq!(slow_ref.reach(u64::MAX, 0), None);
         let crawl_ref = world.clock(crawl).expect("crawl clock");
         assert_eq!(crawl_ref.reach(u64::MAX, 0), None);
 
-        // Sweep T_world across dense samples including pause boundaries and verify
-        // mono(T2) >= mono(T1) and boot(T2) >= boot(T1) on every clock.
         let samples = [
             0u64, 1, 10, 99_999, 100_000, 199_999, 200_000, 250_000, 399_999, 400_000, 400_001,
             999_999, 1_000_000, 5_000_000,
@@ -736,7 +669,6 @@ mod tests {
             }
         }
 
-        // Wall clock may step backward without affecting mono or boot.
         let mono_before = world.mono_ns(fast).expect("mono");
         let boot_before = world.boot_ns(fast).expect("boot");
         let _ = world.set_wall_ms(fast, 1_600_000_000_000);

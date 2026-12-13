@@ -1,5 +1,3 @@
-//! P3 (`NET-1a`) option enforcement, allowances, stall deadlines, RX/TX virtual
-//! clock timestamps, PHC stream, and `TcpInfo` computation for `WorldSimNet`.
 use super::*;
 use crate::{
     allowances::{SimAllowances, SimOsProfile},
@@ -12,14 +10,12 @@ use hirsel_core_net::tcp_options::{
 };
 use hirsel_rt_kernel::sim_hooks::{SimClockId, SimSocketMeta};
 
-/// Which deterministic `Partition::Stall` deadline expired on a `SimTcpStream`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimDeadlineKind {
     UserTimeout,
     Keepalive,
 }
 
-/// Request to schedule a `T_world` stall deadline event on `WorldSimClock`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimDeadlineArm {
     pub socket: SimSocketId,
@@ -30,17 +26,12 @@ pub struct SimDeadlineArm {
     pub target_unit: Option<SimUnitId>,
 }
 
-/// Previously armed `T_world` stall deadline to cancel on `WorldSimClock`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimDeadlineCancel {
     pub at_world_ns: u64,
     pub key: WorldEventKey,
 }
 
-/// Deterministic virtual NIC PHC reading (`"hirsel.sim-phc.v1"`) for `ip` at `t_world_ns`.
-///
-/// Uses a large per-NIC base offset and seeded drift in `[-500, +500]` ppm so PHC
-/// timestamps live in an independent hardware clock domain distinct from `WorldSimClock`.
 pub fn phc_ns(root_seed: u64, ip: IpAddr, t_world_ns: u64) -> u64 {
     let ip_bytes: [u8; 17] = match ip {
         IpAddr::V4(v4) => {
@@ -63,9 +54,7 @@ pub fn phc_ns(root_seed: u64, ip: IpAddr, t_world_ns: u64) -> u64 {
     base_offset.saturating_add(apply_drift(t_world_ns, rate_ppm))
 }
 
-/// Validate `opts` and enforce `SimAllowances` + `SimOsProfile` before creating a socket.
-///
-/// Order matches P3 §1.4 & §2.4:
+/// Validation and refusal order:
 /// 1. Scalar/mask validation -> `Other(22)` (`EINVAL`).
 /// 2. `busy_poll_us` & `hw_timestamps` allowances -> `Exhausted`.
 /// 3. `SimOsProfile::Darwin` platform refusals -> `Other(OPTION_UNSUPPORTED)`.
@@ -105,7 +94,6 @@ pub fn check_tcp_open_allowances(
     Ok(charge)
 }
 
-/// Reserve TCP kernel allowance for an accepted child socket inheriting `opts`.
 pub fn reserve_accept_charge(
     allowances: &mut SimAllowances,
     opts: &TcpOptions,
@@ -131,8 +119,6 @@ pub(super) fn user_timeout_deadline_ns(ms: u32) -> u64 {
 }
 
 impl SimTcpStream {
-    /// Whether this stream's send buffer currently satisfies writable readiness
-    /// (`outgoing.len() < pipe_cap` and, when `notsent_lowat > 0`, `outgoing.len() < notsent_lowat`).
     pub(crate) fn is_writable(&self, pipe_cap: u64) -> bool {
         if self.write_closed || self.reset {
             return false;
@@ -149,7 +135,6 @@ impl SimTcpStream {
 }
 
 impl WorldSimNet {
-    /// Effective simulated pipe capacity (bytes) from sender `sender_id` to `peer_id`.
     pub(crate) fn pipe_capacity(&self, sender_id: SimSocketId, peer_id: SimSocketId) -> u64 {
         let send_req = match self.sockets.get(&sender_id) {
             Some(SimTcpEndpoint::Stream(s)) => u64::from(s.options.send_bytes),
@@ -167,7 +152,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Snapshot P3 socket metadata for `CrossedSocket::SimWorld`.
     pub fn socket_meta(&self, id: SimSocketId) -> Option<SimSocketMeta> {
         match self.sockets.get(&id)? {
             SimTcpEndpoint::Listener(l) => Some(SimSocketMeta {
@@ -185,7 +169,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Bind a simulated TCP listener with explicit `TcpOptions`, `stamp_clock`, and `SimAllowances`.
     #[allow(clippy::too_many_arguments)]
     pub fn listen_with(
         &mut self,
@@ -244,7 +227,6 @@ impl WorldSimNet {
         Ok(actual)
     }
 
-    /// Connect to a simulated TCP listener with explicit `TcpOptions`, `stamp_clock`, and `SimAllowances`.
     #[allow(clippy::too_many_arguments)]
     pub fn connect_with(
         &mut self,
@@ -352,7 +334,6 @@ impl WorldSimNet {
         Ok((remote_addr, wakes))
     }
 
-    /// Accept the next queued peer from `listener_id`, enforcing `SimAllowances` for the child.
     pub fn accept_with(
         &mut self,
         listener_id: SimSocketId,
@@ -401,7 +382,6 @@ impl WorldSimNet {
         Ok(Some((server_id, peer_addr)))
     }
 
-    /// Read effective TCP options for `id` with Linux 2x / Darwin 1x buffer readback.
     pub fn tcp_options(
         &self,
         id: SimSocketId,
@@ -438,7 +418,6 @@ impl WorldSimNet {
         })
     }
 
-    /// Apply a live single-field `TcpOptionUpdate` on a simulated TCP stream.
     #[allow(clippy::type_complexity)]
     pub fn tcp_set_option(
         &mut self,
@@ -492,7 +471,6 @@ impl WorldSimNet {
         Ok((wakes, arms, cancels))
     }
 
-    /// Re-arm `TCP_QUICKACK` on a simulated TCP read half.
     pub fn tcp_quick_ack(
         &mut self,
         id: SimSocketId,
@@ -511,7 +489,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Compute deterministic `TcpInfo` from endpoint counters, link config, and `SimOsProfile`.
     pub fn tcp_info(
         &self,
         id: SimSocketId,
@@ -589,7 +566,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Compute the RX stamp for bytes received on `id` whose newest segment landed at `land_world_ns`.
     pub(crate) fn make_rx_stamp(
         &self,
         id: SimSocketId,
@@ -631,8 +607,6 @@ impl WorldSimNet {
         }
     }
 
-    /// Receive up to `buf.len()` landed bytes from `id` along with its `Option<RxStamp>`.
-    /// Refuses with `Other(22)` (`EINVAL`) before issue if `stamps.mask.rx` is not enabled.
     #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     pub fn recv_stamped(
         &mut self,
@@ -663,7 +637,6 @@ impl WorldSimNet {
         Ok((Some((count, stamp)), wakes))
     }
 
-    /// Sync `user_timeout_ms` and `keepalive` stall deadlines for one socket `id`.
     pub fn sync_socket_stall_deadlines(
         &mut self,
         id: SimSocketId,
@@ -693,7 +666,6 @@ impl WorldSimNet {
         let want_keepalive = any_stalled && s.options.keepalive.is_some();
 
         if let Some(SimTcpEndpoint::Stream(s)) = self.sockets.get_mut(&id) {
-            // Reconcile user_timeout_ms deadline.
             if want_user_timeout {
                 if s.stall_timeout.is_none() {
                     s.stall_gen = s.stall_gen.wrapping_add(1);
@@ -723,7 +695,6 @@ impl WorldSimNet {
                 });
             }
 
-            // Reconcile keepalive deadline.
             if want_keepalive {
                 if let Some(k) = s.options.keepalive
                     && s.keepalive_timeout.is_none()
@@ -757,7 +728,6 @@ impl WorldSimNet {
         (arms, cancels)
     }
 
-    /// Arm/cancel stall deadlines across all live sockets (called after `cut` / `restore` / `restore_all`).
     pub fn sync_all_stall_deadlines(
         &mut self,
         now_world_ns: u64,
@@ -774,7 +744,6 @@ impl WorldSimNet {
         (arms, cancels)
     }
 
-    /// Cancel any armed stall deadlines on `id`.
     pub fn cancel_socket_deadlines(&mut self, id: SimSocketId) -> Vec<SimDeadlineCancel> {
         let mut cancels = Vec::new();
         if let Some(SimTcpEndpoint::Stream(s)) = self.sockets.get_mut(&id) {
@@ -794,8 +763,6 @@ impl WorldSimNet {
         cancels
     }
 
-    /// Fire a `user_timeout_ms` or `keepalive` stall deadline at exact `T_world`,
-    /// transitioning the endpoint to `Reset` and waking all parked waiters & `SharedReceive` sets.
     pub fn fire_stall_deadline(
         &mut self,
         id: SimSocketId,

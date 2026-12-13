@@ -1,24 +1,19 @@
-//! Per-clock state (`SimClockState`), piecewise-linear drift/pause/step math,
-//! and canonical world-event types for `WorldSimClock` (P1 §3.1–§3.2).
+//! Per-clock state (`SimClockState`), piecewise-linear drift/pause/step math, and world-event types.
 use hirsel_rt_kernel::{
     readiness::Readies,
     sim_hooks::{SimClockId, SimEventSeq, SimObjectId, SimUnitId},
 };
 use std::collections::BTreeMap;
 
-/// Parts-per-million denominator for clock drift (`rate_ppm in (-PPM, +PPM)`).
 pub const PPM: u64 = 1_000_000;
-/// Maximum absolute drift rate in parts per million (strictly `< PPM`).
 pub const MAX_RATE_PPM: i64 = 999_999;
 
-/// A disjoint freeze interval `[start_ns, end_ns)` on the global `T_world` timeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClockPause {
     pub start_ns: u64,
     pub end_ns: u64,
 }
 
-/// A scheduled non-negative jump of `+by_ns` at `at_ns` on `T_world`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClockStep {
     pub at_ns: u64,
@@ -27,7 +22,6 @@ pub struct ClockStep {
     pub applied: bool,
 }
 
-/// Configuration for registering a clock in `WorldSimClock`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimClockConfig {
     pub start_mono_ns: u64,
@@ -47,7 +41,6 @@ impl Default for SimClockConfig {
     }
 }
 
-/// Canonical event domain ordering for simultaneous events at the same `T_world` (§3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EventDomain {
     ClockStep,
@@ -59,7 +52,6 @@ pub enum EventDomain {
     WorldCustom,
 }
 
-/// Canonical sort key `(EventDomain, SimObjectId, SimEventSeq)` for Phase 2 / eager firing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WorldEventKey {
     pub domain: EventDomain,
@@ -67,8 +59,6 @@ pub struct WorldEventKey {
     pub seq: SimEventSeq,
 }
 
-/// Extensible scheduled world-provider event (S3 `WorldSimNet`/`WorldSimUdp`/`WorldSimFs`
-/// and unit tests plug directly into Phase 2 and crossing-point eager firing).
 pub struct ScheduledWorldEvent {
     pub at_world_ns: u64,
     pub key: WorldEventKey,
@@ -86,7 +76,6 @@ impl std::fmt::Debug for ScheduledWorldEvent {
     }
 }
 
-/// Zero-latency wake posted by a world provider (blocks whole-world quiescence until drained).
 pub struct ImmediateWake {
     pub target_unit: Option<SimUnitId>,
     pub token: u64,
@@ -103,7 +92,6 @@ impl std::fmt::Debug for ImmediateWake {
     }
 }
 
-/// Pending monotonic timer on a `SimClockState`.
 pub struct ClockTimerEntry {
     pub clock: SimClockId,
     pub deadline_ns: u64,
@@ -111,11 +99,9 @@ pub struct ClockTimerEntry {
     pub token: u64,
     pub unit: Option<SimUnitId>,
     pub channel_readies: Option<Readies>,
-    /// True when created as a synthetic `on_unit_parked(_, Some(deadline_ns))` wait.
     pub unit_park_timer: bool,
 }
 
-/// Pending wall-clock timer on a `SimClockState`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WallTimerEntry {
     pub clock: SimClockId,
@@ -125,7 +111,6 @@ pub struct WallTimerEntry {
     pub unit: Option<SimUnitId>,
 }
 
-/// Pending `clock.idle` / `clock.idle_armed` waiter on a `SimClockState`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClockIdleWaiter {
     pub clock: SimClockId,
@@ -137,7 +122,6 @@ pub struct ClockIdleWaiter {
     pub answer: Option<u64>,
 }
 
-/// Record of an idle waiter woken during Phase 1 of `advance_quiescent()`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WokenIdleWaiter {
     pub clock: SimClockId,
@@ -147,7 +131,6 @@ pub struct WokenIdleWaiter {
     pub earliest_deadline: Option<u64>,
 }
 
-/// A single event ready to fire at a synchronized `T_world` instant.
 pub enum DueEvent {
     ClockStep {
         clock: SimClockId,
@@ -200,7 +183,7 @@ impl DueEvent {
     }
 }
 
-/// A jump due while paused lands at the first instant outside the pause (`world.hirsel:671`).
+/// A jump due while paused lands at the first instant outside the pause.
 pub fn jump_time(pauses: &[ClockPause], when: u64) -> u64 {
     let mut at = when;
     for p in pauses {
@@ -212,8 +195,6 @@ pub fn jump_time(pauses: &[ClockPause], when: u64) -> u64 {
     at
 }
 
-/// Awake elapsed nanoseconds for a clock created at `start_world_ns` evaluated at `t`
-/// (`world.hirsel:682`).
 pub fn awake_ns(start_world_ns: u64, pauses: &[ClockPause], t: u64) -> u64 {
     let mut elapsed = t.saturating_sub(start_world_ns);
     for p in pauses {
@@ -232,7 +213,6 @@ pub fn awake_ns(start_world_ns: u64, pauses: &[ClockPause], t: u64) -> u64 {
     elapsed
 }
 
-/// Apply parts-per-million drift to `elapsed` (`world.hirsel:694-705`).
 pub fn apply_drift(elapsed: u64, rate_ppm: i64) -> u64 {
     let rate = rate_ppm.unsigned_abs();
     let drift = (elapsed / PPM)
@@ -245,7 +225,6 @@ pub fn apply_drift(elapsed: u64, rate_ppm: i64) -> u64 {
     }
 }
 
-/// Per-clock state over the global `T_world` timeline (§3.1).
 pub struct SimClockState {
     pub id: SimClockId,
     pub start_world_ns: u64,
@@ -308,7 +287,6 @@ impl SimClockState {
         at
     }
 
-    /// Evaluate `mono_i(T_world)` using the piecewise-linear awake formula + steps + manual floor.
     pub fn mono_at(&self, t_world: u64) -> u64 {
         if !self.auto_advance {
             return self.manual_mono_floor;
@@ -317,7 +295,6 @@ impl SimClockState {
         self.reading_at(t_world, awake).max(self.manual_mono_floor)
     }
 
-    /// Evaluate `boot_i(T_world)` using total elapsed `(T_world - T_0)` + steps + manual floor.
     pub fn boot_at(&self, t_world: u64) -> u64 {
         if !self.auto_advance {
             return self.manual_boot_floor.max(self.manual_mono_floor);
@@ -329,8 +306,6 @@ impl SimClockState {
             .max(mono)
     }
 
-    /// Earliest `T >= now_world_ns` where `mono_i(T) >= deadline_ns`, via binary search
-    /// (`world.hirsel:716-735`). Returns `None` if `deadline_ns` is unreachable.
     pub fn reach(&self, deadline_ns: u64, now_world_ns: u64) -> Option<u64> {
         if self.mono_at(now_world_ns) >= deadline_ns {
             return Some(now_world_ns);
@@ -351,7 +326,6 @@ impl SimClockState {
         Some(hi)
     }
 
-    /// Synchronize latched `(last_mono, last_boot)` to `t_world`, hard-checking monotonicity.
     pub fn sync_to(&mut self, t_world: u64) {
         let mono = self.mono_at(t_world);
         let boot = self.boot_at(t_world);
@@ -375,21 +349,18 @@ impl SimClockState {
         self.last_boot = boot;
     }
 
-    /// Earliest pending monotonic timer deadline (in this clock's domain), if any.
     pub fn next_monotonic_deadline(&self) -> Option<u64> {
         self.monotonic_timers
             .first_key_value()
             .map(|(&(deadline, _), _)| deadline)
     }
 
-    /// Earliest pending wall timer deadline (in ms), if any.
     pub fn next_wall_deadline(&self) -> Option<u64> {
         self.wall_timers
             .first_key_value()
             .map(|(&(deadline, _), _)| deadline)
     }
 
-    /// Earliest unapplied `step_at` jump time on `T_world`, if any.
     pub fn next_step_world_time(&self, now_world_ns: u64) -> Option<u64> {
         self.steps
             .iter()
@@ -398,7 +369,6 @@ impl SimClockState {
             .min()
     }
 
-    /// Checked non-panicking version of `add_pause` for the stdlib control plane.
     pub fn try_add_pause(&mut self, start_ns: u64, end_ns: u64, now_world_ns: u64) -> bool {
         if start_ns >= end_ns || start_ns < now_world_ns {
             return false;
@@ -418,7 +388,6 @@ impl SimClockState {
         true
     }
 
-    /// Insert a nonempty disjoint pause `[start_ns, end_ns)` in sorted order.
     pub fn add_pause(&mut self, start_ns: u64, end_ns: u64, now_world_ns: u64) {
         assert!(start_ns < end_ns, "clock pause must have start_ns < end_ns");
         assert!(
@@ -442,7 +411,6 @@ impl SimClockState {
             .insert(insert_at, ClockPause { start_ns, end_ns });
     }
 
-    /// Schedule a non-negative `step_at` jump.
     pub fn add_step(&mut self, at_ns: u64, by_ns: u64, seq: SimEventSeq, now_world_ns: u64) {
         let jt = jump_time(&self.pauses, at_ns);
         let applied = jt <= now_world_ns;
@@ -457,7 +425,6 @@ impl SimClockState {
         }
     }
 
-    /// Checked non-panicking version of `set_rate_ppm` for the stdlib control plane.
     pub fn try_set_rate_ppm(&mut self, rate_ppm: i64, now_world_ns: u64) -> bool {
         if !(-MAX_RATE_PPM..=MAX_RATE_PPM).contains(&rate_ppm) {
             return false;
@@ -466,7 +433,6 @@ impl SimClockState {
         true
     }
 
-    /// Set drift rate `rate_ppm` in `(-1_000_000, 1_000_000)`.
     /// Latches `manual_mono_floor` / `manual_boot_floor` at current readings so
     /// changing rate dynamically can never violate monotonicity.
     pub fn set_rate_ppm(&mut self, rate_ppm: i64, now_world_ns: u64) {
@@ -481,8 +447,6 @@ impl SimClockState {
         self.sync_to(now_world_ns);
     }
 
-    /// Manually advance this clock's monotonic/boot floors (`clock.advance_to` / `with_boot`)
-    /// and drain all newly due monotonic timers in `(deadline_ns, seq)` order.
     pub fn advance_manual(
         &mut self,
         mono_ns: u64,
@@ -502,8 +466,6 @@ impl SimClockState {
         self.drain_due_monotonic_timers()
     }
 
-    /// Set wall clock reading (may step forward or backward; never touches `mono` or `boot`)
-    /// and drain all newly due wall timers.
     pub fn set_wall(&mut self, wall_ms: u64) -> Vec<WallTimerEntry> {
         self.wall_ms = wall_ms;
         self.wall_offset_ms = (i128::from(wall_ms) - i128::from(self.start_wall_ms))

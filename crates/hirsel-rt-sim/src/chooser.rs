@@ -15,14 +15,14 @@ use hirsel_core_net::SplitMix64;
 use hirsel_rt_kernel::sim_hooks::{CrossingKind, CrossingPoint, SimUnitId};
 use std::collections::BTreeMap;
 
-/// Explicit decision script for deterministic replay and schedule minimization (S4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SimScript {
-    /// Dense sequence of chosen indices into the canonical sorted `eligible_moves` slice.
     Dense(Vec<u16>),
     /// Sparse preemption overrides keyed by decision step relative to the greedy baseline
     /// ("keep running `last_unit` if runnable, else canonical index `0`").
-    Sparse { overrides: BTreeMap<u64, u16> },
+    Sparse {
+        overrides: BTreeMap<u64, u16>,
+    },
 }
 
 impl SimScript {
@@ -35,17 +35,11 @@ impl SimScript {
     }
 }
 
-/// Read-only scheduling snapshot passed to `SimChooser::pick`.
 pub struct ChoiceContext<'a> {
-    /// Canonical sorted eligible moves: `RunUnit(u)` ascending, then `DeliverArrival(lane)` ascending.
     pub eligible_moves: &'a [SimMove],
-    /// Number of `RunUnit` entries at the prefix of `eligible_moves`.
     pub ready_unit_count: usize,
-    /// Unit that most recently executed (if any).
     pub last_unit: Option<SimUnitId>,
-    /// Most recently recorded crossing point (if any).
     pub last_crossing: Option<CrossingPoint>,
-    /// Arrival lanes whose front arrival has reached `max_arrival_deferral`.
     pub overdue_lanes: &'a [ArrivalLaneKey],
 }
 
@@ -73,14 +67,12 @@ enum ChooserState {
     },
 }
 
-/// Deterministic cross-Unit move chooser.
 pub struct SimChooser {
     max_arrival_deferral: u32,
     state: ChooserState,
 }
 
 impl SimChooser {
-    /// Construct a `SimChooser` for `strategy` seeded via BLAKE3 domain `"hirsel.sim-unit-sched.v1"`.
     pub fn new(root_seed: u64, strategy: SimStrategy, max_arrival_deferral: u32) -> Self {
         let mut rng = derive_stream(DOMAIN_UNIT_SCHED, &[&root_seed.to_le_bytes()]);
         let state = match strategy {
@@ -112,7 +104,6 @@ impl SimChooser {
         }
     }
 
-    /// Construct a script-driven replay chooser with seeded fallback past script end.
     pub fn from_script(root_seed: u64, script: SimScript, max_arrival_deferral: u32) -> Self {
         let fallback_rng = derive_stream(DOMAIN_UNIT_SCHED, &[&root_seed.to_le_bytes()]);
         Self {
@@ -129,7 +120,6 @@ impl SimChooser {
         self.max_arrival_deferral
     }
 
-    /// Pick the next move `(index_in_eligible_moves, chosen_move)`.
     pub fn pick(&mut self, ctx: &ChoiceContext<'_>) -> Option<(usize, SimMove)> {
         let moves = ctx.eligible_moves;
         if moves.is_empty() {
@@ -140,7 +130,6 @@ impl SimChooser {
             return Some((0, moves[0]));
         }
 
-        // Script strategy replays explicit choices verbatim (while in bounds).
         if let ChooserState::Script {
             script,
             cursor,
@@ -157,7 +146,6 @@ impl SimChooser {
                     if let Some(&override_ix) = overrides.get(&step) {
                         Some((override_ix as usize).min(moves.len() - 1))
                     } else {
-                        // Greedy baseline: keep running `last_unit` if runnable, else canonical index 0.
                         let greedy = ctx
                             .last_unit
                             .and_then(|u| moves.iter().position(|&m| m == SimMove::RunUnit(u)))
@@ -169,7 +157,6 @@ impl SimChooser {
             if let Some(ix) = chosen_ix {
                 return Some((ix, moves[ix]));
             }
-            // Past end of dense script: enforce liveness guard, then deterministic fallback.
             if let Some(overdue) = pick_overdue_uniform(moves, ctx.overdue_lanes, fallback_rng) {
                 return Some(overdue);
             }
@@ -207,7 +194,6 @@ impl SimChooser {
                 decision_step,
             } => {
                 *decision_step += 1;
-                // Adaptive doubling of estimated trace length if a run outgrows initial estimate.
                 if *decision_step > *est_steps && *depth > 1 {
                     let old_est = *est_steps;
                     *est_steps = est_steps.saturating_mul(2);
@@ -217,14 +203,12 @@ impl SimChooser {
                     change_points.sort_unstable();
                 }
 
-                // Ensure every currently eligible move has a seeded initial priority.
                 for &m in moves {
                     priorities
                         .entry(m)
                         .or_insert_with(|| (0, draw_priority(rng)));
                 }
 
-                // Trigger any scheduled priority drop(s) at this step.
                 while *next_change_ix < change_points.len()
                     && change_points[*next_change_ix] <= *decision_step
                 {
@@ -237,7 +221,6 @@ impl SimChooser {
                     }
                 }
 
-                // Pick highest `(tier, rand)`, breaking exact ties by canonical smallest index.
                 let mut best_ix = 0usize;
                 let mut best_prio = priorities[&moves[0]];
                 for (ix, &m) in moves.iter().enumerate().skip(1) {
@@ -256,18 +239,14 @@ impl SimChooser {
             ChooserState::AdversarialDelay { rng } => {
                 let ready_units = ctx.ready_unit_count;
                 if ready_units == 0 {
-                    // All Units parked; must deliver an arrival.
                     let ix = rng.choose(moves.len());
                     return Some((ix, moves[ix]));
                 }
                 let has_arrivals = moves.len() > ready_units;
-                // Hold arrivals 85% of the time while runnable Units exist.
                 if has_arrivals && rng.choose(100) < 15 {
                     let arrival_ix = ready_units + rng.choose(moves.len() - ready_units);
                     return Some((arrival_ix, moves[arrival_ix]));
                 }
-                // After publish/send/cancel/release/spawn/drop crossings, bias toward
-                // switching away from `last_unit` immediately to expose races.
                 let switch_bias = ctx.last_crossing.is_some_and(|p| {
                     matches!(
                         p.kind,
@@ -298,15 +277,12 @@ impl SimChooser {
                 let ix = rng.choose(ready_units);
                 Some((ix, moves[ix]))
             }
-            ChooserState::Script { .. } => {
-                // Handled above.
-                Some((0, moves[0]))
-            }
+            ChooserState::Script { .. } => Some((0, moves[0])),
         }
     }
 
     /// Choose a seeded tie-break index in `0..len` for simultaneous-event
-    /// Fisher-Yates permutations (§3.2). Replays verbatim under `SimScript`.
+    /// Fisher-Yates permutations. Replays verbatim under `SimScript`.
     pub fn pick_tie_break(&mut self, len: usize) -> usize {
         if len <= 1 {
             return 0;
@@ -435,7 +411,6 @@ mod tests {
         let u0 = SimMove::RunUnit(SimUnitId(0));
         let deliver = SimMove::DeliverArrival(lane);
 
-        // When overdue, chooser MUST deliver even if a Unit is runnable.
         for strategy in [
             SimStrategy::Pct { depth: 2 },
             SimStrategy::Uniform,
@@ -452,7 +427,6 @@ mod tests {
             assert_eq!(chooser.pick(&ctx), Some((1, deliver)));
         }
 
-        // When ready_units is empty, chooser MUST pick from in_flight.
         let lane2 = ArrivalLaneKey::HelperEnd {
             child: SimUnitId(1),
             parent: SimUnitId(0),
@@ -487,16 +461,15 @@ mod tests {
         assert_eq!(dense.pick(&ctx), Some((0, u0)));
         assert_eq!(dense.pick(&ctx), Some((1, u1)));
 
-        // Sparse script stays greedy on `last_unit` except at overridden step 1.
         let mut overrides = BTreeMap::new();
         overrides.insert(1, 1);
         let mut sparse = SimChooser::from_script(1, SimScript::sparse(overrides), 8);
-        assert_eq!(sparse.pick(&ctx), Some((0, u0))); // step 0: greedy keeps u0
-        assert_eq!(sparse.pick(&ctx), Some((1, u1))); // step 1: override picks u1
+        assert_eq!(sparse.pick(&ctx), Some((0, u0)));
+        assert_eq!(sparse.pick(&ctx), Some((1, u1)));
         let ctx_after = ChoiceContext {
             last_unit: Some(SimUnitId(1)),
             ..ctx
         };
-        assert_eq!(sparse.pick(&ctx_after), Some((1, u1))); // step 2: greedy keeps u1
+        assert_eq!(sparse.pick(&ctx_after), Some((1, u1)));
     }
 }

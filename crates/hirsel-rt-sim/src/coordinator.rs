@@ -1,4 +1,4 @@
-//! Single-worker deterministic `SimCoordinator` state machine (P1 §1.4).
+//! Single-worker deterministic `SimCoordinator` state machine.
 use crate::{
     arrivals::{ArrivalLaneKey, HeldArrival, InFlightArrivals},
     chooser::{ChoiceContext, SimChooser, SimScript},
@@ -18,7 +18,6 @@ use hirsel_rt_kernel::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Execution state of a Unit managed by `SimCoordinator`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnitSimState {
     Runnable,
@@ -27,32 +26,30 @@ pub enum UnitSimState {
     Done,
 }
 
-/// Structured reason a simulated Unit is parked (used for quiescence and deadlock reporting).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParkReason {
-    /// Waiting on cross-Unit inbox, send settlement, helper join, or cancel.
     LedgerWait,
-    /// Waiting on a virtual clock timer (`sleep_until`, `receive_until`, `Until`).
-    ClockTimer { clock: SimClockId, deadline_ns: u64 },
-    /// Waiting on `clock.idle` / `clock.idle_armed`.
-    ClockIdle { clock: SimClockId, armed_only: bool },
-    /// Waiting on a world-level simulated provider (TCP/UDP/FS).
+    ClockTimer {
+        clock: SimClockId,
+        deadline_ns: u64,
+    },
+    ClockIdle {
+        clock: SimClockId,
+        armed_only: bool,
+    },
     WorldProvider {
         kind: WorldProviderKind,
         obj: SimObjectId,
     },
-    /// Waiting on a legacy single-Unit `provide.next` server port.
     LegacyServedPort,
 }
 
-/// Canonical scheduling move available to the cross-Unit chooser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SimMove {
     RunUnit(SimUnitId),
     DeliverArrival(ArrivalLaneKey),
 }
 
-/// Per-Unit coordinator bookkeeping indexed by stable `SimUnitId`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimUnitEntry {
     pub id: SimUnitId,
@@ -62,7 +59,6 @@ pub struct SimUnitEntry {
     pub blocked_object: Option<SimObjectId>,
 }
 
-/// Recorded crossing event observed by `SimCoordinator`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CrossingRecord {
     pub step: u64,
@@ -71,25 +67,19 @@ pub struct CrossingRecord {
     pub point: CrossingPoint,
 }
 
-/// Result of one whole-world quiescence advancement step (P1 §3.2).
 pub enum QuiescenceStep {
-    /// Phase 1: Eligible `ClockIdle` / `ClockIdleArmed` waiters were woken without advancing `T_world`.
     WokeIdle(Vec<WokenIdleWaiter>),
-    /// Phase 2: `T_world` advanced to `to_world_ns` and due events (already tie-broken via Fisher-Yates) are ready to apply.
     AdvancedWorld {
         to_world_ns: u64,
         due: Vec<DueEvent>,
     },
-    /// Phase 3: Wall-clock-only auto-advance fallback (`wall_timers`) woke waiters without changing `T_world`.
     AdvancedWall {
         to_wall_ms: u64,
         due: Vec<WallTimerEntry>,
     },
-    /// Phase 4: Nothing woke in Phases 1-3; caller checks legacy `provide.next` servers or stops with `SimDeadlock`.
     CheckLegacyServersOrDeadlock,
 }
 
-/// Deterministic single-worker coordinator for P1 Cross-Unit DST.
 pub struct SimCoordinator {
     pub root_seed: u64,
     pub profile: SimProfile,
@@ -103,28 +93,19 @@ pub struct SimCoordinator {
     pub current_unit: Option<SimUnitId>,
     pub last_unit: Option<SimUnitId>,
     pub last_crossing: Option<CrossingPoint>,
-    /// All live and ended Units indexed by stable `SimUnitId` (canonical ascending order).
     pub units: BTreeMap<SimUnitId, SimUnitEntry>,
-    /// Canonical sorted set of currently `Runnable` Units.
     pub ready_units: BTreeSet<SimUnitId>,
-    /// Cross-Unit arrivals held before becoming visible to the target Unit.
     pub in_flight: InFlightArrivals,
-    /// World-level simulated providers (Slice S2: `WorldSimClock`; S3 adds Net/Udp/Fs).
     pub world: SimWorld,
-    /// Observed crossing points in exact execution order.
     pub crossing_log: Vec<CrossingRecord>,
-    /// Optional compact decision recorder for replay & S4 schedule minimization.
     pub recorder: Option<SimTraceRecorder>,
     /// Optional explicit crossing-point skew map (`crossing_step -> delta_ns`) for
     /// minimized `--sim-replay` runs; absent crossing steps use `0ns`.
     explicit_skew: Option<BTreeMap<u64, u64>>,
-    /// Pending crossing-point clock skew accumulated since the previous recorded decision.
     pending_delta_ns: u64,
     /// Fast `UnitKey` -> `SimUnitId` lookup (never iterated for scheduling order).
     key_to_unit: HashMap<u64, SimUnitId>,
-    /// Canonical `SimUnitId` -> `UnitKey` mapping.
     unit_to_key: BTreeMap<SimUnitId, UnitKey>,
-    /// Runtime pointer address -> deterministic `SimObjectId` lookup for `Shared` nodes.
     object_ids: HashMap<usize, SimObjectId>,
 }
 
@@ -171,8 +152,6 @@ impl SimCoordinator {
         }
     }
 
-    /// Create and register a clock inside `SimWorld::clock`.
-    /// The first call claims `SimClockId(0)` (primary clock) if not yet claimed.
     pub fn create_clock(&mut self, config: SimClockConfig) -> SimClockId {
         if !self.world.clock.primary_claimed() && self.next_clock_id == 0 {
             self.next_clock_id = 1;
@@ -185,8 +164,6 @@ impl SimCoordinator {
         }
     }
 
-    /// Allocate an additional drifting/node clock (`SimClockId >= 1`), leaving `SimClockId(0)`
-    /// as the primary world clock.
     pub fn add_drifting_clock(&mut self, config: SimClockConfig) -> SimClockId {
         self.next_clock_id = self.next_clock_id.max(1);
         let id = self.alloc_clock_id();
@@ -194,8 +171,6 @@ impl SimCoordinator {
         id
     }
 
-    /// Schedule an extensible world-provider event at `at_world_ns` (plugs straight into Phase 2
-    /// and crossing-point eager skew firing).
     pub fn schedule_world_event(
         &mut self,
         at_world_ns: u64,
@@ -209,8 +184,6 @@ impl SimCoordinator {
         seq
     }
 
-    /// Schedule a world-provider event using a pre-allocated `SimEventSeq` so provider
-    /// flight maps (`WorldSimNet::flights`, `WorldSimUdp::flights`) share the exact event key.
     pub fn schedule_world_event_with_seq(
         &mut self,
         at_world_ns: u64,
@@ -232,7 +205,6 @@ impl SimCoordinator {
         });
     }
 
-    /// Enable decision recording (`verbose = true` keeps full `SimDecision` metadata).
     pub fn enable_recording(&mut self, verbose: bool) {
         self.recorder = Some(if verbose {
             SimTraceRecorder::verbose()
@@ -241,8 +213,6 @@ impl SimCoordinator {
         });
     }
 
-    /// Install an explicit crossing-point clock-skew override map (`crossing_step -> delta_ns`).
-    /// When installed, crossing steps absent from `skew_overrides` receive `0ns` skew.
     pub fn set_explicit_skew(&mut self, skew_overrides: BTreeMap<u64, u64>) {
         self.explicit_skew = Some(skew_overrides);
     }
@@ -271,7 +241,6 @@ impl SimCoordinator {
         seq
     }
 
-    /// Derive the domain-separated intra-Unit `TestChooser` seed for `unit`.
     pub fn intra_unit_task_seed(&self, unit: SimUnitId) -> u64 {
         derive_seed(
             DOMAIN_UNIT_TASKS,
@@ -279,7 +248,6 @@ impl SimCoordinator {
         )
     }
 
-    /// Register a newly admitted Unit in `Runnable` state and enqueue it in `ready_units`.
     pub fn register_unit(&mut self) -> SimUnitId {
         let id = self.alloc_unit_id();
         self.units.insert(
@@ -296,7 +264,6 @@ impl SimCoordinator {
         id
     }
 
-    /// Register a pool Unit identified by `key`, assigning its monotonic `SimUnitId`.
     pub fn register_unit_for_key(&mut self, key: UnitKey) -> SimUnitId {
         let raw_key = key_raw(key);
         if let Some(&existing) = self.key_to_unit.get(&raw_key) {
@@ -342,7 +309,6 @@ impl SimCoordinator {
         self.object_ids.remove(&addr);
     }
 
-    /// Transition `id` from `Runnable` into `Running`.
     pub fn mark_running(&mut self, id: SimUnitId) -> bool {
         let Some(entry) = self.units.get_mut(&id) else {
             return false;
@@ -358,7 +324,6 @@ impl SimCoordinator {
         true
     }
 
-    /// Yield a running Unit back to `Runnable`.
     pub fn yield_unit(&mut self, id: SimUnitId) -> bool {
         let Some(entry) = self.units.get_mut(&id) else {
             return false;
@@ -374,7 +339,6 @@ impl SimCoordinator {
         true
     }
 
-    /// Park `id` with `reason`, removing it from `ready_units`.
     pub fn park_unit(&mut self, id: SimUnitId, reason: ParkReason) -> bool {
         let Some(entry) = self.units.get_mut(&id) else {
             return false;
@@ -390,9 +354,6 @@ impl SimCoordinator {
         true
     }
 
-    /// Park `id` from a pool turn with an optional monotonic deadline on `SimClockId(0)`.
-    /// Returns `true` if parked, or `false` if the deadline was already reached and `id`
-    /// remains `Runnable`.
     pub fn park_unit_with_deadline(&mut self, id: SimUnitId, deadline_ns: Option<u64>) -> bool {
         if let Some(deadline_ns) = deadline_ns {
             let seq = self.alloc_event_seq();
@@ -422,7 +383,6 @@ impl SimCoordinator {
         }
     }
 
-    /// Wake a `Parked` Unit into `Runnable` and insert it into `ready_units`.
     pub fn wake_unit(&mut self, id: SimUnitId) -> bool {
         let Some(entry) = self.units.get_mut(&id) else {
             return false;
@@ -436,7 +396,6 @@ impl SimCoordinator {
         true
     }
 
-    /// Mark `id` finished (`Done`).
     pub fn finish_unit(&mut self, id: SimUnitId) -> bool {
         let Some(entry) = self.units.get_mut(&id) else {
             return false;
@@ -450,7 +409,6 @@ impl SimCoordinator {
         true
     }
 
-    /// Hold a synthetic cross-Unit arrival on `lane` in strict per-lane FIFO order.
     pub fn enqueue_arrival(&mut self, lane: ArrivalLaneKey, tag: u64) -> SimEventSeq {
         let seq = self.alloc_event_seq();
         self.in_flight
@@ -458,7 +416,6 @@ impl SimCoordinator {
         seq
     }
 
-    /// Hold a live runtime cross-Unit arrival on `lane` in strict per-lane FIFO order.
     pub fn enqueue_sim_arrival(
         &mut self,
         lane: ArrivalLaneKey,
@@ -470,14 +427,10 @@ impl SimCoordinator {
         seq
     }
 
-    /// Pop the oldest arrival from `lane`, removing empty lanes from the map.
     pub fn pop_arrival(&mut self, lane: ArrivalLaneKey) -> Option<HeldArrival> {
         self.in_flight.pop_front(lane)
     }
 
-    /// Canonical sorted list of currently eligible moves: runnable Units in
-    /// ascending `SimUnitId` order followed by non-empty arrival lanes in
-    /// ascending `ArrivalLaneKey` order.
     pub fn eligible_moves(&self) -> Vec<SimMove> {
         let mut moves = Vec::with_capacity(self.ready_units.len() + self.in_flight.lane_count());
         for &unit in &self.ready_units {
@@ -489,7 +442,6 @@ impl SimCoordinator {
         moves
     }
 
-    /// Whether at least one other Unit is runnable or an in-flight arrival awaits delivery.
     pub fn has_other_eligible_moves(&self) -> bool {
         !self.in_flight.is_empty()
             || self
@@ -498,7 +450,6 @@ impl SimCoordinator {
                 .any(|&u| Some(u) != self.current_unit)
     }
 
-    /// Choose the next move via `SimChooser`, recording the decision if a recorder is installed.
     pub fn pick_next_move(&mut self) -> Option<SimMove> {
         let eligible = self.eligible_moves();
         if eligible.is_empty() {
@@ -533,8 +484,6 @@ impl SimCoordinator {
         Some(chosen)
     }
 
-    /// Apply a seeded Fisher-Yates permutation to simultaneous events `E(at_world_ns)`,
-    /// recording each swap choice in `SimTraceRecorder` for deterministic replay (§3.2).
     pub fn permute_simultaneous<T>(&mut self, items: &mut [T], at_world_ns: u64) {
         let len = items.len();
         if len <= 1 {
@@ -550,7 +499,7 @@ impl SimCoordinator {
         }
     }
 
-    /// Whole-world 4-phase quiescence advancement (P1 §3.2):
+    /// Whole-world 4-phase quiescence advancement:
     /// 1. Eligible `ClockIdle` / `ClockIdleArmed` waiters (NO `T_world` advance).
     /// 2. Earliest future `T_next >= T_world` across auto-advancing clocks' monotonic
     ///    timers (`reach_i`), `step_at` jumps, and `WorldSim*` events, with Fisher-Yates
@@ -558,7 +507,6 @@ impl SimCoordinator {
     /// 3. Wall-clock-only auto-advance fallback (`wall_timers`).
     /// 4. Legacy `provide.next` server check or `SimDeadlock`.
     pub fn advance_quiescent(&mut self) -> QuiescenceStep {
-        // Phase 1: Explicit `clock.idle` / `clock.idle_armed` waiters.
         let woken_idle = self.world.clock.collect_eligible_idle_waiters();
         if !woken_idle.is_empty() {
             for w in &woken_idle {
@@ -569,7 +517,6 @@ impl SimCoordinator {
             return QuiescenceStep::WokeIdle(woken_idle);
         }
 
-        // Phase 2: Earliest future world event on `T_world`.
         if let Some(t_next) = self.world.clock.earliest_world_event_time() {
             let mut due = self.world.clock.advance_and_collect_due(t_next);
             self.now_world_ns = self.world.clock.now_world_ns();
@@ -585,7 +532,6 @@ impl SimCoordinator {
             };
         }
 
-        // Phase 3: Wall-clock-only auto-advance fallback.
         if let Some((to_wall_ms, mut due)) = self.world.clock.advance_wall_fallback() {
             self.permute_simultaneous(&mut due, self.now_world_ns);
             for ev in &due {
@@ -596,11 +542,9 @@ impl SimCoordinator {
             return QuiescenceStep::AdvancedWall { to_wall_ms, due };
         }
 
-        // Phase 4: Legacy `provide.next` servers or `SimDeadlock`.
         QuiescenceStep::CheckLegacyServersOrDeadlock
     }
 
-    /// Number of Units that have not yet reached `Done`.
     pub fn live_unit_count(&self) -> usize {
         self.units
             .values()
@@ -608,8 +552,6 @@ impl SimCoordinator {
             .count()
     }
 
-    /// Draw a crossing-point clock skew target `T_world + Δt` when `live_units > 1`
-    /// and `SkewMode != Off` (§3.3). Single-Unit runs always return `None`.
     pub fn draw_crossing_skew_target(&mut self) -> Option<u64> {
         if self.live_unit_count() <= 1 || self.profile.skew_mode == SkewMode::Off {
             return None;
@@ -631,9 +573,6 @@ impl SimCoordinator {
         Some(self.now_world_ns.saturating_add(delta_ns))
     }
 
-    /// Pop the earliest pending world event at `T_e <= target_t`, advancing `T_world`
-    /// to `T_e`, syncing all clocks, permuting simultaneous events `E(T_e)` via
-    /// Fisher-Yates, and waking any targeted Units (§3.3 eager firing).
     pub fn pop_next_crossed_events(&mut self, target_t: u64) -> Option<(u64, Vec<DueEvent>)> {
         let next_e = self.world.clock.earliest_world_event_time()?;
         if next_e > target_t {
@@ -650,8 +589,6 @@ impl SimCoordinator {
         Some((self.now_world_ns, due))
     }
 
-    /// Finish advancing `T_world` to `target_t` (after all crossed events `<= target_t`
-    /// have fired) and synchronize all clocks monotonically.
     pub fn advance_world_time_only(&mut self, target_t: u64) {
         if target_t > self.now_world_ns {
             self.world.clock.sync_all_to(target_t);
@@ -659,27 +596,22 @@ impl SimCoordinator {
         }
     }
 
-    /// Whole-world quiescence predicate: no runnable Units, no in-flight arrivals,
-    /// and no pending immediate world-provider wakes (§3.2).
     pub fn is_quiescent(&self) -> bool {
         self.ready_units.is_empty()
             && self.in_flight.is_empty()
             && self.world.immediate_wakes_empty()
     }
 
-    /// Whether any registered Unit has not yet reached `Done`.
     pub fn has_live_units(&self) -> bool {
         self.units
             .values()
             .any(|entry| entry.state != UnitSimState::Done)
     }
 
-    /// True when whole-world quiescence is reached with live parked Units remaining.
     pub fn is_deadlocked(&self) -> bool {
         self.is_quiescent() && self.has_live_units()
     }
 
-    /// All remaining live `UnitKey`s in canonical ascending `SimUnitId` order.
     pub fn live_unit_keys(&self) -> Vec<UnitKey> {
         self.units
             .values()
@@ -688,7 +620,6 @@ impl SimCoordinator {
             .collect()
     }
 
-    /// Build a structured `SimDeadlock` snapshot of all live Units.
     pub fn build_deadlock(&self) -> SimDeadlock {
         let live_units = self
             .units
@@ -722,7 +653,6 @@ impl SimCoordinator {
         }
     }
 
-    /// Drop any remaining in-flight arrivals cleanly before pool teardown.
     pub fn clear_in_flight(&mut self) {
         self.in_flight.clear();
     }
@@ -733,7 +663,6 @@ impl SimCoordinator {
             .check(&self.world.net, &self.world.allowances);
     }
 
-    /// Record a crossing point observed on the active simulated worker.
     pub fn record_crossing(&mut self, point: CrossingPoint) {
         self.check_handover();
         self.step_count += 1;
@@ -804,7 +733,6 @@ mod tests {
             owner: root,
         };
 
-        // Enqueue in non-sorted lane order, with multiple items on one lane to verify FIFO.
         let s0 = coord.enqueue_arrival(lane_end, 99);
         let s1 = coord.enqueue_arrival(lane_conn_b, 10);
         let s2 = coord.enqueue_arrival(lane_conn_b, 20);
@@ -831,7 +759,6 @@ mod tests {
             ]
         );
 
-        // Per-connection FIFO preserved on pop.
         assert_eq!(coord.pop_arrival(lane_conn_b).map(|a| a.tag), Some(10));
         assert_eq!(coord.pop_arrival(lane_conn_b).map(|a| a.tag), Some(20));
         assert!(coord.pop_arrival(lane_conn_b).is_none());
@@ -867,7 +794,6 @@ mod tests {
         assert_eq!(dl.live_units[0].blocked_objects, vec![SimObjectId(0)]);
         assert_eq!(dl.live_units[1].blocked_objects, vec![SimObjectId(1)]);
 
-        // An in-flight arrival breaks quiescence until delivered.
         let lane = ArrivalLaneKey::HelperCancel { child: u1 };
         coord.enqueue_arrival(lane, 1);
         assert!(!coord.is_quiescent());

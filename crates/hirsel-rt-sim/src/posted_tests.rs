@@ -1,4 +1,3 @@
-//! P1 Cross-Unit DST tests for P2 `Posted[T]` registers (Law 4).
 use crate::{
     CrossingKind, SimCoordinator, SimProfile, SimRunOutcome, launch_sim_with,
     sim_tests::{SIM_POOL_LOCK, cross_client, cross_plain, run_root_fn, value_layout},
@@ -65,10 +64,6 @@ unsafe fn make_payload(c: *mut Context, tag: u64) -> *mut u8 {
     made.node
 }
 
-// ---------------------------------------------------------------------------
-// 1. Publish / read / read_if_newer / delayed `ArrivalLaneKey::PostedRefund`
-// ---------------------------------------------------------------------------
-
 static SIM_READER_FIRST_VER: AtomicU64 = AtomicU64::new(0);
 static SIM_SECOND_POSTED_OK: AtomicBool = AtomicBool::new(false);
 
@@ -86,13 +81,11 @@ unsafe extern "C" fn posted_sim_reader(c: *mut Context, out: *mut u8, input: *mu
         let rx_ch = hirsel_core_conn_new(c, 1, 0, &reader_desc, 8, 0);
         assert!(!rx_ch.inbox.is_null());
 
-        // Hand our `Client[Reader]` back to producer before producer enters its tight bound.
         let mut back = rx_ch.client;
         let sent =
             hirsel_core_conn_send(c, inp.send_reader_client, (&raw mut back).cast(), 0, true);
         assert_eq!((sent.status, sent.outcome), (0, 0));
 
-        // Receive `Reader` from producer.
         let mut reader: *mut PostedRoot = ptr::null_mut();
         let rec = hirsel_core_conn_receive(c, rx_ch.inbox, (&raw mut reader).cast(), 0, true);
         assert_eq!(rec.code_and_requested, 0);
@@ -112,8 +105,6 @@ unsafe extern "C" fn posted_sim_reader(c: *mut Context, out: *mut u8, input: *mu
             snap1.version
         };
 
-        // Drop remote `Reader` — when last, enqueues `ArrivalLaneKey::PostedRefund`
-        // (and `SharedRefund` for the held payload) back to home Unit.
         hirsel_core_posted_reader_drop(c, reader);
 
         let mut msg = final_ver;
@@ -158,14 +149,11 @@ unsafe extern "C" fn posted_sim_producer_root(
         let spawned = hirsel_core_spawn_unit(c, 0, 8192, (&raw mut arg).cast(), &entry, 0);
         assert!(!spawned.task.is_null());
 
-        // Receive helper's `Client[Reader]`.
         let mut to_reader: *mut ClientH = ptr::null_mut();
         let rec =
             hirsel_core_conn_receive(c, handshake.inbox, (&raw mut to_reader).cast(), 0, true);
         assert_eq!(rec.code_and_requested, 0);
 
-        // Pre-allocate Shared payloads outside the tight 96-byte root bound so the
-        // tight bound isolates the 64-byte `PostedRoot` (`ArrivalLaneKey::PostedRefund`).
         let v1 = make_payload(c, 0x1111);
         let v2 = make_payload(c, 0x2222);
         let v3 = make_payload(c, 0x3333);
@@ -177,7 +165,6 @@ unsafe extern "C" fn posted_sim_producer_root(
         let reg1 = hirsel_core_posted_new(c, v1);
         assert!(!reg1.publisher.is_null());
 
-        // Send `Reader` to helper Unit; helper can now read v1 or race our publish(v2).
         let mut rdr = reg1.reader;
         let sent = hirsel_core_conn_send(c, to_reader, (&raw mut rdr).cast(), 0, true);
         assert_eq!((sent.status, sent.outcome), (0, 0));
@@ -185,15 +172,11 @@ unsafe extern "C" fn posted_sim_producer_root(
         assert_eq!(hirsel_core_posted_publish(c, reg1.publisher, v2), 2);
         hirsel_core_posted_publisher_drop(c, reg1.publisher);
 
-        // Probe done channel non-blockingly to pump already-delivered arrivals without blocking.
         let mut reported = 0u64;
         let probe =
             hirsel_core_conn_receive(c, done_ch.inbox, (&raw mut reported).cast(), 0, false);
         let got_done_early = (probe.code_and_requested & 0xff) == 0;
 
-        // Attempt a second 64-byte `PostedRoot` inside the 96-byte bound:
-        // succeeds iff `ArrivalLaneKey::PostedRefund` already arrived home,
-        // refuses with Capacity if the refund is still delayed in `InFlightArrivals`.
         let reg2 = hirsel_core_posted_new(c, v3);
         let second_ok = !reg2.publisher.is_null();
         SIM_SECOND_POSTED_OK.store(second_ok, Ordering::Relaxed);
@@ -263,7 +246,6 @@ fn posted_register_sim_explores_publish_read_and_delayed_refund_deterministicall
         )
     };
 
-    // 1. Bit-for-bit deterministic replay on repeated runs with the same seed.
     let (ver_a, ok_a, digest_a, script_a, log_a) = run_seed(0x42);
     let (ver_b, ok_b, digest_b, _script_b, log_b) = run_seed(0x42);
     assert_eq!(ver_a, ver_b);
@@ -271,7 +253,6 @@ fn posted_register_sim_explores_publish_read_and_delayed_refund_deterministicall
     assert_eq!(digest_a, digest_b);
     assert_eq!(log_a, log_b);
 
-    // 2. Recorded `SimScript` replays bit-for-bit identically.
     SIM_READER_FIRST_VER.store(0, Ordering::Relaxed);
     SIM_SECOND_POSTED_OK.store(false, Ordering::Relaxed);
     let replay_coord = SimCoordinator::with_script(0x42, SimProfile::from_seed(0x42), script_a);
@@ -284,7 +265,6 @@ fn posted_register_sim_explores_publish_read_and_delayed_refund_deterministicall
     assert_eq!(SIM_SECOND_POSTED_OK.load(Ordering::Relaxed), ok_a);
     assert_eq!(replay.coordinator.crossing_log, log_a);
 
-    // 3. Sweeping seeds observes all P2 crossing kinds and both interleaving outcomes.
     let mut saw_pub_crossing = false;
     let mut saw_read_crossing = false;
     let mut saw_last_release_crossing = false;
@@ -338,10 +318,6 @@ fn posted_register_sim_explores_publish_read_and_delayed_refund_deterministicall
         "expected sim to explore both immediate ({saw_second_ok}) and delayed PostedRefund ({saw_second_capacity})"
     );
 }
-
-// ---------------------------------------------------------------------------
-// 2. Publisher helper cancel race + post-cancel survivor reclamation
-// ---------------------------------------------------------------------------
 
 unsafe extern "C" fn cancelling_publisher_helper(
     c: *mut Context,
@@ -410,7 +386,6 @@ unsafe extern "C" fn cancel_race_root(c: *mut Context, _out: *mut u8, _input: *m
         let v1_tag = snap1.node.add(8).cast::<u64>().read_unaligned();
         assert_eq!(v1_tag, snap1.version);
 
-        // Cancel helper mid-publish stream, then join.
         hirsel_core_cancel(c, spawned.task);
         let mut joined_val = 0u64;
         let j: Join = hirsel_core_join(c, spawned.task, (&raw mut joined_val).cast(), 0);
@@ -420,7 +395,6 @@ unsafe extern "C" fn cancel_race_root(c: *mut Context, _out: *mut u8, _input: *m
             drop(hirsel_rt_kernel::causes::Causes::from_raw(j.causes));
         }
 
-        // Held snapshot and surviving `Reader` both stay valid after helper cancel/exit.
         assert_eq!(
             snap1.node.add(8).cast::<u64>().read_unaligned(),
             snap1.version
@@ -436,7 +410,6 @@ unsafe extern "C" fn cancel_race_root(c: *mut Context, _out: *mut u8, _input: *m
         hirsel_core_posted_reader_drop(c, reader);
         hirsel_core_inbox_drop(c, ch.inbox);
 
-        // All survivor charges (64-byte root + held Shared payloads) refunded to 0 leak.
         assert_eq!((*c).available(), before);
         0
     }

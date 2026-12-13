@@ -11,7 +11,6 @@ pub const DOMAIN_PHC: &str = "hirsel.sim-phc.v1";
 pub const DOMAIN_UDP: &str = "hirsel.sim-udp.v1";
 pub const DOMAIN_FS: &str = "hirsel.sim-fs.v1";
 
-/// Derive a deterministic 64-bit seed using BLAKE3 domain separation.
 pub fn derive_seed(domain: &str, parts: &[&[u8]]) -> u64 {
     let digest = ContentHash::of_parts(domain, parts.iter().copied());
     u64::from_le_bytes([
@@ -26,7 +25,6 @@ pub fn derive_seed(domain: &str, parts: &[&[u8]]) -> u64 {
     ])
 }
 
-/// Derive a domain-separated `SplitMix64` stream.
 pub fn derive_stream(domain: &str, parts: &[&[u8]]) -> SplitMix64 {
     let digest = ContentHash::of_parts(domain, parts.iter().copied());
     let seed = u64::from_le_bytes([
@@ -52,14 +50,10 @@ pub fn derive_stream(domain: &str, parts: &[&[u8]]) -> SplitMix64 {
     SplitMix64::new(seed, stream)
 }
 
-/// Cross-Unit scheduling strategy selected from the seed's swarm profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimStrategy {
-    /// Priority-change scheduling with `depth - 1` priority drops.
     Pct { depth: u8 },
-    /// Uniform choice over the canonical sorted eligible move list.
     Uniform,
-    /// Biases toward deferring arrivals and switching away after publishes/cancels.
     AdversarialDelay,
 }
 
@@ -87,7 +81,6 @@ impl SimStrategy {
     }
 }
 
-/// Crossing-point clock skew profile for multi-Unit runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkewMode {
     Off,
@@ -114,7 +107,6 @@ impl SkewMode {
     }
 }
 
-/// Swarm-selected simulation profile derived deterministically from `root_seed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimProfile {
     pub strategy: SimStrategy,
@@ -123,12 +115,10 @@ pub struct SimProfile {
 }
 
 impl SimProfile {
-    /// Deterministically derive a swarm profile from `root_seed`.
     pub fn from_seed(root_seed: u64) -> Self {
         Self::from_seed_with_overrides(root_seed, None, None)
     }
 
-    /// Derive a swarm profile from `root_seed`, applying any explicit CLI overrides.
     pub fn from_seed_with_overrides(
         root_seed: u64,
         strategy_override: Option<SimStrategy>,
