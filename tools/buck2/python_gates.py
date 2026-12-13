@@ -427,5 +427,8 @@ def python_gates(out, reads, root):
         ("test-langarena-service-build", "core/langarena/layout/test_service_build.py", arena),
     ]:
         out.append("\n" + call("hirsel_script_test", name=target, script=script, host=True, data=data))
+    out.append("\n" + call("hirsel_script_test", name="bench-http-services", script="bench/http/test_services.py",
+                            data=["bench/http/services.py", "bench/http/b1.py", "bench/http/allocations.py"],
+                            needs_llvm=False))
     out.append("\n" + call("hirsel_script_test", name="bench-micro-http-instructions", script="bench/micro/http/test_instructions.py",
                             data=Raw('glob(["bench/micro/http/**"])')))
