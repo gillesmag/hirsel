@@ -40,7 +40,6 @@ pkg_v1.Package(
     ],
     build: Some(Build(root_limit: Some(1073741824))),
     place: Some(Place(n_place: Some(1048576))),
-    deploy: Some(Deploy(places: [], trusted: Some(true))),
     program: Some(Program(
         sizing: Some("main.sizing"),
         grants: Some([
