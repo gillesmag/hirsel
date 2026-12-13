@@ -1,3 +1,4 @@
+import {empty} from './fifo.js';
 export interface Socket {
   binaryType: string;
   // Bytes queued and not yet sent; rooms read it to coalesce Set and drop Send.
@@ -24,19 +25,38 @@ export const defaultClock: Clock = {
 };
 
 const immediate = (globalThis as {setImmediate?: (fn: () => void) => void}).setImmediate;
-const turnQueue: Array<() => void> = [];
+let turnQueue: Array<() => void> = [], spareTurnQueue: Array<() => void> = [];
 let turnPort: MessagePort | undefined;
 
-export function afterTurn(fn: () => void): void {
-  if (immediate) { immediate(fn); return; }
+function scheduleTurn(): void {
+  if (immediate) { immediate(runTurn); return; }
   if (!turnPort) {
     const {port1, port2} = new MessageChannel();
-    port1.onmessage = () => {
-      for (const run of turnQueue.splice(0)) run();
-    };
+    port1.onmessage = runTurn;
     turnPort = port2;
   }
-  if (turnQueue.length === 0) turnPort.postMessage(0);
+  turnPort.postMessage(0);
+}
+// The callbacks queued in one turn run together in the next, in queue order: one host task per turn.
+function runTurn(): void {
+  const run = turnQueue;
+  turnQueue = spareTurnQueue;
+  let i = 0;
+  try {
+    for (; i < run.length; i++) run[i]();
+  } finally {
+    // A callback that throws does not cancel the ones queued after it.
+    if (++i < run.length) {
+      if (turnQueue.length === 0) scheduleTurn();
+      turnQueue.unshift(...run.slice(i));
+    }
+    empty(run);
+    spareTurnQueue = run;
+  }
+}
+
+export function afterTurn(fn: () => void): void {
+  if (turnQueue.length === 0) scheduleTurn();
   turnQueue.push(fn);
 }
 

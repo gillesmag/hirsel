@@ -1,3 +1,4 @@
+import { empty } from './fifo.js';
 /**
  * @typedef {{ binaryType: string; readonly bufferedAmount?: number; onopen: ((event?: unknown) => void) | null; onmessage: ((event: {data: unknown}) => void) | null; onclose: ((event: {code: number; reason?: string}) => void) | null; onerror: ((event?: unknown) => void) | null; send(data: Uint8Array): void; close(code?: number, reason?: string): void }} Socket
  */
@@ -35,30 +36,60 @@ const immediate = ((/**
 /**
  * @type {Array<() => void>}
  */
-const turnQueue = [];
+let turnQueue = [];
+/**
+ * @type {Array<() => void>}
+ */
+let spareTurnQueue = [];
 /**
  * @type {MessagePort | undefined}
  */
 let turnPort;
 /**
- * @param {() => void} fn
  * @returns {void}
  */
-export function afterTurn(fn) {
+function scheduleTurn() {
     if (immediate) {
-        immediate(fn);
+        immediate(runTurn);
         return;
     }
     if (!turnPort) {
         const { port1, port2 } = new MessageChannel();
-        port1.onmessage = () => {
-            for (const run of turnQueue.splice(0))
-                run();
-        };
+        port1.onmessage = runTurn;
         turnPort = port2;
     }
+    turnPort.postMessage(0);
+}
+// The callbacks queued in one turn run together in the next, in queue order: one host task per turn.
+/**
+ * @returns {void}
+ */
+function runTurn() {
+    const run = turnQueue;
+    turnQueue = spareTurnQueue;
+    let i = 0;
+    try {
+        for (; i < run.length; i++)
+            run[i]();
+    }
+    finally {
+        // A callback that throws does not cancel the ones queued after it.
+        if (++i < run.length) {
+            if (turnQueue.length === 0)
+                scheduleTurn();
+            turnQueue.unshift(...run.slice(i));
+        }
+        empty(run);
+        spareTurnQueue = run;
+    }
+}
+/**
+ * @param {() => void} fn
+ * @returns {void}
+ */
+export function afterTurn(fn) {
     if (turnQueue.length === 0)
-        turnPort.postMessage(0);
+        scheduleTurn();
     turnQueue.push(fn);
 }
 /**

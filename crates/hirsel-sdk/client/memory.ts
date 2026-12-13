@@ -169,6 +169,14 @@ class QueueLedger {
   }
 }
 
+// The ledger's getters live on a prototype: V8 keeps an object literal that has an accessor in
+// dictionary mode, which would turn every ledger call on the hot path into a hash lookup.
+class LedgerView {
+  constructor(private readonly callerOf: () => Caller | null, private readonly epochOf: () => number) {}
+  get caller(): Caller | null { return this.callerOf(); }
+  get epoch(): number { return this.epochOf(); }
+}
+
 export class MemoryStorage implements Storage {
   readonly version = RECOVERY_VERSION;
   private installation: Installation | null = null;
@@ -192,10 +200,7 @@ export class MemoryStorage implements Storage {
   private readonly ledgerApi: MemoryLedger;
 
   constructor() {
-    const storage = this;
-    this.ledgerApi = {
-      get caller(): Caller | null { return storage.installation!.caller; },
-      get epoch(): number { return storage.mutationEpoch; },
+    const methods: Omit<MemoryLedger, 'caller' | 'epoch'> = {
       matchesCaller: caller => this.matchesBoundCaller(caller),
       stream: name => this.installation!.streams[name],
       nextDeliveryUnit: lastGroup => lastGroup === 0
@@ -216,6 +221,7 @@ export class MemoryStorage implements Storage {
       commitReceipt: (slots, count = slots.length) => this.applyReceipt(slots, count),
       commitReceiptOne: slot => this.applyReceiptOne(slot),
     };
+    this.ledgerApi = Object.assign(new LedgerView(() => this.installation!.caller, () => this.mutationEpoch), methods);
   }
 
   private unoverridden(): boolean {

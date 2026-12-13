@@ -257,6 +257,28 @@ class QueueLedger {
         this.byOrder = undefined;
     }
 }
+// The ledger's getters live on a prototype: V8 keeps an object literal that has an accessor in
+// dictionary mode, which would turn every ledger call on the hot path into a hash lookup.
+class LedgerView {
+    callerOf;
+    epochOf;
+    /**
+     * @param {() => Caller | null} callerOf
+     * @param {() => number} epochOf
+     */
+    constructor(callerOf, epochOf) {
+        this.callerOf = callerOf;
+        this.epochOf = epochOf;
+    }
+    /**
+     * @returns {Caller | null}
+     */
+    get caller() { return this.callerOf(); }
+    /**
+     * @returns {number}
+     */
+    get epoch() { return this.epochOf(); }
+}
 /**
  * @implements {Storage}
  */
@@ -324,19 +346,10 @@ export class MemoryStorage {
      */
     ledgerApi;
     constructor() {
-        const storage = this;
-        this.ledgerApi = {
-            /**
-             * @returns {Caller | null}
-             */
-            get caller() { return (/**
-             * @type {Installation}
-             */
-            (storage.installation)).caller; },
-            /**
-             * @returns {number}
-             */
-            get epoch() { return storage.mutationEpoch; },
+        /**
+         * @type {Omit<MemoryLedger, 'caller' | 'epoch'>}
+         */
+        const methods = {
             matchesCaller: caller => this.matchesBoundCaller(caller),
             stream: name => (/**
              * @type {Installation}
@@ -359,6 +372,10 @@ export class MemoryStorage {
             commitReceipt: (slots, count = slots.length) => this.applyReceipt(slots, count),
             commitReceiptOne: slot => this.applyReceiptOne(slot),
         };
+        this.ledgerApi = Object.assign(new LedgerView(() => (/**
+         * @type {Installation}
+         */
+        (this.installation)).caller, () => this.mutationEpoch), methods);
     }
     /**
      * @returns {boolean}

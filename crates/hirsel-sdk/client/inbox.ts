@@ -129,7 +129,8 @@ function readU64(b: Uint8Array, at: number): bigint {
 
 function copyPayload(bytes: Uint8Array, start: number, length: number): Uint8Array {
   const out = new Uint8Array(length);
-  if (length <= 16) {
+  // A byte loop costs about what a copy through a subarray view does up to here, without the view.
+  if (length <= 64) {
     for (let i = 0; i < length; i++) out[i] = bytes[start + i];
   } else {
     out.set(bytes.subarray(start, start + length));
