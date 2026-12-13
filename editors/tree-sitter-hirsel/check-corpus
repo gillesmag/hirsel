@@ -2,7 +2,9 @@
 """Check every core source and Hirsel documentation fence against the editor grammar.
 
 With --paths, check only the named files (relative to the repository root): core `.hirsel`
-sources, the fences of `docs/spec/*.md` and `docs/PRIMER.md`, and `.hcfg` documents."""
+sources, Markdown documents in the shared corpus manifest (`docs/spec/*.md`,
+`core/std/api/**/*.md`, and gated entries of `docs/gated-documents.txt`), and `.hcfg`
+documents."""
 
 import argparse
 import ctypes
@@ -17,6 +19,10 @@ from tree_sitter import Language, Parser, Query, QueryCursor
 
 GRAMMAR = Path(__file__).resolve().parent
 ROOT = GRAMMAR.parents[1]
+sys.path.insert(0, str(GRAMMAR))
+sys.path.insert(0, str(ROOT / "core/tools"))
+import check_std_api_recipes
+import corpus_manifest
 FENCE = re.compile(rb"^[ \t]*(`{3,}|~{3,})([^\r\n]*)$")
 RULE = rb"[A-Z]+(?:-[A-Z]+)*-[0-9]+"
 SOURCE_REFUSAL = re.compile(rb"// expect: refuse (" + RULE + rb") at (\d+):\d+(?:\s.*)?$")
@@ -99,6 +105,7 @@ def load_parser(library, language_name="hirsel"):
 def hirsel_fences(path):
     """Read fenced blocks with all info strings beginning with the word hirsel."""
     opening = None
+    fence_info = None
     for line_number, line in enumerate(path.read_bytes().splitlines(keepends=True), 1):
         match = FENCE.match(line.rstrip(b"\r\n"))
         if opening is None:
@@ -107,13 +114,15 @@ def hirsel_fences(path):
                 info = info.split()
                 opening = delimiter
                 if info[:1] == [b"hirsel"]:
+                    fence_info = info
                     contents = []
                     start = line_number + 1
                 else:
+                    fence_info = None
                     contents = None
         elif (match and match[1].startswith(opening) and not match[2].strip()):
             if contents is not None:
-                yield start, b"".join(contents)
+                yield start, fence_info, b"".join(contents)
             opening = None
         elif contents is not None:
             contents.append(line)
@@ -165,7 +174,7 @@ def error_nodes(node):
             yield from error_nodes(child)
 
 
-def check(parser, comments, path, source, start=None):
+def check(parser, comments, path, source, start=None, line_offset=0):
     root = parser.parse(source).root_node
     expected = syntax_refusals(root, comments, path, source, start is not None)
     found = set()
@@ -180,10 +189,52 @@ def check(parser, comments, path, source, start=None):
                 found.update(matched)
             else:
                 kind = f"MISSING {node.type}" if node.is_missing else "ERROR"
-                issues.append(f"{path}:{origin + first - 1}:{node.start_point.column + 1}: unexpected {kind}")
+                reported_line = origin + max(0, first - 1 - line_offset)
+                issues.append(f"{path}:{reported_line}:{node.start_point.column + 1}: unexpected {kind}")
     for line in sorted(expected - found, key=lambda line: line or 0):
-        issues.append(f"{path}:{origin + (line or 1) - 1}: expected ERROR or MISSING for syntax refusal")
+        reported_line = origin + max(0, (line or 1) - 1 - line_offset)
+        issues.append(f"{path}:{reported_line}: expected ERROR or MISSING for syntax refusal")
     return bool(expected), issues
+
+
+def check_doc_fences(parser, comments, path):
+    """Check one Markdown document, keeping live examples, signatures, and unbuilt samples distinct."""
+    rel = path.relative_to(ROOT).as_posix()
+    is_std_api = Path(rel).is_relative_to(corpus_manifest.STD_API_DIR)
+    recipe_index = 0
+    live_count = live_negative = signature_count = unbuilt_count = 0
+    issues = []
+    for line, info, source in hirsel_fences(path):
+        if info == [b"hirsel", b"unbuilt"]:
+            unbuilt_count += 1
+            continue
+        if info == [b"hirsel", b"core"] or info[:2] == [b"hirsel", b"signatures"]:
+            _, errors = check(parser, comments, rel, source, line)
+            issues.extend(errors)
+            signature_count += 1
+            continue
+        if is_std_api and info == [b"hirsel"]:
+            token = check_std_api_recipes.first_token(source.decode("utf-8"))
+            if token.startswith("pub") or not token:
+                signature_count += 1
+                continue
+            key = f"{Path(rel).relative_to(corpus_manifest.STD_API_DIR).as_posix()}:{recipe_index}"
+            recipe_index += 1
+            if key in check_std_api_recipes.FRAGMENTS:
+                prefix, suffix = check_std_api_recipes.FRAGMENTS[key]
+                wrapped = prefix.encode("utf-8") + source + suffix.encode("utf-8")
+                negative, errors = check(parser, comments, rel, wrapped, line, line_offset=prefix.count("\n"))
+            else:
+                negative, errors = check(parser, comments, rel, source, line)
+            issues.extend(errors)
+            live_count += 1
+            live_negative += negative
+            continue
+        negative, errors = check(parser, comments, rel, source, line)
+        issues.extend(errors)
+        live_count += 1
+        live_negative += negative
+    return live_count, live_negative, signature_count, unbuilt_count, issues
 
 
 def run(library, paths=None):
@@ -199,35 +250,33 @@ def run(library, paths=None):
     issues.extend(word_issues)
     if paths is None:
         sources = sorted((ROOT / "core").rglob("*.hirsel"))
-        docs = sorted((ROOT / "docs/spec").glob("*.md"))
-        primer = ROOT / "docs/PRIMER.md"
-        if primer.is_file():
-            docs.append(primer)
     else:
         sources = [path for path in paths if path.suffix == ".hirsel" and path.is_relative_to(ROOT / "core")]
-        docs = [path for path in paths
-                if path == ROOT / "docs/PRIMER.md" or (path.suffix == ".md" and path.parent == ROOT / "docs/spec")]
+    docs = corpus_manifest.select_corpus_docs(ROOT, paths)
     for path in sources:
         negative, errors = check(parser, comments, path.relative_to(ROOT).as_posix(), path.read_bytes())
         issues.extend(errors)
         source_count += 1
         source_negative += negative
 
-    fence_count = fence_negative = 0
+    live_count = live_negative = signature_count = unbuilt_count = 0
     for path in docs:
-        for line, source in hirsel_fences(path):
-            negative, errors = check(parser, comments, path.relative_to(ROOT).as_posix(), source, line)
-            issues.extend(errors)
-            fence_count += 1
-            fence_negative += negative
+        live, negative, signatures, unbuilt, errors = check_doc_fences(parser, comments, path)
+        issues.extend(errors)
+        live_count += live
+        live_negative += negative
+        signature_count += signatures
+        unbuilt_count += unbuilt
 
-    if paths is None and (not source_count or not fence_count):
+    if paths is None and (not source_count or not live_count):
         raise ValueError("empty core source or documentation fence inventory")
     for issue in issues:
         print(issue, file=sys.stderr)
     print(
         f"{source_count} core files ({source_negative} syntax-negative), "
-        f"{fence_count} Hirsel fences ({fence_negative} syntax-negative), "
+        f"{live_count} live Hirsel fences ({live_negative} syntax-negative), "
+        f"{signature_count} signature listings, "
+        f"{unbuilt_count} unbuilt samples, "
         f"{word_count} contextual words, "
         f"{len(issues)} unexpected parse results"
     )

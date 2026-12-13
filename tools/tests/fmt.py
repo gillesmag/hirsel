@@ -97,6 +97,11 @@ if stale:
     sys.exit(2)
 ''')
         self.write('core/std/API-INDEX.md', 'current')
+        self.write('docs/gated-documents.txt',
+                   'docs/PRIMER.md fences-std commands\n'
+                   'docs/COOKBOOK.md fences-std\n'
+                   'docs/place-store.md commands\n'
+                   'third-party/NOTICES.md exempt: license text\n')
         self.write('core/tools/settings_reference.py', 'import sys\nassert "--check" in sys.argv\n')
         self.write('editors/tree-sitter-hirsel/check-local', 'import sys\nassert "--check-only" in sys.argv\n')
         self.write('core/tools/check_std_api_recipes.py', '''import os, sys
@@ -447,14 +452,26 @@ class GateSelection(Fixture):
         self.assertIn([sys.executable, str(script), '--if-stale'], [call.args[0] for call in commands.call_args_list])
 
     def test_editor_checks_only_changed_corpus_paths(self):
-        for file in ('core/front/cases/new.hirsel', 'docs/spec/syntax.md', 'deploy/example.hcfg',
-                     'editors/tree-sitter-hirsel/grammar.js'):
-            path = self.write(file, 'changed\n')
+        for file in ('core/front/cases/new.hirsel', 'docs/spec/syntax.md', 'docs/COOKBOOK.md',
+                     'docs/place-store.md', 'core/std/api/config.md', 'deploy/example.hcfg',
+                     'editors/tree-sitter-hirsel/grammar.js', 'docs/gated-documents.txt'):
+            previous = (self.root / file).read_text() if (self.root / file).exists() else None
+            path = self.write(file, (previous or '') + 'changed\n')
             with self.subTest(path=file), patch.object(lint, 'script', return_value=False) as script:
                 self.assertEqual(lint.main([]), 1)
-                args = [] if file.startswith('editors/') else ['--paths', './' + file]
+                full = file.startswith('editors/') or file == 'docs/gated-documents.txt'
+                args = [] if full else ['--paths', './' + file]
                 script.assert_called_once_with('editors/tree-sitter-hirsel/check-local', '--check-only', *args)
-            path.unlink()
+            if previous is None:
+                path.unlink()
+            else:
+                self.write(file, previous)
+
+        exempt = self.write('third-party/NOTICES.md', 'exempt change\n')
+        with patch.object(lint, 'script', return_value=False) as script:
+            self.assertEqual(lint.main([]), 0)
+            script.assert_not_called()
+        exempt.unlink()
 
     def test_ci_reach_queries_only_when_the_test_universe_changes(self):
         use_query = lambda root: subprocess.run([str(ci_gates.BUCK2), 'uquery', 'tests(root//:)'], cwd=root).returncode == 0

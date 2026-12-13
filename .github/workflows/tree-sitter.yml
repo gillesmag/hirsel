@@ -7,8 +7,8 @@ on:
       - editors/nvim/**
       - editors/vscode/test/mock-lsp.py
       - core/**
-      - docs/spec/**
-      - docs/PRIMER.md
+      - docs/gated-documents.txt
+      - docs/**/*.md
       - docs/assets/readme-hero-*.svg
       - README.md
       - tools/render_code_svg.py
@@ -67,12 +67,13 @@ jobs:
       - name: Check the generated parser
         run: |
           tree-sitter generate
-          git diff --exit-code -- src
-          test -z "$(git ls-files --others --exclude-standard -- src)"
+          tree-sitter generate data/grammar.js --output data/src
+          git diff --exit-code -- src data/src
+          test -z "$(git ls-files --others --exclude-standard -- src data/src)"
           tree-sitter build -o "$RUNNER_TEMP/tree-sitter/hirsel.so"
           tree-sitter build -o "$RUNNER_TEMP/tree-sitter/hirsel_data.so" data
       - name: Check the core and spec corpus
-        run: ./check-corpus --parser "$RUNNER_TEMP/tree-sitter/hirsel.so"
+        run: ./check-corpus --parser "$RUNNER_TEMP/tree-sitter/hirsel.so" --data-parser "$RUNNER_TEMP/tree-sitter/hirsel_data.so"
       - name: Check editor queries
         run: ts_query_ls check -f queries/ data/queries/ --config "{\"parser_install_directories\":[\"$RUNNER_TEMP/tree-sitter\"]}"
       - name: Check Zed queries

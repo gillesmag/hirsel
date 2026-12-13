@@ -28,6 +28,8 @@ import doc_gate
 
 EDITOR = 'editors/tree-sitter-hirsel'
 EDITOR_WORDS = 'crates/hirsel-core-syntax/src/symbols.rs'
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / EDITOR))
+import corpus_manifest
 DOC_INPUTS = (
     'crates/hirsel-cli-args/src', 'crates/hirsel-distribution/src/lib.rs',
     'core/programs/store', 'tools/doc_constants.py', 'tools/doc_gate.py',
@@ -40,10 +42,8 @@ def script(file, *args):
     return subprocess.run([sys.executable, str(ROOT / file), *args], cwd=ROOT, check=False).returncode == 0
 
 
-def editor_input(path):
-    file = Path(path)
-    return (file.suffix == '.hcfg' or (file.suffix == '.hirsel' and under(path, 'core'))
-            or (file.suffix == '.md' and file.parent == Path('docs/spec')) or path == 'docs/PRIMER.md')
+def editor_input(path, gated=None):
+    return corpus_manifest.is_editor_input(ROOT, path, gated)
 
 
 def notices_input(path):
@@ -70,8 +70,9 @@ def checks(changes):
     docs = touches('docs', *DOC_INPUTS) or any(path.endswith('.md') for path in paths)
     refs = docs or any(under(path, 'core', 'crates', 'tools', 'docs') for path in deleted)
     rust = any(path.endswith('.rs') for path in paths)
-    editor_full = full or touches(EDITOR)
-    editor_paths = [path for path in paths if editor_input(path) and (ROOT / path).is_file()]
+    editor_full = full or touches(EDITOR, corpus_manifest.REGISTRY)
+    gated_docs = corpus_manifest.registry_doc_paths(ROOT)
+    editor_paths = [path for path in paths if editor_input(path, gated_docs) and (ROOT / path).is_file()]
     editor_args = [] if editor_full else ['--paths', *('./' + path for path in editor_paths)]
 
     return [
