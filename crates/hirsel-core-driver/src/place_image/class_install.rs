@@ -63,8 +63,8 @@ fn stored(
         code: unit.code,
         values: unit.values.clone(),
         builtins: unit.builtins.clone(),
-        dependencies: Vec::new(),
-        builtin_identities: Vec::new(),
+        dependencies: Arc::from([]),
+        builtin_identities: Arc::from([]),
         has_pack_exports: unit.has_pack_exports,
         annex: unit.annex.for_source(source),
         module: AdmittedModule::new(source.clone(), unit.code, unit.values.clone()),
@@ -101,7 +101,7 @@ impl<'a> ReverseCallers<'a> {
         let mut counts = vec![0u32; n];
         let mut total = 0usize;
         for unit in serving.units.values() {
-            for &dep in &unit.dependencies {
+            for &dep in unit.dependencies.iter() {
                 if let Some(&callee) = addr_to_idx.get(&dep) {
                     counts[callee] += 1;
                     total += 1;
@@ -118,7 +118,7 @@ impl<'a> ReverseCallers<'a> {
         let mut cursor = offsets[..n].to_vec();
         let mut edges = vec![0u32; total];
         for (caller, unit) in serving.units.values().enumerate() {
-            for &dep in &unit.dependencies {
+            for &dep in unit.dependencies.iter() {
                 if let Some(&callee) = addr_to_idx.get(&dep) {
                     let pos = cursor[callee] as usize;
                     cursor[callee] += 1;
@@ -313,12 +313,12 @@ fn project_helper<'a>(
             private_id,
             AssemblyUnit {
                 code: row.code,
-                module: AdmittedModule::owned((*row.module).clone()),
+                module: AdmittedModule::shared(Arc::clone(&row.module)),
                 annex: crate::code_admission::AdmittedAnnex::decoded(Arc::clone(&row.annex)),
                 values: unit.values.clone(),
                 builtins: unit.builtins.clone(),
-                dependencies: Vec::new(),
-                builtin_identities: Vec::new(),
+                dependencies: Arc::from([]),
+                builtin_identities: Arc::from([]),
                 has_pack_exports: row
                     .module
                     .functions

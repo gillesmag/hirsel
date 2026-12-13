@@ -185,7 +185,7 @@ pub(super) fn project_place(
     let mut addresses = BTreeMap::new();
     for (identity, unit) in ordered {
         addresses.insert(identity.clone(), serving.addresses[identity]);
-        for builtin in &unit.builtin_identities {
+        for builtin in unit.builtin_identities.iter() {
             addresses.insert(builtin.clone(), serving.addresses[builtin]);
         }
         let module = if unit.code.pack.is_some() {
@@ -202,8 +202,8 @@ pub(super) fn project_place(
                 values: unit.values.clone(),
                 annex: unit.annex.for_source(source),
                 builtins: unit.builtins.clone(),
-                dependencies: unit.dependencies.clone(),
-                builtin_identities: unit.builtin_identities.clone(),
+                dependencies: Arc::clone(&unit.dependencies),
+                builtin_identities: Arc::clone(&unit.builtin_identities),
                 has_pack_exports: unit.has_pack_exports,
             },
         );

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 enum AdmittedBody {
     Stored(Arc<BodySource>, BodyRef),
     Verified(Box<[u8]>),
+    Shared(Arc<hirsel_core_ir::Module>),
 }
 
 pub(crate) struct AdmittedModule {
@@ -51,8 +52,16 @@ impl AdmittedModule {
         }
     }
 
+    pub(crate) fn shared(module: Arc<hirsel_core_ir::Module>) -> Self {
+        Self {
+            source: Some(AdmittedBody::Shared(module)),
+            values: Vec::new(),
+            decoded: std::sync::OnceLock::new(),
+        }
+    }
+
     pub(crate) fn is_owned(&self) -> bool {
-        self.source.is_none()
+        matches!(self.source, None | Some(AdmittedBody::Shared(_)))
     }
 
     pub(crate) fn retain_packed_bytes(mut self) -> Self {
@@ -68,9 +77,10 @@ impl AdmittedModule {
     }
 
     pub(crate) fn transient(&self) -> std::borrow::Cow<'_, hirsel_core_ir::Module> {
-        match self.decoded.get() {
-            Some(module) => std::borrow::Cow::Borrowed(module),
-            None => std::borrow::Cow::Owned(self.decode_fresh()),
+        match (self.decoded.get(), &self.source) {
+            (Some(module), _) => std::borrow::Cow::Borrowed(module),
+            (None, Some(AdmittedBody::Shared(module))) => std::borrow::Cow::Borrowed(module),
+            (None, _) => std::borrow::Cow::Owned(self.decode_fresh()),
         }
     }
 
@@ -87,6 +97,7 @@ impl AdmittedModule {
                 .read_module(code)
                 .expect("verified body present in BodySource"),
             AdmittedBody::Verified(bytes) => hirsel_core_ir::normal::assembly_module(bytes),
+            AdmittedBody::Shared(module) => (**module).clone(),
         };
         if !self.values.is_empty() {
             bind_module_constants(&mut module, &self.values);
@@ -95,13 +106,23 @@ impl AdmittedModule {
     }
 
     pub(crate) fn module(&self) -> &hirsel_core_ir::Module {
+        if let Some(AdmittedBody::Shared(module)) = &self.source {
+            return module;
+        }
         self.decoded.get_or_init(|| Box::new(self.decode_fresh()))
     }
 
     pub(crate) fn into_module(mut self) -> hirsel_core_ir::Module {
-        self.decoded
-            .take()
-            .map_or_else(|| self.decode_fresh(), |module| *module)
+        if let Some(module) = self.decoded.take() {
+            return *module;
+        }
+        match self.source.take() {
+            Some(AdmittedBody::Shared(module)) => Arc::unwrap_or_clone(module),
+            source => {
+                self.source = source;
+                self.decode_fresh()
+            }
+        }
     }
 }
 
@@ -216,10 +237,20 @@ pub(crate) struct AssemblyUnit<M> {
     pub values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
     pub annex: AdmittedAnnex,
     pub builtins: Vec<u32>,
-    pub dependencies: Vec<ContentHash>,
-    pub builtin_identities: Vec<Identity>,
+    pub dependencies: Arc<[ContentHash]>,
+    pub builtin_identities: Arc<[Identity]>,
     pub has_pack_exports: bool,
 }
+
+struct ProjectedMember {
+    address: ContentHash,
+    builtins: Vec<u32>,
+    builtin_identities: Arc<[Identity]>,
+    dependencies: Arc<[ContentHash]>,
+}
+
+#[derive(Default)]
+pub(crate) struct ProjectionRows(rustc_hash::FxHashMap<ContentHash, Arc<[ProjectedMember]>>);
 
 pub(crate) struct ExportClosure<M> {
     pub units: BTreeMap<Identity, AssemblyUnit<M>>,
@@ -248,7 +279,7 @@ impl VerifiedRelease {
     pub(crate) fn serving<M>(
         &mut self,
         lazy: bool,
-        order: Option<&mut Vec<ContentHash>>,
+        retained: Option<(&mut Vec<ContentHash>, &mut ProjectionRows)>,
         module: impl FnMut(AdmittedModule) -> M,
     ) -> ExportClosure<M> {
         let main = self
@@ -258,6 +289,7 @@ impl VerifiedRelease {
             .position(|e| e.is_serve())
             .expect("verified Serve");
         let groups = std::mem::take(&mut self.export_groups[main]);
+        let (order, rows) = retained.unzip();
         self.project_groups(
             groups,
             module,
@@ -266,6 +298,7 @@ impl VerifiedRelease {
             } else {
                 Projection::Eager
             },
+            rows,
         )
     }
 
@@ -316,6 +349,7 @@ impl VerifiedRelease {
             } else {
                 Projection::Eager
             },
+            None,
         )
     }
 
@@ -328,7 +362,41 @@ impl VerifiedRelease {
         module: impl FnMut(AdmittedModule) -> M,
     ) -> Option<ExportClosure<M>> {
         let groups = self.place_groups.take()?;
-        Some(self.project_groups(groups, module, Projection::Eager))
+        Some(self.project_groups(groups, module, Projection::Eager, None))
+    }
+
+    fn project_group(&self, group: usize, ordinals: &[usize]) -> Arc<[ProjectedMember]> {
+        let hash = self.group_hashes[group];
+        self.groups[group]
+            .members
+            .iter()
+            .zip(ordinals)
+            .enumerate()
+            .map(|(i, (member, &ordinal))| {
+                let mut builtins = Vec::new();
+                let mut builtin_identities = Vec::new();
+                for (slot, binding) in self.bodies[ordinal].slots.iter().zip(&member.slots) {
+                    if let Binding::Builtin(number) = binding {
+                        builtin_identities.push(slot.identity.clone());
+                        builtins.push(*number);
+                    }
+                }
+                ProjectedMember {
+                    address: Group::member_address(hash, i as u32),
+                    builtins,
+                    builtin_identities: builtin_identities.into(),
+                    dependencies: member
+                        .slots
+                        .iter()
+                        .filter_map(|binding| match binding {
+                            Binding::External(address) => Some(*address),
+                            Binding::Internal(i) => Some(Group::member_address(hash, *i)),
+                            _ => None,
+                        })
+                        .collect(),
+                }
+            })
+            .collect()
     }
 
     fn project_groups<M>(
@@ -336,6 +404,7 @@ impl VerifiedRelease {
         groups: Vec<usize>,
         mut module: impl FnMut(AdmittedModule) -> M,
         projection: Projection<'_>,
+        mut retained: Option<&mut ProjectionRows>,
     ) -> ExportClosure<M> {
         let serve_id = self.recipe.serve().map(|e| e.identity.clone());
         let mut bodies: rustc_hash::FxHashMap<_, _> = self
@@ -346,13 +415,31 @@ impl VerifiedRelease {
             .map(|(i, code)| (code.body.hash, i))
             .collect();
         let mut members = Vec::with_capacity(bodies.len());
+        let prior = retained.as_deref_mut().map(std::mem::take);
+        let mut next = ProjectionRows::default();
+        let mut rows: Vec<Option<Arc<[ProjectedMember]>>> = vec![None; self.groups.len()];
+        let mut ordinals = Vec::new();
         for index in groups {
+            ordinals.clear();
             for (i, member) in self.groups[index].members.iter().enumerate() {
                 let ordinal = bodies.remove(&member.body).expect("admitted member");
                 members.push((index, i, ordinal));
+                ordinals.push(ordinal);
             }
+            let hash = self.group_hashes[index];
+            let row = match prior.as_ref().and_then(|prior| prior.0.get(&hash)) {
+                Some(row) => Arc::clone(row),
+                None => self.project_group(index, &ordinals),
+            };
+            if retained.is_some() {
+                next.0.insert(hash, Arc::clone(&row));
+            }
+            rows[index] = Some(row);
         }
-        drop(bodies);
+        drop((bodies, prior));
+        if let Some(retained) = retained {
+            *retained = next;
+        }
         let eager = matches!(projection, Projection::Eager);
         // A body edit usually leaves the identity order intact. Visit the
         // surviving hashes in their previous order, then append new members.
@@ -396,10 +483,9 @@ impl VerifiedRelease {
         for (index, i, ordinal) in members {
             let code = self.recipe.bodies[ordinal];
             let body = bodies[ordinal].take().expect("unique admitted member");
-            let member = &self.groups[index].members[i];
+            let row = &rows[index].as_ref().expect("projected group")[i];
             let BodySummary {
                 identity,
-                slots,
                 constant_slots,
                 function_count,
                 has_pack_exports,
@@ -407,24 +493,13 @@ impl VerifiedRelease {
                 export_decl,
                 ..
             } = body;
-            addresses.push((
-                identity.clone(),
-                Group::member_address(self.group_hashes[index], i as u32),
-            ));
-            let mut builtins = Vec::new();
-            let mut builtin_identities = Vec::new();
-            for (slot, binding) in slots.iter().zip(&member.slots) {
-                if let Binding::Builtin(number) = binding {
-                    // Many members bind the same builtins: clone the key once.
-                    if !builtin_addresses.contains_key(&slot.identity) {
-                        builtin_addresses.insert(
-                            slot.identity.clone(),
-                            hirsel_core_ir::builtin_address(&slot.identity)
-                                .expect("admitted builtin"),
-                        );
-                    }
-                    builtin_identities.push(slot.identity.clone());
-                    builtins.push(*number);
+            addresses.push((identity.clone(), row.address));
+            for builtin in row.builtin_identities.iter() {
+                if !builtin_addresses.contains_key(builtin) {
+                    builtin_addresses.insert(
+                        builtin.clone(),
+                        hirsel_core_ir::builtin_address(builtin).expect("admitted builtin"),
+                    );
                 }
             }
             let values: Vec<_> = constant_slots.into_iter().zip(values).collect();
@@ -440,22 +515,12 @@ impl VerifiedRelease {
                 identity,
                 AssemblyUnit {
                     code,
-                    dependencies: member
-                        .slots
-                        .iter()
-                        .filter_map(|binding| match binding {
-                            Binding::External(address) => Some(*address),
-                            Binding::Internal(i) => {
-                                Some(Group::member_address(self.group_hashes[index], *i))
-                            }
-                            _ => None,
-                        })
-                        .collect(),
+                    dependencies: Arc::clone(&row.dependencies),
                     module: module(admitted),
                     values,
                     annex,
-                    builtins,
-                    builtin_identities,
+                    builtins: row.builtins.clone(),
+                    builtin_identities: Arc::clone(&row.builtin_identities),
                     has_pack_exports,
                 },
             ));

@@ -259,7 +259,9 @@ impl VerifiedRelease {
         let _hold = source.hold_request();
         let mut export = self.serving(
             retained.is_some(),
-            retained.as_deref_mut().map(|link| &mut link.order),
+            retained
+                .as_deref_mut()
+                .map(|link| (&mut link.order, &mut link.projection)),
             |module| module,
         );
         let mut extra = crate::code_admission::ExportClosure {

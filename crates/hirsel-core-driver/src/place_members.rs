@@ -122,6 +122,7 @@ type Contracts = (Vec<(Identity, ContentHash)>, Arc<ViewContracts>);
 pub struct PlaceLink {
     pub(super) admission: crate::code_admission::DevFrames,
     pub(super) order: Vec<ContentHash>,
+    pub(super) projection: crate::code_admission::ProjectionRows,
     units: Vec<Product>,
     contracts: Option<Contracts>,
     support: FxHashMap<ContentHash, Member>,

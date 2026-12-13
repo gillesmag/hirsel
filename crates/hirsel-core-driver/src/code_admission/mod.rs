@@ -32,7 +32,9 @@ pub use hirsel_code_admission::{
 use hirsel_code_admission::{charge_rows, check_hash, check_recipe_hash, decode_rows};
 pub(crate) use types::BodySource;
 mod verdict;
-pub(crate) use verdict::{AdmittedAnnex, AdmittedModule, AssemblyUnit, ExportClosure};
+pub(crate) use verdict::{
+    AdmittedAnnex, AdmittedModule, AssemblyUnit, ExportClosure, ProjectionRows,
+};
 pub use verdict::{RuntimeRelease, Verdicts};
 #[cfg(test)]
 mod wf_laws;

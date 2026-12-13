@@ -70,8 +70,8 @@ fn runtime_place_projection_reads_each_selected_pack_once() {
                     values: Vec::new(),
                     annex: crate::code_admission::AdmittedAnnex::decoded(Arc::new(annex)),
                     builtins: Vec::new(),
-                    dependencies: Vec::new(),
-                    builtin_identities: Vec::new(),
+                    dependencies: Arc::from([]),
+                    builtin_identities: Arc::from([]),
                     has_pack_exports: false,
                 },
             );
@@ -139,7 +139,8 @@ fn runtime_place_projection_reads_each_selected_pack_once() {
     .unwrap();
     let loads = warm.source().pack_loads();
     let mut order = vec![bodies[2], ContentHash::default(), bodies[0]];
-    let mut export = warm.serving(true, Some(&mut order), |module| module);
+    let mut rows = crate::code_admission::ProjectionRows::default();
+    let mut export = warm.serving(true, Some((&mut order, &mut rows)), |module| module);
     assert_eq!(
         order,
         serving
@@ -220,3 +221,133 @@ fn f2 = n2 g1 extern
 fn f3 = n3 g1 extern
 fn f4 = n4 g1 extern
 "#;
+
+type Projected = (
+    Vec<(Identity, BodyRef, Vec<ContentHash>, Vec<u32>, Vec<Identity>)>,
+    BTreeMap<Identity, ContentHash>,
+);
+
+fn projected(export: ExportClosure<()>) -> Projected {
+    let units = export
+        .units
+        .into_iter()
+        .map(|(identity, unit)| {
+            (
+                identity,
+                unit.code,
+                unit.dependencies.to_vec(),
+                unit.builtins,
+                unit.builtin_identities.to_vec(),
+            )
+        })
+        .collect();
+    (units, Arc::unwrap_or_clone(export.addresses))
+}
+
+#[test]
+fn retained_projection_rows_project_each_edit_as_a_cold_projection_does() {
+    use crate::test_fixtures::admission::identity;
+    let dir = tempfile::tempdir().unwrap();
+    let store = CodeStore::new(dir.path());
+    let widen = Identity::plain(DefPath::core("float.widen"));
+    let version = hirsel_core_ir::address::builtin_semantics_number(&widen.definition).unwrap();
+    let uses = |names: &[&str]| {
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                format!(
+                    "inst n{n} = app@1/main/{name} [] []\nfn f{n} = n{n} g0 extern\n",
+                    n = i + 1
+                )
+            })
+            .collect::<String>()
+    };
+    let calls = |count: usize| {
+        (1..=count)
+            .map(|n| format!("call f{n} g0 ()\n"))
+            .collect::<String>()
+            + "return"
+    };
+    let publish = |fixture: &Fixture| {
+        for (key, bytes) in &fixture.objects {
+            store.put(key.kind, bytes).unwrap();
+        }
+        store
+            .put(ObjectKind::Recipe, &fixture.recipe.encode())
+            .unwrap()
+            .hash
+    };
+    let recipe = |leaf: &str, with_builtin: bool, misbound: bool| {
+        let mut fixture = Fixture::new("e");
+        let a = fixture.body("a", "()", "", leaf);
+        let a = fixture.group(&[(a, vec![])], 0);
+        let b = fixture.body("b", "()", &uses(&["c"]), &calls(1));
+        let c = fixture.body("c", "()", &uses(&["b"]), &calls(1));
+        let cycle = [
+            (b, vec![Binding::Internal(1)]),
+            (c, vec![Binding::Internal(0)]),
+        ];
+        let b = fixture.group(&cycle, 0);
+        let d = fixture.body("d", "()", &uses(&["a"]), &calls(1));
+        let d = fixture.group(&[(d, vec![Binding::External(a)])], 0);
+        let mut callees = vec!["b", "d"];
+        let mut slots = vec![
+            Binding::External(b),
+            Binding::External(if misbound { a } else { d }),
+        ];
+        if with_builtin {
+            let w = fixture.body("w", "()", "", "builtin_use core@1/float/widen\nreturn");
+            let w = fixture.group(&[(w, vec![Binding::Builtin(version)])], 0);
+            callees.push("w");
+            slots.push(Binding::External(w));
+        }
+        let e = fixture.body("e", "()", &uses(&callees), &calls(callees.len()));
+        fixture.recipe.exports[0].address = fixture.group(&[(e, slots)], 0);
+        publish(&fixture)
+    };
+    let admit = |root| {
+        crate::code_admission::admit_local(
+            hirsel_compiler_id::IDENTITY,
+            &store,
+            root,
+            &limits(),
+            &NativeSemantics,
+        )
+    };
+    let cold = |root| projected(admit(root).unwrap().serving(true, None, |_| ()));
+
+    let mut order = Vec::new();
+    let mut rows = crate::code_admission::ProjectionRows::default();
+    let mut warm = |root| {
+        let mut verified = admit(root).unwrap();
+        projected(verified.serving(true, Some((&mut order, &mut rows)), |_| ()))
+    };
+    let base = recipe("return", true, false);
+    let edited = recipe("v0: u64 = const 1\nreturn", true, false);
+    let dropped = recipe("v0: u64 = const 1\nreturn", false, false);
+    let refused = recipe("return", false, true);
+
+    let first = warm(base);
+    assert_eq!(first, cold(base));
+    assert!(first.0.iter().any(|unit| unit.4 == [widen.clone()]));
+    let d = first.0.iter().find(|unit| unit.0 == identity("d")).unwrap();
+    let a = first.1[&identity("a")];
+    assert_eq!(d.2, [a]);
+
+    let after_edit = warm(edited);
+    assert_eq!(after_edit, cold(edited));
+    let moved = after_edit
+        .0
+        .iter()
+        .find(|unit| unit.0 == identity("d"))
+        .unwrap();
+    assert_eq!(moved.1.body, d.1.body);
+    assert_ne!(moved.2, d.2);
+
+    assert_eq!(warm(dropped), cold(dropped));
+    let refusal = admit(refused).err().map(|e| e.to_string());
+    assert!(refusal.is_some());
+    assert_eq!(warm(base), cold(base));
+    assert_eq!(warm(edited), cold(edited));
+}
