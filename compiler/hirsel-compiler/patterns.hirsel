@@ -85,8 +85,6 @@ fn pattern_token(m: source.syntax.Module, p: source.syntax.PatId) -> u32 {
     }
 }
 
-// The tag of the variant named `n`, of unit `q` when qualified, in sum, `Option` or
-// `Result` type `t`.
 fn ctor_tag(m: source.syntax.Module, c: check.Ctx, q: u32, n: u32, t: u32) -> Option[u32] {
     if int.widen(t) < types.FIRST_COMPOSITE {
         return None
@@ -121,7 +119,6 @@ fn ctor_tag(m: source.syntax.Module, c: check.Ctx, q: u32, n: u32, t: u32) -> Op
     }
 }
 
-// Type pattern `p` against a value of `ty`, binding its names in the current scope.
 fn pattern(
     m: source.syntax.Module,
     mut c: check.Ctx,
@@ -289,16 +286,12 @@ fn pattern(
     Ok(())
 }
 
-// Whether pattern `p` matches every value of its type.
 fn total(m: source.syntax.Module, c: check.Ctx, p: source.syntax.PatId) -> bool {
     let mut one: List[source.syntax.PatId] = list.new()
     list.push(mut one, p)
     covers(m, c, one, c.pat_ty[int.widen(p.index)])
 }
 
-// Whether every value of `ty` matches one of patterns `rows`. Conservative: a payload of
-// several fields is covered by a row whose fields are all total, or by rows that differ
-// in one field only, all others total.
 fn covers(m: source.syntax.Module, c: check.Ctx, rows: List[source.syntax.PatId], ty: u32) -> bool {
     let mut flat: List[source.syntax.PatId] = list.new()
     for i in 0u64 .. list.len(rows) {
@@ -334,7 +327,6 @@ fn covers(m: source.syntax.Module, c: check.Ctx, rows: List[source.syntax.PatId]
     }
     for tag in 0u32 .. count {
         let width = list.len(types.payload(m, c.tys, c.field_ty, ty, tag))
-        // Per row of this tag, the pattern of each payload field, or NONE when total.
         let mut cells: List[u32] = list.new()
         let mut found = 0u64
         for i in 0u64 .. list.len(flat) {
@@ -417,8 +409,6 @@ fn flatten(
     }
 }
 
-// A variant constructor `n(args)` or a bare `n`, of unit `module` when qualified: of an
-// `Option` or `Result` context, of the sum type expected, or of a sum of the unit.
 pub fn variant(
     m: source.syntax.Module,
     mut c: check.Ctx,
@@ -524,8 +514,6 @@ pub fn variant(
     Ok(Some(ty))
 }
 
-// The arguments of a variant constructor: its payload in order, each unlabelled or
-// labelled with its field's name.
 fn payload_args(
     m: source.syntax.Module,
     mut c: check.Ctx,

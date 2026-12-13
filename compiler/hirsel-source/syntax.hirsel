@@ -114,12 +114,8 @@ pub type Expr: key =
     | Continue(token: u32)
     | Try(value: ExprId, token: u32)
     | TryMap(value: ExprId, param: u32, mapper: ExprId, token: u32)
-    // Arms are a range of `Module.arms`.
     | Match(subject: ExprId, arms: Range, token: u32)
-    // A list literal; its items are a range of `Module.args`.
     | Elements(items: Range, token: u32)
-    // An interpolated string; its fields are a range of `Module.args`, each labelled with
-    // its FORMAT_SPEC token or NO_TOKEN.
     | Format(fields: Range, token: u32)
 
 /// A pattern. A bare name is `Bind`; the checker reads it as a variant when the matched
@@ -369,7 +365,6 @@ fn name(mut p: Parser) -> Result[u32, Fault] {
     Ok(t)
 }
 
-// A record field, payload, label or field access name: a name or a keyword.
 fn member_name(mut p: Parser) -> Result[u32, Fault] {
     if !kind_is(p, lex.IDENT) && !kind_is(p, lex.KEYWORD) {
         return Error(refuse(p, EXPECTED_NAME))
@@ -389,7 +384,6 @@ fn push_type(mut p: Parser, take t: TypeExpr) -> TypeId {
     id
 }
 
-// A type: `()`, a name or a dotted path, with bracketed type arguments.
 fn type_expr(mut p: Parser) -> Result[TypeId, Fault] {
     if kind_is(p, lex.LPAREN) {
         let at = here(p)
@@ -820,8 +814,6 @@ fn else_branch(mut p: Parser) -> Result[Option[ExprId], Fault] {
     ))
 }
 
-// `if let pattern = value [&& guard] { yes } [else no]`, read as
-// `match value { pattern [if guard] => { yes }, _ => no or {} }`.
 fn if_let(mut p: Parser, at: u32) -> Result[ExprId, Fault] {
     p.at += 1
     let pattern = pattern(mut p)?
@@ -849,8 +841,6 @@ fn if_let(mut p: Parser, at: u32) -> Result[ExprId, Fault] {
     Ok(push(mut p, Match(subject: value, arms: Range(start: start, len: 2), token: at)))
 }
 
-// `while let pattern = value { body }`, read as
-// `loop { match value { pattern => { body }, _ => break } }`.
 fn while_let(mut p: Parser, at: u32) -> Result[ExprId, Fault] {
     p.at += 1
     enter(mut p)?
@@ -893,7 +883,6 @@ fn push_pattern(mut p: Parser, take x: Pattern) -> PatId {
     id
 }
 
-// `[items]`: a list literal.
 fn format(mut p: Parser) -> Result[ExprId, Fault] {
     let at = here(p)
     enter(mut p)?
@@ -953,7 +942,6 @@ fn elements(mut p: Parser) -> Result[ExprId, Fault] {
     ))
 }
 
-// `match subject { pattern [if guard] => body, .. }`; arms end at a comma or a line end.
 fn match_expr(mut p: Parser) -> Result[ExprId, Fault] {
     let at = here(p)
     p.at += 1
@@ -994,7 +982,6 @@ fn match_expr(mut p: Parser) -> Result[ExprId, Fault] {
     ))
 }
 
-// A pattern: alternatives separated by `|`.
 fn pattern(mut p: Parser) -> Result[PatId, Fault] {
     enter(mut p)?
     let first = pattern_atom(mut p)?
@@ -1160,7 +1147,6 @@ fn line_end(p: Parser) -> Result[(), Fault] {
     Error(refuse(p, EXPECTED_LINE_END))
 }
 
-// Whether the `let` at the cursor binds a pattern other than one name.
 fn pattern_let(p: Parser) -> bool {
     let mut i = p.at + 1
     if p.toks[i].kind == lex.KEYWORD && lex.spelled(p.src, p.toks[i].span, "mut") {
@@ -1174,8 +1160,6 @@ fn pattern_let(p: Parser) -> bool {
     k == lex.LPAREN || k == lex.DOT
 }
 
-// `let pattern = value [else { otherwise }]` and the rest of its block, read as
-// `match value { pattern => { rest }, _ => { otherwise } }`, the whole the block's tail.
 fn pattern_binding(mut p: Parser, at: u32) -> Result[ExprId, Fault] {
     let token = here(p)
     p.at += 1
@@ -1268,7 +1252,6 @@ fn block(mut p: Parser) -> Result[ExprId, Fault] {
     block_rest(mut p, at)
 }
 
-// The statements of a block through its closing brace, the opening one at `at`.
 fn block_rest(mut p: Parser, at: u32) -> Result[ExprId, Fault] {
     enter(mut p)?
     let mut items: List[Stmt] = list.new()
@@ -1408,9 +1391,6 @@ type Items {
     aliases: List[Alias]
 }
 
-// `type Name [: marker + ..]` then `{ field: Type, .. }` for a record, or `=` then
-// variants for a sum or one type for an alias. Two or more `|`-separated variants, or one
-// name followed by `(`, make a sum; a line that starts with `|` continues the variants.
 fn type_item(mut p: Parser, public: bool, unit: u32, mut out: Items) -> Result[(), Fault] {
     p.at += 1
     let n = name(mut p)?
@@ -1474,7 +1454,6 @@ fn variants(mut p: Parser) -> Result[(), Fault] {
     Ok(())
 }
 
-// `Name [( [member-name :] Type, .. )]`.
 fn variant(mut p: Parser) -> Result[(), Fault] {
     let n = name(mut p)?
     let start: u32 = int.narrow(list.len(p.fields))
@@ -1501,7 +1480,6 @@ fn variant(mut p: Parser) -> Result[(), Fault] {
     Ok(())
 }
 
-// A record's `{ field: Type, .. }`.
 fn record(mut p: Parser, n: u32, public: bool, unit: u32, key: bool) -> Result[Record, Fault] {
     p.at += 1
     let start: u32 = int.narrow(list.len(p.fields))

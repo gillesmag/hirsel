@@ -216,7 +216,6 @@ pub fn tags(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> u32 {
     }
 }
 
-// Whether `==` applies to `t` and compares its words alone: a key type with no list inside.
 pub fn plain(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t: u32) -> bool {
     if is_integer(t) || t == BOOL || t == UNIT || t == EXIT {
         return true
@@ -253,8 +252,6 @@ pub fn plain(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t
     }
 }
 
-// Whether a value of `t` holds a value of `t` within `depth` levels: a type that contains
-// itself has no size.
 pub fn sized(
     m: source.syntax.Module,
     tys: List[TypeRow],

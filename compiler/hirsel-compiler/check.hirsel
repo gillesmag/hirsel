@@ -31,12 +31,10 @@ pub const NARROW: u8 = 9
 
 pub const WRITE_BYTES: u8 = 10
 
-// A variant of a sum, `Option` or `Result`; `target` is its tag.
 pub const VARIANT: u8 = 11
 
 pub const EXIT_VALUE: u8 = 12
 
-// `int.checked_add`, `int.checked_sub` or `int.checked_mul`; `target` is the operator.
 pub const CHECKED: u8 = 13
 
 pub type Signature {
@@ -104,7 +102,6 @@ pub type Ctx {
     pat_target: List[u32],
     pat_bits: List[u64],
     pat_field: List[u32],
-    // Per alias: 0 unresolved, 1 being resolved.
     alias_state: List[u8],
     result: u32,
     unit: u32,
@@ -205,7 +202,6 @@ fn alias_in(m: source.syntax.Module, unit: u32, t: u32) -> Option[u32] {
     None
 }
 
-// The tag of the variant of sum `x` named by token `t`.
 pub fn tag_in(m: source.syntax.Module, x: u32, t: u32) -> Option[u32] {
     let vs = m.sums[int.widen(x)].variants
     for i in 0u32 .. vs.len {
@@ -243,7 +239,6 @@ fn type_args(m: source.syntax.Module, r: source.syntax.Range) -> List[source.syn
     out
 }
 
-// The type item named by token `n` in unit `u`: a record, a sum or an alias.
 fn type_item(
     m: source.syntax.Module,
     mut c: Ctx,
@@ -599,7 +594,6 @@ fn literal(
     Ok(ty)
 }
 
-// The type and word of integer literal token `t`, unsuffixed ones taking `want`.
 pub fn integer_bits(
     m: source.syntax.Module,
     c: Ctx,
@@ -1507,7 +1501,6 @@ fn intrinsic(
     Error(refuse(m, n, "unknown function"))
 }
 
-// The local an assignment target names: a local, or a field of one, at any depth.
 fn assigned(m: source.syntax.Module, x: source.syntax.ExprId) -> Option[u32] {
     match source.syntax.expr(m, x) {
         Name(token: n) => Some(n),
@@ -1593,7 +1586,6 @@ fn block(
     Ok(out)
 }
 
-// Refuse two type items of one unit with one name.
 fn type_names(m: source.syntax.Module) -> Result[(), Refusal] {
     let mut units: List[u32] = list.new()
     let mut names: List[u32] = list.new()
@@ -1619,7 +1611,6 @@ fn type_names(m: source.syntax.Module) -> Result[(), Refusal] {
     Ok(())
 }
 
-// Resolve the field types of a record or variant payload; labelled fields are named once.
 fn fields(
     m: source.syntax.Module,
     mut c: Ctx,
