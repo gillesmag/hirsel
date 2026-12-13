@@ -32,6 +32,8 @@ mod image_unit;
 pub mod installation;
 #[cfg(test)]
 use hirsel_test_platform::loopback;
+mod codec_schema;
+pub mod entry_binding;
 mod pass_facts;
 pub mod product;
 pub mod resident_link;
@@ -170,8 +172,8 @@ pub struct CheckProduct {
     pub image: Option<Arc<CoreImage>>,
     prepared_image: Option<ContentHash>,
     pub(crate) library: Option<Arc<hirsel_core_front::Library>>,
-    native_entry: Option<native::EntryBinding>,
-    test_entries: BTreeMap<DefPath, Result<native::EntryDecl, String>>,
+    native_entry: Option<entry_binding::EntryBinding>,
+    test_entries: BTreeMap<DefPath, Result<entry_binding::EntryDecl, String>>,
     tripwire_inventory: Arc<hirsel_core_ir::law::Tripwires>,
     fail_calls: Arc<BTreeMap<DefPath, Vec<(u32, u32)>>>,
     tripwires: Arc<std::sync::OnceLock<Result<Arc<hirsel_core_ir::law::Tripwires>, String>>>,

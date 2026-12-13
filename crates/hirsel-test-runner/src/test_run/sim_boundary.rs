@@ -1,5 +1,6 @@
 use super::SEED_ENV;
-use hirsel_core_driver::native::{EntryDecl, EntryProvider};
+use hirsel_core_driver::entry_binding::EntryDecl;
+use hirsel_core_driver::native::EntryProvider;
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop, Reachable};
 use hirsel_core_ids::launch::{GrantKind, SIM_DIR_SLOT, SIM_FS_SLOT};
 use hirsel_pkg::grant::{SimClock, SimFs, SimNet, SimRandom, SimTelemetry};

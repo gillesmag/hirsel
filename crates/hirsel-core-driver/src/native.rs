@@ -14,11 +14,9 @@ mod atom_executable;
 #[path = "entry_cleanup.rs"]
 mod cleanup;
 mod entry_binding;
-pub use entry_binding::EntryDecl;
+use crate::entry_binding::EntryDecl;
 use entry_binding::{ENTRY_SCHEMA, EntryRecord, entry_abi, entry_record};
-pub(crate) use entry_binding::{
-    EntryAbi, EntryBinding, bind_entry, bound_entry_abi, cleanup_identity,
-};
+pub(crate) use entry_binding::{EntryAbi, bound_entry_abi, cleanup_identity};
 #[path = "native_link.rs"]
 mod link;
 #[path = "link_input.rs"]

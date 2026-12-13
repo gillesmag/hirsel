@@ -70,7 +70,7 @@ pub fn revisions(reached: &Reachable<'_>) -> Result<BTreeMap<Identity, ContentHa
 pub fn header<'p>(product: &'p CheckProduct, path: &DefPath) -> Option<&'p crate::Header> {
     product.headers.get(path)
 }
-pub fn entry_decl(product: &CheckProduct) -> &crate::native::EntryDecl {
+pub fn entry_decl(product: &CheckProduct) -> &crate::entry_binding::EntryDecl {
     product.native_entry.as_ref().unwrap().1.as_ref().unwrap()
 }
 pub fn image_inputs(image: &CoreImage) -> io::Result<hirsel_core_resolve::CorpusManifest> {

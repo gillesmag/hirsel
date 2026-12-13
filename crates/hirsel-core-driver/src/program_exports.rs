@@ -262,7 +262,7 @@ pub(crate) fn check(
         .map(|path| placement(product, path))
         .transpose()?
         .flatten();
-    product.native_entry = entry.map(|e| crate::native::bind_entry(program, e, false));
+    product.native_entry = entry.map(|e| crate::entry_binding::bind_entry(program, e, false));
     let mut fail_calls = BTreeMap::new();
     product.tripwire_inventory = Arc::new(program.tripwires(|path, calls| {
         fail_calls.insert(path.clone(), calls);
@@ -276,7 +276,7 @@ pub(crate) fn check(
         }
         if program.fns[f].is_test {
             let path = program.fns[f].path.clone();
-            let (path, decl) = crate::native::bind_entry(program, &path, true);
+            let (path, decl) = crate::entry_binding::bind_entry(program, &path, true);
             product.test_entries.insert(path, decl);
         }
     }

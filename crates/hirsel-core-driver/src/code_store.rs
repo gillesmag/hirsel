@@ -319,9 +319,7 @@ impl CodeStore {
     }
 
     pub fn path(&self, kind: ObjectKind, hash: ContentHash) -> PathBuf {
-        self.root
-            .join(directory(kind))
-            .join(crate::native::selection(hash))
+        self.root.join(directory(kind)).join(hash.to_string())
     }
 
     /// The `kind` object named `hash`: a cache store's whole pack entry, a
@@ -450,7 +448,7 @@ impl CodeStore {
             for row in fs::read_dir(&directory)? {
                 let row = row?;
                 if let Some(name) = row.file_name().to_str()
-                    && let Ok(hash) = crate::native::recipe_build::parse_root(name)
+                    && let Some(hash) = hirsel_core_ids::hex::decode_lower_32(name).map(ContentHash)
                     && !keep(kind, hash)
                     && row.metadata()?.modified()? < floor
                 {

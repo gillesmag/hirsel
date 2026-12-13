@@ -1,13 +1,17 @@
 //! The value schema consumed by the SDK and the checked functions that implement it.
-use super::*;
+use hirsel_core_front::Program;
 use hirsel_core_front::{DeclBody, DeclId, Local, Repr, TyId, TyKind, TyRead};
+use hirsel_core_ids::DefPath;
+use hirsel_core_ir::Identity;
 use hirsel_core_layout::Scalar;
 use hirsel_core_materialize::Resolver;
+use hirsel_sdk::Schema;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 const NOT_CODEC: &str = "is not declared codec";
 
-pub(super) fn refused(name: &str, why: &str) -> String {
+pub(crate) fn refused(name: &str, why: &str) -> String {
     if why == NOT_CODEC {
         format!("{name} {why}")
     } else {
@@ -15,7 +19,7 @@ pub(super) fn refused(name: &str, why: &str) -> String {
     }
 }
 
-pub(super) fn checked(
+pub(crate) fn checked(
     program: &Program<'_>,
     ty: TyId,
     codecs: &mut BTreeSet<Identity>,
@@ -46,7 +50,7 @@ pub(crate) fn hub_schemas(
 
 /// The frame an open returns: nothing, or `Result[(), E]` for an open that
 /// returns `Result[S, E]`. The state itself never crosses the boundary.
-pub(super) fn opened(
+pub(crate) fn opened(
     program: &Program<'_>,
     error: Option<(DeclId, TyId)>,
     codecs: &mut BTreeSet<Identity>,

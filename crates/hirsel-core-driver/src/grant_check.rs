@@ -151,7 +151,7 @@ fn check_entry(
     product: &CheckProduct,
     p: &Program<'_>,
     entry_path: &DefPath,
-    decl: &crate::native::EntryDecl,
+    decl: &crate::entry_binding::EntryDecl,
     grants: &Grants,
     fixtures: Option<&BTreeMap<String, String>>,
     auto_env: bool,

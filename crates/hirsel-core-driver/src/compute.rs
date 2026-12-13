@@ -9,8 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 mod calls;
-mod schema;
-pub(crate) use schema::hub_schemas;
+use crate::codec_schema as schema;
 mod signature;
 mod walk;
 

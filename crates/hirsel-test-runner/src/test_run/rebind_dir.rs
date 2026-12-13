@@ -1,5 +1,5 @@
 use super::slots::InheritedSlots;
-use hirsel_core_driver::{CheckProduct, native::EntryDecl};
+use hirsel_core_driver::{CheckProduct, entry_binding::EntryDecl};
 use hirsel_core_ids::{
     DefPath,
     launch::{INHERITED_SLOT, READ_ONLY_DIR_PREFIX, installed_dir_path, read_only_dir_path},

@@ -862,19 +862,9 @@ impl Publication {
 }
 
 pub fn parse_root(text: &str) -> Result<ContentHash, &'static str> {
-    const ERROR: &str = "recipe hash must contain 64 lowercase hexadecimal digits";
-    if text.len() != 64
-        || !text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err(ERROR);
-    }
-    let mut hash = [0; 32];
-    for (i, byte) in hash.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).map_err(|_| ERROR)?;
-    }
-    Ok(ContentHash(hash))
+    hirsel_core_ids::hex::decode_lower_32(text)
+        .map(ContentHash)
+        .ok_or("recipe hash must contain 64 lowercase hexadecimal digits")
 }
 
 #[cfg(any(test, feature = "native-test-fixtures"))]

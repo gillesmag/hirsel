@@ -231,7 +231,10 @@ impl CheckProduct {
     }
 
     /// The declaration-bound ABI for one discovered test.
-    pub fn test_entry(&self, test: &DefPath) -> Option<&Result<crate::native::EntryDecl, String>> {
+    pub fn test_entry(
+        &self,
+        test: &DefPath,
+    ) -> Option<&Result<crate::entry_binding::EntryDecl, String>> {
         self.test_entries.get(test)
     }
 
