@@ -540,8 +540,6 @@ on its host stack.
 ```hirsel
 fn depth(n: u64) -> u64 { if n == 0 { 0 } else { depth(n - 1) + 1 } }
 
-// Run depth(n) in an isolate. If this build refuses it for stack, retry once at half
-// the depth, and give up with 0 if that is refused too.
 fn depth_or_half(n: u64) -> u64 {
   match isolate(fn() -> u64 { depth(n) }) {
     Ok(Ok(d)) => d,

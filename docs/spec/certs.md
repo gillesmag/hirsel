@@ -29,7 +29,6 @@ pub type Budget: codec + key + send = Orders | Domain | NameSet | Failures
 pub type Deferred: codec + send { by: Budget, until_ms: u64 }
 pub type State: codec + send = Absent | Valid | Renewing(u32, u64) | Held(Deferred) | Expired
 
-// The DNS-01 seam, one implementation per provider.
 pub type DnsApi: send = Route53(dns_route53.Provider) | Cloudflare(dns_cloudflare.Provider)
 pub type DnsProvider: send { api: DnsApi, carrier: Sender[DnsExchange], clock: Clock }
 pub type DnsError: codec + send = Declined(u16, String) | Garbled | Crowded | Unsigned | Unanswered
@@ -38,7 +37,6 @@ pub fn present(p: DnsProvider, name: String, value: String, until: Until) -> Res
 pub fn clear(p: DnsProvider, name: String, value: String, until: Until) -> Result[(), DnsError] waits
 pub fn lookup(p: DnsProvider, name: String, value: String, until: Until) -> Result[bool, DnsError] waits
 
-// The carrier (CERT-8): the one way a request leaves the Place.
 pub type Carried: codec + send = Replied(Reply) | Unsent | Doubt
 pub type Line: send { net: Net, clock: Clock, trust: Trust, wait_ms: u64 }
 pub const REPLY_MAX: u64 = 1048576

@@ -520,14 +520,12 @@ type Owners: send { owners: store.Target[String, u64], orgs: store.Table[u64, Or
 
 fn owner_of(mut out: store.Seed, mut reads: store.Lookup, env: Owners, grant: u64, take g: Grant) ->
     Result[(), store.Error] {
-    // one point read of the grant's org, as the store held it before this release
     let Some(org) = store.look_table(mut reads, env.orgs, g.org)? else {
         return Ok(())
     }
     store.emit(mut out, env.owners, org.owner, grant)
 }
 
-// Call after declaring "grants" and "orgs".
 fn declare_owners(mut d: store.Declare, grants: store.Table[u64, Grant], orgs: store.Table[u64, Org]) ->
     Result[store.Table[String, u64], store.Error] {
     let owners = store.seed_target(mut d, "owners", std.codec.key_string(), std.codec.of_u64())?
@@ -1011,13 +1009,12 @@ pub fn main(out: Stdout) -> Result[(), WriteError] waits {
 Capture two runs and query them:
 
 ```sh
-# Choose a logical root limit in bytes for your workload. This example uses 64 MiB.
 hirsel prof run . --release --set build.root_limit=67108864 --grant Stdout --pmu cycles,branch-misses --out run1.hprof
 hirsel prof run . --release --set build.root_limit=67108864 --grant Stdout --pmu cycles,branch-misses --out run2.hprof
-hirsel prof top run1.hprof --limit 10                          # hottest functions, per event
-hirsel prof annotate run1.hprof local/app@1/main/work          # periods and remarks by definition (or file:line)
-hirsel prof callers run1.hprof local/app@1/main/work           # who calls one definition
-hirsel prof diff run1.hprof run2.hprof                         # what a change moved
+hirsel prof top run1.hprof --limit 10
+hirsel prof annotate run1.hprof local/app@1/main/work
+hirsel prof callers run1.hprof local/app@1/main/work
+hirsel prof diff run1.hprof run2.hprof
 ```
 
 `top` names each row by its definition path, or by `file:line` for inlined code, and ranks by
@@ -1039,14 +1036,13 @@ Put one *access module* in your package. It is the only module that names the pr
 Each fence in this cookbook is a single module, so this one holds both sides. In your package the part above `module notes` is `access.hirsel`, and the entries call `access.can_edit`, `access.put` and so on.
 
 ```hirsel
-// ---- module access: the only module that names the tables or mints a proof ----
+// module access
 pub type SpaceId: codec + key + ordered { n: u64 }
 pub type DocId: codec + key + ordered { space: SpaceId, n: u64 }
 pub type Doc: codec { title: String, body: String, public: bool }
 pub type Role: codec + key + ordered = Viewer | Editor | Admin | Owner
 pub type Denied: codec = Forbidden | Unavailable
 
-// Operations: phantom markers, never values.
 pub type Read = Read()
 pub type Edit = Edit()
 
@@ -1078,7 +1074,6 @@ fn role(tx: store.Tx, t: Tables, p: Principal, s: SpaceId) -> Result[Option[Role
     Ok(store.fetch(tx, t.members, (s, clone(p.who.subject))) ?=> gone)
 }
 
-// Checks: each proof is anchored to the Principal, so it never outlives the entry call.
 pub fn can_read(tx: store.Tx, t: Tables, p: Principal, d: DocId) -> Result[OnDoc[Read], Denied] in p {
     if let Some(_) = role(tx, t, p, d.space)? { return Ok(OnDoc(id: d)) }
     match store.fetch(tx, t.docs, d) ?=> gone {
@@ -1101,7 +1096,6 @@ pub fn can_view_space(tx: store.Tx, t: Tables, p: Principal, s: SpaceId) -> Resu
 /// Edit implies Read: an explicit, free downgrade.
 pub fn read[Op](g: OnDoc[Op]) -> OnDoc[Read] in g { OnDoc(id: g.id) }
 
-// Guarded operations: every key comes from a proof, never from a separate argument.
 pub fn get(tx: store.Tx, t: Tables, g: OnDoc[Read]) -> Result[Option[Doc], Denied] {
     Ok(store.fetch(tx, t.docs, g.id) ?=> gone)
 }
@@ -1123,7 +1117,6 @@ pub fn slots() -> Result[runner.Slots[Tables], runner.RegisterError] {
     runner.table_slot("docs", code.describe(docs_table))
 }
 
-// Registration: the only place a Principal is minted.
 fn as_transact[A, R](mut tx: store.Tx, t: Tables, c: store.Caller, take a: A,
     f: StaticFn[fn(mut store.Tx, Tables, Principal, take A) -> Result[R, Denied]]) -> Result[R, Denied] {
     (code.callable(f))(mut tx, t, Principal(who: view c), take a)
@@ -1155,7 +1148,7 @@ pub fn trigger[A: codec, R: codec](f: StaticFn[fn(mut store.Tx, Tables, Principa
     runner.triggers.transact_via(f, run)
 }
 
-// ---- module notes: the application. Every body takes a Principal, never a Caller ----
+// module notes
 pub type Rename: codec { doc: DocId, title: String }
 pub type Browse: codec { space: SpaceId }
 
@@ -1276,7 +1269,6 @@ fn find(names: List[String], name: String) -> Option[u64] {
   None
 }
 
-// The return type supplies the expected list and element types.
 fn pair_of(take a: String, take b: String) -> List[String] {
   [take a, take b]
 }
@@ -1300,7 +1292,6 @@ fn binds_the_error_payload() -> Result[(), SetupError] {
     fail("a zero row was accepted")
   }
   assert(at == 1)
-  // Keep the real error: `?=> Parse` wraps the ParseError, and `?=> Rows` the RowError.
   let n: u64 = int.parse("12") ?=> Parse
   let sum = total([3, n]) ?=> Rows
   assert(sum == 15)
@@ -1373,7 +1364,6 @@ fn poll_set(
         if key == INBOX_KEY {
           inbox_ready = true
         }
-        // For a writer key, resume its pending write here.
         processed += 1
       },
       Error(TimedOut) => break,

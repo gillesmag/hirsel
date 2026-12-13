@@ -553,7 +553,7 @@ for a cut plan. The worker has no Put, Delete or List permission under this pref
 The controller's pack-pool GC also needs `PREFIX/packs/<fleet_tag>/*` and
 `PREFIX/cuts/<fleet_tag>/*` for listing, deleting and aborting uploads, and its cut stager
 reads and creates objects under `PREFIX/cuts/<fleet_tag>/*`: it copies a pinned cut there byte
-for byte. It is the only principal that lists or aborts pool uploads (G-124 D-36). Each
+for byte. It is the only principal that lists or aborts pool uploads. Each
 round, it marks what every pinned Place's head reaches inside that Place's pinned pool, and
 what every `Pinned` cut's staged copy reaches inside its tenant's pool. It deletes an
 unrooted pack, pending upload or rowless cut generation only after two sightings at least
@@ -1083,8 +1083,8 @@ post-send stall.
   approve; (4)
   `certs@1`'s prefix holds serving keys and account keys only as wrap blobs under the
   edge KEK (FLT-9), so bucket read access alone yields no key; (5) a restore of Place P
-  reads `PREFIX/place/<P>/`, the code prefix and its pinned pool and nothing else (9431 SPEC
-  §3.5, condition 2; G-124 D-35): its own read-only principal holds `s3:GetObject` on
+  reads `PREFIX/place/<P>/`, the code prefix and its pinned pool and nothing else: its own
+  read-only principal holds `s3:GetObject` on
   `PREFIX/place/<P>/*` and `PREFIX/code/*`, and on `<pool root>*` when P's pin names a pool
   (the root built from the pin under this Fleet's base, and no other custody's pool), and
   `s3:ListBucket` only under `PREFIX/place/<P>/`, with no write or delete anywhere, and
@@ -2431,7 +2431,7 @@ Three points reach below Fleet, and each slice that depends on one names it.
      zero deletes. With all proofs and the matching head, crash and redeliver the
      final order and observe one settlement.
 
-7. **Fork links (G-103 Slice 2).** The `s3` named grant (laws L1, L2); the Store
+7. **Fork links.** The `s3` named grant (laws L1, L2); the Store
    service's `journal_fork_links` with its pool and budget (L3: the fork-role terms equal
    the FLT-6 (6) table; L4: a `Found` link refuses a live slot's prefix, the stream root
    and the parent); the launcher offer and decision, the Catalog's `ServeFork` and the

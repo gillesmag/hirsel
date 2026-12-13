@@ -471,7 +471,7 @@ the render thread, which owns a `RoomPlayouts`, decodes there and samples each
 frame:
 
 ```ts
-// worker.ts: owns the link and never decodes a state.
+// worker.ts
 const api = bind(await Client.open({url}));
 api.room.modules.game.entries.arena(undefined, {
   onPeerState(peer, encoded, arrivalUs) {
@@ -483,7 +483,7 @@ api.room.modules.game.entries.arena(undefined, {
   onPeers(_peers, change) { if (change.left.length) postMessage({left: change.left}); },
 });
 
-// main.ts: owns playout and reads it from requestAnimationFrame.
+// main.ts
 import {RoomPlayouts} from './sdk/client/live.js';
 import {State0} from './hirsel/codec.js';
 const origin = Math.round(performance.timeOrigin * 1000);
@@ -1592,16 +1592,16 @@ import {load} from './index.js';
 const compute = await load(fetch('/compute.wasm'));          // compiles once
 
 const opened = compute.open.modules.doc.entries.restore(image, limits);      // Outcome<Result<Machine, Corrupt>>
-const doc = opened.value.value;                              // a Machine: its own instance
+const doc = opened.value.value;
 
 const receipt = doc.step.modules.doc.entries.apply(edit, limits);            // Outcome<Result<Receipt, Refusal>>
 const win     = doc.view.modules.doc.entries.window({from: 0n, to: 4096n}, limits);
-const n       = doc.rawInto.view.modules.doc.entries.snapshot(dest, frame, limits);   // bytes written
-doc.held;        // bigint: held bytes at rest
-doc.retired;     // true after a failed step, a run stop or an engine fault
-doc.close();     // discards the state
+const n       = doc.rawInto.view.modules.doc.entries.snapshot(dest, frame, limits);
+doc.held;
+doc.retired;
+doc.close();
 
-compute.call.modules.doc.entries.digest(bytes, limits);                      // a call entry
+compute.call.modules.doc.entries.digest(bytes, limits);
 ```
 
 | Member | Meaning |

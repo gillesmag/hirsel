@@ -5480,7 +5480,7 @@ pub type Step = Need(u64) | Done(Header, u64)  // total bytes needed so far; or 
 pub type Config: shareable + send { trusted: List[net.Prefix], header_max: u64, header_ms: u64 }
 
 pub fn config(trusted: List[net.Prefix], header_max: u64, header_ms: u64) -> Result[Config, ()]
-pub fn step(b: Bytes, header_max: u64) -> Result[Step, Refusal] noalloc  // sans-IO; slice U6
+pub fn step(b: Bytes, header_max: u64) -> Result[Step, Refusal] noalloc
 pub fn accept(take s: Socket, peer: Addr, c: Config, time: Clock, accepted_ns: u64) -> Result[(Socket, Header), Refusal] waits
 ```
 

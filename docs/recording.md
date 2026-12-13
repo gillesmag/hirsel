@@ -533,7 +533,6 @@ replay reproduces the recorded output byte for byte and leaves the edited file a
 prints the sum of the lengths of the files in `inputs`:
 
 ```hirsel
-// Prints the sum of the lengths of the files in `inputs`.
 const FAILED: Exit = Exit(status: 1u8)
 
 pub fn main(out: Stdout, inputs: Dir) -> Result[(), Exit] waits {

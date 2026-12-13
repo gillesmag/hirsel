@@ -290,7 +290,6 @@ Failure positions are available in either mode.
 
 ```sh
 hirsel build app --release --set build.root_limit=1048576 -o hello
-# When main takes Dir and Stdout parameters (see Primer §11):
 hirsel run app --dir . --grant Stdout -- input.txt normal
 ```
 
@@ -341,7 +340,6 @@ file may hold bearer tokens and other credentials, so choose a path that does
 not exist yet.
 
 ```sh
-# When app's main takes Dir and Stdout parameters:
 hirsel run app --record session.tape --dir inputs --grant Stdout -- input.json
 hirsel tape replay app --tape session.tape
 HIRSEL_TAPE_KEY_FILE=/private/tape.key hirsel tape export session.tape --out session.sealed

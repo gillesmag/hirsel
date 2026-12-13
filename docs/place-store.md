@@ -112,7 +112,6 @@ fn declare_orders(mut d: store.Declare) -> Result[(store.SeqTable[Order], store.
 A disk-backed (`Directory` or `Bucket`) table, log or index can exceed RAM by switching its residency on `main`:
 
 ```hirsel
-// Set a collection to Tiered residency in a schema commit on main.
 fn promote_to_tiered(mut db: store.Db, collection_id: u32) -> Result[(), store.Error] waits {
     store.set_residency(mut db, collection_id, Tiered)
 }
