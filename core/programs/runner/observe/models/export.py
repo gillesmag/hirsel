@@ -202,8 +202,8 @@ def blob(b):
 
 
 def batch(version, rows=(), complete=(), outcome=False, reset=False):
-    # Frame::Batch(u64, Server, u64, List[Group], List[Done], List[LocalDone])
-    # Frame::Reset(u64, Server, u64, List[Done], List[LocalDone])
+    # Frame::Batch(u64, Server, u64, List[Group], List[Done], List[LocalDone], List[QueueReply], Option[CallCredit])
+    # Frame::Reset(u64, Server, u64, List[Done], List[LocalDone], List[QueueReply])
     data = u32(8 if reset else 6) + struct.pack('<Q', version) + u32(0) + struct.pack('<Q', 0)
     if not reset:
         by_sub = {}
@@ -236,7 +236,8 @@ def batch(version, rows=(), complete=(), outcome=False, reset=False):
     if outcome:
         payload = struct.pack('<IQ', 0, 0)
         data += struct.pack('<QQQ', 0, 0, 0) + u32(0) + blob(payload)
-    data += u32(0)
+    # Empty LocalDone and QueueReply lists; a Batch also carries no CallCredit.
+    data += u32(0) + u32(0) + (b'' if reset else u32(0))
     return list(data)
 
 
