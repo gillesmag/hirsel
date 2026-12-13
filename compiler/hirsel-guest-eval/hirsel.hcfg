@@ -1,0 +1,25 @@
+pkg_v1.Package(
+    name: "hirsel.ai/guest_eval",
+    min_hirsel: "0.6.0",
+    version: "1.0.0",
+    charge: ChargeV1,
+    sources: [
+        ("meter.hirsel", "meter"),
+        ("exec.hirsel", "exec"),
+        ("guest.hirsel", "guest"),
+        ("validate.hirsel", "validate"),
+    ],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        (
+            "source",
+            Path(package: "hirsel.ai/source", major: 1, path: "../hirsel-source", authority: []),
+        ),
+    ],
+    tests: Some(Tests(
+        sources: [("eval_laws.hirsel", "eval_laws"), ("validate_laws.hirsel", "validate_laws")],
+        root_limit: Some(67108864),
+        grants: [],
+        runs: [],
+    )),
+)

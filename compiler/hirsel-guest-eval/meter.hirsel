@@ -1,0 +1,111 @@
+// The one CPU-independent logical charge of the shared evaluator and the HCFG
+// reader. Nothing in this package debits a task. Each operation returns
+// the logical steps it spent and the ordered scratch admissions it needs; the
+// runtime settles those once, on its own payer, with its own stop precedence.
+// The library's own work (Hirsel steps, host allocations) is the separate
+// context's and never reaches the guest a second time.
+
+/// A logical step account. `spent <= limit` always holds.
+pub type Steps: send {
+    limit: u64,
+    spent: u64,
+}
+
+/// A logical byte account for live workspace. `used <= cap` always holds and
+/// `peak` is the most it ever held.
+pub type Workspace: send {
+    cap: u64,
+    used: u64,
+    peak: u64,
+}
+
+/// The live activations of one evaluation, the root included (HCFG-VALIDATE-1).
+pub const ACTIVATIONS: u64 = 64
+
+pub fn steps(limit: u64) -> Steps noalloc {
+    Steps(limit: limit, spent: 0)
+}
+
+pub fn left(s: Steps) -> u64 noalloc {
+    s.limit - s.spent
+}
+
+/// Debit `n` steps. Admitted exactly when `n` fits what is left. A refused debit
+/// exhausts the account, so a stop always reports the whole limit as spent.
+pub fn debit(mut s: Steps, n: u64) -> bool noalloc {
+    if n > s.limit - s.spent {
+        s.spent = s.limit
+        return false
+    }
+    s.spent += n
+    true
+}
+
+pub fn workspace(cap: u64) -> Workspace noalloc {
+    Workspace(cap: cap, used: 0, peak: 0)
+}
+
+/// Reserve `n` bytes. Admitted exactly when `n` fits what is free. A refused
+/// reservation changes nothing.
+pub fn reserve(mut b: Workspace, n: u64) -> bool noalloc {
+    if n > b.cap - b.used {
+        return false
+    }
+    b.used += n
+    if b.used > b.peak {
+        b.peak = b.used
+    }
+    true
+}
+
+/// Release `n` bytes a reservation admitted.
+pub fn release(mut b: Workspace, n: u64) noalloc {
+    b.used -= n
+}
+
+/// `n` rounded up to a multiple of 8 (charge-v1 `round8`), or `None` past 2^64 - 1.
+pub fn round8(n: u64) -> Option[u64] noalloc {
+    match int.checked_add(n, 7u64) {
+        Some(m) => Some(m - m % 8),
+        None => None,
+    }
+}
+
+/// charge-v1 storage of a sequence of `count` elements of logical size `size`.
+pub fn seq(count: u64, size: u64) -> Option[u64] noalloc {
+    match int.checked_mul(count, size) {
+        Some(n) => round8(n),
+        None => None,
+    }
+}
+
+/// The work of opening a witness of `witness` bytes and scanning an admitted
+/// document of `input` bytes. A document over its input limit is refused
+/// before it is scanned, so its bytes cost nothing. The sum saturates.
+pub fn decode_steps(witness: u64, input: u64, input_limit: u64) -> u64 noalloc {
+    let source = if input <= input_limit {
+        input
+    } else {
+        0
+    }
+    let opened = witness / 32
+        + if witness % 32 == 0 {
+            0
+        } else {
+            1
+        }
+    match int.checked_add(opened, source) {
+        Some(n) if n < 18446744073709551615 => n + 1,
+        _ => 18446744073709551615,
+    }
+}
+
+/// Temporary storage for opening a witness of `witness` bytes, independent of
+/// the engine.
+pub fn witness_scratch(witness: u64) -> u64 noalloc {
+    if witness > 1152921504606846975 {
+        18446744073709551615
+    } else {
+        witness * 16
+    }
+}

@@ -1,0 +1,471 @@
+// Limit, error and cancellation laws of runtime HCFG validation over the shared
+// `hirsel.ai/source` reader. Every expected count and origin is derived by hand
+// from the document text, the reader's node and depth definitions and the
+// accounting in validate.hirsel, never from a run.
+
+const ENCODING: u64 = 100
+
+/// ceil(ENCODING / 32): the witness-opening part of every decode charge.
+const OPENED: u64 = 4
+
+const LOTS: u64 = 1048576
+
+fn never(_: u64) -> bool {
+    false
+}
+
+fn b(s: String) -> Bytes {
+    let mut out: Bytes = list.new()
+    list.append(mut out, string.as_bytes(s))
+    out
+}
+
+fn field(take name: String, shape: u32) -> validate.Field {
+    validate.Field(name: name, shape: shape)
+}
+
+fn roomy() -> validate.Limits {
+    validate.Limits(
+        input_bytes: LOTS,
+        depth: LOTS,
+        nodes: LOTS,
+        collection: LOTS,
+        decoded_bytes: LOTS,
+        comparison_bytes: LOTS,
+        diagnostics: LOTS,
+        validation_steps: LOTS,
+        validation_bytes: LOTS,
+    )
+}
+
+fn with(kind: validate.LimitKind, n: u64) -> validate.Limits {
+    let mut l = roomy()
+    match kind {
+        InputBytes => {
+            l.input_bytes = n
+        },
+        Depth => {
+            l.depth = n
+        },
+        Nodes => {
+            l.nodes = n
+        },
+        Collection => {
+            l.collection = n
+        },
+        DecodedBytes => {
+            l.decoded_bytes = n
+        },
+        ComparisonBytes => {
+            l.comparison_bytes = n
+        },
+        Diagnostics => {
+            l.diagnostics = n
+        },
+        ValidationSteps => {
+            l.validation_steps = n
+        },
+        ValidationBytes => {
+            l.validation_bytes = n
+        },
+    }
+    l
+}
+
+/// `app.Server(port: U64, name: Str, tags: List[Str], env: Map[U64], tls: Option[Bool])`.
+fn server() -> validate.Witness {
+    validate.Witness(
+        schema: validate.Schema(
+            module: "app",
+            root: 0,
+            shapes: [U64, Str, Bool, ListOf(1), MapOf(0), OptionOf(2)],
+            records: [
+                validate.Record(
+                    name: "Server",
+                    fields: [
+                        field("port", 0),
+                        field("name", 1),
+                        field("tags", 3),
+                        field("env", 4),
+                        field("tls", 5),
+                    ],
+                    hook: None,
+                ),
+            ],
+        ),
+        rules: exec.Program(functions: list.new(), revision: 1),
+        encoding: ENCODING,
+    )
+}
+
+const DOC: String = "app.Server(port: 80, name: \"ab\", tags: [\"x\", \"yz\"], env: [(\"k\", 1)])"
+
+fn run(w: validate.Witness, limits: validate.Limits, text: String) -> validate.Report {
+    validate.validate(w, limits, b(text), never)
+}
+
+/// The span of the `nth` occurrence of `needle` in `text`, found by byte search.
+fn find(text: String, needle: String, nth: u64) -> source.lex.Span {
+    let src = string.as_bytes(text)
+    let pat = string.as_bytes(needle)
+    let m = list.len(pat)
+    let mut seen: u64 = 0
+    let mut i: u64 = 0
+    while i + m <= list.len(src) {
+        let mut same = true
+        let mut j: u64 = 0
+        while j < m {
+            if src[i + j] != pat[j] {
+                same = false
+                break
+            }
+            j += 1
+        }
+        if same {
+            if seen == nth {
+                return source.lex.span(i, i + m)
+            }
+            seen += 1
+        }
+        i += 1
+    }
+    fail("needle not found")
+}
+
+fn issue(
+    r: validate.Report,
+    k: u64,
+    code: validate.Code,
+    primary: source.lex.Span,
+    related: Option[source.lex.Span],
+) -> bool {
+    k < list.len(r.issues)
+        && r.issues[k].code == code
+        && r.issues[k].primary == primary
+        && r.issues[k].related == related
+}
+
+fn boundary(kind: validate.LimitKind, need: u64) -> bool {
+    let less = run(server(), with(kind, need - 1), DOC)
+    let exact = run(server(), with(kind, need), DOC)
+    let more = run(server(), with(kind, need + 1), DOC)
+    less.verdict == Limit(kind) && exact.verdict == Valid && more.verdict == Valid
+}
+
+/// bug: The input, node or depth budget handed to the reader, or a limit
+/// this module enforces, admits one unit too many or too few, or charges a
+/// byte or comparison twice or never.
+/// oracle: hand counts over DOC. Nodes (reader rows): root 1, port and name
+/// 2 each, tags labelled + list + 2 = 4, env labelled + list + pair + 2 = 5,
+/// so 14. Depth (open delimiters): root, env's list and its pair = 3.
+/// Collection: Server declares 5 fields. Decoded: 8 + 2 + (1 + 2) + (1 + 8)
+/// = 22. Comparisons: port 5, name 10, tags 15, env 16, one key 0 = 46.
+@test
+fn limits_one_less_exact_one_more() -> Result[(), ()] {
+    assert(boundary(InputBytes, string.byte_len(DOC)))
+    assert(boundary(Nodes, 14))
+    assert(boundary(Depth, 3))
+    assert(boundary(Collection, 5))
+    assert(boundary(DecodedBytes, 22))
+    assert(boundary(ComparisonBytes, 46))
+    Ok(())
+}
+
+/// bug: The decode charge counts a refused document's bytes, drops the
+/// witness opening, or scratch rows are admitted out of order or mispriced.
+/// oracle: steps = ceil(100 / 32) + input + 1, input counted only when
+/// admitted; rows = witness 100 * 16, node table 128 * (input + 1), Server
+/// 5 * 128 + 4 * 48, tags 2 * 96, env 1 * 96, in entry order.
+@test
+fn decode_charge_and_scratch_rows_are_exact() -> Result[(), ()] {
+    let n = string.byte_len(DOC)
+    let ok = run(server(), roomy(), DOC)
+    assert(ok.verdict == Valid && ok.steps == OPENED + n + 1)
+    assert(list.len(ok.rows) == 5)
+    assert(ok.rows[0] == 1600 && ok.rows[1] == 128 * (n + 1))
+    assert(ok.rows[2] == 832 && ok.rows[3] == 192 && ok.rows[4] == 96)
+    let refused = run(server(), with(InputBytes, n - 1), DOC)
+    assert(refused.verdict == Limit(InputBytes) && refused.steps == OPENED + 1)
+    assert(list.len(refused.rows) == 1 && refused.rows[0] == 1600)
+    Ok(())
+}
+
+/// bug: The issue cap files one issue too many, misreports truncation, or a
+/// zero cap does not stop as a diagnostics limit.
+/// oracle: the document has exactly two type errors, at "x" and at 1.
+@test
+fn diagnostics_one_less_exact_one_more() -> Result[(), ()] {
+    let text = "app.Server(port: \"x\", name: 1, tags: [], env: [])"
+    let first = find(text, "\"x\"", 0)
+    let second = find(text, "1", 0)
+    let zero = run(server(), with(Diagnostics, 0), text)
+    assert(zero.verdict == Limit(Diagnostics) && zero.truncated && list.len(zero.issues) == 0)
+    let less = run(server(), with(Diagnostics, 1), text)
+    assert(less.verdict == Invalid && less.truncated && list.len(less.issues) == 1)
+    assert(issue(less, 0, Type, first, None))
+    let exact = run(server(), with(Diagnostics, 2), text)
+    assert(exact.verdict == Invalid && !exact.truncated && list.len(exact.issues) == 2)
+    assert(issue(exact, 1, Type, second, None))
+    let more = run(server(), with(Diagnostics, 3), text)
+    assert(more.verdict == Invalid && !more.truncated && list.len(more.issues) == 2)
+    Ok(())
+}
+
+fn one(text: String, code: validate.Code, at: source.lex.Span) -> bool {
+    let r = run(server(), roomy(), text)
+    r.verdict == Invalid && list.len(r.issues) == 1 && issue(r, 0, code, at, None)
+}
+
+/// bug: Malformed text is accepted, reported at the wrong byte, or reported
+/// as anything but one issue with the reader's refusal code.
+/// oracle: the offending token or literal located by byte search; codes are
+/// the reader's documented refusals.
+@test
+fn malformed_syntax_reports_its_span() -> Result[(), ()] {
+    let missing = "app.Server(port: 80 name: \"a\")"
+    assert(one(missing, Syntax(source.lex.EXPECTED_SEPARATOR), find(missing, "name", 0)))
+    let escape = "app.Server(name: \"a\\q\")"
+    assert(one(escape, Syntax(source.lex.BAD_ESCAPE), find(escape, "\\q", 0)))
+    let open = "app.Server(name: \"ab"
+    let quote = find(open, "\"", 0)
+    let to_end = source.lex.span(int.widen(quote.start), string.byte_len(open))
+    assert(one(open, Syntax(source.lex.UNTERMINATED), to_end))
+    let trailing = "app.Server(port: 1, name: \"a\", tags: [], env: []) x"
+    let junk = find(trailing, " x", 0)
+    let x = source.lex.span(int.widen(junk.start) + 1, source.lex.end(junk))
+    assert(one(trailing, Syntax(source.lex.EXPECTED_END), x))
+    let wide = "app.Server(port: 99999999999999999999, name: \"a\", tags: [], env: [])"
+    assert(one(wide, Scalar, find(wide, "99999999999999999999", 0)))
+    Ok(())
+}
+
+/// bug: A duplicate field or map key is accepted, or its origins are swapped
+/// or lost.
+/// oracle: the later occurrence is primary, the first related, by byte
+/// search over the document.
+@test
+fn duplicates_carry_both_origins() -> Result[(), ()] {
+    let text = "app.Server(port: 1, port: 2, name: \"a\", tags: [], env: [(\"k\", 1), (\"k\", 2)])"
+    let r = run(server(), roomy(), text)
+    assert(r.verdict == Invalid && list.len(r.issues) == 2)
+    assert(issue(r, 0, DuplicateField, find(text, "port", 1), Some(find(text, "port", 0))))
+    assert(issue(r, 1, DuplicateKey, find(text, "\"k\"", 1), Some(find(text, "\"k\"", 0))))
+    Ok(())
+}
+
+/// bug: An unknown field, a missing required field, a wrong root or a wrong
+/// nested shape passes, or is reported at the wrong origin.
+/// oracle: origins located by byte search; `tls` is optional.
+@test
+fn schema_refusals_carry_origins() -> Result[(), ()] {
+    let text = "app.Server(port: 1, nme: \"a\", tags: [], env: [])"
+    let r = run(server(), roomy(), text)
+    assert(r.verdict == Invalid && list.len(r.issues) == 2)
+    assert(issue(r, 0, UnknownField, find(text, "nme", 0), None))
+    assert(issue(r, 1, MissingField, find(text, "app.Server", 0), None))
+    let root = "app.Client()"
+    assert(one(root, Root, find(root, "app.Client", 0)))
+    let nested = "app.Server(port: 1, name: \"a\", tags: [\"x\", 2], env: [(3, 4)], tls: Some(1))"
+    let n = run(server(), roomy(), nested)
+    assert(n.verdict == Invalid && list.len(n.issues) == 3)
+    assert(issue(n, 0, Type, find(nested, "2", 0), None))
+    assert(issue(n, 1, MapKey, find(nested, "3", 0), None))
+    assert(issue(n, 2, Type, find(nested, "1", 1), None))
+    Ok(())
+}
+
+/// bug: Cancellation is missed at a checkpoint, reported as another verdict,
+/// or changes the decode charge fixed at admission.
+/// oracle: checkpoint 0 precedes the read; DOC then visits 8 values (root,
+/// port, name, tags, "x", "yz", env, 1), each polled first.
+@test
+fn cancellation_at_every_checkpoint() -> Result[(), ()] {
+    let steps = OPENED + string.byte_len(DOC) + 1
+    let checkpoints: u64 = 9
+    let mut k: u64 = 0
+    while k < checkpoints {
+        let r = validate.validate(
+            server(),
+            roomy(),
+            b(DOC),
+            fn(at: u64) -> bool {
+                at == k
+            },
+        )
+        assert(r.verdict == Cancelled && r.steps == steps && r.held == 0)
+        k += 1
+    }
+    let past = validate.validate(
+        server(),
+        roomy(),
+        b(DOC),
+        fn(at: u64) -> bool {
+            at == checkpoints
+        },
+    )
+    assert(past.verdict == Valid && past.steps == steps)
+    Ok(())
+}
+
+fn rule(take ops: List[exec.Op]) -> exec.Function {
+    exec.Function(ops: take ops, frame: 16, site: 4)
+}
+
+/// `app.Pair(a: Inner, b: Inner)` with hook `hook` on Pair and hook 0 on Inner.
+/// Rules: 0 files issue 7 unless n < 10 (7 operations when it passes, 8 when
+/// it files); 1 fails; 2 files issue 9 and returns (3 operations).
+fn pair(hook: u32) -> validate.Witness {
+    validate.Witness(
+        schema: validate.Schema(
+            module: "app",
+            root: 0,
+            shapes: [U64, Record(1)],
+            records: [
+                validate.Record(
+                    name: "Pair",
+                    fields: [field("a", 1), field("b", 1)],
+                    hook: Some(hook),
+                ),
+                validate.Record(name: "Inner", fields: [field("n", 0)], hook: Some(0)),
+            ],
+        ),
+        rules: exec.Program(
+            functions: [
+                rule([Const(0), Input, Const(10), Less, Branch(6), Issue(7), Const(0), Return]),
+                rule([Fail(3)]),
+                rule([Issue(9), Const(0), Return]),
+            ],
+            revision: 2,
+        ),
+        encoding: ENCODING,
+    )
+}
+
+const PAIR: String = "app.Pair(a: Inner(n: 3), b: Inner(n: 12))"
+
+/// bug: Hooks run parent before child, a hook's issue loses its record
+/// origin, the shared validation budget admits one step too many or too few,
+/// or a stopped hook keeps validation workspace.
+/// oracle: transfers 1 + 1 + 2 steps plus 7 + 8 + 3 operations = 22; the
+/// Inner(n: 12) hook files 7 at its span, then Pair files 9 at the document.
+@test
+fn validation_steps_one_less_exact_one_more() -> Result[(), ()] {
+    let decode = OPENED + string.byte_len(PAIR) + 1
+    let b12 = find(PAIR, "Inner(n: 12)", 0)
+    let whole = source.lex.span(0, string.byte_len(PAIR))
+    let less = run(pair(2), with(ValidationSteps, 21), PAIR)
+    assert(less.verdict == Limit(ValidationSteps) && less.steps == decode + 21 && less.held == 0)
+    let exact = run(pair(2), with(ValidationSteps, 22), PAIR)
+    assert(exact.verdict == Invalid && exact.steps == decode + 22 && exact.held == 0)
+    assert(
+        list.len(exact.issues) == 2
+            && issue(exact, 0, Rule(7), b12, None)
+            && issue(exact, 1, Rule(9), whole, None),
+    )
+    let more = run(pair(2), with(ValidationSteps, 23), PAIR)
+    assert(more.verdict == Invalid && more.steps == decode + 22 && more.held == 0)
+    Ok(())
+}
+
+/// bug: A hook transfer or hook workspace is admitted past validation_bytes,
+/// or one byte short of it.
+/// oracle: Inner's hook needs 8 transfer + 16 frame + 2 operands * 8 = 40;
+/// Pair's needs 16 transfer + 16 frame + 8 = 40.
+@test
+fn validation_bytes_one_less_exact_one_more() -> Result[(), ()] {
+    let less = run(pair(2), with(ValidationBytes, 39), PAIR)
+    assert(less.verdict == Limit(ValidationBytes) && less.held == 0 && list.len(less.issues) == 0)
+    let exact = run(pair(2), with(ValidationBytes, 40), PAIR)
+    assert(exact.verdict == Invalid && exact.held == 0 && list.len(exact.issues) == 2)
+    let more = run(pair(2), with(ValidationBytes, 41), PAIR)
+    assert(more.verdict == Invalid && more.held == 0 && list.len(more.issues) == 2)
+    Ok(())
+}
+
+/// bug: A failing validator is reported as invalid data or as valid, or its
+/// earlier hooks' issues and steps are lost.
+/// oracle: 8 + 9 for the Inner hooks, 2 transfer + 1 for the failing op.
+@test
+fn validator_failure_is_a_fault() -> Result[(), ()] {
+    let r = run(pair(1), roomy(), PAIR)
+    assert(r.verdict == ValidatorFault(1) && r.held == 0)
+    assert(r.steps == OPENED + string.byte_len(PAIR) + 1 + 20)
+    assert(list.len(r.issues) == 1 && issue(r, 0, Rule(7), find(PAIR, "Inner(n: 12)", 0), None))
+    Ok(())
+}
+
+/// bug: A witness whose indices leave it, or whose rules can run off a
+/// function, reaches validation.
+/// oracle: each witness is broken in exactly one place.
+@test
+fn witness_check_refuses_broken_witnesses() -> Result[(), ()] {
+    assert(result.is_ok(validate.check(server())))
+    assert(result.is_ok(validate.check(pair(2))))
+    let mut root = server()
+    root.schema.root = 1
+    let Error(RootRecord(1)) = validate.check(root) else {
+        fail("root")
+    }
+    let mut shape = server()
+    shape.schema.shapes[3] = ListOf(9)
+    let Error(ShapeIndex(3)) = validate.check(shape) else {
+        fail("shape")
+    }
+    let mut slot = server()
+    slot.schema.records[0].fields[2].shape = 6
+    let Error(FieldShape(record: 0, field: 2)) = validate.check(slot) else {
+        fail("field")
+    }
+    let Error(HookIndex(5)) = validate.check(pair(5)) else {
+        fail("hook")
+    }
+    let mut open = pair(2)
+    open.rules.functions[1].ops = [Const(1)]
+    let Error(Rules(Open(1))) = validate.check(open) else {
+        fail("rules")
+    }
+    Ok(())
+}
+
+/// bug: A stopped validation (cancelled, limit-stopped, refused or invalid)
+/// keeps host memory past its return, so repeated stops exhaust the caller.
+/// oracle: one validation fits 262144 bytes; 300 stopped ones in a row must
+/// too, inside a fresh isolate.
+@test
+fn stopped_validations_release_their_memory() -> Result[(), ()] {
+    let held = isolate(
+        fn() -> bool {
+            let fits = bound bytes 262144 {
+                let mut k: u64 = 0
+                while k < 300 {
+                    let cut = validate.validate(
+                        server(),
+                        roomy(),
+                        b(DOC),
+                        fn(at: u64) -> bool {
+                            at == 5
+                        },
+                    )
+                    let deep = validate.validate(server(), with(Depth, 2), b(DOC), never)
+                    let wrong = validate.validate(pair(1), roomy(), b(PAIR), never)
+                    if cut.verdict != Cancelled
+                        || deep.verdict != Limit(Depth)
+                        || wrong.verdict != ValidatorFault(1) {
+                        return false
+                    }
+                    k += 1
+                }
+                true
+            }
+            match fits {
+                Ok(v) => v,
+                Error(_) => false,
+            }
+        },
+    )
+    let Ok(Ok(fits)) = held else {
+        fail("isolate failed")
+    }
+    assert(fits)
+    Ok(())
+}

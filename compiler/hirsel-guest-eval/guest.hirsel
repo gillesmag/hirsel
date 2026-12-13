@@ -1,0 +1,110 @@
+// Guest calls with a reply cache (PACK-3 `evaluate`). The steps a reply took
+// are charged to the caller's own step account when it is delivered, and a
+// cached reply charges the same steps: a hit is never free. A reply depends on
+// the program, the input and both limits, so all four key it. A cancelled run
+// is no reply and is never cached.
+
+/// What a reply is keyed by.
+pub type Key: send {
+    revision: u64,
+    entry: u32,
+    input: List[i64],
+    step_limit: u64,
+    byte_limit: u64,
+}
+
+/// A canonical reply: the outcome and the steps it took.
+pub type Reply: send {
+    outcome: exec.Outcome,
+    taken: u64,
+}
+
+/// At most `cap` replies, oldest evicted first.
+pub type Cache: send {
+    cap: u64,
+    keys: Deque[Key],
+    replies: Deque[Reply],
+}
+
+/// How a call ended for its caller. `Delivered` carries whether the reply came
+/// from the cache. `CallerOutOfTime` means the caller's own account could not
+/// pay the reply's steps, and its stop wins. `Cancelled` charges the steps the
+/// run had taken when it observed cancellation.
+pub type Delivery: send + key =
+    Delivered(outcome: exec.Outcome, hit: bool)
+    | CallerOutOfTime(hit: bool)
+    | Cancelled
+
+pub fn cache(cap: u64) -> Cache {
+    Cache(cap: cap, keys: deque.new(), replies: deque.new())
+}
+
+fn find(c: Cache, k: Key) -> Option[u64] {
+    let mut i: u64 = 0
+    while i < deque.len(c.keys) {
+        let have = option.unwrap(deque.get(c.keys, i))
+        if have.revision == k.revision
+            && have.entry == k.entry
+            && have.step_limit == k.step_limit
+            && have.byte_limit == k.byte_limit
+            && have.input == k.input {
+            return Some(i)
+        }
+        i += 1
+    }
+    None
+}
+
+fn store(mut c: Cache, take k: Key, take r: Reply) {
+    if c.cap == 0 {
+        return
+    }
+    if deque.len(c.keys) == c.cap {
+        let _ = deque.pop_front(mut c.keys)
+        let _ = deque.pop_front(mut c.replies)
+    }
+    deque.push_back(mut c.keys, take k)
+    deque.push_back(mut c.replies, take r)
+}
+
+/// Settle `taken` steps on the caller once.
+fn deliver(mut caller: meter.Steps, outcome: exec.Outcome, taken: u64, hit: bool) -> Delivery {
+    if !meter.debit(mut caller, taken) {
+        return CallerOutOfTime(hit: hit)
+    }
+    Delivered(outcome: outcome, hit: hit)
+}
+
+/// Call guest `entry` of a verified program on `input` under `step_limit` and
+/// `byte_limit`, charging the reply's steps to `caller`.
+pub fn call(
+    mut c: Cache,
+    mut caller: meter.Steps,
+    p: exec.Program,
+    entry: u32,
+    input: List[i64],
+    step_limit: u64,
+    byte_limit: u64,
+    cancel: scoped[view] fn(u64) -> bool,
+) -> Delivery {
+    let key = Key(
+        revision: p.revision,
+        entry: entry,
+        input: clone(input),
+        step_limit: step_limit,
+        byte_limit: byte_limit,
+    )
+    if let Some(i) = find(c, key) {
+        let reply = option.unwrap(deque.get(c.replies, i))
+        return deliver(mut caller, reply.outcome, reply.taken, true)
+    }
+    let run = exec.evaluate(p, entry, input, step_limit, byte_limit, cancel)
+    if run.outcome == Cancelled {
+        if !meter.debit(mut caller, run.taken) {
+            return CallerOutOfTime(hit: false)
+        }
+        return Cancelled
+    }
+    store(mut c, take key, Reply(outcome: run.outcome, taken: run.taken))
+    deliver(mut caller, run.outcome, run.taken, false)
+}

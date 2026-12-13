@@ -1,0 +1,387 @@
+// The restricted, metered executor shared by guest evaluation and HCFG
+// validation hooks. It runs closed programs of plain
+// operations from an explicit budget and returns a canonical stop, the logical
+// steps taken and the bytes still held. It never debits a task: the caller
+// settles `taken` once (see `meter`).
+//
+// Schedule v1: every executed operation costs one step. Live workspace is one
+// byte account holding each activation's frame price, 8 bytes per live operand
+// and every `Alloc` (charge-v1 `round8`), all released when the activation
+// returns or the run stops. Cancellation is observed before each operation.
+
+/// One closed operation. Indices are request-local: `Jump`/`Branch` name an
+/// operation of the same function, `Call` a function of the program.
+pub type Op: send =
+    Const(i64)
+    | Arg
+    | Input
+    | InputLen
+    | Add
+    | Sub
+    | Mul
+    | Less
+    | Equal
+    | Dup
+    | Pop
+    | Jump(u32)
+    | Branch(u32)
+    | Call(u32)
+    | Return
+    | Alloc(u64)
+    | Issue(u32)
+    | Fail(u32)
+
+/// A closed function: its operations, frame price and source site.
+pub type Function: send {
+    ops: List[Op],
+    frame: u64,
+    site: u32,
+}
+
+/// A closed program and the identity a cache keys it by.
+pub type Program: send {
+    functions: List[Function],
+    revision: u64,
+}
+
+/// Guest code reads its input and returns a value. Hook code also files issues.
+pub type Mode: send + key = Guest | Hook
+
+/// A program refused before it runs.
+pub type Malformed: send + key =
+    NoEntry(u32)
+    | Target(function: u32, op: u32)
+    | Callee(function: u32, op: u32)
+    | Open(u32)
+    | IssueInGuest(function: u32, op: u32)
+
+/// How a run ended. `Failed` carries the failing site, `Fault` the function
+/// whose operand stack underflowed. `Cancelled` is not a canonical stop.
+pub type Outcome: send + key =
+    Returned(i64)
+    | OutOfTime
+    | Capacity
+    | Activations
+    | Failed(u32)
+    | Fault(u32)
+    | Cancelled
+
+/// The outcome, the logical steps taken (never more than the limit), the issues
+/// a hook filed in program order, and the account at exit.
+pub type Run: send {
+    outcome: Outcome,
+    taken: u64,
+    issues: List[u32],
+    held: u64,
+    peak: u64,
+}
+
+type Frame {
+    function: u32,
+    pc: u64,
+    arg: i64,
+    base: u64,
+    held: u64,
+}
+
+/// Refuse a program whose indices leave it, whose function can run off its
+/// end, or that files issues in guest mode.
+pub fn verify(p: Program, entry: u32, mode: Mode) -> Result[(), Malformed] {
+    let count = list.len(p.functions)
+    if int.widen::[u32, u64](entry) >= count {
+        return Error(NoEntry(entry))
+    }
+    let mut f: u64 = 0
+    while f < count {
+        let function = view p.functions[f]
+        let n = list.len(function.ops)
+        let fi: u32 = int.narrow(f)
+        if n == 0 {
+            return Error(Open(fi))
+        }
+        let mut i: u64 = 0
+        while i < n {
+            let at: u32 = int.narrow(i)
+            match function.ops[i] {
+                Jump(t) | Branch(t) => {
+                    if int.widen::[u32, u64](t) >= n {
+                        return Error(Target(function: fi, op: at))
+                    }
+                },
+                Call(g) => {
+                    if int.widen::[u32, u64](g) >= count {
+                        return Error(Callee(function: fi, op: at))
+                    }
+                },
+                Issue(_) => {
+                    if mode == Guest {
+                        return Error(IssueInGuest(function: fi, op: at))
+                    }
+                },
+                _ => {},
+            }
+            i += 1
+        }
+        match function.ops[n - 1] {
+            Return | Jump(_) | Fail(_) => {},
+            _ => {
+                return Error(Open(fi))
+            },
+        }
+        f += 1
+    }
+    Ok(())
+}
+
+/// Run guest `entry` on `input` within `step_limit` and `byte_limit` (PACK-3 `evaluate`):
+/// the input's charge-v1 storage is admitted first and a refused input takes
+/// no step.
+pub fn evaluate(
+    p: Program,
+    entry: u32,
+    input: List[i64],
+    step_limit: u64,
+    byte_limit: u64,
+    cancel: scoped[view] fn(u64) -> bool,
+) -> Run {
+    let charge = meter.seq(list.len(input), 8)
+    let left = match charge {
+        Some(c) => int.checked_sub(byte_limit, c),
+        None => None,
+    }
+    match left {
+        Some(cap) => run(p, entry, input, step_limit, cap, cancel),
+        None => Run(outcome: Capacity, taken: 0, issues: list.new(), held: 0, peak: 0),
+    }
+}
+
+/// Run `entry` of a verified program with root argument 0.
+pub fn run(
+    p: Program,
+    entry: u32,
+    input: List[i64],
+    step_limit: u64,
+    byte_limit: u64,
+    cancel: scoped[view] fn(u64) -> bool,
+) -> Run {
+    let mut s = meter.steps(step_limit)
+    let mut b = meter.workspace(byte_limit)
+    let mut stack: List[i64] = list.new()
+    let mut frames: List[Frame] = list.new()
+    let mut issues: List[u32] = list.new()
+    let outcome = execute(p, entry, input, mut s, mut b, mut stack, mut frames, mut issues, cancel)
+    unwind(mut b, mut frames, mut stack)
+    Run(outcome: outcome, taken: s.spent, issues: take issues, held: b.used, peak: b.peak)
+}
+
+/// Release every live activation and operand.
+fn unwind(mut b: meter.Workspace, mut frames: List[Frame], mut stack: List[i64]) {
+    while list.len(stack) != 0 {
+        let _ = list.pop(mut stack)
+        meter.release(mut b, 8)
+    }
+    while list.len(frames) != 0 {
+        let frame = option.unwrap(list.pop(mut frames))
+        meter.release(mut b, frame.held)
+    }
+}
+
+fn enter(
+    p: Program,
+    function: u32,
+    arg: i64,
+    mut b: meter.Workspace,
+    mut frames: List[Frame],
+    stack: List[i64],
+) -> Option[Outcome] {
+    if list.len(frames) >= meter.ACTIVATIONS {
+        return Some(Activations)
+    }
+    let price = p.functions[int.widen::[u32, u64](function)].frame
+    if !meter.reserve(mut b, price) {
+        return Some(Capacity)
+    }
+    list.push(
+        mut frames,
+        Frame(function: function, pc: 0, arg: arg, base: list.len(stack), held: price),
+    )
+    None
+}
+
+fn push(mut b: meter.Workspace, mut stack: List[i64], v: i64) -> bool {
+    if !meter.reserve(mut b, 8) {
+        return false
+    }
+    list.push(mut stack, v)
+    true
+}
+
+fn pop(mut b: meter.Workspace, mut stack: List[i64], base: u64) -> Option[i64] {
+    if list.len(stack) <= base {
+        return None
+    }
+    meter.release(mut b, 8)
+    list.pop(mut stack)
+}
+
+fn execute(
+    p: Program,
+    entry: u32,
+    input: List[i64],
+    mut s: meter.Steps,
+    mut b: meter.Workspace,
+    mut stack: List[i64],
+    mut frames: List[Frame],
+    mut issues: List[u32],
+    cancel: scoped[view] fn(u64) -> bool,
+) -> Outcome {
+    if let Some(stop) = enter(p, entry, 0, mut b, mut frames, stack) {
+        return stop
+    }
+    loop {
+        if cancel(s.spent) {
+            return Cancelled
+        }
+        if !meter.debit(mut s, 1) {
+            return OutOfTime
+        }
+        let top = list.len(frames) - 1
+        let frame = frames[top]
+        let function = view p.functions[int.widen::[u32, u64](frame.function)]
+        let op = function.ops[frame.pc]
+        let mut next = frame.pc + 1
+        let fault = Fault(frame.function)
+        match op {
+            Const(v) => {
+                if !push(mut b, mut stack, v) {
+                    return Capacity
+                }
+            },
+            Arg => {
+                if !push(mut b, mut stack, frame.arg) {
+                    return Capacity
+                }
+            },
+            Input => {
+                let Some(k) = pop(mut b, mut stack, frame.base) else {
+                    return fault
+                }
+                let Some(i) = int.try_narrow::[i64, u64](k) else {
+                    return Failed(function.site)
+                }
+                if i >= list.len(input) {
+                    return Failed(function.site)
+                }
+                if !push(mut b, mut stack, input[i]) {
+                    return Capacity
+                }
+            },
+            InputLen => {
+                let n: i64 = int.narrow(list.len(input))
+                if !push(mut b, mut stack, n) {
+                    return Capacity
+                }
+            },
+            Add | Sub | Mul | Less | Equal => {
+                let Some(y) = pop(mut b, mut stack, frame.base) else {
+                    return fault
+                }
+                let Some(x) = pop(mut b, mut stack, frame.base) else {
+                    return fault
+                }
+                let r = match op {
+                    Add => int.checked_add(x, y),
+                    Sub => int.checked_sub(x, y),
+                    Mul => int.checked_mul(x, y),
+                    Less => Some(
+                        if x < y {
+                            1i64
+                        } else {
+                            0
+                        },
+                    ),
+                    _ => Some(
+                        if x == y {
+                            1i64
+                        } else {
+                            0
+                        },
+                    ),
+                }
+                let Some(v) = r else {
+                    return Failed(function.site)
+                }
+                if !push(mut b, mut stack, v) {
+                    return Capacity
+                }
+            },
+            Dup => {
+                let Some(v) = pop(mut b, mut stack, frame.base) else {
+                    return fault
+                }
+                if !push(mut b, mut stack, v) || !push(mut b, mut stack, v) {
+                    return Capacity
+                }
+            },
+            Pop => {
+                if pop(mut b, mut stack, frame.base) == None {
+                    return fault
+                }
+            },
+            Jump(t) => {
+                next = int.widen(t)
+            },
+            Branch(t) => {
+                let Some(v) = pop(mut b, mut stack, frame.base) else {
+                    return fault
+                }
+                if v != 0 {
+                    next = int.widen(t)
+                }
+            },
+            Call(g) => {
+                let Some(arg) = pop(mut b, mut stack, frame.base) else {
+                    return fault
+                }
+                frames[top].pc = next
+                if let Some(stop) = enter(p, g, arg, mut b, mut frames, stack) {
+                    return stop
+                }
+                continue
+            },
+            Return => {
+                let Some(v) = pop(mut b, mut stack, frame.base) else {
+                    return fault
+                }
+                while list.len(stack) > frame.base {
+                    let _ = pop(mut b, mut stack, frame.base)
+                }
+                let done = option.unwrap(list.pop(mut frames))
+                meter.release(mut b, done.held)
+                if list.len(frames) == 0 {
+                    return Returned(v)
+                }
+                if !push(mut b, mut stack, v) {
+                    return Capacity
+                }
+                continue
+            },
+            Alloc(n) => {
+                let Some(charge) = meter.round8(n) else {
+                    return Capacity
+                }
+                if !meter.reserve(mut b, charge) {
+                    return Capacity
+                }
+                frames[top].held += charge
+            },
+            Issue(code) => {
+                list.push(mut issues, code)
+            },
+            Fail(site) => {
+                return Failed(site)
+            },
+        }
+        frames[top].pc = next
+    }
+}

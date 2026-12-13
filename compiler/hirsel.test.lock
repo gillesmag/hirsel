@@ -1,0 +1,30 @@
+// hirsel.test.lock: written by hirsel; do not edit.
+pkg_v1.Lock(
+    packages: [
+        ("hirsel.ai/guest_eval@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: "hirsel-guest-eval",
+            ),
+            edges: ["hirsel.ai/source@1", "std@1"],
+        )),
+        ("hirsel.ai/source@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: "hirsel-source",
+            ),
+            edges: [],
+        )),
+        ("local/hirsel_compiler@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "hirsel-compiler",
+            ),
+            edges: ["std@1"],
+        )),
+        ("std@1", LockRow(
+            kind: Toolchain,
+            edges: [],
+        )),
+    ],
+)

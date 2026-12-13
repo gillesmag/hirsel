@@ -1,0 +1,293 @@
+// Limit and error laws of the shared executor and the guest reply cache.
+// Every expected step and byte count is derived by hand from the program's
+// shape and the schedule in exec.hirsel, never from a run.
+
+const FRAME: u64 = 32
+
+fn never(_: u64) -> bool {
+    false
+}
+
+fn program(take functions: List[exec.Function]) -> exec.Program {
+    exec.Program(functions: take functions, revision: 7)
+}
+
+fn function(take ops: List[exec.Op]) -> exec.Function {
+    exec.Function(ops: take ops, frame: FRAME, site: 1)
+}
+
+/// Counts `n` down to zero and returns it. Executes 1 + 5n + 3 = 5n + 4
+/// operations. Its root frame and at most two live operands peak at
+/// FRAME + 16 bytes.
+fn countdown(n: i64) -> exec.Program {
+    program([function([Const(n), Dup, Branch(4), Return, Const(1), Sub, Jump(1)])])
+}
+
+fn countdown_steps(n: u64) -> u64 {
+    5 * n + 4
+}
+
+/// The root calls f(d); f recurses to f(0). d + 2 activations are live at the
+/// deepest call, the root included.
+fn recursion(d: i64) -> exec.Program {
+    program([
+        function([Const(d), Call(1), Return]),
+        function([Arg, Dup, Branch(4), Return, Const(1), Sub, Call(1), Return]),
+    ])
+}
+
+fn returned(r: exec.Run, v: i64, taken: u64) -> bool {
+    r.outcome == Returned(v) && r.taken == taken && r.held == 0
+}
+
+/// bug: The step limit admits one operation too many or too few, or a stop
+/// reports fewer steps than the limit it reached.
+/// oracle: countdown(3) executes 5 * 3 + 4 = 19 operations by its shape.
+@test
+fn steps_one_less_exact_one_more() -> Result[(), ()] {
+    let p = countdown(3)
+    let n = countdown_steps(3)
+    let less = exec.run(p, 0, list.new(), n - 1, 1024, never)
+    assert(less.outcome == OutOfTime && less.taken == n - 1 && less.held == 0)
+    assert(returned(exec.run(p, 0, list.new(), n, 1024, never), 0, n))
+    assert(returned(exec.run(p, 0, list.new(), n + 1, 1024, never), 0, n))
+    Ok(())
+}
+
+/// bug: The workspace admits one byte too many or too few, or releases a frame
+/// or operand twice or never.
+/// oracle: countdown's peak is its frame plus two 8-byte operands.
+@test
+fn bytes_one_less_exact_one_more() -> Result[(), ()] {
+    let p = countdown(3)
+    let n = countdown_steps(3)
+    let peak = FRAME + 16
+    let less = exec.run(p, 0, list.new(), n, peak - 1, never)
+    assert(less.outcome == Capacity && less.held == 0 && less.peak <= peak - 1)
+    let exact = exec.run(p, 0, list.new(), n, peak, never)
+    assert(returned(exact, 0, n) && exact.peak == peak)
+    assert(returned(exec.run(p, 0, list.new(), n, peak + 1, never), 0, n))
+    // Below one frame the root itself is refused before any operation runs.
+    let none = exec.run(p, 0, list.new(), n, FRAME - 1, never)
+    assert(none.outcome == Capacity && none.taken == 0 && none.held == 0)
+    Ok(())
+}
+
+/// bug: A guest's input is not charged first, or a refused input takes steps.
+/// oracle: charge-v1 stores three words in round8(3 * 8) = 24 bytes.
+@test
+fn guest_input_charge_one_less_exact_one_more() -> Result[(), ()] {
+    let p = countdown(3)
+    let n = countdown_steps(3)
+    let need = 24 + FRAME + 16
+    let input: List[i64] = [5, 6, 7]
+    let refused = exec.evaluate(p, 0, input, n, 23, never)
+    assert(refused.outcome == Capacity && refused.taken == 0)
+    let less = exec.evaluate(p, 0, input, n, need - 1, never)
+    assert(less.outcome == Capacity && less.taken != 0 && less.held == 0)
+    assert(returned(exec.evaluate(p, 0, input, n, need, never), 0, n))
+    assert(returned(exec.evaluate(p, 0, input, n, need + 1, never), 0, n))
+    Ok(())
+}
+
+/// bug: The activation allowance counts the root wrongly or admits a 65th frame.
+/// oracle: recursion(d) holds d + 2 activations; 64 are allowed.
+@test
+fn activations_exact_and_one_more() -> Result[(), ()] {
+    let lots: u64 = 1048576
+    let exact = exec.run(recursion(62), 0, list.new(), lots, lots, never)
+    assert(exact.outcome == Returned(0) && exact.held == 0)
+    let more = exec.run(recursion(63), 0, list.new(), lots, lots, never)
+    assert(more.outcome == Activations && more.held == 0)
+    Ok(())
+}
+
+/// bug: Cancellation is missed at a checkpoint, charges the wrong steps,
+/// leaves workspace held, or is observed after the run returned.
+/// oracle: checkpoint k is polled after k operations; countdown(3) has 19.
+@test
+fn cancellation_at_every_checkpoint() -> Result[(), ()] {
+    let p = countdown(3)
+    let n = countdown_steps(3)
+    let mut k: u64 = 0
+    while k < n {
+        let r = exec.run(
+            p,
+            0,
+            list.new(),
+            n,
+            1024,
+            fn(at: u64) -> bool {
+                at == k
+            },
+        )
+        assert(r.outcome == Cancelled && r.taken == k && r.held == 0)
+        k += 1
+    }
+    let past = exec.run(
+        p,
+        0,
+        list.new(),
+        n,
+        1024,
+        fn(at: u64) -> bool {
+            at == n
+        },
+    )
+    assert(returned(past, 0, n))
+    Ok(())
+}
+
+/// bug: A failing, faulting or overflowing run keeps frames or operands.
+/// oracle: every exit releases the whole workspace (held is 0).
+@test
+fn every_stop_releases_the_workspace() -> Result[(), ()] {
+    let lots: u64 = 1048576
+    let overflow = program([function([Const(9223372036854775807), Const(1), Add, Return])])
+    let r = exec.run(overflow, 0, list.new(), lots, lots, never)
+    assert(r.outcome == Failed(1) && r.taken == 3 && r.held == 0)
+    let fault = program([function([Const(1), Add, Return])])
+    let f = exec.run(fault, 0, list.new(), lots, lots, never)
+    assert(f.outcome == Fault(0) && f.held == 0)
+    let failing = program([
+        function([Const(1), Call(1), Return]),
+        function([Alloc(100), Const(4), Fail(9)]),
+    ])
+    let g = exec.run(failing, 0, list.new(), lots, lots, never)
+    // Peak: two frames, one operand, then round8(100) = 104 bytes and one operand.
+    assert(g.outcome == Failed(9) && g.taken == 5 && g.held == 0 && g.peak == 2 * FRAME + 104 + 8)
+    let out = exec.evaluate(countdown(1), 0, [0, 1], lots, lots, never)
+    assert(out.held == 0)
+    let reads = program([function([Const(2), Input, Return])])
+    let bad = exec.evaluate(reads, 0, [0, 1], lots, lots, never)
+    assert(bad.outcome == Failed(1) && bad.held == 0)
+    Ok(())
+}
+
+/// bug: The verifier admits an index outside the program, an open function or
+/// an issue in guest code.
+/// oracle: hand-built programs with one defect each.
+@test
+fn verifier_refuses_malformed_programs() -> Result[(), ()] {
+    assert(exec.verify(countdown(1), 0, Guest) == Ok(()))
+    assert(exec.verify(countdown(1), 1, Guest) == Error(NoEntry(1)))
+    let jump = program([function([Jump(1)])])
+    assert(exec.verify(jump, 0, Guest) == Error(Target(function: 0, op: 0)))
+    let call = program([function([Const(0), Call(1), Return])])
+    assert(exec.verify(call, 0, Guest) == Error(Callee(function: 0, op: 1)))
+    let open = program([function([Const(0)])])
+    assert(exec.verify(open, 0, Guest) == Error(Open(0)))
+    let issue = program([function([Issue(3), Const(0), Return])])
+    assert(exec.verify(issue, 0, Guest) == Error(IssueInGuest(function: 0, op: 0)))
+    assert(exec.verify(issue, 0, Hook) == Ok(()))
+    Ok(())
+}
+
+fn spent(caller: meter.Steps) -> u64 {
+    caller.spent
+}
+
+/// bug: A cached reply is delivered free, or charged differently from the run
+/// that produced it, or the caller's own stop loses to the reply.
+/// oracle: countdown(3) takes 19 steps; a caller holding T pays them iff 19 <= T,
+/// on a miss and on a hit alike.
+@test
+fn cached_guest_debit_one_less_exact_one_more() -> Result[(), ()] {
+    let p = countdown(3)
+    let n = countdown_steps(3)
+    let input: List[i64] = list.new()
+    let mut budgets: List[u64] = [n - 1, n, n + 1]
+    for budget in budgets {
+        // A miss: a fresh cache runs the program.
+        let mut c = guest.cache(4)
+        let mut miss = meter.steps(budget)
+        let first = guest.call(mut c, mut miss, p, 0, input, n, 1024, never)
+        // A hit: the same key again, charged to a fresh caller.
+        let mut hit = meter.steps(budget)
+        let second = guest.call(mut c, mut hit, p, 0, input, n, 1024, never)
+        if budget < n {
+            assert(first == CallerOutOfTime(hit: false) && miss.spent == budget)
+            assert(second == CallerOutOfTime(hit: true) && hit.spent == budget)
+        } else {
+            assert(first == Delivered(outcome: Returned(0), hit: false) && miss.spent == n)
+            assert(second == Delivered(outcome: Returned(0), hit: true) && hit.spent == n)
+        }
+    }
+    Ok(())
+}
+
+/// bug: A stopped reply is cached under the wrong limits, a hit crosses limits,
+/// or a cancelled run is cached.
+/// oracle: the key holds both limits; a cancelled run is no reply.
+@test
+fn cache_keys_limits_and_never_caches_cancellation() -> Result[(), ()] {
+    let p = countdown(3)
+    let n = countdown_steps(3)
+    let input: List[i64] = list.new()
+    let lots: u64 = 1048576
+    let mut c = guest.cache(4)
+    let mut a = meter.steps(lots)
+    assert(
+        guest.call(mut c, mut a, p, 0, input, n - 1, 1024, never)
+            == Delivered(outcome: OutOfTime, hit: false),
+    )
+    assert(a.spent == n - 1)
+    let mut b = meter.steps(lots)
+    assert(
+        guest.call(mut c, mut b, p, 0, input, n - 1, 1024, never)
+            == Delivered(outcome: OutOfTime, hit: true),
+    )
+    assert(b.spent == n - 1)
+    let mut d = meter.steps(lots)
+    assert(
+        guest.call(mut c, mut d, p, 0, input, n, 1024, never)
+            == Delivered(outcome: Returned(0), hit: false),
+    )
+    let mut e = meter.steps(lots)
+    let five = guest.call(
+        mut c,
+        mut e,
+        p,
+        0,
+        input,
+        n + 1,
+        1024,
+        fn(at: u64) -> bool {
+            at == 5
+        },
+    )
+    assert(five == Cancelled && e.spent == 5)
+    let mut f = meter.steps(lots)
+    assert(
+        guest.call(mut c, mut f, p, 0, input, n + 1, 1024, never)
+            == Delivered(outcome: Returned(0), hit: false),
+    )
+    assert(f.spent == n)
+    Ok(())
+}
+
+/// bug: The cache retains replies past its capacity.
+/// oracle: 4096 distinct keys under a 4-reply cache fit a 64 KiB bound.
+@test
+fn cache_stays_within_its_capacity() -> Result[(), ()] {
+    let p = countdown(0)
+    let lots: u64 = 1048576
+    let held = isolate(
+        fn() -> bool {
+            let mut c = guest.cache(4)
+            let bounded = bound bytes 65536 {
+                let mut i: i64 = 0
+                while i < 4096 {
+                    let mut caller = meter.steps(lots)
+                    let _ = guest.call(mut c, mut caller, p, 0, [i], 4, 1024, never)
+                    i += 1
+                }
+            }
+            result.is_ok(bounded)
+        },
+    )
+    let Ok(Ok(true)) = held else {
+        fail("4096 calls outgrew a 4-reply cache")
+    }
+    Ok(())
+}
