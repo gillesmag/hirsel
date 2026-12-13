@@ -329,6 +329,7 @@ fn close(b: ir.Body, t: u64, mut g: Group) -> Result[(), CheckFault] {
     if g.term {
         match b.blocks[t].term {
             ir.Branch(condition: x, ..) => list.push(mut uses, ir.value_name(x)),
+            ir.Switch(value: x, ..) => list.push(mut uses, ir.value_name(x)),
             ir.Return(..) => ir.terminator_uses(b, t, mut uses),
             ir.Raise(..) => ir.terminator_uses(b, t, mut uses),
             _ => {}

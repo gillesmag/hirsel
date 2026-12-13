@@ -1,0 +1,577 @@
+// Patterns of a checked module: `match` and its arms, what each pattern matches and binds,
+// whether the arms cover every value of the subject, and variant constructors.
+
+/// What a pattern matches: anything, anything into a new local (`target`), the variant
+/// with tag `target`, the fields of record `target`, the scalar `bits`, or any of its
+/// alternatives.
+pub const P_WILD: u8 = 1
+
+pub const P_BIND: u8 = 2
+
+pub const P_TAG: u8 = 3
+
+pub const P_RECORD: u8 = 4
+
+pub const P_VALUE: u8 = 5
+
+pub const P_ALT: u8 = 6
+
+pub fn match_expr(
+    m: source.syntax.Module,
+    mut c: check.Ctx,
+    x: source.syntax.ExprId,
+    arms: source.syntax.Range,
+    t: u32,
+    want: u32,
+) -> Result[u32, check.Refusal] {
+    let st = check.expr(m, mut c, x, types.NO_TYPE)?
+    if st == types.NEVER || st == types.STDOUT {
+        return Error(check.refuse(m, t, "`match` needs a value"))
+    }
+    if arms.len == 0 {
+        return Error(check.refuse(m, t, "a `match` needs an arm"))
+    }
+    let mut ty = types.NO_TYPE
+    let mut rows: List[source.syntax.PatId] = list.new()
+    for i in 0u64 .. int.widen(arms.len) {
+        let a = m.arms[int.widen(arms.start) + i]
+        let mark = list.len(c.scope.names)
+        pattern(m, mut c, a.pattern, st)?
+        match a.guard {
+            Some(g) => {
+                let gt = check.expr(m, mut c, g, types.BOOL)?
+                check.expect(m, c, g, gt, types.BOOL)?
+            }
+            None => list.push(mut rows, a.pattern),
+        }
+        let next = if ty != types.NO_TYPE {
+            ty
+        } else {
+            want
+        }
+        let got = check.expr(m, mut c, a.body, next)?
+        list.truncate(mut c.scope.names, mark)
+        list.truncate(mut c.scope.locals, mark)
+        if got != types.NEVER {
+            if ty == types.NO_TYPE {
+                ty = got
+            } else if got != ty {
+                return Error(check.refuse(
+                    m,
+                    t, "arms differ: \(check.text(m, c, ty)) and \(check.text(m, c, got))",
+                ))
+            }
+        }
+    }
+    if !covers(m, c, rows, st) {
+        return Error(check.refuse(m, t, "match does not cover every value"))
+    }
+    Ok(
+        if ty == types.NO_TYPE {
+            types.NEVER
+        } else {
+            ty
+        },
+    )
+}
+
+fn pattern_token(m: source.syntax.Module, p: source.syntax.PatId) -> u32 {
+    match source.syntax.pattern_of(m, p) {
+        Wild(token: t) => t,
+        Bind(name: n, ..) => n,
+        Scalar(token: t, ..) => t,
+        Ctor(name: n, ..) => n,
+        Alt(items: is) => pattern_token(m, m.pat_fields[int.widen(is.start)].pattern),
+    }
+}
+
+// The tag of the variant named `n`, of unit `q` when qualified, in sum, `Option` or
+// `Result` type `t`.
+fn ctor_tag(m: source.syntax.Module, c: check.Ctx, q: u32, n: u32, t: u32) -> Option[u32] {
+    if int.widen(t) < types.FIRST_COMPOSITE {
+        return None
+    }
+    match c.tys[int.widen(t)] {
+        types.SumOf(x) => {
+            if q != source.syntax.NO_TOKEN
+                && check.unit_named(m, q) != Some(m.sums[int.widen(x)].unit) {
+                return None
+            }
+            check.tag_in(m, x, n)
+        }
+        types.OptionOf(_) => if q != source.syntax.NO_TOKEN {
+            None
+        } else if check.spelled(m, n, "Some") {
+            Some(1)
+        } else if check.spelled(m, n, "None") {
+            Some(0)
+        } else {
+            None
+        },
+        types.ResultOf(..) => if q != source.syntax.NO_TOKEN {
+            None
+        } else if check.spelled(m, n, "Ok") {
+            Some(0)
+        } else if check.spelled(m, n, "Error") {
+            Some(1)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+// Type pattern `p` against a value of `ty`, binding its names in the current scope.
+fn pattern(
+    m: source.syntax.Module,
+    mut c: check.Ctx,
+    p: source.syntax.PatId,
+    ty: u32,
+) -> Result[(), check.Refusal] {
+    let at: u64 = int.widen(p.index)
+    c.pat_ty[at] = ty
+    match source.syntax.pattern_of(m, p) {
+        Wild(..) => {
+            c.pat_kind[at] = P_WILD
+        }
+        Bind(name: n, mutable: mutable) => {
+            match ctor_tag(m, c, source.syntax.NO_TOKEN, n, ty) {
+                Some(tag) => {
+                    if mutable || list.len(types.payload(m, c.tys, c.field_ty, ty, tag)) != 0 {
+                        return Error(check.refuse(m, n, "a variant pattern needs its payload"))
+                    }
+                    c.pat_kind[at] = P_TAG
+                    c.pat_target[at] = tag
+                    return Ok(())
+                }
+                None => {}
+            }
+            if ty == types.UNIT || ty == types.STDOUT {
+                return Error(check.refuse(m, n, "a binding needs a value"))
+            }
+            c.pat_kind[at] = P_BIND
+            let local = check.bind(mut c, n, ty, mutable)
+            c.pat_target[at] = local
+        }
+        Scalar(token: t, negative: negative) => {
+            let k = source.syntax.token(m, t)
+            let bits = if k.kind == source.lex.BOOL {
+                if ty != types.BOOL {
+                    return Error(check.refuse(
+                        m,
+                        t, "pattern does not match \(check.text(m, c, ty))",
+                    ))
+                }
+                if check.spelled(m, t, "true") {
+                    1u64
+                } else {
+                    0
+                }
+            } else if k.kind == source.lex.BYTE {
+                if ty != types.U8 {
+                    return Error(check.refuse(
+                        m,
+                        t, "pattern does not match \(check.text(m, c, ty))",
+                    ))
+                }
+                check.byte_bits(m, t)?
+            } else {
+                if !types.is_integer(ty) {
+                    return Error(check.refuse(
+                        m,
+                        t, "pattern does not match \(check.text(m, c, ty))",
+                    ))
+                }
+                let (lt, b) = check.integer_bits(m, c, t, ty, negative)?
+                if lt != ty {
+                    return Error(check.refuse(
+                        m,
+                        t, "pattern does not match \(check.text(m, c, ty))",
+                    ))
+                }
+                b
+            }
+            c.pat_kind[at] = P_VALUE
+            c.pat_bits[at] = bits
+        }
+        Ctor(module: q, name: n, fields: fs, rest: rest) => {
+            let mut record = false
+            let tag = match ctor_tag(m, c, q, n, ty) {
+                Some(tag) => tag,
+                None => {
+                    let named = if int.widen(ty) >= types.FIRST_COMPOSITE {
+                        match c.tys[int.widen(ty)] {
+                            types.RecordOf(
+                                r,
+                            ) => check.same_name(m, m.records[int.widen(r)].name, n)
+                                && (
+                                    q == source.syntax.NO_TOKEN
+                                        || check.unit_named(m, q)
+                                            == Some(m.records[int.widen(r)].unit)
+                                ),
+                            _ => false,
+                        }
+                    } else {
+                        false
+                    }
+                    if !named {
+                        return Error(check.refuse(
+                            m,
+                            n, "pattern does not match \(check.text(m, c, ty))",
+                        ))
+                    }
+                    record = true
+                    0
+                }
+            }
+            let ps = types.payload(m, c.tys, c.field_ty, ty, tag)
+            let names = payload_names(m, c, ty, tag)
+            if int.widen(fs.len) > list.len(ps) || !rest && int.widen(fs.len) != list.len(ps) {
+                return Error(check.refuse(
+                    m,
+                    n, "expected \(list.len(ps)) payload patterns, found \(fs.len)",
+                ))
+            }
+            let mut next = 0u64
+            for k in check.low(fs) .. check.high(fs) {
+                let f = m.pat_fields[k]
+                let mut index = next
+                if f.label != source.syntax.NO_TOKEN {
+                    index = list.len(ps)
+                    for i in next .. list.len(ps) {
+                        if names[i] != source.syntax.NO_TOKEN
+                            && check.same_name(m, names[i], f.label) {
+                            index = i
+                            break
+                        }
+                    }
+                }
+                if index >= list.len(ps) {
+                    return Error(check.refuse(
+                        m,
+                        if f.label != source.syntax.NO_TOKEN {
+                            f.label
+                        } else {
+                            n
+                        },
+                        "expected the payload's field label in order",
+                    ))
+                }
+                c.pat_field[k] = int.narrow(index)
+                next = index + 1
+                pattern(m, mut c, f.pattern, ps[index])?
+            }
+            c.pat_kind[at] = if record {
+                P_RECORD
+            } else {
+                P_TAG
+            }
+            c.pat_target[at] = if record {
+                match c.tys[int.widen(ty)] {
+                    types.RecordOf(r) => r,
+                    _ => check.NONE,
+                }
+            } else {
+                tag
+            }
+        }
+        Alt(items: is) => {
+            let mark = list.len(c.scope.names)
+            for k in check.low(is) .. check.high(is) {
+                pattern(m, mut c, m.pat_fields[k].pattern, ty)?
+            }
+            if list.len(c.scope.names) != mark {
+                return Error(check.refuse(m, pattern_token(m, p), "alternatives cannot bind names"))
+            }
+            c.pat_kind[at] = P_ALT
+        }
+    }
+    Ok(())
+}
+
+// Whether pattern `p` matches every value of its type.
+fn total(m: source.syntax.Module, c: check.Ctx, p: source.syntax.PatId) -> bool {
+    let mut one: List[source.syntax.PatId] = list.new()
+    list.push(mut one, p)
+    covers(m, c, one, c.pat_ty[int.widen(p.index)])
+}
+
+// Whether every value of `ty` matches one of patterns `rows`. Conservative: a payload of
+// several fields is covered by a row whose fields are all total, or by rows that differ
+// in one field only, all others total.
+fn covers(m: source.syntax.Module, c: check.Ctx, rows: List[source.syntax.PatId], ty: u32) -> bool {
+    let mut flat: List[source.syntax.PatId] = list.new()
+    for i in 0u64 .. list.len(rows) {
+        flatten(m, c, rows[i], mut flat)
+    }
+    for i in 0u64 .. list.len(flat) {
+        let k = c.pat_kind[int.widen(flat[i].index)]
+        if k == P_WILD || k == P_BIND {
+            return true
+        }
+    }
+    if ty == types.BOOL {
+        let mut seen = 0u64
+        for i in 0u64 .. list.len(flat) {
+            if c.pat_kind[int.widen(flat[i].index)] == P_VALUE {
+                seen = seen | 1u64 << c.pat_bits[int.widen(flat[i].index)]
+            }
+        }
+        return seen == 3
+    }
+    let record = int.widen(ty) >= types.FIRST_COMPOSITE
+        && match c.tys[int.widen(ty)] {
+            types.RecordOf(_) => true,
+            _ => false,
+        }
+    let count = if record {
+        1u32
+    } else {
+        types.tags(m, c.tys, ty)
+    }
+    if count == 0 {
+        return false
+    }
+    for tag in 0u32 .. count {
+        let width = list.len(types.payload(m, c.tys, c.field_ty, ty, tag))
+        // Per row of this tag, the pattern of each payload field, or NONE when total.
+        let mut cells: List[u32] = list.new()
+        let mut found = 0u64
+        for i in 0u64 .. list.len(flat) {
+            let at: u64 = int.widen(flat[i].index)
+            let k = c.pat_kind[at]
+            if record && k == P_RECORD || !record && k == P_TAG && c.pat_target[at] == tag {
+                let first = list.len(cells)
+                list.fill(mut cells, first + width, check.NONE)
+                let Ctor(fields: fs, ..) = source.syntax.pattern_of(m, flat[i]) else {
+                    found += 1
+                    continue
+                }
+                for f in check.low(fs) .. check.high(fs) {
+                    let x = m.pat_fields[f].pattern
+                    if !total(m, c, x) {
+                        cells[first + int.widen(c.pat_field[f])] = x.index
+                    }
+                }
+                found += 1
+            }
+        }
+        if !rows_cover(m, c, cells, found, width, types.payload(m, c.tys, c.field_ty, ty, tag)) {
+            return false
+        }
+    }
+    true
+}
+
+fn rows_cover(
+    m: source.syntax.Module,
+    c: check.Ctx,
+    cells: List[u32],
+    rows: u64,
+    width: u64,
+    tys: List[u32],
+) -> bool {
+    let mut refutable = check.NONE
+    for r in 0u64 .. rows {
+        let mut all = true
+        for f in 0u64 .. width {
+            if cells[r * width + f] != check.NONE {
+                all = false
+                if refutable == check.NONE {
+                    refutable = int.narrow(f)
+                } else if int.widen(refutable) != f {
+                    return false
+                }
+            }
+        }
+        if all {
+            return true
+        }
+    }
+    if refutable == check.NONE {
+        return false
+    }
+    let f: u64 = int.widen(refutable)
+    let mut column: List[source.syntax.PatId] = list.new()
+    for r in 0u64 .. rows {
+        list.push(mut column, source.syntax.PatId(index: cells[r * width + f]))
+    }
+    covers(m, c, column, tys[f])
+}
+
+fn flatten(
+    m: source.syntax.Module,
+    c: check.Ctx,
+    p: source.syntax.PatId,
+    mut out: List[source.syntax.PatId],
+) {
+    if c.pat_kind[int.widen(p.index)] == P_ALT {
+        let Alt(items: is) = source.syntax.pattern_of(m, p) else {
+            return
+        }
+        for k in check.low(is) .. check.high(is) {
+            flatten(m, c, m.pat_fields[k].pattern, mut out)
+        }
+    } else {
+        list.push(mut out, p)
+    }
+}
+
+// A variant constructor `n(args)` or a bare `n`, of unit `module` when qualified: of an
+// `Option` or `Result` context, of the sum type expected, or of a sum of the unit.
+pub fn variant(
+    m: source.syntax.Module,
+    mut c: check.Ctx,
+    e: source.syntax.ExprId,
+    module: Option[u32],
+    n: u32,
+    args: source.syntax.Range,
+    want: u32,
+) -> Result[Option[u32], check.Refusal] {
+    let at: u64 = int.widen(e.index)
+    if module == None {
+        if check.spelled(m, n, "Some") || check.spelled(m, n, "None") {
+            let some = check.spelled(m, n, "Some")
+            let ty = match types.option_of(c.tys, want) {
+                Some(_) => want,
+                None => {
+                    if !some || args.len != 1 {
+                        return Error(check.refuse(
+                            m,
+                            n, "`\(check.token_text(m, n))` needs an Option context",
+                        ))
+                    }
+                    let got = check.plain_arg(m, mut c, args, 0, types.NO_TYPE)?
+                    c.kind[at] = check.VARIANT
+                    c.target[at] = 1
+                    return Ok(Some(check.intern(mut c, types.OptionOf(got))))
+                }
+            }
+            let tag: u32 = if some {
+                1
+            } else {
+                0
+            }
+            payload_args(m, mut c, n, ty, tag, args)?
+            c.kind[at] = check.VARIANT
+            c.target[at] = tag
+            return Ok(Some(ty))
+        }
+        if check.spelled(m, n, "Ok") || check.spelled(m, n, "Error") {
+            if types.result_parts(c.tys, want) == None {
+                return Error(check.refuse(m, n, "a Result constructor needs a Result context"))
+            }
+            let tag: u32 = if check.spelled(m, n, "Ok") {
+                0
+            } else {
+                1
+            }
+            payload_args(m, mut c, n, want, tag, args)?
+            c.kind[at] = check.VARIANT
+            c.target[at] = tag
+            return Ok(Some(want))
+        }
+    }
+    let unit = match module {
+        Some(q) => match check.unit_named(m, q) {
+            Some(u) => u,
+            None => return Ok(None),
+        },
+        None => c.unit,
+    }
+    let mut found: Option[(u32, u32)] = None
+    if int.widen(want) >= types.FIRST_COMPOSITE {
+        match c.tys[int.widen(want)] {
+            types.SumOf(x) => if m.sums[int.widen(x)].unit == unit {
+                match check.tag_in(m, x, n) {
+                    Some(tag) => {
+                        found = Some((x, tag))
+                    }
+                    None => {}
+                }
+            },
+            _ => {}
+        }
+    }
+    if found == None {
+        for i in 0u64 .. list.len(m.sums) {
+            if m.sums[i].unit == unit {
+                match check.tag_in(m, int.narrow(i), n) {
+                    Some(tag) => {
+                        found = Some((int.narrow(i), tag))
+                        break
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
+    let Some((x, tag)) = found else {
+        return Ok(None)
+    }
+    if !m.sums[int.widen(x)].public && unit != c.unit {
+        return Error(check.refuse(m, n, "type is not public"))
+    }
+    let ty = check.intern(mut c, types.SumOf(x))
+    payload_args(m, mut c, n, ty, tag, args)?
+    c.kind[at] = check.VARIANT
+    c.target[at] = tag
+    Ok(Some(ty))
+}
+
+// The arguments of a variant constructor: its payload in order, each unlabelled or
+// labelled with its field's name.
+fn payload_args(
+    m: source.syntax.Module,
+    mut c: check.Ctx,
+    n: u32,
+    ty: u32,
+    tag: u32,
+    args: source.syntax.Range,
+) -> Result[(), check.Refusal] {
+    let ps = types.payload(m, c.tys, c.field_ty, ty, tag)
+    if int.widen(args.len) != list.len(ps) {
+        return Error(check.refuse(
+            m,
+            n, "expected \(list.len(ps)) payload values, found \(args.len)",
+        ))
+    }
+    let names = payload_names(m, c, ty, tag)
+    for i in 0u64 .. list.len(ps) {
+        let a = check.arg(m, args, i)
+        if a.label != source.syntax.NO_TOKEN
+            && (names[i] == source.syntax.NO_TOKEN || !check.same_name(m, a.label, names[i])) {
+            return Error(check.refuse(m, a.label, "expected the payload's field label in order"))
+        }
+        if a.mode == source.syntax.MUT {
+            return Error(check.refuse(m, check.token_of(m, a.value), "unexpected `mut`"))
+        }
+        let got = check.expr(m, mut c, a.value, ps[i])?
+        check.expect(m, c, a.value, got, ps[i])?
+    }
+    Ok(())
+}
+
+// The field name tokens of tag `tag`'s payload, NO_TOKEN where positional.
+fn payload_names(m: source.syntax.Module, c: check.Ctx, t: u32, tag: u32) -> List[u32] {
+    let mut out: List[u32] = list.new()
+    match c.tys[int.widen(t)] {
+        types.SumOf(x) => {
+            let v = m.variants[int.widen(m.sums[int.widen(x)].variants.start) + int.widen(tag)]
+            for i in check.low(v.fields) .. check.high(v.fields) {
+                list.push(mut out, m.fields[i].name)
+            }
+        }
+        types.RecordOf(r) => {
+            let fs = m.records[int.widen(r)].fields
+            for i in check.low(fs) .. check.high(fs) {
+                list.push(mut out, m.fields[i].name)
+            }
+        }
+        _ => {
+            let n = list.len(types.payload(m, c.tys, c.field_ty, t, tag))
+            list.fill(mut out, n, source.syntax.NO_TOKEN)
+        }
+    }
+    out
+}

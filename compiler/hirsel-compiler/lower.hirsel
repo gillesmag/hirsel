@@ -1,8 +1,12 @@
 // Lowering of a checked module to raw graph bodies, one per function in source order.
-// A value of a source type is the words `check.words` counts: a record is its fields'
-// words in order, a list one pointer, a `Result` its tag word, then the `Ok` payload, then
-// the `Error` payload. Immutable locals are single assignments; a `let mut` local lives in
-// a frame slot. A valued `if` or `&&`/`||` joins in block parameters. Checked arithmetic,
+// A value of a source type is the words `types.words` counts: a record is its fields'
+// words in order, a list one pointer, and a sum, `Option` or `Result` its tag word, then
+// the active payload's words, then zeros up to the largest payload. Immutable locals are
+// single assignments; a `let mut` local lives in a region of frame slots, its word `j` at
+// slot `base - j`, so the region's address is that of its first word. A `mut` parameter
+// is the address of its argument's words. A result over two words is stored through an
+// address the caller passes first. A valued `if`, `match` or `&&`/`||` joins in block
+// parameters; a `match` switches on its subject's tag or value. Checked arithmetic,
 // calls and runtime operations continue on failure in one shared block that propagates
 // the status. Function `i` is the direct callee `f<i>`.
 //
@@ -29,15 +33,20 @@ type Lower {
     drafts: List[Draft],
     calls: List[ir.CallRow],
     edges: List[ir.Edge],
+    arms: List[ir.Arm],
     pool: List[ir.ValueId],
     args: List[ir.Arg],
     addresses: List[ir.AddressRow],
     steps: List[ir.Step],
     spelling: String,
     slots: u32,
-    // Per local of the module: its words, or the slot of a mutable local.
+    // Per local of the module: its words; or, for a mutable local, the slot of its first
+    // word, or the value holding its address.
     words: List[List[ir.ValueId]],
     slot: List[u32],
+    ptr: List[u32],
+    // The address a result over two words is stored through.
+    out: u32,
     loops: List[Frame],
     cur: Option[u32],
     fail: Option[ir.BlockId],
@@ -149,19 +158,19 @@ fn zeros(mut l: Lower, n: u64, mut out: List[ir.ValueId]) {
 }
 
 fn int_type(t: u32) -> ir.Int {
-    if t == check.U64 || t == check.BOOL {
+    if t == types.U64 || t == types.BOOL {
         ir.U64
-    } else if t == check.U8 {
+    } else if t == types.U8 {
         ir.U8
-    } else if t == check.U16 {
+    } else if t == types.U16 {
         ir.U16
-    } else if t == check.U32 {
+    } else if t == types.U32 {
         ir.U32
-    } else if t == check.I8 {
+    } else if t == types.I8 {
         ir.I8
-    } else if t == check.I16 {
+    } else if t == types.I16 {
         ir.I16
-    } else if t == check.I32 {
+    } else if t == types.I32 {
         ir.I32
     } else {
         ir.I64
@@ -244,20 +253,22 @@ fn runtime(
     let s: u32 = int.narrow(string.byte_len(l.spelling))
     string.push(mut l.spelling, name)
     let spelling = ir.Range(start: s, len: int.narrow(string.byte_len(name)))
-    call(mut l, ir.Runtime(spelling), take args, results, fails)
+    let mut passed: List[ir.Arg] = list.new()
+    for i in 0u64 .. list.len(args) {
+        list.push(mut passed, ir.ByValue(args[i]))
+    }
+    call(mut l, ir.Runtime(spelling), take passed, results, fails)
 }
 
 fn call(
     mut l: Lower,
     callee: ir.Callee,
-    take args: List[ir.ValueId],
+    take args: List[ir.Arg],
     results: u64,
     fails: bool,
 ) -> List[ir.ValueId] {
     let start: u32 = int.narrow(list.len(l.args))
-    for i in 0u64 .. list.len(args) {
-        list.push(mut l.args, ir.ByValue(args[i]))
-    }
+    list.append(mut l.args, args)
     let first: u32 = int.narrow(list.len(l.pool))
     let mut out: List[ir.ValueId] = list.new()
     for _ in 0u64 .. results {
@@ -285,12 +296,12 @@ fn call(
 }
 
 fn words(m: source.syntax.Module, c: check.Checked, t: u32) -> u64 {
-    check.words(m, c.tys, c.field_ty, t)
+    types.words(m, c.tys, c.field_ty, t)
 }
 
 // The bytes one element of a list of `t` takes.
 fn element_size(m: source.syntax.Module, c: check.Checked, t: u32) -> u64 {
-    if t == check.U8 {
+    if t == types.U8 {
         1
     } else {
         8 * words(m, c, t)
@@ -338,13 +349,69 @@ fn sub(
     }
 }
 
-fn local_value(mut l: Lower, local: u64) -> List[ir.ValueId] {
-    let s = l.slot[local]
-    if s == check.NONE {
+fn local_value(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    local: u64,
+) -> List[ir.ValueId] {
+    if l.slot[local] == check.NONE && l.ptr[local] == check.NONE {
         return clone(l.words[local])
     }
-    let a = slot_address(mut l, s)
-    [load(mut l, a)]
+    let mut out: List[ir.ValueId] = list.new()
+    for j in 0u64 .. words(m, c, c.local_ty[local]) {
+        let a = home(mut l, local, j)
+        let v = load(mut l, a)
+        list.push(mut out, v)
+    }
+    out
+}
+
+// The address of word `j` of mutable local `local`.
+fn home(mut l: Lower, local: u64, j: u64) -> ir.AddressId {
+    let p = l.ptr[local]
+    if p != check.NONE {
+        return address(mut l, ir.ValueBase(ir.ValueId(id: p)), [ir.Field(int.narrow(j))])
+    }
+    slot_address(mut l, l.slot[local] - int.narrow(j))
+}
+
+// A region of frame slots for `n` words; the slot of its first word.
+fn slots_for(mut l: Lower, n: u64) -> u32 {
+    let size: u32 = if n == 0 {
+        1
+    } else {
+        int.narrow(n)
+    }
+    let first = l.slots + size - 1
+    l.slots += size
+    first
+}
+
+// Make `local` mutable, in a new slot region holding `x`.
+fn settle(mut l: Lower, local: u64, x: List[ir.ValueId]) {
+    let s = slots_for(mut l, list.len(x))
+    l.slot[local] = s
+    for j in 0u64 .. list.len(x) {
+        let a = slot_address(mut l, s - int.narrow(j))
+        emit(mut l, ir.Store(address: a, value: x[j]))
+    }
+}
+
+// The value of tag `tag` of tagged type `t` with payload `values`.
+fn variant_value(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    t: u32,
+    tag: u32,
+    values: List[ir.ValueId],
+) -> List[ir.ValueId] {
+    let mut out: List[ir.ValueId] = [constant(mut l, int.widen(tag))]
+    list.append(mut out, values)
+    let n = words(m, c, t)
+    zeros(mut l, n - list.len(out), mut out)
+    out
 }
 
 fn binary_inst(op: u8) -> ir.BinaryOp {
@@ -392,9 +459,8 @@ fn raise_error(m: source.syntax.Module, c: check.Checked, mut l: Lower, payload:
     let Some((ok, _)) = result_parts(c, l.result) else {
         return
     }
-    let mut out: List[ir.ValueId] = [constant(mut l, 1)]
-    zeros(mut l, words(m, c, ok), mut out)
-    list.append(mut out, payload)
+    let _ = ok
+    let out = variant_value(m, c, mut l, l.result, 1, payload)
     ret(mut l, out)
 }
 
@@ -403,7 +469,7 @@ fn result_parts(c: check.Checked, t: u32) -> Option[(u32, u32)] {
         return None
     }
     match c.tys[int.widen(t)] {
-        check.ResultOf(ok: o, err: e) => Some((o, e)),
+        types.ResultOf(ok: o, err: e) => Some((o, e)),
         _ => None,
     }
 }
@@ -422,10 +488,46 @@ fn expr(
         return Ok(Some([constant(mut l, c.bits[at])]))
     }
     let ty = c.types[at]
+    if c.kind[at] == check.VARIANT {
+        match source.syntax.expr(m, e) {
+            Call(..) => {}
+            _ => return Ok(Some(variant_value(m, c, mut l, ty, c.target[at], list.new()))),
+        }
+    }
     let out: List[ir.ValueId] = match source.syntax.expr(m, e) {
-        Literal(..) => list.new(),
+        Literal(token: t) => {
+            if ty == types.UNIT {
+                list.new()
+            } else {
+                let mut data: List[u8] = list.new()
+                if !source.lex.decode(m.source, source.syntax.token(m, t), mut data, 4294967295) {
+                    return refuse(m, e, "a bytes literal that does not decode")
+                }
+                let mut items: List[List[ir.ValueId]] = list.new()
+                for i in 0u64 .. list.len(data) {
+                    let b = constant(mut l, int.widen(data[i]))
+                    list.push(mut items, [b])
+                }
+                new_list(mut l, types.U8, 1, items)
+            }
+        }
         Unit(..) => list.new(),
-        Name(..) => local_value(mut l, int.widen(c.target[at])),
+        Name(..) => local_value(m, c, mut l, int.widen(c.target[at])),
+        Match(subject: x, arms: arms, ..) => return match_expr(m, c, mut l, x, arms, ty),
+        Elements(items: items, ..) => {
+            let Some(el) = types.element(c.tys, ty) else {
+                return refuse(m, e, "a list literal of a non-list")
+            }
+            let mut values: List[List[ir.ValueId]] = list.new()
+            for i in 0u64 .. int.widen(items.len) {
+                let v = sub(m, c, mut l, m.args[int.widen(items.start) + i].value)?
+                if l.cur == None {
+                    return Ok(None)
+                }
+                list.push(mut values, take v)
+            }
+            new_list(mut l, el, element_size(m, c, el), values)
+        }
         Unary(op: op, operand: x, ..) => {
             let v = one(sub(m, c, mut l, x)?)
             if op == source.syntax.NEG {
@@ -433,7 +535,7 @@ fn expr(
                 [binary_op(mut l, ir.Sub, ty, zero, v)]
             } else {
                 let zero = constant(mut l, 0)
-                [compare(mut l, ir.Eq, check.BOOL, v, zero)]
+                [compare(mut l, ir.Eq, types.BOOL, v, zero)]
             }
         }
         Binary(op: op, left: a, right: b, ..) => {
@@ -441,12 +543,27 @@ fn expr(
                 return logic(m, c, mut l, op == source.syntax.AND, a, b)
             }
             let operand_ty = type_at(c, a)
-            let x = one(sub(m, c, mut l, a)?)
-            let y = one(sub(m, c, mut l, b)?)
+            let xs = sub(m, c, mut l, a)?
+            let ys = sub(m, c, mut l, b)?
             if l.cur == None {
                 return Ok(None)
             }
-            if op >= source.syntax.EQ {
+            let x = one(xs)
+            let y = one(ys)
+            let n = words(m, c, operand_ty)
+            if (op == source.syntax.EQ || op == source.syntax.NE) && n != 1 {
+                let mut all = constant(mut l, 1)
+                for k in 0u64 .. n {
+                    let same = compare(mut l, ir.Eq, types.U64, xs[k], ys[k])
+                    all = binary_op(mut l, ir.BitAnd, types.I64, all, same)
+                }
+                if op == source.syntax.NE {
+                    let zero = constant(mut l, 0)
+                    [compare(mut l, ir.Eq, types.U64, all, zero)]
+                } else {
+                    [all]
+                }
+            } else if op >= source.syntax.EQ {
                 [compare(mut l, compare_inst(op), operand_ty, x, y)]
             } else {
                 [binary_op(mut l, binary_inst(op), operand_ty, x, y)]
@@ -460,10 +577,10 @@ fn expr(
                 return Ok(None)
             }
             let k: u64 = int.widen(c.target[at])
-            if bt == check.EXIT {
+            if bt == types.EXIT {
                 slice(v, 0, 1)
             } else {
-                let check.RecordOf(r) = c.tys[int.widen(bt)] else {
+                let types.RecordOf(r) = c.tys[int.widen(bt)] else {
                     return refuse(m, e, "field of a non-record")
                 }
                 let fs = m.records[int.widen(r)].fields
@@ -489,7 +606,7 @@ fn expr(
             if l.cur == None {
                 return Ok(None)
             }
-            let n_words = if ty == check.NEVER {
+            let n_words = if ty == types.NEVER {
                 0u64
             } else {
                 words(m, c, ty)
@@ -639,7 +756,7 @@ fn expr(
             let fine = block(mut l, 0)
             branch(mut l, r[0], failed, fine)
             l.cur = Some(failed)
-            raise_error(m, c, mut l, slice(r, 1 + words(m, c, ok), words(m, c, err)))
+            raise_error(m, c, mut l, slice(r, 1, words(m, c, err)))
             l.cur = Some(fine)
             slice(r, 1, words(m, c, ok))
         }
@@ -658,7 +775,7 @@ fn expr(
             l.cur = Some(failed)
             let local = c.target[at]
             if local != check.NONE {
-                l.words[int.widen(local)] = slice(r, 1 + words(m, c, ok), words(m, c, err))
+                l.words[int.widen(local)] = slice(r, 1, words(m, c, err))
             }
             let mapped = sub(m, c, mut l, f)?
             if l.cur != None {
@@ -682,7 +799,7 @@ fn element(
     t: u32,
     addr: ir.ValueId,
 ) -> List[ir.ValueId] {
-    if t == check.U8 {
+    if t == types.U8 {
         let a = byte_at(mut l, addr)
         return [load(mut l, a)]
     }
@@ -709,6 +826,119 @@ fn call_args(
     Ok(out)
 }
 
+// The arguments of a call of a function: a `mut` argument by the address of its local's
+// words, any other by its words.
+fn direct_args(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    args: source.syntax.Range,
+    mut out: List[ir.Arg],
+) -> Result[(), String] {
+    for i in 0u64 .. int.widen(args.len) {
+        let a = m.args[int.widen(args.start) + i]
+        if a.mode == source.syntax.MUT {
+            let local: u64 = int.widen(c.target[int.widen(a.value.index)])
+            let p = l.ptr[local]
+            if p != check.NONE {
+                list.push(mut out, ir.ByValue(ir.ValueId(id: p)))
+            } else {
+                if l.slot[local] == check.NONE {
+                    return Error("a `mut` argument without a home")
+                }
+                let addr = slot_address(mut l, l.slot[local])
+                list.push(mut out, ir.ByAddress(addr))
+            }
+        } else {
+            let v = sub(m, c, mut l, a.value)?
+            for k in 0u64 .. list.len(v) {
+                list.push(mut out, ir.ByValue(v[k]))
+            }
+        }
+    }
+    Ok(())
+}
+
+// A new list of `items`, each `size` bytes.
+fn new_list(mut l: Lower, el: u32, size: u64, items: List[List[ir.ValueId]]) -> List[ir.ValueId] {
+    let ptr = one(runtime(mut l, "list_new", list.new(), 1, true))
+    for i in 0u64 .. list.len(items) {
+        let s = constant(mut l, size)
+        let addr = one(runtime(mut l, "list_reserve", [ptr, s], 1, true))
+        if el == types.U8 {
+            let a = byte_at(mut l, addr)
+            emit(mut l, ir.Store(address: a, value: items[i][0]))
+        } else {
+            for k in 0u64 .. list.len(items[i]) {
+                store_word(mut l, addr, int.narrow(k), items[i][k])
+            }
+        }
+    }
+    [ptr]
+}
+
+// The largest value of unsigned type `t`.
+fn unsigned_max(t: u32) -> u64 {
+    let w = types.width(t)
+    if w >= 64 {
+        18446744073709551615
+    } else {
+        (1u64 << w) - 1
+    }
+}
+
+// `int.checked_add`, `int.checked_sub` or `int.checked_mul` of unsigned `a` and `b`.
+fn checked(mut l: Lower, op: u8, t: u32, a: ir.ValueId, b: ir.ValueId) -> List[ir.ValueId] {
+    let none = block(mut l, 0)
+    let some = block(mut l, 0)
+    let join = block(mut l, 2)
+    let max = constant(mut l, unsigned_max(t))
+    if op == source.syntax.ADD {
+        let room = binary_op(mut l, ir.Sub, t, max, a)
+        let over = compare(mut l, ir.Gt, t, b, room)
+        branch(mut l, over, none, some)
+    } else if op == source.syntax.SUB {
+        let over = compare(mut l, ir.Lt, t, a, b)
+        branch(mut l, over, none, some)
+    } else {
+        let zero = constant(mut l, 0)
+        let nil = compare(mut l, ir.Eq, t, a, zero)
+        let fits = block(mut l, 0)
+        let test = block(mut l, 0)
+        branch(mut l, nil, fits, test)
+        l.cur = Some(fits)
+        let tag = constant(mut l, 1)
+        let z = constant(mut l, 0)
+        jump(mut l, join, [tag, z])
+        l.cur = Some(test)
+        let most = binary_op(mut l, ir.Div, t, max, a)
+        let over = compare(mut l, ir.Gt, t, b, most)
+        branch(mut l, over, none, some)
+    }
+    l.cur = Some(none)
+    let n0 = constant(mut l, 0)
+    let n1 = constant(mut l, 0)
+    jump(mut l, join, [n0, n1])
+    l.cur = Some(some)
+    let r = binary_op(
+        mut l,
+        if op == source.syntax.ADD {
+            ir.Add
+        } else if op == source.syntax.SUB {
+            ir.Sub
+        } else {
+            ir.Mul
+        },
+        t,
+        a,
+        b,
+    )
+    let tag = constant(mut l, 1)
+    jump(mut l, join, [tag, r])
+    l.cur = Some(join)
+    params_of(l, join)
+}
+
 fn call_expr(
     m: source.syntax.Module,
     c: check.Checked,
@@ -719,44 +949,66 @@ fn call_expr(
     let at: u64 = int.widen(e.index)
     let ty = c.types[at]
     let kind = c.kind[at]
-    let values = call_args(m, c, mut l, args)?
-    if l.cur == None {
-        return Ok(None)
-    }
-    let out: List[ir.ValueId] = if kind == check.FUNCTION {
-        let n = if ty == check.NEVER {
+    if kind == check.FUNCTION {
+        let n = if ty == types.NEVER {
             0u64
         } else {
             words(m, c, ty)
         }
-        call(mut l, ir.Direct(c.target[at]), take values, n, true)
-    } else if kind == check.RECORD || kind == check.EXIT_VALUE {
-        values
-    } else if kind == check.OK || kind == check.ERROR {
-        let Some((ok, err)) = result_parts(c, ty) else {
-            return refuse(m, e, "a Result constructor outside a Result")
+        let mut passed: List[ir.Arg] = list.new()
+        let mut base = check.NONE
+        if n > 2 {
+            base = slots_for(mut l, n)
+            let addr = slot_address(mut l, base)
+            list.push(mut passed, ir.ByAddress(addr))
         }
+        direct_args(m, c, mut l, args, mut passed)?
+        if l.cur == None {
+            return Ok(None)
+        }
+        if n <= 2 {
+            let out = call(mut l, ir.Direct(c.target[at]), take passed, n, true)
+            return Ok(
+                if l.cur == None {
+                    None
+                } else {
+                    Some(out)
+                },
+            )
+        }
+        let _ = call(mut l, ir.Direct(c.target[at]), take passed, 0, true)
         let mut out: List[ir.ValueId] = list.new()
-        if kind == check.OK {
-            list.push(mut out, constant(mut l, 0))
-            list.append(mut out, values)
-            zeros(mut l, words(m, c, err), mut out)
-        } else {
-            list.push(mut out, constant(mut l, 1))
-            zeros(mut l, words(m, c, ok), mut out)
-            list.append(mut out, values)
+        for j in 0u64 .. n {
+            let a = slot_address(mut l, base - int.narrow(j))
+            let v = load(mut l, a)
+            list.push(mut out, v)
         }
-        out
+        return Ok(Some(out))
+    }
+    let values = call_args(m, c, mut l, args)?
+    if l.cur == None {
+        return Ok(None)
+    }
+    let out: List[ir.ValueId] = if kind == check.RECORD || kind == check.EXIT_VALUE {
+        values
+    } else if kind == check.VARIANT {
+        variant_value(m, c, mut l, ty, c.target[at], values)
+    } else if kind == check.CHECKED {
+        let operand = type_at(c, m.args[int.widen(args.start)].value)
+        if types.is_signed(operand) {
+            return refuse(m, e, "signed checked arithmetic outside the native subset")
+        }
+        checked(mut l, int.narrow(c.target[at]), operand, values[0], values[1])
     } else if kind == check.LIST_NEW {
         runtime(mut l, "list_new", list.new(), 1, true)
     } else if kind == check.LIST_PUSH {
         let lt = type_at(c, m.args[int.widen(args.start)].value)
-        let Some(el) = check.element(c.tys, lt) else {
+        let Some(el) = types.element(c.tys, lt) else {
             return refuse(m, e, "push to a non-list")
         }
         let size = constant(mut l, element_size(m, c, el))
         let addr = one(runtime(mut l, "list_reserve", [values[0], size], 1, true))
-        if el == check.U8 {
+        if el == types.U8 {
             let a = byte_at(mut l, addr)
             emit(mut l, ir.Store(address: a, value: values[1]))
         } else {
@@ -771,12 +1023,12 @@ fn call_expr(
         let from = c.target[at]
         if from == ty {
             values
-        } else if check.is_signed(from) || check.is_signed(ty) {
+        } else if types.is_signed(from) || types.is_signed(ty) {
             return refuse(m, e, "signed `int.narrow` outside the native subset")
-        } else if check.width(ty) >= check.width(from) {
+        } else if types.width(ty) >= types.width(from) {
             values
         } else {
-            let bound = constant(mut l, (1u64 << check.width(ty)) - 1)
+            let bound = constant(mut l, (1u64 << types.width(ty)) - 1)
             runtime(mut l, "narrow", [values[0], bound], 1, true)
         }
     } else if kind == check.WRITE_BYTES {
@@ -804,11 +1056,7 @@ fn statement(
             }
             let local: u64 = int.widen(c.binds[s])
             if mutable {
-                let slot = l.slots
-                l.slots += 1
-                l.slot[local] = slot
-                let a = slot_address(mut l, slot)
-                emit(mut l, ir.Store(address: a, value: one(x)))
+                settle(mut l, local, x)
             } else {
                 l.words[local] = x
             }
@@ -817,40 +1065,329 @@ fn statement(
             let _ = expr(m, c, mut l, x)?
         }
         Assign(op: op, target: x, value: v, token: t) => {
-            let Name(..) = source.syntax.expr(m, x) else {
-                return Error("assignment outside the subset")
-            }
-            let local: u64 = int.widen(c.target[int.widen(x.index)])
-            let slot = l.slot[local]
-            if slot == check.NONE {
+            let Some((local, offset)) = place(m, c, x) else {
                 let at = source.syntax.token(m, t).span.start
-                return Error("@\(at): assignment to a `mut` parameter is outside the subset")
+                return Error("@\(at): assignment outside the subset")
             }
-            let value = one(sub(m, c, mut l, v)?)
+            if l.slot[local] == check.NONE && l.ptr[local] == check.NONE {
+                let at = source.syntax.token(m, t).span.start
+                return Error("@\(at): assignment to a local without a home")
+            }
+            let value = sub(m, c, mut l, v)?
             if l.cur == None {
                 return Ok(())
             }
-            let next = if op == source.syntax.SET {
-                value
+            if op == source.syntax.SET {
+                for j in 0u64 .. list.len(value) {
+                    let a = home(mut l, local, offset + j)
+                    emit(mut l, ir.Store(address: a, value: value[j]))
+                }
             } else {
-                let a = slot_address(mut l, slot)
+                let a = home(mut l, local, offset)
                 let now = load(mut l, a)
-                binary_op(mut l, binary_inst(op), type_at(c, x), now, value)
+                let next = binary_op(mut l, binary_inst(op), type_at(c, x), now, one(value))
+                let b = home(mut l, local, offset)
+                emit(mut l, ir.Store(address: b, value: next))
             }
-            let a = slot_address(mut l, slot)
-            emit(mut l, ir.Store(address: a, value: next))
         }
     }
     Ok(())
+}
+
+// The local and first word an assignment target names: a local, or a field of one.
+fn place(m: source.syntax.Module, c: check.Checked, x: source.syntax.ExprId) -> Option[(u64, u64)] {
+    match source.syntax.expr(m, x) {
+        Name(..) => Some((int.widen(c.target[int.widen(x.index)]), 0)),
+        Field(base: b, ..) => {
+            let (local, offset) = place(m, c, b)?
+            let types.RecordOf(r) = c.tys[int.widen(type_at(c, b))] else {
+                return None
+            }
+            let fs = m.records[int.widen(r)].fields
+            let mut more = 0u64
+            for i in 0u64 .. int.widen(c.target[int.widen(x.index)]) {
+                more += words(m, c, c.field_ty[int.widen(fs.start) + i])
+            }
+            Some((local, offset + more))
+        }
+        _ => None,
+    }
 }
 
 fn ret(mut l: Lower, r: List[ir.ValueId]) {
     if l.cur == None {
         return
     }
+    let mut values = clone(r)
+    if l.out != check.NONE {
+        let p = ir.ValueId(id: l.out)
+        for j in 0u64 .. list.len(values) {
+            store_word(mut l, p, int.narrow(j), values[j])
+        }
+        values = list.new()
+    }
     let start: u32 = int.narrow(list.len(l.pool))
-    list.append(mut l.pool, r)
-    close(mut l, ir.Return(ir.Range(start: start, len: int.narrow(list.len(r)))))
+    list.append(mut l.pool, values)
+    close(mut l, ir.Return(ir.Range(start: start, len: int.narrow(list.len(values)))))
+}
+
+// A `match`: a switch on the subject's tag or value enters the first arm that may match;
+// an arm tests the rest of its pattern and its guard, and on failure switches again over
+// the arms after it.
+fn match_expr(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    x: source.syntax.ExprId,
+    arms: source.syntax.Range,
+    ty: u32,
+) -> Result[Values, String] {
+    let v = sub(m, c, mut l, x)?
+    let Some(start) = l.cur else {
+        return Ok(None)
+    }
+    let st = type_at(c, x)
+    let n: u64 = int.widen(arms.len)
+    let width = if ty == types.NEVER {
+        0u64
+    } else {
+        words(m, c, ty)
+    }
+    let join = block(mut l, width)
+    let mut entries: List[u32] = list.new()
+    for _ in 0u64 .. n {
+        let b = block(mut l, 0)
+        list.push(mut entries, b)
+    }
+    // Per arm count `i`: the block that switches over arms `i ..`.
+    let mut retry: List[u32] = list.new()
+    for _ in 0u64 .. n + 1 {
+        let b = block(mut l, 0)
+        list.push(mut retry, b)
+    }
+    let _ = start
+    jump(mut l, retry[0], list.new())
+    for i in 0u64 .. n + 1 {
+        l.cur = Some(retry[i])
+        dispatch(m, c, mut l, arms, i, entries, st, v)
+    }
+    for i in 0u64 .. n {
+        let a = m.arms[int.widen(arms.start) + i]
+        l.cur = Some(entries[i])
+        let p = a.pattern
+        let keyed = key_of(c, p, st)
+        test(m, c, mut l, p, v, retry[i + 1], keyed)?
+        match a.guard {
+            Some(g) => {
+                let ok = one(sub(m, c, mut l, g)?)
+                if l.cur != None {
+                    let body = block(mut l, 0)
+                    branch(mut l, ok, body, retry[i + 1])
+                    l.cur = Some(body)
+                }
+            }
+            None => {}
+        }
+        let r = sub(m, c, mut l, a.body)?
+        jump(mut l, join, r)
+    }
+    if ty == types.NEVER {
+        l.cur = None
+        return Ok(None)
+    }
+    l.cur = Some(join)
+    Ok(Some(params_of(l, join)))
+}
+
+// Whether a switch may decide the top of pattern `p` against subject type `st`: a tag of
+// a tagged type, or a value of an unsigned integer or `bool`.
+fn key_of(c: check.Checked, p: source.syntax.PatId, st: u32) -> bool {
+    let k = c.pat_kind[int.widen(p.index)]
+    k == patterns.P_TAG
+        || k == patterns.P_VALUE
+            && (st == types.BOOL || types.is_integer(st) && !types.is_signed(st))
+}
+
+// The keys pattern `p` admits at its top, or None when it admits any.
+fn keys(
+    m: source.syntax.Module,
+    c: check.Checked,
+    p: source.syntax.PatId,
+    st: u32,
+) -> Option[List[u64]] {
+    let at: u64 = int.widen(p.index)
+    let k = c.pat_kind[at]
+    if k == patterns.P_ALT {
+        let source.syntax.Alt(items: is) = source.syntax.pattern_of(m, p) else {
+            return None
+        }
+        let mut out: List[u64] = list.new()
+        for i in int.widen(is.start) .. ir.end(ir.Range(start: is.start, len: is.len)) {
+            let more = keys(m, c, m.pat_fields[i].pattern, st)?
+            list.append(mut out, more)
+        }
+        return Some(out)
+    }
+    if !key_of(c, p, st) {
+        return None
+    }
+    if k == patterns.P_TAG {
+        Some([int.widen(c.pat_target[at])])
+    } else {
+        Some([c.pat_bits[at]])
+    }
+}
+
+fn dispatch(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    arms: source.syntax.Range,
+    from: u64,
+    entries: List[u32],
+    st: u32,
+    v: List[ir.ValueId],
+) {
+    let n: u64 = int.widen(arms.len)
+    let mut seen: List[u64] = list.new()
+    let mut targets: List[u32] = list.new()
+    let mut otherwise = check.NONE
+    for i in from .. n {
+        match keys(m, c, m.arms[int.widen(arms.start) + i].pattern, st) {
+            Some(ks) => for k in 0u64 .. list.len(ks) {
+                let mut known = false
+                for q in 0u64 .. list.len(seen) {
+                    if seen[q] == ks[k] {
+                        known = true
+                    }
+                }
+                if !known {
+                    list.push(mut seen, ks[k])
+                    list.push(mut targets, entries[i])
+                }
+            },
+            None => {
+                otherwise = entries[i]
+                break
+            }
+        }
+    }
+    if otherwise == check.NONE {
+        otherwise = block(mut l, 0)
+    }
+    if list.len(seen) == 0 {
+        jump(mut l, otherwise, list.new())
+        return
+    }
+    let start: u32 = int.narrow(list.len(l.arms))
+    for q in 0u64 .. list.len(seen) {
+        let e = edge(mut l, targets[q], list.new())
+        list.push(mut l.arms, ir.Arm(key: seen[q], edge: e))
+    }
+    let o = edge(mut l, otherwise, list.new())
+    close(
+        mut l,
+        ir.Switch(
+            value: v[0],
+            arms: ir.Range(start: start, len: int.narrow(list.len(seen))),
+            otherwise: o,
+        ),
+    )
+}
+
+// Test pattern `p` against words `v`, continuing at block `fail` when it does not match,
+// and bind its names. With `decided`, a switch has already tested its top.
+fn test(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    p: source.syntax.PatId,
+    v: List[ir.ValueId],
+    fail: u32,
+    decided: bool,
+) -> Result[(), String] {
+    if l.cur == None {
+        return Ok(())
+    }
+    let at: u64 = int.widen(p.index)
+    let ty = c.pat_ty[at]
+    match source.syntax.pattern_of(m, p) {
+        source.syntax.Wild(..) => {}
+        source.syntax.Bind(mutable: mutable, ..) => {
+            if c.pat_kind[at] == patterns.P_TAG {
+                if !decided {
+                    expect_key(mut l, ty, v[0], int.widen(c.pat_target[at]), fail)
+                }
+            } else {
+                let local: u64 = int.widen(c.pat_target[at])
+                if mutable {
+                    settle(mut l, local, v)
+                } else {
+                    l.words[local] = clone(v)
+                }
+            }
+        }
+        source.syntax.Scalar(..) => if !decided {
+            expect_key(mut l, ty, v[0], c.pat_bits[at], fail)
+        },
+        source.syntax.Ctor(fields: fs, ..) => {
+            let record = c.pat_kind[at] == patterns.P_RECORD
+            let tag = if record {
+                0u32
+            } else {
+                c.pat_target[at]
+            }
+            if !record && !decided {
+                expect_key(mut l, ty, v[0], int.widen(tag), fail)
+            }
+            let ps = types.payload(m, c.tys, c.field_ty, ty, tag)
+            let first: u64 = if record {
+                0
+            } else {
+                1
+            }
+            for f in int.widen(fs.start) .. ir.end(ir.Range(start: fs.start, len: fs.len)) {
+                let index: u64 = int.widen(c.pat_field[f])
+                let mut offset = first
+                for i in 0u64 .. index {
+                    offset += words(m, c, ps[i])
+                }
+                let part = slice(v, offset, words(m, c, ps[index]))
+                test(m, c, mut l, m.pat_fields[f].pattern, part, fail, false)?
+            }
+        }
+        source.syntax.Alt(items: is) => {
+            let matched = block(mut l, 0)
+            for i in int.widen(is.start) .. ir.end(ir.Range(start: is.start, len: is.len)) {
+                let next = block(mut l, 0)
+                test(m, c, mut l, m.pat_fields[i].pattern, v, next, false)?
+                jump(mut l, matched, list.new())
+                l.cur = Some(next)
+            }
+            jump(mut l, fail, list.new())
+            l.cur = Some(matched)
+        }
+    }
+    Ok(())
+}
+
+// Continue only when `x`, of type `t`, is `key`; otherwise at block `fail`.
+fn expect_key(mut l: Lower, t: u32, x: ir.ValueId, key: u64, fail: u32) {
+    let k = constant(mut l, key)
+    let same = compare(
+        mut l,
+        ir.Eq,
+        if types.is_integer(t) || t == types.BOOL {
+            t
+        } else {
+            types.U64
+        },
+        x,
+        k,
+    )
+    let ok = block(mut l, 0)
+    branch(mut l, same, ok, fail)
+    l.cur = Some(ok)
 }
 
 fn logic(
@@ -889,6 +1426,15 @@ fn logic(
     Ok(Some(params_of(l, join)))
 }
 
+// The words parameter `k` takes: one address for a `mut` parameter.
+fn param_words(m: source.syntax.Module, c: check.Checked, sig: check.Signature, k: u64) -> u64 {
+    if sig.modes[k] == source.syntax.MUT {
+        1
+    } else {
+        words(m, c, sig.params[k])
+    }
+}
+
 /// The body of function `index` of a checked module, or why it is outside the subset.
 pub fn function(m: source.syntax.Module, c: check.Checked, index: u64) -> Result[ir.Body, String] {
     let f = m.functions[index]
@@ -898,6 +1444,7 @@ pub fn function(m: source.syntax.Module, c: check.Checked, index: u64) -> Result
         drafts: list.new(),
         calls: list.new(),
         edges: list.new(),
+        arms: list.new(),
         pool: list.new(),
         args: list.new(),
         addresses: list.new(),
@@ -906,6 +1453,8 @@ pub fn function(m: source.syntax.Module, c: check.Checked, index: u64) -> Result
         slots: 0,
         words: list.new(),
         slot: list.new(),
+        ptr: list.new(),
+        out: check.NONE,
         loops: list.new(),
         cur: None,
         fail: None,
@@ -916,17 +1465,31 @@ pub fn function(m: source.syntax.Module, c: check.Checked, index: u64) -> Result
         list.push(mut l.words, list.new())
     }
     list.fill(mut l.slot, locals, check.NONE)
-    let mut n = 0u64
+    list.fill(mut l.ptr, locals, check.NONE)
+    let hidden = words(m, c, sig.result) > 2
+    let mut n: u64 = if hidden {
+        1
+    } else {
+        0
+    }
     for k in 0u64 .. list.len(sig.params) {
-        n += words(m, c, sig.params[k])
+        n += param_words(m, c, sig, k)
     }
     let entry = block(mut l, n)
     let all = params_of(l, entry)
     let base: u64 = int.widen(c.local_base[index])
     let mut next = 0u64
+    if hidden {
+        l.out = all[0].id
+        next = 1
+    }
     for k in 0u64 .. list.len(sig.params) {
-        let w = words(m, c, sig.params[k])
-        l.words[base + k] = slice(all, next, w)
+        let w = param_words(m, c, sig, k)
+        if sig.modes[k] == source.syntax.MUT {
+            l.ptr[base + k] = all[next].id
+        } else {
+            l.words[base + k] = slice(all, next, w)
+        }
         next += w
     }
     l.cur = Some(entry)
@@ -952,6 +1515,7 @@ pub fn function(m: source.syntax.Module, c: check.Checked, index: u64) -> Result
     let Lower(
         calls: take calls,
         edges: take edges,
+        arms: take arms,
         pool: take pool,
         args: take args,
         addresses: take addresses,
@@ -961,6 +1525,7 @@ pub fn function(m: source.syntax.Module, c: check.Checked, index: u64) -> Result
     ) = take l
     b.calls = take calls
     b.edges = take edges
+    b.arms = take arms
     b.pool = take pool
     b.args = take args
     b.addresses = take addresses

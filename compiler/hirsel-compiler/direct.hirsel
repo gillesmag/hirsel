@@ -744,7 +744,18 @@ fn term_ops(
         }
         ir.Propagate => list.push(mut ops, machine.Jump(to: bl.exit)),
         ir.Unreachable => list.push(mut ops, machine.Trap),
-        ir.Switch(..) => return Error(UnsupportedTerm(block: t)),
+        ir.Switch(value: x, arms: arms, otherwise: o) => {
+            load_expect(mut ops, machine.RAX, h.locs[ir.value_name(x)], ir.value_name(x))
+            for i in int.widen(arms.start) .. ir.end(arms) {
+                list.push(mut ops, machine.Imm(dst: machine.R10, bits: b.arms[i].key))
+                list.push(mut ops, machine.Cmp(left: machine.RAX, right: machine.R10))
+                list.push(
+                    mut ops,
+                    machine.Branch(cond: machine.Equal, to: edge_target(b, bl, b.arms[i].edge)),
+                )
+            }
+            list.push(mut ops, machine.Jump(to: edge_target(b, bl, o)))
+        }
     }
     Ok(())
 }

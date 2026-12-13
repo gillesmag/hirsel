@@ -15,13 +15,18 @@ pkg_v1.Package(
         ("direct_check.hirsel", "direct_check"),
         ("layout.hirsel", "layout"),
         ("bundle.hirsel", "bundle"),
+        ("types.hirsel", "types"),
         ("check.hirsel", "check"),
+        ("patterns.hirsel", "patterns"),
         ("lower.hirsel", "lower"),
         ("native.hirsel", "native"),
         ("main.hirsel", "main"),
     ],
     dependencies: [
-        ("source", Path(package: "hirsel.ai/source", major: 1, path: "../hirsel-source", authority: [])),
+        (
+            "source",
+            Path(package: "hirsel.ai/source", major: 1, path: "../hirsel-source", authority: []),
+        ),
     ],
     tests: Some(Tests(
         sources: [

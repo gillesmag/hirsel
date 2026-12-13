@@ -355,10 +355,10 @@ pub fn image(m: source.syntax.Module, c: check.Checked) -> Result[List[u8], Stri
         return Error("no `main` function")
     }
     let sig = view c.signatures[int.widen(entry)]
-    let plain = list.len(sig.params) == 0 && sig.result == check.I64
+    let plain = list.len(sig.params) == 0 && sig.result == types.I64
     let program = list.len(sig.params) == 1
-        && sig.params[0] == check.STDOUT
-        && c.tys[int.widen(sig.result)] == check.ResultOf(ok: check.UNIT, err: check.EXIT)
+        && sig.params[0] == types.STDOUT
+        && c.tys[int.widen(sig.result)] == types.ResultOf(ok: types.UNIT, err: types.EXIT)
     let mut members: List[member.Member] = list.new()
     if plain {
         list.push(mut members, start(entry))

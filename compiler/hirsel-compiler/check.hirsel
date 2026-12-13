@@ -1,49 +1,14 @@
-// Names and types of a set of source units: functions, constants and record types over
-// the integer types, `bool`, `()`, records, `List`, `Result`, `Exit` and `Stdout`. Every
-// name resolves to a local, an item of its own unit or a public item of a named unit, or
-// one of the candidate's intrinsics (`list.new`, `list.push`, `list.len`, `int.narrow`,
-// `stdout.write_bytes`, `Ok`, `Error`, `Exit`). Unsuffixed numbers take their type from
-// their context, constants are evaluated here by the checked arithmetic of their type,
+// Names and types of a set of source units: functions, constants, record and sum types
+// and aliases over the integer types, `bool`, `()`, records, sums, `List`, `Option`,
+// `Result`, `Exit` and `Stdout`. Every name resolves to a local, an item of its own unit
+// or a public item of a named unit, or one of the candidate's intrinsics (`list.new`,
+// `list.push`, `list.len`, `int.narrow`, `int.checked_add`, `int.checked_sub`,
+// `int.checked_mul`, `stdout.write_bytes`, `Some`, `None`, `Ok`, `Error`, `Exit`).
+// Unsuffixed numbers take their type from their context, constants are evaluated here by
+// the checked arithmetic of their type, a `match` must cover every value of its subject,
 // and anything the subset does not type is refused at its token.
 
-pub const NO_TYPE: u32 = 0
-
-pub const I64: u32 = 1
-
-pub const BOOL: u32 = 2
-
-pub const UNIT: u32 = 3
-
-// The type of an expression that never completes.
-pub const NEVER: u32 = 4
-
-pub const U64: u32 = 5
-
-pub const U8: u32 = 6
-
-pub const U16: u32 = 7
-
-pub const U32: u32 = 8
-
-pub const I8: u32 = 9
-
-pub const I16: u32 = 10
-
-pub const I32: u32 = 11
-
-pub const STDOUT: u32 = 12
-
-pub const WRITE_ERROR: u32 = 13
-
-// The core record `Exit { status: u8 }`.
-pub const EXIT: u32 = 14
-
-const FIRST_COMPOSITE: u64 = 15
-
 pub const NONE: u32 = 4294967295
-
-/// A type table row. Rows below FIRST_COMPOSITE are the fixed types above.
-pub type TypeRow: key = Fixed | RecordOf(u32) | ListOf(u32) | ResultOf(ok: u32, err: u32)
 
 /// What a name, field or call resolves to.
 pub const LOCAL: u8 = 1
@@ -66,11 +31,13 @@ pub const NARROW: u8 = 9
 
 pub const WRITE_BYTES: u8 = 10
 
-pub const OK: u8 = 11
+// A variant of a sum, `Option` or `Result`; `target` is its tag.
+pub const VARIANT: u8 = 11
 
-pub const ERROR: u8 = 12
+pub const EXIT_VALUE: u8 = 12
 
-pub const EXIT_VALUE: u8 = 13
+// `int.checked_add`, `int.checked_sub` or `int.checked_mul`; `target` is the operator.
+pub const CHECKED: u8 = 13
 
 pub type Signature {
     params: List[u32],
@@ -80,10 +47,12 @@ pub type Signature {
 
 /// Per expression: its type, what it resolves to (`kind` and `target`: a local, function,
 /// constant, record or field position), and the value of a constant expression. Per
-/// statement: the local a `let` binds. Locals are numbered across the module: those of
-/// function `i` start at `local_base[i]`, its parameters first.
+/// statement: the local a `let` binds. Per pattern: the type it matches and what it
+/// matches (`pat_kind`, `pat_target`, `pat_bits`); per pattern field, the payload field
+/// it matches. Locals are numbered across the module: those of function `i` start at
+/// `local_base[i]`, its parameters first.
 pub type Checked {
-    tys: List[TypeRow],
+    tys: List[types.TypeRow],
     types: List[u32],
     kind: List[u8],
     target: List[u32],
@@ -95,6 +64,11 @@ pub type Checked {
     local_base: List[u32],
     signatures: List[Signature],
     field_ty: List[u32],
+    pat_ty: List[u32],
+    pat_kind: List[u8],
+    pat_target: List[u32],
+    pat_bits: List[u64],
+    pat_field: List[u32],
     entry: Option[u32]
 }
 
@@ -103,13 +77,13 @@ pub type Refusal {
     message: String
 }
 
-type Scope {
+pub type Scope {
     names: List[u32],
     locals: List[u32]
 }
 
-type Ctx {
-    tys: List[TypeRow],
+pub type Ctx {
+    tys: List[types.TypeRow],
     types: List[u32],
     kind: List[u8],
     target: List[u32],
@@ -125,17 +99,33 @@ type Ctx {
     // Per constant: 0 unchecked, 1 being checked, 2 checked.
     const_state: List[u8],
     signatures: List[Signature],
+    pat_ty: List[u32],
+    pat_kind: List[u8],
+    pat_target: List[u32],
+    pat_bits: List[u64],
+    pat_field: List[u32],
+    // Per alias: 0 unresolved, 1 being resolved.
+    alias_state: List[u8],
     result: u32,
     unit: u32,
+    noalloc: bool,
     loops: u64,
     breaks: List[bool]
 }
 
-fn refuse(m: source.syntax.Module, token: u32, take message: String) -> Refusal {
+pub fn low(r: source.syntax.Range) -> u64 {
+    int.widen(r.start)
+}
+
+pub fn high(r: source.syntax.Range) -> u64 {
+    int.widen(r.start) + int.widen(r.len)
+}
+
+pub fn refuse(m: source.syntax.Module, token: u32, take message: String) -> Refusal {
     Refusal(span: source.syntax.token(m, token).span, message: take message)
 }
 
-fn same_name(m: source.syntax.Module, a: u32, b: u32) -> bool {
+pub fn same_name(m: source.syntax.Module, a: u32, b: u32) -> bool {
     let sa = source.syntax.token(m, a).span
     let sb = source.syntax.token(m, b).span
     if sa.len != sb.len {
@@ -151,12 +141,12 @@ fn same_name(m: source.syntax.Module, a: u32, b: u32) -> bool {
     true
 }
 
-fn spelled(m: source.syntax.Module, t: u32, text: String) -> bool {
+pub fn spelled(m: source.syntax.Module, t: u32, text: String) -> bool {
     source.lex.spelled(m.source, source.syntax.token(m, t).span, text)
 }
 
-fn intern(mut c: Ctx, row: TypeRow) -> u32 {
-    for i in FIRST_COMPOSITE .. list.len(c.tys) {
+pub fn intern(mut c: Ctx, row: types.TypeRow) -> u32 {
+    for i in types.FIRST_COMPOSITE .. list.len(c.tys) {
         if c.tys[i] == row {
             return int.narrow(i)
         }
@@ -165,128 +155,21 @@ fn intern(mut c: Ctx, row: TypeRow) -> u32 {
     int.narrow(list.len(c.tys) - 1)
 }
 
-pub fn is_integer(t: u32) -> bool {
-    t == I64 || t >= U64 && t <= I32
-}
-
-pub fn is_signed(t: u32) -> bool {
-    t == I64 || t >= I8 && t <= I32
-}
-
-// The width of an integer type in bits.
-pub fn width(t: u32) -> u64 {
-    if t == U8 || t == I8 {
-        8
-    } else if t == U16 || t == I16 {
-        16
-    } else if t == U32 || t == I32 {
-        32
-    } else {
-        64
+pub fn token_text(m: source.syntax.Module, t: u32) -> String {
+    let s = source.syntax.token(m, t).span
+    let start: u64 = int.widen(s.start)
+    let end: u64 = start + int.widen(s.len)
+    match string.from_utf8(clone(list.slice(m.source, start, end))) {
+        Ok(take name) => name,
+        Error(_) => "type",
     }
 }
 
-pub fn type_text(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> String {
-    if t == I64 {
-        "i64"
-    } else if t == BOOL {
-        "bool"
-    } else if t == UNIT {
-        "()"
-    } else if t == NEVER {
-        "Never"
-    } else if t == U64 {
-        "u64"
-    } else if t == U8 {
-        "u8"
-    } else if t == U16 {
-        "u16"
-    } else if t == U32 {
-        "u32"
-    } else if t == I8 {
-        "i8"
-    } else if t == I16 {
-        "i16"
-    } else if t == I32 {
-        "i32"
-    } else if t == STDOUT {
-        "Stdout"
-    } else if t == WRITE_ERROR {
-        "WriteError"
-    } else if t == EXIT {
-        "Exit"
-    } else if t == NO_TYPE {
-        "no type"
-    } else {
-        match tys[int.widen(t)] {
-            RecordOf(r) => {
-                let s = source.syntax.token(m, m.records[int.widen(r)].name).span
-                let start: u64 = int.widen(s.start)
-                let end: u64 = start + int.widen(s.len)
-                match string.from_utf8(clone(list.slice(m.source, start, end))) {
-                    Ok(take name) => name,
-                    Error(_) => "record",
-                }
-            }
-            ListOf(e) => "List[\(type_text(m, tys, e))]",
-            ResultOf(ok: o, err: e) => "Result[\(type_text(m, tys, o)), \(type_text(m, tys, e))]",
-            Fixed => "no type",
-        }
-    }
+pub fn text(m: source.syntax.Module, c: Ctx, t: u32) -> String {
+    types.type_text(m, c.tys, t)
 }
 
-fn text(m: source.syntax.Module, c: Ctx, t: u32) -> String {
-    type_text(m, c.tys, t)
-}
-
-/// The machine words a value of type `t` occupies: one per scalar, list or record field
-/// leaf, none for `()`, `Never`, `Stdout` and `WriteError`, and a tag word before both
-/// payloads of a `Result`.
-pub fn words(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t: u32) -> u64 {
-    if t == UNIT || t == NEVER || t == STDOUT || t == WRITE_ERROR || t == NO_TYPE {
-        return 0
-    }
-    if int.widen(t) < FIRST_COMPOSITE {
-        return 1
-    }
-    match tys[int.widen(t)] {
-        RecordOf(r) => {
-            let fs = m.records[int.widen(r)].fields
-            let mut n = 0u64
-            let first: u64 = int.widen(fs.start)
-            for i in first .. first + int.widen(fs.len) {
-                n += words(m, tys, field_ty, field_ty[i])
-            }
-            n
-        }
-        ListOf(_) => 1,
-        ResultOf(ok: o, err: e) => 1 + words(m, tys, field_ty, o) + words(m, tys, field_ty, e),
-        Fixed => 0,
-    }
-}
-
-/// The element type of a list type.
-pub fn element(tys: List[TypeRow], t: u32) -> Option[u32] {
-    if int.widen(t) < FIRST_COMPOSITE {
-        return None
-    }
-    match tys[int.widen(t)] {
-        ListOf(e) => Some(e),
-        _ => None,
-    }
-}
-
-fn result_parts(c: Ctx, t: u32) -> Option[(u32, u32)] {
-    if int.widen(t) < FIRST_COMPOSITE {
-        return None
-    }
-    match c.tys[int.widen(t)] {
-        ResultOf(ok: o, err: e) => Some((o, e)),
-        _ => None,
-    }
-}
-
-fn unit_named(m: source.syntax.Module, t: u32) -> Option[u32] {
+pub fn unit_named(m: source.syntax.Module, t: u32) -> Option[u32] {
     for u in 0u64 .. list.len(m.units) {
         if string.byte_len(m.units[u].name) > 0 && spelled(m, t, m.units[u].name) {
             return Some(int.narrow(u))
@@ -299,6 +182,35 @@ fn record_in(m: source.syntax.Module, unit: u32, t: u32) -> Option[u32] {
     for i in 0u64 .. list.len(m.records) {
         if m.records[i].unit == unit && same_name(m, m.records[i].name, t) {
             return Some(int.narrow(i))
+        }
+    }
+    None
+}
+
+fn sum_in(m: source.syntax.Module, unit: u32, t: u32) -> Option[u32] {
+    for i in 0u64 .. list.len(m.sums) {
+        if m.sums[i].unit == unit && same_name(m, m.sums[i].name, t) {
+            return Some(int.narrow(i))
+        }
+    }
+    None
+}
+
+fn alias_in(m: source.syntax.Module, unit: u32, t: u32) -> Option[u32] {
+    for i in 0u64 .. list.len(m.aliases) {
+        if m.aliases[i].unit == unit && same_name(m, m.aliases[i].name, t) {
+            return Some(int.narrow(i))
+        }
+    }
+    None
+}
+
+// The tag of the variant of sum `x` named by token `t`.
+pub fn tag_in(m: source.syntax.Module, x: u32, t: u32) -> Option[u32] {
+    let vs = m.sums[int.widen(x)].variants
+    for i in 0u32 .. vs.len {
+        if same_name(m, m.variants[int.widen(vs.start + i)].name, t) {
+            return Some(i)
         }
     }
     None
@@ -331,6 +243,48 @@ fn type_args(m: source.syntax.Module, r: source.syntax.Range) -> List[source.syn
     out
 }
 
+// The type item named by token `n` in unit `u`: a record, a sum or an alias.
+fn type_item(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    u: u32,
+    n: u32,
+    unit: u32,
+) -> Result[Option[u32], Refusal] {
+    match record_in(m, u, n) {
+        Some(r) => {
+            if !m.records[int.widen(r)].public && u != unit {
+                return Error(refuse(m, n, "type is not public"))
+            }
+            return Ok(Some(intern(mut c, types.RecordOf(r))))
+        }
+        None => {}
+    }
+    match sum_in(m, u, n) {
+        Some(x) => {
+            if !m.sums[int.widen(x)].public && u != unit {
+                return Error(refuse(m, n, "type is not public"))
+            }
+            return Ok(Some(intern(mut c, types.SumOf(x))))
+        }
+        None => {}
+    }
+    let Some(a) = alias_in(m, u, n) else {
+        return Ok(None)
+    }
+    let def = m.aliases[int.widen(a)]
+    if !def.public && u != unit {
+        return Error(refuse(m, n, "type is not public"))
+    }
+    if c.alias_state[int.widen(a)] == 1 {
+        return Error(refuse(m, def.name, "alias names itself"))
+    }
+    c.alias_state[int.widen(a)] = 1
+    let t = resolve_type(m, mut c, def.unit, def.ty)?
+    c.alias_state[int.widen(a)] = 0
+    Ok(Some(t))
+}
+
 fn resolve_type(
     m: source.syntax.Module,
     mut c: Ctx,
@@ -338,21 +292,21 @@ fn resolve_type(
     id: source.syntax.TypeId,
 ) -> Result[u32, Refusal] {
     match source.syntax.type_expr_of(m, id) {
-        UnitType(..) => Ok(UNIT),
+        UnitType(..) => Ok(types.UNIT),
         Qualified(module: q, name: n, args: a) => {
+            if n != q + 2 {
+                return Error(refuse(m, q, "a package path is outside the subset"))
+            }
             let Some(u) = unit_named(m, q) else {
                 return Error(refuse(m, q, "unknown module"))
             }
             if a.len != 0 {
                 return Error(refuse(m, n, "type arguments outside the subset"))
             }
-            let Some(r) = record_in(m, u, n) else {
+            let Some(t) = type_item(m, mut c, u, n, unit)? else {
                 return Error(refuse(m, n, "unknown type"))
             }
-            if !m.records[int.widen(r)].public && u != unit {
-                return Error(refuse(m, n, "type is not public"))
-            }
-            Ok(intern(mut c, RecordOf(r)))
+            Ok(t)
         }
         Named(name: n, args: a) => {
             let args = type_args(m, a)
@@ -360,17 +314,17 @@ fn resolve_type(
             let fixed: List[
                 (String, u32),
             ] = [
-                ("i64", I64),
-                ("u64", U64),
-                ("u8", U8),
-                ("u16", U16),
-                ("u32", U32),
-                ("i8", I8),
-                ("i16", I16),
-                ("i32", I32),
-                ("bool", BOOL),
-                ("Stdout", STDOUT),
-                ("Exit", EXIT),
+                ("i64", types.I64),
+                ("u64", types.U64),
+                ("u8", types.U8),
+                ("u16", types.U16),
+                ("u32", types.U32),
+                ("i8", types.I8),
+                ("i16", types.I16),
+                ("i32", types.I32),
+                ("bool", types.BOOL),
+                ("Stdout", types.STDOUT),
+                ("Exit", types.EXIT),
             ]
             for i in 0u64 .. list.len(fixed) {
                 if spelled(m, n, fixed[i].0) {
@@ -381,24 +335,28 @@ fn resolve_type(
                 }
             }
             if spelled(m, n, "Bytes") && arity == 0 {
-                return Ok(intern(mut c, ListOf(U8)))
+                return Ok(intern(mut c, types.ListOf(types.U8)))
             }
             if spelled(m, n, "List") && arity == 1 {
                 let e = resolve_type(m, mut c, unit, args[0])?
-                return Ok(intern(mut c, ListOf(e)))
+                return Ok(intern(mut c, types.ListOf(e)))
             }
             if spelled(m, n, "Result") && arity == 2 {
                 let o = resolve_type(m, mut c, unit, args[0])?
                 let e = resolve_type(m, mut c, unit, args[1])?
-                return Ok(intern(mut c, ResultOf(ok: o, err: e)))
+                return Ok(intern(mut c, types.ResultOf(ok: o, err: e)))
             }
-            let Some(r) = record_in(m, unit, n) else {
+            if spelled(m, n, "Option") && arity == 1 {
+                let e = resolve_type(m, mut c, unit, args[0])?
+                return Ok(intern(mut c, types.OptionOf(e)))
+            }
+            let Some(t) = type_item(m, mut c, unit, n, unit)? else {
                 return Error(refuse(m, n, "type outside the subset"))
             }
             if arity != 0 {
                 return Error(refuse(m, n, "type takes no arguments"))
             }
-            Ok(intern(mut c, RecordOf(r)))
+            Ok(t)
         }
     }
 }
@@ -414,7 +372,7 @@ fn local_of(m: source.syntax.Module, c: Ctx, t: u32) -> Option[u32] {
     None
 }
 
-fn bind(mut c: Ctx, name: u32, ty: u32, mutable: bool) -> u32 {
+pub fn bind(mut c: Ctx, name: u32, ty: u32, mutable: bool) -> u32 {
     let local: u32 = int.narrow(list.len(c.local_ty))
     list.push(mut c.local_ty, ty)
     list.push(mut c.local_mut, mutable)
@@ -444,6 +402,8 @@ pub fn token_of(m: source.syntax.Module, e: source.syntax.ExprId) -> u32 {
         Continue(token: t) => t,
         Try(token: t, ..) => t,
         TryMap(token: t, ..) => t,
+        Match(token: t, ..) => t,
+        Elements(token: t, ..) => t,
     }
 }
 
@@ -482,19 +442,19 @@ fn bits_of(c: Ctx, e: source.syntax.ExprId) -> u64 {
 }
 
 fn number_type(t: u32) -> u8 {
-    if t == U8 {
+    if t == types.U8 {
         source.number.U8
-    } else if t == U16 {
+    } else if t == types.U16 {
         source.number.U16
-    } else if t == U32 {
+    } else if t == types.U32 {
         source.number.U32
-    } else if t == U64 {
+    } else if t == types.U64 {
         source.number.U64
-    } else if t == I8 {
+    } else if t == types.I8 {
         source.number.I8
-    } else if t == I16 {
+    } else if t == types.I16 {
         source.number.I16
-    } else if t == I32 {
+    } else if t == types.I32 {
         source.number.I32
     } else {
         source.number.I64
@@ -503,27 +463,27 @@ fn number_type(t: u32) -> u8 {
 
 fn type_of_number(n: u8) -> u32 {
     if n == source.number.U8 {
-        U8
+        types.U8
     } else if n == source.number.U16 {
-        U16
+        types.U16
     } else if n == source.number.U32 {
-        U32
+        types.U32
     } else if n == source.number.U64 {
-        U64
+        types.U64
     } else if n == source.number.I8 {
-        I8
+        types.I8
     } else if n == source.number.I16 {
-        I16
+        types.I16
     } else if n == source.number.I32 {
-        I32
+        types.I32
     } else {
-        I64
+        types.I64
     }
 }
 
 // The largest value of unsigned type `t`.
 fn unsigned_max(t: u32) -> u64 {
-    let w = width(t)
+    let w = types.width(t)
     if w == 64 {
         18446744073709551615
     } else {
@@ -533,11 +493,11 @@ fn unsigned_max(t: u32) -> u64 {
 
 // Whether the two's complement word `x` is a value of integer type `t`.
 pub fn fits(t: u32, x: u64) -> bool {
-    if !is_signed(t) {
+    if !types.is_signed(t) {
         return x <= unsigned_max(t)
     }
     let s: i64 = int.truncate(x)
-    let w = width(t)
+    let w = types.width(t)
     if w == 64 {
         return true
     }
@@ -548,7 +508,7 @@ pub fn fits(t: u32, x: u64) -> bool {
 // `a op b` in integer type `t`, or None when the operation fails: overflow, a zero
 // divisor, or a shift count outside the type's width.
 fn evaluate(op: u8, t: u32, a: u64, b: u64) -> Option[u64] {
-    let signed = is_signed(t)
+    let signed = types.is_signed(t)
     let sa: i64 = int.truncate(a)
     let sb: i64 = int.truncate(b)
     let r: u64 = if op == source.syntax.ADD {
@@ -593,13 +553,13 @@ fn evaluate(op: u8, t: u32, a: u64, b: u64) -> Option[u64] {
             a % b
         }
     } else if op == source.syntax.SHL || op == source.syntax.SHR {
-        if signed && sb < 0 || b >= width(t) {
+        if signed && sb < 0 || b >= types.width(t) {
             return None
         }
         if op == source.syntax.SHL {
             let v = a << b
             if signed {
-                let back = 64 - width(t)
+                let back = 64 - types.width(t)
                 let s: i64 = int.truncate(v << back)
                 let k: i64 = int.narrow(back)
                 int.truncate(s >> k)
@@ -633,32 +593,58 @@ fn literal(
     want: u32,
     negative: bool,
 ) -> Result[u32, Refusal] {
+    let (ty, bits) = integer_bits(m, c, t, want, negative)?
+    fold(mut c, e, bits)
+    Ok(ty)
+}
+
+// The type and word of integer literal token `t`, unsuffixed ones taking `want`.
+pub fn integer_bits(
+    m: source.syntax.Module,
+    c: Ctx,
+    t: u32,
+    want: u32,
+    negative: bool,
+) -> Result[(u32, u64), Refusal] {
     let k = source.syntax.token(m, t)
     let suffix = source.number.suffix_type(m.source, k.span)
     let ty = if suffix != 0 {
         type_of_number(suffix)
-    } else if is_integer(want) {
+    } else if types.is_integer(want) {
         want
     } else {
-        I64
+        types.I64
     }
     match source.number.integer(m.source, k, number_type(ty), negative) {
-        Ok(v) => {
-            fold(mut c, e, source.number.word(v))
-            Ok(ty)
-        }
+        Ok(v) => Ok((ty, source.number.word(v))),
         Error(_) => Error(refuse(m, t, "literal out of range for \(text(m, c, ty))")),
     }
 }
 
-fn expect(
+// The value of byte literal token `t`.
+pub fn byte_bits(m: source.syntax.Module, t: u32) -> Result[u64, Refusal] {
+    let mut out: Bytes = list.new()
+    if !source.lex.decode(m.source, source.syntax.token(m, t), mut out, 1) || list.len(out) != 1 {
+        return Error(refuse(m, t, "byte literal is not one byte"))
+    }
+    Ok(int.widen(out[0]))
+}
+
+fn no_alloc(m: source.syntax.Module, c: Ctx, t: u32) -> Result[(), Refusal] {
+    if c.noalloc {
+        return Error(refuse(m, t, "a `noalloc` function allocates here"))
+    }
+    Ok(())
+}
+
+pub fn expect(
     m: source.syntax.Module,
     c: Ctx,
     e: source.syntax.ExprId,
     got: u32,
     want: u32,
 ) -> Result[(), Refusal] {
-    if want != NO_TYPE && got != want && got != NEVER {
+    if want != types.NO_TYPE && got != want && got != types.NEVER {
         return Error(refuse(
             m,
             token_of(m, e), "expected \(text(m, c, want)), found \(text(m, c, got))",
@@ -667,7 +653,7 @@ fn expect(
     Ok(())
 }
 
-fn expr(
+pub fn expr(
     m: source.syntax.Module,
     mut c: Ctx,
     e: source.syntax.ExprId,
@@ -676,7 +662,15 @@ fn expr(
     let got = match source.syntax.expr(m, e) {
         Literal(token: t) => {
             let k = source.syntax.token(m, t)
-            if k.kind == source.lex.BOOL {
+            if k.kind == source.lex.BYTE {
+                fold(mut c, e, byte_bits(m, t)?)
+                types.U8
+            } else if k.kind == source.lex.BYTES {
+                no_alloc(m, c, t)?
+                intern(mut c, types.ListOf(types.U8))
+            } else if k.kind == source.lex.STRING {
+                return Error(refuse(m, t, "a string literal is outside the subset"))
+            } else if k.kind == source.lex.BOOL {
                 fold(
                     mut c,
                     e,
@@ -686,20 +680,20 @@ fn expr(
                         0
                     },
                 )
-                BOOL
+                types.BOOL
             } else {
                 literal(m, mut c, e, t, want, false)?
             }
         }
-        Unit(..) => UNIT,
-        Name(token: t) => name(m, mut c, e, t)?,
+        Unit(..) => types.UNIT,
+        Name(token: t) => name(m, mut c, e, t, want)?,
         Unary(op: op, operand: x, token: t) => {
             if op == source.syntax.NEG {
                 match source.syntax.expr(m, x) {
                     Literal(token: lt) => {
                         if source.syntax.token(m, lt).kind == source.lex.INTEGER {
                             let ty = literal(m, mut c, e, lt, want, true)?
-                            if !is_signed(ty) {
+                            if !types.is_signed(ty) {
                                 return Error(refuse(m, t, "negation of an unsigned number"))
                             }
                             let _ = set(mut c, x, ty)
@@ -712,16 +706,16 @@ fn expr(
                     m,
                     mut c,
                     x,
-                    if is_integer(want) {
+                    if types.is_integer(want) {
                         want
                     } else {
-                        NO_TYPE
+                        types.NO_TYPE
                     },
                 )?
-                if ty == NEVER {
-                    NEVER
+                if ty == types.NEVER {
+                    types.NEVER
                 } else {
-                    if !is_signed(ty) {
+                    if !types.is_signed(ty) {
                         return Error(refuse(m, t, "negation needs a signed operand"))
                     }
                     if is_constant(c, x) {
@@ -733,8 +727,8 @@ fn expr(
                     ty
                 }
             } else if op == source.syntax.NOT {
-                let ty = expr(m, mut c, x, BOOL)?
-                expect(m, c, x, ty, BOOL)?
+                let ty = expr(m, mut c, x, types.BOOL)?
+                expect(m, c, x, ty, types.BOOL)?
                 if is_constant(c, x) {
                     fold(mut c, e, 1 - bits_of(c, x))
                 }
@@ -745,31 +739,31 @@ fn expr(
         }
         Binary(op: op, left: l, right: r, token: t) => binary(m, mut c, e, op, l, r, t, want)?,
         Call(callee: f, args: args, token: t) => call(m, mut c, e, f, args, t, want)?,
-        Field(base: b, name: n) => field(m, mut c, e, b, n)?,
+        Field(base: b, name: n) => field(m, mut c, e, b, n, want)?,
         Index(base: b, index: i, token: t) => {
-            let lt = expr(m, mut c, b, NO_TYPE)?
-            let Some(el) = element(c.tys, lt) else {
+            let lt = expr(m, mut c, b, types.NO_TYPE)?
+            let Some(el) = types.element(c.tys, lt) else {
                 return Error(refuse(m, t, "indexing needs a list, found \(text(m, c, lt))"))
             }
-            let it = expr(m, mut c, i, U64)?
-            expect(m, c, i, it, U64)?
+            let it = expr(m, mut c, i, types.U64)?
+            expect(m, c, i, it, types.U64)?
             el
         }
         If(condition: x, yes: y, no: n, token: t) => {
-            let ct = expr(m, mut c, x, BOOL)?
-            expect(m, c, x, ct, BOOL)?
+            let ct = expr(m, mut c, x, types.BOOL)?
+            expect(m, c, x, ct, types.BOOL)?
             match n {
                 Some(other) => {
                     let a = expr(m, mut c, y, want)?
-                    let next = if want != NO_TYPE || a == NEVER {
+                    let next = if want != types.NO_TYPE || a == types.NEVER {
                         want
                     } else {
                         a
                     }
                     let b = expr(m, mut c, other, next)?
-                    if a == NEVER {
+                    if a == types.NEVER {
                         b
-                    } else if b == NEVER || a == b {
+                    } else if b == types.NEVER || a == b {
                         a
                     } else {
                         return Error(refuse(
@@ -779,11 +773,11 @@ fn expr(
                     }
                 }
                 None => {
-                    let a = expr(m, mut c, y, UNIT)?
-                    if a != UNIT && a != NEVER {
+                    let a = expr(m, mut c, y, types.UNIT)?
+                    if a != types.UNIT && a != types.NEVER {
                         return Error(refuse(m, t, "an `if` without `else` must be ()"))
                     }
-                    UNIT
+                    types.UNIT
                 }
             }
         }
@@ -794,44 +788,44 @@ fn expr(
                     let rt = expr(m, mut c, x, c.result)?
                     expect(m, c, x, rt, c.result)?
                 }
-                None => if c.result != UNIT {
+                None => if c.result != types.UNIT {
                     return Error(refuse(m, t, "return needs a \(text(m, c, c.result)) value"))
                 },
             }
-            NEVER
+            types.NEVER
         }
         Loop(body: b, ..) => {
             c.loops += 1
             list.push(mut c.breaks, false)
-            let bt = expr(m, mut c, b, UNIT)?
-            expect(m, c, b, bt, UNIT)?
+            let bt = expr(m, mut c, b, types.UNIT)?
+            expect(m, c, b, bt, types.UNIT)?
             c.loops -= 1
             let Some(broke) = list.pop(mut c.breaks) else {
                 return Error(refuse(m, token_of(m, e), "loop nesting"))
             }
             if broke {
-                UNIT
+                types.UNIT
             } else {
-                NEVER
+                types.NEVER
             }
         }
         While(condition: x, body: b, ..) => {
-            let ct = expr(m, mut c, x, BOOL)?
-            expect(m, c, x, ct, BOOL)?
+            let ct = expr(m, mut c, x, types.BOOL)?
+            expect(m, c, x, ct, types.BOOL)?
             c.loops += 1
             list.push(mut c.breaks, false)
-            let bt = expr(m, mut c, b, UNIT)?
-            expect(m, c, b, bt, UNIT)?
+            let bt = expr(m, mut c, b, types.UNIT)?
+            expect(m, c, b, bt, types.UNIT)?
             c.loops -= 1
             let _ = list.pop(mut c.breaks)
-            UNIT
+            types.UNIT
         }
         For(name: n, iter: it, body: b, token: t) => {
             let Interval(low: lo, high: hi, ..) = source.syntax.expr(m, it) else {
                 return Error(refuse(m, t, "`for` outside the subset: only over `a .. b`"))
             }
-            let ty = operands(m, mut c, lo, hi, NO_TYPE, t)?
-            if !is_integer(ty) {
+            let ty = operands(m, mut c, lo, hi, types.NO_TYPE, t)?
+            if !types.is_integer(ty) {
                 return Error(refuse(m, t, "a range needs integer bounds"))
             }
             let _ = set(mut c, it, ty)
@@ -840,13 +834,13 @@ fn expr(
             c.target[int.widen(e.index)] = local
             c.loops += 1
             list.push(mut c.breaks, false)
-            let bt = expr(m, mut c, b, UNIT)?
-            expect(m, c, b, bt, UNIT)?
+            let bt = expr(m, mut c, b, types.UNIT)?
+            expect(m, c, b, bt, types.UNIT)?
             c.loops -= 1
             let _ = list.pop(mut c.breaks)
             list.truncate(mut c.scope.names, mark)
             list.truncate(mut c.scope.locals, mark)
-            UNIT
+            types.UNIT
         }
         Interval(token: t, ..) => return Error(refuse(m, t, "a range is only a `for` bound")),
         Break(token: t) => {
@@ -855,20 +849,20 @@ fn expr(
             }
             let top = list.len(c.breaks) - 1
             c.breaks[top] = true
-            NEVER
+            types.NEVER
         }
         Continue(token: t) => {
             if c.loops == 0 {
                 return Error(refuse(m, t, "`continue` outside a loop"))
             }
-            NEVER
+            types.NEVER
         }
         Try(value: v, token: t) => {
-            let vt = expr(m, mut c, v, NO_TYPE)?
-            let Some((ok, err)) = result_parts(c, vt) else {
+            let vt = expr(m, mut c, v, types.NO_TYPE)?
+            let Some((ok, err)) = types.result_parts(c.tys, vt) else {
                 return Error(refuse(m, t, "`?` needs a Result, found \(text(m, c, vt))"))
             }
-            let Some((_, ferr)) = result_parts(c, c.result) else {
+            let Some((_, ferr)) = types.result_parts(c.tys, c.result) else {
                 return Error(refuse(m, t, "`?` needs a function that returns a Result"))
             }
             if ferr != err {
@@ -876,12 +870,32 @@ fn expr(
             }
             ok
         }
+        Match(subject: x, arms: arms, token: t) => patterns.match_expr(m, mut c, x, arms, t, want)?,
+        Elements(items: items, token: t) => {
+            no_alloc(m, c, t)?
+            let mut el = match types.element(c.tys, want) {
+                Some(w) => w,
+                None => types.NO_TYPE,
+            }
+            if el == types.NO_TYPE && items.len == 0 {
+                return Error(refuse(m, t, "an empty list needs a list context"))
+            }
+            for i in 0u64 .. int.widen(items.len) {
+                let a = arg(m, items, i)
+                let got = expr(m, mut c, a.value, el)?
+                if el == types.NO_TYPE {
+                    el = got
+                }
+                expect(m, c, a.value, got, el)?
+            }
+            intern(mut c, types.ListOf(el))
+        }
         TryMap(value: v, param: p, mapper: f, token: t) => {
-            let vt = expr(m, mut c, v, NO_TYPE)?
-            let Some((ok, err)) = result_parts(c, vt) else {
+            let vt = expr(m, mut c, v, types.NO_TYPE)?
+            let Some((ok, err)) = types.result_parts(c.tys, vt) else {
                 return Error(refuse(m, t, "`?=>` needs a Result, found \(text(m, c, vt))"))
             }
-            let Some((_, ferr)) = result_parts(c, c.result) else {
+            let Some((_, ferr)) = types.result_parts(c.tys, c.result) else {
                 return Error(refuse(m, t, "`?=>` needs a function that returns a Result"))
             }
             let mark = list.len(c.scope.names)
@@ -905,6 +919,7 @@ fn name(
     mut c: Ctx,
     e: source.syntax.ExprId,
     t: u32,
+    want: u32,
 ) -> Result[u32, Refusal] {
     let at: u64 = int.widen(e.index)
     match local_of(m, c, t) {
@@ -922,7 +937,10 @@ fn name(
     if function_in(m, c.unit, t) != None {
         return Error(refuse(m, t, "a function is not a value in the subset"))
     }
-    Error(refuse(m, t, "unknown name"))
+    match patterns.variant(m, mut c, e, None, t, source.syntax.Range(start: 0, len: 0), want)? {
+        Some(ty) => Ok(ty),
+        None => Error(refuse(m, t, "unknown name")),
+    }
 }
 
 fn constant_ref(
@@ -953,7 +971,7 @@ fn constant_item(m: source.syntax.Module, mut c: Ctx, k: u32) -> Result[(), Refu
     let saved_unit = c.unit
     c.unit = def.unit
     let ty = resolve_type(m, mut c, def.unit, def.ty)?
-    if !is_integer(ty) && ty != BOOL {
+    if !types.is_integer(ty) && ty != types.BOOL {
         return Error(refuse(m, def.name, "constant type outside the subset: integers and bool"))
     }
     let saved_names = clone(c.scope.names)
@@ -986,17 +1004,17 @@ fn operands(
 ) -> Result[u32, Refusal] {
     let lit_l = untyped(m, l)
     let lit_r = untyped(m, r)
-    let hint = if is_integer(want) {
+    let hint = if types.is_integer(want) {
         want
     } else {
-        NO_TYPE
+        types.NO_TYPE
     }
     if lit_l && !lit_r {
         let b = expr(m, mut c, r, hint)?
         let a = expr(m, mut c, l, b)?
         expect(m, c, l, a, b)?
         return Ok(
-            if b == NEVER {
+            if b == types.NEVER {
                 a
             } else {
                 b
@@ -1008,8 +1026,8 @@ fn operands(
         mut c,
         l,
         if lit_l && lit_r {
-            if hint == NO_TYPE {
-                I64
+            if hint == types.NO_TYPE {
+                types.I64
             } else {
                 hint
             }
@@ -1021,18 +1039,18 @@ fn operands(
         m,
         mut c,
         r,
-        if a == NEVER {
-            NO_TYPE
+        if a == types.NEVER {
+            types.NO_TYPE
         } else {
             a
         },
     )?
-    if a != NEVER {
+    if a != types.NEVER {
         expect(m, c, r, b, a)?
     }
     let _ = t
     Ok(
-        if a == NEVER {
+        if a == types.NEVER {
             b
         } else {
             a
@@ -1054,11 +1072,11 @@ fn binary(
     let equal = op == source.syntax.EQ || op == source.syntax.NE
     let logic = op == source.syntax.AND || op == source.syntax.OR
     if logic {
-        let a = expr(m, mut c, l, BOOL)?
-        expect(m, c, l, a, BOOL)?
-        let b = expr(m, mut c, r, BOOL)?
-        expect(m, c, r, b, BOOL)?
-        return Ok(BOOL)
+        let a = expr(m, mut c, l, types.BOOL)?
+        expect(m, c, l, a, types.BOOL)?
+        let b = expr(m, mut c, r, types.BOOL)?
+        expect(m, c, r, b, types.BOOL)?
+        return Ok(types.BOOL)
     }
     if (order || equal) && untyped(m, l) && untyped(m, r) {
         return Error(refuse(m, t, "comparison of two literal operands has no type"))
@@ -1069,31 +1087,34 @@ fn binary(
         l,
         r,
         if order || equal {
-            NO_TYPE
+            types.NO_TYPE
         } else {
             want
         },
         t,
     )?
-    if ty == NEVER {
-        return Ok(NEVER)
+    if ty == types.NEVER {
+        return Ok(types.NEVER)
     }
     if order {
-        if !is_integer(ty) {
+        if !types.is_integer(ty) {
             return Error(refuse(m, t, "ordering needs integer operands"))
         }
     } else if equal {
-        if !is_integer(ty) && ty != BOOL {
-            return Error(refuse(m, t, "equality needs integer or bool operands"))
+        if !types.plain(m, c.tys, c.field_ty, ty) {
+            return Error(refuse(
+                m,
+                t, "equality outside the subset: \(text(m, c, ty)) holds a list",
+            ))
         }
-    } else if !is_integer(ty) {
+    } else if !types.is_integer(ty) {
         return Error(refuse(m, t, "operator needs integer operands"))
     }
     if is_constant(c, l) && is_constant(c, r) {
         let a = bits_of(c, l)
         let b = bits_of(c, r)
         if order || equal {
-            let s = is_signed(ty)
+            let s = types.is_signed(ty)
             let sa: i64 = int.truncate(a)
             let sb: i64 = int.truncate(b)
             let holds = if op == source.syntax.EQ {
@@ -1141,7 +1162,7 @@ fn binary(
     }
     Ok(
         if order || equal {
-            BOOL
+            types.BOOL
         } else {
             ty
         },
@@ -1165,6 +1186,7 @@ fn field(
     e: source.syntax.ExprId,
     b: source.syntax.ExprId,
     n: u32,
+    want: u32,
 ) -> Result[u32, Refusal] {
     match namespace(m, c, b) {
         Some(q) => {
@@ -1172,7 +1194,18 @@ fn field(
                 return Error(refuse(m, q, "unknown name"))
             }
             let Some(k) = constant_in(m, u, n) else {
-                return Error(refuse(m, n, "unknown constant"))
+                return match patterns.variant(
+                    m,
+                    mut c,
+                    e,
+                    Some(q),
+                    n,
+                    source.syntax.Range(start: 0, len: 0),
+                    want,
+                )? {
+                    Some(ty) => Ok(ty),
+                    None => Error(refuse(m, n, "unknown constant")),
+                }
             }
             if !m.constants[int.widen(k)].public && u != c.unit {
                 return Error(refuse(m, n, "constant is not public"))
@@ -1181,19 +1214,19 @@ fn field(
         }
         None => {}
     }
-    let bt = expr(m, mut c, b, NO_TYPE)?
+    let bt = expr(m, mut c, b, types.NO_TYPE)?
     let at: u64 = int.widen(e.index)
-    if bt == EXIT {
+    if bt == types.EXIT {
         if !spelled(m, n, "status") {
             return Error(refuse(m, n, "unknown field"))
         }
         c.kind[at] = FIELD
         c.target[at] = 0
-        return Ok(U8)
+        return Ok(types.U8)
     }
-    if int.widen(bt) >= FIRST_COMPOSITE {
+    if int.widen(bt) >= types.FIRST_COMPOSITE {
         match c.tys[int.widen(bt)] {
-            RecordOf(r) => {
+            types.RecordOf(r) => {
                 let fs = m.records[int.widen(r)].fields
                 for i in 0u64 .. int.widen(fs.len) {
                     let k = int.widen(fs.start) + i
@@ -1211,7 +1244,7 @@ fn field(
     Error(refuse(m, n, "field access needs a record, found \(text(m, c, bt))"))
 }
 
-fn arg(m: source.syntax.Module, args: source.syntax.Range, i: u64) -> source.syntax.Arg {
+pub fn arg(m: source.syntax.Module, args: source.syntax.Range, i: u64) -> source.syntax.Arg {
     m.args[int.widen(args.start) + i]
 }
 
@@ -1232,7 +1265,7 @@ fn arity(
     Ok(())
 }
 
-fn plain_arg(
+pub fn plain_arg(
     m: source.syntax.Module,
     mut c: Ctx,
     args: source.syntax.Range,
@@ -1248,7 +1281,7 @@ fn plain_arg(
     Ok(got)
 }
 
-// A `mut` argument: a mutable local of a list type.
+// A `mut` argument: a mutable local.
 fn mut_arg(
     m: source.syntax.Module,
     mut c: Ctx,
@@ -1269,11 +1302,7 @@ fn mut_arg(
     if !c.local_mut[int.widen(local)] {
         return Error(refuse(m, t, "a `mut` argument must be a mutable local"))
     }
-    let got = expr(m, mut c, a.value, NO_TYPE)?
-    if element(c.tys, got) == None {
-        return Error(refuse(m, t, "a `mut` argument must be a list in the subset"))
-    }
-    Ok(got)
+    expr(m, mut c, a.value, types.NO_TYPE)
 }
 
 fn call(
@@ -1303,30 +1332,6 @@ fn call(
         if local_of(m, c, n) != None {
             return Error(refuse(m, n, "only functions are called in the subset"))
         }
-        if spelled(m, n, "Ok") || spelled(m, n, "Error") {
-            let Some((ok, err)) = result_parts(c, want) else {
-                return Error(refuse(m, n, "a Result constructor needs a Result context"))
-            }
-            arity(m, n, args, 1)?
-            let is_ok = spelled(m, n, "Ok")
-            let _ = plain_arg(
-                m,
-                mut c,
-                args,
-                0,
-                if is_ok {
-                    ok
-                } else {
-                    err
-                },
-            )?
-            c.kind[at] = if is_ok {
-                OK
-            } else {
-                ERROR
-            }
-            return Ok(want)
-        }
         if spelled(m, n, "Exit") && record_in(m, unit, n) == None {
             if args.len != 1
                 || arg(m, args, 0).label == source.syntax.NO_TOKEN
@@ -1334,10 +1339,10 @@ fn call(
                 return Error(refuse(m, n, "expected `Exit(status: ..)`"))
             }
             let a = arg(m, args, 0)
-            let got = expr(m, mut c, a.value, U8)?
-            expect(m, c, a.value, got, U8)?
+            let got = expr(m, mut c, a.value, types.U8)?
+            expect(m, c, a.value, got, types.U8)?
             c.kind[at] = EXIT_VALUE
-            return Ok(EXIT)
+            return Ok(types.EXIT)
         }
     }
     match record_in(m, unit, n) {
@@ -1360,16 +1365,22 @@ fn call(
             }
             c.kind[at] = RECORD
             c.target[at] = r
-            return Ok(intern(mut c, RecordOf(r)))
+            return Ok(intern(mut c, types.RecordOf(r)))
         }
         None => {}
     }
     let Some(index) = function_in(m, unit, n) else {
-        return Error(refuse(m, n, "unknown function"))
+        return match patterns.variant(m, mut c, e, qualified, n, args, want)? {
+            Some(ty) => Ok(ty),
+            None => Error(refuse(m, n, "unknown function")),
+        }
     }
     let def = m.functions[int.widen(index)]
     if !def.public && unit != c.unit {
         return Error(refuse(m, n, "function is not public"))
+    }
+    if c.noalloc && !def.noalloc {
+        return Error(refuse(m, n, "a `noalloc` function calls one that may allocate"))
     }
     let sig_params = clone(c.signatures[int.widen(index)].params)
     let sig_modes = clone(c.signatures[int.widen(index)].modes)
@@ -1400,48 +1411,75 @@ fn intrinsic(
     let at: u64 = int.widen(e.index)
     if spelled(m, q, "list") {
         if spelled(m, n, "new") {
+            no_alloc(m, c, n)?
             arity(m, n, args, 0)?
-            if element(c.tys, want) == None {
+            if types.element(c.tys, want) == None {
                 return Error(refuse(m, n, "`list.new` needs a list context"))
             }
             c.kind[at] = LIST_NEW
             return Ok(want)
         }
         if spelled(m, n, "push") {
+            no_alloc(m, c, n)?
             arity(m, n, args, 2)?
             let lt = mut_arg(m, mut c, args, 0)?
-            let Some(el) = element(c.tys, lt) else {
+            let Some(el) = types.element(c.tys, lt) else {
                 return Error(refuse(m, n, "`list.push` needs a list"))
             }
             let _ = plain_arg(m, mut c, args, 1, el)?
             c.kind[at] = LIST_PUSH
-            return Ok(UNIT)
+            return Ok(types.UNIT)
         }
         if spelled(m, n, "len") {
             arity(m, n, args, 1)?
-            let lt = plain_arg(m, mut c, args, 0, NO_TYPE)?
-            if element(c.tys, lt) == None {
+            let lt = plain_arg(m, mut c, args, 0, types.NO_TYPE)?
+            if types.element(c.tys, lt) == None {
                 return Error(refuse(m, n, "`list.len` needs a list"))
             }
             c.kind[at] = LIST_LEN
-            return Ok(U64)
+            return Ok(types.U64)
         }
+    }
+    if spelled(m, q, "int")
+        && (
+            spelled(m, n, "checked_add")
+                || spelled(m, n, "checked_sub")
+                || spelled(m, n, "checked_mul")
+        ) {
+        arity(m, n, args, 2)?
+        let hint = match types.option_of(c.tys, want) {
+            Some(x) => x,
+            None => types.NO_TYPE,
+        }
+        let ty = operands(m, mut c, arg(m, args, 0).value, arg(m, args, 1).value, hint, n)?
+        if !types.is_integer(ty) {
+            return Error(refuse(m, n, "checked arithmetic needs integer operands"))
+        }
+        c.kind[at] = CHECKED
+        c.target[at] = if spelled(m, n, "checked_add") {
+            int.widen(source.syntax.ADD)
+        } else if spelled(m, n, "checked_sub") {
+            int.widen(source.syntax.SUB)
+        } else {
+            int.widen(source.syntax.MUL)
+        }
+        return Ok(intern(mut c, types.OptionOf(ty)))
     }
     if spelled(m, q, "int") && spelled(m, n, "narrow") {
         arity(m, n, args, 1)?
-        if !is_integer(want) {
+        if !types.is_integer(want) {
             return Error(refuse(m, n, "`int.narrow` needs an integer context"))
         }
         let a = arg(m, args, 0)
-        let from = plain_arg(m, mut c, args, 0, NO_TYPE)?
-        if !is_integer(from) {
+        let from = plain_arg(m, mut c, args, 0, types.NO_TYPE)?
+        if !types.is_integer(from) {
             return Error(refuse(m, n, "`int.narrow` needs an integer"))
         }
         if is_constant(c, a.value) {
             let v = bits_of(c, a.value)
-            let value_fits = if is_signed(from) == is_signed(want) {
+            let value_fits = if types.is_signed(from) == types.is_signed(want) {
                 fits(want, v)
-            } else if is_signed(from) {
+            } else if types.is_signed(from) {
                 let s: i64 = int.truncate(v)
                 s >= 0 && fits(want, v)
             } else {
@@ -1458,13 +1496,22 @@ fn intrinsic(
     }
     if spelled(m, q, "stdout") && spelled(m, n, "write_bytes") {
         arity(m, n, args, 2)?
-        let _ = plain_arg(m, mut c, args, 0, STDOUT)?
-        let data = intern(mut c, ListOf(U8))
+        let _ = plain_arg(m, mut c, args, 0, types.STDOUT)?
+        let data = intern(mut c, types.ListOf(types.U8))
         let _ = plain_arg(m, mut c, args, 1, data)?
         c.kind[at] = WRITE_BYTES
-        return Ok(intern(mut c, ResultOf(ok: UNIT, err: WRITE_ERROR)))
+        return Ok(intern(mut c, types.ResultOf(ok: types.UNIT, err: types.WRITE_ERROR)))
     }
     Error(refuse(m, n, "unknown function"))
+}
+
+// The local an assignment target names: a local, or a field of one, at any depth.
+fn assigned(m: source.syntax.Module, x: source.syntax.ExprId) -> Option[u32] {
+    match source.syntax.expr(m, x) {
+        Name(token: n) => Some(n),
+        Field(base: b, ..) => assigned(m, b),
+        _ => None,
+    }
 }
 
 fn block(
@@ -1482,26 +1529,23 @@ fn block(
             Let(name: n, mutable: mutable, ty: ty, value: v) => {
                 let declared = match ty {
                     Some(tt) => resolve_type(m, mut c, c.unit, tt)?,
-                    None => NO_TYPE,
+                    None => types.NO_TYPE,
                 }
                 let got = expr(m, mut c, v, declared)?
-                if got == NEVER {
+                if got == types.NEVER {
                     diverges = true
                 }
-                if got == UNIT || got == NEVER || got == STDOUT {
+                if got == types.UNIT || got == types.NEVER || got == types.STDOUT {
                     return Error(refuse(m, n, "a binding needs a value"))
-                }
-                if mutable && words(m, c.tys, c.field_ty, got) != 1 {
-                    return Error(refuse(m, n, "a mutable binding must be one word in the subset"))
                 }
                 let local = bind(mut c, n, got, mutable)
                 c.binds[s] = local
             }
             Eval(x) => {
-                let got = expr(m, mut c, x, NO_TYPE)?
-                if got == NEVER {
+                let got = expr(m, mut c, x, types.NO_TYPE)?
+                if got == types.NEVER {
                     diverges = true
-                } else if got != UNIT {
+                } else if got != types.UNIT {
                     return Error(refuse(
                         m,
                         token_of(m, x), "a statement's value must be (), found \(text(m, c, got))",
@@ -1509,8 +1553,12 @@ fn block(
                 }
             }
             Assign(op: op, target: x, value: v, token: t) => {
-                let Name(token: n) = source.syntax.expr(m, x) else {
-                    return Error(refuse(m, t, "assignment outside the subset: only to a local"))
+                let Some(n) = assigned(m, x) else {
+                    return Error(refuse(
+                        m,
+                        t,
+                        "assignment outside the subset: only to a local or its fields",
+                    ))
                 }
                 let Some(local) = local_of(m, c, n) else {
                     return Error(refuse(m, n, "unknown name"))
@@ -1518,13 +1566,13 @@ fn block(
                 if !c.local_mut[int.widen(local)] {
                     return Error(refuse(m, n, "assignment to an immutable binding"))
                 }
-                let lt = expr(m, mut c, x, NO_TYPE)?
-                if op != source.syntax.SET && !is_integer(lt) {
+                let lt = expr(m, mut c, x, types.NO_TYPE)?
+                if op != source.syntax.SET && !types.is_integer(lt) {
                     return Error(refuse(m, t, "compound assignment needs an integer"))
                 }
                 let got = expr(m, mut c, v, lt)?
                 expect(m, c, v, got, lt)?
-                if got == NEVER {
+                if got == types.NEVER {
                     diverges = true
                 }
             }
@@ -1533,9 +1581,9 @@ fn block(
     let out = match tail {
         Some(x) => expr(m, mut c, x, want)?,
         None => if diverges {
-            NEVER
+            types.NEVER
         } else {
-            UNIT
+            types.UNIT
         },
     }
     list.truncate(mut c.scope.names, mark)
@@ -1543,11 +1591,63 @@ fn block(
     Ok(out)
 }
 
+// Refuse two type items of one unit with one name.
+fn type_names(m: source.syntax.Module) -> Result[(), Refusal] {
+    let mut units: List[u32] = list.new()
+    let mut names: List[u32] = list.new()
+    for i in 0u64 .. list.len(m.records) {
+        list.push(mut units, m.records[i].unit)
+        list.push(mut names, m.records[i].name)
+    }
+    for i in 0u64 .. list.len(m.sums) {
+        list.push(mut units, m.sums[i].unit)
+        list.push(mut names, m.sums[i].name)
+    }
+    for i in 0u64 .. list.len(m.aliases) {
+        list.push(mut units, m.aliases[i].unit)
+        list.push(mut names, m.aliases[i].name)
+    }
+    for i in 0u64 .. list.len(names) {
+        for j in 0u64 .. i {
+            if units[j] == units[i] && same_name(m, names[j], names[i]) {
+                return Error(refuse(m, names[i], "type defined twice"))
+            }
+        }
+    }
+    Ok(())
+}
+
+// Resolve the field types of a record or variant payload; labelled fields are named once.
+fn fields(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    unit: u32,
+    fs: source.syntax.Range,
+) -> Result[(), Refusal] {
+    let first: u64 = int.widen(fs.start)
+    for k in first .. first + int.widen(fs.len) {
+        let n = m.fields[k].name
+        if n != source.syntax.NO_TOKEN {
+            for q in first .. k {
+                if m.fields[q].name != source.syntax.NO_TOKEN && same_name(m, m.fields[q].name, n) {
+                    return Error(refuse(m, n, "field named twice"))
+                }
+            }
+        }
+        let ft = resolve_type(m, mut c, unit, m.fields[k].ty)?
+        if ft == types.STDOUT {
+            return Error(refuse(m, n, "field type outside the subset"))
+        }
+        c.field_ty[k] = ft
+    }
+    Ok(())
+}
+
 /// Check every item of `m`. `main` of the last unit, when present, is the entry.
 pub fn check(m: source.syntax.Module) -> Result[Checked, Refusal] {
     let n = list.len(m.exprs)
-    let mut tys: List[TypeRow] = list.new()
-    list.fill(mut tys, FIRST_COMPOSITE, Fixed)
+    let mut tys: List[types.TypeRow] = list.new()
+    list.fill(mut tys, types.FIRST_COMPOSITE, types.Fixed)
     let mut c = Ctx(
         tys: take tys,
         types: list.new(),
@@ -1564,41 +1664,65 @@ pub fn check(m: source.syntax.Module) -> Result[Checked, Refusal] {
         const_bits: list.new(),
         const_state: list.new(),
         signatures: list.new(),
-        result: UNIT,
+        pat_ty: list.new(),
+        pat_kind: list.new(),
+        pat_target: list.new(),
+        pat_bits: list.new(),
+        pat_field: list.new(),
+        alias_state: list.new(),
+        result: types.UNIT,
         unit: 0,
+        noalloc: false,
         loops: 0,
         breaks: list.new(),
     )
-    list.fill(mut c.types, n, NO_TYPE)
+    list.fill(mut c.types, n, types.NO_TYPE)
     list.fill(mut c.kind, n, 0)
     list.fill(mut c.target, n, NONE)
     list.fill(mut c.constant, n, false)
     list.fill(mut c.bits, n, 0)
     list.fill(mut c.binds, list.len(m.stmts), NONE)
-    list.fill(mut c.field_ty, list.len(m.fields), NO_TYPE)
-    list.fill(mut c.const_ty, list.len(m.constants), NO_TYPE)
+    list.fill(mut c.field_ty, list.len(m.fields), types.NO_TYPE)
+    list.fill(mut c.const_ty, list.len(m.constants), types.NO_TYPE)
     list.fill(mut c.const_bits, list.len(m.constants), 0)
     list.fill(mut c.const_state, list.len(m.constants), 0)
+    list.fill(mut c.pat_ty, list.len(m.patterns), types.NO_TYPE)
+    list.fill(mut c.pat_kind, list.len(m.patterns), 0)
+    list.fill(mut c.pat_target, list.len(m.patterns), NONE)
+    list.fill(mut c.pat_bits, list.len(m.patterns), 0)
+    list.fill(mut c.pat_field, list.len(m.pat_fields), NONE)
+    list.fill(mut c.alias_state, list.len(m.aliases), 0)
+    type_names(m)?
     for i in 0u64 .. list.len(m.records) {
         let r = m.records[i]
-        for j in 0u64 .. i {
-            if m.records[j].unit == r.unit && same_name(m, m.records[j].name, r.name) {
-                return Error(refuse(m, r.name, "type defined twice"))
-            }
-        }
-        let first: u64 = int.widen(r.fields.start)
-        for k in first .. first + int.widen(r.fields.len) {
-            for q in int.widen(r.fields.start) .. k {
-                if same_name(m, m.fields[q].name, m.fields[k].name) {
-                    return Error(refuse(m, m.fields[k].name, "field named twice"))
+        fields(m, mut c, r.unit, r.fields)?
+    }
+    for i in 0u64 .. list.len(m.sums) {
+        let x = m.sums[i]
+        let vs = x.variants
+        for v in low(vs) .. high(vs) {
+            for w in int.widen(vs.start) .. v {
+                if same_name(m, m.variants[w].name, m.variants[v].name) {
+                    return Error(refuse(m, m.variants[v].name, "variant named twice"))
                 }
             }
-            let ft = resolve_type(m, mut c, r.unit, m.fields[k].ty)?
-            if element(c.tys, ft) == None && words(m, c.tys, c.field_ty, ft) != 1 {
-                return Error(refuse(m, m.fields[k].name, "field type outside the subset"))
-            }
-            c.field_ty[k] = ft
+            fields(m, mut c, x.unit, m.variants[v].fields)?
         }
+    }
+    for i in 0u64 .. list.len(m.records) {
+        let t = intern(mut c, types.RecordOf(int.narrow(i)))
+        if !types.sized(m, c.tys, c.field_ty, t, 0) {
+            return Error(refuse(m, m.records[i].name, "type contains itself"))
+        }
+    }
+    for i in 0u64 .. list.len(m.sums) {
+        let t = intern(mut c, types.SumOf(int.narrow(i)))
+        if !types.sized(m, c.tys, c.field_ty, t, 0) {
+            return Error(refuse(m, m.sums[i].name, "type contains itself"))
+        }
+    }
+    for i in 0u64 .. list.len(m.aliases) {
+        let _ = resolve_type(m, mut c, m.aliases[i].unit, m.aliases[i].ty)?
     }
     let units: u32 = int.narrow(list.len(m.units))
     let mut entry: Option[u32] = None
@@ -1619,15 +1743,12 @@ pub fn check(m: source.syntax.Module) -> Result[Checked, Refusal] {
                 }
             }
             let pt = resolve_type(m, mut c, f.unit, p.ty)?
-            if p.mode == source.syntax.MUT && element(c.tys, pt) == None {
-                return Error(refuse(m, p.name, "a `mut` parameter must be a list in the subset"))
-            }
             list.push(mut params, pt)
             list.push(mut modes, p.mode)
         }
         let result = match f.result {
             Some(r) => resolve_type(m, mut c, f.unit, r)?,
-            None => UNIT,
+            None => types.UNIT,
         }
         if f.unit + 1 == units && spelled(m, f.name, "main") {
             entry = Some(int.narrow(i))
@@ -1656,8 +1777,9 @@ pub fn check(m: source.syntax.Module) -> Result[Checked, Refusal] {
             let _ = bind(mut c, p.name, pt, p.mode == source.syntax.MUT)
         }
         c.result = c.signatures[i].result
+        c.noalloc = f.noalloc
         let got = expr(m, mut c, f.body, c.result)?
-        if got != c.result && got != NEVER {
+        if got != c.result && got != types.NEVER {
             return Error(refuse(
                 m,
                 f.name, "body is \(text(m, c, got)), not \(text(m, c, c.result))",
@@ -1676,6 +1798,11 @@ pub fn check(m: source.syntax.Module) -> Result[Checked, Refusal] {
         local_mut: take local_mut,
         field_ty: take field_ty,
         signatures: take signatures,
+        pat_ty: take pat_ty,
+        pat_kind: take pat_kind,
+        pat_target: take pat_target,
+        pat_bits: take pat_bits,
+        pat_field: take pat_field,
         ..,
     ) = take c
     Ok(Checked(
@@ -1691,6 +1818,11 @@ pub fn check(m: source.syntax.Module) -> Result[Checked, Refusal] {
         local_base: take local_base,
         signatures: take signatures,
         field_ty: take field_ty,
+        pat_ty: take pat_ty,
+        pat_kind: take pat_kind,
+        pat_target: take pat_target,
+        pat_bits: take pat_bits,
+        pat_field: take pat_field,
         entry: entry,
     ))
 }

@@ -1,0 +1,322 @@
+// The type table of a checked module: the fixed types, a row per composite type, and
+// what a type's values are made of: their machine words, the payload of each tag, and
+// whether they hold a list or themselves.
+
+pub const NO_TYPE: u32 = 0
+
+pub const I64: u32 = 1
+
+pub const BOOL: u32 = 2
+
+pub const UNIT: u32 = 3
+
+// The type of an expression that never completes.
+pub const NEVER: u32 = 4
+
+pub const U64: u32 = 5
+
+pub const U8: u32 = 6
+
+pub const U16: u32 = 7
+
+pub const U32: u32 = 8
+
+pub const I8: u32 = 9
+
+pub const I16: u32 = 10
+
+pub const I32: u32 = 11
+
+pub const STDOUT: u32 = 12
+
+pub const WRITE_ERROR: u32 = 13
+
+// The core record `Exit { status: u8 }`.
+pub const EXIT: u32 = 14
+
+pub const FIRST_COMPOSITE: u64 = 15
+
+/// A type table row. Rows below FIRST_COMPOSITE are the fixed types above.
+pub type TypeRow: key =
+    Fixed
+    | RecordOf(u32)
+    | SumOf(u32)
+    | ListOf(u32)
+    | OptionOf(u32)
+    | ResultOf(ok: u32, err: u32)
+
+pub fn is_integer(t: u32) -> bool {
+    t == I64 || t >= U64 && t <= I32
+}
+
+pub fn is_signed(t: u32) -> bool {
+    t == I64 || t >= I8 && t <= I32
+}
+
+// The width of an integer type in bits.
+pub fn width(t: u32) -> u64 {
+    if t == U8 || t == I8 {
+        8
+    } else if t == U16 || t == I16 {
+        16
+    } else if t == U32 || t == I32 {
+        32
+    } else {
+        64
+    }
+}
+
+pub fn type_text(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> String {
+    if t == I64 {
+        "i64"
+    } else if t == BOOL {
+        "bool"
+    } else if t == UNIT {
+        "()"
+    } else if t == NEVER {
+        "Never"
+    } else if t == U64 {
+        "u64"
+    } else if t == U8 {
+        "u8"
+    } else if t == U16 {
+        "u16"
+    } else if t == U32 {
+        "u32"
+    } else if t == I8 {
+        "i8"
+    } else if t == I16 {
+        "i16"
+    } else if t == I32 {
+        "i32"
+    } else if t == STDOUT {
+        "Stdout"
+    } else if t == WRITE_ERROR {
+        "WriteError"
+    } else if t == EXIT {
+        "Exit"
+    } else if t == NO_TYPE {
+        "no type"
+    } else {
+        match tys[int.widen(t)] {
+            RecordOf(r) => check.token_text(m, m.records[int.widen(r)].name),
+            SumOf(x) => check.token_text(m, m.sums[int.widen(x)].name),
+            ListOf(e) => "List[\(type_text(m, tys, e))]",
+            OptionOf(e) => "Option[\(type_text(m, tys, e))]",
+            ResultOf(ok: o, err: e) => "Result[\(type_text(m, tys, o)), \(type_text(m, tys, e))]",
+            Fixed => "no type",
+        }
+    }
+}
+
+/// The machine words a value of type `t` occupies: one per scalar, list or record field
+/// leaf, none for `()`, `Never`, `Stdout` and `WriteError`, and for a sum, `Option` or
+/// `Result` a tag word, then the words of its largest payload. A payload takes the words
+/// after the tag; the words after a smaller payload are zero.
+pub fn words(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t: u32) -> u64 {
+    if t == UNIT || t == NEVER || t == STDOUT || t == WRITE_ERROR || t == NO_TYPE {
+        return 0
+    }
+    if int.widen(t) < FIRST_COMPOSITE {
+        return 1
+    }
+    match tys[int.widen(t)] {
+        RecordOf(r) => {
+            let fs = m.records[int.widen(r)].fields
+            let mut n = 0u64
+            let first: u64 = int.widen(fs.start)
+            for i in first .. first + int.widen(fs.len) {
+                n += words(m, tys, field_ty, field_ty[i])
+            }
+            n
+        }
+        SumOf(x) => {
+            let vs = m.sums[int.widen(x)].variants
+            let mut most = 0u64
+            for v in check.low(vs) .. check.high(vs) {
+                let fs = m.variants[v].fields
+                let mut n = 0u64
+                for i in check.low(fs) .. check.high(fs) {
+                    n += words(m, tys, field_ty, field_ty[i])
+                }
+                if n > most {
+                    most = n
+                }
+            }
+            1 + most
+        }
+        ListOf(_) => 1,
+        OptionOf(e) => 1 + words(m, tys, field_ty, e),
+        ResultOf(ok: o, err: e) => {
+            let a = words(m, tys, field_ty, o)
+            let b = words(m, tys, field_ty, e)
+            1
+                + if a > b {
+                    a
+                } else {
+                    b
+                }
+        }
+        Fixed => 0,
+    }
+}
+
+/// The payload field types of tag `tag` of a sum, `Option` or `Result` type, in order;
+/// for a record, its field types.
+pub fn payload(
+    m: source.syntax.Module,
+    tys: List[TypeRow],
+    field_ty: List[u32],
+    t: u32,
+    tag: u32,
+) -> List[u32] {
+    let mut out: List[u32] = list.new()
+    if int.widen(t) < FIRST_COMPOSITE {
+        return out
+    }
+    match tys[int.widen(t)] {
+        SumOf(x) => {
+            let v = m.variants[int.widen(m.sums[int.widen(x)].variants.start) + int.widen(tag)]
+            for i in check.low(v.fields) .. check.high(v.fields) {
+                list.push(mut out, field_ty[i])
+            }
+        }
+        OptionOf(e) => if tag == 1 {
+            list.push(mut out, e)
+        },
+        ResultOf(ok: o, err: e) => list.push(
+            mut out,
+            if tag == 0 {
+                o
+            } else {
+                e
+            },
+        ),
+        RecordOf(r) => {
+            let fs = m.records[int.widen(r)].fields
+            for i in check.low(fs) .. check.high(fs) {
+                list.push(mut out, field_ty[i])
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The number of tags of a sum, `Option` or `Result` type; zero for any other type.
+pub fn tags(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> u32 {
+    if int.widen(t) < FIRST_COMPOSITE {
+        return 0
+    }
+    match tys[int.widen(t)] {
+        SumOf(x) => m.sums[int.widen(x)].variants.len,
+        OptionOf(_) => 2,
+        ResultOf(..) => 2,
+        _ => 0,
+    }
+}
+
+// Whether a value of `t` is its words alone, so two values are equal exactly when their
+// words are: no list inside.
+pub fn plain(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t: u32) -> bool {
+    if is_integer(t) || t == BOOL || t == UNIT || t == EXIT {
+        return true
+    }
+    if int.widen(t) < FIRST_COMPOSITE {
+        return false
+    }
+    match tys[int.widen(t)] {
+        RecordOf(r) => {
+            let fs = m.records[int.widen(r)].fields
+            for i in check.low(fs) .. check.high(fs) {
+                if !plain(m, tys, field_ty, field_ty[i]) {
+                    return false
+                }
+            }
+            true
+        }
+        ListOf(_) => false,
+        _ => {
+            for k in 0u32 .. tags(m, tys, t) {
+                let ps = payload(m, tys, field_ty, t, k)
+                for i in 0u64 .. list.len(ps) {
+                    if !plain(m, tys, field_ty, ps[i]) {
+                        return false
+                    }
+                }
+            }
+            true
+        }
+    }
+}
+
+// Whether a value of `t` holds a value of `t` within `depth` levels: a type that contains
+// itself has no size.
+pub fn sized(
+    m: source.syntax.Module,
+    tys: List[TypeRow],
+    field_ty: List[u32],
+    t: u32,
+    depth: u64,
+) -> bool {
+    if int.widen(t) < FIRST_COMPOSITE {
+        return true
+    }
+    if depth > 64 {
+        return false
+    }
+    match tys[int.widen(t)] {
+        RecordOf(r) => {
+            let fs = m.records[int.widen(r)].fields
+            for i in check.low(fs) .. check.high(fs) {
+                if !sized(m, tys, field_ty, field_ty[i], depth + 1) {
+                    return false
+                }
+            }
+            true
+        }
+        ListOf(_) => true,
+        _ => {
+            for k in 0u32 .. tags(m, tys, t) {
+                let ps = payload(m, tys, field_ty, t, k)
+                for i in 0u64 .. list.len(ps) {
+                    if !sized(m, tys, field_ty, ps[i], depth + 1) {
+                        return false
+                    }
+                }
+            }
+            true
+        }
+    }
+}
+
+pub fn option_of(tys: List[TypeRow], t: u32) -> Option[u32] {
+    if int.widen(t) < FIRST_COMPOSITE {
+        return None
+    }
+    match tys[int.widen(t)] {
+        OptionOf(e) => Some(e),
+        _ => None,
+    }
+}
+
+/// The element type of a list type.
+pub fn element(tys: List[TypeRow], t: u32) -> Option[u32] {
+    if int.widen(t) < FIRST_COMPOSITE {
+        return None
+    }
+    match tys[int.widen(t)] {
+        ListOf(e) => Some(e),
+        _ => None,
+    }
+}
+
+pub fn result_parts(tys: List[TypeRow], t: u32) -> Option[(u32, u32)] {
+    if int.widen(t) < FIRST_COMPOSITE {
+        return None
+    }
+    match tys[int.widen(t)] {
+        ResultOf(ok: o, err: e) => Some((o, e)),
+        _ => None,
+    }
+}
