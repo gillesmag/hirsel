@@ -668,6 +668,73 @@ sys.exit(code)
         self.assertTrue(receipt.counter_ready({"pmu_times_ns": {"instructions:u": sample["pmu_times_ns"]}},
                                               "instructions:u"))
 
+    def test_structures_alternates_wall_start_order_and_records_order(self):
+        from collections import Counter
+        import contextlib
+        import io
+        from perf_language import STRUCTURE_REPEATS, structures
+
+        gated_calls, wall_calls, emitted = [], [], []
+        seen = Counter()
+        wall_ns = {"hirsel": [140, 110, 130, 150, 120], "rust": [240, 210, 230, 250, 220]}
+
+        def stub_gated(_out, argv, perf, _work, **_kwargs):
+            arm, structure, case = argv
+            result = (structures.RADIX_REFERENCE[structures.GATED_N][case]
+                      if structure == "radix" else [17, 991, 1])
+            region_count = structures.regions(structure, case)
+            if perf is not None:
+                gated_calls.append((structure, case, arm))
+                return dict(result=result, instructions=1000 if arm == "hirsel" else 800,
+                            op_ns=50, counter_runtime_ns=10, counter_active_percent=100.0,
+                            pmu_times_ns=[[10, 10]], regions=region_count)
+            repeat = seen[(structure, case, arm)]
+            seen[(structure, case, arm)] += 1
+            wall_calls.append((structure, case, arm))
+            return dict(result=result, op_ns=wall_ns[arm][repeat], regions=region_count)
+
+        with tempfile.TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            with (patch.object(structures, "gated", side_effect=stub_gated),
+                  patch.object(structures, "child", side_effect=lambda _out, arm, s, c, *_a: [arm, s, c]),
+                  patch.object(structures, "layout", return_value={"bytes": 16, "entries": 2, "bytes_per_entry": 8.0}),
+                  contextlib.redirect_stdout(io.StringIO())):
+                code = structures.measure(out, "stub-perf", STRUCTURE_REPEATS, None, None,
+                                          emit=lambda record, _windows: emitted.append(record))
+            report = json.loads((out / "structures.json").read_text())
+
+        self.assertEqual(code, 0)
+        self.assertEqual(len(gated_calls), 60)
+        self.assertEqual(Counter((a[2], b[2]) for a, b in zip(gated_calls[::2], gated_calls[1::2])),
+                         Counter({("hirsel", "rust"): 30}))
+        self.assertEqual(len(wall_calls), 300)
+        pairs = list(zip(wall_calls[::2], wall_calls[1::2]))
+        self.assertTrue(all(a[:2] == b[:2] for a, b in pairs))
+        self.assertEqual(Counter((a[2], b[2]) for a, b in pairs),
+                         Counter({("hirsel", "rust"): 75, ("rust", "hirsel"): 75}))
+
+        full_rows = [row for row in report["rows"] if row["metric"] == "op_wall_ns"]
+        gated_rows = [row for row in report["rows"] if row["metric"] == "instructions:u"]
+        emitted_full = {row["row"]: row for row in emitted if row["metric"] == "op_wall_ns"}
+        self.assertEqual(len(full_rows), 30)
+        self.assertEqual(len(gated_rows), 30)
+        self.assertTrue(all("order" not in row and row["gated"] and row["checksum_equal"] for row in gated_rows))
+
+        for case_index, row in enumerate(full_rows):
+            expected_order = [list(structures.arm_order(case_index, r)) for r in range(STRUCTURE_REPEATS)]
+            case_pairs = [[a[2], b[2]] for a, b in pairs[case_index * STRUCTURE_REPEATS:(case_index + 1) * STRUCTURE_REPEATS]]
+            self.assertEqual(case_pairs, expected_order)
+            self.assertEqual(row["order"], expected_order)
+            self.assertEqual(emitted_full[row["row"]]["order"], expected_order)
+            starts = Counter(pair[0] for pair in expected_order)
+            self.assertEqual(set(starts.values()), {2, 3})
+            self.assertEqual(row["samples"], wall_ns)
+            self.assertEqual(row["hirsel"], 130)
+            self.assertEqual(row["rust"], 230)
+            self.assertEqual(row["ratio"], round(130 / 230, 3))
+            self.assertTrue(row["checksum_equal"])
+            self.assertFalse(row["gated"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -279,6 +279,11 @@ def ratio(h, r):
     return round(h / r, 3) if r else None
 
 
+def arm_order(case_index, repeat_index):
+    arms = tuple(ARMS)
+    return arms if (case_index + repeat_index) % 2 == 0 else arms[::-1]
+
+
 def measure(out, perf, samples, cpu, only, wall=True, *, emit=None, acquire_arm=None, launcher=(),
             count_cycles=False):
     windows, interference = {}, {}
@@ -303,10 +308,13 @@ def measure(out, perf, samples, cpu, only, wall=True, *, emit=None, acquire_arm=
     pin = ['taskset', '-c', str(cpu)] if cpu is not None else []
     report = dict(environment=environment(), rows=[])
     rows = report['rows']
+    case_index = 0
     for structure, (cases, full) in STRUCTURES.items():
         if only and structure not in only:
             continue
         for case in cases:
+            current_case = case_index
+            case_index += 1
             arms = {arm: acquire(arm, lambda: gated(
                 out, pin + child(out, arm, structure, case, GATED_N, 'gate'), perf,
                 out / 'work' / f'{structure}-{case}-{arm}', counter_times=emit is not None,
@@ -330,8 +338,11 @@ def measure(out, perf, samples, cpu, only, wall=True, *, emit=None, acquire_arm=
             walls = {arm: [] for arm in ARMS}
             results = {arm: [] for arm in ARMS}
             regions = {arm: [] for arm in ARMS}
-            for _ in range(samples):
-                for arm in ARMS:
+            order = []
+            for repeat in range(samples):
+                pair = arm_order(current_case, repeat)
+                order.append(list(pair))
+                for arm in pair:
                     sample = acquire(arm, lambda: gated(
                         out, pin + child(out, arm, structure, case, full, 'gate'), None, out / 'work', launcher=launcher))
                     walls[arm].append(sample['op_ns'])
@@ -341,7 +352,7 @@ def measure(out, perf, samples, cpu, only, wall=True, *, emit=None, acquire_arm=
             same = all(value == results['rust'][0] for arm in ARMS for value in results[arm])
             rows.append(dict(row=f'structures/{structure}/{case}/full', metric='op_wall_ns', n=full,
                              hirsel=med['hirsel'], rust=med['rust'], ratio=ratio(med['hirsel'], med['rust']),
-                             samples=walls, checksum_equal=same, gated=False))
+                             samples=walls, order=order, checksum_equal=same, gated=False))
             completed(rows[-1], results=results, regions=regions)
         lay = {arm: acquire(arm, lambda: layout(out, arm, structure, full, launcher=launcher)) for arm in ARMS}
         rows.append(dict(row=f'structures/{structure}/layout', metric='bytes_per_entry', n=full,
