@@ -281,7 +281,7 @@ export async function loadRuntime(mutant) {
     await writeFile(join(root,'package.json'),'{"type":"module"}');
     await cp(new URL('protocol/',source),join(dir,'protocol'),{recursive:true});
     await cp(new URL('http-subscribe.js',source),join(dir,'http-subscribe.js'));
-    for(const name of ['bindings','browser','live','client-api','credit','deadlines','delivery','durable-browser','event','fifo','image','inbox','kept','kernel','lanes','memory','node','node-kept','ordered','outcome','persistence','publication','publication-driver','queues','recovery-driver','room','round-trip','session','signals','snapshots','state','subscriptions','tap','testing']) {
+    for(const name of ['bindings','browser','live','client-api','cover','credit','deadlines','delivery','durable-browser','event','fifo','image','inbox','kept','kernel','lanes','memory','node','node-kept','ordered','outcome','persistence','publication','publication-driver','queues','recovery-driver','room','round-trip','session','signals','snapshots','state','subscriptions','tap','testing']) {
       let text=await readFile(new URL(name+'.ts',source),'utf8');
       if(mutant)text=mutant(name,text);
       await writeFile(join(dir,name+'.js'),stripTypeScriptTypes(text,{mode:'transform'}));
@@ -293,7 +293,8 @@ export async function loadRuntime(mutant) {
     const signals=await import(pathToFileURL(join(dir,'signals.js')).href);
     const memory=await import(pathToFileURL(join(dir,'memory.js')).href);
     const tap=await import(pathToFileURL(join(dir,'tap.js')).href);
-    return {tap,...client,...node,...persistence,...browser,...memory,...signals,dir,dispose:()=>rm(root,{recursive:true,force:true})};
+    const cover=await import(pathToFileURL(join(dir,'cover.js')).href);
+    return {tap,...cover,...client,...node,...persistence,...browser,...memory,...signals,dir,dispose:()=>rm(root,{recursive:true,force:true})};
   }catch(error){
     await rm(root,{recursive:true,force:true});
     throw error;

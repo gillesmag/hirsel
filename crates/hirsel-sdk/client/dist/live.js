@@ -45,6 +45,7 @@ import { admitCallDirect, Frame as protocolFrame, initialState, openRefusal } fr
  */
 import { callHeader, SendWindow } from './credit.js';
 import { LinkProbe } from './round-trip.js';
+export { lookup } from './cover.js';
 import { subprotocol } from './protocol/frame.js';
 // Offered after `subprotocol`. A Place on another wire revision selects it, then sends Close 4405.
 const neutralSubprotocol = 'hirsel';

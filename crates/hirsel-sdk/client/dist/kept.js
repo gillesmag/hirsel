@@ -4,8 +4,12 @@
 /**
  * @import {Installation, Lease, Snapshot, Storage} from './persistence.js'
  */
-import { CorruptState, decodeSnapshot, encodeSnapshot, encodeState, parseRecoveryValue, randomGeneration, sameCaller, u64, validCaller } from './persistence.js';
+import { CorruptState, encodeState, parseRecoveryValue, randomGeneration, sameCaller, u64, validCaller } from './persistence.js';
 import { equal } from './image.js';
+/**
+ * @import {SlotCover} from './cover.js'
+ */
+import { decodeContent, encodeContent, normalizeContent } from './cover.js';
 /**
  * @typedef {{ readonly caller: Caller; readonly history: {readonly hi: bigint; readonly lo: bigint}; readonly generation: bigint; readonly token: bigint; readonly stream: StreamId }} QueueProof
  */
@@ -41,12 +45,19 @@ import { equal } from './image.js';
   | {tag: 'Refused'; reason: string}} PinResult
  */
 /**
- * @typedef {| {tag: 'Saved'; basis: Basis; snapshot: Snapshot; pin: bigint; historical: boolean}
+ * @typedef {{tag: 'Through'; through: bigint | null} | {tag: 'Unattested'}} Attestation
+ */
+/**
+ * @typedef {{ readonly proof: QueueProof; readonly through: bigint | null; readonly attestation: Attestation }} Restored
+ */
+/**
+ * @typedef {| {tag: 'Saved'; basis: Basis; snapshot: Snapshot; cover: readonly SlotCover[]; progress: readonly Restored[];
+     pin: bigint; historical: boolean}
   | {tag: 'Unsupported'; capability: 'durable-storage' | 'offline-release'}
   | {tag: 'Refused'; reason: string}} OpenResult
  */
 /**
- * @typedef {{ readonly key: string; readonly caller: Caller; readonly snapshot: Snapshot; readonly basis: Basis; readonly progress: readonly Progress[]; readonly release: readonly Artifact[]; readonly maxBytes: number | null; readonly needs: readonly string[] }} PinRequest
+ * @typedef {{ readonly key: string; readonly caller: Caller; readonly snapshot: Snapshot; readonly cover: readonly SlotCover[]; readonly basis: Basis; readonly progress: readonly Progress[]; readonly release: readonly Artifact[]; readonly maxBytes: number | null; readonly needs: readonly string[] }} PinRequest
  */
 /**
  * @typedef {{ readonly caller: Caller | null; readonly generation: bigint }} Authority
@@ -204,7 +215,10 @@ export class KeptImages {
         const revocations = this.revocations, suspensions = this.suspensions, scope = this.authority();
         if (!scope?.caller || !sameCaller(scope.caller, request.caller))
             return { tag: 'Refused', reason: 'Caller' };
-        const blob = encodeSnapshot('', request.snapshot);
+        const content = normalizeContent(request.snapshot, request.cover);
+        if (!content)
+            return { tag: 'Refused', reason: 'Cover' };
+        const blob = encodeContent(content);
         if (blob.length > request.maxBytes)
             return { tag: 'Capacity', required: blob.length, available: request.maxBytes };
         const digest = await sha256(blob);
@@ -569,7 +583,7 @@ export class KeptImages {
             return { tag: 'Refused', reason: 'NotKept' };
         if (h === 'corrupt')
             return { tag: 'Refused', reason: 'Corrupt' };
-        if (!sameCaller(h.caller, caller))
+        if (!sameCaller(h.caller, caller) || !state?.caller || !sameCaller(state.caller, caller))
             return { tag: 'Refused', reason: 'Caller' };
         if (h.state !== 'eligible')
             return { tag: 'Refused', reason: h.state === 'revoked' ? 'Revoked' : 'Suspended' };
@@ -596,26 +610,39 @@ export class KeptImages {
          */
         (h.content)).digest))
             return { tag: 'Refused', reason: 'DataCorrupt' };
-        const snapshot = decodeSnapshot(blob, '');
-        if (!snapshot)
+        const content = decodeContent(blob);
+        if (!content)
             return { tag: 'Refused', reason: 'DataCorrupt' };
+        const progress = h.progress.map(p => restore(p, state));
+        const historical = progress.some(p => p.attestation.tag === 'Unattested') || behind(h, caller, state);
         return { tag: 'Saved', basis: (/**
              * @type {Basis}
              */
-            (h.basis)), snapshot, pin: h.pin, historical: behind(h, caller, state) };
+            (h.basis)), snapshot: content.snapshot, cover: content.cover, progress, pin: h.pin, historical };
     }
+}
+// A saved prefix is attested only by the same Caller, history, generation, token and stream.
+/**
+ * @param {Progress} p
+ * @param {Installation} state
+ * @returns {Restored}
+ */
+function restore(p, state) {
+    const record = Object.values(state.streams).find(r => r.id?.t === p.proof.stream.t && r.id?.n === p.proof.stream.n);
+    const q = record?.ordered;
+    const same = !!q && !!record && sameCaller(record.caller, p.proof.caller) && state.generation === p.proof.generation
+        && q.history.hi === p.proof.history.hi && q.history.lo === p.proof.history.lo && q.token === p.proof.token;
+    return { proof: p.proof, through: p.through, attestation: same ? { tag: 'Through', through: p.through } : { tag: 'Unattested' } };
 }
 // Only a settled Some(p) of this Caller's queues creates a catch-up obligation; a saved prefix
 // that is missing or behind it makes the image historical.
 /**
  * @param {KeptHeader} h
  * @param {Caller} caller
- * @param {Installation | null} state
+ * @param {Installation} state
  * @returns {boolean}
  */
 function behind(h, caller, state) {
-    if (!state)
-        return false;
     const saved = new Map(h.progress.map(p => [proofName(p.proof), p.through]));
     for (const record of Object.values(state.streams)) {
         const q = record.ordered;

@@ -10,7 +10,11 @@ const sha = bytes => new Uint8Array(createHash('sha256').update(bytes).digest())
 const hex = bytes => Buffer.from(bytes).toString('hex');
 const callerA = {issuer: 1, subject: Uint8Array.of(...Array(16).fill(3))};
 const callerB = {issuer: 1, subject: Uint8Array.of(...Array(16).fill(4))};
-const installation = caller => ({version: 8, installation: 2n, generation: 1n, caller, directory: [], streams: {}, queue: {}});
+const streamName = '0'.repeat(31) + '1';
+const queue = (caller, ordered = {}) => ({caller, id: {t: 0n, n: 1n}, minter: 2n, next: 0n, retired: false, sent: true,
+  ordered: {token: 3n, epoch: 1n, genesis: false, history: {hi: 0n, lo: 1n}, branch: 0, allocated: 7n, ...ordered}});
+const installation = (caller, ordered = {}, generation = 1n) =>
+  ({version: 8, installation: 2n, generation, caller, directory: [streamName], streams: {[streamName]: queue(caller, ordered)}, queue: {}});
 const code = (text, name = 'board.js') => {
   const bytes = new TextEncoder().encode(text);
   return {ref: {name, digest: sha(bytes), bytes: bytes.length}, bytes};
@@ -18,14 +22,16 @@ const code = (text, name = 'board.js') => {
 const releaseOne = [code('export const board = 1;')];
 const snapshot = n => ({value: Uint8Array.of(n, n), rows: [{slot: 0, key: Uint8Array.of(1), value: Uint8Array.of(n, 9)}]});
 const basis = version => ({deployment: new Uint8Array(32).fill(5), history: {hi: 0n, lo: 1n}, branch: 0, version});
+const everything = [{slot: 0, cover: {tag: 'Covered', spans: [[null, null]], tail: null}}];
 const proof = caller => ({caller, history: {hi: 0n, lo: 1n}, generation: 1n, token: 3n, stream: {t: 0n, n: 1n}});
 const request = (caller, n, through = 4n, extra = {}) => ({
-  key: `${caller.subject[0]}.board`, caller, snapshot: snapshot(n), basis: basis(BigInt(n)),
+  key: `${caller.subject[0]}.board`, caller, snapshot: snapshot(n), cover: everything, basis: basis(BigInt(n)),
   progress: [{proof: proof(caller), through}], release: releaseOne, maxBytes: 4096, needs: [], ...extra,
 });
 
 export function keptLaws({runtime, setup, ready, settle}) {
   const {NodeStorage, KeptImages} = runtime;
+  const content = n => runtime.encodeContent(runtime.normalizeContent(snapshot(n), everything));
   const roots = [];
   async function device(caller = callerA, {bytesMax = 1 << 16, codeBytesMax = 1 << 12} = {}) {
     const dir = await mkdtemp(join(tmpdir(), 'hirsel-kept-'));
@@ -44,6 +50,10 @@ export function keptLaws({runtime, setup, ready, settle}) {
   const open = async (d, caller = d.caller, release = releaseOne.map(a => a.ref)) => {
     const {storage, kept} = reopen(d);
     return kept.open(`${caller.subject[0]}.board`, caller, release, await storage.read());
+  };
+  const rewrite = async (d, state) => {
+    const lease = await d.storage.lock('install', true);
+    try { await d.storage.write(state); } finally { await lease.release(); }
   };
   const tests = {};
   const cleanup = async () => { for (const dir of roots.splice(0)) await rm(dir, {recursive: true, force: true}); };
@@ -78,7 +88,7 @@ export function keptLaws({runtime, setup, ready, settle}) {
       assert.notEqual(second.pin, first.pin, 'an explicit pin mints a new identity');
       assert.equal(await first.unpin(), false, 'a stale unpin token removes nothing');
       assert.equal((await open(d)).pin, second.pin);
-      assert.deepEqual(await files(d.dir, 'kept-content'), [hex(sha(runtime.encodeSnapshot('', snapshot(2))))],
+      assert.deepEqual(await files(d.dir, 'kept-content'), [hex(sha(content(2)))],
         'the replaced content is collected');
       assert.equal(await second.unpin(), true);
       assert.deepEqual([await files(d.dir, 'kept'), await files(d.dir, 'kept-content'), await files(d.dir, 'kept-code')], [[], [], []]);
@@ -87,7 +97,7 @@ export function keptLaws({runtime, setup, ready, settle}) {
 
   tests.kept_capacity_and_unsupported = async () => {
     try {
-      const blob = runtime.encodeSnapshot('', snapshot(1)).length;
+      const blob = content(1).length;
       const d = await device();
       assert.deepEqual(await d.kept.pin(request(callerA, 1, 4n, {maxBytes: blob - 1})),
         {tag: 'Capacity', required: blob, available: blob - 1}, 'an image over its declared max_bytes');
@@ -107,7 +117,7 @@ export function keptLaws({runtime, setup, ready, settle}) {
       await probe.kept.pin(request(callerA, 1));
       const [probeHeader] = await files(probe.dir, 'kept');
       const keptBytes = (await stat(join(probe.dir, 'kept', probeHeader))).size - 4 - request(callerA, 1).key.length
-        + runtime.encodeSnapshot('', snapshot(1)).length;
+        + content(1).length;
       const tight = await device(callerA, {bytesMax: keptBytes + 2 * 150 + 50, codeBytesMax: releaseOne[0].bytes.length});
       const imageName = key => createHash('sha256').update(key).digest('hex');
       for (const n of [1, 2, 3]) {
@@ -298,14 +308,7 @@ export function keptLaws({runtime, setup, ready, settle}) {
       assert.deepEqual(await open(a), {tag: 'Refused', reason: 'Policy'}, 'locking keeps the record and refuses the reopen');
       assert.equal((await reopen(a).kept.list(callerA)).length, 1);
       // A settled position past the saved prefix makes the reopen historical.
-      const lease = await a.storage.lock('install', true);
-      try {
-        const name = '0'.repeat(31) + '1';
-        await a.storage.write({...installation(callerA), directory: [name], streams: {[name]: {
-          caller: callerA, id: {t: 0n, n: 1n}, minter: 2n, next: 0n, retired: false, sent: true,
-          ordered: {token: 3n, epoch: 1n, genesis: false, history: {hi: 0n, lo: 1n}, branch: 0, allocated: 7n, settled: 6n},
-        }}});
-      } finally { await lease.release(); }
+      await rewrite(a, installation(callerA, {settled: 6n}));
       await a.kept.setOffline(callerA, 'allow');
       assert.equal((await open(a)).historical, true);
     } finally { await cleanup(); }
@@ -338,6 +341,70 @@ export function keptLaws({runtime, setup, ready, settle}) {
         else assert.deepEqual([found.tag, found.snapshot], ['Saved', snapshot(1)], 'a clean loss reopens the saved image');
         await h.client.close();
       }
+    } finally { await cleanup(); }
+  };
+  // A window certifies absence only inside its spans; the rows alone never say which keys are absent.
+  tests.kept_cover_certifies_absence_only_where_covered = async () => {
+    try {
+      const d = await device();
+      await d.kept.setOffline(callerA, 'allow');
+      const k = n => Uint8Array.of(n);
+      const rows = {value: Uint8Array.of(1), rows: [{slot: 0, key: k(15), value: Uint8Array.of(7)}]};
+      const window = (key, spans, tail = null) => d.kept.pin({...request(callerA, 1), key, snapshot: rows,
+        cover: [{slot: 0, cover: spans ? {tag: 'Covered', spans, tail} : {tag: 'Opaque'}}]});
+      const saved = key => reopen(d).kept.open(key, callerA, releaseOne.map(a => a.ref), installation(callerA));
+      for (const [key, spans] of [['a', [[k(10), k(20)]]], ['b', [[k(10), k(30)]]], ['split', [[k(15), k(20)], [k(30), k(30)], [k(10), k(15)]]],
+        ['none', []], ['opaque', null]]) assert.equal((await window(key, spans)).tag, 'Ready', key);
+      const digest = async key => hex((await reopen(d).kept.list(callerA)).find(h => h.key === key).content.digest);
+      assert.notEqual(await digest('a'), await digest('b'), 'two windows over the same rows are different images');
+      assert.equal(await digest('split'), await digest('a'), 'one certified key set has one encoding');
+      assert.notEqual(await digest('none'), await digest('opaque'));
+      const a = await saved('a'), b = await saved('b');
+      assert.deepEqual(a.cover, [{slot: 0, cover: {tag: 'Covered', spans: [[k(10), k(20)]], tail: null}}], 'the cover survives a cold reopen');
+      const ask = (image, n) => runtime.lookup(image, 0, k(n));
+      assert.deepEqual([ask(a, 15), ask(a, 10), ask(a, 19), ask(a, 20), ask(a, 25), ask(a, 9)],
+        [{tag: 'Known', row: Uint8Array.of(7)}, {tag: 'Known', row: null}, {tag: 'Known', row: null},
+          {tag: 'NeedsData'}, {tag: 'NeedsData'}, {tag: 'NeedsData'}]);
+      assert.deepEqual(ask(b, 25), {tag: 'Known', row: null});
+      for (const key of ['none', 'opaque']) assert.deepEqual(ask(await saved(key), 12), {tag: 'NeedsData'}, key);
+      assert.deepEqual(await d.kept.pin({...request(callerA, 1), key: 'bare', cover: []}), {tag: 'Refused', reason: 'Cover'},
+        'rows of a slot with no cover are refused');
+    } finally { await cleanup(); }
+  };
+
+  // A restored prefix answers only for the very queue it was saved from.
+  tests.kept_restored_progress_attestation = async () => {
+    try {
+      const d = await device();
+      await d.kept.pin(request(callerA, 1));
+      await d.kept.setOffline(callerA, 'allow');
+      const through = {proof: proof(callerA), through: 4n, attestation: {tag: 'Through', through: 4n}};
+      const matching = await open(d);
+      assert.deepEqual([matching.progress, matching.historical], [[through], false]);
+      for (const [name, state] of [['generation', installation(callerA, {}, 2n)], ['token', installation(callerA, {token: 4n})],
+        ['history', installation(callerA, {history: {hi: 0n, lo: 2n}})]]) {
+        await rewrite(d, state);
+        const found = await open(d);
+        assert.deepEqual([found.progress, found.historical],
+          [[{...through, attestation: {tag: 'Unattested'}}], true], `another ${name} leaves the prefix unattested`);
+      }
+      await rewrite(d, installation(callerA));
+      assert.deepEqual((await open(d)).progress, [through]);
+    } finally { await cleanup(); }
+  };
+
+  // The installation's bound account decides, not only the record's: a switch hides the image.
+  tests.kept_account_switch_hides_image = async () => {
+    try {
+      const d = await device();
+      await d.kept.pin(request(callerA, 1));
+      await d.kept.setOffline(callerA, 'allow');
+      for (const state of [installation(callerB), {...installation(null), directory: [], streams: {}}]) {
+        await rewrite(d, state);
+        assert.deepEqual(await open(d), {tag: 'Refused', reason: 'Caller'});
+      }
+      await rewrite(d, installation(callerA));
+      assert.equal((await open(d)).tag, 'Saved');
     } finally { await cleanup(); }
   };
   return tests;

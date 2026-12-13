@@ -1,5 +1,6 @@
 import type { Caller, StreamId } from './protocol/frame.js';
 import { type Installation, type Snapshot, type Storage } from './persistence.js';
+import { type SlotCover } from './cover.js';
 export interface QueueProof {
     readonly caller: Caller;
     readonly history: {
@@ -86,10 +87,23 @@ export type PinResult = {
     tag: 'Refused';
     reason: string;
 };
+export type Attestation = {
+    tag: 'Through';
+    through: bigint | null;
+} | {
+    tag: 'Unattested';
+};
+export interface Restored {
+    readonly proof: QueueProof;
+    readonly through: bigint | null;
+    readonly attestation: Attestation;
+}
 export type OpenResult = {
     tag: 'Saved';
     basis: Basis;
     snapshot: Snapshot;
+    cover: readonly SlotCover[];
+    progress: readonly Restored[];
     pin: bigint;
     historical: boolean;
 } | {
@@ -103,6 +117,7 @@ export interface PinRequest {
     readonly key: string;
     readonly caller: Caller;
     readonly snapshot: Snapshot;
+    readonly cover: readonly SlotCover[];
     readonly basis: Basis;
     readonly progress: readonly Progress[];
     readonly release: readonly Artifact[];

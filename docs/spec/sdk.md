@@ -1107,7 +1107,11 @@ digest and length, the progress of each queue the image covers, and the query's
 `max_bytes`. A progress entry binds `through` to the proof `(Caller, history,
 generation, token, StreamId)`, so a saved prefix answers for no other queue.
 Content and code are immutable files named by SHA-256, and code lives in a cache
-of its own bound. A pin stages its code and content outside the installation
+of its own bound. The content, `HKC1` and its tagged payload, holds the image's
+rows and each slot's cover, `Opaque` or `Covered(spans, tail)`: sorted, disjoint,
+non-touching half-open key spans, with null as an infinity, and an optional log
+tail. The cover is hashed with the rows, so two windows over the same rows are
+different images, and a pin refuses (`Cover`) rows of a slot it gives no cover. A pin stages its code and content outside the installation
 lease, then, holding the installation lease and the `kept` lease, rechecks the
 Caller, the generation and every revocation since it began, evicts the oldest
 ordinary snapshots for room, and swaps the header only if it still holds the
@@ -1123,8 +1127,14 @@ Caller, `Unbound` and `BindingRevoked` turn every header into a tombstone with
 no content before any reopen, and no pin staged before them commits. Reopening
 offline (`kept.open`) needs the device policy `allow` for that Caller (the
 default is locked), the same release, every code artifact and the content
-present with matching digests; nothing is written. A saved prefix behind a
-settled cursor reopens as historical. `kept.remove(caller)` deletes a Caller's
+present with matching digests, and the installation bound to that Caller;
+nothing is written. A reopen returns the rows, the cover and each saved
+progress entry. `lookup(image, slot, key)` answers `Known(row)` for a saved row,
+`Known(None)` for a missing key inside a covered span, and `NeedsData`
+otherwise. An entry is `Through(p)` only while the installation runs the queue
+its proof names, with the same generation, history and token; otherwise it is
+`Unattested` until a refresh from a new Complete. An image with an unattested
+entry, or with a saved prefix behind a settled cursor, reopens as historical. `kept.remove(caller)` deletes a Caller's
 records strictly.
 
 #### Adapters
