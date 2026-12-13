@@ -37,8 +37,6 @@ fn apply(
     }
 }
 
-// The oracle reconstructs the account from the opening balance and the one
-// irrevocable business posting. A prepared debit is unavailable until void.
 fn balance(p: Participant, t: reservation.Terms, opening: u64, limit: u64) {
     let mut cash = opening
     let mut debit = 0u64
@@ -210,8 +208,6 @@ fn matrix(t: reservation.Terms, opening: u64, limit: u64) {
     )
 }
 
-/// bug: A duplicate or opposite settlement posts twice, or credit consumes refund headroom.
-/// oracle: Opening funds minus outstanding debit holds plus exactly the terminal business posting.
 @test
 fn participant_phases() -> Result[(), ()] {
     let debit = terms(1, 0, Debit, 2)
@@ -418,8 +414,6 @@ fn quota_edges(mut seen: Map[Option[quota.Row], bool], prior: Requester, t: rese
     }
 }
 
-/// bug: A clock tick, duplicate release or late confirmation grants a second charge on the last unit.
-/// oracle: The only unit is free, held by a prepared request, or active until verified completion.
 @test
 fn quota_phases() -> Result[(), ()] {
     let mut seen: Map[Option[quota.Row], bool] = map.new()
@@ -499,9 +493,6 @@ fn validate_plan(plan: order.Plan, allowed: List[order.Route]) {
     )
 }
 
-// Intern each writer's durable image separately. A packet can be eligible at
-// many global cuts with exactly the same receiver and immutable argument.
-// Cache that receiver's transition once, then explore every global edge.
 type Merchant: key {
     account: reservation.Account,
     row: Option[reservation.Row],
@@ -712,8 +703,7 @@ fn checkout_id(mut g: Graph, take writer: order.Order) -> u64 {
     id
 }
 
-// Observation zero is the independent timer, one is cancellation. Other
-// observations name an authenticated receipt from the original participant.
+// signal: 0 = timer, 1 = cancellation, >=2 = participant receipt.
 fn fold_at(mut g: Graph, id: u64, signal: u64, now: u64) -> u64 {
     let key = (id, signal, now)
     if let Some(next) = map.get(g.observations, key) {
@@ -811,9 +801,6 @@ fn explore(mut g: Graph, cut: Cut) {
             Collecting => fail("undecided terminal order"),
         }
     }
-    // Drop, duplicate client submission, and restart at this cut all keep the
-    // same three durable participant images and checkout. Admission replay is
-    // verified once for each checkout image in checkout_id.
     g.edges += 1
     if cut.now < 11 {
         let mut next: Cut = clone(cut)
@@ -841,8 +828,6 @@ fn explore(mut g: Graph, cut: Cut) {
         let reserve = g.merchants[id].reserve
         let terminal = g.merchants[id].terminal
         let wants = (eligible & (1u8 << (int.narrow(i) : u8))) != 0
-        // All three reserve packets can already be in transit at decision.
-        // A stale reserve can reach the receiver even after its void.
         if (decision == (Collecting : reservation.Decision) && wants) || reserve == 0 {
             let applied = apply_at(mut g, id, i, Reserve, 9, false)
             explore(mut g, moved(cut, i, applied))
@@ -917,8 +902,6 @@ fn schedule_counts() -> (u64, u64, u64, u64, u64, u64) {
     (map.len(g.seen), g.edges - 1, g.commits, g.refusals, g.deadlines, g.cancellations)
 }
 
-/// bug: A lost acknowledgement or competing debit changes the decision, permits early credit, or strands checkout.
-/// oracle: Every durable cut balances spendable cash, outstanding debit holds and unapplied remittances.
 @test
 fn checkout_schedules() -> Result[(), ()] {
     let (states, edges, commits, refusals, deadlines, cancellations) = schedule_counts()

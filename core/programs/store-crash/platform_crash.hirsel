@@ -1,11 +1,3 @@
-// Module platform_crash (package store_crash): the platform host's turn durability over the W2
-// crash provider (core/tools/store_crash.c), whose restart keeps only synced bytes. A turn's
-// decisions become durable with one sync before any request the turn decided leaves the host.
-//
-// init: the catalog holds group "a". write: after ARM, one turn adds group "b"; the witness
-// prints DONE when the turn returns its requests. read: "a" survives; "b" survives whenever
-// the turn answered, and a turn whose sync failed (poison-segment) answers nothing and leaves
-// no decision after the restart.
 fn crash_options() -> store.Opening {
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.resident_limit = Some(1048576)
@@ -51,8 +43,6 @@ fn has(h: platform.Host, name: String) -> bool waits {
     false
 }
 
-// A cut may land anywhere in the write phase; every later step then fails, and the phase
-// ends without answering.
 fn crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, poisoned: bool) waits {
     let Ok(take db) = store.open(tasks, d, c, r, crash_options()) else {
         return

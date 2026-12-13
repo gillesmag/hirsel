@@ -1,8 +1,3 @@
-//! A store or cache IO failure names the path it failed on. When the
-//! filesystem was full, it also says which of its resources ran out, from
-//! `statvfs` on that path, and where the store is: an inode-exhausted
-//! filesystem with disk space free is not "disk full", and telling the user
-//! to free space they already have sends them the wrong way.
 use std::error::Error;
 use std::ffi::CString;
 use std::fmt;
@@ -10,10 +5,6 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-/// The `io::Error` for `error` on `path` in the store at `root`, of the same
-/// kind. An error with a payload passes through unchanged: one that already
-/// names its path names the path the system call failed on, and any other is
-/// a writer's own, which its caller may downcast.
 pub(super) fn failed(root: &Path, path: &Path, error: io::Error) -> io::Error {
     if error.get_ref().is_some() {
         return error;
@@ -24,7 +15,6 @@ pub(super) fn failed(root: &Path, path: &Path, error: io::Error) -> io::Error {
     on(root, path, error, space)
 }
 
-/// `failed`, given what `statvfs` said of the full filesystem.
 pub(super) fn on(root: &Path, path: &Path, error: io::Error, space: Option<Space>) -> io::Error {
     let full = space.map(exhausted);
     io::Error::new(
@@ -38,22 +28,14 @@ pub(super) fn on(root: &Path, path: &Path, error: io::Error, space: Option<Space
     )
 }
 
-/// What a full filesystem ran out of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Exhausted {
-    /// No inode is free while disk space is.
     Inodes { inodes: u64, free_bytes: u64 },
-    /// No disk space is free while inodes are.
     Blocks { free_inodes: u64 },
-    /// Neither disk space nor an inode is free.
     Both,
-    /// Both are free to the caller: a quota or a reserve refused the write.
     Neither { free_bytes: u64, free_inodes: u64 },
 }
 
-/// The `statvfs` fields the classification reads: what an unprivileged
-/// caller may still use (`f_bavail`, `f_favail`), the fragment size, and the
-/// filesystem's inode total (`f_files`).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Space {
     pub(super) fragment: u64,
@@ -62,9 +44,7 @@ pub(super) struct Space {
     pub(super) inodes_free: u64,
 }
 
-/// A filesystem that keeps no inode table (btrfs reports `f_files == 0`)
-/// never runs out of inodes, so only a nonzero total with none free is
-/// inode exhaustion.
+/// btrfs reports `f_files == 0` (no inode table), so only nonzero `f_files` with none free is inode exhaustion.
 pub(super) fn exhausted(space: Space) -> Exhausted {
     let free_bytes = space.blocks_free.saturating_mul(space.fragment);
     let no_inodes = space.inodes > 0 && space.inodes_free == 0;
@@ -84,8 +64,6 @@ pub(super) fn exhausted(space: Space) -> Exhausted {
     }
 }
 
-/// `statvfs` on the filesystem `path` is on: its nearest existing ancestor,
-/// since a failed create leaves no file at `path` itself.
 fn space(path: &Path) -> Option<Space> {
     path.ancestors().find_map(|at| {
         let at = CString::new(at.as_os_str().as_bytes()).ok()?;
@@ -101,11 +79,9 @@ fn space(path: &Path) -> Option<Space> {
     })
 }
 
-/// An IO failure on a store or cache file.
 #[derive(Debug)]
 pub(super) struct PathError {
     path: PathBuf,
-    /// The store the file belongs to.
     root: PathBuf,
     full: Option<Exhausted>,
     source: io::Error,
@@ -164,7 +140,6 @@ impl Error for PathError {
     }
 }
 
-/// A byte count in binary units, to one decimal place.
 struct Bytes(u64);
 
 impl fmt::Display for Bytes {

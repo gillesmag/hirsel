@@ -1,6 +1,3 @@
-//! Package edits need the authority result for each complete graph. Keep its
-//! intermediate compiler records in one request-local spool. Large checks spill
-//! to an unlinked file and release it with the last body that can read it.
 use super::packs::Name;
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, SeekFrom, Write};

@@ -1,9 +1,3 @@
-// Native bucket T1 (RUNNER-SPEC v2.50, STORE-SPEC v2.65 §12.2): one executable, so the
-// holder and the successor carry the same code revision and differ only by allowance.
-// `--sim` serves the loopback simulator bucket and prints its port. `--hold` runs the
-// place in-process and reports its activation and allowance, then on `fence` commits
-// one bump and must be deposed, or on `stop` commits one bump and drains. Any other launch is
-// the place itself. `--bucket=<endpoint>` names the loopback endpoint.
 const BUCKET_ACCESS: String = "AKIAHIRSELBUCKETT1"
 
 fn bucket_endpoint(argv: Args) -> String {
@@ -35,9 +29,7 @@ fn bucket_place(mut r: Calls) -> Result[(), runner.RegisterError] {
     runner.query(mut r, bucket_counter, runner.slots(), 65536u64, runner.DEFAULT_STEPS)
 }
 
-// fleet.md genesis/adopt: this harness is the local operator of its own
-// non-Fleet bucket and restarts the place across crashes without a recorded
-// pair, so it adopts the current head with a fresh attempt on each open.
+// Local crash harness has no recorded pair; adopt the current head with a fresh attempt on each open.
 fn operator_adopt(r: Random) -> store.ClaimAuth {
     let mut attempt: Bytes = list.with_capacity(16u64)
     host.random(r, mut attempt)
@@ -150,7 +142,6 @@ fn live_counter(cn: runner.wire_client.Conn, out: Stdout) -> u64 waits {
     number
 }
 
-// One bump at stream 0 position p. If subscribed, observe both the group and outcome.
 fn bump_once(
     cn: runner.wire_client.Conn,
     p: u64,
@@ -240,8 +231,6 @@ fn bucket_hold(
         watching,
     ): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) = channel.new(1u64)
     let status = result.unwrap(runner.status_root())
-    // Size the Store at 81 MiB, then add Runner's 1 MiB keep and a
-    // fixture MiB outside the head.
     let plan = result
         .unwrap(store.planned(runner.backing_kind(config.backing), 81 * 1048576u64, config.sizes))
     let allowance = result.unwrap(runner.operate_bytes(config))
@@ -306,7 +295,6 @@ fn bucket_hold(
         want(result.unwrap(stdin.read(input, mut command, Never)) != 0, "bucket T1: no command")
     }
     if list.slice(command, 0, 5) == string.as_bytes("fence") {
-        // A deposed holder never answers a commit: its group fails on the claim.
         if let Some((true, _)) = bump_once(cn, 0u64, observed) {
             fail("bucket T1: the deposed holder committed")
         }
@@ -326,8 +314,7 @@ fn bucket_hold(
         let mut publication = string.from("BUMPED ")
         string.push(mut publication, "\(released)")
         say(out, take publication)
-        // The host law crashes this process after the client saw a release.
-        // Keep the live place open until that cut.
+        // Keep the live place open until the host crashes this process.
         list.clear(mut command)
         let _ = stdin.read(input, mut command, Never)
     } else {
@@ -367,7 +354,6 @@ fn bucket_follow(
     let due = std.clock.deadline_after_ms(host.mono_ns(c), 30000u64)
     let connected = result
         .unwrap(s3.start(n, tasks, take bucket, take credential, None, System, c, r, lanes, due))
-    // Leave half the fixture limit for the client and the native harness.
     let sizing = store.writer_opening(
         Bucket(Lanes(lanes)),
         runtime.root_limit() / 2,
@@ -469,8 +455,6 @@ pub fn bucket_main(
     )
 }
 
-// §12.4 uses the live Process grant, including under the crash adapter's
-// substituted directory and stdout providers.
 pub fn stop_main(
     d: Dir,
     c: Clock,

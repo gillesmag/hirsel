@@ -1,6 +1,3 @@
-// The real-process cold-wake fixture: one transacted trigger writes a marker, one
-// ordinary entry arms it, and one ordinary entry answers with the marker it can read.
-// Its wire is unbound, so `hirsel call` (an anonymous Hello) reaches it.
 type ColdHandles: shareable + send {
     data: store.Table[u64, u64],
     triggers: runner.triggers.Tables

@@ -1,5 +1,3 @@
-//! The distribution links this Rust main and its runtime with the checked
-//! Store adapter and its layout. The compiler has no dependency on this link.
 #![no_main]
 
 use hirsel_code_admission::publication::layout::Layout;
@@ -43,7 +41,6 @@ unsafe extern "C" fn main(argc: i32, argv: *const *const c_char) -> i32 {
         return 64;
     };
     // SAFETY: installation linked both values from the same checked adapter.
-    // Ignore SIGPIPE so loss of the acknowledgement exits with a distinct code.
     unsafe {
         // sigpipe-no-rust-startup: this C `main` skips Rust startup, which would ignore SIGPIPE.
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);

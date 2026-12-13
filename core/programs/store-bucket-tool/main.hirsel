@@ -46,8 +46,6 @@ fn coordinates(vars: Env, err: Stderr, prefix: String) -> Result[s3.Bucket, Exit
     ))
 }
 
-// Each key pair arrives as a credential right on the launcher's secret-rights pipe, never in
-// an argument or the environment; a static key never expires.
 fn credentials(err: Stderr, c: Clock, number: u64) -> Result[std.cred.Credentials, Exit] waits {
     let name = if number == runner.BUCKET_READER {
         "reader"
@@ -134,7 +132,7 @@ fn optional_place_access(
         place: coordinates(vars, err, "BUCKET_TOOL_PLACE")?,
         code: coordinates(vars, err, "BUCKET_TOOL_CODE")?,
         place_credentials: credentials(err, c, runner.BUCKET_READER)?,
-        // B6's single scoped reader credential covers both place/<P>/ and GET on code/objects/.
+        // One scoped reader credential covers both place/<P>/ and code/objects/.
         code_credentials: credentials(err, c, runner.BUCKET_READER)?,
         checkpoint,
         pool,

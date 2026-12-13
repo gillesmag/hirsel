@@ -1,9 +1,3 @@
-// The Telemetry Unit (docs/spec/capabilities.md CAP-11, docs/spec/launch.md "The
-// Telemetry Unit"): it drains every sink of every region the launcher transferred to it
-// into one fixed batch, keeps the sampled and failed records, and posts them to an
-// OTLP/HTTP collector as traces and logs, with the sinks' cells as cumulative metrics
-// every interval. Its memory for records is the batch and nothing more: while a request
-// waits nothing is drained, and the rings fill and drop.
 const EVENT: u64 = 1
 
 const SPAN: u64 = 2
@@ -14,17 +8,12 @@ const START_LOST: u64 = 1
 
 const FAILED_NAME: u64 = 2147483648
 
-// A span body after its start and id words: the W3C context (trace 16, span 8, flags 1), the
-// parent span id in network order, and the OTLP SpanKind number.
 const SPAN_HEAD: u64 = 34
 
-// An event body: level, fields kept, fields dropped, the W3C context, then fields.
 const EVENT_HEAD: u64 = 28
 
 const PROCESS: u64 = 18446744073709551615
 
-/// The unit's record memory: drained records (a quarter of the batch) and the request
-/// being written (the rest). `pending` is a request not yet delivered.
 pub type Batch {
     raw: Bytes,
     w: otlp.Writer,
@@ -41,12 +30,10 @@ pub fn batch(size: u64) -> Batch {
     )
 }
 
-/// Whether the batch takes more records: never while a request waits.
 pub fn drainable(b: Batch) -> bool {
     !b.pending
 }
 
-/// The ring stamp clock against the wall clock, read together once per batch.
 pub type Clocks {
     wall_ns: u64,
     stamp_now: u64
@@ -56,10 +43,6 @@ pub fn unix_ns(c: Clocks, stamp: u64) -> u64 {
     int.saturating_sub(c.wall_ns, int.saturating_sub(c.stamp_now, stamp))
 }
 
-/// The unit's own cumulative cells. Region slot r holds its sinks' cells from `base[r]`,
-/// `width[r]` of them, for the region held under `transfers[r]` (0 for none): `dropped`
-/// holds each sink's ordinary then failed drops reported by Loss records, and `high` each
-/// sink's largest ring use seen. A slot's cells start again when it holds a new region.
 pub type Own {
     transfers: List[u64],
     base: List[u64],
@@ -82,7 +65,6 @@ pub fn own() -> Own {
     )
 }
 
-/// Where sink `sink` of region slot `r` keeps its cells, or None past the slot's sinks.
 pub fn place(o: Own, r: u64, sink: u64) -> Option[u64] {
     if r >= list.len(o.width) || sink >= o.width[r] {
         return None
@@ -90,7 +72,6 @@ pub fn place(o: Own, r: u64, sink: u64) -> Option[u64] {
     Some(o.base[r] + sink)
 }
 
-/// Brings the cells up to the regions the unit holds now.
 fn track(s: TelemetrySource, mut o: Own) {
     let slots = telemetry.cell(s, PROCESS, PROCESS, 0)
     for r in 0 .. slots {
@@ -117,9 +98,6 @@ fn track(s: TelemetrySource, mut o: Own) {
     }
 }
 
-// ---- records ----
-/// One drained record: its kind, flags, body length, name with the failed bit, stamp,
-/// where its body starts in the batch and where the next record starts.
 pub type Rec {
     kind: u64,
     flags: u64,
@@ -162,29 +140,22 @@ fn be(raw: Bytes, at: u64) -> u64 {
     x
 }
 
-/// A name the unit cannot resolve is exported as `name.<id>`.
 pub fn name_text(name: u64) -> String {
     let mut s = string.from("name.")
     string.push(mut s, "\(name & (FAILED_NAME - 1))")
     s
 }
 
-// The trace keeps when the record failed, carries no trace, or has its sampled flag:
-// the flag the Runner set at the root from the Place's sample rate.
 fn kept(r: Rec, trace_hi: u64, trace_lo: u64, flags: u8) -> bool {
     r.name & FAILED_NAME != 0 || (trace_hi == 0 && trace_lo == 0) || flags & 1 != 0
 }
 
-/// Where an encoding pass stopped: the next record or cell to read, the items written,
-/// and the items that would not fit even an empty request.
 pub type Cut {
     next: u64,
     items: u64,
     lost: u64
 }
 
-/// Writes ExportTraceServiceRequest for the spans of raw[from ..] that fit, in drain
-/// order.
 pub fn traces(mut w: otlp.Writer, raw: Bytes, from: u64, c: Clocks, service: String) -> Cut {
     let frame = otlp.begin(mut w, service)
     let mut cut = Cut(next: from, items: 0, lost: 0)
@@ -241,7 +212,6 @@ fn field_key(i: u64) -> String {
     s
 }
 
-// The event's fields as attributes keyed by position. A field cut short ends them.
 fn fields(mut w: otlp.Writer, raw: Bytes, from: u64, end_at: u64, count: u64) {
     let mut p = from
     for i in 0 .. count {
@@ -283,7 +253,6 @@ fn fields(mut w: otlp.Writer, raw: Bytes, from: u64, end_at: u64, count: u64) {
     }
 }
 
-/// Writes ExportLogsServiceRequest for the events of raw[from ..] that fit.
 pub fn logs(mut w: otlp.Writer, raw: Bytes, from: u64, c: Clocks, service: String) -> Cut {
     let frame = otlp.begin(mut w, service)
     let mut cut = Cut(next: from, items: 0, lost: 0)
@@ -327,7 +296,6 @@ pub fn logs(mut w: otlp.Writer, raw: Bytes, from: u64, c: Clocks, service: Strin
     cut
 }
 
-// Adds the drops reported by the Loss records in one sink's drained chunk.
 fn losses(mut o: Own, raw: Bytes, from: u64, slot: u64, sink: u64) {
     let Some(i) = place(o, slot, sink) else {
         return
@@ -347,8 +315,6 @@ fn losses(mut o: Own, raw: Bytes, from: u64, slot: u64, sink: u64) {
     }
 }
 
-// ---- metrics ----
-// One sink's items: five own cells, then its counters, then its histograms.
 const OWN_CELLS: u64 = 5
 
 // A sink's cells, read with the geometry the launcher named: a region's writer may be
@@ -393,7 +359,6 @@ fn own_cell(
     }
 }
 
-/// Where a metrics request starts: a region slot, a sink of it and an item of that sink.
 pub type From {
     slot: u64,
     sink: u64,
@@ -406,9 +371,6 @@ pub type MetricCut {
     lost: u64
 }
 
-/// Writes the metrics from `from` as far as the request fits. The cursor advances
-/// past a metric that cannot fit an empty request. A zero counter or histogram
-/// writes nothing and does not count as a sent item.
 pub fn metrics(
     mut w: otlp.Writer,
     read: scoped fn(u64, u64, u64) -> u64,
@@ -562,7 +524,6 @@ fn unit_metric(
     }
 }
 
-// ---- delivery ----
 type Link {
     client: std.http_client.Client,
     endpoint: String,
@@ -630,7 +591,6 @@ fn post(mut l: Link, c: Clock, path: String, body: Bytes) -> Answer waits {
     Answered(status, after, rejected_items)
 }
 
-// The reply's status and its Retry-After delta-seconds.
 fn head_of(r: std.http_client.Response) -> (u16, Option[u64]) {
     let head = std.http_client.fetch_head(r)
     let mut after: Option[u64] = None
@@ -643,7 +603,6 @@ fn head_of(r: std.http_client.Response) -> (u16, Option[u64]) {
     (std.http_client.status(head), after)
 }
 
-// Delivers the request in the batch, counting what the collector did not take.
 fn deliver(mut l: Link, c: Clock, mut b: Batch, mut o: Own, path: String, items: u64) waits {
     b.pending = true
     let mut d = delivery()
@@ -715,10 +674,6 @@ fn number_arg(argv: Args, i: u64) -> Result[u64, Exit] {
     Ok(int.parse_uint(s, 10u32) ?=> |_| Exit(status: 64u8))
 }
 
-/// The unit when the host gives no credential. The launcher starts it with the endpoint,
-/// the header name, batch_bytes and interval_ms, settings it has checked (launch.md "The
-/// Telemetry Unit"). It exits 64 for arguments it cannot read and 75 when it cannot make
-/// its HTTP client.
 pub fn main(
     source: TelemetrySource,
     n: Net,
@@ -729,7 +684,6 @@ pub fn main(
     run(source, n, c, tasks, None, argv)
 }
 
-/// The unit when the host gives a credential: `key` is the value of the header named.
 pub fn main_keyed(
     source: TelemetrySource,
     n: Net,

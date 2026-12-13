@@ -9,7 +9,6 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-/// Store-local monotonic write revision counter for mutable cache keys.
 pub(super) const REV: &str = "rev";
 
 pub(super) enum QueuedWrite {
@@ -121,8 +120,6 @@ pub(super) fn find_in_packs(
         Some((revision, listed.generation, bytes))
     })?;
     let (Some(mut best_rev), mut best_gen, mut best_bytes) = first else {
-        // Immutable entry (`RAW`): first match in newest-first order wins with
-        // zero extra probes.
         return Some(first);
     };
     for listed in iter {
@@ -212,9 +209,6 @@ impl Packs {
         Ok(max_rev)
     }
 
-    /// Under the store revision lock, drop any mutable carry that is already
-    /// in the active generation, superseded by a higher revision, or evicted
-    /// from the live generations.
     pub(super) fn revalidate_mutable_carries(
         &self,
         items: &mut Vec<QueuedWrite>,
@@ -296,8 +290,6 @@ impl Packs {
         Ok(())
     }
 
-    /// Merge adjacent packs of one tier of `generation` while four are,
-    /// under its lock, taken without waiting.
     pub(super) fn merge(
         &mut self,
         generation: u64,
@@ -377,19 +369,11 @@ impl Packs {
     }
 }
 
-/// Restamp a rewritten pack's entry with its old check: `(pack, key, name,
-/// origin, check)`.
 #[cfg(any(test, feature = "native-test-fixtures"))]
 pub(crate) type Restale = fn(&mut Vec<u8>, &hpack::Key, Name, [u8; 32], u64);
 
 #[cfg(any(test, feature = "native-test-fixtures"))]
 impl Packs {
-    /// Rewrite the newest pack holding the entry `name` of `origin` with
-    /// that entry's bytes replaced by what `change` makes of them, or
-    /// dropped on `None`. With `stale` its row keeps the old check, as
-    /// damage on disk would leave it; `restale` restamps such rows, and
-    /// without it every row is checked anew. The pack replaces the old one by a
-    /// rename, and every pack is read again. Whether the entry was found.
     pub(crate) fn rewrite(
         &mut self,
         name: Name,
@@ -467,10 +451,6 @@ impl Packs {
         Ok(true)
     }
 
-    /// Test-only cross-process rendezvous at the pack publication boundary
-    /// before taking the revision lock. Armed once per process when all three
-    /// environment variables are set and `self.root` is within
-    /// `HIRSEL_TEST_PACK_PUBLISH_STORE`.
     pub(super) fn publish_rendezvous(&self) {
         use std::path::PathBuf;
         use std::sync::atomic::{AtomicBool, Ordering};

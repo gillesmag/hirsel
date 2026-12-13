@@ -88,9 +88,6 @@ fn failed_archive_write_keeps_previous_root() {
     );
 }
 
-/// Law: a bounded write delivers exactly the concatenation of its parts,
-/// in order, in writes of at most `WRITE_CHUNK` bytes, even when the
-/// writer takes fewer bytes than offered, including mid-part.
 #[test]
 fn bounded_writes_deliver_the_parts_in_order() {
     struct Short {
@@ -104,7 +101,6 @@ fn bounded_writes_deliver_the_parts_in_order() {
         fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
             let offered: usize = bufs.iter().map(|b| b.len()).sum();
             self.largest = self.largest.max(offered);
-            // Take an uneven 7/9 of each offer, so writes end mid-part.
             let mut take = (offered * 7 / 9).max(1);
             let before = self.bytes.len();
             for buf in bufs {
@@ -129,9 +125,6 @@ fn bounded_writes_deliver_the_parts_in_order() {
     assert_eq!(out.bytes, parts.concat());
     assert!(out.largest <= super::WRITE_CHUNK);
 }
-/// Law: opening a store removes every temporary no writer holds, a
-/// leftover file or scratch directory, and keeps each one a live writer
-/// holds.
 #[test]
 fn opening_removes_leftover_temporaries_and_keeps_live_ones() {
     let dir = tempfile::tempdir().unwrap();
@@ -147,7 +140,6 @@ fn opening_removes_leftover_temporaries_and_keeps_live_ones() {
     let store = Store::new(dir.path()).unwrap();
     let scratch = store.scratch().unwrap();
     std::fs::write(scratch.path().join("program"), b"linking").unwrap();
-    // A crashed writer's file and scratch directory: nothing holds them.
     std::fs::write(tmp.join("1-0"), b"torn").unwrap();
     std::fs::create_dir(tmp.join("1-1")).unwrap();
     std::fs::write(tmp.join("1-1/entry.o"), b"").unwrap();
@@ -159,23 +151,11 @@ fn opening_removes_leftover_temporaries_and_keeps_live_ones() {
         "the live writer's temporary alone stays"
     );
     assert!(scratch.path().join("program").exists());
-    // Its writer gone, the temporary is a leftover.
     drop(scratch);
     Store::new(dir.path()).unwrap();
     assert_eq!(left(), Vec::<String>::new());
 }
 
-/// Law: a sweep that falls between a temporary's create and its lock
-/// (another opener of the store) never fails the writer: in either
-/// window, before the writer opens what it locks or between that open
-/// and the lock, it gets a live scratch directory, which a later sweep
-/// keeps. The sweep removes only what it holds
-/// locked; the writer, once locked, checks the path still names what it
-/// locked and otherwise starts again. Bugs: the scratch directory,
-/// reopened by path, was gone (NotFound, seen as
-/// `parallel_builds_launch_at_once` failing in a shared store); a writer
-/// that skipped the check would hold an unlinked directory. Buck target:
-/// hirsel-core-driver unittest.
 #[test]
 fn a_sweep_before_the_lock_leaves_the_writer_a_live_temporary() {
     for window in [super::Window::BeforeOpen, super::Window::BeforeLock] {
@@ -191,11 +171,6 @@ fn a_sweep_before_the_lock_leaves_the_writer_a_live_temporary() {
     }
 }
 
-/// The bug: a filesystem out of inodes with disk space free was reported
-/// as a bare "No space left on device", sending the user to free space they
-/// already had. A full filesystem's error names the failing path, the store,
-/// and the resource `statvfs(3)` says ran out: `f_bavail` blocks or, on a
-/// filesystem that counts inodes (`f_files > 0`), `f_favail` inodes.
 #[test]
 fn a_full_filesystem_names_the_path_and_the_resource_that_ran_out() {
     use super::store_io::{Exhausted, Space, exhausted, on};
@@ -258,7 +233,6 @@ fn remove_damaged_persists_tombstone_immediately_without_drop_or_commit() {
     store.write_framed(address, framed).unwrap();
     store.commit().unwrap();
 
-    // Verify a fresh on-disk reader sees the head before removal.
     let mut disk_before = super::packs::Packs::new(
         dir.path().join("packs"),
         super::hpack::Key::user().unwrap(),
@@ -271,12 +245,8 @@ fn remove_damaged_persists_tombstone_immediately_without_drop_or_commit() {
             .is_some()
     );
 
-    // Call remove_damaged WITHOUT dropping `store` or calling `commit_all()`:
-    // simulates an immediate error exit right after detecting a damaged body.
     store.remove_damaged(address).unwrap();
 
-    // A brand-new independent Packs handle reading directly from disk must
-    // immediately see the empty-head tombstone (so next process misses it).
     let mut disk_after = super::packs::Packs::new(
         dir.path().join("packs"),
         super::hpack::Key::user().unwrap(),
@@ -300,7 +270,6 @@ fn paired_body_copy_forward_keeps_ir_across_generation_flips() {
     let head_key = (super::kind::HEAD, body.0);
     let ir_key = (super::kind::IR, body.0);
 
-    // Write body pair into g0 and flip to g1.
     let mut writer = process();
     writer
         .put_pair(
@@ -312,7 +281,6 @@ fn paired_body_copy_forward_keeps_ir_across_generation_flips() {
     writer.commit().unwrap();
     writer.flip(0).unwrap();
 
-    // A check-only reader reads ONLY the head (never the IR) and commits.
     let mut checker = process();
     assert_eq!(
         checker
@@ -324,8 +292,6 @@ fn paired_body_copy_forward_keeps_ir_across_generation_flips() {
     );
     checker.commit().unwrap();
 
-    // Flip g1 -> g2 (deletes g0!). Because HEAD carried IR forward with it,
-    // a fresh reader must still find BOTH HEAD and IR in g1.
     writer.flip(1).unwrap();
     let mut fresh = process();
     assert_eq!(
@@ -346,14 +312,6 @@ fn paired_body_copy_forward_keeps_ir_across_generation_flips() {
     );
 }
 
-/// Law (VC-03, VC-12): a content store root that exists is claimed or
-/// claimable at its next open, `cache clean` never runs beside an open
-/// store, and a clean or an open killed at any step is finished by the next
-/// clean, which leaves neither a root nor a trash directory. Bugs: `clean`
-/// renamed the root from under a live writer, whose next temporary
-/// recreated it without `FORMAT`, so every later clean refused the store;
-/// a clean killed while deleting left the store under a random sibling
-/// that no cache command saw. Buck target: hirsel-core-driver unittest.
 #[test]
 fn clean_never_runs_beside_an_open_store_and_finishes_after_any_kill() {
     use super::collect::{self, KILL_AFTER};
@@ -380,9 +338,6 @@ fn clean_never_runs_beside_an_open_store_and_finishes_after_any_kill() {
         );
     };
 
-    // A writer open across a clean: the clean refuses and changes nothing,
-    // the writer's next temporary lands in its claimed root, and once the
-    // writer closes, a clean removes the store.
     populate();
     let writer = Store::cas(&root).unwrap();
     let refused = collect::clean(&root).expect_err("a clean beside an open store");
@@ -393,7 +348,6 @@ fn clean_never_runs_beside_an_open_store_and_finishes_after_any_kill() {
     collect::clean(&root).unwrap();
     gone("after the writer closed".into());
 
-    // An open killed at each of its steps.
     for n in 0.. {
         KILL_AFTER.set(Some(n));
         let opened = Store::cas(&root);
@@ -409,8 +363,6 @@ fn clean_never_runs_beside_an_open_store_and_finishes_after_any_kill() {
         }
     }
 
-    // A clean killed at each of its steps, then a writer opening and
-    // closing the store before the next clean.
     for n in 0.. {
         populate();
         let format = fs::metadata(root.join("FORMAT")).unwrap().len();
@@ -418,8 +370,6 @@ fn clean_never_runs_beside_an_open_store_and_finishes_after_any_kill() {
         let cleaned = collect::clean(&root);
         KILL_AFTER.set(None);
         if n == 1 {
-            // Killed before deleting anything from the trash: it holds the
-            // whole store, `FORMAT`, the image and the link slot.
             assert!(cleaned.is_err() && !root.exists());
             assert_eq!(
                 collect::stats(&root).unwrap().trash_bytes,
@@ -437,14 +387,6 @@ fn clean_never_runs_beside_an_open_store_and_finishes_after_any_kill() {
     }
 }
 
-/// Law (compiler ruling 2026-12-06, `//:core-store-no-sync`): a cache
-/// store's `FORMAT` is a cache claim written without a sync, so a crash may
-/// leave it empty. The next open re-claims the store: it discards what the
-/// store held and writes `FORMAT` again, and an open killed at any step of
-/// that leaves a store the following open re-claims. Bug: an empty
-/// `FORMAT` was neither claimed nor claimable, so every open trusted the
-/// store's contents and every `clean` refused it. Buck target:
-/// hirsel-core-driver unittest.
 #[test]
 fn an_empty_format_re_claims_the_store() {
     use super::collect::{self, KILL_AFTER};
@@ -479,9 +421,6 @@ fn an_empty_format_re_claims_the_store() {
     }
 }
 
-/// An entry of `bytes` bytes at `path` (`collect::Kind`): a directory
-/// holding them for an image or product, the file itself for a slab host;
-/// last used `at` seconds after the epoch.
 fn gc_entry(path: &std::path::Path, bytes: usize, at: u64) {
     use std::fs;
     let file = if path.parent().unwrap().ends_with("slab") {
@@ -503,21 +442,10 @@ fn gc_age(path: &std::path::Path, at: u64) {
         .unwrap();
 }
 
-/// 64 hex digits from `n`, a store entry's key.
 fn gc_key(n: u8) -> String {
     format!("{n:02x}").repeat(32)
 }
 
-/// Law (V-06, 5387): `gc` brings the whole store under its capacity,
-/// evicting package images, library products and slab hosts together,
-/// least recently used first, and never one a process holds open (`pin`,
-/// `pin_file`); a held entry stays and still counts. Entries are 40 KiB
-/// and the capacity is 60 KiB under the store, so exactly the two oldest
-/// entries no process holds go. A gc killed while deleting leaves the
-/// entry in `tmp`, which the next open of the store sweeps. Bug: `cache gc`
-/// evicted images only, and `products/` and `slab/` grew without bound
-/// (38 GiB on one host, the store 3x its capacity). Buck target:
-/// hirsel-core-driver unittest.
 #[test]
 fn gc_bounds_the_whole_store_least_recently_used_first_never_an_open_entry() {
     use super::collect::{self, KILL_AFTER};
@@ -546,7 +474,6 @@ fn gc_bounds_the_whole_store_least_recently_used_first_never_an_open_entry() {
     let kinds = |s: collect::Stats| [s.images.entries, s.products.entries, s.slab.entries];
     let reader = Store::image(&held_product).unwrap();
     let host = collect::pin_file(&held_slab).unwrap().unwrap();
-    // Held, and still the two least recently used.
     gc_age(&held_product, 100);
     gc_age(&held_slab, 200);
 
@@ -560,12 +487,10 @@ fn gc_bounds_the_whole_store_least_recently_used_first_never_an_open_entry() {
     assert!(stats.allocated_bytes <= capacity);
     assert_eq!(kinds(stats), [1, 2, 1]);
 
-    // Released, the held entries go like any other.
     drop((reader, host));
     collect::gc(&root, 0, 0).unwrap();
     assert_eq!(kinds(collect::stats(&root).unwrap()), [0, 0, 0]);
 
-    // Killed between moving a slab host aside and deleting it.
     gc_entry(&old_slab, ENTRY, 200);
     KILL_AFTER.set(Some(0));
     let killed = collect::gc(&root, 0, 0);
@@ -575,13 +500,6 @@ fn gc_bounds_the_whole_store_least_recently_used_first_never_an_open_entry() {
     assert_eq!(fs::read_dir(root.join("tmp")).unwrap().count(), 0);
 }
 
-/// Law (5387): a use marks an entry used, so `gc` orders by last use and not
-/// by creation: an old product and slab host just opened through the pins
-/// every reader takes (`Store::image`, `collect::pin_file`) survive, and a
-/// newer pair nobody used goes. Bug: products and slab hosts were never
-/// touched on use, and a read sets no time on a `relatime` or `noatime`
-/// filesystem, so least recently used was least recently created. Buck
-/// target: hirsel-core-driver unittest.
 #[test]
 fn gc_keeps_a_recently_used_old_entry_over_a_newer_unused_one() {
     use super::collect;
@@ -597,8 +515,6 @@ fn gc_keeps_a_recently_used_old_entry_over_a_newer_unused_one() {
     gc_entry(&used_slab, ENTRY, 100);
     gc_entry(&idle_product, ENTRY, 200);
     gc_entry(&idle_slab, ENTRY, 200);
-    // A first open lays out a product's packs, which alone dates its
-    // directory; age both again after it, so only the use can.
     for (path, at) in [(&used_product, 100), (&idle_product, 200)] {
         drop(Store::image(path).unwrap());
         gc_age(path, at);
@@ -612,16 +528,6 @@ fn gc_keeps_a_recently_used_old_entry_over_a_newer_unused_one() {
     assert!(!idle_product.exists() && !idle_slab.exists());
 }
 
-/// Law (5397b): a root whose `FORMAT` holds the current store format is
-/// ours whatever else it holds. Every name in it outside the store's own
-/// entries is dead, left by our older code. `gc` removes it, a symlink
-/// itself and never its target, and counts it. A store current code wrote
-/// (packs, the layer, marker and check-index selections, an entry of each
-/// kind) sheds nothing and keeps every live entry. Bug: `gc` refused a root
-/// holding any such name before reading `FORMAT`, so old HCORE files,
-/// package-store dirs and selection files left by pre-pack binaries
-/// blocked every collection (61.6 GiB on one host). Buck target:
-/// hirsel-core-driver unittest.
 #[test]
 fn gc_sheds_dead_root_names_of_a_claimed_store_and_never_a_live_one() {
     use super::collect;
@@ -676,10 +582,6 @@ fn gc_sheds_dead_root_names_of_a_claimed_store_and_never_a_live_one() {
     assert!(live.iter().all(|path| path.exists()));
 }
 
-/// Law (5397b): without the current `FORMAT` (none, or another store
-/// revision's), a root holding one name outside the store's entries is not
-/// ours: `gc` and `clean` refuse and change nothing, so a mistyped
-/// `--store` never loses a file. Buck target: hirsel-core-driver unittest.
 #[test]
 fn gc_and_clean_refuse_an_unclaimed_root_with_a_stray_and_change_nothing() {
     use super::collect;
@@ -708,7 +610,6 @@ fn gc_and_clean_refuse_an_unclaimed_root_with_a_stray_and_change_nothing() {
     }
 }
 
-/// A new content store at `root` recording `cap` as its capacity.
 fn capped(root: &std::path::Path, cap: u64) -> Store {
     Store::cas(root).unwrap().set_capacity(cap).unwrap();
     Store::cas(root).unwrap()
@@ -724,11 +625,6 @@ fn walkdir(path: &std::path::Path) -> Vec<std::path::PathBuf> {
     found
 }
 
-/// Law (store-cap-on-write): with an explicit `gc` never called, after N
-/// commits that together exceed `store_capacity_bytes`, the store's allocated
-/// size is at or under the configured cap. Bug: `store_capacity_bytes` was
-/// applied only on explicit `hirsel cache gc`, so normal builds grew the
-/// store past its cap without bound. Buck target: hirsel-core-driver unittest.
 #[test]
 fn store_enforces_its_capacity_on_write_without_explicit_gc() {
     use super::collect;
@@ -759,11 +655,6 @@ fn store_enforces_its_capacity_on_write_without_explicit_gc() {
     }
 }
 
-/// Law (store-cap-on-write): a store that already holds more than its cap
-/// before its size counter was ever written is trimmed to the cap by its next
-/// commit. Bug: the counter started at zero instead of the store's size, so a
-/// pre-existing 33 GiB store counted 2 GiB and never trimmed (Verification,
-/// 12-07). Buck target: hirsel-core-driver unittest.
 #[test]
 fn trim_on_write_counts_bytes_committed_before_the_counter_existed() {
     use super::collect;
@@ -790,9 +681,6 @@ fn trim_on_write_counts_bytes_committed_before_the_counter_existed() {
     }
 }
 
-/// A Buck2 bootstrap cache placed inside the compiler root owns its sealed
-/// tool trees. A pack commit must still trim the compiler cache without
-/// deleting any part of the bootstrap cache.
 #[test]
 fn trim_on_write_preserves_the_bootstrap_cache_and_reclaims_compiler_bytes() {
     use super::collect;
@@ -828,7 +716,7 @@ fn trim_on_write_preserves_the_bootstrap_cache_and_reclaims_compiler_bytes() {
         assert!(on_disk() > CAP);
         let key = store.put(b"published compiler record").unwrap();
         let commit = store.commit();
-        // Restore access for the test fixture's cleanup even on the old code.
+        // Restore access for fixture cleanup.
         if tool.is_dir() {
             fs::set_permissions(&tool, Permissions::from_mode(0o700)).unwrap();
         }
@@ -845,10 +733,6 @@ fn trim_on_write_preserves_the_bootstrap_cache_and_reclaims_compiler_bytes() {
     }
 }
 
-/// Law (store-cap-on-write): a trim-on-write that finds the gc lock held
-/// returns immediately without blocking and leaves the commit intact; once
-/// the lock is released, a subsequent commit triggers the trim and brings the
-/// store under capacity. Buck target: hirsel-core-driver unittest.
 #[test]
 fn trim_on_write_skips_without_blocking_when_gc_lock_is_held() {
     use super::collect;
@@ -881,10 +765,6 @@ fn trim_on_write_skips_without_blocking_when_gc_lock_is_held() {
     }
 }
 
-/// Law (store-cap-on-write): the default store capacity is strictly larger
-/// than pack capacity so packs do not crowd out images, products and slabs,
-/// and stray `slab/.tmp*` files are swept on store open and on `gc` unless a
-/// live writer holds `slab/` shared. Buck target: hirsel-core-driver unittest.
 #[test]
 fn default_store_capacity_exceeds_pack_capacity_and_sweeps_stray_slab_temps() {
     use super::collect;
@@ -925,12 +805,6 @@ fn default_store_capacity_exceeds_pack_capacity_and_sweeps_stray_slab_temps() {
     assert!(collected.freed >= (16 << 10));
 }
 
-/// Law (G-97 V2): `gc` sweeps a test run's key lock that no run took for
-/// 90 minutes, never one a run holds or took since; and a dispute past its
-/// age expires with this host's record it vetoed, so the contradicted pass
-/// is never served again. Bug: a held lock is unlinked, and a second run of
-/// its key locks a fresh file and executes beside the first; or an expired
-/// dispute revives the pass it contradicted.
 #[test]
 fn gc_sweeps_only_stale_unheld_test_locks_and_expires_a_dispute_with_its_record() {
     use super::collect;

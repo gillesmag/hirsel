@@ -1,23 +1,9 @@
-//! Trim-on-write accounting, GC locking, and stray slab temporary sweeping.
-//!
-//! Walking the whole store (`allocated(root)`) on every commit is too slow, so
-//! each commit that adds bytes (packs, package images, library products, slab
-//! hosts) adds its allocated size to `<root>/bytes` under a short exclusive
-//! flock; the first commit into a store whose counter was never written seeds
-//! it from a full walk. When the counter passes the capacity the root's
-//! `FORMAT` records, the committer try-locks `<root>.gc.lock` without waiting and runs `gc_locked` down to 90% of
-//! capacity; `gc_locked`'s full walk resets `<root>/bytes` to the true
-//! allocated size on disk. If `<root>.gc.lock` is held, the committer skips
-//! the trim and returns immediately.
 use super::{Owned, Usage, beside, gc_locked, identity, image_capacity, owned};
 use super::{RECEIVED, temporary};
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-/// The Buck2 bootstrap cache layout (`tools/buck2/bootstrap_store.py`).
-/// If `HIRSEL_BUCK2_STORE` points at the compiler store, this directory
-/// has its own locks and may contain sealed tool trees.
 const BOOTSTRAP_CACHE: &str = "v1";
 
 pub(super) fn bootstrap_cache(path: &Path) -> io::Result<bool> {
@@ -45,13 +31,10 @@ pub(super) fn refuse_bootstrap_clean(root: &Path, trash: &Path) -> io::Result<()
     Ok(())
 }
 
-/// The bytes of the files under `path`; none when it is absent.
 pub(super) fn bytes(path: &Path) -> io::Result<u64> {
     Ok(usage(path)?.bytes)
 }
 
-/// The bytes the filesystem allocates to `path` and everything under it,
-/// directories included, as `du` counts them; none when it is absent.
 pub(super) fn allocated(path: &Path) -> io::Result<u64> {
     use std::os::unix::fs::MetadataExt;
     let meta = match fs::symlink_metadata(path) {
@@ -71,8 +54,6 @@ pub(super) fn allocated(path: &Path) -> io::Result<u64> {
     Ok(bytes)
 }
 
-/// The files under `path` and their bytes, which `stats` reports for a
-/// cache directory; none when it is absent.
 pub fn usage(path: &Path) -> io::Result<Usage> {
     let meta = match fs::symlink_metadata(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Usage::default()),
@@ -93,28 +74,18 @@ pub fn usage(path: &Path) -> io::Result<Usage> {
     })
 }
 
-/// The store's running byte counter, inside the store root (listed in
-/// `ENTRIES`). Eight little-endian bytes holding a `u64`; an empty file is
-/// unseeded. Named `bytes`: the first counter, `size`, started at zero on an
-/// existing store, and as a name outside `ENTRIES` it is now shed as dead.
 pub(super) const SIZE: &str = "bytes";
 
-/// The store's collection lock, beside its root (like `LOCK` and `TRASH`):
-/// `gc` holds it exclusive, and trim-on-write try-locks it without waiting.
 const GC_LOCK: &str = "gc.lock";
 
-/// Pack capacity derived from the whole-store capacity: half of it, so packs
-/// never fill the store alone and evict every image, product and slab host.
 pub fn pack_capacity(store_capacity: u64) -> u64 {
     store_capacity / 2
 }
 
-/// Low water mark for trim-on-write: 90% of `capacity`, avoiding overflow.
 fn low_mark(capacity: u64) -> u64 {
     capacity - capacity / 10
 }
 
-/// The counter's value, or none when it was never seeded (an empty file).
 fn read_size(file: &mut fs::File) -> io::Result<Option<u64>> {
     file.seek(SeekFrom::Start(0))?;
     let mut buf = [0u8; 8];
@@ -133,9 +104,7 @@ fn write_size(file: &mut fs::File, bytes: u64) -> io::Result<()> {
 fn add_size(root: &Path, delta: u64) -> io::Result<u64> {
     let mut file = identity(&root.join(SIZE))?;
     super::super::lock(&file, libc::LOCK_EX)?;
-    // An unseeded counter starts from the store's true allocated size, which
-    // already includes the bytes just committed; counting from zero would let
-    // a store that existed before the counter grow past its cap unchecked.
+    // Seed from the true allocated size so pre-existing stores cannot grow past their cap.
     let next = match read_size(&mut file)? {
         Some(size) => size.saturating_add(delta),
         None => allocated(root)?,
@@ -150,23 +119,18 @@ pub(super) fn set_size(root: &Path, bytes: u64) -> io::Result<()> {
     write_size(&mut file, bytes)
 }
 
-/// Take the store's collection lock exclusive (blocking), for explicit `gc`.
 pub fn lock_gc(root: &Path) -> io::Result<fs::File> {
     let file = identity(&beside(root, GC_LOCK)?)?;
     super::super::lock(&file, libc::LOCK_EX)?;
     Ok(file)
 }
 
-/// Try to take the store's collection lock exclusive without waiting.
 fn try_lock_gc(root: &Path) -> io::Result<Option<fs::File>> {
     let file = identity(&beside(root, GC_LOCK)?)?;
     let locked = super::super::lock(&file, libc::LOCK_EX | libc::LOCK_NB)?;
     Ok(locked.then_some(file))
 }
 
-/// Add `added` committed bytes to the claimed store at `root`, and trim down
-/// to 90% of the capacity the root records if the counter passes it and no
-/// collection is already running.
 pub fn record_bytes(root: &Path, added: u64) -> io::Result<()> {
     if added == 0 {
         return Ok(());
@@ -185,9 +149,7 @@ pub fn record_bytes(root: &Path, added: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// Record a committed `images/`, `products/` or `slab/` entry against its
-/// enclosing store root. Callers hold the entry pinned while this runs so a
-/// triggered trim never evicts what was just committed.
+/// Callers must hold the entry pinned so a triggered trim cannot evict it.
 pub fn commit_entry(entry_path: &Path) -> io::Result<()> {
     let Some(root) = store_root_of(entry_path) else {
         return Ok(());
@@ -226,9 +188,6 @@ pub fn hold_slab_dir(slab_dir: &Path) -> io::Result<fs::File> {
     Ok(dir)
 }
 
-/// Remove stray `slab/.tmp*` files left by killed slab-host writers, returning
-/// the allocated bytes freed. Fast-paths without locking when none are present,
-/// and skips without waiting if a live writer holds `slab/` shared.
 pub fn sweep_slab(root: &Path) -> io::Result<u64> {
     let slab = root.join("slab");
     let entries = match fs::read_dir(&slab) {

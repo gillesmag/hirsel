@@ -1,15 +1,3 @@
-// Live Edge Front HTTP/3 server for the QUIC Interop Runner (E-qns) wired directly onto
-// runner.serve_edge_h3 (1189b64c) + local_edge_front_routed + std.router.
-//
-// Usage:
-//   qns-h3 server CHAIN_COUNT        (binds 0.0.0.0:443 for qns container)
-//   qns-h3 server-goaway CHAIN_COUNT (as server, and starts the Stop(D) GOAWAY drain once the
-//                                     first request is accepted; tools/tests/qns_external.py)
-//   qns-h3 server-local CHAIN_COUNT  (binds 127.0.0.1:0, prints `listening <port>`)
-//   qns-h3 server-h3spec CHAIN_COUNT (as server-local, sized for h3spec; tools/tests/h3spec_gate.py)
-//
-// Directory grants, in order: /www, /hq (holds cert-0.der .. cert-<n-1>.der and key.der).
-// `kek` is the granted fleet KEK (`Secret:kek=file:... wrap`) that wraps the leaf and ticket keys.
 fn log(out: Stdout, take line: String) -> Result[(), ()] waits {
     let mut l = take line
     string.push(mut l, "\n")
@@ -19,9 +7,6 @@ fn log(out: Stdout, take line: String) -> Result[(), ()] waits {
     }
 }
 
-// `server-goaway` drains on the first accepted request: the connection's handler state carries
-// the place's stop sender and starts the Front's Stop(D) two-phase GOAWAY drain (RFC 9114 §5.2)
-// with a deadline far past a 1 MiB transfer, so the drain ends on quiescence.
 const GOAWAY_STOP_NS: u64 = 30000000000u64
 
 type Files: send {
@@ -152,7 +137,6 @@ fn edge_from_der(
     if !runner.publish_edge_routes(e, routes) {
         return None
     }
-    // A fleet ticket key lets peers resume and send 0-RTT (h3spec's TLS 8.3 case needs it).
     let Ok(ticket_key) = secret.ticket_key(r) else {
         return None
     }
@@ -346,9 +330,6 @@ pub fn serve(
         return Error(())
     }
     let mut h3_limits = runner.edge_h3_limits()
-    // h3spec opens a connection per case, back to back. A closed connection frees its slot at
-    // once (QUIC keeps only a closing record, RFC 9000 §10.2), so the edge's 32-slot cap serves
-    // it as it serves any client.
     h3_limits.connections_max = 32u32
     h3_limits.unvalidated_max = 32u32
     h3_limits.max_streams_bidi = 100u64

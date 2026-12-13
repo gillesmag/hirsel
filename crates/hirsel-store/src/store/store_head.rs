@@ -1,9 +1,6 @@
 use super::*;
 
 impl Store {
-    /// A body record's head and `ir_hash`, read under its address without
-    /// its IR. `get_body` alone reads the IR. When copying a head forward
-    /// across cache generations, its companion IR is carried with it.
     pub fn get_body_head(&self, key: ContentHash) -> io::Result<Option<Head>> {
         let image = crate::meter::ImageRead::start(self.image);
         let mut entry = None;

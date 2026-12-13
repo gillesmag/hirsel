@@ -1,5 +1,3 @@
-// launch.md "The Front terminates public TLS" fixtures for tools/tests/ingress_front.py:
-// the ingress edge on 127.0.0.1:443 and :80, and the stream listener behind it.
 fn push_addr(mut line: String, a: Addr) {
     match a.ip {
         V4(_, _, _, _) => std.net.push_ip(mut line, a.ip),
@@ -44,7 +42,6 @@ fn send_all(mut writer: WriteHalf, data: Bytes) -> bool waits {
     true
 }
 
-// Echoes the stream after the header until the edge ends it.
 fn echo(take s: Socket) -> String waits {
     let (take r, take w) = net.split(take s)
     let mut reader = take r
@@ -68,8 +65,6 @@ fn echo(take s: Socket) -> String waits {
     take line
 }
 
-// One connection at a time on loopback. Only the edge at 127.0.0.1 is trusted.
-// Every accept is logged, so a test can prove a name never reached this listener.
 pub fn listener(n: Net, clock: Clock, out: Stdout) -> Result[(), ()] waits {
     let mut trusted: List[std.net.Prefix] = list.new()
     list.push(mut trusted, option.unwrap(std.net.parse_unmapped_prefix("127.0.0.1/32")))
@@ -114,7 +109,6 @@ pub fn listener(n: Net, clock: Clock, out: Stdout) -> Result[(), ()] waits {
     }
 }
 
-// A certificate row for `name` under a fixture CA, its key wrapped under the KEK.
 fn row(
     kek: Secret,
     issuer: std.x509_build.Issuer,
@@ -171,8 +165,6 @@ type Arrivals: send {
     arrivals: Receiver[runner.EdgeArrival],
 }
 
-// Stands in for the Front of the group behind web.test: answers each request with the
-// peer the edge handed over.
 fn answer_arrivals(take job: Arrivals) waits {
     let Arrivals(arrivals: take arrivals) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
@@ -249,10 +241,6 @@ fn port_arg(argv: Args, i: u64) -> Option[u16] {
     Some(int.narrow(port))
 }
 
-// Arguments: the stream listener's port, an HTTP-01 token and its key authorisation, and
-// the hex SHA-256 of the key authorisation that TLS-ALPN-01 for acme.test answers with.
-// web.test is an Http route, stream.test a Stream route, each with a certificate; no
-// name has a challenge but acme.test and the token.
 pub fn edge(
     n: Net,
     clock: Clock,
@@ -392,8 +380,6 @@ pub fn edge(
     Ok(())
 }
 
-// Builds the fixture edge certificate set for `edge_feed_follows_catalog`: fixture CA rows
-// for web.test, web2.test and stream.test (until A8b wires `certs@1` rows into the ingress).
 fn fixture_edge_certs(c: Clock, r: Random) -> Option[std.https.Server] waits {
     let mut raw: Bytes = list.with_capacity(32)
     host.random(r, mut raw)
@@ -427,8 +413,6 @@ fn fixture_edge_certs(c: Clock, r: Random) -> Option[std.https.Server] waits {
     Some(take certs)
 }
 
-// Production platform_main paired with fixture TLS certificates on its `ingress` arm, for
-// `edge_feed_follows_catalog` in tools/tests/ingress_front.py.
 pub fn host(
     d: Dir,
     c: Clock,
@@ -438,7 +422,6 @@ pub fn host(
     argv: Args,
     out: Stderr,
 ) -> Result[(), Exit] waits {
-    // The launcher starts the ingress as `ingress WAITERS` (`host.wake.waiters`).
     if args.get(argv, 0u64) == Some("ingress") && args.len(argv) == 2u64 {
         let Some(text) = args.get(argv, 1u64) else {
             return Error(Exit(status: 64u8))

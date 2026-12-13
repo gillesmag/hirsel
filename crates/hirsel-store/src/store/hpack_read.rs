@@ -10,19 +10,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use twox_hash::XxHash3_64;
 
-/// Why a pack was refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refusal {
-    /// A complete header with pack magic claimed an older format.
     UntrustedOlderFormat { found: u32 },
-    /// A complete header with pack magic claimed a newer format.
     UntrustedNewerFormat { found: u32 },
-    /// A complete header with pack magic contained an invalid format word.
     UntrustedInvalidFormat { found: u32 },
-    /// The pack's structure, checksum, root, or authenticator failed validation.
     Integrity,
-    /// The index could not establish a valid signed layout for the expected
-    /// header. An index-only reader has no observed format word.
     UnrecognizedSignedIndex,
 }
 
@@ -59,7 +52,6 @@ impl From<Refusal> for io::Error {
     }
 }
 
-/// Validate the observed header before using any format-specific index fields.
 pub(super) fn check_head(
     head: &[u8; HEAD],
     sections: u32,
@@ -82,8 +74,6 @@ pub(super) fn check_head(
     Ok(flags)
 }
 
-/// What vouches for a pack: this store's key, or every key a signed pack's
-/// reader requires to have signed it.
 #[derive(Clone, Copy)]
 enum Vouch<'a> {
     Mac(&'a Key),
@@ -91,9 +81,6 @@ enum Vouch<'a> {
 }
 
 impl Pack {
-    /// Open a local pack. An I/O error prevents the read; a refusal
-    /// says why the bytes failed validation. The verification cache
-    /// preserves either verdict for this version of the file and key.
     pub fn open(file: &File, path: &Path, key: &Key) -> io::Result<Result<Self, Refusal>> {
         let metadata = file.metadata()?;
         let id = verified::FileId::of(&metadata);
@@ -144,16 +131,10 @@ impl Pack {
         }
     }
 
-    /// The signed pack `bytes`, held whole, when exactly the keys `signers`
-    /// signed it.
     pub fn signed(bytes: Vec<u8>, signers: &[Verifier<'_>]) -> Result<Self, Refusal> {
         Self::check(Arc::new(Held::Owned(bytes)), 0, Vouch::Signed(signers))
     }
 
-    /// The signed pack of `len` bytes whose index, the bytes from its
-    /// `ROWS` to its end, is `index`, when exactly the keys `signers` signed
-    /// it: its rows are read here and its payloads fetched by their offsets.
-    /// This read checks the expected header through the signed root.
     pub fn signed_index(
         index: Vec<u8>,
         len: u64,

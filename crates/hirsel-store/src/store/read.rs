@@ -1,7 +1,6 @@
 use super::*;
 
 impl Store {
-    /// Buffer writes in a private spool while reading through to this store.
     pub fn overlay(&self) -> Self {
         Self {
             records: Some(Arc::new(check_records::Records::new())),
@@ -10,7 +9,6 @@ impl Store {
         }
     }
 
-    /// Whether this overlay encountered a damaged body.
     pub fn overlay_damaged(&self) -> bool {
         self.overlay
             && self
@@ -19,8 +17,6 @@ impl Store {
                 .is_some_and(|records| records.damaged())
     }
 
-    /// The `kind` entry under `key` of this store's origin: the shipped
-    /// layer's, else its own.
     pub fn entry(&self, kind: u8, key: ContentHash) -> io::Result<Option<Entry>> {
         if let Some(records) = &self.records {
             let entry = records.read((kind, key.0))?.map(Entry::Pending);
@@ -47,8 +43,6 @@ impl Store {
         }
         Ok(entry)
     }
-    /// Whether the `kind` entry under `key` is present in memory or in any pack
-    /// index (without reading or checksumming its payload bytes).
     pub fn has_entry(&self, kind: u8, key: ContentHash) -> io::Result<bool> {
         if let Some(records) = &self.records {
             let present = records.contains((kind, key.0));
@@ -66,8 +60,6 @@ impl Store {
         }
         Ok(false)
     }
-    /// Read a mutable record under the current pack inventory. A pack that
-    /// this process still maps after another writer retired it cannot answer.
     pub fn get_current_bounded(
         &self,
         key: ContentHash,

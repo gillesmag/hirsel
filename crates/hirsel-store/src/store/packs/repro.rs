@@ -1,4 +1,3 @@
-//! Compare two quiescent builds' stores without comparing their pack layout.
 use super::*;
 use hirsel_core_ids::ContentHash;
 use std::collections::BTreeMap;
@@ -100,8 +99,6 @@ fn snapshot(root: &Path, key: Option<&Key>) -> io::Result<BTreeMap<Keyed, hpack:
         .collect())
 }
 
-/// Compare the visible (kind, origin, name) to payload maps of fresh, quiescent
-/// build stores. Every payload is compared using its bytes.
 #[doc(hidden)]
 pub fn compare_pack_stores(left: &Path, right: &Path, stores: &[String]) -> io::Result<()> {
     let (left_key, right_key) = (cache_key(left)?, cache_key(right)?);

@@ -1,7 +1,5 @@
 use super::*;
 
-/// Where the index sections of the pack `bytes` start: `ROWS`, `FANO`,
-/// `ORIG`, `AUTH` and `TAIL`.
 fn sections(bytes: &[u8]) -> [usize; 5] {
     let tail_at = bytes.len() - TAIL;
     let tail = &bytes[tail_at..];
@@ -16,7 +14,6 @@ fn sections(bytes: &[u8]) -> [usize; 5] {
     [rows_at, fano_at, orig_at, auth_at, tail_at]
 }
 
-/// The range of each authenticator in the pack `bytes`, in `AUTH` order.
 pub fn authenticators(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
     let [.., auth_at, tail_at] = sections(bytes);
     super::auth::authenticators(&bytes[auth_at..tail_at])
@@ -29,9 +26,6 @@ pub fn authenticators(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
         .collect()
 }
 
-/// Each record boundary of the pack `bytes`: the head's end, each
-/// payload's start and end, each row's start, each section's start, each
-/// authenticator's, the tail's fields and the end.
 pub fn boundaries(bytes: &[u8]) -> Vec<usize> {
     let [rows_at, fano_at, orig_at, auth_at, tail_at] = sections(bytes);
     let mut cuts = vec![0, HEAD, fano_at, orig_at, auth_at, tail_at, bytes.len()];
@@ -52,7 +46,6 @@ pub fn boundaries(bytes: &[u8]) -> Vec<usize> {
     cuts
 }
 
-/// The range of every row of the pack `bytes`.
 fn rows_of(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
     let [rows_at, fano_at, ..] = sections(bytes);
     (rows_at..fano_at)
@@ -61,10 +54,6 @@ fn rows_of(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
         .collect()
 }
 
-/// Replace the payload at `start` of the pack `bytes` with `forged`, of
-/// its length, and recompute everything but the Mac: its row's check,
-/// the root and the pack's check. What someone without the store key
-/// can forge.
 pub fn forge(bytes: &mut Vec<u8>, start: usize, forged: &[u8]) {
     let row = rows_of(bytes)
         .into_iter()
@@ -75,9 +64,6 @@ pub fn forge(bytes: &mut Vec<u8>, start: usize, forged: &[u8]) {
     reseal_keeping_mac(bytes);
 }
 
-/// Give the row of the entry `name` of `origin` in the pack `bytes` the
-/// check `check` and seal the pack again under `key`: a pack whose index
-/// vouches for bytes its payload no longer holds.
 pub(crate) fn stale(
     bytes: &mut Vec<u8>,
     key: &Key,
@@ -98,16 +84,12 @@ pub(crate) fn stale(
     reseal(bytes, |root| Seal::Mac(key).auth(root));
 }
 
-/// Recompute the root and the check of the pack `bytes`, keeping its
-/// authenticators.
 pub fn reseal_keeping_mac(bytes: &mut Vec<u8>) {
     let [.., auth_at, tail_at] = sections(bytes);
     let kept = bytes[auth_at..tail_at].to_vec();
     reseal(bytes, |_| Ok(kept));
 }
 
-/// Seal the pack `bytes` again with the `AUTH` section `auth` gives over
-/// its recomputed root.
 fn reseal(bytes: &mut Vec<u8>, auth: impl FnOnce(&[u8; 32]) -> io::Result<Vec<u8>>) {
     let [rows_at, .., auth_at, tail_at] = sections(bytes);
     let mut tail = bytes[tail_at..].to_vec();
@@ -224,13 +206,6 @@ fn depot_readers_refuse_noncanonical_origin_ids() {
     }
 }
 
-/// A depot pack co-signed by two Ed25519 keys verifies for a reader that
-/// requires exactly those two keys, and is refused when either signature
-/// has a flipped bit, when the reader requires only one of the keys, when
-/// its head names another format (signed again over the new root), and when it
-/// also carries an ML-DSA-87 entry, a tag no reader checks before G-23.
-/// Oracle: plan §2.1 (every signature verifies; FORMAT 1 and the reserved
-/// tag are refused).
 #[test]
 fn a_cosigned_pack_verifies_and_a_bad_signature_format_tag_or_outcome_refuses_it() {
     use hirsel_core_net::key_wrap;
@@ -311,9 +286,6 @@ fn a_cosigned_pack_verifies_and_a_bad_signature_format_tag_or_outcome_refuses_it
         .collect();
     assert!(accepted.is_empty(), "accepted: {accepted:?}");
 
-    // A verdict's outcome travels inside the signed pack: a depot that
-    // swaps one outcome's bytes for another's, length kept, is caught by
-    // the signed entry hash.
     let signed = b"outcome: pass".to_vec();
     let swapped = b"outcome: fail".to_vec();
     assert_eq!(signed.len(), swapped.len());

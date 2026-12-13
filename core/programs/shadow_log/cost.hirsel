@@ -1,4 +1,3 @@
-// Measure the whole append transaction on identical parent histories.
 fn fits(children: u64, budget: u64) -> bool waits {
     let (c, _) = provide.clock(0, 100)
     let mut db = result

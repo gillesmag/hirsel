@@ -1,7 +1,3 @@
-// The Edge Front's HTTP/2 path for tools/tests/h2spec_gate.py: the TLS edge offering ALPN
-// ["h2", "http/1.1"] for `localhost` on 127.0.0.1, handing each connection to a Front
-// group, whose Place serves `GET /` and `POST /` through an ordinary std.router.
-// h2spec (RFC 9113 / RFC 7541) is the oracle; this program only serves.
 fn log(out: Stdout, take line: String) -> Result[(), ()] waits {
     let mut l = take line
     string.push(mut l, "\n")
@@ -136,7 +132,6 @@ type Dispatch: send {
     control: runner.FrontControl,
 }
 
-// The one route goes to the one group, by the protocol ALPN chose.
 fn dispatch(take job: Dispatch) waits {
     let Dispatch(arrivals: take arrivals, control: take control) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
@@ -193,7 +188,6 @@ fn run_place(
     )
 }
 
-// Serves until killed; writes `listening <port>` once the edge listens.
 pub fn serve(
     n: Net,
     clock: Clock,

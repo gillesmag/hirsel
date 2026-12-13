@@ -1,59 +1,3 @@
-//! `.hpack`: the one pack format of the local store and the depot.
-//!
-//! A pack is `HEAD payload* ROWS FANO ORIG [HASH] AUTH TAIL`:
-//!
-//! - `HEAD` (24 bytes): `MAGIC`, the format `FORMAT` (u32), flags (u32,
-//!   bit 0 = `FLAG_REVISED` in local packs that carry revised mutable
-//!   entries, zero in immutable and signed packs), the number of index
-//!   sections (u32) and four zero bytes.
-//! - each payload: one entry's stored bytes, starting 8-aligned. Encoding 0
-//!   (`RAW`) stores the raw bytes; encoding 1 (`REVISED`, local packs only)
-//!   prefixes an 8-byte little-endian local logical write revision before
-//!   the raw bytes.
-//! - `ROWS`: one `ROW`-byte row per entry: kind (u8), encoding (u8), origin
-//!   (u16, an index into `ORIG`), four zero bytes, the entry's 32-byte name,
-//!   its payload's offset (u64), stored and raw lengths (u32 each) and the
-//!   xxh3-64 of its stored bytes. Rows are sorted by name, then kind, then
-//!   origin, and each such triple appears once.
-//! - `FANO`: `2^k` u32 bucket ends over the top `k` bits of the name, with
-//!   `k = clamp(floor(log2 n) - 2, 0, 16)` for `n` rows, so a lookup reads
-//!   one bucket of about four rows.
-//! - `ORIG`: strictly increasing 32-byte origin ids, starting with `LOCAL`.
-//! - `AUTH`: the authenticators, each vouching for the index root: a count
-//!   (u32, at least one) and four zero bytes, then each entry, strictly
-//!   sorted by algorithm then key id: the algorithm (u8) and seven zero
-//!   bytes, the 32-byte key id, the authenticator's length (u32) and four
-//!   zero bytes, the authenticator, and zero bytes to the next multiple of 8.
-//! - `TAIL` (`TAIL` bytes): the rows' offset (u64), the row and origin
-//!   counts (u32 each), `k` (u32) and four zero bytes; the index root; the
-//!   xxh3-64 of `HEAD` and every byte from `ROWS` to here; `END`.
-//!
-//! The index root is the SHA-256 of `HEAD`, the index sections before
-//! `AUTH` and the tail's first 24 bytes, so it covers every row and through
-//! each row's xxh3 its payload. `AUTH` vouches for the root, and every entry
-//! in it must: a reader refuses a pack with an algorithm or key it does not
-//! take, and a pack whose authenticators are not exactly the keys it
-//! requires. A local pack carries one: `Mac`, the HMAC-SHA256 of the root
-//! under this store's key (`Key`), which no copy of the cache carries, under
-//! key id `LOCAL`. The xxh3 check guards the index against damage; a row's
-//! own check guards its payload and runs on the row's first use.
-//!
-//! A depot pack (`store::remote`) is the signed form: a fourth index
-//! section, `HASH`, holds the SHA-256 of each row's stored bytes, and each
-//! authenticator is a signature over `"hirsel.pack.v2\0" ‖ root` by the key
-//! its id names: `ED25519`, or `ML_DSA_87`, whose tag is reserved and which
-//! every reader refuses until G-23 adds its verifier. Several keys may
-//! co-sign. The root covers `HASH`, so the signatures vouch for every
-//! payload by a collision-resistant hash; an entry of a signed pack is
-//! checked against its SHA-256 on first use, and its index, written by
-//! another host, is checked whole before any row is used. Its `HEAD` is
-//! fixed, so a signed pack's index (the bytes from `ROWS` to the end) is
-//! verified without its payloads (`Pack::signed_index`).
-//!
-//! A pack is read through a read-only private mapping, so an entry is a
-//! slice of the mapping with no copy. Packs are written whole under a
-//! temporary name and renamed in, never written in place, so a mapped pack
-//! never changes under its reader.
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::hash::Hasher;
@@ -89,36 +33,23 @@ const HEAD: usize = 24;
 const ROW: usize = 64;
 const TAIL: usize = 72;
 const END: &[u8; 8] = b"HPACKEND";
-/// The index sections: `ROWS`, `FANO`, `ORIG` and `AUTH`.
 const SECTIONS: u32 = 4;
-/// A signed pack's index sections: `ROWS`, `FANO`, `ORIG`, `HASH` and `AUTH`.
 const SIGNED_SECTIONS: u32 = 5;
-/// The tail's fields the root covers: offsets and counts.
 const TAIL_FIELDS: usize = 24;
-/// Where the xxh3 check sits in the tail, after the root.
 const TAIL_CHECK: usize = TAIL_FIELDS + 32;
-/// Header flag: this local pack contains at least one revised mutable entry.
 const FLAG_REVISED: u32 = 1;
-/// Encoding 0: the stored bytes are the entry's bytes.
 const RAW: u8 = 0;
-/// Encoding 1 (local packs only): an 8-byte little-endian logical write
-/// revision followed by the entry's raw bytes.
 const REVISED: u8 = 1;
-/// Byte length of the local logical write revision prefix on a revised entry.
 pub(crate) const REVISION_BYTES: usize = 8;
-/// A local pack's `AUTH`: its count and one `Mac` entry.
 const MAC_AUTH: usize = 8 + AUTH_ENTRY + 32;
 const ALIGN: u64 = 8;
 
-/// The origin of every entry this store's own processes wrote.
 pub const LOCAL: [u8; 32] = [0; 32];
 
-/// The xxh3-64 every check in a pack uses.
 pub fn xxh3(bytes: &[u8]) -> u64 {
     XxHash3_64::oneshot(bytes)
 }
 
-/// A read-only private mapping of a whole pack file.
 struct Map {
     at: *const u8,
     len: usize,
@@ -132,7 +63,7 @@ unsafe impl Sync for Map {}
 impl Map {
     fn of(file: &File, len: usize) -> io::Result<Self> {
         // SAFETY: a fresh read-only private mapping of `len > 0` bytes of an
-        // open file; packs are never written in place (module docs).
+        // open file; packs are never written in place.
         let at = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),
@@ -153,9 +84,7 @@ impl Map {
         })
     }
 
-    /// Keep adjacent payload reads resident together. Index lookups use the tail
-    /// directly. A reader can keep an entry through a merge or generation flip:
-    /// discarded pages fault back from the same immutable inode, even after unlink.
+    /// Discarded pages fault back from the same immutable inode, even after unlink.
     fn payload(&self, start: usize, end: usize) -> &[u8] {
         let bytes = &self.bytes()[start..end];
         const WINDOW: usize = 2 << 20;
@@ -199,8 +128,6 @@ impl Drop for Map {
     }
 }
 
-/// The bytes a pack is read from: its whole file mapped, or bytes received
-/// from a depot (a whole catalog, or a pack's index alone).
 enum Held {
     Mapped(Map),
     Owned(Vec<u8>),
@@ -215,7 +142,6 @@ impl Held {
     }
 }
 
-/// One entry's bytes: a slice of its pack's mapping.
 #[derive(Clone)]
 pub struct Bytes {
     map: Arc<Held>,
@@ -245,7 +171,6 @@ impl AsRef<[u8]> for Bytes {
     }
 }
 
-/// One row of a pack's index.
 #[derive(Clone, Copy)]
 pub struct Row {
     pub kind: u8,
@@ -304,7 +229,6 @@ fn serialized_bytes(payload: u64, rows: usize, foreign: usize) -> u64 {
     base_bytes(rows) + payload + rows as u64 * ROW as u64 + foreign as u64 * LOCAL.len() as u64
 }
 
-/// Exact serialized size of distinct entries, including payload padding.
 #[derive(Clone, Default)]
 pub(crate) struct Size {
     payload: u64,
@@ -317,8 +241,6 @@ impl Size {
         serialized_bytes(padded(payload), 1, usize::from(*origin != LOCAL))
     }
 
-    /// Account for an insertion or a replacement of an existing row only
-    /// if the resulting pack fits.
     pub(crate) fn try_add(
         &mut self,
         len: usize,
@@ -342,9 +264,6 @@ impl Size {
     }
 }
 
-/// Upper bound for merging packs by their file lengths. Remove each
-/// input's fixed sections and its minimum FANO size. The remaining bytes
-/// bound the row count, which bounds the merged FANO size.
 pub(crate) fn merge_size_bound(lengths: impl Iterator<Item = u64>) -> u64 {
     let data = lengths
         .map(|len| len.saturating_sub(base_bytes(0)))
@@ -361,26 +280,18 @@ fn bucket(name: &[u8; 32], bits: u32) -> usize {
     }
 }
 
-/// A pack whose index checked and whose authenticator verified.
 pub struct Pack {
     map: Arc<Held>,
-    /// Where in the pack the held bytes start: zero for a mapped pack, the
-    /// index's offset for a signed index received alone.
     base: usize,
     rows_at: usize,
     rows: usize,
     bits: u32,
     origins: Vec<[u8; 32]>,
-    /// Where the `HASH` section starts in the pack, for a signed pack.
     hashes_at: Option<usize>,
-    /// Whether this local pack contains any revised mutable entries.
     has_revised: bool,
-    /// Rows whose payload check passed in this process, shared by every
-    /// open of the same verified file.
     checked: Arc<[AtomicBool]>,
 }
 
-/// The listed index must leave room for both the header and the trailing seal.
 pub fn valid_index_range(start: u64, len: u64) -> bool {
     start >= HEAD as u64
         && len
@@ -389,7 +300,6 @@ pub fn valid_index_range(start: u64, len: u64) -> bool {
 }
 
 impl Pack {
-    /// Drop this pack's resident pages; its mapping stays.
     pub(crate) fn release_resident(&self) {
         if let Held::Mapped(map) = self.map.as_ref() {
             *map.payload_window.lock().unwrap() = 0..0;
@@ -397,15 +307,10 @@ impl Pack {
         }
     }
 
-    /// Whether a reader still holds bytes of this pack.
     pub(crate) fn read_elsewhere(&self) -> bool {
         Arc::strong_count(&self.map) > 1
     }
 
-    /// Whether an index keeps the format's invariants: rows strictly
-    /// sorted, the fan-out their buckets' ends, origin ids strictly increasing
-    /// from `LOCAL`, and each payload raw (or local revised), aligned, between
-    /// `HEAD` and `ROWS`.
     pub fn well_formed(&self) -> bool {
         if self.origins.first() != Some(&LOCAL)
             || self.origins.windows(2).any(|pair| pair[0] >= pair[1])
@@ -454,29 +359,24 @@ impl Pack {
         u32::from_le_bytes(self.map.bytes()[at..at + 4].try_into().unwrap()) as usize
     }
 
-    /// The SHA-256 of row `at`'s stored bytes, for a signed pack.
     pub fn hash(&self, at: usize) -> Option<[u8; 32]> {
         let start = self.hashes_at? + 32 * at - self.base;
         Some(self.map.bytes()[start..start + 32].try_into().unwrap())
     }
 
-    /// Row `at` of the index.
     pub fn row(&self, at: usize) -> Row {
         let start = self.rows_at + at * ROW - self.base;
         Row::decode(&self.map.bytes()[start..start + ROW])
     }
 
-    /// The number of rows.
     pub fn rows(&self) -> usize {
         self.rows
     }
 
-    /// The origin id of row `at`.
     pub fn origin(&self, at: usize) -> [u8; 32] {
         self.origins[usize::from(self.row(at).origin)]
     }
 
-    /// The row of the `kind` entry named `name` whose origin `admit` takes.
     pub fn find(
         &self,
         kind: u8,
@@ -509,7 +409,6 @@ impl Pack {
             .find(|&at| admit(&self.origin(at)))
     }
 
-    /// Row `at`'s local revision (if any) and raw payload bytes, unchecked.
     #[cfg(any(test, feature = "native-test-fixtures"))]
     pub fn raw_revised(&self, at: usize) -> (Option<u64>, Vec<u8>) {
         let row = self.row(at);
@@ -523,12 +422,10 @@ impl Pack {
         }
     }
 
-    /// Whether this local pack contains any revised mutable entries.
     pub(crate) fn has_revised(&self) -> bool {
         self.has_revised
     }
 
-    /// Mutable row keys, without reading or checking their payloads.
     pub(crate) fn revised_rows(&self) -> impl Iterator<Item = (usize, Row, [u8; 32])> + '_ {
         (0..self.rows).filter_map(|at| {
             let row = self.row(at);
@@ -536,8 +433,6 @@ impl Pack {
         })
     }
 
-    /// The highest valid logical write revision in this pack, or 0 if none.
-    /// Used only to recover a missing or damaged revision counter.
     pub(crate) fn max_revision(&self) -> u64 {
         if !self.has_revised {
             return 0;
@@ -553,14 +448,10 @@ impl Pack {
         best
     }
 
-    /// Row `at`'s bytes, `None` when its check fails or the pack's
-    /// payloads are not held here. The check runs on the row's first use in
-    /// this process: a signed pack's against the row's SHA-256.
     pub fn entry(&self, at: usize) -> Option<Bytes> {
         self.entry_revised(at).map(|(_, bytes)| bytes)
     }
 
-    /// Row `at`'s local logical write revision (if any) and payload bytes.
     pub(crate) fn entry_revised(&self, at: usize) -> Option<(Option<u64>, Bytes)> {
         let row = self.row(at);
         if self.base > 0 {
@@ -600,8 +491,6 @@ impl Pack {
         }
     }
 
-    /// Whether `bytes` are row `at`'s: its SHA-256 in a signed pack, else
-    /// its xxh3.
     pub fn checks(&self, at: usize, bytes: &[u8]) -> bool {
         match self.hash(at) {
             Some(hash) => {
@@ -613,7 +502,6 @@ impl Pack {
     }
 }
 
-/// The `HEAD` of a pack with `sections` index sections and `flags`.
 fn head(sections: u32, flags: u32) -> Vec<u8> {
     let mut head = Vec::with_capacity(HEAD);
     head.extend_from_slice(MAGIC);
@@ -624,7 +512,6 @@ fn head(sections: u32, flags: u32) -> Vec<u8> {
     head
 }
 
-/// Where the index of the whole pack `bytes` starts: its `ROWS`.
 pub fn index_start(bytes: &[u8]) -> Option<u64> {
     let tail = bytes.get(bytes.len().checked_sub(TAIL)?..)?;
     Some(u64::from_le_bytes(tail[..8].try_into().unwrap()))
@@ -638,8 +525,6 @@ fn root(head: &[u8], index: &[u8], fields: &[u8]) -> [u8; 32] {
     root.finalize().into()
 }
 
-/// One entry to write: its kind, name, origin id, optional local logical write
-/// revision (for mutable cache entries only), and its bytes.
 pub struct Put<B> {
     pub kind: u8,
     pub name: [u8; 32],
@@ -648,9 +533,7 @@ pub struct Put<B> {
     pub bytes: B,
 }
 
-/// Write `entries` as one pack to `file` under `key`. Entries are sorted
-/// here; of two with the same name, kind and origin the highest revision
-/// (breaking ties by the first) is kept. Returns the pack's length.
+/// Sorts entries; duplicate `(name, kind, origin)` keeps the highest revision (ties keep first).
 pub fn write<B: AsRef<[u8]>>(file: &mut File, key: &Key, entries: Vec<Put<B>>) -> io::Result<u64> {
     write_sealed(file, Seal::Mac(key), entries)
 }
@@ -664,8 +547,6 @@ pub(crate) fn write_observed<B: AsRef<[u8]>>(
     write_sealed_observed(file, Seal::Mac(key), entries, observe)
 }
 
-/// Write `entries` as one pack to `out`, sealed by `seal`: a signed pack
-/// carries the `HASH` section. Returns the pack's length.
 pub fn write_sealed<B: AsRef<[u8]>>(
     out: &mut impl Write,
     seal: Seal<'_>,
@@ -782,9 +663,6 @@ fn write_sealed_observed<B: AsRef<[u8]>>(
     Ok(offset + (index.len() + auth.len() + TAIL) as u64)
 }
 
-/// Complete `tail`, holding its first `TAIL_FIELDS` bytes, with the root,
-/// the check and `END`, and return the `AUTH` section `auth` gives over the
-/// root, which goes between the index and the tail.
 fn seal_tail(
     head: &[u8],
     index: &[u8],
@@ -805,7 +683,6 @@ fn seal_tail(
     Ok(auth)
 }
 
-/// Open `path` for reading without following a symlink.
 pub fn open(path: &Path) -> io::Result<File> {
     fs::OpenOptions::new()
         .read(true)

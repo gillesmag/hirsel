@@ -13,15 +13,6 @@ fn product(root: &Path, n: u8, bytes: usize) -> PathBuf {
     path
 }
 
-/// Law (store-owned capacity): a process whose own configuration names a
-/// smaller `store_capacity_bytes` (a helper or test with an isolated
-/// `XDG_CONFIG_HOME`) obeys the capacity the store root records, so its
-/// commits never trim a store that is under that capacity; only a root it
-/// claims records its configuration's capacity. Bug: every opener read the
-/// cap from its own configuration, so helpers with the 20 GiB default
-/// trimmed and flipped a shared store raised to 200 GiB. Production entry:
-/// `Store::cas` and `commit_entry` in a child process under an isolated
-/// `XDG_CONFIG_HOME`; observer: the parent's listing of the store.
 #[test]
 fn an_opener_obeys_the_capacity_the_store_root_records_not_its_own_config() {
     const RECORDED: u64 = 4 << 20;
@@ -73,11 +64,6 @@ fn an_opener_obeys_the_capacity_the_store_root_records_not_its_own_config() {
     }
 }
 
-/// Law (store-owned capacity): a root whose `FORMAT` names an older store
-/// format records no capacity, so its next open rebuilds it: every entry
-/// goes except a Buck2 bootstrap cache, and the root records a capacity. A
-/// root naming a newer format is refused by `gc` and left as it is, so two
-/// compilers on one host never rebuild each other's store in turn.
 #[test]
 fn an_older_store_format_is_rebuilt_and_a_newer_one_refused() {
     let dir = tempfile::tempdir().unwrap();

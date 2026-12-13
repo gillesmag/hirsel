@@ -172,12 +172,6 @@ fn file_limit_size_checks_match_pack_layout() {
     assert!(measured.try_add(9, rows[0].1, Some(old_len), len));
 }
 
-/// Commits of varied sizes, each by a fresh process, with a hot set read
-/// every round: no hot entry is ever lost across a merge or a flip, an
-/// entry nobody reads for two generations is collected, no tier below
-/// the full size keeps four adjacent packs, and the directory never
-/// holds more than the capacity and one pack. Oracles: the bytes put,
-/// and the collection and merge rules of the module documentation.
 #[test]
 fn hot_entries_survive_merges_and_flips_and_the_capacity_holds() {
     let dir = tempfile::tempdir().unwrap();
@@ -236,7 +230,6 @@ fn hot_entries_survive_merges_and_flips_and_the_capacity_holds() {
                 }
             }
         }
-        // Every pack here is smaller than 512 KiB.
         assert!(total <= capacity + (512 << 10), "round {round}: {total}");
         if flips >= 2 {
             let mut late = Packs::new(root.clone(), key.clone(), capacity);
@@ -250,11 +243,6 @@ fn hot_entries_survive_merges_and_flips_and_the_capacity_holds() {
     assert!(flips >= 2, "the law flips at least twice: {flips}");
 }
 
-/// A build that has begun reading a generation keeps reading it after
-/// another process's flips unlink it, and copies forward what it read:
-/// a std side's later parts never vanish mid-link (the `.std-lock` pin
-/// this replaces). Oracle: the bytes put; the second flip removes `g0`
-/// by the module documentation's rule.
 #[test]
 fn a_reader_keeps_a_generation_another_process_flips_away() {
     let dir = tempfile::tempdir().unwrap();
@@ -274,7 +262,6 @@ fn a_reader_keeps_a_generation_another_process_flips_away() {
         other.commit().unwrap();
     }
     assert!(!root.join("g0").exists(), "two flips remove g0");
-    // A miss lists the directory again, without g0.
     assert_eq!(read(&mut build, sample(9, 9, 1).0), None);
     assert_eq!(read(&mut build, late.0), Some(late.1.clone()));
     assert_eq!(read(&mut build, early.0), Some(early.1));
@@ -283,9 +270,6 @@ fn a_reader_keeps_a_generation_another_process_flips_away() {
     assert_eq!(read(&mut next, late.0), Some(late.1));
 }
 
-/// Mid-request `release_resident` drops resident pages without unmapping packs
-/// from a generation another writer flipped away, whereas between-request
-/// `settle` unmaps them once no reader holds bytes from them.
 #[test]
 fn release_resident_keeps_flipped_generation_readable_while_settle_unmaps_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -307,7 +291,6 @@ fn release_resident_keeps_flipped_generation_readable_while_settle_unmaps_it() {
     }
     assert!(!root.join("g0").exists(), "two flips remove g0");
 
-    // Re-list after the flip moves `g0` into the unlinked tail (`at > visible`).
     assert_eq!(read(&mut build, sample(9, 9, 1).0), None);
     build.release_resident();
     assert_eq!(
@@ -316,7 +299,6 @@ fn release_resident_keeps_flipped_generation_readable_while_settle_unmaps_it() {
         "mid-request release_resident must keep flipped g0 readable"
     );
 
-    // Between requests, commit clears `forward` and `settle` unmaps `g0`.
     build.commit().unwrap();
     let unlinked_before = build.packs.len().saturating_sub(build.visible);
     assert!(unlinked_before > 0, "g0 stays mapped until settle");
@@ -409,7 +391,6 @@ fn mutable_copy_forward_never_resurrects_superseded_value() {
     let hot_key = (4u8, [0x43; 32]);
     let unrelated = sample(0, 1, 64);
 
-    // g0 holds mutable_key -> "A" (rev 1) and hot_key -> "hot" (rev 1).
     let mut writer = process();
     writer
         .put_mutable(mutable_key, hpack::LOCAL, Arc::from(&b"A"[..]))
@@ -420,37 +401,26 @@ fn mutable_copy_forward_never_resurrects_superseded_value() {
     writer.commit().unwrap();
     writer.flip(0).unwrap();
 
-    // g1 exists with an unrelated pack.
     let mut g1_seed = process();
     put(&mut g1_seed, &unrelated);
     g1_seed.commit().unwrap();
 
-    // Reader 1 reads both mutable keys from g0 into its carry-forward queue.
     let mut reader = process();
     assert_eq!(read(&mut reader, mutable_key).as_deref(), Some(&b"A"[..]));
     assert_eq!(read(&mut reader, hot_key).as_deref(), Some(&b"hot"[..]));
 
-    // Another process updates mutable_key -> "B" (rev 2) in g1.
     let mut updater = process();
     updater
         .put_mutable(mutable_key, hpack::LOCAL, Arc::from(&b"B"[..]))
         .unwrap();
     updater.commit().unwrap();
 
-    // Reader 1 now commits its carry-forward queue with a newer wall-clock stamp.
-    // Its stale carry for mutable_key ("A", rev 1) must be dropped at publication,
-    // while its non-superseded carry for hot_key ("hot", rev 1) is promoted to g1.
     reader.commit().unwrap();
 
-    // Fresh reader sees "B" (not "A") and "hot".
     let mut fresh = process();
     assert_eq!(read(&mut fresh, mutable_key).as_deref(), Some(&b"B"[..]));
     assert_eq!(read(&mut fresh, hot_key).as_deref(), Some(&b"hot"[..]));
 
-    // Verify stale "A" was dropped from g1 rather than merely shadowed: flip g1->g2
-    // and g2->g3 while carrying only hot_key (never reading mutable_key).
-    // If "A" had been written into g2 or g1 after "B", or carried into g2, it
-    // could resurface. With drop-at-publication, neither "A" nor "B" survives.
     writer.flip(1).unwrap();
     let mut hot_reader = process();
     assert_eq!(read(&mut hot_reader, hot_key).as_deref(), Some(&b"hot"[..]));
@@ -561,7 +531,6 @@ fn merge_preserves_mutable_write_revision_and_recovers_corrupt_counter() {
     let process = || Packs::new(root.clone(), key.clone(), CAPACITY);
     let mutable_key = (4u8, [0x77; 32]);
 
-    // Write 4 separate commits so g0 triggers a merge of 4 small tier-0 packs.
     for round in 0..MERGE as u64 {
         let mut p = process();
         let value = format!("val-{round}");
@@ -579,8 +548,6 @@ fn merge_preserves_mutable_write_revision_and_recovers_corrupt_counter() {
         Some(&b"val-3"[..])
     );
 
-    // Corrupt the revision counter file on disk (as a power loss could leave it).
-    // The next mutable write must recover max_revision from disk and strictly exceed it.
     fs::write(root.join(REV), b"torn").unwrap();
     let mut next = process();
     next.put_mutable(mutable_key, hpack::LOCAL, Arc::from(&b"val-4"[..]))
@@ -591,7 +558,6 @@ fn merge_preserves_mutable_write_revision_and_recovers_corrupt_counter() {
         Some(&b"val-4"[..])
     );
 
-    // A signed pack must reject local write revisions.
     let mut out = Vec::new();
     let dummy_sign = |_: &[u8]| Ok(vec![0u8; 64]);
     let cosign = [hpack::Cosign {
@@ -654,15 +620,11 @@ fn concurrent_shared_cache_writes_never_corrupt_body_pairs() {
                 .unwrap();
             packs.commit().unwrap();
 
-            // Leave a simulated crash-torn staged pack in tmp/ on early rounds:
-            // readers and merges must never observe or choke on it.
             if step == 5 {
                 let torn = root.join(TMP).join(format!("torn-{id}.hpack"));
                 let _ = fs::write(torn, b"HIRSELPKtruncated");
             }
 
-            // Probe both our own and peer bodies: if HEAD is visible, IR must
-            // also be visible and match byte for byte (never orphaned).
             for peer in 0..4u64 {
                 let mut probe = [0u8; 32];
                 probe[..8].copy_from_slice(&peer.to_be_bytes());
@@ -714,7 +676,6 @@ fn concurrent_shared_cache_writes_never_corrupt_body_pairs() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
-    // Every surviving HEAD across the live generations must have a matching IR.
     let mut verify = Packs::new(root, key, capacity);
     for name in verify.names(2u8, hpack::LOCAL).unwrap() {
         if verify
@@ -730,12 +691,6 @@ fn concurrent_shared_cache_writes_never_corrupt_body_pairs() {
     }
 }
 
-/// Bug law: every fresh `Packs` and every lookup miss hashed the whole index
-/// of each pack in the cache again, and a pack another key wrote was opened
-/// and refused on every listing, so a launcher's genesis admission grew with
-/// the shared cache, not with what it read. A pack is checked whole once per
-/// process for each version of its file under each key, passed or refused;
-/// a write in place is checked again.
 #[test]
 fn a_pack_index_is_checked_once_per_version_of_its_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -755,17 +710,13 @@ fn a_pack_index_is_checked_once_per_version_of_its_file() {
         assert_eq!(read(&mut process(&key), entry.0), Some(entry.1.clone()));
     }
     assert_eq!(checks(), 1, "an unchanged pack was checked again");
-    // The other key refuses the pack once; its next read, the second
-    // listing a miss makes included, reuses the refusal.
     let other = Key::of(&[7; 32]);
     assert_eq!(read(&mut process(&other), entry.0), None);
     assert_eq!(checks(), 2, "the other key did not check the pack once");
     assert_eq!(read(&mut process(&other), entry.0), None);
     assert_eq!(read(&mut process(&key), entry.0), Some(entry.1.clone()));
     assert_eq!(checks(), 2, "a verdict on an unchanged pack was not reused");
-    // Flip a byte of the first row's name in place. A later write moves the
-    // file's times; set one explicitly so the law does not hang on the
-    // filesystem's timestamp granularity.
+    // Set mtime explicitly so the check does not depend on filesystem timestamp granularity.
     let mut bytes = fs::read(&pack).unwrap();
     let row = hpack::index_start(&bytes).unwrap() as usize;
     bytes[row + 8] ^= 1;
@@ -779,10 +730,6 @@ fn a_pack_index_is_checked_once_per_version_of_its_file() {
     assert_eq!(checks(), 3, "the rewritten pack was not checked once again");
 }
 
-/// C2-04 bug law: a product store's staging directory under `<store>/packs/tmp`
-/// must be fenced with an exclusive flock while `commit_product` stages packs,
-/// and opening a product store must sweep unlocked abandoned staging trees
-/// without touching any live writer's locked staging tree.
 #[test]
 fn product_commit_fences_staging_dir_and_sweeps_abandoned_staging() {
     use std::os::fd::AsRawFd;
@@ -794,12 +741,10 @@ fn product_commit_fences_staging_dir_and_sweeps_abandoned_staging() {
     let packs_tmp = root.join("packs").join(TMP);
     fs::create_dir_all(&packs_tmp).unwrap();
 
-    // 1. An unlocked abandoned staging tree from a crashed writer is swept on open.
     let abandoned = packs_tmp.join(".tmp-abandoned");
     fs::create_dir(&abandoned).unwrap();
     fs::write(abandoned.join("partial.hpack"), b"torn").unwrap();
 
-    // 2. A live writer's exclusively locked staging tree survives a concurrent sweep.
     let live = packs_tmp.join(".tmp-live");
     fs::create_dir(&live).unwrap();
     fs::write(live.join("active.hpack"), b"in-flight").unwrap();
@@ -820,7 +765,6 @@ fn product_commit_fences_staging_dir_and_sweeps_abandoned_staging() {
         "live locked product staging dir must survive concurrent Store::new sweep"
     );
 
-    // 3. Releasing the live lock lets the next open sweep it.
     drop(live_lock);
     let _sweeper2 = crate::store::Store::new(root).unwrap();
     assert!(
@@ -828,7 +772,6 @@ fn product_commit_fences_staging_dir_and_sweeps_abandoned_staging() {
         "unlocked staging dir must be swept once its writer exits"
     );
 
-    // 4. Concurrent product commits + concurrent Store::new opens succeed cleanly.
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
     let mut threads = Vec::new();
     for worker in 0..4usize {

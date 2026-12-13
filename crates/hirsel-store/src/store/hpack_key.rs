@@ -7,13 +7,11 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
-/// This store's Mac key: 32 random bytes in the user's state directory,
-/// outside every cache, so a cache copied from elsewhere fails its Mac.
 #[derive(Clone)]
 pub struct Key(Arc<hmac::Key>);
 
 impl Key {
-    /// The key at `path`, created on first use. Only its creation is synced.
+    /// Only key creation is synced.
     pub fn at(path: &Path) -> io::Result<Self> {
         static KEYS: LazyLock<Mutex<rustc_hash::FxHashMap<PathBuf, Key>>> =
             LazyLock::new(Default::default);
@@ -26,8 +24,6 @@ impl Key {
         Ok(key)
     }
 
-    /// The user's store key: `$XDG_STATE_HOME/hirsel/store.key`, else
-    /// `$HOME/.local/state/hirsel/store.key`.
     pub fn user() -> io::Result<Self> {
         let state = hirsel_dirs::state_home().ok_or_else(|| {
             io::Error::new(
@@ -38,10 +34,7 @@ impl Key {
         Self::at(&state.join("hirsel/store.key"))
     }
 
-    /// The key of a product's packs: a store made to be copied, installed
-    /// and read by other users, so no secret can vouch for it. Its key is
-    /// public, and its trust is its filesystem's; the Mac still refuses a
-    /// pack damaged or cut short.
+    /// Public key for installable products; trust comes from the filesystem, MAC checks integrity.
     pub(crate) fn product() -> Self {
         static PRODUCT: LazyLock<Key> =
             LazyLock::new(|| Key::of(&Sha256::digest(b"hirsel.product-packs.v1").into()));
@@ -56,8 +49,6 @@ impl Key {
         hmac::sign(&self.0, root).as_ref().try_into().unwrap()
     }
 
-    /// The address that names this very key (keys are interned per path);
-    /// no other key has it while this one lives.
     pub(super) fn address(&self) -> usize {
         Arc::as_ptr(&self.0) as usize
     }

@@ -1,53 +1,3 @@
-//! A pack directory of `.hpack` packs (`hpack`).
-//!
-//! A product publishes each commit as the next generation of content-named
-//! packs. It retains every generation and reads them newest first.
-//!
-//! A cache has the following layout.
-//! ```text
-//! <root>/g<N>/<stamp>.hpack    the active generation
-//! <root>/g<N-1>/<stamp>.hpack  the previous generation
-//! <root>/rev                   monotonic write revision counter for mutable keys
-//! <root>/tmp/                  packs being written, and generations being removed
-//! ```
-//!
-//! A stamp is the write's time in nanoseconds and 64 random bits, in fixed
-//! width hex, so stamps order packs by age. A process holds what it puts
-//! and commits packs under `tmp/` before renaming them into the active
-//! generation. It commits early to keep batches within `HOLD` and the
-//! process's file size limit. An entry that cannot fit a pack stays in
-//! memory for the live store. A read lists both generations under each
-//! generation's shared lock and probes packs newest first; an entry found
-//! only in the previous generation is copied forward into the active one at
-//! the process's next commit.
-//!
-//! Mutable cache entries (`put_mutable`) carry a store-local logical write
-//! revision (`hpack::REVISED`) allocated under `<root>/rev`. Readers take
-//! the highest revision across live packs, merges keep the highest revision
-//! per key, and mutable carries are revalidated under `<root>/rev` at
-//! publication so a stale carry never resurrects an overwritten or evicted
-//! value. Atomic pairs (`put_pair`, `get_paired`, e.g. body `IR` and `HEAD`)
-//! are always written and copied forward together so a pack split or
-//! generation flip never orphans a primary entry.
-//!
-//! Collection is the copy-forward flip. After a commit, the committer sums
-//! the active generation's allocated bytes. At `G`, half the capacity, it
-//! makes `g<N+1>`, the next active generation (another process that made
-//! it first flipped instead), and removes `g<N-1>` by renaming it under
-//! `tmp/` first. What no process read during a whole generation is gone
-//! after the flip; what was read was copied forward. Nothing walks the
-//! entries, and the store never exceeds the capacity by more than a pack.
-//!
-//! Merge bounds the file count. Packs smaller than `F = G/8` sit in size
-//! tiers of ratio `RATIO` from `TIER` up. When four packs in one tier are
-//! adjacent in stamp order, a committer that takes the active generation's
-//! lock without waiting merges them if the result fits the file size limit.
-//! It names the merged pack for the newest input with fresh randomness,
-//! renames it in and only then unlinks the inputs.
-//!
-//! Nothing is synced. A pack left short, torn or zero-filled by a power
-//! loss fails its checks and is not read; a missing pack is a miss. Either
-//! way the next build writes the entry again.
 use super::hpack::{self, Key, Pack, Put};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fs::{self, File};
@@ -68,24 +18,16 @@ use revision::REV;
 use revision::{QueuedWrite, find_in_packs};
 use sizes::tier;
 
-/// The default capacity: sccache's default size.
 pub const CAPACITY: u64 = 10 << 30;
-/// The smallest tier's top.
 const TIER: u64 = 1 << 20;
-/// Each tier's top is `RATIO` times the one below.
 const RATIO: u64 = 4;
-/// How many adjacent packs of one tier a merge takes.
 const MERGE: usize = 4;
 const SUFFIX: &str = ".hpack";
 const TMP: &str = "tmp";
-/// A write under `tmp/` older than this was left by a process that died.
 const ABANDONED: Duration = Duration::from_secs(60 * 60);
-/// The serialized pack size at which to flush pending entries.
 const HOLD: u64 = 64 << 20;
 
-/// An entry's key: kind and name.
 pub(crate) type Name = (u8, [u8; 32]);
-/// An entry's key and its origin id.
 type Keyed = (Name, [u8; 32]);
 
 struct Listed {
@@ -128,34 +70,21 @@ struct Forwarded {
     revision: Option<u64>,
 }
 
-/// One pack directory as this process has read it, and what it has put but
-/// not committed.
 pub struct Packs {
     root: PathBuf,
     key: Key,
     capacity: Option<u64>,
     listed: bool,
     active: Option<u64>,
-    /// Packs of the active and the previous generation, newest first, then
-    /// the packs another process unlinked since this one listed them.
     packs: Vec<Listed>,
-    /// How many of `packs` the last listing found.
     visible: usize,
-    /// Names this key refused. A stamp names one file: none is opened twice.
     refused: FxHashSet<(u64, String)>,
     pending: FxHashMap<Keyed, Pending>,
-    /// Entries too large for a pack, available to live readers of this store.
     uncached: FxHashMap<Keyed, Arc<[u8]>>,
-    /// The serialized size of `pending` alone.
     held: hpack::Size,
-    /// The file limit observed for the current batch.
     max_pack_bytes: u64,
-    /// Entries read from the previous generation, to copy forward.
     forward: FxHashMap<Keyed, Forwarded>,
-    /// Atomic primary -> companion pairs (e.g. body HEAD -> IR) that must never
-    /// be split across packs or generations.
     pairs: FxHashMap<Keyed, Keyed>,
-    /// The size of each listed pack of the newest two generations.
     sizes: FxHashMap<(u64, String), sizes::Size>,
 }
 
@@ -188,13 +117,10 @@ impl Packs {
         }
     }
 
-    /// List the packs again on the next lookup: another process may have
-    /// committed, merged or flipped since this one last listed them.
     pub fn relist(&mut self) {
         self.listed = false;
     }
 
-    /// The generations present, oldest first.
     pub(super) fn generations(&self) -> io::Result<Vec<u64>> {
         let mut found = Vec::new();
         let Some(rows) = present(fs::read_dir(&self.root))? else {
@@ -218,7 +144,6 @@ impl Packs {
         self.root.join(format!("g{generation}"))
     }
 
-    /// The pack names in `generation`, oldest first.
     fn stamps(&self, generation: u64) -> io::Result<Vec<String>> {
         let mut stamps = Vec::new();
         let Some(rows) = present(fs::read_dir(self.generation(generation)))? else {
@@ -249,8 +174,6 @@ impl Packs {
         self.list_packs(false).map(|_| ())
     }
 
-    /// Read the packs of the two newest generations, keeping those already
-    /// read. A product retains every generation.
     fn list_packs(&mut self, current: bool) -> io::Result<usize> {
         self.listed = false;
         let mut previous: FxHashMap<(u64, String), Pack> = self
@@ -321,7 +244,6 @@ impl Packs {
         self.generation(generation).join(format!("{stamp}{SUFFIX}"))
     }
 
-    /// The pack `stamp` of `generation`, if it is there and this key's.
     fn open(&self, generation: u64, stamp: &str) -> io::Result<Option<Pack>> {
         let path = self.path(generation, stamp);
         match hpack::open(&path) {
@@ -331,9 +253,6 @@ impl Packs {
         }
     }
 
-    /// The entry `name` of `origin`, newest first (or highest local logical
-    /// write revision for mutable entries); one found only in the previous
-    /// generation is copied forward at the next commit.
     fn lookup(
         &mut self,
         name: Name,
@@ -358,10 +277,6 @@ impl Packs {
         Ok(Some(bytes))
     }
 
-    /// Look up `primary` and, if it would be copied forward from an older
-    /// generation, only copy it forward together with its `companion` entry
-    /// (e.g. body `HEAD` paired with `IR`) so a generation flip can never
-    /// orphan `primary` without `companion`.
     fn lookup_paired(
         &mut self,
         primary: Name,
@@ -403,8 +318,6 @@ impl Packs {
         Ok(Some(bytes))
     }
 
-    /// The entry `name` of `origin`, put or committed; a miss lists the
-    /// packs again to find another process's commits.
     pub fn get(&mut self, name: Name, origin: [u8; 32]) -> io::Result<Option<Entry>> {
         self.get_forwarding(name, origin, true)
     }
@@ -430,9 +343,6 @@ impl Packs {
         Ok(self.lookup(name, origin, forward)?.map(Entry::Packed))
     }
 
-    /// Read `primary` paired with `companion` (such as a body's `HEAD` and
-    /// `IR`), ensuring copy-forward never promotes `primary` without
-    /// `companion`.
     pub(crate) fn get_paired(
         &mut self,
         primary: Name,
@@ -456,8 +366,6 @@ impl Packs {
             .map(Entry::Packed))
     }
 
-    /// Whether the entry `name` of `origin` is present in memory or in any
-    /// pack index (without reading or checksumming its payload bytes).
     pub(crate) fn has_entry(&mut self, name: Name, origin: [u8; 32]) -> io::Result<bool> {
         let key = (name, origin);
         if self.uncached.contains_key(&key) || self.pending.contains_key(&key) {
@@ -480,8 +388,6 @@ impl Packs {
             .any(|listed| listed.has_entry(name, origin)))
     }
 
-    /// Read a mutable entry from the current inventory, including writes that
-    /// became visible while this process held an older pack open.
     pub(crate) fn get_current(
         &mut self,
         name: Name,
@@ -513,8 +419,6 @@ impl Packs {
         Ok(Some(Entry::Packed(bytes)))
     }
 
-    /// The names of every `kind` entry of `origin`, put or committed, each
-    /// once.
     pub(crate) fn names(&mut self, kind: u8, origin: [u8; 32]) -> io::Result<Vec<[u8; 32]>> {
         self.list()?;
         let mut names: Vec<[u8; 32]> = self
@@ -537,15 +441,10 @@ impl Packs {
         Ok(names)
     }
 
-    /// Hold `bytes` as the immutable entry `name` of `origin` until the next
-    /// commit, in place of any entry of that name.
     pub fn put(&mut self, name: Name, origin: [u8; 32], bytes: Arc<[u8]>) -> io::Result<()> {
         self.put_with(name, origin, bytes, false)
     }
 
-    /// Hold `bytes` as the mutable entry `name` of `origin` until the next
-    /// commit. In a bounded cache, publication assigns a store-local logical
-    /// write revision so copy-forward and merge preserve logical write order.
     pub(crate) fn put_mutable(
         &mut self,
         name: Name,
@@ -608,9 +507,6 @@ impl Packs {
         Ok(())
     }
 
-    /// Hold `companion` and `primary` as an atomic pair (e.g. body `IR` and
-    /// `HEAD`) so they are always published into the same pack or both kept
-    /// uncached in memory.
     pub(crate) fn put_pair(
         &mut self,
         origin: [u8; 32],
@@ -694,7 +590,6 @@ impl Packs {
         Ok(())
     }
 
-    /// Write pending entries and entries copied forward into bounded packs.
     pub fn commit(&mut self) -> io::Result<()> {
         if self.pending.is_empty() && self.forward.is_empty() {
             return Ok(());
@@ -845,8 +740,6 @@ impl Packs {
         Ok(())
     }
 
-    /// Start generation `active + 1` and remove every older one than
-    /// `active`. Another process that started it first flipped instead.
     pub(super) fn flip(&self, active: u64) -> io::Result<()> {
         match fs::DirBuilder::new()
             .mode(0o700)
@@ -866,7 +759,6 @@ impl Packs {
                 Err(error) => return Err(error),
             }
         }
-        // Writes and removals a crashed process left.
         let now = SystemTime::now();
         for row in fs::read_dir(&tmp)? {
             let row = row?;
@@ -900,7 +792,6 @@ fn max_pack_bytes() -> io::Result<u64> {
     })
 }
 
-/// An entry's bytes: held until the next commit, or in a pack.
 #[derive(Clone)]
 pub enum Entry {
     Pending(Arc<[u8]>),
@@ -933,7 +824,6 @@ fn put(((kind, name), origin): Keyed, bytes: Entry, revision: Option<u64>) -> Pu
     }
 }
 
-/// A pack's stamp at `now`: nanoseconds and 64 random bits, in hex.
 fn stamp(now: SystemTime) -> io::Result<String> {
     let nanos = now
         .duration_since(UNIX_EPOCH)

@@ -49,8 +49,6 @@ fn seed(d: Dir, c: Clock, random: Random, tasks: Tasks) -> Result[(), store.Erro
     store.close(take db)
 }
 
-// `seed` writes the conflicting rows. Describe answers here, then the launches that only
-// work on the store (the rehearsal's dry run). A host serves through `serve`.
 pub fn main(
     d: Dir,
     n: Net,

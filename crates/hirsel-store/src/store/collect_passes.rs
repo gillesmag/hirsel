@@ -1,16 +1,3 @@
-//! The test pass cache's own names in a store root (`test_run::cache`).
-//!
-//! `locks/<key>` is the lock a run of `key` holds from before its child
-//! starts through its verdict. Its holder never unlinks it, which would let
-//! a second run lock a fresh file beside it, so `gc` sweeps one that no run
-//! took for `LOCK_AGE` (taking it marks it used) and that none holds.
-//!
-//! `disputes/<key>` vetoes every record of `key` after this host's own runs
-//! of it disagreed, and `disputes/remote/<tester>/<key>` vetoes one
-//! tester's. A dispute expires after `DISPUTE_AGE`, and past `DISPUTES` the
-//! oldest go first. An expired local dispute takes this host's record of
-//! its key with it, so the pass it contradicted never serves again; an
-//! expired remote one serves that tester's record of the key again.
 use super::{Store, unlink};
 use hirsel_core_ids::ContentHash;
 use std::fs;
@@ -23,14 +10,10 @@ pub(super) const DISPUTE_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub(super) const DISPUTES: usize = 4096;
 const REMOTE: &str = "remote";
 
-/// What `gc` did to the test pass cache's names.
 #[derive(Default)]
 pub struct Passes {
-    /// Locks swept.
     pub locks: u64,
-    /// Disputes expired.
     pub expired: u64,
-    /// Disputes still vetoing a key.
     pub disputes: u64,
 }
 
@@ -64,10 +47,7 @@ fn older(used: SystemTime, now: SystemTime, age: Duration) -> bool {
     now.duration_since(used).is_ok_and(|since| since > age)
 }
 
-/// Unlink each lock that no run took for `LOCK_AGE` and none holds: taken
-/// without waiting, and looked at again once taken, as a run may have
-/// taken and released it since. A run blocked on the swept file finds its
-/// name gone once it gets it, and takes the name again.
+/// Re-checks age after taking the lock because another run may have used it since.
 fn sweep_locks(root: &Path, now: SystemTime) -> io::Result<u64> {
     let mut swept = 0;
     for (used, path) in files(&root.join("locks"))? {
@@ -88,10 +68,6 @@ fn sweep_locks(root: &Path, now: SystemTime) -> io::Result<u64> {
     Ok(swept)
 }
 
-/// Expire disputes past `DISPUTE_AGE`, then the oldest past `DISPUTES`,
-/// and return how many expired and how many still veto. Each expired
-/// local dispute's record is replaced by an empty one, which no read
-/// takes, and committed before any dispute goes.
 fn expire_disputes(root: &Path, now: SystemTime) -> io::Result<(u64, u64)> {
     let top = root.join("disputes");
     let mut disputes = files(&top)?;

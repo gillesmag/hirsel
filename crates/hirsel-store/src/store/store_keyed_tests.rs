@@ -1,8 +1,5 @@
 use super::*;
 
-/// A value whose encoding fails part way puts nothing, so the previous
-/// record stays readable; an encoded value matches the canonical vector
-/// encoding; and a reader of another origin takes none of it.
 #[test]
 fn encoded_keyed_records_match_and_failed_writes_keep_the_previous_record() {
     use hirsel_core_ids::ContentHash;

@@ -1,8 +1,3 @@
-// L68 jwt_no_token_at_rest (RUNNER-SPEC §15.10) on L31's disk harness. The host mints a fresh
-// openssl key and token per run and passes the JWKS document and the token; after two bound
-// calls and a checkpoint it searches every store file for the token's payload and signature
-// segments, the key's x and y and a marker claim.
-// The place's bind G (RUNNER-SPEC v2.70): the verifier's grant, which its bind mint shares.
 type JwtGrant: send {
     jwt: jwtbind.PublicGrant
 }
@@ -11,7 +6,6 @@ fn jwt_bind_mint(s: JwtGrant, _h: (), _bind: ()) -> Result[JwtGrant, Capacity] {
     Ok(JwtGrant(jwt: jwtbind.share_public(s.jwt)))
 }
 
-// The crash place's entries, on a place whose G is the bind G.
 fn jwt_place(mut r: runner.Registry[JwtGrant, Hd]) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut r, bump, 65536u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, deny, 65536u64, runner.DEFAULT_STEPS)?

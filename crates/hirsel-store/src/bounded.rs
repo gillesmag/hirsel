@@ -1,16 +1,9 @@
 use std::io::{self, IoSlice, Write};
 
-/// The most bytes one `write` hands the page cache. The kernel sizes the
-/// folios it allocates for a buffered write to the write's length, so one
-/// multi-megabyte write asks for 2 MiB folios. On a host whose free memory is
-/// fragmented, each of those allocations compacts memory and drains every
-/// CPU's free page lists under the zone lock: writing a 50 MB executable that
-/// way took from 50 ms to over a second (edit-loop-d-2432). Writes of at most
-/// this size take smaller folios from the per-CPU lists.
+/// Cap each write so the kernel allocates small folios from per-CPU lists
+/// rather than triggering 2 MiB folio compaction under the zone lock.
 pub const WRITE_CHUNK: usize = 256 << 10;
 
-/// Write `parts` in order, as one stream, in writes of at most
-/// [`WRITE_CHUNK`] bytes, without copying them into one buffer.
 pub fn write_bounded(out: &mut impl Write, parts: &[&[u8]]) -> io::Result<()> {
     let mut rest = parts.to_vec();
     let mut first = 0;

@@ -1,27 +1,3 @@
-// R1b (RUNNER-SPEC v2.10 §8, L1 and calls25's crash scenarios) on a disk store, under the
-// store's W2 crash adapter (core/tools/runner_crash.c). The adapter starts separate server and client processes for each phase,
-// argv: phase (init, write, read), scenario, expected (new or prefix), floor. In write it
-// cuts the filesystem at one mutation, or fails one named sync (poison-segment); its floor
-// is the largest version this program reported with `ACK v`.
-//
-// Expected values come from the spec, not from the runner:
-// - each body's reply is std.codec.put_result of its Result[u64, u32], or Failed(Raised(2))
-//   for an index fault (RUNNER-SPEC §1.1), and does not depend on the version, so a reply
-//   kept before a crash and one made after it are byte-equal (C3);
-// - `bump` adds 1 to the counter row 0, so after every position is answered the counter
-//   is the number of positions whose body committed: each effect once (C1);
-// - a frame reporting a commit (Returned or Failed) comes from a durable Release (V4), so
-//   the store recovered after any cut holds at least every version a client saw (L1);
-// - a poisoned journal answers nothing (§2.1 Poison), so its floor holds too.
-//
-// Scenarios (calls25_model.py):
-// - runner-cross (cross_session_crash): stream 0 p0 from two sessions, stream 1 p0 a typed
-//   error from the second, then stream 0 p1 from the first;
-// - runner-order (out_of_order_two_sessions): stream 0 p1 from one session before p0, a
-//   fault, from the other;
-// - poison-segment (poison): the cross calls, each sent once the previous is answered, with
-//   the sync of the first call's effect frame failing.
-// The adapter gives one cut per run, so runner-order has one crash where the model has two.
 type Hd: shareable + send {
     t: store.Table[u64, u64]
 }
@@ -54,7 +30,6 @@ fn counted(tx: store.Tx, h: Hd) -> Result[u64, u32] {
     }
 }
 
-// Adds 1 to the counter and returns k.
 fn bump(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
     let n = counted(tx, h)?
     match store.put(mut tx, h.t, 0u64, n + 1u64) {
@@ -63,14 +38,12 @@ fn bump(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u
     }
 }
 
-// Adds 1 to the counter, then returns a typed error, so the effect is aborted.
 fn deny(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
     let n = counted(tx, h)?
     let _ = store.put(mut tx, h.t, 0u64, n + 1u64)
     Error(7u32)
 }
 
-// Adds 1 to the counter, then faults (Bounds, Raised(2)).
 fn trip(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
     let n = counted(tx, h)?
     let _ = store.put(mut tx, h.t, 0u64, n + 1u64)
@@ -112,13 +85,11 @@ fn want(ok: bool, take what: String) {
     }
 }
 
-// Keep the install's staged catalog private until the launcher kills this child.
 fn hold_install(mut d: store.Declare) -> Result[Hd, store.Error] {
     let _ = schema(mut d)?
     loop {}
 }
 
-// H4 uses the same registry and durable counter as the W2 crash scenarios.
 pub fn host_main(
     d: Dir,
     c: Clock,
@@ -227,7 +198,6 @@ fn host_setup(
     Ok(take config)
 }
 
-// Use the launcher's Front so the client reaches the selected generation.
 pub fn capture_main(
     d: Dir,
     c: Clock,
@@ -290,7 +260,6 @@ fn capture_serve(
     )
 }
 
-// T1's executable uses a smaller configured allowance than its hosted recipe.
 pub fn identity_main(
     d: Dir,
     c: Clock,
@@ -393,7 +362,6 @@ fn identity_serve(
     )
 }
 
-// A client verdict: empty when every call was answered as expected.
 fn clean(take verdict: String) {
     if verdict != "" {
         fail(take verdict)
@@ -415,8 +383,6 @@ fn returned(r: Result[u64, u32]) -> runner.Outcome {
     Returned(take b)
 }
 
-// One position of a scenario: who sends it (session 0 or 1), its stream and p, its body
-// (0 bump, 1 deny, 2 trip), its argument, and whether its body commits an effect.
 type Pos: send {
     from: u64,
     stream: u64,
@@ -445,7 +411,6 @@ fn expected(x: Pos) -> runner.Outcome {
     }
 }
 
-// Sends in this order; re-sends after a crash go in (stream, p) order.
 fn positions(scenario: View[String]) -> List[Pos] {
     let mut xs: List[Pos] = list.new()
     if scenario == "runner-order" {
@@ -460,7 +425,6 @@ fn positions(scenario: View[String]) -> List[Pos] {
     xs
 }
 
-// The positions once each, in (stream, p) order, and the counter they leave.
 fn resends(scenario: View[String]) -> (List[Pos], u64) {
     let mut xs: List[Pos] = list.new()
     if scenario == "runner-order" {
@@ -484,8 +448,6 @@ fn options() -> store.Opening {
     o
 }
 
-// L31 uses the disk harness without a crash. The host supplies one random token
-// and searches the files after the last acknowledged call and checkpoint.
 type SecretClient: send {
     tasks: Tasks,
     net: Net,
@@ -625,17 +587,8 @@ fn ack(out: Stdout, v: u64) waits {
     result.unwrap(stdout.write(out, line))
 }
 
-// The client consumes one pending send per answer, matched by session, stream and position.
-// A frame that reports a commit raises the floor. Refused(HistoryUnavailable)
-// is a valid answer only to a position with a later one on its stream: the later one is
-// admitted only once this one is replied. The client never fails: a failed task would
-// leave its sessions open and the head waiting, so it hangs up every session, drains
-// each channel to its close, and returns its verdict (empty when every call was answered
-// as expected) for the caller to fail on.
-//
-// `armed` is the poison run. It arms the named sync failure once both sessions are up, then
-// sends each call only after the previous one is answered, so a call's commits are the only
-// frames the head has handed the journal when it gates them (see main's poison note).
+// Never fail inside the client task: leaving sessions open stalls the head;
+// hang up, drain each channel, and return the verdict for the caller.
 type Client {
     connections: List[runner.wire_client.Conn],
     calls: List[Pos],
@@ -727,7 +680,6 @@ fn runner_crash_answer_oracle() {
     )
 }
 
-// One Batch from session i, or false once it ends or sends another frame.
 fn heard(
     cn: runner.wire_client.Conn,
     i: u64,
@@ -836,7 +788,6 @@ type Accept: send {
     sessions: u64
 }
 
-// Serves the scenario's sessions through a local Front and returns when each has ended.
 fn accept(take seed: Accept) -> () waits {
     let Accept(
         listener: take listener,
@@ -848,10 +799,7 @@ fn accept(take seed: Accept) -> () waits {
         sessions: sessions,
     ) = take seed
     let mut config = runner.wire_defaults(65536u64, std.http_origin.native_origin())
-    // The replay sends up to three calls per owner. Reserve those outcomes
-    // within the fixture's frame limit.
     config.socket.max_frame = runner.wire_socket_frame_floor()
-    // The scenario's sessions fit a pool far below the Place default.
     config.n_pool = order.min(config.n_pool, sessions * 3145728u64)
     let binds = runner_fixtures.ingress.bind_task(tasks)
     let crash_wire = runner_fixtures.ingress.bound_wire(binds)
@@ -1299,7 +1247,6 @@ fn activation_pairs(
         watch: take watch,
     )
     let running = task.spawn(tasks, bytes allowance, take seed, deadline_place)
-    // A standalone install completes durably without publishing a serving phase.
     if installing {
         if let Ok(Ok(Unstarted)) = task.join(take running) {} else {
             fail("activation: install did not finish")
@@ -1428,8 +1375,6 @@ fn unavailable_identity(
     }
 }
 
-// Runner's price for a separately hosted Place (RUNNER-SPEC §12.1), which holds the
-// activation's n_place, and 1 MiB for the fixture.
 fn deadline_disk_bytes(config: runner.PlaceConfig[(), Hd, (), ()]) -> u64 waits {
     result.unwrap(runner.operate_task_bytes(config)) + 1048576u64
 }
@@ -1598,8 +1543,6 @@ fn deadline_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args) -> () 
     result.unwrap(store.close(take db))
 }
 
-// The W2 provider supplies consecutive entropy bytes. Keep its Random and
-// positioned file requests active from different Units in the same child.
 fn draw_provider_bytes(take seed: (Random, core.Client[()])) -> () waits {
     let (random, take ready) = take seed
     result.unwrap(conn.send(ready, ()))
@@ -1690,7 +1633,6 @@ pub fn main(
             runner_crash_answer_oracle()
             let mut seed: List[Pos] = list.new()
             if scenario == "runner-order" {
-                // Establish stream 0 at p = 0 so p = 2 can wait behind p = 1 (STORE-SPEC §1.8).
                 list.push(mut seed, Pos(from: 0u64, stream: 0u64, p: 0u64, body: 0u64, k: 4u64))
             }
             clean(drive(
@@ -1761,12 +1703,8 @@ pub fn main(
         return Ok(())
     }
     if phase == "write" {
-        // Poison: one frame per journal group, so the adapter's second armed segment sync
-        // carries exactly the call's effect frame. The admit frame's sync succeeds, and
-        // the effect frame's failure reaches the head only through the gate's durable:
-        // between that frame's hand-off and the gate the head makes no store call, and
-        // the client sends nothing more until it is answered. An answer before durable,
-        // or one sent despite the poison, then always reaches the client (L1).
+        // Poison-segment: one frame per journal group and sequential sends ensure the second
+        // armed sync hits the effect frame so any premature reply reaches the client.
         let mut o = options()
         if scenario == "poison-segment" {
             o.settings.group_commits = Some(1u32)
@@ -1775,7 +1713,6 @@ pub fn main(
             Ok(take x) => take x,
             Error(_) => return Ok(())
         }
-        // The data table is version 1 and the initial activation is version 2.
         let opened = served(take db, Current(2u64), c, r, tasks, n, out, 2u64, trace_sink)
         match opened {
             Ok(

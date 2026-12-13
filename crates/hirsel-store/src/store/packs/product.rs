@@ -5,8 +5,6 @@ use std::io::{Seek, SeekFrom};
 use std::os::unix::fs::PermissionsExt;
 
 impl Packs {
-    /// Stage a whole generation before publishing it. Split the sorted keys
-    /// into bounded packs so a writer's insertion order cannot set pack boundaries.
     pub(in crate::store) fn commit_product(
         &mut self,
         index: impl Fn(Name) -> bool,
@@ -84,8 +82,6 @@ impl Packs {
         Ok(())
     }
 
-    /// Create a staging directory under `tmp` and take a non-blocking exclusive
-    /// flock on it, retrying if a concurrent sweep removed it before the lock.
     fn locked_staging_dir(tmp: &Path) -> io::Result<(tempfile::TempDir, File)> {
         loop {
             let staged = tempfile::tempdir_in(tmp)?;
@@ -103,8 +99,6 @@ impl Packs {
         }
     }
 
-    /// Remove abandoned staging entries under `<packs_root>/tmp` that no live
-    /// writer holds exclusively locked.
     pub(crate) fn sweep_product_tmp(packs_root: &Path) -> io::Result<()> {
         let tmp = packs_root.join(TMP);
         let entries = match fs::read_dir(&tmp) {
@@ -154,7 +148,6 @@ impl Packs {
         Ok(())
     }
 
-    /// Publish an immutable file as a single entry without copying it onto the heap.
     pub(crate) fn put_file(&mut self, name: Name, origin: [u8; 32], path: &Path) -> io::Result<()> {
         let file = File::open(path)?;
         let len = usize::try_from(file.metadata()?.len()).map_err(|_| {

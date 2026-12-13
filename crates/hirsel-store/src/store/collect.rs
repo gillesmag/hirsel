@@ -1,15 +1,3 @@
-//! The content stores' layout.
-//!
-//! A content store (`Store::cas`) keeps its records, blobs and std sides as
-//! entries of its packs (`packs`), and what it received from a depot under
-//! the builder's origin (`remote`). A std side is a namespace of those
-//! packs: its entries carry the side's origin.
-//! The packs bound themselves: collection is their generation flip, which
-//! keeps what builds read and drops what no build read for a generation, so
-//! nothing walks the store. A build that has begun reading a side keeps its
-//! packs mapped through any flip (`packs`), and copies forward what it read.
-//! Linked executables are never stored: `links/` beside the packs holds a
-//! bounded set of link slots (`native_debug::detached::slots`).
 use super::{Store, hpack, packs};
 use hirsel_core_ids::ContentHash;
 use std::fs;
@@ -34,17 +22,8 @@ pub use trim::usage;
 use trim::{allocated, bytes};
 pub use trim::{commit_entry, hold_slab_dir, lock_gc, pack_capacity, record_bytes, sweep_slab};
 
-/// Link slots (`native_debug::detached::slots`): linked images, which are
-/// not entries of the store.
 pub const LINKS: &str = "links";
-/// Default whole-store capacity a new store records when the user
-/// configuration sets no `store_capacity_bytes`: twice the pack capacity
-/// (`20 GiB`), so packs (`10 GiB`) leave room for package images, library
-/// products and slab hosts.
 pub const DEFAULT_CAPACITY: u64 = packs::CAPACITY * 2;
-/// The bytes of package images (and, outside the store, of guest archives)
-/// `gc` keeps when the user configuration sets no `image_capacity_bytes`. An
-/// evicted image costs only a later check.
 pub const IMAGE_CAPACITY: u64 = 10 << 30;
 pub fn image_capacity() -> io::Result<u64> {
     Ok(hirsel_config_schema::user_config::load()
@@ -54,19 +33,14 @@ pub fn image_capacity() -> io::Result<u64> {
 }
 pub use hirsel_config_schema::user_config::compiler_store as user;
 impl Store {
-    /// The content store at `root`.
     pub fn cas(root: &Path) -> io::Result<Self> {
         Self::open(root, super::Trust::Cache)
     }
 
-    /// A bounded artifact store in the content-store layout, made to be
-    /// copied or installed: its packs are a product's (`Trust::Product`).
     pub fn cas_artifact(root: &Path) -> io::Result<Self> {
         Self::open(root, super::Trust::Product)
     }
 
-    /// The std side under `key`: this store's packs, its entries under the
-    /// side's own origin.
     pub fn side(&self, key: ContentHash) -> Self {
         let mut side = self.clone();
         side.origin =
@@ -91,22 +65,14 @@ pub struct Generation {
 
 #[derive(serde::Serialize)]
 pub struct Stats {
-    /// What `gc` brings the whole store under (`store_capacity_bytes`).
     pub capacity: u64,
-    /// The allocated bytes of everything under the store's root.
     pub allocated_bytes: u64,
     pub pack_count: usize,
     pub generations: std::collections::BTreeMap<u64, Generation>,
-    /// What a killed `clean` left to delete; the next `clean` removes it.
     pub trash_bytes: u64,
-    /// The package images `gc` keeps within `image_capacity`.
     pub image_capacity: u64,
-    /// The package images under `images`, one entry per image, in
-    /// allocated bytes.
     pub images: Usage,
-    /// The checked library products under `products`, one entry per product.
     pub products: Usage,
-    /// The slab hosts under `slab`, one entry per host.
     pub slab: Usage,
 }
 
@@ -161,19 +127,6 @@ pub fn stats(root: &Path) -> io::Result<Stats> {
     })
 }
 
-/// Bound the store at `root`, and return the bytes freed: rotate the pack
-/// generations against `capacity`, evict package images past `images`
-/// bytes, then evict images, products and slab hosts together until the
-/// whole store holds at most `capacity` bytes. Each eviction takes the
-/// least recently used entry first and skips one a process holds open
-/// (`pin`). What else the store holds (packs, link slots, live scratch)
-/// counts against `capacity` but is not evicted here. First it sweeps the
-/// test pass cache's stale locks and expires its old disputes (`passes`).
-///
-/// It collects only a store root (`owned`), and holds the store open while
-/// it runs, so a `clean` refuses beside it. A claimed root (`Owned::Claimed`)
-/// first sheds its dead names (`shed`), leaving the separately owned Buck2
-/// bootstrap cache alone if it was placed here.
 pub fn gc(root: &Path, capacity: u64, images: u64) -> io::Result<Collected> {
     if !owned(root)?.ours(root, "collect")? {
         return Ok(Collected::default());
@@ -219,8 +172,6 @@ fn gc_locked(root: &Path, capacity: u64, images: u64) -> io::Result<Collected> {
     })
 }
 
-/// What `gc` removed: every byte it freed, of those the dead root names
-/// it shed (`shed`), and what it did to the test pass cache (`passes`).
 #[derive(Default)]
 pub struct Collected {
     pub freed: u64,
@@ -230,9 +181,6 @@ pub struct Collected {
     pub over_capacity: u64,
 }
 
-/// Remove dead root names and return how many and their allocated bytes.
-/// `FORMAT` proves this is a compiler store, but not that it owns the Buck2
-/// bootstrap cache. A symlink goes, never its target.
 fn shed(root: &Path) -> io::Result<Usage> {
     let names = match fs::read_dir(root) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Usage::default()),
@@ -257,8 +205,6 @@ fn shed(root: &Path) -> io::Result<Usage> {
     Ok(dead)
 }
 
-/// Remove the name `path`, all of it when it is a directory, and never a
-/// symlink's target. Whether it was there.
 fn unlink(path: &Path) -> io::Result<bool> {
     let removed = match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
@@ -295,18 +241,6 @@ fn rotate(root: &Path, capacity: u64) -> io::Result<u64> {
     Ok(before.saturating_sub(after))
 }
 
-/// What `gc` evicts from a store, each kind rebuilt on a miss:
-/// - package images (PKG §10): `images/<key>` for those this host checked,
-///   and `images/received/<builders>/<key>` for those resting on received
-///   images;
-/// - checked library products (`product::cache_path`): `products/<key>`;
-/// - slab hosts (`slab::host`): `slab/<key>`, each a file. A script a link
-///   slot keeps names its host by path; the build that delivers it links
-///   the host again first.
-///
-/// Every key is 64 hex digits; no other name there is an entry (a writer
-/// stages under its own name and renames into place). Each use opens the
-/// entry through `pin`, which holds it shared and marks it used.
 #[derive(Clone, Copy)]
 enum Kind {
     Image,
@@ -318,8 +252,6 @@ impl Kind {
 }
 const RECEIVED: &str = "received";
 
-/// Each entry of `kind` in the store at `root`, with when it was last used
-/// (its modification time, which `pin` sets) and its allocated bytes.
 fn entries(root: &Path, kind: Kind) -> io::Result<Vec<(std::time::SystemTime, PathBuf, u64)>> {
     let (name, directory) = match kind {
         Kind::Image => ("images", true),
@@ -346,8 +278,6 @@ fn entries(root: &Path, kind: Kind) -> io::Result<Vec<(std::time::SystemTime, Pa
     Ok(found)
 }
 
-/// The entries of `directory` named by 64 lowercase hex digits; none when
-/// it is absent.
 fn keyed(directory: &Path) -> io::Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(directory) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -363,15 +293,10 @@ fn keyed(directory: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(keyed)
 }
 
-/// Whether `name` is `len` lowercase hex digits.
 fn hex(name: &str, len: usize) -> bool {
     name.len() == len && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Evict guest archives (`CacheDir::GuestArchives`) from `directory` past
-/// `budget` bytes, least recently used first, and return the bytes freed. A
-/// reader holds an archive's bytes once it has opened it, and a miss
-/// rebuilds it, so each goes without a lock.
 pub fn gc_archives(directory: &Path, budget: u64) -> io::Result<u64> {
     let mut archives = Vec::new();
     for path in keyed(directory)? {
@@ -387,9 +312,6 @@ pub fn gc_archives(directory: &Path, budget: u64) -> io::Result<u64> {
     })
 }
 
-/// Evict `entries` (when each was last used, its path, its bytes), least
-/// recently used first, until they hold at most `budget` bytes, and return
-/// the bytes freed; an entry `evict` declines stays and counts.
 fn lru(
     mut entries: Vec<(std::time::SystemTime, PathBuf, u64)>,
     budget: u64,
@@ -410,11 +332,6 @@ fn lru(
     Ok(freed)
 }
 
-/// Hold the entry directory (`Kind`) at `root` shared, and mark it used,
-/// for as long as the returned file lives, so `gc` never evicts an image or
-/// product a reader or its producer has open. Creates it when absent; when
-/// a `gc` moved it away before the lock held, the lock is taken again on
-/// the directory the name now holds.
 pub fn pin(root: &Path) -> io::Result<fs::File> {
     let at = |e| super::store_io::failed(root, root, e);
     let mut directories = fs::DirBuilder::new();
@@ -433,10 +350,6 @@ pub fn pin(root: &Path) -> io::Result<fs::File> {
     }
 }
 
-/// Hold the entry file (`Kind::Slab`) at `path` shared, and mark it used,
-/// as `pin` holds a directory; none when it is absent, so the caller writes
-/// it and pins again. When a `gc` moved it away or a writer replaced it
-/// before the lock held, the lock is taken again on what the name now holds.
 pub fn pin_file(path: &Path) -> io::Result<Option<fs::File>> {
     let at = |e| super::store_io::failed(path, path, e);
     loop {
@@ -452,14 +365,9 @@ pub fn pin_file(path: &Path) -> io::Result<Option<fs::File>> {
     }
 }
 
-/// How stale an entry's last-use time may be before a use sets it again.
-/// Under `relatime` or `noatime` a read sets no time, so a use sets the
-/// modification time `gc` orders by; at most once per this interval, so a
-/// hot entry is not written on every open.
+/// Under `relatime`/`noatime` reads do not update atime, so `gc` orders by mtime throttled to this interval.
 const USE_RESOLUTION: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Mark the entry `file` holds used now. An entry the user cannot touch (an
-/// installed toolchain's) is still read, and only ages.
 fn used(file: &fs::File) {
     let now = std::time::SystemTime::now();
     let fresh = file
@@ -471,10 +379,6 @@ fn used(file: &fs::File) {
     }
 }
 
-/// Evict the entry (`Kind`) at `path` unless a process holds it (`pin`,
-/// `pin_file`): lock it exclusive without waiting, move it into the store's
-/// `tmp` and delete it there. A gc killed while deleting leaves it in
-/// `tmp`, which the next open of the store sweeps.
 fn evict(root: &Path, path: &Path) -> io::Result<bool> {
     let entry = match fs::File::open(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -507,11 +411,6 @@ fn evict(root: &Path, path: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-/// The names a compiler store keeps in its root. Each is written by the
-/// store (`packs`, `tmp`, `links`), a build (`slab`, `support`, `code-store`,
-/// `products`, `images`) or the test cache (`locks`, `disputes`, `tapes`).
-/// A root without the current `FORMAT` that holds anything else is not
-/// ours (`owned`); a claimed root's other names are dead (`shed`).
 const ENTRIES: &[&str] = &[
     "FORMAT",
     trim::SIZE,
@@ -529,15 +428,10 @@ const ENTRIES: &[&str] = &[
     reports::DIRECTORY,
 ];
 
-/// The store's identity lock, beside its root: `clean` renames the root, so
-/// the lock cannot live inside it. The file is never removed.
+/// Lives beside the root because `clean` renames the root; never removed.
 const LOCK: &str = "lock";
-/// The one place `clean` moves a root to before deleting it, beside the
-/// root. A clean that is killed while deleting leaves it, and the next
-/// clean finishes it.
 const TRASH: &str = "trash";
 
-/// `<parent>/<root's name>.<suffix>`.
 fn beside(root: &Path, suffix: &str) -> io::Result<std::path::PathBuf> {
     let name = root
         .file_name()
@@ -548,8 +442,6 @@ fn beside(root: &Path, suffix: &str) -> io::Result<std::path::PathBuf> {
     Ok(root.with_file_name(name))
 }
 
-/// The identity lock of the content store at `root`, held shared for as
-/// long as a `Store` on it is open. It waits while a `clean` holds it.
 pub(super) fn hold(root: &Path) -> io::Result<fs::File> {
     let path = beside(root, LOCK)?;
     let file = identity(&path)?;
@@ -565,23 +457,8 @@ fn identity(path: &Path) -> io::Result<fs::File> {
     .open(path)
 }
 
-/// Claim the root of `store` when it is claimable (`Owned::Claimable`):
-/// discard replaceable entries except `tmp` and a Buck2 bootstrap cache,
-/// then write `FORMAT`, recording the configured capacity
-/// (`configured_capacity`). That is what a store root is before its first
-/// open finishes, whether the open is running or was killed, what a crash
-/// leaves when it loses or empties `FORMAT`, and what a root of an older
-/// store format is: its next open rebuilds it. An explicit `--store` naming
-/// a directory of the user's own files is never claimed, so `clean` never
-/// retires it.
-///
-/// `FORMAT` is a cache claim, not a durable name: nothing reader-trusted
-/// rests on it surviving a crash, since a lost or empty one re-claims the
-/// store, so it is written without a sync (docs/spec/launch.md "Durable
-/// publication": the driver's caches never sync). Openers claim under an
-/// exclusive lock on the root directory and look again under it, so a
-/// second claimer never discards what the first published. `FORMAT` goes
-/// last: an open killed while claiming leaves a claimable root.
+/// `FORMAT` is a cache claim written without sync, published last under an
+/// exclusive root lock so a killed claim stays claimable.
 pub(super) fn claim(store: &Store) -> io::Result<()> {
     let root = store.root();
     if !matches!(owned(root)?, Owned::Claimable) {
@@ -613,28 +490,14 @@ pub(super) fn claim(store: &Store) -> io::Result<()> {
     publish_format(store, configured_capacity()?)
 }
 
-/// What a directory is to the store that names it.
 enum Owned {
     Absent,
-    /// A store root: `FORMAT` holds the store format and the capacity the
-    /// root records. `shed` removes dead names outside `ENTRIES`.
     Claimed(u64),
-    /// Nothing but store entries (and a Buck2 bootstrap cache), and
-    /// `FORMAT` is absent, an empty regular file, or a regular file naming
-    /// an older store format: an open killed before publishing `FORMAT`, an
-    /// un-synced write whose data block a crash lost, or a store of an older
-    /// format, which the next open claims (`claim`), rebuilding it.
     Claimable,
-    /// Not a store root, and why: not a directory, a symlink, a `FORMAT`
-    /// that is not a regular file or holds non-empty bytes that are no
-    /// store format, or, without the current `FORMAT`, an entry that is not
-    /// a store entry.
     Foreign(String),
 }
 
 impl Owned {
-    /// Whether `clean` or `gc` (`verb`) acts on it; a foreign tree is
-    /// refused.
     fn ours(self, root: &Path, verb: &str) -> io::Result<bool> {
         match self {
             Owned::Absent => Ok(false),
@@ -658,7 +521,6 @@ fn owned(root: &Path) -> io::Result<Owned> {
         Ok(_) => {}
     }
     let format = root.join("FORMAT");
-    // `None` when `FORMAT` is there but is not a regular file.
     let held = match fs::symlink_metadata(&format) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Some(Vec::new()),
         Ok(meta) if meta.is_file() => {
@@ -696,8 +558,6 @@ fn owned(root: &Path) -> io::Result<Owned> {
         ));
     }
     match held {
-        // Absent (open killed before writing `FORMAT`), empty (un-synced
-        // write lost its data block on crash), or another store format.
         Some(held)
             if held.is_empty()
                 || format_version(&held).is_some_and(|(version, _)| version < FORMAT_VERSION) =>
@@ -711,18 +571,6 @@ fn owned(root: &Path) -> io::Result<Owned> {
     }
 }
 
-/// Remove the compiler store at `root`, only when `root` is a store: a
-/// directory, not a symlink, whose `FORMAT` is a regular file holding the
-/// store format (`Owned::Claimed`), or whose every entry is a store entry
-/// (`ENTRIES`) and whose `FORMAT` is absent or an empty regular file
-/// (`Owned::Claimable`). Refuse a root containing the Buck2 bootstrap cache,
-/// which `clean` cannot retire without invalidating its paths.
-///
-/// `clean` takes the store's identity lock exclusive and refuses while any
-/// process holds the store open, a resident compiler included. Under the
-/// lock it first finishes a killed clean's trash, then renames the root to
-/// the trash and deletes it there, `FORMAT` last. When reports are present
-/// their paths must not move: remove the other entries in place instead.
 pub fn clean(root: &Path) -> io::Result<()> {
     match retire(root)? {
         Some(lock) => finish(root, &lock),
@@ -730,10 +578,6 @@ pub fn clean(root: &Path) -> io::Result<()> {
     }
 }
 
-/// Check the store at `root` and, when it or a killed clean's trash is
-/// there to remove, take its identity lock exclusive; refuse while any
-/// process holds it open. Nothing is touched before the check, the lock
-/// file included.
 fn retire(root: &Path) -> io::Result<Option<fs::File>> {
     let trash = beside(root, TRASH)?;
     let (root_ours, trash_ours) = (
@@ -755,8 +599,6 @@ fn retire(root: &Path) -> io::Result<Option<fs::File>> {
     Ok(Some(lock))
 }
 
-/// Under the identity lock (`retire`), finish a killed clean's trash, then
-/// rename the root to the trash and delete it there.
 fn finish(root: &Path, _lock: &fs::File) -> io::Result<()> {
     let trash = beside(root, TRASH)?;
     // No store is open, so neither name can change under us.
@@ -788,11 +630,6 @@ fn finish(root: &Path, _lock: &fs::File) -> io::Result<()> {
     Ok(())
 }
 
-/// `hirsel cache clean` over every directory of the user cache
-/// (`CacheDir`). Each is checked before any is touched, so a refusal
-/// changes nothing anywhere. Then the store goes (`clean`), and every
-/// fetched package and guest archive; each registry's verified state stays,
-/// as what the package store trusts, and is bounded (`registry_fetch`).
 pub fn clean_cache() -> io::Result<()> {
     use hirsel_config_schema::user_config::CacheDir;
     let mut store = None;
@@ -824,17 +661,12 @@ pub fn clean_cache() -> io::Result<()> {
     Ok(())
 }
 
-/// What `clean` does with an entry of a cache directory.
 enum Entry {
     Remove,
     Keep,
-    /// Not an entry Hirsel writes there: this path.
     Foreign(PathBuf),
 }
 
-/// A package store entry: sources (`<2 hex>/<62 hex>`), git commit records
-/// (`git/<64 hex>`) and archives (`<64 hex>`) go, as does a write a killed
-/// process left (`.tmp*`); each registry's state (`registry`) stays.
 fn package_entry(path: &Path, name: &str, meta: &fs::Metadata) -> io::Result<Entry> {
     Ok(match name {
         "registry" if meta.is_dir() => Entry::Keep,
@@ -845,7 +677,6 @@ fn package_entry(path: &Path, name: &str, meta: &fs::Metadata) -> io::Result<Ent
     })
 }
 
-/// A guest archive (`<64 hex>`) or a write a killed process left.
 fn archive_entry(path: &Path, name: &str, meta: &fs::Metadata) -> io::Result<Entry> {
     Ok(match (hex(name, 64) || temporary(name)) && meta.is_file() {
         true => Entry::Remove,
@@ -853,13 +684,10 @@ fn archive_entry(path: &Path, name: &str, meta: &fs::Metadata) -> io::Result<Ent
     })
 }
 
-/// A file an atomic write staged beside its target (`tempfile`'s name).
 fn temporary(name: &str) -> bool {
     name.starts_with(".tmp")
 }
 
-/// `Remove` when `directory` holds only regular files that are `named` or
-/// temporaries, else the first that is not.
 fn files_only(directory: &Path, named: impl Fn(&str) -> bool) -> io::Result<Entry> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
@@ -875,8 +703,6 @@ fn files_only(directory: &Path, named: impl Fn(&str) -> bool) -> io::Result<Entr
     Ok(Entry::Remove)
 }
 
-/// The entries `clean` removes from the cache directory `directory`, or a
-/// refusal naming the first that is not an entry Hirsel writes there.
 fn removable(
     directory: &Path,
     entry: fn(&Path, &str, &fs::Metadata) -> io::Result<Entry>,
@@ -914,10 +740,6 @@ fn removable(
     Ok(removable)
 }
 
-/// Remove `entries` of `directory`, then `directory` once nothing it keeps
-/// is left. Each file in them is whole (written aside and renamed into
-/// place), so a clean killed part way leaves fewer files, never a damaged
-/// one, and a file a concurrent write adds stays.
 fn remove(directory: &Path, entries: Vec<PathBuf>) -> io::Result<()> {
     let tolerated = |result: io::Result<()>| match result {
         Err(e)
@@ -946,8 +768,6 @@ fn remove(directory: &Path, entries: Vec<PathBuf>) -> io::Result<()> {
     tolerated(fs::remove_dir(directory))
 }
 
-/// Delete the trash `owned` accepted: every entry, then `FORMAT`, then the
-/// directory.
 fn discard(trash: &Path) -> io::Result<()> {
     let mut names = fs::read_dir(trash)?
         .map(|entry| entry.map(|entry| entry.file_name()))
@@ -967,9 +787,6 @@ fn discard(trash: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 thread_local! {
-    /// Test kill points: the number of `step`s this thread's store open,
-    /// claim and clean pass before the next one fails, as a killed process
-    /// would stop there. Each failure releases what a kill releases.
     pub(crate) static KILL_AFTER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 

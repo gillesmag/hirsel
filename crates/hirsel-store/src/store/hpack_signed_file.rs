@@ -4,8 +4,6 @@ use super::{
     index_start, io, valid_index_range,
 };
 
-/// A signed pack on disk. Keep its authenticated index and read each payload
-/// from the same descriptor into owned bytes before handing it to a consumer.
 pub struct SignedFile {
     file: File,
     index: Pack,
@@ -48,7 +46,6 @@ impl SignedFile {
         Ok(Self { file, index })
     }
 
-    /// The index length and root to record in the producer's trusted registration.
     pub fn selection(file: &File) -> io::Result<(u64, [u8; 32])> {
         use std::os::unix::fs::FileExt;
         let len = file.metadata()?.len();

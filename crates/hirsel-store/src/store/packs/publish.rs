@@ -1,4 +1,3 @@
-//! Writing a pack into a generation.
 use super::super::hpack::verified::{self, FileId};
 use super::super::hpack::{Pack, Put};
 use super::{Entry, Listed, Packs, SUFFIX, TMP, make_dir, stamp};
@@ -7,11 +6,7 @@ use std::io;
 use std::time::SystemTime;
 
 impl Packs {
-    /// Write one pack to the active generation and return that generation and
-    /// the pack's allocated bytes. This process maps the pack before any
-    /// other can retire its generation, so what it published stays readable
-    /// to it until it settles, as what it read does (`list_packs`): a staged
-    /// link reads objects its pre-emission committed long before.
+    /// Maps the pack before another process can retire its generation.
     pub(super) fn publish_pack(&mut self, entries: Vec<Put<Entry>>) -> io::Result<(u64, u64)> {
         make_dir(&self.root.join(TMP))?;
         let active = match self.generations()?.last() {
@@ -37,10 +32,6 @@ impl Packs {
         Ok((active, allocated))
     }
 
-    /// Write `entries` as the pack `stamp` of `generation`, returning its
-    /// allocated bytes and, when `map`, the pack mapped before it is renamed
-    /// in. A generation removed meanwhile drops the pack from the store, a
-    /// cache, but not from the mapping.
     pub(super) fn write(
         &self,
         generation: u64,

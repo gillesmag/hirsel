@@ -1,12 +1,3 @@
-// Edge Front HTTPS (H2 + optional H3) static-asset server for tools/tests/edge_latency_gate.py.
-// Runs runner.serve_edge_https (TLS 1.3, ALPN ["h2", "http/1.1"]) and, when invoked with
-// protocol `h3`, mounts runner.serve_edge_h3 (1189b64c) on the exact same IP:port over UDP,
-// sharing one Edge, FrontDirectory, and assets.from_dir Place router.
-//
-// Usage: edge-latency-serve [BIND_IP [h2|h3]]
-// Directory grants, in order: assets_dir, meta_dir.
-// Writes `leaf.der` into meta_dir before printing `listening <port>` so Chromium can trust
-// the fixture leaf via `--ignore-certificate-errors-spki-list` with HTTP cache and QUIC intact.
 fn log(out: Stdout, take line: String) -> Result[(), ()] waits {
     let mut l = take line
     string.push(mut l, "\n")
@@ -217,7 +208,6 @@ fn want_h3(a: Args) -> bool {
     }
 }
 
-// Serves until killed; writes `leaf.der` into meta_dir and `listening <port>` to stdout.
 pub fn serve(
     a: Args,
     n: Net,

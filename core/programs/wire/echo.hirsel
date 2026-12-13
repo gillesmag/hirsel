@@ -1,5 +1,3 @@
-// Protocol-only echo endpoint. The runner's binary-only policy and Hello
-// admission are layered above wsock by its session owner.
 type Notice: send =
     Frame(std.websocket.Event, u64)
     | Timer(std.wsock.Due, u64)
@@ -336,7 +334,6 @@ pub fn idle_probe(
     serve(n, clock, tasks, out, config)
 }
 
-// Used by the same wire harness against an independent RFC 6455 peer.
 pub fn client_probe(
     n: Net,
     clock: Clock,

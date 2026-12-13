@@ -1,24 +1,13 @@
-//! A pack's `AUTH` section: the entries `(algorithm, key id, authenticator)`
-//! that vouch for its root, a store's Mac or every co-signer's signature.
 use super::{ALIGN, Key, LOCAL, padded};
 use std::io;
 
-/// Authenticator 1: HMAC-SHA256 of the root under the store key.
 pub(super) const MAC: u8 = 1;
-/// Authenticator 2: an Ed25519 signature over `SIGNED ‖ root`.
 const ED25519: u8 = 2;
-/// Authenticator 3: an ML-DSA-87 signature over `SIGNED ‖ root`. Reserved
-/// for G-23: no reader takes it yet.
 #[cfg_attr(not(test), expect(dead_code, reason = "reserved for G-23"))]
 pub(crate) const ML_DSA_87: u8 = 3;
-/// An `AUTH` entry's fixed part: algorithm, key id and length.
 pub(super) const AUTH_ENTRY: usize = 48;
-/// The domain a signed pack's signature covers before its root.
 const SIGNED: &[u8] = b"hirsel.pack.v2\0";
 
-/// A public key that may sign a depot pack, named in `AUTH` by its
-/// algorithm and key id. ML-DSA-87 has no verifier until G-23 adds one, so
-/// no reader requires it and every pack carrying it is refused.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Verifier<'a> {
     Ed25519(&'a [u8; 32]),
@@ -31,7 +20,6 @@ impl Verifier<'_> {
         }
     }
 
-    /// The key id `AUTH` names it by: an Ed25519 key is its own id.
     pub(super) fn key_id(self) -> [u8; 32] {
         match self {
             Self::Ed25519(public) => *public,
@@ -47,16 +35,12 @@ impl Verifier<'_> {
     }
 }
 
-/// One `AUTH` entry: its algorithm, key id and authenticator.
 pub(super) struct Authenticator<'a> {
     pub(super) algorithm: u8,
     pub(super) key_id: [u8; 32],
     pub(super) bytes: &'a [u8],
 }
 
-/// The entries of an `AUTH` section, or `None` unless it is canonical: at
-/// least one entry, strictly sorted by algorithm then key id, zero padding,
-/// and no byte after the last entry.
 pub(super) fn authenticators(auth: &[u8]) -> Option<Vec<Authenticator<'_>>> {
     let fixed = auth.get(..8)?;
     let count = u32::from_le_bytes(fixed[..4].try_into().unwrap());
@@ -94,7 +78,6 @@ pub(super) fn authenticators(auth: &[u8]) -> Option<Vec<Authenticator<'_>>> {
     (at == auth.len()).then_some(entries)
 }
 
-/// Encode `entries`, sorted here, as an `AUTH` section.
 pub(super) fn auth_section(mut entries: Vec<(u8, [u8; 32], Vec<u8>)>) -> io::Result<Vec<u8>> {
     entries.sort_by_key(|entry| (entry.0, entry.1));
     if entries.is_empty()
@@ -128,27 +111,21 @@ pub(super) fn auth_section(mut entries: Vec<(u8, [u8; 32], Vec<u8>)>) -> io::Res
     Ok(auth)
 }
 
-/// What a signed pack's signature covers.
 pub(crate) fn signed_message(root: &[u8; 32]) -> Vec<u8> {
     [SIGNED, &root[..]].concat()
 }
 
-/// One key's signature on a pack being written: the key, and how to sign
-/// `signed_message(root)` with it.
 pub struct Cosign<'a> {
     pub key: Verifier<'a>,
     pub sign: &'a dyn Fn(&[u8]) -> io::Result<Vec<u8>>,
 }
 
-/// How a pack being written is sealed: under this store's key, or by each
-/// listed key's signature over `signed_message(root)`.
 pub enum Seal<'a> {
     Mac(&'a Key),
     Signed(&'a [Cosign<'a>]),
 }
 
 impl Seal<'_> {
-    /// The `AUTH` section vouching for `root`.
     pub(super) fn auth(&self, root: &[u8; 32]) -> io::Result<Vec<u8>> {
         let entries = match self {
             Self::Mac(key) => vec![(MAC, LOCAL, key.sign(root).to_vec())],

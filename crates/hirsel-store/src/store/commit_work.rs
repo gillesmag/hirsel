@@ -1,4 +1,3 @@
-//! Physical local pack work during a compiler cache commit.
 use super::{hpack, packs::Entry};
 use serde::Serialize;
 use std::{cell::Cell, fs::File, io};
@@ -19,7 +18,6 @@ pub fn enabled() -> bool {
     std::env::var_os("HIRSEL_TRACE_BUILD_COMMIT").is_some_and(|value| value == "1")
 }
 
-/// Observe the pack writes and syncs made by one commit on this thread.
 pub fn observe_commit<T>(commit: impl FnOnce() -> T) -> (T, CommitWork) {
     struct Restore(Option<CommitWork>);
     impl Drop for Restore {

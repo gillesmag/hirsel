@@ -1,5 +1,3 @@
-//! Installed Store retain receiver. Candidate bytes end at CAC-2, before any
-//! Store open or guest argument construction.
 #![doc(hidden)]
 // The host adapters reach the runtime through its link contracts.
 extern crate hirsel_core_rt as _;
@@ -44,8 +42,6 @@ struct Invocation<'a> {
 // root task (and its parked frames) and joins before reading the hold.
 static RUN: AtomicPtr<Invocation<'static>> = AtomicPtr::new(ptr::null_mut());
 
-/// Run the private receiver in the single-purpose, statically linked helper.
-///
 /// # Safety
 /// Only call at single-threaded process startup. The adapter and layout must
 /// come from the same checked host link for the fixed Store retain signature.

@@ -1,4 +1,3 @@
-//! Report custody is independent of the evictable test pass cache.
 use super::{Usage, allocated, hex, hold, unlink};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
@@ -8,7 +7,6 @@ use std::path::{Path, PathBuf};
 pub(super) const DIRECTORY: &str = "test-reports";
 const STAGED: &str = ".staged-";
 
-/// Locks the invocation's report until all its paths have been handed back.
 pub struct TestReport {
     path: PathBuf,
     _active: File,
@@ -82,8 +80,6 @@ pub struct ReportCollection {
     pub active: Usage,
 }
 
-/// Only explicit report GC releases the immutable tapes. A crashed process
-/// leaves the directory and files but not its lock.
 pub fn gc_test_reports(root: &Path) -> io::Result<ReportCollection> {
     let parent = root.join(DIRECTORY);
     let directory = match private_directory(&parent) {
