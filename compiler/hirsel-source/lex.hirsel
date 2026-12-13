@@ -52,6 +52,18 @@ pub const DOC: u8 = 12
 
 pub const RAW_LINE: u8 = 13
 
+/// Source text only: a string's text through the `\(` that opens its first field.
+pub const FORMAT_START: u8 = 14
+
+/// From the `)` that closes a field through the `\(` that opens the next one.
+pub const FORMAT_MIDDLE: u8 = 15
+
+/// From the `)` that closes the last field through the closing quote.
+pub const FORMAT_END: u8 = 16
+
+/// A field's `:` and the specification after it, up to its closing `)`.
+pub const FORMAT_SPEC: u8 = 17
+
 pub const LPAREN: u8 = 20
 
 pub const RPAREN: u8 = 21
@@ -533,15 +545,31 @@ fn escape(src: Bytes, from: u64, in_bytes: bool) -> Result[u64, Refusal] {
 
 // A quoted string or byte string. `from` is the opening quote.
 fn quoted(src: Bytes, start: u64, from: u64, in_bytes: bool) -> Result[u64, Refusal] {
+    let (stop, _) = fragment(src, start, from, in_bytes, false)?
+    Ok(stop)
+}
+
+// A quoted literal or one piece of an interpolated string, from the byte after `from`.
+// With `holes`, a `\(` outside bytes ends the piece; the flag says whether it did.
+fn fragment(
+    src: Bytes,
+    start: u64,
+    from: u64,
+    in_bytes: bool,
+    holes: bool,
+) -> Result[(u64, bool), Refusal] {
     let n = list.len(src)
     let mut i = from + 1
     while i < n {
         let b = src[i]
         if b == b'"' {
-            return Ok(i + 1)
+            return Ok((i + 1, false))
         }
         if b == b'\n' || b == b'\r' {
             break
+        }
+        if holes && !in_bytes && b == b'\\' && at(src, i + 1) == b'(' {
+            return Ok((i + 2, true))
         }
         if b == b'\\' {
             i = escape(src, i, in_bytes)?
@@ -875,6 +903,58 @@ fn label_end(src: Bytes, i: u64) -> Option[u64] {
 /// lines stay in the table; an EOF row closes it. `max_bytes` bounds the input before any
 /// offset is narrowed to 32 bits.
 pub fn scan(src: Bytes, max_bytes: u64) -> Result[List[Token], Refusal] {
+    tokens(src, max_bytes, false)
+}
+
+/// Tokenize source text as `scan` does, except that a string's `\(` opens a field: the
+/// string splits into FORMAT_START, FORMAT_MIDDLE and FORMAT_END pieces around the
+/// field's tokens, a depth-zero `:` in a field starts its FORMAT_SPEC, and every field
+/// closes on its line.
+pub fn scan_source(src: Bytes, max_bytes: u64) -> Result[List[Token], Refusal] {
+    tokens(src, max_bytes, true)
+}
+
+// Whether the punctuation kind opens or closes a nesting level.
+fn opens(k: u8) -> bool {
+    k == LPAREN || k == LBRACKET || k == LBRACE
+}
+
+fn closes(k: u8) -> bool {
+    k == RPAREN || k == RBRACKET || k == RBRACE
+}
+
+// A field's specification from its `:` up to the `)` that closes the field.
+fn format_spec(src: Bytes, start: u64, field: u64) -> Result[u64, Refusal] {
+    let n = list.len(src)
+    let mut i = start + 1
+    while i < n {
+        let b = src[i]
+        if b == b')' {
+            return Ok(i)
+        }
+        if b == b'"' || b == b'\n' || b == b'\r' || (b == b'/' && at(src, i + 1) == b'/') {
+            break
+        }
+        let (c, w) = scalar(src, i)
+        if bidi(c) {
+            return Error(refusal(BIDI_CONTROL, i, i + w))
+        }
+        i += w
+    }
+    Error(refusal(UNTERMINATED, field, field + 2))
+}
+
+// Refuses the innermost field still open at a line end.
+fn closed(fields: List[u64]) -> Result[(), Refusal] {
+    let n = list.len(fields)
+    if n == 0 {
+        return Ok(())
+    }
+    let open = fields[n - 1]
+    Error(refusal(UNTERMINATED, open, open + 2))
+}
+
+fn tokens(src: Bytes, max_bytes: u64, source: bool) -> Result[List[Token], Refusal] {
     let n = list.len(src)
     if n > max_bytes || n > 4294967295 {
         return Error(Refusal(code: TOO_LARGE, span: Span(start: 0, len: 0)))
@@ -883,6 +963,9 @@ pub fn scan(src: Bytes, max_bytes: u64) -> Result[List[Token], Refusal] {
         return Error(Refusal(code: INVALID_UTF8, span: bad))
     }
     let mut tokens: List[Token] = list.new()
+    // The open fields of the current line: where each `\(` starts and its nesting depth.
+    let mut fields: List[u64] = list.new()
+    let mut depths: List[u64] = list.new()
     let mut i = 0u64
     let mut newline = false
     let mut previous = EOF
@@ -891,24 +974,46 @@ pub fn scan(src: Bytes, max_bytes: u64) -> Result[List[Token], Refusal] {
             let b = src[i]
             if b == b' ' || b == b'\t' {
                 i += 1
-            } else if b == b'\n' {
-                i += 1
-                newline = true
-            } else if b == b'\r' && at(src, i + 1) == b'\n' {
-                i += 2
+            } else if b == b'\n' || (b == b'\r' && at(src, i + 1) == b'\n') {
+                closed(fields)?
+                i += if b == b'\n' {
+                    1
+                } else {
+                    2
+                }
                 newline = true
             } else {
                 break
             }
         }
         if i == n {
+            closed(fields)?
             list.push(mut tokens, Token(kind: EOF, span: span(n, n)))
             return Ok(take tokens)
         }
         let start = i
         let b = src[i]
         let mut kind = OPERATOR
-        if letter(b) {
+        let level = list.len(depths)
+        let bare = level > 0 && depths[level - 1] == 0
+        if bare && b == b')' {
+            let (stop, more) = fragment(src, start, i, false, true)?
+            list.truncate(mut fields, level - 1)
+            list.truncate(mut depths, level - 1)
+            if more {
+                list.push(mut fields, stop - 2)
+                list.push(mut depths, 0)
+            }
+            kind = if more {
+                FORMAT_MIDDLE
+            } else {
+                FORMAT_END
+            }
+            i = stop
+        } else if bare && b == b':' && at(src, i + 1) != b':' && previous != LABEL {
+            kind = FORMAT_SPEC
+            i = format_spec(src, start, fields[level - 1])?
+        } else if letter(b) {
             if b == b'x' && at(src, i + 1) == b'"' {
                 kind = BYTES
                 i = hex_bytes(src, start)?
@@ -965,8 +1070,17 @@ pub fn scan(src: Bytes, max_bytes: u64) -> Result[List[Token], Refusal] {
             kind = RAW_LINE
             i = line_end(src, i + 2)?
         } else if b == b'"' {
-            kind = STRING
-            i = quoted(src, start, i, false)?
+            let (stop, more) = fragment(src, start, i, false, source)?
+            if more {
+                list.push(mut fields, stop - 2)
+                list.push(mut depths, 0)
+            }
+            kind = if more {
+                FORMAT_START
+            } else {
+                STRING
+            }
+            i = stop
         } else if b == b'\'' && label_end(src, i) != None {
             let Some(stop) = label_end(src, i) else {
                 return Error(refusal(BAD_CHARACTER, start, i))
@@ -983,6 +1097,13 @@ pub fn scan(src: Bytes, max_bytes: u64) -> Result[List[Token], Refusal] {
         } else {
             match punctuation(src, i) {
                 Some((k, w)) => {
+                    if level > 0 {
+                        if opens(k) {
+                            depths[level - 1] += 1
+                        } else if closes(k) && depths[level - 1] > 0 {
+                            depths[level - 1] -= 1
+                        }
+                    }
                     kind = k
                     i += w
                 },

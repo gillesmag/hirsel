@@ -9,9 +9,21 @@ fn show(r: Refusal) -> String {
     "refused code \(r.code) at \(r.span.start)+\(r.span.len)"
 }
 
+fn lexed(text: String, source: bool) -> Result[List[Token], Refusal] {
+    if source {
+        scan_source(bytes_of(text), 1048576)
+    } else {
+        scan(bytes_of(text), 1048576)
+    }
+}
+
 // The scan of `text` must refuse with `code` at [start, start + len).
 fn refuses(text: String, code: u8, start: u32, len: u32) -> Result[(), String] {
-    match scan(bytes_of(text), 1048576) {
+    refuses_in(false, text, code, start, len)
+}
+
+fn refuses_in(source: bool, text: String, code: u8, start: u32, len: u32) -> Result[(), String] {
+    match lexed(text, source) {
         Ok(_) => Error("accepted: \(text)"),
         Error(r) => if r.code == code && r.span.start == start && r.span.len == len {
             Ok(())
@@ -23,7 +35,11 @@ fn refuses(text: String, code: u8, start: u32, len: u32) -> Result[(), String] {
 
 // The scan of `text` must give these kinds, each with its (start, len), then EOF.
 fn kinds(text: String, want: List[(u8, u32, u32)]) -> Result[(), String] {
-    let tokens = match scan(bytes_of(text), 1048576) {
+    kinds_in(false, text, want)
+}
+
+fn kinds_in(source: bool, text: String, want: List[(u8, u32, u32)]) -> Result[(), String] {
+    let tokens = match lexed(text, source) {
         Ok(t) => t,
         Error(r) => return Error(show(r)),
     }
@@ -193,6 +209,7 @@ fn escapes_follow_their_literal() -> Result[(), String] {
     refuses("\"\\u{1234567}\"", BAD_ESCAPE, 1, 11)?
     refuses("\"\\q\"", BAD_ESCAPE, 1, 2)?
     refuses("\"\\(x)\"", BAD_ESCAPE, 1, 2)?
+    refuses_in(true, "b\"\\(x)\"", BAD_ESCAPE, 2, 2)?
     refuses("b\"\\u{41}\"", BAD_ESCAPE, 2, 6)?
     refuses("\"a\tb\"", FORBIDDEN_CHARACTER, 2, 1)?
     refuses("b\"é\"", FORBIDDEN_CHARACTER, 2, 2)?
@@ -303,5 +320,51 @@ fn decode_bound_is_exact() -> Result[(), String] {
     if decode(src, tokens[0], mut over, 3) {
         return Error(("over-budget decode accepted"))
     }
+    Ok(())
+}
+
+/// bug: Source text splits an interpolated string at the wrong byte, closes a field on a
+/// nested or path token, or lets a field run past its line.
+/// oracle: the source lexer's format fields: `\(` opens a field outside bytes, the
+/// field's depth-zero `)` resumes the string and its depth-zero `:` (not `::`) starts the
+/// specification, and every field closes on its own line.
+@test
+fn source_strings_split_at_their_fields() -> Result[(), String] {
+    kinds_in(true, "\"a\\(x)b\"", [(FORMAT_START, 0, 4), (IDENT, 4, 1), (FORMAT_END, 5, 3)])?
+    kinds_in(
+        true,
+        "\"\\(f(x):>4)-\\(y)\"",
+        [
+            (FORMAT_START, 0, 3),
+            (IDENT, 3, 1),
+            (LPAREN, 4, 1),
+            (IDENT, 5, 1),
+            (RPAREN, 6, 1),
+            (FORMAT_SPEC, 7, 3),
+            (FORMAT_MIDDLE, 10, 4),
+            (IDENT, 14, 1),
+            (FORMAT_END, 15, 2),
+        ],
+    )?
+    kinds_in(
+        true,
+        "\"\\(\"i\\(n)\")\"",
+        [
+            (FORMAT_START, 0, 3),
+            (FORMAT_START, 3, 4),
+            (IDENT, 7, 1),
+            (FORMAT_END, 8, 2),
+            (FORMAT_END, 10, 2),
+        ],
+    )?
+    kinds_in(
+        true,
+        "\"\\(a::b)\"",
+        [(FORMAT_START, 0, 3), (IDENT, 3, 1), (OPERATOR, 4, 2), (IDENT, 6, 1), (FORMAT_END, 7, 2)],
+    )?
+    kinds_in(true, "\"plain\"", [(STRING, 0, 7)])?
+    refuses_in(true, "\"\\(x\n)\"", UNTERMINATED, 1, 2)?
+    refuses_in(true, "\"\\(x", UNTERMINATED, 1, 2)?
+    refuses_in(true, "\"\\(x:4\"", UNTERMINATED, 1, 2)?
     Ok(())
 }

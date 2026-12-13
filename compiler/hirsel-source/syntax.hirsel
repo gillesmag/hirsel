@@ -611,7 +611,7 @@ fn function(mut p: Parser, public: bool) -> Result[Function, Fault] {
 /// Read one source file of plain functions. Refuses the first lexical or syntax error
 /// at its byte span, or nesting past MAX_DEPTH.
 pub fn read(take source: Bytes, max_bytes: u64) -> Result[Module, Fault] {
-    let all = match lex.scan(source, max_bytes) {
+    let all = match lex.scan_source(source, max_bytes) {
         Ok(t) => t,
         Error(r) => return Error(Lexical(r)),
     }
