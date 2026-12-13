@@ -475,6 +475,7 @@ pkg_v1.Package(
             ("bucket_stream_exit_laws.hirsel", "store"),
             ("bucket_stream_park_laws.hirsel", "store"),
             ("object_cut_laws.hirsel", "store"),
+            ("object_prepared_install_laws.hirsel", "store"),
             ("object_journal_laws.hirsel", "store"),
             ("store_large_commit_laws.hirsel", "store"),
             ("store_reclaim_laws.hirsel", "store"),
