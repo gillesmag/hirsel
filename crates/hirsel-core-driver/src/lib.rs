@@ -542,6 +542,7 @@ impl Driver {
                 &modules,
                 &resolutions,
                 shape,
+                reuse::forward_environments(&resolution_inputs, compiler, self.schema_limits)?,
                 dev.as_mut().map(|(build, _)| {
                     (
                         &mut build.session.rows,
@@ -549,8 +550,7 @@ impl Driver {
                         parse_keys.as_slice(),
                     )
                 }),
-                image_directory.as_ref().map(|i| &*i.headers),
-                image_directory.as_ref().map(|i| &i.anchors),
+                image_directory.as_deref(),
             )
         };
         let mut keys = if MEASURE {

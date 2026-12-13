@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock, RwLock};
 /// - the names it resolves, their header closures, the core prelude's and those of
 ///   std's structural codec makers (`signatures`), and its lookups outside the item
 ///   (`lookups`);
-/// - the compiler, core and package namespaces (`environment`);
+/// - the checker policy, targets and forward package namespaces (`environment`);
 /// - and one field per form whose lowering reads beyond its resolved names,
 ///   present only for bodies that name that form: `siblings`.
 ///
@@ -259,7 +259,7 @@ fn prelude(index: &NameIndex) -> Vec<usize> {
 pub(crate) struct Keys {
     pub(crate) headers: Headers,
     changed: Option<invalidation::Changed>,
-    environment: ContentHash,
+    environments: BTreeMap<PackageId, ContentHash>,
     // One identity digest per definition, module and package a request's keys
     // name; see `definition_identity`, `module_identity`, `package_identity`.
     definitions: Demand<ContentHash>,
@@ -396,38 +396,91 @@ impl Siblings {
     }
 }
 
+/// The forward bindings of one package. Resolution supplies an Open binding
+/// here just like a closed alias, as an alias and a stable target PackageId.
+/// Program selection, grants and incoming authority ceilings do not introduce
+/// reverse dependencies. Admission checks them against the current reach.
+fn namespace(package: &PackageManifest) -> impl Serialize + '_ {
+    (
+        &package.package,
+        &package.dependencies,
+        package.namespace.as_ref().map(|n| {
+            (
+                &n.version,
+                &n.aliases,
+                n.published_sources,
+                n.foreign,
+                n.stated_loops,
+                &n.test_aliases,
+            )
+        }),
+        package.toolchain,
+        package.comptime.policy(),
+    )
+}
+
+/// Whole-request identity for snapshots, declarations and reach. Equal shape
+/// permits skipping body key derivation. A shape miss still probes each body
+/// by its own forward environment and observed signature and lookup rows.
 pub fn environment(
     inputs: &CorpusManifest,
     compiler: ContentHash,
     schema: hirsel_data::SchemaLimits,
 ) -> io::Result<ContentHash> {
-    let mut namespaces: Vec<_> = inputs
-        .packages
-        .iter()
-        .map(|package| {
-            (
-                &package.package,
-                &package.dependencies,
-                package.namespace.as_ref().map(|n| {
-                    (
-                        &n.version,
-                        &n.aliases,
-                        n.published_sources,
-                        n.foreign,
-                        n.stated_loops,
-                        &n.test_aliases,
-                    )
-                }),
-                package.toolchain,
-                package.comptime.policy(),
-            )
-        })
-        .collect();
-    namespaces.sort_by_key(|p| p.0);
+    let mut packages: Vec<_> = inputs.packages.iter().collect();
+    packages.sort_by_key(|p| &p.package);
+    let namespaces: Vec<_> = packages.into_iter().map(namespace).collect();
     Ok(ContentHash::of_parts(
         "hirsel.core-environment.v1",
         [&encode(&(compiler, &inputs.core, namespaces, schema))?[..]],
     ))
+}
+
+/// Hash each manifest once. Include only outgoing bindings and implicit core
+/// in a source package's closure. A visited set also handles cyclic explicit
+/// source inputs. Neither discovery order nor image-local indices enter a key.
+pub(super) fn forward_environments(
+    inputs: &CorpusManifest,
+    compiler: ContentHash,
+    schema: hirsel_data::SchemaLimits,
+) -> io::Result<BTreeMap<PackageId, ContentHash>> {
+    // Checking retains branches for all build targets. Reach selects the
+    // concrete target later, independently of the compiler host.
+    let targets = hirsel_core_layout::BuildTarget::ALL.map(|t| t.triple());
+    let policy = encode(&(compiler, &inputs.core, targets, schema))?;
+    let mut rows = BTreeMap::new();
+    for p in &inputs.packages {
+        let hash =
+            ContentHash::of_parts("hirsel.package-namespace.v1", [&encode(&namespace(p))?[..]]);
+        rows.entry(&p.package)
+            .or_insert_with(Vec::new)
+            .push((hash, &p.dependencies));
+    }
+    let mut environments = BTreeMap::new();
+    for p in inputs.packages.iter().filter(|p| !p.sources.is_empty()) {
+        let mut pending = vec![&p.package, &inputs.core];
+        let mut seen = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if seen.insert(id)
+                && let Some(entries) = rows.get(id)
+            {
+                for (_, deps) in entries {
+                    pending.extend(deps.iter());
+                }
+            }
+        }
+        let hashes = seen
+            .into_iter()
+            .filter_map(|id| rows.get(id))
+            .flatten()
+            .map(|(hash, _)| &hash.0[..]);
+        let hash = ContentHash::of_parts(
+            "hirsel.body-environment.v1",
+            std::iter::once(&policy[..]).chain(hashes),
+        );
+        environments.insert(p.package.clone(), hash);
+    }
+    Ok(environments)
 }
 
 mod shape;
@@ -449,7 +502,7 @@ impl Keys {
         Self {
             headers,
             changed: None,
-            environment: ContentHash::default(),
+            environments: BTreeMap::new(),
             anchors: Default::default(),
             definitions: Demand::new(index.definitions.base_len(), index.definitions.len()),
             modules,
@@ -846,11 +899,18 @@ impl Keys {
         }
         siblings.sort_unstable();
         siblings.dedup();
+        let environment = self.environments.get(&path.0.package).ok_or_else(|| {
+            io::Error::other(format!("missing forward environment for body `{path}`"))
+        })?;
         Ok(DefinitionKey {
             body: self.dependency(index, own.0 as usize)?.source,
             signatures,
             lookups,
-            environment: self.environment,
+            environment: if tests {
+                ContentHash::of_parts("hirsel.test-source.v1", [&environment.0[..]])
+            } else {
+                *environment
+            },
             // One callee's hash is its own; several are hashed together.
             siblings: match siblings[..] {
                 [] => None,

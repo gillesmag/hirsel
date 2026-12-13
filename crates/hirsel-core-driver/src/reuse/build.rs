@@ -18,9 +18,9 @@ impl Keys {
         modules: &[ModuleInput],
         resolutions: &[Vec<Arc<Resolution>>],
         shape: Shape,
+        environments: BTreeMap<PackageId, ContentHash>,
         cache: Option<(&mut FileRows, ContentHash, &[ContentHash])>,
-        image_headers: Option<&Headers>,
-        image_anchors: Option<&hirsel_core_ids::published::Map<crate::ItemAt, DefPath>>,
+        image: Option<&crate::image::ImageDirectory>,
     ) -> io::Result<Self> {
         let mut reuse = cache.map(|(state, context, files)| {
             let prior = std::mem::take(state);
@@ -37,13 +37,13 @@ impl Keys {
             .as_mut()
             .and_then(|p| p.headers.take())
             .map(Arc::unwrap_or_clone)
-            .unwrap_or_else(|| image_headers.cloned().unwrap_or_default());
+            .unwrap_or_else(|| image.map(|i| (*i.headers).clone()).unwrap_or_default());
         headers.rows.resize(index.definitions.len(), None);
         let mut keys = Self::with_modules(index, Headers::default(), shape.modules);
         let mut anchors = prior
             .as_mut()
             .map(|p| std::mem::take(&mut p.anchors))
-            .unwrap_or_else(|| image_anchors.cloned().unwrap_or_default());
+            .unwrap_or_else(|| image.map(|i| i.anchors.clone()).unwrap_or_default());
         let mut implicit = prior
             .as_mut()
             .map(|p| std::mem::take(&mut p.implicit))
@@ -236,7 +236,7 @@ impl Keys {
         }
         keys.headers = headers;
         keys.anchors = anchors;
-        keys.environment = shape.environment;
+        keys.environments = environments;
         (keys.forms, keys.siblings) = forms(index);
         if let Some(last) = keys.forms.iter().map(|f| f.0.0 as usize).max() {
             keys.form_bits = vec![0; last / 64 + 1];
