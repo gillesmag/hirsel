@@ -139,3 +139,83 @@ impl Drop for Generation {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::cause_data::{CauseData, CauseDataRef};
+    use crate::code::custody::Owner;
+    use crate::run_stop::{Execution, ExecutionScope, Stop};
+
+    /// One loaded literal owner, retained by a guest word under `execution`.
+    fn guest_reference(execution: &Execution, owner: &CauseDataRef) -> *const CauseData {
+        let raw = owner.as_ptr();
+        // SAFETY: the execution outlives this scope on this thread; `owner` keeps it live.
+        let _scope = unsafe { ExecutionScope::enter(execution) };
+        unsafe {
+            CauseData::retain(raw);
+            (*raw).acquire_guest();
+        }
+        raw
+    }
+
+    /// PACK-16 custody: a generation releases exactly the guest owners its stop
+    /// abandoned. A generation that drops without ending had its guest cleanup
+    /// run, so any count it still lists belongs to a value that outlives it and
+    /// is not released twice.
+    #[test]
+    fn generation_drop_releases_each_abandoned_guest_owner_once() {
+        let owner = CauseData::new(b"literal", &[]).unwrap();
+        assert_eq!(owner.ref_count(), 1);
+        let ended: [(&str, fn(&Execution)); 2] = [
+            ("host stop", |e| assert!(e.request_host_stop())),
+            ("run stop", |e| {
+                assert!(e.record_stop(Stop::from_static(b"Abort")));
+            }),
+        ];
+        for (end, stop) in ended {
+            for contained in [false, true] {
+                let execution = Execution::new(contained);
+                guest_reference(&execution, &owner);
+                guest_reference(&execution, &owner);
+                assert_eq!(owner.ref_count(), 3, "{end}");
+                stop(&execution);
+                drop(execution);
+                assert_eq!(owner.ref_count(), 1, "{end}, contained {contained}");
+            }
+        }
+
+        // Normal guest cleanup transfers its count before the generation drops.
+        let execution = Execution::new(true);
+        let raw = guest_reference(&execution, &owner);
+        {
+            // SAFETY: the execution outlives this scope on this thread.
+            let _scope = unsafe { ExecutionScope::enter(&execution) };
+            Owner::Literal.transfer(raw);
+            unsafe { CauseData::release(raw) };
+        }
+        drop(execution);
+        assert_eq!(owner.ref_count(), 1, "dropped after guest cleanup");
+
+        // A value dropped under its successor generation leaves a stale entry in
+        // the first. Neither generation releases it again.
+        let first = Execution::new(true);
+        let successor = Execution::new(true);
+        let raw = guest_reference(&first, &owner);
+        {
+            // SAFETY: the successor outlives this scope on this thread.
+            let _scope = unsafe { ExecutionScope::enter(&successor) };
+            Owner::Literal.transfer(raw);
+            unsafe { CauseData::release(raw) };
+        }
+        drop((first, successor));
+        assert_eq!(owner.ref_count(), 1, "moved value dropped once");
+
+        // A live value keeps its own count past an un-ended generation.
+        let execution = Execution::new(true);
+        let raw = guest_reference(&execution, &owner);
+        drop(execution);
+        assert_eq!(owner.ref_count(), 2, "a live value keeps its count");
+        unsafe { CauseData::release(raw) };
+        assert_eq!(owner.ref_count(), 1);
+    }
+}

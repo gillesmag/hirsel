@@ -230,6 +230,23 @@ fn startup_refusals(backend: Backend) {
     assert_eq!(described.status.code(), Some(102), "{described:?}");
     assert_eq!(described.stderr, b"run stop: DescribeCapability\n");
     assert!(described.stdout.is_empty());
+
+    // DRV-4 1: one named binding never satisfies an input twice. A
+    // configuration that grants `key` twice (as a recorded recipe can) is
+    // refused before launch and writes no image; one grant for it builds.
+    let source = |n| format!("env:HIRSEL_DUPLICATE_KEY_{n}");
+    let grant = |n| hirsel_core_net::SecretGrant::new("key", &source(n), "verify").unwrap();
+    options.secret_grants = vec![grant(1), grant(2)];
+    options.output = dir.path().join("secret-twice");
+    let refused = serving.build(&entry, &options).err().map(|e| e.to_string());
+    assert_eq!(
+        refused.as_deref(),
+        Some("entry: Secret grants must name distinct Secret parameters")
+    );
+    assert!(!options.output.exists());
+    options.secret_grants = vec![grant(1)];
+    options.output = dir.path().join("secret-once");
+    serving.build(&entry, &options).unwrap();
     options.secret_grants.clear();
 
     // Only Linux exposes openat2 and allows its denial via seccomp.
