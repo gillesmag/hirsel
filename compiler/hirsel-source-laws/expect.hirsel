@@ -4,40 +4,63 @@
 // is only the convention that the resource finalizer's `100 / d` fails
 // Division when `d` is zero. A cause's site is its family's site label in
 // the source-row schema: `op` for the checked operation, `body` for a
-// resource body and `drop` for the finalizer.
+// resource body, `drop` for the finalizer, `raise` for an explicit failure,
+// `op<i>` for the i-th operation of an expression tree in pre-order, and so
+// on per family.
 //
 // Integer results are exact. Magnitudes are held as four 32-bit limbs in u64
 // words, and every operation on a limb stays below 2^64, so no step relies on
-// the checked or wrapping arithmetic the generated source exercises.
+// the checked or wrapping arithmetic the generated source exercises. Floats
+// are exact too: floats.hirsel rounds each exact result once.
 
-/// A failure cause a staged law can raise.
-pub type Cause: key = Overflow | Division | Stack | OutOfTime
+/// A failure cause. `Raise` carries its message.
+pub type Cause: key = Overflow | Division | Bounds | Unwrap | Raise(String) | Stack | OutOfTime
 
-/// A cause and the function whose operation raised it.
+/// A cause and the function whose operation raised it. Causes the schema
+/// gives no site (`site_free`) carry their entry's name for diagnostics.
 pub type Raised: key {
     cause: Cause,
     site: String,
 }
 
+/// Whether the schema gives `c` no site label.
+pub fn site_free(c: Cause) -> bool {
+    match c {
+        Bounds => true,
+        Unwrap => true,
+        Stack => true,
+        OutOfTime => true,
+        _ => false,
+    }
+}
+
 /// The run's result: the returned value, or the full ordered cause chain.
-pub type Want: key = Returns(choices.Value) | Causes(List[Raised])
+pub type Want: key = Returns(choices.Datum) | Causes(List[Raised])
 
 /// The resources cleaned during the run, by id, in the order cleaned.
 /// `Unwound` is the relation for runs whose depth varies by build: every
 /// cleaned id is `id`, and their number lies in `least..=most`.
 pub type Cleaned: key = Exactly(List[u64]) | Unwound(id: u64, least: u64, most: u64)
 
+/// `branch` is the Budget branch the run must report, tagged apart from its
+/// value; None for every other family.
 pub type Expectation: key {
     want: Want,
     cleaned: Cleaned,
+    branch: Option[choices.Branch],
 }
 
 /// The finalizer's site label.
 pub const FINALIZER: String = "drop"
 
+/// What a refused Budget run adds to its allowance.
+pub const REFUSED_OFFSET: u64 = 1000000007
+
 // Exact integers.
 
 const LIMB: u64 = 0xffffffff
+
+const ALL: u64 = 0xffffffffffffffff
 
 /// Sign and magnitude, the magnitude in four little-endian 32-bit limbs.
 type Wide {
@@ -147,6 +170,14 @@ fn fits(w: Wide, t: choices.Int) -> Option[choices.Value] {
     Some(choices.Value(neg: w.neg, mag: mag))
 }
 
+/// `w` at `t`, or Overflow at `site`.
+fn exact(t: choices.Int, w: Wide, site: String) -> Result[choices.Value, Raised] {
+    match fits(w, t) {
+        Some(v) => Ok(v),
+        None => Error(raised(Overflow, clone(site))),
+    }
+}
+
 /// The mathematical `x op lit` at `t`, or None when it leaves `t`.
 pub fn checked(
     t: choices.Int,
@@ -164,10 +195,239 @@ pub fn checked(
     fits(r, t)
 }
 
+fn checked_at(
+    t: choices.Int,
+    op: choices.Op,
+    x: choices.Value,
+    lit: u64,
+    site: String,
+) -> Result[choices.Value, Raised] {
+    match checked(t, op, x, lit) {
+        Some(v) => Ok(v),
+        None => Error(raised(Overflow, clone(site))),
+    }
+}
+
+/// The all-ones word of `t`'s width.
+fn mask(t: choices.Int) -> u64 {
+    let b = choices.bits(t)
+    if b == 64 {
+        ALL
+    } else {
+        (1u64 << b) - 1
+    }
+}
+
+/// The two's-complement word of `v` at `t`.
+fn to_word(t: choices.Int, v: choices.Value) -> u64 {
+    if v.neg {
+        ((ALL ^ v.mag) + 1) & mask(t)
+    } else {
+        v.mag & mask(t)
+    }
+}
+
+/// The value of `t` whose two's-complement word is the low bits of `w`.
+fn from_word(t: choices.Int, w: u64) -> choices.Value {
+    let low = w & mask(t)
+    if choices.signed(t) && low >> (choices.bits(t) - 1) == 1 {
+        choices.minus(((ALL ^ low) + 1) & mask(t))
+    } else {
+        choices.nat(low)
+    }
+}
+
+/// The low 64 bits of a non-negative wide value.
+fn low_word(w: Wide) -> u64 {
+    (w.b << 32) | w.a
+}
+
+/// Whether `x < y` as integers.
+fn below(x: choices.Value, y: choices.Value) -> bool {
+    if x.neg != y.neg {
+        return x.neg
+    }
+    if x.neg {
+        x.mag > y.mag
+    } else {
+        x.mag < y.mag
+    }
+}
+
+fn signed_value(neg: bool, mag: u64) -> choices.Value {
+    if neg {
+        choices.minus(mag)
+    } else {
+        choices.nat(mag)
+    }
+}
+
+/// One operation of an expression tree at `t`, failing at `site`.
+fn combine(
+    t: choices.Int,
+    op: choices.AOp,
+    x: choices.Value,
+    y: choices.Value,
+    site: String,
+) -> Result[choices.Value, Raised] {
+    match op {
+        Plus => exact(t, add(wide(x), wide(y)), site),
+        Minus => exact(t, add(wide(x), negate(wide(y))), site),
+        Times => exact(t, mul(wide(x), wide(y)), site),
+        Quot => {
+            if y.mag == 0 {
+                return Error(raised(Division, clone(site)))
+            }
+            // Truncating division; only MIN / -1 leaves the type.
+            exact(t, wide(signed_value(x.neg != y.neg, x.mag / y.mag)), site)
+        },
+        Rem => {
+            if y.mag == 0 {
+                return Error(raised(Division, clone(site)))
+            }
+            // The remainder takes the dividend's sign; MIN % -1 is 0.
+            Ok(signed_value(x.neg, x.mag % y.mag))
+        },
+        WrapAdd => {
+            let s = add_mag(
+                wide(choices.nat(to_word(t, x))),
+                wide(choices.nat(to_word(t, y))),
+                false,
+            )
+            Ok(from_word(t, low_word(s)))
+        },
+        WrapMul => {
+            let p = mul(wide(choices.nat(to_word(t, x))), wide(choices.nat(to_word(t, y))))
+            Ok(from_word(t, low_word(p)))
+        },
+        And => Ok(from_word(t, to_word(t, x) & to_word(t, y))),
+        Xor => Ok(from_word(t, to_word(t, x) ^ to_word(t, y))),
+        Least => Ok(
+            if below(x, y) {
+                x
+            } else {
+                y
+            },
+        ),
+    }
+}
+
+/// The subtree of `tree` at `pos`: its value and the position after it.
+/// `ops` counts the operations opened so far, which names the next site.
+fn arith_at(
+    t: choices.Int,
+    tree: List[choices.ANode],
+    pos: u64,
+    mut ops: u64,
+    env: List[choices.Value],
+) -> Result[(choices.Value, u64), Raised] {
+    match tree[pos] {
+        Var(i) => Ok((clone(env[i]), pos + 1)),
+        Literal(k) => Ok((choices.nat(k), pos + 1)),
+        Bin(op) => {
+            let site = "op\(ops)"
+            ops += 1
+            let (x, after_x) = arith_at(t, tree, pos + 1, mut ops, env)?
+            let (y, after_y) = arith_at(t, tree, after_x, mut ops, env)?
+            Ok((combine(t, op, x, y, site)?, after_y))
+        },
+    }
+}
+
+// Exact floats.
+
+/// The subtree of a float tree at `pos` over `a` and `b`.
+fn float_at(
+    f: floats.Fmt,
+    tree: List[choices.FNode],
+    pos: u64,
+    a: floats.F,
+    b: floats.F,
+) -> (floats.F, u64) {
+    match tree[pos] {
+        Pa => (clone(a), pos + 1),
+        Pb => (clone(b), pos + 1),
+        Scaled => (floats.times(f, a, floats.round(f, false, floats.big(3), -1, false)), pos + 1),
+        Root => {
+            let (x, after) = float_at(f, tree, pos + 1, a, b)
+            (floats.root(f, x), after)
+        },
+        Apply(op) => {
+            let (x, after_x) = float_at(f, tree, pos + 1, a, b)
+            let (y, after_y) = float_at(f, tree, after_x, a, b)
+            let r = match op {
+                FAdd => floats.plus(f, x, y),
+                FSub => floats.minus(f, x, y),
+                FMul => floats.times(f, x, y),
+                FDiv => floats.divided(f, x, y),
+                Fused => floats.fused(f, x, y, a),
+                Lesser => if floats.less(x, y) {
+                    clone(x)
+                } else {
+                    clone(y)
+                },
+            }
+            (r, after_y)
+        },
+    }
+}
+
+/// `float.to_int` of word `w` at `t`, NaN mapped to 3 and out of range to 5.
+fn to_int(f: floats.Fmt, w: u64, t: choices.Int) -> choices.Value {
+    let x = floats.decode(f, w)
+    match x {
+        Nan => choices.nat(3),
+        Inf(_) => choices.nat(5),
+        Zero(_) => choices.nat(0),
+        Fin(..) => match floats.truncated(x) {
+            Some((neg, mag)) => match fits(wide(signed_value(neg, mag)), t) {
+                Some(v) => v,
+                None => choices.nat(5),
+            },
+            None => choices.nat(5),
+        },
+    }
+}
+
+fn word_of(d: choices.Datum) -> u64 {
+    match d {
+        Num(v) => v.mag,
+        Flag(_) => 0,
+    }
+}
+
+fn number(d: choices.Datum) -> choices.Value {
+    match d {
+        Num(v) => v,
+        Flag(_) => choices.nat(0),
+    }
+}
+
+fn float_fmt(fl: choices.Field) -> floats.Fmt {
+    floats.fmt(choices.wide_field(fl))
+}
+
+/// A field value as a run observes it: a float word with NaN canonical.
+fn field_value(fl: choices.Field, d: choices.Datum) -> choices.Datum {
+    match fl {
+        Single | Double => Num(choices.nat(floats.canonical(float_fmt(fl), word_of(d)))),
+        _ => clone(d),
+    }
+}
+
+/// The value of a fallback literal at field type `fl`.
+fn field_literal(fl: choices.Field, lit: choices.Fallback) -> choices.Datum {
+    match lit {
+        Small(k) => Num(choices.nat(k)),
+        Half(k) => Num(choices.nat(floats.half(float_fmt(fl), k))),
+        Yes => Flag(true),
+    }
+}
+
 // Laws.
 
-fn raised(cause: Cause, take site: String) -> Raised {
-    Raised(cause: cause, site: take site)
+fn raised(take cause: Cause, take site: String) -> Raised {
+    Raised(cause: take cause, site: take site)
 }
 
 fn ids_inner_to_outer(ids: Inline[u64, 3], depth: u64) -> List[u64] {
@@ -182,10 +442,8 @@ fn ids_inner_to_outer(ids: Inline[u64, 3], depth: u64) -> List[u64] {
 
 fn repeat(id: u64, count: u64) -> List[u64] {
     let mut out: List[u64] = list.new()
-    let mut i: u64 = 0
-    while i < count {
+    for _ in 0u64 .. count {
         list.push(mut out, id)
-        i += 1
     }
     out
 }
@@ -194,20 +452,124 @@ fn empty() -> List[u64] {
     list.new()
 }
 
-/// The first input of a single-parameter case, as a word.
-fn word(cs: choices.Case) -> u64 {
-    cs.args[0].mag
+fn returns(d: choices.Datum) -> Expectation {
+    Expectation(want: Returns(d), cleaned: Exactly(empty()), branch: None)
 }
 
-/// The expectation of one case, from its choices, inputs and limit.
+fn returns_value(v: choices.Value) -> Expectation {
+    returns(Num(v))
+}
+
+fn fails(r: Raised) -> Expectation {
+    Expectation(want: Causes([clone(r)]), cleaned: Exactly(empty()), branch: None)
+}
+
+/// A value, or the single cause that stopped it.
+fn settled(r: Result[choices.Value, Raised]) -> Expectation {
+    match r {
+        Ok(v) => returns_value(v),
+        Error(e) => fails(e),
+    }
+}
+
+/// The first input of a case, as a word.
+fn word(cs: choices.Case) -> u64 {
+    word_of(cs.args[0])
+}
+
+fn u64_plus(x: u64, y: u64, site: String) -> Result[choices.Value, Raised] {
+    exact(U64, add(wide(choices.nat(x)), wide(choices.nat(y))), site)
+}
+
+/// The Budget body funded through: leaf, `+ mid`, leaf, then `trips` leaves.
+fn funded(op: choices.Op, lit: u64, mid: u64, trips: u64, x: u64) -> Result[choices.Value, Raised] {
+    let a = checked_at(U64, op, choices.nat(x), lit, "leaf")?
+    let b = u64_plus(a.mag, mid, "mid")?
+    let mut acc = checked_at(U64, op, b, lit, "leaf")?
+    for _ in 0u64 .. trips {
+        acc = checked_at(U64, op, acc, lit, "leaf")?
+    }
+    Ok(acc)
+}
+
+/// The allowance from which every Budget body here runs to its end: well
+/// above the charges of its at most five leaf calls and their operations.
+pub const FUNDED_FROM: u64 = 64
+
+/// Which branch a Budget run with allowance `k` must take, where the source
+/// alone fixes it. No allowance always refuses. A body that runs to its end
+/// makes `2 + trips` calls, each charging at least one step, so any smaller
+/// allowance refuses it. From `FUNDED_FROM` up every body is funded. Between,
+/// the branch depends on a build's step accounting and is None.
+pub fn budget_branch(trips: u64, completes: bool, k: u64) -> Option[choices.Branch] {
+    if k == 0 || (completes && k < 2 + trips) {
+        return Some(Refused)
+    }
+    if k >= FUNDED_FROM {
+        return Some(Funded)
+    }
+    None
+}
+
+fn tagged(e: Expectation, b: choices.Branch) -> Expectation {
+    Expectation(want: clone(e.want), cleaned: clone(e.cleaned), branch: Some(b))
+}
+
+/// The expectation of one case, from its choices, inputs and limit. A Budget
+/// case whose branch the source leaves open expects no cause and no value,
+/// which no run satisfies; rows never carry one.
 pub fn of(cs: choices.Case) -> Expectation {
     match cs.choice {
-        CheckedOp(t: t, op: op, lit: lit, ..) => {
-            let want = match checked(t, op, cs.args[0], lit) {
-                Some(v) => Returns(v),
-                None => Causes([raised(Overflow, "op")]),
+        CheckedOp(
+            t: t,
+            op: op,
+            lit: lit,
+            ..,
+        ) => settled(checked_at(t, op, number(cs.args[0]), lit, "op")),
+        Index(n: n, len: len) => {
+            let i = word(cs)
+            if i < len {
+                returns_value(choices.nat(3 * i + 1))
+            } else {
+                fails(raised(Bounds, "at\(n)"))
             }
-            Expectation(want: want, cleaned: Exactly(empty()))
+        },
+        Raising(limit: limit, message: message, relay: relay, ..) => {
+            let x = word(cs)
+            if x > limit {
+                fails(raised(Raise(clone(message)), "raise"))
+            } else if relay {
+                settled(u64_plus(x, 1, "relay"))
+            } else {
+                returns_value(choices.nat(x))
+            }
+        },
+        GenericOp(t: t, ..) => {
+            let x = number(cs.args[0])
+            let r = match exact(t, add(wide(choices.nat(1)), wide(choices.nat(1))), "inner") {
+                Ok(one) => match exact(t, add(wide(x), wide(choices.nat(1))), "inner") {
+                    Ok(xx) => exact(t, add(wide(one), wide(xx)), "outer"),
+                    Error(e) => Error(e),
+                },
+                Error(e) => Error(e),
+            }
+            settled(r)
+        },
+        Unwrapping(n: n, limit: limit) => {
+            let x = word(cs)
+            if x <= limit {
+                fails(raised(Unwrap, "first\(n)"))
+            } else {
+                settled(u64_plus(x, x, "add"))
+            }
+        },
+        Finalizing(id: id, ..) => {
+            let want = if word(cs) == 0 {
+                Causes([raised(Division, FINALIZER)])
+            } else {
+                Returns(Num(choices.nat(1)))
+            }
+            Expectation(want: want, cleaned: Exactly([id]), branch: None)
         },
         BothFail(id: id, ..) => {
             // The body's r.d - 1 fails first; the finalizer then fails on the
@@ -216,12 +578,108 @@ pub fn of(cs: choices.Case) -> Expectation {
             let want = if d == 0 {
                 Causes([raised(Overflow, "body"), raised(Division, FINALIZER)])
             } else {
-                Returns(choices.nat(d - 1))
+                Returns(Num(choices.nat(d - 1)))
             }
-            Expectation(want: want, cleaned: Exactly(repeat(id, 1)))
+            Expectation(want: want, cleaned: Exactly(repeat(id, 1)), branch: None)
+        },
+        Expr(t: t, tree: tree, ..) => {
+            let mut env: List[choices.Value] = list.new()
+            for d in cs.args {
+                list.push(mut env, number(d))
+            }
+            let mut ops: u64 = 0
+            match arith_at(t, tree, 0, mut ops, env) {
+                Ok((v, _)) => returns_value(v),
+                Error(e) => fails(e),
+            }
+        },
+        Width(from: from, to: to, conv: conv, ..) => {
+            let x = number(cs.args[0])
+            let y = number(cs.args[1])
+            let z = match conv {
+                Widen => Ok(x),
+                Truncate => Ok(from_word(to, to_word(from, x))),
+                Narrow => exact(to, wide(x), "narrow"),
+            }
+            match z {
+                Ok(z) => settled(exact(to, add(wide(z), wide(y)), "add")),
+                Error(e) => fails(e),
+            }
+        },
+        FloatOps(wide: wide_float, tree: tree, into: into, ..) => {
+            let f = floats.fmt(wide_float)
+            if cs.at == 1 {
+                return returns_value(to_int(f, word(cs), into))
+            }
+            let a = floats.decode(f, word_of(cs.args[0]))
+            let b = floats.decode(f, word_of(cs.args[1]))
+            let (r, _) = float_at(f, tree, 0, a, b)
+            returns_value(choices.nat(floats.encode(f, r)))
+        },
+        Struct(fields: fields, changed: changed, bump: bump, ..) => {
+            let mut vals: List[choices.Datum] = list.new()
+            for i in 0u64 .. list.len(fields) {
+                list.push(mut vals, field_value(fields[i], cs.args[i]))
+            }
+            let fl = fields[changed]
+            let bumped: choices.Datum = match fl {
+                Logic => match vals[changed] {
+                    Flag(b) => Flag(!b),
+                    Num(v) => Num(v),
+                },
+                Single | Double => {
+                    let f = float_fmt(fl)
+                    let two = floats.round(f, false, floats.big(1), 1, false)
+                    let x = floats.decode(f, word_of(vals[changed]))
+                    Num(choices.nat(floats.encode(f, floats.times(f, x, two))))
+                },
+                Whole(
+                    t,
+                ) => match exact(
+                    t,
+                    add(wide(number(vals[changed])), wide(choices.nat(bump))),
+                    "change",
+                ) {
+                    Ok(v) => Num(v),
+                    // The change runs before any projection, so its failure
+                    // reaches every projection, changed or not.
+                    Error(e) => return fails(e),
+                },
+            }
+            vals[changed] = bumped
+            returns(clone(vals[cs.at]))
+        },
+        TupleOf(fields: fields, ..) => {
+            let k = list.len(fields)
+            let j = (cs.at + 1) % k
+            returns(field_value(fields[j], cs.args[j]))
+        },
+        EnumOf(a: a, b: b, a_lits: a_lits, b_lits: b_lits, ..) => {
+            let arm = word(cs) % 3
+            let last = list.len(cs.args) - 1
+            if cs.at == list.len(a) {
+                let picks: List[
+                    choices.Datum,
+                ] = [
+                    field_literal(b, b_lits.other),
+                    field_value(b, cs.args[last]),
+                    field_literal(b, b_lits.third),
+                ]
+                return returns(clone(picks[arm]))
+            }
+            let fl = a[cs.at]
+            let lits = a_lits[cs.at]
+            let picks: List[
+                choices.Datum,
+            ] = [
+                field_value(fl, cs.args[1 + cs.at]),
+                field_literal(fl, lits.other),
+                field_literal(fl, lits.third),
+            ]
+            returns(clone(picks[arm]))
         },
         Nested(depth: depth, ids: ids, tail: tail, ..) => {
-            let inner = cs.args[depth - 1].mag
+            let inner = word_of(cs.args[depth - 1])
             let mut causes: List[Raised] = list.new()
             let mut value: u64 = 0
             match tail {
@@ -241,16 +699,30 @@ pub fn of(cs: choices.Case) -> Expectation {
             let mut i = depth
             while i > 0 {
                 i -= 1
-                if cs.args[i].mag == 0 {
+                if word_of(cs.args[i]) == 0 {
                     list.push(mut causes, raised(Division, FINALIZER))
                 }
             }
             let want = if list.len(causes) == 0 {
-                Returns(choices.nat(value))
+                Returns(Num(choices.nat(value)))
             } else {
                 Causes(take causes)
             }
-            Expectation(want: want, cleaned: Exactly(ids_inner_to_outer(ids, depth)))
+            Expectation(want: want, cleaned: Exactly(ids_inner_to_outer(ids, depth)), branch: None)
+        },
+        Budgeted(op: op, lit: lit, mid: mid, trips: trips, ..) => {
+            let x = word(cs)
+            let k = word_of(cs.args[1])
+            let body = funded(op, lit, mid, trips, x)
+            let completes = match body {
+                Ok(_) => true,
+                Error(_) => false,
+            }
+            match budget_branch(trips, completes, k) {
+                Some(Refused) => tagged(settled(u64_plus(k, REFUSED_OFFSET, "refusal")), Refused),
+                Some(Funded) => tagged(settled(body), Funded),
+                None => Expectation(want: Causes([]), cleaned: Exactly(empty()), branch: None),
+            }
         },
         Recurse(n: n, kind: kind, id: id) => recursion(n, kind, id, word(cs), cs.limit),
     }
@@ -274,42 +746,36 @@ fn recursion(n: u64, kind: choices.Rec, id: u64, d: u64, limit: choices.Limit) -
                     Held => Unwound(id: id, least: 1, most: d + 1),
                     _ => Exactly(empty()),
                 },
+                branch: None,
             ),
             // A small root runs out of steps before the stack does, except
             // that the bounded run's reservation of 1_000_000_000 steps is
             // denied and returned before its body is entered.
             Steps(_) => match kind {
-                Bounded => Expectation(
-                    want: Returns(choices.nat(1000000000)),
-                    cleaned: Exactly(empty()),
-                ),
+                Bounded => returns_value(choices.nat(1000000000)),
                 Held => Expectation(
                     want: Causes([raised(OutOfTime, take entry)]),
                     cleaned: Unwound(id: id, least: 0, most: d + 1),
+                    branch: None,
                 ),
-                _ => Expectation(
-                    want: Causes([raised(OutOfTime, take entry)]),
-                    cleaned: Exactly(empty()),
-                ),
+                _ => fails(raised(OutOfTime, take entry)),
             },
         }
     }
     match kind {
-        Deep => Expectation(want: Returns(choices.nat(d)), cleaned: Exactly(empty())),
-        Mutual => Expectation(
-            want: Returns(choices.nat(
-                if d % 2 == 0 {
-                    1
-                } else {
-                    0
-                },
-            )),
-            cleaned: Exactly(empty()),
-        ),
-        Bounded => Expectation(want: Returns(choices.nat(2 * d)), cleaned: Exactly(empty())),
+        Deep => returns_value(choices.nat(d)),
+        Mutual => returns_value(choices.nat(
+            if d % 2 == 0 {
+                1
+            } else {
+                0
+            },
+        )),
+        Bounded => returns_value(choices.nat(2 * d)),
         Held => Expectation(
-            want: Returns(choices.nat(id + d)),
+            want: Returns(Num(choices.nat(id + d))),
             cleaned: Exactly(repeat(id, d + 1)),
+            branch: None,
         ),
     }
 }
@@ -320,6 +786,9 @@ pub fn cause_name(c: Cause) -> String {
     match c {
         Overflow => "Overflow",
         Division => "Division",
+        Bounds => "Bounds",
+        Unwrap => "Unwrap",
+        Raise(_) => "Raise",
         Stack => "Stack",
         OutOfTime => "OutOfTime",
     }
@@ -332,6 +801,10 @@ pub fn causes_text(cs: List[Raised]) -> String {
             string.push(mut s, ", ")
         }
         string.push(mut s, "\(cause_name(r.cause))@\(r.site)")
+        match r.cause {
+            Raise(m) => string.push(mut s, " '\(m)'"),
+            _ => {},
+        }
     }
     s
 }
@@ -347,14 +820,25 @@ pub fn ids_text(ids: List[u64]) -> String {
     s
 }
 
+pub fn branch_text(b: choices.Branch) -> String {
+    match b {
+        Refused => "refused",
+        Funded => "funded",
+    }
+}
+
 pub fn text(e: Expectation) -> String {
     let want = match e.want {
-        Returns(v) => "returns \(choices.value_text(v))",
+        Returns(v) => "returns \(choices.datum_text(v))",
         Causes(cs) => "fails [\(causes_text(cs))]",
     }
     let cleaned = match e.cleaned {
         Exactly(ids) => "cleans [\(ids_text(ids))]",
         Unwound(id: id, least: least, most: most) => "unwinds \(least)..=\(most) of id \(id)",
     }
-    "\(want), \(cleaned)"
+    let branch = match e.branch {
+        Some(b) => ", \(branch_text(b))",
+        None => "",
+    }
+    "\(want), \(cleaned)\(branch)"
 }

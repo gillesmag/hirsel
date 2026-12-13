@@ -1,0 +1,456 @@
+// Seeded cases: a port of the historical generator's stream and draw order.
+// A seed's program leads with shape `seed % 17`; `seeded` replays that lead
+// shape's choices and runs, numbering its functions from 1 and its resource
+// ids on from 2 as the historical writer did.
+
+/// The historical seed mix: a seed's stream starts at `seed ^ MIX`.
+pub const MIX: u64 = 0xa3a3a3a300680068
+
+/// splitmix64, the historical generator's stream.
+pub type Rng {
+    s: u64,
+}
+
+pub fn rng(seed: u64) -> Rng {
+    Rng(s: seed ^ MIX)
+}
+
+pub fn next(mut r: Rng) -> u64 {
+    r.s = int.wrapping_add(r.s, 0x9e3779b97f4a7c15)
+    let mut z = r.s
+    z = int.wrapping_mul(z ^ (z >> 30), 0xbf58476d1ce4e5b9)
+    z = int.wrapping_mul(z ^ (z >> 27), 0x94d049bb133111eb)
+    z ^ (z >> 31)
+}
+
+pub fn below(mut r: Rng, n: u64) -> u64 {
+    next(mut r) % n
+}
+
+fn chance(mut r: Rng, percent: u64) -> bool {
+    below(mut r, 100) < percent
+}
+
+/// A run argument of `t` biased to the edges checked arithmetic fails on,
+/// drawn exactly as the historical generator draws it.
+pub fn argument(mut r: Rng, t: choices.Int) -> choices.Value {
+    let hi = choices.top(t)
+    let lo = choices.bottom(t)
+    match below(mut r, 9) {
+        0 => choices.nat(0),
+        1 => choices.nat(1),
+        2 => choices.nat(hi),
+        3 => choices.nat(hi - 1),
+        4 => choices.minus(lo),
+        5 if choices.signed(t) => choices.minus(1),
+        6 => choices.nat(below(mut r, 16)),
+        7 => {
+            // hi / 2 + k - 1 for k below 3, never below zero.
+            let half = hi / 2
+            let k = below(mut r, 3)
+            if k == 0 {
+                choices.nat(half - 1)
+            } else {
+                choices.nat(half + k - 1)
+            }
+        },
+        _ => {
+            // lo + (word mod span), span = hi + lo + 1 values.
+            let w = next(mut r)
+            let off = if choices.bits(t) == 64 {
+                w
+            } else {
+                w % (hi + lo + 1)
+            }
+            if off >= lo {
+                choices.nat(off - lo)
+            } else {
+                choices.minus(lo - off)
+            }
+        },
+    }
+}
+
+fn pick_op(mut r: Rng) -> choices.Op {
+    choices.ops()[below(mut r, 3)]
+}
+
+fn pick_int(mut r: Rng) -> choices.Int {
+    choices.ints()[below(mut r, 8)]
+}
+
+/// Float words that reach NaN payloads, signed zeros, infinities,
+/// subnormals and ordinary values.
+pub fn float_word(mut r: Rng, wide: bool) -> u64 {
+    let special: List[u64] = if wide {
+        [
+            0,
+            0x8000000000000000,
+            0x7ff0000000000000,
+            0xfff0000000000000,
+            0x7ff8000000000001,
+            1,
+            0x3ff0000000000000,
+            0x4059000000000000,
+        ]
+    } else {
+        [0, 0x80000000, 0x7f800000, 0xff800000, 0x7fc00001, 1, 0x3f800000, 0x42c80000]
+    }
+    if chance(mut r, 50) {
+        return special[below(mut r, 8)]
+    }
+    if wide {
+        // An exponent near 1.0 keeps most arithmetic finite.
+        let e = 0x3f8 + below(mut r, 16)
+        (e << 52) | (next(mut r) >> 12)
+    } else {
+        let e = 0x78 + below(mut r, 16)
+        (e << 23) | (next(mut r) >> 41)
+    }
+}
+
+fn field_any(mut r: Rng) -> choices.Field {
+    match below(mut r, 10) {
+        0 => Single,
+        1 => Double,
+        2 => Logic,
+        _ => Whole(pick_int(mut r)),
+    }
+}
+
+fn field_argument(mut r: Rng, f: choices.Field) -> choices.Datum {
+    match f {
+        Whole(t) => Num(argument(mut r, t)),
+        Single => Num(choices.nat(float_word(mut r, false))),
+        Double => Num(choices.nat(float_word(mut r, true))),
+        Logic => Flag(below(mut r, 2) == 0),
+    }
+}
+
+fn fallback(mut r: Rng, f: choices.Field) -> choices.Fallback {
+    match f {
+        Whole(_) => Small(1 + below(mut r, 9)),
+        Logic => Yes,
+        _ => Half(below(mut r, 8)),
+    }
+}
+
+/// An integer tree over `a`, `b` and `c` and whether it reads a parameter.
+/// An operation whose left operand reads nothing takes `a` on the right, so
+/// no operation folds at check time.
+fn term(mut r: Rng, depth: u64) -> (List[choices.ANode], bool) {
+    if depth == 0 || chance(mut r, 25) {
+        return match below(mut r, 4) {
+            0 => ([Var(0)], true),
+            1 => ([Var(1)], true),
+            2 => ([Var(2)], true),
+            _ => ([Literal(1 + below(mut r, 9))], false),
+        }
+    }
+    let (x, read) = term(mut r, depth - 1)
+    let (drawn, _) = term(mut r, depth - 1)
+    let y = if read {
+        drawn
+    } else {
+        [Var(0)]
+    }
+    let op: choices.AOp = match below(mut r, 10) {
+        0 => Plus,
+        1 => Minus,
+        2 => Times,
+        3 => Quot,
+        4 => Rem,
+        5 => WrapAdd,
+        6 => WrapMul,
+        7 => And,
+        8 => Least,
+        _ => Xor,
+    }
+    let mut out: List[choices.ANode] = [Bin(op)]
+    list.append(mut out, x)
+    list.append(mut out, y)
+    (out, true)
+}
+
+/// A float tree over `a` and `b`. `float.sqrt` keeps only its first
+/// operand, though both were drawn.
+fn float_tree(mut r: Rng, depth: u64) -> List[choices.FNode] {
+    if depth == 0 || chance(mut r, 20) {
+        return match below(mut r, 3) {
+            0 => [Pa],
+            1 => [Pb],
+            _ => [Scaled],
+        }
+    }
+    let x = float_tree(mut r, depth - 1)
+    let y = float_tree(mut r, depth - 1)
+    let head: choices.FNode = match below(mut r, 7) {
+        0 => Apply(FAdd),
+        1 => Apply(FSub),
+        2 => Apply(FMul),
+        3 => Apply(FDiv),
+        4 => Apply(Fused),
+        5 => Root,
+        _ => Apply(Lesser),
+    }
+    let mut out: List[choices.FNode] = [head]
+    list.append(mut out, x)
+    match head {
+        Root => {},
+        _ => list.append(mut out, y),
+    }
+    out
+}
+
+/// `least + below(spread)` fields, the count drawn first.
+fn fields(mut r: Rng, least: u64, spread: u64) -> List[choices.Field] {
+    let count = least + below(mut r, spread)
+    let mut out: List[choices.Field] = list.new()
+    for _ in 0u64 .. count {
+        list.push(mut out, field_any(mut r))
+    }
+    out
+}
+
+fn case(c: choices.Choice, at: u64, take args: List[choices.Datum]) -> choices.Case {
+    choices.Case(choice: clone(c), at: at, args: take args, limit: Ample, stack: false)
+}
+
+fn nat(m: u64) -> List[choices.Datum] {
+    [Num(choices.nat(m))]
+}
+
+/// The runs per entry the historical generator draws.
+pub const RUNS: u64 = 3
+
+/// `RUNS` runs of entry `at`, each drawing every parameter in order.
+fn runs(
+    mut r: Rng,
+    mut out: List[choices.Case],
+    c: choices.Choice,
+    at: u64,
+    params: List[choices.Field],
+) {
+    for _ in 0u64 .. RUNS {
+        let mut args: List[choices.Datum] = list.new()
+        for p in params {
+            list.push(mut args, field_argument(mut r, p))
+        }
+        list.push(mut out, case(c, at, take args))
+    }
+}
+
+/// The cases seed `seed` draws for family `f` as the lead shape of its
+/// program: function number 1, ids counted on from 2, the historical stream.
+/// Where `seed % 17` is `f`'s index this replays that program's lead shape.
+pub fn seeded(f: choices.Family, seed: u64) -> List[choices.Case] {
+    let mut r = rng(seed)
+    let mut out: List[choices.Case] = list.new()
+    let max: u64 = 18446744073709551615
+    match f {
+        Checked => {
+            let t = pick_int(mut r)
+            let op = pick_op(mut r)
+            let lit = 1 + below(mut r, 3)
+            runs(mut r, mut out, CheckedOp(n: 1, t: t, op: op, lit: lit), 0, [Whole(t)])
+        },
+        Bounds => {
+            let len = 1 + below(mut r, 4)
+            for i in [len - 1, len, max] {
+                list.push(mut out, case(Index(n: 1, len: len), 0, nat(i)))
+            }
+        },
+        Raise | Relay => {
+            let limit = below(mut r, 4)
+            let msgs: List[String] = ["big", "tail-message", ""]
+            let message = clone(msgs[below(mut r, 3)])
+            let c: choices.Choice = Raising(n: 1, limit: limit, message: message, relay: f == Relay)
+            for x in [limit, limit + 1, max] {
+                list.push(mut out, case(c, 0, nat(x)))
+            }
+        },
+        Generic => {
+            let t = pick_int(mut r)
+            runs(mut r, mut out, GenericOp(n: 1, t: t), 0, [Whole(t)])
+        },
+        Unwrap => {
+            let limit = below(mut r, 3)
+            for x in [limit, limit + 1, max] {
+                list.push(mut out, case(Unwrapping(n: 1, limit: limit), 0, nat(x)))
+            }
+        },
+        Finalize => {
+            for d in [0u64, 1u64, 200u64] {
+                list.push(mut out, case(Finalizing(n: 1, id: 2), 0, nat(d)))
+            }
+        },
+        Both => {
+            for d in [0u64, 1u64, 7u64] {
+                list.push(mut out, case(BothFail(n: 1, id: 2), 0, nat(d)))
+            }
+        },
+        Arithmetic => {
+            let t = pick_int(mut r)
+            let (tree, _) = term(mut r, 3)
+            let p: choices.Field = Whole(t)
+            runs(mut r, mut out, Expr(n: 1, t: t, tree: tree), 0, [p, p, p])
+        },
+        Widths => {
+            let from = pick_int(mut r)
+            let mut to = pick_int(mut r)
+            while to == from {
+                to = pick_int(mut r)
+            }
+            let fb = choices.bits(from)
+            let tb = choices.bits(to)
+            let conv: choices.Conv = if choices.signed(from) == choices.signed(to) && fb < tb {
+                Widen
+            } else if fb >= tb && chance(mut r, 50) {
+                Truncate
+            } else {
+                Narrow
+            }
+            let c: choices.Choice = Width(n: 1, from: from, to: to, conv: conv)
+            runs(mut r, mut out, c, 0, [Whole(from), Whole(to)])
+        },
+        Float => {
+            let wide = chance(mut r, 50)
+            let tree = float_tree(mut r, 2)
+            let into = pick_int(mut r)
+            let t: choices.Field = if wide {
+                Double
+            } else {
+                Single
+            }
+            let c: choices.Choice = FloatOps(n: 1, wide: wide, tree: tree, into: into)
+            runs(mut r, mut out, c, 0, [t, t])
+            runs(mut r, mut out, c, 1, [t])
+        },
+        Record => {
+            let fs = fields(mut r, 1, 5)
+            let changed = below(mut r, list.len(fs))
+            let bump = match fs[changed] {
+                Whole(_) => 1 + below(mut r, 9),
+                _ => 0,
+            }
+            let c: choices.Choice = Struct(n: 1, fields: clone(fs), changed: changed, bump: bump)
+            for i in 0u64 .. list.len(fs) {
+                runs(mut r, mut out, c, i, fs)
+            }
+        },
+        Tuple => {
+            let fs = fields(mut r, 2, 3)
+            let c: choices.Choice = TupleOf(n: 1, fields: clone(fs))
+            for i in 0u64 .. list.len(fs) {
+                runs(mut r, mut out, c, i, fs)
+            }
+        },
+        Enum => {
+            let a = fields(mut r, 1, 3)
+            let b = field_any(mut r)
+            let mut params: List[choices.Field] = [Whole(U8)]
+            list.append(mut params, a)
+            list.push(mut params, b)
+            // Each entry's literals are drawn just before its runs, so the
+            // cases are collected per entry and the choice closed at the end.
+            let mut a_lits: List[choices.Pair] = list.new()
+            let mut drawn: List[List[List[choices.Datum]]] = list.new()
+            for f in a {
+                let other = fallback(mut r, f)
+                let third = fallback(mut r, f)
+                list.push(mut a_lits, choices.Pair(other: other, third: third))
+                list.push(mut drawn, arguments(mut r, params))
+            }
+            let other = fallback(mut r, b)
+            let third = fallback(mut r, b)
+            list.push(mut drawn, arguments(mut r, params))
+            let c: choices.Choice = EnumOf(
+                n: 1,
+                a: clone(a),
+                b: b,
+                a_lits: a_lits,
+                b_lits: choices.Pair(other: other, third: third),
+            )
+            let mut at: u64 = 0
+            for runs_of in drawn {
+                for args in runs_of {
+                    list.push(mut out, case(c, at, clone(args)))
+                }
+                at += 1
+            }
+        },
+        Drops => {
+            let depth = 1 + below(mut r, 3)
+            let tail: choices.Tail = if chance(mut r, 50) {
+                SubOne
+            } else {
+                Id
+            }
+            let c: choices.Choice = Nested(n: 1, depth: depth, ids: [2u64, 3u64, 4u64], tail: tail)
+            let ds: List[u64] = [0, 1, 3]
+            for _ in 0u64 .. RUNS {
+                let mut args: List[choices.Datum] = list.new()
+                for _ in 0u64 .. depth {
+                    list.push(mut args, Num(choices.nat(ds[below(mut r, 3)])))
+                }
+                list.push(mut out, case(c, 0, take args))
+            }
+        },
+        Budget => {
+            let op = pick_op(mut r)
+            let lit = 1 + below(mut r, 3)
+            let mid = 1 + below(mut r, 9)
+            let trips = below(mut r, 4)
+            let c: choices.Choice = Budgeted(n: 1, op: op, lit: lit, mid: mid, trips: trips)
+            // The historical sweep ran k across every charge; which of those
+            // refuse is a build's step accounting, so a replay keeps the two
+            // allowances the source fixes: none, and far more than enough.
+            let x1 = argument(mut r, U64)
+            let x2 = choices.nat(below(mut r, 16))
+            for x in [x1, x2] {
+                for k in [0u64, choices.FUNDED] {
+                    list.push(mut out, case(c, 0, [Num(x), Num(choices.nat(k))]))
+                }
+            }
+        },
+        Recursion => {
+            let kind: choices.Rec = match below(mut r, 4) {
+                0 => Deep,
+                1 => Mutual,
+                2 => Bounded,
+                _ => Held,
+            }
+            let c: choices.Choice = Recurse(n: 1, kind: kind, id: 2)
+            let shallow = 1 + below(mut r, 8)
+            for d in [0u64, shallow, choices.DEEP] {
+                list.push(
+                    mut out,
+                    choices.Case(choice: clone(c), at: 0, args: nat(d), limit: Ample, stack: true),
+                )
+            }
+            list.push(
+                mut out,
+                choices.Case(
+                    choice: c,
+                    at: 0,
+                    args: nat(choices.DEEP),
+                    limit: Steps(choices.SMALL_ROOT),
+                    stack: true,
+                ),
+            )
+        },
+    }
+    out
+}
+
+fn arguments(mut r: Rng, params: List[choices.Field]) -> List[List[choices.Datum]] {
+    let mut out: List[List[choices.Datum]] = list.new()
+    for _ in 0u64 .. RUNS {
+        let mut args: List[choices.Datum] = list.new()
+        for p in params {
+            list.push(mut args, field_argument(mut r, p))
+        }
+        list.push(mut out, take args)
+    }
+    out
+}

@@ -22,12 +22,36 @@ fn op_text(op: choices.Op) -> String {
     }
 }
 
-/// The entry a case calls.
-pub fn entry(c: choices.Choice) -> String {
+/// The entry `at` of a choice's functions (see `choices.entries`).
+pub fn entry(c: choices.Choice, at: u64) -> String {
     match c {
         CheckedOp(n: n, ..) => "checked\(n)",
+        Index(n: n, ..) => "at\(n)",
+        Raising(n: n, relay: relay, ..) => if relay {
+            "relay\(n)"
+        } else {
+            "raise\(n)"
+        },
+        GenericOp(n: n, ..) => "twice\(n)",
+        Unwrapping(n: n, ..) => "first\(n)",
+        Finalizing(n: n, ..) => "finalize\(n)",
         BothFail(n: n, ..) => "both\(n)",
+        Expr(n: n, ..) => "arith\(n)",
+        Width(n: n, ..) => "width\(n)",
+        FloatOps(n: n, ..) => if at == 0 {
+            "float\(n)"
+        } else {
+            "to_int\(n)"
+        },
+        Struct(n: n, ..) => "record\(n)_\(at)",
+        TupleOf(n: n, ..) => "tuple\(n)_\(at)",
+        EnumOf(n: n, a: a, ..) => if at == list.len(a) {
+            "enum\(n)_b"
+        } else {
+            "enum\(n)_\(at)"
+        },
         Nested(n: n, ..) => "drops\(n)",
+        Budgeted(n: n, ..) => "budget\(n)",
         Recurse(n: n, kind: kind, ..) => match kind {
             Deep => "deep\(n)",
             Mutual => "even\(n)",
@@ -37,12 +61,111 @@ pub fn entry(c: choices.Choice) -> String {
     }
 }
 
+/// The parameter types of entry `at`.
+pub fn entry_params(c: choices.Choice, at: u64) -> List[choices.Field] {
+    match c {
+        CheckedOp(t: t, ..) => [Whole(t)],
+        GenericOp(t: t, ..) => [Whole(t)],
+        Expr(t: t, ..) => [Whole(t), Whole(t), Whole(t)],
+        Width(from: from, to: to, ..) => [Whole(from), Whole(to)],
+        FloatOps(wide: wide, ..) => {
+            let t: choices.Field = if wide {
+                Double
+            } else {
+                Single
+            }
+            if at == 0 {
+                [t, t]
+            } else {
+                [t]
+            }
+        },
+        Struct(fields: fields, ..) => clone(fields),
+        TupleOf(fields: fields, ..) => clone(fields),
+        EnumOf(a: a, b: b, ..) => {
+            let mut out: List[choices.Field] = [Whole(U8)]
+            list.append(mut out, a)
+            list.push(mut out, b)
+            out
+        },
+        Nested(depth: depth, ..) => {
+            let mut out: List[choices.Field] = list.new()
+            for _ in 0u64 .. depth {
+                list.push(mut out, Whole(U64))
+            }
+            out
+        },
+        Budgeted(..) => [Whole(U64), Whole(U64)],
+        _ => [Whole(U64)],
+    }
+}
+
+/// `w` as the historical `{:#x}`: `0x` and lowercase digits, no padding.
+pub fn hex(w: u64) -> String {
+    let mut digits: List[u64] = list.new()
+    let mut rest = w
+    while rest > 15 {
+        list.push(mut digits, rest % 16)
+        rest /= 16
+    }
+    list.push(mut digits, rest)
+    let all: List[
+        String,
+    ] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    let mut s = "0x"
+    let mut i = list.len(digits)
+    while i > 0 {
+        i -= 1
+        string.push(mut s, all[digits[i]])
+    }
+    s
+}
+
+/// One run argument as source text at its parameter type.
+pub fn argument(f: choices.Field, d: choices.Datum) -> String {
+    match d {
+        Num(v) => match f {
+            Single | Double => hex(v.mag),
+            _ => choices.value_text(v),
+        },
+        Flag(b) => if b {
+            "true"
+        } else {
+            "false"
+        },
+    }
+}
+
+/// A run as the historical `name(args)`.
+pub fn call(cs: choices.Case) -> String {
+    let ps = entry_params(cs.choice, cs.at)
+    let mut s = entry(cs.choice, cs.at)
+    string.push(mut s, "(")
+    for i in 0u64 .. list.len(cs.args) {
+        if i > 0 {
+            string.push(mut s, ", ")
+        }
+        string.push(mut s, argument(ps[i], cs.args[i]))
+    }
+    string.push(mut s, ")")
+    s
+}
+
 fn indent(level: u64) -> String {
     let mut s = string.new()
-    let mut i: u64 = 0
-    while i < level {
+    for _ in 0u64 .. level {
         string.push(mut s, "    ")
-        i += 1
+    }
+    s
+}
+
+fn joined(parts: List[String], sep: String) -> String {
+    let mut s = string.new()
+    for i in 0u64 .. list.len(parts) {
+        if i > 0 {
+            string.push(mut s, sep)
+        }
+        string.push(mut s, parts[i])
     }
     s
 }
@@ -59,16 +182,11 @@ fn nested(n: u64, depth: u64, ids: Inline[u64, 3], tail: choices.Tail) -> String
         let pad = indent(i + 1)
         body = "match R(id: \(ids[i]), d: d\(i)) {\n\(pad)    Ok(r\(i)) => \(body),\n\(pad)    Error(_) => 0,\n\(pad)}"
     }
-    let mut params = string.new()
-    let mut j: u64 = 0
-    while j < depth {
-        if j > 0 {
-            string.push(mut params, ", ")
-        }
-        string.push(mut params, "d\(j): u64")
-        j += 1
+    let mut params: List[String] = list.new()
+    for j in 0u64 .. depth {
+        list.push(mut params, "d\(j): u64")
     }
-    "fn drops\(n)(\(params)) -> u64 {\n    \(body)\n}"
+    "fn drops\(n)(\(joined(params, ", "))) -> u64 {\n    \(body)\n}"
 }
 
 fn recursion(n: u64, kind: choices.Rec, id: u64) -> String {
@@ -80,6 +198,206 @@ fn recursion(n: u64, kind: choices.Rec, id: u64) -> String {
     }
 }
 
+/// The integer subtree at `pos` and the position after it.
+fn arith_text(ty: String, tree: List[choices.ANode], pos: u64) -> (String, u64) {
+    match tree[pos] {
+        Var(i) => {
+            let names: List[String] = ["a", "b", "c"]
+            (clone(names[i]), pos + 1)
+        },
+        Literal(k) => ("\(k)\(ty)", pos + 1),
+        Bin(op) => {
+            let (x, after_x) = arith_text(ty, tree, pos + 1)
+            let (y, after_y) = arith_text(ty, tree, after_x)
+            let text = match op {
+                Plus => "(\(x) + \(y))",
+                Minus => "(\(x) - \(y))",
+                Times => "(\(x) * \(y))",
+                Quot => "(\(x) / \(y))",
+                Rem => "(\(x) % \(y))",
+                WrapAdd => "int.wrapping_add(\(x), \(y))",
+                WrapMul => "int.wrapping_mul(\(x), \(y))",
+                And => "(\(x) & \(y))",
+                Xor => "(\(x) ^ \(y))",
+                Least => "(if \(x) < \(y) { \(x) } else { \(y) })",
+            }
+            (text, after_y)
+        },
+    }
+}
+
+/// The float subtree at `pos` and the position after it.
+fn float_text(tree: List[choices.FNode], pos: u64) -> (String, u64) {
+    match tree[pos] {
+        Pa => ("a", pos + 1),
+        Pb => ("b", pos + 1),
+        Scaled => ("(a * 1.5)", pos + 1),
+        Root => {
+            let (x, after) = float_text(tree, pos + 1)
+            ("float.sqrt(\(x))", after)
+        },
+        Apply(op) => {
+            let (x, after_x) = float_text(tree, pos + 1)
+            let (y, after_y) = float_text(tree, after_x)
+            let text = match op {
+                FAdd => "(\(x) + \(y))",
+                FSub => "(\(x) - \(y))",
+                FMul => "(\(x) * \(y))",
+                FDiv => "(\(x) / \(y))",
+                Fused => "float.mul_add(\(x), \(y), a)",
+                Lesser => "(if float.lt(\(x), \(y)) { \(x) } else { \(y) })",
+            }
+            (text, after_y)
+        },
+    }
+}
+
+/// A fallback literal of an enum arm at field type `f`.
+fn literal(f: choices.Field, lit: choices.Fallback) -> String {
+    match lit {
+        Small(k) => "\(k)\(choices.field_name(f))",
+        Half(k) => "\(k).5",
+        Yes => "true",
+    }
+}
+
+/// `prefix0, prefix1, ..` for `count` names.
+fn names(prefix: String, from: u64, count: u64) -> String {
+    let mut parts: List[String] = list.new()
+    for i in from .. from + count {
+        list.push(mut parts, "\(prefix)\(i)")
+    }
+    joined(parts, ", ")
+}
+
+/// `a0: t0, a1: t1, ..` over `fields`.
+fn typed_params(fields: List[choices.Field]) -> String {
+    let mut parts: List[String] = list.new()
+    for i in 0u64 .. list.len(fields) {
+        list.push(mut parts, "a\(i): \(choices.field_name(fields[i]))")
+    }
+    joined(parts, ", ")
+}
+
+fn field_list(fields: List[choices.Field]) -> String {
+    let mut parts: List[String] = list.new()
+    for f in fields {
+        list.push(mut parts, choices.field_name(f))
+    }
+    joined(parts, ", ")
+}
+
+fn record(n: u64, fields: List[choices.Field], changed: u64, bump: u64) -> String {
+    let k = list.len(fields)
+    let mut decl: List[String] = list.new()
+    let mut build: List[String] = list.new()
+    let mut rebuilt: List[String] = list.new()
+    for i in 0u64 .. k {
+        let ty = choices.field_name(fields[i])
+        list.push(mut decl, "    f\(i): \(ty),")
+        list.push(mut build, "f\(i): a\(i)")
+        let x = "p.f\(i)"
+        let value = if i != changed {
+            x
+        } else {
+            match fields[i] {
+                Whole(_) => "\(x) + \(bump)\(ty)",
+                Logic => "!\(x)",
+                _ => "\(x) * 2.0",
+            }
+        }
+        list.push(mut rebuilt, "f\(i): \(value)")
+    }
+    let params = typed_params(fields)
+    let args = names("a", 0, k)
+    let mut lines: List[
+        String,
+    ] = [
+        "type P\(n) {\n\(joined(decl, "\n"))\n}\n\nfn make\(n)(\(params)) -> P\(n) {\n    P\(n)(\(joined(build, ", ")))\n}\n\nfn change\(n)(p: P\(n)) -> P\(n) {\n    P\(n)(\(joined(rebuilt, ", ")))\n}",
+    ]
+    for i in 0u64 .. k {
+        let ty = choices.field_name(fields[i])
+        list.push(
+            mut lines, "fn record\(n)_\(i)(\(params)) -> \(ty) {\n    let p = change\(n)(make\(n)(\(args)))\n    p.f\(i)\n}",
+        )
+    }
+    joined(lines, "\n")
+}
+
+fn tuple(n: u64, fields: List[choices.Field]) -> String {
+    let k = list.len(fields)
+    let mut result: List[String] = list.new()
+    let mut value: List[String] = list.new()
+    for i in 0u64 .. k {
+        let j = (i + 1) % k
+        list.push(mut result, choices.field_name(fields[j]))
+        list.push(mut value, "a\(j)")
+    }
+    let params = typed_params(fields)
+    let args = names("a", 0, k)
+    let xs = names("x", 0, k)
+    let mut lines: List[
+        String,
+    ] = ["fn rotate\(n)(\(params)) -> (\(joined(result, ", "))) {\n    (\(joined(value, ", ")))\n}"]
+    for i in 0u64 .. k {
+        let ty = choices.field_name(fields[(i + 1) % k])
+        list.push(
+            mut lines, "fn tuple\(n)_\(i)(\(params)) -> \(ty) {\n    let (\(xs)) = rotate\(n)(\(args))\n    x\(i)\n}",
+        )
+    }
+    joined(lines, "\n")
+}
+
+/// The A-arm binders: `x` at `keep`, `_` elsewhere.
+fn binders(count: u64, keep: u64) -> String {
+    let mut parts: List[String] = list.new()
+    for i in 0u64 .. count {
+        list.push(
+            mut parts,
+            if i == keep {
+                "x"
+            } else {
+                "_"
+            },
+        )
+    }
+    joined(parts, ", ")
+}
+
+fn enumeration(
+    n: u64,
+    a: List[choices.Field],
+    b: choices.Field,
+    a_lits: List[choices.Pair],
+    b_lits: choices.Pair,
+) -> String {
+    let k = list.len(a)
+    let mut params: List[choices.Field] = [Whole(U8)]
+    list.append(mut params, a)
+    list.push(mut params, b)
+    let decl = typed_params(params)
+    let all = names("a", 0, k + 2)
+    let mut lines: List[
+        String,
+    ] = [
+        "type E\(n) = A\(n)(\(field_list(a))) | B\(n)(\(choices.field_name(b))) | C\(n)\n\nfn choose\(n)(\(decl)) -> E\(n) {\n    if a0 % 3u8 == 0u8 {\n        A\(n)(\(names("a", 1, k)))\n    } else if a0 % 3u8 == 1u8 {\n        B\(n)(a\(k + 1))\n    } else {\n        C\(n)\n    }\n}",
+    ]
+    for i in 0u64 .. k {
+        let f = a[i]
+        let other = literal(f, a_lits[i].other)
+        let third = literal(f, a_lits[i].third)
+        list.push(
+            mut lines, "fn enum\(n)_\(i)(\(decl)) -> \(choices.field_name(f)) {\n    match choose\(n)(\(all)) {\n        A\(n)(\(binders(k, i))) => x,\n        B\(n)(_) => \(other),\n        C\(n) => \(third),\n    }\n}",
+        )
+    }
+    let other = literal(b, b_lits.other)
+    let third = literal(b, b_lits.third)
+    list.push(
+        mut lines, "fn enum\(n)_b(\(decl)) -> \(choices.field_name(b)) {\n    match choose\(n)(\(all)) {\n        A\(n)(\(binders(k, k))) => \(other),\n        B\(n)(y) => y,\n        C\(n) => \(third),\n    }\n}",
+    )
+    joined(lines, "\n")
+}
+
 /// The source of one choice's functions.
 pub fn function(c: choices.Choice) -> String {
     match c {
@@ -87,11 +405,84 @@ pub fn function(c: choices.Choice) -> String {
             let ty = choices.int_name(t)
             "fn checked\(n)(x: \(ty)) -> \(ty) {\n    x \(op_text(op)) \(lit)\(ty)\n}"
         },
+        Index(n: n, len: len) => {
+            let mut items: List[String] = list.new()
+            for i in 0u64 .. len {
+                list.push(mut items, "\(3 * i + 1)u64")
+            }
+            "fn at\(n)(i: u64) -> u64 {\n    let xs = [\(joined(items, ", "))]\n    xs[i]\n}"
+        },
+        Raising(n: n, limit: limit, message: message, relay: relay) => {
+            let raise = "fn raise\(n)(n: u64) -> u64 {\n    let msg: String = \"\(message)\"\n    if n > \(limit) {\n        fail(take msg)\n    }\n    n\n}"
+            if relay {
+                "\(raise)\nfn relay\(n)(n: u64) -> u64 {\n    raise\(n)(n) + 1\n}"
+            } else {
+                raise
+            }
+        },
+        GenericOp(n: n, t: t) => {
+            let ty = choices.int_name(t)
+            "fn inc\(n)[T](x: \(ty), t: T) -> \(ty) {\n    x + 1\(ty)\n}\n\nfn twice\(n)(x: \(ty)) -> \(ty) {\n    inc\(n)(1\(ty), 1u8) + inc\(n)(x, 2u32)\n}"
+        },
+        Unwrapping(
+            n: n,
+            limit: limit,
+        ) => "fn first\(n)(n: u64) -> u64 {\n    let o: Option[u64] = if n > \(limit) { Some(n) } else { None }\n    option.unwrap(take o) + n\n}",
+        Finalizing(
+            n: n,
+            id: id,
+        ) => "fn finalize\(n)(d: u64) -> u64 {\n    match R(id: \(id), d: d) {\n        Ok(_r) => 1,\n        Error(_) => 0,\n    }\n}",
         BothFail(
             n: n,
             id: id,
         ) => "fn both\(n)(d: u64) -> u64 {\n    match R(id: \(id), d: d) {\n        Ok(r) => r.d - 1,\n        Error(_) => 0,\n    }\n}",
+        Expr(n: n, t: t, tree: tree) => {
+            let ty = choices.int_name(t)
+            let (body, _) = arith_text(ty, tree, 0)
+            "fn arith\(n)(a: \(ty), b: \(ty), c: \(ty)) -> \(ty) {\n    \(body)\n}"
+        },
+        Width(n: n, from: from, to: to, conv: conv) => {
+            let op = match conv {
+                Widen => "widen",
+                Truncate => "truncate",
+                Narrow => "narrow",
+            }
+            let f = choices.int_name(from)
+            let t = choices.int_name(to)
+            "fn width\(n)(x: \(f), y: \(t)) -> \(t) {\n    let z: \(t) = int.\(op)(x)\n    z + y\n}"
+        },
+        FloatOps(n: n, wide: wide, tree: tree, into: into) => {
+            let (ty, bits) = if wide {
+                ("f64", "64")
+            } else {
+                ("f32", "32")
+            }
+            let i = choices.int_name(into)
+            let (body, _) = float_text(tree, 0)
+            "fn float\(n)(a: \(ty), b: \(ty)) -> u\(bits) {\n    float.to_bits\(bits)(\(body))\n}\n\nfn to_int\(n)(a: \(ty)) -> \(i) {\n    let r: Result[\(i), FloatError] = float.to_int(a)\n    match r {\n        Ok(v) => v,\n        Error(NaN) => 3\(i),\n        Error(OutOfRange) => 5\(i),\n    }\n}"
+        },
+        Struct(
+            n: n,
+            fields: fields,
+            changed: changed,
+            bump: bump,
+        ) => record(n, fields, changed, bump),
+        TupleOf(n: n, fields: fields) => tuple(n, fields),
+        EnumOf(
+            n: n,
+            a: a,
+            b: b,
+            a_lits: a_lits,
+            b_lits: b_lits,
+        ) => enumeration(n, a, b, a_lits, b_lits),
         Nested(n: n, depth: depth, ids: ids, tail: tail) => nested(n, depth, ids, tail),
+        Budgeted(
+            n: n,
+            op: op,
+            lit: lit,
+            mid: mid,
+            trips: trips,
+        ) => "fn leaf\(n)(x: u64) -> u64 {\n    x \(op_text(op)) \(lit)u64\n}\n\nfn budget\(n)(x: u64, k: u64) -> u64 {\n    match (\n        bound steps k {\n            let a = leaf\(n)(x)\n            let b = a + \(mid)u64\n            let mut acc = leaf\(n)(b)\n            let mut i = 0u64\n            while i < \(trips)u64 {\n                acc = leaf\(n)(acc)\n                i += 1u64\n            }\n            acc\n        }\n    ) {\n        Ok(v) => v,\n        Error(e) => e.steps + 1000000007u64,\n    }\n}",
         Recurse(n: n, kind: kind, id: id) => recursion(n, kind, id),
     }
 }

@@ -12,25 +12,41 @@ fn neg(m: u64) -> choices.Value {
     choices.minus(m)
 }
 
+fn num(m: u64) -> choices.Datum {
+    Num(v(m))
+}
+
 fn single(c: choices.Choice, x: choices.Value) -> choices.Case {
-    choices.Case(choice: c, args: [x], limit: Ample, stack: false)
+    choices.Case(choice: clone(c), at: 0, args: [Num(x)], limit: Ample, stack: false)
 }
 
-fn run(c: choices.Choice, take args: List[choices.Value], limit: choices.Limit) -> choices.Case {
+/// A run of entry `at` of `c` on `args`.
+fn entry(c: choices.Choice, at: u64, take args: List[choices.Datum]) -> choices.Case {
+    choices.Case(choice: clone(c), at: at, args: take args, limit: Ample, stack: false)
+}
+
+fn run(c: choices.Choice, take args: List[choices.Datum], limit: choices.Limit) -> choices.Case {
     let stack = choices.family_of(c) == Recursion
-    choices.Case(choice: c, args: take args, limit: limit, stack: stack)
+    choices.Case(choice: clone(c), at: 0, args: take args, limit: limit, stack: stack)
 }
 
-fn words(ws: List[u64]) -> List[choices.Value] {
-    let mut out: List[choices.Value] = list.new()
+fn words(ws: List[u64]) -> List[choices.Datum] {
+    let mut out: List[choices.Datum] = list.new()
     for w in ws {
-        list.push(mut out, v(w))
+        list.push(mut out, num(w))
     }
     out
 }
 
-fn raised(cause: expect.Cause, take site: String) -> expect.Raised {
-    expect.Raised(cause: cause, site: take site)
+fn value(d: choices.Datum) -> choices.Value {
+    match d {
+        Num(x) => x,
+        Flag(_) => v(0),
+    }
+}
+
+fn raised(take cause: expect.Cause, take site: String) -> expect.Raised {
+    expect.Raised(cause: take cause, site: take site)
 }
 
 fn division() -> expect.Raised {
@@ -38,7 +54,11 @@ fn division() -> expect.Raised {
 }
 
 fn returns(cs: choices.Case, value: choices.Value, take cleaned: List[u64]) -> Result[(), String] {
-    let want = expect.Expectation(want: Returns(value), cleaned: Exactly(take cleaned))
+    let want = expect.Expectation(
+        want: Returns(Num(value)),
+        cleaned: Exactly(take cleaned),
+        branch: None,
+    )
     same(cs, want)
 }
 
@@ -47,7 +67,7 @@ fn fails(
     take causes: List[expect.Raised],
     take cleaned: expect.Cleaned,
 ) -> Result[(), String] {
-    let want = expect.Expectation(want: Causes(take causes), cleaned: take cleaned)
+    let want = expect.Expectation(want: Causes(take causes), cleaned: take cleaned, branch: None)
     same(cs, want)
 }
 
@@ -68,7 +88,11 @@ fn none() -> List[u64] {
 /// The observation a correct engine reports for `want`, built by hand from
 /// the same fields so a control can mutate exactly one of them.
 fn observed(take got: judge.Got, take cleaned: List[u64]) -> judge.Observed {
-    judge.Observed(got: take got, cleaned: take cleaned)
+    judge.Observed(got: take got, cleaned: take cleaned, branch: None)
+}
+
+fn ret(x: choices.Value) -> judge.Got {
+    Returned(Num(x))
 }
 
 fn mismatch(
@@ -101,43 +125,6 @@ fn agrees(want: expect.Expectation, got: judge.Observed) -> Result[(), String] {
             "\(judge.mismatch_text(m)) for \(judge.observed_text(got)) against \(expect.text(want))",
         ),
     }
-}
-
-/// bug: A family is missing from the inventory or out of the historical order,
-/// or an unported family yields an empty case set that would pass.
-/// oracle: the historical generator's 17-shape order; four families are ported.
-@test
-fn inventory_has_seventeen_families_and_refuses_pending_ones() -> Result[(), String] {
-    let fs = choices.families()
-    if list.len(fs) != 17 {
-        return Error("\(list.len(fs)) families")
-    }
-    let named: List[
-        (u64, choices.Family),
-    ] = [(0, Checked), (7, Both), (8, Arithmetic), (14, Drops), (15, Budget), (16, Recursion)]
-    for (i, f) in named {
-        if fs[i] != f {
-            return Error("family \(i) is \(choices.family_name(fs[i]))")
-        }
-    }
-    for f in fs {
-        if choices.staged(f) {
-            continue
-        }
-        match choices.seeded(f, 0) {
-            Ok(_) => return Error("pending \(choices.family_name(f)) produced seeded cases"),
-            Error(Pending(g)) => if g != f {
-                return Error("pending \(choices.family_name(f)) named \(choices.family_name(g))")
-            },
-        }
-        match choices.rows(f) {
-            Ok(_) => return Error("pending \(choices.family_name(f)) produced rows"),
-            Error(Pending(g)) => if g != f {
-                return Error("pending \(choices.family_name(f)) named \(choices.family_name(g))")
-            },
-        }
-    }
-    Ok(())
 }
 
 /// bug: Overflow is detected at the wrong edge, a wide product wraps, a
@@ -297,19 +284,11 @@ fn by_bounds(t: choices.Int, op: choices.Op, x: choices.Value, lit: u64) -> Opti
 /// oracle: bound comparisons over the same inputs, never the limb arithmetic.
 @test
 fn checked_agrees_with_bound_comparison_on_rows_and_seeds() -> Result[(), String] {
-    let mut cases = match choices.rows(Checked) {
-        Ok(take cs) => cs,
-        Error(_) => return Error("no Checked rows"),
-    }
-    let mut seed: u64 = 0
-    while seed < 64 {
-        match choices.seeded(Checked, seed) {
-            Ok(cs) => for c in cs {
-                list.push(mut cases, clone(c))
-            },
-            Error(_) => return Error("no Checked seed \(seed)"),
+    let mut cases = rows.rows(Checked)
+    for seed in 0u64 .. 64 {
+        for c in draws.seeded(Checked, seed) {
+            list.push(mut cases, clone(c))
         }
-        seed += 1
     }
     let mut checked: u64 = 0
     let mut overflowed: u64 = 0
@@ -317,8 +296,8 @@ fn checked_agrees_with_bound_comparison_on_rows_and_seeds() -> Result[(), String
         let CheckedOp(n: _, t: t, op: op, lit: lit) = c.choice else {
             return Error("non-Checked row \(choices.case_text(c))")
         }
-        let want = by_bounds(t, op, c.args[0], lit)
-        if expect.checked(t, op, c.args[0], lit) != want {
+        let want = by_bounds(t, op, value(c.args[0]), lit)
+        if expect.checked(t, op, value(c.args[0]), lit) != want {
             return Error("\(choices.case_text(c)): bounds give \(option_text(want))")
         }
         if want == None {
@@ -414,13 +393,6 @@ fn recursion_depths_stack_and_small_root() -> Result[(), String] {
     )
 }
 
-fn seeded(f: choices.Family, seed: u64) -> Result[List[choices.Case], String] {
-    match choices.seeded(f, seed) {
-        Ok(take cs) => Ok(cs),
-        Error(_) => Error("\(choices.family_name(f)) seed \(seed) is pending"),
-    }
-}
-
 /// bug: The ported stream or draw order drifts from the historical generator,
 /// so a recorded seed no longer names the same program and runs.
 /// oracle: a separate port of the historical generator's lead-shape draws
@@ -428,32 +400,29 @@ fn seeded(f: choices.Family, seed: u64) -> Result[List[choices.Case], String] {
 @test
 fn historical_seeds_replay_their_lead_shapes() -> Result[(), String] {
     // Seed 0: checked1 at i32, x - 3, runs 2147483647, 1073741824, 2147483647.
-    let s0 = seeded(Checked, 0)?
+    let s0 = draws.seeded(Checked, 0)
     let c0: choices.Choice = CheckedOp(n: 1, t: I32, op: Sub, lit: 3)
     if list.len(s0) != 3
         || s0[0].choice != c0
-        || s0[0].args != [v(2147483647)]
-        || s0[1].args != [v(1073741824)]
-        || s0[2].args != [v(2147483647)] {
+        || s0[0].args != words([2147483647])
+        || s0[1].args != words([1073741824])
+        || s0[2].args != words([2147483647]) {
         return Error("seed 0 draws \(choices.cases_text(s0))")
     }
-    same(s0[1], expect.Expectation(want: Returns(v(1073741821)), cleaned: Exactly(none())))?
+    returns(s0[1], v(1073741821), none())?
     // Seed 17: x * 3 at u16 on 32767 (overflows), 1 and 17725 (53175).
-    let s17 = seeded(Checked, 17)?
+    let s17 = draws.seeded(Checked, 17)
     let c17: choices.Choice = CheckedOp(n: 1, t: U16, op: Mul, lit: 3)
     if s17[0].choice != c17
-        || s17[0].args != [v(32767)]
-        || s17[1].args != [v(1)]
-        || s17[2].args != [v(17725)] {
+        || s17[0].args != words([32767])
+        || s17[1].args != words([1])
+        || s17[2].args != words([17725]) {
         return Error("seed 17 draws \(choices.cases_text(s17))")
     }
-    same(
-        s17[0],
-        expect.Expectation(want: Causes([raised(Overflow, "op")]), cleaned: Exactly(none())),
-    )?
-    same(s17[2], expect.Expectation(want: Returns(v(53175)), cleaned: Exactly(none())))?
+    fails(s17[0], [raised(Overflow, "op")], Exactly(none()))?
+    returns(s17[2], v(53175), none())?
     // Seed 14: drops1 of depth 2 returning r1.id, runs (3, 0), (1, 3), (3, 3).
-    let s14 = seeded(Drops, 14)?
+    let s14 = draws.seeded(Drops, 14)
     let c14: choices.Choice = Nested(n: 1, depth: 2, ids: [2, 3, 4], tail: Id)
     if list.len(s14) != 3
         || s14[0].choice != c14
@@ -462,33 +431,33 @@ fn historical_seeds_replay_their_lead_shapes() -> Result[(), String] {
         || s14[2].args != words([3, 3]) {
         return Error("seed 14 draws \(choices.cases_text(s14))")
     }
-    same(s14[0], expect.Expectation(want: Causes([division()]), cleaned: Exactly([3, 2])))?
-    same(s14[1], expect.Expectation(want: Returns(v(3)), cleaned: Exactly([3, 2])))?
+    fails(s14[0], [division()], Exactly([3, 2]))?
+    returns(s14[1], v(3), [3, 2])?
     // Seed 31: depth 3 returning r2.id, runs (3, 3, 0), (0, 3, 3), (3, 1, 0).
-    let s31 = seeded(Drops, 31)?
+    let s31 = draws.seeded(Drops, 31)
     if s31[0].args != words([3, 3, 0])
         || s31[1].args != words([0, 3, 3])
         || s31[2].args != words([3, 1, 0]) {
         return Error("seed 31 draws \(choices.cases_text(s31))")
     }
     // Seed 16: held1 holding id 2, depths 0, 2 and a million.
-    let s16 = seeded(Recursion, 16)?
+    let s16 = draws.seeded(Recursion, 16)
     let c16: choices.Choice = Recurse(n: 1, kind: Held, id: 2)
     if list.len(s16) != 4
         || s16[0].choice != c16
-        || s16[1].args != [v(2)]
-        || s16[2].args != [v(1000000)]
+        || s16[1].args != words([2])
+        || s16[2].args != words([1000000])
         || s16[3].limit != Steps(8) {
         return Error("seed 16 draws \(choices.cases_text(s16))")
     }
-    same(s16[1], expect.Expectation(want: Returns(v(4)), cleaned: Exactly([2, 2, 2])))?
+    returns(s16[1], v(4), [2, 2, 2])?
     // Seed 33: even1, depths 0, 1 and a million.
-    let s33 = seeded(Recursion, 33)?
+    let s33 = draws.seeded(Recursion, 33)
     let c33: choices.Choice = Recurse(n: 1, kind: Mutual, id: 2)
-    if s33[0].choice != c33 || s33[1].args != [v(1)] {
+    if s33[0].choice != c33 || s33[1].args != words([1]) {
         return Error("seed 33 draws \(choices.cases_text(s33))")
     }
-    same(s33[1], expect.Expectation(want: Returns(v(0)), cleaned: Exactly(none())))
+    returns(s33[1], v(0), none())
 }
 
 const CHECKED_SEED_0: String =
@@ -569,8 +538,8 @@ fn renderer_writes_the_frozen_choices() -> Result[(), String] {
         (Recurse(n: 7, kind: Bounded, id: 0), "bounded7"),
     ]
     for (c, name) in names {
-        if render.entry(c) != name {
-            return Error("entry of \(choices.choice_text(c)) is \(render.entry(c))")
+        if render.entry(c, 0) != name {
+            return Error("entry of \(choices.choice_text(c)) is \(render.entry(c, 0))")
         }
     }
     let p = render.program([BothFail(n: 1, id: 2)])
@@ -602,27 +571,21 @@ fn nonempty(want: expect.Expectation) -> bool {
     }
 }
 
-/// bug: A staged family selects no case, a run has no checkable expectation,
-/// or a Recursion run is not routed to a task stack.
-/// oracle: every staged family has rows and seeds; every case carries a
-/// result or a nonempty cause chain; each Recursion case needs a stack.
+/// bug: A family selects no case, a run has no checkable expectation, a
+/// Budget run leaves its branch open, or a Recursion run is not routed to a
+/// task stack.
+/// oracle: every family has rows and seeds; every case carries a result or a
+/// nonempty cause chain, and a Budget case its branch; each Recursion case
+/// needs a stack.
 @test
 fn every_selected_case_carries_an_obligation() -> Result[(), String] {
     let mut total: u64 = 0
     for f in choices.families() {
-        if !choices.staged(f) {
-            continue
-        }
-        let mut cases = match choices.rows(f) {
-            Ok(take cs) => cs,
-            Error(_) => return Error("\(choices.family_name(f)) has no rows"),
-        }
-        let mut seed: u64 = 0
-        while seed < 24 {
-            for c in seeded(f, seed)? {
+        let mut cases = rows.rows(f)
+        for seed in 0u64 .. 24 {
+            for c in draws.seeded(f, seed) {
                 list.push(mut cases, clone(c))
             }
-            seed += 1
         }
         let stack = match judge.stack_list(f, cases) {
             Ok(take s) => s,
@@ -639,7 +602,10 @@ fn every_selected_case_carries_an_obligation() -> Result[(), String] {
             )
         }
         for c in cases {
-            if choices.family_of(c.choice) != f || !nonempty(expect.of(c)) {
+            let want = expect.of(c)
+            if choices.family_of(c.choice) != f
+                || !nonempty(want)
+                || (f == Budget) != (want.branch != None) {
                 return Error("\(choices.family_name(f)): case \(choices.case_text(c))")
             }
         }
@@ -659,7 +625,7 @@ fn a_missing_stack_list_is_refused() -> Result[(), String] {
     let deep: choices.Choice = Recurse(n: 1, kind: Deep, id: 0)
     let unmarked: List[
         choices.Case,
-    ] = [choices.Case(choice: deep, args: [v(1000000)], limit: Ample, stack: false)]
+    ] = [choices.Case(choice: deep, at: 0, args: words([1000000]), limit: Ample, stack: false)]
     match judge.stack_list(Recursion, unmarked) {
         Error(Unmarked(0)) => {},
         other => return Error("unmarked: \(stack_text(other))"),
@@ -685,15 +651,15 @@ fn a_mutated_overflow_result_fails() -> Result[(), String] {
     let over = expect.of(single(CheckedOp(n: 1, t: U8, op: Add, lit: 1), v(255)))
     agrees(over, observed(Failed([raised(Overflow, "op")]), none()))?
     // The engine wrapped to 0 instead of failing.
-    mismatch(over, observed(Returned(v(0)), none()), Kind)?
+    mismatch(over, observed(ret(v(0)), none()), Kind)?
     // Overflow reported at another operation.
     mismatch(over, observed(Failed([raised(Overflow, "checked2")]), none()), SiteAt(0))?
     // Another primary cause.
     mismatch(over, observed(Failed([raised(Division, "op")]), none()), CauseAt(0))?
     let fine = expect.of(single(CheckedOp(n: 1, t: U8, op: Add, lit: 1), v(254)))
-    agrees(fine, observed(Returned(v(255)), none()))?
-    mismatch(fine, observed(Returned(v(254)), none()), Value)?
-    mismatch(fine, observed(Returned(v(255)), [1]), CleanupSet)?
+    agrees(fine, observed(ret(v(255)), none()))?
+    mismatch(fine, observed(ret(v(254)), none()), Value)?
+    mismatch(fine, observed(ret(v(255)), [1]), CleanupSet)?
     mismatch(fine, observed(Failed([raised(Overflow, "op")]), none()), Kind)
 }
 
@@ -722,7 +688,7 @@ fn a_mutated_secondary_cause_fails() -> Result[(), String] {
         SiteAt(1),
     )?
     // An empty chain owes nothing and is refused as an expectation.
-    let blank = expect.Expectation(want: Causes(list.new()), cleaned: Exactly(none()))
+    let blank = expect.Expectation(want: Causes(list.new()), cleaned: Exactly(none()), branch: None)
     mismatch(blank, observed(Failed(list.new()), none()), EmptyExpectation)
 }
 
@@ -733,11 +699,11 @@ fn a_mutated_secondary_cause_fails() -> Result[(), String] {
 fn a_mutated_cleanup_order_fails() -> Result[(), String] {
     let c: choices.Choice = Nested(n: 2, depth: 3, ids: [5, 6, 7], tail: Id)
     let want = expect.of(run(c, words([1, 1, 1]), Ample))
-    agrees(want, observed(Returned(v(7)), [7, 6, 5]))?
-    mismatch(want, observed(Returned(v(7)), [5, 6, 7]), CleanupOrder)?
-    mismatch(want, observed(Returned(v(7)), [6, 7, 5]), CleanupOrder)?
-    mismatch(want, observed(Returned(v(7)), [7, 6]), CleanupSet)?
-    mismatch(want, observed(Returned(v(7)), [7, 6, 5, 5]), CleanupSet)?
+    agrees(want, observed(ret(v(7)), [7, 6, 5]))?
+    mismatch(want, observed(ret(v(7)), [5, 6, 7]), CleanupOrder)?
+    mismatch(want, observed(ret(v(7)), [6, 7, 5]), CleanupOrder)?
+    mismatch(want, observed(ret(v(7)), [7, 6]), CleanupSet)?
+    mismatch(want, observed(ret(v(7)), [7, 6, 5, 5]), CleanupSet)?
     let held: choices.Choice = Recurse(n: 1, kind: Held, id: 30)
     let deep = expect.of(run(held, words([1000000]), Ample))
     agrees(deep, observed(Failed([raised(Stack, "held1")]), [30, 30, 30]))?
@@ -773,31 +739,76 @@ fn rows_carry_the_schema_fields_of_their_choices() -> Result[(), String] {
     row_is(
         single(CheckedOp(n: 3, t: I64, op: Mul, lit: 2), neg(5)),
         None,
-        #|{"family":"Checked","params":{"type":"i64","op":"*","lit":2},"inputs":[-5],"list":"plain","seed":null,"occurrence":3,"observations":{}}
+        #|{"family":"Checked","params":{"type":"i64","op":"*","lit":2},"inputs":[-5],"list":"plain","seed":null,"occurrence":"checked3","observations":{}}
         ,
     )?
     row_is(
         run(Nested(n: 2, depth: 2, ids: [5, 6, 9], tail: SubOne), words([0, 3]), Ample),
         Some(14),
-        #|{"family":"Drops","params":{"ids":[5,6],"body":"d"},"inputs":[0,3],"list":"plain","seed":14,"occurrence":2,"observations":{}}
+        #|{"family":"Drops","params":{"ids":[5,6],"body":"d"},"inputs":[0,3],"list":"plain","seed":14,"occurrence":"drops2","observations":{}}
         ,
     )?
     row_is(
         run(Recurse(n: 1, kind: Held, id: 30), words([1000000]), Steps(8)),
         Some(16),
-        #|{"family":"Recursion","params":{"variant":"held","id":30},"inputs":[1000000,8],"list":"small_root","seed":16,"occurrence":1,"observations":{}}
+        #|{"family":"Recursion","params":{"variant":"held","id":30},"inputs":[1000000,8],"list":"small_root","seed":16,"occurrence":"held1","observations":{}}
         ,
     )?
     row_is(
         run(Recurse(n: 4, kind: Mutual, id: 0), words([7]), Ample),
         None,
-        #|{"family":"Recursion","params":{"variant":"even"},"inputs":[7],"list":"plain","seed":null,"occurrence":4,"observations":{}}
+        #|{"family":"Recursion","params":{"variant":"even"},"inputs":[7],"list":"plain","seed":null,"occurrence":"even4","observations":{}}
         ,
     )?
     row_is(
         run(Recurse(n: 5, kind: Bounded, id: 0), words([1000000]), Ample),
         None,
-        #|{"family":"Recursion","params":{"variant":"bounded"},"inputs":[1000000],"list":"stack","seed":null,"occurrence":5,"observations":{}}
+        #|{"family":"Recursion","params":{"variant":"bounded"},"inputs":[1000000],"list":"stack","seed":null,"occurrence":"bounded5","observations":{}}
+        ,
+    )?
+    // A Budget row carries its branch tag; an enum's B projection is "b"; a
+    // float conversion names its entry; a record's bump only for an integer.
+    row_is(
+        run(Budgeted(n: 1, op: Add, lit: 1, mid: 1, trips: 0), words([4, 0]), Ample),
+        None,
+        #|{"family":"Budget","params":{"op":"+","lit":1,"mid":1,"trips":0},"inputs":[4,0,"refused"],"list":"plain","seed":null,"occurrence":"budget1","observations":{}}
+        ,
+    )?
+    let lits: List[
+        choices.Pair,
+    ] = [
+        choices.Pair(other: Small(1), third: Small(2)),
+        choices.Pair(other: Half(4), third: Half(0)),
+    ]
+    let e: choices.Choice = EnumOf(
+        n: 2,
+        a: [Whole(U8), Double],
+        b: Logic,
+        a_lits: lits,
+        b_lits: choices.Pair(other: Yes, third: Yes),
+    )
+    row_is(
+        entry(e, 2, [num(1), num(7), num(5), Flag(false)]),
+        None,
+        #|{"family":"Enum","params":{"a":["u8","f64"],"b":"bool","a_lits":[[1,2],["4.5","0.5"]],"b_lits":[true,true]},"inputs":["b",[1,7,5,false]],"list":"plain","seed":null,"occurrence":"enum2_b","observations":{}}
+        ,
+    )?
+    row_is(
+        entry(FloatOps(n: 3, wide: false, tree: [Pa], into: I8), 1, words([3217031168])),
+        None,
+        #|{"family":"Float","params":{"entry":"to_int","width":32,"int":"i8"},"inputs":[3217031168],"list":"plain","seed":null,"occurrence":"to_int3","observations":{}}
+        ,
+    )?
+    row_is(
+        entry(Struct(n: 4, fields: [Double, Whole(I16)], changed: 1, bump: 3), 0, words([1, 2])),
+        None,
+        #|{"family":"Record","params":{"fields":["f64","i16"],"changed":1,"bump":3},"inputs":[0,[1,2]],"list":"plain","seed":null,"occurrence":"record4_0","observations":{}}
+        ,
+    )?
+    row_is(
+        entry(Struct(n: 5, fields: [Double, Whole(I16)], changed: 0, bump: 3), 1, words([1, 2])),
+        None,
+        #|{"family":"Record","params":{"fields":["f64","i16"],"changed":0},"inputs":[1,[1,2]],"list":"plain","seed":null,"occurrence":"record5_1","observations":{}}
         ,
     )?
     observation_is(
@@ -814,8 +825,210 @@ fn rows_carry_the_schema_fields_of_their_choices() -> Result[(), String] {
     )?
     observation_is(
         "evaluator",
-        observed(Returned(neg(5)), none()),
+        observed(ret(neg(5)), none()),
         #|{"route":"evaluator","revision":"r1","outcome":"returned","value":-5,"cleanup":[]}
         ,
     )
+}
+
+fn tagged(take got: judge.Got, b: choices.Branch) -> judge.Observed {
+    judge.Observed(got: take got, cleaned: none(), branch: Some(b))
+}
+
+fn message(take m: String) -> expect.Cause {
+    Raise(take m)
+}
+
+/// bug: A tuple entry projects its own position instead of the next one, or
+/// a bool element is compared as the integer 1.
+/// oracle: entry i of a k-tuple returns element (i + 1) % k.
+@test
+fn tuple_entries_project_the_next_element() -> Result[(), String] {
+    let c: choices.Choice = TupleOf(n: 1, fields: [Whole(I32), Whole(U8), Logic])
+    let args: List[choices.Datum] = [Num(neg(5)), num(7), Flag(true)]
+    returns(entry(c, 0, clone(args)), v(7), none())?
+    returns(entry(c, 2, clone(args)), neg(5), none())?
+    let at1 = expect.of(entry(c, 1, clone(args)))
+    agrees(at1, observed(Returned(Flag(true)), none()))?
+    mismatch(at1, observed(ret(v(1)), none()), Value)?
+    let at0 = expect.of(entry(c, 0, clone(args)))
+    mismatch(at0, observed(ret(neg(5)), none()), Value)
+}
+
+/// bug: A signed truncation or widening zero-extends, a narrowing wraps or
+/// fails at the later addition, or truncation keeps the high bits.
+/// oracle: two's complement: 0x180 as i8 is -128, i8 -5 widens to -5,
+/// 2^63 as i64 is -(2^63), i64 -1 as u8 is 255; 200 and -1 fit no i8, u8.
+@test
+fn widths_keep_the_sign_and_narrow_checked() -> Result[(), String] {
+    let i16_i8: choices.Choice = Width(n: 1, from: I16, to: I8, conv: Truncate)
+    returns(run(i16_i8, words([384, 0]), Ample), neg(128), none())?
+    returns(run(i16_i8, [Num(neg(1)), Num(neg(1))], Ample), neg(2), none())?
+    let widen: choices.Choice = Width(n: 2, from: I8, to: I64, conv: Widen)
+    returns(run(widen, [Num(neg(5)), num(3)], Ample), neg(2), none())?
+    let to_i64: choices.Choice = Width(n: 3, from: U64, to: I64, conv: Truncate)
+    returns(run(to_i64, words([9223372036854775808, 0]), Ample), neg(9223372036854775808), none())?
+    let to_u8: choices.Choice = Width(n: 4, from: I64, to: U8, conv: Truncate)
+    returns(run(to_u8, [Num(neg(1)), num(0)], Ample), v(255), none())?
+    let narrow: choices.Choice = Width(n: 5, from: I16, to: I8, conv: Narrow)
+    fails(run(narrow, words([200, 0]), Ample), [raised(Overflow, "narrow")], Exactly(none()))?
+    returns(run(narrow, [Num(neg(128)), num(0)], Ample), neg(128), none())?
+    let unsigned: choices.Choice = Width(n: 6, from: I8, to: U8, conv: Narrow)
+    fails(
+        run(unsigned, [Num(neg(1)), num(0)], Ample),
+        [raised(Overflow, "narrow")],
+        Exactly(none()),
+    )?
+    // The narrowed value fits; only the addition overflows.
+    fails(run(narrow, words([127, 1]), Ample), [raised(Overflow, "add")], Exactly(none()))?
+    let truncated = expect.of(run(i16_i8, words([384, 0]), Ample))
+    mismatch(truncated, observed(ret(v(128)), none()), Value)?
+    let zero_extended = expect.of(run(widen, [Num(neg(5)), num(3)], Ample))
+    mismatch(zero_extended, observed(ret(v(254)), none()), Value)?
+    let narrowed = expect.of(run(narrow, words([200, 0]), Ample))
+    mismatch(narrowed, observed(ret(neg(56)), none()), Kind)?
+    mismatch(narrowed, observed(Failed([raised(Overflow, "add")]), none()), SiteAt(0))
+}
+
+/// bug: A raised message is lost or rewritten, a relayed error is reported
+/// at the relaying site or raised again, or the relay's own addition is
+/// unchecked.
+/// oracle: a Raise keeps its message and the site that raised it through
+/// `?`; the relay adds 1 under checked arithmetic.
+@test
+fn raise_and_relay_keep_message_and_site() -> Result[(), String] {
+    let relay: choices.Choice = Raising(n: 1, limit: 3, message: "big", relay: true)
+    fails(single(relay, v(4)), [raised(message("big"), "raise")], Exactly(none()))?
+    returns(single(relay, v(3)), v(4), none())?
+    let raise: choices.Choice = Raising(n: 2, limit: 3, message: "", relay: false)
+    fails(single(raise, v(18446744073709551615)), [raised(message(""), "raise")], Exactly(none()))?
+    returns(single(raise, v(3)), v(3), none())?
+    let top: choices.Choice = Raising(
+        n: 3,
+        limit: 18446744073709551615,
+        message: "big",
+        relay: true,
+    )
+    fails(single(top, v(18446744073709551615)), [raised(Overflow, "relay")], Exactly(none()))?
+    let want = expect.of(single(relay, v(4)))
+    agrees(want, observed(Failed([raised(message("big"), "raise")]), none()))?
+    mismatch(want, observed(Failed([raised(message("other"), "raise")]), none()), MessageAt(0))?
+    mismatch(want, observed(Failed([raised(message(""), "raise")]), none()), MessageAt(0))?
+    mismatch(want, observed(Failed([raised(message("big"), "relay")]), none()), SiteAt(0))?
+    mismatch(want, observed(Failed([raised(Overflow, "relay")]), none()), CauseAt(0))?
+    mismatch(
+        want,
+        observed(
+            Failed([raised(message("big"), "raise"), raised(message("big"), "relay")]),
+            none(),
+        ),
+        CauseCount(want: 1, got: 2),
+    )
+}
+
+/// bug: A failed field change is reported only by the projection of the
+/// changed field, so the other projections return the unchanged record.
+/// oracle: the change runs before any projection; i8 127 + 1 overflows.
+/// Floats double, bools flip, and a NaN field reads back canonical.
+@test
+fn record_change_failure_reaches_every_projection() -> Result[(), String] {
+    let one: u64 = 4607182418800017408
+    let c: choices.Choice = Struct(n: 1, fields: [Whole(I8), Double], changed: 0, bump: 1)
+    fails(entry(c, 1, words([127, one])), [raised(Overflow, "change")], Exactly(none()))?
+    fails(entry(c, 0, words([127, one])), [raised(Overflow, "change")], Exactly(none()))?
+    returns(entry(c, 0, words([126, one])), v(127), none())?
+    returns(entry(c, 1, words([126, one])), v(one), none())?
+    let unchanged = expect.of(entry(c, 1, words([127, one])))
+    mismatch(unchanged, observed(ret(v(one)), none()), Kind)?
+    mismatch(unchanged, observed(Failed([raised(Overflow, "record1_1")]), none()), SiteAt(0))?
+    // 1.5 doubled is 3.0.
+    let scaled: choices.Choice = Struct(n: 2, fields: [Double, Whole(U8)], changed: 0, bump: 0)
+    returns(entry(scaled, 0, words([4609434218613702656, 9])), v(4613937818241073152), none())?
+    let flipped: choices.Choice = Struct(n: 3, fields: [Logic, Whole(U8)], changed: 0, bump: 0)
+    let flip = expect.of(entry(flipped, 0, [Flag(true), num(9)]))
+    agrees(flip, observed(Returned(Flag(false)), none()))?
+    mismatch(flip, observed(Returned(Flag(true)), none()), Value)?
+    // A signalling NaN payload passes through as the canonical quiet NaN.
+    let nan: choices.Choice = Struct(n: 4, fields: [Double, Whole(U8)], changed: 1, bump: 2)
+    returns(entry(nan, 0, words([9218868437227405313, 9])), v(9221120237041090560), none())?
+    returns(entry(nan, 1, words([9218868437227405313, 9])), v(11), none())
+}
+
+/// bug: A NaN result keeps the hardware's sign or payload, `to_int` rounds
+/// instead of truncating, maps NaN and out-of-range values alike, or accepts
+/// a value one past the target's range.
+/// oracle: SEM-2: NaN is 0x7ff8000000000000 (f64) and 0x7fc00000 (f32);
+/// to_int truncates toward zero, NaN gives 3 and out of range gives 5.
+@test
+fn floats_canonicalize_nan_and_convert_in_range() -> Result[(), String] {
+    let inf64: u64 = 9218868437227405312
+    let nan64: u64 = 9221120237041090560
+    let wide: choices.Choice = FloatOps(n: 1, wide: true, tree: [Apply(FSub), Pa, Pa], into: I32)
+    returns(entry(wide, 0, words([inf64, 0])), v(nan64), none())?
+    let inf32: u64 = 2139095040
+    let narrow: choices.Choice = FloatOps(n: 2, wide: false, tree: [Apply(FSub), Pa, Pb], into: U8)
+    returns(entry(narrow, 0, words([inf32, inf32])), v(2143289344), none())?
+    // sqrt(-1) is NaN.
+    let root: choices.Choice = FloatOps(n: 3, wide: true, tree: [Root, Pa], into: I8)
+    returns(entry(root, 0, words([13830554455654793216, 0])), v(nan64), none())?
+    let nan = expect.of(entry(wide, 0, words([inf64, 0])))
+    mismatch(nan, observed(ret(v(18444492273895866368)), none()), Value)?
+    mismatch(nan, observed(ret(v(9221120237041090561)), none()), Value)?
+    // to_int at i32: 2^31 is out of range, -(2^31) fits; NaN and inf.
+    returns(entry(wide, 1, words([4746794007248502784])), v(5), none())?
+    returns(entry(wide, 1, words([13970166044103278592])), neg(2147483648), none())?
+    returns(entry(wide, 1, words([9218868437227405313])), v(3), none())?
+    returns(entry(wide, 1, words([inf64])), v(5), none())?
+    // -1.5 truncates to -1: in range of i8, out of range of u8.
+    returns(entry(root, 1, words([13832806255468167168])), neg(1), none())?
+    returns(entry(narrow, 1, [num(3217031168)]), v(5), none())?
+    let code = expect.of(entry(wide, 1, words([9218868437227405313])))
+    mismatch(code, observed(ret(v(5)), none()), Value)?
+    let range = expect.of(entry(wide, 1, words([inf64])))
+    mismatch(range, observed(ret(v(3)), none()), Value)?
+    let floor = expect.of(entry(root, 1, words([13832806255468167168])))
+    mismatch(floor, observed(ret(neg(2)), none()), Value)
+}
+
+/// bug: A refused allowance reports a value without its branch, the refusal
+/// value loses its offset, a branch is taken where the source leaves it
+/// open, or a funded body's overflow is moved to another call.
+/// oracle: k = 0 always refuses and returns k + 1_000_000_007; a body of
+/// 2 + trips calls refuses below that many steps; a million funds every body.
+@test
+fn budget_reports_branch_and_refusal_offset() -> Result[(), String] {
+    let c: choices.Choice = Budgeted(n: 1, op: Add, lit: 1, mid: 1, trips: 0)
+    let refused = expect.of(run(c, words([4, 0]), Ample))
+    let want = expect.Expectation(
+        want: Returns(num(1000000007)),
+        cleaned: Exactly(none()),
+        branch: Some(Refused),
+    )
+    if refused != want {
+        return Error("k = 0: \(expect.text(refused))")
+    }
+    let one = expect.of(run(c, words([4, 1]), Ample))
+    if one.want != Returns(num(1000000008)) || one.branch != Some(Refused) {
+        return Error("k = 1: \(expect.text(one))")
+    }
+    // 4 + 1 = 5, + 1 = 6, + 1 = 7.
+    let funded = expect.of(run(c, words([4, 1000000]), Ample))
+    if funded.want != Returns(num(7)) || funded.branch != Some(Funded) {
+        return Error("funded: \(expect.text(funded))")
+    }
+    agrees(refused, tagged(ret(v(1000000007)), Refused))?
+    mismatch(refused, observed(ret(v(1000000007)), none()), Untagged)?
+    mismatch(refused, tagged(ret(v(1000000007)), Funded), Branch)?
+    mismatch(refused, tagged(ret(v(1000000006)), Refused), Value)?
+    mismatch(refused, tagged(ret(v(0)), Refused), Value)?
+    // A body that overflows at its first leaf does not complete, so a small
+    // allowance leaves the branch to the build.
+    let over: choices.Choice = Budgeted(n: 2, op: Add, lit: 1, mid: 0, trips: 3)
+    let open = expect.of(run(over, words([18446744073709551615, 1]), Ample))
+    if open.branch != None {
+        return Error("open branch: \(expect.text(open))")
+    }
+    let overflow = expect.of(run(over, words([18446744073709551615, 1000000]), Ample))
+    agrees(overflow, tagged(Failed([raised(Overflow, "leaf")]), Funded))?
+    mismatch(overflow, tagged(Failed([raised(Overflow, "mid")]), Funded), SiteAt(0))
 }

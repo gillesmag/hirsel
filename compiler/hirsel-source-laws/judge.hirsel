@@ -2,14 +2,16 @@
 // reports what the run it consumed actually did; agreement between engines
 // never stands in for this check.
 
-/// What a run did: its result or full cause chain, and the resource ids it
-/// cleaned in order.
+/// What a run did: its result or full cause chain, the resource ids it
+/// cleaned in order, and for Budget the branch it reported, tagged apart from
+/// its value.
 pub type Observed: key {
     got: Got,
     cleaned: List[u64],
+    branch: Option[choices.Branch],
 }
 
-pub type Got: key = Returned(choices.Value) | Failed(List[expect.Raised])
+pub type Got: key = Returned(choices.Datum) | Failed(List[expect.Raised])
 
 /// Why an observation fails its expectation.
 pub type Mismatch: key =
@@ -25,22 +27,18 @@ pub type Mismatch: key =
     | CauseAt(u64)
     // The cause at this position was raised at another site.
     | SiteAt(u64)
+    // The Raise at this position carries another message.
+    | MessageAt(u64)
+    // The run reported the other Budget branch.
+    | Branch
+    // The run reported no Budget branch; its value alone cannot tell.
+    | Untagged
     // The same resources were cleaned in another order.
     | CleanupOrder
     // Other resources, or another number of them, were cleaned.
     | CleanupSet
     // The unwound count lies outside its relation.
     | CleanupBound
-
-/// A cause whose site varies by build: Stack's refusal depth and an
-/// exhausted step's position are not fixed by the source.
-pub fn site_free(c: expect.Cause) -> bool {
-    match c {
-        Stack => true,
-        OutOfTime => true,
-        _ => false,
-    }
-}
 
 fn count(xs: List[u64], x: u64) -> u64 {
     let mut k: u64 = 0
@@ -69,10 +67,13 @@ fn causes(want: List[expect.Raised], got: List[expect.Raised]) -> Result[(), Mis
     let m = list.len(got)
     let mut i: u64 = 0
     while i < n && i < m {
-        if want[i].cause != got[i].cause {
+        if expect.cause_name(want[i].cause) != expect.cause_name(got[i].cause) {
             return Error(CauseAt(i))
         }
-        if !site_free(want[i].cause) && want[i].site != got[i].site {
+        if want[i].cause != got[i].cause {
+            return Error(MessageAt(i))
+        }
+        if !expect.site_free(want[i].cause) && want[i].site != got[i].site {
             return Error(SiteAt(i))
         }
         i += 1
@@ -107,9 +108,19 @@ fn cleaned(want: expect.Cleaned, got: List[u64]) -> Result[(), Mismatch] {
     }
 }
 
-/// Whether `got` meets `want`. A result, the cause chain and the cleanup
-/// order are each checked; a shared returned value discharges no cleanup.
+/// Whether `got` meets `want`. The Budget branch, a result, the cause chain
+/// and the cleanup order are each checked; a shared returned value
+/// discharges no cleanup, and a Budget value never stands in for its branch.
 pub fn check(want: expect.Expectation, got: Observed) -> Result[(), Mismatch] {
+    match want.branch {
+        Some(b) => match got.branch {
+            Some(g) => if b != g {
+                return Error(Branch)
+            },
+            None => return Error(Untagged),
+        },
+        None => {},
+    }
     match want.want {
         Causes(cs) => {
             if list.len(cs) == 0 {
@@ -172,10 +183,14 @@ pub fn stack_list(f: choices.Family, cases: List[choices.Case]) -> Result[List[u
 
 pub fn observed_text(o: Observed) -> String {
     let got = match o.got {
-        Returned(v) => "returned \(choices.value_text(v))",
+        Returned(v) => "returned \(choices.datum_text(v))",
         Failed(cs) => "failed [\(expect.causes_text(cs))]",
     }
-    "\(got), cleaned [\(expect.ids_text(o.cleaned))]"
+    let branch = match o.branch {
+        Some(b) => ", \(expect.branch_text(b))",
+        None => "",
+    }
+    "\(got), cleaned [\(expect.ids_text(o.cleaned))]\(branch)"
 }
 
 pub fn mismatch_text(m: Mismatch) -> String {
@@ -186,6 +201,9 @@ pub fn mismatch_text(m: Mismatch) -> String {
         CauseCount(want: w, got: g) => "cause count \(g), want \(w)",
         CauseAt(i) => "cause \(i)",
         SiteAt(i) => "site of cause \(i)",
+        MessageAt(i) => "message of cause \(i)",
+        Branch => "budget branch",
+        Untagged => "untagged budget branch",
         CleanupOrder => "cleanup order",
         CleanupSet => "cleanup set",
         CleanupBound => "cleanup bound",

@@ -1,0 +1,657 @@
+// Deterministic discriminating rows: for each family, the edges its law turns
+// on, independent of any seed. Each family's hand rows from the source-row
+// schema come first, then sweeps over the edges of every type the family
+// ranges over.
+
+const MAX: u64 = 18446744073709551615
+
+fn v(m: u64) -> choices.Value {
+    choices.nat(m)
+}
+
+fn neg(m: u64) -> choices.Value {
+    choices.minus(m)
+}
+
+fn num(x: choices.Value) -> choices.Datum {
+    Num(x)
+}
+
+fn word(w: u64) -> choices.Datum {
+    Num(choices.nat(w))
+}
+
+fn case(c: choices.Choice, at: u64, take args: List[choices.Datum]) -> choices.Case {
+    choices.Case(choice: clone(c), at: at, args: take args, limit: Ample, stack: false)
+}
+
+fn add(mut out: List[choices.Case], c: choices.Choice, x: u64) {
+    list.push(mut out, case(c, 0, [word(x)]))
+}
+
+/// The edge values of `t`: zero, one, the top and the one below it, and for
+/// signed types -1 and the bottom.
+fn edges(t: choices.Int) -> List[choices.Value] {
+    let mut xs: List[choices.Value] = [v(0), v(1), v(choices.top(t))]
+    if choices.signed(t) {
+        list.push(mut xs, neg(1))
+        list.push(mut xs, neg(choices.bottom(t)))
+    }
+    xs
+}
+
+/// The deterministic rows of family `f`.
+pub fn rows(f: choices.Family) -> List[choices.Case] {
+    let mut out: List[choices.Case] = list.new()
+    match f {
+        Checked => {
+            let mut n: u64 = 1
+            for t in choices.ints() {
+                for op in choices.ops() {
+                    for lit in [1u64, 3u64] {
+                        let c: choices.Choice = CheckedOp(n: n, t: t, op: op, lit: lit)
+                        n += 1
+                        let hi = choices.top(t)
+                        let lo = choices.bottom(t)
+                        let mut xs: List[
+                            choices.Value,
+                        ] = [v(0), v(1), v(hi), v(hi - 1), v(hi / 3), v(hi / 3 + 1)]
+                        if choices.signed(t) {
+                            for m in [1u64, lo, lo - 1, lo / 3, lo / 3 + 1] {
+                                list.push(mut xs, neg(m))
+                            }
+                        }
+                        for x in xs {
+                            list.push(mut out, case(c, 0, [num(x)]))
+                        }
+                    }
+                }
+            }
+        },
+        Bounds => {
+            for len in [1u64, 2u64, 3u64, 4u64] {
+                let c: choices.Choice = Index(n: len, len: len)
+                if len > 1 {
+                    add(mut out, c, 0)
+                }
+                for i in [len - 1, len, len + 1, MAX] {
+                    add(mut out, c, i)
+                }
+            }
+        },
+        Raise | Relay => {
+            let mut n: u64 = 1
+            for limit in [0u64, 1u64, 2u64, 3u64] {
+                for message in ["big", "tail-message", ""] {
+                    let c: choices.Choice = Raising(
+                        n: n,
+                        limit: limit,
+                        message: clone(message),
+                        relay: f == Relay,
+                    )
+                    n += 1
+                    for x in [limit, limit + 1, MAX] {
+                        add(mut out, c, x)
+                    }
+                }
+            }
+        },
+        Generic => {
+            let mut n: u64 = 1
+            for t in choices.ints() {
+                let c: choices.Choice = GenericOp(n: n, t: t)
+                n += 1
+                let hi = choices.top(t)
+                let mut xs: List[choices.Value] = [v(0), v(1), v(hi - 2), v(hi - 1), v(hi)]
+                if choices.signed(t) {
+                    for m in [1u64, choices.bottom(t), choices.bottom(t) - 1] {
+                        list.push(mut xs, neg(m))
+                    }
+                }
+                for x in xs {
+                    list.push(mut out, case(c, 0, [num(x)]))
+                }
+            }
+        },
+        Unwrap => {
+            for limit in [0u64, 1u64, 2u64] {
+                let c: choices.Choice = Unwrapping(n: limit + 1, limit: limit)
+                if limit > 0 {
+                    add(mut out, c, 0)
+                }
+                // 2^63 - 1 doubles in range; 2^63 is the first that overflows.
+                for x in [limit, limit + 1, 9223372036854775807u64, 9223372036854775808u64, MAX] {
+                    add(mut out, c, x)
+                }
+            }
+        },
+        Finalize => {
+            let c: choices.Choice = Finalizing(n: 1, id: 41)
+            for d in [0u64, 1u64, 2u64, 200u64, MAX] {
+                add(mut out, c, d)
+            }
+        },
+        Both => {
+            let c: choices.Choice = BothFail(n: 1, id: 2)
+            for d in [0u64, 1u64, 2u64, 7u64, MAX] {
+                add(mut out, c, d)
+            }
+        },
+        Arithmetic => arithmetic(mut out),
+        Widths => widths(mut out),
+        Float => floats(mut out),
+        Record => records(mut out),
+        Tuple => tuples(mut out),
+        Enum => enums(mut out),
+        Drops => {
+            let mut n: u64 = 1
+            for depth in [1u64, 2u64, 3u64] {
+                let tails: List[choices.Tail] = [SubOne, Id]
+                for tail in tails {
+                    let c: choices.Choice = Nested(
+                        n: n,
+                        depth: depth,
+                        ids: [11u64, 12u64, 13u64],
+                        tail: tail,
+                    )
+                    n += 1
+                    // Every choice of 0, 1 or 3 at every level.
+                    let mut total: u64 = 1
+                    for _ in 0u64 .. depth {
+                        total *= 3
+                    }
+                    for combo in 0u64 .. total {
+                        let mut args: List[choices.Datum] = list.new()
+                        let mut rest = combo
+                        for _ in 0u64 .. depth {
+                            let ds: List[u64] = [0, 1, 3]
+                            list.push(mut args, word(ds[rest % 3]))
+                            rest /= 3
+                        }
+                        list.push(mut out, case(c, 0, take args))
+                    }
+                }
+            }
+        },
+        Budget => budgets(mut out),
+        Recursion => {
+            let mut n: u64 = 1
+            let kinds: List[choices.Rec] = [Deep, Mutual, Bounded, Held]
+            for kind in kinds {
+                let c: choices.Choice = Recurse(n: n, kind: kind, id: 20 + n)
+                n += 1
+                for d in [0u64, 1u64, 2u64, 7u64, 512u64, 513u64, choices.DEEP] {
+                    list.push(
+                        mut out,
+                        choices.Case(
+                            choice: clone(c),
+                            at: 0,
+                            args: [word(d)],
+                            limit: Ample,
+                            stack: true,
+                        ),
+                    )
+                }
+                list.push(
+                    mut out,
+                    choices.Case(
+                        choice: c,
+                        at: 0,
+                        args: [word(choices.DEEP)],
+                        limit: Steps(choices.SMALL_ROOT),
+                        stack: true,
+                    ),
+                )
+            }
+        },
+    }
+    out
+}
+
+fn arith(
+    mut out: List[choices.Case],
+    mut n: u64,
+    t: choices.Int,
+    tree: List[choices.ANode],
+    a: choices.Value,
+    b: choices.Value,
+    c: choices.Value,
+) {
+    list.push(mut out, case(Expr(n: n, t: t, tree: clone(tree)), 0, [num(a), num(b), num(c)]))
+    n += 1
+}
+
+fn arithmetic(mut out: List[choices.Case]) {
+    let mut n: u64 = 1
+    let div: List[choices.ANode] = [Bin(Quot), Var(0), Var(1)]
+    let rem: List[choices.ANode] = [Bin(Rem), Var(0), Var(1)]
+    // (a / b) + (c * c): written order, the left operation opens first.
+    let order: List[
+        choices.ANode,
+    ] = [Bin(Plus), Bin(Quot), Var(0), Var(1), Bin(Times), Var(2), Var(2)]
+    let min64 = neg(9223372036854775808)
+    arith(mut out, mut n, I8, div, neg(128), neg(1), v(0))
+    arith(mut out, mut n, I8, rem, neg(128), neg(1), v(0))
+    arith(mut out, mut n, U8, div, v(7), v(0), v(0))
+    arith(mut out, mut n, I16, rem, v(5), v(0), v(0))
+    arith(mut out, mut n, I8, div, neg(7), v(2), v(0))
+    arith(mut out, mut n, I8, rem, neg(7), v(2), v(0))
+    arith(mut out, mut n, I8, rem, v(7), neg(2), v(0))
+    arith(mut out, mut n, U8, order, v(1), v(0), v(255))
+    arith(mut out, mut n, U8, order, v(1), v(1), v(16))
+    arith(
+        mut out,
+        mut n,
+        U8,
+        [Bin(Quot), Bin(Plus), Var(0), Literal(1), Var(1)],
+        v(255),
+        v(0),
+        v(0),
+    )
+    arith(mut out, mut n, U8, [Bin(Minus), Bin(Times), Var(0), Var(1), Var(2)], v(16), v(16), v(1))
+    arith(mut out, mut n, U8, [Bin(Plus), Bin(WrapAdd), Var(0), Var(1), Var(2)], v(255), v(1), v(5))
+    arith(mut out, mut n, I16, [Bin(WrapAdd), Var(0), Var(1)], v(32767), v(1), v(0))
+    arith(mut out, mut n, U64, [Bin(WrapMul), Var(0), Var(1)], v(MAX), v(MAX), v(0))
+    arith(mut out, mut n, I64, [Bin(WrapMul), Var(0), Var(2)], min64, v(0), neg(1))
+    arith(mut out, mut n, U64, [Bin(Times), Var(0), Var(1)], v(4294967295), v(4294967297), v(0))
+    arith(mut out, mut n, U64, [Bin(Times), Var(0), Var(1)], v(4294967296), v(4294967296), v(0))
+    arith(mut out, mut n, U32, [Bin(Minus), Var(0), Var(1)], v(0), v(1), v(0))
+    arith(mut out, mut n, I32, [Bin(And), Var(0), Var(1)], neg(1), neg(2147483648), v(0))
+    arith(mut out, mut n, I32, [Bin(Xor), Var(0), Var(1)], neg(1), v(5), v(0))
+    arith(mut out, mut n, I8, [Bin(Least), Var(0), Var(1)], neg(1), v(1), v(0))
+    arith(
+        mut out,
+        mut n,
+        U8,
+        [Bin(Least), Bin(Plus), Var(0), Literal(1), Var(1)],
+        v(255),
+        v(3),
+        v(0),
+    )
+    // Every operation over every pair of edges at the narrowest and widest
+    // unsigned and signed types.
+    let types: List[choices.Int] = [U8, U64, I8, I64]
+    let all: List[choices.AOp] = [Plus, Minus, Times, Quot, Rem, WrapAdd, WrapMul, And, Xor, Least]
+    for t in types {
+        for op in all {
+            let c: choices.Choice = Expr(n: n, t: t, tree: [Bin(op), Var(0), Var(1)])
+            n += 1
+            for a in edges(t) {
+                for b in edges(t) {
+                    list.push(mut out, case(c, 0, [num(a), num(b), num(v(0))]))
+                }
+            }
+        }
+    }
+}
+
+fn width(
+    mut out: List[choices.Case],
+    mut n: u64,
+    from: choices.Int,
+    to: choices.Int,
+    conv: choices.Conv,
+    x: choices.Value,
+    y: choices.Value,
+) {
+    list.push(mut out, case(Width(n: n, from: from, to: to, conv: conv), 0, [num(x), num(y)]))
+    n += 1
+}
+
+/// The conversions the source accepts from `from` to `to`: `widen` alone
+/// where it is exact; otherwise `narrow`, and `truncate` to a type no wider.
+fn conversions(from: choices.Int, to: choices.Int) -> List[choices.Conv] {
+    let fb = choices.bits(from)
+    let tb = choices.bits(to)
+    if choices.signed(from) == choices.signed(to) && fb < tb {
+        return [Widen]
+    }
+    if tb <= fb {
+        [Narrow, Truncate]
+    } else {
+        [Narrow]
+    }
+}
+
+fn widths(mut out: List[choices.Case]) {
+    let mut n: u64 = 1
+    width(mut out, mut n, U8, U64, Widen, v(255), v(1))
+    width(mut out, mut n, I16, I8, Truncate, v(384), v(0))
+    width(mut out, mut n, I16, I8, Truncate, neg(1), v(0))
+    width(mut out, mut n, I16, I8, Truncate, v(383), v(1))
+    width(mut out, mut n, I64, U8, Narrow, neg(1), v(0))
+    width(mut out, mut n, U64, I32, Narrow, v(2147483647), v(0))
+    width(mut out, mut n, U64, I32, Narrow, v(2147483647), v(1))
+    for from in choices.ints() {
+        for to in choices.ints() {
+            if from == to {
+                continue
+            }
+            for conv in conversions(from, to) {
+                let c: choices.Choice = Width(n: n, from: from, to: to, conv: conv)
+                n += 1
+                let mut xs: List[choices.Value] = [v(0), v(choices.top(from))]
+                if choices.signed(from) {
+                    list.push(mut xs, neg(1))
+                    list.push(mut xs, neg(choices.bottom(from)))
+                }
+                // The target's top, and one past it, where the source holds them.
+                let top_to = choices.top(to)
+                if top_to < choices.top(from) {
+                    list.push(mut xs, v(top_to + 1))
+                }
+                for x in xs {
+                    list.push(mut out, case(c, 0, [num(x), num(v(0))]))
+                }
+                if top_to <= choices.top(from) {
+                    list.push(mut out, case(c, 0, [num(v(top_to)), num(v(0))]))
+                    list.push(mut out, case(c, 0, [num(v(top_to)), num(v(1))]))
+                }
+            }
+        }
+    }
+}
+
+fn bits32(take tree: List[choices.FNode]) -> choices.Choice {
+    FloatOps(n: 0, wide: false, tree: tree, into: I32)
+}
+
+fn bits64(take tree: List[choices.FNode]) -> choices.Choice {
+    FloatOps(n: 0, wide: true, tree: tree, into: I32)
+}
+
+fn numbered(c: choices.Choice, n: u64) -> choices.Choice {
+    match c {
+        FloatOps(
+            wide: wide,
+            tree: tree,
+            into: into,
+            ..,
+        ) => FloatOps(n: n, wide: wide, tree: clone(tree), into: into),
+        _ => clone(c),
+    }
+}
+
+fn bits_row(mut out: List[choices.Case], mut n: u64, c: choices.Choice, a: u64, b: u64) {
+    list.push(mut out, case(numbered(c, n), 0, [word(a), word(b)]))
+    n += 1
+}
+
+fn to_int_row(mut out: List[choices.Case], mut n: u64, wide: bool, t: choices.Int, a: u64) {
+    list.push(mut out, case(FloatOps(n: n, wide: wide, tree: [Pa], into: t), 1, [word(a)]))
+    n += 1
+}
+
+fn binary(op: choices.FOp) -> List[choices.FNode] {
+    [Apply(op), Pa, Pb]
+}
+
+fn floats(mut out: List[choices.Case]) {
+    let mut n: u64 = 1
+    let add32 = bits32(binary(FAdd))
+    let min32 = bits32(binary(Lesser))
+    let fused: List[choices.FNode] = [Apply(Fused), Pb, Pb]
+    let unfused: List[choices.FNode] = [Apply(FAdd), Apply(FMul), Pb, Pb, Pa]
+    bits_row(mut out, mut n, add32, 0x00000000, 0x80000000)
+    bits_row(mut out, mut n, add32, 0x80000000, 0x80000000)
+    bits_row(mut out, mut n, bits32(binary(FSub)), 0x3f800000, 0x3f800000)
+    bits_row(mut out, mut n, bits32(binary(FMul)), 0x00000001, 0x3f000000)
+    bits_row(mut out, mut n, bits32(binary(FMul)), 0x00000003, 0x3f000000)
+    bits_row(mut out, mut n, bits32(binary(FDiv)), 0x3f800000, 0x00000000)
+    bits_row(mut out, mut n, bits32(binary(FDiv)), 0xbf800000, 0x00000000)
+    bits_row(mut out, mut n, bits32(binary(FDiv)), 0x00000000, 0x00000000)
+    bits_row(mut out, mut n, bits32([Root, Pa]), 0xbf800000, 0)
+    bits_row(mut out, mut n, bits32([Root, Pa]), 0x80000000, 0)
+    bits_row(mut out, mut n, bits32([Root, Pa]), 0x40000000, 0)
+    bits_row(mut out, mut n, add32, 0x7fc00001, 0x3f800000)
+    bits_row(mut out, mut n, bits32([Pa]), 0xffc00001, 0)
+    bits_row(mut out, mut n, bits32([Scaled]), 0x7f7fffff, 0)
+    bits_row(mut out, mut n, min32, 0x7fc00000, 0x3f800000)
+    bits_row(mut out, mut n, min32, 0x00000000, 0x80000000)
+    bits_row(mut out, mut n, min32, 0x80000000, 0x00000000)
+    bits_row(mut out, mut n, add32, 0x3f800000, 0x33800000)
+    bits_row(mut out, mut n, add32, 0x3f800000, 0x33800001)
+    bits_row(mut out, mut n, bits32(clone(fused)), 0xbf800002, 0x3f800001)
+    bits_row(mut out, mut n, bits32(clone(unfused)), 0xbf800002, 0x3f800001)
+    bits_row(mut out, mut n, bits64(clone(fused)), 0xbff0000000000002, 0x3ff0000000000001)
+    bits_row(mut out, mut n, bits64(clone(unfused)), 0xbff0000000000002, 0x3ff0000000000001)
+    bits_row(mut out, mut n, bits64(binary(FSub)), 0x0010000000000000, 0x000fffffffffffff)
+    bits_row(mut out, mut n, bits64(binary(FAdd)), 0x7ff0000000000000, 0xfff0000000000000)
+    bits_row(mut out, mut n, bits64(binary(FDiv)), 0x3ff0000000000000, 0xfff0000000000000)
+    bits_row(mut out, mut n, bits64([Root, Pa]), 0x4000000000000000, 0)
+    bits_row(mut out, mut n, bits64(binary(Fused)), 0x8000000000000000, 0x3ff0000000000000)
+    to_int_row(mut out, mut n, true, I8, 0xc006000000000000)
+    to_int_row(mut out, mut n, true, I8, 0x7ff8000000000001)
+    to_int_row(mut out, mut n, true, I8, 0x7ff0000000000000)
+    to_int_row(mut out, mut n, true, I8, 0x4060100000000000)
+    to_int_row(mut out, mut n, true, I8, 0xc060180000000000)
+    to_int_row(mut out, mut n, true, U64, 0xbfe8000000000000)
+    to_int_row(mut out, mut n, true, U8, 0xbff0000000000000)
+    to_int_row(mut out, mut n, false, U32, 0x4f800000)
+    to_int_row(mut out, mut n, false, U32, 0x4f7fffff)
+    to_int_row(mut out, mut n, true, U64, 0x43f0000000000000)
+    to_int_row(mut out, mut n, true, U64, 0x43efffffffffffff)
+    to_int_row(mut out, mut n, false, I32, 0xffc00001)
+    to_int_row(mut out, mut n, true, I16, 0x4008000000000000)
+    to_int_row(mut out, mut n, false, I8, 0x80000000)
+    // Every binary operation over pairs of special words, sqrt over each,
+    // and every word converted to the edge integer types.
+    for wide in [false, true] {
+        let specials: List[u64] = if wide {
+            [
+                0,
+                0x8000000000000000,
+                0x7ff0000000000000,
+                0xfff0000000000000,
+                0x7ff8000000000001,
+                1,
+                0x3ff0000000000000,
+                0x7fefffffffffffff,
+            ]
+        } else {
+            [0, 0x80000000, 0x7f800000, 0xff800000, 0x7fc00001, 1, 0x3f800000, 0x7f7fffff]
+        }
+        let binaries: List[choices.FOp] = [FAdd, FSub, FMul, FDiv, Fused, Lesser]
+        for op in binaries {
+            let c: choices.Choice = FloatOps(n: n, wide: wide, tree: binary(op), into: I32)
+            n += 1
+            for a in specials {
+                for b in specials {
+                    list.push(mut out, case(c, 0, [word(a), word(b)]))
+                }
+            }
+        }
+        let root: choices.Choice = FloatOps(n: n, wide: wide, tree: [Root, Pa], into: I32)
+        n += 1
+        for a in specials {
+            list.push(mut out, case(root, 0, [word(a), word(0)]))
+        }
+        let targets: List[choices.Int] = [I8, U8, I64, U64]
+        for t in targets {
+            let c: choices.Choice = FloatOps(n: n, wide: wide, tree: [Pa], into: t)
+            n += 1
+            for a in specials {
+                list.push(mut out, case(c, 1, [word(a)]))
+            }
+        }
+    }
+}
+
+fn record(mut out: List[choices.Case], c: choices.Choice, at: u64, take args: List[choices.Datum]) {
+    list.push(mut out, case(c, at, take args))
+}
+
+fn records(mut out: List[choices.Case]) {
+    let r1: choices.Choice = Struct(n: 1, fields: [Whole(U8), Single, Logic], changed: 0, bump: 1)
+    let r2: choices.Choice = Struct(n: 2, fields: [Double, Whole(I16)], changed: 0, bump: 0)
+    let r3: choices.Choice = Struct(n: 3, fields: [Logic, Whole(I8)], changed: 1, bump: 3)
+    for i in [0u64, 1u64, 2u64] {
+        record(mut out, r1, i, [word(255), word(0x3fc00000), Flag(true)])
+    }
+    for i in [0u64, 1u64, 2u64] {
+        record(mut out, r1, i, [word(7), word(0x7fc00001), Flag(false)])
+    }
+    record(mut out, r2, 0, [word(0x7fefffffffffffff), num(neg(5))])
+    record(mut out, r2, 1, [word(0x7fefffffffffffff), num(neg(5))])
+    record(mut out, r2, 0, [word(0x8000000000000000), word(3)])
+    record(mut out, r3, 0, [Flag(true), word(125)])
+    record(mut out, r3, 1, [Flag(true), word(125)])
+    record(mut out, r3, 0, [Flag(true), word(124)])
+    record(mut out, r3, 1, [Flag(true), word(124)])
+    record(mut out, Struct(n: 4, fields: [Logic], changed: 0, bump: 0), 0, [Flag(true)])
+    record(mut out, Struct(n: 5, fields: [Single], changed: 0, bump: 0), 0, [word(1)])
+    // A bump at the top of every integer type, and one below it.
+    let mut n: u64 = 6
+    for t in choices.ints() {
+        let c: choices.Choice = Struct(n: n, fields: [Whole(t)], changed: 0, bump: 1)
+        n += 1
+        for x in [v(choices.top(t) - 1), v(choices.top(t))] {
+            record(mut out, c, 0, [num(x)])
+        }
+        if choices.signed(t) {
+            record(mut out, c, 0, [num(neg(choices.bottom(t)))])
+        }
+    }
+    // A changed integer whose bump fails every projection, including a
+    // float NaN and a bool that pass through unchanged.
+    let mixed: choices.Choice = Struct(
+        n: n,
+        fields: [Whole(U8), Logic, Double],
+        changed: 0,
+        bump: 9,
+    )
+    n += 1
+    for a0 in [246u64, 247u64] {
+        for i in [0u64, 1u64, 2u64] {
+            record(mut out, mixed, i, [word(a0), Flag(true), word(0x7ff8000000000001)])
+        }
+    }
+    // A changed float doubles to infinity, keeps -inf, and doubles a
+    // subnormal exactly; the integer beside it is untouched.
+    let scaled: choices.Choice = Struct(n: n, fields: [Single, Whole(I64)], changed: 0, bump: 0)
+    for a0 in [0x7f7fffffu64, 0xff800000u64, 1u64, 0x7fc00001u64] {
+        for i in [0u64, 1u64] {
+            record(mut out, scaled, i, [word(a0), num(neg(9223372036854775808))])
+        }
+    }
+}
+
+fn tuples(mut out: List[choices.Case]) {
+    let three: choices.Choice = TupleOf(n: 1, fields: [Whole(U64), Whole(U64), Whole(U64)])
+    for i in [0u64, 1u64, 2u64] {
+        list.push(mut out, case(three, i, [word(11), word(22), word(33)]))
+    }
+    let two: choices.Choice = TupleOf(n: 2, fields: [Whole(I8), Whole(I8)])
+    list.push(mut out, case(two, 1, [num(neg(5)), word(9)]))
+    // Mixed fields, each projection distinguishable from every other.
+    let four: choices.Choice = TupleOf(n: 3, fields: [Logic, Double, Whole(I16), Single])
+    for i in [0u64, 1u64, 2u64, 3u64] {
+        list.push(
+            mut out,
+            case(four, i, [Flag(true), word(0x8000000000000000), num(neg(7)), word(0x3f800000)]),
+        )
+    }
+    let pair: choices.Choice = TupleOf(n: 4, fields: [Single, Logic])
+    for i in [0u64, 1u64] {
+        list.push(mut out, case(pair, i, [word(0x7f800000), Flag(false)]))
+    }
+}
+
+fn pair(other: choices.Fallback, third: choices.Fallback) -> choices.Pair {
+    choices.Pair(other: other, third: third)
+}
+
+fn enum_row(
+    mut out: List[choices.Case],
+    c: choices.Choice,
+    at: u64,
+    tag: u64,
+    rest: List[choices.Datum],
+) {
+    let mut args: List[choices.Datum] = [word(tag)]
+    list.append(mut args, rest)
+    list.push(mut out, case(c, at, take args))
+}
+
+fn enums(mut out: List[choices.Case]) {
+    let e1: choices.Choice = EnumOf(
+        n: 1,
+        a: [Whole(U8), Single],
+        b: Whole(I64),
+        a_lits: [pair(Small(2), Small(3)), pair(Half(4), Half(6))],
+        b_lits: pair(Small(7), Small(8)),
+    )
+    let e1_args: List[choices.Datum] = [word(200), word(0x80000000), num(neg(9))]
+    // The B projection is entry 2, after the two payload fields.
+    for tag in [255u64, 254u64, 4u64] {
+        for at in [0u64, 1u64, 2u64] {
+            enum_row(mut out, e1, at, tag, e1_args)
+        }
+    }
+    enum_row(mut out, e1, 1, 0, [word(200), word(0x7fc00001), num(neg(9))])
+    let e2: choices.Choice = EnumOf(
+        n: 2,
+        a: [Logic],
+        b: Double,
+        a_lits: [pair(Yes, Yes)],
+        b_lits: pair(Half(0), Half(1)),
+    )
+    let e2_args: List[choices.Datum] = [Flag(false), word(0x4000000000000000)]
+    enum_row(mut out, e2, 0, 3, e2_args)
+    enum_row(mut out, e2, 1, 3, e2_args)
+    enum_row(mut out, e2, 1, 5, e2_args)
+    enum_row(mut out, e2, 1, 1, e2_args)
+    // Every arm for every projection of a three-field payload.
+    let e3: choices.Choice = EnumOf(
+        n: 3,
+        a: [Whole(I64), Logic, Double],
+        b: Logic,
+        a_lits: [pair(Small(5), Small(9)), pair(Yes, Yes), pair(Half(2), Half(7))],
+        b_lits: pair(Yes, Yes),
+    )
+    let e3_args: List[
+        choices.Datum,
+    ] = [num(neg(9223372036854775808)), Flag(false), word(0x7ff0000000000000), Flag(false)]
+    for tag in 0u64 .. 6 {
+        for at in 0u64 .. 4 {
+            enum_row(mut out, e3, at, tag, e3_args)
+        }
+    }
+}
+
+/// A Budget run, kept only where the source fixes its branch: between no
+/// allowance and an ample one, which allowances refuse depends on a build's
+/// step accounting, and such a run has no row.
+fn budget(mut out: List[choices.Case], c: choices.Choice, x: u64, k: u64) {
+    let run = case(c, 0, [word(x), word(k)])
+    if expect.of(run).branch != None {
+        list.push(mut out, take run)
+    }
+}
+
+fn budgets(mut out: List[choices.Case]) {
+    let b1: choices.Choice = Budgeted(n: 1, op: Add, lit: 2, mid: 5, trips: 2)
+    for k in [3u64, 0u64, 64u64] {
+        budget(mut out, b1, 10, k)
+    }
+    budget(mut out, Budgeted(n: 2, op: Sub, lit: 3, mid: 1, trips: 0), 1, 64)
+    budget(mut out, Budgeted(n: 3, op: Mul, lit: 2, mid: 1, trips: 3), MAX / 2, 64)
+    budget(mut out, Budgeted(n: 4, op: Add, lit: 3, mid: 9, trips: 1), MAX - 5, 64)
+    // A funded answer numerically equal to a refusal sentinel.
+    budget(mut out, Budgeted(n: 5, op: Add, lit: 1, mid: 1, trips: 0), 1000000008, 64)
+    // Every operation with and without loop trips: no allowance, a single
+    // step (refused where the body would finish), and ample, over inputs
+    // that finish and inputs that fail.
+    let mut n: u64 = 6
+    for op in choices.ops() {
+        for trips in [0u64, 3u64] {
+            let c: choices.Choice = Budgeted(n: n, op: op, lit: 2, mid: 5, trips: trips)
+            n += 1
+            for x in [0u64, 7u64, MAX] {
+                for k in [0u64, 1u64, choices.FUNDED] {
+                    budget(mut out, c, x, k)
+                }
+            }
+        }
+    }
+}

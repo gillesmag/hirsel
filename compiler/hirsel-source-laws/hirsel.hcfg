@@ -4,8 +4,11 @@ pkg_v1.Package(
     min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [
+        ("floats.hirsel", "floats"),
         ("choices.hirsel", "choices"),
+        ("draws.hirsel", "draws"),
         ("expect.hirsel", "expect"),
+        ("rows.hirsel", "rows"),
         ("render.hirsel", "render"),
         ("judge.hirsel", "judge"),
         ("source_row.hirsel", "source_row"),

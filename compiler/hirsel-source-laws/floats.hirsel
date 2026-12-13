@@ -1,0 +1,722 @@
+// An exact model of binary32 and binary64 arithmetic for the Float, Record
+// and Enum expectations. Every operation computes its exact result over
+// unbounded naturals and rounds once, to nearest with ties to even; NaN is
+// one value whose word is the canonical NaN. Nothing here uses the language's
+// own float operations, which are what the generated source exercises.
+//
+// Naturals are little-endian lists of 32-bit limbs with no zero top limb, so
+// every limb product and carry stays below 2^64.
+
+const LIMB: u64 = 0xffffffff
+
+fn trimmed(xs: List[u64]) -> List[u64] {
+    let mut n = list.len(xs)
+    while n > 0 && xs[n - 1] == 0 {
+        n -= 1
+    }
+    clone(list.slice(xs, 0, n))
+}
+
+fn zeros(n: u64) -> List[u64] {
+    let mut out: List[u64] = list.new()
+    for _ in 0u64 .. n {
+        list.push(mut out, 0)
+    }
+    out
+}
+
+/// The natural `w`.
+pub fn big(w: u64) -> List[u64] {
+    trimmed([w & LIMB, w >> 32])
+}
+
+fn limb(a: List[u64], i: u64) -> u64 {
+    if i < list.len(a) {
+        a[i]
+    } else {
+        0
+    }
+}
+
+fn bit_length(w: u64) -> u64 {
+    let mut n: u64 = 0
+    let mut x = w
+    while x != 0 {
+        x >>= 1
+        n += 1
+    }
+    n
+}
+
+/// The number of significant bits of `a`; zero for zero.
+pub fn bits(a: List[u64]) -> u64 {
+    let n = list.len(a)
+    if n == 0 {
+        return 0
+    }
+    (n - 1) * 32 + bit_length(a[n - 1])
+}
+
+/// `a` as a word, for naturals below 2^64.
+pub fn word(a: List[u64]) -> u64 {
+    (limb(a, 1) << 32) | limb(a, 0)
+}
+
+/// Compares naturals: 0 less, 1 equal, 2 greater.
+pub fn compare(a: List[u64], b: List[u64]) -> u8 {
+    if list.len(a) != list.len(b) {
+        return if list.len(a) < list.len(b) {
+            0
+        } else {
+            2
+        }
+    }
+    let mut i = list.len(a)
+    while i > 0 {
+        i -= 1
+        if a[i] != b[i] {
+            return if a[i] < b[i] {
+                0
+            } else {
+                2
+            }
+        }
+    }
+    1
+}
+
+pub fn add(a: List[u64], b: List[u64]) -> List[u64] {
+    let n = if list.len(a) > list.len(b) {
+        list.len(a)
+    } else {
+        list.len(b)
+    }
+    let mut out: List[u64] = list.new()
+    let mut carry: u64 = 0
+    for i in 0u64 .. n {
+        let s = limb(a, i) + limb(b, i) + carry
+        list.push(mut out, s & LIMB)
+        carry = s >> 32
+    }
+    list.push(mut out, carry)
+    trimmed(out)
+}
+
+/// `a - b` for `a >= b`.
+pub fn sub(a: List[u64], b: List[u64]) -> List[u64] {
+    let base: u64 = 0x100000000
+    let mut out: List[u64] = list.new()
+    let mut borrow: u64 = 0
+    for i in 0u64 .. list.len(a) {
+        let take_away = limb(b, i) + borrow
+        if a[i] >= take_away {
+            list.push(mut out, a[i] - take_away)
+            borrow = 0
+        } else {
+            list.push(mut out, a[i] + base - take_away)
+            borrow = 1
+        }
+    }
+    trimmed(out)
+}
+
+pub fn mul(a: List[u64], b: List[u64]) -> List[u64] {
+    let mut out = zeros(list.len(a) + list.len(b) + 1)
+    for i in 0u64 .. list.len(a) {
+        let mut carry: u64 = 0
+        for j in 0u64 .. list.len(b) {
+            // (2^32 - 1)^2 + 2 (2^32 - 1) = 2^64 - 1: never wraps.
+            let t = out[i + j] + a[i] * b[j] + carry
+            out[i + j] = t & LIMB
+            carry = t >> 32
+        }
+        let mut k = i + list.len(b)
+        while carry != 0 {
+            let t = out[k] + carry
+            out[k] = t & LIMB
+            carry = t >> 32
+            k += 1
+        }
+    }
+    trimmed(out)
+}
+
+pub fn shl(a: List[u64], s: u64) -> List[u64] {
+    if list.len(a) == 0 {
+        return list.new()
+    }
+    let q = s / 32
+    let r = s % 32
+    let mut out = zeros(list.len(a) + q + 1)
+    for i in 0u64 .. list.len(a) {
+        let v = a[i] << r
+        out[i + q] = out[i + q] | (v & LIMB)
+        out[i + q + 1] = out[i + q + 1] | (v >> 32)
+    }
+    trimmed(out)
+}
+
+/// `a` divided by 2^s, rounded down.
+pub fn shr(a: List[u64], s: u64) -> List[u64] {
+    let q = s / 32
+    let r = s % 32
+    let mut out: List[u64] = list.new()
+    let mut i = q
+    while i < list.len(a) {
+        let lo = a[i] >> r
+        let hi = if r == 0 {
+            0u64
+        } else {
+            (limb(a, i + 1) << (32 - r)) & LIMB
+        }
+        list.push(mut out, lo | hi)
+        i += 1
+    }
+    trimmed(out)
+}
+
+/// Bit `i` of `a`.
+pub fn bit(a: List[u64], i: u64) -> bool {
+    (limb(a, i / 32) >> (i % 32)) & 1 == 1
+}
+
+/// Whether any of the low `s` bits of `a` is set.
+fn low_set(a: List[u64], s: u64) -> bool {
+    for i in 0u64 .. list.len(a) {
+        if i * 32 >= s {
+            return false
+        }
+        let keep = s - i * 32
+        let mask = if keep >= 32 {
+            LIMB
+        } else {
+            (1u64 << keep) - 1
+        }
+        if a[i] & mask != 0 {
+            return true
+        }
+    }
+    false
+}
+
+/// Quotient and remainder of `a / b`, `b` nonzero, by binary long division.
+pub fn divide(a: List[u64], b: List[u64]) -> (List[u64], List[u64]) {
+    let n = bits(a)
+    let mut q = zeros(n / 32 + 1)
+    let mut r: List[u64] = list.new()
+    let mut i = n
+    while i > 0 {
+        i -= 1
+        r = shl(r, 1)
+        if bit(a, i) {
+            r = add(r, big(1))
+        }
+        if compare(r, b) != 0 {
+            r = sub(r, b)
+            q[i / 32] = q[i / 32] | (1u64 << (i % 32))
+        }
+    }
+    (trimmed(q), r)
+}
+
+/// The integer square root of `a`, rounded down, one bit at a time.
+pub fn isqrt(a: List[u64]) -> List[u64] {
+    let mut r: List[u64] = list.new()
+    let mut i = bits(a) / 2 + 1
+    while i > 0 {
+        i -= 1
+        let c = add(r, shl(big(1), i))
+        if compare(mul(c, c), a) != 2 {
+            r = c
+        }
+    }
+    r
+}
+
+// Values.
+
+/// A float value. `Fin` is exactly (-1)^neg * m * 2^e with m nonzero.
+pub type F: key = Nan | Inf(bool) | Zero(bool) | Fin(neg: bool, m: List[u64], e: i64)
+
+/// A binary interchange format.
+pub type Fmt: key {
+    width: u64,
+    prec: u64,
+    emin: i64,
+    emax: i64,
+    ebits: u64,
+}
+
+pub fn fmt(wide: bool) -> Fmt {
+    if wide {
+        Fmt(width: 64, prec: 53, emin: -1022, emax: 1023, ebits: 11)
+    } else {
+        Fmt(width: 32, prec: 24, emin: -126, emax: 127, ebits: 8)
+    }
+}
+
+/// The canonical NaN word.
+pub fn canonical_nan(f: Fmt) -> u64 {
+    if f.width == 64 {
+        0x7ff8000000000000
+    } else {
+        0x7fc00000
+    }
+}
+
+fn signed_len(a: List[u64]) -> i64 {
+    int.narrow(bits(a))
+}
+
+fn count(s: i64) -> u64 {
+    int.narrow(s)
+}
+
+fn mask(n: u64) -> u64 {
+    if n == 64 {
+        18446744073709551615
+    } else {
+        (1u64 << n) - 1
+    }
+}
+
+/// The value a word denotes. Every NaN word denotes NaN.
+pub fn decode(f: Fmt, w: u64) -> F {
+    let mbits = f.prec - 1
+    let neg = (w >> (f.width - 1)) & 1 == 1
+    let exp = (w >> mbits) & mask(f.ebits)
+    let m = w & mask(mbits)
+    if exp == mask(f.ebits) {
+        return if m == 0 {
+            Inf(neg)
+        } else {
+            Nan
+        }
+    }
+    let lowest = f.emin - int.narrow(mbits)
+    if exp == 0 {
+        if m == 0 {
+            return Zero(neg)
+        }
+        return Fin(neg: neg, m: big(m), e: lowest)
+    }
+    let e: i64 = int.narrow(exp)
+    Fin(neg: neg, m: big(m | (1u64 << mbits)), e: e - 1 + lowest)
+}
+
+/// The value (-1)^neg * (m + a sticky tail) * 2^e rounded once to `f`, to
+/// nearest with ties to even. A set sticky bit stands for a nonzero tail
+/// strictly below the last bit of `m`.
+pub fn round(f: Fmt, neg: bool, m: List[u64], e: i64, sticky: bool) -> F {
+    let mut m2 = clone(m)
+    let mut e2 = e
+    if sticky {
+        m2 = add(shl(m2, 1), big(1))
+        e2 -= 1
+    }
+    if bits(m2) == 0 {
+        return Zero(neg)
+    }
+    let mbits: i64 = int.narrow(f.prec - 1)
+    let top = e2 + signed_len(m2) - 1
+    let floor = if top > f.emin {
+        top
+    } else {
+        f.emin
+    }
+    let mut q = floor - mbits
+    let mut n = if q <= e2 {
+        shl(m2, count(e2 - q))
+    } else {
+        let s = count(q - e2)
+        let kept = shr(m2, s)
+        let half = bit(m2, s - 1)
+        let below = low_set(m2, s - 1)
+        if half && (below || bit(kept, 0)) {
+            add(kept, big(1))
+        } else {
+            kept
+        }
+    }
+    if bits(n) == 0 {
+        return Zero(neg)
+    }
+    if bits(n) > f.prec {
+        n = shr(n, 1)
+        q += 1
+    }
+    if q + signed_len(n) - 1 > f.emax {
+        return Inf(neg)
+    }
+    Fin(neg: neg, m: n, e: q)
+}
+
+/// The word of a representable value; NaN gives the canonical NaN.
+pub fn encode(f: Fmt, x: F) -> u64 {
+    let mbits = f.prec - 1
+    let sign_bit = 1u64 << (f.width - 1)
+    match x {
+        Nan => canonical_nan(f),
+        Inf(neg) => {
+            let s = if neg {
+                sign_bit
+            } else {
+                0
+            }
+            s | (mask(f.ebits) << mbits)
+        },
+        Zero(neg) => if neg {
+            sign_bit
+        } else {
+            0
+        },
+        Fin(neg: neg, m: m, e: e) => {
+            let s = if neg {
+                sign_bit
+            } else {
+                0
+            }
+            let top = e + signed_len(m) - 1
+            let lowest = f.emin - int.narrow(mbits)
+            if top < f.emin {
+                // Subnormal: the significand counts units of 2^lowest.
+                let mant = if e >= lowest {
+                    shl(m, count(e - lowest))
+                } else {
+                    shr(m, count(lowest - e))
+                }
+                return s | word(mant)
+            }
+            let target = top - int.narrow(mbits)
+            let mant = if e >= target {
+                shl(m, count(e - target))
+            } else {
+                shr(m, count(target - e))
+            }
+            let bias: i64 = int.narrow(mask(f.ebits - 1))
+            let exp: u64 = int.narrow(top + bias)
+            s | (exp << mbits) | (word(mant) & mask(mbits))
+        },
+    }
+}
+
+/// The word a value passed through unchanged reads back as.
+pub fn canonical(f: Fmt, w: u64) -> u64 {
+    encode(f, decode(f, w))
+}
+
+/// The value of `k + 0.5`, a fallback literal.
+pub fn half(f: Fmt, k: u64) -> u64 {
+    encode(f, round(f, false, big(2 * k + 1), -1, false))
+}
+
+// Operations.
+
+fn negative(x: F) -> bool {
+    match x {
+        Inf(neg) => neg,
+        Zero(neg) => neg,
+        Fin(neg: neg, ..) => neg,
+        Nan => false,
+    }
+}
+
+fn negated(x: F) -> F {
+    match x {
+        Nan => Nan,
+        Inf(neg) => Inf(!neg),
+        Zero(neg) => Zero(!neg),
+        Fin(neg: neg, m: m, e: e) => Fin(neg: !neg, m: clone(m), e: e),
+    }
+}
+
+/// The exact sum of two nonzero finite values, rounded once; an exact zero
+/// is +0.
+fn sum(f: Fmt, xn: bool, xm: List[u64], xe: i64, yn: bool, ym: List[u64], ye: i64) -> F {
+    let e = if xe < ye {
+        xe
+    } else {
+        ye
+    }
+    let a = shl(xm, count(xe - e))
+    let b = shl(ym, count(ye - e))
+    if xn == yn {
+        return round(f, xn, add(a, b), e, false)
+    }
+    match compare(a, b) {
+        0 => round(f, yn, sub(b, a), e, false),
+        1 => Zero(false),
+        _ => round(f, xn, sub(a, b), e, false),
+    }
+}
+
+pub fn plus(f: Fmt, x: F, y: F) -> F {
+    match x {
+        Nan => return Nan,
+        _ => {},
+    }
+    match y {
+        Nan => return Nan,
+        _ => {},
+    }
+    match x {
+        Inf(xn) => match y {
+            Inf(yn) => if xn == yn {
+                Inf(xn)
+            } else {
+                Nan
+            },
+            _ => Inf(xn),
+        },
+        Zero(xn) => match y {
+            Zero(yn) => Zero(xn && yn),
+            _ => clone(y),
+        },
+        Fin(neg: xn, m: xm, e: xe) => match y {
+            Inf(yn) => Inf(yn),
+            Zero(_) => clone(x),
+            Fin(neg: yn, m: ym, e: ye) => sum(f, xn, xm, xe, yn, ym, ye),
+            Nan => Nan,
+        },
+        Nan => Nan,
+    }
+}
+
+pub fn minus(f: Fmt, x: F, y: F) -> F {
+    plus(f, x, negated(y))
+}
+
+pub fn times(f: Fmt, x: F, y: F) -> F {
+    let neg = negative(x) != negative(y)
+    match x {
+        Nan => Nan,
+        Inf(_) => match y {
+            Nan => Nan,
+            Zero(_) => Nan,
+            _ => Inf(neg),
+        },
+        Zero(_) => match y {
+            Nan => Nan,
+            Inf(_) => Nan,
+            _ => Zero(neg),
+        },
+        Fin(m: xm, e: xe, ..) => match y {
+            Nan => Nan,
+            Inf(_) => Inf(neg),
+            Zero(_) => Zero(neg),
+            Fin(m: ym, e: ye, ..) => round(f, neg, mul(xm, ym), xe + ye, false),
+        },
+    }
+}
+
+pub fn divided(f: Fmt, x: F, y: F) -> F {
+    let neg = negative(x) != negative(y)
+    match x {
+        Nan => Nan,
+        Inf(_) => match y {
+            Nan => Nan,
+            Inf(_) => Nan,
+            _ => Inf(neg),
+        },
+        Zero(_) => match y {
+            Nan => Nan,
+            Zero(_) => Nan,
+            _ => Zero(neg),
+        },
+        Fin(m: xm, e: xe, ..) => match y {
+            Nan => Nan,
+            Inf(_) => Zero(neg),
+            Zero(_) => Inf(neg),
+            Fin(m: ym, e: ye, ..) => {
+                // Enough quotient bits that the remainder only decides the
+                // sticky bit.
+                let s = f.prec + 2 + bits(ym)
+                let (q, r) = divide(shl(xm, s), ym)
+                let shift: i64 = int.narrow(s)
+                round(f, neg, q, xe - ye - shift, bits(r) != 0)
+            },
+        },
+    }
+}
+
+pub fn root(f: Fmt, x: F) -> F {
+    match x {
+        Nan => Nan,
+        Zero(neg) => Zero(neg),
+        Inf(neg) => if neg {
+            Nan
+        } else {
+            Inf(false)
+        },
+        Fin(neg: neg, m: m, e: e) => {
+            if neg {
+                return Nan
+            }
+            let mut m2 = clone(m)
+            let mut e2 = e
+            if e2 % 2 != 0 {
+                m2 = shl(m2, 1)
+                e2 -= 1
+            }
+            let k = f.prec + 4
+            let scaled = shl(m2, 2 * k)
+            let r = isqrt(scaled)
+            let exact = compare(mul(r, r), scaled) == 1
+            let half_k: i64 = int.narrow(k)
+            round(f, false, r, e2 / 2 - half_k, !exact)
+        },
+    }
+}
+
+/// `x * y + z` with one rounding.
+pub fn fused(f: Fmt, x: F, y: F, z: F) -> F {
+    let pneg = negative(x) != negative(y)
+    for v in [clone(x), clone(y), clone(z)] {
+        match v {
+            Nan => return Nan,
+            _ => {},
+        }
+    }
+    let x_inf = match x {
+        Inf(_) => true,
+        _ => false,
+    }
+    let y_inf = match y {
+        Inf(_) => true,
+        _ => false,
+    }
+    let x_zero = match x {
+        Zero(_) => true,
+        _ => false,
+    }
+    let y_zero = match y {
+        Zero(_) => true,
+        _ => false,
+    }
+    if (x_inf && y_zero) || (x_zero && y_inf) {
+        return Nan
+    }
+    if x_inf || y_inf {
+        return match z {
+            Inf(zn) => if zn != pneg {
+                Nan
+            } else {
+                Inf(pneg)
+            },
+            _ => Inf(pneg),
+        }
+    }
+    match z {
+        Inf(zn) => return Inf(zn),
+        _ => {},
+    }
+    if x_zero || y_zero {
+        return match z {
+            Zero(zn) => Zero(pneg && zn),
+            _ => clone(z),
+        }
+    }
+    let Fin(m: xm, e: xe, ..) = x else {
+        return Nan
+    }
+    let Fin(m: ym, e: ye, ..) = y else {
+        return Nan
+    }
+    let pm = mul(xm, ym)
+    match z {
+        Zero(_) => round(f, pneg, pm, xe + ye, false),
+        Fin(neg: zn, m: zm, e: ze) => sum(f, pneg, pm, xe + ye, zn, zm, ze),
+        _ => Nan,
+    }
+}
+
+/// 0 for -inf, 1 for a finite value or zero, 2 for +inf.
+fn infinity_rank(x: F) -> u8 {
+    match x {
+        Inf(neg) => if neg {
+            0
+        } else {
+            2
+        },
+        _ => 1,
+    }
+}
+
+/// 0 negative, 1 zero, 2 positive, for finite values and zeros.
+fn sign_rank(x: F) -> u8 {
+    match x {
+        Fin(neg: neg, ..) => if neg {
+            0
+        } else {
+            2
+        },
+        _ => 1,
+    }
+}
+
+fn magnitude_order(x: F, y: F) -> u8 {
+    let Fin(m: xm, e: xe, ..) = x else {
+        return 1
+    }
+    let Fin(m: ym, e: ye, ..) = y else {
+        return 1
+    }
+    let e = if xe < ye {
+        xe
+    } else {
+        ye
+    }
+    compare(shl(xm, count(xe - e)), shl(ym, count(ye - e)))
+}
+
+/// IEEE compareQuietLess: false on any NaN; the zeros are equal.
+pub fn less(x: F, y: F) -> bool {
+    match x {
+        Nan => return false,
+        _ => {},
+    }
+    match y {
+        Nan => return false,
+        _ => {},
+    }
+    let xi = infinity_rank(x)
+    let yi = infinity_rank(y)
+    if xi != yi {
+        return xi < yi
+    }
+    if xi != 1 {
+        return false
+    }
+    let xs = sign_rank(x)
+    let ys = sign_rank(y)
+    if xs != ys {
+        return xs < ys
+    }
+    match magnitude_order(x, y) {
+        0 => xs == 2,
+        2 => xs == 0,
+        _ => false,
+    }
+}
+
+/// The integer `x` truncates to toward zero, as a sign and a magnitude, or
+/// None when that magnitude needs more than 64 bits. NaN and infinities are
+/// the caller's to handle.
+pub fn truncated(x: F) -> Option[(bool, u64)] {
+    match x {
+        Zero(_) => Some((false, 0)),
+        Fin(neg: neg, m: m, e: e) => {
+            let n = if e >= 0 {
+                shl(m, count(e))
+            } else {
+                shr(m, count(0 - e))
+            }
+            if bits(n) > 64 {
+                return None
+            }
+            let w = word(n)
+            Some((neg && w != 0, w))
+        },
+        _ => None,
+    }
+}
