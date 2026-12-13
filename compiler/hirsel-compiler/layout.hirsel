@@ -1,0 +1,277 @@
+// Physical layout of compiled members into one code image. Each member's code section
+// takes a whole number of fixed-size cells, members are placed in the given order with
+// no gaps, and every reference is patched from the placed addresses. `repair` rewrites
+// only the cell windows a revision changed and produces the bytes a clean `link` would.
+
+pub type Plan: key {
+    // The cell size in bytes, a power of two at least as large as every code alignment.
+    cell: u64,
+    // The byte that pads each member's cells after its code.
+    fill: u8
+}
+
+pub type Link {
+    plan: Plan,
+    // The image offset of each member and the cells it takes.
+    starts: List[u64],
+    cells: List[u64],
+    members: List[member.Member],
+    image: List[u8]
+}
+
+pub type LinkFault: key =
+    Cell
+    | Member(index: u64, fault: member.MemberFault)
+    | NoCode(index: u64)
+    | Alignment(index: u64)
+    | Unresolved(index: u64, reference: u64)
+    | Ambiguous(index: u64, reference: u64)
+    | NotCode(index: u64, reference: u64)
+    | Range(index: u64, reference: u64)
+    | Full
+
+// How `repair` produced its link: by rewriting `rewritten` member windows in the previous
+// image and keeping `kept` untouched, or by a full link when the previous link does not
+// describe the same members.
+pub type Outcome: key = Repaired(rewritten: u64, kept: u64) | Relinked
+
+// The most bytes an image may hold.
+pub const LIMIT: u64 = 268435456
+
+fn code_of(m: member.Member, i: u64) -> Result[u64, LinkFault] {
+    let Some(c) = member.code_section(m) else {
+        return Error(NoCode(index: i))
+    }
+    Ok(c)
+}
+
+// The start and cell count of every member, checked against the plan.
+fn place(plan: Plan, members: List[member.Member]) -> Result[(List[u64], List[u64]), LinkFault] {
+    if !member.is_power_of_two(plan.cell) {
+        return Error(Cell)
+    }
+    let mut starts: List[u64] = list.new()
+    let mut cells: List[u64] = list.new()
+    let mut at = 0u64
+    for i in 0u64 .. list.len(members) {
+        let m = view members[i]
+        match member.validate(m) {
+            Ok(()) => {}
+            Error(f) => return Error(Member(index: i, fault: f)),
+        }
+        let c = code_of(m, i)?
+        let s = m.sections[c]
+        if plan.cell % s.align != 0 {
+            return Error(Alignment(index: i))
+        }
+        let mut n = (s.len + plan.cell - 1) / plan.cell
+        if n == 0 {
+            n = 1
+        }
+        list.push(mut starts, at)
+        list.push(mut cells, n)
+        at += n * plan.cell
+        if at > LIMIT {
+            return Error(Full)
+        }
+    }
+    Ok((starts, cells))
+}
+
+// The image address of the code definition of `target`.
+fn resolve(
+    members: List[member.Member],
+    starts: List[u64],
+    target: member.Symbol,
+    i: u64,
+    r: u64,
+) -> Result[u64, LinkFault] {
+    let mut found: Option[u64] = None
+    for p in 0u64 .. list.len(members) {
+        let m = view members[p]
+        for d in 0u64 .. list.len(m.defs) {
+            let def = m.defs[d]
+            if def.symbol == target {
+                if found != None {
+                    return Error(Ambiguous(index: i, reference: r))
+                }
+                if def.role != member.Code || m.sections[def.section].role != member.Code {
+                    return Error(NotCode(index: i, reference: r))
+                }
+                found = Some(starts[p] + def.offset)
+            }
+        }
+    }
+    match found {
+        Some(a) => Ok(a),
+        None => Error(Unresolved(index: i, reference: r)),
+    }
+}
+
+// The patched values of member `i`'s references, in reference order.
+fn patches(
+    members: List[member.Member],
+    starts: List[u64],
+    i: u64,
+) -> Result[List[u32], LinkFault] {
+    let m = view members[i]
+    let mut out: List[u32] = list.new()
+    for r in 0u64 .. list.len(m.refs) {
+        let x = m.refs[r]
+        let s = resolve(members, starts, x.target, i, r)?
+        let at = match x.pc {
+            member.FieldStart => x.field,
+            member.InstructionStart => x.insn,
+        }
+        let Some(target): Option[i64] = int.try_narrow(s) else {
+            return Error(Range(index: i, reference: r))
+        }
+        let Some(pc): Option[i64] = int.try_narrow(starts[i] + at) else {
+            return Error(Range(index: i, reference: r))
+        }
+        let v = target + x.addend - pc
+        let Some(narrow): Option[i32] = int.try_narrow(v) else {
+            return Error(Range(index: i, reference: r))
+        }
+        list.push(mut out, int.truncate(narrow))
+    }
+    Ok(out)
+}
+
+// Write member `i`'s whole cell window: its code, the fill byte after it, and its
+// patched reference fields.
+fn write(
+    mut image: List[u8],
+    plan: Plan,
+    members: List[member.Member],
+    starts: List[u64],
+    cells: List[u64],
+    i: u64,
+) -> Result[(), LinkFault] {
+    let m = view members[i]
+    let c = code_of(m, i)?
+    let code = member.section_bytes(m, c)
+    let start = starts[i]
+    let width = cells[i] * plan.cell
+    for k in 0u64 .. width {
+        image[start + k] = if k < list.len(code) {
+            code[k]
+        } else {
+            plan.fill
+        }
+    }
+    let values = patches(members, starts, i)?
+    for r in 0u64 .. list.len(values) {
+        let x = m.refs[r]
+        let v = values[r]
+        for k in 0u64 .. x.width {
+            image[start + x.field + k] = int.truncate(v >> int.narrow(k * 8))
+        }
+    }
+    Ok(())
+}
+
+// Place `members` in order and patch every reference.
+pub fn link(plan: Plan, members: List[member.Member]) -> Result[Link, LinkFault] {
+    let (starts, cells) = place(plan, members)?
+    let mut image: List[u8] = list.new()
+    let n = list.len(starts)
+    if n > 0 {
+        list.fill(mut image, starts[n - 1] + cells[n - 1] * plan.cell, plan.fill)
+    }
+    for i in 0u64 .. n {
+        write(mut image, plan, members, starts, cells, i)?
+    }
+    Ok(Link(plan: plan, starts: starts, cells: cells, members: clone(members), image: image))
+}
+
+fn same_members(prev: Link, plan: Plan, members: List[member.Member]) -> bool {
+    if prev.plan != plan || list.len(prev.members) != list.len(members) {
+        return false
+    }
+    let n = list.len(members)
+    if n == 0 {
+        return true
+    }
+    if list.len(prev.image) != prev.starts[n - 1] + prev.cells[n - 1] * plan.cell {
+        return false
+    }
+    for i in 0u64 .. n {
+        if prev.members[i].header.origin != members[i].header.origin {
+            return false
+        }
+    }
+    true
+}
+
+// Whether member `i` lays out the same bytes as in `prev`: same window, same code and
+// every reference resolving to the same address.
+fn unchanged(
+    prev: Link,
+    members: List[member.Member],
+    starts: List[u64],
+    cells: List[u64],
+    i: u64,
+) -> Result[bool, LinkFault] {
+    if prev.starts[i] != starts[i] || prev.cells[i] != cells[i] {
+        return Ok(false)
+    }
+    let old = view prev.members[i]
+    let new = view members[i]
+    let oc = code_of(old, i)?
+    let nc = code_of(new, i)?
+    if member.section_bytes(old, oc) != member.section_bytes(new, nc) || old.refs != new.refs {
+        return Ok(false)
+    }
+    for r in 0u64 .. list.len(new.refs) {
+        let t = new.refs[r].target
+        let was = resolve(prev.members, prev.starts, t, i, r)?
+        let now = resolve(members, starts, t, i, r)?
+        if was != now {
+            return Ok(false)
+        }
+    }
+    Ok(true)
+}
+
+// Link `members` again from `prev`, rewriting only the windows of members whose bytes,
+// placement or reference targets changed. Falls back to a full link when `prev` was made
+// with another plan or another sequence of members.
+pub fn repair(take prev: Link, members: List[member.Member]) -> Result[(Link, Outcome), LinkFault] {
+    if !same_members(prev, prev.plan, members) {
+        let fresh = link(prev.plan, members)?
+        return Ok((fresh, Relinked))
+    }
+    let plan = prev.plan
+    let (starts, cells) = place(plan, members)?
+    let n = list.len(members)
+    let mut dirty: List[bool] = list.new()
+    let mut rewritten = 0u64
+    for i in 0u64 .. n {
+        let d = !unchanged(prev, members, starts, cells, i)?
+        list.push(mut dirty, d)
+        if d {
+            rewritten += 1
+        }
+    }
+    let Link(plan: _, starts: _, cells: _, members: _, image: take kept) = take prev
+    let mut image = take kept
+    let size: u64 = if n == 0 {
+        0
+    } else {
+        starts[n - 1] + cells[n - 1] * plan.cell
+    }
+    if list.len(image) > size {
+        list.truncate(mut image, size)
+    }
+    while list.len(image) < size {
+        list.push(mut image, plan.fill)
+    }
+    for i in 0u64 .. n {
+        if dirty[i] {
+            write(mut image, plan, members, starts, cells, i)?
+        }
+    }
+    let next = Link(plan: plan, starts: starts, cells: cells, members: clone(members), image: image)
+    Ok((next, Repaired(rewritten: rewritten, kept: n - rewritten)))
+}

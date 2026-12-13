@@ -1,0 +1,597 @@
+// Direct x86-64 selection for one body: a home for every name, read off liveness and
+// the capture frame, then a machine plan with simultaneous edge moves, failure stubs
+// and one exit that returns the stored status.
+//
+// Names live across a capture site keep the capture frame's homes. Names live across a
+// helper call the selector inserts (a drop) take spill slots, since the frame does not
+// count those calls as sites. The rest are coloured over their interference, in name
+// order, from a fixed register pool, and spill when none is free.
+
+// Failure codes stored in the status word.
+pub const OVERFLOW: u32 = 1
+
+pub const STEPS: u32 = 2
+
+// The runtime operation that drops an owned value; its address arrives in rdi.
+pub const DROP: u32 = 0
+
+pub const MAX_NAMES: u64 = 4096
+
+pub type SelectError: key =
+    TooManyNames
+    | Liveness
+    | Unsupported(inst: u64)
+    | UnsupportedTerm(block: u64)
+
+// The registers coloured names may take, in preference order. rax, rdx, r10 and r11 are
+// the selector's own temporaries and r14 is the step budget.
+fn pool() -> List[u8] {
+    [
+        machine.RBX,
+        machine.R12,
+        machine.R13,
+        machine.R15,
+        machine.RSI,
+        machine.RDI,
+        machine.R8,
+        machine.R9,
+        machine.RCX,
+    ]
+}
+
+pub type Homes {
+    locs: List[machine.Loc],
+    // Frame offset of each body slot.
+    slots: List[u64],
+    status: u64,
+    frame: u64
+}
+
+fn align16(x: u64) -> u64 {
+    (x + 15) / 16 * 16
+}
+
+fn slot_count(b: ir.Body) -> u64 {
+    let mut n = 0u64
+    for i in 0u64 .. list.len(b.addresses) {
+        match b.addresses[i].base {
+            ir.SlotBase(s) => {
+                let need: u64 = int.widen(s.id) + 1
+                if need > n {
+                    n = need
+                }
+            }
+            _ => {}
+        }
+    }
+    n
+}
+
+fn mark(mut m: List[bool], n: u64, x: u64, y: u64) {
+    if x != y {
+        m[x * n + y] = true
+        m[y * n + x] = true
+    }
+}
+
+// Names whose values exist at once: every pair live after one instruction, each
+// result with everything live after it, and each block's parameters with each other
+// and with what the block keeps live.
+fn interference(b: ir.Body, live: liveness.Live) -> List[bool] {
+    let n = live.names
+    let mut m: List[bool] = list.new()
+    list.fill(mut m, n * n, false)
+    let mut set: List[u64] = list.new()
+    let mut uses: List[u64] = list.new()
+    let mut defs: List[u64] = list.new()
+    for i in 0u64 .. list.len(live.sites) {
+        let k = live.sites[i]
+        list.clear(mut set)
+        for x in 0u64 .. n {
+            if liveness.has(live.rows, i * live.words, x) {
+                list.push(mut set, x)
+            }
+        }
+        list.clear(mut uses)
+        list.clear(mut defs)
+        ir.operands(b, b.insts[k], mut uses, mut defs)
+        for p in 0u64 .. list.len(set) {
+            for q in 0u64 .. list.len(set) {
+                mark(mut m, n, set[p], set[q])
+            }
+            for d in 0u64 .. list.len(defs) {
+                mark(mut m, n, defs[d], set[p])
+            }
+        }
+    }
+    for t in 0u64 .. list.len(b.blocks) {
+        let blk = b.blocks[t]
+        list.clear(mut set)
+        ir.terminator_uses(b, t, mut set)
+        for k in int.widen(blk.insts.start) .. ir.end(blk.insts) {
+            let Some(base) = liveness.row_of(live, k) else {
+                continue
+            }
+            for x in 0u64 .. n {
+                if liveness.has(live.rows, base, x) {
+                    list.push(mut set, x)
+                }
+            }
+        }
+        for p in 0u64 .. int.widen(blk.params.len) {
+            let name = ir.value_name(ir.param(b, t, p))
+            for q in 0u64 .. int.widen(blk.params.len) {
+                mark(mut m, n, name, ir.value_name(ir.param(b, t, q)))
+            }
+            for j in 0u64 .. list.len(set) {
+                mark(mut m, n, name, set[j])
+            }
+        }
+    }
+    m
+}
+
+// A home for every name and the complete fixed frame: the capture frame's words, the
+// body's slots, the status word, then spill slots.
+pub fn homes(b: ir.Body) -> Result[Homes, SelectError] {
+    let names = ir.names(b)
+    if names > MAX_NAMES {
+        return Error(TooManyNames)
+    }
+    let mut every: List[bool] = list.new()
+    list.fill(mut every, list.len(b.insts), true)
+    let Ok(live) = liveness.live_after(b, every) else {
+        return Error(Liveness)
+    }
+    let Ok(f) = frame.frame(b) else {
+        return Error(Liveness)
+    }
+    let mut slots: List[u64] = list.new()
+    for s in 0u64 .. slot_count(b) {
+        list.push(mut slots, f.size + s * 8)
+    }
+    let status = f.size + list.len(slots) * 8
+    let mut next = status + 8
+    // Names a drop's helper call would clobber in a register.
+    let mut spill: List[bool] = list.new()
+    list.fill(mut spill, names, false)
+    for i in 0u64 .. list.len(live.sites) {
+        match b.insts[live.sites[i]] {
+            ir.Drop(..) => {
+                for x in 0u64 .. names {
+                    if liveness.has(live.rows, i * live.words, x) {
+                        spill[x] = true
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let clash = interference(b, live)
+    let regs = pool()
+    let mut locs: List[machine.Loc] = list.new()
+    for x in 0u64 .. names {
+        if f.homes[x] != frame.NO_HOME {
+            list.push(mut locs, machine.Slot(f.homes[x]))
+            continue
+        }
+        let mut chosen: Option[u8] = None
+        if !spill[x] {
+            for r in 0u64 .. list.len(regs) {
+                let mut free = true
+                for y in 0u64 .. x {
+                    if clash[x * names + y] && locs[y] == machine.Reg(regs[r]) {
+                        free = false
+                        break
+                    }
+                }
+                if free {
+                    chosen = Some(regs[r])
+                    break
+                }
+            }
+        }
+        match chosen {
+            Some(r) => list.push(mut locs, machine.Reg(r)),
+            None => {
+                list.push(mut locs, machine.Slot(next))
+                next += 8
+            }
+        }
+    }
+    Ok(Homes(locs: take locs, slots: take slots, status: status, frame: align16(next)))
+}
+
+// Emit `dst[i] = src[i]` for all `i` at once: destinations no pending move still reads
+// go first; a cycle saves one destination's old value in r11 and redirects its readers
+// there. A move between two slots passes through r10.
+pub fn parallel(
+    mut ops: List[machine.Op],
+    take dst: List[machine.Loc],
+    take src: List[machine.Loc],
+) {
+    let mut d = take dst
+    let mut s = take src
+    let mut done: List[bool] = list.new()
+    for i in 0u64 .. list.len(d) {
+        list.push(mut done, d[i] == s[i])
+    }
+    loop {
+        let mut pending = false
+        let mut progress = false
+        for i in 0u64 .. list.len(d) {
+            if done[i] {
+                continue
+            }
+            pending = true
+            let mut read = false
+            for j in 0u64 .. list.len(d) {
+                if j != i && !done[j] && s[j] == d[i] {
+                    read = true
+                }
+            }
+            if !read {
+                transfer(mut ops, d[i], s[i])
+                done[i] = true
+                progress = true
+            }
+        }
+        if !pending {
+            return
+        }
+        if !progress {
+            for i in 0u64 .. list.len(d) {
+                if !done[i] {
+                    let old = d[i]
+                    transfer(mut ops, machine.Reg(machine.R11), old)
+                    for j in 0u64 .. list.len(d) {
+                        if !done[j] && s[j] == old {
+                            s[j] = machine.Reg(machine.R11)
+                        }
+                    }
+                    break
+                }
+            }
+        }
+    }
+}
+
+pub fn transfer(mut ops: List[machine.Op], dst: machine.Loc, src: machine.Loc) {
+    match (dst, src) {
+        (machine.Slot(_), machine.Slot(_)) => {
+            list.push(mut ops, machine.Move(dst: machine.Reg(machine.R10), src: src))
+            list.push(mut ops, machine.Move(dst: dst, src: machine.Reg(machine.R10)))
+        }
+        _ => {
+            if dst != src {
+                list.push(mut ops, machine.Move(dst: dst, src: src))
+            }
+        }
+    }
+}
+
+// Whether instruction `k` leaves through a failure stub: a checked add or sub with a
+// failure block, a step, a call, and a drop with a failure block.
+pub fn has_stub(b: ir.Body, k: u64) -> bool {
+    match b.insts[k] {
+        ir.Binary(fail: Some(_), ..) => true,
+        ir.Tick(..) => true,
+        ir.Call(..) => true,
+        ir.Drop(fail: Some(_), ..) => true,
+        _ => false,
+    }
+}
+
+type Builder {
+    edge_mb: List[u64],
+    fail_mb: List[u64],
+    exit: u64
+}
+
+fn edge_target(b: ir.Body, bl: Builder, e: ir.EdgeId) -> u64 {
+    let edge = b.edges[int.widen(e.id)]
+    if edge.args.len > 0 {
+        bl.edge_mb[int.widen(e.id)]
+    } else {
+        1 + int.widen(edge.target.id)
+    }
+}
+
+fn fail_target(bl: Builder, f: Option[ir.BlockId]) -> u64 {
+    match f {
+        Some(t) => 1 + int.widen(t.id),
+        None => bl.exit,
+    }
+}
+
+fn result_to(mut ops: List[machine.Op], at: machine.Loc, name: u64) {
+    transfer(mut ops, at, machine.Reg(machine.RAX))
+    list.push(mut ops, machine.Define(loc: at, name: name))
+}
+
+fn load_expect(mut ops: List[machine.Op], reg: u8, at: machine.Loc, name: u64) {
+    transfer(mut ops, machine.Reg(reg), at)
+    list.push(mut ops, machine.Expect(loc: machine.Reg(reg), name: name))
+}
+
+fn inst_ops(
+    b: ir.Body,
+    h: Homes,
+    bl: Builder,
+    k: u64,
+    mut ops: List[machine.Op],
+) -> Result[(), SelectError] {
+    list.push(mut ops, machine.Origin(inst: k))
+    match b.insts[k] {
+        ir.Const(result: r, bits: bits) => {
+            list.push(mut ops, machine.Imm(dst: machine.RAX, bits: bits))
+            result_to(mut ops, h.locs[ir.value_name(r)], ir.value_name(r))
+        }
+        ir.Binary(op: op, result: r, left: l, right: x, fail: f) => {
+            let arith = match op {
+                ir.Add => machine.Add,
+                ir.Sub => machine.Sub,
+                _ => return Error(Unsupported(inst: k)),
+            }
+            transfer(mut ops, machine.Reg(machine.RAX), h.locs[ir.value_name(l)])
+            transfer(mut ops, machine.Reg(machine.R10), h.locs[ir.value_name(x)])
+            list.push(
+                mut ops,
+                machine.Expect(loc: machine.Reg(machine.RAX), name: ir.value_name(l)),
+            )
+            list.push(
+                mut ops,
+                machine.Expect(loc: machine.Reg(machine.R10), name: ir.value_name(x)),
+            )
+            list.push(mut ops, machine.Arith(op: arith, dst: machine.RAX, src: machine.R10))
+            if f != None {
+                list.push(mut ops, machine.Branch(cond: machine.Overflow, to: bl.fail_mb[k]))
+            }
+            result_to(mut ops, h.locs[ir.value_name(r)], ir.value_name(r))
+        }
+        ir.Place(address: a, ..) => {
+            let row = b.addresses[int.widen(a.id)]
+            let ir.SlotBase(s) = row.base else {
+                return Error(Unsupported(inst: k))
+            }
+            if row.steps.len != 0 {
+                return Error(Unsupported(inst: k))
+            }
+            list.push(mut ops, machine.Lea(dst: machine.RAX, slot: h.slots[int.widen(s.id)]))
+            result_to(mut ops, h.locs[ir.address_name(b, a)], ir.address_name(b, a))
+        }
+        ir.Read(result: r, address: a) => {
+            load_expect(mut ops, machine.R10, h.locs[ir.address_name(b, a)], ir.address_name(b, a))
+            list.push(mut ops, machine.Load(dst: machine.RAX))
+            result_to(mut ops, h.locs[ir.value_name(r)], ir.value_name(r))
+        }
+        ir.Store(address: a, value: v) => {
+            transfer(mut ops, machine.Reg(machine.R10), h.locs[ir.address_name(b, a)])
+            transfer(mut ops, machine.Reg(machine.RAX), h.locs[ir.value_name(v)])
+            list.push(
+                mut ops,
+                machine.Expect(loc: machine.Reg(machine.R10), name: ir.address_name(b, a)),
+            )
+            list.push(
+                mut ops,
+                machine.Expect(loc: machine.Reg(machine.RAX), name: ir.value_name(v)),
+            )
+            list.push(mut ops, machine.Store(src: machine.RAX))
+        }
+        ir.Drop(address: a, fail: f) => {
+            load_expect(mut ops, machine.RDI, h.locs[ir.address_name(b, a)], ir.address_name(b, a))
+            list.push(mut ops, machine.Call(member.Runtime(DROP)))
+            if f != None {
+                list.push(mut ops, machine.Test(machine.RDX))
+                list.push(mut ops, machine.Branch(cond: machine.NonZero, to: bl.fail_mb[k]))
+            }
+        }
+        ir.Tick(..) => {
+            list.push(mut ops, machine.Charge)
+            list.push(mut ops, machine.Branch(cond: machine.Below, to: bl.fail_mb[k]))
+        }
+        ir.Call(call: c) => {
+            let row = b.calls[int.widen(c.id)]
+            let ir.Direct(target) = row.callee else {
+                return Error(Unsupported(inst: k))
+            }
+            if int.widen(row.args.len) > machine.ARGS || row.results.len > 1 {
+                return Error(Unsupported(inst: k))
+            }
+            let mut dst: List[machine.Loc] = list.new()
+            let mut src: List[machine.Loc] = list.new()
+            let mut want: List[u64] = list.new()
+            for i in int.widen(row.args.start) .. ir.end(row.args) {
+                let name = match b.args[i] {
+                    ir.ByValue(v) => ir.value_name(v),
+                    ir.ByAddress(a) => ir.address_name(b, a),
+                }
+                list.push(mut dst, machine.Reg(machine.arg_reg(list.len(want))))
+                list.push(mut src, h.locs[name])
+                list.push(mut want, name)
+            }
+            parallel(mut ops, take dst, take src)
+            for i in 0u64 .. list.len(want) {
+                list.push(
+                    mut ops,
+                    machine.Expect(loc: machine.Reg(machine.arg_reg(i)), name: want[i]),
+                )
+            }
+            list.push(mut ops, machine.Call(member.Function(target)))
+            list.push(mut ops, machine.Test(machine.RDX))
+            list.push(mut ops, machine.Branch(cond: machine.NonZero, to: bl.fail_mb[k]))
+            if row.results.len == 1 {
+                let r = ir.value_name(b.pool[int.widen(row.results.start)])
+                result_to(mut ops, h.locs[r], r)
+            }
+        }
+    }
+    Ok(())
+}
+
+fn cause_code(c: ir.Cause) -> u32 {
+    match c {
+        ir.Bounds => 3,
+        ir.Unwrap(_) => 4,
+        ir.Fail(_) => 5,
+        ir.Assert(..) => 6,
+        ir.Capacity(..) => 7,
+    }
+}
+
+fn term_ops(
+    b: ir.Body,
+    h: Homes,
+    bl: Builder,
+    t: u64,
+    mut ops: List[machine.Op],
+) -> Result[(), SelectError] {
+    list.push(mut ops, machine.Term)
+    match b.blocks[t].term {
+        ir.Jump(e) => list.push(mut ops, machine.Jump(to: edge_target(b, bl, e))),
+        ir.Branch(condition: c, yes: y, no: n) => {
+            load_expect(mut ops, machine.RAX, h.locs[ir.value_name(c)], ir.value_name(c))
+            list.push(mut ops, machine.Test(machine.RAX))
+            list.push(mut ops, machine.Branch(cond: machine.NonZero, to: edge_target(b, bl, y)))
+            list.push(mut ops, machine.Jump(to: edge_target(b, bl, n)))
+        }
+        ir.Return(r) => {
+            if r.len > 1 {
+                return Error(UnsupportedTerm(block: t))
+            }
+            if r.len == 1 {
+                let v = ir.value_name(b.pool[int.widen(r.start)])
+                load_expect(mut ops, machine.RAX, h.locs[v], v)
+            } else {
+                list.push(mut ops, machine.Imm(dst: machine.RAX, bits: 0))
+            }
+            list.push(mut ops, machine.Imm(dst: machine.RDX, bits: 0))
+            list.push(mut ops, machine.Ret)
+        }
+        ir.Raise(cause: cause, cleanup: cleanup) => {
+            let mut uses: List[u64] = list.new()
+            ir.terminator_uses(b, t, mut uses)
+            for i in 0u64 .. list.len(uses) {
+                list.push(mut ops, machine.Expect(loc: h.locs[uses[i]], name: uses[i]))
+            }
+            list.push(mut ops, machine.Status(code: cause_code(cause)))
+            list.push(mut ops, machine.Jump(to: fail_target(bl, cleanup)))
+        }
+        ir.Propagate => list.push(mut ops, machine.Jump(to: bl.exit)),
+        ir.Unreachable => list.push(mut ops, machine.Trap),
+        ir.Switch(..) => return Error(UnsupportedTerm(block: t)),
+    }
+    Ok(())
+}
+
+// The machine plan of a body.
+pub fn select(b: ir.Body) -> Result[machine.Plan, SelectError] {
+    let h = homes(b)?
+    let n = list.len(b.blocks)
+    let mut next = 1 + n
+    let mut edge_mb: List[u64] = list.new()
+    for e in 0u64 .. list.len(b.edges) {
+        if b.edges[e].args.len > 0 {
+            list.push(mut edge_mb, next)
+            next += 1
+        } else {
+            list.push(mut edge_mb, 0)
+        }
+    }
+    let mut fail_mb: List[u64] = list.new()
+    for k in 0u64 .. list.len(b.insts) {
+        if has_stub(b, k) {
+            list.push(mut fail_mb, next)
+            next += 1
+        } else {
+            list.push(mut fail_mb, 0)
+        }
+    }
+    let bl = Builder(edge_mb: take edge_mb, fail_mb: take fail_mb, exit: next)
+    let mut blocks: List[machine.MBlock] = list.new()
+    let mut params: List[ir.Range] = list.new()
+    let mut param_homes: List[machine.Loc] = list.new()
+    let mut body: List[u64] = list.new()
+    for t in 0u64 .. n {
+        let start = list.len(param_homes)
+        for p in 0u64 .. int.widen(b.blocks[t].params.len) {
+            list.push(mut param_homes, h.locs[ir.value_name(ir.param(b, t, p))])
+        }
+        list.push(mut params, ir.Range(start: int.narrow(start), len: b.blocks[t].params.len))
+        list.push(mut body, 1 + t)
+    }
+    // Entry: open the frame, clear the status and bind the parameters.
+    let mut ops: List[machine.Op] = list.new()
+    list.push(mut ops, machine.Enter(bytes: h.frame))
+    list.push(mut ops, machine.Status(code: 0))
+    let entry = params[0]
+    if int.widen(entry.len) > machine.ARGS {
+        return Error(UnsupportedTerm(block: 0))
+    }
+    let mut dst: List[machine.Loc] = list.new()
+    let mut src: List[machine.Loc] = list.new()
+    for p in 0u64 .. int.widen(entry.len) {
+        list.push(mut dst, param_homes[int.widen(entry.start) + p])
+        list.push(mut src, machine.Reg(machine.arg_reg(p)))
+    }
+    parallel(mut ops, take dst, take src)
+    list.push(mut ops, machine.Jump(to: 1))
+    list.push(mut blocks, machine.MBlock(kind: machine.Entry, ops: take ops))
+    for t in 0u64 .. n {
+        let mut ops: List[machine.Op] = list.new()
+        let range = b.blocks[t].insts
+        for k in int.widen(range.start) .. ir.end(range) {
+            inst_ops(b, h, bl, k, mut ops)?
+        }
+        term_ops(b, h, bl, t, mut ops)?
+        list.push(mut blocks, machine.MBlock(kind: machine.Body(block: t), ops: take ops))
+    }
+    for e in 0u64 .. list.len(b.edges) {
+        let edge = b.edges[e]
+        if edge.args.len == 0 {
+            continue
+        }
+        let target: u64 = int.widen(edge.target.id)
+        let to = params[target]
+        let mut ops: List[machine.Op] = list.new()
+        let mut dst: List[machine.Loc] = list.new()
+        let mut src: List[machine.Loc] = list.new()
+        for i in 0u64 .. int.widen(edge.args.len) {
+            list.push(mut dst, param_homes[int.widen(to.start) + i])
+            list.push(mut src, h.locs[ir.value_name(b.pool[int.widen(edge.args.start) + i])])
+        }
+        parallel(mut ops, take dst, take src)
+        list.push(mut ops, machine.Jump(to: 1 + target))
+        list.push(mut blocks, machine.MBlock(kind: machine.Edge(edge: e), ops: take ops))
+    }
+    for k in 0u64 .. list.len(b.insts) {
+        if !has_stub(b, k) {
+            continue
+        }
+        let mut ops: List[machine.Op] = list.new()
+        match b.insts[k] {
+            ir.Binary(..) => list.push(mut ops, machine.Status(code: OVERFLOW)),
+            ir.Tick(..) => list.push(mut ops, machine.Status(code: STEPS)),
+            ir.Drop(..) => list.push(mut ops, machine.KeepStatus),
+            _ => list.push(
+                mut ops,
+                machine.Move(dst: machine.Slot(h.status), src: machine.Reg(machine.RDX)),
+            ),
+        }
+        list.push(mut ops, machine.Jump(to: fail_target(bl, ir.fail_of(b, b.insts[k]))))
+        list.push(mut blocks, machine.MBlock(kind: machine.Fail(inst: k), ops: take ops))
+    }
+    let mut ops: List[machine.Op] = list.new()
+    list.push(mut ops, machine.Move(dst: machine.Reg(machine.RDX), src: machine.Slot(h.status)))
+    list.push(mut ops, machine.Imm(dst: machine.RAX, bits: 0))
+    list.push(mut ops, machine.Ret)
+    list.push(mut blocks, machine.MBlock(kind: machine.Exit, ops: take ops))
+    Ok(machine.Plan(
+        blocks: take blocks,
+        body: take body,
+        params: take params,
+        homes: take param_homes,
+        frame: h.frame,
+        status: h.status,
+    ))
+}

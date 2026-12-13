@@ -1,0 +1,913 @@
+// Independent checks of the direct backend's output, run before anything is published.
+//
+// `plan` propagates what each register and frame slot holds through the machine plan,
+// across edges and joins to a fixpoint, from the body and the plan's operations alone:
+// it never reads the selector's homes. Every use must find its name, every edge must
+// deliver its arguments to the target's parameter homes, every failure transfer and
+// propagation must carry a stored status that a failed drop never replaces, and each
+// instruction's reads and results must be the body's, in body order.
+//
+// `references` decodes the encoded bytes with its own length decoder and checks every
+// branch, call and relocation against the decoded instruction boundaries.
+
+const UNKNOWN: u64 = 18446744073709551615
+
+const RESULT: u64 = 18446744073709551614
+
+const STATUS: u64 = 18446744073709551613
+
+const ZERO: u64 = 18446744073709551612
+
+const TOP: u64 = 18446744073709551611
+
+const REGS: u64 = 16
+
+pub type CheckFault: key =
+    Shape(block: u64, op: u64)
+    | Contents(block: u64, op: u64, want: u64, have: u64)
+    | EdgeArgument(edge: u64, param: u64, have: u64)
+    | Status(block: u64, op: u64)
+    | Operands(inst: u64)
+    | FailEdge(inst: u64)
+    | Result(block: u64, op: u64)
+    | NoFixpoint
+
+type Group {
+    inst: u64,
+    open: bool,
+    next: u64,
+    term: bool,
+    failed: bool,
+    expects: List[u64],
+    defines: List[u64]
+}
+
+type Ctx {
+    locs: u64,
+    status: u64,
+    // Entry state of each machine block, `locs` words each, TOP when unreached.
+    states: List[u64],
+    changed: bool
+}
+
+fn index(c: Ctx, at: machine.Loc) -> Option[u64] {
+    match at {
+        machine.Reg(r) => {
+            let i: u64 = int.widen(r)
+            if i < REGS {
+                Some(i)
+            } else {
+                None
+            }
+        }
+        machine.Slot(off) => {
+            if off % 8 != 0 {
+                return None
+            }
+            let i = REGS + off / 8
+            if i < c.locs {
+                Some(i)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+fn get(c: Ctx, s: List[u64], at: machine.Loc, block: u64, op: u64) -> Result[u64, CheckFault] {
+    match index(c, at) {
+        Some(i) => Ok(s[i]),
+        None => Error(Shape(block: block, op: op)),
+    }
+}
+
+fn set(
+    c: Ctx,
+    mut s: List[u64],
+    at: machine.Loc,
+    tag: u64,
+    block: u64,
+    op: u64,
+) -> Result[(), CheckFault] {
+    match index(c, at) {
+        Some(i) => {
+            s[i] = tag
+            Ok(())
+        }
+        None => Error(Shape(block: block, op: op)),
+    }
+}
+
+fn kill(mut s: List[u64], tag: u64) {
+    for i in 0u64 .. list.len(s) {
+        if s[i] == tag {
+            s[i] = UNKNOWN
+        }
+    }
+}
+
+// Join `s` into the entry state of machine block `to`.
+fn join(mut c: Ctx, to: u64, s: List[u64]) {
+    let base = to * c.locs
+    for i in 0u64 .. c.locs {
+        let old = c.states[base + i]
+        let new = if old == TOP {
+            s[i]
+        } else if old == s[i] {
+            old
+        } else {
+            UNKNOWN
+        }
+        if new != old {
+            c.states[base + i] = new
+            c.changed = true
+        }
+    }
+}
+
+fn status_ok(c: Ctx, s: List[u64]) -> bool {
+    s[REGS + c.status / 8] == STATUS
+}
+
+fn has(xs: List[u64], x: u64) -> bool {
+    for i in 0u64 .. list.len(xs) {
+        if xs[i] == x {
+            return true
+        }
+    }
+    false
+}
+
+// The edges block `t`'s terminator leaves by.
+fn term_edges(b: ir.Body, t: u64) -> List[u64] {
+    let mut out: List[u64] = list.new()
+    match b.blocks[t].term {
+        ir.Jump(e) => list.push(mut out, int.widen(e.id)),
+        ir.Branch(yes: y, no: n, ..) => {
+            list.push(mut out, int.widen(y.id))
+            list.push(mut out, int.widen(n.id))
+        }
+        ir.Switch(arms: arms, otherwise: o, ..) => {
+            for i in int.widen(arms.start) .. ir.end(arms) {
+                list.push(mut out, int.widen(b.arms[i].edge.id))
+            }
+            list.push(mut out, int.widen(o.id))
+        }
+        _ => {}
+    }
+    out
+}
+
+// Whether instruction `k` must leave through a failure transfer.
+fn fallible(b: ir.Body, k: u64) -> bool {
+    match b.insts[k] {
+        ir.Binary(op: ir.Add, fail: Some(_), ..) => true,
+        ir.Binary(op: ir.Sub, fail: Some(_), ..) => true,
+        ir.Tick(..) => true,
+        ir.Call(..) => true,
+        ir.Drop(fail: Some(_), ..) => true,
+        _ => false,
+    }
+}
+
+// Control leaving machine block `from` for `to` with state `s`.
+fn transfer(
+    b: ir.Body,
+    p: machine.Plan,
+    mut c: Ctx,
+    from: u64,
+    to: u64,
+    g: Group,
+    s: List[u64],
+    op: u64,
+) -> Result[(), CheckFault] {
+    if to >= list.len(p.blocks) {
+        return Error(Shape(block: from, op: op))
+    }
+    let mut out = clone(s)
+    let src = p.blocks[from].kind
+    match p.blocks[to].kind {
+        machine.Body(block: t) => {
+            let params = p.params[t]
+            let mut args: List[u64] = list.new()
+            match src {
+                machine.Entry => {
+                    if t != 0 {
+                        return Error(Shape(block: from, op: op))
+                    }
+                    for i in 0u64 .. int.widen(params.len) {
+                        list.push(mut args, ir.value_name(ir.param(b, 0, i)))
+                    }
+                }
+                machine.Edge(edge: e) => {
+                    let edge = b.edges[e]
+                    if int.widen(edge.target.id) != t {
+                        return Error(Shape(block: from, op: op))
+                    }
+                    for i in int.widen(edge.args.start) .. ir.end(edge.args) {
+                        list.push(mut args, ir.value_name(b.pool[i]))
+                    }
+                }
+                machine.Fail(inst: k) => {
+                    if ir.fail_of(b, b.insts[k]) != Some(ir.BlockId(id: int.narrow(t))) {
+                        return Error(FailEdge(inst: k))
+                    }
+                    if !status_ok(c, s) {
+                        return Error(Status(block: from, op: op))
+                    }
+                }
+                machine.Body(block: f) => {
+                    match b.blocks[f].term {
+                        ir.Raise(cleanup: Some(x), ..) => {
+                            if int.widen(x.id) != t {
+                                return Error(Shape(block: from, op: op))
+                            }
+                            if !status_ok(c, s) {
+                                return Error(Status(block: from, op: op))
+                            }
+                        }
+                        _ => {
+                            let mut ok = false
+                            let es = term_edges(b, f)
+                            for i in 0u64 .. list.len(es) {
+                                let edge = b.edges[es[i]]
+                                ok = ok || (int.widen(edge.target.id) == t && edge.args.len == 0)
+                            }
+                            if !ok {
+                                return Error(Shape(block: from, op: op))
+                            }
+                        }
+                    }
+                }
+                _ => return Error(Shape(block: from, op: op)),
+            }
+            if list.len(args) != int.widen(params.len) && list.len(args) != 0 {
+                return Error(Shape(block: from, op: op))
+            }
+            if params.len > 0 && list.len(args) == 0 {
+                return Error(Shape(block: from, op: op))
+            }
+            for i in 0u64 .. list.len(args) {
+                let home = p.homes[int.widen(params.start) + i]
+                let have = get(c, s, home, from, op)?
+                if have != args[i] {
+                    return Error(EdgeArgument(
+                        edge: match src {
+                            machine.Edge(edge: e) => e,
+                            _ => UNKNOWN,
+                        },
+                        param: ir.value_name(ir.param(b, t, i)),
+                        have: have,
+                    ))
+                }
+            }
+            for i in 0u64 .. int.widen(params.len) {
+                kill(mut out, ir.value_name(ir.param(b, t, i)))
+            }
+            for i in 0u64 .. int.widen(params.len) {
+                let home = p.homes[int.widen(params.start) + i]
+                set(c, mut out, home, ir.value_name(ir.param(b, t, i)), from, op)?
+            }
+        }
+        machine.Edge(edge: e) => {
+            let machine.Body(block: f) = src else {
+                return Error(Shape(block: from, op: op))
+            }
+            if !has(term_edges(b, f), e) || !g.term {
+                return Error(Shape(block: from, op: op))
+            }
+        }
+        machine.Fail(inst: k) => {
+            let machine.Body(..) = src else {
+                return Error(Shape(block: from, op: op))
+            }
+            if !g.open || g.inst != k {
+                return Error(FailEdge(inst: k))
+            }
+        }
+        machine.Exit => {
+            match src {
+                machine.Fail(inst: k) => {
+                    if ir.fail_of(b, b.insts[k]) != None {
+                        return Error(FailEdge(inst: k))
+                    }
+                }
+                _ => {}
+            }
+            if !status_ok(c, s) {
+                return Error(Status(block: from, op: op))
+            }
+        }
+        machine.Entry => return Error(Shape(block: from, op: op)),
+    }
+    join(mut c, to, out)
+    Ok(())
+}
+
+fn sorted(xs: List[u64]) -> List[u64] {
+    let mut out = clone(xs)
+    let n = list.len(out)
+    for i in 0u64 .. n {
+        for j in 0u64 .. n - 1 - i {
+            if out[j] > out[j + 1] {
+                let t = out[j]
+                out[j] = out[j + 1]
+                out[j + 1] = t
+            }
+        }
+    }
+    out
+}
+
+// Close the open group: its reads and results are exactly the instruction's or the
+// terminator's, and a fallible instruction left through its failure transfer.
+fn close(b: ir.Body, t: u64, mut g: Group) -> Result[(), CheckFault] {
+    if !g.open {
+        return Ok(())
+    }
+    let mut uses: List[u64] = list.new()
+    let mut defs: List[u64] = list.new()
+    if g.term {
+        match b.blocks[t].term {
+            ir.Branch(condition: x, ..) => list.push(mut uses, ir.value_name(x)),
+            ir.Return(..) => ir.terminator_uses(b, t, mut uses),
+            ir.Raise(..) => ir.terminator_uses(b, t, mut uses),
+            _ => {}
+        }
+    } else {
+        ir.operands(b, b.insts[g.inst], mut uses, mut defs)
+        if fallible(b, g.inst) && !g.failed {
+            return Error(FailEdge(inst: g.inst))
+        }
+    }
+    if sorted(g.expects) != sorted(uses) || sorted(g.defines) != sorted(defs) {
+        return Error(Operands(
+            inst: if g.term {
+                UNKNOWN
+            } else {
+                g.inst
+            },
+        ))
+    }
+    list.clear(mut g.expects)
+    list.clear(mut g.defines)
+    g.open = false
+    g.failed = false
+    Ok(())
+}
+
+// Run machine block `i` from its entry state, joining into its successors.
+fn run(b: ir.Body, p: machine.Plan, mut c: Ctx, i: u64) -> Result[(), CheckFault] {
+    let mut s: List[u64] = clone(list.slice(c.states, i * c.locs, i * c.locs + c.locs))
+    let blk = view p.blocks[i]
+    let body = match blk.kind {
+        machine.Body(block: t) => Some(t),
+        _ => None,
+    }
+    let mut g = Group(
+        inst: 0,
+        open: false,
+        next: match body {
+            Some(t) => int.widen(b.blocks[t].insts.start),
+            None => 0,
+        },
+        term: false,
+        failed: false,
+        expects: list.new(),
+        defines: list.new(),
+    )
+    let n = list.len(blk.ops)
+    // A failed drop may add a cause but never replace one already stored.
+    let drop_stub = match blk.kind {
+        machine.Fail(inst: k) => match b.insts[k] {
+            ir.Drop(..) => true,
+            _ => false,
+        },
+        _ => false,
+    }
+    for j in 0u64 .. n {
+        let last = j + 1 == n
+        if drop_stub {
+            let overwrites = match blk.ops[j] {
+                machine.Move(dst: machine.Slot(o), ..) => o == c.status,
+                machine.Status(..) => true,
+                _ => false,
+            }
+            if overwrites {
+                return Error(Status(block: i, op: j))
+            }
+        }
+        match blk.ops[j] {
+            machine.Enter(bytes: size) => {
+                if i != 0 || j != 0 || size != p.frame || size % 16 != 0 {
+                    return Error(Shape(block: i, op: j))
+                }
+            }
+            machine.Move(dst: d, src: x) => {
+                match (d, x) {
+                    (machine.Slot(_), machine.Slot(_)) => return Error(Shape(block: i, op: j)),
+                    _ => {}
+                }
+                let tag = get(c, s, x, i, j)?
+                set(c, mut s, d, tag, i, j)?
+            }
+            machine.Imm(dst: d, bits: bits) => {
+                set(
+                    c,
+                    mut s,
+                    machine.Reg(d),
+                    if bits == 0 {
+                        ZERO
+                    } else {
+                        RESULT
+                    },
+                    i,
+                    j,
+                )?
+            }
+            machine.Status(code: code) => {
+                set(
+                    c,
+                    mut s,
+                    machine.Slot(c.status),
+                    if code == 0 {
+                        ZERO
+                    } else {
+                        STATUS
+                    },
+                    i,
+                    j,
+                )?
+            }
+            machine.KeepStatus => {
+                if s[int.widen(machine.RDX)] != STATUS {
+                    return Error(Status(block: i, op: j))
+                }
+                set(c, mut s, machine.Slot(c.status), STATUS, i, j)?
+                set(c, mut s, machine.Reg(machine.R10), UNKNOWN, i, j)?
+            }
+            machine.Lea(dst: d, slot: off) => {
+                let _ = get(c, s, machine.Slot(off), i, j)?
+                set(c, mut s, machine.Reg(d), RESULT, i, j)?
+            }
+            machine.Arith(dst: d, ..) => set(c, mut s, machine.Reg(d), RESULT, i, j)?,
+            machine.Load(dst: d) => set(c, mut s, machine.Reg(d), RESULT, i, j)?,
+            machine.Store(..) => {}
+            machine.Charge => {}
+            machine.Call(_) => {
+                for r in 0u64 .. REGS {
+                    if machine.clobbered(int.narrow(r)) {
+                        s[r] = UNKNOWN
+                    }
+                }
+                s[int.widen(machine.RAX)] = RESULT
+                s[int.widen(machine.RDX)] = STATUS
+            }
+            machine.Test(_) => {}
+            machine.Branch(to: to, ..) => {
+                match p.blocks[to].kind {
+                    machine.Fail(..) => {
+                        g.failed = true
+                    }
+                    _ => {}
+                }
+                transfer(b, p, mut c, i, to, g, s, j)?
+            }
+            machine.Jump(to: to) => {
+                if !last {
+                    return Error(Shape(block: i, op: j))
+                }
+                transfer(b, p, mut c, i, to, g, s, j)?
+            }
+            machine.Ret => {
+                if !last {
+                    return Error(Shape(block: i, op: j))
+                }
+                let want = match blk.kind {
+                    machine.Exit => STATUS,
+                    _ => ZERO,
+                }
+                if s[int.widen(machine.RDX)] != want {
+                    return Error(Status(block: i, op: j))
+                }
+                match body {
+                    Some(t) => match b.blocks[t].term {
+                        ir.Return(..) => {}
+                        _ => return Error(Shape(block: i, op: j)),
+                    },
+                    None => {}
+                }
+            }
+            machine.Trap => {
+                if !last {
+                    return Error(Shape(block: i, op: j))
+                }
+            }
+            machine.Origin(inst: k) => {
+                let Some(t) = body else {
+                    return Error(Shape(block: i, op: j))
+                }
+                close(b, t, mut g)?
+                if g.term || k != g.next || k >= ir.end(b.blocks[t].insts) {
+                    return Error(Operands(inst: k))
+                }
+                g.inst = k
+                g.next = k + 1
+                g.open = true
+            }
+            machine.Term => {
+                let Some(t) = body else {
+                    return Error(Shape(block: i, op: j))
+                }
+                close(b, t, mut g)?
+                if g.next != ir.end(b.blocks[t].insts) {
+                    return Error(Operands(inst: g.next))
+                }
+                g.term = true
+                g.open = true
+            }
+            machine.Expect(loc: at, name: name) => {
+                let have = get(c, s, at, i, j)?
+                if have != name {
+                    return Error(Contents(block: i, op: j, want: name, have: have))
+                }
+                list.push(mut g.expects, name)
+            }
+            machine.Define(loc: at, name: name) => {
+                let have = get(c, s, at, i, j)?
+                if have != RESULT && have != ZERO {
+                    return Error(Result(block: i, op: j))
+                }
+                kill(mut s, name)
+                set(c, mut s, at, name, i, j)?
+                list.push(mut g.defines, name)
+            }
+        }
+        if last {
+            match blk.ops[j] {
+                machine.Jump(..) => {}
+                machine.Ret => {}
+                machine.Trap => {}
+                _ => return Error(Shape(block: i, op: j)),
+            }
+        }
+    }
+    if n == 0 {
+        return Error(Shape(block: i, op: 0))
+    }
+    match body {
+        Some(t) => {
+            if !g.term {
+                return Error(Shape(block: i, op: n))
+            }
+            close(b, t, mut g)?
+        }
+        None => {}
+    }
+    Ok(())
+}
+
+// Check a body's machine plan.
+pub fn plan(b: ir.Body, p: machine.Plan) -> Result[(), CheckFault] {
+    let nb = list.len(p.blocks)
+    if nb == 0 || p.blocks[0].kind != machine.Entry || p.frame % 16 != 0 || p.status % 8 != 0 {
+        return Error(Shape(block: 0, op: 0))
+    }
+    if list.len(p.body) != list.len(b.blocks) || list.len(p.params) != list.len(b.blocks) {
+        return Error(Shape(block: 0, op: 0))
+    }
+    for t in 0u64 .. list.len(b.blocks) {
+        let mb = p.body[t]
+        if mb >= nb || p.blocks[mb].kind != machine.Body(block: t) {
+            return Error(Shape(block: mb, op: 0))
+        }
+        if p.params[t].len != b.blocks[t].params.len || ir.end(p.params[t]) > list.len(p.homes) {
+            return Error(Shape(block: mb, op: 0))
+        }
+    }
+    let locs = REGS + p.frame / 8
+    if p.status + 8 > p.frame {
+        return Error(Shape(block: 0, op: 0))
+    }
+    let Some(cells) = int.checked_mul(nb, locs) else {
+        return Error(Shape(block: 0, op: 0))
+    }
+    let mut c = Ctx(locs: locs, status: p.status, states: list.new(), changed: false)
+    list.fill(mut c.states, cells, TOP)
+    for i in 0u64 .. locs {
+        c.states[i] = UNKNOWN
+    }
+    let entry = b.blocks[0].params
+    if int.widen(entry.len) > machine.ARGS {
+        return Error(Shape(block: 0, op: 0))
+    }
+    for i in 0u64 .. int.widen(entry.len) {
+        c.states[int.widen(machine.arg_reg(i))] = ir.value_name(ir.param(b, 0, i))
+    }
+    // Each changing pass lowers some entry word, which can fall at most twice.
+    let limit = cells * 2 + 2
+    let mut passes = 0u64
+    loop {
+        c.changed = false
+        for i in 0u64 .. nb {
+            if c.states[i * locs] != TOP {
+                run(b, p, mut c, i)?
+            }
+        }
+        if !c.changed {
+            return Ok(())
+        }
+        passes += 1
+        if passes > limit {
+            return Error(NoFixpoint)
+        }
+    }
+}
+
+pub type RefFault: key =
+    Member(member.MemberFault)
+    | Undecodable(at: u64)
+    | Boundaries
+    | Metadata(at: u64)
+    | BranchTarget(insn: u64)
+    | Unreferenced(insn: u64)
+    | Boundary(reference: u64)
+    | Field(reference: u64)
+    | Pattern(reference: u64)
+    | Addend(reference: u64)
+    | Unresolved(reference: u64)
+    | Ambiguous(reference: u64)
+    | NotCode(reference: u64)
+    | TargetBoundary(reference: u64)
+
+// An instruction the decoder read: its start, its length, its first opcode byte after
+// any REX prefix (with 0x0F folded into the second byte's high half), and a relative
+// target when it has a 32-bit displacement.
+pub type Insn {
+    at: u64,
+    len: u64,
+    opcode: u64,
+    rel: Option[i64]
+}
+
+fn need(code: List[u8], at: u64, n: u64) -> Result[(), RefFault] {
+    if at + n > list.len(code) {
+        return Error(Undecodable(at: at))
+    }
+    Ok(())
+}
+
+fn read32(code: List[u8], at: u64) -> i64 {
+    let mut w = 0u32
+    for i in 0u64 .. 4 {
+        let x: u32 = int.widen(code[at + i])
+        w = w | (x << int.narrow(i * 8))
+    }
+    let s: i32 = int.truncate(w)
+    int.widen(s)
+}
+
+// The bytes after a ModRM byte: none for a register operand or `[r]` other than the
+// stack and frame encodings, four for `[rbp + disp32]`.
+fn modrm_tail(code: List[u8], at: u64) -> Result[u64, RefFault] {
+    need(code, at, 1)?
+    let m = code[at]
+    let mode = m >> 6
+    let rm = m & 7
+    if mode == 3 {
+        Ok(1)
+    } else if mode == 2 && rm == 5 {
+        Ok(5)
+    } else if mode == 0 && rm != 4 && rm != 5 {
+        Ok(1)
+    } else {
+        Error(Undecodable(at: at))
+    }
+}
+
+// A length decoder for the instructions the direct x86-64 encoder and the runtime
+// surface use, written apart from the encoder.
+pub fn decode(code: List[u8]) -> Result[List[Insn], RefFault] {
+    let mut out: List[Insn] = list.new()
+    let mut pc = 0u64
+    let len = list.len(code)
+    while pc < len {
+        let at = pc
+        let mut wide = false
+        if code[pc] >= 0x40 && code[pc] <= 0x4F {
+            wide = code[pc] & 8 != 0
+            pc += 1
+            need(code, pc, 1)?
+        }
+        let op = code[pc]
+        pc += 1
+        let mut opcode: u64 = int.widen(op)
+        let mut rel: Option[i64] = None
+        if op == 0x55 || op == 0xC9 || op == 0xC3 {
+            if at + 1 != pc {
+                return Error(Undecodable(at: at))
+            }
+        } else if op == 0xE8 || op == 0xE9 {
+            need(code, pc, 4)?
+            rel = Some(read32(code, pc))
+            pc += 4
+        } else if op == 0x0F {
+            need(code, pc, 1)?
+            let second = code[pc]
+            pc += 1
+            opcode = 0x0F00 + int.widen(second)
+            if second >= 0x80 && second <= 0x8F {
+                need(code, pc, 4)?
+                rel = Some(read32(code, pc))
+                pc += 4
+            } else if second == 0x44 {
+                pc += modrm_tail(code, pc)?
+            } else if second != 0x0B {
+                return Error(Undecodable(at: at))
+            }
+        } else if op == 0x89
+            || op == 0x8B
+            || op == 0x8D
+            || op == 0x01
+            || op == 0x29
+            || op == 0x85
+            || op == 0x31 {
+            pc += modrm_tail(code, pc)?
+        } else if op >= 0xB8 && op <= 0xBF {
+            let n: u64 = if wide {
+                8
+            } else {
+                4
+            }
+            need(code, pc, n)?
+            pc += n
+        } else if op == 0xC7 {
+            let tail = modrm_tail(code, pc)?
+            need(code, pc, tail + 4)?
+            pc += tail + 4
+        } else if op == 0x81 || op == 0x83 {
+            need(code, pc, 1)?
+            if code[pc] >> 6 != 3 {
+                return Error(Undecodable(at: at))
+            }
+            let n: u64 = if op == 0x81 {
+                5
+            } else {
+                2
+            }
+            need(code, pc, n)?
+            pc += n
+        } else {
+            return Error(Undecodable(at: at))
+        }
+        list.push(mut out, Insn(at: at, len: pc - at, opcode: opcode, rel: rel))
+    }
+    Ok(out)
+}
+
+fn find(insns: List[Insn], at: u64) -> Option[u64] {
+    for i in 0u64 .. list.len(insns) {
+        if insns[i].at == at {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn code_insns(m: member.Member) -> Result[List[Insn], RefFault] {
+    let Some(c) = member.code_section(m) else {
+        return Error(Member(member.SectionCount))
+    }
+    decode(member.section_bytes(m, c))
+}
+
+// Check member `m` against the members it links with (itself included): its recorded
+// boundaries and sites are the decoded ones, every local branch lands on an instruction
+// in the code section, every call carries a reference, and every reference has the
+// pattern, field, addend and target its kind requires.
+pub fn references(m: member.Member, peers: List[member.Member]) -> Result[(), RefFault] {
+    member.validate(m) ?=> Member
+    let insns = code_insns(m)?
+    let e = view m.exec
+    if list.len(insns) != list.len(e.insns) {
+        return Error(Boundaries)
+    }
+    for i in 0u64 .. list.len(insns) {
+        if insns[i].at != e.insns[i] {
+            return Error(Boundaries)
+        }
+    }
+    sites(insns, e.calls, 0xE8)?
+    sites(insns, e.returns, 0xC3)?
+    for i in 0u64 .. list.len(e.fails) {
+        let at = e.fails[i].insn
+        match find(insns, at) {
+            Some(k) => {
+                if insns[k].opcode < 0x0F80 || insns[k].opcode > 0x0F8F {
+                    return Error(Metadata(at: at))
+                }
+            }
+            None => return Error(Metadata(at: at)),
+        }
+    }
+    for i in 0u64 .. list.len(insns) {
+        let x = insns[i]
+        let Some(d) = x.rel else {
+            continue
+        }
+        if x.opcode == 0xE8 {
+            let mut referenced = false
+            for r in 0u64 .. list.len(m.refs) {
+                referenced = referenced || m.refs[r].insn == x.at
+            }
+            if !referenced {
+                return Error(Unreferenced(insn: x.at))
+            }
+            continue
+        }
+        let Some(end): Option[i64] = int.try_narrow(x.at + x.len) else {
+            return Error(BranchTarget(insn: x.at))
+        }
+        let target = end + d
+        if target < 0 {
+            return Error(BranchTarget(insn: x.at))
+        }
+        let Some(t): Option[u64] = int.try_narrow(target) else {
+            return Error(BranchTarget(insn: x.at))
+        }
+        if find(insns, t) == None {
+            return Error(BranchTarget(insn: x.at))
+        }
+    }
+    for r in 0u64 .. list.len(m.refs) {
+        reference(m, insns, peers, r)?
+    }
+    Ok(())
+}
+
+fn sites(insns: List[Insn], at: List[u64], opcode: u64) -> Result[(), RefFault] {
+    for i in 0u64 .. list.len(at) {
+        match find(insns, at[i]) {
+            Some(k) => {
+                if insns[k].opcode != opcode {
+                    return Error(Metadata(at: at[i]))
+                }
+            }
+            None => return Error(Metadata(at: at[i])),
+        }
+    }
+    Ok(())
+}
+
+fn reference(
+    m: member.Member,
+    insns: List[Insn],
+    peers: List[member.Member],
+    r: u64,
+) -> Result[(), RefFault] {
+    let x = m.refs[r]
+    let Some(k) = find(insns, x.insn) else {
+        return Error(Boundary(reference: r))
+    }
+    let insn = insns[k]
+    if x.field + x.width != insn.at + insn.len || x.field <= insn.at {
+        return Error(Field(reference: r))
+    }
+    let want: u64 = match x.kind {
+        member.CallRel32 => 0xE8,
+        member.JumpRel32 => 0xE9,
+    }
+    if insn.opcode != want || x.field != insn.at + 1 {
+        return Error(Pattern(reference: r))
+    }
+    let back: i64 = int.narrow(x.width)
+    if x.pc != member.FieldStart || x.addend != -back {
+        return Error(Addend(reference: r))
+    }
+    let mut found: Option[u64] = None
+    let mut def = 0u64
+    for p in 0u64 .. list.len(peers) {
+        for d in 0u64 .. list.len(peers[p].defs) {
+            if peers[p].defs[d].symbol == x.target {
+                if found != None {
+                    return Error(Ambiguous(reference: r))
+                }
+                found = Some(p)
+                def = d
+            }
+        }
+    }
+    let Some(p) = found else {
+        return Error(Unresolved(reference: r))
+    }
+    let target = view peers[p]
+    let d = target.defs[def]
+    if d.role != member.Code || target.sections[d.section].role != member.Code {
+        return Error(NotCode(reference: r))
+    }
+    let their = code_insns(target)?
+    if find(their, d.offset) == None {
+        return Error(TargetBoundary(reference: r))
+    }
+    Ok(())
+}

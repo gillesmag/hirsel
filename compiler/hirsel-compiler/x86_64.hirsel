@@ -1,0 +1,342 @@
+// Direct x86-64 encoding of a machine plan into one bounded code buffer. Every branch
+// takes its 32-bit form; local labels resolve once all blocks are placed, with the
+// displacement checked against the field's range, and each call to another member or the
+// runtime becomes a semantic reference for layout.
+
+// The most bytes one function may encode to.
+pub const LIMIT: u64 = 1048576
+
+pub type EncodeFault: key =
+    Full
+    | Shape(block: u64, op: u64)
+    | FrameRange(block: u64, op: u64)
+    | Reach(block: u64)
+
+type Fixup {
+    field: u64,
+    block: u64
+}
+
+type Asm {
+    bytes: List[u8],
+    insns: List[u64],
+    fixups: List[Fixup],
+    refs: List[member.Reference],
+    calls: List[u64],
+    returns: List[u64],
+    fails: List[member.FailSite],
+}
+
+fn byte(mut a: Asm, x: u8) -> Result[(), EncodeFault] {
+    if list.len(a.bytes) >= LIMIT {
+        return Error(Full)
+    }
+    list.push(mut a.bytes, x)
+    Ok(())
+}
+
+fn start(mut a: Asm) {
+    list.push(mut a.insns, list.len(a.bytes))
+}
+
+fn le32(mut a: Asm, bits: u32) -> Result[(), EncodeFault] {
+    for i in 0u64 .. 4 {
+        byte(mut a, int.truncate(bits >> int.narrow(i * 8)))?
+    }
+    Ok(())
+}
+
+fn le64(mut a: Asm, bits: u64) -> Result[(), EncodeFault] {
+    for i in 0u64 .. 8 {
+        byte(mut a, int.truncate(bits >> int.narrow(i * 8)))?
+    }
+    Ok(())
+}
+
+// The two's-complement bits of `d`, which must fit in 32 signed bits.
+pub fn rel32(d: i64) -> Option[u32] {
+    let n: i32 = int.try_narrow(d)?
+    Some(int.truncate(int.widen::[i32, i64](n)))
+}
+
+fn rex(w: bool, r: u8, b: u8) -> u8 {
+    let mut x: u8 = 0x40
+    if w {
+        x = x | 8
+    }
+    x | ((r >> 3) << 2) | (b >> 3)
+}
+
+fn modrm(mode: u8, reg: u8, rm: u8) -> u8 {
+    (mode << 6) | ((reg & 7) << 3) | (rm & 7)
+}
+
+// The displacement from rbp of frame slot `off`.
+fn slot_disp(off: u64) -> Option[u32] {
+    let o: i64 = int.try_narrow(off)?
+    rel32(-8 - o)
+}
+
+type At {
+    block: u64,
+    op: u64
+}
+
+fn disp(mut a: Asm, at: At, off: u64) -> Result[(), EncodeFault] {
+    let Some(d) = slot_disp(off) else {
+        return Error(FrameRange(block: at.block, op: at.op))
+    }
+    le32(mut a, d)
+}
+
+// `op reg, [rbp + disp]` or `op [rbp + disp], reg`.
+fn frame_op(mut a: Asm, at: At, opcode: u8, reg: u8, off: u64) -> Result[(), EncodeFault] {
+    start(mut a)
+    byte(mut a, rex(true, reg, 0))?
+    byte(mut a, opcode)?
+    byte(mut a, modrm(2, reg, machine.RBP))?
+    disp(mut a, at, off)
+}
+
+// `op rm, reg` between two registers.
+fn reg_op(mut a: Asm, opcode: u8, reg: u8, rm: u8) -> Result[(), EncodeFault] {
+    start(mut a)
+    byte(mut a, rex(true, reg, rm))?
+    byte(mut a, opcode)?
+    byte(mut a, modrm(3, reg, rm))
+}
+
+fn label(mut a: Asm, to: u64) -> Result[(), EncodeFault] {
+    list.push(mut a.fixups, Fixup(field: list.len(a.bytes), block: to))
+    le32(mut a, 0)
+}
+
+fn cond_code(c: machine.Cond) -> u8 {
+    match c {
+        machine.Overflow => 0,
+        machine.Below => 2,
+        machine.NonZero => 5,
+    }
+}
+
+fn op(mut a: Asm, p: machine.Plan, at: At, o: machine.Op) -> Result[(), EncodeFault] {
+    match o {
+        machine.Enter(bytes: n) => {
+            start(mut a)
+            byte(mut a, 0x55)?
+            start(mut a)
+            byte(mut a, 0x48)?
+            byte(mut a, 0x89)?
+            byte(mut a, 0xE5)?
+            let Some(size): Option[i32] = int.try_narrow(n) else {
+                return Error(FrameRange(block: at.block, op: at.op))
+            }
+            start(mut a)
+            byte(mut a, 0x48)?
+            byte(mut a, 0x81)?
+            byte(mut a, modrm(3, 5, machine.RSP))?
+            le32(mut a, int.truncate(int.widen::[i32, i64](size)))?
+        }
+        machine.Move(dst: machine.Reg(d), src: machine.Reg(s)) => reg_op(mut a, 0x89, s, d)?,
+        machine.Move(
+            dst: machine.Reg(d),
+            src: machine.Slot(off),
+        ) => frame_op(mut a, at, 0x8B, d, off)?,
+        machine.Move(
+            dst: machine.Slot(off),
+            src: machine.Reg(s),
+        ) => frame_op(mut a, at, 0x89, s, off)?,
+        machine.Move(..) => return Error(Shape(block: at.block, op: at.op)),
+        machine.Imm(dst: d, bits: bits) => {
+            start(mut a)
+            byte(mut a, rex(true, 0, d))?
+            byte(mut a, 0xB8 + (d & 7))?
+            le64(mut a, bits)?
+        }
+        machine.Status(code: c) => {
+            if c > 2147483647 {
+                return Error(Shape(block: at.block, op: at.op))
+            }
+            start(mut a)
+            byte(mut a, 0x48)?
+            byte(mut a, 0xC7)?
+            byte(mut a, modrm(2, 0, machine.RBP))?
+            disp(mut a, at, p.status)?
+            le32(mut a, c)?
+        }
+        machine.KeepStatus => {
+            frame_op(mut a, at, 0x8B, machine.R10, p.status)?
+            reg_op(mut a, 0x85, machine.R10, machine.R10)?
+            start(mut a)
+            byte(mut a, rex(true, machine.R10, machine.RDX))?
+            byte(mut a, 0x0F)?
+            byte(mut a, 0x44)?
+            byte(mut a, modrm(3, machine.R10, machine.RDX))?
+            frame_op(mut a, at, 0x89, machine.R10, p.status)?
+        }
+        machine.Lea(dst: d, slot: off) => frame_op(mut a, at, 0x8D, d, off)?,
+        machine.Arith(op: machine.Add, dst: d, src: s) => reg_op(mut a, 0x01, s, d)?,
+        machine.Arith(op: machine.Sub, dst: d, src: s) => reg_op(mut a, 0x29, s, d)?,
+        machine.Load(dst: d) => {
+            start(mut a)
+            byte(mut a, rex(true, d, machine.R10))?
+            byte(mut a, 0x8B)?
+            byte(mut a, modrm(0, d, machine.R10))?
+        }
+        machine.Store(src: s) => {
+            start(mut a)
+            byte(mut a, rex(true, s, machine.R10))?
+            byte(mut a, 0x89)?
+            byte(mut a, modrm(0, s, machine.R10))?
+        }
+        machine.Charge => {
+            start(mut a)
+            byte(mut a, rex(true, 0, machine.R14))?
+            byte(mut a, 0x83)?
+            byte(mut a, modrm(3, 5, machine.R14))?
+            byte(mut a, 1)?
+        }
+        machine.Call(sym) => {
+            let insn = list.len(a.bytes)
+            start(mut a)
+            list.push(mut a.calls, insn)
+            byte(mut a, 0xE8)?
+            list.push(
+                mut a.refs,
+                member.Reference(
+                    kind: member.CallRel32,
+                    section: 0,
+                    insn: insn,
+                    field: insn + 1,
+                    width: 4,
+                    addend: -4,
+                    pc: member.FieldStart,
+                    target: sym,
+                ),
+            )
+            le32(mut a, 0)?
+        }
+        machine.Test(r) => reg_op(mut a, 0x85, r, r)?,
+        machine.Branch(cond: c, to: to) => {
+            if to >= list.len(p.blocks) {
+                return Error(Shape(block: at.block, op: at.op))
+            }
+            match p.blocks[to].kind {
+                machine.Fail(
+                    inst: k,
+                ) => list.push(mut a.fails, member.FailSite(insn: list.len(a.bytes), site: k)),
+                _ => {}
+            }
+            start(mut a)
+            byte(mut a, 0x0F)?
+            byte(mut a, 0x80 + cond_code(c))?
+            label(mut a, to)?
+        }
+        machine.Jump(to: to) => {
+            if to >= list.len(p.blocks) {
+                return Error(Shape(block: at.block, op: at.op))
+            }
+            start(mut a)
+            byte(mut a, 0xE9)?
+            label(mut a, to)?
+        }
+        machine.Ret => {
+            start(mut a)
+            byte(mut a, 0xC9)?
+            list.push(mut a.returns, list.len(a.bytes))
+            start(mut a)
+            byte(mut a, 0xC3)?
+        }
+        machine.Trap => {
+            start(mut a)
+            byte(mut a, 0x0F)?
+            byte(mut a, 0x0B)?
+        }
+        machine.Origin(..) => {}
+        machine.Term => {}
+        machine.Expect(..) => {}
+        machine.Define(..) => {}
+    }
+    Ok(())
+}
+
+// The member of function `id` at body revision `revision`.
+pub fn encode(p: machine.Plan, id: u32, revision: u64) -> Result[member.Member, EncodeFault] {
+    let mut a = Asm(
+        bytes: list.new(),
+        insns: list.new(),
+        fixups: list.new(),
+        refs: list.new(),
+        calls: list.new(),
+        returns: list.new(),
+        fails: list.new(),
+    )
+    let mut starts: List[u64] = list.new()
+    for i in 0u64 .. list.len(p.blocks) {
+        list.push(mut starts, list.len(a.bytes))
+        let blk = view p.blocks[i]
+        for j in 0u64 .. list.len(blk.ops) {
+            op(mut a, p, At(block: i, op: j), blk.ops[j])?
+        }
+    }
+    for i in 0u64 .. list.len(a.fixups) {
+        let f = a.fixups[i]
+        let Some(target): Option[i64] = int.try_narrow(starts[f.block]) else {
+            return Error(Reach(block: f.block))
+        }
+        let Some(next): Option[i64] = int.try_narrow(f.field + 4) else {
+            return Error(Reach(block: f.block))
+        }
+        let Some(bits) = rel32(target - next) else {
+            return Error(Reach(block: f.block))
+        }
+        for j in 0u64 .. 4 {
+            a.bytes[f.field + j] = int.truncate(bits >> int.narrow(j * 8))
+        }
+    }
+    let len = list.len(a.bytes)
+    let sym = member.Function(id)
+    let Asm(
+        bytes: take code,
+        insns: take insns,
+        fixups: _,
+        refs: take refs,
+        calls: take calls,
+        returns: take returns,
+        fails: take fails,
+    ) = take a
+    Ok(member.Member(
+        header: member.Header(
+            schema: member.SCHEMA,
+            target: member.X86_64Linux,
+            backend: member.DIRECT,
+            origin: sym,
+            revision: revision,
+            sections: 1,
+            limit: LIMIT,
+        ),
+        bytes: take code,
+        sections: [member.Section(role: member.Code, align: 16, start: 0, len: len, zero: 0)],
+        defs: [
+            member.Def(
+                symbol: sym,
+                revision: revision,
+                visibility: member.Exported,
+                section: 0,
+                offset: 0,
+                extent: len,
+                role: member.Code,
+            ),
+        ],
+        refs: take refs,
+        exec: member.Exec(
+            entry: 0,
+            frame: p.frame,
+            status: p.status,
+            insns: take insns,
+            calls: take calls,
+            returns: take returns,
+            fails: take fails,
+        ),
+    ))
+}

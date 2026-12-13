@@ -1,0 +1,255 @@
+// A compiled member: the typed unit the direct backend hands to layout. It carries its
+// bytes, sections, definitions, semantic references and execution metadata as records,
+// never as a platform object, and names no machine address. Layout resolves its
+// symbols anew for each link.
+
+pub const SCHEMA: u32 = 1
+
+pub type Target: key = X86_64Linux | Aarch64Linux
+
+// The module backend byte the direct backend owns.
+pub const DIRECT: u8 = 2
+
+// A program function by its index, or an operation of the target runtime surface.
+pub type Symbol: key = Function(u32) | Runtime(u32)
+
+pub type Role: key = Code | Data
+
+pub type Visibility: key = Local | Exported
+
+pub type Header {
+    schema: u32,
+    target: Target,
+    backend: u8,
+    // The function this member was compiled from and the revision of its body.
+    origin: Symbol,
+    revision: u64,
+    sections: u64,
+    // The most bytes the member may hold.
+    limit: u64
+}
+
+// Bytes `start .. start + len` of the member's bytes, then `zero` zero-filled bytes.
+pub type Section {
+    role: Role,
+    align: u64,
+    start: u64,
+    len: u64,
+    zero: u64
+}
+
+// A definition at `offset .. offset + extent` of section `section`.
+pub type Def {
+    symbol: Symbol,
+    revision: u64,
+    visibility: Visibility,
+    section: u64,
+    offset: u64,
+    extent: u64,
+    role: Role
+}
+
+// The operation a reference performs, which fixes its instruction pattern: a call or a
+// jump whose 32-bit field ends the instruction, opcode byte first.
+pub type RefKind: key = CallRel32 | JumpRel32
+
+// The PC the patched value is relative to: the start of the field itself, or of the
+// instruction holding it. On x86-64 the field ends the instruction, so a field-start PC
+// with an addend of minus the width is relative to the next instruction, as relative
+// control flow there is.
+pub type Pc: key = FieldStart | InstructionStart
+
+// A reference in section `section`: the instruction starting at `insn` holds the field
+// `field .. field + width`, patched with `target + addend - pc`.
+pub type Reference: key {
+    kind: RefKind,
+    section: u64,
+    insn: u64,
+    field: u64,
+    width: u64,
+    addend: i64,
+    pc: Pc,
+    target: Symbol
+}
+
+// A fallible instruction of the body (`site`) whose failure leaves from `insn`.
+pub type FailSite {
+    insn: u64,
+    site: u64
+}
+
+// Where execution enters and leaves, all offsets in the code section.
+pub type Exec {
+    entry: u64,
+    // The complete fixed frame below the saved frame pointer, and the frame offset of
+    // the failure status word. A leaf with no frame has `frame` 0 and no status word.
+    frame: u64,
+    status: u64,
+    insns: List[u64],
+    calls: List[u64],
+    returns: List[u64],
+    fails: List[FailSite]
+}
+
+pub type Member {
+    header: Header,
+    bytes: List[u8],
+    sections: List[Section],
+    defs: List[Def],
+    refs: List[Reference],
+    exec: Exec,
+}
+
+pub type MemberFault: key =
+    Schema
+    | Limit
+    | SectionCount
+    | Alignment(section: u64)
+    | SectionRange(section: u64)
+    | Overlap(section: u64)
+    | DefRange(def: u64)
+    | DefRole(def: u64)
+    | Duplicate(def: u64)
+    | RefRange(reference: u64)
+    | RefWidth(reference: u64)
+    | RefSection(reference: u64)
+    | Metadata(at: u64)
+
+// `a + b`, or a fault when it overflows.
+fn add(a: u64, b: u64, fault: MemberFault) -> Result[u64, MemberFault] {
+    match int.checked_add(a, b) {
+        Some(s) => Ok(s),
+        None => Error(fault),
+    }
+}
+
+pub fn is_power_of_two(x: u64) -> bool {
+    x != 0 && x & (x - 1) == 0
+}
+
+// The code section, which every member compiled from a body has exactly one of.
+pub fn code_section(m: Member) -> Option[u64] {
+    let mut found: Option[u64] = None
+    for i in 0u64 .. list.len(m.sections) {
+        if m.sections[i].role == Code {
+            if found != None {
+                return None
+            }
+            found = Some(i)
+        }
+    }
+    found
+}
+
+// The bytes of section `s`.
+pub fn section_bytes(m: Member, s: u64) -> List[u8] {
+    let sec = m.sections[s]
+    clone(list.slice(m.bytes, sec.start, sec.start + sec.len))
+}
+
+// Every field checked before a layout trusts any offset: sections lie within the bytes
+// and do not overlap, definitions and references lie within their section with sound
+// widths, and metadata lies within the code section.
+pub fn validate(m: Member) -> Result[(), MemberFault] {
+    let h = m.header
+    if h.schema != SCHEMA {
+        return Error(Schema)
+    }
+    let len = list.len(m.bytes)
+    if len > h.limit {
+        return Error(Limit)
+    }
+    if h.sections != list.len(m.sections) {
+        return Error(SectionCount)
+    }
+    for i in 0u64 .. list.len(m.sections) {
+        let s = m.sections[i]
+        if !is_power_of_two(s.align) || s.start % s.align != 0 {
+            return Error(Alignment(section: i))
+        }
+        let stop = add(s.start, s.len, SectionRange(section: i))?
+        let _ = add(stop, s.zero, SectionRange(section: i))?
+        if stop > len {
+            return Error(SectionRange(section: i))
+        }
+        for j in 0u64 .. i {
+            let t = m.sections[j]
+            if s.start < t.start + t.len && t.start < stop {
+                return Error(Overlap(section: i))
+            }
+        }
+    }
+    for i in 0u64 .. list.len(m.defs) {
+        let d = m.defs[i]
+        if d.section >= list.len(m.sections) {
+            return Error(DefRange(def: i))
+        }
+        let s = m.sections[d.section]
+        let stop = add(d.offset, d.extent, DefRange(def: i))?
+        if stop > s.len + s.zero {
+            return Error(DefRange(def: i))
+        }
+        if d.role != s.role {
+            return Error(DefRole(def: i))
+        }
+        for j in 0u64 .. i {
+            if m.defs[j].symbol == d.symbol {
+                return Error(Duplicate(def: i))
+            }
+        }
+    }
+    for i in 0u64 .. list.len(m.refs) {
+        let r = m.refs[i]
+        if r.section >= list.len(m.sections) {
+            return Error(RefRange(reference: i))
+        }
+        let s = m.sections[r.section]
+        if s.role != Code {
+            return Error(RefSection(reference: i))
+        }
+        if r.width != 4 {
+            return Error(RefWidth(reference: i))
+        }
+        let stop = add(r.field, r.width, RefRange(reference: i))?
+        if r.insn > r.field || stop > s.len {
+            return Error(RefRange(reference: i))
+        }
+    }
+    let Some(c) = code_section(m) else {
+        return Error(SectionCount)
+    }
+    let code_len = m.sections[c].len
+    let e = view m.exec
+    let mut last = 0u64
+    for i in 0u64 .. list.len(e.insns) {
+        let at = e.insns[i]
+        if at >= code_len || (i > 0 && at <= last) {
+            return Error(Metadata(at: at))
+        }
+        last = at
+    }
+    within(e.entry, code_len)?
+    within_all(e.calls, code_len)?
+    within_all(e.returns, code_len)?
+    for i in 0u64 .. list.len(e.fails) {
+        within(e.fails[i].insn, code_len)?
+    }
+    if e.frame % 16 != 0 || (e.frame != 0 && e.status + 8 > e.frame) {
+        return Error(Metadata(at: e.status))
+    }
+    Ok(())
+}
+
+fn within(at: u64, len: u64) -> Result[(), MemberFault] {
+    if at >= len {
+        return Error(Metadata(at: at))
+    }
+    Ok(())
+}
+
+fn within_all(xs: List[u64], len: u64) -> Result[(), MemberFault] {
+    for i in 0u64 .. list.len(xs) {
+        within(xs[i], len)?
+    }
+    Ok(())
+}

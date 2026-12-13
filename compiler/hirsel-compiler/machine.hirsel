@@ -1,0 +1,109 @@
+// The temporary machine plan of one function: physical x86-64 operations in blocks,
+// with pseudo-operations that state what each use reads and each result defines. The
+// selector writes it, the checker reads it without the allocator's tables, and the
+// encoder turns it into bytes. It is freed after encoding.
+
+pub const RAX: u8 = 0
+
+pub const RCX: u8 = 1
+
+pub const RDX: u8 = 2
+
+pub const RBX: u8 = 3
+
+pub const RSP: u8 = 4
+
+pub const RBP: u8 = 5
+
+pub const RSI: u8 = 6
+
+pub const RDI: u8 = 7
+
+pub const R8: u8 = 8
+
+pub const R9: u8 = 9
+
+pub const R10: u8 = 10
+
+pub const R11: u8 = 11
+
+pub const R12: u8 = 12
+
+pub const R13: u8 = 13
+
+pub const R14: u8 = 14
+
+pub const R15: u8 = 15
+
+// Registers 16 and frame slots: slot `off` is the word at `rbp - 8 - off`.
+pub type Loc: key = Reg(u8) | Slot(u64)
+
+pub type Cond: key = Overflow | Below | NonZero
+
+pub type ArithOp: key = Add | Sub
+
+pub type Op =
+// Save the frame pointer and open a frame of `bytes` below it.
+    Enter(bytes: u64)
+    // Copy a word; one side at least is a register.
+    | Move(dst: Loc, src: Loc)
+    | Imm(dst: u8, bits: u64)
+    // Write the failure status word; zero clears it.
+    | Status(code: u32)
+    // Store rdx in the status word unless it already holds a failure, so a failing
+    // finalizer never replaces the primary cause.
+    | KeepStatus
+    | Lea(dst: u8, slot: u64)
+    | Arith(op: ArithOp, dst: u8, src: u8)
+    // `dst = [r10]` and `[r10] = src`.
+    | Load(dst: u8)
+    | Store(src: u8)
+    // Take one step from the budget register r14; a borrow means it ran out.
+    | Charge
+    | Call(member.Symbol)
+    | Test(u8)
+    | Branch(cond: Cond, to: u64)
+    | Jump(to: u64)
+    // Close the frame and return the pair rax, status rdx.
+    | Ret
+    | Trap
+    // Pseudo-operations, which encode to nothing: the operations of body instruction
+    // `inst` or of the block's terminator follow; `loc` must hold `name` here; `loc` now
+    // holds `name`, computed by the operations before.
+    | Origin(inst: u64)
+    | Term
+    | Expect(loc: Loc, name: u64)
+    | Define(loc: Loc, name: u64)
+
+// What a machine block does: open the function and bind its parameters, run body block
+// `block`, transfer edge `edge`'s arguments, store instruction `inst`'s failure status,
+// or leave with the stored status.
+pub type Kind: key = Entry | Body(block: u64) | Edge(edge: u64) | Fail(inst: u64) | Exit
+
+pub type MBlock {
+    kind: Kind,
+    ops: List[Op]
+}
+
+pub type Plan {
+    blocks: List[MBlock],
+    // The machine block of each body block.
+    body: List[u64],
+    // Where each body block expects its parameters, a range of `homes`.
+    params: List[ir.Range],
+    homes: List[Loc],
+    frame: u64,
+    status: u64,
+}
+
+pub const ARGS: u64 = 6
+
+pub fn arg_reg(i: u64) -> u8 {
+    let regs: List[u8] = [RDI, RSI, RDX, RCX, R8, R9]
+    regs[i]
+}
+
+// Whether a call may change `r`: every register but the frame, the stack and the budget.
+pub fn clobbered(r: u8) -> bool {
+    r != RBP && r != RSP && r != R14
+}

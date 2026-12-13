@@ -1,0 +1,450 @@
+// The direct backend end to end on hand-written bodies: selection, the machine dataflow
+// check, encoding, the relocation check and layout. Expected faults and patched values
+// are worked by hand from x86-64 semantics and the fixtures, not read back from a run.
+
+// f1 doubles its argument; an overflow propagates.
+fn callee() -> String {
+    #|graph v1
+    #|values 2
+    #|b0(v0):
+    #|  v1 = add v0, v0 fail b1
+    #|  return v1
+    #|b1:
+    #|  propagate
+    #|
+}
+
+// f1 grown by four more checked adds, enough to need more cells.
+fn callee_grown() -> String {
+    #|graph v1
+    #|values 6
+    #|b0(v0):
+    #|  v1 = add v0, v0 fail b1
+    #|  v2 = add v1, v0 fail b1
+    #|  v3 = add v2, v1 fail b1
+    #|  v4 = add v3, v2 fail b1
+    #|  v5 = add v4, v3 fail b1
+    #|  return v5
+    #|b1:
+    #|  propagate
+    #|
+}
+
+// f0 owns two slots and loops calling f1. A failure of the call, the subtraction or the
+// step on the backedge leaves through b2, which drops the slots in reverse declaration
+// order and propagates the primary cause. Names: v0..v5 are 0..5, a0 is 6, a1 is 7.
+// Edges: e0 enters b1, e1 is the backedge, e2 leaves for b3.
+fn caller() -> String {
+    #|graph v1
+    #|values 6
+    #|addr a0 = s0
+    #|addr a1 = s1
+    #|b0(v0, v1):
+    #|  address a0
+    #|  address a1
+    #|  store a0, v0
+    #|  store a1, v1
+    #|  jump b1(v0, v1)
+    #|b1(v2, v3):
+    #|  v4 = call f1 (v2) fail b2
+    #|  v5 = sub v3, v4 fail b2
+    #|  step fail b2
+    #|  branch v5, b1(v4, v5), b3
+    #|b2:
+    #|  drop a1
+    #|  drop a0
+    #|  propagate
+    #|b3:
+    #|  drop a1
+    #|  drop a0
+    #|  return v2
+    #|
+}
+
+const BACKEDGE: u64 = 1
+
+const CELL: u64 = 64
+
+fn plan_of(b: ir.Body) -> machine.Plan {
+    match direct.select(b) {
+        Ok(take p) => p,
+        Error(_) => fail("selection refused"),
+    }
+}
+
+fn encoded(p: machine.Plan, id: u32, revision: u64) -> member.Member {
+    match x86_64.encode(p, id, revision) {
+        Ok(take m) => m,
+        Error(_) => fail("encoding refused"),
+    }
+}
+
+// A body selected, checked and encoded as function `id`.
+fn compiled(text: String, id: u32, revision: u64) -> member.Member {
+    let b = load(text)
+    let p = plan_of(b)
+    if direct_check.plan(b, p) != Ok(()) {
+        fail("plan check refused f\(id)")
+    }
+    encoded(p, id, revision)
+}
+
+// The runtime drop operation: `xor eax, eax; mov edx, 0; ret`, which succeeds.
+fn runtime_drop() -> member.Member {
+    let code: List[u8] = [0x31u8, 0xC0, 0xBA, 0, 0, 0, 0, 0xC3]
+    member.Member(
+        header: member.Header(
+            schema: member.SCHEMA,
+            target: member.X86_64Linux,
+            backend: member.DIRECT,
+            origin: member.Runtime(0),
+            revision: 0,
+            sections: 1,
+            limit: 64,
+        ),
+        bytes: code,
+        sections: [member.Section(role: member.Code, align: 16, start: 0, len: 8, zero: 0)],
+        defs: [
+            member.Def(
+                symbol: member.Runtime(0),
+                revision: 0,
+                visibility: member.Exported,
+                section: 0,
+                offset: 0,
+                extent: 8,
+                role: member.Code,
+            ),
+        ],
+        refs: [],
+        exec: member.Exec(
+            entry: 0,
+            frame: 0,
+            status: 0,
+            insns: [0u64, 2, 7],
+            calls: [],
+            returns: [7u64],
+            fails: [],
+        ),
+    )
+}
+
+// Members in link order, each copied.
+fn order(a: member.Member, b: member.Member, c: member.Member) -> List[member.Member] {
+    let mut out: List[member.Member] = list.new()
+    list.push(mut out, clone(a))
+    list.push(mut out, clone(b))
+    list.push(mut out, clone(c))
+    out
+}
+
+fn relocations_hold(members: List[member.Member]) -> bool {
+    for i in 0u64 .. list.len(members) {
+        if direct_check.references(members[i], members) != Ok(()) {
+            return false
+        }
+    }
+    true
+}
+
+fn clean(members: List[member.Member]) -> layout.Link {
+    match layout.link(layout.Plan(cell: CELL, fill: 0xCC), members) {
+        Ok(take l) => l,
+        Error(_) => fail("link refused"),
+    }
+}
+
+fn i32_at(image: List[u8], at: u64) -> i64 {
+    let mut w = 0u32
+    for i in 0u64 .. 4 {
+        let x: u32 = int.widen(image[at + i])
+        w = w | (x << int.narrow(i * 8))
+    }
+    let s: i32 = int.truncate(w)
+    int.widen(s)
+}
+
+// Every call in member `i` lands, under x86-64 `rel32` semantics (next instruction plus
+// displacement), on the start of the member defining its target.
+fn calls_land(l: layout.Link, i: u64) -> bool {
+    let m = view l.members[i]
+    for r in 0u64 .. list.len(m.refs) {
+        let x = m.refs[r]
+        let next: i64 = int.narrow(l.starts[i] + x.insn + 5)
+        let landed = next + i32_at(l.image, l.starts[i] + x.field)
+        let mut want: i64 = -1
+        for p in 0u64 .. list.len(l.members) {
+            if l.members[p].header.origin == x.target {
+                want = int.narrow(l.starts[p])
+            }
+        }
+        if landed != want {
+            return false
+        }
+    }
+    true
+}
+
+@test
+fn linked_call_through_failing_backedge() -> Result[(), ()] {
+    let rt = runtime_drop()
+    let f0 = compiled(caller(), 0, 0)
+    let f1 = compiled(callee(), 1, 0)
+    let members = order(f1, f0, rt)
+    assert(relocations_hold(members))
+    let l = clean(members)
+    assert(calls_land(l, 1))
+    // f0 calls f1 once and the drop operation four times, in body order.
+    assert(list.len(l.members[1].refs) == 5)
+    assert(l.members[1].refs[0].target == member.Function(1))
+    Ok(())
+}
+
+// `ops` without its element `at`.
+fn without(ops: List[machine.Op], at: u64) -> List[machine.Op] {
+    let mut out: List[machine.Op] = list.new()
+    for j in 0u64 .. list.len(ops) {
+        if j != at {
+            list.push(mut out, ops[j])
+        }
+    }
+    out
+}
+
+fn block_of_kind(p: machine.Plan, kind: machine.Kind) -> u64 {
+    for i in 0u64 .. list.len(p.blocks) {
+        if p.blocks[i].kind == kind {
+            return i
+        }
+    }
+    fail("plan has no such block")
+}
+
+@test
+fn cleanup_unwinds_in_order_and_keeps_the_cause() -> Result[(), ()] {
+    // Cleanup b2 ends a1 (instruction 7) before a0 (instruction 8). A plan that ends
+    // a0 first is refused at the first group out of body order.
+    let b = load(caller())
+    let mut p = plan_of(b)
+    let cleanup = block_of_kind(p, machine.Body(block: 2))
+    let ops = clone(p.blocks[cleanup].ops)
+    let mut groups: List[u64] = list.new()
+    for j in 0u64 .. list.len(ops) {
+        match ops[j] {
+            machine.Origin(..) => list.push(mut groups, j),
+            machine.Term => list.push(mut groups, j),
+            _ => {}
+        }
+    }
+    assert(list.len(groups) == 3)
+    let mut swapped: List[machine.Op] = list.new()
+    for j in groups[1] .. groups[2] {
+        list.push(mut swapped, ops[j])
+    }
+    for j in groups[0] .. groups[1] {
+        list.push(mut swapped, ops[j])
+    }
+    for j in groups[2] .. list.len(ops) {
+        list.push(mut swapped, ops[j])
+    }
+    p.blocks[cleanup].ops = swapped
+    assert(direct_check.plan(b, p) == Error(direct_check.Operands(inst: 8)))
+    // When a1's drop fails, b4 ends a0 and propagates. The failed drop's stub may only
+    // keep the stored cause; one that stores the drop's own status instead is refused.
+    let failing = swap(
+        swap(
+            caller(),
+            "  drop a1\n  drop a0\n  propagate",
+            "  drop a1 fail b4\n  drop a0\n  propagate",
+        ),
+        "  return v2\n",
+        "  return v2\nb4:\n  drop a0\n  propagate\n",
+    )
+    let fb = load(failing)
+    let mut fp = plan_of(fb)
+    assert(direct_check.plan(fb, fp) == Ok(()))
+    let stub = block_of_kind(fp, machine.Fail(inst: 7))
+    let mut replaced = without(fp.blocks[stub].ops, 0)
+    list.insert(
+        mut replaced,
+        0,
+        machine.Move(dst: machine.Slot(fp.status), src: machine.Reg(machine.RDX)),
+    )
+    fp.blocks[stub].ops = replaced
+    assert(direct_check.plan(fb, fp) == Error(direct_check.Status(block: stub, op: 0)))
+    Ok(())
+}
+
+fn arranged(f1: member.Member, f0: member.Member, f1_first: bool) -> List[member.Member] {
+    if f1_first {
+        order(f1, f0, runtime_drop())
+    } else {
+        order(f0, f1, runtime_drop())
+    }
+}
+
+// Link each revision of f1 beside f0 and the drop operation, repairing from the link
+// before. Every repaired link equals a clean one, every call lands, f1 grows across a
+// cell boundary and back, and the reverted image is the first image.
+fn repairs(
+    revisions: List[member.Member],
+    f0: member.Member,
+    f1_first: bool,
+) -> List[layout.Outcome] {
+    let me: u64 = if f1_first {
+        0
+    } else {
+        1
+    }
+    let caller_at = 1 - me
+    let first = clean(arranged(revisions[0], f0, f1_first))
+    let mut prev = clean(arranged(revisions[0], f0, f1_first))
+    let mut outcomes: List[layout.Outcome] = list.new()
+    let mut cells: List[u64] = list.new()
+    for r in 0u64 .. list.len(revisions) {
+        let members = arranged(revisions[r], f0, f1_first)
+        if !relocations_hold(members) {
+            fail("relocation check refused revision \(r)")
+        }
+        let fresh = clean(members)
+        let (repaired, outcome) = match layout.repair(take prev, members) {
+            Ok(take x) => x,
+            Error(_) => fail("repair refused"),
+        }
+        if repaired.image != fresh.image || repaired.starts != fresh.starts {
+            fail("repaired link differs at revision \(r)")
+        }
+        if !calls_land(repaired, caller_at) {
+            fail("call misses at revision \(r)")
+        }
+        if r == 2 && repaired.image != first.image {
+            fail("reverted image differs")
+        }
+        list.push(mut outcomes, outcome)
+        list.push(mut cells, repaired.cells[me])
+        prev = repaired
+    }
+    if !(cells[1] > cells[0] && cells[2] == cells[0] && cells[3] == cells[0]) {
+        fail("f1 did not cross a cell boundary and back")
+    }
+    outcomes
+}
+
+@test
+fn repaired_link_equals_clean_link_across_growth() -> Result[(), ()] {
+    let f0 = compiled(caller(), 0, 0)
+    let small = compiled(callee(), 1, 0)
+    let mut revisions: List[member.Member] = list.new()
+    list.push(mut revisions, clone(small))
+    list.push(mut revisions, compiled(callee_grown(), 1, 1))
+    list.push(mut revisions, clone(small))
+    // Same length as the original: only the opcode of the add changes.
+    list.push(mut revisions, compiled(swap(callee(), "add", "sub"), 1, 3))
+    // f1 first: its growth and revert move f0 and the drop operation.
+    let moved = repairs(revisions, f0, true)
+    assert(moved[1] == layout.Repaired(rewritten: 3, kept: 0))
+    assert(moved[2] == layout.Repaired(rewritten: 3, kept: 0))
+    assert(moved[3] == layout.Repaired(rewritten: 1, kept: 2))
+    // f0 first: f0 stays put, but the drop operation it calls moves, so its call
+    // fields are rewritten too.
+    let stationary = repairs(revisions, f0, false)
+    assert(stationary[1] == layout.Repaired(rewritten: 3, kept: 0))
+    assert(stationary[2] == layout.Repaired(rewritten: 3, kept: 0))
+    assert(stationary[3] == layout.Repaired(rewritten: 1, kept: 2))
+    Ok(())
+}
+
+@test
+fn cyclic_edge_moves_check() -> Result[(), ()] {
+    // The backedge swaps its parameters, so its moves form a cycle.
+    let b = load(swap(cyclic(), "  return v6, v1\n", "  return v6\n"))
+    let p = plan_of(b)
+    assert(direct_check.plan(b, p) == Ok(()))
+    let m = encoded(p, 2, 0)
+    let mut alone: List[member.Member] = list.new()
+    list.push(mut alone, clone(m))
+    assert(direct_check.references(m, alone) == Ok(()))
+    Ok(())
+}
+
+@test
+fn omitted_edge_move_is_refused() -> Result[(), ()] {
+    let b = load(caller())
+    assert(b.edges[BACKEDGE].target.id == 1)
+    let mut p = plan_of(b)
+    assert(direct_check.plan(b, p) == Ok(()))
+    // Drop the first move of the backedge's stub that writes a parameter home. That
+    // parameter keeps its value from the iteration before, which is itself. (A move
+    // that only fills a scratch register can be redundant: r10 may already hold it.)
+    let mut found = false
+    let mut param = 0u64
+    let to = p.params[1]
+    for i in 0u64 .. list.len(p.blocks) {
+        if p.blocks[i].kind != machine.Edge(edge: BACKEDGE) {
+            continue
+        }
+        let mut ops: List[machine.Op] = list.new()
+        for j in 0u64 .. list.len(p.blocks[i].ops) {
+            let o = p.blocks[i].ops[j]
+            let mut omit = false
+            if !found {
+                match o {
+                    machine.Move(dst: d, src: _) => {
+                        for k in 0u64 .. int.widen(to.len) {
+                            if p.homes[int.widen(to.start) + k] == d {
+                                param = ir.value_name(ir.param(b, 1, k))
+                                omit = true
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            found = found || omit
+            if !omit {
+                list.push(mut ops, o)
+            }
+        }
+        p.blocks[i].ops = ops
+    }
+    assert(found)
+    assert(
+        direct_check.plan(b, p)
+            == Error(direct_check.EdgeArgument(edge: BACKEDGE, param: param, have: param)),
+    )
+    Ok(())
+}
+
+@test
+fn malformed_relocation_is_refused() -> Result[(), ()] {
+    let rt = runtime_drop()
+    let f1 = compiled(callee(), 1, 0)
+    let mut f0 = compiled(caller(), 0, 0)
+    assert(relocations_hold(order(f1, f0, rt)))
+    // The call's field moved one byte into the displacement no longer ends the call.
+    f0.refs[0].field = f0.refs[0].insn + 2
+    assert(
+        direct_check.references(f0, order(f1, f0, rt)) == Error(direct_check.Field(reference: 0)),
+    )
+    Ok(())
+}
+
+@test
+fn lost_failure_status_is_refused() -> Result[(), ()] {
+    let b = load(caller())
+    let mut p = plan_of(b)
+    // Instruction 4 is the call; its stub stores the callee's status, then jumps to b2.
+    let mut stub = 0u64
+    for i in 0u64 .. list.len(p.blocks) {
+        if p.blocks[i].kind == machine.Fail(inst: 4) {
+            stub = i
+        }
+    }
+    assert(stub != 0)
+    let mut ops: List[machine.Op] = list.new()
+    for j in 1u64 .. list.len(p.blocks[stub].ops) {
+        list.push(mut ops, p.blocks[stub].ops[j])
+    }
+    p.blocks[stub].ops = ops
+    assert(direct_check.plan(b, p) == Error(direct_check.Status(block: stub, op: 0)))
+    Ok(())
+}
