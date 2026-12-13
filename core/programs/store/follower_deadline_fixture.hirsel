@@ -399,7 +399,7 @@ fn follower_deadline_trial(r: Random, tasks: Tasks, on_read: bool) -> Result[(),
     if file_seq(writer) != seq || file_end(writer) < width {
         fail("replay law: fixture did not leave a long single segment")
     }
-    close(take writer)?
+    close_without_cut(take writer)?
     let trunk = follower_main(replica)
     let old = applied(replica, trunk)?
     if old.version != prior_version {
