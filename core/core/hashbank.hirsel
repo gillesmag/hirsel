@@ -75,8 +75,6 @@ fn lower[I: integer](x: u64) -> I noalloc {
     int.truncate(x)
 }
 
-// ---- Prices -------------------------------------------------------------
-
 // The slots a bank of `rows` rows is priced at: a power of two up to 256, a
 // multiple of 256 above.
 pub fn capacity(rows: u64) -> Option[u64] noalloc {
@@ -217,8 +215,6 @@ pub fn introduced(bank: Bank) -> u64 noalloc {
         WideBank(table) => table.introduced,
     }
 }
-
-// ---- The radix vector ---------------------------------------------------
 
 fn root_shift(height: u64) -> u64 noalloc {
     int.saturating_sub(height, 1u64) * RADIX_BITS
@@ -536,8 +532,6 @@ fn release_table[I: integer + plain + shareable + send](take counted: Arc[Table[
         None => header,
     }
 }
-
-// ---- Rows ---------------------------------------------------------------
 
 fn flat_column(from: List[u32], held: u64, size: u64) -> List[u32] {
     let mut out: List[u32] = list.with_capacity(size)
@@ -900,8 +894,6 @@ fn sealed_wide(take rows: Rows[u64]) -> Bank {
     }
 }
 
-// ---- Drafts -------------------------------------------------------------
-
 fn sized[I: integer + plain + shareable + send](groups: u64, zero: Group[I]) -> Table[I] {
     let mut table = new_table(zero.buckets[0u64])
     let mut at = 0u64
@@ -963,8 +955,6 @@ pub fn seal(take pending: Draft) -> Bank {
         },
     }
 }
-
-// ---- Lookup -------------------------------------------------------------
 
 fn read_node_fast[I: integer + plain + shareable + send](
     root: Arc[Node[I]],
@@ -1157,8 +1147,6 @@ pub fn hashes(bank: Bank) -> List[u64] {
     take out
 }
 
-// ---- Patch --------------------------------------------------------------
-
 fn edit[I: integer + plain + shareable + send](
     mut rows: Rows[I],
     removed: List[u64],
@@ -1232,8 +1220,6 @@ pub fn patch(base: Bank, removed: List[u64], added: List[u64]) -> Option[Bank] {
         },
     }
 }
-
-// ---- Release ------------------------------------------------------------
 
 // Drop the handle and return the bytes that frees: nothing while another
 // handle shares the bank, and never a group another bank shares.

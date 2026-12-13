@@ -6,7 +6,7 @@ type CloneHolder {
 }
 
 // A field-less enum that is not plain is carried as its u8 tag, so the `mut`
-// target of its clone glue is a u8 value place (#88). Cloning TriMid out of a
+// target of its clone glue is a u8 value place. Cloning TriMid out of a
 // record gives TriMid again, rank 2, so the result is 10 + 2 = 12. A clone that
 // lent its target as the enum's row did not match the glue's signature, and the
 // evaluator would not run the function at all.

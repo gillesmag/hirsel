@@ -48,7 +48,7 @@ fn kd2_wycheproof() -> u64 {
     0
 }
 
-// KD2's floor. Review 2452's short-child read: a 1-byte child's tag gives OKM[0] in at most
+// KD2's floor. The short-child read: a 1-byte child's tag gives OKM[0] in at most
 // 256 guesses. Lengths 1 and 15 are Invalid; 16 issues, its tag Python's hmac.digest keyed
 // by RFC 5869 A.1's OKM[0..16] (3cb25f25faacd57a90434f64d0362f2a).
 // TLS-5 sealed nonces: only a stand-alone `nonce(<alg>)` use lifts the floor, and only to

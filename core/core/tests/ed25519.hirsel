@@ -65,7 +65,7 @@ fn sv3_scalar_range() -> bool {
 
 // SV4. tcId 152 satisfies the cofactorless equation with the identity key, a small-order
 // point. Wycheproof marks it acceptable; Hirsel refuses every small-order key
-// (docs/spec/core-crypto.md). The audit S11-F1 exploit, hand-built: the identity as key and
+// (docs/spec/core-crypto.md). Hand-built: the identity as key and
 // as R with S = 0 satisfies [S]B - [k]A = R for every message, so two messages are refused.
 // expect: run sv4_identity_key() = true
 fn sv4_identity_key() -> bool {

@@ -109,7 +109,6 @@ fn base64_symbol(x: u8) -> u8 noalloc {
     ALPHABET[x & 63]
 }
 
-// ADAPTED from base64-simd 0.8.0 src/encode.rs:128-268.
 // Load 32 bytes at src - 4 so each 128-bit half holds four complete triples
 // without crossing the 128-bit lane boundary: low half reads 4..15, high half
 // reads 16..27. Each triple a,b,c becomes b,a,c,b in a u32 lane.
@@ -341,7 +340,6 @@ fn write_base64(b: Bytes, mut out: Bytes, size: u64) noalloc {
     base64_tail_publish(mut out, out_len)
 }
 
-// ADAPTED from simdutf8 0.1.5 src/implementation/algorithm.rs:69-170 (Keiser-Lemire).
 // Error bit masks: TOO_SHORT=1, TOO_LONG=2, OVERLONG_3=4, TOO_LARGE=8,
 // SURROGATE=16, OVERLONG_2=32, TOO_LARGE_1000/OVERLONG_4=64, TWO_CONTS=128.
 // CARRY = TOO_SHORT | TOO_LONG | TWO_CONTS = 131.

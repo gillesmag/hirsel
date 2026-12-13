@@ -87,7 +87,7 @@ fn fill_generic_plain() -> bool {
 // The length bound (SEM-4, MEM-22, MEM-24): storage is charged round8(capacity × size(T))
 // in exact arithmetic, and a charge past 2^64 − 1 is refused with requested 2^64 − 1. So no
 // List[T] of logical size s >= 2 holds more than (2^64 − 8) / s elements, which engines
-// may assume (FORM #113).
+// may assume.
 // A product computed in wrapping u64 arithmetic would admit 2^61 u64s as 0 bytes here.
 // 2^61 − 1 u64s charge exactly 2^64 − 8, refused against the 64 bytes of the scope.
 // engine-fact: List len and capacity ranges (core-form-883 FORM #113, LLVM !range)

@@ -2,7 +2,7 @@
 /// The OS kernel, NIC driver, socket kind, or provider does not support the requested option or timestamp domain.
 pub const OPTION_UNSUPPORTED: u32 = 0x40000002
 
-/// G-134: This P3 socket option, timestamp, or info operation fails closed under tape recording until tape frames land.
+/// This socket option, timestamp, or info operation fails closed under tape recording.
 pub const RECORDING_UNSUPPORTED: u32 = 0x40000003
 
 /// Canonical TCP socket options used by `host.connect` and `host.listen`.

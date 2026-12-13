@@ -611,8 +611,7 @@ type Slots[T] {
 
 fn slots_new[T](n: u64) -> Slots[T]
 
-// Stable sort on the shape of Rust's driftsort (library/core/src/slice/sort/stable/
-// drift.rs, quicksort.rs and merge.rs at a7c37f9f): Powersort merge order over logical
+// Stable sort on the shape of Rust's driftsort: Powersort merge order over logical
 // runs. A run shorter than min_good stays unsorted until a stable quicksort with a
 // branchless partition sorts it. xs holds every element at every call of before:
 // a merge, small sort or partition reads xs, writes scratch, then copies scratch back.
@@ -680,8 +679,7 @@ fn sort_stable_owning[T](mut xs: List[T], before: scoped fn(T, T) -> Order) {
 }
 
 // Quicksort leaves and eager runs this short go to small_sort. Rust's
-// SMALL_SORT_GENERAL_THRESHOLD is 32; 40 was measured faster here (LangArena Sort
-// and BWT instructions, 24 to 64 tried).
+// SMALL_SORT_GENERAL_THRESHOLD is 32; 40 was measured faster here.
 fn small_len() -> u64 noalloc {
     40
 }

@@ -1,4 +1,4 @@
-// G-124 S1a: fixed 101-byte little-endian wire layout for places.CutId.
+// Fixed 101-byte little-endian wire layout for places.CutId.
 // Layout: store_hi[8] || store_lo[8] || branch[4] || source_kind[1] ||
 // base_ordinal[8] || base_digest[8] || unit[8] || epoch[8] || unit_digest[8] ||
 // frame_end[8] || root[32].
