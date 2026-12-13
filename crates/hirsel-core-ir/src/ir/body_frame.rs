@@ -26,10 +26,7 @@ impl BodyFrame {
         bytes: &mut Vec<u8>,
     ) -> io::Result<Self> {
         bytes.clear();
-        encoding::write_compact_vec(
-            bytes,
-            &(unit, function, body, &body.parked_returns, &body.debug),
-        )?;
+        super::compact_encode::write_body_frame(bytes, unit, function, body)?;
         let next = offset
             .checked_add(bytes.len() as u64)
             .ok_or_else(|| io::Error::other("prepared body file is too large"))?;

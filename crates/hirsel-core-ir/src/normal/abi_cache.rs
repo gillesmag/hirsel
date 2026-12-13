@@ -25,12 +25,11 @@ impl AbiClosureCache {
         }
         let pt_start = nt + module.signatures.len();
         let count = pt_start + module.pointees.len();
-        let mut edges = vec![Vec::new(); count];
-        let mut rows = vec![0..0; count];
+        let mut rows = vec![(0..0, 0..0); count];
         // Ask the closure writer for both the literal bytes and the ordered
         // edges. Zero the unit-local numbers in the bytes, keeping their
         // targets separately. Hook signatures are inline, as on the wire.
-        let refs = RefCell::new(Vec::new());
+        let refs = RefCell::new(Vec::with_capacity(nt));
         let edge = |target| {
             refs.borrow_mut().push(target);
             Some(0)
@@ -47,10 +46,11 @@ impl AbiClosureCache {
         out.pt_map = Some(&pt);
         let mut pending: Vec<_> = (0..nt).collect();
         while let Some(i) = pending.pop() {
-            if !rows[i].is_empty() {
+            if !rows[i].0.is_empty() {
                 continue;
             }
             let start = out.bytes.len();
+            let first_edge = refs.borrow().len();
             if i < nt {
                 out.bytes.push(0);
                 let shape = &module.types[i];
@@ -63,34 +63,38 @@ impl AbiClosureCache {
                 out.bytes.push(2);
                 module.pointees[i - pt_start].write(&mut out);
             }
-            rows[i] = start..out.bytes.len();
-            edges[i] = std::mem::take(&mut *refs.borrow_mut());
-            pending.extend(edges[i].iter().copied());
+            let targets = refs.borrow();
+            rows[i] = (start..out.bytes.len(), first_edge..targets.len());
+            // Every type is already a root. Only signature and pointee
+            // references can add rows to the graph.
+            pending.extend(targets[first_edge..].iter().copied().filter(|&t| t >= nt));
         }
 
+        let bytes = out.bytes;
+        let targets = refs.into_inner();
+        let edges = |i: usize| &targets[rows[i].1.clone()];
         // unbounded-ok: this graph describes rows already built in memory.
         let budget = crate::decode::DecodeBudget::built();
-        let groups = crate::ir::tarjan_sccs(&edges, &budget.debit()).expect("built ABI graph fits");
         let mut slots = vec![0; count];
         let mut occurrences = HashMap::<usize, usize>::new();
         let mut key = Vec::new();
-        for group in groups {
-            if rows[group[0]].is_empty() {
-                continue;
-            }
+        let mut group = Vec::new();
+        crate::ir::walk_sccs(count, 0..nt, edges, &budget.debit(), |node, last| {
             // Odd references are positions within this cycle, even references
             // are previously interned slots. A different cycle order can only
             // miss the cache.
-            for (position, &i) in group.iter().enumerate() {
-                slots[i] = position * 2 + 1;
+            slots[node] = group.len() * 2 + 1;
+            group.push(node);
+            if !last {
+                return Ok(());
             }
             key.clear();
             for &i in &group {
-                let bytes = &out.bytes[rows[i].clone()];
-                key.extend_from_slice(&bytes.len().to_le_bytes());
-                key.extend_from_slice(bytes);
-                key.extend_from_slice(&edges[i].len().to_le_bytes());
-                for &target in &edges[i] {
+                let literal = &bytes[rows[i].0.clone()];
+                key.extend_from_slice(&literal.len().to_le_bytes());
+                key.extend_from_slice(literal);
+                key.extend_from_slice(&edges(i).len().to_le_bytes());
+                for &target in edges(i) {
                     key.extend_from_slice(&slots[target].to_le_bytes());
                 }
             }
@@ -112,7 +116,10 @@ impl AbiClosureCache {
             for (position, &i) in group.iter().enumerate() {
                 slots[i] = (base + position) * 2;
             }
-        }
+            group.clear();
+            Ok(())
+        })
+        .expect("built ABI graph fits");
         slots[..nt]
             .iter()
             .enumerate()
@@ -173,6 +180,33 @@ mod tests {
             assert_eq!(hashes[..N], shared);
             assert_eq!(hashes[N], module.abi_closure(TypeId(id(N) as u32)).hash);
             assert_eq!(cache.walks, N + unit + 1);
+        }
+    }
+
+    #[test]
+    fn abi_cache_streams_reachable_cycles_across_sparse_tables() {
+        let mut cache = AbiClosureCache::default();
+        let mut previous = None;
+        for (padding, loan, walks) in [(0, "view", 2), (256, "mut", 4), (512, "view", 4)] {
+            let mut source = format!(
+                r#"core v1
+                type t0 = own "Callback" {{ f: fn g{padding} }}
+                type t1 = own "Pair" {{ a: t0, b: t0 }}
+            "#
+            );
+            for i in 0..padding {
+                writeln!(source, "pointee p{i} = node t1").unwrap();
+                writeln!(source, "sig g{i} = (borrow view p{i}) -> ()").unwrap();
+            }
+            writeln!(source, "pointee p{padding} = node t0").unwrap();
+            writeln!(source, "sig g{padding} = (borrow {loan} p{padding}) -> ()").unwrap();
+            let module = crate::text::parse(&source).unwrap();
+            let hashes = cache.hashes(&module);
+            assert_eq!(hashes, owned(&module));
+            assert_ne!(previous.replace(hashes[1]), Some(hashes[1]));
+            assert_eq!(cache.walks, walks);
+            // Only the two types and their one signature and pointee occupy slots.
+            assert_eq!(cache.hashes.len(), 2 * walks);
         }
     }
 

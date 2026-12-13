@@ -44,7 +44,35 @@ pub(crate) fn tarjan_sccs(
     edges: &[Vec<usize>],
     debit: &Debit<'_>,
 ) -> DecodeResult<Vec<Vec<usize>>> {
-    let n = edges.len();
+    let mut sccs = Vec::new();
+    let mut scc = Vec::new();
+    walk_sccs(
+        edges.len(),
+        0..edges.len(),
+        |i| &edges[i],
+        debit,
+        |node, last| {
+            debit.reserve(&mut scc, 1)?;
+            scc.push(node);
+            if last {
+                debit.reserve(&mut sccs, 1)?;
+                sccs.push(std::mem::take(&mut scc));
+            }
+            Ok(())
+        },
+    )?;
+    Ok(sccs)
+}
+
+/// Visit only the components reachable from the roots, in Tarjan pop order.
+/// The last node of each component closes it before any of its users.
+pub(crate) fn walk_sccs<'a>(
+    n: usize,
+    roots: std::ops::Range<usize>,
+    edges: impl Fn(usize) -> &'a [usize],
+    debit: &Debit<'_>,
+    mut pop: impl FnMut(usize, bool) -> DecodeResult<()>,
+) -> DecodeResult<()> {
     let scratch = debit.scratch();
     let mut index = Vec::new();
     let mut low = Vec::new();
@@ -60,9 +88,7 @@ pub(crate) fn tarjan_sccs(
     low.resize(n, 0usize);
     on_stack.resize(n, false);
     let mut next_index = 0usize;
-    let mut sccs = Vec::new();
-
-    for root in 0..n {
+    for root in roots {
         scratch.poll()?;
         if index[root].is_some() {
             continue;
@@ -77,7 +103,7 @@ pub(crate) fn tarjan_sccs(
         while let Some((u, edge_i)) = frames.last_mut() {
             scratch.poll()?;
             let u = *u;
-            if let Some(&v) = edges[u].get(*edge_i) {
+            if let Some(&v) = edges(u).get(*edge_i) {
                 *edge_i += 1;
                 match index[v] {
                     None => {
@@ -98,23 +124,19 @@ pub(crate) fn tarjan_sccs(
             frames.pop();
             let u_low = low[u];
             if index[u] == Some(u_low) {
-                let mut scc = Vec::new();
                 loop {
                     let w = stack.pop().unwrap();
                     on_stack[w] = false;
-                    debit.reserve(&mut scc, 1)?;
-                    scc.push(w);
+                    pop(w, w == u)?;
                     if w == u {
                         break;
                     }
                 }
-                debit.reserve(&mut sccs, 1)?;
-                sccs.push(scc);
             }
             if let Some(&(parent, _)) = frames.last() {
                 low[parent] = low[parent].min(u_low);
             }
         }
     }
-    Ok(sccs)
+    Ok(())
 }

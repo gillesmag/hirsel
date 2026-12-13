@@ -14,7 +14,7 @@ pub mod dominance;
 mod flow;
 pub mod residue;
 pub use crate::static_data::StaticValue;
-pub(crate) use flow::scc::{BodyComponents, tarjan_sccs};
+pub(crate) use flow::scc::{BodyComponents, tarjan_sccs, walk_sccs};
 pub(crate) use flow::{for_each_successor, successors, terminator_successors};
 mod allocation;
 mod body;

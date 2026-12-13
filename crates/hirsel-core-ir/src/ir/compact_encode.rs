@@ -26,6 +26,30 @@ pub fn write_compact_module(out: &mut Vec<u8>, module: &Module) -> io::Result<()
     w.finish()
 }
 
+/// Native staging uses the module's body encoding between an owner and the
+/// two tables omitted from the durable body. Tuples have no framing bytes.
+#[cfg(unix)]
+pub(super) fn write_body_frame(
+    out: &mut Vec<u8>,
+    unit: usize,
+    function: FuncId,
+    body: &Body,
+) -> io::Result<()> {
+    if hirsel_core_ids::relocate::is_active() {
+        return encoding::write_compact_vec(
+            out,
+            &(unit, function, body, &body.parked_returns, &body.debug),
+        );
+    }
+    let mut w = FastVec::new(out);
+    w.len(unit);
+    w.ensure(5);
+    w.var_u32_u(function.0);
+    w.body(body);
+    w.finish()?;
+    encoding::write_compact_vec(out, &(&body.parked_returns, &body.debug))
+}
+
 /// Encode `rows` (`&[&DebugRows]`) into `out` in the exact compact tagged-varint format
 /// of `hirsel_core_ids::encoding::write_compact_vec`.
 pub fn write_compact_debug_rows(out: &mut Vec<u8>, rows: &[&DebugRows]) -> io::Result<()> {

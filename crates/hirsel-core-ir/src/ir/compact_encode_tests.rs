@@ -397,6 +397,25 @@ fn direct_compact_encoding_matches_serde_byte_for_byte() {
     let mut actual_rows = Vec::new();
     write_compact_debug_rows(&mut actual_rows, &rows).unwrap();
     assert_eq!(actual_rows, expected_rows);
+
+    #[cfg(unix)]
+    {
+        let mut body = module.functions[0].body.take().unwrap();
+        body.parked_returns.extend([BlockId(0), BlockId(65536)]);
+        for id in [0, 250, 251, 65535, 65536, u32::MAX] {
+            let unit = id as usize;
+            let function = FuncId(id);
+            expected.clear();
+            actual.clear();
+            encoding::write_compact_vec(
+                &mut expected,
+                &(unit, function, &body, &body.parked_returns, &body.debug),
+            )
+            .unwrap();
+            write_body_frame(&mut actual, unit, function, &body).unwrap();
+            assert_eq!(actual, expected);
+        }
+    }
 }
 
 #[test]
