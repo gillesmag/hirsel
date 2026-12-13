@@ -236,14 +236,18 @@ type FilledOpen: send {
     c: Clock,
     r: Random,
     options: Opening,
-    reopen: Opening,
-    compressed: bool
+    reopen: Option[Opening],
+    compressed: bool,
+    rows: u64
 }
 
-// Fills the resident account with compressible 8 KiB rows, one per commit, at
-// the writer's exact planned grant. A commit that leaves the segment unchanged
-// grew it by its frame: 16 + 8,192 B and more when raw, far less as Zstd1.
-fn filled_place(take input: FilledOpen) -> Result[u64, Error] waits {
+// Writes compressible 8 KiB rows, one per commit, at the writer's exact
+// planned grant until the resident account fills or `rows` commits land. A
+// commit that leaves the segment unchanged grew it by its frame: 16 + 8,192 B
+// and more when raw, far less as Zstd1. Without a reopen the writer closes
+// without a cut, so its commits stay a journal tail.
+fn filled_place(take input0: FilledOpen) -> Result[u64, Error] waits {
+    let mut input = take input0
     let codec = std.codec.of_bytes()
     let mut db = open(input.tasks, input.d, input.c, input.r, input.options)?
     let _ = law_table(mut db, "values", std.codec.key_u64(), codec)?
@@ -252,7 +256,7 @@ fn filled_place(take input: FilledOpen) -> Result[u64, Error] waits {
     let mut raw = 0u64
     let mut packed = 0u64
     let mut full = false
-    while !full limit 1024 {
+    while !full && rows < input.rows limit 1024 {
         let seq = file_seq(db)
         let start = file_end(db)
         let ran = run(
@@ -284,7 +288,7 @@ fn filled_place(take input: FilledOpen) -> Result[u64, Error] waits {
         }
     }
     let built = option.is_some(disk_state(db).journal_zstd.encoder)
-    if !full || rows < 64 {
+    if rows < 64 || (input.rows > rows && !full) {
         fail("§1.1: the resident account did not fill with 8 KiB rows")
     }
     if input.compressed {
@@ -294,12 +298,34 @@ fn filled_place(take input: FilledOpen) -> Result[u64, Error] waits {
     } else if built || packed != 0 || raw == 0 {
         fail("§1.1: an unfunded Directory writer built the journal encoder")
     }
+    let Some(take reopen) = replace(mut input.reopen, None) else {
+        if packed != rows {
+            fail("§1.1: the compressed tail left its segment before close")
+        }
+        close_without_cut(take db)?
+        return Ok(rows)
+    }
     close(take db)?
-    let mut back = open(input.tasks, input.d, input.c, input.r, input.reopen)?
+    reread_place(FilledOpen(
+        tasks: input.tasks,
+        d: input.d,
+        c: input.c,
+        r: input.r,
+        options: take reopen,
+        reopen: None,
+        compressed: input.compressed,
+        rows,
+    ))?
+    Ok(rows)
+}
+
+fn reread_place(take input: FilledOpen) -> Result[u64, Error] waits {
+    let codec = std.codec.of_bytes()
+    let mut back = open(input.tasks, input.d, input.c, input.r, input.options)?
     let again = table(mut back, "values", std.codec.key_u64(), codec)?
     let rd = reader(back)?
     let snap = snapshot(back)
-    for k in 0u64 .. rows {
+    for k in 0u64 .. input.rows {
         let Some(value) = get(rd, snap, again, k)? else {
             fail("§1.1: a filled 8 KiB row was lost across reopen")
         }
@@ -308,18 +334,10 @@ fn filled_place(take input: FilledOpen) -> Result[u64, Error] waits {
         }
     }
     close(take back)?
-    Ok(rows)
+    Ok(input.rows)
 }
 
-fn fill_at_need(
-    d: Dir,
-    c: Clock,
-    r: Random,
-    tasks: Tasks,
-    resident: u64,
-    need: u64,
-    compressed: bool,
-) -> u64 waits {
+fn small_place_at(resident: u64, need: u64) -> PlacePlan {
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
     o.resident_limit = Some(resident)
@@ -329,17 +347,16 @@ fn fill_at_need(
             "§1.1: the small Directory need at resident \(resident) is \(directory_writer_need(o))",
         )
     }
-    let place = result.unwrap(planned(Directory, need, o))
-    let input = FilledOpen(
-        tasks,
-        d: disk_test_directory(d),
-        c,
-        r,
-        options: planned_opening(place),
-        reopen: planned_opening(place),
-        compressed,
-    )
-    let running = task.spawn(tasks, bytes need, take input, filled_place)
+    result.unwrap(planned(Directory, need, o))
+}
+
+fn run_at_grant(
+    tasks: Tasks,
+    grant: u64,
+    take input: FilledOpen,
+    body: fn(take FilledOpen) -> Result[u64, Error] waits,
+) -> u64 waits {
+    let running = task.spawn(tasks, bytes grant, take input, body)
     match task.join(take running) {
         Ok(Ok(rows)) => rows,
         Ok(Error(_)) => fail("§1.1: the filled Directory Place returned an error"),
@@ -360,6 +377,29 @@ fn fill_at_need(
     }
 }
 
+fn fill_at_need(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    resident: u64,
+    need: u64,
+    compressed: bool,
+) waits {
+    let place = small_place_at(resident, need)
+    let input = FilledOpen(
+        tasks,
+        d: disk_test_directory(d),
+        c,
+        r,
+        options: planned_opening(place),
+        reopen: Some(planned_opening(place)),
+        compressed,
+        rows: 1024,
+    )
+    let _ = run_at_grant(tasks, need, take input, filled_place)
+}
+
 // §1.1 "Journal compression": the journal encoder is 960,952 B and its output
 // round8(117,964) = 117,968 B, 1,078,920 B in all. A small Place at the 1 MiB
 // floor (1,937,496 B) and one byte below 1,078,920 B resident funds no encoder
@@ -367,7 +407,8 @@ fn fill_at_need(
 // 3,120 B for a 1,280-slot head bank (1,053 default slots): 1,970,959 B. At
 // 1,078,920 B the plan adds journal_zstd for life and the writer compresses:
 // 1,970,959 + 1 + 1,078,920 = 3,049,880 B. Each fills its resident account at
-// its exact grant and reopens.
+// its exact grant and reopens. A compressed tail left by the funded plan then
+// recovers under the 1 MiB plan's grant, which builds only the decoder.
 @test
 fn journal_zstd_funding_fills_and_reopens(
     d: Dir,
@@ -375,9 +416,34 @@ fn journal_zstd_funding_fills_and_reopens(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    let _ = fill_at_need(d, c, r, tasks, history.MIB, 1937496, false)
-    let _ = fill_at_need(d, c, r, tasks, 1078919, 1970959, false)
-    let _ = fill_at_need(d, c, r, tasks, 1078920, 3049880, true)
+    fill_at_need(d, c, r, tasks, history.MIB, 1937496, false)
+    fill_at_need(d, c, r, tasks, 1078919, 1970959, false)
+    fill_at_need(d, c, r, tasks, 1078920, 3049880, true)
+    let dir = disk_test_directory(d)
+    let funded = small_place_at(1078920, 3049880)
+    let small = small_place_at(history.MIB, 1937496)
+    let tail = FilledOpen(
+        tasks,
+        d: dir,
+        c,
+        r,
+        options: planned_opening(funded),
+        reopen: None,
+        compressed: true,
+        rows: 64,
+    )
+    let rows = run_at_grant(tasks, 3049880, take tail, filled_place)
+    let back = FilledOpen(
+        tasks,
+        d: dir,
+        c,
+        r,
+        options: planned_opening(small),
+        reopen: None,
+        compressed: true,
+        rows,
+    )
+    let _ = run_at_grant(tasks, 1937496, take back, reread_place)
     Ok(())
 }
 
