@@ -121,6 +121,7 @@ def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None
     (consumer / 'payload.bin').write_bytes(subprocess.check_output([executable], cwd=work, env=env))
     shutil.copyfile(fixture.with_suffix('.ts'), consumer / 'consumer.ts')
     shutil.copyfile(fixture.with_name('subscription-cache.ts'), consumer / 'subscription-cache.ts')
+    shutil.copyfile(fixture.with_name('local-api.ts'), consumer / 'local-api.ts')
 
     tsc = stage_typescript(consumer, tool_tarballs)
     isolated_node = [node, '--permission', f'--allow-fs-read={consumer}']
@@ -128,7 +129,7 @@ def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None
     subprocess.run([*isolated_node, f'--allow-fs-write={consumer}', tsc,
                     '--strict', '--module', 'NodeNext', '--target', 'ES2022',
                     '--rewriteRelativeImportExtensions', '--outDir', compiled,
-                    'consumer.ts', 'generated/place.d.ts'], cwd=consumer, env=node_env, check=True)
+                    'consumer.ts', 'local-api.ts', 'generated/place.d.ts'], cwd=consumer, env=node_env, check=True)
     return consumer, executable
 
 
@@ -172,9 +173,10 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
         subprocess.run([*node_storage_command(node, standalone), 'consumer.js'], cwd=standalone, env=node_env,
                        stdout=packed_stdout, check=True)
         (standalone / 'tests').mkdir()
-        wal_test = 'tests/node-storage-wal.mjs'
-        shutil.copyfile(tests / Path(wal_test).name, standalone / wal_test)
-        subprocess.run([node, '--test', wal_test], cwd=standalone, env=node_env, check=True)
+        node_tests = ['tests/node-storage-wal.mjs', 'tests/local-laws.mjs']
+        for test in node_tests:
+            shutil.copyfile(tests / Path(test).name, standalone / test)
+        subprocess.run([node, '--test', *node_tests], cwd=standalone, env=node_env, check=True)
 
 
 def main():

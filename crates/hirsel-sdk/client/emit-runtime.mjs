@@ -8,7 +8,7 @@ const parsed = ts.parseJsonConfigFileContent({
   extends: './tsconfig.json',
   compilerOptions: {outDir, types: []},
   include: [],
-  files: ['durable-browser.ts', 'live.ts', 'memory.ts', 'signals.ts', 'testing.ts'],
+  files: ['durable-browser.ts', 'live.ts', 'local.ts', 'memory.ts', 'signals.ts', 'testing.ts'],
 }, ts.sys, root);
 const program = ts.createProgram(parsed.fileNames, parsed.options);
 const checker = program.getTypeChecker();
