@@ -1472,8 +1472,9 @@ fn offline_store_policy(c: Clock, r: Random, tasks: Tasks) -> Result[(), String]
 
 /// bug: a zero allowance, or one above the executable root, reached registration and the Store.
 /// oracle: DRV-5 "Sizing and identity": `1 <= allowance <= effective executable root`, with
-/// the root read from `runtime.root_limit()`. Zero is an allowance not given. `store_access`
-/// runs this check and builds the only `StoreAccess`, so no phase checks it again.
+/// the root read from `runtime.root_limit()` whatever the asking task's grant. Zero is an
+/// allowance not given. `store_access` runs this check and builds the only `StoreAccess`, so
+/// no phase checks it again.
 @test
 fn store_policy_allowance_bounds() -> Result[(), String] {
     let root = runtime.root_limit()
@@ -1500,5 +1501,15 @@ fn store_policy_allowance_bounds() -> Result[(), String] {
         || capacity.minimum != root + 1u64 {
         return Error(start_text(Full(clone(capacity))))
     }
-    Ok(())
+    // A task granted less than the allowance still admits it: the bound is the root, not the
+    // asking task's grant (its registration can be charged to another task).
+    let nested = bound bytes 65536u64 {
+        admit_allowance(1048576u64)
+    }
+    match nested {
+        Ok(Ok(kept)) if kept == 1048576u64 => Ok(()),
+        Ok(Ok(kept)) => Error("allowance 1048576 became \(kept)"),
+        Ok(Error(problem)) => Error(start_text(problem)),
+        Error(_) => Error("the bounded check ran out of bytes"),
+    }
 }

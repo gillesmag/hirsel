@@ -9,7 +9,7 @@ pub type StorePolicy: send {
     settings: store.Settings,
     triggers: triggers.Entries,
     /// The registration allowance, in bytes. `1 <= allowance <= effective executable root`,
-    /// checked once by `store_access`.
+    /// checked once by `store_access` in whichever task runs the phase.
     allowance: u64,
 }
 
@@ -37,15 +37,19 @@ type StoreAccess[G: send, H: shareable + inert + send]: send {
     random: Random,
 }
 
-// The one allowance check: `1 <= allowance <= root`, where root is the calling task's byte
-// grant (the executable root for an entry). A zero allowance is one that was not given.
+// The one allowance check: `1 <= allowance <= root`, where root is the effective executable
+// root, whichever task asks. A zero allowance is one that was not given.
 fn admit_allowance(allowance: u64) -> Result[u64, StartError] {
     if allowance == 0u64 {
         return Error(Missing("allowance"))
     }
-    let (_, root) = current_byte_grant()
+    let root = runtime.root_limit()
     if allowance > root {
-        return Error(hosting_shortage(Capacity(requested: allowance, available: root)))
+        return Error(Full(grant_shortage(
+            ExecutableRoot,
+            root,
+            Capacity(requested: allowance, available: root),
+        )))
     }
     Ok(allowance)
 }
