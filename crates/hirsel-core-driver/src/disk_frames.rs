@@ -633,8 +633,8 @@ fn body_resource_refusal_round_trips_and_follows_its_item() {
         panic!("expected one resource refusal, got {:?}", cold.resources);
     };
     assert!(before.message.contains("131071 type nodes"));
-    assert_eq!(before.budget.amount, 131071);
-    assert_eq!(before.budget.limit, hirsel_core_front::TYPE_NODES as u64);
+    let b = before.budget.clone().unwrap().measured;
+    assert_eq!((b.amount, b.limit), (131071, hirsel_core_front::TYPE_NODES));
     assert_eq!(before.primary.item, 0);
 
     let moved = format!("fn first() -> u64 {{ 1 }}\n{source}");

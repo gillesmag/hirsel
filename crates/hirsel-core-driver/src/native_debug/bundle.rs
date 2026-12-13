@@ -77,8 +77,12 @@ impl CheckProduct {
         // time: the bundle holds the joined program and no second copy of it.
         let mut instances = InstanceSet::for_reach().for_target(Some(layout));
         let reached = self
-            .instances_into([root.clone()], limit, &mut instances)
-            .map_err(|stop| io::Error::other(stop.native_message()))?;
+            .instances_into(
+                [root.clone()],
+                crate::InstanceLimit::native(limit),
+                &mut instances,
+            )
+            .map_err(|stop| io::Error::other(stop.resource_message()))?;
         self.bind_foreign_addresses(&mut instances)?;
         let mut items = std::collections::BTreeSet::new();
         for identity in &reached {
@@ -177,7 +181,9 @@ mod tests {
             .prepare_debug_bundle(&entry, 32, "x86_64-unknown-linux-gnu")
             .unwrap();
         let identity = Identity::plain(entry.clone());
-        let reached = product.units([identity.clone()], 32).unwrap();
+        let reached = product
+            .units([identity.clone()], crate::InstanceLimit::fixed(32))
+            .unwrap();
         let (expected, function) =
             hirsel_core_materialize::join(&reached.modules().unwrap(), &identity).unwrap();
         let sources = product.native_sources(&expected.items).unwrap();

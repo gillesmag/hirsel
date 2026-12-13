@@ -198,9 +198,12 @@ b0:
     let mut units = OrderedUnits::new(tempfile::tempfile().unwrap(), 1);
     units.insert(0, module).unwrap();
     units
-        .specialize(reached, Roots::Entry(&identity.definition), 64, |_| {
-            Ok((FuncId(0), ContentHash::default(), false))
-        })
+        .specialize(
+            reached,
+            Roots::Entry(&identity.definition),
+            crate::InstanceLimit::fixed(64),
+            |_| Ok((FuncId(0), ContentHash::default(), false)),
+        )
         .unwrap();
     let (joined, root) = units.join(&identity, reached).unwrap();
 

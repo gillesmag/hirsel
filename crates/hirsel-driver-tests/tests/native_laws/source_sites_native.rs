@@ -149,7 +149,7 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
         let code = crate::code_store::CodeStore::new(dir.path().join("recipe-code"));
         let build_recipe = |source: &str| {
             let product = check(source);
-            let reached = product.reachable(&entry, options.instance_limit).unwrap();
+            let reached = product.reachable(&entry, options.instances()).unwrap();
             product
                 .publish_release(
                     &entry,

@@ -111,7 +111,9 @@ fn clone_product(backend: Backend) {
         .check(request, &mut Meter::new(false))
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
-    let reached = product.reachable(&entry, 64).unwrap();
+    let reached = product
+        .reachable(&entry, hirsel_core_driver::InstanceLimit::fixed(64))
+        .unwrap();
     assert!(
         reached.accepted(),
         "{}",

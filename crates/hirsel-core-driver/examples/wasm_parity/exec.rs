@@ -747,7 +747,10 @@ pub fn run_source_batch(
     }
     let identities: Vec<_> = roots.iter().cloned().map(Identity::plain).collect();
     let units = product
-        .units(identities.clone(), DEFAULT_INSTANCE_LIMIT)
+        .units(
+            identities.clone(),
+            hirsel_core_driver::InstanceLimit::fixed(DEFAULT_INSTANCE_LIMIT),
+        )
         .map_err(|e| e.to_string())?;
     let unit_modules = units.modules()?;
     let (ir_module, _) = hirsel_core_materialize::join(&unit_modules, &identities[0])

@@ -272,7 +272,11 @@ fn both() -> u64 { first() + second() }
             let product = Driver::new(hirsel_compiler_id::IDENTITY)
                 .check(request(source, dir.path()), &mut Meter::new(false))
                 .unwrap();
-            product.reachable(&entry, 1024).unwrap().require().unwrap();
+            product
+                .reachable(&entry, crate::InstanceLimit::fixed(1024))
+                .unwrap()
+                .require()
+                .unwrap();
         });
         let mut held = Vec::new();
         working_sets::MATERIALISED.each(|made| {
@@ -314,8 +318,12 @@ fn second() -> u64 { shared_helper(2u64) }
         let helper = hirsel_core_ir::Identity::plain(
             DefPath::from_full("app@1/main/shared_helper").unwrap(),
         );
-        let r1 = product.reachable(&first, 1024).unwrap();
-        let r2 = product.reachable(&second, 1024).unwrap();
+        let r1 = product
+            .reachable(&first, crate::InstanceLimit::fixed(1024))
+            .unwrap();
+        let r2 = product
+            .reachable(&second, crate::InstanceLimit::fixed(1024))
+            .unwrap();
         assert!(r1.is_compact() && r2.is_compact());
         assert!(!r1.has_decoded_modules() && !r2.has_decoded_modules());
         let b1 = r1.materialized.get(&helper);

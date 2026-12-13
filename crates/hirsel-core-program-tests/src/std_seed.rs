@@ -294,7 +294,13 @@ fn hmac_rfc_4231_vectors() {
         let path =
             hirsel_core_ids::DefPath::from_full(&format!("std@1/tests/hmac/{name}")).unwrap();
         let root = Identity::plain(path);
-        let units = checked.product.units([root.clone()], 65_536).unwrap();
+        let units = checked
+            .product
+            .units(
+                [root.clone()],
+                hirsel_core_driver::InstanceLimit::fixed(65_536),
+            )
+            .unwrap();
         let (module, function) =
             hirsel_core_materialize::join(&units.modules().unwrap(), &root).unwrap();
         hirsel_core_ir::wf::module(&module).unwrap();
@@ -555,7 +561,13 @@ fn generic_numeric_core_contracts() {
     ] {
         let name = call.split('(').next().unwrap();
         let root = Identity::plain(functions[name].clone());
-        let units = checked.product.units([root.clone()], 65_536).unwrap();
+        let units = checked
+            .product
+            .units(
+                [root.clone()],
+                hirsel_core_driver::InstanceLimit::fixed(65_536),
+            )
+            .unwrap();
         let (module, function) =
             hirsel_core_materialize::join(&units.modules().unwrap(), &root).unwrap();
         hirsel_core_ir::wf::module(&module).unwrap();

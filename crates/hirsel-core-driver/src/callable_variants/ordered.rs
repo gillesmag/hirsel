@@ -161,7 +161,7 @@ impl OrderedUnits {
         &mut self,
         reached: &[Identity],
         entry: Roots<'_>,
-        limit: usize,
+        limit: crate::InstanceLimit,
         input: impl FnMut(&Identity) -> Result<(FuncId, ContentHash, bool), NativeStop>,
     ) -> Result<Vec<ContentHash>, NativeStop> {
         specialize(

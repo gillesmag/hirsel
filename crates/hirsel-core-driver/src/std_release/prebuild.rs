@@ -383,7 +383,7 @@ fn prepare<U: LowerUnit>(
     let body_keys = prepared.specialize(
         &reached,
         crate::callable_variants::Roots::All(&all_roots),
-        SIDE_INSTANCE_LIMIT,
+        crate::InstanceLimit::fixed(SIDE_INSTANCE_LIMIT),
         |identity| {
             let owner = owners.next().expect("one owner per std unit")?;
             Ok((

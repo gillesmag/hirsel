@@ -16,7 +16,9 @@ fn build_refuses_unreached_declarations_after_disk_reuse() {
             .check(request(source, dir.path()), &mut Meter::new(false))
             .unwrap();
         assert_eq!(product.rechecked.is_empty(), stored);
-        let reachable = product.reachable(&entry, 64).unwrap();
+        let reachable = product
+            .reachable(&entry, hirsel_core_driver::InstanceLimit::fixed(64))
+            .unwrap();
         assert!(!reachable.accepted());
         let [refusal] = reachable.diagnostics.as_slice() else {
             panic!("{:?}", reachable.diagnostics)
@@ -43,7 +45,9 @@ fn instance_limit_refusal_is_per_build_and_never_served_from_the_store() {
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(first.resources.is_empty());
-    let tight = first.reachable(&entry, 1).unwrap();
+    let tight = first
+        .reachable(&entry, hirsel_core_driver::InstanceLimit::fixed(1))
+        .unwrap();
     assert!(!tight.accepted());
     assert!(tight.incomplete.is_empty() && tight.first_stops.is_empty());
     let [resource] = tight.resources.as_slice() else {
@@ -61,8 +65,19 @@ fn instance_limit_refusal_is_per_build_and_never_served_from_the_store() {
         .unwrap();
     assert!(stored.rechecked.is_empty());
     assert!(stored.resources.is_empty());
-    assert!(stored.reachable(&entry, 64).unwrap().accepted());
-    assert!(!stored.reachable(&entry, 1).unwrap().resources.is_empty());
+    assert!(
+        stored
+            .reachable(&entry, hirsel_core_driver::InstanceLimit::fixed(64))
+            .unwrap()
+            .accepted()
+    );
+    assert!(
+        !stored
+            .reachable(&entry, hirsel_core_driver::InstanceLimit::fixed(1))
+            .unwrap()
+            .resources
+            .is_empty()
+    );
 }
 
 #[test]
@@ -73,7 +88,10 @@ fn reachable_census_follows_names_beyond_an_incomplete_entry() {
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     let reachable = product
-        .reachable(&DefPath::from_full("app@1/main/answer").unwrap(), 64)
+        .reachable(
+            &DefPath::from_full("app@1/main/answer").unwrap(),
+            hirsel_core_driver::InstanceLimit::fixed(64),
+        )
         .unwrap();
     assert!(!reachable.accepted());
     assert_eq!(reachable.bodies, 2);

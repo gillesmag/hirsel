@@ -85,7 +85,7 @@ fn check_reached_closures(part: usize) {
             let walk = |root: &hirsel_core_ir::Identity, set: &mut _, jobs| {
                 product.instances_observed(
                     [root.clone()],
-                    1 << 20,
+                    crate::InstanceLimit::fixed(1 << 20),
                     set,
                     None,
                     false,

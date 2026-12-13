@@ -52,7 +52,12 @@ pub fn main(e: Env, secret: Secret) -> Result[(), Exit] {
         product.incomplete
     );
     let access = hirsel_core_ir::Identity::plain(DefPath::from_full("app@1/main/access").unwrap());
-    let checked = product.units([access.clone()], 65536).unwrap();
+    let checked = product
+        .units(
+            [access.clone()],
+            hirsel_core_driver::InstanceLimit::fixed(65536),
+        )
+        .unwrap();
     let modules = checked.modules().unwrap();
     let (module, function) = hirsel_core_materialize::join(&modules, &access).unwrap();
     let env = EnvSnapshot {
@@ -163,7 +168,12 @@ pub fn main(e: Env, out: Stdout) -> Result[(), Exit] waits {
         ("LISTEN_X", "x"),
     ];
     let access = hirsel_core_ir::Identity::plain(DefPath::from_full("app@1/main/access").unwrap());
-    let checked = product.units([access.clone()], 65536).unwrap();
+    let checked = product
+        .units(
+            [access.clone()],
+            hirsel_core_driver::InstanceLimit::fixed(65536),
+        )
+        .unwrap();
     let modules = checked.modules().unwrap();
     let (module, function) = hirsel_core_materialize::join(&modules, &access).unwrap();
     let env = EnvSnapshot {

@@ -70,7 +70,7 @@ impl CheckProduct {
         let _release_on_exit = ReleasePages;
         let root = Identity::plain(test.clone());
         let units = self
-            .units([root.clone()], options.instance_limit)
+            .units([root.clone()], options.instances())
             .map_err(|e| stop(&format_args!("{e:?}")))?;
         let mut revisions: hirsel_core_eval::Revisions = units
             .revisions()
@@ -322,7 +322,9 @@ fn check_sum() -> u64 {
             .unwrap();
         assert!(product.accepted(), "{:?}", product.diagnostics);
         let root = Identity::plain(DefPath::from_full("app@1/main/check_sum").unwrap());
-        let units = product.units([root.clone()], 4096).unwrap();
+        let units = product
+            .units([root.clone()], crate::InstanceLimit::fixed(4096))
+            .unwrap();
         let (streamed, streamed_fn) = units.joined(&root).unwrap();
         assert!(
             !units.has_decoded_modules(),

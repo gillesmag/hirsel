@@ -536,7 +536,7 @@ impl CheckProduct {
                         crate::instances::InstanceSet::for_reach().for_target(target);
                     let (instances, next_walk) = self.instances_observed_recipe(
                         [adapter.clone()],
-                        options.instance_limit,
+                        options.instances(),
                         &mut replay_instances,
                         None,
                         prior_walk.as_ref(),

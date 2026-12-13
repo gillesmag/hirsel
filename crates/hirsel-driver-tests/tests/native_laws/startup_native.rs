@@ -380,7 +380,7 @@ fn a_user_package_named_runner_is_not_a_place() {
         let native = product.build(&entry, &options).unwrap().executable;
         // The recipe link, from the recipe read back from the code store.
         options.output = dir.path().join(format!("recipe-{toolchain}"));
-        let reached = product.reachable(&entry, options.instance_limit).unwrap();
+        let reached = product.reachable(&entry, options.instances()).unwrap();
         let published = product
             .publish_release(
                 &entry,

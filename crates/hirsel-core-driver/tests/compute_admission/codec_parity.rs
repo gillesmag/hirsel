@@ -154,7 +154,12 @@ fn append_entry[T](mut out: Bytes, c: std.codec.Codec[T]) {
     assert_eq!(slots[1].name, "vendor");
     let vendor = slots[1].hub.as_ref().unwrap();
     let root = Identity::plain(entry);
-    let units = checked.units([root.clone()], 100_000).unwrap();
+    let units = checked
+        .units(
+            [root.clone()],
+            hirsel_core_driver::InstanceLimit::fixed(100_000),
+        )
+        .unwrap();
     let mut revisions: hirsel_core_eval::Revisions = units
         .revisions()
         .unwrap()

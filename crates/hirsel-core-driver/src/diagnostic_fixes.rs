@@ -619,7 +619,9 @@ fn missing_entry_keeps_selected_source_location() {
     let (product, rows) = check_single_source("fn helper() -> u64 { 1 }");
     assert!(product.accepted(), "{rows:?}");
     let missing = DefPath::from_full("app@1/main/missing").unwrap();
-    let reached = product.reachable(&missing, 64).unwrap();
+    let reached = product
+        .reachable(&missing, crate::InstanceLimit::fixed(64))
+        .unwrap();
     let error = reached.require().unwrap_err().to_string();
     assert!(error.contains("app@1/main:1:1"), "{error}");
     assert!(error.contains("no declaration named `missing`"), "{error}");
@@ -700,7 +702,13 @@ fn dependency_syntax_refusal_keeps_its_span_across_targets() {
                     .to_string(),
                 BuildTarget::Native(target) => {
                     let reached = checked
-                        .reachable_recipe_record(&root, 64, &mut None, Some(target), false)
+                        .reachable_recipe_record(
+                            &root,
+                            crate::InstanceLimit::fixed(64),
+                            &mut None,
+                            Some(target),
+                            false,
+                        )
                         .unwrap();
                     let actual = reached
                         .diagnostics
@@ -772,7 +780,9 @@ fn run() -> u64 {
         product.incomplete
     );
     let entry = Identity::plain(DefPath::from_full("app@1/main/run").unwrap());
-    let units = product.units([entry.clone()], 64).unwrap();
+    let units = product
+        .units([entry.clone()], crate::InstanceLimit::fixed(64))
+        .unwrap();
     let (module, function) =
         hirsel_core_materialize::join(&units.modules().unwrap(), &entry).unwrap();
     assert_eq!(

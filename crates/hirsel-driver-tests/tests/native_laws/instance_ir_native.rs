@@ -65,7 +65,10 @@ fn scalar_core_instances_match_closed_bodies() {
         .check(request, &mut Meter::new(false))
         .unwrap();
     let reached = product
-        .reachable(&DefPath::from_full("app@1/main/run").unwrap(), 65536)
+        .reachable(
+            &DefPath::from_full("app@1/main/run").unwrap(),
+            hirsel_core_driver::InstanceLimit::fixed(65536),
+        )
         .unwrap();
     assert!(
         reached.accepted(),

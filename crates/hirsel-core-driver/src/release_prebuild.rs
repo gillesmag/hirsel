@@ -43,7 +43,7 @@ impl CheckProduct {
         let mut compiled = 0;
         for (identity, unit) in &units {
             let views = self
-                .view_imports(unit.module(), target.into(), options.instance_limit)
+                .view_imports(unit.module(), target.into(), options.instances())
                 .map_err(NativeStop::Instances)?;
             let key = unit_object_key(
                 emitter,

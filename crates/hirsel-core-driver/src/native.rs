@@ -456,7 +456,7 @@ impl CheckProduct {
                 {
                     return Ok(Cow::Borrowed(&empty));
                 }
-                self.view_imports(module, target, options.instance_limit)
+                self.view_imports(module, target, options.instances())
                     .map(|views| Cow::Owned(views.imports))
                     .map_err(NativeStop::Instances)
             },

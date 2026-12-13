@@ -2,6 +2,7 @@
 //! type exactly when their closures are equal, wherever and in whatever order they
 //! were produced, and a closure imported into another module is the same type there.
 use super::*;
+use crate::InstanceLimit as Limit;
 use hirsel_core_ir::{Identity, InstanceId, Module, Scalar, SigId, TypeId};
 use hirsel_core_layout::{Carried, FieldTy, Repr, TypeRef};
 use std::collections::BTreeMap;
@@ -26,7 +27,7 @@ fn check(source: &str, dir: &Path, driver: &mut Driver) -> Arc<CheckProduct> {
 /// Every instance `root` reaches, with its materialised module's IR hash.
 fn snapshot(product: &CheckProduct, root: &str) -> BTreeMap<Identity, ContentHash> {
     let reached = product
-        .reachable(&DefPath::from_full(root).unwrap(), 256)
+        .reachable(&DefPath::from_full(root).unwrap(), Limit::fixed(256))
         .unwrap();
     assert!(reached.accepted(), "{:?}", reached.instances);
     let mut scratch = vec![];
@@ -104,9 +105,8 @@ fn closure_rows_differ_in_every_layout_field_and_import_unchanged() {
         dir.path(),
         &mut Driver::new(hirsel_compiler_id::IDENTITY),
     );
-    let reached = product
-        .reachable(&DefPath::from_full("local/app@1/main/root").unwrap(), 64)
-        .unwrap();
+    let root = DefPath::from_full("local/app@1/main/root").unwrap();
+    let reached = product.reachable(&root, Limit::fixed(64)).unwrap();
     assert!(reached.accepted(), "{:?}", reached.instances);
     let keep = DefPath::from_full("local/app@1/main/keep").unwrap();
     let key = reached
@@ -281,9 +281,8 @@ fn a_generic_finalizer_binds_its_scalar_argument() {
         dir.path(),
         &mut Driver::new(hirsel_compiler_id::IDENTITY),
     );
-    let reached = product
-        .reachable(&DefPath::from_full("local/app@1/main/root").unwrap(), 64)
-        .unwrap();
+    let root = DefPath::from_full("local/app@1/main/root").unwrap();
+    let reached = product.reachable(&root, Limit::fixed(64)).unwrap();
     assert!(reached.accepted(), "{:?}", reached.instances);
     let keep = DefPath::from_full("local/app@1/main/keep").unwrap();
     let keys = reached.instances.as_ref().unwrap();
@@ -323,9 +322,8 @@ fn root(take g: Guard[u64]) -> u64 { hold(take g) }\n";
         dir.path(),
         &mut Driver::new(hirsel_compiler_id::IDENTITY),
     );
-    let reached = product
-        .reachable(&DefPath::from_full("local/app@1/main/root").unwrap(), 64)
-        .unwrap();
+    let root = DefPath::from_full("local/app@1/main/root").unwrap();
+    let reached = product.reachable(&root, Limit::fixed(64)).unwrap();
     assert!(reached.accepted(), "{:?}", reached.instances);
     let hold = DefPath::from_full("local/app@1/main/hold").unwrap();
     let template = product.definitions[&hold].ir().unwrap();
@@ -466,7 +464,7 @@ fn a_resident_recipe_reaches_added_and_removed_calls_like_a_fresh_walk() {
         let source = format!("fn leaf() -> u64 {{ 9u64 }}\nfn root() -> u64 {{ {body} }}\n");
         let current = check(&source, dir.path(), &mut driver);
         let reached = current
-            .reachable_recipe_record(&entry, 256, &mut record, None, false)
+            .reachable_recipe_record(&entry, Limit::fixed(256), &mut record, None, false)
             .unwrap();
         let fresh_dir = tempfile::tempdir().unwrap();
         let fresh = check(
@@ -474,7 +472,7 @@ fn a_resident_recipe_reaches_added_and_removed_calls_like_a_fresh_walk() {
             fresh_dir.path(),
             &mut Driver::new(hirsel_compiler_id::IDENTITY),
         );
-        let fresh = fresh.reachable(&entry, 256).unwrap();
+        let fresh = fresh.reachable(&entry, Limit::fixed(256)).unwrap();
         assert!(reached.accepted() && fresh.accepted(), "{body}");
         assert_eq!(
             reached.instances.unwrap(),
@@ -609,7 +607,7 @@ fn main() -> Result[(), ()] { assert(!present(None) && absent(None)); Ok(()) }
 fn reachability_keeps_borrowed_and_owned_generic_arguments_distinct() {
     let dir = tempfile::tempdir().unwrap();
     let (product, entry) = option_view_program(dir.path());
-    let reached = product.reachable(&entry, 256).unwrap();
+    let reached = product.reachable(&entry, Limit::fixed(256)).unwrap();
     let predicate = DefPath::from_full("core@1/option/is_some").unwrap();
     let instances = reached.require().unwrap();
     let addresses = reached.materialized.addresses(instances, None).unwrap();
@@ -644,7 +642,7 @@ fn release_publication_binds_the_same_borrowed_option_as_development() {
         dir.path(),
     );
     options.codegen = hirsel_core_ids::CodegenProfile::Speed;
-    let dev = product.reachable(&entry, 256).unwrap();
+    let dev = product.reachable(&entry, Limit::fixed(256)).unwrap();
     let reached = product.reachable_recipe(&entry, &options).unwrap();
     let store = crate::code_store::CodeStore::new(dir.path().join("code"));
     trace::begin();
@@ -954,7 +952,7 @@ fn law_test() -> bool {
     ] {
         let product = check(source, dir.path(), &mut driver);
         let reached = product
-            .reachable_recipe_record(&entry, 1024, &mut record, None, false)
+            .reachable_recipe_record(&entry, Limit::fixed(1024), &mut record, None, false)
             .unwrap();
         assert!(reached.accepted(), "{label}: {:?}", reached.instances);
         let total = reached.require().unwrap().len();
@@ -988,7 +986,7 @@ fn law_test() -> bool {
             cold_dir.path(),
             &mut Driver::new(hirsel_compiler_id::IDENTITY),
         );
-        let cold_reached = cold_product.reachable(&entry, 1024).unwrap();
+        let cold_reached = cold_product.reachable(&entry, Limit::fixed(1024)).unwrap();
         let cold_closure =
             crate::test_inputs::retained_test_closure(&cold_product, &cold_reached).unwrap();
         let cold_laws = cold_reached.law_sites().unwrap();

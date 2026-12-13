@@ -176,7 +176,10 @@ pub(super) fn eval(libraries: &Path, path: &str, expected: u64) -> Result<()> {
     let product =
         Driver::new(hirsel_compiler_id::IDENTITY).check(request, &mut Meter::new(false))?;
     let units = product
-        .units([identity.clone()], 8192)
+        .units(
+            [identity.clone()],
+            hirsel_core_driver::InstanceLimit::fixed(8192),
+        )
         .map_err(|e| e.to_string())?;
     let (module, entry) = hirsel_core_materialize::join(&units.modules()?, &identity)?;
     let revisions = units

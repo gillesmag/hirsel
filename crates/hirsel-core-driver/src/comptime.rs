@@ -181,9 +181,10 @@ impl CheckProduct {
         }
         let root = Identity::plain(path.clone());
         let mut set = InstanceSet::for_reach().for_target(Some(target));
+        // An initializer's walk has a fixed limit: no build setting changes it.
         let reached = match self.instances_into(
             [root.clone()],
-            crate::native::DEFAULT_INSTANCE_LIMIT,
+            crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
             &mut set,
         ) {
             Ok(reached) => reached,
@@ -516,18 +517,14 @@ impl CheckProduct {
                 Err(Failure::Implementation(s)) => Some(s),
                 _ => None,
             }) {
-                let Some((_, limit, unit)) = stop.resource_bound() else {
+                if stop.resource_instance().is_none() {
                     return Err(io::Error::other(stop.to_string()));
-                };
+                }
                 self.comptime_resource_stop = true;
                 self.resources.push(crate::ResourceRefusal {
                     primary: *site,
-                    message: stop.to_string(),
-                    budget: hirsel_core_front::ResourceBudget::new(
-                        limit as u128 + 1,
-                        limit as u64,
-                        unit,
-                    ),
+                    message: stop.resource_message(),
+                    budget: stop.resource_budget(),
                 });
                 continue;
             }

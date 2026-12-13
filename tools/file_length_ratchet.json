@@ -173,7 +173,7 @@
     "reason": "CoreIR v11 ownership slice 2: pointer modes, copy transfers, closed sequence instructions"
   },
   "crates/hirsel-core-driver/src/tests.rs": {
-    "lines": 2438,
+    "lines": 2354,
     "raise_revision": 4,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },

@@ -236,11 +236,21 @@ pub fn codec() -> std.codec.Codec[Wrapped] { std.codec.of() }
         .unwrap();
     let identity =
         |name| Identity::plain(DefPath::from_full(&format!("app@1/main/{name}")).unwrap());
-    let units = product.units([identity("codec")], 2048).unwrap();
+    let units = product
+        .units(
+            [identity("codec")],
+            hirsel_core_driver::InstanceLimit::fixed(2048),
+        )
+        .unwrap();
     let revisions = units.revisions().expect("every descriptor has a revision");
     for name in ["to_wire", "from_wire"] {
         let hook = identity(name);
-        let standalone = product.units([hook.clone()], 2048).unwrap();
+        let standalone = product
+            .units(
+                [hook.clone()],
+                hirsel_core_driver::InstanceLimit::fixed(2048),
+            )
+            .unwrap();
         assert_eq!(revisions[&hook], standalone.revision(&hook).unwrap());
     }
 }

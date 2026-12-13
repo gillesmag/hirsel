@@ -5,7 +5,7 @@
 #[path = "callable_variants_inventory.rs"]
 mod inventory;
 use crate::instances::InstanceSet;
-use crate::{ContentHash, DefPath, InstanceStop, NativeStop};
+use crate::{ContentHash, DefPath, InstanceLimit, InstanceStop, NativeStop};
 use hirsel_core_ir::{
     Body, Callee, FuncId, Function, Identity, Inst, Loan, Module, Param, PlaceTy, SigId,
 };
@@ -73,7 +73,7 @@ pub fn prepare<'m>(
     reached: &[Identity],
     materialized: &InstanceSet,
     entry: Roots<'_>,
-    limit: usize,
+    limit: InstanceLimit,
 ) -> Result<Vec<ContentHash>, NativeStop> {
     prepare_inputs(modules, reached, entry, limit, |instance| {
         let body = materialized.get(instance);
@@ -91,7 +91,7 @@ pub(crate) fn prepare_inputs<'m>(
     modules: &mut Vec<Cow<'m, Module>>,
     reached: &[Identity],
     entry: Roots<'_>,
-    limit: usize,
+    limit: InstanceLimit,
     input: impl FnMut(&Identity) -> Result<(FuncId, ContentHash, bool), NativeStop>,
 ) -> Result<Vec<ContentHash>, NativeStop> {
     specialize(modules, None, &[], reached, entry, limit, input)
@@ -103,7 +103,7 @@ fn specialize<'m>(
     identities: &[Vec<Identity>],
     reached: &[Identity],
     entry: Roots<'_>,
-    limit: usize,
+    limit: InstanceLimit,
     mut input: impl FnMut(&Identity) -> Result<(FuncId, ContentHash, bool), NativeStop>,
 ) -> Result<Vec<ContentHash>, NativeStop> {
     #[cfg(any(test, feature = "native-test-fixtures"))]
@@ -186,7 +186,7 @@ fn collect<'m>(
     eligible: BTreeSet<Identity>,
     roots: Vec<Target>,
     semantic_count: usize,
-    limit: usize,
+    limit: InstanceLimit,
 ) -> Result<(), NativeStop> {
     // Kept separately from the borrowed checked products: no source work and no
     // private row is ever published to a library image.
@@ -269,7 +269,7 @@ struct Work<'a, 'm> {
     pending: Vec<(Target, Bindings)>,
     live: BTreeSet<ContentHash>,
     semantic_count: usize,
-    limit: usize,
+    limit: InstanceLimit,
     recipes: RefCell<recipes::Recipes>,
     /// What each body can use of known code, by its code identity.
     demands: RefCell<BTreeMap<ContentHash, Rc<Vec<Demand>>>>,
@@ -320,7 +320,7 @@ impl Work<'_, '_> {
         } else {
             self.optional
         };
-        if self.semantic_count + spent >= self.limit {
+        if self.semantic_count + spent >= self.limit.count {
             if !strict {
                 return Ok(None);
             }
@@ -738,7 +738,7 @@ b0(v0: ptr(token env), v1: u64):
                 function: FuncId(0),
             }],
             4,
-            limit,
+            InstanceLimit::fixed(limit),
         )?;
         if let Some(frames) = frames {
             for (unit, module) in units.iter_mut().enumerate() {
@@ -787,10 +787,8 @@ b0(v0: ptr(token env), v1: u64):
         for sealed in [false, true] {
             assert!(matches!(
                 run(&m, 5, sealed),
-                Err(NativeStop::Instances(InstanceStop::Resource {
-                    limit: 5,
-                    ..
-                }))
+                Err(NativeStop::Instances(InstanceStop::Resource { limit, .. }))
+                    if limit == InstanceLimit::fixed(5)
             ));
         }
     }
@@ -823,7 +821,7 @@ fn root() -> u64 { let delta:u64=1; forward(41u64, fn(x:u64)->u64 {x+delta}) }
             product.incomplete
         );
         let entry = DefPath::from_full("app@1/main/root").unwrap();
-        let reached = product.reachable(&entry, 64).unwrap();
+        let reached = product.reachable(&entry, InstanceLimit::fixed(64)).unwrap();
         let keys = reached.require().unwrap();
         let mut modules = keys
             .iter()
@@ -834,7 +832,7 @@ fn root() -> u64 { let delta:u64=1; forward(41u64, fn(x:u64)->u64 {x+delta}) }
             keys,
             &reached.materialized,
             Roots::Entry(&entry),
-            64,
+            InstanceLimit::fixed(64),
         )
         .unwrap();
         assert_eq!(
@@ -873,7 +871,7 @@ fn unknown(f: fn(u64) -> u64) -> u64 { forward(41u64, f) }
         );
         for (entry, expected) in [("root", 2), ("unknown", 0)] {
             let entry = DefPath::from_full(&format!("app@1/main/{entry}")).unwrap();
-            let reached = product.reachable(&entry, 64).unwrap();
+            let reached = product.reachable(&entry, InstanceLimit::fixed(64)).unwrap();
             let keys = reached.require().unwrap();
             let mut modules: Vec<_> = keys
                 .iter()
@@ -890,7 +888,7 @@ fn unknown(f: fn(u64) -> u64) -> u64 { forward(41u64, f) }
                 keys,
                 &reached.materialized,
                 Roots::Entry(&entry),
-                64,
+                InstanceLimit::fixed(64),
             )
             .unwrap();
             assert_eq!(
@@ -925,7 +923,7 @@ fn unknown(f: fn(u64) -> u64) -> u64 { forward(41u64, f) }
             product.incomplete
         );
         let entry = DefPath::from_full(&format!("app@1/main/{entry}")).unwrap();
-        let reached = product.reachable(&entry, 64).unwrap();
+        let reached = product.reachable(&entry, InstanceLimit::fixed(64)).unwrap();
         let keys = reached.require().unwrap();
         let mut modules: Vec<_> = keys
             .iter()
@@ -936,7 +934,7 @@ fn unknown(f: fn(u64) -> u64) -> u64 { forward(41u64, f) }
             keys,
             &reached.materialized,
             Roots::Entry(&entry),
-            64,
+            InstanceLimit::fixed(64),
         )
         .unwrap();
         let name = format!("app@1/main/{name}");

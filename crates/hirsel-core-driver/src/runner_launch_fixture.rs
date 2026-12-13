@@ -67,7 +67,9 @@ pub(super) fn run_runner_launch(
     let identity = hirsel_core_ir::Identity::plain(
         DefPath::from_full(&format!("runner@1/runner_launch/{name}")).unwrap(),
     );
-    let units = product.units([identity.clone()], 65_536).unwrap();
+    let units = product
+        .units([identity.clone()], crate::InstanceLimit::fixed(65_536))
+        .unwrap();
     let modules = units.modules().unwrap();
     let (module, entry) = hirsel_core_materialize::join(&modules, &identity).unwrap();
     let launch = hirsel_core_ids::launch::Metadata::embedded(
@@ -93,7 +95,9 @@ fn launch_digest_static_analysis_distinguishes_metadata_from_digest_on_lowered_r
     let metadata_id = hirsel_core_ir::Identity::plain(
         DefPath::from_full("runner@1/runner/law_metadata_only").unwrap(),
     );
-    let metadata_units = product.units([metadata_id.clone()], 65_536).unwrap();
+    let metadata_units = product
+        .units([metadata_id.clone()], crate::InstanceLimit::fixed(65_536))
+        .unwrap();
     let metadata_modules = metadata_units.modules().unwrap();
     let (metadata_mod, metadata_entry) =
         hirsel_core_materialize::join(&metadata_modules, &metadata_id).unwrap();
@@ -109,7 +113,9 @@ fn launch_digest_static_analysis_distinguishes_metadata_from_digest_on_lowered_r
     let digest_id = hirsel_core_ir::Identity::plain(
         DefPath::from_full("runner@1/runner/law_digest_reader").unwrap(),
     );
-    let digest_units = product.units([digest_id.clone()], 65_536).unwrap();
+    let digest_units = product
+        .units([digest_id.clone()], crate::InstanceLimit::fixed(65_536))
+        .unwrap();
     let digest_modules = digest_units.modules().unwrap();
     let (digest_mod, digest_entry) =
         hirsel_core_materialize::join(&digest_modules, &digest_id).unwrap();
@@ -482,7 +488,10 @@ fn launch_kind_distinguishes_runner_clients_from_place_hosts() {
     for (name, is_place) in [("plain_http", false), ("law_main", true)] {
         let entry = DefPath::from_full(&format!("runner@1/runner_launch/{name}")).unwrap();
         let reached = product
-            .reachable(&entry, crate::native::DEFAULT_INSTANCE_LIMIT)
+            .reachable(
+                &entry,
+                crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
+            )
             .unwrap();
         let instances = reached.require().unwrap();
         assert_eq!(product.reaches_place(instances), is_place, "{entry}");

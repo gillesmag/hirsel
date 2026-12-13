@@ -54,14 +54,14 @@ impl CheckProduct {
     pub fn units(
         &self,
         roots: impl IntoIterator<Item = Identity>,
-        limit: usize,
+        limit: InstanceLimit,
     ) -> Result<Units, InstanceStop> {
         self.units_for(roots, limit, crate::reachability::default_target())
     }
     pub fn units_for(
         &self,
         roots: impl IntoIterator<Item = Identity>,
-        limit: usize,
+        limit: InstanceLimit,
         target: hirsel_core_layout::Target,
     ) -> Result<Units, InstanceStop> {
         let mut instances = InstanceSet::default().for_target(Some(target));
@@ -71,7 +71,7 @@ impl CheckProduct {
     pub fn instances(
         &self,
         roots: impl IntoIterator<Item = Identity>,
-        limit: usize,
+        limit: InstanceLimit,
     ) -> Result<Vec<Identity>, InstanceStop> {
         self.instances_into(roots, limit, &mut InstanceSet::default())
     }

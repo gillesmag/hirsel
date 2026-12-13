@@ -174,7 +174,7 @@ impl Reachable<'_> {
             || !self.materialized.recipe_table.is_empty()
         {
             let limit = self.require()?.len() + self.materialized.foreign.len();
-            Some(product.reachable(entry, limit)?)
+            Some(product.reachable(entry, InstanceLimit::fixed(limit))?)
         } else {
             None
         };
@@ -370,7 +370,7 @@ impl Reached<'_> {
     }
 }
 impl CheckProduct {
-    pub fn reachable(&self, entry: &DefPath, limit: usize) -> io::Result<Reachable<'_>> {
+    pub fn reachable(&self, entry: &DefPath, limit: InstanceLimit) -> io::Result<Reachable<'_>> {
         hirsel_core_ids::published::catch_io(|| {
             self.reachable_inner(entry, limit, None, None, None, false)
         })
@@ -383,7 +383,7 @@ impl CheckProduct {
     ) -> io::Result<Reachable<'_>> {
         let _phase = crate::meter::trace::span("reach/keys");
         let (limit, target, td) = (
-            options.instance_limit,
+            options.instances(),
             build_target(options)?,
             options.store_teardown,
         );
@@ -398,7 +398,7 @@ impl CheckProduct {
                 self.environment,
                 self.image.as_ref().map(|i| i.identity),
                 entry,
-                limit,
+                limit.count,
                 target.triple(),
                 td,
             ),
@@ -411,7 +411,7 @@ impl CheckProduct {
     pub(crate) fn reachable_recipe_record(
         &self,
         entry: &DefPath,
-        limit: usize,
+        limit: InstanceLimit,
         record: &mut Option<RecipeGraph>,
         target: Option<hirsel_core_layout::Target>,
         store_teardown: bool,
@@ -444,7 +444,7 @@ impl CheckProduct {
         let _phase = crate::meter::trace::span("reach");
         let inputs = crate::native::native_inputs(self, options)?;
         let target = Some(build_target(options)?);
-        let (lim, td) = (options.instance_limit, options.store_teardown);
+        let (lim, td) = (options.instances(), options.store_teardown);
         let mut reached = hirsel_core_ids::published::catch_io(|| {
             let Some(records) = inputs.records.as_ref() else {
                 return self.reachable_inner(entry, lim, None, None, target, td);
@@ -624,7 +624,7 @@ impl CheckProduct {
     fn reachable_inner(
         &self,
         entry: &DefPath,
-        limit: usize,
+        limit: InstanceLimit,
         records: Option<(
             &crate::instances::Records,
             Option<(Option<&crate::reach::Reach>, &[bool], &[DefPath])>,
@@ -840,20 +840,16 @@ impl CheckProduct {
             }
         }
         if let Err(stop) = &instances
-            && let Some((next, limit, unit)) = stop.resource_bound()
+            && let Some(next) = stop.resource_instance()
             && let Some(h) = self.headers.get(&next.definition)
         {
             resources.push(ResourceRefusal {
                 primary: h.site,
                 message: format!(
                     "instance collection resource refusal: {}",
-                    stop.native_message()
+                    stop.resource_message()
                 ),
-                budget: hirsel_core_front::ResourceBudget::new(
-                    limit as u128 + 1,
-                    limit as u64,
-                    unit,
-                ),
+                budget: stop.resource_budget(),
             });
         }
         if let Err(stop) = &instances

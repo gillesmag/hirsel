@@ -80,7 +80,7 @@ pub use diagnostics::*;
 pub use hirsel_core_layout::OutputKind;
 use hirsel_meter as meter;
 pub use image::{CoreImage, LibraryInput};
-pub use instances::{InstanceStop, Units, collect_instances};
+pub use instances::{InstanceLimit, InstanceStop, Units, collect_instances};
 pub use native::recipe_build::{AssemblyRecord, Publication};
 pub use native::{
     Backend, BuildProduct, Link, NativeOptions, NativeStop, ObjectProduct, ReplayPlan,
@@ -518,7 +518,7 @@ impl Driver {
                 if let Some((site, depth)) = &row.resource_refusal {
                     result.resources.push(ResourceRefusal {
                         primary: *site,
-                        budget: hirsel_core_front::ResourceBudget::new(*depth as u128 + 1, *depth as u64, "expression levels"),
+                        budget: Some(RefusalBudget::fixed(hirsel_core_front::ResourceBudget::new(*depth as u128 + 1, *depth as u64, "expression levels"))),
                         message: format!(
                             "resolver resource refusal: expression nesting reaches depth {} past the limit of {depth}",
                             depth + 1
@@ -658,7 +658,7 @@ impl Driver {
                 .extend(p.resource_refusals.iter().map(|r| ResourceRefusal {
                     primary: r.site,
                     message: r.message.clone(),
-                    budget: r.budget.clone(),
+                    budget: Some(RefusalBudget::fixed(r.budget.clone())),
                 }));
             meter.finish("declarations/layout");
             let declarations_accepted = result.accepted();
@@ -803,7 +803,7 @@ impl Driver {
                     result.resources.push(ResourceRefusal {
                         primary,
                         message: r.message.clone(),
-                        budget: r.budget.clone(),
+                        budget: Some(RefusalBudget::fixed(r.budget.clone())),
                     });
                 }
                 for g in &product.incomplete {

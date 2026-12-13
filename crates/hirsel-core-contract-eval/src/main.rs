@@ -58,7 +58,10 @@ fn evaluate(
         .map_err(|e| e.to_string())?;
     let root = Identity::plain(entry);
     let units = product
-        .units([root.clone()], 65_536)
+        .units(
+            [root.clone()],
+            hirsel_core_driver::InstanceLimit::fixed(65_536),
+        )
         .map_err(|e| format!("{e:?}"))?;
     let revision = units.revision(&root).unwrap();
     // PROG-9: the revisions a native link of this walk gives its carriers, so a

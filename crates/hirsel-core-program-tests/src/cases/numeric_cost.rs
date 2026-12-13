@@ -16,7 +16,12 @@ fn bounded_integer_controls() {
         let roots = ["mono", "generic"].map(|name| {
             Identity::plain(DefPath::from_full(&format!("app@1/main/{name}")).unwrap())
         });
-        let units = product.units(roots.to_vec(), 256).unwrap();
+        let units = product
+            .units(
+                roots.to_vec(),
+                hirsel_core_driver::InstanceLimit::fixed(256),
+            )
+            .unwrap();
         let modules = units.modules().unwrap();
         for unit in &modules {
             wf::module(unit.module).unwrap();

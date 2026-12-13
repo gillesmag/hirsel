@@ -32,7 +32,12 @@ fn revision_cross_module_and_recursive_bindings() {
             product.diagnostics,
             product.incomplete
         );
-        let units = product.units([roots[0].clone()], 4096).unwrap();
+        let units = product
+            .units(
+                [roots[0].clone()],
+                hirsel_core_driver::InstanceLimit::fixed(4096),
+            )
+            .unwrap();
         let modules = units.modules().unwrap();
         let body_and_address = |root: &Identity| {
             let unit = modules.iter().find(|unit| unit.identity == root).unwrap();
@@ -48,7 +53,12 @@ fn revision_cross_module_and_recursive_bindings() {
             body_and_address(&leaf),
         ];
         for root in [&roots[2], &roots[3]] {
-            let from_member = product.units([root.clone()], 4096).unwrap();
+            let from_member = product
+                .units(
+                    [root.clone()],
+                    hirsel_core_driver::InstanceLimit::fixed(4096),
+                )
+                .unwrap();
             assert_eq!(from_member.address(&roots[2]), Some(result[2].1));
             assert_eq!(from_member.address(&roots[3]), Some(result[3].1));
         }
@@ -120,7 +130,12 @@ fn revision_s51_maker_changes_the_binding_and_survives_an_image() {
     let entry = Identity::plain(DefPath::from_full("app@1/main/entry").unwrap());
     let maker = Identity::plain(DefPath::from_full("std@1/codec/of_u64").unwrap());
     let facts = |product: &CheckProduct| {
-        let units = product.units([main.clone()], 65_536).unwrap();
+        let units = product
+            .units(
+                [main.clone()],
+                hirsel_core_driver::InstanceLimit::fixed(65_536),
+            )
+            .unwrap();
         let modules = units.modules().unwrap();
         [&main, &entry, &maker].map(|root| {
             let unit = modules.iter().find(|unit| unit.identity == root).unwrap();
@@ -181,7 +196,12 @@ fn revision_retargeting_is_in_the_body() {
             product.diagnostics,
             product.incomplete
         );
-        let units = product.units([diff.clone()], 4096).unwrap();
+        let units = product
+            .units(
+                [diff.clone()],
+                hirsel_core_driver::InstanceLimit::fixed(4096),
+            )
+            .unwrap();
         let modules = units.modules().unwrap();
         let owner = modules.iter().find(|unit| *unit.identity == diff).unwrap();
         let body = hirsel_core_ir::normal::encode(owner.module, owner.function).hash();
@@ -259,7 +279,11 @@ fn revision_warm_slot_order_is_current() {
         Command::new(&built.executable).status().unwrap().code(),
         Some(0)
     );
-    let old = first.units([p.clone()], 4096).unwrap().address(&p).unwrap();
+    let old = first
+        .units([p.clone()], hirsel_core_driver::InstanceLimit::fixed(4096))
+        .unwrap()
+        .address(&p)
+        .unwrap();
     for (entry, is_expansion) in [(&alt, false), (&main, true)] {
         let current = check(&b, entry);
         let mut reached = current.reachable_objects(entry, &options).unwrap();
@@ -300,7 +324,9 @@ fn revision_warm_slot_order_is_current() {
             bound[&p], old,
             "A9 callee edit invalidates the prior address"
         );
-        let cold = current.units([p.clone()], 4096).unwrap();
+        let cold = current
+            .units([p.clone()], hirsel_core_driver::InstanceLimit::fixed(4096))
+            .unwrap();
         assert_eq!(cold.address(&p), Some(expected));
         let built = current
             .build_objects(entry, &mut reached, &options)
@@ -330,7 +356,12 @@ fn revision_parser_and_source_keys_are_distinct_inputs() {
             product.incomplete
         );
         let key = product.demand_body(changed).unwrap().record;
-        let units = product.units([root.clone()], 4096).unwrap();
+        let units = product
+            .units(
+                [root.clone()],
+                hirsel_core_driver::InstanceLimit::fixed(4096),
+            )
+            .unwrap();
         let modules = units.modules().unwrap();
         let (module, function) = hirsel_core_materialize::join(&modules, &root).unwrap();
         let address = units.address(&root).unwrap();
@@ -395,7 +426,12 @@ fn revision_opaque_identity_ignores_unreached_items() {
             product.diagnostics,
             product.incomplete
         );
-        let units = product.units([main.clone()], 4096).unwrap();
+        let units = product
+            .units(
+                [main.clone()],
+                hirsel_core_driver::InstanceLimit::fixed(4096),
+            )
+            .unwrap();
         let modules = units.modules().unwrap();
         let (module, function) = hirsel_core_materialize::join(&modules, &main).unwrap();
         let report = hirsel_core_eval::run(&module, function, &[], 4096);

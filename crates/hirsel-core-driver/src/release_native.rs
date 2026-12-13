@@ -699,7 +699,7 @@ fn prepare_release_unit(
     };
     drop(bind);
     let specialize = crate::meter::trace::span("release specialize callable variants");
-    let body_keys = prepared.specialize(&reached, roots, options.instance_limit, |identity| {
+    let body_keys = prepared.specialize(&reached, roots, options.instances(), |identity| {
         let owner = owners
             .next()
             .flatten()

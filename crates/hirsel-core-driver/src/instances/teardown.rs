@@ -5,7 +5,7 @@ impl CheckProduct {
     pub(crate) fn walk_instances_with_teardown(
         &self,
         entry: &DefPath,
-        limit: usize,
+        limit: InstanceLimit,
         records: Option<(
             &crate::instances::Records,
             Option<(Option<&crate::reach::Reach>, &[bool], &[DefPath])>,

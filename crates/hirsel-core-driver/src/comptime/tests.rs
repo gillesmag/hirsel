@@ -29,17 +29,14 @@ fn host_stop_is_not_admission_evidence() {
         )
         .unwrap();
     assert!(image.is_none() && p.diagnostics.is_empty() && p.comptime_resource_stop);
-    assert!(
-        p.resources
-            .iter()
-            .any(|r| r.message.contains("host memory"))
-    );
+    let rows = p.machine_resources().unwrap();
+    assert_unmeasured(&p.resources, &rows);
     assert!(
         crate::request_record::Value::of(crate::request_record::Answer {
             product: &p,
             diagnostics: &[],
             incomplete: &[],
-            resources: &[],
+            resources: &rows,
             reach: None,
             native: None,
         })
@@ -50,6 +47,83 @@ fn host_stop_is_not_admission_evidence() {
         .produce_image(input(), &mut Meter::new(false))
         .unwrap();
     assert!(image.is_some() && p.accepted());
+
+    // A build reach that evaluates the constant itself and stops on the host:
+    // the check was clean, so only the reach knows, and it measured nothing
+    // though the walk's own limit came from the setting.
+    let program = tempfile::tempdir().unwrap();
+    let p = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(
+            request(
+                "fn f() -> u64 { 41 }\nconst HOST_RETRY: u64 = f()\npub fn main() -> u64 { HOST_RETRY }\n",
+                program.path(),
+            ),
+            &mut Meter::new(false),
+        )
+        .unwrap();
+    assert!(p.accepted() && p.resources.is_empty() && !p.comptime_resource_stop);
+    p.constant_values.evaluations.lock().unwrap().clear();
+    p.constant_values.runs.lock().unwrap().clear();
+    let limit = crate::InstanceLimit::native(crate::native::DEFAULT_INSTANCE_LIMIT);
+    let entry = path("app@1/main/main");
+    REFUSE_HOST.set(true);
+    let reached = p.reachable(&entry, limit).unwrap();
+    assert!(
+        matches!(
+            reached.instances,
+            Err(crate::InstanceStop::EvaluatorResource { .. })
+        ),
+        "{:?}",
+        reached.instances
+    );
+    assert!(
+        reached.resources.iter().all(|r| r
+            .message
+            .starts_with("instance collection resource refusal")),
+        "{:?}",
+        reached.resources
+    );
+    let rows = p.resources_for(reached.resources.iter()).unwrap();
+    assert_unmeasured(&reached.resources, &rows);
+    assert!(
+        crate::request_record::Value::of(crate::request_record::Answer {
+            product: &p,
+            diagnostics: &[],
+            incomplete: &[],
+            resources: &rows,
+            reach: Some(&reached),
+            native: None,
+        })
+        .is_none(),
+        "a host stop only a build reach met must not become a recorded reply"
+    );
+    // Nor is it remembered: the next reach evaluates again and completes.
+    let again = p.reachable(&entry, limit).unwrap();
+    assert!(
+        again.instances.is_ok() && again.resources.is_empty(),
+        "{:?}",
+        again.resources
+    );
+}
+
+/// Every refusal is the host stop: located and refused, with no budget in
+/// the refusal or in its JSON.
+fn assert_unmeasured(refusals: &[crate::ResourceRefusal], rows: &[hirsel_envelope::Diagnostic]) {
+    assert!(!refusals.is_empty());
+    assert_eq!(refusals.len(), rows.len());
+    for (refusal, row) in refusals.iter().zip(rows) {
+        assert!(
+            refusal
+                .message
+                .contains("host exhausted available host memory"),
+            "{refusal:?}"
+        );
+        assert_eq!(refusal.budget, None, "{refusal:?}");
+        let json = serde_json::to_value(row).unwrap();
+        assert_eq!(json["kind"], "resource", "{json}");
+        assert!(json["primary"].is_object(), "{json}");
+        assert!(json.get("repair").is_none(), "{json}");
+    }
 }
 
 fn path(full: &str) -> DefPath {

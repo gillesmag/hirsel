@@ -465,8 +465,12 @@ fn compare_linked_code(
     cold: &CheckProduct,
 ) {
     let entry = Identity::plain(entry);
-    let warm_units = warm.units([entry.clone()], 64).unwrap();
-    let cold_units = cold.units([entry.clone()], 64).unwrap();
+    let warm_units = warm
+        .units([entry.clone()], crate::InstanceLimit::fixed(64))
+        .unwrap();
+    let cold_units = cold
+        .units([entry.clone()], crate::InstanceLimit::fixed(64))
+        .unwrap();
     assert_eq!(
         warm_units.revisions(),
         cold_units.revisions(),

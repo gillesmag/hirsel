@@ -75,7 +75,12 @@ fn bounded_numeric_package_artifacts() {
             product.incomplete
         );
         let entry = Identity::plain(path("fixture.test/consumer@1/main/accepts"));
-        let units = product.units(vec![entry.clone()], 256).unwrap();
+        let units = product
+            .units(
+                vec![entry.clone()],
+                hirsel_core_driver::InstanceLimit::fixed(256),
+            )
+            .unwrap();
         let modules = units.modules().unwrap();
         let (joined, f) = hirsel_core_materialize::join(&modules, &entry).unwrap();
         let outcome = hirsel_core_eval::run(&joined, f, &[], 1 << 20).outcome;
@@ -180,7 +185,12 @@ fn bounded_numeric_package_artifacts() {
     );
     let first = warm("warm");
     let root = Identity::plain(path("fixture.test/consumer@1/main/first"));
-    let units = first.units(vec![root.clone()], 256).unwrap();
+    let units = first
+        .units(
+            vec![root.clone()],
+            hirsel_core_driver::InstanceLimit::fixed(256),
+        )
+        .unwrap();
     let (module, f) = hirsel_core_materialize::join(&units.modules().unwrap(), &root).unwrap();
     assert_eq!(
         hirsel_core_eval::run(&module, f, &[], 1 << 20).outcome,

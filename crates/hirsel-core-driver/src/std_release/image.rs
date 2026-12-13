@@ -37,7 +37,7 @@ impl CheckProduct {
             let mut failed = None;
             let walk = crate::instance_walk::collect_instances(
                 [root.clone()],
-                SIDE_INSTANCE_LIMIT,
+                crate::InstanceLimit::fixed(SIDE_INSTANCE_LIMIT),
                 |id| {
                     if let Some(&row) = index.get(id) {
                         return rows[row].children.clone();
@@ -48,7 +48,7 @@ impl CheckProduct {
                     let mut set = InstanceSet::compact().for_target(Some(target));
                     let children = reader.instance_step(
                         id,
-                        SIDE_INSTANCE_LIMIT,
+                        crate::InstanceLimit::fixed(SIDE_INSTANCE_LIMIT),
                         &mut set,
                         None,
                         &mut resolver,

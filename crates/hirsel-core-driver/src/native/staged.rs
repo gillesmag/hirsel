@@ -664,7 +664,7 @@ impl CheckProduct {
             {
                 let module = instance_body.transient_ir()?;
                 let views = self
-                    .view_imports(&module, target, options.instance_limit)
+                    .view_imports(&module, target, options.instances())
                     .map_err(NativeStop::Instances)?;
                 if !views.imports.is_empty() {
                     materialized

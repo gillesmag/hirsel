@@ -247,11 +247,11 @@ pub(super) fn dependencies(
     });
     let ids = crate::instance_walk::collect_instances(
         children.into_iter().map(|child| child.identity),
-        options.instance_limit,
+        options.instances(),
         |id| {
             product.instance_step(
                 id,
-                options.instance_limit,
+                options.instances(),
                 &mut materialized,
                 records,
                 &mut resolver,

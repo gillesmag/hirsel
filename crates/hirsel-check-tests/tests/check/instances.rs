@@ -20,21 +20,40 @@ fn instance_collection_is_finite_deduplicated_and_order_independent() {
         })
     };
     assert_eq!(
-        collect_instances([a.clone(), b.clone()], 3, edges).unwrap(),
-        collect_instances([b.clone(), a.clone()], 3, edges).unwrap()
+        collect_instances(
+            [a.clone(), b.clone()],
+            hirsel_core_driver::InstanceLimit::fixed(3),
+            edges
+        )
+        .unwrap(),
+        collect_instances(
+            [b.clone(), a.clone()],
+            hirsel_core_driver::InstanceLimit::fixed(3),
+            edges
+        )
+        .unwrap()
     );
     let root = Identity {
         definition: definition("growing"),
         dictionaries: vec![],
         closures: vec![ContentHash([0; 32])],
     };
-    let stop = collect_instances([root], 8, |key| {
+    let stop = collect_instances([root], hirsel_core_driver::InstanceLimit::fixed(8), |key| {
         let mut next = key.clone();
         next.closures[0] = ContentHash::of_parts("list", [&key.closures[0].0[..]]);
         Ok(vec![next])
     })
     .unwrap_err();
-    assert!(matches!(stop, InstanceStop::Resource { limit: 8, .. }));
+    assert!(matches!(
+        stop,
+        InstanceStop::Resource {
+            limit: hirsel_core_driver::InstanceLimit {
+                count: 8,
+                setting: None
+            },
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -49,7 +68,7 @@ fn incomplete_source_is_not_an_emittable_instance() {
     assert!(!product.incomplete.is_empty());
     let key = hirsel_core_ir::Identity::plain(DefPath::from_full("app@1/main/root").unwrap());
     assert!(matches!(
-        product.instances([key], 8),
+        product.instances([key], hirsel_core_driver::InstanceLimit::fixed(8)),
         Err(InstanceStop::Incomplete { .. })
     ));
 }
@@ -62,7 +81,9 @@ fn indirect_instances_follow_the_values_function_references() {
         dir.path()), &mut Meter::new(false)).unwrap();
     assert!(product.accepted());
     let root = hirsel_core_ir::Identity::plain(DefPath::from_full("app@1/main/root").unwrap());
-    let instances = product.instances([root], 8).unwrap();
+    let instances = product
+        .instances([root], hirsel_core_driver::InstanceLimit::fixed(8))
+        .unwrap();
     assert_eq!(
         instances
             .iter()
@@ -91,7 +112,12 @@ fn joined_units_preserve_calls_and_refuse_conflicting_variants() {
         product.incomplete
     );
     let identity = Identity::plain(DefPath::from_full("app@1/main/answer").unwrap());
-    let units = product.units([identity.clone()], 65_536).unwrap();
+    let units = product
+        .units(
+            [identity.clone()],
+            hirsel_core_driver::InstanceLimit::fixed(65_536),
+        )
+        .unwrap();
     let modules = units.modules().unwrap();
     let (joined, entry) = join(&modules, &identity).unwrap();
     hirsel_core_ir::wf::module(&joined).unwrap();

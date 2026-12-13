@@ -120,6 +120,19 @@ fn native_instance_budget_applies_again_on_the_warm_store() {
             let message = diagnostic["message"].as_str().unwrap();
             assert!(message.contains("past the limit of 1"), "{message}");
             assert!(message.contains("build.native.instance_limit"), "{message}");
+            // `main` then `status`: the second instance passes the limit of 1,
+            // which the setting chose, on the cold and the warm store alike.
+            assert_eq!(
+                diagnostic["repair"],
+                serde_json::json!({
+                    "kind": "budget_exceeded",
+                    "knob": "build.native.instance_limit",
+                    "amount": 2,
+                    "limit": 1,
+                    "unit": "instances",
+                }),
+                "{report}"
+            );
         } else {
             let program = Command::new(root.join("program")).output().unwrap();
             assert_eq!(program.status.code(), Some(7));

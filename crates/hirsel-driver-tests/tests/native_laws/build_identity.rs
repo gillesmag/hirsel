@@ -29,7 +29,7 @@ mod build_identity {
     ) -> Publication {
         let product = checked(source, dir);
         let entry = DefPath::from_full("app@1/main/main").unwrap();
-        let reached = product.reachable(&entry, options.instance_limit).unwrap();
+        let reached = product.reachable(&entry, options.instances()).unwrap();
         product
             .publish_release(&entry, &reached, options, code, 16 * 1024 * 1024)
             .unwrap()

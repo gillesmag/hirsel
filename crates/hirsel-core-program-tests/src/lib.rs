@@ -6,7 +6,7 @@ hirsel_guard::install!();
 const FIXTURE_COMPILER: hirsel_core_ids::CompilerIdentity =
     hirsel_core_ids::CompilerIdentity::new(hirsel_core_ids::ContentHash([0; 32]));
 
-use hirsel_core_driver::{CheckProduct, CheckRequest, Driver, LibraryInput, Meter};
+use hirsel_core_driver::{CheckProduct, CheckRequest, Driver, InstanceLimit, LibraryInput, Meter};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::{Corpus, CorpusManifest, ModuleSource, PackageManifest};
 use std::path::{Path, PathBuf};
@@ -16,6 +16,9 @@ mod libraries;
 #[cfg(test)]
 use libraries::library_id;
 use libraries::load_libraries;
+
+/// The fixed instance limit the corpus cases walk with.
+pub(crate) const LIMIT: InstanceLimit = InstanceLimit::fixed(1 << 16);
 
 pub fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

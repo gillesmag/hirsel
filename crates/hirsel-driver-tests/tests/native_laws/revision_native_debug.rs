@@ -20,7 +20,9 @@ fn debug_side(
         configured_options.root_limit = root_limit;
     });
     let built = product.build(&entry, &options).unwrap();
-    let reached = product.reachable(&entry, 256).unwrap();
+    let reached = product
+        .reachable(&entry, hirsel_core_driver::InstanceLimit::fixed(256))
+        .unwrap();
     let identity = Identity::plain(DefPath::from_full("app@1/main/entry").unwrap());
     let instance = materialized(&reached).get(&identity);
     let sources = product

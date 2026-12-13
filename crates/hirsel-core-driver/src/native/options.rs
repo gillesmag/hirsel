@@ -259,6 +259,11 @@ pub struct NativeOptions {
 }
 
 impl NativeOptions {
+    /// The instance limit `build.native.instance_limit` chose for this build.
+    pub fn instances(&self) -> crate::InstanceLimit {
+        crate::InstanceLimit::native(self.instance_limit)
+    }
+
     pub fn for_test(&self, runs: &hirsel_pkg::package_dir::TestRuns, test: &DefPath) -> Self {
         let (limit, grants) = runs.for_test(test);
         let mut options = self.clone();

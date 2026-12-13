@@ -20,6 +20,32 @@ use std::sync::Arc;
 /// arguments spends nothing. Other call paths have independent budgets.
 pub(crate) const RECURSIVE_INSTANTIATIONS: usize = 12;
 
+/// How many instances one walk may reach, and the setting that chose that
+/// count. A walk whose count is fixed names no setting: changing a setting
+/// does not change it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InstanceLimit {
+    pub count: usize,
+    pub setting: Option<&'static str>,
+}
+
+impl InstanceLimit {
+    /// A count no setting chooses.
+    pub const fn fixed(count: usize) -> Self {
+        Self {
+            count,
+            setting: None,
+        }
+    }
+    /// The count `build.native.instance_limit` chose.
+    pub const fn native(count: usize) -> Self {
+        Self {
+            count,
+            setting: Some(hirsel_config_schema::launch::NATIVE_INSTANCE_LIMIT.key),
+        }
+    }
+}
+
 /// No instance: a root's parent, or an uncounted definition.
 const NONE: u32 = u32::MAX;
 
@@ -154,7 +180,7 @@ impl From<std::io::Error> for LevelStop {
 /// `dependencies` runs on the calling thread, one level at a time, in identity order.
 pub fn collect_instances(
     roots: impl IntoIterator<Item = Identity>,
-    limit: usize,
+    limit: InstanceLimit,
     mut dependencies: impl FnMut(&Identity) -> Result<Vec<Identity>, InstanceStop>,
 ) -> Result<Vec<Identity>, InstanceStop> {
     walk(
@@ -179,7 +205,7 @@ pub(crate) enum Reads {
 /// result is sorted.
 pub(crate) fn walk<S: Sync, P: Send>(
     roots: impl IntoIterator<Item = Identity>,
-    limit: usize,
+    limit: InstanceLimit,
     jobs: usize,
     state: &mut S,
     prior: Option<&RecipeWalk>,
@@ -216,7 +242,7 @@ pub(crate) fn walk<S: Sync, P: Send>(
             },
         );
         for (index, &id) in frontier.iter().enumerate() {
-            if reached + index == limit {
+            if reached + index == limit.count {
                 return Err(InstanceStop::Resource {
                     limit,
                     next: pool.identity(id).clone(),
@@ -336,7 +362,7 @@ mod tests {
         // Rotating fourteen distinct parameters closes the cycle in fourteen steps.
         let mut root = Identity::plain(DefPath::from_full("app@1/main/rotate").unwrap());
         root.closures = (0..14).map(|i| ContentHash([i; 32])).collect();
-        let reached = super::collect_instances([root], 14, |key| {
+        let reached = super::collect_instances([root], super::InstanceLimit::fixed(14), |key| {
             let mut next = key.clone();
             next.closures.rotate_left(1);
             Ok(vec![next])
@@ -391,7 +417,7 @@ mod tests {
         let run = |limit, jobs, edges: &(dyn Fn(&Identity) -> Vec<Identity> + Sync)| {
             super::walk(
                 [root.clone()],
-                limit,
+                super::InstanceLimit::fixed(limit),
                 jobs,
                 &mut (),
                 None,
@@ -424,7 +450,7 @@ mod tests {
             assert_eq!(
                 run(6, jobs, &chained),
                 Err(InstanceStop::Resource {
-                    limit: 6,
+                    limit: super::InstanceLimit::fixed(6),
                     next: Identity::plain(path("b2")),
                 }),
                 "{jobs} jobs"
@@ -447,7 +473,10 @@ fn probe(n: u64) -> u64 { grow(n, n) }
             .check(request(source, dir.path()), &mut Meter::new(false))
             .unwrap();
         let reached = product
-            .reachable(&entry, crate::native::DEFAULT_INSTANCE_LIMIT)
+            .reachable(
+                &entry,
+                crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
+            )
             .unwrap();
         let [refusal] = reached.resources.as_slice() else {
             panic!("expected one resource refusal, got {:?}", reached.instances);

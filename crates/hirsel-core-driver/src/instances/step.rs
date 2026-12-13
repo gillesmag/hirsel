@@ -139,7 +139,7 @@ impl CheckProduct {
     pub(crate) fn instance_step(
         &self,
         key: &Identity,
-        limit: usize,
+        limit: InstanceLimit,
         instances: &mut InstanceSet,
         records: Option<(&Records, Expand<'_>)>,
         resolver: &mut Resolver,
@@ -166,7 +166,7 @@ impl CheckProduct {
     pub(crate) fn instance_prepare(
         &self,
         key: &Identity,
-        limit: usize,
+        limit: InstanceLimit,
         instances: &InstanceSet,
         records: Option<(&Records, Expand<'_>)>,
         recipe_prior: Option<&RecipeWalk>,

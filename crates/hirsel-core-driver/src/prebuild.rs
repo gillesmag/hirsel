@@ -135,7 +135,7 @@ impl CheckProduct {
             // children are emitted as their own roots or by the program.
             match self.instance_step(
                 &key,
-                options.instance_limit,
+                options.instances(),
                 &mut materialized,
                 inputs.records.as_ref().map(|records| {
                     let expand = crate::instances::Expand {

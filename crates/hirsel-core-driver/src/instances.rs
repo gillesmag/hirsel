@@ -90,7 +90,7 @@ pub enum InstanceStop {
         resource: &'static str,
     },
     Resource {
-        limit: usize,
+        limit: InstanceLimit,
         next: Identity,
     },
     RecursiveInstantiation {
@@ -124,31 +124,47 @@ impl InstanceStop {
             },
         }
     }
+    /// The instance a resource stop refused, measured or not.
     pub fn resource_instance(&self) -> Option<&Identity> {
-        self.resource_bound().map(|(next, _, _)| next)
+        match self {
+            Self::EvaluatorResource { next, .. }
+            | Self::Resource { next, .. }
+            | Self::RecursiveInstantiation { next } => Some(next),
+            _ => None,
+        }
     }
 
-    pub(crate) fn native_message(&self) -> String {
+    /// The message of a resource stop, naming the setting that chose its limit.
+    pub(crate) fn resource_message(&self) -> String {
         match self {
-            Self::Resource { .. } => format!(
-                "{self}. Choose the native instance limit with `--set {}=N`",
-                hirsel_config_schema::launch::NATIVE_INSTANCE_LIMIT.key
-            ),
+            Self::Resource {
+                limit:
+                    InstanceLimit {
+                        setting: Some(setting),
+                        ..
+                    },
+                ..
+            } => format!("{self}. Choose the native instance limit with `--set {setting}=N`"),
             _ => self.to_string(),
         }
     }
 
-    pub(crate) fn resource_bound(&self) -> Option<(&Identity, usize, &'static str)> {
-        match self {
-            Self::EvaluatorResource { next, resource } => Some((next, 0, resource)),
-            Self::Resource { next, limit } => Some((next, *limit, "instances")),
-            Self::RecursiveInstantiation { next } => Some((
-                next,
+    /// The amount a resource stop needed past its limit, with the setting that
+    /// chose the limit. An evaluator stop measured nothing and has none.
+    pub(crate) fn resource_budget(&self) -> Option<crate::RefusalBudget> {
+        let (limit, setting, unit) = match self {
+            Self::Resource { limit, .. } => (limit.count, limit.setting, "instances"),
+            Self::RecursiveInstantiation { .. } => (
                 crate::instance_walk::RECURSIVE_INSTANTIATIONS,
+                None,
                 "type argument changes",
-            )),
-            _ => None,
-        }
+            ),
+            _ => return None,
+        };
+        Some(crate::RefusalBudget {
+            measured: hirsel_core_front::ResourceBudget::new(limit as u128 + 1, limit as u64, unit),
+            setting: setting.map(str::to_owned),
+        })
     }
 }
 impl std::fmt::Display for InstanceStop {
@@ -161,9 +177,10 @@ impl std::fmt::Display for InstanceStop {
             ),
             Self::Resource { limit, next } => write!(
                 f,
-                "`{}` needs instance {} past the limit of {limit}",
+                "`{}` needs instance {} past the limit of {}",
                 next.definition,
-                limit + 1
+                limit.count + 1,
+                limit.count
             ),
             Self::RecursiveInstantiation { next } => write!(
                 f,
@@ -199,7 +216,7 @@ impl std::error::Error for InstanceStop {
         }
     }
 }
-pub use crate::instance_walk::collect_instances;
+pub use crate::instance_walk::{InstanceLimit, collect_instances};
 /// Per-build instances retain their materialized modules for native emission.
 /// Nongeneric bodies keep the already-published module by reference. A walk
 /// over instance records (`Records`) materialises only its misses unless the
@@ -847,7 +864,7 @@ impl CheckProduct {
     pub(crate) fn instances_into(
         &self,
         roots: impl IntoIterator<Item = Identity>,
-        limit: usize,
+        limit: InstanceLimit,
         instances: &mut InstanceSet,
     ) -> Result<Vec<Identity>, InstanceStop> {
         self.instances_observed(
@@ -866,7 +883,7 @@ impl CheckProduct {
     pub fn observe_instances(
         &self,
         roots: impl IntoIterator<Item = Identity>,
-        limit: usize,
+        limit: InstanceLimit,
         observe: &(dyn Fn(&Identity, &'static str) + Sync),
     ) -> Result<Vec<Identity>, InstanceStop> {
         self.instances_observed(
@@ -885,7 +902,7 @@ impl CheckProduct {
     pub(crate) fn instances_observed(
         &self,
         roots: impl IntoIterator<Item = Identity>,
-        limit: usize,
+        limit: InstanceLimit,
         instances: &mut InstanceSet,
         records: Option<(&Records, Expand<'_>)>,
         store_teardown: bool,
@@ -910,7 +927,7 @@ impl CheckProduct {
     pub(crate) fn instances_observed_recipe(
         &self,
         roots: impl IntoIterator<Item = Identity>,
-        limit: usize,
+        limit: InstanceLimit,
         instances: &mut InstanceSet,
         records: Option<(&Records, Expand<'_>)>,
         recipe_prior: Option<&Arc<RecipeWalk>>,

@@ -1,7 +1,7 @@
 //! Source corpus assertions over per-definition products and reached units.
 mod budgets;
 mod callables;
-use crate::{Checked, core_dir, package, repo};
+use crate::{Checked, LIMIT, core_dir, package, repo};
 use hirsel_core_eval as eval;
 use hirsel_core_front::*;
 use hirsel_core_ids::{DefPath, ForeignThread};
@@ -226,7 +226,7 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
         return on.refusals();
     }
     let units = product
-        .units(roots.clone(), 65_536)
+        .units(roots.clone(), LIMIT)
         .unwrap_or_else(|e| panic!("{}: units: {e:?}", path.display()));
     let unit_modules = units.modules().unwrap();
     let joined = match roots.first() {
@@ -351,7 +351,7 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
     // Bug: a build from `main` accepted a program whose unreached definition `check`
     // refuses. Law: the walk from the case's entry carries every refusal of the check.
     if let Some(entry) = &p.entry {
-        let built = product.reachable(entry, 65_536).unwrap().diagnostics;
+        let built = product.reachable(entry, LIMIT).unwrap().diagnostics;
         if let Some(r) = product.diagnostics.iter().find(|r| !built.contains(r)) {
             let (rule, at) = (&r.rule, line_col(&modules, &r.primary));
             failures.push(format!("a build from main does not refuse {rule} at {at}"));
@@ -1056,7 +1056,7 @@ fn recursive_type_instances_are_finite() {
                     .is_none_or(|t| t.parameters.is_empty())
         })
         .map(|d| Identity::plain(d.definition.clone()));
-    let units = checked.product.units(roots, 65_536).unwrap();
+    let units = checked.product.units(roots, LIMIT).unwrap();
     let modules = units.modules().unwrap();
     let names: Vec<_> = modules
         .iter()
@@ -1371,7 +1371,7 @@ pub fn worker() -> u64 { 0 }
         assert!(d.secondary.iter().map(|c| c.site.module.as_str()).eq(cause));
     }
     let identity = Identity::plain(DefPath::from_full("app@1/main/address").unwrap());
-    let units = product.units([identity.clone()], 65_536).unwrap();
+    let units = product.units([identity.clone()], LIMIT).unwrap();
     let (module, function) =
         hirsel_core_materialize::join(&units.modules().unwrap(), &identity).unwrap();
     let report = eval::run(&module, function, &[], u64::MAX);
@@ -1795,7 +1795,7 @@ fn list_set_transfers_the_indexed_element() {
         "mut List ABI"
     );
     let identity = Identity::plain(DefPath::from_full("app@1/main/probe").unwrap());
-    let units = checked.product.units([identity.clone()], 65_536).unwrap();
+    let units = checked.product.units([identity.clone()], LIMIT).unwrap();
     let (module, function) =
         hirsel_core_materialize::join(&units.modules().unwrap(), &identity).unwrap();
     wf::module(&module).unwrap();
@@ -1823,7 +1823,7 @@ fn field_puns() {
         let identity = Identity::plain(path);
         request
             .product
-            .units([identity.clone()], 256)
+            .units([identity.clone()], LIMIT)
             .unwrap()
             .address(&identity)
             .unwrap()

@@ -85,7 +85,7 @@ impl<'a, 'p> Proof<'a, 'p> {
         }
         crate::instance_walk::collect_instances(
             roots,
-            crate::native::DEFAULT_INSTANCE_LIMIT,
+            crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
             |id| {
                 let chain = crate::unsupported_reach::chain(&parents, id);
                 let children = self.expand(id, &chain).map_err(|refused| {

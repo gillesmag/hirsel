@@ -171,7 +171,13 @@ impl SourceProgram {
         Self::checked(checked, roots)
     }
     fn checked(checked: Checked, roots: Vec<Identity>) -> (Self, HashMap<String, FuncId>) {
-        let units = checked.product.units(roots.clone(), 65_536).unwrap();
+        let units = checked
+            .product
+            .units(
+                roots.clone(),
+                hirsel_core_driver::InstanceLimit::fixed(65_536),
+            )
+            .unwrap();
         let reached = units.modules().unwrap();
         let joined = hirsel_core_materialize::join(
             &reached,

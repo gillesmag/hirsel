@@ -74,8 +74,12 @@ fn run(inputs: CorpusManifest, entry: Option<DefPath>, dir: &Path, cache: &Path)
                 .all(|p| ![package("core"), package("std")].contains(&p.0.package))
         );
         let entry = entry.unwrap();
-        let a = source.reachable(&entry, 65_536).unwrap();
-        let b = product.reachable(&entry, 65_536).unwrap();
+        let a = source
+            .reachable(&entry, crate::InstanceLimit::fixed(65_536))
+            .unwrap();
+        let b = product
+            .reachable(&entry, crate::InstanceLimit::fixed(65_536))
+            .unwrap();
         assert!(a.accepted() && b.accepted());
         assert_eq!(a.instances.as_ref().unwrap(), b.instances.as_ref().unwrap());
         for key in a.instances.as_ref().unwrap() {
@@ -297,7 +301,9 @@ fn std_image_preserves_both_files_of_a_module() {
         assert!(product.accepted(), "{:?}", product.diagnostics);
         for (name, value) in [("std@1/math/base", 40), ("std@1/math/answer", 42)] {
             let entry = Identity::plain(DefPath::from_full(name).unwrap());
-            let units = product.units(vec![entry.clone()], 64).unwrap();
+            let units = product
+                .units(vec![entry.clone()], crate::InstanceLimit::fixed(64))
+                .unwrap();
             let (module, function) =
                 hirsel_core_materialize::join(&units.modules().unwrap(), &entry).unwrap();
             let result = hirsel_core_eval::run(&module, function, &[], 1_000_000);

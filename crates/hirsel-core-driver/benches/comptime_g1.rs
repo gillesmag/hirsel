@@ -118,7 +118,12 @@ fn main() {
         }
         let identity =
             hirsel_core_ir::Identity::plain(DefPath::from_full(&format!("p@1/p/{name}")).unwrap());
-        let units = product.units([identity.clone()], 1 << 20).unwrap();
+        let units = product
+            .units(
+                [identity.clone()],
+                hirsel_core_driver::InstanceLimit::fixed(1 << 20),
+            )
+            .unwrap();
         let modules = units.modules().unwrap();
         let (module, entry) = hirsel_core_materialize::join(&modules, &identity).unwrap();
         let prepared = hirsel_core_eval::PureModule::new(&module);

@@ -1,4 +1,5 @@
 use super::{body::DiskCheck, *};
+use crate::InstanceLimit as Limit;
 use crate::store::kind::{HEAD, IR, RECORD, SELECTION};
 use hirsel_core_eval as eval;
 use hirsel_core_ir::FuncId;
@@ -9,9 +10,27 @@ mod diagnostic_fixes;
 mod disk_frames;
 #[path = "encoding_laws.rs"]
 mod encoding_laws;
+#[path = "reachable_build_laws.rs"]
+mod reachable_build_laws;
 #[path = "runner_launch_fixture.rs"]
 mod runner_launch_fixture;
 use runner_launch_fixture::{run_runner_launch, runner_launch_fixture};
+
+fn add_core_signature(req: &mut CheckRequest, library: PathBuf, module: &str) {
+    req.inputs.packages[0].dependencies.push(package("core"));
+    req.inputs.packages.push(PackageManifest {
+        comptime: Default::default(),
+        namespace: None,
+        package: package("core"),
+        sources: vec![hirsel_core_resolve::ModuleSource::disk(
+            library,
+            vec![module.into()],
+            true,
+        )],
+        dependencies: vec![],
+        toolchain: false,
+    });
+}
 
 pub(crate) fn request(source: &str, dir: &Path) -> CheckRequest {
     CheckRequest {
@@ -35,7 +54,9 @@ fn private_runner_launch_hook_is_lowered_and_evaluated() {
     let product = runner_launch_fixture(directory.path(), Some(&path));
     let path = DefPath::from_full("runner@1/runner/law_launch_metadata").unwrap();
     let identity = hirsel_core_ir::Identity::plain(path);
-    let units = product.units([identity.clone()], 65_536).unwrap();
+    let units = product
+        .units([identity.clone()], Limit::fixed(65_536))
+        .unwrap();
     let modules = units.modules().unwrap();
     let (module, entry) = hirsel_core_materialize::join(&modules, &identity).unwrap();
     let launch = hirsel_core_ids::launch::Metadata::embedded(Some([7; 32]), "test", 419, false);
@@ -642,127 +663,10 @@ fn installed_image_instances_are_demanded_without_source_rechecks() {
     assert!(product.accepted(), "{:?}", product.diagnostics);
     assert_eq!(image.decoded_bodies(), 0);
     let key = hirsel_core_ir::Identity::plain(DefPath::from_full("app@1/main/caller").unwrap());
-    let instances = product.instances([key], 8).unwrap();
+    let instances = product.instances([key], Limit::fixed(8)).unwrap();
     assert_eq!(instances.len(), 2);
     assert_eq!(image.decoded_bodies(), 1);
     assert_eq!(names(&product), ["caller"]);
-}
-
-#[test]
-fn reachable_build_refuses_and_censuses_the_incomplete_callee() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = "fn answer() -> u8 { unfinished() }\nfn unfinished() -> u8 { let _ = b\"bytes\"; 7u8 }\nfn unused[T](take x: T) -> T { x }\n";
-    let entry = DefPath::from_full("app@1/main/answer").unwrap();
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    let reachable = product.reachable(&entry, 64).unwrap();
-    assert!(!reachable.accepted());
-    let stopped = reachable.require().unwrap_err().to_string();
-    assert!(stopped.contains("unfinished"), "{stopped}");
-    assert!(
-        reachable
-            .first_stops
-            .iter()
-            .any(|s| s.definition == "app@1/main/unfinished")
-    );
-    assert!(
-        !reachable
-            .first_stops
-            .iter()
-            .any(|s| s.definition == "app@1/main/unused")
-    );
-    assert_eq!(reachable.census().values().sum::<usize>(), 1);
-}
-
-/// Bug: a caller whose body stops at a callee with a refused signature has no
-/// native product of its own, and the build reported that internal stop (the
-/// caller sorts first) in place of the callee's refusal and its location.
-#[test]
-fn reachable_build_reports_the_refusal_ahead_of_the_instance_stop_it_causes() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = "fn answer() -> u8 { zeta(7u8) }\nfn zeta(x: Missing) -> u8 { 7u8 }\n";
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    let reachable = product
-        .reachable(&DefPath::from_full("app@1/main/answer").unwrap(), 64)
-        .unwrap();
-    let stopped = reachable.require().unwrap_err().to_string();
-    assert!(
-        stopped.starts_with("check: app@1/main/zeta: app@1/main:2:12-19: LANG-7 "),
-        "{stopped}"
-    );
-}
-
-#[test]
-fn reachable_build_keeps_refusals_in_named_signature_declarations() {
-    // The declaration's refusal is kept wherever the declaration sits in its file.
-    for source in [
-        "type Broken = Missing\nfn inspect(x: Broken) -> u8 { 7u8 }\nfn answer() -> u8 { inspect(7u8) }\n",
-        "fn inspect(x: Broken) -> u8 { 7u8 }\nfn answer() -> u8 { inspect(7u8) }\ntype Broken = Missing\n",
-    ] {
-        reachable_build_keeps_the_declaration_refusal(source);
-    }
-}
-fn reachable_build_keeps_the_declaration_refusal(source: &str) {
-    let dir = tempfile::tempdir().unwrap();
-    let entry = DefPath::from_full("app@1/main/answer").unwrap();
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    let reachable = product.reachable(&entry, 64).unwrap();
-    assert!(!reachable.accepted());
-    assert!(!reachable.diagnostics.is_empty());
-    assert!(reachable.declares(&DefPath::from_full("app@1/main/Broken").unwrap()));
-    assert!(
-        reachable
-            .first_stops
-            .iter()
-            .any(|s| s.definition == "app@1/main/Broken")
-    );
-}
-
-fn add_core_signature(req: &mut CheckRequest, library: PathBuf, module: &str) {
-    req.inputs.packages[0].dependencies.push(package("core"));
-    req.inputs.packages.push(PackageManifest {
-        comptime: Default::default(),
-        namespace: None,
-        package: package("core"),
-        sources: vec![hirsel_core_resolve::ModuleSource::disk(
-            library,
-            vec![module.into()],
-            true,
-        )],
-        dependencies: vec![],
-        toolchain: false,
-    });
-}
-
-#[test]
-fn reachable_census_retains_a_named_function_without_a_native_body() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut req = request("fn answer() -> u8 { external() }\n", dir.path());
-    let library = dir.path().join("core.hirsel");
-    std::fs::write(&library, "pub fn external() -> u8\n").unwrap();
-    add_core_signature(&mut req, library, "core");
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(req, &mut Meter::new(false))
-        .unwrap();
-    let reachable = product
-        .reachable(&DefPath::from_full("app@1/main/answer").unwrap(), 64)
-        .unwrap();
-    assert!(!reachable.accepted());
-    assert!(
-        reachable
-            .first_stops
-            .iter()
-            .any(|s| s.definition == "core@1/core/external"
-                && s.construct.contains("only a declaration is available"))
-    );
-    let error = reachable.require().unwrap_err().to_string();
-    assert!(error.contains("core@1/core:1:"), "{error}");
-    assert!(error.contains("only a declaration is available"), "{error}");
 }
 
 #[test]
@@ -783,7 +687,7 @@ fn generic_templates_survive_disk_reuse_and_materialize_the_call_closure() {
         .unwrap();
     assert!(cached.rechecked.is_empty());
     let root = DefPath::from_full("app@1/main/root").unwrap();
-    let reached = cached.reachable(&root, 16).unwrap();
+    let reached = cached.reachable(&root, Limit::fixed(16)).unwrap();
     assert!(reached.accepted(), "{:?}", reached.instances);
     let keys = reached.instances.as_ref().unwrap();
     assert_eq!(keys.len(), 3);
@@ -824,7 +728,13 @@ fn generic_templates_survive_disk_reuse_and_materialize_the_call_closure() {
     );
     let byte = hirsel_core_ir::Identity::plain(DefPath::from_full("app@1/main/byte").unwrap());
     let roots = hirsel_core_ir::Identity::plain(root);
-    assert_eq!(cached.instances([byte, roots], 16).unwrap().len(), 6);
+    assert_eq!(
+        cached
+            .instances([byte, roots], Limit::fixed(16))
+            .unwrap()
+            .len(),
+        6
+    );
 }
 
 #[test]
@@ -861,7 +771,10 @@ fn installed_generic_template_needs_no_source_or_body_recheck() {
     );
     assert_eq!(image.decoded_bodies(), 0);
     let reached = product
-        .reachable(&DefPath::from_full("app@1/main/root").unwrap(), 16)
+        .reachable(
+            &DefPath::from_full("app@1/main/root").unwrap(),
+            Limit::fixed(16),
+        )
         .unwrap();
     assert!(reached.accepted(), "{:?}", reached.instances);
     assert_eq!(reached.instances.as_ref().unwrap().len(), 2);
@@ -874,7 +787,7 @@ fn closure_instances_include_calls_inside_the_generated_body() {
     let product=Driver::new(hirsel_compiler_id::IDENTITY).check(request("fn leaf(x: u64) -> u64 {x + 1}\nfn root() -> u64 {let cb: fn(u64) -> u64 = fn(x: u64) {leaf(x)}; cb(41)}\n",dir.path()),&mut Meter::new(false)).unwrap();
     assert!(product.accepted());
     let root = hirsel_core_ir::Identity::plain(DefPath::from_full("app@1/main/root").unwrap());
-    let instances = product.instances([root], 8).unwrap();
+    let instances = product.instances([root], Limit::fixed(8)).unwrap();
     assert_eq!(
         instances
             .iter()
@@ -947,7 +860,7 @@ fn unused_failed_constants_block_entry_build_acceptance_after_disk_reuse() {
         let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(request(source, dir.path()), &mut Meter::new(false))
             .unwrap();
-        let reached = product.reachable(&root, 16).unwrap();
+        let reached = product.reachable(&root, Limit::fixed(16)).unwrap();
         assert!(!reached.accepted());
         assert!(reached.diagnostics.iter().any(|d| d.rule == "LANG-20"));
     }
@@ -967,7 +880,7 @@ fn lowered_runtime_operation_needs_no_outside_body() {
         .check(req, &mut Meter::new(false))
         .unwrap();
     let entry = DefPath::from_full("app@1/main/answer").unwrap();
-    let reachable = product.reachable(&entry, 64).unwrap();
+    let reachable = product.reachable(&entry, Limit::fixed(64)).unwrap();
     assert!(reachable.accepted(), "{:?}", reachable.instances);
     let instances = reachable.instances.unwrap();
     assert_eq!(instances.len(), 1);
@@ -1151,7 +1064,7 @@ fn indexed_combined_libraries_keep_existing_module_extensions() {
             [hirsel_core_ir::Identity::plain(
                 DefPath::from_full("app@1/main/f").unwrap(),
             )],
-            16,
+            Limit::fixed(16),
         )
         .unwrap();
     let paths: std::collections::BTreeSet<_> =
@@ -1791,25 +1704,25 @@ fn legal() -> u64 {
     let path = |name: &str| DefPath::from_full(&format!("app@1/{name}")).unwrap();
     for name in ["local", "parameter", "prelude", "closure", "shadow"] {
         let root = hirsel_core_ir::Identity::plain(path(&format!("main/{name}")));
-        assert!(product.instances([root], 8).is_ok(), "{name}");
+        assert!(product.instances([root], Limit::fixed(8)).is_ok(), "{name}");
     }
     assert!(
-        matches!(product.instances([hirsel_core_ir::Identity::plain(path("main/duplicate"))], 8), Err(InstanceStop::Incomplete {message, ..}) if message.contains("declared here:"))
+        matches!(product.instances([hirsel_core_ir::Identity::plain(path("main/duplicate"))], Limit::fixed(8)), Err(InstanceStop::Incomplete {message, ..}) if message.contains("declared here:"))
     );
     let malformed = hirsel_core_ir::Identity::plain(path("malformed/malformed"));
     assert!(matches!(
-        product.instances([malformed], 8),
+        product.instances([malformed], Limit::fixed(8)),
         Err(InstanceStop::Incomplete { message, .. })
             if message.starts_with("app@1/malformed:") && message.contains("LANG-2")
     ));
     let deep = hirsel_core_ir::Identity::plain(path("resource/deep"));
     assert!(matches!(
-        product.instances([deep], 8),
+        product.instances([deep], Limit::fixed(8)),
         Err(InstanceStop::Incomplete { message, .. })
             if message.starts_with("app@1/resource:") && message.contains("resolver resource refusal")
     ));
     let legal = hirsel_core_ir::Identity::plain(path("main/legal"));
-    assert!(product.instances([legal], 8).is_ok());
+    assert!(product.instances([legal], Limit::fixed(8)).is_ok());
 }
 
 /// Attack 960's resolution counterexamples 1 and 6, and attack 979's H1 both
@@ -2395,7 +2308,10 @@ fn growth_calls_are_cold_and_len_reads_ranged_in_emitted_ir() {
         .unwrap();
     assert!(product.accepted(), "{:?}", product.diagnostics);
     let reached = product
-        .reachable(&DefPath::from_full("local/app@1/main/main").unwrap(), 4096)
+        .reachable(
+            &DefPath::from_full("local/app@1/main/main").unwrap(),
+            Limit::fixed(4096),
+        )
         .unwrap();
     let keys = reached.instances.as_ref().unwrap();
     for (definition, types) in [

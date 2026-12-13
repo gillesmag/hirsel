@@ -162,7 +162,7 @@ fn same_site() -> Result[(), ()] {
             .unwrap();
         let path = DefPath::from_full("local/app@1/tests/same_site").unwrap();
         product
-            .reachable(&path, 65536)
+            .reachable(&path, hirsel_core_driver::InstanceLimit::fixed(65536))
             .unwrap()
             .address(&path)
             .unwrap()

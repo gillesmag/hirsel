@@ -250,7 +250,7 @@ impl CheckProduct {
         let reached = self
             .instances_into(
                 [root.clone()],
-                crate::native::DEFAULT_INSTANCE_LIMIT,
+                crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
                 &mut set,
             )
             .map_err(|stop| Refused::Elsewhere(format!("{stop:?}")))?;

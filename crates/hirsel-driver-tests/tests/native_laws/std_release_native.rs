@@ -606,7 +606,7 @@ fn std_executable(
     } else {
         options
     };
-    let reached = product.reachable(&entry, options.instance_limit).unwrap();
+    let reached = product.reachable(&entry, options.instances()).unwrap();
     let mut publication = product
         .publish_release(&entry, &reached, options, &code, 16 * 1024 * 1024)
         .unwrap();
@@ -738,7 +738,7 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
         let product = std_checked(dir.path(), name, &source, cache);
         let code =
             crate::code_store::CodeStore::new(dir.path().join(name).join(format!("code-{cache}")));
-        let reached = product.reachable(&entry, options.instance_limit).unwrap();
+        let reached = product.reachable(&entry, options.instances()).unwrap();
         assert!(
             reached.instances.as_ref().unwrap().contains(&first_lane),
             "the map probe reaches its plain helper"
@@ -836,7 +836,7 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
             "{name} {label}"
         );
         let code = crate::code_store::CodeStore::new(project.join(label).join("code"));
-        let reached = product.reachable(&entry, options.instance_limit).unwrap();
+        let reached = product.reachable(&entry, options.instances()).unwrap();
         let publication = product
             .publish_release(&entry, &reached, &options, &code, 16 * 1024 * 1024)
             .unwrap();
@@ -890,7 +890,7 @@ fn the_engine_file_keys_the_std_side_but_not_elf_debug_aliases() {
         crate::tool_inputs::LLVM_LIBRARY.set(Some(library));
         let product = std_checked(&base, name, source, "cache");
         let code = crate::code_store::CodeStore::new(base.join("code"));
-        let reached = product.reachable(&entry, options.instance_limit).unwrap();
+        let reached = product.reachable(&entry, options.instances()).unwrap();
         let limit = 16 * 1024 * 1024;
         let mut publication = product
             .publish_release(&entry, &reached, &options, &code, limit)

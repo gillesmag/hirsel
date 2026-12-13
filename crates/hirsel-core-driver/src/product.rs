@@ -673,9 +673,9 @@ mod tests {
             "{}",
             serde_json::to_string(&checked.machine_diagnostics().unwrap()).unwrap()
         );
-        let reached = checked
-            .reachable(&DefPath::from_full("app@1/main/use_answer").unwrap(), 1000)
-            .unwrap();
+        let entry = DefPath::from_full("app@1/main/use_answer").unwrap();
+        let reached = checked.reachable(&entry, InstanceLimit::fixed(1000));
+        let reached = reached.unwrap();
         assert!(reached.accepted());
         assert_eq!(image.decoded_bodies(), 1);
         assert_eq!(image.declarations().unwrap().fns.available().len(), 1);

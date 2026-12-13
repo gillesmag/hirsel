@@ -256,7 +256,12 @@ pub fn main() -> Result[(), Exit] {
             product.incomplete
         );
         let root = Identity::plain(entry.clone());
-        let units = product.units(vec![root.clone()], 1024).unwrap();
+        let units = product
+            .units(
+                vec![root.clone()],
+                hirsel_core_driver::InstanceLimit::fixed(1024),
+            )
+            .unwrap();
         let (module, function) =
             hirsel_core_materialize::join(&units.modules().unwrap(), &root).unwrap();
         let grants: &[u64] = if directory { &[0] } else { &[] };

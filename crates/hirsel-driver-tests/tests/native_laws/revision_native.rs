@@ -74,7 +74,9 @@ fn generated_names_and_revisions_ignore_parentheses() {
             "store",
         );
         let entry = DefPath::from_full("app@1/main/main").unwrap();
-        let reached = product.reachable(&entry, 256).unwrap();
+        let reached = product
+            .reachable(&entry, hirsel_core_driver::InstanceLimit::fixed(256))
+            .unwrap();
         let identity = Identity::plain(DefPath::from_full("app@1/main/entry").unwrap());
         let module = materialized(&reached).get(&identity).ir().unwrap();
         (closure_names(module), reached.address(&entry).unwrap())
@@ -111,7 +113,9 @@ fn generated_names_survive_lowering_again_and_specialization() {
     let app = format!("{APP}{WRAP_7}");
     let product = record_check(&app, &core_sources(), dir.path(), "store");
     let main = DefPath::from_full("app@1/main/main").unwrap();
-    let reached = product.reachable(&main, 256).unwrap();
+    let reached = product
+        .reachable(&main, hirsel_core_driver::InstanceLimit::fixed(256))
+        .unwrap();
     let pass = DefPath::from_full("app@1/main/pass").unwrap();
     let instances: Vec<_> = reached
         .require()
@@ -202,7 +206,9 @@ fn own_layout_is_resolved_after_the_body_hash() {
         product.diagnostics,
         product.incomplete
     );
-    let reached = product.reachable(&entry, 65_536).unwrap();
+    let reached = product
+        .reachable(&entry, hirsel_core_driver::InstanceLimit::fixed(65_536))
+        .unwrap();
     assert!(reached.accepted());
     let instance = reached
         .instances
@@ -461,7 +467,7 @@ fn revision_admits_same_basename_in_distinct_modules() {
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let options = native_options(Backend::Cranelift, dir.path());
     let code = crate::code_store::CodeStore::new(dir.path().join("code"));
-    let reached = product.reachable(&entry, options.instance_limit).unwrap();
+    let reached = product.reachable(&entry, options.instances()).unwrap();
     let built = product
         .publish_release(
             &entry,
@@ -573,7 +579,12 @@ fn revision_engines_agree() {
     );
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let identity = Identity::plain(entry.clone());
-    let units = product.units([identity.clone()], 4096).unwrap();
+    let units = product
+        .units(
+            [identity.clone()],
+            hirsel_core_driver::InstanceLimit::fixed(4096),
+        )
+        .unwrap();
     let address = units.address(&identity).unwrap();
     let vector = DefPath::from_full("app@1/main/vector").unwrap();
     let modules = units.modules().unwrap();
@@ -648,7 +659,12 @@ fn weak_adapter_link_orders() {
     let product = record_check(APP, &core_sources(), dir.path(), "store");
     let plain = |name| Identity::plain(DefPath::from_full(&format!("app@1/main/{name}")).unwrap());
     let [main, left, right, target] = ["main", "left", "right", "target"].map(plain);
-    let reached = product.reachable(&main.definition, 256).unwrap();
+    let reached = product
+        .reachable(
+            &main.definition,
+            hirsel_core_driver::InstanceLimit::fixed(256),
+        )
+        .unwrap();
     assert!(reached.accepted());
     let units = [&left, &right].map(|owner| {
         let body = materialized(&reached).get(owner);
@@ -828,7 +844,12 @@ fn revision_builtin_dependencies_use_the_producer() {
     );
     let roots = ["direct", "callable", "descriptor", "unrelated"]
         .map(|name| Identity::plain(DefPath::from_full(&format!("app@1/main/{name}")).unwrap()));
-    let units = product.units(roots.clone(), 4096).unwrap();
+    let units = product
+        .units(
+            roots.clone(),
+            hirsel_core_driver::InstanceLimit::fixed(4096),
+        )
+        .unwrap();
     let modules = units.modules().unwrap();
     let mut observed = Vec::new();
     let mut expected = Vec::new();

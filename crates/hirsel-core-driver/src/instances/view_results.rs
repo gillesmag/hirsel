@@ -26,7 +26,7 @@ impl CheckProduct {
         &self,
         module: &Module,
         target: hirsel_core_layout::BuildTarget,
-        limit: usize,
+        limit: InstanceLimit,
     ) -> Result<Views, InstanceStop> {
         let children = |m: &Module| {
             children_for_functions(m, imports(m))

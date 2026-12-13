@@ -67,7 +67,7 @@ pub(super) fn run(
         checked
             .observe_instances(
                 [Identity::plain(DefPath::from_full(&args[1]).unwrap())],
-                100_000,
+                hirsel_core_driver::InstanceLimit::fixed(100_000),
                 &|key, phase| {
                     let now = counter.read().unwrap();
                     let (previous, phases, details) = &mut *observed.lock().unwrap();

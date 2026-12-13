@@ -101,7 +101,7 @@ impl CheckProduct {
         let mut witness = None;
         let reached = crate::instances::collect_instances(
             [root.clone()],
-            crate::native::DEFAULT_INSTANCE_LIMIT,
+            crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
             |key| {
                 if let Ok(definition) = self.demand_body(&key.definition) {
                     let facts = &definition.check.flow;
@@ -138,7 +138,7 @@ impl CheckProduct {
                 }
                 self.instance_step(
                     key,
-                    crate::native::DEFAULT_INSTANCE_LIMIT,
+                    crate::InstanceLimit::fixed(crate::native::DEFAULT_INSTANCE_LIMIT),
                     &mut instances,
                     None,
                     &mut resolver,

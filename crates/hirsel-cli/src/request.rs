@@ -2,9 +2,9 @@
 use crate::{definition_path, operator_cli, toolchain};
 use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::{
-    Backend, CheckRequest, CoreImage, Driver, LibraryInput, Link, Meter, NativeOptions,
-    code_store::CodeStore, diagnostics::DiagnosticPaths, installation, product::ProductLibraries,
-    remote::Remote,
+    Backend, CheckRequest, CoreImage, Driver, InstanceLimit, LibraryInput, Link, Meter,
+    NativeOptions, code_store::CodeStore, diagnostics::DiagnosticPaths, installation,
+    product::ProductLibraries, remote::Remote,
 };
 use hirsel_core_layout::OutputKind;
 use hirsel_pkg::package_lock::Mode;
@@ -836,8 +836,8 @@ fn run_compiler_request(
         let entry = selected_entry.as_ref().ok_or("replay requires an entry")?;
         let reached = match &prepared {
             Some(Ok(options)) if use_recipe => product.reachable_recipe(entry, options)?,
-            Some(Ok(options)) => product.reachable(entry, options.instance_limit)?,
-            _ => product.reachable(entry, instance_limit)?,
+            Some(Ok(options)) => product.reachable(entry, options.instances())?,
+            _ => product.reachable(entry, InstanceLimit::native(instance_limit))?,
         };
         if let Some(hirsel_core_driver::NativeStop::ForeignRecording { reason, site }) =
             reached.recording_stop(&product, entry)?
@@ -867,7 +867,7 @@ fn run_compiler_request(
         reach = Some(match &prepared {
             Some(Ok(options)) if use_recipe => product.reachable_recipe(entry, options)?,
             Some(Ok(options)) => product.reachable_objects(entry, options)?,
-            _ => product.reachable(entry, instance_limit)?,
+            _ => product.reachable(entry, InstanceLimit::native(instance_limit))?,
         });
     }
     let accepted = reach

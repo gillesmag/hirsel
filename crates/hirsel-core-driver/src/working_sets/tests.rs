@@ -106,7 +106,11 @@ fn both() -> u64 { id(Pair(a: 1u64, b: 2u64)).a + id(Pair(a: 3u64, b: 4u64)).b }
                 &mut crate::Meter::new(false),
             )
             .unwrap();
-        product.reachable(&entry, 1024).unwrap().require().unwrap();
+        product
+            .reachable(&entry, crate::InstanceLimit::fixed(1024))
+            .unwrap()
+            .require()
+            .unwrap();
     };
 
     serve(|| {
@@ -259,7 +263,11 @@ fn both() -> u64 { id(Pair(a: 1u64, b: 2u64)).a + id(Pair(a: 3u64, b: 4u64)).b }
                 &mut crate::Meter::new(false),
             )
             .unwrap();
-        product.reachable(&entry, 1024).unwrap().require().unwrap();
+        product
+            .reachable(&entry, crate::InstanceLimit::fixed(1024))
+            .unwrap()
+            .require()
+            .unwrap();
         RUNTIME_SOURCES.insert(
             (ContentHash::of_bytes(b"workspace-heavy"), Vec::new()),
             (

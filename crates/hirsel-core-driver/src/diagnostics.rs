@@ -26,13 +26,32 @@ pub struct Incomplete {
 }
 
 /// The implementation's resource refusal (PROG-6): a parser, resolver, layout or
-/// instance-collection limit is exceeded. It names no rule and is neither a rule
-/// refusal nor an unbuilt construct; the message names the amount and the limit.
+/// instance-collection limit is exceeded, or the host stopped an initializer. It
+/// names no rule and is neither a rule refusal nor an unbuilt construct.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ResourceRefusal {
     pub primary: Site,
     pub message: String,
-    pub budget: hirsel_core_front::ResourceBudget,
+    /// The amount measured past a limit. A host stop measured none.
+    pub budget: Option<RefusalBudget>,
+}
+
+/// A measured amount past a compiler limit, and the setting that chose that
+/// limit. A fixed limit names no setting.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RefusalBudget {
+    pub measured: hirsel_core_front::ResourceBudget,
+    pub setting: Option<String>,
+}
+
+impl RefusalBudget {
+    /// A fixed limit's measurement.
+    pub fn fixed(measured: hirsel_core_front::ResourceBudget) -> Self {
+        Self {
+            measured,
+            setting: None,
+        }
+    }
 }
 
 impl ResourceRefusal {
@@ -59,17 +78,17 @@ impl ResourceRefusal {
                 span: refusal.site(),
             },
             message: format!("parser resource refusal: {refusal}"),
-            budget,
+            budget: Some(RefusalBudget::fixed(budget)),
         }
     }
 }
 
-pub(crate) fn resource_fact(budget: &hirsel_core_front::ResourceBudget) -> RepairFact {
+pub(crate) fn resource_fact(budget: &RefusalBudget) -> RepairFact {
     RepairFact::BudgetExceeded {
-        knob: None,
-        amount: Some(hirsel_envelope::BudgetAmount::from(budget.amount)),
-        limit: budget.limit,
-        unit: budget.unit.clone(),
+        knob: budget.setting.clone(),
+        amount: Some(hirsel_envelope::BudgetAmount::from(budget.measured.amount)),
+        limit: budget.measured.limit,
+        unit: budget.measured.unit.clone(),
     }
 }
 
@@ -391,7 +410,7 @@ impl CheckProduct {
                     r.message.clone(),
                 );
                 diag.primary = Some(primary);
-                diag.repair = Some(resource_fact(&r.budget));
+                diag.repair = r.budget.as_ref().map(resource_fact);
                 diag.rendered = Some(rendered);
                 Ok(diag)
             })

@@ -88,7 +88,12 @@ fn evaluate(root: &Path, dir: &Path) -> (serde_json::Value, (ContentHash, String
     let export = &product.pack_exports[&selection];
     let (signature, spelling) = (export.signature, export.spelling.clone().unwrap());
     let identity = hirsel_core_ir::Identity::plain(path);
-    let units = product.units([identity.clone()], 1 << 20).unwrap();
+    let units = product
+        .units(
+            [identity.clone()],
+            hirsel_core_driver::InstanceLimit::fixed(1 << 20),
+        )
+        .unwrap();
     let modules = units.modules().unwrap();
     let (module, entry) = hirsel_core_materialize::join(&modules, &identity).unwrap();
 

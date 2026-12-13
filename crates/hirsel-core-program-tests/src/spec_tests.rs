@@ -612,7 +612,10 @@ fn evaluate(
     const INSTRUCTIONS: u64 = 1_000_000_000;
     let root = Identity::plain(entry.clone());
     let units = product
-        .units([root.clone()], 65_536)
+        .units(
+            [root.clone()],
+            hirsel_core_driver::InstanceLimit::fixed(65_536),
+        )
         .map_err(|e| format!("{e:?}"))?;
     let revisions = units
         .revisions()

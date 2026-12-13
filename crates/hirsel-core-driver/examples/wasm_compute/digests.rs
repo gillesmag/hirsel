@@ -206,7 +206,10 @@ fn accounting(libraries: &Path, kit: &ComputeKit) -> Result<(), Box<dyn Error>> 
     let identity = Identity::plain(root);
     let product = driver.check(request, &mut meter)?;
     let units = product
-        .units([identity.clone()], 1024)
+        .units(
+            [identity.clone()],
+            hirsel_core_driver::InstanceLimit::fixed(1024),
+        )
         .map_err(|e| e.to_string())?;
     let (module, function) = hirsel_core_materialize::join(&units.modules()?, &identity)?;
     let eval = run_pure(

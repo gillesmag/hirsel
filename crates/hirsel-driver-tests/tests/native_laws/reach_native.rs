@@ -819,7 +819,9 @@ fn probe() -> u64 {
         product.incomplete
     );
     let entry = DefPath::from_full("app@1/main/probe").unwrap();
-    let reached = product.reachable(&entry, 64).unwrap();
+    let reached = product
+        .reachable(&entry, hirsel_core_driver::InstanceLimit::fixed(64))
+        .unwrap();
     let keys = reached.require().unwrap();
     let mut modules = keys
         .iter()
@@ -830,7 +832,7 @@ fn probe() -> u64 {
         keys,
         materialized(&reached),
         crate::callable_variants::Roots::Entry(&entry),
-        64,
+        hirsel_core_driver::InstanceLimit::fixed(64),
     )
     .unwrap();
     let (mut joined, root) = release::join_modules(&Identity::plain(entry), keys, modules, |k| {

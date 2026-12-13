@@ -128,7 +128,11 @@ impl<'a> OnTargets<'a> {
     fn build(&self, target: Target) -> Built {
         let units = self
             .product
-            .units_for(self.roots.iter().cloned(), 65_536, target)
+            .units_for(
+                self.roots.iter().cloned(),
+                hirsel_core_driver::InstanceLimit::fixed(65_536),
+                target,
+            )
             .map_err(|e| e.to_string())?;
         let unit_modules = units.modules().unwrap();
         let module = match self.roots.first() {

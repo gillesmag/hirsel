@@ -112,7 +112,7 @@ pub fn analyze(
         || !reached.materialized.recipe_table.is_empty()
     {
         let limit = reached.require()?.len() + reached.materialized.foreign.len();
-        Some(product.reachable(entry, limit)?)
+        Some(product.reachable(entry, crate::InstanceLimit::fixed(limit))?)
     } else {
         None
     };
