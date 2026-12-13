@@ -48,7 +48,7 @@ fn st_options(group_bytes: Option[u64]) -> OpenPlan {
     result.unwrap(bind_settings(Directory, 2147483648, o))
 }
 
-// `width` rows of 808 bytes each (csim_value band 2), keys from 0.
+// `width` rows of 808 bytes each (csim_noise_value band 2), keys from 0.
 fn st_edits(width: u64, edit: u8) -> List[(u64, Option[u8])] {
     let mut edits: List[(u64, Option[u8])] = list.new()
     for k in 0 .. width {
@@ -80,9 +80,24 @@ fn st_durable(
     let Some(b) = csim_branch(db, head) else {
         fail("sector tear: the head has no branch")
     }
-    match csim_commit(mut db, b, rows, edits)? {
-        Some(t) => durable(mut db, t),
-        None => Error(Io(Closed)),
+    let job = CsimTx(table: clone(rows), edits: clone(edits))
+    let outcome = run_on(
+        mut db,
+        b,
+        Some(CSIM_TX_STEPS),
+        copy_env(job),
+        fn(mut tx: Tx, env: CsimTx) -> Result[(), Error] {
+            for (k, edit) in env.edits {
+                if let Some(e) = edit {
+                    put(mut tx, env.table, k, csim_noise_value(k, e))?
+                }
+            }
+            Ok(())
+        },
+    )?
+    match outcome {
+        Committed(done) => durable(mut db, done.ticket),
+        _ => Error(Io(Closed)),
     }
 }
 
@@ -339,7 +354,7 @@ fn st_observe(
     want: CsimWorld,
     what: String,
 ) -> Result[(), String] waits {
-    let seen = match csim_observe(db, rows) {
+    let seen = match csim_observe_with(db, rows, csim_noise_value) {
         Ok(take w) => take w,
         Error(Wrong(k)) => {
             let mut text = string.from("sector tear: ")

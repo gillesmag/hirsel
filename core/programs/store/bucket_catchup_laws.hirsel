@@ -60,6 +60,10 @@ fn bucket_catchup_setup_ev6(
         std.codec.of_bytes(),
         description,
     ))?
+    deploy_result(stage_activation_selection(
+        mut initial,
+        ActivationSelection(activation: 1, generation: [0; 32], recipe: [0; 32]),
+    ))?
     deploy_result(install_bound_activation(mut writer, take initial, 1, description))?
     deploy_result(ev_put(mut writer, orgs, 1, 100))?
     let Committed(
@@ -232,6 +236,10 @@ fn bucket_se_r5b_cross_checkpoint_law(
         description,
         std.codec.of_bytes(),
         description,
+    ))?
+    deploy_result(stage_activation_selection(
+        mut initial,
+        ActivationSelection(activation: 1, generation: [0; 32], recipe: [0; 32]),
     ))?
     deploy_result(install_bound_activation(mut writer, take initial, 1, description))?
     deploy_result(ev_put(mut writer, orgs, 1, 100))?
@@ -467,6 +475,10 @@ fn bucket_se_r5b_steps_and_refusals_law(
         description,
         std.codec.of_bytes(),
         description,
+    ))?
+    deploy_result(stage_activation_selection(
+        mut initial,
+        ActivationSelection(activation: 1, generation: [0; 32], recipe: [0; 32]),
     ))?
     deploy_result(install_bound_activation(mut writer, take initial, 1, description))?
     deploy_result(ev_put(mut writer, base.orgs, 1, 100))?

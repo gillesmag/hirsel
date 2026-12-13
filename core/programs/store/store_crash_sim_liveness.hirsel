@@ -162,7 +162,7 @@ fn tend_commit(mut db: Db, rows: Table[u64, Bytes], edits: List[(u64, Option[u8]
         fn(mut tx: Tx, env: CsimTx) -> Result[(), Error] {
             for (k, edit) in env.edits {
                 if let Some(e) = edit {
-                    put(mut tx, env.table, k, csim_value(k, e))?
+                    put(mut tx, env.table, k, csim_noise_value(k, e))?
                 }
             }
             Ok(())

@@ -255,7 +255,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | Field | Encoding |
 |---|---|
 | generation | u64 (equals the HEADER's seq) |
-| limits | Four u32 values in order: value, meta, inline threshold (0–1,024), transaction payload limit (frame limit minus 16). Genesis writes the AP4a limits and an inline threshold of 1,024. Each cut copies them. An invalid field or payload exceeding 236 + the recorded meta limit is `Corrupt(Malformed)`. |
+| limits | Four u32 values in order: value, meta, inline threshold (0–1,024), transaction payload limit (frame limit minus 16). Genesis writes the AP4a limits and an inline threshold of 1,024. Each cut copies them. An invalid field or payload exceeding 292 + the recorded meta limit is `Corrupt(Malformed)`. |
 | next_stamp | u64: every frame in a listed pack, and every list page, has a lower stamp (AP6) |
 | next_branch | u32 |
 | next_table | u32 |

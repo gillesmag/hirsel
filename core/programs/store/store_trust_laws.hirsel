@@ -564,10 +564,10 @@ fn bucket_m2_link_recovery_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Resul
     let checked = trust_bucket_then(tasks, sim, "s3.test", bucket_m2_law_recover(tasks, sim))
     let _ = bucket_law_finish(take sim)
     checked?
-    // The MANIFEST wire limit permits an envelope, a FENCE, a 117-byte
-    // RESTORE_ORIGIN, an 11,978-byte HORIZON (§12.6) and a 1,024-byte
-    // BASE_SIGNATURE (§15.3).
-    let wire_limit = 236u64 + 16777216 + 88 + 20 + 16 + 117 + 16 + 11978 + 16 + 1024
+    // The MANIFEST wire limit permits an envelope, the 56-byte checkpoint
+    // index root, a FENCE, a 117-byte RESTORE_ORIGIN, an 11,978-byte HORIZON
+    // (§12.6) and a 1,024-byte BASE_SIGNATURE (§15.3).
+    let wire_limit = 236u64 + 56 + 16777216 + 88 + 20 + 16 + 117 + 16 + 11978 + 16 + 1024
     let test_id = StoreId(hi: 9, lo: 10)
     let mut raw: Bytes = list.with_capacity(1024)
     let largest = pages.HistoryRef(seq: 1, epoch: 1, len: wire_limit, digest: 3)

@@ -296,6 +296,7 @@ fn d7_demote_input(
     let mut db = open_funded(tasks, d, c, r, source)?
     let schema = index_build_schema_kind(mut db, Open, d7_seed_kind(seed))?
     // The fixture skips only set_residency's public kind check.
+    hydrate_checkpoint_holders(mut db)?
     residency_to_tiered(
         mut db,
         schema.by_v.id,
@@ -327,7 +328,7 @@ fn d7_demote_input(
         let (_, fork_ticket) = fork(mut db, "beta", from)?
         durable(mut db, fork_ticket)?
     }
-    close(take db)?
+    close_without_cut(take db)?
     let mut reopened = open_funded(tasks, d, c, r, l70_open_options(l70_default_floor())?)?
     let rebound = index_build_schema_kind(mut reopened, Open, d7_seed_kind(seed))?
     if seed != D7Unique {
@@ -449,7 +450,7 @@ fn d7_demote_law(
     let mut db = take opened
     let primary = if overwrite {
         let sealed = d7_demote_seal(mut db, schema)?
-        close(take db)?
+        close_without_cut(take db)?
         if drift {
             failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", sealed))?
         } else {
@@ -622,7 +623,7 @@ fn test_lix_tiered_index_build_reopen(
         fail("L-IX: the first chunk processes exactly one primary")
     }
     d7_index_write(mut db, schema.rows, 1u64, 30u64)?
-    close(take db)?
+    close_without_cut(take db)?
     let mut recovered = open_funded(tasks, d, c, r, l70_open_options(l70_default_floor())?)?
     let rebound = index_build_schema(mut recovered, Open)?
     {

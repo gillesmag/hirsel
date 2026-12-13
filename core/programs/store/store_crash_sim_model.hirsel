@@ -138,6 +138,21 @@ fn csim_value(key: u64, edit: u8) -> Bytes {
     take out
 }
 
+// csim_value's widths with SplitMix64 bytes, so the frame keeps its size
+// under COMMIT_ZSTD1 for laws that size journal writes.
+fn csim_noise_value(key: u64, edit: u8) -> Bytes {
+    let band: u64 = int.widen(edit % 4u8)
+    let e: u64 = int.widen(edit)
+    let width = 8u64 + band * 400u64
+    let mut out: Bytes = list.with_capacity(width)
+    list.push(mut out, edit)
+    let seed = splitmix64((key << 8) | e)
+    for i in 1 .. width {
+        list.push(mut out, int.truncate(splitmix64(int.wrapping_add(seed, i / 8)) >> (8 * (i % 8))))
+    }
+    take out
+}
+
 fn csim_fork_name(n: u64) -> String {
     let names: Inline[String, 3] = ["f0", "f1", "f2"]
     string.from(names[n % 3])
@@ -369,6 +384,15 @@ fn csim_last(history: List[CsimWorld]) -> CsimWorld {
 }
 
 fn csim_read(db: Db, rows: Table[u64, Bytes], s: Snapshot) -> Result[Map[u64, u8], CsimRead] waits {
+    csim_read_with(db, rows, s, csim_value)
+}
+
+fn csim_read_with(
+    db: Db,
+    rows: Table[u64, Bytes],
+    s: Snapshot,
+    value: scoped fn(u64, u8) -> Bytes,
+) -> Result[Map[u64, u8], CsimRead] waits {
     let rd = reader(db) ?=> |e| Unreadable(e)
     let mut found: Map[u64, u8] = map.new()
     let mut scanned = scan(rd, s, rows, Unbounded, Unbounded) ?=> |e| Unreadable(e)
@@ -376,7 +400,7 @@ fn csim_read(db: Db, rows: Table[u64, Bytes], s: Snapshot) -> Result[Map[u64, u8
         match next(rd, mut scanned) {
             Ok(Some((k, v))) => {
                 if list.len(v) == 0
-                    || v != csim_value(k, v[0])
+                    || v != value(k, v[0])
                     || map.contains(found, k)
                     || k >= CSIM_KEYS {
                     return Error(Wrong(k))
@@ -392,7 +416,7 @@ fn csim_read(db: Db, rows: Table[u64, Bytes], s: Snapshot) -> Result[Map[u64, u8
         let point = get(rd, s, rows, k) ?=> |e| Unreadable(e)
         let agrees = match (point, map.get(found, k)) {
             (None, None) => true,
-            (Some(v), Some(e)) => list.len(v) > 0 && v[0] == e && v == csim_value(k, e),
+            (Some(v), Some(e)) => list.len(v) > 0 && v[0] == e && v == value(k, e),
             _ => false,
         }
         if !agrees {
@@ -447,6 +471,14 @@ fn csim_branch(db: Db, name: String) -> Option[Branch] {
 
 // The store's whole visible world: main, every fork name, every pin name.
 fn csim_observe(db: Db, rows: Table[u64, Bytes]) -> Result[CsimWorld, CsimRead] waits {
+    csim_observe_with(db, rows, csim_value)
+}
+
+fn csim_observe_with(
+    db: Db,
+    rows: Table[u64, Bytes],
+    value: scoped fn(u64, u8) -> Bytes,
+) -> Result[CsimWorld, CsimRead] waits {
     let (
         _,
         stream_total,
@@ -463,14 +495,14 @@ fn csim_observe(db: Db, rows: Table[u64, Bytes]) -> Result[CsimWorld, CsimRead] 
         }
         if let Some(b) = csim_branch(db, name) {
             let s = snapshot_of(db, b) ?=> |e| Unreadable(e)
-            let got = csim_read(db, rows, s)?
+            let got = csim_read_with(db, rows, s, value)?
             map.insert(mut w.heads, take name, take got)
         }
     }
     for i in 0u64 .. 3 {
         let name = csim_pin_name(i)
         if let Some(s) = pinned(db, name) {
-            let got = csim_read(db, rows, s)?
+            let got = csim_read_with(db, rows, s, value)?
             map.insert(mut w.pins, take name, take got)
         }
     }
