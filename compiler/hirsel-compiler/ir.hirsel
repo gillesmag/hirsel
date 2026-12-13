@@ -66,6 +66,7 @@ pub type CallRow {
 pub type Inst =
     Const(result: ValueId, bits: u64)
     | Binary(op: BinaryOp, result: ValueId, left: ValueId, right: ValueId, fail: Option[BlockId])
+    | Compare(op: CompareOp, result: ValueId, left: ValueId, right: ValueId)
     | Place(address: AddressId, fail: Option[BlockId])
     | Read(result: ValueId, address: AddressId)
     | Store(address: AddressId, value: ValueId)
@@ -169,6 +170,7 @@ pub fn fail_of(b: Body, inst: Inst) -> Option[BlockId] {
         Tick(fail: f) => f,
         Call(call: c) => b.calls[int.widen(c.id)].fail,
         Const(..) => None,
+        Compare(..) => None,
         Read(..) => None,
         Store(..) => None,
     }
@@ -207,6 +209,11 @@ pub fn operands(b: Body, inst: Inst, mut uses: List[u64], mut defs: List[u64]) {
     match inst {
         Const(result: r, ..) => list.push(mut defs, value_name(r)),
         Binary(result: r, left: l, right: x, ..) => {
+            list.push(mut uses, value_name(l))
+            list.push(mut uses, value_name(x))
+            list.push(mut defs, value_name(r))
+        }
+        Compare(result: r, left: l, right: x, ..) => {
             list.push(mut uses, value_name(l))
             list.push(mut uses, value_name(x))
             list.push(mut defs, value_name(r))

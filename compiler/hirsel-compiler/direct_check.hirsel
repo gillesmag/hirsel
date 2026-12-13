@@ -451,6 +451,8 @@ fn run(b: ir.Body, p: machine.Plan, mut c: Ctx, i: u64) -> Result[(), CheckFault
                 set(c, mut s, machine.Reg(d), RESULT, i, j)?
             }
             machine.Arith(dst: d, ..) => set(c, mut s, machine.Reg(d), RESULT, i, j)?,
+            machine.Cmp(..) => {}
+            machine.Select(dst: d, ..) => set(c, mut s, machine.Reg(d), RESULT, i, j)?,
             machine.Load(dst: d) => set(c, mut s, machine.Reg(d), RESULT, i, j)?,
             machine.Store(..) => {}
             machine.Charge => {}
@@ -720,7 +722,7 @@ pub fn decode(code: List[u8]) -> Result[List[Insn], RefFault] {
                 need(code, pc, 4)?
                 rel = Some(read32(code, pc))
                 pc += 4
-            } else if second == 0x44 {
+            } else if second >= 0x40 && second <= 0x4F {
                 pc += modrm_tail(code, pc)?
             } else if second != 0x0B {
                 return Error(Undecodable(at: at))
@@ -730,6 +732,7 @@ pub fn decode(code: List[u8]) -> Result[List[Insn], RefFault] {
             || op == 0x8D
             || op == 0x01
             || op == 0x29
+            || op == 0x39
             || op == 0x85
             || op == 0x31 {
             pc += modrm_tail(code, pc)?

@@ -8,6 +8,7 @@ pkg_v1.Package(
         ("number.hirsel", "number"),
         ("hcfg.hirsel", "hcfg"),
         ("keys.hirsel", "hcfg"),
+        ("syntax.hirsel", "syntax"),
     ],
     dependencies: [],
     tests: Some(Tests(

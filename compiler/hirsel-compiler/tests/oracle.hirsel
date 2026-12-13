@@ -55,6 +55,7 @@ fn reads(b: ir.Body, k: u64, x: u64) -> bool {
     match b.insts[k] {
         ir.Const(..) => false,
         ir.Binary(left: l, right: r, ..) => is_value(x, l) || is_value(x, r),
+        ir.Compare(left: l, right: r, ..) => is_value(x, l) || is_value(x, r),
         ir.Place(address: a, ..) => base_reads(b, int.widen(a.id), x),
         ir.Read(address: a, ..) => is_address(b, x, a),
         ir.Store(address: a, value: v) => is_address(b, x, a) || is_value(x, v),
@@ -89,6 +90,7 @@ fn writes(b: ir.Body, k: u64, x: u64) -> bool {
     match b.insts[k] {
         ir.Const(result: r, ..) => is_value(x, r),
         ir.Binary(result: r, ..) => is_value(x, r),
+        ir.Compare(result: r, ..) => is_value(x, r),
         ir.Place(address: a, ..) => is_address(b, x, a),
         ir.Read(result: r, ..) => is_value(x, r),
         ir.Call(call: c) => in_pool(b, b.calls[int.widen(c.id)].results, x),

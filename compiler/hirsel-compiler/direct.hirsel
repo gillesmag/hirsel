@@ -349,6 +349,31 @@ fn inst_ops(
             }
             result_to(mut ops, h.locs[ir.value_name(r)], ir.value_name(r))
         }
+        ir.Compare(op: op, result: r, left: l, right: x) => {
+            let cond = match op {
+                ir.Eq => machine.Equal,
+                ir.Ne => machine.NonZero,
+                ir.Lt => machine.Less,
+                ir.Le => machine.LessEq,
+                ir.Gt => machine.Greater,
+                ir.Ge => machine.GreaterEq,
+            }
+            transfer(mut ops, machine.Reg(machine.RAX), h.locs[ir.value_name(l)])
+            transfer(mut ops, machine.Reg(machine.R10), h.locs[ir.value_name(x)])
+            list.push(
+                mut ops,
+                machine.Expect(loc: machine.Reg(machine.RAX), name: ir.value_name(l)),
+            )
+            list.push(
+                mut ops,
+                machine.Expect(loc: machine.Reg(machine.R10), name: ir.value_name(x)),
+            )
+            list.push(mut ops, machine.Cmp(left: machine.RAX, right: machine.R10))
+            list.push(mut ops, machine.Imm(dst: machine.RAX, bits: 0))
+            list.push(mut ops, machine.Imm(dst: machine.R10, bits: 1))
+            list.push(mut ops, machine.Select(cond: cond, dst: machine.RAX, src: machine.R10))
+            result_to(mut ops, h.locs[ir.value_name(r)], ir.value_name(r))
+        }
         ir.Place(address: a, ..) => {
             let row = b.addresses[int.widen(a.id)]
             let ir.SlotBase(s) = row.base else {

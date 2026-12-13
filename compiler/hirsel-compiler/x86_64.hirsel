@@ -116,6 +116,11 @@ fn cond_code(c: machine.Cond) -> u8 {
         machine.Overflow => 0,
         machine.Below => 2,
         machine.NonZero => 5,
+        machine.Equal => 4,
+        machine.Less => 12,
+        machine.GreaterEq => 13,
+        machine.LessEq => 14,
+        machine.Greater => 15,
     }
 }
 
@@ -177,6 +182,14 @@ fn op(mut a: Asm, p: machine.Plan, at: At, o: machine.Op) -> Result[(), EncodeFa
         machine.Lea(dst: d, slot: off) => frame_op(mut a, at, 0x8D, d, off)?,
         machine.Arith(op: machine.Add, dst: d, src: s) => reg_op(mut a, 0x01, s, d)?,
         machine.Arith(op: machine.Sub, dst: d, src: s) => reg_op(mut a, 0x29, s, d)?,
+        machine.Cmp(left: l, right: r) => reg_op(mut a, 0x39, r, l)?,
+        machine.Select(cond: c, dst: d, src: s) => {
+            start(mut a)
+            byte(mut a, rex(true, d, s))?
+            byte(mut a, 0x0F)?
+            byte(mut a, 0x40 + cond_code(c))?
+            byte(mut a, modrm(3, d, s))?
+        }
         machine.Load(dst: d) => {
             start(mut a)
             byte(mut a, rex(true, d, machine.R10))?

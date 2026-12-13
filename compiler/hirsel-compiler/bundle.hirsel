@@ -427,6 +427,7 @@ fn written(c: Compiled, mb: u64) -> List[machine.Loc] {
             }
             machine.Lea(dst: d, ..) => add_loc(mut out, machine.Reg(d)),
             machine.Arith(dst: d, ..) => add_loc(mut out, machine.Reg(d)),
+            machine.Select(dst: d, ..) => add_loc(mut out, machine.Reg(d)),
             machine.Load(dst: d) => add_loc(mut out, machine.Reg(d)),
             machine.Charge => add_loc(mut out, machine.Reg(machine.R14)),
             machine.Call(..) => {

@@ -1,0 +1,659 @@
+// Hirsel function definitions read from the shared token table into compact rows:
+// items, blocks, statements and expressions, each expression an index into one table.
+// The grammar is the source language's own, restricted to plain functions; any other
+// construct is refused at its first token, never skipped.
+
+/// The position of a row in a module's expression table.
+pub type ExprId: plain + key {
+    index: u32
+}
+
+/// `len` entries of a table starting at `start`.
+pub type Range: plain + key {
+    start: u32,
+    len: u32
+}
+
+pub const NEG: u8 = 1
+
+pub const NOT: u8 = 2
+
+pub const INVERT: u8 = 3
+
+pub const MUL: u8 = 1
+
+pub const DIV: u8 = 2
+
+pub const REM: u8 = 3
+
+pub const ADD: u8 = 4
+
+pub const SUB: u8 = 5
+
+pub const SHL: u8 = 6
+
+pub const SHR: u8 = 7
+
+pub const BIT_AND: u8 = 8
+
+pub const BIT_XOR: u8 = 9
+
+pub const BIT_OR: u8 = 10
+
+pub const EQ: u8 = 11
+
+pub const NE: u8 = 12
+
+pub const LT: u8 = 13
+
+pub const LE: u8 = 14
+
+pub const GT: u8 = 15
+
+pub const GE: u8 = 16
+
+pub const AND: u8 = 17
+
+pub const OR: u8 = 18
+
+/// Tokens are indexes into `Module.tokens`, which holds no comment rows.
+pub type Expr: key =
+    Literal(token: u32)
+    | Name(token: u32)
+    | Unary(op: u8, operand: ExprId, token: u32)
+    | Binary(op: u8, left: ExprId, right: ExprId, token: u32)
+    // Arguments are a range of `Module.args`.
+    | Call(callee: u32, args: Range)
+    | If(condition: ExprId, yes: ExprId, no: Option[ExprId], token: u32)
+    // Statements are a range of `Module.stmts`.
+    | Block(stmts: Range, tail: Option[ExprId], token: u32)
+    | Return(value: Option[ExprId], token: u32)
+
+pub type Stmt: key = Let(name: u32, ty: Option[u32], value: ExprId) | Eval(ExprId)
+
+pub type Param: plain + key {
+    name: u32,
+    ty: u32
+}
+
+/// A function: its name token, its parameters (a range of `Module.params`), its result
+/// type token, and its body block.
+pub type Function: key {
+    name: u32,
+    params: Range,
+    result: Option[u32],
+    body: ExprId,
+    public: bool
+}
+
+/// A read module. It owns the source bytes every token indexes.
+pub type Module {
+    source: Bytes,
+    tokens: List[lex.Token],
+    functions: List[Function],
+    params: List[Param],
+    exprs: List[Expr],
+    stmts: List[Stmt],
+    args: List[ExprId]
+}
+
+pub const EXPECTED_ITEM: u8 = 1
+
+pub const EXPECTED_NAME: u8 = 2
+
+pub const EXPECTED_TYPE: u8 = 3
+
+pub const EXPECTED_EXPRESSION: u8 = 4
+
+pub const EXPECTED_TOKEN: u8 = 5
+
+pub const EXPECTED_LINE_END: u8 = 6
+
+pub const CHAINED_COMPARISON: u8 = 7
+
+pub const UNSUPPORTED: u8 = 8
+
+pub const TOO_DEEP: u8 = 9
+
+/// The first refusal of a read: a lexical one, or a syntax `code` at a token's span.
+pub type Fault: key = Lexical(lex.Refusal) | Syntax(code: u8, span: lex.Span)
+
+pub fn fault_text(code: u8) -> String {
+    if code == EXPECTED_ITEM {
+        "expected `fn`"
+    } else if code == EXPECTED_NAME {
+        "expected a name"
+    } else if code == EXPECTED_TYPE {
+        "expected a type"
+    } else if code == EXPECTED_EXPRESSION {
+        "expected an expression"
+    } else if code == EXPECTED_TOKEN {
+        "unexpected token"
+    } else if code == EXPECTED_LINE_END {
+        "expected the end of the line"
+    } else if code == CHAINED_COMPARISON {
+        "comparisons do not chain"
+    } else if code == UNSUPPORTED {
+        "construct outside the function subset"
+    } else {
+        "nesting too deep"
+    }
+}
+
+/// The most nested expressions and blocks a read accepts.
+pub const MAX_DEPTH: u64 = 256
+
+type Parser {
+    src: Bytes,
+    toks: List[lex.Token],
+    // Whether token i is the first on its line.
+    first: List[bool],
+    at: u64,
+    depth: u64,
+    exprs: List[Expr],
+    stmts: List[Stmt],
+    args: List[ExprId],
+    params: List[Param]
+}
+
+fn tok(p: Parser) -> lex.Token {
+    p.toks[p.at]
+}
+
+fn here(p: Parser) -> u32 {
+    int.narrow(p.at)
+}
+
+fn refuse(p: Parser, code: u8) -> Fault {
+    Syntax(code: code, span: tok(p).span)
+}
+
+fn kind_is(p: Parser, k: u8) -> bool {
+    tok(p).kind == k
+}
+
+fn word_is(p: Parser, k: u8, text: String) -> bool {
+    let t = tok(p)
+    t.kind == k && lex.spelled(p.src, t.span, text)
+}
+
+fn keyword_is(p: Parser, text: String) -> bool {
+    word_is(p, lex.KEYWORD, text)
+}
+
+fn operator_is(p: Parser, text: String) -> bool {
+    word_is(p, lex.OPERATOR, text)
+}
+
+fn starts_line(p: Parser) -> bool {
+    p.first[p.at]
+}
+
+fn expect_kind(mut p: Parser, k: u8) -> Result[u32, Fault] {
+    if !kind_is(p, k) {
+        return Error(refuse(p, EXPECTED_TOKEN))
+    }
+    let t = here(p)
+    p.at += 1
+    Ok(t)
+}
+
+fn name(mut p: Parser) -> Result[u32, Fault] {
+    if !kind_is(p, lex.IDENT) {
+        return Error(refuse(p, EXPECTED_NAME))
+    }
+    let t = here(p)
+    p.at += 1
+    Ok(t)
+}
+
+// A type is one plain name; generic, qualified and view types are outside the subset.
+fn type_name(mut p: Parser) -> Result[u32, Fault] {
+    if !kind_is(p, lex.IDENT) {
+        return Error(refuse(p, EXPECTED_TYPE))
+    }
+    let t = here(p)
+    p.at += 1
+    if kind_is(p, lex.LBRACKET) || kind_is(p, lex.DOT) {
+        return Error(refuse(p, UNSUPPORTED))
+    }
+    Ok(t)
+}
+
+fn push(mut p: Parser, e: Expr) -> ExprId {
+    let id = ExprId(index: int.narrow(list.len(p.exprs)))
+    list.push(mut p.exprs, e)
+    id
+}
+
+fn enter(mut p: Parser) -> Result[(), Fault] {
+    p.depth += 1
+    if p.depth > MAX_DEPTH {
+        return Error(refuse(p, TOO_DEEP))
+    }
+    Ok(())
+}
+
+fn leave(mut p: Parser) {
+    p.depth -= 1
+}
+
+fn binary_op(p: Parser, level: u64) -> Option[u8] {
+    let t = tok(p)
+    if t.kind == lex.MINUS {
+        // A line that starts with `-` starts a new statement.
+        return if level == 8 && !starts_line(p) {
+            Some(SUB)
+        } else {
+            None
+        }
+    }
+    if t.kind != lex.OPERATOR {
+        return None
+    }
+    let s = t.span
+    let src = view p.src
+    if level == 1 {
+        if lex.spelled(src, s, "||") { Some(OR) } else { None }
+    } else if level == 2 {
+        if lex.spelled(src, s, "&&") { Some(AND) } else { None }
+    } else if level == 3 {
+        if lex.spelled(src, s, "==") {
+            Some(EQ)
+        } else if lex.spelled(src, s, "!=") {
+            Some(NE)
+        } else if lex.spelled(src, s, "<") {
+            Some(LT)
+        } else if lex.spelled(src, s, "<=") {
+            Some(LE)
+        } else if lex.spelled(src, s, ">") {
+            Some(GT)
+        } else if lex.spelled(src, s, ">=") {
+            Some(GE)
+        } else {
+            None
+        }
+    } else if level == 4 {
+        if lex.spelled(src, s, "|") { Some(BIT_OR) } else { None }
+    } else if level == 5 {
+        if lex.spelled(src, s, "^") { Some(BIT_XOR) } else { None }
+    } else if level == 6 {
+        if lex.spelled(src, s, "&") { Some(BIT_AND) } else { None }
+    } else if level == 7 {
+        if lex.spelled(src, s, "<<") {
+            Some(SHL)
+        } else if lex.spelled(src, s, ">>") {
+            Some(SHR)
+        } else {
+            None
+        }
+    } else if level == 8 {
+        if lex.spelled(src, s, "+") { Some(ADD) } else { None }
+    } else if lex.spelled(src, s, "*") {
+        Some(MUL)
+    } else if lex.spelled(src, s, "/") {
+        Some(DIV)
+    } else if lex.spelled(src, s, "%") {
+        Some(REM)
+    } else {
+        None
+    }
+}
+
+// Binary operators by precedence level, 1 the weakest and 9 the strongest. Level 3 holds
+// the comparisons, which do not chain.
+fn binary(mut p: Parser, level: u64) -> Result[ExprId, Fault] {
+    if level > 9 {
+        return unary(mut p)
+    }
+    enter(mut p)?
+    let mut left = binary(mut p, level + 1)?
+    loop {
+        let Some(op) = binary_op(p, level) else {
+            break
+        }
+        let at = here(p)
+        p.at += 1
+        let right = binary(mut p, level + 1)?
+        left = push(mut p, Binary(op: op, left: left, right: right, token: at))
+        if level == 3 {
+            if binary_op(p, 3) != None {
+                return Error(refuse(p, CHAINED_COMPARISON))
+            }
+            break
+        }
+    }
+    leave(mut p)
+    Ok(left)
+}
+
+fn unary(mut p: Parser) -> Result[ExprId, Fault] {
+    let at = here(p)
+    let op = if kind_is(p, lex.MINUS) {
+        NEG
+    } else if operator_is(p, "!") {
+        NOT
+    } else if operator_is(p, "~") {
+        INVERT
+    } else {
+        return postfix(mut p)
+    }
+    p.at += 1
+    enter(mut p)?
+    let operand = unary(mut p)?
+    leave(mut p)
+    Ok(push(mut p, Unary(op: op, operand: operand, token: at)))
+}
+
+fn postfix(mut p: Parser) -> Result[ExprId, Fault] {
+    let e = primary(mut p)?
+    if kind_is(p, lex.DOT) || kind_is(p, lex.LBRACKET) || operator_is(p, "?") || operator_is(
+        p, "?=>",
+    ) || operator_is(p, "::") {
+        return Error(refuse(p, UNSUPPORTED))
+    }
+    if kind_is(p, lex.LPAREN) && !starts_line(p) {
+        return Error(refuse(p, UNSUPPORTED))
+    }
+    Ok(e)
+}
+
+fn call_args(mut p: Parser, callee: u32) -> Result[ExprId, Fault] {
+    p.at += 1
+    let mut items: List[ExprId] = list.new()
+    while !kind_is(p, lex.RPAREN) {
+        let k = tok(p)
+        if k.kind == lex.IDENT && p.toks[p.at + 1].kind == lex.COLON {
+            return Error(refuse(p, UNSUPPORTED))
+        }
+        if keyword_is(p, "mut") || keyword_is(p, "take") || keyword_is(p, "view") || keyword_is(
+            p, "copy",
+        ) {
+            return Error(refuse(p, UNSUPPORTED))
+        }
+        list.push(mut items, expression(mut p)?)
+        if kind_is(p, lex.COMMA) {
+            p.at += 1
+        } else if !kind_is(p, lex.RPAREN) {
+            return Error(refuse(p, EXPECTED_TOKEN))
+        }
+    }
+    p.at += 1
+    let start: u32 = int.narrow(list.len(p.args))
+    list.append(mut p.args, items)
+    let args = Range(start: start, len: int.narrow(list.len(items)))
+    Ok(push(mut p, Call(callee: callee, args: args)))
+}
+
+fn primary(mut p: Parser) -> Result[ExprId, Fault] {
+    let t = tok(p)
+    let at = here(p)
+    if t.kind == lex.INTEGER || t.kind == lex.BOOL {
+        p.at += 1
+        return Ok(push(mut p, Literal(token: at)))
+    }
+    if t.kind == lex.IDENT {
+        p.at += 1
+        if kind_is(p, lex.LPAREN) && !starts_line(p) {
+            return call_args(mut p, at)
+        }
+        return Ok(push(mut p, Name(token: at)))
+    }
+    if t.kind == lex.LPAREN {
+        p.at += 1
+        enter(mut p)?
+        let e = expression(mut p)?
+        leave(mut p)
+        if !kind_is(p, lex.RPAREN) {
+            return Error(refuse(p, UNSUPPORTED))
+        }
+        p.at += 1
+        return Ok(e)
+    }
+    if t.kind == lex.LBRACE {
+        return block(mut p)
+    }
+    if keyword_is(p, "if") {
+        return conditional(mut p)
+    }
+    if t.kind == lex.FLOAT
+        || t.kind == lex.STRING
+        || t.kind == lex.BYTES
+        || t.kind == lex.CHAR
+        || t.kind == lex.BYTE
+        || t.kind == lex.LBRACKET
+        || t.kind == lex.KEYWORD
+        || t.kind == lex.LABEL {
+        return Error(refuse(p, UNSUPPORTED))
+    }
+    Error(refuse(p, EXPECTED_EXPRESSION))
+}
+
+fn conditional(mut p: Parser) -> Result[ExprId, Fault] {
+    let at = here(p)
+    p.at += 1
+    if keyword_is(p, "let") {
+        return Error(refuse(p, UNSUPPORTED))
+    }
+    enter(mut p)?
+    let condition = expression(mut p)?
+    if !kind_is(p, lex.LBRACE) {
+        return Error(refuse(p, EXPECTED_TOKEN))
+    }
+    let yes = block(mut p)?
+    let mut no: Option[ExprId] = None
+    if keyword_is(p, "else") {
+        p.at += 1
+        no = Some(
+            if keyword_is(p, "if") {
+                conditional(mut p)?
+            } else if kind_is(p, lex.LBRACE) {
+                block(mut p)?
+            } else {
+                return Error(refuse(p, EXPECTED_TOKEN))
+            },
+        )
+    }
+    leave(mut p)
+    Ok(push(mut p, If(condition: condition, yes: yes, no: no, token: at)))
+}
+
+/// An expression: `return` with its optional value, or an operator expression.
+fn expression(mut p: Parser) -> Result[ExprId, Fault] {
+    if keyword_is(p, "return") {
+        let at = here(p)
+        p.at += 1
+        let mut value: Option[ExprId] = None
+        if !kind_is(p, lex.RBRACE) && !starts_line(p) && !kind_is(p, lex.EOF) {
+            enter(mut p)?
+            value = Some(expression(mut p)?)
+            leave(mut p)
+        }
+        return Ok(push(mut p, Return(value: value, token: at)))
+    }
+    if keyword_is(p, "break") || keyword_is(p, "continue") {
+        return Error(refuse(p, UNSUPPORTED))
+    }
+    binary(mut p, 1)
+}
+
+fn line_end(p: Parser) -> Result[(), Fault] {
+    if kind_is(p, lex.RBRACE) || starts_line(p) {
+        return Ok(())
+    }
+    Error(refuse(p, EXPECTED_LINE_END))
+}
+
+fn binding(mut p: Parser) -> Result[Stmt, Fault] {
+    p.at += 1
+    if keyword_is(p, "mut") || kind_is(p, lex.LPAREN) {
+        return Error(refuse(p, UNSUPPORTED))
+    }
+    let n = name(mut p)?
+    let mut ty: Option[u32] = None
+    if kind_is(p, lex.COLON) {
+        p.at += 1
+        ty = Some(type_name(mut p)?)
+    }
+    if !operator_is(p, "=") {
+        return Error(refuse(p, EXPECTED_TOKEN))
+    }
+    p.at += 1
+    let value = expression(mut p)?
+    Ok(Let(name: n, ty: ty, value: value))
+}
+
+fn block(mut p: Parser) -> Result[ExprId, Fault] {
+    let at = expect_kind(mut p, lex.LBRACE)?
+    enter(mut p)?
+    let mut items: List[Stmt] = list.new()
+    let mut tail: Option[ExprId] = None
+    while !kind_is(p, lex.RBRACE) {
+        if kind_is(p, lex.EOF) {
+            return Error(refuse(p, EXPECTED_TOKEN))
+        }
+        if keyword_is(p, "let") {
+            list.push(mut items, binding(mut p)?)
+            line_end(p)?
+            continue
+        }
+        if keyword_is(p, "loop") || keyword_is(p, "while") || keyword_is(p, "for") || keyword_is(
+            p, "match",
+        ) || keyword_is(p, "fn") || keyword_is(p, "const") || keyword_is(p, "type") {
+            return Error(refuse(p, UNSUPPORTED))
+        }
+        let e = expression(mut p)?
+        if kind_is(p, lex.RBRACE) {
+            tail = Some(e)
+            break
+        }
+        if tok(p).kind == lex.OPERATOR && !starts_line(p) {
+            return Error(refuse(p, UNSUPPORTED))
+        }
+        line_end(p)?
+        list.push(mut items, Eval(e))
+    }
+    p.at += 1
+    leave(mut p)
+    let start: u32 = int.narrow(list.len(p.stmts))
+    list.append(mut p.stmts, items)
+    let stmts = Range(start: start, len: int.narrow(list.len(items)))
+    Ok(push(mut p, Block(stmts: stmts, tail: tail, token: at)))
+}
+
+fn function(mut p: Parser, public: bool) -> Result[Function, Fault] {
+    p.at += 1
+    let n = name(mut p)?
+    if !kind_is(p, lex.LPAREN) {
+        return Error(refuse(p, UNSUPPORTED))
+    }
+    p.at += 1
+    let start: u32 = int.narrow(list.len(p.params))
+    while !kind_is(p, lex.RPAREN) {
+        if kind_is(p, lex.KEYWORD) {
+            return Error(refuse(p, UNSUPPORTED))
+        }
+        let pn = name(mut p)?
+        expect_kind(mut p, lex.COLON)?
+        let ty = type_name(mut p)?
+        list.push(mut p.params, Param(name: pn, ty: ty))
+        if kind_is(p, lex.COMMA) {
+            p.at += 1
+        } else if !kind_is(p, lex.RPAREN) {
+            return Error(refuse(p, EXPECTED_TOKEN))
+        }
+    }
+    p.at += 1
+    let params = Range(start: start, len: int.narrow(list.len(p.params)) - start)
+    let mut result: Option[u32] = None
+    if operator_is(p, "->") {
+        p.at += 1
+        result = Some(type_name(mut p)?)
+    }
+    if !kind_is(p, lex.LBRACE) {
+        return Error(refuse(p, UNSUPPORTED))
+    }
+    let body = block(mut p)?
+    Ok(Function(name: n, params: params, result: result, body: body, public: public))
+}
+
+/// Read one source file of plain functions. Refuses the first lexical or syntax error
+/// at its byte span, or nesting past MAX_DEPTH.
+pub fn read(take source: Bytes, max_bytes: u64) -> Result[Module, Fault] {
+    let all = match lex.scan(source, max_bytes) {
+        Ok(t) => t,
+        Error(r) => return Error(Lexical(r)),
+    }
+    let mut toks: List[lex.Token] = list.new()
+    let mut first: List[bool] = list.new()
+    let mut last = 0u64
+    for t in all {
+        if t.kind == lex.COMMENT || t.kind == lex.DOC {
+            continue
+        }
+        let start: u64 = int.widen(t.span.start)
+        let mut fresh = list.len(toks) == 0
+        for i in last .. start {
+            if source[i] == b'\n' {
+                fresh = true
+            }
+        }
+        list.push(mut toks, t)
+        list.push(mut first, fresh)
+        last = lex.end(t.span)
+    }
+    let mut p = Parser(
+        src: take source,
+        toks: take toks,
+        first: take first,
+        at: 0,
+        depth: 0,
+        exprs: list.new(),
+        stmts: list.new(),
+        args: list.new(),
+        params: list.new(),
+    )
+    let mut functions: List[Function] = list.new()
+    while !kind_is(p, lex.EOF) {
+        let mut public = false
+        if keyword_is(p, "pub") {
+            public = true
+            p.at += 1
+        }
+        if !keyword_is(p, "fn") {
+            return Error(refuse(p, EXPECTED_ITEM))
+        }
+        if !starts_line(p) && !public {
+            return Error(refuse(p, EXPECTED_LINE_END))
+        }
+        list.push(mut functions, function(mut p, public)?)
+    }
+    let Parser(
+        src: take src,
+        toks: take toks,
+        first: _,
+        at: _,
+        depth: _,
+        exprs: take exprs,
+        stmts: take stmts,
+        args: take args,
+        params: take params,
+    ) = take p
+    Ok(Module(
+        source: take src,
+        tokens: take toks,
+        functions: take functions,
+        params: take params,
+        exprs: take exprs,
+        stmts: take stmts,
+        args: take args,
+    ))
+}
+
+pub fn expr(m: Module, id: ExprId) -> Expr {
+    m.exprs[int.widen(id.index)]
+}
+
+pub fn token(m: Module, t: u32) -> lex.Token {
+    m.tokens[int.widen(t)]
+}

@@ -38,7 +38,16 @@ pub const R15: u8 = 15
 // Registers 16 and frame slots: slot `off` is the word at `rbp - 8 - off`.
 pub type Loc: key = Reg(u8) | Slot(u64)
 
-pub type Cond: key = Overflow | Below | NonZero
+// The signed conditions (`Less` .. `GreaterEq`) read the flags a `Cmp` leaves.
+pub type Cond: key =
+    Overflow
+    | Below
+    | NonZero
+    | Equal
+    | Less
+    | LessEq
+    | Greater
+    | GreaterEq
 
 pub type ArithOp: key = Add | Sub
 
@@ -55,6 +64,10 @@ pub type Op =
     | KeepStatus
     | Lea(dst: u8, slot: u64)
     | Arith(op: ArithOp, dst: u8, src: u8)
+    // Set the flags from `left - right`, writing no register.
+    | Cmp(left: u8, right: u8)
+    // `dst = src` when `cond` holds, else `dst` keeps its value.
+    | Select(cond: Cond, dst: u8, src: u8)
     // `dst = [r10]` and `[r10] = src`.
     | Load(dst: u8)
     | Store(src: u8)

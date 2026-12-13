@@ -28,6 +28,7 @@ step        = field <n> | index v<x> | element v<x> | byte v<x> | deref
 
 instruction = v<r> = const <u64>
             | v<r> = <binop> v<x>, v<y>[ fail b<k>]
+            | v<r> = <cmpop> v<x>, v<y>
             | address a<i>[ fail b<k>]
             | v<r> = read a<i>
             | store a<i>, v<x>
@@ -35,6 +36,7 @@ instruction = v<r> = const <u64>
             | step[ fail b<k>]
             | [v<r>, ... = ]call <callee> ([<arg>, ...])[ fail b<k>]
 binop       = add | sub | mul | div | rem | shl | shr | bitand | bitor | bitxor | min | max
+cmpop       = eq | ne | lt | le | gt | ge                signed 64-bit, result 0 or 1
 callee      = f<n> | v<x> | closure.a<i> | rt.<name>     name: [a-z0-9_]+
 arg         = v<x> | &a<i>                               by value | by address
 

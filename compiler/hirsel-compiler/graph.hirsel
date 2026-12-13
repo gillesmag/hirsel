@@ -478,6 +478,13 @@ fn inst(src: String, mut c: Cursor, mut b: ir.Body) -> Result[ir.Inst, GraphErro
     if eat(src, mut c, "read") {
         return Ok(ir.Read(result: result, address: address(src, mut c, b)?))
     }
+    if let Some(op) = compare_op(src, c) {
+        c.at += 1
+        let left = value(src, mut c, b)?
+        expect(src, mut c, ",")?
+        let right = value(src, mut c, b)?
+        return Ok(ir.Compare(op: op, result: result, left: left, right: right))
+    }
     let Some(op) = binary_op(src, c) else {
         return Error(fault(c, UnknownOperation))
     }
@@ -834,6 +841,15 @@ fn print_inst(mut out: String, b: ir.Body, inst: ir.Inst) {
             string.push(mut out, ", ")
             v(mut out, x)
             print_fail(mut out, f)
+        }
+        ir.Compare(op: op, result: r, left: l, right: x) => {
+            v(mut out, r)
+            string.push(mut out, " = ")
+            string.push(mut out, compare_name(op))
+            string.push(mut out, " ")
+            v(mut out, l)
+            string.push(mut out, ", ")
+            v(mut out, x)
         }
         ir.Place(address: x, fail: f) => {
             string.push(mut out, "address ")
